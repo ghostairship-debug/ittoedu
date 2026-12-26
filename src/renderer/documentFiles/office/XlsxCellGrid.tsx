@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type InputEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { DataGrid, type Column, type ColumnWidths, type DataGridHandle } from 'react-data-grid'
 import { placeQuickBar, type QuickBarBounds, type QuickBarRect } from '../../editing/quickbar/placeQuickBar'
 import { cellName, columnName, parsedMergedRanges, position, rangeBetween, rangeContains, type CellRange } from './xlsxGridModel'
@@ -161,6 +161,12 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
     setRawCell(cell)
     requestAnimationFrame(() => { const field = input(cell); field?.focus(); field?.select() })
   }
+  function typeInCell(cell: string, field: CellField) {
+    if (field.readOnly || field.disabled) return
+    cancelGesture(undefined, false)
+    setRawCell(cell)
+    props.onDraft(cell, field.value)
+  }
   async function commitAndSelect(cell: string, target: string) {
     if (navigationPending.current || props.busy || composing.current) return
     navigationPending.current = true
@@ -315,7 +321,10 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
             textDecoration: value.style?.underline ? 'underline' : undefined, color: value.style?.color, backgroundColor: value.style?.background, backgroundImage: value.dataBar, textAlign: value.style?.horizontal,
             borderLeft: borderCss(value.style?.border?.left), borderRight: borderCss(value.style?.border?.right), borderTop: borderCss(value.style?.border?.top), borderBottom: borderCss(value.style?.border?.bottom) }}
           onFocus={() => { grid.current?.setActivePosition({ idx: columnIndexes.get(number) ?? 1, rowIdx: rowIndex(row) ?? 0 }, { shouldFocus: false }); props.onFocus(cell) }}
-          onChange={(event: ChangeEvent<CellField>) => { if (!subordinate && !nonContiguous) { cancelGesture(undefined, false); setRawCell(cell); props.onDraft(cell, event.target.value) } }}
+          // React skips onChange when the first keystroke replaces the selection with the same text.
+          // Handle every input once, including an unchanged display, and keep change-only edits.
+          onInput={(event: InputEvent<CellField>) => typeInCell(cell, event.currentTarget)}
+          onChange={(event: ChangeEvent<CellField>) => { if (event.nativeEvent.type === 'change') typeInCell(cell, event.currentTarget) }}
           onCompositionStart={() => { if (nonContiguous) { props.onNotice('请先单击恢复单区，再输入内容。'); return } cancelGesture(undefined, false); composing.current = true; setRawCell(cell); props.onComposition(true) }} onCompositionEnd={() => { composing.current = false; props.onComposition(false) }} />
           {engaged && !rawCell && !props.busy && !dragPreview && !subordinate && !nonContiguous && cell === cellName(range.last) && <button type="button" className="office-xlsx-fill-handle" aria-label="拖拽填充内容与公式" title="向下或向右拖动；至少两个数值种子可延伸等差序列，公式按相对引用填充，保留目标格式" tabIndex={-1} onMouseDown={startFill} onClick={event => { event.preventDefault(); event.stopPropagation() }} />}
         </>

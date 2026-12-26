@@ -64,6 +64,41 @@ function Harness({ onEdit, initial = snapshot() }: { onEdit: OfficeLeafEditorPro
 }
 
 describe('Excel mouse selection and fill gestures', () => {
+  it.each([[1, '12', 12], ['湖', '湖岸', '湖岸']] as const)('starts editing when the first character matches the selected value %s', async (value, text, expected) => {
+    const user = userEvent.setup(), initial = snapshot(), onEdit = vi.fn(async () => snapshot(2))
+    if (initial.inspection.format !== 'xlsx') throw new Error('Expected a spreadsheet')
+    initial.inspection.sheets[0].cells.push({ cell: 'G2', value })
+    render(<Harness initial={initial} onEdit={onEdit} />)
+    await nextFrame()
+    clickSequence('G2')
+    expect(cell('G2')).toHaveFocus()
+    await user.keyboard(text)
+    expect(cell('G2')).toHaveValue(text)
+    expect(screen.getByLabelText('单元格内容或公式')).toHaveValue(text)
+    await user.keyboard('{Enter}')
+    expect(onEdit).toHaveBeenCalledWith(initial.binding, { format: 'xlsx', edits: [{ sheet: 'Data', cell: 'G2', value: expected }] })
+  })
+
+  it('keeps the caret after replacing a displayed formula result with itself and cancels the pasted draft', async () => {
+    const user = userEvent.setup(), initial = snapshot(), onEdit = vi.fn()
+    if (initial.inspection.format !== 'xlsx') throw new Error('Expected a spreadsheet')
+    initial.inspection.sheets[0].cells.push({ cell: 'G2', value: 1, formula: 'A1-4' })
+    render(<Harness initial={initial} onEdit={onEdit} />)
+    await nextFrame()
+    clickSequence('G2')
+    const bar = screen.getByLabelText('单元格内容或公式')
+    expect(bar).toHaveValue('=A1-4')
+    await user.keyboard('1')
+    expect(bar).toHaveValue('1')
+    await user.paste('2')
+    expect(cell('G2')).toHaveValue('12')
+    await user.keyboard('{Escape}')
+    expect(bar).toHaveValue('=A1-4')
+    expect(cell('G2')).toHaveFocus()
+    expect(cell('G2')).toHaveValue('1')
+    expect(onEdit).not.toHaveBeenCalled()
+  })
+
   it('replaces a selected percentage on first typing but preserves the subsequent decimal digits', async () => {
     const user = userEvent.setup(), initial = snapshot(), onEdit = vi.fn(async () => snapshot(2))
     if (initial.inspection.format !== 'xlsx') throw new Error('Expected a spreadsheet')
