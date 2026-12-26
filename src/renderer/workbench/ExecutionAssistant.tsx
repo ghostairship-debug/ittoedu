@@ -2688,7 +2688,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             </div>
           </details>
         </div>
-        {run && ['queued', 'running', 'stopping'].includes(run.status) && <small className="execution-assistant__run-route" title="本次任务保持发送时的模型。">当前任务：{run.input.selection.model}</small>}
+        {run && ['queued', 'running', 'stopping'].includes(run.status) && <small className="execution-assistant__run-route"
+          title={`本次任务使用发送时的模型 ${run.input.selection.model}`}>当前任务：{run.input.selection.model}</small>}
         {!acpExternal && chatGPTAccount?.hasCredential && !chatGPTAccount.revoked && settingsAPI?.chatGPTUsage &&
           <ChatGPTQuota key={`${chatGPTAccount.connection.id}:${chatGPTAccount.connection.revision}`}
             account={chatGPTAccount} query={settingsAPI.chatGPTUsage} lastEndedRun={lastEndedRun} />}
