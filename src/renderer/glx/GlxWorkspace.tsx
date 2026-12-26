@@ -76,6 +76,7 @@ type SourceRange = { from: number; to: number }
 type Focus = { path: string; originPageId?: string; textSource?: boolean; sourceRange?: SourceRange; size?: { width: number; height: number }; point?: Hit; blockId?: string; liveHost?: HTMLDivElement; ownerPageId?: string }
 type Paused = { pageId: string; cameraId?: string; stateId?: string }
 type View = { snapshot: DocumentSnapshot; project: ProjectData }
+type SaveTarget = { saveAs: boolean; project?: { locked: boolean } }
 type Frame = GlxDocumentScope & { path: string; pageId: string; blockId?: string }
 const explain = (error: unknown) => error instanceof Error ? error.message : String(error)
 const scopeOf = ({ documentId, epoch, revision }: DocumentSnapshot): GlxDocumentScope => ({ documentId, epoch, baseRevision: revision })
@@ -166,8 +167,20 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const [lastStyle, setLastStyle] = useState<StyleExample>()
   const latest = useRef<View | undefined>(undefined)
   const [error, setError] = useState('')
-  const [saveFailure, setSaveFailure] = useState<{ saveAs: boolean; message: string; attempt: number }>()
+  const [saveFailure, setSaveFailure] = useState<SaveTarget & { message: string; attempt: number }>()
   const failedSaveAs = !!saveFailure?.saveAs
+  const retryProject = saveFailure?.project
+  const [choosingDestination, setChoosingDestination] = useState(false)
+  const choosing = useRef(false)
+  const chooseDestination = useCallback((active: boolean) => {
+    // The host only starts reporting "saving" after the native picker returns.
+    // An autosave may already be draining inputs when the picker opens.
+    choosing.current = active
+    setChoosingDestination(active)
+  }, [])
+  const saveFailed = useCallback((target: SaveTarget, cause: unknown) => {
+    setSaveFailure(previous => ({ ...target, message: explain(cause), attempt: (previous?.attempt ?? 0) + 1 }))
+  }, [])
   const [locked, setLocked] = useState(false)
   const [autosave, setAutosave] = useState(false)
   const [suspended, suspend] = useState(false)
@@ -184,7 +197,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const [rail, setRail] = useState(true)
   const [innerView, updateInnerView] = useState(0)
   const [panelWidth, resizePanel] = useState(268)
-  const [dialog, setDialog] = useState<'deliver' | 'offline' | 'bindings' | 'materials' | 'external' | 'transfer' | GlxSourcePlacement>()
+  const [dialog, setDialog] = useState<'deliver' | 'retry-project' | 'offline' | 'bindings' | 'materials' | 'external' | 'transfer' | GlxSourcePlacement>()
   const [initialTransfer, setInitialTransfer] = useState<GlxClipboardSource>()
   const flowEditor = useRef<{flush(): Promise<boolean>}>(null)
   const svgEditor = useRef<{flush(): Promise<boolean>}>(null)
@@ -336,12 +349,18 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     } catch (e) { report(e); return false }
   }, [refresh, report])
   const save = useCallback(async (saveAs = false) => {
+    if (choosing.current) return false
+    if (saveAs) chooseDestination(true)
     // Compilation competes with persistence in the main process. Defer only
     // the full preview. The live frame can apply confirmed edits meanwhile.
     const inline = !saveAs && inputOwners.current.has('inline')
     if (inline) setSavingInline(true)
     try {
-      if (!await drain()) return false
+      if (!await drain() || (!saveAs && choosing.current)) return false
+      if (saveAs && retryProject) {
+        setDialog('retry-project')
+        return false
+      }
       const current = latest.current!.snapshot
       const result = !saveAs && current.binding.kind === 'file' && api.saveKnownRevision
         ? await api.saveKnownRevision(documentId, current.epoch, current.revision)
@@ -353,12 +372,13 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     } catch (e) {
       // A cancelled retry must keep the previous target and its unsaved state.
       // A new failure, even with the same message, gets a fresh close button.
-      setSaveFailure(previous => ({ saveAs, message: explain(e), attempt: (previous?.attempt ?? 0) + 1 }))
+      saveFailed({ saveAs }, e)
       return false
     } finally {
+      if (saveAs) chooseDestination(false)
       if (inline) setSavingInline(false)
     }
-  }, [api, documentId, drain, receive])
+  }, [api, documentId, drain, receive, chooseDestination, retryProject, saveFailed])
   const history = useCallback(async (type: 'undo' | 'redo', fromEditor = false) => {
     // Native Office already flushed before requesting history. A second
     // drain would wait on the same history operation.
@@ -553,11 +573,11 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const dirty = !!snapshot?.dirty || editing
   useEffect(() => { dirtyCallback.current(dirty) }, [dirty])
   useEffect(() => {
-    if (!snapshot || !autosave || suspended || !snapshot.dirty || snapshot.saving || snapshot.saveError
+    if (!snapshot || !autosave || suspended || choosingDestination || !snapshot.dirty || snapshot.saving || snapshot.saveError
       || snapshot.binding.kind !== 'file' || editing || error || saveFailure) return
     const timer = setTimeout(() => { if (!dirtyInput.current) void save() }, 900)
     return () => clearTimeout(timer)
-  }, [autosave, suspended, snapshot, error, saveFailure, editing, save])
+  }, [autosave, suspended, choosingDestination, snapshot, error, saveFailure, editing, save])
   const pausedPage = paused && pages?.find(p => p.id === paused.pageId)
   const recentId = useGlxRecentPage(pageId, preview, snapshot?.epoch)
   const keepPage = pausedPage && pausedPage.id !== pageId ? pausedPage : pages?.find(p => p.id === recentId && p.id !== pageId)
@@ -657,7 +677,6 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     onSelectWhole: item => {
       setPicked(undefined)
       select(item.blockId ? [item.blockId] : [])
-      if (compact && item.blockId) setInspector(true)
     },
     onError: setError, onHit: value => {
       setBehaviorMode(undefined)
@@ -856,7 +875,6 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         setBehaviorMode(undefined); inline.clearSelection(); setPicked(undefined); setSelectedPages([])
         officePoint.record(value, point)
         select(value)
-        if (compact && value.length && !preview) setInspector(true)
       }
       if (inputOwners.current.has('behavior')) afterInputs(choose)
       else choose()
@@ -1012,7 +1030,9 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         </div>
         {!workbench?.openSearch && <button onClick={find} title="查找、替换与检查 · Ctrl+K" aria-label="查找与替换"><Search /></button>}
         <button disabled={snapshot.saving} title={(retryLabel ?? saveLabel) + ' · Ctrl+S'} onClick={() => void save(failedSaveAs)}><Save />{retryLabel ?? (saveLabel === '已保存' ? '已保存' : '保存')}</button>
-        {!failedSaveAs && <button disabled={snapshot.saving} onClick={() => void save(true)}>另存为</button>}
+        {failedSaveAs ? snapshot.binding.kind === 'file' && <button disabled={snapshot.saving || choosingDestination}
+          title={'写回原件 · ' + snapshot.binding.path} onClick={() => void save()}>保存原件</button>
+          : <button disabled={snapshot.saving || choosingDestination} onClick={() => void save(true)}>另存为</button>}
         {map ? <button onClick={() => tryFrom(map.pageId)}><Play />从此页试运行</button> : <>
         <button title={pausedPage ? '继续 · ' + pausedPage.title : '试运行'} onClick={() => startRun()}><Play />{pausedPage ? '继续运行' : '试运行'}</button>
         {pausedPage && <button onClick={() => startRun(true)}>{pausedPage.id === page.id ? '重新运行' : '从本页试运行'}</button>}
@@ -1021,7 +1041,10 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         </>}
         <button className="glx-primary" title="交付作品、提取原件与嵌入 Office 外链" onClick={() => afterInputs(() => void glx({ type: 'protection', ...scopeOf(latest.current!.snapshot) })
           .then(value => { setLocked(value); setDialog('deliver') }).catch(report))}><Send />交付</button>
-        {!map && <button title="原件与镜头" aria-pressed={inspector} onClick={() => inspector ? afterInputs(() => setInspector(false)) : setInspector(true)}><PanelRight /></button>}
+        {!map && <button title="原件与镜头" aria-pressed={inspector}
+          onClick={() => inspector ? afterInputs(() => setInspector(false)) : setInspector(true)}>
+          {compact ? '属性' : <PanelRight />}
+        </button>}
       </> : <>
         {presenter.remote}
         {presenter.controls ?? <><button className="glx-turn" title="上一页" aria-label="上一页" disabled={!previous} onClick={() => turnPage(previous.id,-1)}><ArrowLeft />上一页</button>
@@ -1282,13 +1305,22 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     {dialog === 'offline' && <GlxDeliveryDialog offlineOnly project={project} files={[]} protectedByPassword={false}
       dirty={snapshot.dirty} onReaderNavigation={onReaderNavigation} onClose={() => setDialog(undefined)}
       deliver={request => glx({ type: 'deliver', ...scope, request })} />}
-    <GlxDeliveryDialog selectedPages={map?.pages ?? selectedPages} sourcePath={focus?.path ?? host.path} key={'delivery:' + documentId + ':' + snapshot.epoch} open={dialog === 'deliver'} project={project}
+    <GlxDeliveryDialog selectedPages={map?.pages ?? selectedPages} sourcePath={focus?.path ?? host.path} key={'delivery:' + documentId + ':' + snapshot.epoch}
+      open={dialog === 'deliver' || dialog === 'retry-project'} project={project}
+      retryProject={dialog === 'retry-project' ? retryProject : undefined} onPreparingProject={chooseDestination}
       pageId={pageId} trail={trial.trail} onRoute={locateRoute} onTry={tryFrom} onReaderNavigation={onReaderNavigation}
       onEmbedOffice={async input => { receive(await track(glx({ type: 'embed-office-links', ...scope, ...input }))) }}
       dirty={snapshot.dirty} onLocate={locate} onBindings={() => openBindings()} files={[...Object.keys(project.files), ...project.manifest.media ?? []]}
       documentId={documentId} epoch={snapshot.epoch} revision={snapshot.revision} workspaceDirectory={workspaceDirectory}
       protectedByPassword={locked} onClose={() => setDialog(undefined)}
-      deliver={request => glx({ type: 'deliver', ...scope, request })} />
+      deliver={async request => {
+        try {
+          return await glx({ type: 'deliver', ...scope, request })
+        } catch (cause) {
+          if (request.type === 'project') saveFailed({ saveAs: true, project: { locked: request.passphrase !== null } }, cause)
+          throw cause
+        }
+      }} />
     {dialog === 'bindings' && <GlxBindingsDialog project={project} onEdit={onEdit} onBindings={onBindings}
       seed={bindingSeed} onLocate={(path, point) => {
         setDialog(undefined)
