@@ -2324,6 +2324,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const lastFailure = run?.requests.at(-1)?.failure?.kind
   const chatGPTLimit = !acpExternal && run && (lastFailure === 'quota' || lastFailure === 'rate-limit')
     && supportsChatGPTOAuthImages(run.input.selection.connection) && chatGPTAccount?.hasCredential && !chatGPTAccount.revoked
+  const configAction = panelControls && <button ref={configButton} type="button" className="execution-assistant__config" aria-label="配置" title="配置助手、模型和权限"
+    aria-haspopup="dialog" aria-expanded={Boolean(popup && !plusOpen && popup !== 'images' && popup !== 'references')} onClick={event => togglePopup('config', event.currentTarget)}>
+    <SlidersHorizontal size={17}/><span>配置</span>
+  </button>
+  const queueMessage = !acpExternal && run && ['queued', 'running', 'stopping'].includes(run.status)
   const controls = <>
     {panelControls && (agentSwitch || <div className="execution-assistant__agent-switch"><Bot size={16}/>助手<span>果铃 AI</span></div>)}
     {acpExternal && acpState && <div className="execution-assistant__native-controls" ref={nativeModelRef}>
@@ -2776,7 +2781,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
               && selectedTextReference && !parseExecutionCommand(draft).orchestration &&
               <button type="button" className="execution-assistant__replace-text" title="发送并只替换所选文字，保留样式"
                 disabled={sendDisabled} onClick={() => void submit('queue', { replaceText: true })}>只改文字</button>}
-            {acpExternal && (acpState?.phase === 'prompting' || acpState?.phase === 'authenticating') && <button type="button" aria-label="停止原生 Agent" title="停止原生 Agent" onClick={() => { void operateAcp({ action: 'cancel' }).catch(failure => setError(failure instanceof Error ? failure.message : '停止未完成')) }}><Square size={15} /></button>}
+            {acpExternal && (acpState?.phase === 'prompting' || acpState?.phase === 'authenticating') && <button type="button" className="execution-assistant__stop" aria-label="停止原生 Agent" title="停止原生 Agent" onClick={() => { void operateAcp({ action: 'cancel' }).catch(failure => setError(failure instanceof Error ? failure.message : '停止未完成')) }}><Square size={15} /></button>}
             {run && run.status === 'running' && api?.browserControl && taskBrowser?.runId === run.runId
               && taskBrowser.state !== 'stopped' && (taskBrowser.pageUrl || taskBrowser.state === 'human' || taskBrowser.state === 'transition')
               && <>{api.browserViewport && <button type="button" disabled={busy || taskBrowser.state === 'human' || taskBrowser.state === 'transition'}
@@ -2785,20 +2790,22 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
                 aria-label={taskBrowser.state === 'human' ? '完成操作，继续任务' : taskBrowser.state === 'transition' ? '正在切换浏览器…' : '接管当前网页'}
                 onClick={() => void controlBrowser(taskBrowser.state === 'human' ? 'resume' : 'takeover')}>
                 {taskBrowser.state === 'human' ? <Play size={15} /> : <Hand size={15} />}</button></>}
-            {!acpExternal && run && ['queued', 'running', 'stopping'].includes(run.status) && <button type="button" aria-label={run.status === 'stopping' ? '正在停止…' : '停止当前'} title="停止当前" onClick={() => void stop()} disabled={busy || run.status === 'stopping'}><Square size={15} /></button>}
+            {queueMessage && <button type="button" className="execution-assistant__stop" aria-label={run.status === 'stopping' ? '正在停止…' : '停止当前'} title="停止当前" onClick={() => void stop()} disabled={busy || run.status === 'stopping'}><Square size={15} /></button>}
             {!acpExternal && run?.status === 'running' && submissions.some(item => item.state === 'queued') && <button type="button" aria-label="停止并暂停后续" title="停止并暂停后续" disabled={busy} onClick={() => void stop(true)}><Pause size={15} /></button>}
             {!acpExternal && run && !run.input.directOutput && ['queued', 'running'].includes(run.status) && <button type="button" onClick={() => { composerRef.current?.focus(); void submit('adjust') }}
               disabled={!active || busy || attachmentBusy || !draft.trim() || attachments.length > 0 || permission !== recordedPermissionMode(run.input.permission)}
               aria-label="调整当前任务" title="在原任务的范围内继续；新增材料或权限请加入队列。"><Pencil size={15} /></button>}
-            <button type="button" className="primary-button" aria-label={!acpExternal && run && ['queued', 'running', 'stopping'].includes(run.status) ? '加入队列' : '发送'} title={!acpExternal && run && ['queued', 'running', 'stopping'].includes(run.status) ? '加入队列' : '发送'} onClick={() => { composerRef.current?.focus(); void submit('queue') }} disabled={sendDisabled}>{!acpExternal && run && ['queued', 'running', 'stopping'].includes(run.status) ? <ListPlus size={16} /> : <Send size={17} />}</button>
+            {configAction}
+            <button type="button" className="primary-button" aria-label={queueMessage ? '加入队列' : '发送'}
+              title={attachmentBusy ? '正在处理附件…' : queueMessage ? '加入队列，等待当前任务完成' : 'Enter 发送，Shift + Enter 换行'}
+              onClick={() => { composerRef.current?.focus(); void submit('queue') }} disabled={sendDisabled}>
+              {queueMessage ? <ListPlus size={16} /> : <Send size={17} />}
+            </button>
           </div>}
           </div>}
         </AttachmentComposer></div>)}
         {panelControls ? <>
-          <button ref={configButton} type="button" className="execution-assistant__config" aria-label="配置" title="配置助手、模型和权限"
-            aria-haspopup="dialog" aria-expanded={Boolean(popup && !plusOpen && popup !== 'images' && popup !== 'references')} onClick={event => togglePopup('config', event.currentTarget)}>
-            <SlidersHorizontal size={17}/><span>配置</span>
-          </button>
+          {!active && configAction}
           {createPortal(<div ref={configOpen ? popupRef : null} className="execution-assistant__popup execution-assistant__config-panel"
             role="dialog" aria-label="助手配置" hidden={!configOpen} style={popupPosition}>{controls}</div>, document.body)}
         </> : <div className="execution-assistant__toolbar" ref={toolbarRef}>{controls}</div>}

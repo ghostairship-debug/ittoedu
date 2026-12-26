@@ -184,7 +184,7 @@ it('preserves successful same-name snapshots across a retry and cancelled late r
   const snapshot = await f.store.readSnapshot(refs[3].attachmentId); expect(snapshot.source.kind).toBe('workspace')
   expect(refs[3]).toMatchObject({ role: 'reference', representationId: 'original-text' })
   expect(refs[3]?.delivery).toBeUndefined()
-  const control = screen.getAllByLabelText('直接发送所选表示到本轮')[3] as HTMLInputElement
+  const control = screen.getAllByLabelText('本轮直接发送所选内容')[3] as HTMLInputElement
   expect(control.checked).toBe(true)
   fireEvent.click(control)
   expect(refs[3]?.delivery).toBe('source')
@@ -231,7 +231,7 @@ it('keeps page reselection after actual Office extraction and preserves the curr
   await waitFor(() => expect(refs[0]?.attachmentId).not.toBe(originalId))
   expect(screen.getByLabelText('two.pptx页范围')).toHaveValue('1-1')
   fireEvent.change(screen.getByLabelText('two.pptx用途'), { target: { value: 'target' } })
-  fireEvent.click(screen.getByLabelText('直接发送所选表示到本轮'))
+  fireEvent.click(screen.getByLabelText('本轮直接发送所选内容'))
   fireEvent.change(screen.getByLabelText('two.pptx页范围'), { target: { value: '2-2' } })
   fireEvent.click(screen.getByRole('button', { name: '重新提取' }))
   await waitFor(async () => expect((await f.store.readSnapshot(refs[0]!.attachmentId)).coverage?.selectedPages).toEqual({ from: 2, to: 2 }))
@@ -292,7 +292,7 @@ it('previews a local video as a source without offering page extraction or inlin
   expect(refs[0]).toMatchObject({ representationId: 'original-file', delivery: 'source' })
   fireEvent.click(screen.getByText('校运会.webm'))
   expect(screen.queryByText('提取内容')).toBeNull()
-  expect(screen.queryByText('直接发送所选表示到本轮')).toBeNull()
+  expect(screen.queryByText('本轮直接发送所选内容')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '预览材料内容' }))
   const player = await screen.findByLabelText('校运会.webm')
   expect(player.tagName).toBe('VIDEO')

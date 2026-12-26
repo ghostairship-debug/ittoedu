@@ -96,6 +96,42 @@ it('keeps a button-opened picker through textarea selection events until the fil
   expect(sendKey).not.toHaveBeenCalled()
 })
 
+it('does not offer stale skills or directory notes after reopening a failed catalog', async () => {
+  const skillCatalog = vi.fn()
+    .mockResolvedValueOnce({ entries: [{ name: '旧目录/精修', description: '旧说明' }], warnings: ['先前的目录提示'] })
+    .mockRejectedValueOnce(new Error('目录暂时不可用'))
+  vi.stubGlobal('desktopAPI', { skillCatalog })
+  const { input } = fixture()
+  fireEvent.change(input, { target: { value: '/', selectionStart: 1 } })
+  await screen.findByRole('option', { name: /旧目录/ })
+  fireEvent.keyDown(input, { key: 'Escape' })
+  fireEvent.change(input, { target: { value: '请 /', selectionStart: 3 } })
+  await screen.findByText('目录暂时不可用')
+  expect(screen.queryByRole('option', { name: /旧目录/ })).toBeNull()
+  expect(screen.queryByText('先前的目录提示')).toBeNull()
+  expect(screen.getByRole('option', { name: '选择模型' })).toBeVisible()
+})
+
+it('keeps the picker loading indicator scoped to its current request and returns focus on Escape', async () => {
+  vi.stubGlobal('desktopAPI', {
+    skillCatalog: () => new Promise(() => {}),
+    workspaceFiles: vi.fn().mockRejectedValue(new Error('工作空间不可用')),
+  })
+  const { input, sendKey } = fixture()
+  fireEvent.change(input, { target: { value: '/', selectionStart: 1 } })
+  await screen.findByText('正在读取…')
+  fireEvent.change(input, { target: { value: '@', selectionStart: 1 } })
+  await screen.findByText('工作空间不可用')
+  expect(screen.queryByText('正在读取…')).toBeNull()
+  const close = screen.getByRole('button', { name: '关闭候选' })
+  close.focus()
+  fireEvent.keyDown(close, { key: 'Escape' })
+  expect(screen.queryByRole('listbox')).toBeNull()
+  expect(input).toHaveFocus()
+  expect(input).toHaveValue('@')
+  expect(sendKey).not.toHaveBeenCalled()
+})
+
 it('IME confirmation and candidate Escape never send; normal Enter is delegated after closing', async () => {
   vi.stubGlobal('desktopAPI', { skillCatalog: vi.fn(async () => ({ entries: [], warnings: [] })) })
   const { input, sendKey } = fixture()

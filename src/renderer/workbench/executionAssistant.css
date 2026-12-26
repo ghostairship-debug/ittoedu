@@ -257,9 +257,9 @@
 .execution-assistant__actions > button.execution-assistant__replace-text {
   width: auto; padding: 0 8px; white-space: nowrap; color: var(--accent); background: var(--accent-soft); font-size: 12px;
 }
-.execution-assistant__actions > :is([title="停止当前"], [title="停止原生 Agent"]) { color: var(--danger); background: var(--danger-soft); border-radius: 50%; }
-.execution-assistant__actions > :is([title="停止当前"], [title="停止原生 Agent"]) svg { fill: currentColor; }
-.execution-assistant__actions > :is([title="停止当前"], [title="停止原生 Agent"]):hover:not(:disabled) { color: var(--danger); background: var(--danger-soft); box-shadow: inset 0 0 0 1px var(--danger); }
+.execution-assistant__actions > .execution-assistant__stop { color: var(--danger); background: var(--danger-soft); border-radius: 50%; }
+.execution-assistant__actions > .execution-assistant__stop svg { fill: currentColor; }
+.execution-assistant__actions > .execution-assistant__stop:hover:not(:disabled) { color: var(--danger); background: var(--danger-soft); box-shadow: inset 0 0 0 1px var(--danger); }
 
 /* The toolbar measures available space. Very long provider names retain a title
    and truncate only after the font reaches its lower bound. */
@@ -334,13 +334,29 @@
 .attachment-composer__references { display: grid; gap: 4px; max-height: 132px; overflow-y: auto; scrollbar-width: thin; }
 .attachment-composer__reference { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-muted); font-size: 12px; }
 .attachment-composer__reference > summary { display: flex; align-items: center; gap: 5px; min-width: 0; padding: 2px 4px 2px 6px; cursor: pointer; }
-.attachment-composer__reference > summary::before { content: '▸'; color: var(--text-secondary); }
-.attachment-composer__reference[open] > summary::before { content: '▾'; }
-.attachment-composer__reference > summary > img { width: 24px !important; height: 24px !important; flex: none; }
+.attachment-composer__reference > summary::before {
+  content: ""; flex: none; width: 6px; height: 6px; margin-inline: 2px 4px;
+  color: var(--text-secondary); border-right: 1.5px solid; border-bottom: 1.5px solid; transform: rotate(-45deg);
+}
+.attachment-composer__reference[open] > summary::before { transform: rotate(45deg); }
+.attachment-composer__thumbnail { width: 40px; height: 36px; flex: none; }
+.attachment-composer__thumbnail img { width: 100%; height: 100%; display: block; object-fit: contain; }
 .attachment-composer__reference > summary > strong { flex: 1; min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-weight: 500; }
 .attachment-composer__source { font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
 .attachment-composer__reference > summary > button { flex: none; width: 26px; height: 26px; border: 0; background: transparent; color: var(--text-secondary); padding: 0; }
-.attachment-composer__reference-details { padding: 5px 8px 8px; }
+.attachment-composer__reference > summary > button:hover:not(:disabled) { border-radius: 6px; color: var(--danger); background: var(--danger-soft); }
+.attachment-composer__reference-details {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 6px 9px 9px; color: var(--text-secondary);
+}
+.attachment-composer__path { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text; }
+.attachment-composer__options { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.attachment-composer__options :is(button, select, input:not([type=checkbox])) {
+  min-width: 0; max-width: 100%; min-height: 30px; padding: 4px 8px; border: 1px solid var(--border);
+  border-radius: 7px; background: var(--panel-bg-elevated); color: var(--text-primary); font: inherit;
+}
+.attachment-composer__options button:hover:not(:disabled) { color: var(--accent); border-color: var(--accent-edge); background: var(--accent-faint); }
+.attachment-composer__options label { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; cursor: pointer; }
+.attachment-composer__options input[type=checkbox] { margin: 0; accent-color: var(--accent); }
 .attachment-composer__status { font-size: 12px; color: var(--text-secondary); }
 
 /* Home keeps the reading column centered. The floating surface owns its frame. */
@@ -436,10 +452,10 @@
   .execution-assistant__header { display: flex; align-items: center; gap: 8px; }
   .execution-assistant__heading { flex: 1; }
   .execution-assistant__run-route { max-width: 28%; }
-  .execution-assistant__composer { --control-band: 34px; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 5px 8px; }
+  .execution-assistant__composer { --control-band: 34px; grid-template-columns: auto minmax(44px, 1fr) minmax(0, max-content); gap: 5px 8px; }
   .execution-assistant__mention { display: none; }
   .execution-assistant__composer .execution-assistant__plus { bottom: 0; grid-column: 1; order: 1; }
-  .execution-assistant__composer .execution-assistant__actions { bottom: 0; grid-column: 4; order: 5; }
+  .execution-assistant__composer .execution-assistant__actions { bottom: 0; grid-column: 3; order: 5; min-width: 0; flex-wrap: wrap; gap: 5px; }
   .execution-assistant__plus-button, .execution-assistant__actions > .primary-button { width: 34px; height: 34px; border-radius: 50%; }
   .execution-assistant__plus-button, .execution-assistant__config {
     flex: none; height: 34px; background: var(--accent-soft); color: var(--green-deep);
@@ -450,8 +466,9 @@
   }
   .execution-assistant__config, .execution-assistant__reference-summary {
     position: sticky; bottom: 0; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-    white-space: nowrap; grid-column: 3; order: 4; padding: 0 12px; font-size: 14px; font-weight: 600;
+    white-space: nowrap; grid-column: 3; width: auto; padding: 0 12px; font-size: 14px; font-weight: 600;
   }
+  .execution-assistant__actions > .execution-assistant__config { position: static; }
   .attachment-composer > .execution-assistant__reference-summary {
     grid-column: 2; order: 2; justify-self: start; cursor: pointer; min-width: 0; max-width: min(100%, 25cqi);
     font-size: 12px; font-weight: 400; gap: 4px; height: 28px; padding: 0 7px; border: 0; border-radius: 8px;
@@ -464,9 +481,21 @@
 @container assistant (width < 475px) {
   .workspace-region--assistant:is([data-dock=bottom], [data-dock=right]) {
     .execution-assistant__config > span, .execution-assistant__reference-summary > span { display: none; }
-    .execution-assistant__config { width: 32px; padding: 0; }
+    .execution-assistant__config { padding: 0; }
     .execution-assistant__composer { column-gap: 4px; }
+    .execution-assistant__composer .execution-assistant__actions { gap: 3px; }
     .execution-assistant__actions > button, .execution-assistant__actions > .primary-button { width: 28px; height: 28px; }
+  }
+}
+@container assistant (width < 340px) {
+  .workspace-region--assistant[data-dock=right] {
+    .execution-assistant__composer { grid-template-columns: auto minmax(0, 1fr); }
+    .execution-assistant__composer .execution-assistant__actions { grid-column: 2; }
+    .execution-assistant__plus-button { width: 30px; height: 30px; }
+    .attachment-composer > .execution-assistant__reference-summary {
+      grid-column: 1 / -1; order: -1; position: static; max-width: 100%; justify-self: start;
+    }
+    .execution-assistant__reference-summary > span { display: inline; }
   }
 }
 
@@ -475,7 +504,7 @@
   .execution-assistant__notice, .execution-assistant__main > :not(.execution-assistant__composer),
   .execution-assistant__composer > :not(:has(> .attachment-composer), .execution-assistant__config),
   .attachment-composer > :not(.execution-assistant__input-row, .execution-assistant__reference-summary),
-  .execution-assistant__actions > :not(.primary-button, .studio-selection-edit, .execution-assistant__replace-text, [title="停止当前"], [title="停止原生 Agent"]) { display: none; }
+  .execution-assistant__actions > :not(.primary-button, .studio-selection-edit, .execution-assistant__replace-text, .execution-assistant__stop, .execution-assistant__config) { display: none; }
   .execution-assistant__main { justify-content: center; }
   .execution-assistant__composer {
     display: flex; align-items: center; margin: 0; padding: 0; width: 100%; min-height: 34px;
@@ -611,8 +640,13 @@
 .execution-assistant__reference-panel pre { padding-inline: 8px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .execution-assistant__reference-panel [role=alert] { color: var(--danger); }
 .execution-assistant__command-menu { position: fixed; z-index: 70; box-sizing: border-box; max-height: min(300px, 42vh); overflow-y: auto; padding: 6px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--panel-bg); box-shadow: var(--shadow-md); color: var(--text-primary); font: 13px/1.4 var(--font-ui, sans-serif); scrollbar-width: thin; }
-.execution-assistant__command-menu header { display: flex; align-items: center; justify-content: space-between; padding: 3px 6px 6px; }
-.execution-assistant__command-menu header > button { border: 0; background: transparent; color: inherit; width: 26px; height: 26px; }
+.execution-assistant__command-menu { scroll-padding-top: 39px; overscroll-behavior: contain; overflow-wrap: anywhere; }
+.execution-assistant__command-menu header {
+  position: sticky; top: -6px; display: flex; align-items: center; justify-content: space-between;
+  padding: 3px 6px 6px; background: var(--panel-bg-elevated); border-bottom: 1px solid var(--border);
+}
+.execution-assistant__command-menu header > button { border: 0; border-radius: 6px; background: transparent; color: inherit; width: 26px; height: 26px; }
+.execution-assistant__command-menu header > button:hover { background: var(--panel-bg-hover); }
 .execution-assistant__command-group { display: block; padding: 7px 7px 3px; color: var(--text-secondary); font-size: 12px; }
 .execution-assistant__command-menu [role="option"] { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .execution-assistant__command-menu [role="option"][aria-selected="true"] { background: var(--accent-soft); }

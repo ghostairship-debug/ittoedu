@@ -309,7 +309,7 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     const image = snapshot.representations.find(rep => rep.kind === 'image' && selected.some(ref => ref.representationId === rep.id))
     const text = snapshot.representations.find(rep => rep.kind === 'text' && selected.some(ref => ref.representationId === rep.id))
     const representation = snapshot.representations.find(rep => rep.id === previewSelection[snapshot.id] && selected.some(ref => ref.representationId === rep.id)) ?? image ?? text ?? originalMedia(snapshot)
-    if (!representation) { setPreview({ name: snapshot.name, text: '原件已保存。先提取后可预览将要发送的表示。' }); return }
+    if (!representation) { setPreview({ name: snapshot.name, text: '原件已保存。提取后即可预览要发送的内容。' }); return }
     const read = await api!.readRepresentation(snapshot.id, representation.id)
     if (!live.current) return
     if (previewURL.current) URL.revokeObjectURL(previewURL.current)
@@ -352,7 +352,7 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
       const preview = !region && selected[0]?.role !== 'target' && isOfficeReference(snapshot)
       const automaticText = selected.some(ref => !ref.delivery && ref.representationId === 'original-text')
       const deliveryLabel = media ? '保留媒体原件，本轮只附文件信息' : preview ? '普通助手开场可附文字预览，其余按需读取' : sourceOnly ? '供助手按需读取'
-        : automaticText ? '随本轮发送，超出上下文时按需读取' : pending ? '原件目录' : `本轮直接发送 · ${selected.length} 个表示`
+        : automaticText ? '随本轮发送，超出上下文时按需读取' : pending ? '尚未提取内容' : `本轮直接发送 · ${selected.length} 项内容`
       return <details key={sourceId} className="attachment-composer__reference">
         <summary title={`${snapshot.source.pathHint ?? snapshot.name} · ${snapshot.source.kind === 'workspace' ? '工作空间文件' : '附件'} · ${deliveryLabel}`}>
           <AttachmentThumbnail api={api} snapshot={snapshot} /><strong>{snapshot.name}</strong>
@@ -360,25 +360,24 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
           <button type="button" aria-label={`移除附件 ${snapshot.name}`} title="移除引用" disabled={busy || disabled} onClick={event => { event.preventDefault(); apply(current.current.filter(ref => ref.attachmentId !== id)) }}>×</button>
         </summary>
         <div className="attachment-composer__reference-details">
-        {snapshot.source.pathHint && <div>{snapshot.source.pathHint}</div>}
-        <span style={{ fontSize: 12 }}>{Math.ceil(snapshot.byteLength / 1024)} KB · {deliveryLabel} · 尚未发送</span>
+        {snapshot.source.pathHint && <div className="attachment-composer__path" title={snapshot.source.pathHint}>{snapshot.source.pathHint}</div>}
+        <span>{Math.ceil(snapshot.byteLength / 1024)} KB · {deliveryLabel} · 尚未发送</span>
         {region && <div style={{ fontSize: 12, overflowWrap: 'anywhere', marginTop: 4 }}>
           {regionSummary(region)}
           {region.candidates.length > 0 && <details><summary>查看定位线索</summary>
             <ul>{region.candidates.map((item, index) => <li key={index}>{candidateSummary(item)}</li>)}</ul>
           </details>}
         </div>}
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+        <div className="attachment-composer__options">
           {options && <select aria-label={`${snapshot.name}预览表示`} value={previewSelection[id] ?? snapshot.representations.find(rep => rep.kind === 'image')?.id ?? selected[0].representationId} onChange={event => setPreviewSelection(previous => ({ ...previous, [id]: event.target.value }))}>
             {selected.map(ref => { const rep = options.get(ref.representationId)!; return <option key={ref.representationId} value={ref.representationId}>{rep.provenance.locator?.page ? `第 ${rep.provenance.locator.page} 页 · ` : ''}{rep.kind === 'image' ? '图片' : '文本'} · {rep.provenance.locator?.paragraph ?? ref.representationId}</option> })}
           </select>}
           <button type="button" disabled={busy || disabled} onClick={() => void showPreview(snapshot)}>预览材料内容</button>
-          {!pending && <label><input type="checkbox" checked={!sourceOnly} disabled={busy || disabled}
-            onChange={event => apply(current.current.map(ref => ref.attachmentId === id ? { ...ref, delivery: event.target.checked ? 'inline' : 'source' } : ref))} />直接发送所选表示到本轮</label>}
           <select aria-label={`${snapshot.name}用途`} disabled={busy || disabled} value={selected[0]?.role ?? 'reference'} onChange={event => apply(current.current.map(ref => ref.attachmentId === id ? { ...ref, role: event.target.value as 'reference' | 'target' } : ref))}>
             <option value="reference">参考资料</option><option value="target">待处理附件</option>
           </select>
-          <button type="button" disabled={busy || disabled} onClick={() => apply(current.current.filter(ref => ref.attachmentId !== id))}>移除</button>
+          {!pending && <label><input type="checkbox" checked={!sourceOnly} disabled={busy || disabled}
+            onChange={event => apply(current.current.map(ref => ref.attachmentId === id ? { ...ref, delivery: event.target.checked ? 'inline' : 'source' } : ref))} />本轮直接发送所选内容</label>}
           {extractable && <>{/\.xlsx$/i.test(snapshot.name) ? <span>提取可见单元格、公式与重算结果</span>
             : <input aria-label={`${snapshot.name}页范围`} placeholder={/\.docx$/i.test(snapshot.name) ? 'Word 仅支持全文' : '页范围，如 1-3；留空为全部'} disabled={busy || disabled || /\.docx$/i.test(snapshot.name)} value={ranges[sourceId] ?? (snapshot.coverage?.selectedPages ? `${snapshot.coverage.selectedPages.from}-${snapshot.coverage.selectedPages.to}` : '')} onChange={event => setRanges(previous => ({ ...previous, [sourceId]: event.target.value }))} />}
             {/\.pdf$/i.test(snapshot.name) && <select aria-label={`${snapshot.name}图片提取方式`} disabled={busy || disabled} value={imageModes[sourceId] ?? snapshot.coverage?.imageMode ?? (snapshot.coverage ? 'all' : 'auto')} onChange={event => setImageModes(previous => ({ ...previous, [sourceId]: event.target.value as 'auto' | 'all' }))}>
@@ -387,7 +386,7 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
             <button type="button" disabled={busy || disabled} onClick={() => void extract(snapshot)}>{pending ? '提取内容' : '重新提取'}</button></>}
         </div>
         {snapshot.coverage?.selectedPages && <div style={{ fontSize: 12 }}>已选第 {snapshot.coverage.selectedPages.from}–{snapshot.coverage.selectedPages.to} 页，共 {snapshot.coverage.totalPages} 页</div>}
-        {snapshot.gaps.map((gap, index) => <div key={index} style={{ fontSize: 12, color: '#92400e' }}>{gap.message}</div>)}
+        {snapshot.gaps.map((gap, index) => <div key={index} style={{ color: 'var(--apricot)' }}>{gap.message}</div>)}
         </div>
       </details>
     })}</div>

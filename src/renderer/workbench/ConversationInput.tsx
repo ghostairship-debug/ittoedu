@@ -1,5 +1,5 @@
 import { DismissibleError } from '../ui/DismissibleError'
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { AtSign, CircleAlert, FileText, Folder, MessageCircleQuestion, Paperclip, SlidersHorizontal, Shield, Plus, Sparkles, ChevronLeft } from 'lucide-react'
 import type { SkillCatalogEntry } from '../../shared/workbench/skillCatalogDesktop'
@@ -34,14 +34,34 @@ export function ConversationInput(props: Props) {
   const [skills, setSkills] = useState<readonly SkillCatalogEntry[]>([]), [warnings, setWarnings] = useState<readonly string[]>([])
   const [workspaceId, setWorkspaceId] = useState(''), [directories, setDirectories] = useState<Directory[]>([]), [entries, setEntries] = useState<WorkspaceEntry[]>([])
   const [cursor, setCursor] = useState<string | undefined>()
-  const [position, setPosition] = useState({ left: 8, bottom: 8, width: 320 })
+  const [position, setPosition] = useState<CSSProperties>()
   const popup = useRef<HTMLDivElement>(null), live = useRef(true), composing = useRef(false), generation = useRef(0)
   const menuId = useId()
   useEffect(() => { live.current = true; return () => { live.current = false; generation.current++ } }, [])
-  const place = () => {
-    const rect = props.inputRef.current?.getBoundingClientRect()
-    if (rect) { const width = Math.min(360, Math.max(240, rect.width), window.innerWidth - 16); setPosition({ width, left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)), bottom: Math.max(8, window.innerHeight - rect.top + 6) }) }
-  }
+  const pickerOpen = Boolean(trigger)
+  useLayoutEffect(() => {
+    const input = props.inputRef.current
+    if (!pickerOpen || !input) return
+    const composer = input.closest('.execution-assistant__composer') ?? input
+    const place = () => {
+      const rect = input.getBoundingClientRect()
+      const width = Math.min(360, Math.max(240, rect.width), window.innerWidth - 16)
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))
+      // The home composer can sit halfway down the window. Leave its toolbar
+      // accessible when the list fits better underneath.
+      const bottom = window.innerHeight - rect.top + 6, top = composer.getBoundingClientRect().bottom + 6
+      const above = window.innerHeight - bottom - 8, below = window.innerHeight - top - 8
+      const height = Math.min(300, window.innerHeight * .42)
+      setPosition(above >= Math.min(height, below)
+        ? { width, left, bottom, maxHeight: Math.min(height, above) }
+        : { width, left, top, maxHeight: Math.min(height, below) })
+    }
+    place()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(place)
+    observer.observe(composer)
+    return () => observer.disconnect()
+  }, [pickerOpen, props.inputRef])
   const loadDirectory = async (id: string, trail: Directory[], selectedWorkspace = workspaceId, pageCursor?: string) => {
     const service = window.desktopAPI?.workspaceFiles
     if (!service) throw new Error('工作空间文件服务不可用')
@@ -55,26 +75,31 @@ export function ConversationInput(props: Props) {
     finally { if (live.current && token === generation.current) setLoading(false) }
   }
   const refresh = async (kind: '/' | '@') => {
-    if (kind === '/') {
-      const service = window.desktopAPI?.skillCatalog
-      if (!service) { setError('Skill目录服务不可用；常用操作仍可使用。'); return }
-      const token = ++generation.current; setLoading(true); setError('')
-      try { const view = await service({ workspaceDirectory: props.workspaceDirectory }); if (live.current && token === generation.current) { setSkills(view.entries); setWarnings(view.warnings) } }
-      catch (failure) { if (live.current && token === generation.current) setError(failure instanceof Error ? failure.message : 'Skill目录未能读取') }
-      finally { if (live.current && token === generation.current) setLoading(false) }
-    } else {
-      setEntries([]); setDirectories([]); setCursor(undefined); setError('')
-      if (props.allowAttachments === false) return
-      if (!props.workspaceDirectory) return
-      if (!window.desktopAPI?.workspaceFiles) { setError('暂时无法读取工作空间文件。'); return }
-      const token = ++generation.current
-      try { const root = await window.desktopAPI.workspaceFiles({ type: 'root', directory: props.workspaceDirectory }); if (live.current && token === generation.current) await loadDirectory(root.rootEntryId, [{ id: root.rootEntryId, name: '工作空间' }], root.workspaceId) }
-      catch (failure) { if (live.current && token === generation.current) setError(failure instanceof Error ? failure.message : '工作空间未能读取') }
+    const token = ++generation.current
+    setLoading(true); setError('')
+    try {
+      if (kind === '/') {
+        setSkills([]); setWarnings([])
+        const service = window.desktopAPI?.skillCatalog
+        if (!service) { setError('Skill目录服务不可用；常用操作仍可使用。'); return }
+        const view = await service({ workspaceDirectory: props.workspaceDirectory })
+        if (live.current && token === generation.current) { setSkills(view.entries); setWarnings(view.warnings) }
+      } else {
+        setEntries([]); setDirectories([]); setCursor(undefined)
+        if (props.allowAttachments === false || !props.workspaceDirectory) return
+        if (!window.desktopAPI?.workspaceFiles) { setError('暂时无法读取工作空间文件。'); return }
+        const root = await window.desktopAPI.workspaceFiles({ type: 'root', directory: props.workspaceDirectory })
+        if (live.current && token === generation.current) await loadDirectory(root.rootEntryId, [{ id: root.rootEntryId, name: '工作空间' }], root.workspaceId)
+      }
+    } catch (failure) {
+      if (live.current && token === generation.current) setError(failure instanceof Error ? failure.message : kind === '/' ? 'Skill目录未能读取' : '工作空间未能读取')
+    } finally {
+      if (live.current && token === generation.current) setLoading(false)
     }
   }
   useEffect(() => {
     if (!trigger) return
-    place(); setActive(0); void refresh(trigger.kind)
+    setActive(0); void refresh(trigger.kind)
     // A query filters already loaded metadata; it does not re-scan on every keystroke.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     return () => { generation.current++ }
@@ -86,7 +111,8 @@ export function ConversationInput(props: Props) {
     const close = () => setTrigger(null)
     document.addEventListener('pointerdown', dismiss); window.addEventListener('resize', close)
     return () => { document.removeEventListener('pointerdown', dismiss); window.removeEventListener('resize', close) }
-  }, [Boolean(trigger), props.inputRef])
+  }, [pickerOpen, props.inputRef])
+  const closePicker = () => { setTrigger(null); props.inputRef.current?.focus({ preventScroll: true }) }
   const consume = (insertion = '', restoreFocus = true) => {
     if (!trigger) return
     const next = replaceComposerTrigger(props.value, trigger, insertion)
@@ -176,8 +202,11 @@ export function ConversationInput(props: Props) {
         const caret = input.selectionStart
         setTrigger({ kind: '@', query: '', from: caret, to: caret })
       }}><AtSign size={16} /></button>
-    {trigger && createPortal(<div ref={popup} className="execution-assistant__command-menu" style={position}>
-      <header><strong>{trigger.kind === '/' ? 'Skill与常用操作' : '引用工作空间内容'}</strong><button type="button" aria-label="关闭候选" onClick={() => { setTrigger(null); props.inputRef.current?.focus() }}>×</button></header>
+    {trigger && createPortal(<div ref={popup} className="execution-assistant__command-menu" style={position} onKeyDown={event => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
+      event.preventDefault(); event.stopPropagation(); closePicker()
+    }}>
+      <header><strong>{trigger.kind === '/' ? 'Skill与常用操作' : '引用工作空间内容'}</strong><button type="button" aria-label="关闭候选" onClick={closePicker}>×</button></header>
       {trigger.kind === '@' && directories.length > 1 && <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => { const trail = directories.slice(0, -1); setActive(0); void loadDirectory(trail.at(-1)!.id, trail) }}><ChevronLeft size={14} />返回上一级 · {directories.at(-1)?.name}</button>}
       {loading && <p role="status">正在读取…</p>}
       {error && <div onMouseDown={event => event.preventDefault()}>
