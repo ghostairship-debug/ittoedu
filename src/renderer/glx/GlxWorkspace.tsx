@@ -1,6 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { directPlacementCount } from '../../core/v2/glxSourceUsage'
-import { ArrowLeft, ArrowRight, Check, FilePlus2, FileUp, GitFork, ImagePlus, Link2, PanelBottom, PanelRight, Play, Redo2, Save, Search, Send, SquarePen, Undo2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, FilePlus2, FileUp, GitFork, ImagePlus, Link2, PanelBottom, PanelRight, Play, Redo2, RotateCcw, Save, Search, Send, SquarePen, Undo2 } from 'lucide-react'
 import { DismissibleError } from '../ui/DismissibleError'
 import { modelToProjectData } from '../../core/v2/glxDocumentModel'
 import { applyDocumentModelUpdate } from '../../core/documents/documentStateEffects'
@@ -24,6 +24,7 @@ import { GlxExternal } from './GlxExternal'
 import { useGlxPresenter } from './GlxPresenter'
 import { GlxDeliveryDialog } from './GlxDeliveryDialog'
 import { GlxInspector, type GlxInspectorHandle } from './GlxInspector'
+import { useGlxInspectorLayout } from './useGlxInspectorLayout'
 import { GlxImageEditor } from './GlxImageEditor'
 import { GlxOfficeEditor } from './GlxOfficeEditor'
 import { GlxBitmapEditor } from './GlxBitmapEditor'
@@ -182,7 +183,6 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const inlineEditor = useRef<{flush(): Promise<boolean>} | null>(null)
   const [rail, setRail] = useState(true)
   const [innerView, updateInnerView] = useState(0)
-  const [inspector, setInspector] = useState(() => window.innerWidth >= 1080)
   const [panelWidth, resizePanel] = useState(268)
   const [dialog, setDialog] = useState<'deliver' | 'offline' | 'bindings' | 'materials' | 'external' | 'transfer' | GlxSourcePlacement>()
   const [initialTransfer, setInitialTransfer] = useState<GlxClipboardSource>()
@@ -247,6 +247,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const editor = useRef<{flush(): Promise<boolean>; openSource?(path: string, range?: SourceRange): boolean
     activePath?(): string; drafts?(): Record<string, string>}>(null)
   const root = useRef<HTMLDivElement>(null)
+  const { compact, inspector, setInspector } = useGlxInspectorLayout(root, !!pageId)
   const listeners = useRef(new Set<() => void>())
   const pending = useRef(new Set<Promise<unknown>>())
   const dirtyCallback = useRef(onDirtyChange)
@@ -441,7 +442,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       catch (e) { report(e); return false }
     },
     preserveDraft: () => drain(), preserveAndClose: () => drain(),
-  }), [openGlxSearch, insertGlx, session, save, failedSaveAs, api, drain, documentId, report, current, selected, selectedPages, focus, picked])
+  }), [openGlxSearch, insertGlx, session, save, failedSaveAs, api, drain, documentId, report, current, selected, selectedPages, focus, picked, setInspector])
   // The paused page keeps its live iframe while the author visits another page.
   // Restore the matching overlay, without replaying any authored interaction.
   const heldScene = useCallback((id: string) => !preview && paused?.pageId === id ? paused.stateId : undefined,
@@ -653,7 +654,11 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     onAsk: item => ask(item.blockId ? [item.blockId] : [], item.hint || item.hit.text?.trim().slice(0, 90) || (item.hit.imageIndex !== undefined ? `${item.path} · 图片 ${item.hit.imageIndex + 1}` : item.path),
       root.current?.querySelector<HTMLElement>('.glx-inline-outline')?.getBoundingClientRect(), { picked: item, stateId }),
     onBehavior: (item, mode) => { setBehaviorMode(mode); setPicked({ ...item, hit: { ...item.hit } }); select(item.blockId ? [item.blockId] : []) },
-    onSelectWhole: item => { setPicked(undefined); select(item.blockId ? [item.blockId] : []) },
+    onSelectWhole: item => {
+      setPicked(undefined)
+      select(item.blockId ? [item.blockId] : [])
+      if (compact && item.blockId) setInspector(true)
+    },
     onError: setError, onHit: value => {
       setBehaviorMode(undefined)
       if (!inputOwners.current.has('behavior')) setPicked(value)
@@ -851,6 +856,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         setBehaviorMode(undefined); inline.clearSelection(); setPicked(undefined); setSelectedPages([])
         officePoint.record(value, point)
         select(value)
+        if (compact && value.length && !preview) setInspector(true)
       }
       if (inputOwners.current.has('behavior')) afterInputs(choose)
       else choose()
@@ -948,9 +954,10 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const originalControls = { onClose: closeEditor, onDirtyChange: setEditing, onSave: () => save(failedSaveAs),
     canUndo: snapshot.undoDepth > 0, canRedo: snapshot.redoDepth > 0,
     onUndo: () => history('undo', true), onRedo: () => history('redo', true) }
+  const editCurrent = <button disabled={blocked} onClick={() => onOpen(page.path, undefined, null)}><SquarePen />编辑本页</button>
   return <GlxAiDocument.Provider value={active && !suspended ? documentId : undefined}>
   <div className="glx-workspace" data-flow={!!map} ref={root} data-preview={preview} data-inspector={inspector} data-active={active} inert={suspended || undefined}
-    data-document-id={snapshot.documentId} data-revision={snapshot.revision} data-active-page={pageId} data-page-index={index}
+    data-compact={compact} data-document-id={snapshot.documentId} data-revision={snapshot.revision} data-active-page={pageId} data-page-index={index}
     data-state-id={stateId} data-original={!!focus && !snapshot.humanEditingBlocked}>
     {sharedSource.prompt}
     <header className="glx-actions">
@@ -962,7 +969,10 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         <button onClick={find} title="查找与替换 · Ctrl+K"><Search />查找</button>
         <button disabled={snapshot.saving} title={(retryLabel ?? saveLabel) + ' · Ctrl+S'} onClick={() => void save(failedSaveAs)}><Save />{retryLabel ?? (editing ? '应用并保存' : snapshot.dirty ? '保存' : '已保存')}</button>
       </> : !preview ? <>
-        <div className="glx-commands">
+        {compact && !map && editCurrent}
+        <div className="glx-commands" onWheel={event => {
+          if (!event.ctrlKey && !event.deltaX) event.currentTarget.scrollLeft += event.deltaY
+        }}>
         {!map && <button title="页面与章节" aria-pressed={rail} onClick={() => setRail(!rail)}><PanelBottom /></button>}
         <button title="撤销" disabled={blocked || !snapshot.undoDepth} onClick={() => void history('undo').catch(report)}><Undo2 /></button>
         <button title="重做" disabled={blocked || !snapshot.redoDepth} onClick={() => void history('redo').catch(report)}><Redo2 /></button>
@@ -984,7 +994,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         <button className="glx-condense" title="插图" disabled={blocked} onClick={() => afterInputs(images.choose)}><ImagePlus />插图</button>
         <button className="glx-condense" disabled={blocked} title="放入 Office、网页、图片、音视频或为选中媒体添加字幕" onClick={() => afterInputs(() => void insert('insert').catch(report))}><FileUp />插入原件</button>
         <button className="glx-condense" disabled={blocked} title="导入网页为新页，自动拆分独立页面。保留连续排版可选「插入 → 整份网页」" onClick={() => afterInputs(() => void insert('import').catch(report))}><FilePlus2 />导入网页</button>
-        <button disabled={blocked} onClick={() => onOpen(page.path, undefined, null)}><SquarePen />编辑本页</button>
+        {!compact && editCurrent}
         <button className="glx-condense" title="数据联动" disabled={blocked} onClick={() => {
           if (!hit) return openBindings(officePoint.seed(project, placementId, activeHolder()))
           const seed = bindingAtPoint(project, hit.path, hit.hit)
@@ -1006,20 +1016,21 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         {map ? <button onClick={() => tryFrom(map.pageId)}><Play />从此页试运行</button> : <>
         <button title={pausedPage ? '继续 · ' + pausedPage.title : '试运行'} onClick={() => startRun()}><Play />{pausedPage ? '继续运行' : '试运行'}</button>
         {pausedPage && <button onClick={() => startRun(true)}>{pausedPage.id === page.id ? '重新运行' : '从本页试运行'}</button>}
-        {(page.id !== entryPage(project).id || pausedPage) && <button onClick={() => tryFrom(entryPage(project).id)}>从头试运行</button>}
+        {(page.id !== entryPage(project).id || pausedPage) && <button className="glx-restart" title="从头试运行" aria-label="从头试运行"
+          onClick={() => tryFrom(entryPage(project).id)}>{compact && <RotateCcw />}从头试运行</button>}
         </>}
         <button className="glx-primary" title="交付作品、提取原件与嵌入 Office 外链" onClick={() => afterInputs(() => void glx({ type: 'protection', ...scopeOf(latest.current!.snapshot) })
           .then(value => { setLocked(value); setDialog('deliver') }).catch(report))}><Send />交付</button>
         {!map && <button title="原件与镜头" aria-pressed={inspector} onClick={() => inspector ? afterInputs(() => setInspector(false)) : setInspector(true)}><PanelRight /></button>}
       </> : <>
         {presenter.remote}
-        {presenter.controls ?? <><button disabled={!previous} onClick={() => turnPage(previous.id,-1)}><ArrowLeft />上一页</button>
-        <span className="glx-count">{index + 1} / {pages.length}　{page.title}</span>
-        <button disabled={!next} onClick={() => turnPage(next.id,1)}>下一页<ArrowRight /></button>
+        {presenter.controls ?? <><button className="glx-turn" title="上一页" aria-label="上一页" disabled={!previous} onClick={() => turnPage(previous.id,-1)}><ArrowLeft />上一页</button>
+        <span className="glx-count" title={page.title}><span>{index + 1} / {pages.length}</span><span>{page.title}</span></span>
+        <button className="glx-turn" title="下一页" aria-label="下一页" disabled={!next} onClick={() => turnPage(next.id,1)}>下一页<ArrowRight /></button>
         {page.nextPageId && <button onClick={() => turnPage(page.nextPageId!)}>固定跳转</button>}</>}
         <span className="glx-spacer" />
         {trial.feedback && <span className="glx-trial-feedback" role="status" title={trial.feedback}>{trial.feedback}</span>}
-        {!presenter.controls && <button onClick={() => startRun(true)}><Play />重新运行</button>}
+        {!presenter.controls && <button className="glx-replay" title="重新运行" aria-label="重新运行" onClick={() => startRun(true)}><Play />重新运行</button>}
         <button className="glx-primary" onClick={pauseRun}><Check />返回编辑</button>
       </>}
     </header>

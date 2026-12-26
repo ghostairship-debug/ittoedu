@@ -163,7 +163,8 @@
 .glx-page-contents nav button[aria-current=page] { color: var(--accent); }
 .glx-page-contents nav .glx-rail-text { overflow: hidden; text-overflow: ellipsis; }
 @container (max-width: 750px) {
-  .glx-page-rail[data-view=strip] .glx-rail-card { width: 132px; }
-  .glx-page-rail[data-view=strip] .glx-rail-tree { gap: 6px; }
+  .glx-page-rail[data-view=strip] { flex-basis: 74px; padding: 3px 6px; gap: 5px; }
+  .glx-page-rail[data-view=strip] .glx-rail-card { width: 132px; height: 54px; }
+  .glx-page-rail[data-view=strip] .glx-rail-tree { gap: 6px; padding: 2px; }
 }
 @media(pointer:coarse) { .glx-rail-card>button:last-child { opacity: 1; } }
