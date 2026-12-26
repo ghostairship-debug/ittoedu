@@ -5112,6 +5112,7 @@ export class ExecutionEngine {
       await this.event(record, 'run-state', 'run.state', { status: 'running', phase: 'tool', requestId: tool.requestId, label: timelineToolLabel(tool.call.name) })
       await this.event(record, tool.callId, 'tool', { toolName: tool.call.name, label: timelineToolLabel(tool.call.name), status: 'running' }, 'append')
     }
+    let stoppedAtApproval = false
     if (tool.state !== 'returned') {
       const known = precomputed ?? (tool.call.name === 'artifact.save' && this.options.artifacts
         ? await this.options.artifacts.lookup(this.options.gateway.operationIdentity(record.runId, tool.callId))
@@ -5200,7 +5201,10 @@ export class ExecutionEngine {
           message: imageRequest(tool.call) ? '你拒绝了这次图片请求，未发送。'
             : python ? '你拒绝了本次本机 Python 运行，未执行。' : local ? '你拒绝了这次本地命令，未执行。'
             : browserWrite ? '你拒绝了这次浏览器操作，未执行。' : '你拒绝了这次修改，文件没有改变' }
-        else if (decision === 'stopped' || active.stopped) tool.result = { kind: 'error', code: 'run-stopped', message: '运行已停止' }
+        else if (decision === 'stopped' || active.stopped) {
+          stoppedAtApproval = decision === 'stopped'
+          tool.result = { kind: 'error', code: 'run-stopped', message: '运行已停止' }
+        }
         else if (browserApprovalError) tool.result = { kind: 'error', code: 'browser-approval-failed', message: browserApprovalError }
         else {
           if ((decision === 'allow' || decision === 'allow-all') && (reason || active.approveAll)) {
@@ -5718,7 +5722,8 @@ export class ExecutionEngine {
     const root = record.input.workspaceRoot
     const targetLabel = savedPath && root && isInsideRoot(root, savedPath)
       ? safeDetailString(path.relative(root, savedPath).replace(/\\/g, '/')) : undefined
-    await this.event(record, tool.callId, 'tool', { toolName: visibleToolName, label: timelineToolLabel(visibleToolName), status: serviceOutcome?.status
+    await this.event(record, tool.callId, 'tool', { toolName: visibleToolName, label: timelineToolLabel(visibleToolName),
+      status: stoppedAtApproval ? 'not-started' : serviceOutcome?.status
       ?? (tool.result?.kind === 'document-operation' ? 'returned' : imageReady ? 'ready' : success ? 'completed' : 'failed'),
       text: safeDetailString(publicResult?.kind === 'error' ? publicResult.message : serviceOutcome?.message
         ?? (imageReady ? knownApplication(tool.call.name, tool.result) ? '图片已生成并正式应用到文档' : '图片已生成，尚未应用到文档'
@@ -5732,7 +5737,7 @@ export class ExecutionEngine {
       ...(targetLabel ? { targetLabel } : {}),
       ...(saved ? { saveStatus: formalSave && !currentSave(formalSave) && !savedSelection(tool) ? 'failed' : 'saved', ...(formalSave ? { documentId: formalSave.documentId, revision: formalSave.savedRevision } : {}), ...(typeof fileReceipt?.path === 'string'
         ? { documentName: fileReceipt.path.replace(/\\/g, '/').split('/').at(-1) } : {}) } : {}),
-      ...(publicResult?.kind === 'error' ? { error: safeDetailString(publicResult.message) } : serviceOutcome ? { error: safeDetailString(serviceOutcome.message) } : {}),
+      ...(!stoppedAtApproval && publicResult?.kind === 'error' ? { error: safeDetailString(publicResult.message) } : serviceOutcome ? { error: safeDetailString(serviceOutcome.message) } : {}),
       ...(visibleToolName === 'compute.run' && serviceOutcome?.status === 'pending' ? { label: '计算任务已提交', error: undefined } : {}),
       ...(jobRead(tool.call) === 'wait' && serviceOutcome?.status === 'failed' ? failedComputeDisplay(publicResult, serviceOutcome.message) : {}),
       ...applicationEventFacts(tool.call.name, tool.result) })

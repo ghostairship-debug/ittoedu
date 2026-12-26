@@ -95,7 +95,7 @@ const titles: Record<ExecutionItem['type'], string> = {
 const statusLabel = (status?: string) => ({
   queued: '等待中', running: '进行中', stopping: '正在停止', stopped: '已停止', partial: '部分完成', completed: '已完成',
   failed: '失败', interrupted: '已中断', pending: '等待中', executing: '执行中', returned: '已返回', committed: '已提交', rejected: '已拒绝',
-  preparing: '准备中', ready: '已生成', unapplied: '未应用', unknown: '结果未知',
+  preparing: '准备中', ready: '已生成', unapplied: '未应用', unknown: '结果未知', 'not-started': '未执行',
   waiting: '等待你选择', answered: '已回答', cancelled: '未回答', approval: '等待你批准', approved: '已允许', denied: '已拒绝',
   saved: '已保存', written: '已写入', generated: '已生成',
 }[status ?? ''] ?? status ?? '')

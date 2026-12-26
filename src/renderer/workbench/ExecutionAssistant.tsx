@@ -2075,6 +2075,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
 
   const stop = async (pauseFollowing = false) => {
     if (!api || !run || !['queued', 'running', 'stopping'].includes(run.status)) return
+    composerRef.current?.focus({ preventScroll: true })
     setBusy(true); setError('')
     try {
       if (pauseFollowing && active) await api.pauseQueue({ workspaceId, conversationId: active.conversationId, reason: 'user', onlyIfPending: true })

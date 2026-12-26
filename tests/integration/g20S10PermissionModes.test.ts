@@ -114,6 +114,9 @@ describe('S10-T07 permission levels', () => {
     const pending = await h.nextApproval()
     const stopped = await h.engine.stop(run.runId)
     expect(stopped).toMatchObject({ status: 'stopped', tools: [{ callId: pending.itemId, result: { kind: 'error', code: 'run-stopped' } }] })
+    const receipt = h.events.filter(event => event.type === 'tool' && event.itemId === pending.itemId).at(-1)
+    expect(receipt?.data.status).toBe('not-started')
+    expect(receipt?.data.error).toBeUndefined()
     expect(h.source(h.inside.documentId)).toBe('内部 OLD 文本')
   })
 
