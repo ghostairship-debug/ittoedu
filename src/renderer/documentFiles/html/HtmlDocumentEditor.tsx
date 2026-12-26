@@ -2,7 +2,7 @@ import { DismissibleError } from '../../ui/DismissibleError'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { htmlPreviewBindingVersion, type HtmlDevelopmentStatus, type HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
-import { PlainTextDocumentEditor, type PlainTextDocumentEditorHandle } from '../PlainTextDocumentEditor'
+import { PlainTextDocumentEditor, type PlainTextDocumentEditorHandle, type PlainTextSourceRange } from '../PlainTextDocumentEditor'
 import { HtmlPreviewPane } from './HtmlPreviewPane'
 import { useHtmlDevelopmentService } from './HtmlDevelopmentService'
 import { useHtmlPortableExport } from './HtmlPortableExport'
@@ -15,6 +15,8 @@ import { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 import type { DocumentHostAPI } from '../../../shared/workbench/desktop'
 import { HtmlTextDraftRecovery } from './htmlTextDraftRecovery'
 import { ListVideo } from 'lucide-react'
+
+type EditorTarget = HtmlEditingTarget & { backward?: boolean }
 
 export interface HtmlDocumentEditorProps {
   tabId: string
@@ -83,9 +85,9 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
   const programInput = useRef<(() => Promise<boolean>) | null>(null)
   const composing = useRef(false)
   const latestRevision = useRef(committed.revision); latestRevision.current = committed.revision
-  const [target, setTarget] = useState<HtmlEditingTarget | null>(null)
-  const pendingSourceRange = useRef<{ text: string; address: NonNullable<HtmlEditingTarget['source']> } | null>(null)
-  const selectTarget = (value: HtmlEditingTarget | null) => {
+  const [target, setTarget] = useState<EditorTarget | null>(null)
+  const pendingSourceRange = useRef<{ text: string; target: EditorTarget } | null>(null)
+  const selectTarget = (value: EditorTarget | null) => {
     pendingSourceRange.current = null
     setTarget(value)
     onTargetSource?.(value?.source && source === committedSource && value.revision === committed.revision
@@ -93,20 +95,21 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
   }
   // CodeMirror reports the new caret in the same update as onDraft, before
   // the document session publishes that revision. Never use it on older text.
-  const selectSourceRange = (range: HtmlSourceSelection | null) => {
+  const selectSourceRange = (range: PlainTextSourceRange | null) => {
     const text = sourceEditor.current?.flush().source
     if (!range || text === undefined) return selectTarget(null)
-    const address = { kind: 'text' as const, from: range.from, to: range.to }
-    if (text === source && source === committedSource) return selectTarget({ revision: range.revision, source: address })
+    const next: EditorTarget = { revision: range.revision, backward: range.backward,
+      source: { kind: 'text', from: range.from, to: range.to } }
+    if (text === source && source === committedSource) return selectTarget(next)
     selectTarget(null)
-    pendingSourceRange.current = { text, address }
+    pendingSourceRange.current = { text, target: next }
   }
   useEffect(() => { selectTarget(null) }, [committed.documentId, committed.epoch])
   useEffect(() => {
     const pending = pendingSourceRange.current
     if (!pending) return
     if (pending.text !== source) pendingSourceRange.current = null
-    else if (source === committedSource) selectTarget({ revision: committed.revision, source: pending.address })
+    else if (source === committedSource) selectTarget({ ...pending.target, revision: committed.revision })
   }, [source, committedSource, committed.revision])
   const textDrafts = useMemo(() => new HtmlTextDrafts(), [committed.documentId, committed.epoch])
   const inputOwner = useRef({ documentId: committed.documentId, epoch: committed.epoch, drafts: textDrafts })
@@ -127,7 +130,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     ? target.source ?? htmlTargetNode(target, analysis.nodes, committed.revision)?.address : undefined, [mode, source, committedSource, target, analysis, committed.revision])
   useEffect(() => {
     if (mode === 'source' && active && sourceAddress) sourceEditor.current?.revealRange({
-      revision: committed.revision, from: sourceAddress.from, to: sourceAddress.to,
+      revision: committed.revision, from: sourceAddress.from, to: sourceAddress.to, backward: target?.backward,
     })
   }, [mode, active, committed.revision, analysis])
   useEffect(() => { if (source !== committedSource && target) selectTarget(null) }, [source, committedSource, target])
@@ -367,7 +370,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     {mode === 'source' && <div className="html-document-editor__source">
       {target?.authorKey && !sourceAddress && <p role="status">当前作者字段在这版源码中没有唯一的静态位置；可继续修改实现源码。</p>}
       <PlainTextDocumentEditor snapshot={committed} documentEpoch={committed.epoch} documentId={committed.documentId} active={active} ref={sourceEditor} source={source} revision={revision} onDraft={onDraft} onUndo={onUndo} onRedo={onRedo}
-        onSelectionRange={selectSourceRange} />
+        focusOnMount={!sourceAddress} onSelectionRange={selectSourceRange} />
     </div>}
   </div>
 })

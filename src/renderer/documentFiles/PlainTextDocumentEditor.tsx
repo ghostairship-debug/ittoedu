@@ -16,10 +16,12 @@ import { applyEditorChanges, editorText, sourceOffset, editorOffset } from './pl
 import { loadSourceLanguage } from './sourceLanguage'
 import { sourceNavigation } from './sourceNavigation'
 
+export type PlainTextSourceRange = { revision: number; from: number; to: number; backward?: boolean }
+
 export interface PlainTextDocumentEditorHandle {
   flush(): { ready: boolean; source: string }
   clearSelection(): void
-  revealRange(target: { revision: number; from: number; to: number }): boolean
+  revealRange(target: PlainTextSourceRange): boolean
 }
 export interface PlainTextDocumentEditorProps {
   filename?: string
@@ -27,12 +29,13 @@ export interface PlainTextDocumentEditorProps {
   documentEpoch?: string
   snapshot?: DocumentSnapshot
   active?: boolean
+  focusOnMount?: boolean
   source: string
   revision: number
   onDraft(source: string): void
   onUndo(): void
   onRedo(): void
-  onSelectionRange?(range: { revision: number; from: number; to: number } | null): void
+  onSelectionRange?(range: PlainTextSourceRange | null): void
 }
 
 function rangeRect(editor: EditorView | null, source: string, range: { from: number; to: number }) {
@@ -64,8 +67,9 @@ export const PlainTextDocumentEditor = forwardRef<PlainTextDocumentEditorHandle,
       || target.from < 0 || target.to < target.from || target.to > draft.current.length) return false
     // Explicit source jumps need surrounding context. Scrolling just to the
     // lower edge can leave the selected value under the floating composer.
-    const anchor = editorOffset(draft.current, target.from), head = editorOffset(draft.current, target.to)
-    current.dispatch({ selection: { anchor, head }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) })
+    const from = editorOffset(draft.current, target.from), to = editorOffset(draft.current, target.to)
+    const selection = target.backward ? { anchor: to, head: from } : { anchor: from, head: to }
+    current.dispatch({ selection, effects: EditorView.scrollIntoView(from, { y: 'center' }) })
     current.focus()
     return true
   }, clearSelection: () => {
@@ -77,7 +81,7 @@ export const PlainTextDocumentEditor = forwardRef<PlainTextDocumentEditorHandle,
     const publishSelection = (editor: EditorView) => {
       const current = editor.state.selection.main, source = draft.current
       const from = sourceOffset(source, current.from), to = current.empty ? from : sourceOffset(source, current.to)
-      latest.current.onSelectionRange?.({ revision: latest.current.revision, from, to })
+      latest.current.onSelectionRange?.({ revision: latest.current.revision, from, to, ...(current.head < current.anchor && { backward: true }) })
       const target: DocumentContextSelection | null = from === to ? null : { mode: 'source', revision: String(latest.current.revision), source, selection: null, ranges: [{ from, to, before: source.slice(from, to) }], label: '所选文字' }
       setSelection(target)
       const id = latest.current.documentId
@@ -131,6 +135,7 @@ export const PlainTextDocumentEditor = forwardRef<PlainTextDocumentEditorHandle,
       }),
     ] }) })
     view.current = editor
+    if (props.focusOnMount && props.active !== false) editor.focus()
     return () => { editor.destroy(); if (view.current === editor) view.current = null; composing.current = false }
   }, [])
   useEffect(() => {
