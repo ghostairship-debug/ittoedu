@@ -3,6 +3,7 @@ import { Minus, Plus, Scan } from 'lucide-react'
 import './documentCanvas.css'
 
 type Size = { width: number; height: number }
+export type DocumentCanvasView = { zoom: number; x: number; y: number }
 const origin = { x: 0, y: 0 }
 
 /** Workspace pixels only. An iframe keeps its own CSS pixels and media keeps
@@ -68,11 +69,15 @@ export function useDocumentCanvas(page: Size | undefined, hand: boolean, busy = 
     setZoom(next)
   }
   const fitToWindow = () => { setZoom(1); setOffset(origin) }
+  const restoreView = (view: DocumentCanvasView) => {
+    setZoom(view.zoom)
+    setOffset({ x: view.x, y: view.y })
+  }
   const controls = <div className="document-canvas-zoom" role="group" aria-label="画布缩放" onMouseDown={event => event.preventDefault()}>
     <button type="button" aria-label="缩小画布" title="缩小画布" disabled={busy || zoom <= .25} onClick={() => zoomBy(.8)}><Minus size={15} /></button>
     <span>{Math.max(1, Math.round(scale * 100))}%</span>
     <button type="button" aria-label="放大画布" title="放大画布" disabled={busy || zoom >= 8} onClick={() => zoomBy(1.25)}><Plus size={15} /></button>
     <button type="button" aria-label="适应窗口" title="适应窗口并居中" disabled={busy} onClick={fitToWindow}><Scan size={16} /></button>
   </div>
-  return { viewport, controls, width, height, scale, left, top, fitToWindow }
+  return { viewport, controls, width, height, scale, left, top, fitToWindow, view: { zoom, ...offset }, restoreView }
 }

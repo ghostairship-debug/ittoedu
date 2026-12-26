@@ -10,7 +10,7 @@ import { editorShortcut } from '../../../shared/editorShortcuts'
 import { isEditorNativeHistoryEvent, isEditorTextInputEvent } from '../../editing/inputFocus'
 import { Hand, Redo2, RefreshCw, RotateCw, Undo2 } from 'lucide-react'
 import { FitRow } from '../../ui/FitRow'
-import { useDocumentCanvas } from '../DocumentCanvas'
+import { useDocumentCanvas, type DocumentCanvasView } from '../DocumentCanvas'
 import './mediaFileEditor.css'
 
 const GlbModelEditor = lazy(() => import('./GlbModelEditor'))
@@ -275,6 +275,26 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
   const pendingRect = points.length ? rectBetween(points[0]!, points.at(-1)!) : null
   const dimensions = content.kind === 'image' ? content : content.kind === 'pdf' ? content.pages[currentPage] : undefined
   const canvas = useDocumentCanvas(placement ?? dimensions, !imageTools.draw || disabled, activePointer !== null)
+  const cropViews = useRef(new WeakMap<MediaFileOperation, DocumentCanvasView>())
+  const displayedEdits = useRef(0)
+  useLayoutEffect(() => {
+    // A crop changes the fit scale. Only move the view once its preview has
+    // succeeded. The draft retains the same operation on undo and redo.
+    const count = state.operations.length
+    if (embedded || content.kind !== 'image' || !state.previewReady || count === displayedEdits.current) return
+    if (count > displayedEdits.current) {
+      const edit = state.operations.at(-1)
+      if (edit?.type === 'image.crop') {
+        cropViews.current.set(edit, canvas.view)
+        canvas.fitToWindow()
+      }
+    } else {
+      const undone = state.redo.at(-1)
+      const view = undone && cropViews.current.get(undone)
+      if (view) canvas.restoreView(view)
+    }
+    displayedEdits.current = count
+  }, [canvas, content.kind, embedded, state])
   function turnPage(delta: number) {
     const viewport = canvas.viewport.ref.current
     if (hasGesture() || viewport?.hasAttribute('data-dragging')) return
@@ -377,7 +397,7 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     </Suspense> : <div className="document-canvas media-file-editor__scroll" {...canvas.viewport}
       tabIndex={content.kind === 'pdf' ? 0 : -1}
       onPointerDownCapture={event => {
-        if (content.kind === 'pdf' && event.button === 0 && !(event.target as Element).closest('button, details'))
+        if ((content.kind === 'pdf' || !embedded && mode === 'crop') && event.button === 0 && !(event.target as Element).closest('button, details'))
           event.currentTarget.focus({ preventScroll: true })
       }}>
       <div ref={mediaPage} className="media-file-editor__page" style={{ width: canvas.width * canvas.scale, height: canvas.height * canvas.scale,
