@@ -208,7 +208,7 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
   const drawing = !!preview
   const put = (next: DesignDesk) => {
     if (!local) return
-    setDesk(next); setError(''); setStatus('正在保存…')
+    setDesk(next); setError(''); setExported(''); setStatus('正在保存…')
     const tick = ++saveTick.current
     void saveDesign(local.workspaceId, owner.current, next).then(() => {
       if (alive.current && tick === saveTick.current) { setSaveError(''); setStatus('已保存在本机') }
@@ -296,9 +296,12 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
     return newLayer('image', { name, image, width, height,
       x: (board.width - width) / 2 + index % 5 * board.width * .025, y: (board.height - height) / 2 + index % 5 * board.height * .025 })
   }
+  const beginFileAction = () => {
+    setBusy(true); setError(''); setExported('')
+  }
   const addImages = async (files: File[], replace?: string) => {
     if (!files.length || busy || gesture.current) return
-    setBusy(true)
+    beginFileAction()
     try {
       const entries: DesignLayer[] = [], cache = new Map(images)
       for (const [i, file] of files.entries()) {
@@ -378,7 +381,7 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
   }
   const importProject = async (file: File, preserveIds = false) => {
     if (busy || gesture.current) return
-    setBusy(true)
+    beginFileAction()
     try {
       const svg = /\.(zip|svg)$/i.test(file.name)
         ? (await import('./designSvg')).readDesignSvg(await drawingBytes(file)) : undefined
@@ -400,7 +403,7 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
     finally { setBusy(false) }
   }
   const exportSvg = async () => {
-    setBusy(true); setError(''); setExported('')
+    beginFileAction()
     try {
       const copy = embedded?.drawingCopy?.()
       const bytes = await (await import('./designSvg')).exportDesignSvg(board)
@@ -414,7 +417,7 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
   }
   const receiveSvg = async (file: File) => {
     if (busy || gesture.current || !embedded?.drawingCopy) return
-    setBusy(true); setError(''); setExported('')
+    beginFileAction()
     try {
       const base = waiting ? await drawingBytes(file) : await embedded.drawingCopy().base()
       if (!base) {
@@ -437,7 +440,7 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
     finally { setBusy(false) }
   }
   const exportProject = async () => {
-    setBusy(true); setError('')
+    beginFileAction()
     try {
       const bytes = await packDesign(board)
       const saved = await window.desktopAPI.exportBinary({ extension: 'json', bytes,
@@ -447,7 +450,7 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
     finally { setBusy(false) }
   }
   const exportPng = async () => {
-    setBusy(true); setError('')
+    beginFileAction()
     try {
       const blob = await designPng(board, images)
       const saved = await window.desktopAPI.exportBinary({ extension: 'png', suggestedName: blob.name,
