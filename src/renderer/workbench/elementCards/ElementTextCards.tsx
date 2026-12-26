@@ -66,8 +66,17 @@ export function cardPosition(card: ElementCardView, node: HTMLElement | null, re
     && rect.bottom > clip.top && rect.top < clip.bottom && rect.right > clip.left && rect.left < clip.right)
   if (!visible || !rect) return null
   const below = rect.bottom + 8
-  const top = below + height > viewportHeight - 8 && rect.top - height - 8 >= 8 ? rect.top - height - 8 : below
-  return { left: Math.max(8, Math.min(rect.left, viewportWidth - width - 8)), top: Math.max(8, Math.min(top, viewportHeight - height - 8)),
+  // Leave room for the result badge above the text. A short window can
+  // fit the card beside the selection even if neither vertical gap is tall enough.
+  const above = rect.top - height - 22
+  const fitsBelow = below + height <= viewportHeight - 8
+  let left = rect.left
+  if (!fitsBelow && above < 8) {
+    if (rect.left >= width + 16) left = rect.left - width - 8
+    else if (rect.right + width + 16 <= viewportWidth) left = rect.right + 8
+  }
+  const top = fitsBelow || above < 8 ? below : above
+  return { left: Math.max(8, Math.min(left, viewportWidth - width - 8)), top: Math.max(8, Math.min(top, viewportHeight - height - 8)),
     target: { left: Math.max(rect.left, clip.left), top: Math.max(rect.top, clip.top), width: Math.min(rect.right, clip.right) - Math.max(rect.left, clip.left), height: Math.min(rect.bottom, clip.bottom) - Math.max(rect.top, clip.top) } }
 }
 
