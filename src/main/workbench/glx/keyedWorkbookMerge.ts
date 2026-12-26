@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { WorkbookRunner } from '../../../core/office/linkage'
-import { trackWorkbookReferences } from '../../../core/v2/guolingLinkageTargets'
+import { trackWorkbookReferences } from '../../../core/v2/guolingWorkbookReferences'
 import type { ProjectData } from '../../../core/v2/guolingProject'
 import { cacheIssues, locateScheduleRecord } from '../../../core/v2/tableDrivenUpdate'
 import type { EmbeddedWorkbookResult } from '../../../shared/workbench/embeddedWorkbook'
