@@ -31,6 +31,19 @@ describe('current automatic context and independent pins', () => {
     const back = mergeAutomaticReferences(away, splitComposerReferences([{ ...reference('A'), canvasPoint: { ...point, x: 230 } }]))
     expect(back[0]?.canvasPoint).toEqual(point)
   })
+  it('labels the original position of a pinned multiline text range after unsaved edits shift it', () => {
+    const text = '青蓝🌊\r\n\r\n温度：  15℃'
+    const source = '上午\r\n' + text + '\r\n下午\r\n' + text
+    const from = source.lastIndexOf(text), to = source.length
+    const pin: ExecutionDocumentReference = { ...reference('root'), pinned: true, selection: [{ kind: 'markdown-range', from, to }] }
+    const snapshot: DocumentSnapshot = { documentId: pin.documentId, epoch: pin.epoch, revision: pin.revision,
+      model: { kind: 'text', source, resources: { assets: {}, components: {} } },
+      binding: { kind: 'untitled', suggestedName: '每日记录.txt' }, dirty: true, saving: false, recoverable: true, undoDepth: 1, redoDepth: 0 }
+    expect(documentReferenceLocation(pin, snapshot)).toBe(`文字「${text}」`)
+    const updated = { ...snapshot, revision: snapshot.revision + 1, model: { ...snapshot.model, source: '补记🐚。\r\n' + source } }
+    expect(documentReferenceLocation(pin, updated)).toBe(`选中时的位置 ${from + 1}–${to}`)
+    expect(documentReferenceLocation(pin)).toBe(`选中时的位置 ${from + 1}–${to}`)
+  })
   it('uses the displayed text without exposing a generated DOM key in pinned HTML labels', () => {
     expect(documentReferenceLocation({ ...reference('root'), selection: [{
       kind: 'html-author-field', field: 'text', authorKey: 'dom-generated',

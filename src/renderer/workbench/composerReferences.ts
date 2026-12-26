@@ -206,7 +206,8 @@ export function documentReferenceLocation(reference: ExecutionDocumentReference,
     }
     if (target.kind === 'markdown-range') {
       const excerpt = textSource?.slice(target.from, Math.min(target.to, target.from + 56)).trim()
-      return excerpt ? `文字「${excerpt}${target.to - target.from > 56 ? '…' : ''}」` : `文字位置 ${target.from + 1}–${target.to}`
+      if (excerpt) return `文字「${excerpt}${target.to - target.from > 56 ? '…' : ''}」`
+      return `${textSource === undefined ? '选中时的位置' : '文字位置'} ${target.from + 1}–${target.to}`
     }
     if (target.kind === 'html-author-field') {
       const { binding, scope } = target.record
