@@ -198,6 +198,39 @@ function pickedRegion(number: number, page: number) {
       viewport: { width: 240, height: 140 }, crop: { x: 3, y: 6, width: 80, height: 50 }, candidates: [] } })
 }
 
+it('offers model setup once on an unsent card, keeping its draft until the user sends again', async () => {
+  const f = executionFixture(), api = settings(), previous = window.desktopAPI
+  vi.mocked(api.read).mockResolvedValueOnce({ ...await api.read(), connections: [] })
+  const setup = vi.fn()
+  window.desktopAPI = { execution: f.execution, executionSettings: api } as unknown as typeof previous
+  elementCards.setWorkspace('workspace')
+  elementCards.openModelSettings = setup
+  const key = elementCards.ensure({ documentId: 'doc', target: target('a'), label: '标题' })
+  try {
+    elementCards.reveal(key)
+    render(<ElementAiCard cardKey={key} onClose={vi.fn()} capture={() => Promise.resolve(capture('a'))} />)
+    const input = screen.getByRole('textbox', { name: 'AI 修改要求' })
+    fireEvent.change(input, { target: { value: '保留字体，只改标题' } })
+    const send = screen.getByRole('button', { name: '发送' })
+    fireEvent.click(send)
+    const connect = await screen.findByRole('button', { name: '打开模型设置' })
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(elementCards.view(key)).toMatchObject({ busy: false, entries: [] })
+    fireEvent.click(connect)
+    expect(setup).toHaveBeenCalledOnce()
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('保留字体，只改标题')
+    expect(f.api.createConversation).not.toHaveBeenCalled()
+    expect(f.api.send).not.toHaveBeenCalled()
+    fireEvent.click(send)
+    await waitFor(() => expect(f.api.send).toHaveBeenCalledOnce())
+  } finally {
+    elementCards.openModelSettings = undefined
+    act(() => { elementCards.forgetDocument('doc'); elementCards.setWorkspace(null) })
+    window.desktopAPI = previous
+  }
+})
+
 it('persists a late screenshot for an already folded GLX card while a different draft is saving', async () => {
   const f = executionFixture(), cards = new ElementCardController({ execution: () => f.execution, settings })
   cards.setWorkspace('workspace')

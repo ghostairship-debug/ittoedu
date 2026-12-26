@@ -1228,6 +1228,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   // Element AI cards (M15) belong to this space and use the permission level shown here.
   useEffect(() => { elementCards.setWorkspace(workspaceId || null); return () => elementCards.setWorkspace(null) }, [workspaceId])
   useEffect(() => { elementCards.setPermission(permission) }, [permission])
+  useEffect(() => {
+    if (!settingsAPI) return
+    elementCards.openModelSettings = () => { setSettingsEntry('default'); setSettingsOpen(true) }
+    return () => { elementCards.openModelSettings = undefined }
+  }, [settingsAPI])
   const choosePermission = (value: ExecutionPermissionMode) => {
     if (bridge) {
       if (nativeReadOnly) return

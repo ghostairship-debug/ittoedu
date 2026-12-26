@@ -6,7 +6,7 @@ import type { ExecutionSelectionTarget } from '../../../shared/workbench/executi
 import { ExecutionApprovalCard } from '../ExecutionApprovalCard'
 import { ExecutionQuestionCard } from '../ExecutionQuestionCard'
 import type { SelectionCapture } from '../SelectionContextController'
-import { elementCardKey, elementCards, keptCurrentText, useElementCard, type ElementCardEntry, type ElementCardEntryState } from './elementCardController'
+import { CardModelRequired, elementCardKey, elementCards, keptCurrentText, useElementCard, type ElementCardEntry, type ElementCardEntryState } from './elementCardController'
 import './elementCards.css'
 import { ExecutionTimeline } from '../ExecutionTimeline'
 import { ExecutionReplyContent } from '../ExecutionReplyContent'
@@ -22,7 +22,7 @@ const STATE_LABEL: Record<ElementCardEntryState, string> = {
 /** The element's own AI card (M15): its requests and replies, questions and approvals, and an input for the next one. */
 export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict = true, renderProposal, initialProposal, wordText }: { cardKey: string; capture?(): Promise<SelectionCapture>; onClose(): void; onRebind?(): void; canRestrict?: boolean; renderProposal?(entry: ElementCardEntry): React.ReactNode; initialProposal?: React.ReactNode; wordText?: string }) {
   const card = useElementCard(cardKey)
-  const [sending, setSending] = useState(false), [error, setError] = useState('')
+  const [sending, setSending] = useState(false), [error, setError] = useState<string | CardModelRequired>('')
   const draft = card?.draft ?? ''
   const setDraft = (value: string) => elementCards.setDraft(cardKey, value)
   const [conflict, setConflict] = useState<{ direction: 'undo' | 'redo'; submissionId: string; fields: readonly string[] } | null>(null)
@@ -42,7 +42,7 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
     if (!text || sending) return
     setSending(true); setError('')
     try { await elementCards.send(cardKey, text, capture, directOutput) }
-    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+    catch (reason) { setError(reason instanceof CardModelRequired ? reason : reason instanceof Error ? reason.message : String(reason)) }
     finally { setSending(false) }
   }
   const revert = async (direction: 'undo' | 'redo', submissionId: string, force = false) => {
@@ -58,7 +58,10 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
   const selectionText = office ? wordText : card.canDirectText && typeof baseline === 'string' ? baseline.trim() : undefined
   const showRegions = !studio && Boolean(window.desktopAPI?.captureAuthoringObservation || card.attachments.length || card.regionBusy || card.entries.some(entry => entry.attachments?.length))
   const cannotSendImages = card.attachments.length > 0 && !card.canReceiveImage
-  const cardError = error || card.error || card.textLost
+  const setup = error instanceof CardModelRequired && !studio && elementCards.openModelSettings
+  const cardError = error instanceof CardModelRequired
+    ? error.message + (setup ? '' : '请在对话栏的模型设置中选择连接和模型。')
+    : error || card.error || card.textLost
   const sendDisabled = !draft.trim() || sending || card.closing || card.unconfirmed || card.regionBusy || cannotSendImages ||
     temporary && (card.busy || Boolean(card.textLost))
   const insertNumber = (value: string) => {
@@ -136,7 +139,13 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
     {approval && <ExecutionApprovalCard key={`${approval.runId}:${approval.callId}`} pending={approval}
       readBlob={ref => window.desktopAPI!.execution!.blob(card.projection.conversationId, ref)}
       onDecide={decision => elementCards.approve(cardKey, approval.runId, approval.callId, decision)} />}
-    {cardError && <DismissibleError className="element-ai-card__failure" message={cardError} onDismiss={() => setError('')} />}
+    {cardError && <DismissibleError className="element-ai-card__failure" message={cardError} onDismiss={() => setError('')}>
+      {setup && <div className="element-ai-card__actions"><button type="button" onClick={() => {
+        input.current?.focus({ preventScroll: true })
+        setError('')
+        setup()
+      }}>打开模型设置</button></div>}
+    </DismissibleError>}
     {card.refreshError && <div className="element-ai-card__failure">
       <DismissibleError message={card.refreshError} />
       <div className="element-ai-card__actions">

@@ -197,6 +197,10 @@ const RUN_STATE: Partial<Record<ExecutionRunRecord['status'], ElementCardEntrySt
   failed: 'failed', interrupted: 'failed', stopped: 'stopped',
 }
 
+export class CardModelRequired extends Error {
+  constructor() { super('尚未配置可用的对话模型。要求未发送，输入已保留。') }
+}
+
 export class ElementCardController {
   private readonly cards = new Map<string, CardRecord>()
   private readonly listeners = new Set<() => void>()
@@ -219,6 +223,7 @@ export class ElementCardController {
 
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
   readVersion = () => this.version
+  openModelSettings?: () => void
   private notify() { this.version += 1; this.views.clear(); for (const listener of this.listeners) listener() }
 
   /** The space the cards' conversations belong to and the permission level the assistant shows (the same for cards). */
@@ -631,7 +636,7 @@ export class ElementCardController {
       const settings = await this.ports.settings()?.read(); alive()
       const role = settings?.profile.roles.conversation
       const connection = settings?.connections.find(value => value.connection.id === role?.connectionId)
-      if (!settings || !role || !connection?.hasCredential || connection.revoked) throw new Error('尚未配置可用的对话模型。请先在模型设置中选择连接、模型和账号。')
+      if (!settings || !role || !connection?.hasCredential || connection.revoked) throw new CardModelRequired()
       if (document) {
         card.target = structuredClone(document.targets[0]!)
         card.capture = structuredClone(document)
@@ -685,7 +690,10 @@ export class ElementCardController {
         }
         this.notify(); return
       }
-      if (pending.invoked && pending.request) {
+      if (error instanceof CardModelRequired) {
+        // The draft never left the editor. Show setup once, outside the run history.
+        card.entries = card.entries.filter(entry => entry.submissionId !== submissionId)
+      } else if (pending.invoked && pending.request) {
         // Keep this entry nonterminal until a receipt or a definite refusal arrives.
         card.unconfirmed = pending.request
         this.patchEntry(card, submissionId, { failure: '发送结果尚未确认；请核对原提交，勿重复发送。' })
