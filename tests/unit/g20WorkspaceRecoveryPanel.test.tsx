@@ -85,6 +85,8 @@ it('lists every Main recovery draft and retries navigation without restoring a s
   expect(screen.queryByText('未命名文档.md')).toBeNull()
   expect(api.restore).toHaveBeenCalledTimes(1)
   expect(onRestored).toHaveBeenCalledTimes(2)
+  expect(screen.queryByRole('complementary')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '恢复稿（1）' }))
   expect(screen.getByText('待恢复课件.glx')).toBeTruthy()
 })
 
@@ -137,7 +139,7 @@ it('preserves password-protected recovery on cancel, retries a wrong password an
   }
 })
 
-it('discards a recovery draft with one click and leaves the user file untouched', async () => {
+it('only discards a recovery draft after confirmation and leaves the user file untouched', async () => {
   const { root, original, restart } = await fixture()
   const filename = path.join(root, '教师原稿.md')
   await fs.writeFile(filename, '# 磁盘原稿')
@@ -152,7 +154,16 @@ it('discards a recovery draft with one click and leaves the user file untouched'
   const lateRefresh = deferred<DocumentSnapshot[]>()
   api.recoverable.mockImplementationOnce(() => lateRefresh.promise)
   fireEvent.click(screen.getByRole('button', { name: '刷新列表' }))
-  fireEvent.click(within(row).getByRole('button', { name: '丢弃恢复稿' }))
+  const discard = within(row).getByRole('button', { name: '丢弃恢复稿' })
+  fireEvent.click(discard)
+  expect(screen.getByRole('alertdialog')).toHaveTextContent('教师原稿.md')
+  const keep = screen.getByRole('button', { name: '保留恢复稿' })
+  expect(keep).toHaveFocus()
+  fireEvent.keyDown(keep, { key: 'Escape' })
+  expect(discard).toHaveFocus()
+  expect(api.discardRecovery).not.toHaveBeenCalled()
+  fireEvent.click(discard)
+  fireEvent.click(screen.getByRole('button', { name: '确认丢弃' }))
   await waitFor(() => expect(screen.queryByText('教师原稿.md')).toBeNull())
   await act(async () => { lateRefresh.resolve(oldList); await lateRefresh.promise })
   expect(screen.queryByText('教师原稿.md')).toBeNull()
@@ -233,9 +244,10 @@ it('reports discovery failure in a collapsed toolbar entry and refreshes to a ge
   expect(api.discardRecovery).not.toHaveBeenCalled()
 })
 
-it('discards all drafts in one click, retains failed drafts, and permits retry without repeating success', async () => {
+it('identifies both same-name drafts before discard and retries only the one that failed', async () => {
   const { root, original, restart } = await fixture()
-  const firstFile = path.join(root, '第一份原稿.md'), secondFile = path.join(root, '第二份原稿.md')
+  const firstFile = path.join(root, '南岸', '资料', '观测.md'), secondFile = path.join(root, '北岸', '资料', '观测.md')
+  for (const file of [firstFile, secondFile]) await fs.mkdir(path.dirname(file), { recursive: true })
   await fs.writeFile(firstFile, '# 第一份磁盘原稿')
   await fs.writeFile(secondFile, '# 第二份磁盘原稿')
   const first = await original.open(firstFile), second = await original.open(secondFile)
@@ -245,7 +257,20 @@ it('discards all drafts in one click, retains failed drafts, and permits retry w
   api.discardRecovery.mockImplementationOnce(async () => { throw new Error('恢复稿暂时被占用') })
   render(<WorkspaceRecoveryPanel api={api} onRestored={vi.fn()} />)
   fireEvent.click(await screen.findByRole('button', { name: '恢复稿（2）' }))
-  fireEvent.click(screen.getByRole('button', { name: '丢弃全部恢复稿' }))
+  const discardAll = screen.getByRole('button', { name: '丢弃全部恢复稿' })
+  const titles = ['南岸 / 资料 / 观测.md', '北岸 / 资料 / 观测.md']
+  for (const title of titles) expect(screen.getByText(title)).toBeVisible()
+  fireEvent.click(discardAll)
+  const dialog = screen.getByRole('alertdialog')
+  expect(dialog).toHaveTextContent('2 份恢复稿')
+  expect(dialog).toHaveTextContent('无法撤销')
+  for (const title of titles) expect(within(dialog).getByText(title)).toBeVisible()
+  fireEvent.click(within(dialog).getByRole('button', { name: '保留恢复稿' }))
+  expect(discardAll).toHaveFocus()
+  expect(api.discardRecovery).not.toHaveBeenCalled()
+  expect(await host.internalAPI.recoverable()).toHaveLength(2)
+  fireEvent.click(discardAll)
+  fireEvent.click(screen.getByRole('button', { name: '确认丢弃' }))
   await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(1))
   expect(screen.getByRole('alert').textContent).toContain('丢弃失败：恢复稿暂时被占用')
   const remaining = await host.internalAPI.recoverable()
@@ -253,7 +278,8 @@ it('discards all drafts in one click, retains failed drafts, and permits retry w
   expect(remaining[0].model).toMatchObject({ source: expect.stringContaining('未保存修改') })
   const failedId = remaining[0].documentId
   expect(api.discardRecovery).toHaveBeenCalledTimes(2)
-  fireEvent.click(screen.getByRole('button', { name: '丢弃全部恢复稿' }))
+  fireEvent.click(discardAll)
+  fireEvent.click(screen.getByRole('button', { name: '确认丢弃' }))
   await waitFor(() => expect(screen.queryByRole('button')).toBeNull())
   expect(api.discardRecovery).toHaveBeenCalledTimes(3)
   expect(api.discardRecovery).toHaveBeenLastCalledWith(failedId)
