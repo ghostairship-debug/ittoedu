@@ -104,7 +104,7 @@ it('API Responses reports native failure without exposing payloads or retrying t
   })
   const provider = new OpenAIResponsesProvider({ credentialResolver: async () => 'own-key' })
   const events = await collect(provider, request(`${origin}/v1`))
-  expect(events.at(-1)).toMatchObject({ type: 'response.failed', failure: { kind: 'server', outcome: 'rejected', code: 'provider-unknown-sse' } })
+  expect(events.at(-1)).toMatchObject({ type: 'response.failed', failure: { kind: 'server', outcome: 'unknown', code: 'provider-unknown-sse' } })
   expect(calls).toBe(1)
   expect(JSON.stringify(events)).not.toContain('private key')
 })

@@ -223,6 +223,7 @@ class ResponsesProvider implements ModelProvider {
     if (options.signal?.aborted) abort()
     let response: Response | undefined, providerRequestId: string | undefined
     let lastEventType: ModelTransportDiagnostic['lastEventType']
+    let sawFramedEvent = false
     try {
       const request = input
       let credential: Credential
@@ -288,7 +289,7 @@ class ResponsesProvider implements ModelProvider {
       // and can differ from the requested model after backend routing.
       const headerModel = response.headers.get('openai-model')
       if (headerModel !== null && !text(headerModel)) throw new ProtocolError()
-      let responseId = '', streamModel: string | undefined, previewText = '', previewRefusal = '', completed = false, sawFramedEvent = false, lengthTerminated = false
+      let responseId = '', streamModel: string | undefined, previewText = '', previewRefusal = '', completed = false, lengthTerminated = false
       const toolPreviews = new Map<number, { id: string; name: string; arguments: string; toolIndex: number }>()
       const argumentDones = new Map<number, string>()
       const doneItems = new Map<number, ModelJsonObject>()
@@ -305,15 +306,18 @@ class ResponsesProvider implements ModelProvider {
         }
         stamp('firstSseFrameAt')
         if (data === '[DONE]') break
-        sawFramedEvent = true
         const chunk: unknown = JSON.parse(data)
         if (!object(chunk) || !text(chunk.type)) throw new ProtocolError()
         lastEventType = diagnosticEventTypes.has(chunk.type as NonNullable<ModelTransportDiagnostic['lastEventType']>)
           ? chunk.type as NonNullable<ModelTransportDiagnostic['lastEventType']> : 'other'
-        if (object(chunk.response) && object(chunk.response.usage)) yield event({ type: 'usage.reported', usage: usageOf(chunk.response.usage) })
+        if (object(chunk.response) && object(chunk.response.usage)) {
+          sawFramedEvent = true
+          yield event({ type: 'usage.reported', usage: usageOf(chunk.response.usage) })
+        }
         // These are explicit provider terminal events. Never forward their untrusted error text or payload.
         if (chunk.type === 'error') throw new ProviderResponseError('chatgpt-provider-sse-error', undefined, providerStreamFailure(chunk.error ?? chunk))
         if (chunk.type === 'response.failed') throw new ProviderResponseError('chatgpt-provider-response-failed', undefined, providerStreamFailure(object(chunk.response) ? chunk.response.error : chunk.error))
+        sawFramedEvent = true
         if (chunk.type === 'response.incomplete') {
           const reason = object(chunk.response) && object(chunk.response.incomplete_details) ? chunk.response.incomplete_details.reason : undefined
           if (reason !== 'max_output_tokens') throw new ProviderResponseError('chatgpt-provider-response-incomplete', reason === 'content_filter' ? reason : undefined)
@@ -458,17 +462,21 @@ class ResponsesProvider implements ModelProvider {
         : idleCode ?? providerFailure?.code
           ?? (isProtocol ? (error instanceof ProtocolError ? error.code : error instanceof TruncatedStreamError ? 'chatgpt-stream-truncated' : 'chatgpt-protocol-mismatch')
             : 'chatgpt-transport')
-      const message = providerFailure ? providerFailure.code === 'chatgpt-provider-response-incomplete'
-        ? `${providerLabel} 明确报告响应未完成${providerFailure.incompleteReason ? `（${providerFailure.incompleteReason}）` : ''}；结果未知，是否重试由执行器决定，已提交工具不会重放。`
-        : `${providerLabel} 明确报告响应失败；是否重试由执行器决定，已提交工具不会重放。`
-        : error instanceof TruncatedStreamError && !aborted ? `${providerLabel} 响应流在完成前结束；结果未知，是否重试由执行器决定，已提交工具不会重放。`
-          : aborted ? '任务已停止，模型请求被撤销；上游结果未知，未自动重发'
-            : idleCode ? `${providerLabel} 响应长时间未收到网络数据，连接已结束；是否重试由执行器决定，已提交工具不会重放。`
-            : kind === 'protocol' ? `${providerLabel} 响应格式无法解析；结果未知，是否重试由执行器决定，已提交工具不会重放。`
-              : attempted ? `${providerLabel} 请求未取得完整结果，执行状态未知；是否重试由执行器决定，已提交工具不会重放。` : `${providerLabel} 请求未发送。`
+      // A server error alone does not establish that generation was refused.
+      const rejection = !sawFramedEvent && kind !== 'server' && providerFailure?.code === 'chatgpt-provider-sse-error'
+        ? providerFailure.failure : undefined
+      const outcome = rejection ? 'rejected' : attempted ? 'unknown' : 'not-sent'
+      const reason = providerFailure?.incompleteReason
+      const problem = aborted ? '任务已停止，模型请求被撤销'
+        : idleCode ? '长时间未收到网络数据，连接已结束'
+        : providerFailure ? `响应未完成${reason ? `（${reason}）` : ''}`
+        : error instanceof TruncatedStreamError ? '响应流在完成前结束'
+        : kind === 'protocol' ? '响应格式无法解析' : '未取得完整结果'
+      const message = rejection ? rejection.message
+        : attempted ? `${providerLabel} ${problem}，结果未知，未自动重发。请先核对已完成的操作。`
+        : `${providerLabel} 请求未发送。`
       yield event({ type: 'response.failed', failure: { ...(providerFailure?.failure ?? {}), ...(providerRequestId ? { providerRequestId } : {}),
-        ...(providerFailure ? { httpStatus: 200 } : {}), outcome: providerFailure && providerFailure.code !== 'chatgpt-provider-response-incomplete'
-        ? 'rejected' : attempted ? 'unknown' : 'not-sent', kind, code: providerFailure?.failure?.code ?? failureCode(code), message: providerFailure?.failure?.message ?? message,
+        ...(providerFailure ? { httpStatus: 200 } : {}), outcome, kind, code: providerFailure?.failure?.code ?? failureCode(code), message,
         ...((kind === 'transport' || kind === 'timeout') ? { transport: { ...transportDiagnostic(error, response, response?.status),
           ...(timing.lastBodyReadAt !== undefined && { bodyIdleMs: Math.max(0, now() - timing.lastBodyReadAt) }),
           ...(lastEventType ? { lastEventType } : {}) } } : {}) } })

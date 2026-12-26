@@ -67,12 +67,34 @@ it('CA-158 keeps a completed Responses call when a later call is only partially 
   expect(events.find(event => event.type === 'response.completed')).toMatchObject({ finishReason: 'length', toolCalls: [{ id: 'known', name: 'inspect', argumentsText: '{}' }] })
   expect(events.some(event => event.type === 'response.failed')).toBe(false)
 })
-it.each(['openai-chat', 'anthropic-messages'])('CA-157 routes a known transient SSE error in %s to the existing bounded retry without inventing HTTP 5xx', async protocol => {
+it.each(['openai-chat', 'anthropic-messages'])('CA-157 preserves a transient SSE error in %s without retrying an unknown outcome', async protocol => {
   const events = await collect(protocol, () => frames([{ type: 'error', error: { type: 'overloaded_error', message: 'arbitrary secret text' } }]))
   const failure = events.find(event => event.type === 'response.failed')!.failure
-  expect(failure).toMatchObject({ kind: 'server', httpStatus: 200, code: 'provider-transient-sse' })
-  expect(modelGenerationRetry({ retrySafety: 'pure-generation' }, failure, 1)).toMatchObject({ kind: 'retry' })
+  expect(failure).toMatchObject({ outcome: 'unknown', kind: 'server', httpStatus: 200, code: 'provider-transient-sse' })
+  expect(modelGenerationRetry({ retrySafety: 'pure-generation' }, failure, 1)).toEqual({ kind: 'stop' })
   expect(JSON.stringify(failure)).not.toContain('arbitrary secret')
+})
+it('distinguishes a rejected Responses request from an error after output or reported usage', async () => {
+  const error = { code: 'server_error' }
+  const failed = { type: 'response.failed', response: { id: 'r', error } }
+  const provider = { retrySafety: 'pure-generation' } as const
+  const rejected = await collect('openai-responses', () => frames([{ type: 'error', error: { code: 'rate_limit_error' } }]))
+  expect(modelGenerationRetry(provider, rejected.at(-1).failure, 1).kind).toBe('retry')
+  for (const stream of [
+    [failed],
+    [{ type: 'response.created', response: { id: 'r' } }, { type: 'response.output_text.delta', delta: '首段' }, failed],
+    [{ type: 'response.created', response: { id: 'r' } }, { type: 'error', error }],
+    [{ type: 'response.failed', response: { id: 'r', usage: { input_tokens: 8, output_tokens: 1 }, error } }],
+  ]) {
+    const events = await collect('openai-responses', () => frames(stream))
+    const failure = events.at(-1).failure
+    expect(failure).toMatchObject({ outcome: 'unknown', code: 'provider-transient-sse', message: expect.stringContaining('未自动重发') })
+    expect(modelGenerationRetry(provider, failure, 1).kind).toBe('stop')
+  }
+  const terminal = await collect('openai-responses', () => frames([
+    { type: 'response.failed', response: { id: 'r', status: 'failed', error: { code: 'rate_limit_exceeded' } } },
+  ]))
+  expect(terminal.at(-1).failure).toMatchObject({ outcome: 'unknown', kind: 'rate-limit' })
 })
 it.each(['openai-chat', 'openai-responses'])('CA-213 makes a provider refusal visible in %s while preserving native evidence', async protocol => {
   const refusal = '无法完成该请求。'

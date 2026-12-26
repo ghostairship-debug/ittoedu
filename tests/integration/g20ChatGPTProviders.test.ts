@@ -561,8 +561,8 @@ it('distinguishes provider terminal SSE events from local protocol mismatch and 
   const provider = new ChatGPTResponsesProvider({ fetch: transport, credentialResolver: async () => ({ accessToken: 'own-token', accountId: 'account' }) })
   const started = frame({ type: 'response.created', response: { id: 'one', model: 'actual' } })
   const cases = [
-    { packet: frame({ type: 'error', error: { message: secret, code: secret } }), kind: 'server', outcome: 'rejected', code: 'provider-unknown-sse' },
-    { packet: started + frame({ type: 'response.failed', response: { id: 'one', model: 'actual', status: 'failed', error: { message: secret } } }), kind: 'server', outcome: 'rejected', code: 'provider-unknown-sse' },
+    { packet: frame({ type: 'error', error: { message: secret, code: secret } }), kind: 'server', outcome: 'unknown', code: 'provider-unknown-sse' },
+    { packet: started + frame({ type: 'response.failed', response: { id: 'one', model: 'actual', status: 'failed', error: { message: secret } } }), kind: 'server', outcome: 'unknown', code: 'provider-unknown-sse' },
     { packet: started + frame({ type: 'response.incomplete', response: { id: 'one', model: 'actual', status: 'incomplete', incomplete_details: { reason: secret } } }), kind: 'server', outcome: 'unknown', code: 'chatgpt-provider-response-incomplete' },
     { packet: started + `data: {"type":"response.completed","secret":"${secret}"\n\n`, kind: 'protocol', outcome: 'unknown', code: 'chatgpt-protocol-mismatch' },
     { packet: started + 'data: [DONE]\n\n', kind: 'protocol', outcome: 'unknown', code: 'chatgpt-stream-truncated' },

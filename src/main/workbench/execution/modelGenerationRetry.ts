@@ -4,9 +4,9 @@ export const GENERATION_RETRY_DELAYS_MS = [1000, 5000, 10_000, 30_000, 60_000] a
 export const MAX_GENERATION_ATTEMPTS = GENERATION_RETRY_DELAYS_MS.length + 1
 export const MAX_AUTOMATIC_MODEL_WAIT_MS = 15_000
 export type ModelRetryDecision = { kind: 'stop' } | { kind: 'retry'; delayMs: number } | { kind: 'wait'; delayMs: number }
-/** Retrying text generation may consume tokens again. It never replays a host tool or a media job. */
+/** Retry only requests known to be rejected or not sent. An unknown result may already have consumed resources. */
 export function modelGenerationRetry(provider: Pick<ModelProvider, 'retrySafety'>, failure: ModelFailure, attempts: number): ModelRetryDecision {
-  if (provider.retrySafety !== 'pure-generation' || attempts >= MAX_GENERATION_ATTEMPTS || attempts < 1) return { kind: 'stop' }
+  if (provider.retrySafety !== 'pure-generation' || failure.outcome === 'unknown' || attempts >= MAX_GENERATION_ATTEMPTS || attempts < 1) return { kind: 'stop' }
   const temporary = failure.kind === 'transport' || failure.kind === 'timeout'
     || failure.kind === 'rate-limit'
     || failure.kind === 'server' && (failure.httpStatus !== undefined && failure.httpStatus >= 500 && failure.httpStatus <= 599 || failure.code === 'provider-transient-sse')
