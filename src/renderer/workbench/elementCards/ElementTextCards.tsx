@@ -176,15 +176,30 @@ function TextCardPanel({ card, canvas }: { card: ElementCardView; canvas?: Canva
     update()
     return () => { observer.disconnect(); resize?.disconnect(); document.removeEventListener('scroll', update, true); window.removeEventListener('resize', update); window.removeEventListener(anchorChanged, update) }
   }, [card.key, card.epoch, card.revision, JSON.stringify(card.target), card.textLost, pendingRebind, targetView, canvas !== undefined])
-  const completed = card.entries.some(entry => ['completed', 'partial'].includes(entry.state) && !keptCurrentText(card, entry))
+  const htmlText = card.kind === 'text' && card.target.kind === 'html-author-field' && card.target.field === 'text'
+  const latest = card.entries.length > card.textStart ? card.entries.at(-1) : undefined
+  const completed = htmlText
+    ? card.entries.slice(card.textStart).some(entry => entry.change?.state === 'applied' && !entry.change.unavailable)
+    : card.entries.some(entry => ['completed', 'partial'].includes(entry.state) && !keptCurrentText(card, entry))
+  // Editing the field can retire its preview anchor while the original request is still in flight.
+  const preview = htmlText && !position ? targetView?.root() : null
+  const missingField = preview?.isConnected
+  const recovering = missingField && (latest?.state === 'partial' || latest?.state === 'failed')
+  const waiting = missingField && latest?.state === 'running' && !card.question && !card.approval
   const selectResult = () => {
     setSelectionError('')
     void selectElementCardField(card)
       .catch(error => setSelectionError(error instanceof Error ? error.message : '结果暂不可定位，请重新选择。'))
   }
-  const fallback = card.anchor && (pendingRebind || detached && (card.draft.trim() || card.attachments.length || card.regionBusy)) ? { ...card.anchor } : null
+  const fallback = card.anchor && (pendingRebind || recovering || waiting || detached && (card.draft.trim() || card.attachments.length || card.regionBusy)) ? { ...card.anchor } : null
   if (fallback) {
     const { width, height } = holder.current?.getBoundingClientRect() ?? { width: 320, height: 300 }
+    if (preview && (recovering || waiting || pendingRebind)) {
+      // Leave the original side of the preview free for selecting the edited text again.
+      const frame = preview.getBoundingClientRect()
+      fallback.left = fallback.left < frame.left + frame.width / 2 ? frame.right - (width || 320) - 8 : frame.left + 8
+      fallback.top = frame.top + 8
+    }
     if (pendingRebind) {
       const quickBar = document.querySelector('[data-selection-quick-bar]')?.getBoundingClientRect()
       if (quickBar && quickBar.bottom > fallback.top && quickBar.top < fallback.top + height)
@@ -207,6 +222,10 @@ function TextCardPanel({ card, canvas }: { card: ElementCardView; canvas?: Canva
       <DismissibleError message={selectionError} onDismiss={() => setSelectionError('')} />
       {pendingRebind ? <div className="element-text-card__binding" role="status">请重新选中文字，再点“AI 修改”保留当前输入。</div>
         : card.textLost ? <div className="element-text-card__binding" role="status">原文字已改变，请重新选择要修改的文字。</div>
+        : recovering ? <div className="element-text-card__binding" role="status">
+          {latest.change?.state === 'none' && !latest.change.unavailable ? '本次未修改选区。' : '原选区暂时无法定位。'}点“重选”后重新选择当前文字。
+        </div>
+        : waiting ? <div className="element-text-card__binding" role="status">原选区暂时无法定位。任务仍在进行，可在此停止。</div>
         : fallback && <div className="element-text-card__binding" role="status">原选区暂不在视图中，修改要求已保留。</div>}
       <ElementAiCard cardKey={card.key} capture={card.kind === 'element' ? () => elementCards.captureCurrent(card.key) : undefined}
         onRebind={card.kind === 'text' ? () => setRebind(card.key) : undefined}

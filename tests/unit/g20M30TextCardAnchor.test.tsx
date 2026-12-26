@@ -64,6 +64,38 @@ it('M30 follows a visible selection on scroll, then explicitly rebinds a detache
   expect(elementCards.texts()).toHaveLength(1)
 })
 
+it('keeps a rejected HTML edit reachable on its original document without marking the current text as an AI result', async () => {
+  const target = { kind: 'html-author-field' as const, field: 'text' as const, authorKey: 'north',
+    record: { kind: 'text' as const, binding: { kind: 'dom' as const, path: [{ tag: 'b', index: 0 }], baseline: '已记录' }, overrides: {} } }
+  const key = elementCards.openText({ documentId: 'lake', label: '北岸', content: '已记录', target, anchor: { left: 120, top: 80 },
+    capture: { documentId: 'lake', epoch: 'session', revision: 1, targets: [target], label: '北岸' } })
+  const original = elementCards.view.bind(elementCards)
+  vi.spyOn(elementCards, 'view').mockImplementation(id => {
+    const card = original(id)
+    return card && id === key ? { ...card, entries: [{ submissionId: 'edit', text: '修改北岸', state: 'partial', runId: 'run',
+      change: { submissionId: 'edit', state: 'none', fields: [] } }] } : card
+  })
+  let rect: DOMRect | null = null
+  vi.spyOn(document.body, 'getBoundingClientRect').mockReturnValue(box(20, 60, 900, 660))
+  const unregister = workbenchSelection.registerTargetView('lake', { root: () => document.body, rect: () => rect, select: () => false })
+  try {
+    elementCards.setFocus('river', null)
+    render(<ElementTextCardLayer />)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    act(() => elementCards.setFocus('lake', null))
+    const card = await screen.findByRole('dialog', { name: 'AI 修改：北岸' })
+    expect(within(card).getByText(/未修改选区.*重选/)).toBeVisible()
+    expect(parseFloat(card.style.left)).toBeGreaterThan(470)
+    expect(within(card).getByRole('button', { name: '重新选择文字并保留输入' })).toBeEnabled()
+    rect = box(90, 120)
+    fireEvent.scroll(document)
+    await waitFor(() => expect(card).toHaveStyle({ left: '90px' }))
+    expect(screen.queryByRole('button', { name: '选中 AI 修改结果：北岸' })).toBeNull()
+    act(() => elementCards.setFocus('river', null))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  } finally { unregister(); act(() => elementCards.setFocus(null, null)) }
+})
+
 it('folds on an outside pointer, keeps input inside open, and restores the same unsent draft', async () => {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(box(40, 100))
   render(<div className="document-editor">

@@ -58,6 +58,8 @@ interface ElementCardViewFields {
   revision?: number
   label: string
   entries: readonly ElementCardEntry[]
+  /** Only entries from the most recent re-selection describe the current text. */
+  textStart: number
   /** Something is queued or running. */
   busy: boolean
   question: PendingQuestion | null
@@ -267,7 +269,7 @@ export class ElementCardController {
       regionOwner: card.regionOwner, regionBusy: !!card.regionBusy, attachments: card.attachments, references: card.references ?? [], canReceiveImage: this.canReceiveImage,
       ...(card.kind === 'office' || card.kind === 'studio' ? { kind: card.kind, target: null } as const : { kind: card.kind, target: card.target! }),
       key, group: card.group, dismissed: Boolean(card.dismissed), anchor: card.anchor, textLost: card.kind === 'text' && card.content === null ? TEXT_LOST : null, documentId: card.documentId, workspaceId: card.workspaceId, epoch: card.capture?.epoch, revision: card.capture?.revision, label: card.label,
-      entries: card.entries, projection: card.projection, restrictToSelection: card.restrictToSelection === true, canDirectText: this.canDirectText(card),
+      entries: card.entries, textStart: card.textStart, projection: card.projection, restrictToSelection: card.restrictToSelection === true, canDirectText: this.canDirectText(card),
       busy: Boolean(card.sends.size || card.closing || card.unconfirmed || card.entries.some(entry => entry.state === 'sending' || entry.state === 'queued' || entry.state === 'running')),
       question: pendingQuestion(card.projection), approval: pendingApproval(card.projection), error: card.error, refreshError: card.refreshError ?? '', draft: card.draft, closing: card.closing, unconfirmed: Boolean(card.unconfirmed), ...steps(card.entries),
     }
