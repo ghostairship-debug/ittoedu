@@ -408,6 +408,10 @@
 .attachment-composer__job progress { width: 100%; accent-color: var(--accent); }
 .attachment-composer__preview > .attachment-composer__options { justify-content: space-between; }
 .attachment-composer__preview small { color: var(--text-secondary); }
+.attachment-composer__image { max-height: 300px; overflow: auto; overscroll-behavior: contain; }
+.attachment-composer__image img { display: block; height: auto; margin-inline: auto; max-width: none; }
+.attachment-composer__image[data-zoom=fit] img { max-height: 300px; max-width: 100%; }
+.attachment-composer__image[data-zoom=width] img { width: 100%; }
 
 /* Home keeps the reading column centered. The floating surface owns its frame. */
 .workspace-region--assistant[data-dock="home"] {
