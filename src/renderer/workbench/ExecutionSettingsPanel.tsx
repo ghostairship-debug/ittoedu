@@ -132,7 +132,7 @@ function ChatGPTAccountRows({ accounts, primary, alternatives, query, disabled, 
   return <div className="settings-account-list">
     <div className="settings-account-heading">
       <strong>已登录账号</strong>
-      {query && <button type="button" className="secondary-button" disabled={loading} onClick={() => void refresh()}>
+      {query && <button type="button" className="secondary-button" aria-disabled={loading} onClick={() => void refresh()}>
         {loading ? '查询中…' : Object.keys(usage).length ? '刷新额度' : '查询额度'}
       </button>}
     </div>

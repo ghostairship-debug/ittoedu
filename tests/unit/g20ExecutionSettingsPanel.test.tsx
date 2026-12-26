@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ExecutionSettingsPanel } from '../../src/renderer/workbench/ExecutionSettingsPanel'
 import type { ExecutionSettingsAPI } from '../../src/shared/workbench/executionSettingsDesktop'
@@ -387,6 +388,27 @@ it('reuses the signed-in ChatGPT account when a pending login and an active plan
   await waitFor(() => expect(api.startOAuthLogin).toHaveBeenCalledWith('oauth', 1))
   expect(api.saveConnection).not.toHaveBeenCalled()
   expect(api.saveProfile).not.toHaveBeenCalled()
+})
+
+it('keeps Escape working during an account quota query without submitting it twice', async () => {
+  const user = userEvent.setup()
+  const { api, state } = setup(); imageSettings(state)
+  state.connections[0]!.hasCredential = true
+  let finish!: () => void
+  const pending = new Promise<void>(resolve => { finish = resolve })
+  api.chatGPTUsage = vi.fn(async () => { await pending; return { windows: [{ seconds: 604800, usedPercent: 25 }] } })
+  const onClose = vi.fn()
+  render(<ExecutionSettingsPanel open api={api} onClose={onClose} />)
+  const query = await screen.findByRole('button', { name: '查询额度' })
+  await user.click(query)
+  await user.keyboard('{Escape}')
+  expect(onClose).toHaveBeenCalledTimes(1)
+  expect(query).toHaveAttribute('aria-disabled', 'true')
+  await user.click(query)
+  await user.keyboard('{Enter} ')
+  expect(api.chatGPTUsage).toHaveBeenCalledTimes(1)
+  await act(async () => { finish() })
+  expect(query).not.toHaveAttribute('aria-disabled', 'true')
 })
 
 it('shows saved login emails and queries each account on demand without blocking switching on a partial failure', async () => {
