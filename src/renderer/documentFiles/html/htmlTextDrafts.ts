@@ -237,6 +237,7 @@ export class HtmlTextDrafts {
       ...(liveText === 'program' && { program: true }),
       ...(authoring && target.report.live && (liveText === 'source' || liveText === 'display') && { live: target.report.live }),
       ...(authoring ? { authoring } : target.report.authoring ? { sourceAuthoring: target.report.authoring } : {}), original: target.report.rawText, value }
+    if (previous?.value === value && equalComponentValue(previous, next)) return
     this.publish(previous ? this.drafts.map(draft => draft.id === previous.id ? next : draft) : [...this.drafts, next])
   }
 
