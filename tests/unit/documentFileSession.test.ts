@@ -224,6 +224,29 @@ describe('Markdown projection on the main document owner', () => {
     await f.session.resolveConflictHunk(f.session.getSnapshot().conflictHunks[0]!.id, 'remote')
     expect(await fs.readFile(f.filename, 'utf8')).toBe('A remote2\nB\nC')
   })
+  it('saves manual choices after polling the same disk version', async () => {
+    const f = await fixture('北门\n观察\n白鹭\n行程\n铅笔', '计划.txt')
+    f.session.edit('东门\n观察\n野鸭\n行程\n彩笔'); await f.session.drain()
+    await fs.writeFile(f.filename, '西门\n观察\n灰雁\n行程\n铅笔'); await observeNow(f)
+    const [gate, bird] = f.session.getSnapshot().conflictHunks
+    await f.session.resolveConflictHunk(gate!.id, 'local')
+    f.session.setConflictDraft(bird!.id, '灰雁和野鸭')
+    await observeNow(f)
+    await f.session.resolveConflictHunk(bird!.id, 'local', '灰雁和野鸭')
+    expect(f.session.getSnapshot()).toMatchObject({ conflict: null, dirty: false })
+    expect(await fs.readFile(f.filename, 'utf8')).toBe('东门\n观察\n灰雁和野鸭\n行程\n彩笔')
+  })
+  it('compares the manual choice against an actual subsequent edit before writing', async () => {
+    const f = await fixture('白鹭', '鸟.txt')
+    f.session.edit('野鸭'); await f.session.drain()
+    await fs.writeFile(f.filename, '灰雁'); await observeNow(f)
+    const hunk = f.session.getSnapshot().conflictHunks[0]!
+    f.session.setConflictDraft(hunk.id, '灰雁和野鸭')
+    await fs.writeFile(f.filename, '天鹅'); await observeNow(f)
+    await f.session.resolveConflictHunk(hunk.id, 'local', '灰雁和野鸭')
+    expect(await fs.readFile(f.filename, 'utf8')).toBe('天鹅')
+    expect(f.session.getSnapshot().conflictHunks).toMatchObject([{ local: '灰雁和野鸭', remote: '天鹅' }])
+  })
   it('allows a repaired Undo draft to mention the removed filename as ordinary text', async () => {
     const f = await fixture('base')
     f.session.prepareAttachments([{ relativePath: 'assets/image.png', bytes: new Uint8Array([1, 2]) }])

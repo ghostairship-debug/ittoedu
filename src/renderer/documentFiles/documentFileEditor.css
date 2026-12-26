@@ -162,15 +162,52 @@
   flex: none; max-height: 35%; overflow: auto; overflow-wrap: anywhere;
   padding: 8px 12px; margin: 0; color: var(--apricot); background: var(--apricot-soft);
 }
-.document-conflict-hunk {
-  margin: 12px 0; padding: 12px; min-width: 0; border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+aside.document-conflict[role=alert]:not(.document-save-notice) {
+  flex: 0 1 auto; max-height: min(65%, calc(100% - var(--assistant-clearance, 0px) - 64px));
+  padding: 0 12px 8px; background: var(--panel-bg); color: var(--text-primary);
+  border-bottom: 1px solid var(--border-strong); scroll-padding-top: 48px; overflow-anchor: none;
 }
-.document-conflict-hunk legend { font-weight: 600; }
-.document-conflict-hunk p { font-size: 13px; margin: 4px 0 12px; }
-.document-conflict-alternatives { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 12px; }
-.document-conflict-alternatives > div { min-width: 0; }
-.document-conflict-hunk pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; margin: 8px 0; padding: 10px; background: var(--panel-bg); border: 1px solid var(--border); }
-.document-conflict-hunk mark { background: var(--apricot-soft); color: var(--apricot); }
-.document-conflict-hunk details { margin-top: 12px; }
-.document-conflict-hunk textarea { display: block; width: 100%; min-height: 70px; margin: 8px 0; }
-.document-conflict-hunk button { margin: 4px 4px 4px 0; }
+.document-conflict > header {
+  position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 2px 14px;
+  justify-content: space-between; align-items: baseline; margin: 0 -12px 4px; padding: 7px 12px;
+  color: var(--text-primary); background: var(--apricot-soft); line-height: 1.5;
+}
+.document-conflict > header span { font-size: 12px; }
+.document-conflict-hunk {
+  margin: 0; padding: 4px 0; border: 0; min-width: 0; color: var(--text-primary);
+}
+.document-conflict-hunk legend { max-width: 100%; font-weight: 600; padding: 4px 0; }
+.document-conflict-hunk :is(legend, summary, label) span {
+  font-weight: 400; color: var(--text-secondary); margin-inline-start: 12px; font-size: 12px;
+}
+.document-conflict-position {
+  display: block; white-space: pre-line; color: var(--text-secondary); margin-bottom: 6px;
+  max-height: 80px; overflow: auto;
+}
+.document-conflict-alternatives {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 158px), 1fr)); gap: 10px;
+}
+.document-conflict-alternatives > div {
+  min-width: 0; display: grid; grid-template-rows: 1fr auto; gap: 5px;
+}
+.document-conflict-hunk pre {
+  white-space: pre-wrap; overflow-wrap: anywhere; max-height: 138px; overflow: auto; margin: 0;
+  font: 13px/1.5 Consolas, "Microsoft YaHei", monospace; padding: 6px 8px; background: var(--surface-muted);
+  border-radius: var(--radius-sm); color: var(--text-secondary);
+}
+.document-conflict-hunk mark {
+  background: var(--accent-soft); color: var(--green-deep); font-weight: 700; outline: 1px solid var(--accent);
+}
+.document-conflict-hunk details { margin-top: 4px; }
+.document-conflict-hunk summary { width: fit-content; padding: 5px 0; cursor: pointer; color: var(--green-deep); }
+.document-conflict-hunk textarea {
+  display: block; width: 100%; min-height: 62px; margin: 5px 0; padding: 6px;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  color: var(--text-primary); background: var(--panel-bg); resize: vertical;
+}
+aside.document-conflict[role=alert] .document-conflict-hunk button:hover {
+  background: var(--accent-soft); border-color: var(--accent); color: var(--green-deep);
+}
+.document-conflict-hunk :is(button, summary, textarea):focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 1px;
+}

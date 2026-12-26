@@ -706,8 +706,13 @@ export class DocumentFileSession {
       return
     }
     if (this.sourceInputRecovery) { this.deferredObservation = observation; return }
+    // A poll of the version being compared is not a second external edit.
+    // Keep only the latest distinct version while the author types a merge.
+    if (this.observation?.version === observation.version && this.state.conflict) {
+      this.deferredObservation = undefined
+      return
+    }
     if (this.conflictPlan && Object.keys(this.state.conflictDrafts).length) { this.deferredObservation = observation; return }
-    if (this.observation?.version === observation.version && this.state.conflict) return
     this.observation = observation
 
     if (!observation.model) { this.conflictPlan = null; this.update({ conflict: 'deleted', dirty: true, conflictHunks: [] }); return }

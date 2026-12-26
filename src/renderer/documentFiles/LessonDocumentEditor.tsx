@@ -64,14 +64,55 @@ function rememberLightFormat(filename: string, enabled: boolean) {
 }
 type PreparedFileInput = { ready: boolean; source: string; issue?: string; sourceChangeHints?: Array<{ from: number; to: number; inserted: number }> }
 function ConflictHunk({ hunk, index, session }: { hunk: DocumentConflictHunk; index: number; session: DocumentFileSession }) {
-  const merged = session.getSnapshot().conflictDrafts[hunk.id] ?? hunk.local
-  const sessionConflict = session.getSnapshot().conflictOrigin === 'session'
+  const state = session.getSnapshot()
+  const draft = state.conflictDrafts[hunk.id]
+  const merged = draft ?? hunk.local
+  const sessionConflict = state.conflictOrigin === 'session'
   const localLabel = sessionConflict ? '本次输入' : '当前稿', remoteLabel = sessionConflict ? '当前稿' : '磁盘稿'
-  return <fieldset className="document-conflict-hunk"><legend>冲突 {index + 1}</legend>
-    <p>其余不冲突的修改已保留，只选择这一处。</p>
-    <div className="document-conflict-alternatives"><div><strong>{localLabel}</strong><pre>{hunk.contextBefore}<mark>{hunk.local || '（删除）'}</mark>{hunk.contextAfter}</pre><button type="button" onClick={() => { void session.resolveConflictHunk(hunk.id, 'local') }}>此处保留{localLabel}</button></div>
-      <div><strong>{remoteLabel}</strong><pre>{hunk.contextBefore}<mark>{hunk.remote || '（删除）'}</mark>{hunk.contextAfter}</pre><button type="button" onClick={() => { void session.resolveConflictHunk(hunk.id, 'remote') }}>此处采用{remoteLabel}</button></div></div>
-    <details><summary>手动合并这一处</summary><label>合并内容<textarea value={merged} onChange={event => session.setConflictDraft(hunk.id, event.target.value)} /></label><button type="button" onClick={() => { void session.resolveConflictHunk(hunk.id, 'local', merged) }}>应用这一处合并</button></details>
+  const card = useRef<HTMLFieldSetElement>(null)
+  function resolve(choice: 'local' | 'remote', text?: string) {
+    const next = [card.current?.nextElementSibling, card.current?.previousElementSibling]
+      .find(node => node instanceof HTMLFieldSetElement)
+    void session.resolveConflictHunk(hunk.id, choice, text)
+    if (next instanceof HTMLFieldSetElement) {
+      next.focus({ preventScroll: true })
+      requestAnimationFrame(() => {
+        if (document.activeElement !== next) return
+        if (next.parentElement && !next.previousElementSibling?.matches('fieldset')) next.parentElement.scrollTop = 0
+        else next.scrollIntoView({ block: 'nearest' })
+      })
+    }
+  }
+  // Neighbouring lines in the original context may themselves have been edited.
+  const before = hunk.contextBefore.split(/\r?\n/).at(-1)
+  const after = hunk.contextAfter.split(/\r?\n/)[0]
+  function alternative(choice: 'local' | 'remote', action: string) {
+    return <div>
+      <pre>{before}<mark>{hunk[choice] || '（删除）'}</mark>{after}</pre>
+      <button type="button" onClick={() => resolve(choice)}>{action}</button>
+    </div>
+  }
+  return <fieldset className="document-conflict-hunk" ref={card} tabIndex={-1} aria-label={`冲突 ${index + 1}`}>
+    <legend>冲突 {index + 1}{hunk.label && ` · ${hunk.label}`}{index === 0 && <span>其余不冲突的修改已保留</span>}</legend>
+    {!before?.trim() && !after?.trim() && !hunk.label && <small className="document-conflict-position">
+      原文位置　{hunk.contextBefore}<strong>{hunk.base || '（插入）'}</strong>{hunk.contextAfter}
+    </small>}
+    <div className="document-conflict-alternatives">
+      {alternative('local', `此处保留${localLabel}`)}
+      {alternative('remote', `此处采用${remoteLabel}`)}
+    </div>
+    <details onToggle={event => {
+      const panel = event.currentTarget
+      if (!panel.open || !panel.matches(':focus-within')) return
+      panel.querySelector('textarea')?.focus({ preventScroll: true })
+      panel.scrollIntoView({ block: 'nearest' })
+    }}>
+      <summary>手动合并这一处{draft !== undefined && <span>有未应用的输入</span>}</summary>
+      <label>合并内容<span aria-hidden="true">只替换标出的部分</span>
+        <textarea aria-label="合并内容" value={merged} onChange={event => session.setConflictDraft(hunk.id, event.target.value)} />
+      </label>
+      <button type="button" onClick={() => resolve('local', merged)}>应用这一处合并</button>
+    </details>
   </fieldset>
 }
 
@@ -388,8 +429,11 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
     </DismissibleError>
     {state.recovery && <aside role="alert">已找到未保存恢复稿，请比较后继续。{state.conflictHunks.length ? <span>请逐处处理下方冲突。</span> : <button type="button" onClick={() => { void session.resolveConflict('recovery') }}>保留恢复稿并保存</button>}</aside>}
     {state.retainedSourceConflicts.length > 0 && <aside aria-label="保留的手动合并恢复稿"><p>原冲突上下文尚未匹配，以下输入可复制到当前冲突处，原记录继续保留。</p>{state.retainedSourceConflicts.map((candidate, index) => <details key={index}><summary>手动合并候选 {index + 1}</summary><details><summary>原始源文</summary><pre>{candidate.source}</pre></details>{candidate.hunks.map((hunk, hunkIndex) => <label key={hunkIndex}>未应用输入<textarea readOnly value={hunk.text} /></label>)}</details>)}</aside>}
-    {state.conflict && <aside role="alert">
-      <p>{state.conflict === 'deleted' ? '磁盘文档已删除，当前稿已保留。' : state.conflictOrigin === 'session' ? '当前稿与本次输入在同一处有修改，原稿均已保留，请比较后选择。' : '磁盘稿与当前稿在同一处有修改，请比较后选择。'}</p>
+    {state.conflict && <aside role="alert" className={state.conflictHunks.length ? 'document-conflict' : undefined}>
+      {state.conflictHunks.length ? <header>
+        <strong>{state.conflictOrigin === 'session' ? '当前稿与本次输入' : '磁盘稿与当前稿'}在同一处有修改</strong>
+        <span>还剩 {state.conflictHunks.length} 处{state.conflictOrigin !== 'session' && '，选完后会保存到原文件'}</span>
+      </header> : <p>{state.conflict === 'deleted' ? '磁盘文档已删除，当前稿已保留。' : state.conflictOrigin === 'session' ? '当前稿与本次输入在同一处有修改，原稿均已保留，请比较后选择。' : '磁盘稿与当前稿在同一处有修改，请比较后选择。'}</p>}
       {state.conflictHunks.map((hunk, index) => <ConflictHunk key={hunk.id} hunk={hunk} index={index} session={session} />)}
       {Object.entries(state.conflictDrafts).filter(([id]) => !state.conflictHunks.some(hunk => hunk.id === id)).map(([id, text]) => <details key={id} open><summary>已保留的手动合并输入</summary><label>未应用输入<textarea value={text} onChange={event => session.setConflictDraft(id, event.target.value)} /></label><p>原冲突边界已改变；可将这段输入复制到当前冲突处再应用。</p><button type="button" onClick={() => session.removeConflictDraft(id)}>移除此输入</button></details>)}
       {!state.conflictHunks.length && <>{state.conflict !== 'deleted' && <><details><summary>查看{state.conflictOrigin === 'session' ? '当前稿' : '磁盘稿'}</summary><pre>{state.conflict.source}</pre></details><button type="button" onClick={() => { void session.resolveConflict('disk') }}>采用{state.conflictOrigin === 'session' ? '当前稿' : '磁盘稿'}</button></>}
