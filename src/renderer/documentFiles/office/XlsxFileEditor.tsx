@@ -64,6 +64,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const handledReveal = useRef<RevealCell | undefined>(undefined)
   const [workspaceJump, setWorkspaceJump] = useState<RevealCell>()
   const inFlight = useRef<Promise<boolean> | undefined>(undefined)
+  const [nextInput, setNextInput] = useState<string>()
   const resumeFocus = useRef<{ frame: HTMLElement; field: HTMLElement } | null>(null)
   const editVersion = useRef(0)
   const pendingCut = useRef<XlsxPendingCut | null>(null)
@@ -166,14 +167,14 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     return false
   }
   function typeCell(cell: string, text: string) {
-    if (!sheet || busyRef.current || multipleRanges) return
+    if (!sheet || busyRef.current && cell !== nextInput || multipleRanges) return
     const key = draftKey(sheet.name, cell)
     if (cellEntry.current?.key !== key) cellEntry.current = { key, before: drafts.current.get(key), baseline: baseline.current }
     setDraft(cell, text)
   }
   function cancelEdit(cell: string) {
     const edit = cellEntry.current
-    if (!sheet || !edit || edit.key !== draftKey(sheet.name, cell) || busyRef.current || composing.current) return false
+    if (!sheet || !edit || edit.key !== draftKey(sheet.name, cell) || busyRef.current && cell !== nextInput || composing.current) return false
     // A cell may already have a pending value from another action. Escape
     // cancels only the current input, leaving the rest of the worksheet intact.
     if (edit.before) { drafts.current.set(edit.key, edit.before); baseline.current ??= edit.baseline }
@@ -182,7 +183,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     return true
   }
   function setDraft(cell: string, text: string, notify = true) {
-    if (!sheet || busyRef.current || !requireSingleArea('编辑单元格内容')) return
+    if (!sheet || busyRef.current && cell !== nextInput || !requireSingleArea('编辑单元格内容')) return
     editVersion.current++
     baseline.current ??= latest.current
     const key = draftKey(sheet.name, cell)
@@ -211,24 +212,56 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       resumeFocus.current = { frame, field }
     busyRef.current = true; setBusy(true); setError(null)
   }
-  function commit(extra: Edit[] = [], expectedBinding?: OfficeDocumentSnapshot['binding']): Promise<boolean> {
-    if (!embedded) return apply(extra, expectedBinding)
-    if (inFlight.current) return extra.length ? Promise.resolve(false) : inFlight.current
-    const action = apply(extra, expectedBinding).finally(() => { inFlight.current = undefined })
+  function canAdvanceDrafts(accepted: OfficeDocumentSnapshot) {
+    if (accepted.inspection.format !== 'xlsx' || !sheet) return false
+    const updated = accepted.inspection.sheets.find(item => sheetKey(item) === sheetKey(sheet))
+    if (!updated || updated.name !== sheet.name) return false
+    for (const draft of drafts.current.values()) {
+      if (draft.sheet !== sheet.name) return false
+      const before = cells.get(draft.cell), after = updated.cells.find(value => value.cell === draft.cell)
+      if (before?.formula !== after?.formula || before?.formula === undefined && (before?.value ?? null) !== (after?.value ?? null)) return false
+    }
+    return true
+  }
+  function commit(extra: Edit[] = [], expectedBinding?: OfficeDocumentSnapshot['binding'], advance?: string): Promise<boolean> {
+    const pending = inFlight.current
+    if (pending && (embedded || extra.length)) return extra.length ? Promise.resolve(false) : pending
+    if (composing.current) { setError('请先完成当前输入，再保存或切换。'); return Promise.resolve(false) }
+    // Capture only the entries confirmed so far. Later keystrokes stay in the
+    // same draft map and cannot be submitted or cleared by an earlier receipt.
+    const confirmed = new Map(drafts.current)
+    if (advance && !embedded && sheet && !confirmed.has(draftKey(sheet.name, advance))) setNextInput(advance)
+    else setNextInput(undefined)
+    const submit = () => apply(extra, expectedBinding, confirmed)
+    const action = (pending ? pending.then(ok => ok && submit()) : submit()).finally(() => {
+      if (inFlight.current !== action) return
+      inFlight.current = undefined
+      setNextInput(undefined)
+    })
     inFlight.current = action
     return action
   }
-  async function apply(extra: Edit[], expectedBinding?: OfficeDocumentSnapshot['binding']): Promise<boolean> {
-    if (composing.current) { setError('请先完成当前输入，再保存或切换。'); return false }
-    const edits: Edit[] = [...drafts.current.values()].map(value => ({ sheet: value.sheet, cell: value.cell, value: parseInput(value.cell, value.text) }))
+  async function apply(extra: Edit[], expectedBinding: OfficeDocumentSnapshot['binding'] | undefined, confirmed: Map<string, CellDraft>): Promise<boolean> {
+    const edits: Edit[] = []
+    for (const [key, value] of confirmed) {
+      if (drafts.current.get(key) !== value) continue
+      edits.push({ sheet: value.sheet, cell: value.cell, value: parseInput(value.cell, value.text) })
+    }
     edits.push(...columnDrafts.current.values())
     edits.push(...extra)
     if (!edits.length) { cellEntry.current = null; setError(null); return true }
     if (busyRef.current) return false
     beginBusy()
     try {
-      await onEdit(expectedBinding ?? (baseline.current ?? latest.current).binding, { format: 'xlsx', edits })
-      drafts.current.clear(); columnDrafts.current.clear(); cellEntry.current = null; baseline.current = null; onDirtyChange?.(false); update(value => value + 1)
+      const accepted = await onEdit(expectedBinding ?? (baseline.current ?? latest.current).binding, { format: 'xlsx', edits })
+      for (const [key, value] of confirmed) if (drafts.current.get(key) === value) drafts.current.delete(key)
+      columnDrafts.current.clear()
+      if (cellEntry.current && confirmed.has(cellEntry.current.key)) cellEntry.current = null
+      // A receipt can also contain edits merged by the owner. Keep the
+      // observed version for its three-way merge if a later target changed.
+      if (!drafts.current.size) baseline.current = null
+      else if (canAdvanceDrafts(accepted)) baseline.current = accepted
+      notifyDrafts()
       return true
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); return false }
     finally { busyRef.current = false; setBusy(false) }
@@ -788,11 +821,11 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     </div>
     {changedOutside && <DismissibleError className="office-leaf-message" message="文件已被其他操作更新。当前输入已保留，保存会检查原版本。" />}
     <DismissibleError className="office-leaf-message" message={error} onDismiss={() => setError(null)} />
-    <div className="office-xlsx-workarea"><XlsxCellGrid key={sheet?.part ?? sheet?.name ?? ''} ref={grid} sheetName={sheet?.name ?? ''} selectedCell={selectedCell} rowCount={rowCount} columnCount={columnCount} busy={busy} gestureVersion={`${JSON.stringify(snapshot.binding)}:${editVersion.current}`}
+    <div className="office-xlsx-workarea"><XlsxCellGrid key={sheet?.part ?? sheet?.name ?? ''} ref={grid} sheetName={sheet?.name ?? ''} selectedCell={selectedCell} rowCount={rowCount} columnCount={columnCount} busy={busy} nextInput={busy && active ? nextInput : undefined} gestureVersion={`${JSON.stringify(snapshot.binding)}:${editVersion.current}`}
       mergedRanges={sheet?.mergedRanges} cutRange={cutMarker?.sheet === sheet?.name ? cutMarker?.range : undefined} columnWidth={columnWidth} onColumnWidth={setColumnWidth} hiddenRows={sheet?.hiddenRows} hiddenColumns={sheet?.hiddenColumns}
       rowHeight={index.rowHeight}
       cell={cellPresentation}
-      onFocus={focus} onSelection={setSelectedRanges} onDraft={typeCell} onCancelEdit={cancelEdit} onCopy={copyCells} onCancelCut={cancelCut} onPaste={(text, cell, data) => { void paste(text, cell, data) }} onCommit={() => commit()} onComposition={value => { composing.current = value }} onFill={dragFill} onNotice={setGestureStatus} />
+      onFocus={focus} onSelection={setSelectedRanges} onDraft={typeCell} onCancelEdit={cancelEdit} onCopy={copyCells} onCancelCut={cancelCut} onPaste={(text, cell, data) => { void paste(text, cell, data) }} onCommit={advance => commit([], undefined, advance)} onComposition={value => { composing.current = value }} onFill={dragFill} onNotice={setGestureStatus} />
     {panel === 'charts' && sheet && <XlsxChartPanel sheetName={chartSheet?.name ?? sheet.name} charts={chartSheet?.charts ?? []} pendingInput={dirty} onClose={() => setPanel(null)}>
       <XlsxChartComposer sheet={sheet} commit={commit} disabled={singleRangeDisabled || dirty} range={rangeRef} />
     </XlsxChartPanel>}
