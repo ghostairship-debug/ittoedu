@@ -1,5 +1,6 @@
 import { DismissibleError } from '../ui/DismissibleError'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { sequenceSourceEditRanges } from '../../shared/document/sourceMerge'
 import { distinguishFileFolders } from '../lessonWorkspace/view/workspaceFileLabels'
 import type { ChangeReviewEntry, ChangeReviewPage, ChangeRollbackResult } from '../../shared/workbench/executionReview'
 
@@ -14,24 +15,52 @@ const statusLabel: Record<ChangeReviewEntry['status'], string> = {
   applied: '已应用', unchanged: '未改动', partial: '部分完成', reported: '已返回', failed: '执行失败', unknown: '结果未知',
 }
 const availabilityLabel: Record<ChangeReviewEntry['availability'], string> = {
-  ready: '可安全回退', conflict: '当前内容已改变', 'no-before-snapshot': '缺少修改前稿',
+  ready: '可安全回退', conflict: '暂不可回退', 'no-before-snapshot': '缺少修改前稿',
   unverified: '缺少提交证据', external: '需在外部核对', unsupported: '不可自动回退',
 }
 const PAGE_SIZE = 50
 const textStyle = { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: 0 } as const
 
-function SubmittedText({ preview }: { preview: NonNullable<ChangeReviewEntry['preview']> }) {
-  const before = Array.from(preview.before), after = Array.from(preview.after)
+type Preview = NonNullable<ChangeReviewEntry['preview']>
+
+function submittedExcerpt(preview: Preview) {
+  const tokens = (text: string) => text.match(/\r\n|./gsu) ?? []
+  const before = tokens(preview.before), after = tokens(preview.after)
   let at = 0
   while (at < before.length && before[at] === after[at]) at++
-  const excerpt = (text: string[]) => {
-    const left = text.slice(Math.max(0, at - 22), at).join('').split(/\r?\n/).at(-1)
-    const right = text.slice(at, at + 32).join('').replace(/^[\r\n]+/, '↵').split(/\r?\n/)[0]
-    return (left || '') + (right || '') || '（空）'
+  // Look beyond the displayed excerpt so a shifted right edge is not shown as an edit.
+  const limit = 32
+  const left = before.slice(at, at + 2 * limit), right = after.slice(at, at + 2 * limit)
+  const parts: ReactNode[] = [before.slice(Math.max(0, at - 22), at).join('').split(/\r\n?|\n/).at(-1)]
+  const changed = (text: string[]) => text.map(value => value === '\r\n' ? '↵ CRLF' : value === '\n' ? '↵ LF'
+    : value === '\r' ? '↵ CR' : value === '\t' ? '⇥' : value === ' ' ? '␣' : value).join('')
+  let i = 0, j = 0
+  for (const { from, to, nextFrom, nextTo } of sequenceSourceEditRanges(left, right)) {
+    if (from >= limit || nextFrom >= limit) break
+    // A truncated preview cannot establish that the longer side's tail was added or removed.
+    if (preview.truncated && (from === left.length || nextFrom === right.length)) break
+    parts.push(left.slice(i, from).join('').replace(/\r\n?|\n/g, '↵'))
+    const removed = changed(left.slice(from, Math.min(to, limit)))
+    const added = changed(right.slice(nextFrom, Math.min(nextTo, limit)))
+    parts.push(<span key={from} style={{ display: 'inline-block', maxWidth: '100%', marginInline: 2 }}>
+      {removed && <>{!added && '− '}<del style={{ background: 'var(--danger-soft)', color: 'var(--danger)', textDecoration: 'none' }}>{removed}</del></>}
+      {removed && added && ' → '}
+      {added && <>{!removed && '+ '}<ins style={{ background: 'var(--accent-soft)', color: 'var(--accent)', textDecoration: 'none' }}>{added}</ins></>}
+    </span>)
+    i = to; j = nextTo
   }
+  if (!i && !j) return '请展开核对片段。'
+  while (i < limit && j < limit && left[i] && left[i] === right[j] && !/[\r\n]/.test(left[i]!)) {
+    parts.push(left[i++]); j++
+  }
+  if (i >= limit || j >= limit || left[i] !== right[j]) parts.push('…')
+  return parts
+}
+
+function SubmittedText({ preview }: { preview: Preview }) {
   return <>
-    {preview.line && <div style={{ overflowWrap: 'anywhere' }}>
-      第 {preview.line} 行　<del>{excerpt(before)}</del> → <strong>{excerpt(after)}</strong>
+    {preview.line && <div style={textStyle}>
+      <small>AI 提交时 · 第 {preview.line} 行　</small>{submittedExcerpt(preview)}
     </div>}
     <details><summary>查看修改前后正文</summary>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12 }}>
@@ -124,6 +153,7 @@ export function ExecutionChangeReview({ runId, loadPage, rollback, onLocateDocum
             </details>
             {entry.availability === 'ready' && !reverted && <button type="button" disabled={busyEntry !== null}
               onClick={() => void revert(entry)}>{busyEntry === id ? '正在核对并回退…' : '回退此项'}</button>}
+            {entry.preview && entry.source === 'host-file' && entry.availability === 'ready' && !reverted && <small> 回退包含此项的全部修改</small>}
             {outcome && <p role="status">{outcome.message}</p>}
           </article>
         })}
