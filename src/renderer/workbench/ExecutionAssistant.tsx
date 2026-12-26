@@ -217,7 +217,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [workspaceId, setWorkspaceId] = useState('')
   useExternalUiStateProvider(externalAPI, workspaceId, captureDocuments)
   const [conversations, setConversations] = useState<ConversationRecord[]>([])
-  const [sessionActivity, setSessionActivity] = useState(new Map<string, { runId: string; label: string }>())
+  const [sessionActivity, setSessionActivity] = useState(new Map<string, { runId: string; label: string; pendingChildren?: Set<string> }>())
+  // Each run can have one unanswered question. Several runs can share the parent transcript.
+  const questionDrafts = useRef(new Map<string, { key: string; draft: QuestionDraft }>())
   const activeTimelineEvent = useRef<((event: ExecutionEvent) => void) | null>(null)
   const [active, setActive] = useState<ConversationRecord | null>(null)
   const [acpState, setAcpState] = useState<AcpHostSnapshot | null>(null)
@@ -862,15 +864,29 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   useEffect(() => {
     setSessionActivity(previous => previous.size ? new Map() : previous)
     return api?.subscribe(event => {
-      if (event.source === 'builtin' && (event.type === 'run.end' || event.type === 'run.state' && event.itemId === 'run-state')) {
-        const { conversationId, runId, data } = event
-        const label = event.type === 'run.end' ? '' : data.status === 'stopping' ? '正在停止'
+      const { conversationId, runId, type, itemId, data } = event
+      if (event.source === 'builtin' && (type === 'run.end' || type === 'tool' && !data.delegationRef && data.question && data.status !== 'waiting')) {
+        questionDrafts.current.delete(runId)
+      }
+      if (event.source === 'builtin' && type === 'tool' && data.delegationRef) {
+        // Only projected interactions need the user's attention in the parent conversation.
+        const pending = data.status === 'waiting' && !!data.question || data.status === 'approval' && !!data.approval
+        setSessionActivity(previous => {
+          const current = previous.get(conversationId)
+          if (current?.runId !== runId || !!current.pendingChildren?.has(itemId) === pending) return previous
+          const pendingChildren = new Set(current.pendingChildren)
+          if (pending) pendingChildren.add(itemId)
+          else pendingChildren.delete(itemId)
+          return new Map(previous).set(conversationId, { ...current, pendingChildren })
+        })
+      } else if (event.source === 'builtin' && (type === 'run.end' || type === 'run.state' && itemId === 'run-state')) {
+        const label = type === 'run.end' ? '' : data.status === 'stopping' ? '正在停止'
           : data.status === 'waiting' ? data.phase === 'user' ? '等你处理' : '等待中' : '进行中'
         setSessionActivity(previous => {
           const current = previous.get(conversationId)
           if (label ? current?.runId === runId && current.label === label : current?.runId !== runId) return previous
           const next = new Map(previous)
-          if (label) next.set(conversationId, { runId, label })
+          if (label) next.set(conversationId, current?.runId === runId ? { ...current, label } : { runId, label })
           else next.delete(conversationId)
           return next
         })
@@ -1110,16 +1126,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const timelineWindow = useMemo<ExecutionTimelineWindowControl | undefined>(() => selectedTimelinePage && timelineReaders.current
     ? { page: selectedTimelinePage, ...timelineReaders.current } : undefined, [selectedTimelinePage])
   const openQuestion = useMemo(() => selectedTimelinePage ? selectedTimelinePage.pendingQuestion : pendingQuestion(projection), [projection, selectedTimelinePage])
-  // Keep unfinished answers in this assistant only. An empty projection while
-  // switching conversations is not confirmation that the question has closed.
-  const questionDrafts = useRef(new Map<string, { key: string; draft: QuestionDraft }>())
-  const questionOwner = selectedTimelinePage?.conversationId ?? projection.conversationId
-  const questionKey = openQuestion ? `${openQuestion.runId}:${openQuestion.callId}` : ''
+  const questionOwner = openQuestion?.runId ?? ''
+  const questionKey = openQuestion ? JSON.stringify([selectedTimelinePage?.conversationId ?? projection.conversationId, questionOwner, openQuestion.callId]) : ''
   const savedAnswer = questionDrafts.current.get(questionOwner)
-  const questionLoaded = Boolean(selectedTimelinePage || projection.items.length)
-  useEffect(() => {
-    if (questionLoaded && questionDrafts.current.get(questionOwner)?.key !== questionKey) questionDrafts.current.delete(questionOwner)
-  }, [questionLoaded, questionOwner, questionKey])
   const openApproval = useMemo(() => selectedTimelinePage ? selectedTimelinePage.pendingApproval : pendingApproval(projection), [projection, selectedTimelinePage])
   const reviewAPI = api
   const reviewLoader = useMemo(() => reviewAPI?.changeReview && active
@@ -2169,7 +2178,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const preview = title === '新会话' ? text.trimStart().slice(0, 60).split('\n', 1)[0].trim() : ''
     const hasAttachments = (current ? attachments : conversation.inputAttachments).length > 0
     const hint = preview || (title === '新会话' && hasAttachments ? '已添加附件' : '')
-    const activity = sessionActivity.get(id)?.label
+    const session = sessionActivity.get(id)
+    const activity = session?.pendingChildren?.size && session.label !== '正在停止' ? '等你处理' : session?.label
     const description = [activity, hint && '草稿 · ' + hint].filter(Boolean).join(' · ')
     return { conversation, id, current, title, hint, activity, description }
   })

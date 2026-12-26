@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ExecutionAssistant } from '../../src/renderer/workbench/ExecutionAssistant'
 import { ExecutionTimeline } from '../../src/renderer/workbench/ExecutionTimeline'
@@ -45,15 +45,75 @@ function api(timeline: ExecutionEvent[], answer?: ExecutionDesktopAPI['answer'],
     send: vi.fn(async () => { throw new Error('unused') }), submission: vi.fn(async () => null), submissions: vi.fn(async () => []),
     deleteSubmission: vi.fn(async () => { throw new Error('unused') }), pauseQueue: vi.fn(async () => {}), resumeQueue: vi.fn(async () => {}),
     run: vi.fn(async () => null), stop: vi.fn(async () => null),
-    events: vi.fn(async (_id, after = 0) => ({ events: [], cursor: after, hasMore: false })), searchEvents: vi.fn(async () => ({ hits: [], cursor: 0, hasMore: false })),
+    events: vi.fn(async (id, after = 0) => ({ events: timeline.filter(event => event.conversationId === id && event.sequence > after),
+      cursor: timeline.at(-1)?.sequence ?? after, hasMore: false })), searchEvents: vi.fn(async () => ({ hits: [], cursor: 0, hasMore: false })),
     timeline: vi.fn(async id => { await gate; return foldExecutionEvents(emptyExecutionProjection(id), timeline) }), blob: vi.fn(async () => ''), edits: vi.fn(async () => []),
     subscribe: vi.fn(listener => { listeners.add(listener); return () => listeners.delete(listener) }), subscribeEdits: vi.fn(() => () => {}),
     ...(answer ? { answer } : {}),
   }
-  return value
+  return Object.assign(value, { emit(event: ExecutionEvent) {
+    timeline.push(event)
+    listeners.forEach(listener => listener(event))
+  } })
 }
 const mount = (value: ExecutionDesktopAPI) => render(<ExecutionAssistant root="C:/workspace" api={value} settingsAPI={settingsAPI()}
   captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />)
+
+const childQuestion = (sequence: number, status = 'waiting'): ExecutionEvent => ({
+  ...base, type: 'tool', update: 'snapshot', sequence, eventId: 'child:' + sequence, itemId: 'delegation:child:request:0',
+  data: { toolName: USER_QUESTION_TOOL, status, question: { ...single, text: '子任务采用哪种写法？' },
+    delegationRef: { runId: 'child', callId: 'request:0', parentRunId: 'run', jobId: 'child-job' } },
+})
+
+it('restores a parent answer when an overlapping child question has been answered', async () => {
+  const answer = vi.fn<NonNullable<ExecutionDesktopAPI['answer']>>(async ({ runId }) =>
+    ({ runId }) as Awaited<ReturnType<NonNullable<ExecutionDesktopAPI['answer']>>>)
+  const service = api(events({ ...single, multiple: true }), answer)
+  mount(service)
+  const card = () => within(screen.getByRole('region', { name: 'AI 的提问' }))
+  const parent = await screen.findByRole('region', { name: 'AI 的提问' })
+  fireEvent.click(card().getByRole('button', { name: '简洁版' }))
+  fireEvent.change(card().getByLabelText('其他想法'), { target: { value: '保留主任务的例子' } })
+  fireEvent.scroll(parent, { target: { scrollTop: 137 } })
+  await act(async () => service.emit(childQuestion(3)))
+  expect(card().getByText('子任务需要你的回答')).toBeVisible()
+  expect(card().getByLabelText('其他想法')).toHaveValue('')
+  fireEvent.click(card().getByRole('button', { name: '简洁版' }))
+  await waitFor(() => expect(answer).toHaveBeenCalledExactlyOnceWith({ runId: 'child', callId: 'request:0', answer: { choices: [0] } }))
+  await act(async () => service.emit(childQuestion(4, 'answered')))
+  expect(card().getByLabelText('其他想法')).toHaveValue('保留主任务的例子')
+  expect(card().getByRole('button', { name: '简洁版' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('region', { name: 'AI 的提问' }).scrollTop).toBe(137)
+  expect(answer).toHaveBeenCalledOnce()
+})
+
+it('marks only pending child interactions and returns to the parent activity once all close', async () => {
+  const service = api([])
+  mount(service)
+  const parent = await screen.findByRole('button', { name: conversation.title })
+  const state = (sequence: number, status: string): ExecutionEvent => ({
+    ...base, itemId: 'run-state', sequence, eventId: 'state:' + sequence, type: 'run.state', update: 'snapshot', data: { status },
+  })
+  const approval = (sequence: number, status: string): ExecutionEvent => ({
+    ...base, type: 'tool', update: 'snapshot', sequence, eventId: 'approval:' + sequence, itemId: 'delegation:other:request:0',
+    data: { status, toolName: 'text.replace', approval: { summary: '修改正文', documents: ['草稿.md'], reason: 'ask' },
+      delegationRef: { runId: 'other', callId: 'request:0', parentRunId: 'run', jobId: 'other-job' } },
+  })
+  const emit = (event: ExecutionEvent) => act(async () => service.emit(event))
+  await emit(state(1, 'waiting'))
+  expect(parent).toHaveAccessibleDescription('等待中')
+  await emit(childQuestion(2))
+  expect(parent).toHaveAccessibleDescription('等你处理')
+  await emit(state(3, 'running'))
+  expect(parent).toHaveAccessibleDescription('等你处理')
+  await emit(approval(4, 'approval'))
+  await emit(childQuestion(5, 'answered'))
+  expect(parent).toHaveAccessibleDescription('等你处理')
+  await emit(approval(6, 'denied'))
+  expect(parent).toHaveAccessibleDescription('进行中')
+  await emit({ ...state(7, 'completed'), itemId: 'run', type: 'run.end' })
+  expect(parent).not.toHaveAttribute('aria-description')
+})
 
 it('answers a delegated question from the parent conversation using the original child identity', async () => {
   const timeline = events(single)
