@@ -1,4 +1,4 @@
-import type { ModelFailure, ModelProvider } from '../../../shared/workbench/modelProvider'
+import { isIncompleteModelResponse, type ModelFailure, type ModelProvider } from '../../../shared/workbench/modelProvider'
 
 export const GENERATION_RETRY_DELAYS_MS = [1000, 5000, 10_000, 30_000, 60_000] as const
 export const MAX_GENERATION_ATTEMPTS = GENERATION_RETRY_DELAYS_MS.length + 1
@@ -10,7 +10,7 @@ export function modelGenerationRetry(provider: Pick<ModelProvider, 'retrySafety'
   const temporary = failure.kind === 'transport' || failure.kind === 'timeout'
     || failure.kind === 'rate-limit'
     || failure.kind === 'server' && (failure.httpStatus !== undefined && failure.httpStatus >= 500 && failure.httpStatus <= 599 || failure.code === 'provider-transient-sse')
-    || failure.kind === 'protocol' && ['incomplete-stream', 'response-incomplete', 'chatgpt-stream-truncated'].includes(failure.code)
+    || isIncompleteModelResponse(failure)
   if (!temporary) return { kind: 'stop' }
   const retryAfter = failure.retryAfterMs !== undefined && Number.isFinite(failure.retryAfterMs) ? Math.max(0, failure.retryAfterMs) : 0
   const delayMs = Math.max(GENERATION_RETRY_DELAYS_MS[attempts - 1]!, retryAfter)

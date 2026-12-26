@@ -126,6 +126,9 @@ export interface ModelFailure {
   providerType?: string
   transport?: ModelTransportDiagnostic
 }
+export const isIncompleteModelResponse = (failure: ModelFailure | undefined): boolean =>
+  failure?.kind === 'protocol' && ['incomplete-stream', 'response-incomplete', 'chatgpt-stream-truncated'].includes(failure.code)
+
 export type ModelEvent = { requestId: string; sequence: number } & (
   | { type: 'response.started'; responseId: string; /** Only provider-reported, never inferred from selection. */ actualModel?: string; providerRequestId?: string }
   | { type: 'response.activity'; receivedAt: number; source: 'data' | 'heartbeat' }

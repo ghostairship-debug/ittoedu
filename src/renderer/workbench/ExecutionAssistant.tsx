@@ -51,7 +51,7 @@ import { DEFAULT_PERMISSION_MODE, recordedPermissionMode, executionPermissionMod
 import { RegionDraft, type RegionDraftHandle } from './attachments/RegionDraft'
 import { isDraftRegion, pendingRegionDraft, regionNumber } from './attachments/regionDraftModel'
 import { isRegionLocation } from '../../shared/workbench/visualRegion'
-import { modelAcceptsImages, needsVisionRole } from '../../shared/workbench/modelProvider'
+import { isIncompleteModelResponse, modelAcceptsImages, needsVisionRole } from '../../shared/workbench/modelProvider'
 import { DismissibleError } from '../ui/DismissibleError'
 import { AttachmentComposer } from './attachments/AttachmentComposer'
 import { attachmentDraftChange, canonicalJSON, sameAttachments } from './attachments/attachmentDraftChange'
@@ -145,10 +145,7 @@ const draftPins = (references: readonly ExecutionDocumentReference[]) => canonic
 const sameExecutionReferences = (a: readonly ExecutionDocumentReference[], b: readonly ExecutionDocumentReference[]) => sameDocuments(
   a.map(({ referenceId: _id, pinned: _pin, displayLabel: _label, ...reference }) => reference),
   b.map(({ referenceId: _id, pinned: _pin, displayLabel: _label, ...reference }) => reference))
-const incompleteResponse = (run: ExecutionRunRecord) => {
-  const failure = run.requests.at(-1)?.failure
-  return failure?.kind === 'protocol' && failure.code === 'response-incomplete'
-}
+const incompleteResponse = (run: ExecutionRunRecord) => isIncompleteModelResponse(run.requests.at(-1)?.failure)
 const connectionFailure = (run: ExecutionRunRecord | null): string | null => {
   if (!run || !['failed', 'partial', 'interrupted'].includes(run.status)) return null
   const failure = run.requests.at(-1)?.failure

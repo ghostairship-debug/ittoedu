@@ -1109,7 +1109,7 @@ it('M12 keeps a newer teacher draft when blur persistence overlaps an explicit c
   expect(api.send).not.toHaveBeenCalled()
 })
 
-function selectionContinuationFixture(fault: 'auth' | 'transport' | 'unknown' = 'auth') {
+function selectionContinuationFixture(fault: 'auth' | 'transport' | 'protocol' = 'auth', code: string = fault) {
   // Main stores frozen refs as `refs()` does and returns submissions in schema key
   // order (writable before selection); the restored composer view orders them differently.
   const range = { kind: 'markdown-range' as const, from: 2, to: 6 }
@@ -1127,7 +1127,7 @@ function selectionContinuationFixture(fault: 'auth' | 'transport' | 'unknown' = 
   })
   vi.mocked(api.run).mockResolvedValue({ ...run('a'), status: 'failed', requests: [{ requestId: 'request', state: 'failed', failure: fault === 'auth'
       ? { outcome: 'rejected', kind: 'auth', code: 'http-401', message: 'HTTP 401', httpStatus: 401 }
-      : { outcome: 'unknown', kind: fault === 'transport' ? 'transport' : 'protocol', code: 'response-incomplete', message: '结果未知' } }] })
+      : { outcome: 'unknown', kind: fault, code, message: '结果未知' } }] })
   const documents = [{ documentId: 'doc', epoch: 'epoch', revision: 3, writable: [range], selection: [range] }]
   vi.mocked(api.submissions).mockResolvedValue([{ submissionId: 'submission', workspaceId: 'workspace', conversationId: 'a', state: 'accepted' as const,
     mode: 'queue' as const, text: '原任务', documents, attachments: [], runId: 'run',
@@ -1255,14 +1255,26 @@ it('keeps a newer draft when a connection fails', async () => {
   expect(api.send).not.toHaveBeenCalled()
 })
 
-it('does not label an unknown provider outcome as a local request limit', async () => {
-  const { api } = selectionContinuationFixture('unknown')
-  await screen.findByRole('textbox', { name: '给果铃AI发消息' })
-  expect(await screen.findByRole('alert')).toHaveTextContent('模型响应不完整')
-  expect(screen.getByRole('button', { name: '核对结果后继续此任务' })).toBeEnabled()
+it.each(['response-incomplete', 'incomplete-stream', 'chatgpt-stream-truncated'])('offers manual review after a truncated response (%s)', async protocol => {
+  const { api, documents } = selectionContinuationFixture('protocol', protocol)
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('模型响应不完整')
+  expect(alert).toHaveTextContent('结果和用量未知')
   expect(api.send).not.toHaveBeenCalled()
   expect(screen.queryByRole('button', { name: '连接恢复后继续此任务' })).toBeNull()
   expect(screen.queryByText(/本次已达到.*模型请求上限/)).toBeNull()
+  fireEvent.click(within(alert).getByRole('button', { name: '核对结果后继续此任务' }))
+  await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
+  expect(vi.mocked(api.send).mock.calls[0][0]).toMatchObject({ text: '原任务', documents, retryOfRunId: 'run' })
+})
+
+it('keeps a protocol mismatch distinct from a truncated response and dismisses it without sending', async () => {
+  const { api } = selectionContinuationFixture('protocol', 'chatgpt-protocol-mismatch')
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('请检查连接配置')
+  fireEvent.click(within(alert).getByRole('button', { name: '关闭提示' }))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(api.send).not.toHaveBeenCalled()
 })
 
 it('gives IME and menus priority, keeps Shift+Enter multiline, and funnels Enter and the button through one submission path', async () => {
