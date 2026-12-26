@@ -197,7 +197,7 @@ export interface HtmlFrameAuthoringBridge {
   isRemoteHandle(handle: string): boolean
   project?(address: HtmlProjectionAddress, expected: string, value: string, handle?: string): void
   projectFormat?(format: GeneratedFormat): void
-  projectStyle?(style: FrameStyleChange, handle?: string): void
+  projectStyle?(style: FrameStyleChange, handle?: string, previewKey?: string): void
   onTargets(listener: (event: HtmlFrameTargetEvent) => void): () => void
   shadowRoot(host: Element): ShadowRoot | null | undefined
   resourceReference(value: string, relativeBase?: string): string | undefined
@@ -718,7 +718,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
   // must never apply it to a local element with the same selector and value.
   let forwarded: ReturnType<typeof createProjection> | undefined
   const sheets = new Map<string, FrameStyleChange>()
-  const forward = (change?: Projection, format?: GeneratedFormat, handle?: string, style?: FrameStyleChange) => {
+  const forward = (change?: Projection, format?: GeneratedFormat, handle?: string, style?: FrameStyleChange, previewKey?: string) => {
     forwarded ??= createProjection(doc, readRecord)
     if (change) forwarded.remember(change, change.before, change.after, true)
     if (format) forwarded.rememberFormat(format)
@@ -730,7 +730,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
       else sheets.set(style.frame, { ...style, expected })
     }
     for (const [frame, state] of children) if (state.ready && through(change?.frame ?? format?.frame ?? style?.frame, state.route))
-      frame.contentWindow?.postMessage({ protocol, type: 'project', change, format, handle, style }, '*')
+      frame.contentWindow?.postMessage({ protocol, type: 'project', change, format, handle, style, previewKey }, '*')
   }
   const mismatch = (handle: string) => {
     if (route) win.parent.postMessage({ protocol, type: 'patch-mismatch', handle }, '*')
@@ -777,12 +777,15 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
         const destination = value.change?.frame ?? value.format?.frame ?? value.style?.frame
         if (!route || typeof destination !== 'string') return
         if (destination.startsWith(route + '/')) {
-          forward(value.change, value.format, value.handle, value.style)
+          forward(value.change, value.format, value.handle, value.style, value.previewKey)
           return
         }
         if (value.style) {
           const { frame, expected, css }: FrameStyleChange = value.style
           if (frame !== route || typeof css !== 'string') return
+          // Retire the temporary transform in the same task that applies this
+          // frame's CSS. History and remounted frames never replay the key.
+          if (typeof value.previewKey === 'string') adapter?.previewGeometry(value.previewKey, null)
           const old = doc.getElementById('gl-live-style')
           if (old && !(old instanceof win.HTMLStyleElement)) return mismatch(value.handle)
           const actual = old?.textContent ?? ''
@@ -926,7 +929,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     previewGeometry,
     isRemoteHandle(handle) { return remoteHandles.has(handle) },
     projectFormat(format) { forward(undefined, format) },
-    projectStyle(style, handle) { forward(undefined, undefined, handle, style) },
+    projectStyle(style, handle, previewKey) { forward(undefined, undefined, handle, style, previewKey) },
     project(address, expected, next, handle) { forward({ ...address, before: expected, after: next }, undefined, handle) },
     onTargets(listener) { listeners.add(listener); return () => listeners.delete(listener) },
     shadowRoot(host) { return roots.get(host) ?? host.shadowRoot },

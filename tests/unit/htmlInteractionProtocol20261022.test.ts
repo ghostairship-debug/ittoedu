@@ -166,6 +166,42 @@ it('offers a live program writer before display fallback and refreshes a linked 
   } finally { controller.dispose() }
 })
 
+it.each(['applied', 'rejected', 'page-change'])('hands the child preview to its own CSS receipt (%s)', async action => {
+  const iframe = document.createElement('iframe'); document.body.append(iframe)
+  const post = vi.spyOn(iframe.contentWindow!, 'postMessage').mockImplementation(() => {})
+  const onApplied = vi.fn(), onEditing = vi.fn()
+  const controller = new HtmlPreviewController(iframe, { leaseId: 'lease', loadId: 'load', documentId: 'doc', epoch: 'epoch',
+    revision: 1, bindingVersion: 1, url: 'https://preview.invalid/' }, {
+    onTarget: vi.fn(), onReady: vi.fn(), onEditModeReady: vi.fn(), onPage: vi.fn(), onEditing,
+    onApplied, onEditSettled: vi.fn(), onPatchMismatch: vi.fn(),
+  })
+  const liveStyle = { frame: 'slide', expected: '', css: 'p{translate:12px}' }
+  const target = { report: { scriptCreated: true, handle: 'caption', rawText: 'Text', live: {}, authoring: { authorKey: 'caption-key' } },
+    resolved: { status: 'editable', locator: { revision: 1, liveText: 'source', authoring: { record: { scope: { 'html:frame': 'slide' } } } } } }
+  let release!: () => void
+  const receipt = new Promise<void>(resolve => { release = resolve })
+  vi.stubGlobal('desktopAPI', { workspaceFiles: async () => {
+    await receipt
+    return action === 'rejected' ? { status: 'rejected', reason: 'conflict' } :
+      { status: 'applied', revision: 2, patch: { handle: 'caption', kind: 'text', value: 'Text', liveStyle } }
+  } })
+  try {
+    const operation = controller.editGeometry({ translateX: 12 }, target as unknown as Parameters<typeof controller.editGeometry>[1])
+    if (action === 'applied') controller.updateCommitted({
+      documentId: 'doc', epoch: 'epoch', revision: 2, undoHead: { operationId: onEditing.mock.calls[0]![0] },
+      binding: { kind: 'file', bindingVersion: 1 }, model: { kind: 'text', source: '' },
+    } as unknown as Parameters<typeof controller.updateCommitted>[0])
+    const resets = () => post.mock.calls.filter(([message]) => message.type === 'html-preview.authoring-preview' && message.geometry === null)
+    expect(resets()).toHaveLength(0)
+    if (action === 'page-change') controller.clearSelection()
+    release(); await operation
+    expect(resets()).toHaveLength(action === 'applied' ? 0 : 1)
+    const patch = post.mock.calls.find(([message]) => message.type === 'html-preview.patch')?.[0]
+    expect(patch?.previewKey).toBe(action === 'applied' ? 'caption-key' : undefined)
+    if (action !== 'rejected') expect(onApplied.mock.calls[0]![1]).not.toHaveProperty('previewKey')
+  } finally { controller.dispose() }
+})
+
 it.each(['resize', 'other', 'clear', 'different-source'])('retains an edit across a passive measurement only at the same address (%s)', async action => {
   const iframe = document.createElement('iframe'); document.body.append(iframe)
   const onTarget = vi.fn()

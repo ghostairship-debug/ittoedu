@@ -92,7 +92,7 @@ export class HtmlPreviewController {
   private contentEditing = false
   private writing = 0
   private pendingGesture: { start: HtmlPreviewGesture; latest: HtmlPreviewGesture; delivered: boolean } | null = null
-  private geometryCommit?: { operationId: string; authorKey: string; baseRevision: number }
+  private geometryCommit?: { operationId: string; authorKey: string; baseRevision: number; frameStyle: boolean }
   private resolvingSelection: PendingSelection | null = null
   private requestSerial = 0
   private readonly inspections = new Map<string, (probes: HtmlElementProbe[]) => void>()
@@ -119,8 +119,10 @@ export class HtmlPreviewController {
   updateCommitted(snapshot: DocumentSnapshot, analysis?: HtmlSourceAnalysis, patchedText = false): void {
     if (snapshot.documentId !== this.lease.documentId || snapshot.epoch !== this.lease.epoch) return
     // A reload or another edit can supersede the inline style handoff.
-    if (this.geometryCommit && snapshot.revision > this.geometryCommit.baseRevision)
-      this.previewGeometry(this.geometryCommit.authorKey, null)
+    // Child CSS arrives with the receipt, which can follow its own snapshot.
+    const pending = this.geometryCommit
+    if (pending && snapshot.revision > pending.baseRevision && (!pending.frameStyle || snapshot.undoHead?.operationId !== pending.operationId))
+      this.previewGeometry(pending.authorKey, null)
     this.bindingVersion = htmlPreviewBindingVersion(snapshot.binding)
     const changed = snapshot.revision > this.revision
     if (changed) {
@@ -265,7 +267,11 @@ export class HtmlPreviewController {
     this.iframe.contentWindow?.postMessage({ type: 'html-preview.select-author', loadId: this.lease.loadId, authorKey }, '*')
     return true
   }
+  private cancelFramePreview() {
+    if (this.geometryCommit?.frameStyle) this.previewGeometry(this.geometryCommit.authorKey, null)
+  }
   clearSelection(): void {
+    this.cancelFramePreview()
     this.resumeField = undefined
     this.requestSerial++
     this.select(null)
@@ -315,7 +321,7 @@ export class HtmlPreviewController {
 
   setVisibility(visible: boolean): void {
     this.visible = visible
-    if (!visible) { this.cancelInspections(); this.requestSerial++; this.pendingConfirmation = null; this.resumeField = undefined }
+    if (!visible) { this.cancelFramePreview(); this.cancelInspections(); this.requestSerial++; this.pendingConfirmation = null; this.resumeField = undefined }
     this.iframe.contentWindow?.postMessage({ type: 'html-preview.visibility', loadId: this.lease.loadId, active: visible }, '*')
   }
 
@@ -348,8 +354,8 @@ export class HtmlPreviewController {
   }
 
   patch(patch: Extract<HtmlPreviewEditOutcome, { status: 'applied' }>['patch'] & { expected: string }
-    | { kind: 'text'; domPath: HtmlTargetReport['domPath']; attributes: Record<string, string>; expected: string; value: string }): void {
-    this.iframe.contentWindow?.postMessage({ type: 'html-preview.patch', loadId: this.lease.loadId, ...patch }, '*')
+    | { kind: 'text'; domPath: HtmlTargetReport['domPath']; attributes: Record<string, string>; expected: string; value: string }, previewKey?: string): void {
+    this.iframe.contentWindow?.postMessage({ type: 'html-preview.patch', loadId: this.lease.loadId, ...patch, ...(previewKey && { previewKey }) }, '*')
     if (patch.kind === 'text' && this.cardKeys.size && !this.acknowledgedEditMode) {
       this.cardViewport = undefined
       window.dispatchEvent(new Event('guoling:text-card-anchor-changed'))
@@ -536,24 +542,31 @@ export class HtmlPreviewController {
   async editStyle(patch: Record<string, string | null>, target?: HtmlSelectedTarget, range?: HtmlTextStyleRange): Promise<HtmlPreviewEditOutcome> {
     return this.edit({ kind: 'style', patch, ...(range && { range }) }, target)
   }
+  private projectsInFrame(target: HtmlSelectedTarget) {
+    if (!target.report.scriptCreated || target.resolved.status !== 'editable' || this.lease.development?.running) return false
+    const locator = target.resolved.locator
+    return Boolean(locator.authoring?.record.scope?.['html:frame'] && (locator.liveText || locator.liveImage !== undefined))
+  }
+
   async editGeometry(geometry: NonNullable<NonNullable<HtmlTargetReport['authoring']>['record']['overrides']['geometry']>, target?: HtmlSelectedTarget,
     frame?: NonNullable<HtmlTargetReport['geometry']>['frame']): Promise<HtmlPreviewEditOutcome> {
     const authorKey = target?.report.authoring?.authorKey
-    if (!authorKey || target?.report.scriptCreated || this.lease.development?.running) {
+    const frameStyle = Boolean(target?.report.live && this.projectsInFrame(target))
+    if (!authorKey || target?.report.scriptCreated && !frameStyle || this.lease.development?.running) {
       if (authorKey) this.previewGeometry(authorKey, null)
       return this.edit({ kind: 'geometry', geometry }, target, frame)
     }
     // The snapshot and the IPC receipt can arrive in either order. Keep the
     // preview painted until the matching source patch takes ownership.
     if (this.geometryCommit) this.previewGeometry(this.geometryCommit.authorKey, null)
-    const pending = { operationId: crypto.randomUUID(), authorKey, baseRevision: this.revision }
+    const pending = { operationId: crypto.randomUUID(), authorKey, baseRevision: this.revision, frameStyle }
     this.geometryCommit = pending
     let result: HtmlPreviewEditOutcome | undefined
     try {
       result = await this.edit({ kind: 'geometry', geometry }, target, frame, pending.operationId)
       return result
     } finally {
-      if (result?.status !== 'applied' && this.geometryCommit === pending) this.previewGeometry(authorKey, null)
+      if (this.geometryCommit === pending && (frameStyle || result?.status !== 'applied')) this.previewGeometry(authorKey, null)
     }
   }
   takeGeometryPreview(operationId?: string) {
@@ -614,8 +627,7 @@ export class HtmlPreviewController {
     // redo. A second transient record would apply the drag twice.
     // A generated child's CSS lives inside its source container. Send the
     // child patch directly, just like a text edit, to keep the current scene.
-    const embedded = target.report.scriptCreated && locator.authoring?.record.scope?.['html:frame'] &&
-      (locator.liveText || locator.liveImage !== undefined) && !this.lease.development?.running
+    const embedded = this.projectsInFrame(target)
     const nativeStyle = !embedded && (change.kind === 'geometry' || change.kind === 'style' && !(change.range && locator.liveRange))
     if (!nativeStyle) this.events.onEditing(operationId)
     this.writing++
@@ -629,7 +641,8 @@ export class HtmlPreviewController {
           // Changing program data can affect several fields or calculated
           // values. Re-run the new program instead of patching a single label.
           if (result.patch.recompute) { this.events.onPatchMismatch(); return result }
-          this.patch({ ...result.patch, expected: target.report.rawText })
+          const previewKey = result.patch.liveStyle ? this.takeGeometryPreview(operationId) : undefined
+          this.patch({ ...result.patch, expected: target.report.rawText }, previewKey)
           if (result.patch.authoringRecords) this.iframe.contentWindow?.postMessage({ type: 'html-preview.authoring-records',
             loadId: this.lease.loadId, records: result.patch.authoringRecords }, '*')
           this.events.onApplied(result.revision, result.patch, target.report.rawText, operationId)
@@ -705,6 +718,7 @@ export class HtmlPreviewController {
   }
 
   dispose(): void {
+    this.cancelFramePreview()
     this.active = false
     this.cancelInspections()
     this.requestSerial += 1

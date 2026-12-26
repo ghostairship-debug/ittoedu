@@ -77,6 +77,7 @@ type Init = { type: 'html-preview.init'; leaseId: string; loadId: string }
 type Patch = { type: 'html-preview.patch'; loadId: string; value: string; expected: string; authoringAnchor?: string; authoringRecords?: Record<string, ComponentAuthorRecord>
   format?: import('../generatedTextFormat').GeneratedFormat
   liveStyle?: import('../liveStyleScope').FrameStyleChange
+  previewKey?: string
   live?: HtmlProjectionAddress }
   & ({ handle: string; kind: 'text' | 'image' }
     | { handle?: never; kind: 'text'; domPath: HtmlPreviewTargetReport['domPath']; attributes: Record<string, string> })
@@ -1536,7 +1537,9 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     if (message.type === 'html-preview.patch' && typeof message.value === 'string') {
       if (message.liveStyle) {
-        frameBridge.projectStyle?.(message.liveStyle, message.handle)
+        const remote = message.handle && frameBridge.isRemoteHandle(message.handle)
+        if (message.previewKey && !remote) previewGeometry(message.previewKey, null)
+        frameBridge.projectStyle?.(message.liveStyle, message.handle, remote ? message.previewKey : undefined)
         if (!message.live) return
       }
       if (message.format) {
