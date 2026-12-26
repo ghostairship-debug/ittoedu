@@ -298,7 +298,11 @@ const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Bl
             <button type="button" disabled={!duration} onClick={() => change({ start: round(now) })}>设为入点</button>
             <button type="button" disabled={!duration} onClick={() => change({ end: Math.min(duration!, round(now)) })}>设为出点</button>
           </div>
-          <ClipRange start={start} end={end} update={(start, end) => { setSelected(undefined); change({ start, end }, 'range') }} preview={() => play(true)} />
+          <ClipRange start={start} end={end} update={(start, end) => { setSelected(undefined); change({ start, end }, 'range') }}
+            cancel={() => {
+              const restored = steps.cancelField('range')
+              if (restored) props.onDirtyChange(!!restored.draft)
+            }} preview={() => play(true)} />
           <div className="glx-clip-bar">
             <label>播放倍速<select value={rate} onChange={e => change({ rate: Number(e.target.value) })}>
               {[...new Set([.25, .5, .75, 1, 1.25, 1.5, 2, 3, 4, rate])].sort((a,b) => a - b).map(v => <option key={v} value={v}>{v}×</option>)}
