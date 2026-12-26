@@ -11,17 +11,17 @@
 
 1.8提供可靠编辑反馈，1.9完成工作台、身份与两种流程，021/022提供实际内置方法与材料能力。本节点关闭完整生产路径和主要耗时瓶颈，不能只复测聊天壳，也不能要求外部AI/终端/另一套Builder手工补步骤。
 
-上述为阶段职责，不表示各前置已经通过。[AI编辑最短路径统一方案](../../../../AI编辑最短路径产品决策报告.md)的当前1.8正确性、接口、配置与完整终态缺口仍由原Owner关闭，不以本节点为延期落点；本节点复用有效成果，处理完整生产场景中的新增问题。
+上述为阶段职责，不表示各前置已经通过。AI编辑最短路径统一方案（历史 `64d97fa2f:AI编辑最短路径产品决策报告.md`）的当前1.8正确性、接口、配置与完整终态缺口仍由原Owner关闭，不以本节点为延期落点；本节点复用有效成果，处理完整生产场景中的新增问题。
 
 ## 开始前与阅读入口
 
-按[产品方案第4–8节](../../../archive/README.md#历史原文)、[开发计划第5–6节](../../AI_ASSISTANT_DELIVERY_PLAN.md)、[架构合同](../../ARCHITECTURE_CONTRACT.md)、[工作协议](../../WORKING_PROTOCOL.md)及[共同实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)核对已完成输入和真实写锁。
+按[产品方案第4–8节](../../../archive/README.md#历史原文)、开发计划第5–6节（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）、[架构合同](../../ARCHITECTURE_CONTRACT.md)、[工作协议](../../WORKING_PROTOCOL.md)及[共同实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)核对已完成输入和真实写锁。
 
-- [CourseChatPanel.tsx](../../../../src/renderer/ui/chat/CourseChatPanel.tsx)、[App.tsx](../../../../src/renderer/App.tsx)：现有工作台和真实动作接线。
-- [generationSnapshot.ts](../../../../src/renderer/authoring/generation/generationSnapshot.ts)、[prepareGenerationCandidate.ts](../../../../src/renderer/authoring/generation/prepareGenerationCandidate.ts)：当前观察、候选和唯一提交。
-- [authoringToolFacade.ts](../../../../src/renderer/authoring/tools/authoringToolFacade.ts)、[coursewareBuilderV2.ts](../../../../src/renderer/course/coursewareBuilderV2.ts)：正式命令、构造与窄读取。
-- [harness.ts](../../../../src/main/localAgent/harness.ts)、[profile.ts](../../../../src/main/localAgent/profile.ts)：原生任务续接和按需Skill。
-- [useCourseProjectLifecycle.ts](../../../../src/renderer/app/useCourseProjectLifecycle.ts)、[buildCoursePackages.ts](../../../../src/renderer/export/course/buildCoursePackages.ts)：保存/重开和真实交付consumer。
+- `071149e20:src/renderer/ui/chat/CourseChatPanel.tsx`、[App.tsx](../../../../src/renderer/App.tsx)：现有工作台和真实动作接线。
+- `7f075574b:src/renderer/authoring/generation/generationSnapshot.ts`、`7f075574b:src/renderer/authoring/generation/prepareGenerationCandidate.ts`：当前观察、候选和唯一提交。
+- `7f075574b:src/renderer/authoring/tools/authoringToolFacade.ts`、`7f075574b:src/renderer/course/coursewareBuilderV2.ts`：正式命令、构造与窄读取。
+- `071149e20:src/main/localAgent/harness.ts`、`071149e20:src/main/localAgent/profile.ts`：原生任务续接和按需Skill。
+- `7f075574b:src/renderer/app/useCourseProjectLifecycle.ts`、`7f075574b:src/renderer/export/course/buildCoursePackages.ts`：保存/重开和真实交付consumer。
 
 ## 允许写域与旧路径退出
 
@@ -54,7 +54,7 @@ Chat/Generation生产流程、现有构造/事务消费和阶段诊断；各Surf
 
 ## 聚焦验证
 
-准备与证据复用统一遵循[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)。相关产物准备一次后，先直接选择实际改变的构造/事务与跨表面历史，再在真实应用完成标准任务；未变的021/022/1.9证据直接复用。下列E2E只选择现有确认稿整课链作为受影响基线，不代表新自动流程、计时或完整2.0支持已验收；新增命名用例先随实现创建，再列入FILE与--grep，零匹配不得通过，不整文件运行付费矩阵。
+准备与证据复用统一遵循开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）。相关产物准备一次后，先直接选择实际改变的构造/事务与跨表面历史，再在真实应用完成标准任务；未变的021/022/1.9证据直接复用。下列E2E只选择现有确认稿整课链作为受影响基线，不代表新自动流程、计时或完整2.0支持已验收；新增命名用例先随实现创建，再列入FILE与--grep，零匹配不得通过，不整文件运行付费矩阵。
 
 ```text
 npx --no-install vitest run tests/unit/coursewareCaseBuilder.test.ts tests/unit/editorTransaction.test.ts tests/integration/architectureBaselineFlows.test.tsx tests/integration/mixedCrossSurfaceHistory.test.tsx

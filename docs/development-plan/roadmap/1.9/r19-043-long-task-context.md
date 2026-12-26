@@ -14,18 +14,18 @@
 
 目录长对话和连续文件/课件任务在原生CLI压缩、任务中断和恢复后保留目标、用户决定、已提交结果及最新课件事实；读取与阶段耗时可解释，主要重复输入和无效返工得到针对性改善。
 
-本节点继承1.8按[AI编辑最短路径统一方案](../../../../AI编辑最短路径产品决策报告.md)应完成的按需发现、用量、配置、消息分流和条件终结基础；这些当前缺口不延期至本节点，实际完成以产品证据为准。044/045提供按任务制品与材料读取。长任务不能依靠旧完整snapshot或重新注入整段聊天维持正确性；本节点不建设第二模型总结循环。
+本节点继承1.8按AI编辑最短路径统一方案（历史 `64d97fa2f:AI编辑最短路径产品决策报告.md`）应完成的按需发现、用量、配置、消息分流和条件终结基础；这些当前缺口不延期至本节点，实际完成以产品证据为准。044/045提供按任务制品与材料读取。长任务不能依靠旧完整snapshot或重新注入整段聊天维持正确性；本节点不建设第二模型总结循环。
 
 开发消费040/042的真实记录与身份、044的任务制品和045的材料版本/读取事实，不以041整套UI完成为前置。先沿当前聊天入口核对这些实际数据；新的工作台展示与041由同一UI集成人接线，最终连续创作门由050汇合，不新增另一份阶段或材料状态。
 
 ## 开始前与阅读入口
 
-按[产品方案第5–8节](../../../archive/README.md#历史原文)、[开发计划](../../AI_ASSISTANT_DELIVERY_PLAN.md)、[架构合同](../../ARCHITECTURE_CONTRACT.md)、[工作协议](../../WORKING_PROTOCOL.md)与[共同实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)核对范围、当前依赖和写锁。
+按[产品方案第5–8节](../../../archive/README.md#历史原文)、开发计划（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）、[架构合同](../../ARCHITECTURE_CONTRACT.md)、[工作协议](../../WORKING_PROTOCOL.md)与[共同实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)核对范围、当前依赖和写锁。
 
-- [harness.ts](../../../../src/main/localAgent/harness.ts)、[repository.ts](../../../../src/main/localAgent/repository.ts)：唯一任务阶段、原生会话和恢复。
-- [profile.ts](../../../../src/main/localAgent/profile.ts)、[localAgentTaskContract.ts](../../../../src/shared/localAgentTaskContract.ts)：当前任务锚点、事件与usage。
-- [codexAppServer.ts](../../../../src/main/localAgent/codexAppServer.ts)、[claudeProcessTransport.ts](../../../../src/main/localAgent/claudeProcessTransport.ts)、[openCodeAcp.ts](../../../../src/main/localAgent/openCodeAcp.ts)：实际原生compact/usage/恢复映射，按发生差异的adapter读取。
-- [generationSnapshot.ts](../../../../src/renderer/authoring/generation/generationSnapshot.ts)、[CourseChatPanel.tsx](../../../../src/renderer/ui/chat/CourseChatPanel.tsx)：观察输入与阶段状态消费。
+- `071149e20:src/main/localAgent/harness.ts`、`071149e20:src/main/localAgent/repository.ts`：唯一任务阶段、原生会话和恢复。
+- `071149e20:src/main/localAgent/profile.ts`、`7f075574b:src/shared/localAgentTaskContract.ts`：当前任务锚点、事件与usage。
+- `071149e20:src/main/localAgent/codexAppServer.ts`、`071149e20:src/main/localAgent/claudeProcessTransport.ts`、`071149e20:src/main/localAgent/openCodeAcp.ts`：实际原生compact/usage/恢复映射，按发生差异的adapter读取。
+- `7f075574b:src/renderer/authoring/generation/generationSnapshot.ts`、`071149e20:src/renderer/ui/chat/CourseChatPanel.tsx`：观察输入与阶段状态消费。
 
 ## 允许写域与旧路径退出
 
@@ -56,7 +56,7 @@ Write locks列出整节点可能触及的域，实际claim只覆盖当批文件�
 
 按实际涉及的合同和adapter补测试，不为未改adapter重跑同义检查。
 
-按[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)一次准备后运行直接入口。下列E2E只覆盖既有失败/取消基线；新增真实长任务/材料失效行为先随实现加入命名用例，再以精确grep选中，零匹配不算通过，不运行整个stabilizationCoreUsability付费矩阵。
+按开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）一次准备后运行直接入口。下列E2E只覆盖既有失败/取消基线；新增真实长任务/材料失效行为先随实现加入命名用例，再以精确grep选中，零匹配不算通过，不运行整个stabilizationCoreUsability付费矩阵。
 
 ```text
 npx --no-install vitest run tests/unit/localAgentTaskContract.test.ts tests/unit/diagnosticLog.test.ts tests/unit/editorTransaction.test.ts

@@ -13,13 +13,13 @@
 
 ## 开始前与阅读入口
 
-确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读[AI开发方案](../../AI_ASSISTANT_DELIVERY_PLAN.md)及[实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
+确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读AI开发方案（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）及[实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
 
-- [docs/development-plan/PPTX_IMPORT_ENHANCEMENT_PLAN.md](../../PPTX_IMPORT_ENHANCEMENT_PLAN.md)
-- [src/renderer/project/pptxImport.ts](../../../../src/renderer/project/pptxImport.ts)
-- [src/renderer/project/pptxImportTransaction.ts](../../../../src/renderer/project/pptxImportTransaction.ts)
+- `64d97fa2f:docs/development-plan/PPTX_IMPORT_ENHANCEMENT_PLAN.md`
+- `7f075574b:src/renderer/project/pptxImport.ts`
+- `7f075574b:src/renderer/project/pptxImportTransaction.ts`
 - [src/main/pptResave.ts](../../../../src/main/pptResave.ts)
-- [src/renderer/ui/productivity/PptxImportForm.tsx](../../../../src/renderer/ui/productivity/PptxImportForm.tsx)
+- `7f075574b:src/renderer/ui/productivity/PptxImportForm.tsx`
 
 ## 允许写域与旧路径退出
 
@@ -43,7 +43,7 @@
 
 ## 聚焦验证
 
-准备与证据复用统一遵循[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)。相关产物准备一次后直接选择受影响PPTX测试；下列E2E只运行已有名称以“S2 PPTX ”或“S3 PPTX ”开头的PPTX用例，不附带三CLI付费矩阵。新媒体/效果用例先随实现创建，再列入实际FILE与--grep，零匹配不得通过；旧用例不能冒充新支持已验收。
+准备与证据复用统一遵循开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）。相关产物准备一次后直接选择受影响PPTX测试；下列E2E只运行已有名称以“S2 PPTX ”或“S3 PPTX ”开头的PPTX用例，不附带三CLI付费矩阵。新媒体/效果用例先随实现创建，再列入实际FILE与--grep，零匹配不得通过；旧用例不能冒充新支持已验收。
 
 ```text
 npx --no-install vitest run tests/unit/pptxEquationImport.test.ts tests/unit/pptxDiagramImport.test.ts tests/unit/coursePptxExport.test.ts

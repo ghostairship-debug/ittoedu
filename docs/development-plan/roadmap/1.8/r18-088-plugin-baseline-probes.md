@@ -12,17 +12,17 @@
 
 已有原生预检覆盖图像、问答、取消和续轮的相应范围，含失败与模型差异，见[预完成证据](../../../archive/README.md#历史原文)。2026-09-09后续工作按[当前执行包](FIRST_BATCH_EXECUTION.md)修已核实剩余缺口，不重新启动已集成的四项旧修复；未变证据继续复用。旧只读/白名单/拒绝授权配置不证明完整CLI能力对等，090–094修订实际能力配置后只补受影响的原生行为证据，不重跑无关付费探针。
 
-早期仅文本、一次关闭stdin和无读取的接线已经出现后续实现，当前反例以[统一方案](../../../../AI编辑最短路径产品决策报告.md)的9月9日核验和实际源码为准，9月8日审查保留历史来源；不可恢复成旧实现边界。官方文档、协议探针和当前GUI行为各自证明相应范围。
+早期仅文本、一次关闭stdin和无读取的接线已经出现后续实现，当前反例以统一方案（历史 `64d97fa2f:AI编辑最短路径产品决策报告.md`）的9月9日核验和实际源码为准，9月8日审查保留历史来源；不可恢复成旧实现边界。官方文档、协议探针和当前GUI行为各自证明相应范围。
 
 ## 开始前与阅读入口
 
-确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读[AI开发方案](../../AI_ASSISTANT_DELIVERY_PLAN.md)及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
+确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读AI开发方案（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
 
-- [src/main/localAgent/codexAppServer.ts](../../../../src/main/localAgent/codexAppServer.ts)
-- [src/main/localAgent/adapter.ts](../../../../src/main/localAgent/adapter.ts)
-- [src/main/localAgent/openCodeAcp.ts](../../../../src/main/localAgent/openCodeAcp.ts)
-- [src/shared/localAgentTaskContract.ts](../../../../src/shared/localAgentTaskContract.ts)
-- [docs/development-plan/AI_ASSISTANT_VSCODE_BENCHMARK_ASSESSMENT.md](../../AI_ASSISTANT_VSCODE_BENCHMARK_ASSESSMENT.md)
+- `071149e20:src/main/localAgent/codexAppServer.ts`
+- `071149e20:src/main/localAgent/adapter.ts`
+- `071149e20:src/main/localAgent/openCodeAcp.ts`
+- `7f075574b:src/shared/localAgentTaskContract.ts`
+- `64d97fa2f:docs/development-plan/AI_ASSISTANT_VSCODE_BENCHMARK_ASSESSMENT.md`
 
 ## 允许写域与旧路径退出
 
@@ -46,7 +46,7 @@
 
 ## 聚焦验证
 
-按[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)复用未失效证据，只选择实际发生协议、版本或配置变化的CLI原生探针；以下不是每个节点都要执行的三条清单，不因运行探针准备无关Player/Electron产物。探针直接验证原生协议，不能以模拟测试替代，也不替代后续真实产品接线。
+按开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）复用未失效证据，只选择实际发生协议、版本或配置变化的CLI原生探针；以下不是每个节点都要执行的三条清单，不因运行探针准备无关Player/Electron产物。探针直接验证原生协议，不能以模拟测试替代，也不替代后续真实产品接线。
 
 ```text
 npx --no-install tsx scripts/probe-local-agent-native.ts codex conversation

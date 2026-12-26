@@ -13,7 +13,7 @@
 
 ## 直接入口与写域
 
-读取 [FlowWorkspace.tsx](../../../../src/renderer/ui/FlowWorkspace.tsx)、[flowTextEdit.ts](../../../../src/renderer/authoring/flowTextEdit.ts)、[flowEditorSlice.ts](../../../../src/renderer/course/flowEditorSlice.ts)、[flowInlineTextEditor.test.tsx](../../../../tests/unit/flowInlineTextEditor.test.tsx)。本节点新建共用正文UI/会话适配模块，不提前改正式Flow根Schema或直接接完整Store；048负责替换旧Flow writer。
+读取 `7f075574b:src/renderer/ui/FlowWorkspace.tsx`、`7f075574b:src/renderer/authoring/flowTextEdit.ts`、`7f075574b:src/renderer/course/flowEditorSlice.ts`、`7f075574b:tests/unit/flowInlineTextEditor.test.tsx`。本节点新建共用正文UI/会话适配模块，不提前改正式Flow根Schema或直接接完整Store；048负责替换旧Flow writer。
 
 ## 执行顺序
 

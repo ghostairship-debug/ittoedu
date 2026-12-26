@@ -14,17 +14,17 @@
 
 2026-09-08当前证据已包含真实三表面观察、Flow助手停靠与新HTML、共享组件全实例准入、104两个外部工程片段及Native文字自动尺寸；真实CLI已有尝试按各自模型和配置保留。G01–G12分别登记工程通过、实际自然任务通过、失败和未验。103/050三CLI有限重复矩阵尚待汇合，不能用这些子路径、CLI启动或内部协议提示代替一般编辑完成。
 
-2026-09-09[统一方案](../../../../AI编辑最短路径产品决策报告.md)核验确认已有continue、真实receipt和20分钟任务预算；同时补充了坏PNG输入与错误替代、流式机器数据、usage映射及条件终结等剩余缺口。原事故提交了图片到绿色Native文本的替代，不能记为换色成功。本文新增的验收条件仍待产品实现和真实结果，不因方案落地或既有局部用例通过而自动关闭。
+2026-09-09统一方案（历史 `64d97fa2f:AI编辑最短路径产品决策报告.md`）核验确认已有continue、真实receipt和20分钟任务预算；同时补充了坏PNG输入与错误替代、流式机器数据、usage映射及条件终结等剩余缺口。原事故提交了图片到绿色Native文本的替代，不能记为换色成功。本文新增的验收条件仍待产品实现和真实结果，不因方案落地或既有局部用例通过而自动关闭。
 
 ## 开始前与阅读入口
 
-确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读[AI开发方案](../../AI_ASSISTANT_DELIVERY_PLAN.md)及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
+确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读AI开发方案（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
 
-- [docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md](../../AI_ASSISTANT_DELIVERY_PLAN.md)
-- [docs/development-plan/AI_ASSISTANT_VSCODE_BENCHMARK_ASSESSMENT.md](../../AI_ASSISTANT_VSCODE_BENCHMARK_ASSESSMENT.md)
+- `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`
+- `64d97fa2f:docs/development-plan/AI_ASSISTANT_VSCODE_BENCHMARK_ASSESSMENT.md`
 - [docs/development-plan/reviews/1.8-ai-assistant-gap-register.md](../../../archive/README.md#历史原文)
 - [tests/e2e/stabilizationCoreUsability.spec.ts](../../../../tests/e2e/stabilizationCoreUsability.spec.ts)
-- [tests/unit/coursewareCaseBuilder.test.ts](../../../../tests/unit/coursewareCaseBuilder.test.ts)
+- `7f075574b:tests/unit/coursewareCaseBuilder.test.ts`
 
 ## 允许写域与旧路径退出
 
@@ -60,7 +60,7 @@
 
 ## 聚焦验证
 
-按[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)准备本次集成候选所需产物一次，复用与当前实现、依赖、夹具和环境匹配的证据。以下是103完整汇合入口，局部节点不得照抄整文件执行；已有有效覆盖时只补失效范围，不在完成各节点后再无条件重跑同一矩阵。新增行为先补命名测试并同步入口，0匹配不算通过；既定三CLI、双入口、有限重复与060/S3门保持。
+按开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）准备本次集成候选所需产物一次，复用与当前实现、依赖、夹具和环境匹配的证据。以下是103完整汇合入口，局部节点不得照抄整文件执行；已有有效覆盖时只补失效范围，不在完成各节点后再无条件重跑同一矩阵。新增行为先补命名测试并同步入口，0匹配不算通过；既定三CLI、双入口、有限重复与060/S3门保持。
 
 ```text
 npx --no-install vitest run tests/unit/editorTransaction.test.ts tests/unit/electronLaunchEnvironment.test.ts tests/unit/coursewareCaseBuilder.test.ts

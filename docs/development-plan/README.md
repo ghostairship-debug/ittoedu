@@ -1,15 +1,16 @@
 # 开发导航
 
-从根 [AGENTS](../../AGENTS.md) 进入；长期开发治理只认 [DEVELOPMENT](../../DEVELOPMENT.md)。本页不再复述逐轮结果或授权。
+从 [AGENTS.md](../../AGENTS.md) 和 [DEVELOPMENT.md](../../DEVELOPMENT.md) 进入。当前研发范围见[通用创作框架与交互内容首发方案](INTERACTIVE_CREATION_PLAN.md)。
 
-| 当前目的 | 读取位置 |
+| 需要做的事 | 去哪里 |
 |---|---|
-| 理解下一代产品定位和已交付范围 | [AI-native 总纲](ai-native/README.md) · [架构与分工](ai-native/01-architecture.md) · [历次决定、实证和差额](ai-native/10-decisions.md) |
-| 在新窗口持续推进全部 AI-native 目标 | [长程 Goal](AI_NATIVE_RECURSIVE_GOAL.md) · [可复制的启动语](AI_NATIVE_RECURSIVE_GOAL.md#launch) |
-| 接续下一阶段 | [当前状态](CURRENT_STATUS.md) → [执行方案](NEXT_EXECUTION.md) → [Ultra 交接](ULTRA_HANDOFF_20261219.md) · [按模块递归](ai-native/09-execution.md#rounds) |
-| 核对并发写入/交接 | [任务板](TASK_BOARD.md)，确需协调才使用 [任务卡模板](TASK_CARD_TEMPLATE.md) |
-| 修改某条工程边界 | [架构合同](ARCHITECTURE_CONTRACT.md) 对应部分及其直接源码/消费者 |
-| 选择验证、处理独审或交付 | [操作参考](WORKING_PROTOCOL.md) 对应部分 |
-| 查近期研究的依据与未完成范围 | [执行方案的证据索引](NEXT_EXECUTION.md#按需证据索引) |
-| 查过去实现、旧决定或原始失败 | [归档入口](../archive/README.md) 与历史提交；不重启旧批次 |
-| 使用或创作作品 | [文档导航](../README.md)、[创作参考](../../creative-reference/README.md) |
+| 启动新会话 | [复制启动提示词](NEXT_EXECUTION.md#launch) |
+| 接续工作 | [接手现场](CURRENT_STATUS.md#接手现场) · [下一动作](NEXT_EXECUTION.md#active-frontier) · [任务板](TASK_BOARD.md) |
+| 确定交付物和验收方法 | [可用标准](INTERACTIVE_CREATION_PLAN.md#usable) · [交付节奏](INTERACTIVE_CREATION_PLAN.md#schedule) · [验收与取舍](INTERACTIVE_CREATION_PLAN.md#accept) |
+| 查数据、运行与交付边界 | [架构合同](ARCHITECTURE_CONTRACT.md) · [GLX v2 架构](GLX_V2_EXECUTABLE_PLAN.md) · [集成结果](GLX_V2_INTEGRATION.md) |
+| 查长期目标与已有能力 | [产品目标](ai-native/README.md#product-outcomes) · [开发分工与授权](AI_NATIVE_RECURSIVE_GOAL.md) |
+| 协调、验证、提交或恢复 | [操作参考](WORKING_PROTOCOL.md) · [不可重发的请求](CURRENT_STATUS.md#已结请求不重发) |
+| 查原始证据、旧方案与交接 | [实测索引](NEXT_EXECUTION.md#按需证据索引) · [历史归档](../archive/README.md) |
+| 使用果铃或创作作品 | [使用文档](../README.md) · [创作参考](../../creative-reference/README.md) |
+
+历史基线、五层任务、研究资料和旧实验中的执行指令仅说明当时条件。它们不增加本轮的工作、权限或验收要求。

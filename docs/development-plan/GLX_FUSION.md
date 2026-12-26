@@ -1,5 +1,5 @@
-# GLX 与果铃的融合路径
-
+# 历史归档 · GLX 与果铃的融合路径
+> 此文保留当时的证据和行号，原有任务和排期已结束。部分材料仅存原机。已退场的同目录文档见 Git 提交 `0e690dcb6`，现行任务见[当前入口](NEXT_EXECUTION.md)。
 2026 年 12 月 16 日 · 开发版实测与下一步建议
 
 **保留一位主创连续完成整件作品的能力。把页卡、定位、资源、局部改写和交付做成同一工程可以按需提供的能力。** 第一个值得接入普通入口的成果，是让一份明确四页的连续稿，在普通发送后直接得到一件能改教学路径的 GLX，教师能把挑战移到实验前，主创再从教师尚未保存的选择接写。首轮不改变普通发送默认行为，不要求所有作品接受分页。
@@ -14,15 +14,15 @@
 
 | 一次编辑 | 最终保存位置 | 播放时谁做什么 |
 |---|---|---|
-| 拖底栏卡片 | 工程 rootIds，通过 [reorderCourseSurfaces](../../src/renderer/store/slices/courseStructureSlice.ts) | 相对翻页读取当前序。固定跳转取稳定目标。作品重来指向原入口，不因拖动而改答案 |
-| 开启按卡授课 | 共享 HTML 实例 data.lessonPages.followCards | [同一导航 owner](../../src/renderer/components/ComponentNavigationOwner.ts) 给键盘、工具栏和播放器提供卡序。完整一一对应的目录移动原节点和可确认的独立序号。旧稿关闭开关时保留原演示序 |
-| 点选某个按钮，改去向 | [当前页面的静态 HTML 属性](../../src/core/course/lessonButtons.ts)，同次可改直接标签。已有位置和样式记录的改字留给原编辑入口 | 原点击逻辑仍只调用一次。上一张/下一张、指定页、来访页含义分开。固定回看不依赖来访历史 |
-| 调整指定页进入条件 | [原 go 内可识别检查的目标范围](../../src/core/course/lessonConditions.ts) | 不写 shared，不绕过其他判断。保留末端检查，未知值或需要先产生数据的检查不提供解除。受阻前不提交正式位置，学生沿作品原提示补做 |
+| 拖底栏卡片 | 工程 rootIds，通过 reorderCourseSurfaces（`2541a96b6:src/renderer/store/slices/courseStructureSlice.ts`） | 相对翻页读取当前序。固定跳转取稳定目标。作品重来指向原入口，不因拖动而改答案 |
+| 开启按卡授课 | 共享 HTML 实例 data.lessonPages.followCards | 同一导航 owner（`2541a96b6:src/renderer/components/ComponentNavigationOwner.ts`） 给键盘、工具栏和播放器提供卡序。完整一一对应的目录移动原节点和可确认的独立序号。旧稿关闭开关时保留原演示序 |
+| 点选某个按钮，改去向 | 当前页面的静态 HTML 属性（`2541a96b6:src/core/course/lessonButtons.ts`），同次可改直接标签。已有位置和样式记录的改字留给原编辑入口 | 原点击逻辑仍只调用一次。上一张/下一张、指定页、来访页含义分开。固定回看不依赖来访历史 |
+| 调整指定页进入条件 | 原 go 内可识别检查的目标范围（`2541a96b6:src/core/course/lessonConditions.ts`） | 不写 shared，不绕过其他判断。保留末端检查，未知值或需要先产生数据的检查不提供解除。受阻前不提交正式位置，学生沿作品原提示补做 |
 | 教师在编辑模式选页 | 临时位置，不生成作答历史 | 只定位。进入播放时原程序管理猜想、试错和重来。切回教师定位不等于完成任务 |
 
-原先 [clickNavigation](../../src/shared/componentInteractionData.ts) 的对象身份是实例，[互动与动画](../../src/renderer/ui/InteractionEditor.tsx)按现有对象和触发器工作。[课程守卫](../../src/renderer/ui/CourseLogicAuthoringPanel.tsx)面对正式声明的课程状态，不能直接改写网页闭包。[片段导航](../../src/player/componentPlatform/fragments.ts)消费已声明的宿主动作。F3 的 [lesson 连接](../../src/components/web/lessonPages.ts)能观察控件，也不因此拥有任何一个按钮的作者字段。[页面文字替换](../../src/renderer/composition/runtime/runtimeLightEditCommands.ts)用于文本，拿相同文案定位行为会误改同名按钮。
+原先 clickNavigation（`2541a96b6:src/shared/componentInteractionData.ts`） 的对象身份是实例，互动与动画（`2541a96b6:src/renderer/ui/InteractionEditor.tsx`）按现有对象和触发器工作。课程守卫（`2541a96b6:src/renderer/ui/CourseLogicAuthoringPanel.tsx`）面对正式声明的课程状态，不能直接改写网页闭包。片段导航（`2541a96b6:src/player/componentPlatform/fragments.ts`）消费已声明的宿主动作。F3 的 lesson 连接（`2541a96b6:src/components/web/lessonPages.ts`）能观察控件，也不因此拥有任何一个按钮的作者字段。页面文字替换（`2541a96b6:src/renderer/composition/runtime/runtimeLightEditCommands.ts`）用于文本，拿相同文案定位行为会误改同名按钮。
 
-这次由[属性绑定](../../src/renderer/composition/properties/usePropertiesAuthoringBinding.tsx)接住原本只通向文字或图片的内部选区，[教学路径面板](../../src/renderer/ui/properties/LessonPathProperties.tsx)复用同一目标和提交。切卡时共享层有时先交出尚无布局的报告，按钮已经可点而宿主没有对应字段。运行时在命中新字段且宿主还没收到时先补发当前观察，再答复该次命中。选区、页面、原文或锁状态冲突不写入。原按钮自己执行动作，软件只在正式位置提交前协调原判断，避免第二套点击处理。
+这次由属性绑定（`2541a96b6:src/renderer/composition/properties/usePropertiesAuthoringBinding.tsx`）接住原本只通向文字或图片的内部选区，教学路径面板（`2541a96b6:src/renderer/ui/properties/LessonPathProperties.tsx`）复用同一目标和提交。切卡时共享层有时先交出尚无布局的报告，按钮已经可点而宿主没有对应字段。运行时在命中新字段且宿主还没收到时先补发当前观察，再答复该次命中。选区、页面、原文或锁状态冲突不写入。原按钮自己执行动作，软件只在正式位置提交前协调原判断，避免第二套点击处理。
 
 **边界。** 真实页卡、独立内容、可改行为、共享数据是四项能力。现在的分页稿有多个正式根以及一个持续存在的程序，不能任意从中复制一页带走所有业务依赖。受支持的条件限于可识别的脚本结构，基本值和已初始化数组长度仍不能证明任意业务逻辑与缺失数据无关。动态补做、目录、分支选择、重置和页内动画保留原程序。现有普通 B 稿的私有数字页号、猜后放行、实验页左右键调距离和重新开始分别有真实行为。[直接回放](../../output/glx-fusion-20261216/old-B.json)确认这些行为存在，没有把每个数字或方向键改造成全局跳转。
 

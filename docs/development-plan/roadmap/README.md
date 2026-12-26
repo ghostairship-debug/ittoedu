@@ -1,4 +1,6 @@
-> 历史路线规格：此路径由既有 roadmap 检查脚本直接消费，所以保留目录结构。旧版本冻结、时间表和通过门不作为当前安排；当前读[CURRENT_STATUS](../CURRENT_STATUS.md)。
+> **历史归档（1.1–2.0）**。旧版检查脚本按原路径读取规格和清单。下文及各版本中的“当前”、启动指令、排期和验收条件仅适用于当时的版本。请勿据此启动工作。现行任务见[接手现场](../CURRENT_STATUS.md)。
+>
+> 部分旧链接指向当时的源码和文档，需在对应历史版本中查阅。1.4 字体提案、1.7 图表方向和形状合同、1.8 启动提示词可在 Git 提交 `0e690dcb6` 的本目录按原路径查阅。恢复方法见[历史资料与恢复](../../archive/README.md)。
 
 # v1.2–v2.0 正式开发路线
 
@@ -24,7 +26,7 @@ Course Project V9、Published Course V2、Runtime API 2/3、Component API 4 继�
 
 ## 实现 DAG
 
-2026-09-09路线以[开发计划](../AI_ASSISTANT_DELIVERY_PLAN.md)、[AI编辑最短路径统一方案](../../../AI编辑最短路径产品决策报告.md)及[产品与创作优化方案](../../archive/README.md#历史原文)为准。1.8的089–104相关实现已集成，当前在原Owner内关闭已核实的图片、配置、消息、发现、终态与失败收敛缺口；9月8日四项审查及旧W包保留为历史证据，不重新启动已集成节点。已通过且相关实现/依赖/环境未变的证据继续复用，103汇合受影响的三CLI/双入口证据，原050、PPTX、三表面、导航及060/S3仍保留。
+2026-09-09路线以开发计划（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）、AI编辑最短路径统一方案（历史 `64d97fa2f:AI编辑最短路径产品决策报告.md`）及[产品与创作优化方案](../../archive/README.md#历史原文)为准。1.8的089–104相关实现已集成，当前在原Owner内关闭已核实的图片、配置、消息、发现、终态与失败收敛缺口；9月8日四项审查及旧W包保留为历史证据，不重新启动已集成节点。已通过且相关实现/依赖/环境未变的证据继续复用，103汇合受影响的三CLI/双入口证据，原050、PPTX、三表面、导航及060/S3仍保留。
 
 1.8按[当时执行包](1.8/FIRST_BATCH_EXECUTION.md)完成统一方案A/B/C/D四类工作：A并行修正确性、配置和可读消息、发现/提示，并补真实用量与最小计时；B在090共同合同下接齐必要完整卡、097短传输、100条件终结/结构化失败/预算/回执和101/102同一状态；C先用已有patch/多步候选完成复杂修改，其接线可随A/B进行，深入优化按实测触发；D以精确小修改、整页/批量关系调整和实际动态互动分别验收，固定实际模型/强度/服务档比较首次正确可用结果，保留失败和生命周期证据。这是1.8历史顺序，不是当前开工入口；不新增节点、依赖或协调状态。计量不阻塞已知正确性修复。当前实施只按[1.9完整实施方案](../../archive/README.md#历史原文)。
 
@@ -79,7 +81,7 @@ flowchart LR
 
 `v1.1.0` 标签保持不可变；`v1.1.1` 已经 Flow 文字格式维护闭环与 Owner 验收创建新源码标签，并重新固定同一课例的离线 HTML。1.2–1.9 不发布离线 HTML，2.0 恢复固定课例离线 HTML；本路线不发布安装器。无后缀版本号绝不同时表示“仅自动化通过”和“Owner 已验收”。
 
-PPTX 人工导入的跨版本增强与发布节点见 [能力增强计划](../PPTX_IMPORT_ENHANCEMENT_PLAN.md)。1.5 完成常用内容可编辑映射与明确的部分导入，1.6–1.9 逐步增加样式、图表、图示与媒体的可编辑覆盖，2.0 完成内部生产验收；这些人工入口不随 AI 默认隐藏。
+PPTX 人工导入的跨版本增强与发布节点见 能力增强计划（历史 `64d97fa2f:docs/development-plan/PPTX_IMPORT_ENHANCEMENT_PLAN.md`）。1.5 完成常用内容可编辑映射与明确的部分导入，1.6–1.9 逐步增加样式、图表、图示与媒体的可编辑覆盖，2.0 完成内部生产验收；这些人工入口不随 AI 默认隐藏。
 
 ## 跨版本接口与数据合同
 
@@ -96,7 +98,7 @@ PPTX 人工导入的跨版本增强与发布节点见 [能力增强计划](../PP
 
 ## 统一验证与发布门
 
-任务表的 Acceptance 是逐项退出门，不能用未命名的替代性检查、通配符或只比较 Hash 替代行为证明。正式路线出现的每个 `tests/` 路径在路线落地时必须真实存在，路线检查器逐项验证；未来节点默认在版本文档指定的现有文件中增加命名用例。若确需新测试文件，先在该节点的实质 diff 中创建文件并同步更新路线，不能预先把未创建路径写成可执行入口。局部节点只执行受影响的命名用例和必要准备，具体按[开发计划6.1](../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)。纯文档/Schema、产品局部检查、真实CLI纵切和版本集成分别选择证据，不能统一要求contracts、capabilities、typecheck、全量test再加一次verify。npm生命周期钩子会额外构建/准备；同一候选所需制品只按变化准备一次，综合E2E必须明确筛选本次用例，零匹配/被排除不算通过。
+任务表的 Acceptance 是逐项退出门，不能用未命名的替代性检查、通配符或只比较 Hash 替代行为证明。正式路线出现的每个 `tests/` 路径在路线落地时必须真实存在，路线检查器逐项验证；未来节点默认在版本文档指定的现有文件中增加命名用例。若确需新测试文件，先在该节点的实质 diff 中创建文件并同步更新路线，不能预先把未创建路径写成可执行入口。局部节点只执行受影响的命名用例和必要准备，具体按开发计划6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）。纯文档/Schema、产品局部检查、真实CLI纵切和版本集成分别选择证据，不能统一要求contracts、capabilities、typecheck、全量test再加一次verify。npm生命周期钩子会额外构建/准备；同一候选所需制品只按变化准备一次，综合E2E必须明确筛选本次用例，零匹配/被排除不算通过。
 
 1.8当前批次将高频准确编辑与复杂批量/动态编辑并列验收，主指标为请求到首次正确可用结果，另记任务终态、失败和返工。固定输入副本、CLI版本、实际模型/强度/服务档及测量边界，冷启动与连续会话、auto与preview分开；用户等待单列。有效PNG正例与原坏输入负例分别验证，不以二者计算提速率，不默认降低用户强度，不以少量样本宣称P95。新增性能对照与原103/S3有限三CLI门分开，既有发布门不削减，也不让每个局部修复重复整套付费矩阵。
 
@@ -108,7 +110,7 @@ PPTX 人工导入的跨版本增强与发布节点见 [能力增强计划](../PP
 4. 候选节点在自动化与本版目标测试通过后创建 `vX.Y.Z-rc.N`，不签署 accepted；S1–S4 签署点由 Owner 观察合并范围内固定课例的真实视觉和互动后签署 accepted，再创建无后缀 `vX.Y.Z`。
 5. 只在 S1–S4 的同一 accepted 候选把覆盖版本已验收的新行为晋升到 `PRESERVATION_MATRIX.md`，并更新受影响的 `FEATURE_CONSUMER_OWNER_LEDGER` / dependency ratchet；证明没有新增 raw Store consumer、跨 Owner deep import / 运行时依赖环、第二 Store/History/Session/writer 或重复 registry/catalog。未改变的证据按工作协议复用，不建设架构评分或常设治理流程。
 
-四份固定验收清单：`docs/development-plan/acceptance/` 下的 [`S1-authoring.md`](../acceptance/S1-authoring.md)、[`S2-tools-and-materials.md`](../acceptance/S2-tools-and-materials.md)、[`S3-ai-core.md`](../acceptance/S3-ai-core.md)、[`S4-ai-product.md`](../acceptance/S4-ai-product.md)。每份使用“编号步骤 + 预期结果 + 通过/不通过”。S1、S2 是已签署记录；S3、S4 是各自签署点的待执行清单，其步骤在签署点按步执行，**创建清单不等于该签署点通过**。
+四份固定验收清单：`docs/development-plan/acceptance/` 下的 `S1-authoring.md`（历史 `7f075574b:docs/development-plan/acceptance/S1-authoring.md`）、`S2-tools-and-materials.md`（历史 `7f075574b:docs/development-plan/acceptance/S2-tools-and-materials.md`）、`S3-ai-core.md`（历史 `7f075574b:docs/development-plan/acceptance/S3-ai-core.md`）、`S4-ai-product.md`（历史 `7f075574b:docs/development-plan/acceptance/S4-ai-product.md`）。每份使用“编号步骤 + 预期结果 + 通过/不通过”。S1、S2 是已签署记录；S3、S4 是各自签署点的待执行清单，其步骤在签署点按步执行，**创建清单不等于该签署点通过**。
 
 ## v1.1.1 维护基线与后续模块化边界
 

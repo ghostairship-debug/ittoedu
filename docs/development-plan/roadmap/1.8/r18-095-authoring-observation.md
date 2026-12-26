@@ -12,17 +12,17 @@ AI观察来自当前内存文档、活动草稿、实际画面与运行结果；
 
 观察scope表示默认提供的当前工程上下文，不表示CLI整体文件或工具权限。Agent可按原生授权取得更多资料，但磁盘旧文件不能替代当前未保存内存和活动草稿；正式编辑目标仍遵守用户意图和canonical target。
 
-当前已具备版本绑定的真实画面、结构、草稿和运行观察。剩余缺口是page默认范围内选择相关性未参与信息优先级，以及资产诊断、组件实例/共享源码提示与实际操作合同尚未完全一致；不重建观察系统。本轮按[AI编辑最短路径统一方案](../../../../AI编辑最短路径产品决策报告.md)修正这些直接缺口，既有有效观察证据继续复用。
+当前已具备版本绑定的真实画面、结构、草稿和运行观察。剩余缺口是page默认范围内选择相关性未参与信息优先级，以及资产诊断、组件实例/共享源码提示与实际操作合同尚未完全一致；不重建观察系统。本轮按AI编辑最短路径统一方案（历史 `64d97fa2f:AI编辑最短路径产品决策报告.md`）修正这些直接缺口，既有有效观察证据继续复用。
 
 ## 开始前与阅读入口
 
-确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读[AI开发方案](../../AI_ASSISTANT_DELIVERY_PLAN.md)及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
+确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读AI开发方案（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
 
-- [src/renderer/authoring/generation/generationSnapshot.ts](../../../../src/renderer/authoring/generation/generationSnapshot.ts)
-- [src/renderer/authoring/generation/generationCapabilities.ts](../../../../src/renderer/authoring/generation/generationCapabilities.ts)
+- `7f075574b:src/renderer/authoring/generation/generationSnapshot.ts`
+- `7f075574b:src/renderer/authoring/generation/generationCapabilities.ts`
 - [src/renderer/project/assetManager.ts](../../../../src/renderer/project/assetManager.ts)
-- [src/player/surfaces/publishedCapture.ts](../../../../src/player/surfaces/publishedCapture.ts)
-- [src/renderer/ui/flow/useFlowTextAuthoringController.ts](../../../../src/renderer/ui/flow/useFlowTextAuthoringController.ts)
+- `7f075574b:src/player/surfaces/publishedCapture.ts`
+- `7f075574b:src/renderer/ui/flow/useFlowTextAuthoringController.ts`
 - [src/renderer/ui/CanvasPlainTextEditor.tsx](../../../../src/renderer/ui/CanvasPlainTextEditor.tsx)
 
 ## 允许写域与旧路径退出
@@ -53,7 +53,7 @@ generationSnapshot.ts的焦点、资产诊断和组件源码提示由同一实�
 
 ## 聚焦验证
 
-按[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)为本次代码变化和所选用例准备必要产物一次，再执行以下直接入口；纯逻辑/Schema测试不因此重构建。现有用例只证明其实际覆盖的行为；新增行为在实施diff中补命名测试，并同步文件及 `-t` / `--grep` 选择。执行时确认目标测试实际被选中，0匹配不算通过，不用旧用例通过代签新能力。未变化证据继续复用，仅失败指向更广范围或版本门要求才扩大验证。
+按开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）为本次代码变化和所选用例准备必要产物一次，再执行以下直接入口；纯逻辑/Schema测试不因此重构建。现有用例只证明其实际覆盖的行为；新增行为在实施diff中补命名测试，并同步文件及 `-t` / `--grep` 选择。执行时确认目标测试实际被选中，0匹配不算通过，不用旧用例通过代签新能力。未变化证据继续复用，仅失败指向更广范围或版本门要求才扩大验证。
 
 ```text
 npx --no-install vitest run tests/unit/generationSnapshotCanvas.test.ts -t "keeps current dimensions in each new snapshot without aliasing the live Surface or prior snapshot"

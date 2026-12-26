@@ -1,28 +1,36 @@
 # 开发状态
 
-2026-12-22　[下一动作与整改顺序](NEXT_EXECUTION.md) · [长程 Goal](AI_NATIVE_RECURSIVE_GOAL.md) · [费用与模型](AI_NATIVE_RECURSIVE_GOAL.md#model-scope) · [完整证据索引](NEXT_EXECUTION.md#按需证据索引)
+2026-12-26 · [本轮方案](INTERACTIVE_CREATION_PLAN.md) · [下一动作](NEXT_EXECUTION.md#active-frontier) · [新会话启动提示词](NEXT_EXECUTION.md#launch)
 
 ## 接手现场
 
-**2026-12-26　[通用创作与原生定位同稿交接](benchmarks/creation-handoff-1226.md)。** 两份材料创作的预约单和装船游戏已在桌面首交、局改、再交。装船关闭领域库、建图和普通兜底后仍能完成，日常入口也主动采用随稿实测。两个原件的未存内容和布局手改均保留，冷开后可再编辑。手机用触控仿真。要求查实落点时模型从预览取得遮挡、邻接和源码依据，按同点复核。仅报现象的两路都从已有全文直接修好。合并交互检查在两件同稿回放中各省一次往返，动画期间仍有未核实后补查的成本。未证明跨模型净提速。
+**交互内容首发方案已写，实施尚未启动。** 当前产品基线 `181a500c7`，方案初版 `0e690dcb6`。开工先让用户从普通聊天做出能运行、能手改、能让 AI 接改并独立交付的整件作品。首发只用一个交互内容包。完整范围与验收以[实施方案](INTERACTIVE_CREATION_PLAN.md)为准。
 
-**2026-12-26　[通用预编排与含返修对照](benchmarks/creation-prearranged-1226.md)。** 默认单件新建只绑定路径，同模型无工具交原文。自编排和回合游戏外壳按需展开。12 件首作、8 件返修已独验。四个新版样本中三个直接交件，均为完整互动页。计入返修后，相对通用循环未缓存输入加输出减少 27.2%，作者用时增加 14.8%。相对外部原生 Codex 分别减少 37.5% 和 25.8%。保留原始组别与旧版误报，不把样本节省当普遍提速。原生回执缺失、SVG 误报和状态预览的脚本修复已按实证纠正。
+| 已有证据 | 本轮还需核实 |
+|---|---|
+| [同稿交接](benchmarks/creation-handoff-1226.md)中，预约单和装船游戏完成首交、局改和再交。两份独立网页都保留了未存的内容和布局手改，冷开可编辑。装船关闭领域库、建图和普通兜底仍可完成 | 较大材料、多文件工程、跨轮接续、共享定义与实例、实际导出和独立运行。手机证据来自触控仿真 |
+| [实测与定位](benchmarks/creation-integration-1226.md)已有预览、输入、命中和来源依据。合并检查在两份同稿回放中各省一次往返 | 连续画面、异步反馈、Canvas 与 WebGL 的实操定位。动画尚未结束时可能需要补看 |
+| [四组对照](benchmarks/creation-prearranged-1226.md)的新版首作中 3/4 直接交件。计入返修，对内部通用循环，未缓存输入加输出少 27.2%，作者用时多 14.8%。对外部原生 Codex 分别少 37.5% 和 25.8% | 尚无普遍提速结论。早期 [579 次请求](benchmarks/creation-live01-1226.md)与[首次改入口](benchmarks/creation-default-1226.md)属其他版本，不能混算 |
+| [GLX v2 集成](GLX_V2_INTEGRATION.md)和[旧栈退场](GLX_V2_CUTOVER.md)已有原范围验收 | 本轮需要用实际工程查当前版能否保留手改、跨文件再编辑和脱离工作区交付 |
 
-**2026-12-26　[首轮创作入口和成本复核](benchmarks/creation-default-1226.md)。** 旧版 579 发均带工具，23 段开头无直接编排。普通可写聊天现可首发交件，支持无工具作者、按实际回执继续交付、同版更正及冷开整篇引用。新题 4 路 A 有 3 路自主编排手册。12 路最终作品经 5 次返修后独验通过，A 相对 B 的可见用量增加 15.1%。课件的 5 次原生输入中断另行修复和复验，保留原批结果。不要把机制可用当成整件净收益。
+## 未完承诺
 
-**2026-12-26　通用创作框架、原生实时感知与后续实测修复已合入。** [集成实测](benchmarks/creation-integration-1226.md)覆盖材料就绪时一次无工具直交、空库自编排、手改接续、离屏实时预览与交付事实。[新一轮对照及作品](benchmarks/creation-live01-1226.md)含 12 份首作、12 次改版、10 次集中返修。桌面 579 发自然请求未调用编排，也未出现无工具作者请求。Astra 课件相对通用循环省时且少耗，Sol 课件省时增耗，游戏缺完整同质证据，不宣称普遍收益。保留[联审方案](CREATION_EXECUTION_1226.md)和[此前对照](benchmarks/creation-formal-1226.md)。
-
-**2026-12-22 [GLX v2 冻结方案](GLX_V2_EXECUTABLE_PLAN.md)已完成本轮集成与本机回归。** Gemini 暂停后由 Codex 接续。正式工具、桌面三基准、[旧栈退场](GLX_V2_CUTOVER.md)和验证边界见[集成验收](GLX_V2_INTEGRATION.md)。[两道三路实测](GLX_V2_G27.md)中，长题内置未按时保存，短题三路均交齐。不要重发已结请求。更早的 AI-native 长期目标与本次阶段验收分开记录。
-
-前序基线为架构减法前五步集成提交 `3509b4313` → `2541a96b6`（[离线对照与限制](../../output/ai-native-ultra/subtraction-1221/README.md)）：工具制品 112 → 79，普通连接最多 12 项，含供应商包装最大 10,659 B；同源十笔观察正文 105,239 → 31,800 B；执行器 7,372 → 6,891 行；检查点热文件 < 2 MiB。此前 E3 窄屏脚本因多页定位不唯一中止，将在新架构基准验收中一并覆盖。
-
-检查点热文件小于 2 MiB，配套冷档同目录保留。原 47.55 MiB 未提交现场已在本机 `output/ai-native-ultra/subtraction-1221/` 单独保全，未进 Git。原任务、运行和目标逐项展开核对无差异。此前交接与工作记录可用 `git show 2fad38d0f:docs/development-plan/CURRENT_STATUS.md` 回查。
+`goal-audit` 中 G01–G27 在原判据下均已签收，另列 6 个不可用的历史构建路径。旧目标、[28 个能力包和联合验收](ai-native/10-decisions.md#goals)、本轮[六项用户动作](INTERACTIVE_CREATION_PLAN.md#usable)各有范围。旧状态不代表本轮完成，不据此重开旧项目。
 
 ## 已结请求不重发
 
-[雾海救援](../../output/ai-native-ultra/astra-three-edit-1221/comparison.csv)、[山谷小影展](../../output/ai-native-ultra/luna-fast-three-1221/comparison.csv)、[晚风花带](../../output/ai-native-ultra/luna-fast-unsaved-1221/SUPERVISION.md)均已结束。最新内置续改快于原生但非缓存输入仍约三倍，缺局部擦除，受管 ACP 预览错位。不得重发或以固定回放代替新题独验。
+新请求先核意向、[账号与费用范围](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)、实际回执和本机恢复记录，不并发占用登录。下列未知请求及依赖保持暂停，其他独立工作可以继续。
 
-下表已结请求均不得重发。新意向仍先核实发记录、回执和现场恢复，不并发占用登录。与 J06 独立外部对照分列。
+- **J01 小满缝补社**的续作在 `sending` 后收到 `response.failed`，用量和结果未知。不要重试或发出依赖它的第二次通知。
+- **双件首轮独验**的第 19 包在响应头前断开。**R4 独立对照**的果铃第 14 次和外部客户端重连均缺完整回执。
+- [G27 蝙蝠的回声尺](GLX_V2_G27.md#echo)、[白榆里](GLX_V2_G27.md#repairfair)、既有 ACP 和创作对照已结。保留内置续改未存、网页输入值未写回、片段交件和缺计量等首次结果。
+
+<details>
+<summary>按委托查早期已结与中断回执（含仅本机可用的 output 资料）</summary>
+
+[雾海救援](../../output/ai-native-ultra/astra-three-edit-1221/comparison.csv)、[山谷小影展](../../output/ai-native-ultra/luna-fast-three-1221/comparison.csv)、[晚风花带](../../output/ai-native-ultra/luna-fast-unsaved-1221/SUPERVISION.md)均已结束。当时内置续改快于原生但非缓存输入仍约三倍，缺局部擦除，受管 ACP 预览错位。不得重发或以固定回放代替新题独验。
+
+以下按委托记录首次结果，J06 独立外部对照另列。
 
 | 实际委托 | 已有证据与限制 |
 |---|---|
@@ -38,7 +46,7 @@
 
 [R5 展厅和仓单](../../output/ai-native-ultra/independent-compare-r5/README.md)双方首创及两次续改均已结，果铃 81 发 81 回，外部 3 轮完成。果铃首个合格双件 738.891 秒，未达十分钟。三轮终版落盘累计晚 21.927 秒，正式答复早 10.891 秒。果铃模拟接手少一次技术求助，换人改仓位又多改一处。前两次验收取件有额外人工。G16 已核本次多件交接，未证整体速度、费用或协作净收益。
 
-[J06 首组独立对照](../../output/ai-native-ultra/independent-compare-r2/README.md)已完成同一委托的首创与两次改编。双方均可独立接手，果铃两次改编需人工从回复取件。客户端累计仅快约 18 秒，计入取件间隔后先后翻转。外部自主浏览器受限，缓存占比不同，费用未知。未证明整件净收益。后续回放不改首次结果。按[现行授权](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)继续未证事项。[布巷](../../output/glx-recursive-1218/audit/现版累计独算.md)仅为内部比较，另保留[单件网页体积代价](../../output/playwright/independent-1219/README.md)。
+[J06 首组独立对照](../../output/ai-native-ultra/independent-compare-r2/README.md)已完成同一委托的首创与两次改编。双方均可独立接手，果铃两次改编需人工从回复取件。客户端累计仅快约 18 秒，计入取件间隔后先后翻转。外部自主浏览器受限，缓存占比不同，费用未知。未证明整件净收益。后续回放不改首次结果。[布巷](../../output/glx-recursive-1218/audit/现版累计独算.md)仅为内部比较，另保留[单件网页体积代价](../../output/playwright/independent-1219/README.md)。
 
 [三组交齐时点](../../output/ai-native-ultra/v3-current/合格时点.md)按三轮必要文件算，果铃相对独立 Codex 纸编晚 170.900 秒、周转箱早 209.194 秒、展厅晚 21.927 秒。三轮答复均较早。[体积](../../output/ai-native-ultra/v3-current/交付体积.md)和[接手取舍](../../output/ai-native-ultra/v3-current/取舍独核.md)分列。展厅提示少一次技术求助，换仓位仍需同步维护两处。
 
@@ -48,15 +56,8 @@
 
 [两组独立复算](../../output/ai-native-ultra/v1-recheck/README.md)中，按三轮必要文件实际交齐时点分别加总，纸编网页果铃晚约 171 秒。按客户端加部分接手等待另算慢约 76 秒，两种口径不能相加。周转箱组同档 High，双方均交齐，果铃累计交齐早约 209 秒，严格断网接手仍[缺证](../../output/ai-native-ultra/r3-reprint/README.md)。两组未证整体质量、成本与效率优势。[历史独立裸答](../../output/ai-native-r01/comparison.md)仅支持旧版本首交。不得为复用旧客户端取用登录凭据或重发已结请求。
 
-## 未完承诺
+</details>
 
-产品目标仍未完成。沿[检查点](EXECUTION_CHECKPOINT.json)当前判据继续。历史委托和旧候选只作为当时受验能力的证据。
+## 历史与恢复
 
-- G02 [校园稿后续交付](../../output/ai-native-ultra/prior-cost-check/雨水与海绵校园/验收.md)及[离线独收](../../output/ai-native-ultra/prior-cost-check/离线独收/README.md)有脚本辅助，历史候选及同质总成本未结。G09、G14 [原生中文候选](../../output/ai-native-ultra/ime-current/README.md)和同稿共编，G16 改验适合任务的模型所交复杂多件、协作效果与首次合格成本。解除 Luna 独立挑战高难任务的要求，原失败记录保留。缺原件、环境或授权时保留原条件，能做的继续。
-- G22–G27 依次覆盖首创接手、未存续改、专业原件联动、工程回接、跨题持续生产及独立外部收益。28 包、J01–J06 逐项保留，不把局部实物当成已签收。
-
-[G15 代表性创作质量与效率](../../output/ai-native-ultra/efficiency-accept/README.md)已按原条件核验。三件实交工程另立现版证据，旧三件缺件及原评审保留。两组对照一次较慢、一次较快，尚无稳定提速或同等费用结论。
-
-[G11 独审](../../output/ai-native-ultra/runtime-review/README.md)已按原条件完成。修正目录包生产依赖后，从空用户目录真实自动下载、校验、展开，首次分页、同缓存离线冷开、取消与失败清理均有[记录](../../output/ai-native-ultra/runtime-check/README.md)。目录包内模拟 Word 不可用并隔离系统 LibreOffice，离线限 Electron 默认会话。整窗截图超时，保留实际分页画布。修改后的重试提示另有源码和单测证据。
-
-旧进度全文可按 `git show 12e8af3f2:docs/development-plan/CURRENT_STATUS.md` 读取。只在真实断点、授权、交接或结论改变时更新本页。
+早期现场与逐项复算见 `git show 0e690dcb6:docs/development-plan/CURRENT_STATUS.md`。检查点与冷档同目录保留，早期未提交现场另存于本机 `output/ai-native-ultra/subtraction-1221/`。恢复见[操作参考](WORKING_PROTOCOL.md)和[归档说明](../archive/README.md)。

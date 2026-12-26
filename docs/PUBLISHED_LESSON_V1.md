@@ -1,11 +1,22 @@
-# Published 4 与输出指南
+# GLX v2 输出指南
 
-本路径保留为现有发布检查脚本的文档入口，当前正文描述 Published Course 4 与 compiled-course-v2；旧 PublishedLesson V1 原文在[归档](archive/README.md#历史原文)。文件名不是协议版本事实。
+从工程工具栏点「交付」。先核对当前稿、入口和交付范围。导出的读者版可以包含已应用但未保存的修改，要继续编辑这版工程还需保存 `.glx`。本文沿用旧文件名供已有链接访问，PublishedLesson V1 和 Published 4 均已[退出当前交付链](development-plan/GLX_V2_CUTOVER.md)。
 
-作者工程使用 Project 11，Published 4 是运行投影，正式 Schema 在 [published.ts](../src/shared/contracts/component-platform/published.ts)。作品根、入口、实例容器、资源、行为与控制器沿这一合同运行；不把旧 Published 包裹当当前输出。容器局部状态、平台镜头和转场由同一执行者管理，程序自身循环继续归程序。当前支持范围见[工程与容器说明](development-plan/20261020-glx-work-containers/CAPABILITY_HANDOFF.md)。
+## 选择交付内容
 
-输出从 drain 后的正式快照和同一 Main compilation owner 构建；GUI 保原 UI 草稿准备，独立后台无 UI 草稿但保正式 Session drain。实际实现见[纯构建叶子](../src/renderer/workbench/delivery/buildDocumentExport.ts)、[交付服务](../src/renderer/export/componentPlatform/delivery.ts)和[Published producer](../src/renderer/export/componentPlatform/buildHtml.ts)。
+| 入口 | 拿到什么 | 交付前核对 |
+|---|---|---|
+| 读者网页 → 离线网页 | HTML 和必要的配套媒体文件夹，或含 `index.html` 和媒体的 ZIP 网页包 | 选「全作」「指定页面」或「独立程序」。只交部分内容时，核对入口、范围外跳转、引用资源和开放给读者的表格数据。 |
+| 读者网页 → 打印 / PDF、演示文稿 PPTX、讲义 DOCX | 用于打印、演示或阅读的文稿 | 在「交付差异」里看哪些脚本、表单和媒体会变化。脚本互动在 PDF 和 PPTX 中只保留打开时的画面，DOCX 提取正文和图片。 |
+| 可编辑工程 | 保留原件、画布和联动的 GLX v2 工程 | 「另存并继续编辑」切到新位置。「独立副本」保留原稿位置并单独记录历史。核对外部 Office 引用的收录范围和剩余引用。「嵌入当前稿」会修改当前工程，不会另存一份。 |
+| 单个原件 | 所选文件的当前版本 | 不带工程画布或其他依赖，也不沿用工程口令。要取出配套文件供外部编辑并合回，改用「来源与外改 → 取出与合回 → 原件与依赖 ZIP」。 |
 
-单 HTML 与网页包使用实际 Player，PPTX/PDF/DOCX 消费对应专业数据/捕获投影。报告中的 severity、canExport、surface/instance 目标和文件 ACK 都来自现有服务，不用另一个旧诊断 Schema 重新推定结果。
+## 离线交付
 
-正式工程提交、可用性、磁盘保存和导出 written 是不同事实。输出成功后检查所要求的实际产物与受影响运行属性；长期凭据不得进入 Published、组件包或导出物。
+完整复制 HTML 和配套文件夹，或将 ZIP 解压到新目录后打开 `index.html`。外部链接和在线接口可能仍需联网。断网检查入口、跳转、互动、读数和媒体，尤其是只交部分页面时。
+
+增强档可设置复制限制和水印。自检失败时可能回退到安全档，实际结果以交付提示为准。网页代码、媒体、开放的读数和离线试算结果可被接收方查看。原始工作簿和其他含隐藏数据的原件要单独核对分享范围。
+
+## 实现与证据
+
+[交付面板](../src/renderer/glx/GlxDeliveryDialog.tsx)选择格式和范围，[请求和回执](../src/shared/workbench/glxDelivery.ts)定义交付字段。[范围选择](../src/core/v2/glxDeliveryScope.ts)处理选页和独立程序，[网页编译](../src/core/delivery/index.ts)按内容生成读者网页，[桌面交付](../src/main/workbench/glx/GlxDelivery.ts)处理输出和配套媒体。格式差异见[交付差异面板](../src/renderer/glx/GlxDeliveryChanges.tsx)，实测边界见[GLX v2 集成验收](development-plan/GLX_V2_INTEGRATION.md)。

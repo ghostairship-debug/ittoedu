@@ -1,13 +1,28 @@
-# 局部程序与运行开发指南
+# 网页原件的运行与编辑
 
-当前工作走统一 Component API 5 运行合同。[旧 Runtime API 2/3 指南](archive/README.md#历史原文)记录旧载体与宿主，不能据其内部 reserved 接口声称当前公开能力。
+独立网页和 GLX 中的网页都可使用 HTML、CSS、JavaScript 和 SVG。交互规则、局部状态和动画写在网页原件里。页面顺序、跨页导航、画布位置和镜头由[工程](COMPONENT_AUTHORING.md)管理。旧 Runtime API 2/3 和 Component API 5 的宿主接口见[历史资料](archive/README.md#历史原文)。
 
-复杂实验、模拟、游戏或连续机制写成独立组件；普通文字、媒体和简单互动优先使用当前专业数据与软件已有状态体系。组件内部自有排版，页面几何与邻居由正式 frame/编组/顺序承担。
+## 预览与手改
 
-生命周期、运行 scope 和实际可用端口以 [runtime.ts](../src/shared/contracts/component-platform/runtime.ts) 为准；Authoring spot 只是瞬态观察，正式身份由宿主注册/捕获。Source 的 project/surface/instance 同步读和跨未访问页目标按现宿主实现保留，不裁剪成仅当前可见页。
+- 模块引用和资源路径按实际文件组织。源码入口见[模块解析](../src/shared/html/modules/moduleGraph.ts)和[工程预览](../src/main/workbench/glx/GlxPreview.ts)。预览有[沙箱限制](../src/shared/html/v2/glxPreviewSandbox.ts)，网页不能假定可以调用桌面内部接口。
+- 点选编辑需要找到对应的源文字、属性或数据。动态内容找不到唯一来源时，可从「编辑原件 → 展开源码」改实际生成它的逻辑。保留脚本和已有交互。见[直编入口](../src/shared/html/v2/directEditFacade.ts)。
+- 区分网页运行时的读者输入和作者设定的初值。要改变下一次打开时的内容，修改原件或对应数据并保存。需要读者续读时，查看「交付」中的本机进度选项。
 
-默认组件复用预置实现；局部 Source 沿现内存编译/缓存链准备，不逐实例磁盘打包，不静默转成静态 fallback。语法、真实依赖、资源、生命周期和权限的具体问题清楚诊断，不用假设风险拒绝整份可用内容。
+## 网页读取工作表
 
-观察使用与 Player 同源的运行投影；首次画面等待实际内容 frame 的字体与绘制，零视口隐藏 frame 不加入等待。输入、局部状态和已访问 realm 由原生命周期 owner 保持，不因隐藏就销毁。
+在 GLX 的「数据联动」中给当前网页开放工作表「报名」的 `D3`。再设离线试算，输入格 `C3` 取 0 至 5 的整数，结果格为 `D3`。此时网页可以同时显示实报和试算结果。
 
-开发实现从[组件指南](COMPONENT_AUTHORING.md)、[Player owner](../src/player/components/ComponentPlatformRuntime.ts)、[Sandbox 实现](../src/renderer/components/SandboxComponentImplementation.ts)及直接用例进入；不新建第二套 writer、运行平台或 authoring 几何。
+```html
+<p>实报 <output id="actual"></output>，按 3 人试算 <output id="estimate"></output></p>
+<script>
+  const sheet = window.workbook.sheet('报名')
+  document.querySelector('#actual').textContent = sheet.cell('D3')
+  document.querySelector('#estimate').textContent = sheet.trial({ C3: 3 }).D3
+</script>
+```
+
+`cell` 读取已开放的实报，`trial` 查导出时预计算的结果，不修改工作簿。未开放的格子和范围外的输入会报错。这个示例依赖工程提供的读数接口，单独取出 HTML 时还需处理数据来源。见[读者接口](../src/core/delivery/workbook.ts)和[选页交付实例](../tests/e2e/glxStage3ScopedDelivery.spec.ts)。
+
+## 试运行和交付
+
+在工程中点「试运行」，检查实际按钮、输入和跳转。多页作品默认按访问加载，依赖未访问页后台脚本时可在网页交付中选「打开时加载所有页面」。需要离线使用时，用真实导出物在原工作空间之外复查关键操作和资源。见[网页编译](../src/core/delivery/index.ts)和[输出指南](PUBLISHED_LESSON_V1.md)。

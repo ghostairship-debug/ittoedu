@@ -1,6 +1,6 @@
 # 1.8–2.0 AI 创作共同实施合同
 
-本合同用于[当前开发方案](../../AI_ASSISTANT_DELIVERY_PLAN.md)的088–104及后续1.9/2.0节点。2026-09-09按[统一方案](../../../../AI编辑最短路径产品决策报告.md)更新：089–104已有集成实现，9月8日四项修复及有效证据继续复用；1.8 FIRST_BATCH 是历史顺序，当前 1.9 实施只按[完整实施方案](../../../archive/README.md#历史原文)。下文写 044「自动/手动、四次确认」的句子是 044 实施前的运行事实，不是 1.9 产品目标；工作台默认按任务推进，仅用户要求审稿时暂停。下述增量须由原Owner落到strict类型及真实consumer，文档更新不表示代码已实现。以Owner当前决定、正式Schema/架构合同及可复现事实为上位依据。Course Project保持V9、Published保持V2；本地AI协议独立版本化，不把对话/观察写进课件。
+本合同用于当前开发方案（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）的088–104及后续1.9/2.0节点。2026-09-09按统一方案（历史 `64d97fa2f:AI编辑最短路径产品决策报告.md`）更新：089–104已有集成实现，9月8日四项修复及有效证据继续复用；1.8 FIRST_BATCH 是历史顺序，当前 1.9 实施只按[完整实施方案](../../../archive/README.md#历史原文)。下文写 044「自动/手动、四次确认」的句子是 044 实施前的运行事实，不是 1.9 产品目标；工作台默认按任务推进，仅用户要求审稿时暂停。下述增量须由原Owner落到strict类型及真实consumer，文档更新不表示代码已实现。以Owner当前决定、正式Schema/架构合同及可复现事实为上位依据。Course Project保持V9、Published保持V2；本地AI协议独立版本化，不把对话/观察写进课件。
 
 ## 1. 用户工作流与应用策略
 
@@ -218,7 +218,7 @@ candidate root只限定宿主摄取realpath闭合候选，与CLI原生文件工�
 
 节点规格中列出现有精确测试文件及新增命名行为；不能拿旧文件现有用例通过当新能力证据。要新建测试文件时在该节点实质diff创建并替换入口，不预写不存在的可执行命令。
 
-对标成功标准和重复样本门以[开发方案第6节](../../AI_ASSISTANT_DELIVERY_PLAN.md)为准。r18-103同时验证应用助手与外部Build Skill；r20-025实际插件比较；r20-040补最终三CLI差异，未变化结果复用。生产发布仍需S3/S4明确签署。
+对标成功标准和重复样本门以开发方案第6节（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）为准。r18-103同时验证应用助手与外部Build Skill；r20-025实际插件比较；r20-040补最终三CLI差异，未变化结果复用。生产发布仍需S3/S4明确签署。
 
 100在既有真实回执续轮与预算基础上，先用一家已具对应原生基础能力的CLI验证成功finish、正式unchanged、必要observe/continue和确定性失败；覆盖renderer、main、AiTask持久化与UI，而非只在renderer break。原多阶段真实续轮证据按未变范围保留，另外两家在103汇合。有限generation-snapshot仍不得auto，完整观察可按实际应用策略验证；不把单家通过写成三家支持。
 
@@ -229,7 +229,7 @@ candidate root只限定宿主摄取realpath闭合候选，与CLI原生文件工�
 
 ## 11. 2026-09-14 机制纵切与原生速度参数
 
-Owner 已授权实施 [AI 创作操作机制方案](../../AI_AUTHORING_MECHANISM_IMPLEMENTATION_PLAN.md) 当前 1.8 纵切及 F0 Codex 快速模式。正式候选 additive 字段由现有 generationContract 严格读取：media source.assetId 可为 asset-id 前序结果；created-background 只来自已验证创建页回执。Native 工具接初始样式/内容、edit-shape 与中心锚点，复用原工厂/patch/事务。完整文件不隐式 rebase。
+Owner 已授权实施 AI 创作操作机制方案（历史 `64d97fa2f:docs/development-plan/AI_AUTHORING_MECHANISM_IMPLEMENTATION_PLAN.md`） 当前 1.8 纵切及 F0 Codex 快速模式。正式候选 additive 字段由现有 generationContract 严格读取：media source.assetId 可为 asset-id 前序结果；created-background 只来自已验证创建页回执。Native 工具接初始样式/内容、edit-shape 与中心锚点，复用原工厂/patch/事务。完整文件不隐式 rebase。
 
 serviceTier 是可选的原生配置维度，独立于 model/effort，目录 ID 驱动；UI 提醒增加消耗，默认不自动开启。selected/requested/sent/confirmed 必须分别可审计，实际确认失败不能降格成“已应用”。不得改变 CLI 原生权限或跨项目/全局配置。旧配置缺该字段继续可读。
 

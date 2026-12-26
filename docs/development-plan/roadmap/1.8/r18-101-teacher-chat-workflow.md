@@ -10,19 +10,19 @@
 
 教师在输入区直接控制讨论/计划/编辑、模型/强度、引用范围和同步状态；能读懂正文/进度/提问、处理必要原生授权、运行中纠正并审阅视觉变更。
 
-2026-09-09核验：模型/强度、意图、引用范围、补充/纠正/Stop与auto/preview入口已有实现；“入口缺失”保留为历史问题，不重新开发一套聊天壳。本轮按[统一方案](../../../../AI编辑最短路径产品决策报告.md)修剩余可见问题：机器候选在流式阶段泄漏为正文、配置与usage真实性、finish/unchanged和回执未完整等状态投影、preview到期，以及与main持久终态一致。OpenCode当前目录/UI故障仍需分段定位，不能用后台目录刷新错误代替根因。
+2026-09-09核验：模型/强度、意图、引用范围、补充/纠正/Stop与auto/preview入口已有实现；“入口缺失”保留为历史问题，不重新开发一套聊天壳。本轮按统一方案（历史 `64d97fa2f:AI编辑最短路径产品决策报告.md`）修剩余可见问题：机器候选在流式阶段泄漏为正文、配置与usage真实性、finish/unchanged和回执未完整等状态投影、preview到期，以及与main持久终态一致。OpenCode当前目录/UI故障仍需分段定位，不能用后台目录刷新错误代替根因。
 
 ## 开始前与阅读入口
 
-确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读[AI开发方案](../../AI_ASSISTANT_DELIVERY_PLAN.md)及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
+确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读AI开发方案（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
 
-- [src/renderer/ui/chat/CourseChatPanel.tsx](../../../../src/renderer/ui/chat/CourseChatPanel.tsx)
-- [src/shared/localAgentContract.ts](../../../../src/shared/localAgentContract.ts)
-- [src/shared/localAgentTaskContract.ts](../../../../src/shared/localAgentTaskContract.ts)
-- [src/shared/localAgentProjection.ts](../../../../src/shared/localAgentProjection.ts)
-- [src/renderer/authoring/generation/generationTaskController.ts](../../../../src/renderer/authoring/generation/generationTaskController.ts)
-- [src/renderer/authoring/generation/generationPreview.ts](../../../../src/renderer/authoring/generation/generationPreview.ts)
-- [src/renderer/authoring/generation/generationSnapshot.ts](../../../../src/renderer/authoring/generation/generationSnapshot.ts)
+- `071149e20:src/renderer/ui/chat/CourseChatPanel.tsx`
+- `7f075574b:src/shared/localAgentContract.ts`
+- `7f075574b:src/shared/localAgentTaskContract.ts`
+- `7f075574b:src/shared/localAgentProjection.ts`
+- `071149e20:src/renderer/authoring/generation/generationTaskController.ts`
+- `7f075574b:src/renderer/authoring/generation/generationPreview.ts`
+- `7f075574b:src/renderer/authoring/generation/generationSnapshot.ts`
 - [tests/e2e/chatFailureFixture.ts](../../../../tests/e2e/chatFailureFixture.ts)
 
 ## 允许写域与旧路径退出
@@ -57,7 +57,7 @@ UI所需能力尚未被原生确认时标不可用或等待，不写虚假控件
 
 ## 聚焦验证
 
-按[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)为本次代码变化和所选用例准备必要产物一次，再执行以下直接入口；纯逻辑/Schema测试不因此重构建。现有用例只证明其实际覆盖的行为；新增行为在实施diff中补命名测试，并同步文件及 `-t` / `--grep` 选择。执行时确认目标测试实际被选中，0匹配不算通过，不用旧用例通过代签新能力。未变化证据继续复用，仅失败指向更广范围或版本门要求才扩大验证。
+按开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）为本次代码变化和所选用例准备必要产物一次，再执行以下直接入口；纯逻辑/Schema测试不因此重构建。现有用例只证明其实际覆盖的行为；新增行为在实施diff中补命名测试，并同步文件及 `-t` / `--grep` 选择。执行时确认目标测试实际被选中，0匹配不算通过，不用旧用例通过代签新能力。未变化证据继续复用，仅失败指向更广范围或版本门要求才扩大验证。
 
 ```text
 npx --no-install playwright test tests/e2e/stabilizationCoreUsability.spec.ts --grep "S3 默认可见与普通讨论：安全消息、完整历史及零工程写入|S3 聊天失败注入：一次修复、无进展停止、取消与人工撤销后旧结果零写入"

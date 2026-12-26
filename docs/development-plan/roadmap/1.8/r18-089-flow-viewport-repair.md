@@ -16,16 +16,16 @@
 
 ## 开始前与阅读入口
 
-确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读[AI开发方案](../../AI_ASSISTANT_DELIVERY_PLAN.md)及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
+确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读AI开发方案（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
 
-- [src/shared/flowViewportGeometry.ts](../../../../src/shared/flowViewportGeometry.ts)
-- `src/shared/teacherControllerLayout.ts`（1.8 历史实现；1.9 当前组件几何见 [teacherControllerComponentGeometry.ts](../../../../src/player/teacherControllerComponentGeometry.ts)）
-- [src/renderer/ui/FlowWorkspace.tsx](../../../../src/renderer/ui/FlowWorkspace.tsx)
-- [src/renderer/ui/TeacherControllerAuthoringChrome.tsx](../../../../src/renderer/ui/TeacherControllerAuthoringChrome.tsx)
-- `src/player/teacherControllerDom.ts`（1.8 历史实现；1.9 当前组件宿主见 [teacherControllerComponentHost.ts](../../../../src/player/teacherControllerComponentHost.ts)）
-- [src/player/teacherControllerRuntimeSession.ts](../../../../src/player/teacherControllerRuntimeSession.ts)
-- [tests/e2e/r18-089-flow-viewport.spec.ts](../../../../tests/e2e/r18-089-flow-viewport.spec.ts)
-- [docs/development-plan/THREE_SURFACE_ARCHITECTURE_INTEGRATION_PLAN.md](../../THREE_SURFACE_ARCHITECTURE_INTEGRATION_PLAN.md)
+- `7f075574b:src/shared/flowViewportGeometry.ts`
+- `src/shared/teacherControllerLayout.ts`（1.8 历史实现；1.9 当前组件几何见 `7f075574b:src/player/teacherControllerComponentGeometry.ts`）
+- `7f075574b:src/renderer/ui/FlowWorkspace.tsx`
+- `7f075574b:src/renderer/ui/TeacherControllerAuthoringChrome.tsx`
+- `src/player/teacherControllerDom.ts`（1.8 历史实现；1.9 当前组件宿主见 `7f075574b:src/player/teacherControllerComponentHost.ts`）
+- `7f075574b:src/player/teacherControllerRuntimeSession.ts`
+- `7f075574b:tests/e2e/r18-089-flow-viewport.spec.ts`
+- `64d97fa2f:docs/development-plan/THREE_SURFACE_ARCHITECTURE_INTEGRATION_PLAN.md`
 
 ## 允许写域与旧路径退出
 
@@ -52,7 +52,7 @@ Flow正式布局/视图Owner、教师控制器定位consumer与对应目标测�
 
 ## 聚焦验证
 
-按[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)为本次代码变化和所选用例准备必要产物一次，再执行以下直接入口；纯逻辑/Schema测试不因此重构建。现有用例只证明其实际覆盖的行为；新增行为在实施diff中补命名测试，并同步文件及 `-t` / `--grep` 选择。执行时确认目标测试实际被选中，0匹配不算通过，不用旧用例通过代签新能力。未变化证据继续复用，仅失败指向更广范围或版本门要求才扩大验证。
+按开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）为本次代码变化和所选用例准备必要产物一次，再执行以下直接入口；纯逻辑/Schema测试不因此重构建。现有用例只证明其实际覆盖的行为；新增行为在实施diff中补命名测试，并同步文件及 `-t` / `--grep` 选择。执行时确认目标测试实际被选中，0匹配不算通过，不用旧用例通过代签新能力。未变化证据继续复用，仅失败指向更广范围或版本门要求才扩大验证。
 
 ```text
 npx --no-install vitest run tests/unit/flowViewportGeometry.test.ts tests/unit/teacherControllerAuthoringBounds.test.ts tests/unit/teacherControllerConsistency.test.ts

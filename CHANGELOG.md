@@ -2,9 +2,11 @@
 
 只记录有日期的阶段变化；当前实现与剩余范围以 [CURRENT_STATUS](docs/development-plan/CURRENT_STATUS.md) 及原始证据为准。旧执行包 JSON 只对应当时验收范围。
 
+以下历史路径已迁入[本地 Git 归档](docs/archive/README.md#历史原文)。在仓库根目录用 `git show "archive/integrated-20261215:原路径"` 查阅，例见 `git show "archive/integrated-20261215:docs/development-plan/SOFTWARE_AUTHORING_RESULT.md"`。
+
 ## 2026-10-23 — 编辑修复、Flow收敛与提交前卫生整理
 
-- 编辑阻断与体验回退、组件／Flow重构、完整全局视口和原生吸顶已分别收口；摘要统一到[开发结果](docs/development-plan/SOFTWARE_AUTHORING_RESULT.md)，实际检查、旧失败和未签范围沿各批RESULT保留。
+- 编辑阻断与体验回退、组件／Flow重构、完整全局视口和原生吸顶已分别收口；摘要统一到开发结果（`docs/development-plan/SOFTWARE_AUTHORING_RESULT.md`），实际检查、旧失败和未签范围沿各批RESULT保留。
 - 四份已执行根目录方案／工作流／提示词完整归档并重写链接，更新当前状态、任务协调说明和本次本地提交授权。删除六个重复图片传输文件及三个失效临时脚本／示例。
 - 保全咖啡v06／v07／v08正式作品、素材与验收证据；会话profile、过程快照及中间版本导出留在本机，排除Git。Owner艺术接受、未完成目标和发行暂停继续保留。
 
@@ -16,7 +18,7 @@
 ## 2026-10-17 — 文档整合与根目录归档
 
 - 根目录Markdown从20份最终收敛为3份（README、AGENTS、CHANGELOG）；11份历史正文和已执行的两份方案/启动提示词实际归档，ROADMAP/开发总纲及旧ENTRYPOINTS并入现有入口，原文保全。
-- 修复结果整合后迁入[开发结果](docs/development-plan/SOFTWARE_AUTHORING_RESULT.md)，多轮详细记录全文归档。核实原批次已于10月13日执行收口，后续新增质量/效率及未签发行条件单独跟踪；AGENTS同步必要入口和完成状态，原权限/费用/发行边界保留，未改产品或用户成果，未提交推送、打包或发行。
+- 修复结果整合后迁入开发结果（`docs/development-plan/SOFTWARE_AUTHORING_RESULT.md`），多轮详细记录全文归档。核实原批次已于10月13日执行收口，后续新增质量/效率及未签发行条件单独跟踪；AGENTS同步必要入口和完成状态，原权限/费用/发行边界保留，未改产品或用户成果，未提交推送、打包或发行。
 
 ## 2026-10-06 — V10 修复、main 归并与文档收拢
 
@@ -24,14 +26,14 @@
 
 - 后续按 Owner 指令将本地原始归档迁入仓库 `docs/archive/local/`，更新报告和恢复映射；本机原始材料排除于远端源码。D 盘旧 worktree/workspace 的独有文件先压缩保全，再清掉旧目录。
 
-- L/M/R1–R5 及一批 R6 已集成，零模型 MCP 编辑/保存/冷开/导出和相关实际画面、独立 review 完成；原页单次性能对照及限制见[修复结果](docs/development-plan/20261006-required-fixes-result.md)。
+- L/M/R1–R5 及一批 R6 已集成，零模型 MCP 编辑/保存/冷开/导出和相关实际画面、独立 review 完成；原页单次性能对照及限制见修复结果（`docs/development-plan/20261006-required-fixes-result.md`）。
 - 验证候选快进到 main；辅助工作树和原未提交成果保全后清理，主目录启动验证通过，归并提交为 `162b435a`。
 - 当前文档入口改为 V10/V3/API5，旧总纲、旧任务卡和评审正文归档。历史未签收范围、类型债和 native 根因未完全验证继续保留，不用文档清理宣布新验收完成。
 - 发布仍暂停。
 
 ## 2026-10-02 — M30-T08 Owner 终局签收(passed),扩展 2.0 闭合
 
-- 原签收与运行依据：[Owner 终局签收](GPTpro方案/guoling_2_0_execution_plan/evidence/M30-T08-OWNER-SIGNOFF-2026-10-02.md)、[R3 实施记录](GPTpro方案/guoling_2_0_execution_plan/evidence/R3_IMPLEMENTATION_2026_10_02.md)；延期发行与媒体范围仍按当时登记保留。
+- 原签收与运行依据：Owner 终局签收（`GPTpro方案/guoling_2_0_execution_plan/evidence/M30-T08-OWNER-SIGNOFF-2026-10-02.md`）、R3 实施记录（`GPTpro方案/guoling_2_0_execution_plan/evidence/R3_IMPLEMENTATION_2026_10_02.md`）；延期发行与媒体范围仍按当时登记保留。
 - M30-T08:Owner 明确"现在其实可以签收了",终局签收落盘 → passed。
 - 扩展范围 M25–M30 / B19–B24 全部 44 任务 `verified`;241 项验收 232 passed、9 not_run(Owner 既定延期,不计入 2.0 完成门)。
 - 旧 38 任务、205 项开发用例、REL 六段、M14-T05 原范围接受保留。
@@ -49,8 +51,8 @@
 
 ## 2026-09-29 — L06 v2.0 完整前移 + M25–M30 授权实施
 
-- 原方案授权见[2.0 历史收敛方案](docs/archive/2.0-历史收敛方案.md) §7E；只描述当时范围，不作为当前实施入口。
-- 完整 [L06 v2.0](GPTpro方案/guoling_2_0_execution_plan/long_term/L06.md) 前移为当前 2.0 最终收口;新增 M25–M30(B19–B24)与 30 项验收进入权威登记。
+- 原方案授权见2.0 历史收敛方案（`docs/archive/2.0-历史收敛方案.md`） `7E；只描述当时范围，不作为当前实施入口。
+- 完整 L06 v2.0（`GPTpro方案/guoling_2_0_execution_plan/long_term/L06.md`） 前移为当前 2.0 最终收口;新增 M25–M30(B19–B24)与 30 项验收进入权威登记。
 - M30:工作体验整合、综合能力验证与 2.0 增量终局签收(权Card/回退/并行/回溯)。
 - M29:网络研究、外部工具、媒体最小框架与有限 Agent 委派。
 - M28:真实通用执行、异步作业与独立图像 HTML 观察。
@@ -73,7 +75,7 @@
 
 ## 2026-09-28 — B18 创作链收口
 
-- M25 之前最后一棒：M23 / M24 / M18 整合的 B18 创作链落地——HTML 预览轻编辑、AI 通用工具与框架 HTML 创作链、教学 Skill 切换；见 [AGENT_HANDOFF.md](GPTpro方案/guoling_2_0_execution_plan/delivery/AGENT_HANDOFF.md) 与任务板 B18 行。
+- M25 之前最后一棒：M23 / M24 / M18 整合的 B18 创作链落地——HTML 预览轻编辑、AI 通用工具与框架 HTML 创作链、教学 Skill 切换；见 AGENT_HANDOFF.md（`GPTpro方案/guoling_2_0_execution_plan/delivery/AGENT_HANDOFF.md`） 与任务板 B18 行。
 - Rel-T11 与 M14-T05 按 Owner 决策置后置；不进入本轮完成门。
 
 ## 2026-09-27 — M18 创作链启动

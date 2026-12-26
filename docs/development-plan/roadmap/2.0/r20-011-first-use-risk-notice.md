@@ -13,12 +13,12 @@
 
 ## 开始前与阅读入口
 
-确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读[AI开发方案](../../AI_ASSISTANT_DELIVERY_PLAN.md)及[实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
+确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读AI开发方案（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）及[实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
 
 - [src/main/workspaceIdentity.ts](../../../../src/main/workspaceIdentity.ts)
-- [src/shared/localAgentContract.ts](../../../../src/shared/localAgentContract.ts)
-- [src/renderer/ui/chat/CourseChatPanel.tsx](../../../../src/renderer/ui/chat/CourseChatPanel.tsx)
-- [src/main/localAgent/repository.ts](../../../../src/main/localAgent/repository.ts)
+- `7f075574b:src/shared/localAgentContract.ts`
+- `071149e20:src/renderer/ui/chat/CourseChatPanel.tsx`
+- `071149e20:src/main/localAgent/repository.ts`
 
 ## 允许写域与旧路径退出
 
@@ -42,7 +42,7 @@ Workspace首次说明/本地确认投影，使用已有AI本地记录服务；�
 
 ## 聚焦验证
 
-准备与证据复用统一遵循[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)。相关产物准备一次后直接选目标文件；新首次说明用例先随实现创建再列入入口，不能用旧用例通过充当新能力证据，零匹配不得通过。需要E2E时只列实际存在的FILE和--grep命名用例，不整文件运行付费矩阵。
+准备与证据复用统一遵循开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）。相关产物准备一次后直接选目标文件；新首次说明用例先随实现创建再列入入口，不能用旧用例通过充当新能力证据，零匹配不得通过。需要E2E时只列实际存在的FILE和--grep命名用例，不整文件运行付费矩阵。
 
 ```text
 npx --no-install vitest run tests/unit/electronLaunchEnvironment.test.ts tests/unit/courseAuthoringSession.test.ts

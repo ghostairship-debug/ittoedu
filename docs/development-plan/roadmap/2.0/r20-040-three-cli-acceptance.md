@@ -13,11 +13,11 @@
 
 ## 开始前与阅读入口
 
-按[产品方案第7–8节](../../../archive/README.md#历史原文)、[开发计划第6节](../../AI_ASSISTANT_DELIVERY_PLAN.md)、[T01–T12对标](../../AI_ASSISTANT_VSCODE_BENCHMARK_ASSESSMENT.md)、[工作协议](../../WORKING_PROTOCOL.md)与[共同实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)核对同一候选、真实支持和剩余项。
+按[产品方案第7–8节](../../../archive/README.md#历史原文)、开发计划第6节（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）、T01–T12对标（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_VSCODE_BENCHMARK_ASSESSMENT.md`）、[工作协议](../../WORKING_PROTOCOL.md)与[共同实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)核对同一候选、真实支持和剩余项。
 
-- [localAgentTaskContract.ts](../../../../src/shared/localAgentTaskContract.ts)、[harness.ts](../../../../src/main/localAgent/harness.ts)：任务、意图、原生映射、停止和实际提交证据。
-- [CourseChatPanel.tsx](../../../../src/renderer/ui/chat/CourseChatPanel.tsx)、[prepareGenerationCandidate.ts](../../../../src/renderer/authoring/generation/prepareGenerationCandidate.ts)：软件入口与唯一工程结果。
-- [stabilizationCoreUsability.spec.ts](../../../../tests/e2e/stabilizationCoreUsability.spec.ts)、[diagnosticLog.test.ts](../../../../tests/unit/diagnosticLog.test.ts)、[localAgentTaskContract.test.ts](../../../../tests/unit/localAgentTaskContract.test.ts)：现有应用/存储/协议反例入口。
+- `7f075574b:src/shared/localAgentTaskContract.ts`、`071149e20:src/main/localAgent/harness.ts`：任务、意图、原生映射、停止和实际提交证据。
+- `071149e20:src/renderer/ui/chat/CourseChatPanel.tsx`、`7f075574b:src/renderer/authoring/generation/prepareGenerationCandidate.ts`：软件入口与唯一工程结果。
+- [stabilizationCoreUsability.spec.ts](../../../../tests/e2e/stabilizationCoreUsability.spec.ts)、[diagnosticLog.test.ts](../../../../tests/unit/diagnosticLog.test.ts)、`071149e20:tests/unit/localAgentTaskContract.test.ts`：现有应用/存储/协议反例入口。
 - [020内部全流程](r20-020-public-authoring.md)、[021内置Skill](r20-021-profile-controls.md)、[022材料](r20-022-materials-privacy-controls.md)、[025有限对照](r20-025-plugin-workflow-parity.md)：实际生产输入和结论条件。
 
 ## 允许写域与旧路径退出
@@ -30,7 +30,7 @@
 2. 保留T01–T12完整范围：识图/图片修改、文字、动态机制、连续纠正、人工交替、计划后执行、Flow/Spatial、按钮QA、模型/模式与原生请求控制、历史删除和长任务。补1.9未命名/首存、材料/双流程、聊天首页/局部AI与专业模式的最终真实范围。
 3. 三CLI各自满足开发计划已约定的有限关键自然链重复门与确定性失败边界；沿用有效运行，相关变化只补受影响链，不扩大成每节点三家全矩阵。某CLI自身不支持的功能准确列出，不能拿另一家成功替代必要支持证据。
 4. 确认材料→设计/脚本→生成→局部/整课修改→真实检查修复→保存和导出均由软件入口完成；没有外部AI预制成品、外部终端手工Builder或另一Agent补检查的隐藏步骤。
-5. 按[AI编辑最短路径统一方案](../../../../AI编辑最短路径产品决策报告.md)汇合020冻结标准任务的原始阶段/总耗时、首成果时间、输入读取/往返、返工和失败，以及Native秒级、代表动态分钟级、标准整课30分钟目标的实际结果。精确编辑与复杂编辑分别报告首次正确可用结果与全任务终态，auto/preview、冷启动/连续会话及明确用户等待分开。整课从原件上传完成且用户启动任务起计，解析与必要图像理解、设计、构建、QA/修复全部计入；用量按实际本次/累计语义去重，确实未提供的指标与不可分离的内部区间标未知。未达项保持可见并按原Owner处理，不在本门新建性能优化平台。
+5. 按AI编辑最短路径统一方案（历史 `64d97fa2f:AI编辑最短路径产品决策报告.md`）汇合020冻结标准任务的原始阶段/总耗时、首成果时间、输入读取/往返、返工和失败，以及Native秒级、代表动态分钟级、标准整课30分钟目标的实际结果。精确编辑与复杂编辑分别报告首次正确可用结果与全任务终态，auto/preview、冷启动/连续会话及明确用户等待分开。整课从原件上传完成且用户启动任务起计，解析与必要图像理解、设计、构建、QA/修复全部计入；用量按实际本次/累计语义去重，确实未提供的指标与不可分离的内部区间标未知。未达项保持可见并按原Owner处理，不在本门新建性能优化平台。
 6. 将025的原生能力与课件成品质量比较分别核对，确保内置没有系统性退化。实际教学、视觉、互动、可编辑性和恢复/导出结果都须成立，不能只报告工具成功或静态准入。
 7. 保存重开、Undo/Redo、Player/适用导出与人工回退复核；终结与持久化结果、恢复后行为一致，已完成不重放、部分完成保留成果并只接续未完目标，提交结果未知时核对当前工程，不重提事务或补造回执。提交成功不能替代语义/互动正确。PPTX 041独立并列。固定发布HTML仅证明课程运行，不代替AI实际工作区的完整操作证据。
 
@@ -47,7 +47,7 @@
 
 ## 聚焦验证
 
-准备与证据复用统一遵循[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)。只选本候选相关改变的协议/保存/失败测试；同一候选已完成的有效完整检查不因进入最终门重跑。下列E2E明确选择当前真实聊天、源码与整课/动态用例组，按实际受影响范围运行或复用，不整文件附带无关测试。新增2.0用例先随实现创建，再列入实际FILE与--grep，零匹配不得通过；仅旧S3用例通过不能代替新2.0能力验收。
+准备与证据复用统一遵循开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）。只选本候选相关改变的协议/保存/失败测试；同一候选已完成的有效完整检查不因进入最终门重跑。下列E2E明确选择当前真实聊天、源码与整课/动态用例组，按实际受影响范围运行或复用，不整文件附带无关测试。新增2.0用例先随实现创建，再列入实际FILE与--grep，零匹配不得通过；仅旧S3用例通过不能代替新2.0能力验收。
 
 ```text
 npx --no-install vitest run tests/unit/localAgentTaskContract.test.ts tests/unit/diagnosticLog.test.ts tests/unit/editorTransaction.test.ts

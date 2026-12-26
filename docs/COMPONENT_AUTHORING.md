@@ -1,19 +1,23 @@
-# 统一组件开发指南（API 5）
+# GLX v2 原件与画布
 
-当前正式合同是 Project 11 + Published 4 + Component API 5，组件库写出格式为 2。源类型以 [project](../src/shared/contracts/component-platform/project.ts)、[runtime](../src/shared/contracts/component-platform/runtime.ts)、[operations](../src/shared/contracts/component-platform/operations.ts) 与 [Schema](../src/shared/contracts/component-platform/schema.ts) 为准，旧 V4 包指南仅作[历史材料](archive/README.md#历史原文)。
+要做一个可复用的互动，可以把它写成独立网页，再放进 GLX。也可以直接插入 Office 文件、SVG、图片和音视频。单独使用的网页可直接打开编辑。旧 Component API 5 的组件包、挂载和实例接口已随[旧栈退场](development-plan/GLX_V2_CUTOVER.md)，历史正文见[归档](archive/README.md#历史原文)。
 
-## 定义、实例与实现
+## 改原件还是改位置
 
-定义包含数据合同、角色与共享实现；实例保存专业数据、样式、frame、childIds 及局部 Source。共享或私有 Source 不抹掉专业身份，普通局部编辑不重排整页。frame、编组、顺序与正式身份由软件维护。
+工程结构见 [ProjectData](../src/core/v2/guolingProject.ts)。一份网页可以放在多个位置，每个位置有自己的尺寸、坐标和层级。
 
-作品 rootIds 引用真实根实例，entry 只选择起点。Slide、Flow、Spatial 的配置归实例 container；Source 根可直接承载完整程序，不需要容器。容器可嵌套，子树只有一份 childIds 和一个 World 挂载负责人。库的插入、背景/转场附着和来源更新仍沿现有事务；实际基础资产与短调用入口见[能力交接](development-plan/20261020-glx-work-containers/CAPABILITY_HANDOFF.md)。
+| 要改什么 | 从哪里改 |
+|---|---|
+| 网页文字、图像、脚本、Office 内容 | 找到页面或放置对象的 `path`，编辑对应原件。共用同一原件的地方会一起变化。网页直编见[源码定位和写回](../src/shared/html/v2/directEditFacade.ts)。 |
+| 仅一处的大小和位置 | 改 `canvas.blocks` 中对应对象的 `frame`。例如用 `block.move` 移动已有放置，保留同一路径的其他放置。 |
+| 仅一处的内容 | 在属性中用「新增独立副本」后编辑副本。复制的是这份原件，引用的外部脚本、数据和图片仍可能共享。 |
+| 页序、入口、镜头和状态 | 页序和入口在 `deck`，镜头、状态和讲解路线在 `canvas`。用工程操作调整，保留其他页面对目标的引用。 |
+| 跨原件读数 | 在「数据联动」配置 `bindings`，见[联动实现](../src/core/v2/guolingLinkage.ts)和[网页读数](RUNTIME_AUTHORING.md#网页读取工作表)。 |
 
-实现消费 ComponentRuntimeContext，经 mount 返回 MountedComponent；update 接最新实例数据，updatePlacement 只处理位置变化，dispose 释放该挂载。具体端口和可选能力见源类型与[现有组件](../src/components/)。运行状态与作者工程分离，正式修改经唯一 DocumentSession/History。
+## 通过工具修改当前稿
 
-## 程序和权限
+1. 用 `file.read` 打开目标工程，保留工程句柄，使用 `file.list` 查看工程内文件。以当前会话中的原件和修订为准，避免覆盖未保存的手改。
+2. 改页面、画布或联动时，查看 [project.edit](../src/core/v2/projectEdit.ts) 的操作定义。用 `operationId`、`expectedRevision` 和 `operations` 提交同一次修改。多份工程打开时还需指定 `project`。改网页正文或 Office 内容时，使用对应原件的编辑入口。
+3. 检查提交回执和实际变化。作用范围涉及共享原件时，同时看看另一个使用处。需要保存时，用整份工程的句柄调用 `file.save`，核对保存位置和是否仍有未保存修改。示例见[后台连接](../scripts/connect-mcp.ts)。
 
-局部程序保留源码、资源与生命周期，使用实际提供的 scope、target、events/state、媒体/互动等端口；不访问 Provider Secret、原始 Electron Main、任意 OS 或未开放 API。隔离环境不因导入代码获得工作台文件和登录权限。
-
-Source 与 HTMLProgram 保完整同步 target 读取；静态默认 Web 可由宿主采用引用快照。这是软件传输优化，不是作者必须添加的标记或格式门。Web 片段的 transport 画布与作者自己的内容/背景区分，不能手工改宿主 iframe 或为布局修改整课。
-
-创建与局部应用使用正式工程工具/组件源码入口。软件负责身份、依赖与可编辑登记；采用 Source override 后仍要保实际专业数据与人工 frame。提交 ACK、实际运行、保存冷开和输出分别验证，检查只覆盖本次变化。
+[用户指南](USER_GUIDE.md) · [合同索引](contracts/README.md) · [网页运行](RUNTIME_AUTHORING.md) · [输出](PUBLISHED_LESSON_V1.md)

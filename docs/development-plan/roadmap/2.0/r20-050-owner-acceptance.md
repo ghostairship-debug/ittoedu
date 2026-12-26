@@ -13,11 +13,11 @@ Owner在同一候选实际复核软件内部完整课件创作、三CLI能力与
 
 ## 开始前与阅读入口
 
-核对[产品方案](../../../archive/README.md#历史原文)、[开发计划第6节](../../AI_ASSISTANT_DELIVERY_PLAN.md)、[工作协议](../../WORKING_PROTOCOL.md)、[架构合同](../../ARCHITECTURE_CONTRACT.md)、[共同实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)和[保全矩阵](../PRESERVATION_MATRIX.md)。
+核对[产品方案](../../../archive/README.md#历史原文)、开发计划第6节（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）、[工作协议](../../WORKING_PROTOCOL.md)、[架构合同](../../ARCHITECTURE_CONTRACT.md)、[共同实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)和[保全矩阵](../PRESERVATION_MATRIX.md)。
 
 - [020内部全流程](r20-020-public-authoring.md)、[021实际内置Skill](r20-021-profile-controls.md)、[022材料支持](r20-022-materials-privacy-controls.md)：教师实际操作范围。
 - [025有限开发对照](r20-025-plugin-workflow-parity.md)、[040三CLI证据](r20-040-three-cli-acceptance.md)、[041 PPTX验收](r20-041-pptx-production-acceptance.md)：有效支持、质量/速度和独立人工能力。
-- [CourseChatPanel.tsx](../../../../src/renderer/ui/chat/CourseChatPanel.tsx)、[useCourseProjectLifecycle.ts](../../../../src/renderer/app/useCourseProjectLifecycle.ts)：当前入口与真实保存生命周期，用于将清单对应到候选实现。
+- `071149e20:src/renderer/ui/chat/CourseChatPanel.tsx`、`7f075574b:src/renderer/app/useCourseProjectLifecycle.ts`：当前入口与真实保存生命周期，用于将清单对应到候选实现。
 
 ## 允许写域与旧路径退出
 
@@ -45,7 +45,7 @@ Owner在同一候选实际复核软件内部完整课件创作、三CLI能力与
 
 ## 聚焦验证
 
-本节点属于集成/签署门，保留既定完整release检查。[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)规定局部准备与证据复用，不削减本门。当前候选已有有效完整验证时直接引用；只有相关实现/依赖/关键环境变化才补受影响检查，所有会生成固定HTML的动作必须在冻结前完成。
+本节点属于集成/签署门，保留既定完整release检查。开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）规定局部准备与证据复用，不削减本门。当前候选已有有效完整验证时直接引用；只有相关实现/依赖/关键环境变化才补受影响检查，所有会生成固定HTML的动作必须在冻结前完成。
 
 ```text
 npm run verify

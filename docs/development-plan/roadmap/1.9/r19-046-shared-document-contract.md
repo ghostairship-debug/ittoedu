@@ -15,7 +15,7 @@
 
 ## 直接入口与写域
 
-读取 [V9 types](../../../../src/shared/contracts/course-project-v9/types.ts)、[V9 schema](../../../../src/shared/contracts/course-project-v9/schema.ts)、[Published schema](../../../../src/shared/contracts/published-course-v2/schema.ts)、[formulaLinear.ts](../../../../src/shared/formulaLinear.ts)、[flowDocx.ts](../../../../src/renderer/export/course/flowDocx.ts)。新纯正文/数学模块归Shared Domain；不导入Renderer Store或文件系统。
+读取 V9 types（历史 `7f075574b:src/shared/contracts/course-project-v9/types.ts`）、V9 schema（历史 `7f075574b:src/shared/contracts/course-project-v9/schema.ts`）、Published schema（历史 `7f075574b:src/shared/contracts/published-course-v2/schema.ts`）、[formulaLinear.ts](../../../../src/shared/formulaLinear.ts)、`7f075574b:src/renderer/export/course/flowDocx.ts`。新纯正文/数学模块归Shared Domain；不导入Renderer Store或文件系统。
 
 ## 执行顺序
 

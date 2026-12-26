@@ -1,6 +1,6 @@
-# 果铃一期复盘｜为什么自己写，为什么改得慢
-
-2026-12-16　·　[下一阶段审阅稿](GLX_PHASE_2_PROPOSAL.md)　·　[一期原报告](GLX_PHASE_1_RESULTS.md)　·　[发题前的对照约定](../../output/glx-phase1-20261216/comparison/PROTOCOL.md)
+# 历史归档 · 果铃一期复盘｜为什么自己写，为什么改得慢
+> 此文保留当时的证据和行号，原有任务和排期已结束。部分材料仅存原机。已退场的同目录文档见 Git 提交 `0e690dcb6`，现行任务见[当前入口](NEXT_EXECUTION.md)。
+2026-12-16　·　下一阶段审阅稿（`GLX_PHASE_2_PROPOSAL.md`）　·　[一期原报告](GLX_PHASE_1_RESULTS.md)　·　[发题前的对照约定](../../output/glx-phase1-20261216/comparison/PROTOCOL.md)
 
 **最值得修的是两次交接。** 首创时，软件算出了结果，却把怎样让它进入整页设计留给了模型。改编时，软件知道一部分关系，却把重建上下文、找齐受影响位置、合并修改留给了人。两次交接之间缺少的正是同一件事——原件里的一个事实，在作品的哪些地方生效，发生变化后由谁更新。
 
@@ -33,7 +33,7 @@
 
 有两个可以核对的细节。
 
-1. 自由首稿把[算式、控件、越线反馈](../../output/glx-phase1-20261216/comparison/runs/glx1/authored/1.html#L137)放在一次更新里。软件内部[已经有目标人数和差额](../../src/core/course/trialPresentation.ts#L100)，[对外数据](../../src/shared/workbench/xlsxTrialData.ts#L12)却没有直接给出这两项。[另一个成功自绘样件](../../output/glx-phase1-20261216/excel/input-EbXo34/entry.html#L146)仍自行查首个达标行、回退计算、反推甲班和求差。这个样件由开发者写，能说明采用者要做的工作，不能证明模型动机。首个可达值也未必就是数学门槛，例如全程达标时，两者可以不同。
+1. 自由首稿把[算式、控件、越线反馈](../../output/glx-phase1-20261216/comparison/runs/glx1/authored/1.html#L137)放在一次更新里。软件内部已经有目标人数和差额（`2541a96b6:src/core/course/trialPresentation.ts#L100`），[对外数据](../../src/shared/workbench/xlsxTrialData.ts#L12)却没有直接给出这两项。[另一个成功自绘样件](../../output/glx-phase1-20261216/excel/input-EbXo34/entry.html#L146)仍自行查首个达标行、回退计算、反推甲班和求差。这个样件由开发者写，能说明采用者要做的工作，不能证明模型动机。首个可达值也未必就是数学门槛，例如全程达标时，两者可以不同。
 2. 对照同为乙班 24 人的[自由稿画面](../../output/glx-phase1-20261216/comparison/runs/glx1/play-7VVzmv/1366-met.png)和[接图稿画面](../../output/glx-phase1-20261216/comparison/runs/assisted/play-xaJ59G/1366-met.png)。后者多了按班对比和专业属性。前者的加减、鸭子反馈、家长口吻和顶部差额消失，达标文案变为“已达到原表要求。”。[手工装配](../../output/glx-phase1-20261216/comparison/assemble.cjs#L10)还调整了不同宽度下的高度与说明。这里证实了这次替换有代价，不能断言所有专业实现都会造成损失。“保留达标提示”只在接图之后的基线上成立。
 
 **最有支持的解释**是两种现成用法都切错了这次的工作边界。整图接走了主创很想控制的表达，数据又留下了软件本可完成的工作。独立实现的当下成本可预见。专业能力的好处主要在未来刷新，适配风险却在首稿就要承担。其他解释包括模型的常用写法、一次采样差异、功能预览不足、查阅成本。这一稿分不出各自作用。
@@ -97,7 +97,7 @@
 三个判断影响投入顺序。
 
 - **别照着秒数优化错误对象。** 发送前 61.828 秒，观察完成后 19.739 秒。至少最后 7.508 秒有明确的测试用途，其余多段也夹着取证。没有无截图的对照，不能把 81.567 秒说成老师花的时间，也不能自行扣掉若干秒宣布产品已赢。假如保留这条测试轨迹，即使提交至完成降到零，记录仍长于 32.165 秒。
-- **确有用户要做的额外工作。** [首创记录](../../output/glx-phase1-20261216/comparison/runs/glx1/attachment.json)列了七步，其中输入名称已有[自动推断](../../src/renderer/workbench/ExcelTrialAttachment.tsx#L57)。改编用了新目录和新配置，未沿用[同工作区本机关联](../../src/renderer/documentFiles/html/glxTrialFigure.ts#L6)。[属性面板](../../src/renderer/ui/properties/TrialFigureProperties.tsx#L37)在原关联仍在时可以用原选区，并非每次都要框选。但[取源](../../src/renderer/documentFiles/html/useXlsxChartSources.ts#L67)仍依赖打开的工作簿，且没有一次承接整项要求。脚本还把 70% 改至 75% 的工作算在果铃一侧，工作簿改的是未另存草稿，保存的是 GLX。
+- **确有用户要做的额外工作。** [首创记录](../../output/glx-phase1-20261216/comparison/runs/glx1/attachment.json)列了七步，其中输入名称已有[自动推断](../../src/renderer/workbench/ExcelTrialAttachment.tsx#L57)。改编用了新目录和新配置，未沿用[同工作区本机关联](../../src/renderer/documentFiles/html/glxTrialFigure.ts#L6)。属性面板（`2541a96b6:src/renderer/ui/properties/TrialFigureProperties.tsx#L37`）在原关联仍在时可以用原选区，并非每次都要框选。但[取源](../../src/renderer/documentFiles/html/useXlsxChartSources.ts#L67)仍依赖打开的工作簿，且没有一次承接整项要求。脚本还把 70% 改至 75% 的工作算在果铃一侧，工作簿改的是未另存草稿，保存的是 GLX。
 - **直出也有隐形助手。** [源码筛选脚本](../../output/glx-phase1-20261216/comparison/patch.cjs#L1)剔除 SVG 和装饰样式，筛选里甚至出现了本稿特有的 `68.33`。[计时开始前](../../output/glx-phase1-20261216/comparison/single.ts#L30)就准备好了选段。它没有再走改表、菜单导出、撤销重做。保留这种高效局改作为强对照，下一次计入制作选段和必要核验。两路不能用 90 ÷ 32 或 361 ÷ 4,954 得出产品倍率。
 
 **设计预算。** 暂借 32.165 秒做压力线，若提交到完成仍为 8.451 秒，其他必要工作最多占 23.714 秒才打平。若希望快 20%，只剩约 17.28 秒。整项自然委托可能比改一句需要更多推理，预算会继续缩小。应先取消反复定位、人工接力与分次等待，再按净计时找瓶颈。刷新到面板在[同稿预演](../../output/glx-phase1-20261216/comparison/runs/prof-dry/run.json)也用了 4.130 秒，值得拆开量，不能把整段归因于公式引擎。
@@ -114,9 +114,9 @@
 | F1 → 65% | 41 人，需 39，**成行** | **暂缓**，乙班 23，合计 41 | **0** |
 | C3 → 27，保留 70% | 45 人，需 42，**成行** | **暂缓，乙班 23，合计 41** | **0** |
 
-**复核边界与复现方法。** 用本机现有 `dist-electron` 构建，读取 [opened.json](../../output/glx-phase1-20261216/comparison/runs/glx-change/opened.json) 中唯一实例的 `data.html` 和[报名原表](../../output/glx-phase1-20261216/comparison/runs/glx-change/报名.xlsx)。每次重新从原字节建 `OfficePackage`，只在内存中改对应格的数值。按原表 H1:I4、输入 C3 调[正式试算](../../src/main/workbench/office/xlsxTrialSeries.ts#L62)。取原四个分类和本次实报档的 I 列结果，调用 [refreshGlxTrialFigure](../../src/core/course/trialFigure.ts#L224)。从返回 HTML 的子页读回数据和视图，按原值调 [trialProjection](../../src/core/course/trialPresentation.ts#L82)，对照外层 `.status`、`table` 和返回的 `review`。这是现有函数与实际工程的结果，未启动桌面、未重新导出，不代表这两个反例已做界面验收。
+**复核边界与复现方法。** 用本机现有 `dist-electron` 构建，读取 [opened.json](../../output/glx-phase1-20261216/comparison/runs/glx-change/opened.json) 中唯一实例的 `data.html` 和[报名原表](../../output/glx-phase1-20261216/comparison/runs/glx-change/报名.xlsx)。每次重新从原字节建 `OfficePackage`，只在内存中改对应格的数值。按原表 H1:I4、输入 C3 调[正式试算](../../src/main/workbench/office/xlsxTrialSeries.ts#L62)。取原四个分类和本次实报档的 I 列结果，调用 refreshGlxTrialFigure（`2541a96b6:src/core/course/trialFigure.ts#L224`）。从返回 HTML 的子页读回数据和视图，按原值调 trialProjection（`2541a96b6:src/core/course/trialPresentation.ts#L82`），对照外层 `.status`、`table` 和返回的 `review`。这是现有函数与实际工程的结果，未启动桌面、未重新导出，不代表这两个反例已做界面验收。
 
-**为什么会漏。** [刷新逻辑](../../src/core/course/trialFigure.ts#L191)只改选中的图，再查旧门槛、所需人数或差额的文本，能查部分独立说明，查不出“尚未成行”的依赖。自绘还受[唯一数据段](../../src/core/course/trialDataSource.ts#L12)与[图和数据二选一](../../src/renderer/composition/properties/usePropertiesAuthoringBinding.tsx#L99)限制。一个页面同时有图、标题、自绘和表格时，各自可刷新并不保证一起变。扩大数字搜索还可能把“开场 24 人时合计 70%”误改成 75%。
+**为什么会漏。** 刷新逻辑（`2541a96b6:src/core/course/trialFigure.ts#L191`）只改选中的图，再查旧门槛、所需人数或差额的文本，能查部分独立说明，查不出“尚未成行”的依赖。自绘还受唯一数据段（`2541a96b6:src/core/course/trialDataSource.ts#L12`）与图和数据二选一（`2541a96b6:src/renderer/composition/properties/usePropertiesAuthoringBinding.tsx#L99`）限制。一个页面同时有图、标题、自绘和表格时，各自可刷新并不保证一起变。扩大数字搜索还可能把“开场 24 人时合计 70%”误改成 75%。
 
 ## 5　哪些判断可用，哪些必须重测
 

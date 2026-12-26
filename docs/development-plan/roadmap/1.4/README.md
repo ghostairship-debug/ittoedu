@@ -1,5 +1,7 @@
 # 1.4：Authoring Tools 与 Builder V2
 
+> **历史归档**。下文仅适用于当时的版本，请勿据此启动工作。现行任务见[接手现场](../../CURRENT_STATUS.md)。
+
 ## 结果与边界
 
 产品提供一套以 canonical target 为唯一地址、以 revision 和统一 receipt 为提交边界的正式 Authoring Tools，覆盖演示页、Flow 正文、Spatial camera / path / relation，以及课程 global / background / network。Builder V2 只经产品 Facade 调用这些工具，不直接展开内部模块。

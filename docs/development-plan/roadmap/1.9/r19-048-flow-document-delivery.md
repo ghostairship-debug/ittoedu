@@ -15,10 +15,10 @@
 
 ## 必读的实际接入点
 
-- [FlowWorkspace.tsx](../../../../src/renderer/ui/FlowWorkspace.tsx)、[flowTextEdit.ts](../../../../src/renderer/authoring/flowTextEdit.ts)、[flowAuthoringSlice.ts](../../../../src/renderer/store/slices/flowAuthoringSlice.ts)、[flowEditorCommands.ts](../../../../src/renderer/course/flowEditorCommands.ts)。
-- [flowAuthoringTool.ts](../../../../src/renderer/authoring/tools/flowAuthoringTool.ts)、[materialCitationTool.ts](../../../../src/renderer/authoring/tools/materialCitationTool.ts)、[dynamicAdmissionScope.ts](../../../../src/renderer/authoring/tools/dynamicAdmissionScope.ts)：AI正文输入、引用段落、动态准入空正文都须更新。
-- [coursewareBuilderV2.ts](../../../../src/renderer/course/coursewareBuilderV2.ts)、[flowDocumentModel.ts](../../../../src/renderer/course/flowDocumentModel.ts)：正式构造、身份及纯文本投影。
-- [FlowSurfaceHost.ts](../../../../src/player/surfaces/flow/FlowSurfaceHost.ts)、[flowModel.ts](../../../../src/player/surfaces/flow/flowModel.ts)、[flowPrintPlan.ts](../../../../src/renderer/export/course/flowPrintPlan.ts)、[flowDocx.ts](../../../../src/renderer/export/course/flowDocx.ts)：显示/打印中间层及Word，不在中间先压成纯文本。
+- `7f075574b:src/renderer/ui/FlowWorkspace.tsx`、`7f075574b:src/renderer/authoring/flowTextEdit.ts`、`7f075574b:src/renderer/store/slices/flowAuthoringSlice.ts`、`7f075574b:src/renderer/course/flowEditorCommands.ts`。
+- `7f075574b:src/renderer/authoring/tools/flowAuthoringTool.ts`、`7f075574b:src/renderer/authoring/tools/materialCitationTool.ts`、`7f075574b:src/renderer/authoring/tools/dynamicAdmissionScope.ts`：AI正文输入、引用段落、动态准入空正文都须更新。
+- `7f075574b:src/renderer/course/coursewareBuilderV2.ts`、`071149e20:src/renderer/course/flowDocumentModel.ts`：正式构造、身份及纯文本投影。
+- `7f075574b:src/player/surfaces/flow/FlowSurfaceHost.ts`、`7f075574b:src/player/surfaces/flow/flowModel.ts`、`7f075574b:src/renderer/export/course/flowPrintPlan.ts`、`7f075574b:src/renderer/export/course/flowDocx.ts`：显示/打印中间层及Word，不在中间先压成纯文本。
 
 ## 执行与验收
 

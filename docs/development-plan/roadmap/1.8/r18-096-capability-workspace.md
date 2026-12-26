@@ -12,21 +12,21 @@
 
 按需输入是课件生产效率优化，不裁剪完整原生CLI。内置课件指引附加专业方法与编辑器连接，保留用户已有Skills、工具连接及子任务；不以固定短提示集合替代完整技能知识和可按需读取的质量参考。
 
-当前已有同源查询、完整能力卡和5,200字节预展开预算；历史约127KB不是当前请求基线。剩余缺口是遍历顺序挤走必要卡、help不可用、长尾发现未一次提供调用所需信息，以及component.package实例模式发现域漏报。本轮按[AI编辑最短路径统一方案](../../../../AI编辑最短路径产品决策报告.md)修这些直接缺口，不重建发现体系。
+当前已有同源查询、完整能力卡和5,200字节预展开预算；历史约127KB不是当前请求基线。剩余缺口是遍历顺序挤走必要卡、help不可用、长尾发现未一次提供调用所需信息，以及component.package实例模式发现域漏报。本轮按AI编辑最短路径统一方案（历史 `64d97fa2f:AI编辑最短路径产品决策报告.md`）修这些直接缺口，不重建发现体系。
 
 ## 开始前与阅读入口
 
-确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读[AI开发方案](../../AI_ASSISTANT_DELIVERY_PLAN.md)及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
+确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读AI开发方案（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
 
 - [scripts/generate-ai-capabilities.ts](../../../../scripts/generate-ai-capabilities.ts)
 - [artifacts/ai-capabilities/index.json](../../../../artifacts/ai-capabilities/index.json)
-- [src/renderer/authoring/tools/authoringToolFacade.ts](../../../../src/renderer/authoring/tools/authoringToolFacade.ts)
-- [src/renderer/authoring/generation/generationCapabilities.ts](../../../../src/renderer/authoring/generation/generationCapabilities.ts)
-- [src/main/localAgent/profile.ts](../../../../src/main/localAgent/profile.ts)
-- [src/main/localAgent/harness.ts](../../../../src/main/localAgent/harness.ts)
+- `7f075574b:src/renderer/authoring/tools/authoringToolFacade.ts`
+- `7f075574b:src/renderer/authoring/generation/generationCapabilities.ts`
+- `071149e20:src/main/localAgent/profile.ts`
+- `071149e20:src/main/localAgent/harness.ts`
 - [src/shared/courseAgentSkills.ts](../../../../src/shared/courseAgentSkills.ts)
-- [scripts/courseware-builder-v2-host.ts](../../../../scripts/courseware-builder-v2-host.ts)
-- [src/renderer/course/coursewareBuilderV2.ts](../../../../src/renderer/course/coursewareBuilderV2.ts)
+- `7f075574b:scripts/courseware-builder-v2-host.ts`
+- `7f075574b:src/renderer/course/coursewareBuilderV2.ts`
 
 ## 允许写域与旧路径退出
 
@@ -66,7 +66,7 @@ authoringToolFacade.ts的模式适用域与工具定义变更由同一实际writ
 
 ## 聚焦验证
 
-按[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)为本次代码变化和所选用例准备必要产物一次，再执行以下直接入口；纯逻辑/Schema测试不因此重构建。现有用例只证明其实际覆盖的行为；新增行为在实施diff中补命名测试，并同步文件及 `-t` / `--grep` 选择。执行时确认目标测试实际被选中，0匹配不算通过，不用旧用例通过代签新能力。未变化证据继续复用，仅失败指向更广范围或版本门要求才扩大验证。
+按开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）为本次代码变化和所选用例准备必要产物一次，再执行以下直接入口；纯逻辑/Schema测试不因此重构建。现有用例只证明其实际覆盖的行为；新增行为在实施diff中补命名测试，并同步文件及 `-t` / `--grep` 选择。执行时确认目标测试实际被选中，0匹配不算通过，不用旧用例通过代签新能力。未变化证据继续复用，仅失败指向更广范围或版本门要求才扩大验证。
 
 ```text
 npx --no-install tsx scripts/generate-ai-capabilities.ts --check

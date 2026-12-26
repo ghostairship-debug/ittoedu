@@ -10,19 +10,19 @@
 
 教师可自然修改文字/样式/位置或将选区替换为另一载体；必要资产/载体创建、旧对象删除与引用迁移在一个正式事务完成。
 
-当前已有多步候选、$result前序引用、选区依赖创建、私有预演和原子替换后一次事务提交。剩余改进是短传输、宿主展开已知身份、批量组织及失败后的操作语义保护；不重建替换机制。本轮按[AI编辑最短路径统一方案](../../../../AI编辑最短路径产品决策报告.md)修正这些缺口，既有通过证据继续有效。
+当前已有多步候选、$result前序引用、选区依赖创建、私有预演和原子替换后一次事务提交。剩余改进是短传输、宿主展开已知身份、批量组织及失败后的操作语义保护；不重建替换机制。本轮按AI编辑最短路径统一方案（历史 `64d97fa2f:AI编辑最短路径产品决策报告.md`）修正这些缺口，既有通过证据继续有效。
 
 ## 开始前与阅读入口
 
-确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读[AI开发方案](../../AI_ASSISTANT_DELIVERY_PLAN.md)及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
+确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读AI开发方案（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
 
-- [src/shared/authoringToolContract.ts](../../../../src/shared/authoringToolContract.ts)
-- [src/shared/generationContract.ts](../../../../src/shared/generationContract.ts)
-- [src/renderer/authoring/tools/authoringToolScope.ts](../../../../src/renderer/authoring/tools/authoringToolScope.ts)
-- [src/renderer/authoring/tools/nativeAuthoringTool.ts](../../../../src/renderer/authoring/tools/nativeAuthoringTool.ts)
-- [src/renderer/authoring/tools/flowAuthoringTool.ts](../../../../src/renderer/authoring/tools/flowAuthoringTool.ts)
-- [src/renderer/authoring/tools/componentConfigureTool.ts](../../../../src/renderer/authoring/tools/componentConfigureTool.ts)
-- [src/renderer/authoring/generation/prepareGenerationCandidate.ts](../../../../src/renderer/authoring/generation/prepareGenerationCandidate.ts)
+- `7f075574b:src/shared/authoringToolContract.ts`
+- `7f075574b:src/shared/generationContract.ts`
+- `7f075574b:src/renderer/authoring/tools/authoringToolScope.ts`
+- `7f075574b:src/renderer/authoring/tools/nativeAuthoringTool.ts`
+- `7f075574b:src/renderer/authoring/tools/flowAuthoringTool.ts`
+- `7f075574b:src/renderer/authoring/tools/componentConfigureTool.ts`
+- `7f075574b:src/renderer/authoring/generation/prepareGenerationCandidate.ts`
 
 ## 允许写域与旧路径退出
 
@@ -53,7 +53,7 @@
 
 ## 聚焦验证
 
-按[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)为本次代码变化和所选用例准备必要产物一次，再执行以下直接入口；纯逻辑/Schema测试不因此重构建。现有用例只证明其实际覆盖的行为；新增行为在实施diff中补命名测试，并同步文件及 `-t` / `--grep` 选择。执行时确认目标测试实际被选中，0匹配不算通过，不用旧用例通过代签新能力。未变化证据继续复用，仅失败指向更广范围或版本门要求才扩大验证。
+按开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）为本次代码变化和所选用例准备必要产物一次，再执行以下直接入口；纯逻辑/Schema测试不因此重构建。现有用例只证明其实际覆盖的行为；新增行为在实施diff中补命名测试，并同步文件及 `-t` / `--grep` 选择。执行时确认目标测试实际被选中，0匹配不算通过，不用旧用例通过代签新能力。未变化证据继续复用，仅失败指向更广范围或版本门要求才扩大验证。
 
 ```text
 npx --no-install vitest run tests/unit/editorTransaction.test.ts tests/unit/courseAuthoringSession.test.ts tests/unit/assetTransactions.test.ts tests/integration/mixedCrossSurfaceHistory.test.tsx

@@ -17,13 +17,13 @@ PDF、DOCX、PPTX及文本已有分项实现与证据，见[共用编辑方案�
 
 ## 开始前与阅读入口
 
-依据[产品方案第6节](../../../archive/README.md#历史原文)、[开发计划](../../AI_ASSISTANT_DELIVERY_PLAN.md)、[架构合同](../../ARCHITECTURE_CONTRACT.md)、[工作协议](../../WORKING_PROTOCOL.md)和[共同实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)。r15-020的正式规格在[1.5索引](../1.5/README.md)，不是另一个不存在的独立文件。
+依据[产品方案第6节](../../../archive/README.md#历史原文)、开发计划（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）、[架构合同](../../ARCHITECTURE_CONTRACT.md)、[工作协议](../../WORKING_PROTOCOL.md)和[共同实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)。r15-020的正式规格在[1.5索引](../1.5/README.md)，不是另一个不存在的独立文件。
 
 - [materialContract.ts](../../../../src/shared/materialContract.ts)：当前记录、请求、来源与容量限制。
 - [materialRepository.ts](../../../../src/main/materialRepository.ts)、[materialService.ts](../../../../src/main/materialService.ts)：持久材料、导入、搜索和读取。
 - [MaterialLibraryDialog.tsx](../../../../src/renderer/ui/MaterialLibraryDialog.tsx)、[ipcTypes.ts](../../../../src/shared/ipcTypes.ts)、[ipc.ts](../../../../src/main/ipc.ts)、[preload/index.ts](../../../../src/preload/index.ts)：既有材料库 GUI 只作回归基线，**不是**本节点必经入口；新必选是路径、@、附件或粘贴。
-- [pptxPackage.ts](../../../../src/renderer/project/pptxPackage.ts)、[pptxImport.ts](../../../../src/renderer/project/pptxImport.ts)：可复用的PPTX结构/资源提取，不能把材料读取自动变成工程导入。
-- [generationSnapshot.ts](../../../../src/renderer/authoring/generation/generationSnapshot.ts)、[materialCitationTool.ts](../../../../src/renderer/authoring/tools/materialCitationTool.ts)：当前全量材料输入与可携带课程引用。
+- [pptxPackage.ts](../../../../src/renderer/project/pptxPackage.ts)、`7f075574b:src/renderer/project/pptxImport.ts`：可复用的PPTX结构/资源提取，不能把材料读取自动变成工程导入。
+- `7f075574b:src/renderer/authoring/generation/generationSnapshot.ts`、`7f075574b:src/renderer/authoring/tools/materialCitationTool.ts`：当前全量材料输入与可携带课程引用。
 - [coursewareAuthoringRunner.test.ts](../../../../tests/unit/coursewareAuthoringRunner.test.ts)：材料重启、来源、Save As隔离与删除后的课程引用。
 
 ## 允许写域与旧路径退出
@@ -57,7 +57,7 @@ PDF、DOCX、PPTX及文本已有分项实现与证据，见[共用编辑方案�
 
 先在实际材料测试补已整理材料落盘、片段定位、版本失效和读取失败；Owner明确本次无兼容需求，不测试旧缓存迁移。使用PPTX夹具时仅证明提取语义，不冒称所有格式已支持。
 
-按[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)完成一次适用准备，先核对 package.json 和目标文件，再选择下列相关命名用例；当前 test:product 排除 aiCapabilities.test.ts，该检查应使用直接命名入口或 test:capabilities。`S2 材料库：导入检索` 只证明旧库回归，**不算**路径/@/附件/粘贴直达通过。新入口与分片/读取范围行为先随实现加入命名用例，再精确 grep 选中，零匹配不算通过，不运行整个 stabilizationCoreUsability 真实付费矩阵。
+按开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）完成一次适用准备，先核对 package.json 和目标文件，再选择下列相关命名用例；当前 test:product 排除 aiCapabilities.test.ts，该检查应使用直接命名入口或 test:capabilities。`S2 材料库：导入检索` 只证明旧库回归，**不算**路径/@/附件/粘贴直达通过。新入口与分片/读取范围行为先随实现加入命名用例，再精确 grep 选中，零匹配不算通过，不运行整个 stabilizationCoreUsability 真实付费矩阵。
 
 ```text
 npx --no-install vitest run tests/unit/coursewareAuthoringRunner.test.ts tests/unit/aiCapabilities.test.ts

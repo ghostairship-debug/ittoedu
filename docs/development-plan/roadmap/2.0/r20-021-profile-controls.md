@@ -13,12 +13,12 @@
 
 ## 开始前与阅读入口
 
-按[产品方案第5–8节](../../../archive/README.md#历史原文)、[开发计划](../../AI_ASSISTANT_DELIVERY_PLAN.md)、[架构合同](../../ARCHITECTURE_CONTRACT.md)、[工作协议](../../WORKING_PROTOCOL.md)及[共同实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)核对当前依赖和写锁。
+按[产品方案第5–8节](../../../archive/README.md#历史原文)、开发计划（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）、[架构合同](../../ARCHITECTURE_CONTRACT.md)、[工作协议](../../WORKING_PROTOCOL.md)及[共同实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)核对当前依赖和写锁。
 
-- [courseAgentSkills.ts](../../../../src/shared/courseAgentSkills.ts)、[profile.ts](../../../../src/main/localAgent/profile.ts)、[candidateStaging.ts](../../../../src/main/localAgent/candidateStaging.ts)：产品Skill内容、请求选择和会话资源。
-- [编排Skill](../../../../.agents/skills/orchestrate-courseware/SKILL.md)、[构建Skill](../../../../.agents/skills/build-courseware-project/SKILL.md)及相关references：现有方法与质量判断；在开发中作为产品资料读取。
-- [authoringToolFacade.ts](../../../../src/renderer/authoring/tools/authoringToolFacade.ts)、[generate-ai-capabilities.ts](../../../../scripts/generate-ai-capabilities.ts)：正式工具与同源能力卡。
-- [CourseChatPanel.tsx](../../../../src/renderer/ui/chat/CourseChatPanel.tsx)、[vite.renderer.config.ts](../../../../vite.renderer.config.ts)：当前UI和应用资源交付入口。
+- [courseAgentSkills.ts](../../../../src/shared/courseAgentSkills.ts)、`071149e20:src/main/localAgent/profile.ts`、`071149e20:src/main/localAgent/candidateStaging.ts`：产品Skill内容、请求选择和会话资源。
+- 编排Skill（历史 `7f075574b:.agents/skills/orchestrate-courseware/SKILL.md`）、[构建Skill](../../../../.agents/skills/build-courseware-project/SKILL.md)及相关references：现有方法与质量判断；在开发中作为产品资料读取。
+- `7f075574b:src/renderer/authoring/tools/authoringToolFacade.ts`、[generate-ai-capabilities.ts](../../../../scripts/generate-ai-capabilities.ts)：正式工具与同源能力卡。
+- `071149e20:src/renderer/ui/chat/CourseChatPanel.tsx`、[vite.renderer.config.ts](../../../../vite.renderer.config.ts)：当前UI和应用资源交付入口。
 - [install-courseware-skills.ps1](../../../../scripts/install-courseware-skills.ps1)：兼容外部受管副本，不作为内部可用的安装前置。
 
 ## 允许写域与旧路径退出
@@ -47,7 +47,7 @@
 
 ## 聚焦验证
 
-准备与证据复用统一遵循[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)。相关产物准备一次后直接选择现有测试，补内容同源、按需读取、无外部安装的交付路径及升级失效；字符串存在测试只能证明入口约束。新用例先随实现创建再列入入口，零匹配不得通过；需要E2E时列实际FILE与--grep命名用例，不整文件运行三CLI付费矩阵。
+准备与证据复用统一遵循开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）。相关产物准备一次后直接选择现有测试，补内容同源、按需读取、无外部安装的交付路径及升级失效；字符串存在测试只能证明入口约束。新用例先随实现创建再列入入口，零匹配不得通过；需要E2E时列实际FILE与--grep命名用例，不整文件运行三CLI付费矩阵。
 
 ```text
 npm run check:ai-capabilities

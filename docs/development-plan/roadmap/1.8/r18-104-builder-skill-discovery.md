@@ -10,23 +10,23 @@
 
 仓库Build Skill、受管安装版、发现脚本及Builder Facade使用096同一按需能力体系；任意普通课例目录可以实际构建和增量修订。
 
-当前已实现Builder同源只读发现、窄observe与阶段回执读取，复用现有构造/验证核心。本轮按[AI编辑最短路径统一方案](../../../../AI编辑最短路径产品决策报告.md)同步完整调用卡、help和operation/mode适用域，减少高频consumer的重复读取；不重建已有接口。完整教学、呈现、构建与检查Skill的内置流程归1.9的044和2.0的021，不把外部有效知识缩成短提示来宣称内置完成。
+当前已实现Builder同源只读发现、窄observe与阶段回执读取，复用现有构造/验证核心。本轮按AI编辑最短路径统一方案（历史 `64d97fa2f:AI编辑最短路径产品决策报告.md`）同步完整调用卡、help和operation/mode适用域，减少高频consumer的重复读取；不重建已有接口。完整教学、呈现、构建与检查Skill的内置流程归1.9的044和2.0的021，不把外部有效知识缩成短提示来宣称内置完成。
 
 旧Skill约14.6KB、索引约16.1KB及缺少查询属于初始问题记录，不能当当前输入基线，也不能把应用历史127KB混作Builder大小。已有教师工程的打开/增量支持以当前正式Facade为准，Skill不宣称不存在的load/live工程API；未暴露动作仍转正式编辑器入口。
 
 ## 开始前与阅读入口
 
-确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读[AI开发方案](../../AI_ASSISTANT_DELIVERY_PLAN.md)及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
+确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读AI开发方案（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
 
 - [.agents/skills/build-courseware-project/SKILL.md](../../../../.agents/skills/build-courseware-project/SKILL.md)
 - [.agents/skills/build-courseware-project/references/current-capabilities.md](../../../../.agents/skills/build-courseware-project/references/current-capabilities.md)
 - [.agents/skills/build-courseware-project/references/external-case-build.md](../../../../.agents/skills/build-courseware-project/references/external-case-build.md)
-- [.agents/skills/build-courseware-project/scripts/resolve-editor-root.mjs](../../../../.agents/skills/build-courseware-project/scripts/resolve-editor-root.mjs)
-- [scripts/courseware-builder-v2-host.ts](../../../../scripts/courseware-builder-v2-host.ts)
-- [src/renderer/course/coursewareBuilderV2.ts](../../../../src/renderer/course/coursewareBuilderV2.ts)
-- [src/renderer/course/coursewareCaseBuilderApi.ts](../../../../src/renderer/course/coursewareCaseBuilderApi.ts)
+- `7f075574b:.agents/skills/build-courseware-project/scripts/resolve-editor-root.mjs`
+- `7f075574b:scripts/courseware-builder-v2-host.ts`
+- `7f075574b:src/renderer/course/coursewareBuilderV2.ts`
+- `7f075574b:src/renderer/course/coursewareCaseBuilderApi.ts`
 - [scripts/install-courseware-skills.ps1](../../../../scripts/install-courseware-skills.ps1)
-- [.agents/skills/orchestrate-courseware/SKILL.md](../../../../.agents/skills/orchestrate-courseware/SKILL.md)
+- `7f075574b:.agents/skills/orchestrate-courseware/SKILL.md`
 
 ## 允许写域与旧路径退出
 
@@ -62,7 +62,7 @@ Facade未暴露的已有工程打开/增量动作，Skill转正式编辑器入�
 
 ## 聚焦验证
 
-按[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)为本次代码变化和所选用例准备必要产物一次，再执行以下直接入口；纯逻辑/Schema测试不因此重构建。现有用例只证明其实际覆盖的行为；新增行为在实施diff中补命名测试，并同步文件及 `-t` / `--grep` 选择。执行时确认目标测试实际被选中，0匹配不算通过，不用旧用例通过代签新能力。未变化证据继续复用，仅失败指向更广范围或版本门要求才扩大验证。
+按开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）为本次代码变化和所选用例准备必要产物一次，再执行以下直接入口；纯逻辑/Schema测试不因此重构建。现有用例只证明其实际覆盖的行为；新增行为在实施diff中补命名测试，并同步文件及 `-t` / `--grep` 选择。执行时确认目标测试实际被选中，0匹配不算通过，不用旧用例通过代签新能力。未变化证据继续复用，仅失败指向更广范围或版本门要求才扩大验证。
 
 ```text
 npx --no-install tsx scripts/generate-ai-capabilities.ts --check

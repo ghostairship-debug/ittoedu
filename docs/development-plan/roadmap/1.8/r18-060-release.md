@@ -13,11 +13,11 @@ Owner在同一候选实测可用AI创作、外部Builder与既有人工/PPTX行�
 
 ## 开始前与阅读入口
 
-确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读[AI开发方案](../../AI_ASSISTANT_DELIVERY_PLAN.md)及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
+确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读AI开发方案（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
 
-- [docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md](../../AI_ASSISTANT_DELIVERY_PLAN.md)
+- `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`
 - [docs/development-plan/WORKING_PROTOCOL.md](../../WORKING_PROTOCOL.md)
-- [docs/development-plan/PPTX_IMPORT_ENHANCEMENT_PLAN.md](../../PPTX_IMPORT_ENHANCEMENT_PLAN.md)
+- `64d97fa2f:docs/development-plan/PPTX_IMPORT_ENHANCEMENT_PLAN.md`
 - [docs/development-plan/roadmap/PRESERVATION_MATRIX.md](../PRESERVATION_MATRIX.md)
 
 ## 允许写域与旧路径退出

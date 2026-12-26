@@ -15,13 +15,13 @@ PPTX是独立人工交付线，依赖1.8/S3后实施；不因新增AI工作包�
 
 ## 开始前与阅读入口
 
-确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读[AI开发方案](../../AI_ASSISTANT_DELIVERY_PLAN.md)及[实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
+确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读AI开发方案（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）及[实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
 
-- [docs/development-plan/PPTX_IMPORT_ENHANCEMENT_PLAN.md](../../PPTX_IMPORT_ENHANCEMENT_PLAN.md)
-- [src/renderer/project/pptxImport.ts](../../../../src/renderer/project/pptxImport.ts)
+- `64d97fa2f:docs/development-plan/PPTX_IMPORT_ENHANCEMENT_PLAN.md`
+- `7f075574b:src/renderer/project/pptxImport.ts`
 - [src/renderer/project/pptxPackage.ts](../../../../src/renderer/project/pptxPackage.ts)
-- [src/renderer/project/pptxImportTransaction.ts](../../../../src/renderer/project/pptxImportTransaction.ts)
-- [src/renderer/authoring/tools/mediaAssetTool.ts](../../../../src/renderer/authoring/tools/mediaAssetTool.ts)
+- `7f075574b:src/renderer/project/pptxImportTransaction.ts`
+- `7f075574b:src/renderer/authoring/tools/mediaAssetTool.ts`
 
 ## 允许写域与旧路径退出
 
@@ -45,7 +45,7 @@ PPTX是独立人工交付线，依赖1.8/S3后实施；不因新增AI工作包�
 
 ## 聚焦验证
 
-按[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)完成一次适用准备后，直接运行以下原有命名文件与现有S2/S3 PPTX用例组，复用未变保全证据；不执行整份stabilizationCoreUsability中的真实CLI矩阵。旧用例只证明已有行为，新媒体/效果实际路径须随实现补充命名用例，再用精确grep选中，零匹配不算通过，不能用旧用例通过代替新能力证据。仅失败指向更广范围或版本门要求才扩大验证。
+按开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）完成一次适用准备后，直接运行以下原有命名文件与现有S2/S3 PPTX用例组，复用未变保全证据；不执行整份stabilizationCoreUsability中的真实CLI矩阵。旧用例只证明已有行为，新媒体/效果实际路径须随实现补充命名用例，再用精确grep选中，零匹配不算通过，不能用旧用例通过代替新能力证据。仅失败指向更广范围或版本门要求才扩大验证。
 
 ```text
 npx --no-install vitest run tests/unit/courseProjectRoundTrip.test.ts tests/unit/assetReferences.test.ts tests/unit/coursePptxExport.test.ts

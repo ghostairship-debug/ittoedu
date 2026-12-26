@@ -1,5 +1,7 @@
 # 1.6：本地 CLI 会话内核（默认隐藏）
 
+> **历史归档**。下文仅适用于当时的版本，请勿据此启动工作。现行任务见[接手现场](../../CURRENT_STATUS.md)。
+
 ## 结果与边界
 
 2026-09-06 源码候选为 `v1.6.0-rc.1`，实现与已运行检查见 [1.6 开发记录](../../../archive/README.md#历史原文)。三种真实 CLI 最新复验通过；独立候选的 147 项目标单测与 11 项目标 E2E 全部通过。本版为 engineering candidate，S3 教师 accepted 待 1.8 统一签署；协调状态以任务板为准。
@@ -10,7 +12,7 @@
 
 本版只形成 `v1.6.0-rc.N` engineering candidate 源码标签，不发布 HTML 或安装器；Owner accepted 在 S3（1.8）统一签署。实现节点可从 1.1 基线并行开始，发布节点为保持版本顺序等待 1.5。
 
-PPTX 人工导入增强是本版并列交付线，始终可见，不受 AI 开关或 CLI 是否可用影响。版本节点、详细边界和实施顺序见 [PPTX 能力增强计划](../../PPTX_IMPORT_ENHANCEMENT_PLAN.md)。
+PPTX 人工导入增强是本版并列交付线，始终可见，不受 AI 开关或 CLI 是否可用影响。版本节点、详细边界和实施顺序见 PPTX 能力增强计划（历史 `64d97fa2f:docs/development-plan/PPTX_IMPORT_ENHANCEMENT_PLAN.md`）。
 
 ## 任务 DAG
 

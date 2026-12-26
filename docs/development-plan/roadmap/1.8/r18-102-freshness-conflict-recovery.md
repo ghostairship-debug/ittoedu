@@ -10,21 +10,21 @@
 
 AI与人工交替时识别最新草稿/文档和稳定目标，中途纠正真正进入任务；旧候选不覆盖手工内容，冲突可从新观察继续。
 
-2026-09-09核验：task/epoch、提交前revision检查、Stop、同任务新观察续行及回执保存失败不重复commit已有实现。按[统一方案](../../../../AI编辑最短路径产品决策报告.md)补绝对deadline跨prepare/preview等待、finish持久终态与回执未完整的恢复边界；它们仍需新增直接验证。换选择不能隐式更改任务目标，恢复不能通过修改旧候选或预算绕开失效。
+2026-09-09核验：task/epoch、提交前revision检查、Stop、同任务新观察续行及回执保存失败不重复commit已有实现。按统一方案（历史 `64d97fa2f:AI编辑最短路径产品决策报告.md`）补绝对deadline跨prepare/preview等待、finish持久终态与回执未完整的恢复边界；它们仍需新增直接验证。换选择不能隐式更改任务目标，恢复不能通过修改旧候选或预算绕开失效。
 
 ## 开始前与阅读入口
 
-确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读[AI开发方案](../../AI_ASSISTANT_DELIVERY_PLAN.md)及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
+确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读AI开发方案（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
 
-- [src/renderer/authoring/generation/generationSnapshot.ts](../../../../src/renderer/authoring/generation/generationSnapshot.ts)
-- [src/renderer/authoring/generation/prepareGenerationCandidate.ts](../../../../src/renderer/authoring/generation/prepareGenerationCandidate.ts)
-- [src/renderer/authoring/generation/generationTaskController.ts](../../../../src/renderer/authoring/generation/generationTaskController.ts)
-- [src/main/localAgent/harness.ts](../../../../src/main/localAgent/harness.ts)
-- [src/main/localAgent/repository.ts](../../../../src/main/localAgent/repository.ts)
-- [src/renderer/ui/chat/CourseChatPanel.tsx](../../../../src/renderer/ui/chat/CourseChatPanel.tsx)
-- [tests/integration/mixedCrossSurfaceHistory.test.tsx](../../../../tests/integration/mixedCrossSurfaceHistory.test.tsx)
+- `7f075574b:src/renderer/authoring/generation/generationSnapshot.ts`
+- `7f075574b:src/renderer/authoring/generation/prepareGenerationCandidate.ts`
+- `071149e20:src/renderer/authoring/generation/generationTaskController.ts`
+- `071149e20:src/main/localAgent/harness.ts`
+- `071149e20:src/main/localAgent/repository.ts`
+- `071149e20:src/renderer/ui/chat/CourseChatPanel.tsx`
+- `7f075574b:tests/integration/mixedCrossSurfaceHistory.test.tsx`
 
-- [src/renderer/app/useCourseProjectLifecycle.ts](../../../../src/renderer/app/useCourseProjectLifecycle.ts)
+- `7f075574b:src/renderer/app/useCourseProjectLifecycle.ts`
 - [src/main/projectPersistence.ts](../../../../src/main/projectPersistence.ts)
 
 ## 允许写域与旧路径退出
@@ -56,7 +56,7 @@ AI与人工交替时识别最新草稿/文档和稳定目标，中途纠正真�
 
 ## 聚焦验证
 
-按[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)为本次代码变化和所选用例准备必要产物一次，再执行以下直接入口；纯逻辑/Schema测试不因此重构建。现有用例只证明其实际覆盖的行为；新增行为在实施diff中补命名测试，并同步文件及 `-t` / `--grep` 选择。执行时确认目标测试实际被选中，0匹配不算通过，不用旧用例通过代签新能力。未变化证据继续复用，仅失败指向更广范围或版本门要求才扩大验证。
+按开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）为本次代码变化和所选用例准备必要产物一次，再执行以下直接入口；纯逻辑/Schema测试不因此重构建。现有用例只证明其实际覆盖的行为；新增行为在实施diff中补命名测试，并同步文件及 `-t` / `--grep` 选择。执行时确认目标测试实际被选中，0匹配不算通过，不用旧用例通过代签新能力。未变化证据继续复用，仅失败指向更广范围或版本门要求才扩大验证。
 
 ```text
 npx --no-install vitest run tests/unit/generationTaskController.test.ts -t "ignores an old input ACK after Stop without correcting or hiding the new task preview|retains a committed receipt after feedback storage fails twice without committing again|blocks a commit if a manual edit changes revision while the pre-apply check is pending"

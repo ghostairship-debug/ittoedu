@@ -12,20 +12,20 @@ Codex app-server接收真实图片/文件、公开可读事件、提问回答和
 
 V2 app-server transport与原生接线已集成。2026-09-08[审查](../../../archive/README.md#历史原文)中的RPC失败收口、turn模型接线及原生授权修复保留为已实施基础；其有效证据继续复用，不再把漏传model、固定read-only/never或统一decline写成当前实施起点。
 
-本轮按[AI编辑最短路径统一方案](../../../../AI编辑最短路径产品决策报告.md)第6、7节补剩余缺口：同模式输出Schema仍内嵌本轮requestId；usage按错误平面字段读取；候选信封在终态解析前进入正文；首次模型配置及有条件结束需与共享Owner接通。原生记录中的27条用量可用于事故取证，不代表当前应用已能正确计量，也不等于已精确取得27次底层请求边界。
+本轮按AI编辑最短路径统一方案（历史 `64d97fa2f:AI编辑最短路径产品决策报告.md`）第6、7节补剩余缺口：同模式输出Schema仍内嵌本轮requestId；usage按错误平面字段读取；候选信封在终态解析前进入正文；首次模型配置及有条件结束需与共享Owner接通。原生记录中的27条用量可用于事故取证，不代表当前应用已能正确计量，也不等于已精确取得27次底层请求边界。
 
 当前原生文件、终端、网络、工具连接、Skills、子任务和授权边界继续保持；最小观察不是OS权限边界。具体实施组织见[执行包](FIRST_BATCH_EXECUTION.md)，历史样本不代签本轮新增行为。
 
 ## 开始前与阅读入口
 
-确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读[AI开发方案](../../AI_ASSISTANT_DELIVERY_PLAN.md)及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
+确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读AI开发方案（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
 
-- [src/main/localAgent/codexAppServer.ts](../../../../src/main/localAgent/codexAppServer.ts)
-- [src/shared/localAgentTaskContract.ts](../../../../src/shared/localAgentTaskContract.ts)
-- [src/main/localAgent/harness.ts](../../../../src/main/localAgent/harness.ts)
-- [src/main/localAgent/candidateStaging.ts](../../../../src/main/localAgent/candidateStaging.ts)
-- [src/shared/localAgentContract.ts](../../../../src/shared/localAgentContract.ts)
-- [src/shared/localAgentProjection.ts](../../../../src/shared/localAgentProjection.ts)
+- `071149e20:src/main/localAgent/codexAppServer.ts`
+- `7f075574b:src/shared/localAgentTaskContract.ts`
+- `071149e20:src/main/localAgent/harness.ts`
+- `071149e20:src/main/localAgent/candidateStaging.ts`
+- `7f075574b:src/shared/localAgentContract.ts`
+- `7f075574b:src/shared/localAgentProjection.ts`
 
 ## 允许写域与旧路径退出
 
@@ -63,7 +63,7 @@ Codex原生adapter及脱敏fixture；不得修改Claude/OpenCode能力语义或�
 
 ## 聚焦验证
 
-按[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)为本次变化准备必要产物一次。`tests/unit/codexAppServer.test.ts`是adapter定位入口；共享事件/投影/持久化、Chat及任务终态由对应Owner选择实际consumer测试，`diagnosticLog.test.ts`仅在受影响时选用。不默认整文件批跑或触发真实CLI矩阵。
+按开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）为本次变化准备必要产物一次。`tests/unit/codexAppServer.test.ts`是adapter定位入口；共享事件/投影/持久化、Chat及任务终态由对应Owner选择实际consumer测试，`diagnosticLog.test.ts`仅在受影响时选用。不默认整文件批跑或触发真实CLI矩阵。
 
 待补命名用例：同模式稳定Schema与两个模式身份拒绝；嵌套usage全链路和恢复去重；typed流式分流与取消半包；finish/observe消费及回执派发兼容性。在实施diff中补实际测试名和`-t`/`--grep`选择；0匹配、旧平面usage、最终JSON可解析或旧固定续轮成功均不能代签新行为。
 

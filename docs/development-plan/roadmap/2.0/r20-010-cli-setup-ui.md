@@ -13,12 +13,12 @@
 
 ## 开始前与阅读入口
 
-确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读[AI开发方案](../../AI_ASSISTANT_DELIVERY_PLAN.md)及[实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
+确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读AI开发方案（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）及[实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
 
-- [src/main/localAgent/service.ts](../../../../src/main/localAgent/service.ts)
-- [src/main/localAgent/adapter.ts](../../../../src/main/localAgent/adapter.ts)
-- [src/main/localAgent/profile.ts](../../../../src/main/localAgent/profile.ts)
-- [src/renderer/ui/chat/CourseChatPanel.tsx](../../../../src/renderer/ui/chat/CourseChatPanel.tsx)
+- `071149e20:src/main/localAgent/service.ts`
+- `071149e20:src/main/localAgent/adapter.ts`
+- `071149e20:src/main/localAgent/profile.ts`
+- `071149e20:src/renderer/ui/chat/CourseChatPanel.tsx`
 - [tests/unit/electronLaunchEnvironment.test.ts](../../../../tests/unit/electronLaunchEnvironment.test.ts)
 
 ## 允许写域与旧路径退出
@@ -43,7 +43,7 @@ Workspace设置、LocalAgent探测/路径验证与诊断consumer；认证由CLI�
 
 ## 聚焦验证
 
-准备与证据复用统一遵循[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)。相关产物准备一次后直接选现有测试；下列E2E只保全聊天可见性和普通讨论基线，不能证明新设置/安装流程。新设置用例先随实现创建，再将实际文件和名称列入FILE与--grep；零匹配不得通过，不整文件运行三CLI付费矩阵。
+准备与证据复用统一遵循开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）。相关产物准备一次后直接选现有测试；下列E2E只保全聊天可见性和普通讨论基线，不能证明新设置/安装流程。新设置用例先随实现创建，再将实际文件和名称列入FILE与--grep；零匹配不得通过，不整文件运行三CLI付费矩阵。
 
 ```text
 npx --no-install vitest run tests/unit/electronLaunchEnvironment.test.ts

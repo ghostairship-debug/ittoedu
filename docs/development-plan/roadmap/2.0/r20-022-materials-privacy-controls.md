@@ -13,13 +13,13 @@
 
 ## 开始前与阅读入口
 
-核对[产品方案第6/8节](../../../archive/README.md#历史原文)、[开发计划](../../AI_ASSISTANT_DELIVERY_PLAN.md)、[架构合同](../../ARCHITECTURE_CONTRACT.md)、[工作协议](../../WORKING_PROTOCOL.md)与[共同实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)。
+核对[产品方案第6/8节](../../../archive/README.md#历史原文)、开发计划（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）、[架构合同](../../ARCHITECTURE_CONTRACT.md)、[工作协议](../../WORKING_PROTOCOL.md)与[共同实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)。
 
 - [materialContract.ts](../../../../src/shared/materialContract.ts)、[materialRepository.ts](../../../../src/main/materialRepository.ts)、[materialService.ts](../../../../src/main/materialService.ts)：原件/提取状态、片段读取和缓存删除。
-- [MaterialLibraryDialog.tsx](../../../../src/renderer/ui/MaterialLibraryDialog.tsx)、[CourseChatPanel.tsx](../../../../src/renderer/ui/chat/CourseChatPanel.tsx)：上传、来源、取消默认引用和错误恢复。
-- [generationSnapshot.ts](../../../../src/renderer/authoring/generation/generationSnapshot.ts)、[materialCitationTool.ts](../../../../src/renderer/authoring/tools/materialCitationTool.ts)：实际默认输入与课程可携带引用。
-- [localAgent/repository.ts](../../../../src/main/localAgent/repository.ts)、[workspaceIdentity.ts](../../../../src/main/workspaceIdentity.ts)：040/042现有范围删除与身份。
-- [courseProjectArchive.ts](../../../../src/renderer/project/courseProjectArchive.ts)、[buildCoursePackages.ts](../../../../src/renderer/export/course/buildCoursePackages.ts)：工程/Published/HTML数据边界。
+- [MaterialLibraryDialog.tsx](../../../../src/renderer/ui/MaterialLibraryDialog.tsx)、`071149e20:src/renderer/ui/chat/CourseChatPanel.tsx`：上传、来源、取消默认引用和错误恢复。
+- `7f075574b:src/renderer/authoring/generation/generationSnapshot.ts`、`7f075574b:src/renderer/authoring/tools/materialCitationTool.ts`：实际默认输入与课程可携带引用。
+- localAgent/repository.ts（历史 `071149e20:src/main/localAgent/repository.ts`）、[workspaceIdentity.ts](../../../../src/main/workspaceIdentity.ts)：040/042现有范围删除与身份。
+- `071149e20:src/renderer/project/courseProjectArchive.ts`、`7f075574b:src/renderer/export/course/buildCoursePackages.ts`：工程/Published/HTML数据边界。
 
 ## 允许写域与旧路径退出
 
@@ -46,7 +46,7 @@
 
 ## 聚焦验证
 
-准备与证据复用统一遵循[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)。相关产物准备一次后直接选择材料测试，补格式/片段/取消引用/缓存删除与课程保全反例；新增提取适配器和新UI用例先随实现创建，再将实际文件与名称列入入口。下列E2E只选已有材料库链，不整文件运行三CLI付费矩阵；零匹配不得通过。
+准备与证据复用统一遵循开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）。相关产物准备一次后直接选择材料测试，补格式/片段/取消引用/缓存删除与课程保全反例；新增提取适配器和新UI用例先随实现创建，再将实际文件与名称列入入口。下列E2E只选已有材料库链，不整文件运行三CLI付费矩阵；零匹配不得通过。
 
 ```text
 npx --no-install vitest run tests/unit/coursewareAuthoringRunner.test.ts tests/unit/localAgentTaskContract.test.ts tests/unit/coursePackageExport.test.ts

@@ -16,10 +16,12 @@
 
 ### 仓库落点
 
-1. [工具定义](../../../../src/core/tools/ComponentComposeTool.ts)和[文档网关](../../../../src/core/tools/DocumentToolGateway.ts)把 `object.compose` 注册到原执行链。正文仍由既有工具负责，可在一个 batch 中先改字再组合。新建成员返回独立目标，允许后续改稿。示例图表和占位公式会标明来源。给定整对象和容器授权时可以添加同级，单独授予锚点不允许越域移动已有跟随者。写全页交互需要对应权限。
-2. [相对插入](../../../../src/core/course/composeRelativeComponents.ts)沿用原生插入器。可创建 text、formula、shape、table、chart、input，另有 [art](../../../../src/core/course/composeArtwork.ts)。父容器必须有可用的自由坐标。上下左右沿锚点局部轴定位，未指定宽度的上下项默认等宽。同一侧多项的 gap 均从锚点边缘算，刻意交替的两项允许共用位置。多项同侧普通重叠给诊断，绝不自动删掉作者内容。
-3. [外框关系](../../../../src/shared/contracts/component-platform/frameLink.ts)是可选的 frameLink。每个成员引用一个同级锚点，同时保存当前可用的普通外框。按链求值，处理旋转、缩放和无效引用。[文档驱动](../../../../src/core/drivers/courseV10Operations.ts)在同一次操作里处理跟随、显式人工移动、锁定、删除和状态投影。手工定位某个状态时，其他状态仍可跟随。复制双方重接新身份，单独复制保留当前位置。既有无关联项目仍沿原有外框编辑。
-4. [原生点击规则](../../../../src/core/course/composeReveal.ts)不引入第二套播放器。只填 `reveal:true` 时点击才出现，`reveal:"until-click"` 的成员先显示再退出。独立的专业对象可继续用原生属性面板编辑。[属性面板](../../../../src/renderer/ui/properties/SlideNativePropertiesPanel.tsx)仅在有关联时显示跟随类型和解除入口。
+文中用代码标出的旧版源码和测试路径均相对于本文所在目录。在该目录执行 `git show cf2f68dce:../../../../src/core/tools/ComponentComposeTool.ts` 可查看当时的工具定义，替换提交号后的路径可查看其他文件。
+
+1. 工具定义（`../../../../src/core/tools/ComponentComposeTool.ts`）和[文档网关](../../../../src/core/tools/DocumentToolGateway.ts)把 `object.compose` 注册到原执行链。正文仍由既有工具负责，可在一个 batch 中先改字再组合。新建成员返回独立目标，允许后续改稿。示例图表和占位公式会标明来源。给定整对象和容器授权时可以添加同级，单独授予锚点不允许越域移动已有跟随者。写全页交互需要对应权限。
+2. 相对插入（`../../../../src/core/course/composeRelativeComponents.ts`）沿用原生插入器。可创建 text、formula、shape、table、chart、input，另有 art（`../../../../src/core/course/composeArtwork.ts`）。父容器必须有可用的自由坐标。上下左右沿锚点局部轴定位，未指定宽度的上下项默认等宽。同一侧多项的 gap 均从锚点边缘算，刻意交替的两项允许共用位置。多项同侧普通重叠给诊断，绝不自动删掉作者内容。
+3. 外框关系（`../../../../src/shared/contracts/component-platform/frameLink.ts`）是可选的 frameLink。每个成员引用一个同级锚点，同时保存当前可用的普通外框。按链求值，处理旋转、缩放和无效引用。文档驱动（`../../../../src/core/drivers/courseV10Operations.ts`）在同一次操作里处理跟随、显式人工移动、锁定、删除和状态投影。手工定位某个状态时，其他状态仍可跟随。复制双方重接新身份，单独复制保留当前位置。既有无关联项目仍沿原有外框编辑。
+4. 原生点击规则（`../../../../src/core/course/composeReveal.ts`）不引入第二套播放器。只填 `reveal:true` 时点击才出现，`reveal:"until-click"` 的成员先显示再退出。独立的专业对象可继续用原生属性面板编辑。属性面板（`../../../../src/renderer/ui/properties/SlideNativePropertiesPanel.tsx`）仅在有关联时显示跟随类型和解除入口。
 5. [首轮目录](../../../../src/core/tools/ToolCatalog.ts)对文字、对象编辑隐藏无关文件操作与工作流，保留当前目标、基础编辑和组合。单文件 project.apply 在首轮只显示相关形态，显式加载后恢复完整签名。读取 edit-content 不再自动引入全部创作工具。显式工作流和按名加载仍可用。工具可见性不扩大授权。没有接入 startAcp 的宿主不再展示不可执行的委派入口。
 
 ## 给模型的输入有多大
@@ -36,7 +38,7 @@
 
 ## 复核方法
 
-- [测试日志](methods/tests.log)覆盖 16 个文件，135 项通过，含 [网关](../../../../tests/unit/composeGateway.test.ts)、[非文字锚点与表格](../../../../tests/unit/composeRelativeComponents.test.ts)、[点击运行时](../../../../tests/unit/composeReveal.test.ts)、[外框生命周期](../../../../tests/unit/frameLinkLifecycle.test.ts)、[复制](../../../../tests/unit/frameLinkCopy.test.ts)、[属性面板](../../../../tests/unit/frameLinkInspector.test.tsx) 和 [工具披露](../../../../tests/integration/focusedToolDisclosure.test.ts)。同时运行主工程与 Electron TypeScript、合同和能力清单一致性检查。属性面板为组件环境验证，未做桌面整窗鼠标拖动走查。
+- 测试日志（`methods/tests.log` 未入库）覆盖 16 个文件，135 项通过，含网关（`../../../../tests/unit/composeGateway.test.ts`）、非文字锚点与表格（`../../../../tests/unit/composeRelativeComponents.test.ts`）、点击运行时（`../../../../tests/unit/composeReveal.test.ts`）、外框生命周期（`../../../../tests/unit/frameLinkLifecycle.test.ts`）、复制（`../../../../tests/unit/frameLinkCopy.test.ts`）、属性面板（`../../../../tests/unit/frameLinkInspector.test.tsx`）和[工具披露](../../../../tests/integration/focusedToolDisclosure.test.ts)。同时运行主工程与 Electron TypeScript、合同和能力清单一致性检查。属性面板为组件环境验证，未做桌面整窗鼠标拖动走查。
 - 扩大到既有定向测试时，发现本轮前的 MCP 断言期待未规范化的 schema 和常驻 GLX 专业工具，另两项旧诊断断言要求对错误参数额外读稿。已按现有公开契约改为校验真实载入签名、具体错误字段和局部修正。宿主实际缺少 startAcp 时仍列出委派能力的问题已修正，并加有无该路由的测试。
 - 四组作者的版本脚本为各目录 source 下的 first-N.txt 和 final-N.txt。[共同用法](evidence/quartz/source/run.md)和[新用法](evidence/cobalt/source/run.md)保留当时说明，包括有缺陷的 mount 示例。复用时须返回 update 和 dispose。工具输入、输出和每版耗时见各自 calls.jsonl。作者签名、请求数及累计用量取自本地会话计量事件，[提取脚本](meter/usage.py)仅在原会话环境可重算。未归档私人会话上下文。
 - [创作适配器](methods/lab.cjs)以正式文档服务和工具网关操作，在统一初始稿上执行，每次成功后用 GLX 驱动序列化。改前代码用实验开始时的本地工作树副本和原 dist-player，改后按当前编译入口单独打包。基线含当时的未提交成果，仅凭 Git 提交号无法完整还原。适配器只负责方法验证，未通过工作台内置 OAuth 或真实 ACP 请求模型。

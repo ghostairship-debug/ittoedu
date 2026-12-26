@@ -10,21 +10,21 @@
 
 “改成不断翻滚的立方体”“慢一点”能完成真实Runtime替换和连续修订；临时宿主验证画面、动作和错误并把结果回送同一CLI任务。
 
-当前已有动态准入、连续观察及选区依赖创建；组件文件级patch已支持changedFiles/deleteFiles、shared/instance和精确基准，component.configure已区分外层属性、公开参数与完整准入。剩余缺口是观察仍提示完整shared revise、实例模式发现域遗漏，以及部分失败行为证据未完整送回。本轮按[AI编辑最短路径统一方案](../../../../AI编辑最短路径产品决策报告.md)修这些直接矛盾并验证实际交互，不重建增量或分级体系；静态封面、编译或smoke成功不能证明具体教学交互正确。
+当前已有动态准入、连续观察及选区依赖创建；组件文件级patch已支持changedFiles/deleteFiles、shared/instance和精确基准，component.configure已区分外层属性、公开参数与完整准入。剩余缺口是观察仍提示完整shared revise、实例模式发现域遗漏，以及部分失败行为证据未完整送回。本轮按AI编辑最短路径统一方案（历史 `64d97fa2f:AI编辑最短路径产品决策报告.md`）修这些直接矛盾并验证实际交互，不重建增量或分级体系；静态封面、编译或smoke成功不能证明具体教学交互正确。
 
 ## 开始前与阅读入口
 
-确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读[AI开发方案](../../AI_ASSISTANT_DELIVERY_PLAN.md)及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
+确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读AI开发方案（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
 
-- [src/renderer/authoring/tools/dynamicCandidateAdmission.ts](../../../../src/renderer/authoring/tools/dynamicCandidateAdmission.ts)
-- [src/renderer/authoring/generation/admissionWorker.ts](../../../../src/renderer/authoring/generation/admissionWorker.ts)
-- [src/shared/dynamicAdmissionContract.ts](../../../../src/shared/dynamicAdmissionContract.ts)
-- [src/renderer/authoring/tools/runtimeInsertTool.ts](../../../../src/renderer/authoring/tools/runtimeInsertTool.ts)
-- [src/renderer/authoring/tools/runtimeSourceTool.ts](../../../../src/renderer/authoring/tools/runtimeSourceTool.ts)
-- [src/renderer/authoring/tools/componentConfigureTool.ts](../../../../src/renderer/authoring/tools/componentConfigureTool.ts)
-- [src/renderer/authoring/tools/componentPackageTool.ts](../../../../src/renderer/authoring/tools/componentPackageTool.ts)
-- [src/renderer/authoring/generation/generationSnapshot.ts](../../../../src/renderer/authoring/generation/generationSnapshot.ts)
-- [src/player/surfaces/publishedCapture.ts](../../../../src/player/surfaces/publishedCapture.ts)
+- `7f075574b:src/renderer/authoring/tools/dynamicCandidateAdmission.ts`
+- `7f075574b:src/renderer/authoring/generation/admissionWorker.ts`
+- `7f075574b:src/shared/dynamicAdmissionContract.ts`
+- `7f075574b:src/renderer/authoring/tools/runtimeInsertTool.ts`
+- `7f075574b:src/renderer/authoring/tools/runtimeSourceTool.ts`
+- `7f075574b:src/renderer/authoring/tools/componentConfigureTool.ts`
+- `7f075574b:src/renderer/authoring/tools/componentPackageTool.ts`
+- `7f075574b:src/renderer/authoring/generation/generationSnapshot.ts`
+- `7f075574b:src/player/surfaces/publishedCapture.ts`
 
 ## 允许写域与旧路径退出
 
@@ -64,7 +64,7 @@ generationSnapshot.ts的实例/共享提示与095观察变更由一个实际writ
 
 ## 聚焦验证
 
-按[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)为本次代码变化和所选用例准备必要产物一次，再执行以下直接入口；纯逻辑/Schema测试不因此重构建。现有用例只证明其实际覆盖的行为；新增行为在实施diff中补命名测试，并同步文件及 `-t` / `--grep` 选择。执行时确认目标测试实际被选中，0匹配不算通过，不用旧用例通过代签新能力。未变化证据继续复用，仅失败指向更广范围或版本门要求才扩大验证。
+按开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）为本次代码变化和所选用例准备必要产物一次，再执行以下直接入口；纯逻辑/Schema测试不因此重构建。现有用例只证明其实际覆盖的行为；新增行为在实施diff中补命名测试，并同步文件及 `-t` / `--grep` 选择。执行时确认目标测试实际被选中，0匹配不算通过，不用旧用例通过代签新能力。未变化证据继续复用，仅失败指向更广范围或版本门要求才扩大验证。
 
 ```text
 npx --no-install vitest run tests/unit/dynamicIncrementalAuthoring.test.ts -t "merges unchanged files, explicitly deletes, revises all shared instances and undoes resources once|forks only the selected instance and persists the changed source with one reversible resource step|moves an instance without running code or changing package bytes|validates legal public props and checks only affected behavior without full admission or package rewriting"

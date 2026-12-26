@@ -12,21 +12,21 @@ UI可取得三CLI真实模型、推理强度、有效配置与会话能力，用
 
 2026-09-08[首批审查](../../../archive/README.md#历史原文)中的偏好未接入请求、原生配置及失败收口修复已进入后续集成；其仍有效的接线和反例证据继续复用，不再作为整节点重启的实施起点。当前Harness已在open后configure，Codex也已向turn/start传入所选model/effort。
 
-本轮剩余修复以[AI编辑最短路径统一方案](../../../../AI编辑最短路径产品决策报告.md)第6节为准：Codex仍先按目录默认模型创建thread，再应用所选模型；配置目录的重复查询、失效和错误状态须按真实链路完善。OpenCode当前UI无法选择模型的完整根因尚未复现，不能将models.dev刷新日志当作已确认根因。初始化接线改进不表示已证明提速幅度，配置对象或目录发现成功也不代替请求生效。具体实施组织见[执行包](FIRST_BATCH_EXECUTION.md)。
+本轮剩余修复以AI编辑最短路径统一方案（历史 `64d97fa2f:AI编辑最短路径产品决策报告.md`）第6节为准：Codex仍先按目录默认模型创建thread，再应用所选模型；配置目录的重复查询、失效和错误状态须按真实链路完善。OpenCode当前UI无法选择模型的完整根因尚未复现，不能将models.dev刷新日志当作已确认根因。初始化接线改进不表示已证明提速幅度，配置对象或目录发现成功也不代替请求生效。具体实施组织见[执行包](FIRST_BATCH_EXECUTION.md)。
 
 ## 开始前与阅读入口
 
-确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读[AI开发方案](../../AI_ASSISTANT_DELIVERY_PLAN.md)及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
+确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读AI开发方案（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
 
-- [src/main/localAgent/codexAppServer.ts](../../../../src/main/localAgent/codexAppServer.ts)
-- [src/main/localAgent/openCodeAcp.ts](../../../../src/main/localAgent/openCodeAcp.ts)
-- [src/main/localAgent/adapter.ts](../../../../src/main/localAgent/adapter.ts)
-- [src/main/localAgent/service.ts](../../../../src/main/localAgent/service.ts)
-- [src/main/localAgent/harness.ts](../../../../src/main/localAgent/harness.ts)
-- [src/main/localAgent/process.ts](../../../../src/main/localAgent/process.ts)
-- [src/main/localAgent/claudeProcessTransport.ts](../../../../src/main/localAgent/claudeProcessTransport.ts)
-- [src/shared/localAgentContract.ts](../../../../src/shared/localAgentContract.ts)
-- [src/shared/localAgentTaskContract.ts](../../../../src/shared/localAgentTaskContract.ts)
+- `071149e20:src/main/localAgent/codexAppServer.ts`
+- `071149e20:src/main/localAgent/openCodeAcp.ts`
+- `071149e20:src/main/localAgent/adapter.ts`
+- `071149e20:src/main/localAgent/service.ts`
+- `071149e20:src/main/localAgent/harness.ts`
+- `071149e20:src/main/localAgent/process.ts`
+- `071149e20:src/main/localAgent/claudeProcessTransport.ts`
+- `7f075574b:src/shared/localAgentContract.ts`
+- `7f075574b:src/shared/localAgentTaskContract.ts`
 
 ## 允许写域与旧路径退出
 
@@ -61,7 +61,7 @@ LocalAgent模型/有效配置发现、Main/preload窄桥与唯一非秘密偏好
 
 ## 聚焦验证
 
-按[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)为本次变化准备必要产物一次。目标入口为`tests/unit/codexAppServer.test.ts`、`tests/unit/claudeProcessTransport.test.ts`、`tests/unit/openCodeAcp.test.ts`及实际Harness配置consumer测试；`diagnosticLog.test.ts`仅在对应诊断行为受影响时选用。这些是定位入口，不是整文件批跑指令。
+按开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）为本次变化准备必要产物一次。目标入口为`tests/unit/codexAppServer.test.ts`、`tests/unit/claudeProcessTransport.test.ts`、`tests/unit/openCodeAcp.test.ts`及实际Harness配置consumer测试；`diagnosticLog.test.ts`仅在对应诊断行为受影响时选用。这些是定位入口，不是整文件批跑指令。
 
 待补命名用例：创建前模型偏好传递、初始化/turn分阶段确认、新建/恢复/主动切换、并发查询与缓存隔离、原生完整配置消费。在实施diff中补充实际测试名和`-t`/`--grep`选择，确认目标确实被选中；0匹配和旧current对象断言均不能代签新增行为。
 

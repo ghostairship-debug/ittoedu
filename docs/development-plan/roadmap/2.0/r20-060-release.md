@@ -13,7 +13,7 @@
 
 ## 开始前与阅读入口
 
-确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读[AI开发方案](../../AI_ASSISTANT_DELIVERY_PLAN.md)及[实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
+确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读AI开发方案（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）及[实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
 
 - [docs/development-plan/WORKING_PROTOCOL.md](../../WORKING_PROTOCOL.md)
 - [docs/development-plan/ARCHITECTURE_CONTRACT.md](../../ARCHITECTURE_CONTRACT.md)
@@ -41,7 +41,7 @@ identity不一致或签署后代码变化则返回050复核/重新冻结，不�
 
 ## 聚焦验证
 
-本节点保留既定发布门。[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)的准备和局部选择规则不授权签署后重建制品；复用050有效完整检查，只核对当前发布差异与冻结身份。出现相关变化时返回实际Owner和050重新审阅，不在此启动另一轮产品/CLI矩阵。
+本节点保留既定发布门。开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）的准备和局部选择规则不授权签署后重建制品；复用050有效完整检查，只核对当前发布差异与冻结身份。出现相关变化时返回实际Owner和050重新审阅，不在此启动另一轮产品/CLI矩阵。
 
 ```text
 git diff --check

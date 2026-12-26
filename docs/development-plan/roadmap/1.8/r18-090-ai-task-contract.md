@@ -14,23 +14,23 @@
 
 2026-09-09核验：正式strict类型、原生端口、V2持久化、V1只读投影、批次回执、同任务续行和执行预算已经集成。V1只承担适用的旧记录展示或现有候选内部载荷，不能替代完整V2任务状态；V9与Published V2不改变。2026-09-08[审查](../../../archive/README.md#历史原文)保留为历史来源，当前剩余工作按[执行包](FIRST_BATCH_EXECUTION.md)推进；已关闭的问题不重新实例化。
 
-本轮按[统一方案](../../../../AI编辑最短路径产品决策报告.md)补剩余共同语义：提交后finish或必要观察/续行、正式unchanged、main/renderer一致的持久终态、回执送达、严格错误与用量投影，以及既有20分钟绝对deadline贯穿完整处理链。它们仍待实现和直接验证，不能以既有continue或receipt测试通过代签。
+本轮按统一方案（历史 `64d97fa2f:AI编辑最短路径产品决策报告.md`）补剩余共同语义：提交后finish或必要观察/续行、正式unchanged、main/renderer一致的持久终态、回执送达、严格错误与用量投影，以及既有20分钟绝对deadline贯穿完整处理链。它们仍待实现和直接验证，不能以既有continue或receipt测试通过代签。
 
 ## 开始前与阅读入口
 
-确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读[AI开发方案](../../AI_ASSISTANT_DELIVERY_PLAN.md)及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
+确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读AI开发方案（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
 
-- [src/shared/localAgentContract.ts](../../../../src/shared/localAgentContract.ts)
-- [src/shared/localAgentTaskContract.ts](../../../../src/shared/localAgentTaskContract.ts)
-- [src/shared/localAgentTaskGuards.ts](../../../../src/shared/localAgentTaskGuards.ts)
-- [src/shared/localAgentProjection.ts](../../../../src/shared/localAgentProjection.ts)
-- [src/shared/generationContract.ts](../../../../src/shared/generationContract.ts)
-- [src/shared/authoringToolContract.ts](../../../../src/shared/authoringToolContract.ts)
-- [src/main/localAgent/repository.ts](../../../../src/main/localAgent/repository.ts)
-- [src/main/localAgent/harness.ts](../../../../src/main/localAgent/harness.ts)
-- [src/main/localAgent/process.ts](../../../../src/main/localAgent/process.ts)
-- [src/renderer/authoring/generation/prepareGenerationCandidate.ts](../../../../src/renderer/authoring/generation/prepareGenerationCandidate.ts)
-- [src/renderer/authoring/generation/generationTaskController.ts](../../../../src/renderer/authoring/generation/generationTaskController.ts)
+- `7f075574b:src/shared/localAgentContract.ts`
+- `7f075574b:src/shared/localAgentTaskContract.ts`
+- `7f075574b:src/shared/localAgentTaskGuards.ts`
+- `7f075574b:src/shared/localAgentProjection.ts`
+- `7f075574b:src/shared/generationContract.ts`
+- `7f075574b:src/shared/authoringToolContract.ts`
+- `071149e20:src/main/localAgent/repository.ts`
+- `071149e20:src/main/localAgent/harness.ts`
+- `071149e20:src/main/localAgent/process.ts`
+- `7f075574b:src/renderer/authoring/generation/prepareGenerationCandidate.ts`
+- `071149e20:src/renderer/authoring/generation/generationTaskController.ts`
 
 ## 允许写域与旧路径退出
 
@@ -66,7 +66,7 @@ Observation的readScope只界定本轮默认附带的工程观察，writeDestina
 
 ## 聚焦验证
 
-按[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)为本次代码变化和所选用例准备必要产物一次，再执行以下直接入口；纯逻辑/Schema测试不因此重构建。现有用例只证明其实际覆盖的行为；新增行为在实施diff中补命名测试，并同步文件及 `-t` / `--grep` 选择。执行时确认目标测试实际被选中，0匹配不算通过，不用旧用例通过代签新能力。未变化证据继续复用，仅失败指向更广范围或版本门要求才扩大验证。
+按开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）为本次代码变化和所选用例准备必要产物一次，再执行以下直接入口；纯逻辑/Schema测试不因此重构建。现有用例只证明其实际覆盖的行为；新增行为在实施diff中补命名测试，并同步文件及 `-t` / `--grep` 选择。执行时确认目标测试实际被选中，0匹配不算通过，不用旧用例通过代签新能力。未变化证据继续复用，仅失败指向更广范围或版本门要求才扩大验证。
 
 ```text
 npx --no-install vitest run tests/unit/localAgentTaskContract.test.ts -t "round-trips V2 records without treating a native turn end as task completion|deduplicates identical receipts and rejects conflicts without adding a second commit|cannot report a checked candidate or an empty receipt as a real commit"

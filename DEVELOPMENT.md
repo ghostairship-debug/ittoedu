@@ -54,7 +54,7 @@
 
 从[产品目标](docs/development-plan/ai-native/README.md#product-outcomes)和当前材料出发，说清谁做不到什么、改完能自己完成哪一步。明确承诺缺入口和已有操作受阻都值得处理。证据含混时先做能区分原因的最小观察。主 Agent 负责实质工作和集成，按收益并行。修到能完成原动作就回原稿，不能用局部通过推断产品齐全，也不为等待外部验收而扩题。沿用任务说明或消息。
 
-AI-native 主线见[当前未决结果](docs/development-plan/NEXT_EXECUTION.md#active-frontier)。[长程分工](docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md#rounds)和[监督换窗](docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md#course-review)沿用用户决定。
+本轮范围见[通用创作框架与交互内容首发方案](docs/development-plan/INTERACTIVE_CREATION_PLAN.md)，接手从[当前动作](docs/development-plan/NEXT_EXECUTION.md#active-frontier)进入。[开发与验收分工](docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md#rounds)和[独立监督](docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md#course-review)沿用用户已明确的职责和授权。
 
 重要架构选择先问，假设模型能力提高十倍，这项能力还会放大它的价值吗？新增原生映射看操作频率、跨作品通用性、AI 替代成本、现有体验及维护代价。通用定位、局改和实测足够时，保留已可用能力，停止为单个样稿、模型写法或低频边界扩展解析器、面板和基础设施。既有专业承诺照常兑现。
 

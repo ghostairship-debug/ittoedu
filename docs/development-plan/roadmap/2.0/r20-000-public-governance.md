@@ -13,12 +13,12 @@
 
 ## 开始前与阅读入口
 
-确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读[AI开发方案](../../AI_ASSISTANT_DELIVERY_PLAN.md)及[实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
+确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读AI开发方案（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）及[实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
 
 - [docs/development-plan/ARCHITECTURE_CONTRACT.md](../../ARCHITECTURE_CONTRACT.md)
-- [docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md](../../AI_ASSISTANT_DELIVERY_PLAN.md)
-- [src/shared/localAgentContract.ts](../../../../src/shared/localAgentContract.ts)
-- [src/main/localAgent/profile.ts](../../../../src/main/localAgent/profile.ts)
+- `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`
+- `7f075574b:src/shared/localAgentContract.ts`
+- `071149e20:src/main/localAgent/profile.ts`
 
 ## 允许写域与旧路径退出
 
@@ -42,7 +42,7 @@
 
 ## 聚焦验证
 
-准备与证据复用统一遵循[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)。相关产物准备一次后直接选现有测试文件，不通过npm测试生命周期重复构建；仅补本规格实际变化的命名行为，不能用旧用例通过充当新能力证据。新文件/用例先随实现创建，再列入入口，零匹配不得通过。
+准备与证据复用统一遵循开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）。相关产物准备一次后直接选现有测试文件，不通过npm测试生命周期重复构建；仅补本规格实际变化的命名行为，不能用旧用例通过充当新能力证据。新文件/用例先随实现创建，再列入入口，零匹配不得通过。
 
 ```text
 npm run check:contracts

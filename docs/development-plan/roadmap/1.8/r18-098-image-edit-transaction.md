@@ -12,20 +12,20 @@
 
 确定性图片变换、派生资产和单实例资源事务已有实现。2026-09-09真实事故的原图来自基线夹具PNG_BYTES，其IDAT CRC与zlib校验均损坏；换色失败后以绿色Native text替换Native image，得到错误结果。本轮优先修正有效正例夹具、保留原坏字节负例，并关闭诊断丢失与错误语义恢复。不能以shape fill、色块覆盖、模型手写base64或关闭PNG校验冒充换色。
 
-当前裁决与事故证据见[统一最短路径方案](../../../../AI编辑最短路径产品决策报告.md)第3.2、4.2、8节。已有像素算法与copy-on-write继续复用，节点不重新承担已完成的工具建设。
+当前裁决与事故证据见统一最短路径方案（历史 `64d97fa2f:AI编辑最短路径产品决策报告.md`）第3.2、4.2、8节。已有像素算法与copy-on-write继续复用，节点不重新承担已完成的工具建设。
 
 ## 开始前与阅读入口
 
-确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读[AI开发方案](../../AI_ASSISTANT_DELIVERY_PLAN.md)及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
+确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读AI开发方案（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
 
 - [src/renderer/project/assetManager.ts](../../../../src/renderer/project/assetManager.ts)
 - [src/renderer/project/imageTransform.ts](../../../../src/renderer/project/imageTransform.ts)
 - [src/shared/imageTransformContract.ts](../../../../src/shared/imageTransformContract.ts)
-- [src/renderer/authoring/tools/imageTransformTool.ts](../../../../src/renderer/authoring/tools/imageTransformTool.ts)
-- [src/renderer/authoring/tools/mediaAssetTool.ts](../../../../src/renderer/authoring/tools/mediaAssetTool.ts)
-- [src/renderer/authoring/tools/nativeAuthoringTool.ts](../../../../src/renderer/authoring/tools/nativeAuthoringTool.ts)
-- [src/renderer/authoring/generation/prepareGenerationCandidate.ts](../../../../src/renderer/authoring/generation/prepareGenerationCandidate.ts)
-- [scripts/build-architecture-baseline-fixtures.ts](../../../../scripts/build-architecture-baseline-fixtures.ts)
+- `7f075574b:src/renderer/authoring/tools/imageTransformTool.ts`
+- `7f075574b:src/renderer/authoring/tools/mediaAssetTool.ts`
+- `7f075574b:src/renderer/authoring/tools/nativeAuthoringTool.ts`
+- `7f075574b:src/renderer/authoring/generation/prepareGenerationCandidate.ts`
+- `7f075574b:scripts/build-architecture-baseline-fixtures.ts`
 - [tests/unit/imageTransform.test.ts](../../../../tests/unit/imageTransform.test.ts)
 - [tests/unit/imageTransformTool.test.ts](../../../../tests/unit/imageTransformTool.test.ts)
 
@@ -55,7 +55,7 @@
 
 ## 聚焦验证
 
-按[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)为本次代码变化和所选用例准备必要产物一次，再执行以下直接入口；纯逻辑/Schema测试不因此重构建。现有用例只证明其实际覆盖的行为；新增行为在实施diff中补命名测试，并同步文件及 `-t` / `--grep` 选择。执行时确认目标测试实际被选中，0匹配不算通过，不用旧用例通过代签新能力。未变化证据继续复用，仅失败指向更广范围或版本门要求才扩大验证。
+按开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）为本次代码变化和所选用例准备必要产物一次，再执行以下直接入口；纯逻辑/Schema测试不因此重构建。现有用例只证明其实际覆盖的行为；新增行为在实施diff中补命名测试，并同步文件及 `-t` / `--grep` 选择。执行时确认目标测试实际被选中，0匹配不算通过，不用旧用例通过代签新能力。未变化证据继续复用，仅失败指向更广范围或版本门要求才扩大验证。
 
 ```text
 npx --no-install vitest run tests/unit/imageTransform.test.ts -t "changes a real 1×1 PNG|preserves text-like black/white detail|keeps real text glyphs|rejects malformed PNG"

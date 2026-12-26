@@ -1,5 +1,7 @@
 # 1.7：生成与本地编辑内核（默认隐藏）
 
+> **历史归档**。下文仅适用于当时的版本，请勿据此启动工作。现行任务见[接手现场](../../CURRENT_STATUS.md)。
+
 ## 结果与边界
 
 本地 CLI Agent 通过 **batch candidate pipeline** 生成单页、整课和局部修改候选，并按 Native → Recipe → Existing Component → Generated Component → Runtime 的载体阶梯选择实现。应用向一次请求提供不可变的最小上下文快照或已确认 Markdown；CLI 通过结构化 stdout / artifact channel，或在 adapter 启用文件工具时通过当前 session staging 输出严格候选，拿不到 Renderer Store 或 live project read/write API。应用不接管 CLI 的规划循环，不建设 MCP 或自建 Agent 中间层；真正写入者是宿主对 1.4 canonical command 的单事务重放。
@@ -8,7 +10,7 @@ Native、Recipe 与 Existing Component 的 strict intent 可在核心 parser/com
 
 AI 入口默认隐藏。本版只形成 `v1.7.0-rc.N` engineering candidate 源码标签，不发布 HTML 或安装器；Owner accepted 在 S3（1.8）统一签署。
 
-PPTX 人工导入增强是本版并列交付线，始终可见，不受 AI 开关或 CLI 是否可用影响。版本节点、详细边界和实施顺序见 [PPTX 能力增强计划](../../PPTX_IMPORT_ENHANCEMENT_PLAN.md)。
+PPTX 人工导入增强是本版并列交付线，始终可见，不受 AI 开关或 CLI 是否可用影响。版本节点、详细边界和实施顺序见 PPTX 能力增强计划（历史 `64d97fa2f:docs/development-plan/PPTX_IMPORT_ENHANCEMENT_PLAN.md`）。
 
 ## 任务 DAG
 

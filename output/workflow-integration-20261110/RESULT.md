@@ -1,5 +1,7 @@
 # 通用 Workflow 正式集成与真实验收（2026-11-10）
 
+> **历史报告**　当前目录缺少简报、退出后核验和部分指标附件，正文保留原相对路径。下列数字为当时记录，缺件部分未重新复算。
+
 > **2026-11-10 接续纠偏：** 下文原 GLX“整体路径/首创通过”结论已撤回。三页往返走的是通用全局控制台，原作者内容未证明有有效跨页衔接；这不能满足 G16.whole-result-reliability。业务交互、画面、保存、新 PID 冷开和离线证据仍有效，原候选、原 glx-review.json、全部轨迹与成本原样保留。G16 此条件恢复 pending；软件内核和其他已验证范围不因此撤销。当前更正与后续证据见 ../workflow-intent-20261110/RESULT.md。
 
 本轮从 magicbook0923 的 D:\果铃工作台、实际 HEAD 66e480a1 接续，正式改动已本地提交为 11138239（1113823996490601dbda10fab336241fe31630b7）。原有未提交检查点与用户文件保全；仅本地开发和提交，不 push、发布或覆盖日常安装。模型验证使用既有授权的 Luna High、原生并发 2，日常配置未改。完整模型轨迹保留，失败没有由人工补答案或重发覆盖。
@@ -30,7 +32,7 @@ ExecutionEngine 仍拥有 Agent 循环、原操作回执和任务状态；Gatewa
 
 GLX 冻结材料仅是各自页面及其依赖，没有其他页面或父完整历史；初始是宿主系统消息加本子任务输入。原先宿主目标文件清单在两处重复列出，现只对身份、版本及完整成员均验证一致的目标组投影为摘要和完整清单读取指针。普通委派、显式来源和不一致清单不折叠；文件、版本、权限和完整清单均保留。
 
-原两份输入调用修改后的真实 NativeTaskRunner.input 重建：comparison 27,142→9,410 UTF-8 字节，context 57,219→7,900 字节；来源简报条目分别 36→2、89→2。此为零模型重建，未测修后 Provider Token，不能回填 GLX 用量。证据：[brief-projection-check.json](glx/brief-projection-check.json)。
+原两份输入调用修改后的真实 NativeTaskRunner.input 重建：comparison 27,142→9,410 UTF-8 字节，context 57,219→7,900 字节；来源简报条目分别 36→2、89→2。此为零模型重建，未测修后 Provider Token，不能回填 GLX 用量。证据：brief-projection-check.json（`glx/brief-projection-check.json`）。
 
 真实 direct 还暴露工具发现开销：wire alias 未命中，继而显式全目录查询。原回执 108 项/238,546 字节，模型实际只收摘要及约 24 KB 第一页，该页没有完整 GLX/Office schema。后续窄修使 programmatic 无参 describe 沿当前任务目录，具名查询精确兼容已披露 wire alias；tools.load 空参提供紧凑发现而不装配/授权，加载后的同脚本查询刷新原目录。取消/关闭期间不能残留披露变更。原对照不回填。
 
@@ -54,7 +56,7 @@ GLX 冻结材料仅是各自页面及其依赖，没有其他页面或父完整�
 
 退出后新 Node 进程读取了 9 个原 RunStore 记录，status/requests/tools/workflow 等原运行事实一致，完整记录经原验收的同等脱敏投影后 9/9 相等；原始记录与脱敏 evidence 的摘要不同不代表持久化损坏。direct/parallel 四份结果仍与已验字节一致。parallel/adaptive 分别保留 25/56 个图 checkpoint。此为实际冷读，未冒称这三组经历了崩溃续跑或 UI 冷开。
 
-主要证据：[metrics.json](general/metrics-osVhjq/metrics.json)、[可读指标](general/metrics-osVhjq/metrics.md)、[退出后核验](general/postrun-readback.json)。原轨迹：general/direct-ejSuBo、parallel-Qa9dZX、adaptive-3sOu5f。
+主要证据：metrics.json（`general/metrics-osVhjq/metrics.json`）、可读指标（`general/metrics-osVhjq/metrics.md`）、退出后核验（`general/postrun-readback.json`）。原轨迹：general/direct-ejSuBo、parallel-Qa9dZX、adaptive-3sOu5f。
 
 ## 4. GLX 三页首创（历史原结论；作者路径通过已按页首纠偏撤回）
 
@@ -70,7 +72,7 @@ GLX 冻结材料仅是各自页面及其依赖，没有其他页面或父完整�
 
 两个 worker 真实重叠 72.725s，较快页面检查比慢 child 结束早约 116s。但只有 comparison 实际制作了正式页面，context 只核对父已建立的页面；GLX 分工仍有浪费，不能声称两个制作分支都有效生产。两项图检查只是机械读取，真正业务和画面验收由后验另做。
 
-GLX 没有连续质量 oracle，首次合格 T1 保留 null；773.356s 是运行时长。此前 High 明确路径样本仍有标题叠压、Max 同题样本通过，模型/提示/构建不同，不据此计算严格同质量提速。完整质量边界与实际截图见 [glx-review.json](glx/glx-review.json)，原全树用量见 [metrics.json](glx/metrics.json)。跨页后预算/建议状态保持、手工修改标题回存未另验。
+GLX 没有连续质量 oracle，首次合格 T1 保留 null；773.356s 是运行时长。此前 High 明确路径样本仍有标题叠压、Max 同题样本通过，模型/提示/构建不同，不据此计算严格同质量提速。完整质量边界与实际截图见 [glx-review.json](glx/glx-review.json)，原全树用量见 metrics.json（`glx/metrics.json`）。跨页后预算/建议状态保持、手工修改标题回存未另验。
 
 ## 5. 验证与本轮收口修复
 

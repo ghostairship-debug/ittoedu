@@ -1,20 +1,18 @@
 # 果铃工作台下一代架构可执行实施方案（RFC v4 · 冻结基线）
 
-> 2026-12-22 更新。接手时 Stage 1、2 的局部验证曾漏掉正式入口。现按[集成修复与产品验收](GLX_V2_INTEGRATION.md)复核，原方案中的基线、文件名和早期测量仅供追溯。旧栈已退场。三路实测包含超时失交，不能把完成对照解作三路均无失败。
+**GLX v2 是现行作者工程格式。** 第一至五章保留 2026 年 12 月 21 日冻结的架构原则、工程关系、编辑和交付边界。实现入口见[工程定义](../../src/core/v2/guolingProject.ts)、[编辑事务](../../src/core/v2/projectEdit.ts)、[容器驱动](../../src/core/drivers/GlxV2Driver.ts)与[读者编译器](../../src/core/delivery/index.ts)。[旧容器、播放器和私有组件栈已退场](GLX_V2_CUTOVER.md)。
 
-- **状态**：架构已冻结（2026-12-21），完成用户拍板与三方独立终审（Gemini / Codex / GPT Pro），实施结果见第七章。
-- **主线基线**：`origin/main @ 2541a96b6`（已完成普通 12 工具静态化、检查点热文件 < 2 MiB、MCP 零重复正文与 ACP 原生会话授权透传）。
-- **治理衔接**：遵循根 [AGENTS.md](../../AGENTS.md)、[DEVELOPMENT.md](../../DEVELOPMENT.md) 与 [WORKING_PROTOCOL.md](WORKING_PROTOCOL.md)。任何新会话接手本文档即可冷启动推进，无需回看旧版讨论记录。
-- **费用与变更门禁（Owner 2026-12-22 最新授权）**：
-  - Stage 0（0A + 0B）**严格零新增模型费用**，全部使用本地既有作品、确定性脚本与离线/桌面实点验证。
-  - **用户已明确授权小额模型实测，无需在 Stage 1 停下等待请示，可沿 Stage 0A → Stage 4 一路完成终版**（在既有订阅额度/小额模型范围内推进，禁止另购付费 API、加购积分或重发历史已结旧题；仅在遇额满、异常计费风险或需大规模额外付费时暂停相应实发）。
-  - **禁止在现役消费者迁移完成前按目录盲删旧代码**；旧实现按阶段验收通过后集中退场。
+**Stage 0A 至 Stage 4 已结束。** 第六至九章记录切换前的依赖、实施、验收口径与当时的假设。Stage 1、2 的局部验证曾漏掉正式入口，最终范围见[集成修复与产品验收](GLX_V2_INTEGRATION.md)。[三路实测](GLX_V2_G27.md)包含超时失交，尚未证明普遍收益。
+
+**接手和授权。** 先查[当前状态](CURRENT_STATUS.md)与[当前用户动作](NEXT_EXECUTION.md#active-frontier)。执行以用户最新指令、[开发治理](../../DEVELOPMENT.md)、[仓库入口](../../AGENTS.md)与[操作参考](WORKING_PROTOCOL.md)为准。历史分工、模型额度和阶段勾选不启动新任务，也不授权重发已结请求。
+
+**历史来源。** 冻结前的 Git 基线为 `2541a96b6`，当时已完成普通 12 工具静态化、检查点热文件缩减、MCP 正文去重与 ACP 原生会话授权透传。下文退场源码路径及旧行号均按该提交追溯。原始方案和当时的执行约定保存在 `0e690dcb6:docs/development-plan/GLX_V2_EXECUTABLE_PLAN.md`。
 
 ---
 
 ### 原位再编辑补充决定
 
-2026-12-23 用户确认编辑与编排两个视角。设计经 Codex 与 Antigravity 交叉复核后启动。以下四阶段独立于第七章的历史实施记录，按阶段复核通过再前进。
+2026-12-23 用户确认编辑与编排两个视角。以下四项保留当时经 Codex 与 Antigravity 交叉复核的设计范围，独立于第七章的历史实施记录。各项已验证范围见[当前状态](CURRENT_STATUS.md)。
 
 1. 预览与写回使用同一份未存原件。保持放置身份与运行现场，补全画布首拖、原位改字、撤销保存和冷开。点击图片、强调、完成后跳转要能由界面或源码反复修改并带到断网读者。仅明确的跨放置出口存工程关系。原件保有程序和动画。
 2. 日常工作台整合文件、画布、图层、页带、原位工具和 AI。默认引用跟随全作、页和对象，允许多次引用与调整。上下文选择不缩小授权范围，明确锁定的悬浮卡才限制当次改写。
@@ -24,12 +22,12 @@
 ## 一、已冻结的产品与架构硬原则（不再重开方向辩论）
 
 1. **内外分离（零 AI 负担 × 商业保护）**：工作台内部受控工作区采用干净标准文件，AI 与编辑器零私有格式负担；外部存盘 `.glx v2` 与导出的读者 HTML 由软件在打包/导出边界自动施加保护，AI 全程无感知。
-2. **彻底告别旧 `course-v10/v11` 历史兼容包袱**：当前无真实外部用户，不承担长期双轨兼容责任，允许彻底更换旧容器、旧私有组件体系与 4 代缝合 UI。
+2. **工程格式统一为 GLX v2。** 旧 `course-v10/v11` 容器、私有组件体系和播放器已移除，不承担旧工程的长期双轨读写。
 3. **放弃私有积木体系，主攻“标准 HTML → 可视化直编映射”**：单个页面内部全面拥抱标准 HTML / CSS / JS 与开放生态，将研发投入聚焦于高覆盖、确定性、可逆的人类直接编辑映射。
 4. **彻底废除持久 DOM 覆盖回放脚本**：终止所有新增 `domTextOverrides` / 35 KB 回放贴纸写入；通过确定性源码写回、轻量标准创作原则与按需 AI 一次性整理源码解决编辑问题。
 5. **完整保留画布级与页面级一等能力**：自由画布、多原件组合/共享原件与独立副本、跨文件数据联动、页面管理、目录管理、空间镜头统一进同一工作台。已有页面命名状态兼容，新增页内变化按原程序和真实动作处理。
-6. **保留 Office 高精度定点编辑、Univer 无头计算与 LangGraph 工作流编排**：不动坏现有工作流编排（后续专项统一完善），并将工作流中的旧 `course-v10` 消费者平稳迁至新工程模型。
-7. **不限制强模型表达力，不建私有创作协议**：沿用现有 [ExecutionEngine.ts](../../src/main/workbench/execution/ExecutionEngine.ts#L123) 轻量创作建议，禁止发明 `data-gl-*` 私有标记、强制拆块或常规自动返工。
+6. **保留 Office 高精度定点编辑、Univer 无头计算与 LangGraph 工作流编排。** 工作流中的工程读写已迁至 GLX v2 与 `project.edit`。
+7. **不限制强模型表达力，不建私有创作协议**：沿用现有 [ExecutionEngine.ts](../../src/main/workbench/execution/ExecutionEngine.ts) 轻量创作建议，禁止发明 `data-gl-*` 私有标记、强制拆块或常规自动返工。
 8. **按具体操作划分 L1 / L2 / L3，绝不重建庞大 AST 逆向引擎**：软件沉淀通用、可复用的标准映射，遇到复杂动态程序按需交由 AI 整理源码，不追求任意野 HTML 的 100% 逆向覆盖。
 9. **首期 `.glx v2` 授权策略（用户已拍板）**：默认免密应用封装槽 + 可选作者口令保护槽；首期不建账号系统与云端 DRM 平台。
 10. **“模型再强十倍”价值边界**：创意设计、技术选型、复杂编码与源码整理交给 AI；即时可逆的人类高频直编、多原件跨文件联动事务、统一当前稿与人机三方合并、高精度 Office 引擎、商业级封装交付由软件确定性承担。
@@ -38,7 +36,7 @@
 
 ## 二、总体架构与六层职责边界
 
-> **拆除旧壳实证**：解压最新 `docs/creative-production/works/light-boundary/production/票房联动/星河剧场 · 票房联动.glx` 证实，旧 `project.json` 总计 1,991,750 B，其中仅 `source-guoling.web`（963,035 B）与 `source-guoling.html-program`（963,053 B）两份软件自身运行时定义就占 **96.7%**，真实页面实例仅 31,515 B，且所有 Office 原件被剥掉文件名存为 `resources/sha256/` 哈希。新容器彻底清除软件源码冗余与虚拟文件翻译层。
+> **旧格式样件。** 迁移前对 `docs/creative-production/works/light-boundary/production/票房联动/星河剧场 · 票房联动.glx` 的测量显示，旧 `project.json` 总计 1,991,750 B，其中 `source-guoling.web`（963,035 B）与 `source-guoling.html-program`（963,053 B）两份软件运行时定义占 **96.7%**，页面实例为 31,515 B，Office 原件按哈希存于 `resources/sha256/`。v2 工程只保存作品所需内容、原件与工程关系。
 
 ```text
           人类自由画布 / 页面直编操作              内置 Agent / 受管外接 Agent / 工作流
@@ -105,11 +103,11 @@
 - 同一 `.glx` 路径由主进程唯一 `DocumentSession` 持有，多窗口共享该会话；区分可重建缓存、未保存稿、未决保存与可清理残留。
 - **全盘明文残留核查清单（不漏路径、不误用 Windows 权限）**：
   - 受控工作目录位于当前 OS 用户私有 `userData` 会话目录下，正常关闭立即擦除，启动扫描孤儿残留自动清理（**注：Windows 下 Node `0700` 不提供真实 ACL 隔离，按 Windows 用户目录隔离 + 加密落盘策略落实**）；
-  - 针对受保护 `.glx` 的持久化辅助路径必须一并核查并按文档 DEK 加密或限域隔离：`documentJournal`、`DocumentInputRecovery`、[executionRunCheckpoint.ts](../../src/main/workbench/execution/executionRunCheckpoint.ts#L102)、[ChangeReviewStore.ts](../../src/main/workbench/review/ChangeReviewStore.ts#L49)。
+  - 针对受保护 `.glx` 的持久化辅助路径必须一并核查并按文档 DEK 加密或限域隔离：`documentJournal`、`DocumentInputRecovery`、[executionRunCheckpoint.ts](../../src/main/workbench/execution/executionRunCheckpoint.ts)、[ChangeReviewStore.ts](../../src/main/workbench/review/ChangeReviewStore.ts)。
 
 ### 3.3 大媒体全链路去整包拷贝改造
 
-针对本地已核实的 3 处整包内存瓶颈（[AttachmentService.ts](../../src/main/workbench/attachments/AttachmentService.ts#L171-L204) 的 `Buffer.concat + Buffer.from`、`DocumentResources` 整块 `Uint8Array`、[DocumentSession.ts](../../src/core/documents/DocumentSession.ts#L711) 整包 `driver.serialize`、[buildHtml.ts](../../src/renderer/export/componentPlatform/buildHtml.ts#L118) 整包资源编码）：
+切换前的导入、文档保存和导出曾多次整包复制。旧导出实现见 Git 提交 `2541a96b6` 的 `src/renderer/export/componentPlatform/buildHtml.ts#L118`。现行路径见[附件导入](../../src/main/workbench/attachments/AttachmentService.ts)、[文档保存](../../src/core/documents/DocumentSession.ts)、[媒体读取](../../src/main/workbench/media/GlxMediaRangeProtocol.ts)与[读者媒体交付](../../src/core/delivery/media.ts)。对照[真实视频实测](GLX_V2_MEDIA_EVIDENCE.md)区分流式读取、分块复用和实际写盘量。
 - **统一句柄抽象**：大媒体在文档模型、撤销栈、IPC 间只传递不可变句柄 `MediaBlobRef { digest, size, mime, chunkSize: 65536, storageRef }`，严禁将大二进制驻留内存状态树或跨 IPC 拷贝。
 - **全链路**：
   1. **导入**：64 KiB 流式读取 + 流式哈希 + 流式分块落盘；
@@ -126,7 +124,7 @@
 
 ### 3.4 复合工程按需交付编译器与防扒读者 HTML
 
-针对 [delivery.ts](../../src/renderer/export/componentPlatform/delivery.ts#L79-L187) 证实的旧播放器依赖：
+旧播放器依赖见 Git 提交 `2541a96b6` 的 `src/renderer/export/componentPlatform/delivery.ts#L79-L187`。v2 由[交付编译器](../../src/core/delivery/index.ts)按作品需要装配。
 - **单页普通 HTML**：零额外运行壳，直接经 `esbuild` 安全档输出。
 - **复合 `.glx` 工程**：新增极简**按需交付编译器**，根据 `.guoling/{deck,canvas,bindings}.json` 仅按实际用到的能力生成标准 Web 运行逻辑——页面顺序与固定跳转、画布块布局与共享原件视图、空间镜头与已有页面状态、放置出口、Excel 开放数据与预计算试算、媒体与 `.vtt` 字幕——彻底接替旧播放器，不强行塞入未使用的运行时代码。
 - **`esbuild` 安全防扒策略**：
@@ -139,7 +137,7 @@
 
 ### 4.1 固定核心工具 + 空白新建跃迁机制（消除循环依赖）
 
-- **常驻普通核心**：保持 [ordinaryTools.ts](../../src/core/tools/ordinaryTools.ts) 的 12 项静态核心工具（清理残留 `course-v10`、`Flow`、`surfaceId` 尾巴，支持 `file.write(mode="create")` 创建标准空 `.glx` 工程与 `.xlsx`/`.docx`/`.pptx` 原件）。
+- **常驻普通核心。** [ordinaryTools.ts](../../src/core/tools/ordinaryTools.ts) 定义 12 项静态核心工具。`file.write(mode="create")` 支持创建标准空 `.glx` 工程与 `.xlsx`、`.docx`、`.pptx` 原件。
 - **按真实授权对象固定挂载专业子集（绝不按聊天关键词分诊，绝不复活 `additional_tools`）**：
   - 打开复合 `.glx` 工程 → 固定挂载 `project.edit`（1 项）；
   - 存在已授权 Office 草稿 / 选区卡 / 含 Office 原件的工程 → 固定挂载 `office.inspect` + `office.edit`（2 项）。
@@ -150,23 +148,23 @@
 ### 4.2 AI 操作 `.guoling/` 工程关系：`project.edit` 协议与五条硬约束
 
 - **读**：会话上下文注入精简工程摘要（页表、当前页区块边界与尺寸、选区、镜头）；按需复用 `file.read(source="project", section="deck|canvas|bindings")`，不新增读工具。
-- **写**：单一原子批量工具 `project.edit`（接收 `expectedRevision` + `operations[]`），严格限定 5 类结构动词：
+- **写。** 单一原子批量工具 `project.edit` 需要 `operationId`、`expectedRevision` 与 `operations[]`。下列五类是冻结时的结构操作。现行[输入定义](../../src/core/v2/projectEdit.ts)还包含放置出口 `outlet.set`、路线 `route.set`、工作簿公开范围 `workbook.publish` 等操作。
   - `page`（`add / move / duplicate / remove / update`）
   - `block`（`place / move / resize / group / ungroup / duplicate / remove`）
   - `camera`（`add / update / remove`）
   - `state`（`add / update / remove`）
   - `binding`（`link / unlink / update`）
 - **五条硬约束**：
-  1. **替换旧同名定义**：清除 [ProjectFileTools.ts](../../src/core/tools/ProjectFileTools.ts#L19) 中旧版文本型 `project.edit`，避免命名冲突；
-  2. **真原子事务 + 幂等 + 并发保护**：基于 [DocumentSession.ts](../../src/core/documents/DocumentSession.ts#L343-L379) 串行提交与版本校验，整批全成或全回滚（**严禁部分成功**）、重试按 `operationId` 幂等返回原结果、不冲突并发放行、同目标并发报冲突、**源码提取 + 工程关系修改合并为一次可撤销操作**；
+  1. **统一工具定义。** [ProjectFileTools.ts](../../src/core/tools/ProjectFileTools.ts) 只挂载面向已授权 GLX v2 工程的结构编辑工具，旧同名文本工具已退场。
+  2. **真原子事务 + 幂等 + 并发保护**：基于 [DocumentSession.ts](../../src/core/documents/DocumentSession.ts) 串行提交与版本校验，整批全成或全回滚（**严禁部分成功**）、重试按 `operationId` 幂等返回原结果、不冲突并发放行、同目标并发报冲突、**源码提取 + 工程关系修改合并为一次可撤销操作**；
   3. **明确 `shared: true` 语义**：默认共享同一原件（源码/数据同步），各自保留独立 `frame` 几何与独立临时运行状态；跨实例同步运行状态须显式走数据绑定或标准 Web 逻辑；
   4. **自由 HTML 按需提取**：首稿绝不强迫 AI 预先拆块；当用户要求复用普通 HTML 中的某块内容（如第 8 页压力实验）时，由 AI 按需将其提取为独立标准 HTML/JS 模块，并在同一原子事务中建立原页与目标页的共享引用；
   5. **空间感知与防膨胀**：操作前提供目标页尺寸与现有块边界，事务回执如实报告越界/重叠（由 AI 决定重排、缩尺或用状态切换，不粗暴禁止合理叠加）；**严禁向 `project.edit` 塞入网页内部样式、公式、动画与交互状态机**，持续核算 Schema 字节数、首轮成功率与总调用数。
 
 ### 4.3 Office 高精度定点编辑接入
 
-- **读与存统一**：`file.read` 读 Office 原件（解除 [AgentFileService.ts](../../src/main/workbench/execution/AgentFileService.ts#L889-L900) 写死的 `writable: false`，按真实权限返回）；`file.save` 统一保存当前 Office 草稿与另存副本。
-- **定点修改双工具**：按 4.1 规则挂载强类型精简 `office.inspect`（`trial` 试算、`find` 跨表查找、`preview` 印样、`packagePart` 读取）+ `office.edit`（合并常规局部编辑、深度对象/XML 部件编辑与新建），直连既有高精度 Office 引擎与单事务跨文件联动，并将 [ExecutionEngine.ts](../../src/main/workbench/execution/ExecutionEngine.ts#L5194-L5209) 的 Office 变更审查脱离 `active.professional` 依赖。
+- **读与存统一。** [AgentFileService.ts](../../src/main/workbench/execution/AgentFileService.ts) 按真实权限返回 Office 原件的可写范围。`file.read` 读取原件，`file.save` 保存当前 Office 草稿或另存副本。
+- **定点修改双工具**：按 4.1 规则挂载强类型精简 `office.inspect`（`trial` 试算、`find` 跨表查找、`preview` 印样、`packagePart` 读取）+ `office.edit`（合并常规局部编辑、深度对象/XML 部件编辑与新建），直连既有高精度 Office 引擎与单事务跨文件联动。[ExecutionEngine.ts](../../src/main/workbench/execution/ExecutionEngine.ts) 的 Office 变更审查已解除对 `active.professional` 的依赖。
 
 ### 4.4 外接原生 Agent 与人类未存稿同稿协同（Stage 1 落地）
 
@@ -176,13 +174,13 @@
 
 ### 4.5 跨轮图片折叠与 Prompt Cache 根治
 
-- **实证病因**：[ResponsesTurn.ts](../../src/main/workbench/execution/ResponsesTurn.ts#L80) 轮末调用 [ExecutionModelImageProjection.ts](../../src/main/workbench/execution/ExecutionModelImageProjection.ts#L27-L45) 的 `observationWindow(messages)` 回头篡改了已发送的历史图片消息，破坏后续轮次前缀。
-- **最小修复**：
+- **历史问题。** 切换前，`ResponsesTurn.ts` 在轮末调用 `observationWindow(messages)`，改动已发送的历史图片消息，破坏后续轮次前缀。现行实现见[回合管理](../../src/main/workbench/execution/ResponsesTurn.ts)与[图片投影](../../src/main/workbench/execution/ExecutionModelImageProjection.ts)。
+- **修复原则**
   1. 首次发图前完成必要性筛选、分辨率与裁剪控制；
   2. 移除 `rememberResponsesTurn` 对已发 `messages` 的原地改写，保持已发历史不可变，仅保留 `latest` 画面指纹；
   3. `extendResponsesTurn` 仅对新追加 `suffix` 做重复截图去重；
-  4. 逼近 [ExecutionEngine.ts](../../src/main/workbench/execution/ExecutionEngine.ts#L4457-L4469) 上下文或传输预算上限时，一次性集中压缩并建立新的稳定前缀；旧原图继续按 `file.read(source="history")` 按需回读；
-  5. 同步检查并更新 `tests/integration/publishedViewActions20261017.test.ts` 等依赖旧逐轮删图预期的断言；Built-in Responses 与受管 ACP 分开核验，**必须以真实 API 回报的 `cached_tokens`、非缓存输入、总上下文与真实费用为准，禁止把本地共同前缀比例直接当成省钱结论**。
+  4. 逼近 [ExecutionEngine.ts](../../src/main/workbench/execution/ExecutionEngine.ts) 上下文或传输预算上限时，一次性集中压缩并建立新的稳定前缀；旧原图继续按 `file.read(source="history")` 按需回读；
+  5. 当时的旧断言见 Git 基线中的 `tests/integration/publishedViewActions20261017.test.ts`。内置 Responses 与受管 ACP 分开核验，按实际回报记录 `cached_tokens`、非缓存输入与总上下文。没有金额回报时，不从共同前缀比例推算费用。
 
 ---
 
@@ -200,18 +198,22 @@
 
 ### 5.2 分域实施边界（Phase 1 必做 vs 明确延后）
 
-| 领域 | Phase 1 必做 | 明确延后 / 不做 |
+下表记录冻结时的一期范围。已切换的实现以当前源码为入口，退场路径按 Git 提交 `2541a96b6` 追溯。
+
+| 领域 | 一期范围与迁移结果 | 当时延后或不做 |
 | --- | --- | --- |
-| **Excel 联动与试算** | Excel 单一规则源；复用 [xlsxHeadlessCalculation.ts](../../src/main/workbench/office/xlsxHeadlessCalculation.ts)（Univer）+ [workbookRuntime.ts](../../src/shared/workbench/workbookRuntime.ts) 预计算查表（单整数参→按需少量联合预计算）；完整迁出 [embeddedWorkbook.ts](../../src/core/course/embeddedWorkbook.ts#L483-L529) 与 [embeddedOffice.ts](../../src/core/course/embeddedOffice.ts#L379-L424) 单事务联动链（行列位移追踪、Word 优先刷新后联合刷新 PPT、冲突保护与单步撤销）。 | **首期不自研轻量 Excel 公式求值器**；大范围连续多参数待真实场景再评估。 |
+| **Excel 联动与试算** | Excel 保留规则源。[Univer 计算](../../src/main/workbench/office/xlsxHeadlessCalculation.ts)与[读者试算](../../src/core/delivery/workbook.ts)负责计算和预计算查表。[跨原件联动](../../src/core/v2/guolingLinkage.ts)保留行列位移追踪、Word 与 PPT 联合刷新、冲突保护与单步撤销。旧实现为 `src/shared/workbench/workbookRuntime.ts`、`src/core/course/embeddedWorkbook.ts#L483-L529` 与 `src/core/course/embeddedOffice.ts#L379-L424`。 | 首期不自研轻量 Excel 公式求值器，大范围连续多参数待真实场景再评估。 |
 | **LaTeX 数学公式** | 单一事实源仅存纯 LaTeX（`.md` 存 `$...$`/`$$...$$`，编辑态 `.html` 只存纯 LaTeX 不存双份预渲染 DOM）；编辑态 `katex` 0.18.7 渲染，读者导出时预渲染；撤除 [math.ts](../../src/shared/document/math.ts) 13 构型硬拦截，接通 [LatexFormulaAuthoringEditor.tsx](../../src/renderer/ui/LatexFormulaAuthoringEditor.tsx)。 | Word `.docx` 双向 OMML 转换。 |
-| **长文排版** | 富排版/图文浮排/分栏归 HTML；Markdown 保持纯净标准 `.md`；Word 保持真 `.docx`；退场 [FlowWorkspace.tsx](../../src/renderer/ui/FlowWorkspace.tsx)；打印走 `@media print` / Chromium Print-to-PDF。 | Markdown 私有绕排语法；InDesign/Paged.js 级印刷分页引擎。 |
+| **长文排版** | 富排版/图文浮排/分栏归 HTML；Markdown 保持纯净标准 `.md`；Word 保持真 `.docx`；旧 `src/renderer/ui/FlowWorkspace.tsx` 已退场；打印走 `@media print` / Chromium Print-to-PDF。 | Markdown 私有绕排语法；InDesign/Paged.js 级印刷分页引擎。 |
 | **音视频与设计画布** | 复用提交 `3509b4313` 音视频原件与片段基础，将 [storyboardStorage.ts](../../src/renderer/workbench/studio/storyboardStorage.ts) 与 [designStorage.ts](../../src/renderer/workbench/studio/designStorage.ts) 从 IndexedDB 迁入受控工作区标准文件（媒体句柄 + `.vtt` 字幕 / `.svg`）；提供单片段轻量裁剪与 `.vtt` 对轴。 | 多轨 NLE 剪辑、多音轨混音/闪避包络、缩放波形轨与复杂硬件转码管线。 |
-| **工作流编排** | 保留 `WorkflowStudio`、[LangGraphWorkflowHost.ts](../../src/main/workbench/execution/LangGraphWorkflowHost.ts) 与 `RunStoreCheckpointSaver.ts` 调度恢复骨架；将 [WorkflowIntent.ts](../../src/core/tools/WorkflowIntent.ts#L104-L124) 与 [creationWorkflow.ts](../../src/main/workbench/execution/creationWorkflow.ts#L315) 中创建 `course-v10`、调用 `project.apply` 与 `CourseV10Driver` 的消费者迁到新 `.glx v2` 与 `project.edit`。 | 不在本次重构中重做全新工作流产品形态（另立后续专项完善）。 |
-| **统一工作台 UI** | 收拢 [WorkspaceStart.tsx](../../src/renderer/lessonWorkspace/view/WorkspaceStart.tsx) / [OfficeCreateMenu.tsx](../../src/renderer/lessonWorkspace/view/OfficeCreateMenu.tsx) 14 入口为 **3 入口**（自然语言创作 / 打开作品 / 导入原件与资料）；清除 [TopToolbar.tsx](../../src/renderer/ui/TopToolbar.tsx)“课件 / 教学材料库 / Flow / 三表面”旧术语；重构 [CourseExportSettingsDialog.tsx](../../src/renderer/app/CourseExportSettingsDialog.tsx) 为清晰 **3 交付出口**（读者防扒包 / 普通或口令 `.glx` / 纯原件）。 | — |
+| **工作流编排** | 保留 `WorkflowStudio`、[LangGraphWorkflowHost.ts](../../src/main/workbench/execution/LangGraphWorkflowHost.ts) 与 `RunStoreCheckpointSaver.ts` 调度恢复骨架；[WorkflowIntent.ts](../../src/core/tools/WorkflowIntent.ts) 与 [creationWorkflow.ts](../../src/main/workbench/execution/creationWorkflow.ts) 已迁至 `.glx v2` 和 `project.edit`，旧 `course-v10`、`project.apply` 和 `CourseV10Driver` 调用已退出。 | 不在本次重构中重做全新工作流产品形态（另立后续专项完善）。 |
+| **统一工作台 UI** | [WorkspaceStart.tsx](../../src/renderer/lessonWorkspace/view/WorkspaceStart.tsx) 与 [OfficeCreateMenu.tsx](../../src/renderer/lessonWorkspace/view/OfficeCreateMenu.tsx) 的原 14 个入口收拢为自然语言创作、打开作品、导入原件与资料。[交付界面](../../src/renderer/glx/GlxDeliveryDialog.tsx)区分读者包、普通或口令 `.glx` 与纯原件。旧入口为 `src/renderer/ui/TopToolbar.tsx` 与 `src/renderer/app/CourseExportSettingsDialog.tsx`。 | — |
 
 ---
 
 ## 六、精确摘核、改造与退场源码清单（按能力而非按目录名）
+
+以下为切换前的依赖快照，源码位置按 Git 提交 `2541a96b6` 查阅。迁移后的入口和已移除范围见[旧栈退场清单](GLX_V2_CUTOVER.md)。退役测试与缺少等价验证的行为见[测试迁移清单](GLX_V2_TEST_MIGRATION.md)。
 
 | 能力群 | 已核实关键源码路径 | 处置动作 | 退出 / 验收标准 |
 | --- | --- | --- | --- |
@@ -228,7 +230,7 @@
 
 ## 七、可执行分阶段实施清单（Stage 0A → Stage 4）
 
-> **推进纪律**：每完成一项打勾并保留可复现离线/桌面实证；**Stage 0A 未全部通关前，不得铺开 Stage 1–3 大面积容器与 UI 改造**。
+> **历史实施记录。** 2026 年 12 月 22 日的 Stage 0 使用本地作品与确定性验证，未新增模型费用。后续小额实测仅获当批既有订阅范围内的授权。勾选记录当时的完成情况，测量值与源码位置对应各阶段版本。
 
 ### Stage 0A · 五项核心产品假设快验（零模型费用、不搞大搬家）
 
@@ -242,7 +244,7 @@
   - 组一（已有独立原件）：完整执行调序（第 8 页→第 5 页）、共享引用到第 12 页（含空间重叠提示与布局调整）、新增聚焦镜头、错误整批回滚、幂等重试、一次撤销、冷开；
   - 组二（自由普通 HTML 原稿，零预设标记与区块 ID）：按需提取局部压力实验为独立标准模块，并在一次原子事务中建立双页共享引用，原页与新页均正常运行且可一次撤销。
 
-**Stage 0A 退出门禁**：0A-1 至 0A-5 全部有真实可复现运行/实点证据，确认无致命假设证伪后转入 0B。
+**Stage 0A 结果。** 0A-1 至 0A-5 留有原型运行与实点证据，据此转入 0B。原型范围与后续正式入口的结果分别记录。
 
 ### Stage 0B · 确定性底层摘核与执行层修复（可多线并行）
 
@@ -258,7 +260,7 @@
 - [x] **1-3 · 工程关系与跨原件联动落地**：落地 `.guoling/{manifest,deck,canvas,bindings}.json`、`project.edit` 正式版（清除旧同名 `ProjectFileTools.ts:19`）、Office 跨原件联动事务（含改造 `workspaceLinks*` 经授权工程接口读取）。（实证：`src/core/v2/{guolingProject,projectPaths,projectDirectory,projectEdit,guolingLinkage,guolingLinkageTargets}.ts`、`ProjectFileTools.ts` 正式 `project.edit` Schema **8,622 B**、`ExecutionEngine.ts` 授权 GLX v2 固定挂载且纯网页维持 12 工具；`1cProjectEditAndLinkage.test.ts` **6/6 passed**、`workspaceEmbeddedReferences.test.ts` **4/4 passed**、`projectFilesSpacesRoundTrip.test.ts` 已校准 **4/4 passed**）
 - [x] **1-4 · 外接原生 Agent 同稿工作副本**：实现受管外部 Agent 读取含未存手改的标准工作副本、禁止绕过 `.guoling/`、修改回流按基稿三方合并。（实证：`src/main/workbench/external/GlxWorkingCopyBridge.ts`、`ExternalMcpService.ts`、`AcpPageContext.ts`；`1dExternalAgentWorkingCopyMerge.test.ts` **8/8 passed**，含未存手改完整物化、`.guoling/`/`.GUOLING/` 大小写与硬链接拒收、冲突保留双方与撤权清理）
 - [x] **1-5 · 按需交付编译器与 `esbuild` 安全防扒导出**：实现复合工程读者包基础交付编译（画布块、共享原件、Excel 预计算试算）与默认安全档 / 可选增强档无头自检。（实证：`src/core/delivery/{index,html,workbook}.ts` 零 `mangleProps`、零 `domTextOverrides`、零旧播放器依赖；`1fHostWiringAndChromeCheck.test.ts` **2/2 passed (1.4s)** 含真实 Headless Chrome 安全档/增强档/水印/防复制/交互点击验收，且增强档自检失败自动回退安全档）
-- [x] **1-6 · 基准 1 验收 + 初期小额模型顺手度验证**：通关 **基准 1（《票房联动》+ 开放日有限参数试算）**；按用户 2026-12-22 已授小额模型权限直接执行少量真实模型调用（无需停顿请示），早验 `project.edit` 与 `office.edit` 的实际首轮准确率与上下文开销，通过后直接转入 Stage 2。后续已在桌面真实会话[调用两种正式工具并保存复核](GLX_V2_INTEGRATION.md#真实模型调用与桌面工具)。原模块实证（`1eDeliveryCompilerAndBenchmark1.test.ts` **8/8 passed** 真实四原件复制临时目录实测 Excel `135→160 / 10,800→12,800` → Word/PPT/HTML 同步刷新、独立副本保持 `10,800`、单步撤销恢复各自初值、开放日参数 `1/2/3→40/69/98`；本地订阅 `codex exec --skip-git-repo-check -s read-only` 1 轮核验（14s）：`project.edit` 8,622 B 与 `office.edit` 1,550 B 首轮均 **100% 合法通过真实 Zod** 且 `project.edit` 直接应用至 `ProjectEditSession`（`revision: 1`, `["p3","p1","p2"]`）；真实回报用量：`input_tokens: 24,560`, `cached_input_tokens: 11,392`, `cache_write_input_tokens: 0`, `output_tokens: 292`, `reasoning_output_tokens: 8`）
+- [x] **1-6 · 基准 1 验收 + 初期小额模型顺手度验证**：通关 **基准 1（《票房联动》+ 开放日有限参数试算）**；2026 年 12 月 22 日的小额实测记录了 `project.edit` 与 `office.edit` 的首轮准确率与上下文开销。后续已在桌面真实会话[调用两种正式工具并保存复核](GLX_V2_INTEGRATION.md#真实模型调用与桌面工具)。原模块实证（`1eDeliveryCompilerAndBenchmark1.test.ts` **8/8 passed** 真实四原件复制临时目录实测 Excel `135→160 / 10,800→12,800` → Word/PPT/HTML 同步刷新、独立副本保持 `10,800`、单步撤销恢复各自初值、开放日参数 `1/2/3→40/69/98`；本地订阅 `codex exec --skip-git-repo-check -s read-only` 1 轮核验（14s）：`project.edit` 8,622 B 与 `office.edit` 1,550 B 首轮均 **100% 合法通过真实 Zod** 且 `project.edit` 直接应用至 `ProjectEditSession`（`revision: 1`, `["p3","p1","p2"]`）；真实回报用量：`input_tokens: 24,560`, `cached_input_tokens: 11,392`, `cache_write_input_tokens: 0`, `output_tokens: 292`, `reasoning_output_tokens: 8`）
 
 ### Stage 2 · 页面级能力 + HTML 直编映射收口 + 富媒体与工作流迁移
 
@@ -297,6 +299,6 @@
 
 ## 九、全程必须盯死的 3 个核心成败假设（防漂移自检）
 
-1. **可视化直编能否在“零持久回放 + 零庞大 AST 解析树”下真正不降级？** → 靠 **Stage 0A 五项原型**最先证伪或证实。
-2. **内置 Agent 效率能否在续改中真正追平原生 Codex？** → 除修复跨轮图片前缀与精简工具外，须在 Stage 1 小额实测与 Stage 4 三方对照中盯紧总调用笔数与真实 `cached_tokens` / 非缓存输入，不以离线前缀比例自嗨。
-3. **跨原件联动与工作流迁移是否出现隐蔽回归？** → 坚持平移核心事务算法、保留既有行为回归用例、工作流全链路跑通后再执行 Stage 4 硬切口删除。
+1. **可视化直编如何避免持久回放和全面逆向解析？** Stage 0A 五项原型检验了单项操作。[正式作品实测](GLX_V2_INTEGRATION.md#作品实测范围)另列来源定位覆盖率与未逐项点验的范围。
+2. **内置 Agent 在续改中能否追平原生 Codex？** [G27 对照](GLX_V2_G27.md)保留实际交付、耗时、调用和用量。缓存前缀稳定性本身不能证明整件省工。
+3. **跨原件联动与工作流迁移是否保住原有行为？** [集成验收](GLX_V2_INTEGRATION.md)记录迁移后的正式路径，[测试迁移清单](GLX_V2_TEST_MIGRATION.md)另列缺少等价验证的行为。

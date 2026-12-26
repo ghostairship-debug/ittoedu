@@ -50,7 +50,7 @@ Legacy 删除只能以现有[唯一消费者台账](../inventories/legacy-consum
 
 ## S1 已签署的增量行为
 
-Owner 的 2026-09-06 整体验收见 [S1 记录](../acceptance/S1-authoring.md)。以下只晋升 1.2–1.3；1.4 工具与 1.5 材料另见下方 S2 晋升。
+Owner 的 2026-09-06 整体验收见 S1 记录（历史 `7f075574b:docs/development-plan/acceptance/S1-authoring.md`）。以下只晋升 1.2–1.3；1.4 工具与 1.5 材料另见下方 S2 晋升。
 
 | ID | 当前必须保留的行为 | 最低有效证据 | 禁止的降级方式 |
 | --- | --- | --- | --- |
@@ -61,7 +61,7 @@ Owner 的 2026-09-06 整体验收见 [S1 记录](../acceptance/S1-authoring.md)�
 
 ## S2 已签署的增量行为
 
-Owner 于2026-09-06接受当前1.4–1.5范围，见[S2记录](../acceptance/S2-tools-and-materials.md)。PPTX真实样本仍有67次复杂内容遗漏；签署不扩大支持范围，不声称逐项人工测试全绿。下列证据在相关实现、依赖、fixture、验证定义或关键环境变化时才失效。
+Owner 于2026-09-06接受当前1.4–1.5范围，见S2记录（历史 `7f075574b:docs/development-plan/acceptance/S2-tools-and-materials.md`）。PPTX真实样本仍有67次复杂内容遗漏；签署不扩大支持范围，不声称逐项人工测试全绿。下列证据在相关实现、依赖、fixture、验证定义或关键环境变化时才失效。
 
 | ID | 当前必须保留的行为 | 最低有效证据 | 禁止的降级方式 |
 | --- | --- | --- | --- |

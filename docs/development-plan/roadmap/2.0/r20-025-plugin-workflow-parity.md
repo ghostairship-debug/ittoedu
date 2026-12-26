@@ -42,12 +42,12 @@
 
 ## 开始前与阅读入口
 
-核对[产品方案第3/8节](../../../archive/README.md#历史原文)、[开发计划第6节](../../AI_ASSISTANT_DELIVERY_PLAN.md)、[对标评估T01–T12](../../AI_ASSISTANT_VSCODE_BENCHMARK_ASSESSMENT.md)、[工作协议](../../WORKING_PROTOCOL.md)与[共同实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)。088/103/1.9和020–022未失效的实际证据先复用。
+核对[产品方案第3/8节](../../../archive/README.md#历史原文)、开发计划第6节（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）、对标评估T01–T12（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_VSCODE_BENCHMARK_ASSESSMENT.md`）、[工作协议](../../WORKING_PROTOCOL.md)与[共同实施合同](../1.8/IMPLEMENTATION_CONTRACT.md)。088/103/1.9和020–022未失效的实际证据先复用。
 
-- [adapter.ts](../../../../src/main/localAgent/adapter.ts)、[process.ts](../../../../src/main/localAgent/process.ts)、[profile.ts](../../../../src/main/localAgent/profile.ts)：有效配置、工作目录/环境与产品Skill组合。
-- [codexAppServer.ts](../../../../src/main/localAgent/codexAppServer.ts)、[claudeProcessTransport.ts](../../../../src/main/localAgent/claudeProcessTransport.ts)、[openCodeAcp.ts](../../../../src/main/localAgent/openCodeAcp.ts)：原生能力与授权/工具/子任务事件。
-- [harness.ts](../../../../src/main/localAgent/harness.ts)、[CourseChatPanel.tsx](../../../../src/renderer/ui/chat/CourseChatPanel.tsx)：GUI请求/回答、连续任务与真实结果。
-- [generationSnapshot.ts](../../../../src/renderer/authoring/generation/generationSnapshot.ts)、[courseAgentSkills.ts](../../../../src/shared/courseAgentSkills.ts)：当前工程观察与实际加载方法。
+- `071149e20:src/main/localAgent/adapter.ts`、`071149e20:src/main/localAgent/process.ts`、`071149e20:src/main/localAgent/profile.ts`：有效配置、工作目录/环境与产品Skill组合。
+- `071149e20:src/main/localAgent/codexAppServer.ts`、`071149e20:src/main/localAgent/claudeProcessTransport.ts`、`071149e20:src/main/localAgent/openCodeAcp.ts`：原生能力与授权/工具/子任务事件。
+- `071149e20:src/main/localAgent/harness.ts`、`071149e20:src/renderer/ui/chat/CourseChatPanel.tsx`：GUI请求/回答、连续任务与真实结果。
+- `7f075574b:src/renderer/authoring/generation/generationSnapshot.ts`、[courseAgentSkills.ts](../../../../src/shared/courseAgentSkills.ts)：当前工程观察与实际加载方法。
 
 ## 允许写域与旧路径退出
 
@@ -55,7 +55,7 @@
 
 ## 执行步骤
 
-1. 按[AI编辑最短路径统一方案](../../../../AI编辑最短路径产品决策报告.md)冻结可比CLI/插件版本、原生已确认模型/强度、实际服务档与有效配置、材料/目标、工作上下文、预算和计时起终点；auto/preview、冷启动/连续会话分开。先列哪些既有外部结果仍有效，仅对配置/能力/工作流变化补真实对照；没有可比历史证据时取得有限新样本，不能假定同模型自然等质。
+1. 按AI编辑最短路径统一方案（历史 `64d97fa2f:AI编辑最短路径产品决策报告.md`）冻结可比CLI/插件版本、原生已确认模型/强度、实际服务档与有效配置、材料/目标、工作上下文、预算和计时起终点；auto/preview、冷启动/连续会话分开。先列哪些既有外部结果仍有效，仅对配置/能力/工作流变化补真实对照；没有可比历史证据时取得有限新样本，不能假定同模型自然等质。
 2. 分开核对能力与成品质量。能力检查实际文件/终端/网络、用户已有工具连接、原生Skills/子任务、问题与授权允许/拒绝/取消、纠正/停止及原生上下文恢复；GUI保留其有效授权，不默默提权。空配置数组或本地对象字段不能证明真实原生能力。
 3. 质量检查使用020的代表性Native、动态机制或整课课例，精确修改与复杂编辑分别比较，不以一类成功代替另一类。采用相同允许范围与必要检查，核对材料准确、知识获得路径、教学推进、视觉/图示可读、实际互动、可编辑、保存重开及导出。查明内置是否因少给材料、方法、工具或修正机会而变差；不要求随机模型产物逐字/逐像素一致。
 4. Codex与Claude实际对应插件的适用工作流保留双方结果；OpenCode使用其原生CLI。GUI不必复制IDE专有Git/worktree/云面板，但不能据此裁剪CLI已配置的工具或MCP连接。当前工程观察的结构/画面/运行优势须有实际输入和结果，不能仅靠文档宣称。
@@ -74,7 +74,7 @@
 
 ## 聚焦验证
 
-准备与证据复用统一遵循[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)。相关产物准备一次后，按发生差异的adapter直接选择目标测试，UI路由变化再补命名E2E；测试模拟不替代真实原生行为和课例质量。下列明确列出当前聊天/源码的三CLI用例组，仅在该组受影响或缺证据时运行；其他主题按实际名称选择，禁止无选择地整文件执行。新增用例先随实现创建，再列入FILE与--grep，零匹配不得通过。
+准备与证据复用统一遵循开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）。相关产物准备一次后，按发生差异的adapter直接选择目标测试，UI路由变化再补命名E2E；测试模拟不替代真实原生行为和课例质量。下列明确列出当前聊天/源码的三CLI用例组，仅在该组受影响或缺证据时运行；其他主题按实际名称选择，禁止无选择地整文件执行。新增用例先随实现创建，再列入FILE与--grep，零匹配不得通过。
 
 ```text
 npx --no-install vitest run tests/unit/codexAppServer.test.ts tests/unit/claudeProcessTransport.test.ts tests/unit/openCodeAcp.test.ts tests/unit/coursewareSkillsContract.test.ts

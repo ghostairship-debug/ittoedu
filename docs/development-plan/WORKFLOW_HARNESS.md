@@ -1,5 +1,7 @@
 # 果铃内置 AI 怎样使用几百个工作流
 
+> **历史设计与实测**　本文记录 12 月 23–25 日的工作流能力。当前默认路径与取舍见[通用创作框架](INTERACTIVE_CREATION_PLAN.md#work)。
+
 2026-12-25 [同等质量与返修成本](benchmarks/workflow-quality-1225.md)覆盖 CSV 互动页、Excel 现稿制表成文、已有 React 工程与单屏回合游戏。逐组保留首稿、返修和独立验收，未完成与缺回执的结果不计入等质节省。
 
 2026-12-25 [专用入口适用范围与交付对照](benchmarks/workflow-benefit-1225.md)记录 Sol 与 Astra 对办公双件、Excel 互动页、缺失组件和单屏回合游戏的选择与实物验收。办公与数据页优先保留，前端和游戏另列画面与交互取舍。
@@ -8,7 +10,7 @@
 
 2026-12-25 更新见[创作工作流 v1.1 交接](benchmarks/workflow-v11.md)。启用库且有候选时，普通聊天可直接制作或复用流程。Studio 新建保留空白画布，六个示例可手选。
 
-面向内容设计、互动前端和持续改编，见[创作 Agent 整合方案](CREATIVE_WORKFLOW_INTEGRATED.md)、[执行任务包](CREATIVE_WORKFLOW_PACKAGES.md)与[联合评审记录](CREATIVE_WORKFLOW_REVIEW.md)。保留[首版论证](CREATIVE_WORKFLOW_PLAN.md)供追溯。独立网页现有交付行为见[同稿交付与定向返修](GLX_V2_G27_C.md)。
+旧创作工作流的论证、整合方案、任务包与联审记录已收进[历史归档](../archive/README.md#docs-1226)。独立网页的当时行为见[同稿交付与定向返修](GLX_V2_G27_C.md)。
 
 2026-12-23 与 Antigravity 联合评审，原设计基于 `36a8f9641`，实施前基线为 `b3224d0bb`。先看[实施结果](#implemented)，其后的原始设计和可行性实验保留当时口径。
 
@@ -200,4 +202,4 @@ python -I $scratchTool run review node --require tsx/cjs docs/development-plan/b
 
 [Agent Skills 规范](https://agentskills.io/specification)在发现阶段保留所有技能的名称与描述。[OpenAI 延迟工具加载](https://developers.openai.com/api/docs/guides/tools-tool-search)也会让模型看到可搜索项或命名空间的描述。[Anthropic 的按需工具搜索](https://www.anthropic.com/research/advanced-tool-use)能减少预载，但主动搜索可能多一次往返。果铃应让编译器掌握内部依赖，减少发现阶段就要交给模型的内容。这些资料用于比较设计，不假设果铃的套餐连接支持某项专有 API。
 
-[ToolRet，ACL Findings 2025](https://aclanthology.org/2025.findings-acl.1258/)讨论检索器与真实调用的差距。[Multi-Field Tool Retrieval](https://aclanthology.org/2026.emnlp-main.2212/)将功能、输入条件和输出分开看。[多工具检索完整性预印本](https://arxiv.org/abs/2610.41905)分别衡量整组命中和搜索代价。这里借用整组指标，论文数字不能移作果铃成绩。产品取舍仍按[开发原则](../../DEVELOPMENT.md)、[执行合同](ARCHITECTURE_CONTRACT.md)及[真实多稿联动记录](GLX_V2_INTEGRATION.md#L64)核对。
+[ToolRet，ACL Findings 2025](https://aclanthology.org/2025.findings-acl.1258/)讨论检索器与真实调用的差距。[Multi-Field Tool Retrieval](https://aclanthology.org/2026.emnlp-main.2212/)将功能、输入条件和输出分开看。[多工具检索完整性预印本](https://arxiv.org/abs/2610.41905)分别衡量整组命中和搜索代价。这里借用整组指标，论文数字不能移作果铃成绩。产品取舍仍按[开发原则](../../DEVELOPMENT.md)、[执行合同](ARCHITECTURE_CONTRACT.md)及[集成验收中的空白创作与同稿交付](GLX_V2_INTEGRATION.md)核对。

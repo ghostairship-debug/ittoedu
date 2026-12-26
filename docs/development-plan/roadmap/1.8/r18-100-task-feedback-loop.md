@@ -12,22 +12,22 @@
 
 2026-09-08调整节点前置与出口：共用反馈开发依赖090合同、095观察和097事务，不等待092/093/094三adapter全部完成。实际纵切必须选择任一家已通过对应真实原生基础门的CLI，不能以模拟adapter或未通过基础门的路径关闭本节点；其余adapter继续在各自Owner推进，103仍汇合三家完整同任务矩阵，不因本节点通过宣称三家反馈全部验收。
 
-2026-09-09核验：同任务continue、真实批次receipt、重复结果保护、20分钟deadline和无进展计数已实现。当前controller在成功或可修复拒绝后仍固定captureNext/continue，main任务主要依赖随后answer进入终态；准备失败的结构化诊断/行为证据仍会丢失。本轮沿[统一方案](../../../../AI编辑最短路径产品决策报告.md)补条件终结、完整预算与错误/回执链，不重建已存在的反馈Owner，也不把源码和局部测试外推为三CLI新能力验收。
+2026-09-09核验：同任务continue、真实批次receipt、重复结果保护、20分钟deadline和无进展计数已实现。当前controller在成功或可修复拒绝后仍固定captureNext/continue，main任务主要依赖随后answer进入终态；准备失败的结构化诊断/行为证据仍会丢失。本轮沿统一方案（历史 `64d97fa2f:AI编辑最短路径产品决策报告.md`）补条件终结、完整预算与错误/回执链，不重建已存在的反馈Owner，也不把源码和局部测试外推为三CLI新能力验收。
 
 ## 开始前与阅读入口
 
-确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读[AI开发方案](../../AI_ASSISTANT_DELIVERY_PLAN.md)及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
+确认上述依赖的当前有效证据及写锁；以[开发总纲当前路线](../../README.md)、[任务板](../../TASK_BOARD.md)、[工作协议](../../WORKING_PROTOCOL.md)和[架构合同](../../ARCHITECTURE_CONTRACT.md)为上位约束。共用决定只读AI开发方案（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`）及[实施合同](IMPLEMENTATION_CONTRACT.md)相关条目，已读且未变的内容不重复全读。
 
-- [src/main/localAgent/harness.ts](../../../../src/main/localAgent/harness.ts)
-- [src/main/localAgent/service.ts](../../../../src/main/localAgent/service.ts)
-- [src/main/localAgent/repository.ts](../../../../src/main/localAgent/repository.ts)
-- [src/shared/localAgentTaskContract.ts](../../../../src/shared/localAgentTaskContract.ts)
-- [src/shared/localAgentTaskGuards.ts](../../../../src/shared/localAgentTaskGuards.ts)
-- [src/renderer/authoring/generation/prepareGenerationCandidate.ts](../../../../src/renderer/authoring/generation/prepareGenerationCandidate.ts)
-- [src/renderer/authoring/generation/generationTaskController.ts](../../../../src/renderer/authoring/generation/generationTaskController.ts)
-- [src/renderer/authoring/tools/dynamicCandidateAdmission.ts](../../../../src/renderer/authoring/tools/dynamicCandidateAdmission.ts)
-- [src/renderer/authoring/generation/admissionWorker.ts](../../../../src/renderer/authoring/generation/admissionWorker.ts)
-- [src/renderer/ui/chat/CourseChatPanel.tsx](../../../../src/renderer/ui/chat/CourseChatPanel.tsx)
+- `071149e20:src/main/localAgent/harness.ts`
+- `071149e20:src/main/localAgent/service.ts`
+- `071149e20:src/main/localAgent/repository.ts`
+- `7f075574b:src/shared/localAgentTaskContract.ts`
+- `7f075574b:src/shared/localAgentTaskGuards.ts`
+- `7f075574b:src/renderer/authoring/generation/prepareGenerationCandidate.ts`
+- `071149e20:src/renderer/authoring/generation/generationTaskController.ts`
+- `7f075574b:src/renderer/authoring/tools/dynamicCandidateAdmission.ts`
+- `7f075574b:src/renderer/authoring/generation/admissionWorker.ts`
+- `071149e20:src/renderer/ui/chat/CourseChatPanel.tsx`
 
 ## 允许写域与旧路径退出
 
@@ -63,7 +63,7 @@ LocalAgent原生会话Owner、Generation任务/候选协调与正式桥；任务
 
 ## 聚焦验证
 
-按[开发计划§6.1](../../AI_ASSISTANT_DELIVERY_PLAN.md#61-准备与局部验证)为本次代码变化和所选用例准备必要产物一次，再执行以下直接入口；纯逻辑/Schema测试不因此重构建。现有用例只证明其实际覆盖的行为；新增行为在实施diff中补命名测试，并同步文件及 `-t` / `--grep` 选择。执行时确认目标测试实际被选中，0匹配不算通过，不用旧用例通过代签新能力。未变化证据继续复用，仅失败指向更广范围或版本门要求才扩大验证。
+按开发计划§6.1（历史 `64d97fa2f:docs/development-plan/AI_ASSISTANT_DELIVERY_PLAN.md`，锚点 `#61-准备与局部验证`）为本次代码变化和所选用例准备必要产物一次，再执行以下直接入口；纯逻辑/Schema测试不因此重构建。现有用例只证明其实际覆盖的行为；新增行为在实施diff中补命名测试，并同步文件及 `-t` / `--grep` 选择。执行时确认目标测试实际被选中，0匹配不算通过，不用旧用例通过代签新能力。未变化证据继续复用，仅失败指向更广范围或版本门要求才扩大验证。
 
 ```text
 npx --no-install vitest run tests/unit/localAgentHarnessV2.test.ts tests/unit/generationTaskController.test.ts -t "stops repeated rejected destinations even when candidate IDs change|continues with the real recorded receipt and a fresh request while keeping task, native identity and history|retains a committed receipt after feedback storage fails twice without committing again"

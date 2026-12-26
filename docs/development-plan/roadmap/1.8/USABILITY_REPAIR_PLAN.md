@@ -2,7 +2,7 @@
 
 2026-09-07，依据 Owner 最新反馈定位并更新方案。本轮只完成调查、隔离样例复现和开发文档更新，未实施下面的产品修复。已有工作区修改继续保留；前轮修复范围见 [聊天与 Flow 修复记录](../../../archive/README.md#历史原文)。
 
-当前安排由[三表面架构整合与路线调整方案](../../THREE_SURFACE_ARCHITECTURE_INTEGRATION_PLAN.md)统一承接：保留本页U01–U11/R01–R09编号、结果与证据，R01/R06可独立先交付；Flow坐标、Spatial重复绘制纳入正式Owner迁移，人工/AI包修改汇合后接线。新增15个1.8节点已进入manifest与版本规格，1.9–2.0新增扩张等待1.8整合与S3；没有实施下面的新修复，也没有新增active状态。
+当前安排由三表面架构整合与路线调整方案（历史 `64d97fa2f:docs/development-plan/THREE_SURFACE_ARCHITECTURE_INTEGRATION_PLAN.md`）统一承接：保留本页U01–U11/R01–R09编号、结果与证据，R01/R06可独立先交付；Flow坐标、Spatial重复绘制纳入正式Owner迁移，人工/AI包修改汇合后接线。新增15个1.8节点已进入manifest与版本规格，1.9–2.0新增扩张等待1.8整合与S3；没有实施下面的新修复，也没有新增active状态。
 
 目标仍是删除页面不丢控制器、Flow顶部可编辑、同内容的编辑/运行/适用导出一致。新增调查确认人工同版本包源码writer与正式替换规则冲突，以及Flow段落对齐/行距到DOCX的投影遗漏，分别随共同包Owner和段落语义包闭合。Flow旧16:9浮层与响应式正文的政策冲突见整合方案D1：推荐响应式文档尺度，但未代Owner批准；不以字段未变宣称旧视觉不变，也不要求独立修复等待该选择。
 
@@ -85,7 +85,7 @@ Spatial 原因由 Owner 两张实际截图与直接 painter 源码共同确认�
 
 ## 3. 分批工作包
 
-以下保留原整改编号和具体用户结果；实际包拆分、依赖、Owner、允许写域、删除路径及停止条件以[整合方案F/G](../../THREE_SURFACE_ARCHITECTURE_INTEGRATION_PLAN.md#f-可执行工作包)和[1.8正式DAG](README.md)为准。路线节点不是queued/active协调状态，实际启动按[工作协议](../../WORKING_PROTOCOL.md)处理，不能按本页旧批次标题推导全串行依赖。S3仍需真实教师复核。
+以下保留原整改编号和具体用户结果；实际包拆分、依赖、Owner、允许写域、删除路径及停止条件以整合方案F/G（历史 `64d97fa2f:docs/development-plan/THREE_SURFACE_ARCHITECTURE_INTEGRATION_PLAN.md`，锚点 `#f-可执行工作包`）和[1.8正式DAG](README.md)为准。路线节点不是queued/active协调状态，实际启动按[工作协议](../../WORKING_PROTOCOL.md)处理，不能按本页旧批次标题推导全串行依赖。S3仍需真实教师复核。
 
 ### 第一批：保住数据，恢复画布与交付呈现
 
@@ -158,6 +158,6 @@ Spatial 原因由 Owner 两张实际截图与直接 painter 源码共同确认�
 
 ## 4. 调度与交付
 
-执行按正式依赖图：R01/R06可先交付；共享Owner落定后R02与R03按独立写域推进；R09共同包修订→专业面板→R05源码快照，R08在Flow布局后闭合；R04在布局和当前动态host边界后接播放控制。R07补缺失的当前三CLI证据，与整合工程结束和原PPTX门一起汇合S3。完整逐项映射在[整合方案G](../../THREE_SURFACE_ARCHITECTURE_INTEGRATION_PLAN.md#g-与现有整改方案逐项映射)。共享文件同一时刻只由一个writer修改，独立并行实现用隔离worktree；这些路线节点不自动创建任务卡。
+执行按正式依赖图：R01/R06可先交付；共享Owner落定后R02与R03按独立写域推进；R09共同包修订→专业面板→R05源码快照，R08在Flow布局后闭合；R04在布局和当前动态host边界后接播放控制。R07补缺失的当前三CLI证据，与整合工程结束和原PPTX门一起汇合S3。完整逐项映射在整合方案G（历史 `64d97fa2f:docs/development-plan/THREE_SURFACE_ARCHITECTURE_INTEGRATION_PLAN.md`，锚点 `#g-与现有整改方案逐项映射`）。共享文件同一时刻只由一个writer修改，独立并行实现用隔离worktree；这些路线节点不自动创建任务卡。
 
 每批交付说明只记录：已修复行为、实际证据、未覆盖项和下一批。针对性检查已足够决定实现时停止扩查；同一代码/依赖/验证定义下的有效证据继续复用。当前已有 Flow 媒体、AI 传输及 Skills 的混合工作区不整体提交，本轮也不提交或发布。
