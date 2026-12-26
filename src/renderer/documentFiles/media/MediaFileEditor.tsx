@@ -275,6 +275,12 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
   const pendingRect = points.length ? rectBetween(points[0]!, points.at(-1)!) : null
   const dimensions = content.kind === 'image' ? content : content.kind === 'pdf' ? content.pages[currentPage] : undefined
   const canvas = useDocumentCanvas(placement ?? dimensions, !imageTools.draw || disabled, activePointer !== null)
+  function turnPage(delta: number) {
+    const viewport = canvas.viewport.ref.current
+    if (hasGesture() || viewport?.hasAttribute('data-dragging')) return
+    setPage(Math.max(0, Math.min(lastPage, currentPage + delta)))
+    viewport?.focus({ preventScroll: true })
+  }
   const undo = () => state.operations.length || !embedded ? draft.undo() : embedded.canUndo && embedded.onUndo()
   const redo = () => state.redo.length || !embedded ? draft.redo()
     : !state.operations.length && embedded.canRedo && embedded.onRedo()
@@ -293,6 +299,13 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
         return
       }
       if (isEditorTextInputEvent(event.nativeEvent)) return
+      if (content.kind === 'pdf' && event.target === canvas.viewport.ref.current &&
+        !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.nativeEvent.isComposing &&
+        (event.key === 'PageUp' || event.key === 'PageDown')) {
+        event.preventDefault(); event.stopPropagation()
+        turnPage(event.key === 'PageUp' ? -1 : 1)
+        return
+      }
       if (event.key === 'Escape') {
         if (embedded && !hasGesture() && mode === 'select') return
         event.preventDefault(); clearGesture(); setMode('select'); return
@@ -333,14 +346,18 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
         {content.kind === 'pdf' && <button type="button" disabled={disabled} aria-pressed={mode === 'highlight'} onClick={() => { setMode('highlight'); setColor('#f5c542') }}>高亮</button>}
         <button type="button" disabled={disabled} aria-pressed={mode === 'ink'} onClick={() => setMode('ink')}>画笔</button>
         <input type="color" aria-label="标注颜色" value={color} onChange={event => setColor(event.target.value)} disabled={disabled} />
-        <button type="button" title="顺时针旋转" aria-label="顺时针旋转" disabled={disabled} onClick={() => apply(content.kind === 'image' ? { type: 'image.rotate', degrees: 90 } : { type: 'pdf.rotate-page', page: currentPage, degrees: 90 })}><RotateCw size={16} /></button>
+        <button type="button" title="顺时针旋转" aria-label="顺时针旋转" disabled={disabled} onClick={() => {
+          // The rotate button becomes disabled while the preview is redrawn.
+          canvas.viewport.ref.current?.focus({ preventScroll: true })
+          apply(content.kind === 'image' ? { type: 'image.rotate', degrees: 90 } : { type: 'pdf.rotate-page', page: currentPage, degrees: 90 })
+        }}><RotateCw size={16} /></button>
         {content.kind === 'pdf' && <div className="media-file-editor__pages" role="toolbar" aria-label="PDF 页操作">
           <span className="document-toolbar__divider" />
-          <button type="button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</button>
+          <button type="button" title="上一页（PageUp）" disabled={currentPage === 0} onClick={() => turnPage(-1)}>上一页</button>
           <label>第 <select aria-label="PDF 当前页" value={currentPage} onChange={event => setPage(Number(event.target.value))}>
             {content.pages.map((_, index) => <option key={index} value={index}>{index + 1}</option>)}
           </select> / {content.pages.length} 页</label>
-          <button type="button" disabled={currentPage >= lastPage} onClick={() => setPage(currentPage + 1)}>下一页</button>
+          <button type="button" title="下一页（PageDown）" disabled={currentPage >= lastPage} onClick={() => turnPage(1)}>下一页</button>
           <span className="document-toolbar__divider" />
           <button type="button" disabled={disabled || currentPage === 0} onClick={() => { apply({ type: 'pdf.move-page', from: currentPage, to: currentPage - 1 }); setPage(currentPage - 1) }}>向前移一页</button>
           <button type="button" disabled={disabled || currentPage >= lastPage} onClick={() => { apply({ type: 'pdf.move-page', from: currentPage, to: currentPage + 1 }); setPage(currentPage + 1) }}>向后移一页</button>
@@ -357,11 +374,17 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     {content.kind === 'glb' ? <Suspense fallback={<p role="status">正在加载三维视图…</p>}>
       <GlbModelEditor bytes={content.bytes} disabled={disabled || closeInputSuspended} apply={apply}
         onGesture={setModelGesture} onInputDraft={onInputDraft} />
-    </Suspense> : <div className="document-canvas media-file-editor__scroll" {...canvas.viewport}>
+    </Suspense> : <div className="document-canvas media-file-editor__scroll" {...canvas.viewport}
+      tabIndex={content.kind === 'pdf' ? 0 : -1}
+      onPointerDownCapture={event => {
+        if (content.kind === 'pdf' && event.button === 0 && !(event.target as Element).closest('button, details'))
+          event.currentTarget.focus({ preventScroll: true })
+      }}>
       <div ref={mediaPage} className="media-file-editor__page" style={{ width: canvas.width * canvas.scale, height: canvas.height * canvas.scale,
         left: canvas.left, top: canvas.top }}>
         <div style={placement?.frame ?? { display: 'contents' }}>
-        <div className="media-file-editor__original" style={placement?.raster ?? { display: 'contents' }}>
+        {/* PDF.js measures its parent. A display:contents wrapper has no box. */}
+        <div className="media-file-editor__original" style={content.kind === 'pdf' ? { width: '100%', height: '100%' } : placement?.raster ?? { display: 'contents' }}>
         {content.kind === 'image' ? imageUrl && <img src={imageUrl} alt="当前图片" draggable={false} style={placement?.appearance} />
           : <PdfPagePreview bytes={content.bytes} page={currentPage} onReady={setPdfReady} />}
         {content.kind === 'image' && imageTools.preview(pendingRect)}

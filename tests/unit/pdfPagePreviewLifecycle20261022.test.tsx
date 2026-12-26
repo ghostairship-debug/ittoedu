@@ -1,6 +1,7 @@
-import { act, render, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PdfPagePreview } from '../../src/renderer/documentFiles/media/PdfPagePreview'
+import { MediaFileEditor } from '../../src/renderer/documentFiles/media/MediaFileEditor'
 
 const pdf = vi.hoisted(() => ({ getDocument: vi.fn() }))
 vi.mock('pdfjs-dist', () => ({ GlobalWorkerOptions: {}, getDocument: pdf.getDocument }))
@@ -20,9 +21,9 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); pdf.getDocument.m
 function viewport() {
   let width = 600
   const resize = vi.fn()
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({
-    x: 0, y: 0, top: 0, left: 0, right: width, bottom: 800, width, height: 800, toJSON() {},
-  }))
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return this.style.display === 'contents' ? new DOMRect() : new DOMRect(0, 0, width, 800)
+  })
   vi.stubGlobal('ResizeObserver', class {
     constructor(callback: ResizeObserverCallback) { resize.mockImplementation(() => callback([], this as unknown as ResizeObserver)) }
     observe() {}
@@ -32,6 +33,31 @@ function viewport() {
 }
 
 describe('PDF page preview document lifecycle', () => {
+  it('renders a measurable PDF inside a media tab and pages with the keyboard only on its canvas', async () => {
+    viewport()
+    const loaded = documentFixture(), save = vi.fn()
+    const view = render(<MediaFileEditor snapshot={{
+      binding: { path: '/notes.pdf', fileVersion: '1', bindingVersion: 1 },
+      content: { kind: 'pdf', bytes: Uint8Array.of(1), mimeType: 'application/pdf', editable: true,
+        pages: Array.from({ length: 3 }, () => ({ width: 600, height: 800, rotation: 0 })) },
+    }} port={{ preview: vi.fn(), save, reload: vi.fn() }} />)
+    await waitFor(() => expect(view.getByLabelText('顺时针旋转')).toBeEnabled())
+    expect(loaded.getPage).toHaveBeenLastCalledWith(1)
+    fireEvent.click(view.getByRole('button', { name: '下一页' }))
+    const reader = view.container.querySelector('.media-file-editor__scroll')!
+    expect(reader).toHaveFocus()
+    await waitFor(() => expect(loaded.getPage).toHaveBeenLastCalledWith(2))
+    fireEvent.keyDown(reader, { key: 'PageDown' })
+    await waitFor(() => expect(loaded.getPage).toHaveBeenLastCalledWith(3))
+    const select = view.getByLabelText('PDF 当前页')
+    fireEvent.keyDown(select, { key: 'PageUp' })
+    expect(select).toHaveValue('2')
+    fireEvent.keyDown(reader, { key: 'PageUp' })
+    await waitFor(() => expect(loaded.getPage).toHaveBeenLastCalledWith(2))
+    expect(save).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
   it('keeps one document across page, width and callback changes, then releases it on close', async () => {
     const size = viewport(), source = new Uint8Array([1, 2, 3]), loaded = documentFixture()
     const ready = vi.fn()
