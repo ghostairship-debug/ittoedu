@@ -127,7 +127,8 @@
 .workspace-grid .lesson-workspace-navigation,
 .workspace-grid .lesson-workspace-chat { border: 0; }
 .workspace-grid .workbench-splitter::after { background: transparent; }
-.workspace-grid .workbench-splitter:is(:hover,:focus-visible,.is-dragging)::after { background: var(--accent); }
+.workspace-grid .workbench-splitter:is(:hover,:focus,.is-dragging)::after { background: var(--accent); }
+.workspace-grid .workbench-splitter:focus::after { inset: 1px; opacity: 1; }
 .workspace-grid .lesson-workspace-section-splitter { border: none; background: transparent; }
 .workspace-grid .lesson-workspace-section-splitter[hidden] { display: none; }
 .lesson-workspace-navigation .lesson-workspace-pane > header {

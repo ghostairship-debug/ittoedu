@@ -23,7 +23,7 @@ interface SplitterProps {
 
 export function WorkbenchSplitter({ label, orientation, value, min, max, direction = 1,
   onResizeDelta, onResizeStart, onResizeEnd, onReset, className }: SplitterProps) {
-  const drag = useRef<{ id: number; origin: number; initial: number; end: typeof onResizeEnd } | null>(null)
+  const drag = useRef<{ id: number; origin: number; initial: number; moved: boolean; end: typeof onResizeEnd } | null>(null)
   // A narrower window can remove the divider before pointerup or lostpointercapture.
   useLayoutEffect(() => () => {
     drag.current?.end?.()
@@ -42,12 +42,14 @@ export function WorkbenchSplitter({ label, orientation, value, min, max, directi
     drag.current = null
     event.currentTarget.classList.remove('is-dragging')
     start.end?.()
+    // A click opts into keyboard resizing. A drag leaves the editor and its selection alone.
+    if (event.type === 'pointerup' && !start.moved) event.currentTarget.focus({ preventScroll: true })
   }
   return <div
     role="separator"
     tabIndex={0}
     aria-label={label}
-    title={`拖动或按${vertical ? '左右' : '上下'}键调整${onReset ? '，双击或按 Enter 恢复默认' : ''}`}
+    title={`拖动调整，或单击后按${vertical ? '左右' : '上下'}键微调${onReset ? '。双击或聚焦后按 Enter 恢复默认' : ''}`}
     aria-keyshortcuts={`${vertical ? 'ArrowLeft ArrowRight' : 'ArrowUp ArrowDown'}${onReset ? ' Enter' : ''}`}
     aria-orientation={orientation}
     aria-valuemin={Math.round(min)}
@@ -59,13 +61,16 @@ export function WorkbenchSplitter({ label, orientation, value, min, max, directi
       if (event.button !== 0 || !event.isPrimary) return
       event.preventDefault()
       event.currentTarget.setPointerCapture(event.pointerId)
-      drag.current = { id: event.pointerId, origin: position(event), initial: value, end: onResizeEnd }
+      drag.current = { id: event.pointerId, origin: position(event), initial: value, moved: false, end: onResizeEnd }
       event.currentTarget.classList.add('is-dragging')
       onResizeStart?.()
     }}
     onPointerMove={event => {
       const start = drag.current
-      if (start?.id === event.pointerId) resize(start.initial + (position(event) - start.origin) * direction)
+      if (start?.id !== event.pointerId) return
+      const delta = position(event) - start.origin
+      if (delta !== 0) start.moved = true
+      resize(start.initial + delta * direction)
     }}
     onPointerUp={endDrag}
     onPointerCancel={endDrag}

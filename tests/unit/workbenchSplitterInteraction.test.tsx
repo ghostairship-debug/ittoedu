@@ -74,6 +74,36 @@ it('ends the active drag at the last visible width when a window narrows into a 
   expect(layout.sizes.nav).toBe(237)
 })
 
+it('focuses the divider for keyboard adjustment on a click, keeping editor focus during a drag or cancellation', () => {
+  const changed = vi.fn(), reset = vi.fn()
+  render(<><textarea defaultValue="保留选区" />
+    <WorkbenchSplitter orientation="vertical" label="会话宽度" value={414} min={280} max={640} direction={-1}
+      onResizeDelta={changed} onReset={reset} /></>)
+  const editor = screen.getByRole<HTMLTextAreaElement>('textbox')
+  editor.focus()
+  editor.setSelectionRange(1, 3)
+  const divider = screen.getByRole('separator')
+  divider.setPointerCapture = vi.fn()
+  const pointer = (name: string, x: number) => fireEvent(divider, Object.assign(
+    new MouseEvent(name, { bubbles: true, button: 0, clientX: x }), { pointerId: 1, isPrimary: true }))
+  pointer('pointerdown', 200)
+  pointer('pointermove', 130)
+  pointer('pointerup', 130)
+  expect(changed).toHaveBeenCalledWith(70)
+  expect(editor).toHaveFocus()
+  expect([editor.selectionStart, editor.selectionEnd]).toEqual([1, 3])
+  pointer('pointerdown', 130)
+  pointer('pointercancel', 130)
+  expect(editor).toHaveFocus()
+  pointer('pointerdown', 130)
+  pointer('pointerup', 130)
+  expect(divider).toHaveFocus()
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' })
+  expect(changed).toHaveBeenLastCalledWith(16)
+  fireEvent.keyDown(document.activeElement!, { key: 'Enter' })
+  expect(reset).toHaveBeenCalledOnce()
+})
+
 it('ignores secondary-button movement and stops resizing on lost pointer capture', () => {
   const changed = vi.fn()
   render(<WorkbenchSplitter orientation="vertical" label="资源宽度" value={230} min={180} max={440} onResizeDelta={changed} />)
