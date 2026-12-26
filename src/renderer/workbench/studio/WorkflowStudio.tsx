@@ -9,7 +9,7 @@ import { acceptsStudioInput, compileStudioPlan, freezeStudioSubmission, isStudio
 import type { WorkflowState } from '../../../shared/workbench/workflow'
 import { FitRow } from '../../ui/FitRow'
 import { DismissibleError } from '../../ui/DismissibleError'
-import { arrange, blankBoard, collectionSchema, connect, copyNodes, forgetEditedOrigins, makeBoard, makeNode, readBoard, removeSelection, researchPlan, workflowItems, type Board, type BoardSelection, type StudioCollection } from './board'
+import { arrange, blankBoard, collectionSchema, connect, copyNodes, forgetEditedOrigins, makeBoard, makeNode, readBoard, removeSelection, researchPlan, studioNodeLabels, workflowItems, type Board, type BoardSelection, type StudioCollection } from './board'
 import { WorkflowShelf } from './WorkflowShelf'
 import { exampleBoard } from './boardExamples'
 import { kindIcon, StudioCanvas } from './StudioCanvas'
@@ -79,6 +79,7 @@ export default function WorkflowStudio(props: Props) {
   const visited = props.openSections ?? localTabs
   const board = data.items.find(entry => entry.id === data.active)!.board
   const { plan } = board
+  const labels = studioNodeLabels(plan.nodes)
   const [selected, setSelected] = useState<BoardSelection>([])
   const selection = Array.isArray(selected) ? selected : []
   const chosen = plan.nodes.filter(n => selection.includes(n.id))
@@ -321,7 +322,7 @@ export default function WorkflowStudio(props: Props) {
       <legend>接收上游结果</legend>{plan.nodes.filter(other => other !== node && acceptsStudioInput(node.kind, other.kind)).map(other =>
         <label key={other.id}><input type="checkbox" checked={node.needs.includes(other.id)} onChange={() => {
           try { change(connect(board, other.id, node.id)) } catch (e) { fail(e) }
-        }}/>{other.label}</label>)}
+        }}/>{labels.get(other.id)!.title}</label>)}
     </fieldset>}
     {state?.nodes[node.id]?.error && <DismissibleError message={state.nodes[node.id].error}/>}
     {publication && props.runningPlan?.delivery && <small>{publication.status === 'succeeded' ? '已保存' : '交付目标'} · {studioDeliveryName(node, plan.nodes.indexOf(node), props.runningPlan.delivery.key)}</small>}
@@ -415,7 +416,7 @@ export default function WorkflowStudio(props: Props) {
             return <button key={kind} onClick={() => add(kind)}><Icon size={15}/>{studioLabels[kind]}</button>
           })}</div>}
         </div>
-        <StudioCanvas key={data.active + viewportKey} board={board} hand={hand} selection={selected}
+        <StudioCanvas key={data.active + viewportKey} board={board} labels={labels} hand={hand} selection={selected}
           onSelection={pick} onInspect={editNode} onChange={change} onError={setError} workflow={state}
           onAdd={() => setMenu(true)}>{actions}</StudioCanvas>
         {surface?.boardInspectorHost ? createPortal(inspector, surface.boardInspectorHost) : inspector}
