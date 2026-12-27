@@ -556,6 +556,13 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
           await entry.frame.executeJavaScript('window.focus()')
           if (!focused()) return blocked('input-focus-changed')
         }
+        if (keyboard && input.type === 'click') {
+          if (!isCurrent()) throw new Error('HTML 观察已停止')
+          const target = await entry.frame.executeJavaScript(htmlActionScript({ ...input,
+            point: localPoint, focusForKey: true })) as HtmlPageActionResult
+          if (!target.applied) return { ...target, trustedInputDispatched: false }
+          if (!focused()) return blocked('input-focus-changed')
+        }
         const blur = new AbortController()
         const interrupt = () => blur.abort(new Error('预览焦点发生变化，已中止持续输入'))
         contents.on('blur', interrupt)

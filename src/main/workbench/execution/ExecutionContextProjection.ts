@@ -14,7 +14,7 @@ import { userQuestionToolDefinition } from '../../../shared/workbench/userQuesti
 import { contextReadTool } from './ContextReadTool'
 import { officeCardAuxiliaryAllowed } from './officeCardScope'
 import type { ProgrammaticJournalEntry } from '../../../shared/workbench/programmatic'
-import { agentFileReceipt, contentApplyFact, exportFact, modelToolResult, operationFact, projectObservationResult, saveFact, viewCheckModelResult } from '../../../core/tools/modelToolResult'
+import { agentFileReceipt, contentApplyFact, exportFact, modelToolResult, operationFact, pairedPreviewResult, projectObservationResult, saveFact, viewCheckModelResult } from '../../../core/tools/modelToolResult'
 import { modelToolWireName } from '../providers/OpenAIChatProvider'
 import { historicalImageBytes, observationTools, retireSupersededObservationMessages, type ObservationDocument } from './observationModelInput'
 import { boundedModelValue, MODEL_DELIVERY_BYTES, modelJsonBytes, modelJsonFits, type ModelValueOmission } from '../../../core/tools/modelDeliveryBudget'
@@ -343,6 +343,18 @@ export function projectCurrentToolResult(tool: ProgrammaticJournalEntry, records
         : actionNotice + '按来源用 ' + read + ' 回读同次完整观察；imageIndexes 显式取回同次原图。历史图和句柄不代表当前活动页。' } } }
   }
   return projected
+}
+
+/** Join only the two host views requested together. Their original, individually
+ * readable tool receipts and image resources remain in the run. */
+export function projectPagePreviews(record: { runId: string; tools: readonly ProgrammaticJournalEntry[] },
+  views: readonly ProgrammaticJournalEntry[], ordinary: boolean): ToolResult[] {
+  const results = views.flatMap(view => {
+    const result = projectCurrentToolResult(view, record.tools, toolResultSourceId(record.runId, view.callId), ordinary)
+    return result ? [result] : []
+  })
+  const pair = results.length === 2 && pairedPreviewResult(results[0]!, results[1]!)
+  return pair ? [pair] : results
 }
 
 /** A source-backed working value. The caller supplies a trusted original source. */

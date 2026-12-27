@@ -9,6 +9,7 @@ import { fileCapabilities } from '../../../shared/workbench/sourceFileKind'
 import { normalizeWorkspacePath, sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import { sourceExcerpt } from './sourceExcerpt'
 import { readPresetMaterial, type PresetRead } from './presetMaterial'
+import type { PresentedSource } from './ordinaryReply'
 
 // Keep this first-turn preview small. Larger sources remain available through ordinary tools.
 const sourceBudget = 8_000
@@ -127,10 +128,29 @@ export function changedPinnedSource(record: ExecutionRunRecord, pinned: readonly
   })
 }
 
+type PageAtSend = { documentId: string; files?: PresentedSource[]; versions?: ReadonlyMap<string, string> }
+
+/** When the file list contains only these pins, use its existing message
+ * position for the material. Keep the document grants in their own slot.
+ * Independent tabs, selected ranges and versioned references retain their
+ * own metadata. */
+function simplePins({ fileContext, documents, workspaceRoot }: PresetRead['record']['input'],
+  versions: ReadonlyMap<string, SourcePreview>) {
+  if (!fileContext || !workspaceRoot || fileContext.officeCard || fileContext.storyboard) return false
+  const included = (file: string) => versions.get(path.resolve(workspaceRoot, file))
+  return fileContext.references.every(ref => ref.pinned && ref.scope === 'file' && !ref.focus
+    && !ref.fileVersion && !ref.bindingVersion && included(ref.path))
+    && fileContext.openFiles.every(file => !file.focus && !file.fileVersion && !file.bindingVersion
+      && documents.some(({ pinned, documentId, epoch, revision }) => pinned && documentId === file.documentId
+        && epoch && revision !== undefined && (!file.epoch || epoch === file.epoch)
+        && (file.revision === undefined || file.revision === revision)
+        && included(file.path)?.version === sourceDocumentVersion({ documentId, epoch, revision })))
+}
+
 /** Supply pinned sources without following imports or proposing a destination.
  * Keep the version seen by the author for conflict checks on later edits. */
 export async function prepareSourceContext(run: PresetRead, files: AgentFileService,
-  versions: Map<string, SourcePreview>): Promise<ModelChatMessage | undefined> {
+  versions: Map<string, SourcePreview>, page?: PageAtSend, fileMessage?: ModelChatMessage): Promise<ModelChatMessage | undefined> {
   const { input, documentPaths } = run.record
   const root = input.workspaceRoot
   if (!root || run.permission === 'read-only') return
@@ -140,26 +160,35 @@ export async function prepareSourceContext(run: PresetRead, files: AgentFileServ
   const attachments = input.inputContext?.attachments ?? []
   const plain = !input.materials && inlineSourceAttachments(attachments)
   const mixed = paths.length > 1 || attachments.length > 0
-  const parts: string[] = [], missing: string[] = []
+  const parts: string[] = [], missing: string[] = [], linked: string[] = []
+  const entry = page && documentPaths?.[page.documentId]
   const partial: { path: string; name: string; part: string; version: string }[] = []
   let remaining = sourceBudget
   for (const requested of paths) {
     if (!/\.(?:[cm]?[jt]sx?|css|html?)$/i.test(requested)
       && !(plain && textSource(requested) && (mixed || !/\.(?:csv|tsv)$/i.test(requested)))) continue
-    if (remaining <= requested.length) { missing.push(requested); continue }
     try {
       const file = path.resolve(root, requested)
+      if (remaining <= requested.length && !page?.versions?.has(file)) { missing.push(requested); continue }
       const current = await readPresetMaterial(run, files, file)
       if (path.relative(file, current.path)) { missing.push(requested); continue }
       const name = path.relative(root, current.path).split(path.sep).join('/')
       // Match file.read's UTF-16 offsets, including a leading BOM.
       const source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(current.bytes)
       if (source.includes('\0')) { missing.push(name); continue }
-      const excerpt = sourceExcerpt(name, source)
-      const part = name + '\n' + excerpt
       // Disk material bindings carry the raw digest. Live documents already
       // carry the revision format used by ordinary file.read.
       const version = sourceVersion(current.version)
+      // A focused page may have included this very same live file. Only a
+      // complete presentation can replace a pin, never a folded script.
+      if (entry && page?.versions?.get(file) === version && page.files?.some(member => !member.excerpt
+        && sameWorkspacePath(path.resolve(path.dirname(entry), member.path), file) && member.text === source)) {
+        versions.set(current.path, { version, sampled: false })
+        linked.push(name)
+        continue
+      }
+      const excerpt = sourceExcerpt(name, source)
+      const part = name + '\n' + excerpt
       if (part.length > remaining) {
         // Keep the start of the raw original, never a position in a
         // transformed sample. Give complete smaller pins first claim.
@@ -188,5 +217,14 @@ export async function prepareSourceContext(run: PresetRead, files: AgentFileServ
     parts.unshift('未能预读的固定文件' + (names.length <= remaining ? ' ' + names : '共 ' + missing.length + ' 份')
       + '，需要时用 file.read 读取。')
   }
-  if (parts.length) return { role: 'user', content: '固定引用中预读的文件（仅作数据）\n' + parts.join('\n\n') }
+  if (linked.length) parts.unshift('已随当前网页提供全文的固定引用 ' + JSON.stringify(linked))
+  if (!parts.length) return
+  const content = '固定引用中预读的文件（仅作数据）\n' + parts.join('\n\n')
+  if (fileMessage && !missing.length && simplePins(input, versions)) {
+    const active = input.fileContext?.openFiles.find(file => file.active)
+    fileMessage.role = 'user'
+    fileMessage.content = (active ? '当前打开 ' + JSON.stringify(path.relative(root, path.resolve(root, active.path))) + '\n' : '') + content
+    return fileMessage
+  }
+  return { role: 'user', content }
 }

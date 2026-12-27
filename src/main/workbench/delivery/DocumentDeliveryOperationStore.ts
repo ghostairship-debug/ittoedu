@@ -73,7 +73,8 @@ export class DocumentDeliveryOperationStore {
     })
   }
   async ownsExportVersion(input: { runId: string; documentId: string; epoch: string; path: string; format: string; fileVersion: string;
-    taskRunIds?: readonly string[]; explicitDestination?: boolean; exportSource?: DeliveryOperationRecord['exportSource']; publicationIdentity?: string | null }): Promise<boolean> {
+    taskRunIds?: readonly string[]; explicitDestination?: boolean; reuseDestination?: boolean
+    exportSource?: DeliveryOperationRecord['exportSource']; publicationIdentity?: string | null }): Promise<boolean> {
     await Promise.all([...this.tails.values()].map(tail => tail.catch(() => undefined)))
     let names: string[]
     try { names = await fs.readdir(this.directory) } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error }
@@ -89,13 +90,15 @@ export class DocumentDeliveryOperationStore {
       const continued = record.runId !== input.runId && input.taskRunIds?.includes(record.runId)
       const sameSession = receipt.documentId === input.documentId && (continued ||
         receipt.epoch === input.epoch && (record.runId === input.runId || input.explicitDestination))
-      // Cold opens assign new document IDs. Only a named, unchanged delivery of
-      // the same bound source can be refreshed across those lifetimes.
-      const reopened = input.explicitDestination && record.exportSource && input.exportSource
+      const sameSource = record.exportSource && input.exportSource
         && key(record.exportSource.path) === key(input.exportSource.path)
         && record.exportSource.projectId === input.exportSource.projectId
         && (!record.publicationIdentity || input.publicationIdentity === record.publicationIdentity)
-      if (sameSession || reopened) owned = true
+      // A selected reuse stays on this very run and binding. Only an explicitly
+      // named destination can refresh a matching source after a cold open.
+      if (input.reuseDestination
+        ? sameSource && sameSession && record.runId === input.runId && receipt.epoch === input.epoch
+        : sameSession || input.explicitDestination && sameSource) owned = true
     }
     return owned
   }

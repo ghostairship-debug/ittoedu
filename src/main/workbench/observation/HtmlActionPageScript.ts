@@ -71,7 +71,7 @@ export type HtmlPageOperation =
   | { type: 'observe'; clip?: HtmlPageElement['rect']; textOnly?: true; inspect?: HtmlPageInspect }
   | { type: 'locate'; label: string; action: 'click' | 'input' }
   | { type: 'reveal'; path: number[]; fingerprint: string }
-  | { type: 'click'; path: number[]; fingerprint: string; frameToken?: string; frameProcessId?: number; point?: { x: number; y: number }; gesture?: ViewGesture }
+  | { type: 'click'; path: number[]; fingerprint: string; frameToken?: string; frameProcessId?: number; point?: { x: number; y: number }; gesture?: ViewGesture; focusForKey?: true }
   | { type: 'input'; path: number[]; fingerprint: string; value: string; frameToken?: string; frameProcessId?: number; point?: { x: number; y: number }; requireFocus?: boolean; expectedIdentity?: string }
 
 export type HtmlPageActionResult = { applied: boolean; reason?: string; point?: { x: number; y: number }; rect?: HtmlPageElement['rect']; selectIndex?: number;
@@ -399,8 +399,18 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
       dateParts = Intl.DateTimeFormat(navigator.language, { calendar: 'gregory', year: 'numeric', month: '2-digit', day: '2-digit' })
         .formatToParts(new Date(2001, 10, 23)).filter(part => ['year', 'month', 'day'].includes(part.type)).map(part => values[part.type]!)
     }
+    // Only Main's final keyboard dispatch may move focus. Earlier hit tests
+    // are read-only. A plain canvas may listen on window without a tab stop.
+    const focusKey = input.type === 'click' && input.focusForKey && input.gesture?.action === 'holdKey'
+      && (element instanceof HTMLElement || element instanceof SVGElement)
+      && (element.tabIndex >= 0 || element.hasAttribute('tabindex') || isEditingHost(element))
+    if (focusKey) {
+      element.focus({ preventScroll: true })
+      if (!element.isConnected || resolve(input.path) !== element) return { applied: false, reason: 'stale-element' }
+    }
     let focused = document.activeElement
     while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement
+    if (focusKey && focused !== element) return { applied: false, reason: 'input-focus-changed' }
     if (input.type === 'input' && input.requireFocus && focused !== element && !element.contains(focused))
       return { applied: false, reason: 'input-focus-changed' }
     const visibleRect = visibleRectOf(element)

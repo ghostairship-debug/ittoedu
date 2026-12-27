@@ -11,6 +11,7 @@ import { readDocumentFileVersion } from '../documentJournal'
 import { sourceResourcesCurrent } from '../documentSourceResources'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import { validateExportDestination } from '../../../shared/workbench/documentDelivery'
+import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { DocumentDeliveryServicePort, ExportFormat, ExportReceipt, SaveReceipt } from '../../../shared/workbench/toolPorts'
 import { DocumentDeliveryOperationStore, type DeliveryOperationRecord } from './DocumentDeliveryOperationStore'
 
@@ -182,6 +183,9 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
       const currentDraft = await this.options.documents.read(input.documentId)
       if (currentDraft.epoch !== input.epoch || !isGlxV2Model(currentDraft.model) && !isHtmlDocument(currentDraft))
         throw new Error('请选择当前的 GLX 工程或 HTML 文档。目标文档已关闭或重开时请重新选择。')
+      if (input.reuseDestination && (!input.destination || input.expectedRevision === undefined
+        || input.format !== 'html-offline' || !isHtmlDocument(currentDraft)))
+        throw new Error('未找到本次同一网页唯一已交付的离线目标，未更新文件。')
       const snapshot = input.expectedRevision === undefined || currentDraft.revision === input.expectedRevision
         ? currentDraft : this.options.documents.readRevision?.(input.documentId, input.expectedRevision)
       if (!snapshot || snapshot.epoch !== input.epoch || snapshot.documentId !== input.documentId
@@ -230,6 +234,8 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
       const suggestedName = path.parse(name).name + (archive ? ' - 网页包.zip' : input.format === 'html-online' ? ' - 网页.html' : ' - 离线.html')
       const filename = await this.options.resolveExportDestination({ runId: input.runId, snapshot, requested: input.destination,
         format: input.format, suggestedName })
+      if (input.reuseDestination && !sameWorkspacePath(filename, input.destination))
+        throw new Error('原交付目标已变化，未更新文件。')
       if (!filename) return generated
       validateExportDestination(filename, input.format)
       // The target check drains open documents. Never wait on our own file lease.
@@ -244,10 +250,12 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
         signal?.throwIfAborted()
         await this.options.assertExportTarget?.(filename)
         const existing = await this.options.writer.inspect(filename)
+        if (input.reuseDestination && !existing) throw new Error('原交付文件已不存在，未另建文件。')
         if (existing && (!this.options.writer.replaceExisting || !await this.options.operations.ownsExportVersion({
           runId: input.runId, documentId: input.documentId, epoch: input.epoch, path: filename, format: input.format, fileVersion: existing.fileVersion,
           taskRunIds: await this.options.taskRunIds?.(input.runId),
-          explicitDestination: input.destination !== undefined,
+          explicitDestination: !input.reuseDestination && input.destination !== undefined,
+          reuseDestination: input.reuseDestination,
           exportSource, publicationIdentity: existing.publicationIdentity,
         }))) throw new Error('无法确认目标是本原件导出且未被改动的文件，已保留原文件。请用新文件名导出。')
         const sha256 = reader && archive ? undefined : createHash('sha256').update(bytes).digest('hex')

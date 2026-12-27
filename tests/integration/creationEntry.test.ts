@@ -9,6 +9,7 @@ import { writtenPages } from '../../src/main/workbench/execution/ordinaryReply'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
 
 const loadWorkflow = { name: 'tools.load', input: { names: ['workflow'] } }
+const authoring = ['html.create', 'file.write', 'file.read', 'file.patch', 'view.check', 'agent.explore', 'tools.load']
 const preview: NonNullable<Parameters<typeof creationWorkspace>[3]> = {
   execute: async (_, { documentId, epoch, revision }) => ({
     source: 'isolated-html-preview', identity: { documentId, epoch, revision }, detail: 'state',
@@ -37,7 +38,7 @@ it.each(['standalone', 'project'])('keeps the author in control of an unpinned, 
   const end = await send(standalone ? '直接新建独立的 tide.html，无需读现有工程。'
     : '读取 gauge.js，再补一份 summary.js 导出当前水位。')
   const first = requests[0].tools?.map(t => t.name)
-  expect(first).toEqual(expect.arrayContaining(['html.create', 'file.read', 'file.list', 'file.write']))
+  expect(first).toEqual(expect.arrayContaining([...authoring, 'file.list', 'file.grep']))
   expect(first).not.toContain('workflow')
   const supplied = prefetch.mock.calls.map(([, file]) => basename(file))
   expect(supplied).not.toContain('other.md')
@@ -49,8 +50,8 @@ it.each(['standalone', 'project'])('keeps the author in control of an unpinned, 
   expect(end.status, JSON.stringify(end.failure)).toBe('completed')
   if (standalone) expect(requests).toHaveLength(1)
   else {
-    expect(first).toContain('file.grep')
-    expect(requests[1].tools?.map(t => t.name)).toEqual(expect.arrayContaining(['html.create', 'file.patch', 'file.save', 'file.write']))
+    expect(first).toContain('file.save')
+    expect(requests[1].tools).toEqual(requests[0].tools)
   }
   expect(await readFile(join(workspaceRoot, standalone ? 'tide.html' : 'summary.js'), 'utf8')).toBe(standalone ? page : companion)
   expect(await readFile(join(workspaceRoot, 'gauge.js'), 'utf8')).toBe(previous)
@@ -61,8 +62,9 @@ it('offers direct submission on the blank desktop and independent authors on dem
     undefined, true, preview)
   const end = await send('先看看可以怎么做。')
   expect(end.status).toBe('completed')
-  expect(requests[0].tools?.map(t => t.name)).toEqual(['file.write', 'html.create', 'tools.load'])
-  expect(requests[0].tools?.at(-1)?.description).toContain('names:["workflow"]')
+  expect(requests[0].tools?.map(t => t.name)).toEqual(expect.arrayContaining(authoring))
+  expect(requests[0].tools?.find(t => t.name === 'tools.load')?.description).toContain('names:["workflow"]')
+  expect(requests[0].tools?.some(t => ['file.list', 'file.grep', 'workflow', 'local.run'].includes(t.name))).toBe(false)
   expect(requests[0].tools?.find(t => t.name === 'html.create')?.inputSchema.properties).not.toHaveProperty('steps')
   expect(requests[1].tools?.find(t => t.name === 'html.create')?.inputSchema.properties).toHaveProperty('steps')
   const expanded = requests[1].tools?.map(t => t.name)
@@ -90,8 +92,9 @@ it.each([false, true])('offers the compact page first with complete open pins, e
   vi.spyOn(host.tools, 'runImageRoles').mockReturnValue({ generate: { status: 'configured' }, edit: { status: 'configured' } })
   const end = await send('根据固定材料讨论。', [], documents)
   expect(end.status, JSON.stringify(end.failure)).toBe('completed')
-  expect(requests[0].tools?.map(tool => tool.name)).toEqual(['html.create', 'file.write', 'tools.load'])
-  expect(requests[0].tools?.[0].inputSchema.properties).not.toHaveProperty('assets')
+  expect(requests[0].tools?.map(tool => tool.name)).toEqual(expect.arrayContaining(authoring))
+  expect(requests[0].tools?.some(t => ['file.list', 'file.grep', 'workflow', 'local.run'].includes(t.name))).toBe(false)
+  expect(requests[0].tools?.find(t => t.name === 'html.create')?.inputSchema.properties).not.toHaveProperty('assets')
   const first = JSON.stringify(requests[0].messages)
   expect(first).toContain('只收获叶片')
   expect(first).toContain('007,14')
@@ -104,12 +107,12 @@ it.each([false, true])('offers the compact page first with complete open pins, e
   expect(requests[1].tools?.find(tool => tool.name === 'html.create')?.inputSchema.properties).toHaveProperty('illustration')
 })
 
-it('returns to direct submission after looking up a project file while keeping continuous exploration available', async () => {
+it('keeps the requested search after a catalog lookup without adding unrequested operations', async () => {
   const content = '<!doctype html><title>收获</title><p>青色标记 14</p>'
   const { workspaceRoot, requests, send } = await creationWorkspace((turn, request) => {
     if (turn === 1) return { name: 'tools.load', input: {} }
-    if (turn === 2) return { name: 'file.read', input: { path: 'colors.md' } }
-    if (turn === 3) return { name: 'file.grep', input: { path: 'colors.md', query: '青色' } }
+    if (turn === 2) return { name: 'file.grep', input: { path: 'colors.md', query: '青色' } }
+    if (turn === 3) return { name: 'file.read', input: { path: 'colors.md' } }
     if (turn === 4 && JSON.stringify(request.messages).includes('青色标记'))
       return { name: 'html.create', input: { path: 'report.html', content } }
     return '收到。'
@@ -119,15 +122,13 @@ it('returns to direct submission after looking up a project file while keeping c
   await writeFile(join(workspaceRoot, 'colors.md'), '青色标记')
   const end = await send('查旧文件的配色再做一张记录页。', ['instructions.txt', 'counts.csv'])
   expect(end.status, JSON.stringify(end.failure)).toBe('completed')
-  expect(end.tools.filter(t => !t.origin).map(t => t.call.name)).toEqual(['tools.load', 'file.read', 'file.grep', 'html.create'])
+  expect(end.tools.filter(t => !t.origin).map(t => t.call.name)).toEqual(['tools.load', 'file.grep', 'file.read', 'html.create'])
   expect(end.tools.filter(t => t.result?.kind === 'error')).toEqual([])
   expect(requests).toHaveLength(4)
-  expect(requests[0].tools?.map(t => t.name)).toEqual(['html.create', 'file.write', 'tools.load'])
+  expect(requests[0].tools?.map(t => t.name)).toEqual(expect.arrayContaining(authoring))
   expect(requests[1].tools?.map(t => t.name)).toContain('workflow')
-  expect(requests[2].tools?.map(t => t.name)).toEqual([
-    'html.create', 'file.write', 'tools.load', 'file.list', 'file.read', 'file.grep', 'file.patch', 'file.save',
-  ])
-  expect(requests[2].tools?.[0]).toEqual(requests[0].tools?.[0])
+  expect(requests[2].tools?.map(t => t.name)).toContain('file.grep')
+  expect(requests[2].tools?.filter(t => t.name !== 'file.grep')).toEqual(requests[0].tools)
   expect(requests[3].tools).toEqual(requests[2].tools)
   expect(await readFile(join(workspaceRoot, 'report.html'), 'utf8')).toBe(content)
 })
@@ -141,7 +142,7 @@ it('reveals the requested full page operation while keeping the ordinary submiss
   expect(pages[0]?.[0]?.inputSchema.properties).not.toHaveProperty('steps')
   expect(pages[1]).toHaveLength(1)
   expect(pages[1]?.[0]?.inputSchema.properties).toHaveProperty('steps')
-  expect(requests[1]?.tools).toHaveLength(3)
+  expect(requests[1].tools?.filter(t => t.name !== 'html.create')).toEqual(requests[0].tools?.filter(t => t.name !== 'html.create'))
 })
 
 it('loads named operations after workflow discovery and keeps the selected check through project reads', async () => {
@@ -152,7 +153,7 @@ it('loads named operations after workflow discovery and keeps the selected check
     { name: 'tools.load', input: {} }, { name: 'file.list', input: {} }, loadWorkflow,
     { name: 'tools.load', input: { names: [...allowed, ...unavailable] } },
     { name: 'file.read', input: { path: 'colors.md' } },
-    { name: 'tools.load', input: { names: ['view.check'] } },
+    { name: 'tools.load', input: { names: ['view.check', 'file.grep'] } },
     { name: 'file.grep', input: { path: 'colors.md', query: '蓝色' } },
     loadWorkflow, { name: 'html.create', input: { path: 'report.html', content } },
   ]
@@ -170,6 +171,7 @@ it('loads named operations after workflow discovery and keeps the selected check
   const menus = requests.map(request => request.tools?.map(t => t.name) ?? [])
   expect(menus[1]).toEqual(expect.arrayContaining([...allowed, 'ask_user']))
   expect(menus[2]).not.toContain('ask_user')
+  expect(menus[2]).not.toContain('file.grep')
   for (const i of [3, 8]) {
     const plan = requests[i].tools?.find(t => t.name === 'workflow')
     expect(JSON.stringify(plan?.inputSchema)).toContain('"plan"')
@@ -180,11 +182,14 @@ it('loads named operations after workflow discovery and keeps the selected check
   expect(discovery).toHaveProperty('names.items')
   if (discovery.names.items.enum) expect(discovery.names.items.enum).toEqual(expect.arrayContaining(allowed))
   expect(author[3].result).toMatchObject({ kind: 'read', data: { loaded: expect.arrayContaining(allowed) } })
-  expect(author[5].result).toMatchObject({ kind: 'read', data: { loaded: ['view.check'] } })
+  expect(author[5].result).toMatchObject({ kind: 'read', data: { loaded: expect.arrayContaining(['view.check', 'file.grep']) } })
   expect(menus[4]).toEqual(expect.arrayContaining(allowed))
   expect(menus[4]).not.toContain('ask_user')
+  expect(requests[5].tools).toEqual(requests[4].tools)
+  expect(menus[5]).not.toContain('file.grep')
+  expect(menus[7]).toContain('file.grep')
   for (const i of [5, 7]) {
-    expect(menus[i]).toEqual(expect.arrayContaining(['view.check', 'file.read', 'file.grep', 'html.create', 'file.write']))
+    expect(menus[i]).toEqual(expect.arrayContaining(authoring))
     expect(menus[i]).not.toContain('workflow')
     expect(menus[i]).not.toContain('ask_user')
   }
@@ -423,7 +428,7 @@ it('overlaps independent file authors and passes all three saved sources to the 
 it.each([true, false])('observes the workflow page once and leaves follow-up to the author (finish: %s)', async finish => {
   const html = '<!doctype html><p>原文</p>'
   const { send, requests, host, workspaceRoot } = await creationWorkspace(turn => {
-    if (turn === 1) return loadWorkflow
+    if (turn === 1) return finish ? loadWorkflow : { name: 'tools.load', input: { names: ['workflow', 'document.export'] } }
     if (turn === 2) return { name: 'workflow', input: { files: [{ path: 'index.html', task: '做交互' }], finish } }
     return turn === 3 ? html : '已交件'
   }, undefined, true, preview, true)
@@ -484,7 +489,7 @@ it('accepts an ordinary single-page submission after optional authors have finis
   const end = await send('做一个带说明的演示。')
   expect(end.status, JSON.stringify(end.remainingGoal)).toBe('completed')
   expect(end.tools[0].result).toMatchObject({ kind: 'read', data: { loaded: ['workflow'] } })
-  expect(requests[1].tools?.map(tool => tool.name)).toEqual(['file.write', 'html.create', 'workflow', 'tools.load'])
+  expect(requests[1].tools?.map(tool => tool.name)).toEqual(expect.arrayContaining([...authoring, 'workflow']))
   expect(writtenPages(end)).toEqual([join(workspaceRoot, 'demo.html')])
   expect(requests).toHaveLength(4)
 })

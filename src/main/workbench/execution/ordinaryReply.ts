@@ -221,13 +221,16 @@ function htmlMaterial(input: ExecutionStart, snapshot: DocumentSnapshot, view: R
   const entry = versions?.size && root && snapshot.binding.kind === 'file' && isInsideRoot(root, snapshot.binding.path)
     ? snapshot.binding.path : undefined
   const permission = recordedPermissionMode(input.permission)
-  const access = permission === 'read-only' ? '只读' : !page.writable.some(scope => scope.kind === 'document')
-    ? '仅作参考，编辑以所附授权为准' : permission === 'ask' ? '修改前询问' : '按工作区权限可改'
   const member = (file?: PageSource) => {
     if (!entry || !root) return JSON.stringify(file?.path ?? pageName(snapshot))
     const absolute = file ? path.resolve(path.dirname(entry), file.path) : entry
-    return JSON.stringify({ path: path.relative(root, absolute).split(path.sep).join('/'),
-      version: file ? versions!.get(absolute) : sourceDocumentVersion(snapshot), access })
+    const version = file ? versions!.get(absolute) : sourceDocumentVersion(snapshot)
+    // A separately pinned document has its own grant, even when also linked by this page.
+    const grant = file && input.documents.find(({ documentId, epoch, revision }) => epoch && revision !== undefined
+      && sourceDocumentVersion({ documentId, epoch, revision }) === version) || page
+    const access = permission === 'read-only' || !grant.writable.length ? '只读' : !grant.writable.some(scope => scope.kind === 'document')
+      ? '仅作参考，编辑以所附授权为准' : permission === 'ask' ? '修改前询问' : '按工作区权限可改'
+    return JSON.stringify({ path: path.relative(root, absolute).split(path.sep).join('/'), version, access })
   }
   const identity = ['当前网页 ' + member(),
     ...(picked.length ? ['选区 ' + JSON.stringify(picked)] : []), pageHandEdits(view)].filter(Boolean)

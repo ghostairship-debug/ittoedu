@@ -160,6 +160,8 @@ export interface ExecutionToolRecord {
   effectTargets?: Array<{ documentId: string; target: ToolTarget; epoch?: string }>
   /** Canonical file paths returned by the host's mutation preflight before dispatch. */
   effectPaths?: string[]
+  /** Journal positions of an explicit local exploration. Its original history stays readable. */
+  exploration?: { fromMessage: number; returnMessage?: number }
   /** Host-normalized intent from a missing-parent create refusal; never a successful preflight or effect. */
   rejectedCreationPath?: string
   /** Canonical authored fields captured before dispatch; absent means the host cannot prove coverage. */
@@ -170,7 +172,7 @@ export interface ExecutionToolRecord {
   hostExpectedDocument?: { documentId: string; epoch: string; revision: number }
   /** Validated delivery intent removed from file.patch before gateway dispatch. */
   /** A new entry has no document identity until its actual create receipt. */
-  revisionDelivery?: { documentId?: string; path: string; destination?: string; check?: unknown; members?: string[] }
+  revisionDelivery?: { documentId?: string; path: string; destination?: string; reuseDestination?: boolean; check?: unknown; members?: string[] }
   /** Original checked scopes narrow host-created repair jobs; model input cannot supply these facts. */
   hostTaskTargets?: Array<{ path: string; documentId: string; epoch: string; target: unknown }>
   /** Host capture/vision delivery failure after an observation receipt was returned. */

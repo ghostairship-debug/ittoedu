@@ -23,17 +23,28 @@ const preview: HostToolServices['htmlActions'] = {
 const page = '<!doctype html><meta charset=utf-8><title>讲座</title><p>ONLY_IN_PAGE</p>'
 const target = { name: 'html.create', input: { path: 'show.html' } }
 
-it.each(['inline', 'original'])('accepts a single HTML submission from complete pins without a planning turn (%s)', async mode => {
+it.each(['chat', 'inline', 'original'])('distinguishes an example from a single HTML submission on the same complete pins (%s)', async mode => {
   const { requests, runs, send, workspaceRoot } = await creationWorkspace(turn => {
+    if (mode === 'chat') return page
     if (turn === 1) return mode === 'original' ? target : { ...target, input: { ...target.input, content: page } }
     return turn === 2 && mode === 'original' ? page : '到此为止。'
   }, undefined, false, preview)
   await writeFile(join(workspaceRoot, 'notes.txt'), '本周六公开活动')
   await writeFile(join(workspaceRoot, 'schedule.csv'), '节目,时长\n讲座,47')
-  const end = await send('参考这两份材料交一份 show.html。', ['notes.txt', 'schedule.csv'])
-  expect(requests[0].tools?.map(tool => tool.name)).toEqual(['html.create', 'file.write', 'tools.load'])
+  const end = await send(mode === 'chat' ? '只展示网页源码示例。' : '参考这两份材料交一份 show.html。', ['notes.txt', 'schedule.csv'])
+  const first = requests[0].tools?.map(tool => tool.name) ?? []
+  expect(first).toEqual(expect.arrayContaining(['html.create', 'file.write', 'file.read', 'file.patch', 'view.check', 'tools.load']))
+  expect(first.filter(name => ['workflow', 'file.list', 'file.grep', 'local.run'].includes(name))).toEqual([])
+  const input = JSON.stringify(requests[0].messages)
+  for (const text of ['本周六公开活动', '讲座,47']) expect(input.split(text)).toHaveLength(2)
   expect(end.status, JSON.stringify(end.tools)).toBe('completed')
   expect(requests).toHaveLength(mode === 'original' ? 2 : 1)
+  if (mode === 'chat') {
+    expect(end.tools).toEqual([])
+    expect(executionFinalReply(end)).toContain(page)
+    expect((await readdir(workspaceRoot)).sort()).toEqual(['notes.txt', 'schedule.csv'])
+    return
+  }
   if (mode === 'original') {
     expect(requests[1].tools ?? []).toHaveLength(0)
     expect(requests[1].selection).toEqual(requests[0].selection)
@@ -48,12 +59,13 @@ it.each(['inline', 'original'])('accepts a single HTML submission from complete 
   expect(await readFile(join(workspaceRoot, target.input.path), 'utf8')).toBe(page)
 })
 
-it('does not treat an empty page call or a chat sample as an original submission', async () => {
+it('reports an empty single submission without a follow-up request or a write', async () => {
   const { requests, send, workspaceRoot } = await creationWorkspace(turn => turn === 1
     ? { name: 'html.create', input: {} } : page, undefined, false, preview)
   const end = await send('只讨论网页代码示例。')
   expect(end.tools[0].result).toMatchObject({ kind: 'error', code: 'invalid-tool-arguments' })
-  expect(requests[1].tools?.map(t => t.name)).toContain('file.write')
+  expect(requests).toHaveLength(1)
+  expect(end.status).toBe('partial')
   expect(await readdir(workspaceRoot)).toEqual([])
 })
 

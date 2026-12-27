@@ -12,12 +12,13 @@ import { describeTools } from '../../src/core/tools/ToolCatalog'
 import { committedFact } from '../../src/core/tools/modelToolResult'
 import { correctFailedPatch } from '../../src/core/tools/patchCorrection'
 import { ordinaryTools, type OrdinaryToolName, standaloneHtmlExport, withInteractiveCreation, withPageDelivery } from '../../src/core/tools/ordinaryTools'
-import type { HostToolServices } from '../../src/core/tools/HostToolServices'
+import type { HostJobRef, HostToolServices } from '../../src/core/tools/HostToolServices'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
 import { withRevisionDelivery } from '../../src/main/workbench/execution/creationEntry'
 import { generalEntry, pageEntry } from '../../src/main/workbench/execution/htmlCreation'
+import { explorationTool } from '../../src/main/workbench/execution/authorExploration'
 import { writtenPages } from '../../src/main/workbench/execution/ordinaryReply'
 import { executionCompletionIssues } from '../../src/main/workbench/execution/executionOutcome'
 import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
@@ -44,17 +45,18 @@ const parameters = (body: Body, name: string) => body.tools?.find(tool => tool.f
 
 // Derive the contract from services installed by each fixture, independently of the wire.
 const deliveryTools = ['file.save', 'document.export'] as const
+const pageAuthorTools = ['file.write', 'html.create', 'file.read', 'file.patch', 'view.check', 'agent.explore', 'tools.load']
 function expectStaticTools(packets: (Body | Wire)[], extra: readonly OrdinaryToolName[] = [], scoped?: 'glx' | 'element' | 'empty',
-  offer?: 'expanded' | 'revision' | 'created') {
+  offer?: 'expanded' | 'revision') {
   const first = packets[0]
   const names: OrdinaryToolName[] = ['file.list', 'file.read', 'file.grep', 'file.write']
   if (scoped !== 'empty') names.push('file.patch')
   // Blank workspaces have no document to save/export yet. The writer can
   // still offer delivery of a new page if the service is already granted.
   const canExport = extra.includes('document.export')
-  const revision = offer === 'revision' || offer === 'created'
+  const revision = offer === 'revision' || offer === 'expanded'
   names.push(...extra.filter(name => scoped !== 'empty' || name !== 'file.save' && name !== 'document.export'))
-  if (offer !== 'created') names.push('ask_user')
+  names.push('ask_user')
   const definitions = ordinaryTools.filter(tool => names.includes(tool.name))
     .map(tool => withPageDelivery(tool, canExport, names.includes('view.check'))).map(withInteractiveCreation)
     .map(tool => revision ? withRevisionDelivery(tool, names.includes('view.check'), canExport) : tool)
@@ -63,28 +65,30 @@ function expectStaticTools(packets: (Body | Wire)[], extra: readonly OrdinaryToo
   }))
   expect(definitions.map(tool => tool.name)).toEqual(names.map(name => wire(name)))
   const base = definitions.slice()
-  if (offer === 'expanded' || offer === 'created') {
-    const tool = offer === 'created' ? generalEntry : pageEntry(ordinaryTools.find(t => t.name === 'view.check')!, false)[0]
-    definitions.push({ name: wire(tool.name), description: tool.description, parameters: tool.inputSchema })
-  }
   if (scoped === 'glx') definitions.push({ name: wire(projectEditToolDefinition.name),
     description: projectEditToolDefinition.description, parameters: projectEditToolDefinition.inputSchema })
+  const special = offer === 'expanded'
+    ? [pageEntry(ordinaryTools.find(t => t.name === 'view.check')!, false)[0], explorationTool, generalEntry]
+    : extra.includes('local.run') || extra.includes('view.observe') ? [explorationTool] : []
+  for (const tool of special) {
+    definitions.push({ name: wire(tool.name), description: tool.description, parameters: tool.inputSchema })
+  }
   if (scoped === 'element') for (const tool of describeTools(['read', 'text.replace', 'html.update'])) {
     definitions.push({ name: wire(tool.name), description: tool.description, parameters: tool.schema as typeof definitions[number]['parameters'] })
   }
   if ('input' in first) expect(first.tools).toEqual(definitions.map(tool => ({ ...tool, type: 'function', strict: false })))
   else expect(first.tools).toEqual(definitions.map(tool => ({ type: 'function', function: tool })))
-  expect(Buffer.byteLength(JSON.stringify(first.tools?.slice(0, base.length)), 'utf8')).toBeLessThanOrEqual(15_000)
+  if (offer !== 'expanded')
+    expect(Buffer.byteLength(JSON.stringify(first.tools?.slice(0, base.length)), 'utf8')).toBeLessThanOrEqual(15_000)
   for (const packet of packets) {
     expect(packet.tools).toEqual(first.tools)
     if ('input' in packet) expect(packet.input.some(item => item.type === 'additional_tools')).toBe(false)
   }
 }
 
-function expectToolsAfterCreation(packets: (Body | Wire)[], createAt = 0, extra: readonly OrdinaryToolName[] = [],
-  mode?: 'expanded') {
-  expectStaticTools(packets.slice(0, createAt + 1), extra, 'empty', mode)
-  expectStaticTools(packets.slice(createAt + 1), extra, undefined, mode === 'expanded' ? 'created' : extra.includes('file.save') ? 'revision' : undefined)
+function expectToolsAfterCreation(packets: (Body | Wire)[], createAt = 0, extra: readonly OrdinaryToolName[] = []) {
+  expectStaticTools(packets.slice(0, createAt + 1), extra, 'empty')
+  expectStaticTools(packets.slice(createAt + 1), extra, undefined, extra.includes('file.save') ? 'revision' : undefined)
 }
 
 const page = '<!doctype html><html><body><h1>开放日</h1><button onclick="this.disabled=true">报名 9 席</button></body></html>'
@@ -2386,17 +2390,22 @@ it('loads only the authorized ordinary tools before answering a workspace questi
   const unused = async (): Promise<never> => { throw Error('A directory read needs no preview') }
   enableDelivery(h, { htmlActions: { execute: unused, readResource: unused } })
   const run = await h.send('当前目录里有哪些文件？')
-  expect(h.bodies[0].tools?.map(tool => tool.function.name)).toEqual(['file.write', 'html.create', 'tools.load'].map(wire))
+  expect(h.bodies[0].tools?.map(tool => tool.function.name)).toEqual(pageAuthorTools.map(wire))
+  // The regular first request bears this cost. The full catalog is opt-in.
+  expect(Buffer.byteLength(JSON.stringify(h.bodies[0].tools), 'utf8')).toBeLessThanOrEqual(15_000)
+  expect(parameters(h.bodies[0], 'html.create')).toMatchObject({ properties: { steps: { type: 'array' } } })
+  expect(parameters(h.bodies[0], 'view.check')).toMatchObject({ properties: { steps: { type: 'array' } } })
   expect(parameters(h.bodies[0], 'file.write')).toMatchObject({ properties: {
-    destination: { type: 'string' }, finish: { type: 'boolean' }, note: { type: 'string' }, check: { type: 'object' },
+    destination: { type: 'string' }, reuseDestination: { type: 'boolean' }, finish: { type: 'boolean' },
+    note: { type: 'string' }, check: { type: 'object' },
   } })
-  expectStaticTools(h.bodies.slice(1, 2), [...deliveryTools, 'view.observe', 'view.check'], 'empty', 'expanded')
-  const lookup = ['file.list', 'file.read', 'file.grep'].map(wire)
-  expect(h.bodies[2].tools).toEqual([...h.bodies[0].tools!,
-    ...h.bodies[1].tools!.filter(tool => lookup.includes(tool.function.name))])
+  expectStaticTools(h.bodies.slice(1, 2), [...deliveryTools, 'view.observe', 'view.check'], undefined, 'expanded')
+  expect(h.bodies[2].tools?.filter(t => t.function.name !== wire('file.list'))).toEqual(h.bodies[0].tools)
+  expect(h.bodies[2].tools?.map(t => t.function.name)).toContain(wire('file.list'))
   expect(run.tools).toMatchObject([
     { call: { name: 'tools.load' }, result: { kind: 'read', data: {
-      loaded: ['file.list', 'file.read', 'file.grep', 'file.write', 'view.observe', 'view.check', 'ask_user', 'html.create'],
+      loaded: ['file.list', 'file.read', 'file.grep', 'file.write', 'file.patch', ...deliveryTools,
+        'view.observe', 'view.check', 'ask_user', 'html.create', 'agent.explore'],
     } } },
     { call: { name: 'file.list' }, result: { kind: 'read', data: { entries: [] } } },
   ])
@@ -2637,22 +2646,16 @@ it.each(['gpt-6.3-astra', 'gpt-6-luna'])('reuses the accepted native prefix acro
   const h = await desktop(async (body, i) => {
     const request = body as unknown as Wire
     packets.push(request)
-    if (i === 8) await inFlightEdit()
-    if (i === 12) return new Response(null, { status: 413 })
-    if (i === 2) {
-      const receipt = request.input.findLast(item => item.type === 'function_call_output')
-      const job = receipt?.output?.match(/delegate-[a-f0-9]+/)?.[0]
-      if (!job) throw new Error('Missing local job in model receipt')
-      return nativeReply(i, [{ name: 'file.read', input: { source: 'jobs', job } }])
-    }
+    if (i === 7) await inFlightEdit()
+    if (i === 11) return new Response(null, { status: 413 })
     const call: Record<number, Call> = {
       0: { name: 'file.write', input: { path, mode: 'create', content: source, finish: false } },
       1: { name: 'local.run', input: { command: process.execPath, args: ['--version'] } },
-      3: { name: 'file.patch', input: { path, oldText: '南厅', newText: '北厅' } },
-      6: { name: 'file.patch', input: { path, oldText: 'return 13', newText: 'return 17' } },
-      9: { name: 'file.patch', input: { path, oldText: 'return 17', newText: 'return 21' } },
+      2: { name: 'file.patch', input: { path, oldText: '南厅', newText: '北厅' } },
+      5: { name: 'file.patch', input: { path, oldText: 'return 13', newText: 'return 17' } },
+      8: { name: 'file.patch', input: { path, oldText: 'return 17', newText: 'return 21' } },
     }
-    if ([4, 7, 10].includes(i)) return nativeReply(i, [{ name: 'file.save', input: { target: latestTarget(request) } }])
+    if ([3, 6, 9].includes(i)) return nativeReply(i, [{ name: 'file.save', input: { target: latestTarget(request) } }])
     return nativeReply(i, call[i] ? [call[i]] : '已完成本轮。')
   }, model)
   // The host still prepares and approves the operation. No process is launched.
@@ -2661,6 +2664,15 @@ it.each(['gpt-6.3-astra', 'gpt-6-luna'])('reuses the accepted native prefix acro
   const startLocal = vi.fn(async ({ runId, jobId }: { runId: string; jobId: string }) => ({
     runId, jobId, status: 'running', terminal: false, stopped: false, executionKind: 'local', artifacts: [],
   }))
+  const jobResult = async ({ runId, kind, jobId }: HostJobRef) => {
+    // Lookup before approval must find no existing job.
+    const started = startLocal.mock.calls[0]?.[0]
+    if (started?.runId !== runId || started.jobId !== jobId || kind !== 'delegation')
+      throw Object.assign(new Error('Job not found'), { code: 'unknown-job' })
+    return { kind, jobId, status: 'ready', terminal: true, snapshot: {
+      runId, jobId, executionKind: 'local', status: 'ready', terminal: true, exitCode: 0, summary: process.version, artifacts: [],
+    } }
+  }
   enableDelivery(h, { delegation: {
     availability: () => ({ ready: true, reason: 'offline fixture' }),
     prepareLocal: async ({ intent }) => ({ executable: intent.command, args: intent.args ?? [], cwd: h.root,
@@ -2668,16 +2680,7 @@ it.each(['gpt-6.3-astra', 'gpt-6-luna'])('reuses the accepted native prefix acro
     authorizeLocal, startLocal, startManaged: unavailable, readArtifact: unavailable,
     cancel: unavailable, cancelRun: async () => {},
   }, jobs: {
-    status: async ({ runId, kind, jobId }) => {
-      // Lookup before approval must find no existing job.
-      const started = startLocal.mock.calls[0]?.[0]
-      if (started?.runId !== runId || started.jobId !== jobId || kind !== 'delegation')
-        throw Object.assign(new Error('Job not found'), { code: 'unknown-job' })
-      return { kind, jobId, status: 'ready', terminal: true, snapshot: {
-        runId, jobId, executionKind: 'local', status: 'ready', terminal: true, exitCode: 0, summary: process.version, artifacts: [],
-      } }
-    },
-    wait: unavailable, logs: unavailable, cancel: unavailable,
+    status: jobResult, wait: jobResult, logs: unavailable, cancel: unavailable,
   } })
   await h.service.operate({ type: 'timeline', conversationId: h.conversationId, consumerId: 'live' },
     { id: 'view', isCurrent: () => true })
@@ -2695,7 +2698,8 @@ it.each(['gpt-6.3-astra', 'gpt-6-luna'])('reuses the accepted native prefix acro
   expect(created.tools.map(t => t.call.name)).toEqual(['file.write', 'local.run', 'file.read', 'file.patch', 'file.save'])
   expect(created.tools[1].result).toMatchObject({ kind: 'read', data: { terminal: false, status: 'running' } })
   expect(created.tools[2]).toMatchObject({
-    call: { input: { source: 'jobs', job: startLocal.mock.calls[0][0].jobId } },
+    origin: 'host', requestId: created.tools[1].requestId,
+    call: { input: { source: 'jobs', job: startLocal.mock.calls[0][0].jobId, waitMs: expect.any(Number) } },
     result: { kind: 'read', data: { terminal: true, status: 'ready', snapshot: { exitCode: 0, summary: process.version } } },
   })
   const { documentId, epoch } = h.documents.registry.list()[0]
@@ -2715,8 +2719,8 @@ it.each(['gpt-6.3-astra', 'gpt-6-luna'])('reuses the accepted native prefix acro
   const two = await continueEditing()
   const finalSource = after.replace('return 17', 'return 21')
   expect(await readFile(file, 'utf8')).toBe(finalSource)
-  expect(packets).toHaveLength(12)
-  const afterLocal = JSON.stringify(packets[3].input.slice(packets[1].input.length))
+  expect(packets).toHaveLength(11)
+  const afterLocal = JSON.stringify(packets[2].input.slice(packets[1].input.length))
   expect(afterLocal).toContain('ready')
   expect(afterLocal).toContain(process.version)
   expect(afterLocal).not.toContain('keep the artwork')
@@ -2728,7 +2732,7 @@ it.each(['gpt-6.3-astra', 'gpt-6-luna'])('reuses the accepted native prefix acro
     expect(request.prompt_cache_key).toBe(packets[0].prompt_cache_key)
     expect(JSON.stringify(request.input.slice(0, packets[i].input.length)) === JSON.stringify(packets[i].input), 'prefix ' + (i + 1)).toBe(true)
   }
-  const fresh = JSON.stringify(packets[9].input.slice(packets[8].input.length))
+  const fresh = JSON.stringify(packets[8].input.slice(packets[7].input.length))
   expect(fresh).toContain('变动处的当前片段')
   expect(fresh).toContain(filenameLabel)
   expect(two.initialPayload!.userMessageIndex).toBeGreaterThan(one.initialPayload!.userMessageIndex!)
@@ -2742,18 +2746,18 @@ it.each(['gpt-6.3-astra', 'gpt-6-luna'])('reuses the accepted native prefix acro
   const fallback = await h.send('解释最新名额。', { documents: [
     { documentId, epoch, revision: session.read().revision, writable: [{ kind: 'document' }] },
   ] })
-  expect(packets[12].input.some(item => item.type === 'function_call')).toBe(true)
-  expect(packets[13].input.some(item => item.type === 'function_call')).toBe(false)
-  expect(JSON.stringify(packets[13].input)).toContain('seats@')
-  expect(JSON.stringify(packets[13].input)).toContain(filenameLabel)
+  expect(packets[11].input.some(item => item.type === 'function_call')).toBe(true)
+  expect(packets[12].input.some(item => item.type === 'function_call')).toBe(false)
+  expect(JSON.stringify(packets[12].input)).toContain('seats@')
+  expect(JSON.stringify(packets[12].input)).toContain(filenameLabel)
   expect(fallback.tools).toHaveLength(0)
   await h.send('只看当前内容。', { permission: 'read-only', documents: [
     { documentId, epoch, revision: session.read().revision, writable: [] },
   ] })
-  expectToolsAfterCreation(packets.slice(0, 6), 0, [...deliveryTools, 'local.run'])
-  expectStaticTools(packets.slice(6, 14), [...deliveryTools, 'local.run'], undefined, 'revision')
-  expectStaticTools(packets.slice(14), [...deliveryTools, 'local.run'])
-  expect(packets[14].input.some(item => item.type === 'function_call')).toBe(false)
+  expectToolsAfterCreation(packets.slice(0, 5), 0, [...deliveryTools, 'local.run'])
+  expectStaticTools(packets.slice(5, 13), [...deliveryTools, 'local.run'], undefined, 'revision')
+  expectStaticTools(packets.slice(13), [...deliveryTools, 'local.run'])
+  expect(packets[13].input.some(item => item.type === 'function_call')).toBe(false)
   await h.service.releaseTimelineClient('view')
   expect(await h.documents.registry.close(documentId)).toBe(true)
   expect(await h.documents.internalAPI.open(file)).toMatchObject({ dirty: false, model: { source: finalSource } })
@@ -2879,7 +2883,7 @@ it('keeps a native Responses prefix through observing the newly written page, ed
     requests.push(request)
     const target = latestTarget(request)
     const call = [
-      { name: 'tools.load', input: {} },
+      { name: 'tools.load', input: { names: ['file.save', 'view.observe', 'document.export'] } },
       { name: 'file.write', input: { path, mode: 'create', content: page, finish: false } },
       { name: 'view.observe', input: { path, detail: 'state' } },
       { name: 'file.patch', input: { path, oldText: '9 席', newText: '8 席' } },
@@ -2911,10 +2915,13 @@ it('keeps a native Responses prefix through observing the newly written page, ed
   expect(requests).toHaveLength(6)
   expect(requests[0].prompt_cache_key).toBeTruthy()
   expect(requests[0].input[0].role).toBe('developer')
-  expect(requests[0].tools.map(tool => tool.name)).toEqual(['file.write', 'html.create', 'tools.load'].map(wire))
-  expectToolsAfterCreation(requests.slice(1), 0, [...deliveryTools, 'view.observe', 'view.check'], 'expanded')
+  expect(requests[0].tools.map(tool => tool.name)).toEqual(pageAuthorTools.map(wire))
+  expect(requests[1].tools.map(tool => tool.name)).toEqual(expect.arrayContaining([...deliveryTools, 'view.observe'].map(wire)))
+  expect(requests[1].tools.map(tool => tool.name)).not.toContain(wire('file.list'))
+  for (const packet of requests.slice(2)) expect(packet.tools).toEqual(requests[1].tools)
   expect(requests[2].tools.find(tool => tool.name === wire('file.patch'))).toMatchObject({ parameters: { properties: {
-    deliver: { type: 'boolean' }, destination: { type: 'string' }, finish: { type: 'boolean' }, note: { type: 'string' }, check: { type: 'object' },
+    deliver: { type: 'boolean' }, destination: { type: 'string' }, reuseDestination: { type: 'boolean' },
+    finish: { type: 'boolean' }, note: { type: 'string' }, check: { type: 'object' },
   } } })
   for (const [i, request] of requests.slice(1).entries()) {
     expect(request.prompt_cache_key).toBe(requests[0].prompt_cache_key)

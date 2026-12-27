@@ -1,7 +1,7 @@
 import path from 'node:path'
 import type { DocumentRegistry } from '../../../core/documents/DocumentRegistry'
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
-import { committedFact, savedFilePath, serviceToolOutcome, toolFailed } from '../../../core/tools/modelToolResult'
+import { committedFact, currentExport, currentSave, exportFact, saveFact, savedFilePath, serviceToolOutcome, toolFailed } from '../../../core/tools/modelToolResult'
 import { sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ExecutionToolRecord } from '../../../shared/workbench/execution'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
@@ -11,7 +11,7 @@ import type { SaveReceipt } from '../../../shared/workbench/toolPorts'
 import { readDocumentFileVersion } from '../documentJournal'
 import { sourceResourceDigest, sourceResourceFiles, sourceResourcesCurrent } from '../documentSourceResources'
 import { referencedPageFiles, workflowFileSaves, type PageRun } from './effectivePageDraft'
-import { deliveryConclusion } from './creationEntry'
+import { deliveryConclusion, deliveryReuse } from './creationEntry'
 import type { SourcePreview } from './sourceContext'
 
 type Version = NonNullable<ExecutionToolRecord['hostExpectedDocument']>
@@ -20,7 +20,21 @@ export type RevisionTarget = Version & {
   createdMembers?: ReadonlyMap<string, string>
   savedMembers?: { versions: ReadonlyMap<string, string>; historyStart: number }
 }
-export type DeliveryRequest = { check?: unknown; destination?: string; finish?: boolean; note?: string }
+export type DeliveryRequest = { check?: unknown; destination?: string; reuseDestination?: boolean; finish?: boolean; note?: string }
+
+/** Continue from the single-page review's actual saved revision. An open
+ * page or a fresh read cannot replace that save as the delivery basis. */
+export function reviewedPageTarget(record: PageRun, basis: DocumentSnapshot, saveCallId: string): RevisionTarget | undefined {
+  const { documentId, epoch, revision, binding } = basis
+  const index = record.tools.findIndex(t => t.callId === saveCallId && t.call.name === 'file.save' && t.state === 'returned')
+  const save = record.tools[index]
+  const fact = save && saveFact(save.call.name, save.result)
+  if (!fact || !currentSave(fact) || basis.dirty || binding.kind !== 'file' || !fact.fileVersion
+    || fact.documentId !== documentId || fact.epoch !== epoch || fact.savedRevision !== revision
+    || !sameWorkspacePath(binding.path, fact.path) || fact.fileVersion !== binding.version) return
+  return { documentId, epoch, revision, path: binding.path, html: true, basis,
+    savedMembers: { versions: new Map(), historyStart: index + 1 } }
+}
 
 /** A workflow publication and a direct create carry their original disk
  * versions on different receipts. A later file read cannot supply either. */
@@ -76,11 +90,26 @@ export async function createdPageMembers(target: RevisionTarget, record: PageRun
   return written
 }
 
+// Pick a candidate only from this run's receipts. This is not overwrite
+// authority: the delivery service checks the actual publication and source.
+function previousDestination(target: RevisionTarget, record: PageRun) {
+  let previous: string | undefined
+  for (const tool of record.tools) {
+    const output = exportFact(tool.call.name, tool.result)
+    if (tool.state !== 'returned' || !output?.path || !currentExport(output) || output.format !== 'html-offline'
+      || output.documentId !== target.documentId || output.epoch !== target.epoch) continue
+    if (previous && !sameWorkspacePath(previous, output.path)) return
+    previous = output.path
+  }
+  return previous
+}
+
 export async function prepareRevisionDelivery(target: RevisionTarget, members: ReadonlyMap<string, string> | undefined,
   calls: readonly ExecutionToolRecord[], registry: DocumentRegistry, record: PageRun,
   root: string, read: (file: string) => Promise<string | undefined> | undefined, sources?: ReadonlyMap<string, SourcePreview>) {
   const refused = new Map<ExecutionToolRecord, string>()
-  const destination = calls.find(tool => tool.revisionDelivery)?.revisionDelivery?.destination
+  const intent = calls.find(tool => tool.revisionDelivery)?.revisionDelivery
+  const destination = intent?.reuseDestination ? previousDestination(target, record) : intent?.destination
   if (target.html) for (const tool of calls) {
     if (tool.revisionDelivery || tool.call.name !== 'file.write' || (tool.call.input as { mode?: string })?.mode !== 'create'
       || tool.state !== 'returned' || tool.notInvokedReason || tool.effectPaths?.length !== 1) continue
@@ -99,7 +128,8 @@ export async function prepareRevisionDelivery(target: RevisionTarget, members: R
   if (!linked) return
   if (destination && [target.path, ...linked.keys()].some(file => sameWorkspacePath(file, path.resolve(root, destination)))) return
   if (target.createdMembers) target.createdMembers = linked
-  return revisionReceipts(target, members, refused.size ? calls.filter(tool => !refused.has(tool)) : calls, registry, record, linked, sources)
+  const plan = revisionReceipts(target, members, refused.size ? calls.filter(tool => !refused.has(tool)) : calls, registry, record, linked, sources)
+  if (plan) return { ...plan, destination }
 }
 
 // Delivery belongs to the patch that requested it, never to its position.
@@ -107,17 +137,18 @@ export async function prepareRevisionDelivery(target: RevisionTarget, members: R
 export function revisionRequest(input: object, target: RevisionTarget, tools: ModelToolDefinition[],
   root: string, members: ReadonlyMap<string, string> | undefined, canDeliver: boolean, interactive: boolean) {
   members = target.createdMembers ?? target.savedMembers?.versions ?? members
-  const { deliver, destination, check, finish, note, ...edit } = input as {
-    deliver: unknown; destination?: string; check?: unknown; finish?: unknown; note?: unknown; path?: string; target?: string; source?: string
+  const { deliver, destination, reuseDestination, check, finish, note, ...edit } = input as {
+    deliver: unknown; destination?: string; reuseDestination?: boolean; check?: unknown; finish?: unknown; note?: unknown; path?: string; target?: string; source?: string
   }
   if (typeof deliver !== 'boolean') throw new Error('deliver 只接受布尔值。')
   const conclusion = deliveryConclusion(finish, note)
   if (!deliver && conclusion.finish) throw new Error('补丁收尾需同时选择 deliver:true。')
   if (check !== undefined && !(deliver && interactive && target.html && tools.some(t => t.name === 'view.check')))
     throw new Error('随补丁提交的 check 只适用于可交互网页的 deliver:true。')
-  if (destination !== undefined && !(deliver && target.html && tools.some(t => t.name === 'document.export')
-    && typeof destination === 'string' && /\.html?$/i.test(destination)
-    && path.relative(target.path, path.resolve(root, destination)) && !members?.has(path.resolve(root, destination))))
+  const reuse = deliveryReuse(reuseDestination, destination)
+  if ((reuse || destination !== undefined) && !(deliver && target.html && tools.some(t => t.name === 'document.export')
+    && (reuse || typeof destination === 'string' && /\.html?$/i.test(destination)
+    && path.relative(target.path, path.resolve(root, destination)) && !members?.has(path.resolve(root, destination)))))
     throw new Error('导出需有独立网页权限、deliver:true 和独立于源码的 HTML 目标。')
   if (!deliver) return { edit }
   if (!canDeliver || 'project' in edit || edit.source && edit.source !== 'workspace'
@@ -125,7 +156,7 @@ export function revisionRequest(input: object, target: RevisionTarget, tools: Mo
       && !members?.has(path.resolve(root, edit.path)))
     throw new Error('仅能在可交付的当前稿或关联文件的补丁上请求交付。')
   if (!edit.target && !edit.path) edit.path = target.path
-  return { edit, delivery: { check, destination, ...conclusion } }
+  return { edit, delivery: { check, destination, ...(reuse && { reuseDestination: true }), ...conclusion } }
 }
 
 // Clean HTML may have absorbed one or more disk writes between model turns.
@@ -271,15 +302,15 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
       && linked?.has(data.path) && edit && !editedMember(data.path, data.afterVersion, edit)) return
   }
   const requested = calls.find(tool => tool.revisionDelivery)
-  const entryCreated = requested?.call.name === 'file.write'
   let creation: ExecutionToolRecord | undefined
-  if (entryCreated) {
+  if (requested?.call.name === 'file.write') {
     // The entry may precede the request (a later script) or follow it. Only
     // the author's actual create receipt can settle the clean entry save.
     if (!target.html || target.basis.dirty || target.basis.binding.kind !== 'file'
-      || !requested.revisionDelivery?.destination || (requested.call.input as { mode?: string })?.mode !== 'create') return
+      || !requested.revisionDelivery?.destination && !requested.revisionDelivery?.reuseDestination
+      || (requested.call.input as { mode?: string })?.mode !== 'create') return
     const entryWrite = pageCreations(record, true).findLast(receipt => sameWorkspacePath(receipt.file, target.path))
-    if (entryWrite?.version !== 'sha256:' + target.basis.binding.version) return
+    if (!entryWrite || !target.savedMembers && entryWrite.version !== 'sha256:' + target.basis.binding.version) return
     creation = entryWrite.tool
   }
   let before = target.revision
@@ -289,6 +320,10 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     if (call === creation) continue
     const edit = editReceipt(call)
     if (edit?.documentId === entry.documentId) {
+      // The bound single-page save can already cover this patch when the
+      // same response also submitted a dependency. Do not advance it twice.
+      if (target.savedMembers && edit.revision <= target.revision
+        && history.slice(0, target.savedMembers.historyStart).includes(call)) continue
       // A patch may merge with a user's unrelated typing. Only the chain
       // from the supplied version is covered by this batch's save request.
       if (!editedEntry(edit)) return
@@ -312,7 +347,9 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     if (!advance(data.path, data.beforeVersion, data.afterVersion)) return
     if (edit && !editedMember(data.path, data.afterVersion, edit)) return
   }
-  if (entryCreated && entry.revision !== target.revision) return
+  // A new dependency can carry the export choice in the same batch as a
+  // patch to its entry. Only an unchanged entry can skip its own save.
+  const entryCreated = !!creation && entry.revision === target.revision
   const dependenciesOnly = target.html && entry.revision === target.revision && (entryCreated || versions.size > 0)
   const { basis } = target
   if (!dependenciesOnly) {
@@ -371,6 +408,7 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     target.revision = saved.revision
     target.savedMembers = { versions, historyStart: history.length }
   }
-  if (requested?.revisionDelivery) requested.revisionDelivery.members = [...pending.keys()]
+  if (requested?.revisionDelivery)
+    requested.revisionDelivery.members = [...pending.keys(), ...(creation && !entryCreated ? [entry.documentId] : [])]
   return { entry, entryCreated, before, opened: [...pending.values()].map(member => member.expected), memberSaved, membersCurrent, savedEntry }
 }

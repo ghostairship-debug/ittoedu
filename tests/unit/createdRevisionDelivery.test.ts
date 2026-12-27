@@ -1,13 +1,17 @@
 // @vitest-environment node
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import type { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
+import { executeDocumentDeliveryTool } from '../../src/core/tools/DocumentDeliveryTools'
 import { ordinaryTools, standaloneHtmlExport, withPageDelivery } from '../../src/core/tools/ordinaryTools'
 import { compileWorkflowPlan } from '../../src/core/tools/WorkflowIntent'
 import { creationDestination, creationPlan, creationWriteRequest, revisionCheck, withRevisionDelivery } from '../../src/main/workbench/execution/creationEntry'
 import { sourceResourceDigest } from '../../src/main/workbench/documentSourceResources'
+import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
+import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
+import { workbenchExportWriter } from '../../src/main/workbench/workbenchDeliveryAdapters'
 import { createdPageMembers, createdPageWrites, prepareRevisionDelivery, revisionReceipts, revisionRequest, type RevisionTarget } from '../../src/main/workbench/execution/revisionDelivery'
 import { createWorkflow } from '../../src/main/workbench/execution/workflowGraph'
 import { sourceDocumentVersion, type DocumentSnapshot } from '../../src/shared/workbench/document'
@@ -53,6 +57,10 @@ it('carries a new page note and optional reader check separately from the file w
   expect(creationWriteRequest({ ...input, ...finish }, allowed, root)).toEqual({
     write: { ...input, finish: true }, note: finish.note })
   expect(creationWriteRequest({ ...input, destination: delivery.destination }, allowed, root).delivery?.finish).toBeUndefined()
+  expect(creationWriteRequest({ ...input, reuseDestination: true, check }, allowed, root)).toEqual({
+    write: input, delivery: { reuseDestination: true, check } })
+  expect(() => creationWriteRequest({ ...input, ...delivery, reuseDestination: true }, allowed, root)).toThrow('只能选一个')
+  expect(() => creationWriteRequest({ ...input, reuseDestination: true }, write, root)).toThrow('导出权限')
   expect(() => creationWriteRequest({ ...input, note: finish.note }, allowed, root)).toThrow('finish:true')
   expect(() => creationWriteRequest({ ...input, check }, allowed, root)).toThrow('destination')
   for (const tool of [withPageDelivery(write, true), withPageDelivery(write, false, true)]) {
@@ -209,11 +217,72 @@ it('keeps patch closure opt-in and distinct from ordinary edits and delivery per
     revisionRequest(input, target, [...ordinaryTools, standaloneHtmlExport], root, undefined, canDeliver, true)
   const edit = { path: 'index.html', edits: [{ oldText: 'app.js', newText: 'new.js' }] }
   expect(request({ ...edit, deliver: true, ...delivery })).toEqual({ edit, delivery })
+  expect(request({ ...edit, deliver: true, reuseDestination: true, finish: true })).toEqual({
+    edit, delivery: { reuseDestination: true, finish: true } })
+  expect(() => request({ ...edit, deliver: false, reuseDestination: true })).toThrow('deliver:true')
+  expect(() => request({ ...edit, ...delivery, deliver: true, reuseDestination: true })).toThrow('只能选一个')
   expect(request({ ...edit, deliver: true }).delivery?.finish).toBeUndefined()
   expect(request({ ...edit, deliver: false, finish: false })).toEqual({ edit })
   expect(() => request({ ...edit, deliver: false, ...finish })).toThrow('deliver:true')
   expect(() => request({ ...edit, deliver: true, note: finish.note })).toThrow('finish:true')
   expect(() => request({ ...edit, deliver: true, ...finish }, false)).toThrow('仅能')
+})
+
+it('only reuses an unchanged publication of this run and binding, never a standalone model call', async () => {
+  const { root, file, page, target } = await fixture()
+  const destination = file('reader.html')
+  let source = '<p>初版</p>'
+  const service = new DocumentDeliveryService({
+    documents: { read: async () => page, saveWithFact: async () => { throw new Error('not used') },
+      withFileLease: async (_id, work) => work(() => page) },
+    operations: new DocumentDeliveryOperationStore(file('delivery')), authorize: async () => {},
+    resolveSaveDestination: async () => undefined, resolveExportDestination: async ({ requested }) => requested ?? file('fallback.html'),
+    buildHtml: async () => ({ bytes: Buffer.from(source), warnings: [] }), writer: workbenchExportWriter,
+    taskRunIds: async () => ['task'],
+  })
+  const send = (operationId: string, runId = 'task', host = true, path: string | undefined = destination) => {
+    const { documentId, epoch, revision } = page
+    return executeDocumentDeliveryTool(service, { runId, operationId, requestDigest: operationId,
+      expectedDocument: host ? { documentId, epoch, revision } : undefined,
+      resolveHandle: async () => ({ documentId, epoch, revision }) }, 'document.export',
+    { format: 'html-offline', destination: path, ...(operationId !== 'first' && { reuseDestination: true }) })
+  }
+  expect(await send('first')).toMatchObject({ data: { status: 'written' } })
+  source = '<p>再交</p>'
+  expect(await send('ordinary', 'task', false)).toMatchObject({ kind: 'error', code: 'invalid-input' })
+  expect(await send('other-task', 'next')).toMatchObject({ kind: 'error', code: 'delivery-rejected' })
+  page.epoch = 'reopened'
+  expect(await send('cold')).toMatchObject({ kind: 'error', code: 'delivery-rejected' })
+  page.epoch = target.epoch
+  expect(await readFile(destination, 'utf8')).toBe('<p>初版</p>')
+  expect(await send('reuse')).toMatchObject({ data: { status: 'written', path: destination } })
+  expect(await readFile(destination, 'utf8')).toBe(source)
+  await writeFile(destination, '手改')
+  expect(await send('manual')).toMatchObject({ kind: 'error', code: 'delivery-rejected' })
+  expect(await readFile(destination, 'utf8')).toBe('手改')
+  await rm(destination)
+  expect(await send('deleted')).toMatchObject({ kind: 'error', code: 'delivery-rejected' })
+  await expect(readFile(destination)).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(readFile(path.join(root, 'fallback.html'))).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('saves an entry patched alongside the new dependency carrying the reuse request', async () => {
+  const { target, page, file, receipt, create, patch, history, root, registry, record, texts } = await fixture()
+  const exported = { documentId: page.documentId, epoch: page.epoch, status: 'written', format: 'html-offline',
+    exportedRevision: 0, currentRevision: 0, path: file('reader.html') }
+  receipt('document.export', {}, exported)
+  receipt('document.export', {}, { ...exported, epoch: 'older', path: file('old.html') })
+  const edit = patch(page)
+  page.model.source += '<script src="extra.js"></script>'
+  await create('extra.js', 'document.title="第二版"')
+  const extra = history.at(-1)!
+  extra.revisionDelivery = { path: target.path, documentId: target.documentId, reuseDestination: true }
+  target.createdMembers = createdPageWrites(target, record)
+  const plan = () => prepareRevisionDelivery(target, undefined, [edit, extra], registry, record, root, async name => texts.get(name))
+  expect(await plan()).toMatchObject({ destination: file('reader.html'), entryCreated: false, entry: { revision: 1 } })
+  expect(extra.revisionDelivery.members).toEqual([page.documentId])
+  receipt('document.export', {}, { ...exported, path: file('other.html') })
+  expect((await plan())?.destination).toBeUndefined()
 })
 
 it('admits only newly written members reached through the actual page and its script', async () => {

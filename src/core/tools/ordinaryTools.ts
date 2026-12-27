@@ -99,13 +99,13 @@ export function withPageDelivery(tool: ModelToolDefinition, canExport = false, i
   }
   if (tool.name !== 'file.write') return tool
   return { ...tool, description: '新建文本也可只给 mode=create、path 和 original:true，下一轮无工具交原文。' +
-    (canExport ? '要另交离线单页，在最后一批新建的 HTML 入口或唯一新入口的关联文件上给一次 destination（另一 .html 路径），宿主随稿内嵌依赖。' : '') +
+    (canExport ? '要另交离线单页，在最后一批新建的 HTML 入口或唯一新入口的关联文件上给一次 destination（另一 .html 路径），宿主随稿内嵌依赖。重交同一入口可改用 reuseDestination:true，沿用本次唯一成功目标。' : '') +
     (canExport && interactive ? '随 destination ' + deliveryCheckHint : '') +
     finishDeliveryHint + '复制当前稿传 from 相对路径与目标 path，省略 content。新网页自动试运行。' +
     (interactive ? '需看装配后的画面可随新稿给 preview，both 看桌面和手机。' : '') + tool.description,
     inputSchema: fields({ ...tool.inputSchema.properties as ModelJsonObject, original: bool, finish: bool, note: text,
       ...(interactive && { preview: choice(...pagePreviewChoices) }),
-      ...(canExport && { destination: text, ...(interactive && { check: deliveryCheck }) }) }, 'mode') }
+      ...(canExport && { destination: text, reuseDestination: bool, ...(interactive && { check: deliveryCheck }) }) }, 'mode') }
 }
 // Fixed connection variants. Managed agents use their native network and image services.
 const webSource = choice(...origin.source.enum, 'web')

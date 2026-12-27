@@ -1,6 +1,6 @@
 import type { DocumentToolGateway } from '../../../core/tools/DocumentToolGateway'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
-import { savedFilePath } from '../../../core/tools/modelToolResult'
+import { explorationTool } from './authorExploration'
 import { planStartTool } from '../../../core/tools/WorkflowTools'
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
 import type { ModelChatMessage, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
@@ -21,7 +21,7 @@ import { tableTool, tableWorkflowHint } from './tableWorkflow'
 import { workbookReference } from './workbookBrief'
 
 type Entry = Pick<Awaited<ReturnType<typeof prepareOrdinaryContext>>,
-  'tools' | 'workspaceTools' | 'canPlan' | 'scoped' | 'tableSource' | 'newWorkspace' | 'blank' | 'localEdits' | 'editingProgram' | 'revisionTarget'> & {
+  'tools' | 'workspaceTools' | 'canPlan' | 'scoped' | 'tableSource' | 'newWorkspace' | 'blank' | 'localEdits' | 'editingProgram' | 'revisionTarget' | 'submittedPage'> & {
   run: PresetRead
   services: {
     files?: AgentFileService
@@ -59,7 +59,7 @@ export function checkDiscovery(input: unknown, definition: ModelToolDefinition) 
 }
 
 type OrdinaryMenu = {
-  tools: ModelToolDefinition[]; entryMenu?: ModelToolDefinition[]; planLoaded?: boolean
+  tools: ModelToolDefinition[]; entryMenu?: ModelToolDefinition[]; planLoaded?: boolean; showCatalog?: boolean
 }
 
 function discoveryNames(input: unknown): string[] {
@@ -67,59 +67,26 @@ function discoveryNames(input: unknown): string[] {
 }
 
 export function loadOrdinaryTools(active: OrdinaryMenu, input: unknown) {
-  const creation = active.entryMenu?.some(t => t.name === directPageEntry.name) ? active.entryMenu : undefined
   const names = discoveryNames(input)
   if (active.tools.includes(planDiscovery) && names.includes(planStartTool.name)) {
     const previous = active.tools.find(t => t.name === planStartTool.name)
     const workflow = withCreationEntry(planStartTool, previous)
-    active.tools = [...active.tools.filter(t => t !== planDiscovery && t !== previous), workflow]
+    active.tools = [...active.tools.filter(t => t !== planDiscovery && t !== previous), workflow, generalEntry]
     active.planLoaded = true
   }
-  if (names.length) {
-    const selected = active.tools.filter(t => t.name !== generalEntry.name && names.includes(t.name))
-    if (!creation && selected.length) active.entryMenu = [...selected, generalEntry]
-    return selected.map(t => t.name)
+  const selected = active.tools.filter(t => t.name !== generalEntry.name && names.includes(t.name))
+  if (!names.length) {
+    // The directory is an explicit one-turn request, not a change of draft.
+    active.showCatalog = true
+    return active.tools.filter(t => t.name !== generalEntry.name).map(t => t.name)
   }
-  if (!creation) active.entryMenu = undefined
-  return active.tools.map(t => t.name)
-}
-
-/** Expand the authorized catalog for the requested turn. Keep the author's
- * actual operations available alongside submission, not every unused tool. */
-export function ordinaryCreationMenu({ entryMenu, tools, record }: OrdinaryMenu & {
-  record: Pick<ExecutionRunRecord, 'tools'>
-}, hasPage: boolean) {
-  if (!entryMenu?.some(t => t.name === directPageEntry.name)) return entryMenu
-  const actions = record.tools.filter(t => !t.origin && !t.notInvokedReason)
-  const last = actions.at(-1)
-  if (!last) return entryMenu
-  const discoveries = actions.filter(t => t.call.name === generalEntry.name && t.result?.kind === 'read')
-  if (discoveries.some(t => t.requestId === last.requestId && !discoveryNames(t.call.input).length)) return tools
-  const used = new Set(actions.map(t => t.call.name))
-  // Explicitly named actions stay available across intervening reads. An
-  // inspected but unused plan must not follow every subsequent submission.
-  const selection = discoveries.findLast(t => discoveryNames(t.call.input).length)
-  const picked = discoveryNames(selection?.call.input)
-  const plan = tools.find(t => t.name === planStartTool.name)
-  if (plan && (used.has(plan.name) || selection && picked.includes(plan.name)
-    && !actions.slice(actions.indexOf(selection) + 1).some(t => savedFilePath(t)))) {
-    entryMenu = [...entryMenu.filter(t => t.name !== plan.name && t.name !== generalEntry.name), plan, generalEntry]
+  if (selected.length) {
+    const base = active.entryMenu?.filter(t => t.name !== generalEntry.name && t.name !== planStartTool.name) ?? []
+    active.entryMenu = [...base.map(t => selected.find(item => item.name === t.name) ?? t),
+      ...selected.filter(t => !base.some(item => item.name === t.name)),
+      active.entryMenu?.find(t => t.name === generalEntry.name) ?? generalEntry]
   }
-  const page = picked.includes(directPageEntry.name) && tools.find(t => t.name === directPageEntry.name)
-  if (page) entryMenu = entryMenu.map(t => t.name === page.name ? page : t)
-  const lookup = ['file.list', 'file.read', 'file.grep']
-  const browsing = lookup.some(name => used.has(name)) || used.has('compute.run') || used.has('local.run')
-  const editing = used.has('file.patch') || used.has('file.save')
-    || actions.some(t => (t.call.name === 'file.read' || t.call.name === 'file.grep') && t.result?.kind === 'read' || savedFilePath(t))
-  const inspecting = used.has('view.check') || used.has('view.observe')
-  const more = tools.filter(t => !entryMenu.some(item => item.name === t.name) && t.name !== planStartTool.name
-    && (used.has(t.name) || picked.includes(t.name) || browsing && lookup.includes(t.name)
-      || editing && (t.name === 'file.patch' || t.name === 'file.save')
-      || inspecting && t.name.startsWith('view.')))
-  if (!hasPage) return [...entryMenu, ...more]
-  return [...tools.filter(t => t.name.startsWith('file.') || t.name.startsWith('view.')
-    || t.name === 'document.export' || t === page || more.includes(t)),
-    ...entryMenu.filter(t => t.name === planStartTool.name || t.name === generalEntry.name)]
+  return selected.map(t => t.name)
 }
 
 async function materialEntry({ run, services, canPlan, tableSource, fileMessage, automatic, board, continuation }: Entry) {
@@ -175,8 +142,8 @@ export async function prepareOrdinaryEntry(context: Entry) {
   let wholeSources: ModelChatMessage | undefined
   if (desktop && !context.continuation && !textOnly && !pageAtSend && !board && !entry && !context.blank && !context.scoped.length
     && services.files?.readCurrentMaterial && has('file.read')) {
-    const sources = await prepareSourceContext(run, services.files, sourceVersions)
-    if (sources) automatic.push(sources)
+    const sources = await prepareSourceContext(run, services.files, sourceVersions, context.submittedPage, context.fileMessage)
+    if (sources && sources !== context.fileMessage) automatic.push(sources)
     wholeSources = completePinnedSourceMessage(input, documentPaths, sourceVersions, sources)
   }
   const plans = context.canPlan && !board && services.gateway.supportsPlanAuthors()
@@ -206,12 +173,12 @@ export async function prepareOrdinaryEntry(context: Entry) {
   // Use the already granted offline exporter throughout material-based
   // creation. Inserting it after a long series of writes changes the tool
   // prefix. An actual export still needs a bound, current HTML document.
-  const available = supplied && !has('document.export')
+  const available = (page || supplied) && !has('document.export')
     ? workspaceFileMenu(context.workspaceTools, { writable: true, project: false, format: 'html' }, base)
     : base
   // Keep the optional patch fields stable across a long series of writes,
   // just like the exporter. Only the actual receipt can bind a new page.
-  if (supplied && has('file.save'))
+  if ((page || supplied) && available.some(t => t.name === 'file.save'))
     offerRevisionDelivery(context.workspaceTools, true, services.interactiveCreation !== false, available)
   const tools = [...available]
   if (workflow) {
@@ -219,7 +186,10 @@ export async function prepareOrdinaryEntry(context: Entry) {
     else tools.push(workflow)
   }
   if (page) tools.push(page)
-  if (plans) tools.push(expand)
+  const canExplore = !board && !textOnly && !context.scoped.length && !!context.workspaceTools.length
+    && !!input.workspaceRoot && (page || has('local.run') || has('view.observe'))
+  if (canExplore) tools.push(explorationTool)
+  if (plans || page || entry || supplied) tools.push(expand)
   let entryMenu: ModelToolDefinition[] | undefined
   if (board) entryMenu = storyboardEntry
   else if (entry) entryMenu = [...presetMenu(entry.tool, context.tableSource ? base.find(t => t.name === 'file.read') : undefined,
@@ -243,6 +213,15 @@ export async function prepareOrdinaryEntry(context: Entry) {
     const offered = page ? method : workflow
     const discover = page && plans ? { ...expand, description: '仅缺所需操作时用 {} 展开。' + optional } : expand
     entryMenu = [...direct, ...single ? [single] : [], ...offered ? [offered] : [], discover]
+  }
+  // These requests have a direct return channel on the first author turn.
+  // A new entry changes the manuscript facts, never the granted operations.
+  if (entryMenu && !board) {
+    const direct = available.filter(t => t.name === 'file.read' || t.name === 'local.run'
+      || page && (t.name === 'file.patch' || t.name === 'view.check'
+        || unbound && !context.blank && (t.name === 'file.save' || t.name === 'view.observe')))
+    entryMenu.splice(entryMenu.length - 1, 0, ...direct.filter(t => !entryMenu!.some(item => item.name === t.name)),
+      ...canExplore ? [explorationTool] : [])
   }
   const guidance = automatic[0]
   if (page && supplied && guidance?.role === 'system' && typeof guidance.content === 'string')

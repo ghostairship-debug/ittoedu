@@ -12,17 +12,24 @@ import type { DeliveryRequest } from './revisionDelivery'
 
 /** The author chooses an output here. The entry itself must come from the
  * subsequent successful write receipts, never a path inferred from the brief. */
-export function creationDestination(input: object, tool: ModelToolDefinition, root?: string | null): string {
+export function creationDestination(input: object, tool: ModelToolDefinition, root?: string | null): string | undefined {
   const fields = tool.inputSchema.properties as ModelJsonObject
-  const { mode, path: file, content, destination, source } = input as Record<string, unknown>
-  if (!fields?.destination || !root || mode !== 'create' || typeof file !== 'string' || !file
+  const { mode, path: file, content, destination, reuseDestination, source } = input as Record<string, unknown>
+  if (!fields?.destination || reuseDestination && !fields.reuseDestination || !root || mode !== 'create' || typeof file !== 'string' || !file
     || typeof content !== 'string' || 'from' in input || 'project' in input || source !== undefined && source !== 'workspace'
     || 'original' in input && input.original === true)
     throw new Error('随稿导出需要有导出权限，并用 path 和 content 新建工作区文件。')
+  if (deliveryReuse(reuseDestination, destination)) return
   if (typeof destination !== 'string' || !/\.html?$/i.test(destination)
     || normalizeWorkspacePath(path.resolve(root, destination)) === normalizeWorkspacePath(path.resolve(root, file)))
     throw new Error('离线网页需要独立于原件的 .html 输出路径。')
   return destination
+}
+
+export function deliveryReuse(reuse: unknown, destination: unknown) {
+  if (reuse !== undefined && typeof reuse !== 'boolean') throw new Error('reuseDestination 仅接受布尔值。')
+  if (reuse && destination !== undefined) throw new Error('destination 和 reuseDestination:true 只能选一个。')
+  return reuse === true
 }
 
 /** Closing text belongs to the author's explicit finish, never to a write,
@@ -36,17 +43,19 @@ export function deliveryConclusion(finish: unknown, note: unknown) {
 
 export function creationWriteRequest(input: object, tool: ModelToolDefinition, root?: string | null):
   { write: object; delivery?: DeliveryRequest; note?: string; preview?: typeof pagePreviewChoices[number] } {
-  const { destination, check, note, preview, ...write } = input as Record<string, unknown>
+  const { destination, reuseDestination, check, note, preview, ...write } = input as Record<string, unknown>
   const fields = tool.inputSchema.properties as ModelJsonObject
   const conclusion = deliveryConclusion(write.finish, note)
   if (preview !== undefined && (!fields?.preview || write.mode !== 'create' || 'from' in write || 'project' in write))
     throw new Error('随稿画面只用于新建网页或关联文件。')
   if (note !== undefined && (write.mode !== 'create' || !fields?.note))
     throw new Error('仅新建交稿可随稿提供 note。')
-  if (check !== undefined && (!fields?.check || destination === undefined))
-    throw new Error('新建时的 check 需随 destination 在交付页实测。')
-  const delivery = destination === undefined ? undefined
-    : { destination: creationDestination(input, tool, root), check, ...conclusion }
+  const exportPage = destination !== undefined || reuseDestination !== undefined && reuseDestination !== false
+  if (check !== undefined && (!fields?.check || !exportPage))
+    throw new Error('新建时的 check 需随 destination 或 reuseDestination:true 在交付页实测。')
+  const delivery = exportPage
+    ? { destination: creationDestination(input, tool, root), ...(reuseDestination === true && { reuseDestination: true }), check, ...conclusion }
+    : undefined
   return { write, delivery, note: conclusion.note, preview: z.enum(pagePreviewChoices).optional().parse(preview) }
 }
 
@@ -55,15 +64,16 @@ export function creationWriteRequest(input: object, tool: ModelToolDefinition, r
 export function withRevisionDelivery(tool: ModelToolDefinition, interactive: boolean, canExport = false): ModelToolDefinition {
   if (tool.name !== 'file.patch') return tool
   const fields = tool.inputSchema.properties as ModelJsonObject
-  if (fields?.deliver && (!canExport || fields.destination) && (!interactive || fields.check)) return tool
+  if (fields?.deliver && (!canExport || fields.reuseDestination) && (!interactive || fields.check)) return tool
   return { ...tool, description: tool.description +
     (fields?.deliver ? '' :
       ' 入口或关联文件的任一补丁设一次 deliver:true，整批后保存关联修改与入口并回看。省略沿用普通编辑。' + finishDeliveryHint) +
-    (canExport && !fields?.destination ? ' 要求独立网页时可同时给 destination（输出 .html 路径），导出同版后检查交付页。' : '') +
+    (canExport && !fields?.reuseDestination ? ' 同时导出离线网页可给 destination（另一 .html 路径）或 reuseDestination:true 更新本次同入口唯一已交文件。' : '') +
     (interactive && !fields?.check ? ' 随 deliver:true ' + deliveryCheckHint : ''),
     inputSchema: { ...tool.inputSchema, properties: { ...fields,
       deliver: { type: 'boolean' }, finish: { type: 'boolean' }, note: { type: 'string' },
-      ...(canExport && { destination: { type: 'string' } }), ...(interactive && { check: deliveryCheck }) } } }
+      ...(canExport && { destination: { type: 'string' }, reuseDestination: { type: 'boolean' } }),
+      ...(interactive && { check: deliveryCheck }) } } }
 }
 
 /** A revision can change every handle. Only accept fresh named actions on

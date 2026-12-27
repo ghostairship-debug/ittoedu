@@ -23,6 +23,13 @@ export const documentExportInputSchema = z.object({
 export const taskFinishDeliverySchema = documentExportInputSchema.partial({ target: true, format: true })
 export type TaskFinishDelivery = z.infer<typeof taskFinishDeliverySchema>
 
+// A bundled delivery has a host-pinned revision. Ordinary document.export
+// and task.delivery keep their original, narrower input schemas.
+const bundledExport = z.strictObject({
+  format: z.literal('html-offline'), reuseDestination: z.literal(true),
+  destination: documentExportInputSchema.shape.destination,
+})
+
 export interface DocumentDeliveryToolContext {
   runId: string
   operationId: string
@@ -46,12 +53,13 @@ export function documentDeliveryReceiptResult(receipt: SaveReceipt | ExportRecei
 /** Target protocols stay with their callers; this owner performs the same mechanical delivery. */
 export async function executeResolvedDocumentDelivery(service: DocumentDeliveryServicePort,
   context: Pick<DocumentDeliveryToolContext, 'runId' | 'operationId' | 'requestDigest' | 'signal' | 'expectedDocument'>,
-  target: { documentId: string; epoch: string; revision: number }, input: Omit<TaskFinishDelivery, 'target'>): Promise<ToolResult> {
+  target: { documentId: string; epoch: string; revision: number }, input: Omit<TaskFinishDelivery, 'target'> & { reuseDestination?: true }): Promise<ToolResult> {
   context.signal?.throwIfAborted()
   const common = { runId: context.runId, operationId: context.operationId, requestDigest: context.requestDigest,
     documentId: target.documentId, epoch: target.epoch, destination: input.destination }
   const receipt = input.format
     ? await service.export({ ...common, revision: target.revision, format: input.format, options: input.options,
+      ...(input.reuseDestination && { reuseDestination: true }),
       ...(context.expectedDocument && { expectedRevision: context.expectedDocument.revision }) })
     : await service.save({ ...common, baseRevision: target.revision })
   return documentDeliveryReceiptResult(receipt)
@@ -73,7 +81,9 @@ export async function executeDocumentDeliveryTool(
   service: DocumentDeliveryServicePort, context: DocumentDeliveryToolContext,
   name: 'file.save' | 'document.export', raw: unknown,
 ): Promise<ToolResult> {
-  const parsed = name === 'file.save' ? fileSaveInputSchema.safeParse(raw) : documentExportInputSchema.safeParse(raw)
+  const parsed = name === 'file.save' ? fileSaveInputSchema.safeParse(raw)
+    : context.expectedDocument && raw && typeof raw === 'object' && 'reuseDestination' in raw
+      ? bundledExport.safeParse(raw) : documentExportInputSchema.safeParse(raw)
   if (!parsed.success) return { kind: 'error', code: 'invalid-input',
     message: name === 'document.export' && raw && typeof raw === 'object' && 'format' in raw
       && !documentExportInputSchema.shape.format.safeParse(raw.format).success
@@ -82,7 +92,7 @@ export async function executeDocumentDeliveryTool(
   const existing = await service.lookup({ runId: context.runId, operationId: context.operationId, requestDigest: context.requestDigest })
   if (existing) return documentDeliveryReceiptResult(existing)
   context.signal?.throwIfAborted()
-  const target = await context.resolveHandle(parsed.data.target, 'write')
+  const target = await context.resolveHandle('target' in parsed.data ? parsed.data.target : undefined, 'write')
   if (!target) return { kind: 'error', code: 'target-not-found', message: '目标文档不存在或没有写入授权' }
   const expected = context.expectedDocument
   // Saving must still address the current draft. A pinned reader can export

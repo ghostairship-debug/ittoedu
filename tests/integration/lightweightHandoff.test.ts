@@ -51,7 +51,7 @@ type Wire = { input: unknown[]; tools?: { name: string; parameters: { properties
 
 // Capture exactly what the Responses adapter would send. No provider usage
 // or cache hits are simulated. The workspace, edit and original write paths are real.
-it.each(['original', 'inline'])('hands the saved page and human edit to the next Responses turn (%s)', async mode => {
+async function desktop(answer: (index: number) => string | { name: string; input: object }) {
   const root = await mkdtemp(join(tmpdir(), 'light-handoff-'))
   const documents = new DocumentHostService(join(root, 'docs'))
   const settings = new ExecutionSettingsStore({ directory: join(root, 'settings'), encryption: {
@@ -63,10 +63,7 @@ it.each(['original', 'inline'])('hands the saved page and human edit to the next
   } })
   await settings.saveProfile({ roles: { conversation: { connectionId: connection.id, model: 'gpt-6.3-astra' },
     vision: null, imageGenerate: null, imageEdit: null } })
-  const path = 'meeting.html', source = '<!doctype html><title>原署名</title><p>南厅 47 席</p><script>\n'
-    + '/* intact artwork */\n'.repeat(1500) + 'function greet(){return "hello"}</script>'
   const packets: Wire[] = [], raw: string[] = []
-  const firstEdit = mode === 'original' ? 2 : 1
   const service = new ExecutionDesktopService({ directory: join(root, 'desktop'), documents, settings,
     authorizeWorkspaceRoot: async resolvedPath => ({ resolvedPath }),
     fetch: async (_, init) => {
@@ -74,10 +71,8 @@ it.each(['original', 'inline'])('hands the saved page and human edit to the next
       const i = packets.push(JSON.parse(raw.at(-1)!)) - 1
       const call = (name: string, input: object) => ({ type: 'function_call', name: modelToolWireName(name), call_id: 'call-' + i, arguments: JSON.stringify(input) })
       const text = (value: string) => ({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: value }] })
-      const item = i === 0 ? call('html.create', { path, ...(mode === 'inline' && { content: source }) })
-        : i < firstEdit ? text(source)
-        : i === firstEdit ? call('file.patch', { path, oldText: '南厅 47 席', newText: '南厅 48 席' })
-        : text('已按要求处理。')
+      const reply = answer(i)
+      const item = typeof reply === 'string' ? text(reply) : call(reply.name, reply.input)
       return new Response('data: ' + JSON.stringify({ type: 'response.completed',
         response: { id: 'response-' + i, status: 'completed', output: [item] } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } })
     },
@@ -104,14 +99,26 @@ it.each(['original', 'inline'])('hands the saved page and human edit to the next
     expect(run.status, JSON.stringify(run.failure ?? run.remainingGoal)).toBe('completed')
     return run
   }
+  return { workspace, documents, send, packets, raw }
+}
+
+it.each(['original', 'inline'])('hands the saved page and human edit to the next Responses turn (%s)', async mode => {
+  const path = 'meeting.html', source = '<!doctype html><title>原署名</title><p>南厅 47 席</p><script>\n'
+    + '/* intact artwork */\n'.repeat(1500) + 'function greet(){return "hello"}</script>'
+  const firstEdit = mode === 'original' ? 2 : 1
+  const { workspace, documents, send, packets, raw } = await desktop(i => i === 0
+    ? { name: 'html.create', input: { path, ...(mode === 'inline' && { content: source }) } }
+    : i < firstEdit ? source
+    : i === firstEdit ? { name: 'file.patch', input: { path, oldText: '南厅 47 席', newText: '南厅 48 席' } }
+    : '已按要求处理。')
   await writeFile(join(workspace.rootPath, 'brief.txt'), '南厅有四十七个座位。')
   const first = await send('新建独立网页 meeting.html。', { fileContext: { openFiles: [],
     references: [{ pinned: true, path: 'brief.txt', scope: 'file' }] } })
   expect(packets).toHaveLength(firstEdit)
   const menu = packets[0].tools!
-  expect(menu.map(tool => tool.name)).toEqual(['html.create', 'file.write', 'tools.load'].map(modelToolWireName))
+  expect(menu.map(tool => tool.name)).toEqual(expect.arrayContaining(['html.create', 'file.write', 'file.read'].map(modelToolWireName)))
   expect(first.tools.filter(tool => !tool.origin).map(tool => tool.call.name)).toEqual(['html.create'])
-  const write = menu[1].parameters.properties
+  const write = menu.find(tool => tool.name === modelToolWireName('file.write'))!.parameters.properties
   expect(write).toMatchObject({ original: { type: 'boolean' }, finish: { type: 'boolean' }, note: { type: 'string' } })
   expect(write).not.toHaveProperty('destination')
   expect(write).not.toHaveProperty('check')
@@ -137,7 +144,10 @@ it.each(['original', 'inline'])('hands the saved page and human edit to the next
       inputPrefix: !!prior && JSON.stringify(packet.input.slice(0, prior.input.length)) === JSON.stringify(prior.input),
       rows: packet.input.length, artwork: raw[index].split('intact artwork').length - 1 }
   })
-  if (process.env.HANDOFF_CAPTURE) await writeFile(join(process.env.HANDOFF_CAPTURE, mode + '.json'), JSON.stringify(evidence, null, 2))
+  if (process.env.HANDOFF_CAPTURE) {
+    await writeFile(join(process.env.HANDOFF_CAPTURE, mode + '.json'), JSON.stringify(evidence, null, 2))
+    await writeFile(join(process.env.HANDOFF_CAPTURE, mode + '.jsonl'), raw.join('\n'))
+  }
   if (mode === 'original') {
     expect(evidence[1]).toMatchObject({ tools: 0, keyMatch: true, inputPrefix: true })
     expect(evidence[firstEdit].keyMatch).toBe(true)
@@ -152,4 +162,86 @@ it.each(['original', 'inline'])('hands the saved page and human edit to the next
   expect(evidence[firstEdit + 1]).toMatchObject({ keyMatch: true, inputPrefix: true })
   expect(evidence[firstEdit + 2]).toMatchObject({ keyMatch: true, inputPrefix: true })
   if (mode === 'original') expect(JSON.stringify(first.messages)).not.toContain('intact artwork')
+})
+
+it.each(['new', 'mixed', 'specified'])('keeps two live pins and a stable author environment through assembly (%s)', async mode => {
+  const read = mode === 'specified'
+  const old = '<!doctype html><title>旧工作坊</title><p>早场</p>'
+  const body = '<p>午场</p><script src="./sign.js"></script>'
+  const entry = '<!doctype html><title>新工作坊</title>' + body
+  const script = 'document.querySelector("p").textContent += "开放"'
+  const actions = [
+    ...(read ? [{ name: 'file.read', input: { path: 'archive.html' } }] : []),
+    read ? { name: 'file.patch', input: { path: 'archive.html', oldText: '<p>早场</p>', newText: body } }
+      : { name: 'file.write', input: { mode: 'create', path: 'index.html', content: entry } },
+    { name: 'file.write', input: { mode: 'create', path: 'sign.js', content: script } },
+  ]
+  const { workspace, documents, send, packets, raw } = await desktop(i => actions[i] ?? '已交稿。')
+  const file = (name: string) => join(workspace.rootPath, name)
+  if (mode !== 'new') await writeFile(file('archive.html'), old)
+  const pin = async (name: string, text: string, writable: boolean) => {
+    await writeFile(file(name), text)
+    const { documentId, epoch, revision } = await documents.open(file(name))
+    return { documentId, epoch, revision, pinned: true, writable: writable ? [{ kind: 'document' as const }] : [] }
+  }
+  const note = await pin('brief.txt', '旧说明在磁盘上', false)
+  const changed = '仅在第二场开放前厅'
+  await documents.internalAPI.dispatch({ documentId: note.documentId, epoch: note.epoch, baseRevision: note.revision,
+    operationId: randomUUID(), actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source: changed } } })
+  note.revision = (await documents.internalAPI.read(note.documentId)).revision
+  const count = await pin('seats.csv', '区域,座位数\n南厅,23', true)
+  const pins = [note, count]
+  const run = await send(read ? '用 archive.html 作入口，改成午场，标题不动。' : '根据两份材料另写一个页面。', {
+    documents: pins,
+    fileContext: { references: [], openFiles: pins.map(({ documentId, epoch, revision }, i) => ({
+      documentId, epoch, revision, active: !i, path: file(i ? 'seats.csv' : 'brief.txt'), format: i ? 'csv' : 'txt',
+    })) },
+  })
+  if (process.env.HANDOFF_CAPTURE) await writeFile(join(process.env.HANDOFF_CAPTURE, mode + '.jsonl'), raw.join('\n'))
+  expect(run.tools.filter(t => !t.origin).map(t => t.call.name)).toEqual(actions.map(a => a.name))
+  expect(packets).toHaveLength(actions.length + 1)
+  const first = JSON.stringify(packets[0].input)
+  for (const text of [changed, '南厅,23', note.documentId, count.documentId]) expect(first.split(text), text).toHaveLength(2)
+  expect(first).not.toMatch(/旧说明在磁盘上|旧工作坊/)
+  expect(first.includes('根目录仅有')).toBe(mode === 'new')
+  expect(raw.at(-1)!.includes('旧工作坊')).toBe(read)
+  expect(packets[0].tools?.map(tool => tool.name)).toContain(modelToolWireName('file.read'))
+  for (const [i, packet] of packets.slice(1).entries()) {
+    expect(packet.tools).toEqual(packets[i].tools)
+    expect(packet.input.slice(0, packets[i].input.length)).toEqual(packets[i].input)
+  }
+  expect(await readFile(file('brief.txt'), 'utf8')).toBe('旧说明在磁盘上')
+  if (!read) expect(await readFile(file('index.html'), 'utf8')).toBe(entry)
+  if (mode !== 'new') expect(await readFile(file('archive.html'), 'utf8')).toBe(read ? old.replace('<p>早场</p>', body) : old)
+  expect(await readFile(file('sign.js'), 'utf8')).toBe(script)
+})
+
+it('sends a pinned live script once when the focused page already contains that version', async () => {
+  const { workspace, documents, send, packets, raw } = await desktop(() => '说明完毕。')
+  const file = (name: string) => join(workspace.rootPath, name)
+  const script = file('status.js'), entry = file('panel.html')
+  await writeFile(script, 'document.title = "旧台账"')
+  await writeFile(entry, '<!doctype html><title>站点</title><script src="./status.js"></script>')
+  const { documentId, epoch, revision } = await documents.open(script)
+  const page = await documents.open(entry)
+  await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: 'document.title = "已改台账"' } } })
+  await send('解释当前页的标题。', {
+    documents: [
+      { documentId, epoch, revision: (await documents.internalAPI.read(documentId)).revision, pinned: true, writable: [] },
+      { documentId: page.documentId, epoch: page.epoch, revision: page.revision, writable: [{ kind: 'document' }] },
+    ],
+    fileContext: { references: [], openFiles: [{ documentId: page.documentId, path: entry, active: true, format: 'html' }] },
+  })
+  if (process.env.HANDOFF_CAPTURE) await writeFile(join(process.env.HANDOFF_CAPTURE, 'linked.jsonl'), raw.join('\n'))
+  const first = JSON.stringify(packets[0].input)
+  expect(first.split('已改台账')).toHaveLength(2)
+  expect(first).not.toContain('旧台账')
+  expect(first).toContain('已随当前网页提供全文')
+  const messages = packets[0].input as { content: { text: string }[] }[]
+  const material = messages.flatMap(item => item.content.map(part => part.text)).join('\n')
+  expect(material).toMatch(/"path":"status.js","version":"[^"]+","access":"只读"/)
+  expect(material).toMatch(/"path":"panel.html","version":"[^"]+","access":"按工作区权限可改"/)
+  expect(material).not.toContain('"currentDocuments"')
+  expect(await readFile(script, 'utf8')).toContain('旧台账')
 })

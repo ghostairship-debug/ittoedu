@@ -158,6 +158,63 @@ export interface ObservationProjection {
 
 export const observationBytes = { initial: 6144, action: 3072 }
 
+// Keep independent positions and handles, including for repeated captions.
+// A missing text field below means that its value equals the label. An empty
+// string is a distinct observation, e.g. an icon with an accessible name.
+function htmlPreviewFacts(frame: Record<string, unknown>) {
+  const data = { ...frame }
+  if (record(data.identity) && data.currentUrl && data.currentUrl === data.identity.url) {
+    delete data.currentUrl
+    const scope = data.observationScope
+    if (record(scope) && Array.isArray(scope.frames) && scope.frames.length === 1
+      && scope.frames[0]?.status === 'observed' && scope.frames[0].url === data.identity.url) {
+      const { url: _same, ...frame } = scope.frames[0]
+      data.observationScope = { ...scope, frames: [frame] }
+    }
+  }
+  if (Array.isArray(data.elements)) data.elements = data.elements.map(item => {
+    if (!record(item) || item.text !== item.label) return item
+    const { text: _label, ...control } = item
+    return control
+  })
+  return data
+}
+
+/** One requested pair of viewports. Compare literal non-spatial facts only.
+ * A row reference never equates two nodes or makes an old handle actionable. */
+export function pairedPreviewResult(previous: ToolResult, latest: ToolResult): ToolResult | undefined {
+  if (previous.kind !== 'read' || latest.kind !== 'read' || 'modelDelivery' in previous || 'modelDelivery' in latest
+    || !record(previous.data) || !record(latest.data) || previous.data.source !== 'isolated-html-preview'
+    || latest.data.source !== previous.data.source) return
+  const a = previous.data.identity, b = latest.data.identity
+  if (!record(a) || !record(b) || !a.documentId || !a.epoch || typeof a.revision !== 'number'
+    || a.documentId !== b.documentId || a.epoch !== b.epoch || a.revision !== b.revision) return
+  const data = htmlPreviewFacts(latest.data)
+  const prior = htmlPreviewFacts(previous.data)
+  if (!Array.isArray(data.elements) || !Array.isArray(prior.elements)) return
+  const captions = new Map<string, string>()
+  function row(item: unknown, current: boolean) {
+    if (!record(item)) return item
+    const { handle, rect, ...facts } = item
+    const key = JSON.stringify(facts)
+    if (current && typeof handle === 'string') captions.set(key, handle)
+    const sameFieldsAs = current ? undefined : captions.get(key)
+    return { handle, rect: record(rect) ? [rect.x, rect.y, rect.width, rect.height] : rect,
+      ...(sameFieldsAs === undefined ? facts : { sameFieldsAs }) }
+  }
+  data.elements = data.elements.map(item => row(item, true))
+  prior.elements = prior.elements.map(item => row(item, false))
+  if (Array.isArray(prior.structure) && JSON.stringify(prior.structure) === JSON.stringify(data.structure)) {
+    delete prior.structure
+    prior.sameStructure = true
+  }
+  const combined = { ...latest, data: { ...data, previousViewport: prior,
+    previewNote: '仅当前视口句柄可用。前一视口 sameFieldsAs 引用当前视口同内容行的 handle，位置和句柄各自独立。rect 为 [x,y,width,height]。省略的 text 与 label 相同。' } }
+  // The host hands a serialized string to the delivery window. Account for
+  // escaping here, before losing the second source to a partial text delivery.
+  if (modelJsonFits(JSON.stringify(combined), MODEL_DELIVERY_BYTES)) return combined
+}
+
 /** Send the current frame once. The caller owns the unmodified receipt and its image bytes. */
 export function projectObservationResult(name: string, result: ToolResult, { detail, previous, read }: ObservationProjection): ToolResult | undefined {
   if (!read || !/^(?:html|view)\.(?:observe|check|click|input|navigate)$/.test(name)
@@ -176,7 +233,7 @@ export function projectObservationResult(name: string, result: ToolResult, { det
     const appliedSteps = check.appliedSteps ?? steps.filter(step => step.actionReceipt?.application === 'applied').map(step => step.index)
     const expectedSteps = check.expectedSteps ?? steps.filter(step => step.expectation).map(step => step.index)
     const matchedSteps = check.matchedSteps ?? steps.filter(step => step.expectation?.status === 'matched').map(step => step.index)
-    const problems = steps.filter((step, index) => index === steps.length - 1 || step.code || step.errors
+    const problems = steps.filter((step, index) => index === steps.length - 1 || step.code || step.errors || step.action
       || step.controlChange || step.observationIssues || step.quickFacts || step.diagnostics || step.expectation && step.expectation.status !== 'matched')
     data.check = { ...check, stepCount: check.stepCount ?? steps.length, appliedSteps, expectedSteps, matchedSteps, steps: problems }
   }
@@ -196,25 +253,8 @@ export function projectObservationResult(name: string, result: ToolResult, { det
   const action = !!data.actionReceipt || !!data.check
   const budget = action ? observationBytes.action : observationBytes.initial
   if (modelJsonFits({ ...page, data: { ...data, fullObservationSource } }, budget)) {
-    if (name === 'view.observe' && (data.source === 'isolated-html-preview' || data.source === 'live-html-preview')) {
-      // One frame often repeats the same long preview URL three times.
-      // Preserve distinct frame addresses, geometry and every current handle.
-      if (record(data.identity) && data.currentUrl && data.currentUrl === data.identity.url) {
-        delete data.currentUrl
-        const scope = data.observationScope
-        if (record(scope) && Array.isArray(scope.frames) && scope.frames.length === 1
-          && scope.frames[0]?.status === 'observed' && scope.frames[0].url === data.identity.url) {
-          const { url: _same, ...frame } = scope.frames[0]
-          data.observationScope = { ...scope, frames: [frame] }
-        }
-      }
-      if (Array.isArray(data.elements)) data.elements = data.elements.map(item => {
-        if (!record(item) || item.text !== item.label) return item
-        const { text: _label, ...control } = item
-        return control
-      })
-    }
-    return { ...page, data: { ...data, fullObservationSource } }
+    const html = name === 'view.observe' && (data.source === 'isolated-html-preview' || data.source === 'live-html-preview')
+    return { ...page, data: { ...(html ? htmlPreviewFacts(data) : data), fullObservationSource } }
   }
   const prior = previous?.kind === 'read' && record(previous.data) ? previous.data : undefined
   return compactObservation(page, data, prior, raw.fullObservation, fullObservationSource, budget)
@@ -322,7 +362,7 @@ function compactObservation(page: ObservationRead, data: ObservationData, previo
       appliedSteps: batch.appliedSteps, expectedSteps: batch.expectedSteps, matchedSteps: batch.matchedSteps,
       steps: batch.steps.map(({ index, tool, action, code, candidates, expectation, controlChange, diagnostics, errors, observationIssues, quickFacts }) => ({
         index, tool, action, code, ...(controlChange && { controlChange }), ...(candidates?.length && { candidates: candidates.slice(0, 2) }),
-        ...(expectation && { expectation: { status: expectation.status, reason: expectation.reason } }),
+        ...(expectation && { expectation: { status: expectation.status, reason: expectation.reason, observedAs: expectation.observedAs } }),
         ...((diagnostics || errors || observationIssues || quickFacts) && { issues: true }),
       })),
     } : batch
@@ -377,7 +417,10 @@ function compactObservation(page: ObservationRead, data: ObservationData, previo
       if (last && step) {
         put(step, 'message', last.message)
         put(step, 'target', last.target)
-        if (last.expectation) put(step.expectation, 'actual', last.expectation.actual)
+        if (last.expectation) {
+          put(step.expectation, 'actual', last.expectation.actual)
+          put(step.expectation, 'relatedVisibleText', last.expectation.relatedVisibleText)
+        }
         if (last.expectation?.reason === 'already-matched') putChanges()
       }
       sample('errors', data.errors)
@@ -394,7 +437,7 @@ function compactObservation(page: ObservationRead, data: ObservationData, previo
       // after a confirmed hit. Keep the menu for unresolved controls.
       if (!record(hit) || hit.application !== 'applied' || last?.code
         || !['already-matched', 'text-not-observed'].includes(last?.expectation?.reason))
-        sample('availableTargets', data.availableTargets, 3)
+        sample('availableTargets', data.availableTargets, last?.code === 'view-check-target-missing' ? Infinity : 3)
       return envelope
     }
     const preview = capacity >= 1024 && boundedModelValue(rest, { maxBytes: capacity, prioritizeScalars: true }).value

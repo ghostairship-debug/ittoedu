@@ -404,6 +404,8 @@ export interface DocumentDeliveryServicePort {
     expectedRevision?: number
     format: ExportFormat
     destination?: string
+    /** Host-resolved candidate only. It carries no explicit-path overwrite authority. */
+    reuseDestination?: true
     options?: ExportPageOptions
   }): Promise<ExportReceipt>
   lookup(input: { runId: string; operationId: string; requestDigest: string }): Promise<SaveReceipt | ExportReceipt | null>

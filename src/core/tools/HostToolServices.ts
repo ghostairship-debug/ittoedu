@@ -759,7 +759,8 @@ export class HostToolCoordinator {
     const waited = await this.services.jobs.wait({ ...input, ...owner, callerRunId: runId, signal })
     const data = this.jobResult(waited)
     this.builtInRun(runId)
-    if (data.kind !== 'compute' || !data.terminal) return { kind: 'read', data }
+    const local = data.kind === 'delegation' && (waited.snapshot as HostDelegationSnapshot).executionKind === 'local'
+    if (!data.terminal || data.kind !== 'compute' && !local) return { kind: 'read', data }
     let output: unknown
     const after = (waited.snapshot as ComputeJobSnapshot).programOutputAfter ?? 0
     try { output = shortJobOutput(await this.services.jobs.logs({ ...owner, after, limit: 33 }), input.jobId, after) }

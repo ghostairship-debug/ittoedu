@@ -84,11 +84,13 @@ export function rememberResponsesTurn(scope: string, record: ExecutionRunRecord,
 /** A connection change invalidates the prefix. A prefix can never supply tools. */
 export function extendResponsesTurn(turn: ResponsesTurn, messages: ModelChatMessage[],
   tools: ModelToolDefinition[], pageUpdate?: ModelChatMessage) {
-  // Scope, page and history already match. Expanding the same menu can
-  // replace tools.load with concrete actions. Losing an action still resets
-  // history. Only the current request supplies definitions and permissions.
+  // Scope, page and history already match. Once that same page is bound,
+  // its author can use the underlying file and preview services directly.
+  // Losing one of those services still resets history. A previous declaration
+  // never supplies the current request with definitions or permissions.
   const available = new Set(tools.map(tool => tool.name))
-  if (turn.toolNames.some(name => name !== 'tools.load' && !available.has(name))) return
+  const bound = turn.page && ['file.write', 'view.observe', 'view.check'].every(name => available.has(name))
+  if (turn.toolNames.some(name => name !== 'tools.load' && !(bound && name === 'html.create') && !available.has(name))) return
   const guidance = messages[0]?.content, document = messages[1]
   if (typeof guidance !== 'string' || messages[0]?.role !== 'system' || !document
     || (document.role !== 'user' && document.role !== 'system') || messages.slice(2).some(message => message.role === 'system')) return

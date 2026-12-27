@@ -87,6 +87,10 @@ export function executionFinalReply(record: ExecutionRunRecord, delivery?: 'text
     || record.tools.some(tool => tool.origin !== 'host' && tool.requestId === request.requestId)) return null
   const index = request.assistantMessageIndex
   if (index === undefined || !Number.isSafeInteger(index) || index < record.initialMessageCount) return null
+  // A local node's terminal answer belongs to its caller, even if resuming that caller was interrupted.
+  if (record.tools.some(({ exploration, call }) => exploration && !(call.input as { wholeTask?: boolean })?.wholeTask
+    && index >= exploration.fromMessage
+    && index < (exploration.returnMessage ?? record.messages.length))) return null
   const message = record.messages[index]
   if (message?.role !== 'assistant' || Array.isArray(message.tool_calls) && message.tool_calls.length) return null
   if (delivery === 'text') return textDeliveryBody(message)
@@ -805,12 +809,15 @@ function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCompletion
   for (const [index, patch] of record.tools.entries()) {
     const intent = patch.revisionDelivery
     if (!intent || patch.notInvokedReason) continue
-    const target = deliveryPath(record, intent.destination ?? intent.path)
+    const paired = record.tools.find(t => t.origin === 'host' && t.callId === patch.callId + ':export')
+    const destination = intent.reuseDestination ? paired && deliveryInput(paired)?.destination : intent.destination
+    const target = deliveryPath(record, destination ?? intent.path)
+    const label = destination ?? (intent.reuseDestination ? '原离线目标' : intent.path)
     if (!intent.documentId) {
       pending.set(JSON.stringify([null, target]), {
         name: patch.call.name, status: 'unverified', code: 'revision-delivery-pending',
         callId: patch.callId, requestId: patch.requestId, receiptCallId: patch.callId,
-        message: '尚未确认交付入口，未确认导出 ' + (intent.destination ?? intent.path) + '。',
+        message: '尚未确认交付入口，未确认导出 ' + label + '。',
       })
       continue
     }
@@ -828,7 +835,7 @@ function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCompletion
       const edit = committedFact(sibling.call.name, sibling.result)
       if (edit) required.add(deliveryDocumentId(record, edit.documentId))
     }
-    let exported = !intent.destination, checked = intent.check === undefined
+    let exported = !destination && !intent.reuseDestination, checked = intent.check === undefined
     for (const tool of later) {
       const saved = saveFact(tool.call.name, tool.result)
       if (saved && currentSave(saved) && matchesSaveBinding(record, saved)) {
@@ -838,8 +845,11 @@ function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCompletion
           required.delete(id)
       }
       const output = exportFact(tool.call.name, tool.result)
-      if (output && output.format === 'html-offline' && deliveryDocumentId(record, output.documentId) === documentId
-        && currentDocumentExport(record, output) && exportPaths(output).some(file => deliveryPath(record, file) === target))
+      // A completed host delivery belongs to that batch's pinned revision.
+      // A later save alone never asks for the reader to be regenerated.
+      if (destination && output && output.format === 'html-offline' && deliveryDocumentId(record, output.documentId) === documentId
+        && (tool === paired && currentExport(output) && writtenCompanion(record, tool) || currentDocumentExport(record, output))
+        && exportPaths(output).some(file => deliveryPath(record, file) === target))
         exported = true
       const check = viewCheckReceipt(tool)
       if (checked || !exported || check?.status !== 'passed') continue
@@ -851,15 +861,15 @@ function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCompletion
       if (ownReview) { checked = true; continue }
       if (required.size) continue
       const before = check.steps[0]?.before
-      if (intent.destination) {
+      if (destination) {
         if (!('path' in action) || deliveryPath(record, action.path) !== target) continue
       } else if (!before || deliveryDocumentId(record, before.documentId) !== documentId
         || before.revision !== currentRevision(record, before.documentId, before.epoch)) continue
       checked = true
     }
     if (required.size) missing.push('保存本批原件')
-    if (!exported) missing.push('导出 ' + intent.destination)
-    if (!checked) missing.push('实测 ' + (intent.destination ?? intent.path))
+    if (!exported) missing.push('导出 ' + label)
+    if (!checked) missing.push('实测 ' + label)
     if (missing.length) pending.set(JSON.stringify([documentId, target, missing]), {
       name: patch.call.name, status: 'unverified', code: 'revision-delivery-pending', documentId,
       callId: patch.callId, requestId: patch.requestId, receiptCallId: patch.callId,

@@ -106,6 +106,7 @@ export interface ViewCheckStepResult {
   controlChange?: { before: ObservedControlState; after: ObservedControlState }
   changes?: { appeared: string[]; disappeared: string[] }
   expectation?: { status: 'matched' | 'mismatch' | 'unverified'; actual?: string | null
+    observedAs?: ('label' | 'text' | 'value')[]
     relatedVisibleText?: string[]
     reason?: 'already-matched' | 'missing-before' | 'text-not-observed' | 'label-not-observed' | 'version-changed' }
 }
@@ -195,15 +196,28 @@ const incompleteFrameCoverage = (observation: CheckObservation) =>
   observation.observationScope?.frames?.some(frame => frame.status === 'unavailable' || frame.truncatedElements > 0) ?? false
 
 type ElementExpectation = Exclude<Expectation, { locationId: string }>
+const visibleRuns = (element: ObservedElement) => element.textRuns ?? (element.text ? [element.text] : [])
 function assertionMatches(expect: ElementExpectation, observation: CheckObservation) {
   const elements = visibleElements(observation)
   if ('label' in expect) return elements.filter(element => sameLabel(element, expect))
   const text = normalized(expect.text)
   const matches: ObservedElement[] = []
   for (const element of elements) {
-    for (const run of element.textRuns ?? [element.text]) if (normalized(run) === text) matches.push(element)
+    for (const run of visibleRuns(element)) if (normalized(run) === text) matches.push(element)
   }
   return matches
+}
+
+// The same words in an accessible name or a field value are useful evidence
+// for the author. They do not satisfy an assertion about rendered text.
+function otherReadings(expect: ElementExpectation, observation: CheckObservation) {
+  const items = visibleElements(observation)
+  const requested = normalized('text' in expect ? expect.text : expect.label)
+  const observedAs: ('label' | 'text' | 'value')[] = []
+  if (items.some(item => normalized(item.label) === requested)) observedAs.push('label')
+  if ('label' in expect && assertionMatches({ text: expect.label }, observation).length) observedAs.push('text')
+  if (items.some(item => item.value === requested)) observedAs.push('value')
+  return observedAs.length ? { observedAs } : {}
 }
 
 // Compare only this action's captures. A caption can move from a menu
@@ -268,23 +282,24 @@ export function checkExpected(expect: Expectation, observation: CheckObservation
     // An exact reading answers this assertion only. The action receipt keeps
     // its own application and goal, regardless of the reading's format.
     if (matches.length) return { status: 'matched' }
+    const missing = { status: 'unverified', reason: 'text-not-observed', ...otherReadings(expect, observation) } as const
     // A fragment can belong to the opposite claim. Surface the whole new
     // reading for the author, never promote a substring to a successful action.
     if (before) {
       const fragment = normalized(expect.text)
       const related = (frame: CheckObservation) => visibleElements(frame)
-        .flatMap(element => element.textRuns ?? [element.text]).map(normalized)
+        .flatMap(visibleRuns).map(normalized)
         .filter(run => run.length <= 160 && run.includes(fragment))
       const prior = new Set(related(before))
       const appeared = [...new Set(related(observation))].filter(run => !prior.has(run)).slice(0, 2)
-      if (appeared.length) return { status: 'unverified', reason: 'text-not-observed', relatedVisibleText: appeared }
+      if (appeared.length) return { ...missing, relatedVisibleText: appeared }
     }
     // Canvas, images and text without an indexed owner can still present the word.
-    return { status: 'unverified', reason: 'text-not-observed' }
+    return missing
   }
   if (matches.length > 1 || !matches.length && incompleteFrameCoverage(observation)) return { status: 'unverified' }
   const element = matches[0]
-  if (!element) return { status: 'unverified', reason: 'label-not-observed' }
+  if (!element) return { status: 'unverified', reason: 'label-not-observed', ...otherReadings(expect, observation) }
   if (expect.value === undefined) return { status: 'matched' }
   return element.value === undefined ? { status: 'unverified' }
     : { status: element.value === expect.value ? 'matched' : 'mismatch', actual: element.value }
