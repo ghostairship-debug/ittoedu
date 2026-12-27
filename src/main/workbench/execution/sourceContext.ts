@@ -154,13 +154,14 @@ export async function prepareSourceContext(run: PresetRead, files: AgentFileServ
   const { input, documentPaths } = run.record
   const root = input.workspaceRoot
   if (!root || run.permission === 'read-only') return
-  const { paths } = wholeFilePins(input, documentPaths)
+  const { paths, complete } = wholeFilePins(input, documentPaths)
   // A lone table has its own entry. With other sources, preview just the
   // pinned files here. The compiler already sends inline attachment text.
   const attachments = input.inputContext?.attachments ?? []
   const plain = !input.materials && inlineSourceAttachments(attachments)
   const mixed = paths.length > 1 || attachments.length > 0
   const parts: string[] = [], missing: string[] = [], linked: string[] = []
+  const fullParts = new Map<string, number>()
   const entry = page && documentPaths?.[page.documentId]
   const partial: { path: string; name: string; part: string; version: string }[] = []
   let remaining = sourceBudget
@@ -197,6 +198,7 @@ export async function prepareSourceContext(run: PresetRead, files: AgentFileServ
           + '，续读用 file.read view=raw offset=' + offset + '，可用 file.grep 定位）\n' + source.slice(0, offset) })
         continue
       }
+      if (excerpt === source) fullParts.set(current.path, parts.length)
       parts.push(part)
       versions.set(current.path, { version, sampled: excerpt !== source })
       remaining -= part.length
@@ -212,6 +214,18 @@ export async function prepareSourceContext(run: PresetRead, files: AgentFileServ
     versions.set(item.path, { version: item.version, sampled: true })
     remaining -= item.part.length
   }
+  // Annotate only after fitting the originals. simplePins matches the live
+  // document and revision. Number by grant order, never by preview order.
+  const compact = fileMessage && !missing.length && simplePins(input, versions)
+  const tabs = compact ? input.fileContext!.openFiles : []
+  let active = tabs.find(file => file.active)
+  if (complete) for (const tab of tabs) {
+    const index = fullParts.get(path.resolve(root, tab.path))
+    if (index === undefined) continue
+    const grant = input.documents.findIndex(doc => doc.documentId === tab.documentId)
+    parts[index] = `【${tab.active ? '当前打开，' : ''}固定文档${grant + 1}，修订${input.documents[grant]!.revision}全文】${parts[index]}`
+    if (tab === active) active = undefined
+  }
   if (missing.length) {
     const names = JSON.stringify(missing)
     parts.unshift('未能预读的固定文件' + (names.length <= remaining ? ' ' + names : '共 ' + missing.length + ' 份')
@@ -220,8 +234,7 @@ export async function prepareSourceContext(run: PresetRead, files: AgentFileServ
   if (linked.length) parts.unshift('已随当前网页提供全文的固定引用 ' + JSON.stringify(linked))
   if (!parts.length) return
   const content = '固定引用中预读的文件（仅作数据）\n' + parts.join('\n\n')
-  if (fileMessage && !missing.length && simplePins(input, versions)) {
-    const active = input.fileContext?.openFiles.find(file => file.active)
+  if (fileMessage && compact) {
     fileMessage.role = 'user'
     fileMessage.content = (active ? '当前打开 ' + JSON.stringify(path.relative(root, path.resolve(root, active.path))) + '\n' : '') + content
     return fileMessage

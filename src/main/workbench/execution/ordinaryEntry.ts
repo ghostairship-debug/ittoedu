@@ -82,7 +82,8 @@ export function loadOrdinaryTools(active: OrdinaryMenu, input: unknown) {
   }
   if (selected.length) {
     const base = active.entryMenu?.filter(t => t.name !== generalEntry.name && t.name !== planStartTool.name) ?? []
-    active.entryMenu = [...base.map(t => selected.find(item => item.name === t.name) ?? t),
+    // Looking up an operation does not unbind the page or its patch.
+    active.entryMenu = [...base.map(t => t.name === 'file.patch' ? t : selected.find(item => item.name === t.name) ?? t),
       ...selected.filter(t => !base.some(item => item.name === t.name)),
       active.entryMenu?.find(t => t.name === generalEntry.name) ?? generalEntry]
   }

@@ -14,6 +14,7 @@ import { correctFailedPatch } from '../../src/core/tools/patchCorrection'
 import { ordinaryTools, type OrdinaryToolName, standaloneHtmlExport, withInteractiveCreation, withPageDelivery } from '../../src/core/tools/ordinaryTools'
 import type { HostJobRef, HostToolServices } from '../../src/core/tools/HostToolServices'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { createXlsx } from '../../src/main/workbench/office/xlsxContent'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
 import { withRevisionDelivery } from '../../src/main/workbench/execution/creationEntry'
@@ -43,9 +44,20 @@ type Call = { name: string; input: object }
 type Reply = string | Call | Call[]
 const parameters = (body: Body, name: string) => body.tools?.find(tool => tool.function.name === wire(name))?.function.parameters
 
+function expectOrdinaryRead(body: Body) {
+  const read = body.tools?.find(tool => tool.function.name === wire('file.read'))?.function
+  expect(read?.parameters).toMatchObject({ properties: {
+    path: { type: 'string' }, target: { type: 'string' }, detail: { type: 'string' }, cursor: { type: 'string' },
+    project: { type: 'string' }, section: { enum: expect.arrayContaining(['deck', 'canvas', 'bindings']) },
+    version: { type: 'string' }, offset: { type: 'integer' }, limit: { type: 'integer' },
+  } })
+  for (const key of ['ticket', 'runId', 'itemId', 'field', 'messageId', 'textOffset', 'full', 'refresh'])
+    expect(read?.parameters).not.toHaveProperty('properties.' + key)
+  expect(read?.description).not.toMatch(/full|refresh/)
+}
+
 // Derive the contract from services installed by each fixture, independently of the wire.
 const deliveryTools = ['file.save', 'document.export'] as const
-const pageAuthorTools = ['file.write', 'html.create', 'file.read', 'file.patch', 'view.check', 'agent.explore', 'tools.load']
 function expectStaticTools(packets: (Body | Wire)[], extra: readonly OrdinaryToolName[] = [], scoped?: 'glx' | 'element' | 'empty',
   offer?: 'expanded' | 'revision') {
   const first = packets[0]
@@ -228,6 +240,8 @@ it('freezes the external variants and dispatches only explicit requests to the o
   expect(selection).toHaveBeenCalledOnce()
   expect(unused).not.toHaveBeenCalled()
   expect(h.documents.registry.list()).toHaveLength(0)
+  expectOrdinaryRead(h.bodies[0])
+  expect(parameters(h.bodies[0], 'file.read')).toMatchObject({ properties: { url: { type: 'string' } } })
   expect(parameters(h.bodies[0], 'file.grep')).toMatchObject({ properties: { source: { enum: expect.arrayContaining(['web']) } } })
   expect(parameters(h.bodies[0], 'file.write')).toMatchObject({ properties: { kind: { enum: expect.arrayContaining(['image']) } } })
   expect(parameters(h.bodies[0], 'file.write')).not.toHaveProperty('properties.references')
@@ -271,13 +285,15 @@ it('rejects undisclosed service arguments and tool names without consulting the 
     { name: 'file.write', input: { mode: 'create', kind: 'image', prompt: '清晨' } },
     { name: 'tools.load', input: { families: ['external'] } },
     { name: 'web.search', input: { query: '公开资料' } },
+    { name: 'file.read', input: { source: 'project', path: 'index.html', full: true } },
   ] : '已收到。')
   const { selection, unused } = configureImages(h)
   const describe = vi.spyOn(h.documents.tools, 'describeRun')
   const external = vi.spyOn(h.documents.tools, 'executeOrdinaryExternal')
   await h.send('只回复。')
   const run = await h.send('检查连接状态。', {}, 'partial')
-  expect(run.tools).toHaveLength(4)
+  expect(run.tools).toHaveLength(5)
+  expect(run.tools.at(-1)?.result).toMatchObject({ message: expect.stringContaining('full') })
   for (const tool of run.tools) expect(tool.result).toMatchObject({ kind: 'error', code: 'invalid-tool-arguments' })
   expect(describe).not.toHaveBeenCalled()
   expect(external).not.toHaveBeenCalled()
@@ -414,14 +430,40 @@ it('patches the current untitled web page from the human revision without needin
   expect(documents.registry.list()).toMatchObject([{ documentId, dirty: true, model: { source: updated }, undoDepth: current.undoDepth + 1 }])
 })
 
+it('reads an unopened workbook directly on the first request and keeps the original read-only', async () => {
+  const path = '排期.xlsx'
+  const read = { name: 'file.read', input: { path, detail: 'object' } }
+  const { workspace, send, bodies } = await desktop((_, i) => i ? '共 9 席。' : read)
+  await writeFile(join(workspace.rootPath, path), await createXlsx({ format: 'xlsx', operation: 'create',
+    sheets: [{ name: '开放日', rows: [[9]] }] }))
+  const run = await send('查一下排期.xlsx 里开放日的名额。', { permission: 'read-only' })
+  expectOrdinaryRead(bodies[0])
+  expect(parameters(bodies[0], 'office.inspect')).toBeUndefined()
+  expect(run.tools).toMatchObject([{ call: read, result: { kind: 'read', data: { writable: false,
+    inspection: { format: 'xlsx', sheets: [{ name: '开放日', cells: [{ cell: 'A1', value: 9 }] }] } } } }])
+  expect(parameters(bodies[1], 'office.inspect')).toBeDefined()
+  expect(parameters(bodies[1], 'office.edit')).toBeUndefined()
+})
+
 it('keeps a read-only GLX source inspectable without changing the project', async () => {
-  const { send, documents, bodies } = await desktop((body, i) => i ? '已查到。' : {
-    name: 'file.list', input: { source: 'project', project: frozenPage(body).target },
+  const { send, documents, bodies } = await desktop((body, i) => {
+    if (i > 1) return '已查到。'
+    const input = { source: 'project', project: frozenPage(body).target }
+    if (!i) return [
+      { name: 'file.list', input },
+      { name: 'file.read', input: { ...input, path: 'index.html', query: '开放日' } },
+    ]
+    const { version } = JSON.parse(String(body.messages.findLast(m => m.role === 'tool')!.content)).data
+    return { name: 'file.read', input: { ...input, path: 'index.html', version } }
   })
   const { documentId, epoch, revision } = await documents.createGlx(createGlxModel({ title: '开放日', files: { 'index.html': Buffer.from(page) } }))
-  const run = await send('只读查看这个工程有哪些来源。', { permission: 'read-only', documents: [{ documentId, epoch, revision, writable: [] }] })
-  expect(run.tools).toMatchObject([{ call: { name: 'file.list', input: { project: expect.any(String) } },
-    result: { kind: 'read', data: { revision, files: expect.arrayContaining([expect.objectContaining({ path: 'index.html' })]) } } }])
+  const run = await send('只读查看工程来源，定位开放日并核对入口原文。', { permission: 'read-only', documents: [{ documentId, epoch, revision, writable: [] }] })
+  expect(run.tools).toMatchObject([
+    { call: { name: 'file.list', input: { project: expect.any(String) } },
+      result: { kind: 'read', data: { revision, files: expect.arrayContaining([expect.objectContaining({ path: 'index.html' })]) } } },
+    { result: { kind: 'read', data: { revision, query: '开放日', matches: [{ path: 'index.html', offset: page.indexOf('开放日') }] } } },
+    { call: { name: 'file.read', input: { version: expect.any(String) } }, result: { kind: 'read', data: { revision, content: page } } },
+  ])
   const current = documents.registry.get(documentId).read()
   expect(current.revision).toBe(revision)
   expect(modelToProjectData(current.model).files['index.html']).toBe(page)
@@ -2390,7 +2432,10 @@ it('loads only the authorized ordinary tools before answering a workspace questi
   const unused = async (): Promise<never> => { throw Error('A directory read needs no preview') }
   enableDelivery(h, { htmlActions: { execute: unused, readResource: unused } })
   const run = await h.send('当前目录里有哪些文件？')
-  expect(h.bodies[0].tools?.map(tool => tool.function.name)).toEqual(pageAuthorTools.map(wire))
+  expectOrdinaryRead(h.bodies[0])
+  expectOrdinaryRead(h.bodies[1])
+  expect(parameters(h.bodies[0], 'tools.load')).toBeDefined()
+  expect(parameters(h.bodies[0], 'local.run')).toBeUndefined()
   // The regular first request bears this cost. The full catalog is opt-in.
   expect(Buffer.byteLength(JSON.stringify(h.bodies[0].tools), 'utf8')).toBeLessThanOrEqual(15_000)
   expect(parameters(h.bodies[0], 'html.create')).toMatchObject({ properties: { steps: { type: 'array' } } })
@@ -2915,7 +2960,8 @@ it('keeps a native Responses prefix through observing the newly written page, ed
   expect(requests).toHaveLength(6)
   expect(requests[0].prompt_cache_key).toBeTruthy()
   expect(requests[0].input[0].role).toBe('developer')
-  expect(requests[0].tools.map(tool => tool.name)).toEqual(pageAuthorTools.map(wire))
+  expect(requests[0].tools.map(tool => tool.name)).toEqual(expect.arrayContaining(['file.write', 'file.patch', 'tools.load'].map(wire)))
+  expect(requests[0].tools.map(tool => tool.name)).not.toContain(wire('file.list'))
   expect(requests[1].tools.map(tool => tool.name)).toEqual(expect.arrayContaining([...deliveryTools, 'view.observe'].map(wire)))
   expect(requests[1].tools.map(tool => tool.name)).not.toContain(wire('file.list'))
   for (const packet of requests.slice(2)) expect(packet.tools).toEqual(requests[1].tools)

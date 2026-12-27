@@ -7527,6 +7527,11 @@ export class ExecutionEngine {
             } else {
               input = JSON.parse(call.argumentsText)
               if (active.ordinary && call.name === LOAD_TOOLS) checkDiscovery(input, definition)
+              if (active.ordinary && call.name === 'file.read' && input && typeof input === 'object') {
+                const fields = definition.inputSchema.properties as ModelJsonObject
+                const extra = Object.keys(input).filter(key => !fields || !Object.hasOwn(fields, key))
+                if (extra.length) throw new Error('本次 file.read 不支持 ' + extra.join('、') + '。请按当前声明读取。')
+              }
               if (call.name === explorationTool.name) input = explorationInput.parse(input)
               // A length cutoff can still leave a syntactically complete create call.
               if (limited && active.ordinary && input && typeof input === 'object' &&

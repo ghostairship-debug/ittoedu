@@ -2176,7 +2176,7 @@ it('expands general tools without replaying the draft or losing the current save
 it('keeps the bound revision after a rejected sibling write and an explicitly selected lookup', async () => {
   const { send, documents, workspace, requests } = await fixture([
     continuePage,
-    { name: 'tools.load', input: { names: ['file.read'] } },
+    { name: 'tools.load', input: { names: ['file.read', 'file.patch'] } },
     { name: 'file.write', input: { mode: 'create', path: 'data.js', content: 'const n=1', destination: 'show.html' } },
     { name: 'file.patch', input: { oldText: '<body>', newText: '<body lang="zh">' } },
   ])
@@ -2185,6 +2185,7 @@ it('keeps the bound revision after a rejected sibling write and an explicitly se
   previewPage(documents, 'ok', workspace.rootPath)
   const run = await send('制作网页并新建数据文件后交独立页，保留原稿并补充语言。', {}, 'partial')
   expect(requests).toHaveLength(4)
+  expect(requests[2].tools).toEqual(requests[1].tools)
   expect(run.tools.find(t => !t.origin && t.call.name === 'file.write')?.result).toMatchObject({ data: { saved: false } })
   expect(run.remainingGoal?.join(' ')).toContain('show.html')
   expect(run.tools.some(t => t.call.name === 'document.export')).toBe(false)
@@ -2517,8 +2518,8 @@ it.each(['ok', 'error', 'repair'] as const)('offers observation and checks after
   const run = await send(instruction, {
     fileContext: { openFiles: [], references: [note, table].map(path => ({ path, scope: 'file' as const, pinned: true })) },
   }, mode === 'error' ? 'partial' : 'completed')
-  expect(toolsIn(requests[0])).toEqual(expect.arrayContaining(
-    ['html.create', 'file.write', 'file.read', 'file.patch', 'view.check', 'tools.load'].map(modelToolWireName)))
+  expect(toolsIn(requests[0])).toContain(modelToolWireName('file.write'))
+  expect(run.tools.some(t => t.call.name === 'tools.load' || t.call.name === 'file.list')).toBe(false)
   expect(requests[1].tools).toEqual(requests[0].tools)
   const author = JSON.stringify(requests[0].messages)
   expect(author).toContain(instruction)

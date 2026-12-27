@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { htmlActionScript, type HtmlPageActionResult, type HtmlPageState } from '../../src/main/workbench/observation/HtmlActionPageScript'
 import { executeViewCheck, type ViewCheckInput } from '../../src/core/tools/ViewActionTools'
-import { pageCheckFacts, pageDraftPreview } from '../../src/main/workbench/execution/htmlCreation'
+import { pageCheckFacts, pageDraftPreview, reviewMessages } from '../../src/main/workbench/execution/htmlCreation'
 import { mayRepeatPageCheck, pageVerdict } from '../../src/main/workbench/execution/pageDelivery'
 import { slicePageFault } from '../../src/main/workbench/execution/pageFaultSlicer'
 import type { ToolResult } from '../../src/shared/workbench/tools'
@@ -438,6 +438,20 @@ if (fixtures) it('locates the original three CW02 defects within the creation pr
   expect(ids.scripts.map(c => c.startLine)).toEqual(expect.arrayContaining([465, 470, 475, 545, 619]))
   const shop = locate('tailor/竹', ['#deliverBtn', '.scene-card', '.book-page'])
   expect(shop.styles.map(c => c.startLine)).toEqual(expect.arrayContaining([30, 31]))
+})
+
+it('continues a long load-only success with its receipt and no request for fault evidence', () => {
+  const source = '<p>' + '正文'.repeat(2100) + '</p>'
+  const inspection = { ...inspect(), source }
+  const result = frame({ savedPage: page.path, missing: [] })
+  const sent = reviewMessages([], [], { callId: 'create', path: page.path, start: 0, result,
+    draft: pageDraftPreview(inspection, 4000) })
+  expect(JSON.parse(String(sent[1].content))).toEqual(result)
+  expect(JSON.stringify(sent)).not.toMatch(/切片|补充同版观察|正文/)
+
+  expect(pageDraftPreview({ ...inspection, missing: ['step.js'] }, 4000)?.faultSlice?.fault).toBe('confirmed_defect')
+  expect(pageDraftPreview({ ...inspection, page: { ...page, steps: [{ action: 'click', target: { label: '继续' } }] } }, 4000)
+    ?.faultSlice?.fault).toBe('not_dispatched')
 })
 
 it('returns a directed repair packet instead of a truncated unrelated script prefix', () => {
@@ -999,8 +1013,7 @@ it('R4 B3-R4 keeps a real obstruction blocking even when a non-modal dialog is o
   } finally { window.close() }
 })
 
-it('CW01+CW02 omits inline image bytes from faultSlice and observation issue targets in reviewMessages', async () => {
-  const { reviewMessages } = await import('../../src/main/workbench/execution/htmlCreation')
+it('CW01+CW02 omits inline image bytes from faultSlice and observation issue targets in reviewMessages', () => {
   const payload = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII='
   const dataUrl = 'data:image/png;base64,' + payload
   const faultSlice = slicePageFault({ ...inspect(undefined, frame()), source: '<style>.hero{background:url(' + dataUrl + ')}</style><div class="hero"></div>' },

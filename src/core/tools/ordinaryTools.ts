@@ -33,10 +33,15 @@ export const textFileKinds = ['html', 'markdown', 'text'] as const
 const writeKinds = choice(...textFileKinds, 'glx-v2', ...officeFileKinds)
 export const singleHtmlImageHint = '单文件离线 HTML 传 inlineImages=true 并直接用相对路径引用已授权的工作空间图片，宿主自动内嵌，无需用 Python 编码 base64。'
 const offlineHtmlHint = 'format="html-offline" 自动内嵌本地引用的 CSS、JS 和图片，生成可独立离线运行的单文件 HTML，无需用 Python 编写打包脚本。'
+const readHint = (managed: boolean) => '读当前稿含未存修改。读已打开的文档传 target，省略 source 和 path。工作区文本和 Office 传 path，detail=object 打开原件'
+  + (managed ? '取 target' : '') + '。正文 offset 从 0 起，limit 按 UTF-16 计，续读用 cursor=nextCursor。'
+  + (managed ? 'full、refresh 仅用于 ' : '') + 'source=project 按 path 读 GLX 工程文件，section 查结构。'
+  + 'representation 用于 source=material。jobs 配 job 查进度，after=0 取日志。artifact 配 sourceId 取成果。'
+const webReadHint = ' source=web 按 url 或 sourceId 读取公开网页。'
 const definitions = [
   { name: 'file.list', description: '工作区根目录用 {}，子目录传 path。可传 query、limit、cursor。列作业用 source=jobs，GLX 工程用 source=project。pages、representation 用于 source=material。', inputSchema:
     fields({ source: choice(...searchable, 'jobs'), sourceId: text, path: text, project: text, query: text, ...page, refresh: bool, pages: read.pages, representation: text }) },
-  { name: 'file.read', description: '读当前稿含未存修改。读已打开的文档传 target，省略 source 和 path。工作区文本和 Office 传 path，detail=object 打开原件取 target。正文 offset 从 0 起，limit 按 UTF-16 计，续读用 cursor=nextCursor。full、refresh 仅用于 source=project 按 path 读 GLX 工程文件，section 查结构。representation 用于 source=material。jobs 配 job 查进度，after=0 取日志。artifact 配 sourceId 取成果。', inputSchema:
+  { name: 'file.read', description: readHint(true), inputSchema:
     fields({ ...read, query: text, refresh: bool, full: bool, maxChars: number, imageIndexes: array(number),
       section: choice('instructions', 'work', 'item', 'deck', 'canvas', 'bindings'), runId: text, itemId: text, field: text, messageId: text, textOffset: number,
       ticket: text, keys: array({ type: ['integer', 'string'] }), job: text, after: number, waitMs: number, detail: text }) },
@@ -90,11 +95,12 @@ export function withInteractiveCreation(tool: ModelToolDefinition): ModelToolDef
 
 /** Only the built-in conversation can hand its final reply to the host. */
 export function withPageDelivery(tool: ModelToolDefinition, canExport = false, interactive = false): ModelToolDefinition {
-  // Only managed connections issue operation tickets and handoff sections.
   if (tool.name === 'file.read') {
-    const { ticket, ...properties } = tool.inputSchema.properties as ModelJsonObject
-    return { ...tool, description: tool.description + ' 历史记录用 source=history 配 sourceId。',
-      inputSchema: fields({ ...properties, source: choice(...searchable, 'history', 'jobs', 'artifact', ...(supportsOrdinaryExternal(tool) ? ['web'] : [])),
+    // Handoff and operation tickets are managed-only. GLX reads already use the current snapshot and page by offset.
+    const { ticket, runId, itemId, field, messageId, textOffset, full, refresh, ...properties } = tool.inputSchema.properties as ModelJsonObject
+    const web = supportsOrdinaryExternal(tool)
+    return { ...tool, description: readHint(false) + (web ? webReadHint : '') + ' 历史记录用 source=history 配 sourceId。',
+      inputSchema: fields({ ...properties, source: choice(...searchable, 'history', 'jobs', 'artifact', ...(web ? ['web'] : [])),
         section: choice('deck', 'canvas', 'bindings') }) }
   }
   if (tool.name !== 'file.write') return tool
@@ -111,7 +117,7 @@ export function withPageDelivery(tool: ModelToolDefinition, canExport = false, i
 const webSource = choice(...origin.source.enum, 'web')
 const search = { name: 'file.grep', description: '搜索正文。仅 source=web 把 query 交给联网搜索连接，返回可引用的网页来源。',
   inputSchema: fields({ ...read, source: choice(...searchable, 'web'), query: { anyOf: [text, strings] } }, 'query') } as const
-const openWeb = { name: 'file.read', description: definitions[1].description + ' source=web 按 url 或 sourceId 读取公开网页。',
+const openWeb = { name: 'file.read', description: definitions[1].description + webReadHint,
   inputSchema: fields({ ...definitions[1].inputSchema.properties as ModelJsonObject, source: webSource, url: text }) } as const
 function createImage(generate: boolean, edit: boolean) {
   return { name: 'file.write', description: definitions[3].description +

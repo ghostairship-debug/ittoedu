@@ -191,17 +191,22 @@ it.each(['new', 'mixed', 'specified'])('keeps two live pins and a stable author 
   note.revision = (await documents.internalAPI.read(note.documentId)).revision
   const count = await pin('seats.csv', '区域,座位数\n南厅,23', true)
   const pins = [note, count]
+  const active = mode === 'mixed' ? count : note
   const run = await send(read ? '用 archive.html 作入口，改成午场，标题不动。' : '根据两份材料另写一个页面。', {
     documents: pins,
     fileContext: { references: [], openFiles: pins.map(({ documentId, epoch, revision }, i) => ({
-      documentId, epoch, revision, active: !i, path: file(i ? 'seats.csv' : 'brief.txt'), format: i ? 'csv' : 'txt',
-    })) },
+      documentId, epoch, revision, active: documentId === active.documentId, path: file(i ? 'seats.csv' : 'brief.txt'), format: i ? 'csv' : 'txt',
+    })).reverse() },
   })
   if (process.env.HANDOFF_CAPTURE) await writeFile(join(process.env.HANDOFF_CAPTURE, mode + '.jsonl'), raw.join('\n'))
   expect(run.tools.filter(t => !t.origin).map(t => t.call.name)).toEqual(actions.map(a => a.name))
   expect(packets).toHaveLength(actions.length + 1)
   const first = JSON.stringify(packets[0].input)
   for (const text of [changed, '南厅,23', note.documentId, count.documentId]) expect(first.split(text), text).toHaveLength(2)
+  const material = (packets[0].input as { role: string; content: { text: string }[] }[]).find(item => item.role === 'user')!.content[0].text
+  expect(material).toContain(`【${active === note ? '当前打开，' : ''}固定文档1，修订1全文】brief.txt\n${changed}`)
+  expect(material).toContain(`【${active === count ? '当前打开，' : ''}固定文档2，修订0全文】seats.csv\n区域,座位数\n南厅,23`)
+  expect(material.match(/当前打开/g)).toHaveLength(1)
   expect(first).not.toMatch(/旧说明在磁盘上|旧工作坊/)
   expect(first.includes('根目录仅有')).toBe(mode === 'new')
   expect(raw.at(-1)!.includes('旧工作坊')).toBe(read)
@@ -214,6 +219,23 @@ it.each(['new', 'mixed', 'specified'])('keeps two live pins and a stable author 
   if (!read) expect(await readFile(file('index.html'), 'utf8')).toBe(entry)
   if (mode !== 'new') expect(await readFile(file('archive.html'), 'utf8')).toBe(read ? old.replace('<p>早场</p>', body) : old)
   expect(await readFile(file('sign.js'), 'utf8')).toBe(script)
+})
+
+it.each([0, 1])('keeps the original text budget when identifying a live pin (%i extra characters)', async extra => {
+  const { workspace, documents, send, packets } = await desktop(() => '已阅。')
+  const name = 'note.txt', path = join(workspace.rootPath, name)
+  const text = '开场\n'.padEnd(8000 - name.length - 2 + extra, '字') + '尾'
+  await writeFile(path, text)
+  const { documentId, epoch, revision } = await documents.open(path)
+  await send('看一下材料。', {
+    documents: [{ documentId, epoch, revision, pinned: true, writable: [] }],
+    fileContext: { references: [], openFiles: [{ documentId, path, format: 'txt', active: true }] },
+  })
+  const first = JSON.stringify(packets[0].input)
+  expect(first).toContain('当前打开')
+  expect(first.includes('修订0全文')).toBe(!extra)
+  expect(first.includes('字尾')).toBe(!extra)
+  if (extra) expect(first).toContain('file.read view=raw offset=3')
 })
 
 it('sends a pinned live script once when the focused page already contains that version', async () => {
