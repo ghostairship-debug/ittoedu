@@ -11,6 +11,12 @@ files:
   - dist-electron/**
   - dist-renderer/**
   - "!**/*.map"
+  # Keep site caches, type declarations, test fixtures and dependency manuals out of the runtime.
+  - "!**/node_modules/**/.jekyll-metadata"
+  - "!**/node_modules/**/*.d.{ts,cts,mts}"
+  - "!**/node_modules/**/*.test.{ts,cts,mts}"
+  - "!**/node_modules/undici/docs/**"
+  - "!**/node_modules/css-select/src/**"
   - "!dist-renderer/vendor/compute-runtime/**"
   - "!dist-electron/main/workbench/compute/PyodideComputeBackend.js"
   - "!dist-electron/preload/compute.js"
