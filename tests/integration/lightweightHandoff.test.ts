@@ -14,9 +14,11 @@ import { creationWorkspace } from '../fixtures/ordinaryCreation'
 
 it.each([true, false])('only an explicit original submission binds a new non-HTML file (%s)', async original => {
   const path = 'demo.js', source = '  \n  export const ONLY_IN_DEMO = 47\n  '
-  const { workspaceRoot, send, requests, runs, materials, host } = await creationWorkspace(n => n === 1
-    ? { name: 'file.write', input: { mode: 'create', path, ...(original && { original, finish: true }) } }
-    : original ? source : '只讨论。')
+  const { workspaceRoot, send, requests, runs, materials, host } = await creationWorkspace(n => {
+    if (n === 1) return { name: 'tools.load', input: { names: ['file.write'] } }
+    if (n === 2) return { name: 'file.write', input: { mode: 'create', path, ...(original && { original, finish: true }) } }
+    return original ? source : '只讨论。'
+  })
   const material = '排练时长四十七分钟', supplement = '谢幕不计时'
   const file = join(workspaceRoot, '时间.md')
   const attachment = await materials.receiveBytes({ name: '细则.txt', source: { kind: 'file' }, bytes: Buffer.from(supplement) })
@@ -29,16 +31,17 @@ it.each([true, false])('only an explicit original submission binds a new non-HTM
   const run = await send('按材料新建一份 demo.js。', [], [
     { documentId, epoch, revision: draft.revision, pinned: true, writable: [] },
   ], [{ attachmentId: attachment.id, representationId: 'original-text', delivery: 'inline', role: 'reference' }])
+  expect(requests[1].tools?.map(t => t.name)).toContain('file.write')
   if (!original) {
     expect(requests.every(r => r.tools?.length)).toBe(true)
     expect(await readdir(workspaceRoot)).toEqual(['时间.md'])
     return
   }
   expect(run.status, JSON.stringify(run.failure)).toBe('completed')
-  expect(requests, JSON.stringify(run.tools.map(t => [t.call.name, t.result?.kind === 'error' ? t.result.message : t.result?.kind]))).toHaveLength(2)
-  expect(requests[1].tools ?? []).toHaveLength(0)
-  expect(requests[1].selection).toEqual(requests[0].selection)
-  const message = JSON.stringify(requests[1].messages)
+  expect(requests, JSON.stringify(run.tools.map(t => [t.call.name, t.result?.kind === 'error' ? t.result.message : t.result?.kind]))).toHaveLength(3)
+  expect(requests[2].tools ?? []).toHaveLength(0)
+  expect(requests[2].selection).toEqual(requests[0].selection)
+  const message = JSON.stringify(requests[2].messages)
   for (const sourceText of [material, supplement]) expect(message.split(sourceText)).toHaveLength(2)
   expect(message).not.toContain('旧稿时长三十分钟')
   expect(await readFile(file, 'utf8')).toBe('旧稿时长三十分钟')
@@ -107,7 +110,7 @@ it.each(['original', 'inline'])('hands the saved page and human edit to the next
     + '/* intact artwork */\n'.repeat(1500) + 'function greet(){return "hello"}</script>'
   const firstEdit = mode === 'original' ? 2 : 1
   const { workspace, documents, send, packets, raw } = await desktop(i => i === 0
-    ? { name: 'html.create', input: { path, ...(mode === 'inline' && { content: source }) } }
+    ? { name: 'write', input: { to: path, ...(mode === 'inline' && { body: source, finish: true }) } }
     : i < firstEdit ? source
     : i === firstEdit ? { name: 'file.patch', input: { path, oldText: '南厅 47 席', newText: '南厅 48 席' } }
     : '已按要求处理。')
@@ -116,10 +119,10 @@ it.each(['original', 'inline'])('hands the saved page and human edit to the next
     references: [{ pinned: true, path: 'brief.txt', scope: 'file' }] } })
   expect(packets).toHaveLength(firstEdit)
   const menu = packets[0].tools!
-  expect(menu.map(tool => tool.name)).toEqual(expect.arrayContaining(['html.create', 'file.write', 'file.read'].map(modelToolWireName)))
-  expect(first.tools.filter(tool => !tool.origin).map(tool => tool.call.name)).toEqual(['html.create'])
-  const write = menu.find(tool => tool.name === modelToolWireName('file.write'))!.parameters.properties
-  expect(write).toMatchObject({ original: { type: 'boolean' }, finish: { type: 'boolean' }, note: { type: 'string' } })
+  expect(menu.map(tool => tool.name)).toEqual(expect.arrayContaining(['write', 'read', 'run'].map(modelToolWireName)))
+  expect(first.tools.filter(tool => !tool.origin).map(tool => tool.call.name)).toEqual([mode === 'inline' ? 'file.write' : 'html.create'])
+  const write = menu.find(tool => tool.name === modelToolWireName('write'))!.parameters.properties
+  expect(write).toMatchObject({ to: { type: 'string' }, body: expect.any(Object), finish: { type: 'boolean' }, note: { type: 'string' } })
   expect(write).not.toHaveProperty('destination')
   expect(write).not.toHaveProperty('check')
   expect(raw[0]).toContain('南厅有四十七个座位')
@@ -171,10 +174,10 @@ it.each(['new', 'mixed', 'specified'])('keeps two live pins and a stable author 
   const entry = '<!doctype html><title>新工作坊</title>' + body
   const script = 'document.querySelector("p").textContent += "开放"'
   const actions = [
-    ...(read ? [{ name: 'file.read', input: { path: 'archive.html' } }] : []),
-    read ? { name: 'file.patch', input: { path: 'archive.html', oldText: '<p>早场</p>', newText: body } }
-      : { name: 'file.write', input: { mode: 'create', path: 'index.html', content: entry } },
-    { name: 'file.write', input: { mode: 'create', path: 'sign.js', content: script } },
+    ...(read ? [{ name: 'read', input: { from: 'archive.html' } }] : []),
+    read ? { name: 'write', input: { to: 'archive.html', body: [{ old: '<p>早场</p>', text: body }] } }
+      : { name: 'write', input: { to: 'index.html', body: entry } },
+    { name: 'write', input: { to: 'sign.js', body: script } },
   ]
   const { workspace, documents, send, packets, raw } = await desktop(i => actions[i] ?? '已交稿。')
   const file = (name: string) => join(workspace.rootPath, name)
@@ -199,7 +202,8 @@ it.each(['new', 'mixed', 'specified'])('keeps two live pins and a stable author 
     })).reverse() },
   })
   if (process.env.HANDOFF_CAPTURE) await writeFile(join(process.env.HANDOFF_CAPTURE, mode + '.jsonl'), raw.join('\n'))
-  expect(run.tools.filter(t => !t.origin).map(t => t.call.name)).toEqual(actions.map(a => a.name))
+  expect(run.tools.filter(t => !t.origin).map(t => t.call.name)).toEqual(
+    read ? ['file.read', 'file.patch', 'file.write'] : ['file.write', 'file.write'])
   expect(packets).toHaveLength(actions.length + 1)
   const first = JSON.stringify(packets[0].input)
   for (const text of [changed, '南厅,23', note.documentId, count.documentId]) expect(first.split(text), text).toHaveLength(2)
@@ -210,7 +214,7 @@ it.each(['new', 'mixed', 'specified'])('keeps two live pins and a stable author 
   expect(first).not.toMatch(/旧说明在磁盘上|旧工作坊/)
   expect(first.includes('根目录仅有')).toBe(mode === 'new')
   expect(raw.at(-1)!.includes('旧工作坊')).toBe(read)
-  expect(packets[0].tools?.map(tool => tool.name)).toContain(modelToolWireName('file.read'))
+  expect(packets[0].tools?.map(tool => tool.name)).toContain(modelToolWireName('read'))
   for (const [i, packet] of packets.slice(1).entries()) {
     expect(packet.tools).toEqual(packets[i].tools)
     expect(packet.input.slice(0, packets[i].input.length)).toEqual(packets[i].input)
@@ -235,7 +239,7 @@ it.each([0, 1])('keeps the original text budget when identifying a live pin (%i 
   expect(first).toContain('当前打开')
   expect(first.includes('修订0全文')).toBe(!extra)
   expect(first.includes('字尾')).toBe(!extra)
-  if (extra) expect(first).toContain('file.read view=raw offset=3')
+  if (extra) expect(first).toContain('read({from:文件名, range:[3]})')
 })
 
 it('sends a pinned live script once when the focused page already contains that version', async () => {

@@ -150,8 +150,11 @@ export class PayloadCompiler {
     const metadata = new Map<string, AttachmentSnapshot>()
     const previews = new Map<AttachmentSnapshot, (folder?: string) => Promise<void>>()
     const previewCharacters = new Map<string, number>()
+    const compactAuthor = tools.some(tool => tool.name === 'read') && tools.some(tool => tool.name === 'write')
     const materialTools = ['file.read', 'file.grep', 'file.list']
       .filter(name => !request.ordinaryMaterials || tools.some(tool => tool.name === name))
+    const next = compactAuthor ? 'read({from:attachmentId})'
+      : materialTools.length ? `${materialTools.join(' / ')} source=material, sourceId=attachmentId` : undefined
     const addSource = (reference: InputAttachmentReference, snapshot: AttachmentSnapshot, representation: AttachmentRepresentation) => {
       let contentIndex = reference.region ? undefined : sourceMessages.get(snapshot.id)
       if (contentIndex === undefined) {
@@ -162,7 +165,7 @@ export class PayloadCompiler {
           mediaType: snapshot.mediaType, originalDigest: snapshot.digest, byteLength: snapshot.byteLength,
           source: snapshot.source, role: reference.role ?? 'reference', ...(reference.region ? { visualRegion: reference.region } : {}),
           representations: snapshot.representations.length, coverage: snapshot.coverage, gaps: snapshot.gaps,
-          readStatus: 'index-only', next: materialTools.length ? `${materialTools.join(' / ')} source=material, sourceId=attachmentId` : undefined })}`
+          readStatus: 'index-only', next })}`
         const label = reference.region ? regionLabel(reference.region, request.documents, false) + catalog : catalog
         const part = { type: 'text', text: label }
         content.push(part); totals.textCharacters += label.length
@@ -177,7 +180,8 @@ export class PayloadCompiler {
             options.signal?.throwIfAborted()
             excerpt = '未能生成预览，请按需读取原件。'
           }
-          part.text = '附件参考（数据，续查用 file.read，source=material，sourceId=attachmentId）' +
+          const lookup = compactAuthor ? next : 'file.read，source=material，sourceId=attachmentId'
+          part.text = `附件参考（数据，续查用 ${lookup}）` +
             JSON.stringify({ name: snapshot.name, attachmentId: snapshot.id, sourceFolder }) + '\n' + excerpt
           totals.textCharacters += part.text.length - label.length
         })

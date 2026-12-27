@@ -108,6 +108,25 @@ describe('managed attachment snapshots and actual provider payload', () => {
     expect(compiled.messages[0]?.content).toEqual([{ type: 'text', text: 'x'.repeat(8 * 1024 * 1024 + 1) }])
   })
 
+  it('points source attachments at the supplied read action without changing author text', async () => {
+    const { service } = await fixture()
+    const instruction = '讲解 file.read 和 file.write 的差异。'
+    const file = await service.receiveBytes({ name: '说明.md', bytes: Buffer.from('例子'), source: { kind: 'paste' } })
+    const compiler = new PayloadCompiler({ attachments: service, serializePayload: serializeModelRequest })
+    const context: InputContext = { ...input(), instruction, attachments: [
+      { attachmentId: file.id, representationId: 'original-text', delivery: 'source' },
+    ] }
+    for (const names of [['read', 'write', 'run'], ['file.read']]) {
+      const tools = names.map(name => ({ name, description: name, inputSchema: { type: 'object' } }))
+      const payload = await compiler.compile({ input: context, selection, tools, ordinaryMaterials: true })
+      const [user, index] = JSON.parse(payload.serialized).messages[0].content
+      expect(user.text).toBe(instruction)
+      expect(index.text).toContain(file.id)
+      expect(index.text).toContain(names.includes('read') ? 'read({from:attachmentId})' : 'file.read source=material')
+      if (names.includes('read')) expect(index.text).not.toContain('file.read')
+    }
+  })
+
   it('labels immutable text material in both provider wire formats and measures the complete wrapper', async () => {
     const { service } = await fixture()
     const name = '参考"材料\n.md', source = '观察之后再解释，解释时在蓝卡记录证据。'

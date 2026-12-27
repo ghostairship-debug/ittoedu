@@ -2,9 +2,9 @@ import { z } from 'zod'
 import { agentFileReceipt, modelToolResult, serviceToolOutcome, toolFailed } from '../../../core/tools/modelToolResult'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
 import type { ModelChatMessage, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
-import type { ToolResult } from '../../../shared/workbench/tools'
+import type { ModelToolCall, ToolResult } from '../../../shared/workbench/tools'
 import { persistedToolWork, textDeliveryBody } from './executionOutcome'
-import { toolResultSourceId } from './ExecutionContextProjection'
+import { contextMessageId, toolResultSourceId } from './ExecutionContextProjection'
 import type { SourcePreview } from './sourceContext'
 
 export const explorationInput = z.object({ question: z.string().trim().min(1), wholeTask: z.boolean().optional() }).strict()
@@ -49,16 +49,26 @@ type AuthorRun = AuthorFacts & {
   contextPreparation?: unknown
 }
 
-/** Start only after this batch's own actions, checks and delivery have settled. */
-export function beginExploration(active: AuthorRun, calls: ExecutionToolRecord[]) {
-  const handoff = calls.find(tool => tool.call.name === explorationTool.name && tool.result?.kind === 'read' && !tool.notInvokedReason)
-  if (!handoff || active.exploration) return
+/** A question attached to an experiment uses the original provider call and
+ * receipt. Never dispatch the experiment again or create another tool reply. */
+export function beginExploration(active: AuthorRun, calls: ExecutionToolRecord[], questions?: ReadonlyMap<string, ModelToolCall>) {
+  if (active.exploration) return
+  const handoff = calls.find(tool => {
+    if (tool.notInvokedReason || tool.state !== 'returned' || !tool.result) return false
+    if (tool.call.name === explorationTool.name) return tool.result.kind === 'read'
+    if (questions?.get(tool.callId)?.name !== explorationTool.name) return false
+    if (tool.result.kind === 'error') return !['user-denied', 'run-stopped', 'invalid-tool-arguments'].includes(tool.result.code)
+      && !tool.result.code.includes('outcome-unknown')
+    return serviceToolOutcome(tool.call.name, tool.result)?.status !== 'unknown'
+  })
+  if (!handoff) return
   const { record, currentDocumentFacts, currentWorkFacts, deliveredFileReads, sourceVersions } = active
-  if (!(handoff.call.input as z.infer<typeof explorationInput>).wholeTask)
+  if (handoff.call.name !== explorationTool.name || !(handoff.call.input as z.infer<typeof explorationInput>).wholeTask)
     handoff.exploration = { fromMessage: record.messages.length }
   ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
   record.messages.push({ role: 'user', content: handoff.exploration
-    ? '只处理所交问题。获得结论或遇到阻断时正常答复，软件将终答和实际变更交回原作者。'
+    ? (questions?.size ? '从本批实际回执继续，不重放已提交的试验。' : '')
+      + '只处理所交问题。获得结论或遇到阻断时正常答复，软件将终答和实际变更交回原作者。'
     : '已接手整项任务，终答直接交用户。' })
   active.exploration = { handoff, firstTool: record.tools.length, compacted: record.compacted,
     currentDocumentFacts, currentWorkFacts, deliveredFileReads, sourceVersions }
@@ -106,6 +116,17 @@ export function finishExploration(active: AuthorRun, assistant: ModelChatMessage
     active.contextPreparation = undefined
   }
   return true
+}
+
+/** Compaction and retries must retain the experiment as well as the answer.
+ * The two sources address the original receipt and the local return separately. */
+export function explorationFact(run: ExecutionRunRecord, tool: ExecutionToolRecord, fact: { callId: string; name: string; result: object }) {
+  const index = tool.exploration?.returnMessage
+  if (index === undefined) return
+  const answer = { note: String(run.messages[index]?.content ?? ''), sourceId: contextMessageId(run.runId, index) }
+  return { ...fact, result: tool.call.name === explorationTool.name
+    ? { kind: 'read', ...answer }
+    : { ...fact.result, sourceId: toolResultSourceId(run.runId, tool.callId), exploration: answer } }
 }
 
 /** Filter a contiguous projection only after its source-indexed work. User

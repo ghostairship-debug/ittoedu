@@ -825,7 +825,7 @@ function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCompletion
     const creating = patch.call.name === 'file.write'
     const later = record.tools.slice(index + 1)
     const missing: string[] = []
-    const required = new Set(creating ? [] : [documentId])
+    const required = new Set(creating || intent.preserveDraft ? [] : [documentId])
     // After assembly the exact open members are known. Independent edits in
     // the same response are not save requests. Keep old journals readable.
     if (intent.members) {

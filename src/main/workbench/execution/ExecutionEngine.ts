@@ -24,7 +24,7 @@ import { PayloadCompiler, markPayloadSent } from '../../../core/execution/Payloa
 import type { DocumentRegistry } from '../../../core/documents/DocumentRegistry'
 import { documentSnapshotFacts, type DocumentToolGateway } from '../../../core/tools/DocumentToolGateway'
 import { formatTaskSkillContext } from '../../../core/tools/SkillTools'
-import { currentExport, exportFact, modelToolResult, revisionDeliveryModelReceipt, savedFilePath, webSearchSources } from '../../../core/tools/modelToolResult'
+import { currentExport, exportFact, modelToolResult, persistedFilePath, revisionDeliveryModelReceipt, savedFilePath, webSearchSources } from '../../../core/tools/modelToolResult'
 import { StreamingEditArguments } from '../../../core/execution/StreamingEditArguments'
 import { projectScriptDirectory } from '../../../core/tools/projectPythonScript'
 import { isOrdinaryTool, supportsOrdinaryExternal, ordinaryToolRoute, ordinaryToolCapability, ordinaryToolEffect, ordinaryToolEffectNames } from '../../../core/tools/ordinaryTools'
@@ -127,7 +127,10 @@ import type { WorkflowNode, WorkflowNodeState } from '../../../shared/workbench/
 import { createAndReviewPage, pageCreation, pageDraftPreview, pageFollowupTools, pageOriginalPath, pageSubmission, reviewMessages, type PageReview, type PageReviewWindow } from './htmlCreation'
 import { executionDisplay } from '../../../core/tools/executionDisplay'
 import { explorationTool, explorationInput, acceptExploration, beginExploration, finishExploration, explorationMenu,
-  authorMessages, type Exploration } from './authorExploration'
+  authorMessages, explorationFact, type Exploration } from './authorExploration'
+import { authorReadReceipts, offerExcerpt, resolveAuthorRead } from './authorRead'
+import { resolveAuthorWrite } from './authorWrite'
+import { resolveAuthorRun } from './authorRun'
 import { checkDiscovery, loadOrdinaryTools, planDiscovery, prepareOrdinaryEntry } from './ordinaryEntry'
 import { inspectPage, observationChanged, pageVerdict, remainingPageProblems, reviewedPageOnly, settleInspection, usablePreview, type PageInspection } from './pageDelivery'
 import { assembledPage, EffectivePageDraftStore, pageTimingEvents, readPageFrame, receiptStage, registerSavedPage, workflowPageSaves, writtenPageTiming,
@@ -136,7 +139,8 @@ import { finishPageDraft, interruptedPageDraft, type HtmlCreationDraft } from '.
 import { boardEditingPrompt, storyboardMessage, timelineSnapshot } from '../../../shared/workbench/storyboardChat'
 import { storyboardDecision, storyboardEntry } from './storyboardChat'
 import { changedCreationSource, changedPinnedSource, hasChangedSourcePreview, type SourcePreview } from './sourceContext'
-import { createdPageWrites, reviewedPageTarget, prepareRevisionDelivery, revisionRequest, type RevisionTarget, type DeliveryRequest } from './revisionDelivery'
+import { createdPageWrites, reviewedPageTarget, prepareRevisionDelivery, previousDestination,
+  workspaceRevisionTarget, revisionRequest, type RevisionTarget, type DeliveryRequest } from './revisionDelivery'
 import { creationWriteRequest, creationPlan, deliveryConclusion, revisionCheck } from './creationEntry'
 import { runPageSubmission, type PagePreview } from './pageSubmission'
 import { existingDeliverySummary, existingDeliveryVersion, hasPendingOfficeDraft, prepareExistingDelivery, programEditNeedsReview, retryableOfflineExport } from './existingDelivery'
@@ -297,6 +301,7 @@ interface ActiveRun {
   tools: ModelToolDefinition[]
   workspaceTools?: ModelToolDefinition[]
   entryMenu?: ModelToolDefinition[]
+  authorTargets?: ReadonlySet<string>
   planLoaded?: boolean
   showCatalog?: boolean
   exploration?: Exploration
@@ -919,6 +924,17 @@ export class ExecutionEngine {
     const tools = workspaceFileMenu(hasFile || project || office ? active.workspaceTools : undefined,
       { writable: active.permission !== 'read-only', project, office, format: exportable }, active.tools)
     if (tools === active.tools) return
+    if (active.authorTargets && active.entryMenu) {
+      // Only an actual opened professional object expands the ordinary menu.
+      // A previously loaded export keeps its place and gains the new format.
+      const menu = active.entryMenu.map(item => active.tools.includes(item)
+        ? tools.find(t => t.name === item.name) ?? item : item)
+      const additions = tools.filter(t => (office && t.name.startsWith('office.') || exportable === 'glx'
+        && ['file.read', 'file.write', 'file.patch', 'file.save', 'document.export', 'project.edit'].includes(t.name))
+        && !menu.some(item => item.name === t.name))
+      menu.splice(menu.length - 1, 0, ...additions)
+      active.entryMenu = menu
+    }
     active.tools = tools
     active.priorTurn = undefined
     active.lastInput = undefined
@@ -3289,7 +3305,7 @@ export class ExecutionEngine {
         const focus = documents.find(doc => doc.documentId === submittedPage.documentId && doc.revision === submittedPage.revision)
         if (focus) (initialDocumentFacts ??= new Map()).set(focus.documentId, JSON.stringify(documentSnapshotFacts(focus)))
       }
-      const { tools, entryMenu, entry, pageAssetReceipts, sourceVersions, creation } =
+      const { tools, entryMenu, entry, pageAssetReceipts, sourceVersions, creation, compactAuthor } =
         await prepareOrdinaryEntry({ ...context, services: this.options, automatic, fileMessage,
           run: { record: { runId, input: frozen, documentPaths }, controller: { signal: preparationSignal },
             permission, boundPaths: fileReadPaths, readOnlyRoots },
@@ -3395,7 +3411,10 @@ export class ExecutionEngine {
         modelImages: new ExecutionModelImageProjection(), assemblyRoot, previousAssemblyInputs, readOnlyRoots,
         controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, workspaceTools, professional,
         entryMenu, preset: entry, pageAssetReceipts, sourceVersions,
-        revisionTarget,
+        authorTargets: compactAuthor ? new Set(references.flatMap(r => r.target ? [r.target] : [])) : undefined,
+        // A pinned text material can still be edited by its own target, but
+        // must not become the delivery entry for a newly authored web page.
+        revisionTarget: compactAuthor ? undefined : revisionTarget,
         creation,
         ...(contentOutput ? { contentOutput: { targetHandle: contentOutput.targetHandle,
           ...(direct === 'text' ? { originalText: contentOutput.text } : {}) } }
@@ -4114,13 +4133,11 @@ export class ExecutionEngine {
     const completed = lineage.flatMap(run => {
       const locations = new Map(run.messages.flatMap((message, index) => message.role === 'tool' && typeof message.tool_call_id === 'string'
         ? [[message.tool_call_id, contextMessageId(run.runId, index)] as const] : []))
-      return run.tools.filter(tool => !this.unresolvedTool(tool)).flatMap<{ callId: string; name: string; result: object }>(tool => {
-        if (tool.exploration?.returnMessage !== undefined) {
-          const index = tool.exploration.returnMessage
-          return [{ callId: tool.callId, name: tool.call.name, result: { kind: 'read',
-            note: String(run.messages[index]?.content ?? ''), sourceId: contextMessageId(run.runId, index) } }]
-        }
+      return run.tools.filter(tool => tool.exploration?.returnMessage !== undefined || !this.unresolvedTool(tool))
+        .flatMap<{ callId: string; name: string; result: object }>(tool => {
         const value = fact(tool)
+        const explored = explorationFact(run, tool, value)
+        if (explored) return [explored]
         if (tool.result?.kind !== 'read') return [value]
         const data = tool.result.data as Record<string, unknown> | null
         if (tool.call.name === TASK_NOTE && data?.workingNote && typeof data.workingNote === 'object') {
@@ -5818,6 +5835,7 @@ export class ExecutionEngine {
     if (tool.origin !== 'host') {
       const projected = projectCurrentToolResult({ callId: tool.callId, call: tool.call, result: publicResult },
         record.tools, toolResultSourceId(record.runId, tool.callId), active.ordinary, active.professional?.familyOfTool)
+      if (active.authorTargets) offerExcerpt(tool, projected)
       record.messages.push({ role: 'tool', tool_call_id: tool.providerCallId, content: JSON.stringify(projected) })
       if (tool.call.name === 'file.write' && tool.result?.kind === 'read' && active.pageDrafts.get(tool.callId))
         Object.assign(tool.result.data as object, { timing: writtenPageTiming(record, tool, active.pageWaits) })
@@ -5988,8 +6006,33 @@ export class ExecutionEngine {
 
   // Re-evaluate uniqueness at the actual request. A previously unique page
   // may now be only one of several, even if they have identical source.
-  private async createdDeliveryTarget(active: ActiveRun, input: object) {
+  private async createdDeliveryTarget(active: ActiveRun, input: object, entry?: string): Promise<RevisionTarget | undefined> {
     const { record } = active, root = record.input.workspaceRoot
+    if (!entry && 'reuseDestination' in input && input.reuseDestination && !active.revisionTarget && !active.createdPages) {
+      // An explicit cold entry has no tab binding. Only prior, successful
+      // deliveries in this run can identify it on a subsequent linked edit.
+      const entries = new Set<string>()
+      for (const tool of record.tools) {
+        const fact = exportFact(tool.call.name, tool.result)
+        if (!fact || !currentExport(fact) || fact.format !== 'html-offline' || !this.options.registry.has(fact.documentId)) continue
+        const source = this.options.registry.get(fact.documentId).readIdentity()
+        if (source.epoch === fact.epoch && source.binding.kind === 'file') entries.add(source.binding.path)
+      }
+      if (entries.size === 1) entry = [...entries][0]
+    }
+    if (root && entry) {
+      const file = path.resolve(root, entry)
+      if (active.revisionTarget && !path.relative(active.revisionTarget.path, file)) return active.revisionTarget
+      if (active.createdPages && writtenPages(record).some(f => !path.relative(f, file))) {
+        const created = await this.createdDeliveryTarget(active, { path: file })
+        return created && !path.relative(created.path, file) ? created : undefined
+      }
+      return workspaceRevisionTarget(entry, record, this.options, {
+        runId: record.runId, workspaceRoot: root, permission: active.permission,
+        readOnlyRoots: active.readOnlyRoots, boundPaths: active.boundPaths,
+        assertActive: () => active.controller.signal.throwIfAborted(),
+      })
+    }
     if (!root || !active.createdPages || active.pageReview) return active.revisionTarget
     const paths = writtenPages(record)
     const requested = 'path' in input && typeof input.path === 'string' ? path.resolve(root, input.path) : undefined
@@ -6782,15 +6825,12 @@ export class ExecutionEngine {
   }
 
   private async deliverRevision(active: ActiveRun, calls: ExecutionToolRecord[], steering: number,
-    { check, destination, reuseDestination }: DeliveryRequest, target: RevisionTarget, preview?: PagePreview) {
+    { check, destination, reuseDestination }: DeliveryRequest, target: RevisionTarget, preview?: PagePreview, pairedView = false) {
     const { record } = active
     const patch = calls.find(tool => tool.revisionDelivery)!
     const receipt: Record<string, unknown> = {}
-    const report = (skipped?: string) => {
-      ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
-      record.messages.push({ role: 'user', content: '局改后的交付回执（仅作数据）\n' +
-        JSON.stringify(revisionDeliveryModelReceipt(skipped ? { ...receipt, skipped } : receipt)) })
-    }
+    const report = (skipped?: string) => '局改后的交付回执（仅作数据）\n' +
+      JSON.stringify(revisionDeliveryModelReceipt(skipped ? { ...receipt, skipped } : receipt))
     const live = () => !active.stopped && userSteeringCount(record) === steering
     const access = {
       runId: record.runId, workspaceRoot: record.input.workspaceRoot!, permission: recordedPermissionMode(record.input.permission),
@@ -6805,7 +6845,7 @@ export class ExecutionEngine {
       this.options.files?.pageSource?.(access, filename).then(member => member.version).catch(() => undefined), refresh)
     const refreshEntry = async () => this.options.files?.readCurrentMaterial?.(access, target.path)
       .then(file => file.version).catch(() => undefined)
-    for (const id of plan.entryCreated ? opened : [...opened, expected]) {
+    for (const id of plan.entryCreated || plan.preserveDraft ? opened : [...opened, expected]) {
       // Check before each save. Only after all open members have disk receipts
       // can we settle the entry's refresh and pin its revision for delivery.
       if (!await membersCurrent(refreshEntry)) return report('入口或关联文件已有变化，未继续交付。')
@@ -6834,7 +6874,7 @@ export class ExecutionEngine {
         if (!fact || !currentExport(fact) || fact.documentId !== expected.documentId || fact.epoch !== expected.epoch
           || fact.exportedRevision !== expected.revision) return report('未确认导出同版网页，未操作交付页。')
       }
-      if (!active.tools.some(t => t.name === 'view.observe') || !live()) return report()
+      if (pairedView || !active.tools.some(t => t.name === 'view.observe') || !live()) return report()
       const steps = check !== undefined && active.tools.some(t => t.name === 'view.check') && revisionCheck(check, destination ?? target.path)
       if (check !== undefined && !steps) receipt.skippedCheck = '步骤无效，未执行。可用 view.check 按当前控件继续。'
       let point
@@ -6848,7 +6888,7 @@ export class ExecutionEngine {
         break
       }
       const current = await this.currentPage(target.path)
-      if (!current || current.dirty || sourceDocumentVersion(current.identity) !== sourceDocumentVersion(expected)
+      if (!current || current.dirty !== plan.preserveDraft || sourceDocumentVersion(current.identity) !== sourceDocumentVersion(expected)
         || destination && !await membersCurrent()) {
         receipt.skippedReview = '保存后当前稿已变，未操作其他版本。'
       } else {
@@ -6873,7 +6913,7 @@ export class ExecutionEngine {
         if (steps && (steps.frames || steps.detail === 'final')) await this.deliverObservationRound(active, [view])
       }
     }
-    report()
+    return report()
   }
 
   /** Settle the author's final batch from actual saves, exports and checks.
@@ -6887,17 +6927,20 @@ export class ExecutionEngine {
     const source = calls.find(t => t.revisionDelivery) ?? calls[0]!
     const receipts = record.tools.filter(t => t.requestId === source.requestId)
     const problems = executionExitDecision(settled).remaining.map(issue => issue.message)
+    if (active.authorTargets) for (const tool of calls) {
+      if (tool.result?.kind === 'error') problems.push(tool.result.message)
+    }
     problems.push(...await remainingPageProblems(record, active.pageDrafts))
     const fault = receipts.find(t => t.observationFailure)?.observationFailure
     if (fault) problems.push(fault.message)
     const material = await changedCreationSource(active, this.options.files)
     if (material) problems.push('固定材料 ' + material + ' 已变化，未按新稿核实。')
-    const output = receipts.find(t => t.callId === source.callId + ':export')
+    const output = receipts.find(t => t.callId === source.callId + ':export') ?? receipts.find(t => t.call.name === 'document.export')
     const exported = output ? exportFact(output.call.name, output.result) : null
     if ((source.revisionDelivery?.destination || source.revisionDelivery?.reuseDestination) && !currentExport(exported) && !problems.length)
       problems.push('尚未确认独立网页交付。')
     const saved = receipts.flatMap(tool => {
-      const file = savedFilePath(tool)
+      const file = persistedFilePath(tool)
       const fact = saveFact(tool.call.name, tool.result)
       return file ? [fact ? file + '（修订 ' + fact.savedRevision + '）' : file] : []
     })
@@ -6906,7 +6949,7 @@ export class ExecutionEngine {
       return t.requestId !== source.requestId && fact && fact.documentId === source.revisionDelivery!.documentId
         && fact.format === 'html-offline' && currentExport(fact)
     })
-    if (!saved.length && !problems.length) problems.push('未确认文件保存。')
+    if (!saved.length && !currentExport(exported) && !problems.length) problems.push('未确认文件保存。')
     record.status = problems.length ? 'partial' : 'completed'
     if (problems.length) record.remainingGoal = [...new Set(problems)]
     await this.event(record, source.callId + ':delivered', 'text', {
@@ -7078,7 +7121,7 @@ export class ExecutionEngine {
       let patchGroup: string | undefined
       let patchSteering: number | undefined
       let pageDraft: (HtmlCreationDraft & { steering: number }) | undefined
-      const submissionMenu = active.entryMenu?.some(t => t.name === pageCreation) ? active.entryMenu : undefined
+      const submissionMenu = active.entryMenu?.some(t => t.name === pageCreation || t.name === 'write') ? active.entryMenu : undefined
       const schedule = async () => {
         if (active.stopped) return false
         if (record.frozenReview && frozenReviewUnknownAction(record)) {
@@ -7356,7 +7399,7 @@ export class ExecutionEngine {
         if (context.liveStart && active.priorTurn) active.priorSources = active.priorTurn.sources
         // A path-only HTML submission uses the same author's admitted inputs.
         // Capture before appending the tool call, so no orphaned call is sent.
-        const originalMessages = completed.toolCalls.length === 1 && [pageCreation, 'file.write'].includes(completed.toolCalls[0].name)
+        const originalMessages = completed.toolCalls.length === 1 && [pageCreation, 'file.write', 'write'].includes(completed.toolCalls[0].name)
           ? [...(finalPayload?.messages ?? workingMessages)] : undefined
         if (!request.kind) {
           request.assistantMessageIndex = record.messages.length
@@ -7504,8 +7547,31 @@ export class ExecutionEngine {
         let deliveryIndex = -1
         let originalFile: string | undefined
         let deliveryTarget = active.revisionTarget
+        let deliveryEntry: string | undefined, reexport: string | undefined
+        const questions = new Map<string, ModelToolCall>()
+        const author = active.authorTargets && !active.exploration ? authorReadReceipts(record.tools) : undefined
+        if (author) for (const id of active.authorTargets!) author.targets.add(id)
+        const root = record.input.workspaceRoot ?? ''
+        const fileKey = (file: string) => normalizeWorkspacePath(path.resolve(root, file))
+        const authorPages = new Set<string>(), authorWrites = new Set<string>()
+        const requestedOutputs = new Set<string>()
+        let reuseOutput = false
+        // Only a new entry in this response must wait for its create receipt.
+        // For an existing one, freeze the basis before any sibling is changed.
+        if (author) for (const native of completed.toolCalls) {
+          if (native.name !== 'write') continue
+          try {
+            const { to, body, offline } = JSON.parse(native.argumentsText)
+            if (typeof body === 'string' && typeof to === 'string' && !author.targets.has(to)) authorPages.add(fileKey(to))
+            const destination = typeof offline === 'string' ? offline : offline?.to
+            if (typeof destination === 'string') requestedOutputs.add(fileKey(destination))
+            if (offline === true) reuseOutput = true
+          } catch { /* malformed calls get their own admission error below */ }
+        }
         const calls: ExecutionToolRecord[] = []
-        for (const [index, call] of completed.toolCalls.entries()) {
+        for (const [index, native] of completed.toolCalls.entries()) {
+          let call = native
+          let hostExpectedDocument: ExecutionToolRecord['hostExpectedDocument']
           const streamed = [...active.streams.values()].find(stream => stream.id === call.id) ?? active.streams.get(index), callId = `${requestId}:${index}`
           let input: unknown, resolvedCall: ModelToolCall | undefined, invalid = streamed?.invalid
           let code = 'invalid-tool-arguments'
@@ -7513,7 +7579,7 @@ export class ExecutionEngine {
             if (streamed?.id && streamed.id !== call.id || streamed?.name && streamed.name !== call.name
               || streamed?.editing && streamed.callId !== callId) throw new Error('完整调用与已展示的编辑身份不同')
             if (invalid) throw new Error(invalid)
-            const definition = sentTools.find(tool => tool.name === call.name)
+            let definition = sentTools.find(tool => tool.name === call.name)
             if (!definition) {
               if (record.input.fileContext?.officeCard?.restrictToSelection && !officeCardAuxiliaryAllowed(call.name)) {
                 code = 'office-selection'
@@ -7526,6 +7592,49 @@ export class ExecutionEngine {
               input = parser.finish(call.argumentsText)
             } else {
               input = JSON.parse(call.argumentsText)
+              if (author && ['write', 'read', 'run'].includes(call.name)) {
+                let service: ModelToolCall
+                const bound = active.pageReview?.path ?? active.revisionTarget?.path
+                  ?? (!record.steering?.length ? active.workspaceInput?.source : undefined)
+                if (call.name === 'write') {
+                  const submission = resolveAuthorWrite(input, active.tools, { ...author, root, bound: !!bound })
+                  service = submission.call
+                  if (bound && service.name === 'file.patch' && service.input && typeof service.input === 'object'
+                    && !('path' in service.input || 'target' in service.input)) service.input = { ...service.input, path: bound }
+                  authorWrites.add(callId)
+                  if (submission.offline) {
+                    if (deliveryRequest || reexport) throw new Error('本批已选择交件，请勿重复指定交付。')
+                    deliveryEntry = submission.entry
+                    if (service.name === 'document.export') {
+                      const entry = await this.createdDeliveryTarget(active, {}, deliveryEntry)
+                      if (!entry?.html) throw new Error('未确认重导入口。')
+                      const { documentId, epoch, revision } = entry
+                      hostExpectedDocument = { documentId, epoch, revision }
+                      if (submission.offline === true) {
+                        const destination = previousDestination(entry, record)
+                        if (!destination) throw new Error('本次没有唯一已交付的目标。')
+                        service.input = { format: 'html-offline', destination, reuseDestination: true }
+                      }
+                      reexport = callId
+                    }
+                  }
+                  finishWrite ||= submission.finish === true
+                  continuePage ||= submission.finish === false
+                  deliveryNote ??= submission.note
+                } else if (call.name === 'read') {
+                  service = await resolveAuthorRead(input, active.tools, { ...author, root, bound,
+                    materials: new Set(record.input.inputContext?.attachments.map(a => a.attachmentId)) })
+                } else {
+                  const experiment = resolveAuthorRun(input, active.tools)
+                  service = experiment.call
+                  if (experiment.question) questions.set(callId, experiment.question)
+                }
+                const granted = active.tools.find(tool => tool.name === service.name)
+                if (!granted) throw new Error('本次未授权此操作。')
+                definition = granted
+                input = service.input
+                call = { ...native, name: service.name, argumentsText: JSON.stringify(input) }
+              }
               if (active.ordinary && call.name === LOAD_TOOLS) checkDiscovery(input, definition)
               if (active.ordinary && call.name === 'file.read' && input && typeof input === 'object') {
                 const fields = definition.inputSchema.properties as ModelJsonObject
@@ -7547,7 +7656,9 @@ export class ExecutionEngine {
                   if (deliveryRequest || !ordinaryCreation())
                     throw new Error('本批只能选择一次交件。')
                   deliveryIndex = index
-                  deliveryTarget = undefined
+                  deliveryTarget = (deliveryEntry && !authorPages.has(fileKey(deliveryEntry)))
+                    || request.delivery.reuseDestination && !active.createdPages
+                    ? await this.createdDeliveryTarget(active, input, deliveryEntry) : undefined
                   deliveryRequest = request.delivery
                 }
                 input = request.write
@@ -7557,7 +7668,9 @@ export class ExecutionEngine {
               if (call.name === 'file.patch' && input && typeof input === 'object' && 'deliver' in input) {
                 if (input.deliver === true) {
                   if (deliveryRequest) throw new Error('本批已选择交件，请勿重复指定交付。')
-                  deliveryTarget = await this.createdDeliveryTarget(active, input)
+                  const entry = deliveryEntry ?? (native.name === 'write' && 'path' in input && typeof input.path === 'string'
+                    && /\.html?$/i.test(input.path) ? input.path : undefined)
+                  deliveryTarget = await this.createdDeliveryTarget(active, input, entry)
                 }
                 if (!deliveryTarget && input.deliver === false && !('destination' in input || 'reuseDestination' in input || 'check' in input || 'note' in input)
                   && (!('finish' in input) || input.finish === false)) {
@@ -7657,6 +7770,7 @@ export class ExecutionEngine {
           // so scope, approval and gateway admission all see the same operation.
           const name = !invalid && active.ordinary && call.name === 'office.edit' ? officeEditOperation(input) : call.name
           calls.push({ callId, providerCallId: call.id, requestId, call: resolvedCall ?? { name, input }, state: invalid ? 'returned' : 'pending',
+            ...(hostExpectedDocument && { hostExpectedDocument }),
             ...(invalid ? { result: { kind: 'error' as const, code, message: invalid } } : {}) })
         }
         for (const stream of active.streams.values()) {
@@ -7675,8 +7789,19 @@ export class ExecutionEngine {
           source.revisionDelivery = { documentId: deliveryTarget?.documentId, path: deliveryTarget?.path ?? file ?? '',
             destination: deliveryRequest.destination, reuseDestination: deliveryRequest.reuseDestination, check: deliveryRequest.check }
         }
+        // A page operation on a requested output must never fall through to
+        // a previous file of the same name, even when the write was refused.
+        const reused = reuseOutput && deliveryTarget ? previousDestination(deliveryTarget, record) : undefined
+        if (reused) requestedOutputs.add(fileKey(reused))
+        const deferred = calls.filter((tool, index) => {
+          if (!author || completed.toolCalls[index]?.name !== 'run' || tool.state !== 'pending'
+            || !['view.check', 'view.observe'].includes(tool.call.name)) return false
+          const page = (tool.call.input as { path?: string }).path
+          return !!page && (requestedOutputs.has(fileKey(page)) || reuseOutput && !reused)
+        })
         record.tools.push(...calls); await this.checkpoint(record)
         return { calls, limited, requestId, request, selection, createsFile, finishWrite, continuePage, deliveryRequest, deliveryTarget, deliveryNote, preview,
+          deliveryEntry, deferred, questions, reexport, authorWrites,
           originalMessages: frame.originalMessages, originalFile,
           steeringAtDispatch, workflowAtDispatch, workflowSignature }
       }
@@ -7708,6 +7833,7 @@ export class ExecutionEngine {
             }
             if (userSteeringCount(record) > steeringAtDispatch) supersededRound = true
             if (supersededRound) { await this.cancelUnstartedForSteering(active, tool); return }
+            if (batch.deferred.includes(tool)) return
 
             if (stale) {
               if (active.exploration && tool.call.name === 'file.patch') {
@@ -7874,6 +8000,26 @@ export class ExecutionEngine {
         if (active.stopped) return false
         const { calls, requestId, steeringAtDispatch, limited, finishWrite, continuePage } = batch
         const creation = calls.find(t => t.call.name === 'file.write' && t.revisionDelivery)
+        if (!batch.deliveryRequest && !active.pageReview && batch.authorWrites.size && active.tools.some(t => t.name === 'file.save')) {
+          // Path edits on closed files are already persisted. An open file has
+          // an edit receipt instead. Save exactly the last committed revision.
+          const seen = new Set<string>()
+          for (const tool of [...calls].reverse()) {
+            if (!batch.authorWrites.has(tool.callId) || persistedFilePath(tool)) continue
+            const edit = committedFact(tool.call.name, tool.result)
+            if (!edit || edit.status !== 'applied' || seen.has(edit.documentId)) continue
+            const { documentId, revision } = edit
+            seen.add(documentId)
+            const live = this.options.registry.has(documentId) && this.options.registry.get(documentId).readIdentity()
+            if (!live || live.binding.kind !== 'file' || !live.dirty || live.revision !== revision) continue
+            const data = tool.result?.kind === 'read' && tool.result.data as { afterVersion?: string }
+            if (!(data && data.afterVersion === sourceDocumentVersion(live))
+              && !tool.effectTargets?.some(t => t.documentId === documentId && t.epoch === live.epoch && t.target.kind === 'document')) continue
+            if (!await this.options.gateway.attachRunDocument(record.runId, documentId, true)) continue
+            await this.executeHost(active, tool.callId + ':save', requestId, { name: 'file.save', input: {} },
+              steeringAtDispatch, { hostExpectedDocument: { documentId, revision, epoch: live.epoch } })
+          }
+        }
         if (active.pageReview && calls.some(t => t.call.name === 'file.patch')) {
           const review = await this.reviewPageRepair(active, active.pageReview, calls, requestId, steeringAtDispatch)
           if (review) inspection = review.inspection
@@ -7887,15 +8033,17 @@ export class ExecutionEngine {
           active.entryMenu = submissionMenu
           this.offerCreatedPageDelivery(active, calls)
         }
+        let deliveryMessage: string | undefined
         if (batch.deliveryRequest) {
           let target = batch.deliveryTarget
-          if (creation?.revisionDelivery && savedFilePath(creation)) {
+          if (!target && creation?.revisionDelivery && savedFilePath(creation)) {
             // Select only an actual new entry. No guesses from the workspace,
             // earlier open documents or filenames in the user's prose.
             this.offerCreatedPageDelivery(active, calls)
             const file = savedFilePath(creation)!
             const pages = writtenPages(record)
-            const entry = pages.includes(file) ? file : pages.length === 1 ? pages[0] : undefined
+            const entry = batch.deliveryEntry ? path.resolve(record.input.workspaceRoot!, batch.deliveryEntry)
+              : pages.includes(file) ? file : pages.length === 1 ? pages[0] : undefined
             if (entry) {
               const candidate = await this.createdDeliveryTarget(active, { path: entry })
               if (candidate?.createdMembers && !path.relative(entry, candidate.path)) {
@@ -7905,27 +8053,50 @@ export class ExecutionEngine {
               }
             }
           }
-          if (target) await this.deliverRevision(active, calls, steeringAtDispatch, batch.deliveryRequest, target, batch.preview)
-          else {
-            ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
-            record.messages.push({ role: 'user', content: '没有确认唯一的新建网页入口，未导出。原件按各自回执保留。' })
-          }
-          if (await this.applySteering(active)) return true
-          if (active.stopped) return false
+          deliveryMessage = target
+            ? await this.deliverRevision(active, calls, steeringAtDispatch, batch.deliveryRequest, target, batch.preview, !!batch.deferred.length)
+            : '没有确认唯一的新建网页入口，未导出。原件按各自回执保留。'
         }
+        if (batch.deferred.length) {
+          const source = calls.find(t => t.revisionDelivery)
+          const output = record.tools.find(t => t.callId === (source ? source.callId + ':export' : batch.reexport))
+          const receipt = output && exportFact(output.call.name, output.result)
+          const id = output?.hostExpectedDocument
+          for (const view of batch.deferred) {
+            if (active.stopped) return false
+            if (userSteeringCount(record) !== steeringAtDispatch) { await this.cancelUnstartedForSteering(active, view); continue }
+            const page = (view.call.input as { path: string }).path
+            const confirmed = id && receipt?.path && currentExport(receipt) && receipt.documentId === id.documentId
+              && receipt.epoch === id.epoch && receipt.exportedRevision === id.revision
+              && !path.relative(receipt.path, path.resolve(record.input.workspaceRoot!, page))
+            await this.execute(active, view, confirmed ? undefined : {
+              kind: 'error', code: 'delivery-incomplete', message: '本批未确认指定交付页，未在旧文件上操作。' }, { steeringAtDispatch })
+          }
+        }
+        // Keep all native call/output pairs together before appending host data.
+        if (deliveryMessage) {
+          ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
+          record.messages.push({ role: 'user', content: deliveryMessage })
+        }
+        if (batch.deliveryRequest && await this.applySteering(active)) return true
+        if (active.stopped) return false
         if (!limited && ordinaryCreation() && userSteeringCount(record) === steeringAtDispatch && !record.delegatedBy) {
           // The selected transactions above have settled. A request for
           // information outranks an end signal. A paired check never votes.
-          const writes = calls.filter(t => t.call.name !== 'view.check')
-          const wantsResult = continuePage || !!active.exploration || writes.some(t =>
+          const writes = calls.filter(t => t.call.name !== 'view.check' && !(active.authorTargets && t.call.name === 'view.observe'))
+          const wantsResult = continuePage || !!active.exploration || !!batch.questions.size || writes.some(t =>
             ![pageCreation, 'file.write', 'file.patch', 'file.save', 'document.export'].includes(t.call.name))
           const reviewedBatch = patches && page?.identity && reviewedPageOnly(writes, page.identity.documentId)
           const direct = writes.length === 1 && writes[0]!.call.name === pageCreation || reviewedBatch
           const end = !wantsResult && (finishWrite || batch.deliveryRequest?.finish || direct)
+          if (end && active.authorTargets) for (const action of calls) {
+            if (action.call.name === 'view.check' && action.result?.kind === 'read')
+              action.result = await retainCheckImages(action.result, id => this.options.gateway.readObservationResource(record.runId, id), true)
+          }
           const finalPage = end && !creation && !!active.pageDrafts.get(calls[0]!.callId)
             && (calls.length === 1 || calls.length === 2 && calls[1].call.name === 'view.check')
           if (finalPage) inspection = await this.inspectWrittenPage(active, calls, steeringAtDispatch, batch.preview)
-          if (!batch.deliveryRequest && !active.pageReview && !finalPage)
+          if (!batch.deliveryRequest && !active.pageReview && !(finalPage && inspection))
             await this.previewChangedPage(active, calls, requestId, steeringAtDispatch, batch.preview)
           if (inspection && (finalPage || direct)
             && await this.finishPage(active, calls, inspection, !end, batch.deliveryNote)) return false
@@ -7964,7 +8135,7 @@ export class ExecutionEngine {
         if (await this.applySteering(active)) return true
       }
 
-      const settle = async ({ calls, requestId, request, limited, selection }: Batch) => {
+      const settle = async ({ calls, requestId, request, limited, selection, questions }: Batch) => {
         // A standalone calculation generally supplies the next authoring step.
         // Observe it once, without blocking a batch or any unrelated background job.
         if (!limited && ordinaryCreation()
@@ -7973,6 +8144,10 @@ export class ExecutionEngine {
           await this.waitForRunningJobs(active, requestId, calls[0]!.callId)
         else if (!limited && calls.length && calls.every(tool => jobRead(tool.call) === 'status' || tool.call.name === 'image.status'))
           await this.waitForRunningJobs(active, requestId)
+        else if (!limited && ordinaryCreation() && questions.size) for (const tool of calls) {
+          if (questions.has(tool.callId) && tool.call.name === 'local.run' && tool.result?.kind === 'read')
+            await this.waitForRunningJobs(active, requestId, tool.callId)
+        }
         for (const [index, tool] of calls.entries()) {
           if (!isTargetReplacement(tool.call) || !committed(tool.result)) continue
           const early = ([...active.streams.values()].find(stream => stream.id === tool.providerCallId) ?? active.streams.get(index))?.progressiveAt
@@ -8019,7 +8194,7 @@ export class ExecutionEngine {
         const proceed = await settle(batch)
         if (proceed && !batch.limited && ordinaryCreation() && !active.exploration
           && userSteeringCount(record) === batch.steeringAtDispatch) {
-          beginExploration(active, batch.calls)
+          beginExploration(active, batch.calls, batch.questions)
           if (active.exploration) await this.checkpoint(record)
         }
         return proceed

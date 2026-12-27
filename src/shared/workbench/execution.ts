@@ -172,7 +172,7 @@ export interface ExecutionToolRecord {
   hostExpectedDocument?: { documentId: string; epoch: string; revision: number }
   /** Validated delivery intent removed from file.patch before gateway dispatch. */
   /** A new entry has no document identity until its actual create receipt. */
-  revisionDelivery?: { documentId?: string; path: string; destination?: string; reuseDestination?: boolean; check?: unknown; members?: string[] }
+  revisionDelivery?: { documentId?: string; path: string; destination?: string; reuseDestination?: boolean; check?: unknown; members?: string[]; preserveDraft?: true }
   /** Original checked scopes narrow host-created repair jobs; model input cannot supply these facts. */
   hostTaskTargets?: Array<{ path: string; documentId: string; epoch: string; target: unknown }>
   /** Host capture/vision delivery failure after an observation receipt was returned. */

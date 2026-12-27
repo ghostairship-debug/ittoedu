@@ -1,10 +1,13 @@
 import path from 'node:path'
 import type { DocumentRegistry } from '../../../core/documents/DocumentRegistry'
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
+import type { AgentFileContext, AgentFileService } from '../../../core/tools/AgentFileTools'
+import type { DocumentToolGateway } from '../../../core/tools/DocumentToolGateway'
 import { committedFact, currentExport, currentSave, exportFact, saveFact, savedFilePath, serviceToolOutcome, toolFailed } from '../../../core/tools/modelToolResult'
 import { sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
-import type { ExecutionToolRecord } from '../../../shared/workbench/execution'
+import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
+import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
 import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import type { SaveReceipt } from '../../../shared/workbench/toolPorts'
@@ -12,15 +15,39 @@ import { readDocumentFileVersion } from '../documentJournal'
 import { sourceResourceDigest, sourceResourceFiles, sourceResourcesCurrent } from '../documentSourceResources'
 import { referencedPageFiles, workflowFileSaves, type PageRun } from './effectivePageDraft'
 import { deliveryConclusion, deliveryReuse } from './creationEntry'
+import { htmlSourceInputs } from './ordinaryReply'
 import type { SourcePreview } from './sourceContext'
 
 type Version = NonNullable<ExecutionToolRecord['hostExpectedDocument']>
 export type RevisionTarget = Version & {
   path: string; html: boolean; basis: DocumentSnapshot
   createdMembers?: ReadonlyMap<string, string>
-  savedMembers?: { versions: ReadonlyMap<string, string>; historyStart: number }
+  savedMembers?: { versions: ReadonlyMap<string, string>; historyStart: number; workspace?: true }
 }
 export type DeliveryRequest = { check?: unknown; destination?: string; reuseDestination?: boolean; finish?: boolean; note?: string }
+
+/** An explicit offline entry can be a closed workspace page. Resolve it
+ * before applying the batch, without selecting a tab or changing the
+ * author's edit basis. The normal grant and delivery checks still apply. */
+export async function workspaceRevisionTarget(entry: string, record: ExecutionRunRecord,
+  host: { files?: AgentFileService; registry: DocumentRegistry; gateway: DocumentToolGateway },
+  access: AgentFileContext): Promise<RevisionTarget | undefined> {
+  const filename = path.resolve(access.workspaceRoot, entry)
+  if (!host.files?.pageSource || access.permission === 'read-only' || !isInsideRoot(access.workspaceRoot, filename)
+    || !/\.html?$/i.test(filename)) return
+  access.assertActive?.()
+  const opened = await host.files.pageSource(access, filename, true)
+  const snapshot = await host.registry.findOpenFile(filename)?.drain()
+  if (!snapshot || !isHtmlDocument(snapshot) || snapshot.binding.kind !== 'file' || snapshot.model.resources.glx
+    || !sameWorkspacePath(snapshot.binding.path, filename) || sourceDocumentVersion(snapshot) !== opened.version) return
+  const { documentId, epoch, revision } = snapshot
+  const { resources, versions } = await htmlSourceInputs(record.input, snapshot, record.runId, snapshot.model.source, host)
+  access.assertActive?.()
+  if (!await host.gateway.attachRunDocument(record.runId, documentId, true)) return
+  return { documentId, epoch, revision, path: snapshot.binding.path, html: true,
+    basis: { ...snapshot, model: { ...snapshot.model, resources } },
+    savedMembers: { versions: versions ?? new Map(), historyStart: record.tools.length, workspace: true } }
+}
 
 /** Continue from the single-page review's actual saved revision. An open
  * page or a fresh read cannot replace that save as the delivery basis. */
@@ -92,7 +119,7 @@ export async function createdPageMembers(target: RevisionTarget, record: PageRun
 
 // Pick a candidate only from this run's receipts. This is not overwrite
 // authority: the delivery service checks the actual publication and source.
-function previousDestination(target: RevisionTarget, record: PageRun) {
+export function previousDestination(target: Pick<RevisionTarget, 'documentId' | 'epoch'>, record: PageRun) {
   let previous: string | undefined
   for (const tool of record.tools) {
     const output = exportFact(tool.call.name, tool.result)
@@ -306,12 +333,14 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
   if (requested?.call.name === 'file.write') {
     // The entry may precede the request (a later script) or follow it. Only
     // the author's actual create receipt can settle the clean entry save.
-    if (!target.html || target.basis.dirty || target.basis.binding.kind !== 'file'
+    if (!target.html || target.basis.binding.kind !== 'file'
       || !requested.revisionDelivery?.destination && !requested.revisionDelivery?.reuseDestination
       || (requested.call.input as { mode?: string })?.mode !== 'create') return
-    const entryWrite = pageCreations(record, true).findLast(receipt => sameWorkspacePath(receipt.file, target.path))
-    if (!entryWrite || !target.savedMembers && entryWrite.version !== 'sha256:' + target.basis.binding.version) return
-    creation = entryWrite.tool
+    if (!target.savedMembers?.workspace) {
+      const entryWrite = pageCreations(record, true).findLast(receipt => sameWorkspacePath(receipt.file, target.path))
+      if (target.basis.dirty || !entryWrite || !target.savedMembers && entryWrite.version !== 'sha256:' + target.basis.binding.version) return
+      creation = entryWrite.tool
+    }
   }
   let before = target.revision
   for (const call of calls) {
@@ -352,6 +381,9 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
   const entryCreated = !!creation && entry.revision === target.revision
   const dependenciesOnly = target.html && entry.revision === target.revision && (entryCreated || versions.size > 0)
   const { basis } = target
+  // Naming a workspace entry to package its dependencies does not ask
+  // to save unrelated user typing. Export that exact live draft instead.
+  const preserveDraft = !!target.savedMembers?.workspace && dependenciesOnly && basis.dirty
   if (!dependenciesOnly) {
     const current = registry.findOpenFile(target.path)?.readIdentity()
     if (!current || sourceDocumentVersion(current) !== sourceDocumentVersion(entry)) return
@@ -384,7 +416,7 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     const current = session?.readIdentity()
     if (!session || !current || current.documentId !== entry.documentId || current.epoch !== entry.epoch
       || current.binding.kind !== 'file' || current.binding.version !== disk
-      || current.binding.bindingVersion !== basis.binding.bindingVersion || current.dirty !== (!!refreshEntry && basis.dirty)) return false
+      || current.binding.bindingVersion !== basis.binding.bindingVersion || current.dirty !== ((preserveDraft || !!refreshEntry) && basis.dirty)) return false
     if (!refreshEntry) return current.revision === entry.revision
     if (observed !== sourceDocumentVersion(current)) return false
     // Only advance once, after the whole set has been confirmed. The save,
@@ -408,7 +440,10 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     target.revision = saved.revision
     target.savedMembers = { versions, historyStart: history.length }
   }
-  if (requested?.revisionDelivery)
-    requested.revisionDelivery.members = [...pending.keys(), ...(creation && !entryCreated ? [entry.documentId] : [])]
-  return { entry, entryCreated, before, opened: [...pending.values()].map(member => member.expected), memberSaved, membersCurrent, savedEntry }
+  if (requested?.revisionDelivery) {
+    if (preserveDraft) requested.revisionDelivery.preserveDraft = true
+    const saveEntry = requested.call.name === 'file.write' && !entryCreated && !preserveDraft
+    requested.revisionDelivery.members = [...pending.keys(), ...(saveEntry ? [entry.documentId] : [])]
+  }
+  return { entry, entryCreated, preserveDraft, before, opened: [...pending.values()].map(member => member.expected), memberSaved, membersCurrent, savedEntry }
 }

@@ -43,6 +43,20 @@ export function previousResponsesTurn(turn: ResponsesTurn | undefined, scope: st
   if (sources.length === history.length && history.every((item, i) => item.provenance.id === sources[i])) return turn
 }
 
+// Match the services behind an ordinary alias when the next turn binds the
+// document. History can never supply a tool to the current connection.
+function historyTools(tools: ModelToolDefinition[]) {
+  const compact = tools.some(t => t.name === 'write')
+  return tools.flatMap(t => {
+    if (!compact) return [t.name]
+    if (t.name === 'read') return ['file.read']
+    if (t.name === 'write') return ['file.write', 'file.patch']
+    if (t.name !== 'run') return [t.name]
+    const fields = t.inputSchema.properties as Record<string, unknown>
+    return [fields.input && 'view.check', fields.page && 'view.observe', fields.argv && 'local.run'].filter((s): s is string => !!s)
+  })
+}
+
 export function rememberResponsesTurn(scope: string, record: ExecutionRunRecord, context: {
   messages: ModelChatMessage[]; history?: ReadonlyMap<ModelChatMessage, string>; liveStart?: number
 }, tools: ModelToolDefinition[], assistant: ModelChatMessage, prior?: ResponsesTurn) {
@@ -77,7 +91,8 @@ export function rememberResponsesTurn(scope: string, record: ExecutionRunRecord,
       part && typeof part === 'object' && !Array.isArray(part) && part.type === 'image_url'))
       sources.add(contextMessageId(record.runId, index))
   }
-  return { scope, history, messages, latest: latestObservationCapture(messages), sources, toolNames: tools.map(t => t.name),
+  const toolNames = historyTools(tools)
+  return { scope, history, messages, latest: latestObservationCapture(messages), sources, toolNames,
     guidance: String(record.messages[0]!.content) } satisfies ResponsesTurn
 }
 
@@ -88,7 +103,7 @@ export function extendResponsesTurn(turn: ResponsesTurn, messages: ModelChatMess
   // its author can use the underlying file and preview services directly.
   // Losing one of those services still resets history. A previous declaration
   // never supplies the current request with definitions or permissions.
-  const available = new Set(tools.map(tool => tool.name))
+  const available = new Set(historyTools(tools))
   const bound = turn.page && ['file.write', 'view.observe', 'view.check'].every(name => available.has(name))
   if (turn.toolNames.some(name => name !== 'tools.load' && !(bound && name === 'html.create') && !available.has(name))) return
   const guidance = messages[0]?.content, document = messages[1]

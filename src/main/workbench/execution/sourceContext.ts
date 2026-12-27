@@ -150,7 +150,8 @@ function simplePins({ fileContext, documents, workspaceRoot }: PresetRead['recor
 /** Supply pinned sources without following imports or proposing a destination.
  * Keep the version seen by the author for conflict checks on later edits. */
 export async function prepareSourceContext(run: PresetRead, files: AgentFileService,
-  versions: Map<string, SourcePreview>, page?: PageAtSend, fileMessage?: ModelChatMessage): Promise<ModelChatMessage | undefined> {
+  versions: Map<string, SourcePreview>, page?: PageAtSend, fileMessage?: ModelChatMessage,
+  compactAuthor = false): Promise<ModelChatMessage | undefined> {
   const { input, documentPaths } = run.record
   const root = input.workspaceRoot
   if (!root || run.permission === 'read-only') return
@@ -194,8 +195,10 @@ export async function prepareSourceContext(run: PresetRead, files: AgentFileServ
         // Keep the start of the raw original, never a position in a
         // transformed sample. Give complete smaller pins first claim.
         const offset = source.lastIndexOf('\n', 511) + 1
+        const resume = compactAuthor ? `read({from:文件名, range:[${offset}]})`
+          : 'file.read view=raw offset=' + offset + '，可用 file.grep 定位'
         partial.push({ path: current.path, name, version, part: name + '（未能预读全文，共 ' + source.length
-          + '，续读用 file.read view=raw offset=' + offset + '，可用 file.grep 定位）\n' + source.slice(0, offset) })
+          + '，续读用 ' + resume + '）\n' + source.slice(0, offset) })
         continue
       }
       if (excerpt === source) fullParts.set(current.path, parts.length)
@@ -229,7 +232,7 @@ export async function prepareSourceContext(run: PresetRead, files: AgentFileServ
   if (missing.length) {
     const names = JSON.stringify(missing)
     parts.unshift('未能预读的固定文件' + (names.length <= remaining ? ' ' + names : '共 ' + missing.length + ' 份')
-      + '，需要时用 file.read 读取。')
+      + (compactAuthor ? '，需要时用 read({from:文件名})。' : '，需要时用 file.read 读取。'))
   }
   if (linked.length) parts.unshift('已随当前网页提供全文的固定引用 ' + JSON.stringify(linked))
   if (!parts.length) return

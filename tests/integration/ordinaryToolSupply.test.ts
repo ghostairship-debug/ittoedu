@@ -98,9 +98,21 @@ function expectStaticTools(packets: (Body | Wire)[], extra: readonly OrdinaryToo
   }
 }
 
-function expectToolsAfterCreation(packets: (Body | Wire)[], createAt = 0, extra: readonly OrdinaryToolName[] = []) {
-  expectStaticTools(packets.slice(0, createAt + 1), extra, 'empty')
-  expectStaticTools(packets.slice(createAt + 1), extra, undefined, extra.includes('file.save') ? 'revision' : undefined)
+function expectAuthorTools(packets: (Body | Wire)[], extra: string[] = []) {
+  const names = ['write', 'read', ...extra, 'tools.load'].map(wire)
+  const first = packets[0]
+  const definitions = 'input' in first ? first.tools : first.tools!.map(t => t.function)
+  expect(definitions.map(t => t.name)).toEqual(names)
+  expect(definitions[0].parameters).toMatchObject({ additionalProperties: false, properties: {
+    to: { type: 'string' }, body: expect.any(Object), finish: { type: 'boolean' },
+  } })
+  expect(definitions[1].parameters).toMatchObject({ additionalProperties: false, properties: {
+    from: { type: 'string' }, find: { type: 'array' }, range: { type: 'array' },
+  } })
+  for (const packet of packets) {
+    expect(packet.tools).toEqual(first.tools)
+    if ('input' in packet) expect(packet.input.some(item => item.type === 'additional_tools')).toBe(false)
+  }
 }
 
 const page = '<!doctype html><html><body><h1>开放日</h1><button onclick="this.disabled=true">报名 9 席</button></body></html>'
@@ -108,6 +120,16 @@ const scheduleText = '开放日报名 9 席。首次点击报名后禁用按钮�
 const scheduleAnswer = '第一次点击时会把按钮的 disabled 设为 true，此后浏览器不再处理点击。完整代码如下。\n\n~~~html\n' + page + '\n~~~'
 
 const readFileCall = (path = '排期.txt'): Call => ({ name: 'file.read', input: { path } })
+const read = (from: string, range?: number[]): Call => ({ name: 'read', input: { from, ...(range && { range }) } })
+const write = (to: string, body: string, finish?: boolean): Call => ({
+  name: 'write', input: { to, body, ...(finish !== undefined && { finish }) },
+})
+const patch = (to: string, old: string, text: string): Call => ({ name: 'write', input: { to, body: [{ old, text }] } })
+const load = (...names: string[]): Call => ({ name: 'tools.load', input: { names } })
+// Unsaved copies and path-based replacements use the professional writer. Request it alongside
+// the independent source read, preserving both receipts in the real run.
+const loadWrite = load('file.write')
+const readForProfessionalWrite = (from = '排期.txt') => [read(from), loadWrite]
 const draftCall = (content = page, from?: string): Call => ({
   name: 'file.write', input: { mode: 'create', kind: 'html', content, ...(from && { from }) },
 })
@@ -224,7 +246,7 @@ it('freezes the external variants and dispatches only explicit requests to the o
     { name: 'file.read', input: { source: 'web', url: 'https://example.org/' } },
     { name: 'file.write', input: { mode: 'create', kind: 'image', prompt: '清晨' } },
   ]
-  const h = await desktop((_, i) => i === 0 ? requests : '图片连接不可用。', undefined, true)
+  const h = await desktop((_, i) => i === 0 ? load('file.grep', 'file.read', 'file.write') : i === 1 ? requests : '图片连接不可用。', undefined, true)
   const search = vi.fn(async () => ({ status: 'searched', results: [] }))
   const open = vi.fn(async () => ({ status: 'opened', text: '公开资料' }))
   const { selection, unused } = configureImages(h, { search, open })
@@ -234,31 +256,32 @@ it('freezes the external variants and dispatches only explicit requests to the o
   expect(selection).not.toHaveBeenCalled()
   await h.service.operate({ type: 'approve', runId: card.runId!, callId: card.itemId, decision: 'allow' })
   const run = await pending
-  expect(run.tools.map(tool => tool.call.name)).toEqual(['web.search', 'web.open', 'image.generate'])
+  expect(run.tools.map(tool => tool.call.name)).toEqual(['tools.load', 'web.search', 'web.open', 'image.generate'])
   expect(search).toHaveBeenCalledWith(expect.objectContaining({ query: '公开资料', runId: run.runId }))
   expect(open).toHaveBeenCalledWith(expect.objectContaining({ url: 'https://example.org/', runId: run.runId }))
   expect(selection).toHaveBeenCalledOnce()
   expect(unused).not.toHaveBeenCalled()
   expect(h.documents.registry.list()).toHaveLength(0)
-  expectOrdinaryRead(h.bodies[0])
-  expect(parameters(h.bodies[0], 'file.read')).toMatchObject({ properties: { url: { type: 'string' } } })
-  expect(parameters(h.bodies[0], 'file.grep')).toMatchObject({ properties: { source: { enum: expect.arrayContaining(['web']) } } })
-  expect(parameters(h.bodies[0], 'file.write')).toMatchObject({ properties: { kind: { enum: expect.arrayContaining(['image']) } } })
-  expect(parameters(h.bodies[0], 'file.write')).not.toHaveProperty('properties.references')
+  expectAuthorTools(h.bodies.slice(0, 1))
+  expectOrdinaryRead(h.bodies[1])
+  expect(parameters(h.bodies[1], 'file.read')).toMatchObject({ properties: { url: { type: 'string' } } })
+  expect(parameters(h.bodies[1], 'file.grep')).toMatchObject({ properties: { source: { enum: expect.arrayContaining(['web']) } } })
+  expect(parameters(h.bodies[1], 'file.write')).toMatchObject({ properties: { kind: { enum: expect.arrayContaining(['image']) } } })
+  expect(parameters(h.bodies[1], 'file.write')).not.toHaveProperty('properties.references')
   await h.send('只回复。', { permission: 'read-only' })
-  expect(parameters(h.bodies[1], 'file.write')).toEqual(parameters(h.bodies[0], 'file.write'))
-  expect(parameters(h.bodies[2], 'file.write')).not.toHaveProperty('properties.prompt')
+  expect(parameters(h.bodies[2], 'file.write')).toEqual(parameters(h.bodies[1], 'file.write'))
+  expect(parameters(h.bodies[3], 'file.write')).not.toHaveProperty('properties.prompt')
 })
 
 it.each(['ask', 'workspace'] as const)('requires a separate image grant under %s before consulting the image connection', async permission => {
-  const h = await desktop((_, i) => i === 0 ? { name: 'file.write', input: { mode: 'create', kind: 'image', prompt: '清晨' } } : '未生成图片。', undefined, true)
+  const h = await desktop((_, i) => i === 0 ? loadWrite : i === 1 ? { name: 'file.write', input: { mode: 'create', kind: 'image', prompt: '清晨' } } : '未生成图片。', undefined, true)
   const { selection, unused } = configureImages(h)
   const pending = h.send('生成配图。', { permission }, 'partial')
   const card = await approvalFor(h.service, h.conversationId, 'image.generate')
   expect(card.data.approval).toMatchObject({ singleUse: true, summary: expect.stringContaining('可能计费') })
   await h.service.operate({ type: 'approve', runId: card.runId!, callId: card.itemId, decision: 'deny' })
   const run = await pending
-  expect(run.tools[0]).toMatchObject({ call: { name: 'image.generate' }, result: { kind: 'error', code: 'user-denied' } })
+  expect(run.tools[1]).toMatchObject({ call: { name: 'image.generate' }, result: { kind: 'error', code: 'user-denied' } })
   expect(selection).not.toHaveBeenCalled()
   expect(unused).not.toHaveBeenCalled()
   expect(h.documents.registry.list()).toHaveLength(0)
@@ -285,13 +308,13 @@ it('rejects undisclosed service arguments and tool names without consulting the 
     { name: 'file.write', input: { mode: 'create', kind: 'image', prompt: '清晨' } },
     { name: 'tools.load', input: { families: ['external'] } },
     { name: 'web.search', input: { query: '公开资料' } },
-    { name: 'file.read', input: { source: 'project', path: 'index.html', full: true } },
+    { name: 'read', input: { from: 'index.html', full: true } },
   ] : '已收到。')
   const { selection, unused } = configureImages(h)
   const describe = vi.spyOn(h.documents.tools, 'describeRun')
   const external = vi.spyOn(h.documents.tools, 'executeOrdinaryExternal')
   await h.send('只回复。')
-  const run = await h.send('检查连接状态。', {}, 'partial')
+  const run = await h.send('检查连接状态。')
   expect(run.tools).toHaveLength(5)
   expect(run.tools.at(-1)?.result).toMatchObject({ message: expect.stringContaining('full') })
   for (const tool of run.tools) expect(tool.result).toMatchObject({ kind: 'error', code: 'invalid-tool-arguments' })
@@ -299,12 +322,12 @@ it('rejects undisclosed service arguments and tool names without consulting the 
   expect(external).not.toHaveBeenCalled()
   expect(selection).not.toHaveBeenCalled()
   expect(unused).not.toHaveBeenCalled()
-  expectStaticTools(h.bodies, [], 'empty')
+  expectAuthorTools(h.bodies)
 })
 
 it('carries the referenced cover through a clarification without asking for the attachment again', async () => {
   const html = page.replace('<h1>', '<img src="封面.png"><h1>')
-  const { documents, service, send, bodies } = await desktop((_, i) => ['把图片放在封面还是末页？', draftCall(html), html][i])
+  const { documents, service, send, bodies } = await desktop((_, i) => ['把图片放在封面还是末页？', loadWrite, draftCall(html), html][i])
   const bytes = await sharp({ create: { width: 12, height: 9, channels: 3, background: 'green' } }).png().toBuffer()
   const photo = await service.attachments.receiveBytes({ name: '封面.png', bytes, source: { kind: 'drop' } })
   await send('用这张照片做一个开放日网页。', {
@@ -312,7 +335,7 @@ it('carries the referenced cover through a clarification without asking for the 
   })
   expect(documents.registry.list()).toHaveLength(0)
   await send('放封面。请交付完整网页。')
-  expect(bodies).toHaveLength(3)
+  expect(bodies).toHaveLength(4)
   const [draft] = documents.registry.list()
   expect(draft).toMatchObject({ dirty: true, binding: { kind: 'untitled' }, model: { source: html } })
   expect(draft.model.kind === 'text' && draft.model.resources?.assets).toEqual({ '封面.png': new Uint8Array(bytes) })
@@ -320,7 +343,7 @@ it('carries the referenced cover through a clarification without asking for the 
 
 it('can deliver a new draft after a committed draft was missing its photo', async () => {
   const html = page.replace('<h1>', '<img src="灯笼.png"><h1>')
-  const { documents, service, send, bodies } = await desktop((_, i) => [draftCall(html), html, draftCall(html), html][i])
+  const { documents, service, send, bodies } = await desktop((_, i) => [loadWrite, draftCall(html), html, draftCall(html), html][i])
   const incomplete = await send('做一份开放日网页，封面用灯笼.png。', {}, 'partial')
   expect(incomplete.remainingGoal?.join('')).toContain('灯笼.png')
   const bytes = await sharp({ create: { width: 8, height: 10, channels: 3, background: 'red' } }).png().toBuffer()
@@ -328,24 +351,26 @@ it('can deliver a new draft after a committed draft was missing its photo', asyn
   await send('这是刚才缺的图，用它做封面。请交付完整网页。', {
     attachments: [{ attachmentId: photo.id, representationId: 'original-image', delivery: 'source', role: 'reference' }],
   })
-  expect(bodies).toHaveLength(4)
-  expect(JSON.stringify(bodies.slice(2))).not.toContain(bytes.toString('base64'))
+  expect(bodies).toHaveLength(5)
+  expect(JSON.stringify(bodies.slice(3))).not.toContain(bytes.toString('base64'))
   const drafts = documents.registry.list()
   expect(drafts).toHaveLength(2)
   const model = drafts[1]!.model
   expect(model.kind === 'text' && model.resources?.assets).toEqual({ '灯笼.png': new Uint8Array(bytes) })
 })
 
-it('reads a located source and creates one draft without a discovery turn', async () => {
-  const replies: Reply[] = [readFileCall(), draftCall(), page]
+it('reads a located source and creates one named page without a discovery turn', async () => {
+  const replies: Reply[] = [read('排期.txt'), write('报名.html', page), page]
   const { documents, workspace, send, bodies } = await desktop((_, i) => replies[i] ?? '结束。')
   await writeFile(join(workspace.rootPath, '排期.txt'), '开放日限额 9 席。')
   const run = await send('根据排期.txt 做一个报名网页。')
   expect(String(bodies[0].messages[0].content)).toContain('达到当前要求后及时交付')
   expect(bodies[1].messages.slice(0, bodies[0].messages.length)).toEqual(bodies[0].messages)
   expect(JSON.stringify(bodies[1])).not.toContain('project.read')
+  expectAuthorTools(bodies)
+  expect(documents.registry.list()).toMatchObject([{ binding: { kind: 'file' }, dirty: false, model: { source: page } }])
+  expect(await readFile(join(workspace.rootPath, '报名.html'), 'utf8')).toBe(page)
   expect(run.tools[0].result).toMatchObject({ kind: 'read', data: { text: '开放日限额 9 席。' } })
-  expect(documents.registry.list()).toMatchObject([{ binding: { kind: 'untitled' }, dirty: true, model: { source: page } }])
 })
 
 it.each([false, true])('sends one copy of a new draft and keeps the live target readable (concurrent edit=%s)', async handEdit => {
@@ -353,8 +378,9 @@ it.each([false, true])('sends one copy of a new draft and keeps the live target 
   const current = handEdit ? draft.replace('云鹤社', '西园社手改') : draft
   const receipt = (body: Body) => JSON.parse(String(body.messages.findLast(message => message.role === 'tool')!.content)).data
   const { documents, send, bodies } = await desktop((body, i) => {
-    if (!i) return draftCall(draft)
-    if (i === 1) return { name: 'file.read', input: { target: receipt(body).target } }
+    if (!i) return loadWrite
+    if (i === 1) return draftCall(draft)
+    if (i === 2) return read(receipt(body).target)
     return '已核对。'
   })
   if (handEdit) {
@@ -369,23 +395,24 @@ it.each([false, true])('sends one copy of a new draft and keeps the live target 
   }
   const run = await send('新建一份未保存的报名网页草稿，再读回全文核对。')
   const [doc] = documents.registry.list()
-  const created = receipt(bodies[1])
-  expect(bodies).toHaveLength(3)
-  expectToolsAfterCreation(bodies)
+  const created = receipt(bodies[2])
+  expect(bodies).toHaveLength(4)
+  expectAuthorTools(bodies.slice(0, 1))
+  expectAuthorTools(bodies.slice(1), ['file.write'])
   expect(doc).toMatchObject({ dirty: true, binding: { kind: 'untitled' }, model: { source: current } })
   expect(created).toMatchObject({ documentId: doc.documentId, saved: false, dirty: true, writable: true,
     version: `document:${doc.documentId}:${doc.epoch}:${doc.revision}`, target: expect.any(String),
     text: { writableTarget: expect.any(String) } })
-  expect(run.tools[0].result).toMatchObject({ kind: 'read', data: { text: { content: current } } })
-  expect(run.tools[1].call).toEqual({ name: 'file.read', input: { target: created.target } })
-  expect(receipt(bodies[2])).toMatchObject({ text: current, offset: 0, truncated: false })
+  expect(run.tools[1].result).toMatchObject({ kind: 'read', data: { text: { content: current } } })
+  expect(run.tools[2].call).toEqual({ name: 'file.read', input: { target: created.target } })
+  expect(receipt(bodies[3])).toMatchObject({ text: current, offset: 0, truncated: false })
   if (handEdit) expect(created.text.content).toBe(current)
-  expect(JSON.stringify(bodies[1].messages).match(/云鹤社开放日/g)).toHaveLength(1)
+  expect(JSON.stringify(bodies[2].messages).match(/云鹤社开放日/g)).toHaveLength(1)
 })
 
 it('receives a page described by its intended use without treating the description as a read request', async () => {
   const reply = '使用方法见下方。\n\n~~~html\n' + page + '\n~~~\n\n断网可用。'
-  const answers = ['请把网页发来。', '请提供想看的网页。', '示例：\n\n~~~html\n' + page + '\n~~~', draftCall(), reply]
+  const answers = ['请把网页发来。', '请提供想看的网页。', '示例：\n\n~~~html\n' + page + '\n~~~', loadWrite, draftCall(), reply]
   const { documents, send, bodies } = await desktop((_, index) => answers[index])
   await send('请读一个断网可用的网页。')
   await send('我有一个网页想请你看看。')
@@ -393,11 +420,12 @@ it('receives a page described by its intended use without treating the descripti
   expect(source.messages.at(-1)?.content).toBe(answers[2])
   expect(documents.registry.list()).toEqual([])
   const made = await send('我想要一个断网可用的 HTML 计分小网页，给亲子运动会投屏。')
-  expect(bodies).toHaveLength(5)
-  expectToolsAfterCreation(bodies, 3)
+  expect(bodies).toHaveLength(6)
+  expectAuthorTools(bodies.slice(0, 4))
+  expectAuthorTools(bodies.slice(4), ['file.write'])
   for (const body of bodies) expect(JSON.stringify(body.messages).match(/常改的文字尽量保留为文字/g)).toHaveLength(1)
   expect(made.messages.at(-1)?.content).toBe(reply)
-  expect(made.tools).toMatchObject([{ call: draftCall() }])
+  expect(made.tools).toMatchObject([{ call: loadWrite }, { call: draftCall() }])
   expect(documents.registry.list()).toMatchObject([{ binding: { kind: 'untitled' }, dirty: true, model: { source: page } }])
 })
 
@@ -405,9 +433,10 @@ it('patches the current untitled web page from the human revision without needin
   const human = page.replace('开放日', '校园开放日')
   const updated = human.replace('9 席', '4 席')
   const { documents, send, bodies } = await desktop((_, index) => {
-    if (!index) return draftCall()
-    if (index === 1) return page
-    return index === 2 ? { name: 'file.patch', input: { oldText: '9 席', newText: '4 席' } } : updated
+    if (!index) return loadWrite
+    if (index === 1) return draftCall()
+    if (index === 2) return page
+    return index === 3 ? { name: 'file.patch', input: { oldText: '9 席', newText: '4 席' } } : updated
   })
   await send('做一页开放日报名网页，有可点击的报名按钮。')
   const [draft] = documents.registry.list()
@@ -422,11 +451,11 @@ it('patches the current untitled web page from the human revision without needin
   expect(follow.tools.at(-1)).toMatchObject({ call: { name: 'file.patch', input: { oldText: '9 席', newText: '4 席' } },
     result: { result: { status: 'applied', documentId } } })
   expect(follow.messages.at(-1)?.content).toBe(updated)
-  expect(bodies).toHaveLength(4)
+  expect(bodies).toHaveLength(5)
   expect(JSON.stringify(bodies[0].messages)).toContain('效果相当')
-  expect(JSON.stringify(bodies[2].messages)).not.toContain('效果相当')
-  expect(JSON.stringify(bodies[2].messages)).not.toMatch(/currentDocuments|material\.list|task\.note|<h1>开放日<\/h1>/)
-  expect(bodies[2].messages.some(message => String(message.content).includes(human))).toBe(true)
+  expect(JSON.stringify(bodies[3].messages)).not.toContain('效果相当')
+  expect(JSON.stringify(bodies[3].messages)).not.toMatch(/currentDocuments|material\.list|task\.note|<h1>开放日<\/h1>/)
+  expect(bodies[3].messages.some(message => String(message.content).includes(human))).toBe(true)
   expect(documents.registry.list()).toMatchObject([{ documentId, dirty: true, model: { source: updated }, undoDepth: current.undoDepth + 1 }])
 })
 
@@ -496,24 +525,24 @@ it('keeps the static preview tools through GLX viewports with and without contro
   expectStaticTools(bodies, [...deliveryTools, 'view.observe'], 'glx')
 })
 
-it('searches the current file and creates one draft directly', async () => {
+it('searches the current file and creates one named page directly', async () => {
   const replies: Reply[] = [
-    { name: 'file.grep', input: { path: '排期.txt', query: '报名' } }, draftCall(), page,
+    { name: 'read', input: { from: '排期.txt', find: ['报名'] } }, write('报名.html', page), page,
   ]
   const { documents, workspace, send, bodies } = await desktop((_, i) => replies[i] ?? '结束。')
   await writeFile(join(workspace.rootPath, '排期.txt'), '开放日报名 9 席')
   const run = await send('查找排期.txt 中的报名人数，做一页开放日网页。')
   expect(bodies).toHaveLength(3)
-  expectStaticTools(bodies)
+  expectAuthorTools(bodies)
   expect(JSON.stringify(bodies)).not.toMatch(/web\.open|file\.trash|工具族|机械装配|project\.read|office\.edit/)
-  expect(run.tools[0].result).toMatchObject({ kind: 'read' })
-  expect(run.tools[1].call).toEqual(draftCall())
+  expect(run.tools[0]).toMatchObject({ call: { name: 'file.grep' }, result: { kind: 'read' } })
+  expect(run.tools[1].call).toMatchObject({ name: 'file.write', input: { mode: 'create', path: '报名.html', content: page } })
   expect(JSON.stringify(bodies[1].messages)).toContain('开放日报名 9 席')
   expect(documents.registry.list()).toMatchObject([{ model: { source: page } }])
 })
 
 it('receives a separate unsaved page without changing the protected source', async () => {
-  const replies: Reply[] = [readFileCall(), draftCall(), page]
+  const replies: Reply[] = [readForProfessionalWrite(), draftCall(), page]
   const { documents, workspace, send, bodies, service } = await desktop((_, i) => replies[i] ?? '结束。')
   const original = join(workspace.rootPath, '排期.txt'), source = '开放日限额 9 席。报名后禁用按钮。'
   await writeFile(original, source)
@@ -521,7 +550,8 @@ it('receives a separate unsaved page without changing the protected source', asy
   expect(bodies).toHaveLength(3)
   expect(JSON.stringify(bodies[1].messages)).toContain(source)
   expect(run.tools[0].result).toMatchObject({ kind: 'read', data: { text: source } })
-  expect(run.tools[1].call).toEqual(draftCall())
+  expect(run.tools[1].call).toEqual(loadWrite)
+  expect(run.tools[2].call).toEqual(draftCall())
   expect(run.messages.at(-1)?.content).toBe(page)
   expect(await readFile(original, 'utf8')).toBe(source)
   expect(await readdir(workspace.rootPath)).toEqual(['排期.txt'])
@@ -536,9 +566,8 @@ it.each([
   ['请按排期.txt 做一页报名网页，另存为「开放日.html」。', '开放日.html'],
   ['请按排期.txt 做一页报名网页，不要修改原稿，另存为「家长版.html」。', '家长版.html'],
 ])('uses the explicit file operation and reuses the saved page for %s', async (instruction, filename) => {
-  const replies: Reply[] = [readFileCall(),
-    { name: 'file.write', input: { mode: 'create', path: filename, content: page } }, scheduleAnswer,
-    { name: 'file.read', input: {} }, '页面报名后，按钮会禁用。']
+  const replies: Reply[] = [read('排期.txt'), write(filename, page), scheduleAnswer,
+    { name: 'read', input: {} }, '页面报名后，按钮会禁用。']
   const { documents, workspace, send, bodies, service } = await desktop((_, i) => replies[i] ?? '结束。')
   const original = join(workspace.rootPath, '排期.txt')
   await writeFile(original, scheduleText)
@@ -546,7 +575,7 @@ it.each([
   expect(bodies).toHaveLength(3)
   expect(JSON.stringify(bodies[0].messages)).toContain(instruction)
   expect(JSON.stringify(bodies[0].messages)).not.toContain('"destination"')
-  expectStaticTools(bodies)
+  expectAuthorTools(bodies)
   expect(JSON.stringify(bodies)).not.toMatch(/工具族|机械装配|project\.read|office\.edit|workflow|file\.trash/)
   expect(JSON.stringify(bodies[1].messages)).toContain(scheduleText)
   expect(run.tools).toMatchObject([{ call: { input: { path: '排期.txt' } } },
@@ -576,7 +605,7 @@ it.each([
 it('patches the second occurrence when only the second one is selected and writable', async () => {
   const source = '<main><p>East</p><p>East</p></main>'
   const move = { name: 'file.patch', input: { oldText: 'East', newText: 'North' } }
-  const replies: Reply[] = [draftCall(source), '已创建。', move, '已处理。']
+  const replies: Reply[] = [loadWrite, draftCall(source), '已创建。', move, '已处理。']
   const { documents, send, bodies } = await desktop((_, i) => replies[i] ?? '结束。')
   await send('制作一张分区提示牌。')
   const [{ documentId, epoch, revision, undoDepth }] = documents.registry.list()
@@ -585,7 +614,9 @@ it('patches the second occurrence when only the second one is selected and writa
   const run = await send('改成 North。', {
     documents: [{ documentId, epoch, revision, selection: [focus], writable: [focus] }],
   })
-  expectToolsAfterCreation(bodies)
+  expectAuthorTools(bodies.slice(0, 1))
+  expectAuthorTools(bodies.slice(1, 3), ['file.write'])
+  expectStaticTools(bodies.slice(3))
   expect(run.tools).toMatchObject([
     { result: { kind: 'document-operation', result: { status: 'applied', documentId } } },
   ])
@@ -600,8 +631,8 @@ it('patches the second occurrence when only the second one is selected and writa
 
 it('binds the delivered file for a read with no path', async () => {
   const path = '开放日.html'
-  const replies: Reply[] = [{ name: 'file.write', input: { mode: 'create', path, content: page } }, '网页已保存。',
-    { name: 'file.read', input: {} }, '报名后按钮会禁用。']
+  const replies: Reply[] = [write(path, page), '网页已保存。',
+    { name: 'read', input: {} }, '报名后按钮会禁用。']
   const { send } = await desktop((_, i) => replies[i] ?? '结束。')
   await send('做一份报名网页，保存为开放日.html。')
   const follow = await send('只解释刚才交的网页做了什么，不改文件。')
@@ -610,10 +641,10 @@ it('binds the delivered file for a read with no path', async () => {
 })
 
 it('does not infer a missing read path from the prompt when no file is bound', async () => {
-  const { documents, workspace, send, bodies } = await desktop((_, i) => i ? scheduleAnswer : { name: 'file.read', input: {} })
+  const { documents, workspace, send, bodies } = await desktop((_, i) => i ? scheduleAnswer : { name: 'read', input: {} })
   await writeFile(join(workspace.rootPath, '排期.txt'), scheduleText)
   const run = await send(makePage)
-  expect(run.tools).toMatchObject([{ call: { name: 'file.read', input: {} }, result: { kind: 'error' } }])
+  expect(run.tools).toMatchObject([{ call: { name: 'read', input: {} }, result: { kind: 'error' } }])
   expect(run.tools[0].call.input).toEqual({})
   expect(JSON.stringify(bodies[1].messages)).not.toContain(scheduleText)
   expect(documents.registry.list()).toEqual([])
@@ -621,18 +652,18 @@ it('does not infer a missing read path from the prompt when no file is bound', a
 })
 
 it.each(['『活动通知.html」', '「活动通知.html」'])('does not infer a missing write path from %s', async name => {
-  const { workspace, send, bodies, documents } = await desktop((_, i) => i ? '请确认另存文件名。' : draftCall())
+  const { workspace, send, bodies, documents } = await desktop((_, i) => [loadWrite, draftCall(), '请确认另存文件名。'][i])
   const run = await send('在 ./ 做一页网页，另存为' + name + '。')
   expect(bodies[0].messages[0].content).not.toContain('"destination"')
-  expect(bodies).toHaveLength(2)
-  expect(run.tools).toHaveLength(1)
-  expect(run.tools[0].call.input).not.toHaveProperty('path')
+  expect(bodies).toHaveLength(3)
+  expect(run.tools).toHaveLength(2)
+  expect(run.tools[1].call.input).not.toHaveProperty('path')
   expect(await readdir(workspace.rootPath)).toEqual([])
   expect(documents.registry.list()).toMatchObject([{ binding: { kind: 'untitled' }, dirty: true, model: { source: page } }])
 })
 
 it('keeps the original attachment history index intact across a later directory read', async () => {
-  const replies: Reply[] = ['已收到。', { name: 'file.list', input: {} }, '已查到目录。']
+  const replies: Reply[] = ['已收到。', read('.'), '已查到目录。']
   const { documents, send, service, bodies } = await desktop((_, i) => replies[i] ?? '结束。')
   const unused = async (): Promise<never> => { throw new Error('No material reads') }
   documents.tools.configureHostServices({ materials: { readResource: unused, read: unused, admit: async () => {} } })
@@ -646,20 +677,22 @@ it('keeps the original attachment history index intact across a later directory 
 
 it('reads a single reference without an author-supplied ID and delivers a separate draft', async () => {
   const read = { name: 'file.read', input: { source: 'material' } }
-  const { documents, send, service, bodies } = await desktop((_, i) => [read, draftCall(), page][i])
+  const { documents, send, service, bodies } = await desktop((_, i) => [load('file.read', 'file.write'), read, draftCall(), page][i])
   documents.tools.configureHostServices(attachmentHostToolServices(service.attachments, documents))
   const file = await service.attachments.receiveBytes({ name: '排期.txt', bytes: Buffer.from(scheduleText), source: { kind: 'file' } })
   const run = await send('根据附件做一页报名网页。', {
     attachments: [{ attachmentId: file.id, representationId: 'original-text', delivery: 'source', role: 'reference' }],
   })
   expect(run.tools, JSON.stringify(run.tools[0]?.result)).toMatchObject([
+    { call: load('file.read', 'file.write') },
     { call: { name: 'file.read', input: { source: 'material', sourceId: file.id } }, result: { kind: 'read' } }, { call: draftCall() },
   ])
-  expect(bodies).toHaveLength(3)
-  expectStaticTools(bodies)
+  expect(bodies).toHaveLength(4)
+  expectAuthorTools(bodies.slice(0, 1))
+  expectAuthorTools(bodies.slice(1), ['file.read', 'file.write'])
   expect(JSON.stringify(bodies)).not.toMatch(/material\.(?:list|extract|find)/)
   expect(JSON.stringify(bodies.flatMap(body => body.messages))).not.toMatch(/workflow|GLX|机械装配|工具族/)
-  expect(JSON.stringify(bodies[1].messages)).toContain(scheduleText)
+  expect(JSON.stringify(bodies[2].messages)).toContain(scheduleText)
   expect(documents.registry.list()).toMatchObject([{ model: { source: page } }])
 })
 
@@ -669,7 +702,7 @@ it.each([
   ['按排期.txt 写完整网页，先别自动打开工作稿。', 'read-only', page],
   ['看排期.txt 做一个网页。', 'read-only', page],
 ] as const)('keeps a full runnable example in chat for %s', async (instruction, permission, answer) => {
-  const { documents, workspace, send, bodies, service } = await desktop((_, i) => i ? answer : readFileCall())
+  const { documents, workspace, send, bodies, service } = await desktop((_, i) => i ? answer : permission === 'read-only' ? readFileCall() : read('排期.txt'))
   await writeFile(join(workspace.rootPath, '排期.txt'), '报名 9 席')
   const run = await send(instruction, { permission })
   expect(run.tools).toMatchObject([{ result: { kind: 'read', data: { text: '报名 9 席' } } }])
@@ -708,9 +741,7 @@ it.each([
 })
 
 it('delivers a new file after listing when the user declines a change to the original', async () => {
-  const replies: Reply[] = [{ name: 'file.list', input: {} }, { name: 'file.read', input: { path: '排期.txt' } },
-    { name: 'file.patch', input: { path: '排期.txt', oldText: '9 席', newText: '18 席' } },
-    { name: 'file.write', input: { mode: 'create', path: '交付/预约.html', content: page } }]
+  const replies: Reply[] = [read('.'), read('排期.txt'), patch('排期.txt', '9 席', '18 席'), write('交付/预约.html', page)]
   const { workspace, send, bodies, service, conversationId } = await desktop((_, i) => replies[i] ?? '已交付。')
   const original = join(workspace.rootPath, '排期.txt')
   await writeFile(original, scheduleText)
@@ -721,7 +752,7 @@ it('delivers a new file after listing when the user declines a change to the ori
     await service.operate({ type: 'approve', runId: card.runId!, callId: card.itemId, decision })
   }
   const run = await pending
-  expectStaticTools(bodies)
+  expectAuthorTools(bodies)
   expect(run.tools[0]).toMatchObject({ call: { name: 'file.list' }, result: { kind: 'read' } })
   expect(run.tools[1]?.result).toMatchObject({ kind: 'read', data: { text: scheduleText } })
   expect(await readFile(original, 'utf8')).toBe(scheduleText)
@@ -743,8 +774,8 @@ it('keeps an ordinary diff in chat and applies only the requested patch without 
   const styled = '<h1 style="color:blue;text-decoration:underline">校园开放日</h1>'
   const diff = ['--- a/未命名.html', '+++ b/未命名.html', '@@ -2 +2 @@', '-' + heading, '+' + styled].join('\n')
   const { documents, send, bodies, workspace } = await desktop((body, i) => {
-    if (i === 3) return patchCall(body, heading, styled)
-    return [draftCall(source), source, diff][i] ?? diff
+    if (i === 4) return patchCall(body, heading, styled)
+    return [loadWrite, draftCall(source), source, diff][i] ?? diff
   })
   await send('做一页开放日网页。')
   const [{ documentId, epoch, revision }] = documents.registry.list()
@@ -758,8 +789,8 @@ it('keeps an ordinary diff in chat and applies only the requested patch without 
   expect(preview.tools).toEqual([])
   expect(session.read()).toMatchObject({ revision: before.revision, undoDepth: before.undoDepth, model: { source: human } })
   const run = await send('把标题改为蓝色并加下划线，保存前先问我。', target)
-  expect(bodies).toHaveLength(5)
-  for (const body of bodies.slice(2, 4)) {
+  expect(bodies).toHaveLength(6)
+  for (const body of bodies.slice(3, 5)) {
     expect(body.messages.some(m => String(m.content).includes(human))).toBe(true)
   }
   expect(run.messages.at(-1)?.content).toBe(diff)
@@ -786,7 +817,8 @@ it.each(['plain', 'attachment', 'history', 'added'])('keeps the submitted linked
   const start = mode === 'history' ? 1 : 0
   const { documents, workspace, bodies, send, service } = await desktop(async (body, i) => {
     if (i < start) return '已收到。'
-    if (i > start) return '家庭版已另建。'
+    if (i === start && !parameters(body, 'file.write')) return loadWrite
+    if (i > start + Number(mode === 'attachment' || mode === 'history')) return '家庭版已另建。'
     await editAgain()
     return draftCall(copy, frozenPage(body).target)
   })
@@ -848,7 +880,7 @@ it.each(['plain', 'attachment', 'history', 'added'])('keeps the submitted linked
 
 it.each(['outside', 'reply'])('does not acquire a neighbour from the entry alone or a new reply path (%s)', async mode => {
   const { documents, root, workspace, send, bodies } = await desktop((body, i) =>
-    i ? '草稿已建。' : draftCall(linkedRegistration, frozenPage(body).target))
+    i === 0 && mode === 'outside' ? loadWrite : i === Number(mode === 'outside') ? draftCall(linkedRegistration, frozenPage(body).target) : '草稿已建。')
   const dir = mode === 'outside' ? root : workspace.rootPath
   const original = join(dir, '通知.html')
   await writeFile(original, page)
@@ -901,10 +933,11 @@ it.each([
   })
   const copy = authored.replace('9 席', '6 席')
   const { documents, workspace, send, bodies, service } = await desktop((body, i) => {
-    if (!i) return draftCall()
-    if (i === 1) return page
-    if (i === 2 && !save) return draftCall(copy, copyFromDraft ? frozenPage(body).target : undefined)
-    if (i === 2) return { name: 'file.write', input: { mode: 'create', ...(writable ? { name: '家长版', kind: 'html' } : { path: '家长版.html' }), content: copy,
+    if (i === 0 || save && i === 3) return loadWrite
+    if (i === 1) return draftCall()
+    if (i === 2) return page
+    if (i === 3 && !save) return draftCall(copy, copyFromDraft ? frozenPage(body).target : undefined)
+    if (save && i === 4) return { name: 'file.write', input: { mode: 'create', ...(writable ? { name: '家长版', kind: 'html' } : { path: '家长版.html' }), content: copy,
       ...(copyFromDraft && { from: frozenPage(body).target }) } }
     return copy
   })
@@ -922,11 +955,12 @@ it.each([
   expect(documents.registry.get(documentId).read()).toMatchObject({
     revision: before.revision, undoDepth: before.undoDepth, dirty: true, model: { source: human },
   })
-  if (!writable) expect(frozenPage(bodies[2]).writable).toEqual([])
-  expect(bodies).toHaveLength(4)
-  expect(JSON.stringify(parameters(bodies[2], 'file.write'))).toContain('"from"')
-  if (save) expect(frozenPage(bodies[2]).draftSource.text).toBe(authored)
-  else expect(bodies[2].messages.some(m => String(m.content).includes(authored))).toBe(true)
+  const submission = bodies[save ? 4 : 3]
+  if (!writable) expect(frozenPage(submission).writable).toEqual([])
+  expect(bodies).toHaveLength(save ? 6 : 5)
+  expect(JSON.stringify(parameters(submission, 'file.write'))).toContain('"from"')
+  if (save) expect(frozenPage(submission).draftSource.text).toBe(authored)
+  else expect(submission.messages.some(m => String(m.content).includes(authored))).toBe(true)
   expect((await readdir(workspace.rootPath)).sort()).toEqual(save ? ['registration.js', '家长版.html'] : [])
   const receipt = await draftReceipt(service, run)
   expect(documents.registry.list()).toMatchObject([
@@ -1147,8 +1181,8 @@ it.each(['draft', 'file', 'open'])('appends the changed lines once, then deliver
   const source = '<html>\n<body>\n' + '<p>说明</p>\n'.repeat(740) + middle + '\n' + '<p>附录</p>\n'.repeat(640) + '</body></html>'
   const path = '手册.html'
   const { documents, send, bodies, workspace } = await desktop((_, i) => {
-    if (mode === 'open' && !i) return { name: 'file.read', input: { path, limit: 64000 } }
-    const step = i - Number(mode === 'open')
+    if (mode === 'open') return [read(path, [0, 64000]), patch(path, '第二场', '第二场·加场'), read(path, [0, 64000]), '已改。'][i]
+    const step = i
     if (!step) return { name: 'file.patch', input: { ...(mode !== 'draft' && { path }), oldText: '第二场', newText: '第二场·加场' } }
     if (step === 1) return mode !== 'draft' ? { name: 'file.read', input: { path, limit: 64000 } }
       : { name: 'file.read', input: { target: frozenPage(bodies[0]).target, limit: 64000 } }
@@ -1172,8 +1206,8 @@ it.each(['draft', 'file', 'open'])('appends the changed lines once, then deliver
   expect(delta.split('<button>第二场·加场</button>')).toHaveLength(2)
   expect(delta).not.toContain(middle)
   expect(delta).not.toContain('附录')
-  const read = reread.slice(edited.length).find(m => m.role === 'tool')!
-  expect(JSON.parse(String(read.content)).data.text).toBe(source.replace('第二场', '第二场·加场'))
+  const full = reread.slice(edited.length).find(m => m.role === 'tool')!
+  expect(JSON.parse(String(full.content)).data.text).toBe(source.replace('第二场', '第二场·加场'))
 })
 
 it.each(['path', 'target', 'changed'])('corrects one failed batch explicitly on its original version (%s)', async mode => {
@@ -1182,9 +1216,10 @@ it.each(['path', 'target', 'changed'])('corrects one failed batch explicitly on 
   const edits = [keep, { oldText: '八时', newText: '九点' }]
   const receipt = (body: Body) => JSON.parse(String(body.messages.findLast(message => message.role === 'tool')!.content))
   const h = await desktop(async (body, i) => {
-    if (!i) return { name: 'file.read', input: { path, ...(mode === 'target' && { detail: 'object' }) } }
-    if (i === 1) return { name: 'file.patch', input: { ...(mode === 'target' ? { target: receipt(body).data.target } : { path }), edits } }
-    if (i === 2) {
+    if (!i) return load('file.read', 'file.patch')
+    if (i === 1) return { name: 'file.read', input: { path, ...(mode === 'target' && { detail: 'object' }) } }
+    if (i === 2) return { name: 'file.patch', input: { ...(mode === 'target' ? { target: receipt(body).data.target } : { path }), edits } }
+    if (i === 3) {
       expect(await readFile(file, 'utf8')).toBe(source)
       const { data, code } = receipt(body)
       expect(code).toBe('patch-mismatch')
@@ -1196,7 +1231,7 @@ it.each(['path', 'target', 'changed'])('corrects one failed batch explicitly on 
   const file = join(h.workspace.rootPath, path)
   await writeFile(file, source)
   const run = await h.send('更改排期。', {}, mode === 'changed' ? 'partial' : 'completed')
-  const failed = run.tools[1]!, fixed = run.tools[2]!
+  const failed = run.tools[2]!, fixed = run.tools[3]!
   expect(failed.call.input).toMatchObject({ edits })
   expect(fixed.call.input).toMatchObject({ edits: [keep, replace], expectedVersion: expect.any(String) })
   if (mode === 'path') {
@@ -1472,7 +1507,7 @@ it('keeps a hand edit through a corrected replacement and undoes the combined re
   const path = 'notice.html'
   const moved = movedHeading()
   const h = await desktop((_, i) => {
-    if (!i) return readFileCall(path)
+    if (!i) return readForProfessionalWrite(path)
     if (i === 1 || i === 2) {
       const copy = page.replace('9 席', '4 席')
       return { name: 'file.write', input: { path, mode: 'replace', content: i === 1 ? copy : copy.replace('<h1>', '<h1 id="intro">') } }
@@ -1482,7 +1517,7 @@ it('keeps a hand edit through a corrected replacement and undoes the combined re
   await writeFile(join(h.workspace.rootPath, path), moved)
   await h.documents.internalAPI.open(join(h.workspace.rootPath, path))
   const run = await h.send('把通知里的名额改为四席，保留标题位置。')
-  expect(run.tools[1].result).toMatchObject({ kind: 'error', message: expect.stringContaining('#intro') })
+  expect(run.tools[2].result).toMatchObject({ kind: 'error', message: expect.stringContaining('#intro') })
   const [current] = h.documents.registry.list()
   expect(current).toMatchObject({ revision: 1, undoDepth: 1, model: { source: expect.stringMatching(/translate:\s*51px/) } })
   expect(current.model).toMatchObject({ source: expect.stringContaining('4 席') })
@@ -1513,8 +1548,8 @@ it('preserves the unplaced human edit and the proposed copy without creating an 
 it('shows the author draft and the human change while patching the actual untitled source', async () => {
   const authored = page.replace('<h1>', '<h1 data-cw-author-key="heading">')
   const { documents, send, bodies } = await desktop((body, i) => {
-    if (i === 2) return patchCall(body, '报名 9 席', '报名 4 席')
-    return !i ? draftCall() : i === 1 ? page : authored.replace('报名 9 席', '报名 4 席')
+    if (i === 3) return patchCall(body, '报名 9 席', '报名 4 席')
+    return [loadWrite, draftCall(), page][i] ?? authored.replace('报名 9 席', '报名 4 席')
   })
   await send('做一页开放日网页。')
   const [{ documentId, epoch, revision }] = documents.registry.list()
@@ -1529,12 +1564,12 @@ it('shows the author draft and the human change while patching the actual untitl
   await send('只把报名人数改为 4 席。', {
     documents: [{ documentId, epoch, revision: before.revision, writable: [{ kind: 'document' }] }],
   })
-  expect(bodies).toHaveLength(4)
-  const material = bodies[2].messages.map(m => String(m.content)).find(text => text.includes(authored))
+  expect(bodies).toHaveLength(5)
+  const material = bodies[3].messages.map(m => String(m.content)).find(text => text.includes(authored))
   expect(material).toContain('"baseline":"开放日"')
   expect(material).toContain('"text":"校园开放日"')
   expect(material).not.toContain(human)
-  expect(String(bodies[3].messages[1].content)).toContain('校园开放日')
+  expect(String(bodies[4].messages[1].content)).toContain('校园开放日')
   const edited = session.read()
   expect(edited).toMatchObject({ revision: before.revision + 1, model: {
     source: page.replace('开放日', '校园开放日').replace('报名 9 席', '报名 4 席'),
@@ -1635,9 +1670,10 @@ it.each([true, false])('keeps a preview in chat with an explanation or a decline
   const proposed = page.replace('9 席', '18 席')
   const answer = explained ? '改后效果如下。\n\n~~~html\n' + proposed + '\n~~~' : proposed
   const { documents, send, service, conversationId } = await desktop((body, i) => {
-    if (!i) return draftCall()
-    if (i === 1) return page
-    return i === 2 && !explained ? patchCall(body, '9 席', '18 席') : answer
+    if (!i) return loadWrite
+    if (i === 1) return draftCall()
+    if (i === 2) return page
+    return i === 3 && !explained ? patchCall(body, '9 席', '18 席') : answer
   })
   await send('做一页开放日网页。')
   const [{ documentId, epoch, revision, undoDepth }] = documents.registry.list()
@@ -1671,9 +1707,10 @@ it.each(['selection', 'page', 'deferred'])('uses the picked button as focus with
   const source = '<html><body>' + button + '<script>let n=0;function next(){n++}</script></body></html>'
   const answer = restricted ? button.replace('下一位', '换人') : 'function next(){n+=2}'
   const { documents, send, bodies, service, workspace } = await desktop((body, i) => {
-    if (!i) return draftCall(source)
-    if (i === 1) return source
-    if (i === 2 && mode !== 'deferred') return restricted ? { name: 'file.patch', input: { oldText: button, newText: answer } }
+    if (!i) return loadWrite
+    if (i === 1) return draftCall(source)
+    if (i === 2) return source
+    if (i === 3 && mode !== 'deferred') return restricted ? { name: 'file.patch', input: { oldText: button, newText: answer } }
       : patchCall(body, 'function next(){n++}', answer)
     return answer
   })
@@ -1696,11 +1733,12 @@ it.each(['selection', 'page', 'deferred'])('uses the picked button as focus with
     expect(documents.registry.get(documentId).read()).toMatchObject({ revision, model: { source } })
     return
   }
-  expect(bodies).toHaveLength(4)
-  expectToolsAfterCreation(bodies.slice(0, 2))
-  expectStaticTools(bodies.slice(2), [], 'element')
+  expect(bodies).toHaveLength(5)
+  expectAuthorTools(bodies.slice(0, 1))
+  expectAuthorTools(bodies.slice(1, 3), ['file.write'])
+  expectStaticTools(bodies.slice(3), [], 'element')
   expect(run.tools).toMatchObject([{ result: { kind: 'document-operation', result: { status: 'applied', documentId } } }])
-  const material = bodies[2].messages.find(m => String(m.content).includes(source))
+  const material = bodies[3].messages.find(m => String(m.content).includes(source))
   expect(material?.content).toContain(JSON.stringify(button))
   expect(documents.registry.get(documentId).read()).toMatchObject({ dirty: true,
     model: { source: restricted ? source.replace('下一位', '换人') : source.replace('n++', 'n+=2') } })
@@ -1718,9 +1756,10 @@ it('waits for confirmation on the picked script and accepts the subsequent edit'
   const source = '<html><body><h1>午间挑战</h1><button onclick="addScore()">投中</button><script>let score=0;\n' + clue + '\n' + script + '</script></body></html>'
   const changed = script.replace('score++', 'score+=2')
   const { documents, service, workspace, send, bodies } = await desktop((body, i) => {
-    if (!i) return draftCall(source)
-    if (i === 1) return source
-    return i === 3 ? patchCall(body, script, changed) : changed
+    if (!i) return loadWrite
+    if (i === 1) return draftCall(source)
+    if (i === 2) return source
+    return i === 4 ? patchCall(body, script, changed) : changed
   })
   await send('做一个投篮计分网页。')
   const [{ documentId, epoch, revision }] = documents.registry.list()
@@ -1736,8 +1775,8 @@ it('waits for confirmation on the picked script and accepts the subsequent edit'
   expect(proposal.input.permission).toBe('read-only')
   expect(proposal.tools).toEqual([])
   await send('现在确认，改成每球两分。', card)
-  expect(bodies).toHaveLength(5)
-  expect(bodies[3].messages.find(message => String(message.content).includes(source))?.content).toContain(JSON.stringify(clue))
+  expect(bodies).toHaveLength(6)
+  expect(bodies[4].messages.find(message => String(message.content).includes(source))?.content).toContain(JSON.stringify(clue))
   expect(session.read().model).toMatchObject({ source: source.replace(script, changed) })
 })
 
@@ -1746,13 +1785,13 @@ it('hands the schedule page to the next turn once and undoes only the seat chang
   const human = page.replace('开放日', '校园开放日')
   const { documents, workspace, send, bodies, service } = await desktop((body, i) => {
     if (i === 3) return patchCall(body, '9 席', '4 席')
-    return [readFileCall(filename), draftCall(), reply][i] ?? human.replace('9 席', '4 席')
+    return [readForProfessionalWrite(filename), draftCall(), reply][i] ?? human.replace('9 席', '4 席')
   })
   const path = join(workspace.rootPath, filename)
   await writeFile(path, source)
   const first = await send(makePage)
   const receipt = await draftReceipt(service, first)
-  expect(first.tools).toMatchObject([{ call: readFileCall(filename), result: { data: { text: source } } }, { call: draftCall() }])
+  expect(first.tools).toMatchObject([{ call: readFileCall(filename), result: { data: { text: source } } }, { call: loadWrite }, { call: draftCall() }])
   expect(first.messages.at(-1)?.content).toBe(reply)
   const [draft] = documents.registry.list()
   expect(draft).toMatchObject({ documentId: htmlDraftDocumentId(receipt!), dirty: true, binding: { kind: 'untitled' }, model: { source: page } })
@@ -1793,7 +1832,7 @@ it('applies one explicit edit alongside the full reply and keeps the next discus
   const { source, filename, reply } = describeWithCode
   const human = page.replace('开放日', '周六·开放日报名')
   const { documents, workspace, send, bodies, service } = await desktop((body, i) => {
-    if (!i) return readFileCall(filename)
+    if (!i) return readForProfessionalWrite(filename)
     if (i === 1) return draftCall()
     if (i === 3) return patchCall(body, '9 席', '12 席')
     if (i === 4) return '~~~html\r\n' + human.replace('9 席', '12 席') + '\r\n~~~'
@@ -1852,10 +1891,10 @@ it('uses the named material before drafting and keeps a requested copy off the h
   const { workspace, documents, service, bodies, send } = await desktop((body, index) => {
     if (!index) {
       expect(JSON.stringify(body.messages)).toContain('排期.txt')
-      return readFileCall()
+      return readForProfessionalWrite()
     }
     if (index === 1) {
-      expect(JSON.parse(String(body.messages.at(-1)?.content)).data.text).toBe(scheduleText)
+      expect(JSON.parse(String(body.messages.at(-2)?.content)).data.text).toBe(scheduleText)
       return draftCall()
     }
     if (index === 2) return scheduleAnswer
@@ -1867,7 +1906,7 @@ it('uses the named material before drafting and keeps a requested copy off the h
   const path = join(workspace.rootPath, '排期.txt')
   await writeFile(path, scheduleText)
   const first = await send('请根据排期.txt 做一张点过一次就不能重复报名的网页，先留在工作台修改。')
-  expect(first.tools).toMatchObject([{ call: readFileCall(), result: { data: { text: scheduleText } } }, { call: draftCall() }])
+  expect(first.tools).toMatchObject([{ call: readFileCall(), result: { data: { text: scheduleText } } }, { call: loadWrite }, { call: draftCall() }])
   const [draft] = documents.registry.list()
   const { documentId, epoch } = draft
   const session = documents.registry.get(documentId)
@@ -1926,7 +1965,7 @@ it('routes identical source to chat, the bound draft and one explicit save witho
   const reply = '~~~html\n' + changed + '\n~~~'
   const destination = '报名定稿.html'
   const { documents, workspace, bodies, send, service, root } = await desktop((body, i) => {
-    if (!i) return readFileCall()
+    if (!i) return readForProfessionalWrite()
     if (i === 1) return draftCall()
     if (i === 2) return scheduleAnswer
     if (i === 4) return patchCall(body, '9 席', '12 席')
@@ -1994,7 +2033,7 @@ it('recovers the missing HTML references at save time even after the workspace c
 })
 
 it('rejects a whole-draft replacement if the supplied version changed before dispatch', async ({ task }) => {
-  const { documents, send } = await desktop((_, i) => i ? page : draftCall())
+  const { documents, send } = await desktop((_, i) => [loadWrite, draftCall(), page][i])
   await send('做一页开放日报名网页，有可点击的报名按钮。')
   const [draft] = documents.registry.list()
   const { documentId, epoch, revision } = draft
@@ -2018,7 +2057,7 @@ it('rejects a whole-draft replacement if the supplied version changed before dis
 it('keeps a runnable example in chat across lookup recovery and allows manual opening', async () => {
   const { source, filename, instruction } = describeWithCode
   const reply = example
-  const { documents, workspace, send, service, bodies } = await desktop((_, i) => i ? reply : readFileCall(filename))
+  const { documents, workspace, send, service, bodies } = await desktop((_, i) => i ? reply : read(filename))
   await writeFile(join(workspace.rootPath, filename), source)
   const first = await send(instruction)
   expect(first.messages.at(-1)?.content).toBe(reply)
@@ -2042,7 +2081,7 @@ it.each([
   '按排期.txt 做一页报名网页，另存为开放日.html。',
 ])('keeps a full unlabelled reply in chat until explicitly opened for %s', async instruction => {
   const { source, filename, reply } = describeWithCode
-  const { documents, workspace, send, service } = await desktop((_, i) => i ? reply : readFileCall(filename))
+  const { documents, workspace, send, service } = await desktop((_, i) => i ? reply : read(filename))
   await writeFile(join(workspace.rootPath, filename), source)
   const run = await send(instruction)
   expect(run.messages.at(-1)?.content).toBe(reply)
@@ -2058,7 +2097,7 @@ it.each([
 })
 
 it('continues a commission still waiting for the schedule, without delivering the finished page again', async () => {
-  const replies: Reply[] = ['请提供排期。', readFileCall(), draftCall(), scheduleAnswer, scheduleAnswer]
+  const replies: Reply[] = ['请提供排期。', readForProfessionalWrite(), draftCall(), scheduleAnswer, scheduleAnswer]
   const { documents, workspace, send, bodies } = await desktop((_, i) => replies[i] ?? '完成。')
   await send(makePage)
   await writeFile(join(workspace.rootPath, '排期.txt'), scheduleText)
@@ -2075,7 +2114,7 @@ it('uses the current long draft cursor and explicitly reads the earlier explanat
   const long = page.replace('<button', ' '.repeat(8400) + '<button')
   const answer = reply.replace(page, long)
   const { documents, workspace, send, bodies } = await desktop((body, i) => {
-    if (i === 0) return readFileCall(filename)
+    if (i === 0) return readForProfessionalWrite(filename)
     if (i === 1) return draftCall(long)
     if (i === 2) return answer
     if (i === 3) {
@@ -2115,21 +2154,21 @@ it('uses the current long draft cursor and explicitly reads the earlier explanat
 
 it('checks applied and unconfirmed ordinary deliveries after lookup without replay', async ({ task }) => {
   const { source, filename, reply } = describeWithCode
-  const { documents, workspace, service, send, bodies } = await desktop((_, i) => [readFileCall(filename), draftCall(), reply][i])
+  const { documents, workspace, service, send, bodies } = await desktop((_, i) => [readForProfessionalWrite(filename), draftCall(), reply][i])
   await writeFile(join(workspace.rootPath, filename), source)
   const first = await send(makePage)
   const [draft] = documents.registry.list()
-  const created = committedFact('file.write', first.tools[1].result)
+  const created = committedFact('file.write', first.tools[2].result)
   expect(created).toMatchObject({ status: 'applied', documentId: draft.documentId, revision: draft.revision })
   const outcomes = []
   for (const runId of [first.runId, randomUUID()]) {
-    const pending = { ...first.tools[1], state: 'executing' as const, result: undefined, receiptTime: undefined }
-    await service.runs.save({ ...first, tools: [first.tools[0], pending], runId, status: 'running', version: first.version + 1 })
+    const pending = { ...first.tools[2], state: 'executing' as const, result: undefined, receiptTime: undefined }
+    await service.runs.save({ ...first, tools: [...first.tools.slice(0, 2), pending], runId, status: 'running', version: first.version + 1 })
     const [result] = await service.engine.recover(runId)
     outcomes.push({ runId, status: result.status, remaining: result.remainingGoal })
     if (runId === first.runId) expect(result.status).toBe('completed')
     else expect(result).toMatchObject({ status: 'interrupted', failure: { code: 'application-interrupted' } })
-    expect(committedFact('file.write', result.tools[1].result)).toEqual(runId === first.runId ? created : null)
+    expect(committedFact('file.write', result.tools[2].result)).toEqual(runId === first.runId ? created : null)
   }
   Object.assign(task.meta, { outcomes })
   expect(bodies).toHaveLength(3)
@@ -2169,16 +2208,20 @@ it.each<{
 }) => {
   const source = scheduleText
   const { documents, workspace, send, bodies, service } = await desktop((_, i) => {
-    if (!i) return readFileCall(filename)
+    if (!i) return target === 'draft' ? readForProfessionalWrite(filename) : permission === 'read-only' ? readFileCall(filename) : read(filename)
     return i === 1 && target === 'draft' ? draftCall() : reply
   })
   const path = join(workspace.rootPath, filename)
   await writeFile(path, source)
   const run = await send(instruction, { permission })
   expect(run.tools[0]).toMatchObject({ call: readFileCall(filename), result: { kind: 'read', data: { text: source } } })
-  expect(run.tools.slice(1).map(tool => tool.call)).toEqual(target === 'draft' ? [draftCall()] : [])
+  expect(run.tools.slice(1).map(tool => tool.call)).toEqual(target === 'draft' ? [loadWrite, draftCall()] : [])
   expect(bodies).toHaveLength(target === 'draft' ? 3 : 2)
-  expectStaticTools(bodies)
+  if (permission === 'read-only') expectStaticTools(bodies)
+  else if (target === 'draft') {
+    expectAuthorTools(bodies.slice(0, 1))
+    expectAuthorTools(bodies.slice(1), ['file.write'])
+  } else expectAuthorTools(bodies)
   expect(JSON.stringify(bodies[0].messages)).toContain(instruction)
   expect(JSON.stringify(bodies[1].messages)).toContain(source)
   expect(run.input.permission).toBe(permission)
@@ -2196,19 +2239,18 @@ it.each<{
   }
 })
 
-it.each([false, true])('previews a new page in the live conversation before settlement, explicit save %s', async save => {
+it.each([false, true])('previews a new page in the live conversation before settlement, automatic save %s', async save => {
   const path = 'evening/index.html', updated = page.replace('9 席', '8 席')
   let before: string | undefined, current: { target?: string; dirty?: boolean } | undefined
   const h = await desktop((body, i): Reply => {
-    if (!i) return { name: 'file.write', input: { mode: 'create', path, content: page, finish: false } }
+    if (!i) return save ? write(path, page, false) : [write(path, page, false), load('file.patch')]
     if (i === 1) {
       before = h.documents.registry.list()[0]?.documentId
-      return { name: 'file.patch', input: { path, oldText: '9 席', newText: '8 席' } }
+      return save ? patch(path, '9 席', '8 席') : { name: 'file.patch', input: { path, oldText: '9 席', newText: '8 席' } }
     }
     if (i === 2) {
       const facts = String(body.messages.findLast(m => m.role === 'user' && String(m.content).includes('"currentDocuments"'))?.content)
       current = JSON.parse(facts.slice(facts.indexOf('{'))).currentDocuments[0]
-      if (save) return { name: 'file.save', input: { target: current?.target } }
     }
     return '人数调整好了。'
   })
@@ -2222,17 +2264,17 @@ it.each([false, true])('previews a new page in the live conversation before sett
   expect(preview?.data).toMatchObject({ status: 'ready', documentId: before })
   expect(preview?.data.applicationStatus).toBeUndefined()
   expect(delivery?.data).toMatchObject({ applicationStatus: 'applied', documentId: before })
-  expect(current).toMatchObject({ target: expect.any(String), dirty: true })
-  expectToolsAfterCreation(h.bodies, 0, deliveryTools)
+  expect(current).toMatchObject({ target: expect.any(String), dirty: !save })
+  expectAuthorTools(h.bodies.slice(0, 1))
+  expectAuthorTools(h.bodies.slice(1), save ? [] : ['file.patch'])
+  expect(run.tools.filter(t => t.call.name === 'file.save').map(t => t.origin)).toEqual(save ? ['host'] : [])
   expect(h.documents.registry.list()).toMatchObject([{ documentId: before, dirty: !save, undoDepth: 1, model: { source: updated } }])
   expect(await readFile(join(h.workspace.rootPath, path), 'utf8')).toBe(save ? updated : page)
   await h.service.releaseTimelineClient('view')
 })
 
 it.each([true, false])('does not choose between pages at settlement, written together %s', async together => {
-  const write = (path: string): Call => ({ name: 'file.write', input: { mode: 'create', path, content: page,
-    ...(!together && path === 'one.html' && { finish: false }) } })
-  const batch = [write('one.html'), write('two.html')]
+  const batch = [write('one.html', page, together ? undefined : false), write('two.html', page)]
   const h = await desktop((_, i) => (together ? [batch] : batch)[i] ?? '两份网页。')
   await h.service.operate({ type: 'timeline', conversationId: h.conversationId, consumerId: 'live' },
     { id: 'view', isCurrent: () => true })
@@ -2271,10 +2313,7 @@ it('honors a change of direction while a patch awaits approval on one of two doc
 it('continues from actual saved files and a later unsaved patch without replaying either', async () => {
   const first = '手册.html', second = '讲义.txt'
   const replies = [
-    { name: 'file.write', input: { mode: 'create', path: first, content: page, finish: false } },
-    { name: 'file.write', input: { mode: 'create', path: second, content: '登记在现场' } },
-    readFileCall(second),
-    { name: 'file.patch', input: { path: second, oldText: '现场', newText: '东门' } },
+    write(first, page, false), write(second, '登记在现场'), read(second), patch(second, '现场', '东门'),
     new Response(JSON.stringify({ error: { message: 'offline interruption' } }), { status: 401 }),
     '我会保留这两个文件。']
   const { documents, workspace, send, bodies } = await desktop(async (_, i) => {
@@ -2286,7 +2325,8 @@ it('continues from actual saved files and a later unsaved patch without replayin
   expect(prior.tools.map(t => t.result?.kind)).toEqual(['read', 'read', 'read', 'read'])
   const resumed = await send(task, { retryOfRunId: prior.runId })
   expect(resumed.continuedFrom).toBe(prior.runId)
-  expectToolsAfterCreation(bodies)
+  expectAuthorTools(bodies.slice(0, -1))
+  expectStaticTools(bodies.slice(-1))
   const header = String(bodies.at(-1)!.messages.find(m => m.role === 'system' && String(m.content).includes('"originalGoal"'))!.content)
   const facts = JSON.parse(header.slice(header.indexOf('{')))
   expect(facts.completed).toEqual(expect.arrayContaining([
@@ -2321,7 +2361,7 @@ it.each([
   const human = conflict ? original.replace('16', '17') : original.replace('开放日', '家长开放日')
   const readDisk = scenario === 'read before opening'
   const h = await desktop(async (_, i) => {
-    if (!i) return readFileCall(path)
+    if (!i) return readForProfessionalWrite(path)
     if (i === 1) {
       if (readDisk) await h.documents.internalAPI.open(filename)
       const [{ documentId, epoch, revision }] = h.documents.registry.list()
@@ -2329,7 +2369,7 @@ it.each([
         mutation: { type: 'command', command: { type: 'markdown.replace', source: human } } })).toMatchObject({ status: 'applied' })
       if (scenario === 'open twice') {
         await h.documents.internalAPI.open(filename)
-        return { name: 'file.read', input: { path, limit: human.indexOf('入场') } }
+        return read(path, [0, human.indexOf('入场')])
       }
     }
     if (i === (scenario === 'open twice' ? 2 : 1))
@@ -2352,7 +2392,7 @@ it.each([
     const receipts = (i: number) => h.bodies[i].messages.filter(m => m.role === 'tool').map(m => JSON.parse(String(m.content)))
     const [sent] = receipts(1)
     expect(sent.data.text).toBe(original)
-    const [old, latest] = receipts(2)
+    const [old, , latest] = receipts(2)
     expect(old).toEqual(sent)
     expect(latest.data).toMatchObject({ text: human.slice(0, human.indexOf('入场')), truncated: true })
     expect(JSON.parse(String(run.messages.find(m => m.role === 'tool')!.content)).data.text).toBe(original)
@@ -2378,14 +2418,14 @@ it.each(['partial', 'partial with version', 'same response', 'full'])(
     const human = original.replace('南门', '东门')
     const next = mode === 'full' ? human.replace('东门', '东门口') : original.replace('16', '18')
     const h = await desktop(async (body, i) => {
-      if (!i) return readFileCall(path)
+      if (!i) return readForProfessionalWrite(path)
       const rewrite = { name: 'file.write', input: { path, mode: 'replace', content: next } }
       if (i === 1) {
         const [{ documentId, epoch, revision }] = h.documents.registry.list()
         await h.documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
           mutation: { type: 'command', command: { type: 'markdown.replace', source: human } } })
-        if (mode === 'same response') return [readFileCall(path), rewrite]
-        return mode === 'full' ? readFileCall(path) : { name: 'file.read', input: { path, limit: 5 } }
+        if (mode === 'same response') return [read(path), rewrite]
+        return mode === 'full' ? read(path) : read(path, [0, 5])
       }
       if (i === 2 && mode !== 'same response') {
         const last = body.messages.filter(m => m.role === 'tool').at(-1)!
@@ -2407,7 +2447,7 @@ it.each(['partial', 'partial with version', 'same response', 'full'])(
   })
 
 type Wire = { input: { role?: string; type?: string; output?: string; content?: { type?: string; text?: string; image_url?: string; detail?: string }[] }[]
-  tools: { name: string }[]; prompt_cache_key?: string; instructions?: string }
+  tools: { name: string; parameters: object }[]; prompt_cache_key?: string; instructions?: string }
 
 function nativeReply(i: number, answer: string | Call[]) {
   const output = typeof answer === 'string'
@@ -2432,15 +2472,17 @@ it('loads only the authorized ordinary tools before answering a workspace questi
   const unused = async (): Promise<never> => { throw Error('A directory read needs no preview') }
   enableDelivery(h, { htmlActions: { execute: unused, readResource: unused } })
   const run = await h.send('当前目录里有哪些文件？')
-  expectOrdinaryRead(h.bodies[0])
+  expectAuthorTools(h.bodies.slice(0, 1), ['run'])
   expectOrdinaryRead(h.bodies[1])
   expect(parameters(h.bodies[0], 'tools.load')).toBeDefined()
   expect(parameters(h.bodies[0], 'local.run')).toBeUndefined()
   // The regular first request bears this cost. The full catalog is opt-in.
   expect(Buffer.byteLength(JSON.stringify(h.bodies[0].tools), 'utf8')).toBeLessThanOrEqual(15_000)
-  expect(parameters(h.bodies[0], 'html.create')).toMatchObject({ properties: { steps: { type: 'array' } } })
-  expect(parameters(h.bodies[0], 'view.check')).toMatchObject({ properties: { steps: { type: 'array' } } })
-  expect(parameters(h.bodies[0], 'file.write')).toMatchObject({ properties: {
+  expect(parameters(h.bodies[0], 'run')).toMatchObject({ properties: { page: { type: 'string' }, input: { type: 'array' } } })
+  expect(parameters(h.bodies[0], 'write')).toMatchObject({ properties: { offline: expect.any(Object) } })
+  expect(parameters(h.bodies[1], 'html.create')).toMatchObject({ properties: { steps: { type: 'array' } } })
+  expect(parameters(h.bodies[1], 'view.check')).toMatchObject({ properties: { steps: { type: 'array' } } })
+  expect(parameters(h.bodies[1], 'file.write')).toMatchObject({ properties: {
     destination: { type: 'string' }, reuseDestination: { type: 'boolean' }, finish: { type: 'boolean' },
     note: { type: 'string' }, check: { type: 'object' },
   } })
@@ -2464,8 +2506,8 @@ it('keeps the Luna prefix and resolves only the submitted observation after the 
   const h = await desktop((body, i) => {
     const request = body as unknown as Wire
     requests.push(request)
-    if (i === 0) return nativeReply(i, [{ name: 'file.write', input: { path, mode: 'create', content: page, finish: false } }])
-    if (i === 1 || i === 2) return nativeReply(i, [{ name: 'view.observe', input: { path } }])
+    if (i === 0) return nativeReply(i, [write(path, page, false)])
+    if (i === 1 || i === 2) return nativeReply(i, [{ name: 'run', input: { page: path } }])
     if (i === 3) sourceId = JSON.parse(request.input.findLast(item => item.type === 'function_call_output')!.output!).data.fullObservationSource.sourceId
     if (i === 4) return nativeReply(i, [{ name: 'file.read', input: { source: 'history', sourceId, imageIndexes: [0] } }])
     if (i === 5) return nativeReply(i, [{ name: 'file.read', input: { source: 'history', sourceId: sourceId + '#/data/fullObservation/elements' } }])
@@ -2530,9 +2572,9 @@ it('keeps the Luna prefix within each turn, carrying only the last automatic pre
   const originals: { source: 'history'; sourceId: string; imageIndexes: number[] }[] = []
   const h = await desktop((body, i) => {
     requests.push(body as unknown as Wire)
-    if (i === 0) return nativeReply(i, [{ name: 'file.write', input: { path, mode: 'create', content: page, finish: false } }])
-    if ([1, 2, 3, 6].includes(i)) return nativeReply(i, [{ name: 'view.observe', input: { path } }])
-    if (i === 4) return nativeReply(i, [{ name: 'view.observe', input: { path, detail: 'high' } }])
+    if (i === 0) return nativeReply(i, [write(path, page, false)])
+    if ([1, 2, 3].includes(i)) return nativeReply(i, [{ name: 'run', input: { page: path } }, ...(i === 3 ? [load('view.observe')] : [])])
+    if (i === 4 || i === 6) return nativeReply(i, [{ name: 'view.observe', input: { path, ...(i === 4 && { detail: 'high' }) } }])
     if (i === 7) return nativeReply(i, originals.slice(0, 2).map(input => ({ name: 'file.read', input })))
     return nativeReply(i, '已核对。')
   }, 'gpt-6-luna')
@@ -2588,7 +2630,8 @@ it('keeps an ordinary conversation prefix only within the same authority', async
   expect(packets[1].input.some(item => item.role === 'developer' && JSON.stringify(item).includes('本次授权'))).toBe(true)
   await h.send('仍然只讨论。', { permission: 'read-only' })
   expect(packets[2].input.some(item => item.role === 'developer' && JSON.stringify(item).includes('本次授权'))).toBe(false)
-  expectStaticTools(packets, [], 'empty')
+  expectAuthorTools(packets.slice(0, 2))
+  expectStaticTools(packets.slice(2), [], 'empty')
 })
 
 it('continues an automatically received file from the last disk patch without a second read', async () => {
@@ -2597,8 +2640,8 @@ it('continues an automatically received file from the last disk patch without a 
   const packets: Wire[] = []
   const h = await desktop((body, i) => {
     packets.push(body as unknown as Wire)
-    if (i === 0) return nativeReply(i, [{ name: 'file.write', input: { path, mode: 'create', content: source, finish: false } }])
-    if (i === 1) return nativeReply(i, [{ name: 'file.patch', input: { path, oldText: '甲板', newText: '左舷' } }])
+    if (i === 0) return nativeReply(i, [write(path, source, false)])
+    if (i === 1) return nativeReply(i, [patch(path, '甲板', '左舷')])
     return nativeReply(i, '完成。')
   }, 'gpt-6.3-astra')
   await h.send('制作海图。')
@@ -2608,7 +2651,8 @@ it('continues an automatically received file from the last disk patch without a 
     baseRevision: revision, mutation: { type: 'command', command: { type: 'markdown.replace', source: changed } } })).toMatchObject({ status: 'applied' })
   await h.send('查看更名后的内容。', { documents: [{ documentId, epoch, revision: revision + 1, writable: [{ kind: 'document' }] }] })
   const before = packets[2], after = packets[3]
-  expect(after.tools).toEqual(before.tools)
+  expectAuthorTools(packets.slice(0, 3))
+  expectStaticTools([after])
   expect(after.input.slice(0, before.input.length)).toEqual(before.input)
   const fresh = JSON.stringify(after.input.slice(before.input.length))
   expect(fresh).toContain('变动处的当前片段')
@@ -2652,7 +2696,7 @@ it.each(['immediate', 'after chat', 'after 413'])('keeps a small page out of a w
   const packets: Wire[] = []
   const h = await desktop((body, i) => {
     packets.push(body as unknown as Wire)
-    if (!i) return nativeReply(i, [{ name: 'file.write', input: { path, mode: 'create', content: source } }])
+    if (!i) return nativeReply(i, [write(path, source)])
     if (i === 2 && mode === 'after 413') return new Response(null, { status: 413 })
     if (i === (mode === 'immediate' ? 2 : 3)) return nativeReply(i, [{ name: 'file.write', input: { path, mode: 'replace', content: source.replace(title, next) } }])
     return nativeReply(i, '完成。')
@@ -2675,7 +2719,7 @@ it.each(['immediate', 'after chat', 'after 413'])('keeps a small page out of a w
     expect(edited.tools).toMatchObject([{ call: { name: 'file.write', input: { mode: 'replace' } },
       result: { kind: 'read', data: { status: 'applied', saved: false } } }])
     expect(packets[4].input.filter(item => item.type === 'function_call_output')).toHaveLength(1)
-    expectToolsAfterCreation(packets.slice(0, 2), 0, deliveryTools)
+    expectAuthorTools(packets.slice(0, 2))
     expectStaticTools(packets.slice(2), deliveryTools, undefined, 'revision')
   }
   expect(h.documents.registry.get(documentId).read()).toMatchObject({ dirty: true, model: { source: human.replace(title, next) } })
@@ -2694,13 +2738,14 @@ it.each(['gpt-6.3-astra', 'gpt-6-luna'])('reuses the accepted native prefix acro
     if (i === 7) await inFlightEdit()
     if (i === 11) return new Response(null, { status: 413 })
     const call: Record<number, Call> = {
-      0: { name: 'file.write', input: { path, mode: 'create', content: source, finish: false } },
-      1: { name: 'local.run', input: { command: process.execPath, args: ['--version'] } },
-      2: { name: 'file.patch', input: { path, oldText: '南厅', newText: '北厅' } },
+      0: write(path, source, false),
+      1: { name: 'run', input: { argv: [process.execPath, '--version'] } },
+      2: patch(path, '南厅', '北厅'),
+      3: { name: 'read', input: { from: path, find: ['北厅'] } },
       5: { name: 'file.patch', input: { path, oldText: 'return 13', newText: 'return 17' } },
       8: { name: 'file.patch', input: { path, oldText: 'return 17', newText: 'return 21' } },
     }
-    if ([3, 6, 9].includes(i)) return nativeReply(i, [{ name: 'file.save', input: { target: latestTarget(request) } }])
+    if ([6, 9].includes(i)) return nativeReply(i, [{ name: 'file.save', input: { target: latestTarget(request) } }])
     return nativeReply(i, call[i] ? [call[i]] : '已完成本轮。')
   }, model)
   // The host still prepares and approves the operation. No process is launched.
@@ -2740,7 +2785,11 @@ it.each(['gpt-6.3-astra', 'gpt-6-luna'])('reuses the accepted native prefix acro
   expect(startLocal).toHaveBeenCalledWith(expect.objectContaining({ intent: expect.objectContaining({
     command: process.execPath, args: ['--version'],
   }) }))
-  expect(created.tools.map(t => t.call.name)).toEqual(['file.write', 'local.run', 'file.read', 'file.patch', 'file.save'])
+  expect(created.tools.map(t => t.call.name)).toEqual(['file.write', 'local.run', 'file.read', 'file.patch', 'file.save', 'file.grep'])
+  expect(created.tools[4]).toMatchObject({ origin: 'host', result: { kind: 'read', data: { status: 'saved' } } })
+  expect(await readFile(join(h.workspace.rootPath, path), 'utf8')).toBe(source.replace('南厅', '北厅'))
+  expect(created.tools[5].result?.kind).toBe('read')
+  expect(JSON.stringify(created.tools[5].result)).toContain('北厅')
   expect(created.tools[1].result).toMatchObject({ kind: 'read', data: { terminal: false, status: 'running' } })
   expect(created.tools[2]).toMatchObject({
     origin: 'host', requestId: created.tools[1].requestId,
@@ -2799,7 +2848,7 @@ it.each(['gpt-6.3-astra', 'gpt-6-luna'])('reuses the accepted native prefix acro
   await h.send('只看当前内容。', { permission: 'read-only', documents: [
     { documentId, epoch, revision: session.read().revision, writable: [] },
   ] })
-  expectToolsAfterCreation(packets.slice(0, 5), 0, [...deliveryTools, 'local.run'])
+  expectAuthorTools(packets.slice(0, 5), ['run'])
   expectStaticTools(packets.slice(5, 13), [...deliveryTools, 'local.run'], undefined, 'revision')
   expectStaticTools(packets.slice(13), [...deliveryTools, 'local.run'])
   expect(packets[13].input.some(item => item.type === 'function_call')).toBe(false)
@@ -2815,7 +2864,7 @@ it('locates the second page edit from a live read after an unsaved byline shifts
   const h = await desktop((body, i) => {
     const request = body as unknown as Wire
     packets.push(request)
-    if (!i) return nativeReply(i, paths.map(path => ({ name: 'file.write', input: { mode: 'create', path, content: source } })))
+    if (!i) return nativeReply(i, paths.map(path => write(path, source)))
     const path = paths[i < 6 ? 0 : 1]
     if (i === 2 || i === 6) return nativeReply(i, [readFileCall(path)])
     if (i === 3 || i === 7) {
@@ -2853,7 +2902,7 @@ it('locates the second page edit from a live read after an unsaved byline shifts
   expect(packets).toHaveLength(10)
   // Only the creation turn can refer to its own writes for delivery. Later
   // turns grant both pages together and therefore have no unique target.
-  expectToolsAfterCreation(packets.slice(0, 2), 0, deliveryTools)
+  expectAuthorTools(packets.slice(0, 2))
   expectStaticTools(packets.slice(2), deliveryTools)
   expect(latestDocuments(packets[6])).toMatchObject([
     { documentId: opened[0].documentId, path: east, dirty: false },
@@ -2926,13 +2975,10 @@ it('keeps a native Responses prefix through observing the newly written page, ed
   const h = await desktop((body, i) => {
     const request = body as unknown as Wire
     requests.push(request)
-    const target = latestTarget(request)
     const call = [
-      { name: 'tools.load', input: { names: ['file.save', 'view.observe', 'document.export'] } },
-      { name: 'file.write', input: { path, mode: 'create', content: page, finish: false } },
-      { name: 'view.observe', input: { path, detail: 'state' } },
-      { name: 'file.patch', input: { path, oldText: '9 席', newText: '8 席' } },
-      { name: 'file.save', input: { target } },
+      write(path, page, false),
+      { name: 'run', input: { page: path, detail: 'state' } },
+      patch(path, '9 席', '8 席'),
     ][i]
     return nativeReply(i, call ? [call] : '已保存 8 席。')
   }, 'gpt-6.3-astra')
@@ -2950,24 +2996,19 @@ it('keeps a native Responses prefix through observing the newly written page, ed
   } })
   const run = await h.send('新建开放日网页，查看后把名额从 9 席改为 8 席并保存。')
   expect(observed).toEqual([page, page, updated])
-  expect(JSON.stringify(requests[3].input.slice(requests[2].input.length))).toContain('报名 9 席')
+  expect(JSON.stringify(requests[2].input.slice(requests[1].input.length))).toContain('报名 9 席')
   expect(run.tools.map(t => [t.origin ?? 'model', t.call.name])).toEqual([
-    ['model', 'tools.load'], ['model', 'file.write'], ['host', 'view.observe'], ['model', 'view.observe'],
-    ['model', 'file.patch'], ['host', 'view.observe'], ['model', 'file.save'],
+    ['model', 'file.write'], ['host', 'view.observe'], ['model', 'view.observe'],
+    ['model', 'file.patch'], ['host', 'file.save'], ['host', 'view.observe'],
   ])
-  expect(run.tools.at(-1)?.result).toMatchObject({ kind: 'read', data: { status: 'saved' } })
+  expect(run.tools.at(-2)?.result).toMatchObject({ kind: 'read', data: { status: 'saved' } })
   expect(await readFile(join(h.workspace.rootPath, path), 'utf8')).toBe(updated)
-  expect(requests).toHaveLength(6)
+  expect(requests).toHaveLength(4)
   expect(requests[0].prompt_cache_key).toBeTruthy()
   expect(requests[0].input[0].role).toBe('developer')
-  expect(requests[0].tools.map(tool => tool.name)).toEqual(expect.arrayContaining(['file.write', 'file.patch', 'tools.load'].map(wire)))
-  expect(requests[0].tools.map(tool => tool.name)).not.toContain(wire('file.list'))
-  expect(requests[1].tools.map(tool => tool.name)).toEqual(expect.arrayContaining([...deliveryTools, 'view.observe'].map(wire)))
-  expect(requests[1].tools.map(tool => tool.name)).not.toContain(wire('file.list'))
-  for (const packet of requests.slice(2)) expect(packet.tools).toEqual(requests[1].tools)
-  expect(requests[2].tools.find(tool => tool.name === wire('file.patch'))).toMatchObject({ parameters: { properties: {
-    deliver: { type: 'boolean' }, destination: { type: 'string' }, reuseDestination: { type: 'boolean' },
-    finish: { type: 'boolean' }, note: { type: 'string' }, check: { type: 'object' },
+  expectAuthorTools(requests, ['run'])
+  expect(requests[2].tools.find(tool => tool.name === wire('write'))).toMatchObject({ parameters: { properties: {
+    offline: expect.any(Object), finish: { type: 'boolean' }, note: { type: 'string' },
   } } })
   for (const [i, request] of requests.slice(1).entries()) {
     expect(request.prompt_cache_key).toBe(requests[0].prompt_cache_key)
@@ -2980,15 +3021,10 @@ it.each(['own', 'human', 'reopened', 'external'])('continues a path patch after 
   const changed = saved.replace('开放日', '家庭日')
   const reopened = scenario === 'reopened' || scenario === 'external'
   const human = scenario === 'human' || scenario === 'external'
-  const h = await desktop(async (body, i): Promise<Reply> => {
-    if (!i) return { name: 'file.write', input: { mode: 'create', path, content: page, finish: false } }
-    if (i === 1) return { name: 'file.patch', input: { path, oldText: '9 席', newText: '8 席' } }
-    if (i === 2 || i === 4 && !human) {
-      const facts = String(body.messages.findLast(m => m.role === 'user' && String(m.content).includes('"currentDocuments"'))?.content)
-      const dirty = JSON.parse(facts.slice(facts.indexOf('{'))).currentDocuments.find((doc: { dirty: boolean }) => doc.dirty)
-      return { name: 'file.save', input: { target: dirty?.target } }
-    }
-    if (i === 3) {
+  const h = await desktop(async (_, i): Promise<Reply> => {
+    if (!i) return write(path, page, false)
+    if (i === 1) return patch(path, '9 席', '8 席')
+    if (i === 2) {
       const [{ documentId, epoch, revision }] = h.documents.registry.list()
       if (reopened) {
         await h.documents.internalAPI.save(documentId, join(h.workspace.rootPath, 'author.html'))
@@ -2999,7 +3035,7 @@ it.each(['own', 'human', 'reopened', 'external'])('continues a path patch after 
           mutation: { type: 'command', command: { type: 'markdown.replace', source: changed } } })
         await h.documents.internalAPI.save(documentId)
       }
-      return { name: 'file.patch', input: { path, oldText: '8 席', newText: '7 席' } }
+      return patch(path, '8 席', '7 席')
     }
     return human ? '请核对当前稿。' : '已保存。'
   })
@@ -3008,22 +3044,22 @@ it.each(['own', 'human', 'reopened', 'external'])('continues a path patch after 
   const run = await h.send('新建 lesson/index.html，改为 8 席并保存，再改为 7 席并保存。')
   await h.service.releaseTimelineClient('view')
   expect(run.tools[1].result).toMatchObject({ kind: 'read', data: { status: 'applied', saved: false } })
-  expect(run.tools[2].result).toMatchObject({ kind: 'read', data: { status: 'saved' } })
+  expect(run.tools[2]).toMatchObject({ origin: 'host', call: { name: 'file.save' }, result: { kind: 'read', data: { status: 'saved' } } })
   expect(run.tools[3].result).toMatchObject(human
     ? { kind: 'error', message: '原文件在读取后已改变，请重新读取当前稿。' }
     : { kind: 'read', data: { status: 'applied', saved: false } })
+  expect(run.tools.filter(t => t.call.name === 'file.save').map(t => t.origin)).toEqual(human ? ['host'] : ['host', 'host'])
   expect(await readFile(join(h.workspace.rootPath, path), 'utf8')).toBe(human ? changed : saved.replace('8 席', '7 席'))
   if (reopened) expect(await readFile(join(h.workspace.rootPath, 'author.html'), 'utf8')).toBe(saved)
 })
 
 it.each(['one', 'several', 'external', 'between'])('continues a written disk patch after opening the same file (%s)', async scenario => {
   const path = 'sample.html', content = '<!doctype html><html><body><p>Draft</p><i>Blue</i></body></html>'
-  const patch = (oldText: string, newText: string) => ({ name: 'file.patch', input: { path, oldText, newText } })
   const extra = scenario === 'several' || scenario === 'between'
   const reject = scenario === 'external' || scenario === 'between'
   const first = content.replace('Draft', 'First')
-  const replies: Reply[] = [{ name: 'file.write', input: { path, mode: 'create', content, finish: false } }, patch('Draft', 'First'),
-    ...(extra ? [patch('First', 'Second')] : []), patch('Blue', 'Green')]
+  const replies: Reply[] = [write(path, content, false), patch(path, 'Draft', 'First'),
+    ...(extra ? [patch(path, 'First', 'Second')] : []), patch(path, 'Blue', 'Green')]
   const h = await desktop(async (_, i) => {
     if (reject && i === 2) await writeFile(disk, first.replace('<body>', '<body>Human'))
     // Opening in the workbench must neither invalidate our own disk patch nor
@@ -3046,9 +3082,8 @@ it.each(['one', 'several', 'external', 'between'])('continues a written disk pat
 
 it.each(['full', 'partial'])('bounds changed text to a live file first acquired by file.read (%s)', async mode => {
   const path = '场次.csv', original = '场次,时间\n二场,16:00\n三场,17:30'
-  const read = mode === 'full' ? readFileCall(path) : { name: 'file.read', input: { path, limit: original.indexOf('三场') } }
-  const h = await desktop((_, i) => i === 0 ? read : i === 1
-    ? { name: 'file.patch', input: { path, oldText: '二场,16:00', newText: '二场,16:10' } } : '二场延后十分钟。')
+  const first = read(path, mode === 'full' ? undefined : [0, original.indexOf('三场')])
+  const h = await desktop((_, i) => [first, patch(path, '二场,16:00', '二场,16:10'), '二场延后十分钟。'][i])
   const file = join(h.workspace.rootPath, path)
   await writeFile(file, original)
   await h.documents.internalAPI.open(file)
@@ -3071,17 +3106,16 @@ it.each(['different field', 'competing new occurrence', 'same field', 'read agai
       : scenario === 'read again' ? original.replace('16', '17')
       : (conflict ? original.replace('16', '17') : original).replace('14', '16')
     const h = await desktop(async (_, i) => {
-      if (!i) return readFileCall(path)
+      if (!i) return read(path)
       if (i === 1) {
         if (scenario === 'read disk') await h.documents.internalAPI.open(disk)
         const [{ documentId, epoch, revision }] = h.documents.registry.list()
         await h.documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
           mutation: { type: 'command', command: { type: 'markdown.replace', source: live } } })
-        if (scenario === 'read again') return readFileCall(path)
+        if (scenario === 'read again') return read(path)
       }
-      if (i === (scenario === 'read again' ? 2 : 1)) return { name: 'file.patch',
-        input: { path, oldText: scenario === 'read again' ? '17 时' : '16 时', newText: '18 时' } }
-      if (i === 2 && scenario === 'successive') return { name: 'file.patch', input: { path, oldText: '18 时', newText: '18 时整' } }
+      if (i === (scenario === 'read again' ? 2 : 1)) return patch(path, scenario === 'read again' ? '17 时' : '16 时', '18 时')
+      if (i === 2 && scenario === 'successive') return patch(path, '18 时', '18 时整')
       return conflict ? '没有改动。' : '东门改到了 18 时。'
     })
     const disk = join(h.workspace.rootPath, path)
@@ -3161,7 +3195,8 @@ it('locates a large bound author page without echoing a successful patch or miss
   expect(first).toContain('临时手改')
   expect(first).toContain('schedule')
   expect(first).toContain('host')
-  expectStaticTools(h.bodies)
+  expectAuthorTools(h.bodies.slice(0, 1))
+  expectStaticTools(h.bodies.slice(1))
   expect(JSON.stringify(h.bodies[2].messages)).toContain('临时手改')
   expect(JSON.stringify(h.bodies[3].messages)).toContain('上午场')
   const afterPatch = h.bodies[4].messages.slice(h.bodies[3].messages.length)
@@ -3248,13 +3283,13 @@ it.each(['disk excerpt', 'opened bounded', 'disk whole'])('uses the source actua
   const human = original.replace(signature, '署名：沈禾')
   const whole = mode === 'disk whole'
   const opened = mode === 'opened bounded'
-  const read = { name: 'file.read', input: { path, limit: 64000 } }
+  const wholeRead = read(path, [0, 64000])
   const h = await desktop(async (_, i) => {
-    if (i === 0) return read
+    if (i === 0) return [loadWrite, wholeRead]
     if (i === 1) {
       await writeFile(file, human)
-      if (opened) return readFileCall(path)
-      return whole ? read : { name: 'file.read', input: { path, offset: 1, limit: 5 } }
+      if (opened) return read(path)
+      return whole ? wholeRead : read(path, [1, 6])
     }
     if (opened && i === 2) await h.documents.internalAPI.open(file)
     if (i === 2) return { name: 'file.write', input: { path, mode: 'replace',
@@ -3276,10 +3311,10 @@ it('keeps earlier disk edit authority when a later read only saw part of an exte
   const path = 'garden.html', original = '<!doctype html><b>original</b><i>door</i>'
   const human = original.replace('original', 'human')
   const h = await desktop(async (_, i) => {
-    if (!i) return readFileCall(path)
+    if (!i) return readForProfessionalWrite(path)
     if (i === 1) {
       await writeFile(file, human)
-      return { name: 'file.read', input: { path, limit: 5 } }
+      return read(path, [0, 5])
     }
     if (i === 2) {
       await h.documents.internalAPI.open(file)

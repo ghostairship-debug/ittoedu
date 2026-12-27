@@ -551,7 +551,7 @@ function requestedSourcePage(runId: string, content: string, journal: readonly P
 
 /** A disposable model working view. Original messages and native tool pairing remain owned by RunStore. */
 export function projectExecutionContext(runId: string, messages: readonly ModelChatMessage[], initialCount: number, mode: 'full' | 'bounded' = 'full', textLimit?: number, historicalMessageIndexes: ReadonlySet<number> = new Set(), hostMessageIndexes: ReadonlySet<number> = new Set(), metadata?: ContextProjectionMetadata,
-  journal: readonly ProgrammaticJournalEntry[] = [],
+  journal: readonly (ProgrammaticJournalEntry & { providerCallId?: string; origin?: 'host' })[] = [],
   ordinary?: { delivered?: ReadonlyMap<string, string> },
   documents: readonly ObservationDocument[] = []) {
   // History is evidence, not authority. Ordinary turns keep the representation
@@ -584,19 +584,30 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
   const protectedStart = lastAssistant >= initialCount || historicalMessageIndexes.has(lastAssistant) ? lastAssistant
     : lastUser >= initialCount ? lastUser : messages.length
   const archiveThreshold = Number.isSafeInteger(textLimit) && textLimit! > 0 ? textLimit! : 8000
+  // A native run can be a page, command or question. Consult the admitted
+  // operation, never infer it from the receipt or rewrite signed call history.
+  // Provider ids need only be unique within one assistant response.
+  const operations = new Map<string, string[]>()
+  for (const entry of journal) if (entry.providerCallId && !entry.origin) {
+    const names = operations.get(entry.providerCallId)
+    if (names) names.push(entry.call.name)
+    else operations.set(entry.providerCallId, [entry.call.name])
+  }
   const callNames = new Map<string, string>(), messageTools = new Map<number, string>()
   messages.forEach((message, index) => {
     for (const call of Array.isArray(message.tool_calls) ? message.tool_calls : []) {
       if (!call || typeof call !== 'object' || Array.isArray(call) || typeof call.id !== 'string'
         || !call.function || typeof call.function !== 'object' || Array.isArray(call.function)
         || typeof call.function.name !== 'string') continue
-      callNames.set(call.id, receiptWireNames.get(call.function.name) ?? call.function.name)
+      const name = receiptWireNames.get(call.function.name) ?? call.function.name
+      const operation = index >= initialCount && operations.get(call.id)?.shift()
+      callNames.set(call.id, name === 'run' && operation ? operation : name)
     }
     if (message.role === 'tool' && typeof message.tool_call_id === 'string' && callNames.has(message.tool_call_id))
       messageTools.set(index, callNames.get(message.tool_call_id)!)
   })
   const read = ordinary ? 'file.read source=history' : 'context.read'
-  const workingMessages = reducing ? retireSupersededObservationMessages(runId, messages, protectedStart, documents, read) : messages
+  const workingMessages = reducing ? retireSupersededObservationMessages(runId, messages, protectedStart, documents, read, messageTools) : messages
   const sourceExcerpts = new Map<number, ModelChatMessage>()
   const latestNoteIndex = [...messageTools].findLast(([, name]) => name === 'task.note')?.[0]
   let imagesArchived = 0, encodedImageBytesRemoved = 0, toolBytesRemoved = 0

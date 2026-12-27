@@ -218,15 +218,16 @@ function feedbackElements(data: Record<string, unknown>): unknown[] {
 /** Retire only host observations with a confirmed successor. Preserve the
  * original journal, feedback, action receipts and unconsumed pixels. */
 export function retireSupersededObservationMessages(runId: string, messages: readonly ModelChatMessage[],
-  protectedStart = messages.length, documents: readonly ObservationDocument[] = [], read = 'context.read'): ModelChatMessage[] {
+  protectedStart = messages.length, documents: readonly ObservationDocument[] = [], read = 'context.read',
+  messageTools?: ReadonlyMap<number, string>): ModelChatMessage[] {
   const calls = new Map<string, string>(), observations = new Map<number, WorkingObservation>(), byCall = new Map<string, WorkingObservation>()
   messages.forEach((message, index) => {
-    for (const call of Array.isArray(message.tool_calls) ? message.tool_calls : []) {
+    if (!messageTools) for (const call of Array.isArray(message.tool_calls) ? message.tool_calls : []) {
       if (record(call) && typeof call.id === 'string' && record(call.function) && typeof call.function.name === 'string')
         calls.set(call.id, call.function.name)
     }
     if (message.role !== 'tool' || typeof message.tool_call_id !== 'string'
-      || !observationWireNames.has(calls.get(message.tool_call_id) ?? '') || typeof message.content !== 'string') return
+      || !observationWireNames.has(messageTools?.get(index) ?? calls.get(message.tool_call_id) ?? '') || typeof message.content !== 'string') return
     try {
       const result: unknown = JSON.parse(message.content)
       if (!record(result) || result.kind !== 'read' || result.status !== undefined || !record(result.data)) return

@@ -1,6 +1,9 @@
 import type { DocumentToolGateway } from '../../../core/tools/DocumentToolGateway'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
 import { explorationTool } from './authorExploration'
+import { authorRead } from './authorRead'
+import { authorWrite } from './authorWrite'
+import { authorRun } from './authorRun'
 import { planStartTool } from '../../../core/tools/WorkflowTools'
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
 import type { ModelChatMessage, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
@@ -139,19 +142,22 @@ export async function prepareOrdinaryEntry(context: Entry) {
     else automatic[1] = guide
   }
   if (context.coldDelivery && !textOnly) automatic.push({ role: 'user', content: context.coldDelivery })
-  const sourceVersions = new Map<string, { version: string; sampled: boolean }>()
-  let wholeSources: ModelChatMessage | undefined
-  if (desktop && !context.continuation && !textOnly && !pageAtSend && !board && !entry && !context.blank && !context.scoped.length
-    && services.files?.readCurrentMaterial && has('file.read')) {
-    const sources = await prepareSourceContext(run, services.files, sourceVersions, context.submittedPage, context.fileMessage)
-    if (sources && sources !== context.fileMessage) automatic.push(sources)
-    wholeSources = completePinnedSourceMessage(input, documentPaths, sourceVersions, sources)
-  }
-  const plans = context.canPlan && !board && services.gateway.supportsPlanAuthors()
   const writing = context.canPlan && !board && !entry && !pageAtSend
     && attachments.every(a => a.representationId === 'original-text' && a.role !== 'target' && !a.region)
     && !context.localEdits && !context.editingProgram && !input.skills?.length
     && !input.documents.some(doc => doc.selection?.length || doc.glxSelection || doc.glxReferences?.length)
+  const compactAuthor = writing && !context.continuation && !context.revisionTarget?.html && !context.tableSource
+    && input.documents.every(doc => doc.pinned) && !input.fileContext?.officeCard && !pageAssetReceipts?.length
+    && !has('office.inspect') && has('file.read') && has('file.write')
+  const sourceVersions = new Map<string, { version: string; sampled: boolean }>()
+  let wholeSources: ModelChatMessage | undefined
+  if (desktop && !context.continuation && !textOnly && !pageAtSend && !board && !entry && !context.blank && !context.scoped.length
+    && services.files?.readCurrentMaterial && has('file.read')) {
+    const sources = await prepareSourceContext(run, services.files, sourceVersions, context.submittedPage, context.fileMessage, compactAuthor)
+    if (sources && sources !== context.fileMessage) automatic.push(sources)
+    wholeSources = completePinnedSourceMessage(input, documentPaths, sourceVersions, sources)
+  }
+  const plans = context.canPlan && !board && services.gateway.supportsPlanAuthors()
   const pinned = writing ? pinnedSourceFiles(input, documentPaths) : []
   const creation = writing && services.creationCoordination !== false
     ? { pinned: [...pinned, ...attachments.map(ref => ref.attachmentId)] } : undefined
@@ -164,8 +170,8 @@ export async function prepareOrdinaryEntry(context: Entry) {
     && (!history.length || context.suppliedHistory && !context.previousPage)
   const unbound = writing && newWorkspace && !attachments.length && !run.boundPaths?.length
     && !context.continuation && !input.context?.length && !input.materials
-  const canCreatePage = (context.blank && desktop || unbound || supplied || pageAssetReceipts?.length) && input.inputContext
-    && (!history.length || supplied) && !input.skills?.length && run.permission !== 'read-only'
+  const canCreatePage = (compactAuthor || context.blank && desktop || unbound || supplied || pageAssetReceipts?.length) && input.inputContext
+    && (compactAuthor || !history.length || supplied) && !input.skills?.length && run.permission !== 'read-only'
     && check && has('view.observe') && has('file.write')
   const images = !!canCreatePage && services.gateway.runImageRoles(runId)?.generate.status === 'configured'
   const page = canCreatePage && check ? pageEntry(check, images)[0] : undefined
@@ -174,12 +180,12 @@ export async function prepareOrdinaryEntry(context: Entry) {
   // Use the already granted offline exporter throughout material-based
   // creation. Inserting it after a long series of writes changes the tool
   // prefix. An actual export still needs a bound, current HTML document.
-  const available = (page || supplied) && !has('document.export')
+  const available = (compactAuthor || page || supplied) && !has('document.export')
     ? workspaceFileMenu(context.workspaceTools, { writable: true, project: false, format: 'html' }, base)
     : base
   // Keep the optional patch fields stable across a long series of writes,
   // just like the exporter. Only the actual receipt can bind a new page.
-  if ((page || supplied) && available.some(t => t.name === 'file.save'))
+  if ((compactAuthor || page || supplied) && available.some(t => t.name === 'file.save'))
     offerRevisionDelivery(context.workspaceTools, true, services.interactiveCreation !== false, available)
   const tools = [...available]
   if (workflow) {
@@ -190,9 +196,15 @@ export async function prepareOrdinaryEntry(context: Entry) {
   const canExplore = !board && !textOnly && !context.scoped.length && !!context.workspaceTools.length
     && !!input.workspaceRoot && (page || has('local.run') || has('view.observe'))
   if (canExplore) tools.push(explorationTool)
-  if (plans || page || entry || supplied) tools.push(expand)
+  if (compactAuthor || plans || page || entry || supplied) tools.push(expand)
   let entryMenu: ModelToolDefinition[] | undefined
-  if (board) entryMenu = storyboardEntry
+  if (compactAuthor) {
+    // The directory remains available for authorized services without a
+    // manuscript equivalent, including media, workflows and specialist edits.
+    const extensions = { ...expand, description: '仅需专业扩展时按 names 选取，或 {} 查看可用扩展。' }
+    entryMenu = [authorWrite(tools), authorRead(tools), authorRun(tools), ...method ? [method] : [], extensions]
+      .filter((t): t is ModelToolDefinition => !!t)
+  } else if (board) entryMenu = storyboardEntry
   else if (entry) entryMenu = [...presetMenu(entry.tool, context.tableSource ? base.find(t => t.name === 'file.read') : undefined,
     library ? libraryTool : undefined), expand]
   else if (page && (supplied || unbound && !context.blank && !pageAssetReceipts?.length)) {
@@ -217,7 +229,7 @@ export async function prepareOrdinaryEntry(context: Entry) {
   }
   // These requests have a direct return channel on the first author turn.
   // A new entry changes the manuscript facts, never the granted operations.
-  if (entryMenu && !board) {
+  if (entryMenu && !board && !compactAuthor) {
     const direct = available.filter(t => t.name === 'file.read' || t.name === 'local.run'
       || page && (t.name === 'file.patch' || t.name === 'view.check'
         || unbound && !context.blank && (t.name === 'file.save' || t.name === 'view.observe')))
@@ -225,11 +237,13 @@ export async function prepareOrdinaryEntry(context: Entry) {
       ...canExplore ? [explorationTool] : [])
   }
   const guidance = automatic[0]
-  if (page && supplied && guidance?.role === 'system' && typeof guidance.content === 'string')
+  if (compactAuthor && guidance?.role === 'system' && typeof guidance.content === 'string')
+    guidance.content += '\n按委托决定是否读旧稿。可直接交一件或分件交，宿主保存、装配、试运行，在新交件上执行指定操作。'
+  else if (page && supplied && guidance?.role === 'system' && typeof guidance.content === 'string')
     guidance.content += '\n原件可直接交稿。单页用 html.create，分件用 file.write，可同批或分批交。宿主按实际引用装配、试运行，交稿可附另存、检查和说明。当前材料已全文在场，按委托需要再查其他内容。'
   if (pinned.some(file => /\.csv$/i.test(file)) && context.workspaceTools.some(t => t.name === 'document.export')
     && !textOnly && guidance?.role === 'system' && typeof guidance.content === 'string') {
     guidance.content += "\n工程 ES 模块可用 import rows from './文件.csv'，普通脚本可用 import('./文件.csv').then(({default: rows}) => …)。首行为列名，值为文本，导出内嵌整表。直接交单个 HTML 请自带数据。"
   }
-  return { tools, entryMenu, entry, pageAssetReceipts, sourceVersions, creation }
+  return { tools, entryMenu, entry, pageAssetReceipts, sourceVersions, creation, compactAuthor }
 }

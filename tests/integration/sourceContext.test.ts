@@ -175,13 +175,13 @@ it('reports another hand edit to a fully prefetched source once, without requiri
 it('recognizes complete pinned originals for the compact first menu, including one unsaved manuscript', async () => {
   const { run, host, workspaceRoot } = await chat('看一下材料。', ['收到。'], 'texts')
   const doc = run.input.documents[0]!
-  const preview = async (names: string[], documents: typeof run.input.documents = [], attachments: InputAttachmentReference[] = []) => {
+  const preview = async (names: string[], documents: typeof run.input.documents = [], attachments: InputAttachmentReference[] = [], compactAuthor = false) => {
     const references = names.map(path => ({ path, scope: 'file' as const, pinned: true }))
     const input = { ...run.input, documents, fileContext: { openFiles: [], references },
       inputContext: { ...run.input.inputContext!, attachments } }
     const versions = new Map<string, { version: string; sampled: boolean }>()
     const sources = await prepareSourceContext({ record: { runId: run.runId, input, documentPaths: run.documentPaths },
-      controller: new AbortController(), permission: 'workspace' }, host.agentFiles, versions)
+      controller: new AbortController(), permission: 'workspace' }, host.agentFiles, versions, undefined, undefined, compactAuthor)
     const complete = (request: typeof run.input = input) => completePinnedSourceMessage(request, run.documentPaths, versions, sources)
     return { input, complete, sources }
   }
@@ -196,6 +196,13 @@ it('recognizes complete pinned originals for the compact first menu, including o
     expect(complete()).toBe(sources)
   }
   const { input, complete } = await preview([], [doc])
+  const start = '例子 file.read 🙂\n'
+  await writeFile(join(workspaceRoot, '演示.js'), start + 'x'.repeat(8100))
+  const excerpt = await preview(['演示.js', '缺失.csv'], [], [], true)
+  expect(excerpt.complete()).toBeUndefined()
+  expect(excerpt.sources?.content).toContain(`read({from:文件名, range:[${start.length}]})）\n${start}`)
+  expect(excerpt.sources?.content).toContain('缺失.csv')
+  expect(excerpt.sources?.content).not.toMatch(/用 file\.(read|grep)/)
   expect(complete({ ...input, documents: [{ ...doc, pinned: false }] })).toBeUndefined()
   expect(complete({ ...input, documents: [{ ...doc, selection: [{ kind: 'document' }] }] })).toBeUndefined()
   expect(complete({ ...input, documents: [{ ...doc, revision: 0 }] })).toBeUndefined()
