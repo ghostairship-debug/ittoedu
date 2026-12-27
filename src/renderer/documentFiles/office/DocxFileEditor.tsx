@@ -378,7 +378,10 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
     const matches = wordFindMatches(view.state, findText, matchCase, wholeWord)
     const match = backwards ? [...matches].reverse().find(item => item.to <= view.state.selection.from) ?? matches.at(-1)
       : matches.find(item => item.from >= view.state.selection.to && (view.state.selection.empty || item.to !== view.state.selection.to)) ?? matches[0]
-    if (match) { view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, match.from, match.to)).scrollIntoView()); view.focus() }
+    if (!match) return
+    // Enter can arrive from the find field. ProseMirror only scrolls a focused selection.
+    view.focus()
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, match.from, match.to)).scrollIntoView())
   }
   function replaceFound(all: boolean) {
     const view = kernel.current?.view

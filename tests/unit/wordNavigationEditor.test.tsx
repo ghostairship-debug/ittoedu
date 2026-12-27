@@ -69,6 +69,27 @@ describe('Word outline navigation and caret break controls', () => {
     fireEvent.change(screen.getByLabelText('筛选大纲标题'), { target: { value: '第五级' } }); expect(screen.queryByRole('button', { name: '定位标题：总览' })).toBeNull()
   })
 
+  it('scrolls to the next matching heading from the find field after editing a filtered heading', () => {
+    const getKernel = captureKernel()
+    render(<DocxFileEditor snapshot={fixture()} name="outline.docx" onEdit={vi.fn()} onUndo={vi.fn()} onRedo={vi.fn()} />)
+    const view = getKernel().view
+    fireEvent.change(screen.getByLabelText('筛选大纲标题'), { target: { value: '标题' } })
+    fireEvent.click(screen.getByRole('button', { name: '定位标题：首个自定义标题' }))
+    const end = wordParagraphs(view.state.doc)[0].to
+    act(() => { view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, end)).insertText('（补访）')) })
+    fireEvent.click(screen.getByRole('button', { name: '查找替换' }))
+    const find = screen.getByLabelText('查找文字'), scroll = vi.fn(() => true)
+    find.focus()
+    fireEvent.change(find, { target: { value: '标题' } })
+    view.setProps({ handleScrollToSelection: scroll })
+    fireEvent.keyDown(find, { key: 'Enter' })
+    expect(view.dom).toHaveFocus()
+    expect(scroll).toHaveBeenCalled()
+    const paragraphs = wordParagraphs(view.state.doc)
+    expect(view.state.selection.to).toBe(paragraphs[2].to)
+    expect(paragraphs[0].node.textContent).toBe('首个自定义标题（补访）')
+  })
+
   it('uses the original paragraph index for navigation and publishes an exact caret page-break request', async () => {
     const getKernel = captureKernel(), original = fixture(), onEdit = vi.fn(async () => original)
     render(<DocxFileEditor snapshot={original} name="outline.docx" onEdit={onEdit} onUndo={vi.fn()} onRedo={vi.fn()} />)
