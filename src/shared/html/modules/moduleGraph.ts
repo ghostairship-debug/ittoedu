@@ -1,4 +1,5 @@
 import { parse, type DefaultTreeAdapterTypes } from 'parse5'
+import { childModuleDocumentPath } from './modulePath'
 import { parse as parseJavaScript, tokenizer } from 'acorn'
 import { preparedJavaScriptImportOptionsOperation } from '../../browser/validatePreparedJavaScriptImportOptions'
 import type { CompiledJavaScriptModule, HtmlModuleDocument, ModuleCompilationDiagnostic, ModuleCompilationInput, ModuleCompilationResult } from './contracts'
@@ -450,6 +451,16 @@ export function htmlModuleImportMapBindings(document: string | DefaultTreeAdapte
   return bindings
 }
 
+function normalizedModuleFiles(sources: Record<string, string>) {
+  const files: Record<string, string> = Object.create(null)
+  for (const [key, source] of Object.entries(sources)) {
+    const normalized = localModulePath(key, '', true) ?? key
+    if (Object.hasOwn(files, normalized) && files[normalized] !== source) throw new Error(`本地模块的规范路径重复：${key}`)
+    files[normalized] = source
+  }
+  return files
+}
+
 /** The HTML stays author source; generated inline entry names exist only in this projection. */
 export function webModuleCompilationInput(data: HtmlModuleDocument): {
   input: ModuleCompilationInput
@@ -460,15 +471,9 @@ export function webModuleCompilationInput(data: HtmlModuleDocument): {
   // Without an explicit module type, character references or a nested document,
   // plain HTML cannot contribute a module entry. Avoid parsing large classic pages.
   if (!data.modules && !/module|srcdoc|&[a-z#]/i.test(data.html)) return undefined
-  const files: Record<string, string> = Object.create(null), entries: Record<string, string> = Object.create(null)
-  const providedModulePaths = new Set<string>()
+  const files = normalizedModuleFiles(data.modules ?? {}), entries: Record<string, string> = Object.create(null)
+  const providedModulePaths = Object.keys(files)
   const documents: Array<{ path: string; keys: string[]; bindings: Record<string, string> }> = []
-  for (const [key, source] of Object.entries(data.modules ?? {})) {
-    const normalized = localModulePath(key, '', true) ?? key
-    if (Object.hasOwn(files, normalized) && files[normalized] !== source) throw new Error(`本地模块的规范路径重复：${key}`)
-    files[normalized] = source
-    providedModulePaths.add(normalized)
-  }
   const documentEntries = (html: string, documentPath: string) => {
   const keys: string[] = []
   let scriptIndex = 0, iframeIndex = 0
@@ -489,7 +494,7 @@ export function webModuleCompilationInput(data: HtmlModuleDocument): {
   const visit = (node: DefaultTreeAdapterTypes.Node): void => {
     if ('tagName' in node && node.tagName === 'iframe') {
       const index = iframeIndex++, srcdoc = node.attrs.find(item => item.name === 'srcdoc')?.value
-      if (srcdoc !== undefined) documentEntries(srcdoc, documentPath ? `${documentPath}/${index}` : String(index))
+      if (srcdoc !== undefined) documentEntries(srcdoc, childModuleDocumentPath(documentPath, index))
     }
     if ('tagName' in node && node.tagName === 'script') {
       const index = scriptIndex++
@@ -521,17 +526,19 @@ export function webModuleCompilationInput(data: HtmlModuleDocument): {
   }
   documentEntries(data.html, '')
   if (!Object.keys(entries).length) return undefined
-  const environments = new Map<string, { namespace: string; entries: string[]; bindings: Record<string, string> }>()
+  const environments = new Map<string, { namespace: string; entries: string[]; bindings: Record<string, string>; overrides?: Record<string, string> }>()
   const documentContexts: Record<string, Pick<WebModuleResolutionContext, 'namespace' | 'bindings'>> = Object.create(null)
   for (const document of documents) {
     const entryKeys = document.keys.filter(key => Object.hasOwn(entries, key))
     if (!entryKeys.length) continue
-    const identity = JSON.stringify(Object.entries(document.bindings).sort(([a], [b]) => a.localeCompare(b)))
+    const overrides = data.moduleOverrides?.[document.path]
+    // Different resource literals need a separate compilation even when import maps agree.
+    const identity = overrides ? 'document:' + document.path : JSON.stringify(Object.entries(document.bindings).sort(([a], [b]) => a.localeCompare(b)))
     let environment = environments.get(identity)
     if (!environment) {
       let namespace = environments.size ? `__guoling_parser_doc_${document.path.replaceAll('/', '_') || 'root'}/` : ''
       while (namespace && Object.keys(files).some(path => path.startsWith(namespace))) namespace = `_${namespace}`
-      environment = { namespace, entries: [], bindings: document.bindings }
+      environment = { namespace, entries: [], bindings: document.bindings, ...(overrides && { overrides: normalizedModuleFiles(overrides) }) }
       environments.set(identity, environment)
     }
     for (const key of entryKeys) { environment.entries.push(entries[key]!); entries[key] = environment.namespace + entries[key] }
@@ -539,8 +546,8 @@ export function webModuleCompilationInput(data: HtmlModuleDocument): {
   }
   const scopes = [...environments.values()], first = scopes[0]!
   return { input: { entry: first.entries[0] ?? Object.keys(files)[0]!, files,
-    moduleEntries: scopes.flatMap(scope => scope.entries), ...(scopes.length > 1 ? { htmlModuleDocuments: scopes }
-      : Object.keys(first.bindings).length ? { htmlModuleBindings: first.bindings } : {}), options: { preserveModules: true, sourceMap: false } }, entries, documentContexts, providedModulePaths: [...providedModulePaths] }
+    moduleEntries: scopes.flatMap(scope => scope.entries), ...(scopes.length > 1 || first.overrides ? { htmlModuleDocuments: scopes }
+      : Object.keys(first.bindings).length ? { htmlModuleBindings: first.bindings } : {}), options: { preserveModules: true, sourceMap: false } }, entries, documentContexts, providedModulePaths }
 }
 
 /** Only Published calls this after its normal cached native graph preparation.

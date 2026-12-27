@@ -15,7 +15,7 @@ import { renderGlxSource } from '../../src/main/workbench/glx/GlxPreview'
 import { modelToProjectData } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
 import { exportHtmlDocument } from '../../src/main/workbench/htmlImport/exportHtmlDocument'
 import { preparePortableHtml } from '../../src/main/workbench/htmlImport/preparePortableHtml'
-import { readHtmlClosure } from '../../src/main/workbench/htmlImport/readHtmlClosure'
+import { captureHtmlClosure, readHtmlClosure } from '../../src/main/workbench/htmlImport/readHtmlClosure'
 import { HtmlPreviewService } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
 import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { makeGlb } from './fixtures/makeGlb'
@@ -130,6 +130,30 @@ it('keeps child import maps relative to their own pages across module entries in
     await frame.getByRole('button').click()
     expect(await frame.locator('output').textContent()).toBe(`全区 82 / ${value} / ${value}`)
   }
+})
+
+it.for(['fetch', 'alias'])('captures the %s dependency of a shared module in each frame', { timeout: 30_000 }, async (mode, { onTestFinished }) => {
+  const text = '<iframe src="/north/page.html"></iframe><iframe src="./south/page.html"></iframe>'
+  const map = mode === 'alias' ? '<script type="importmap">{"imports":{"bay":"./reading.js"}}</script>' : ''
+  const card = `<output></output>${map}<script type="module" src="/scripts/label.js"></script>`
+  const read = mode === 'alias' ? 'import { value } from "bay"' : 'const { value } = await fetch("./reading.json").then(r => r.json())'
+  const files = new Map<string, Uint8Array>([
+    ['north/page.html', Buffer.from(card)], ['south/page.html', Buffer.from(card)],
+    ['scripts/label.js', Buffer.from('import { value } from "./read.js"; document.querySelector("output").textContent = value')],
+    ['scripts/read.js', Buffer.from(read + '\nexport { value }')],
+  ])
+  for (const [name, value] of [['north', 37], ['south', 45]] as const) {
+    if (mode === 'alias') files.set(`${name}/reading.js`, Buffer.from(`export const value = ${value}`))
+    else files.set(`${name}/reading.json`, Buffer.from(JSON.stringify({ value })))
+  }
+  const closure = await captureHtmlClosure({ html: text, portableData: true, readRelative: async name => files.get(name) })
+  const bytes = await preparePortableHtml({ filename: 'index.html', text, closure })
+  const browser = await launchTestChromium()
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  await page.setContent(new TextDecoder().decode(bytes))
+  await expect.poll(() => page.frameLocator('iframe').nth(0).locator('output').textContent()).toBe('37')
+  await expect.poll(() => page.frameLocator('iframe').nth(1).locator('output').textContent()).toBe('45')
 })
 
 it.for(['relative', 'site-root'])('runs %s local links through preview and fully offline delivery', { timeout: 30_000 }, async (paths, { onTestFinished }) => {

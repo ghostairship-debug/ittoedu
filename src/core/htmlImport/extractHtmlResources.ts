@@ -1,4 +1,7 @@
-import { isMetaUrl } from '../../shared/html/modules/moduleMetadata'
+import { fetchDataMime, moduleUrlLiteral as staticModuleUrl, staticDataFetch, staticString } from './staticDataFetch'
+import { extensionOf, imageDirectoryEntries, mediaTypeForPath } from './resourceMedia'
+import { childModuleDocumentPath } from '../../shared/html/modules/modulePath'
+import { resolveRelative, resolveResourcePath, resolveSitePath } from '../../shared/html/resourcePath'
 import { parseHtmlStartTag, readHtmlRawText, scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { parseHtmlSourceDocument } from '../../shared/html/htmlSourceParser'
 import { isHtmlTextReader } from '../../shared/html/liveTextReader'
@@ -53,6 +56,7 @@ type Sink = {
   remoteReferences: RemoteReference[]
   diagnostics: ImportDiagnostic[]
   modules: Map<string, string>
+  frameModules?: Map<string, Map<string, string>>
   cssStack: Set<string>
   htmlStack: Set<string>
   domElements: Map<string, Usage>
@@ -82,16 +86,6 @@ type ParsedAttr = {
 type StartTag = { rawName: string; name: string; attrs: ParsedAttr[]; end: number; selfClosing: boolean }
 
 const TOKEN = /[!#$%&'*+.^_`|~0-9A-Za-z-]/
-const MEDIA_TYPES: Record<string, string> = {
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
-  ico: 'image/x-icon', bmp: 'image/bmp', avif: 'image/avif', apng: 'image/apng', mp3: 'audio/mpeg', wav: 'audio/wav',
-  ogg: 'audio/ogg', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac', weba: 'audio/webm', mp4: 'video/mp4',
-  webm: 'video/webm', ogv: 'video/ogg', mov: 'video/quicktime', m4v: 'video/mp4', woff: 'font/woff', woff2: 'font/woff2',
-  ttf: 'font/ttf', otf: 'font/otf', eot: 'application/vnd.ms-fontobject', css: 'text/css', js: 'text/javascript',
-  mjs: 'text/javascript', json: 'application/json', wasm: 'application/wasm', txt: 'text/plain', html: 'text/html', htm: 'text/html',
-  csv: 'text/csv', glb: 'model/gltf-binary', bin: 'application/octet-stream',
-}
-const FETCH_DATA_TYPES = new Set(['application/json', 'text/csv', 'text/plain', 'model/gltf-binary', 'application/octet-stream'])
 const RAW_TEXT = new Set(['title', 'textarea', 'noscript'])
 /** Diagnostics of an unproven script that still reach the import result. */
 const reportedReference = (item: ImportDiagnostic) => item.level === 'error' || item.code === 'missing-relative-resource'
@@ -240,20 +234,9 @@ function siblingMap(files: ReadonlyMap<string, Uint8Array> | undefined): Map<str
   return map
 }
 
-function extensionOf(reference: string): string {
-  const clean = reference.split(/[?#]/, 1)[0] ?? ''
-  const base = clean.split('/').pop() ?? ''
-  const dot = base.lastIndexOf('.')
-  return dot <= 0 ? '' : base.slice(dot + 1).toLowerCase()
-}
-
 function directoryOf(key: string): string {
   const index = key.lastIndexOf('/')
   return index === -1 ? '' : key.slice(0, index)
-}
-
-function mediaTypeForPath(key: string): string {
-  return MEDIA_TYPES[extensionOf(key)] ?? 'application/octet-stream'
 }
 
 function managedMediaType(type: string): boolean {
@@ -262,7 +245,6 @@ function managedMediaType(type: string): boolean {
 
 /** Source-file capture shares the same admitted media types as HTML resource preparation. */
 export const isManagedHtmlMediaPath = (reference: string): boolean => managedMediaType(mediaTypeForPath(reference))
-export const isHtmlImagePath = (reference: string): boolean => mediaTypeForPath(reference).startsWith('image/')
 
 const jsString = (value: string) => JSON.stringify(value).replace(/</g, '\\u003c')
 
@@ -273,34 +255,7 @@ export function dynamicImageResolver(urls: ReadonlyMap<string, string>, name = '
   return `function ${name}(url){if(typeof url!=="string")return url;const i=url.indexOf("#"),fragment=i<0?"":url.slice(i);switch(url.split(/[?#]/,1)[0]){${cases}default:return url;}}`
 }
 
-export function resolveRelative(baseDir: string, reference: string): string | null {
-  let raw = reference.trim()
-  if (!raw || raw.startsWith('#') || raw.startsWith('//') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) return null
-  raw = (raw.split('#', 1)[0] ?? '').split('?', 1)[0] ?? ''
-  if (!raw) return null
-  try { raw = decodeURI(raw) } catch { /* 保留无法解码的路径文本 */ }
-  if (raw.startsWith('/') || raw.startsWith('\\') || /^[a-zA-Z]:[\\/]/.test(raw)) return null
-  const parts = (baseDir ? baseDir.split('/') : []).concat(raw.replace(/\\/g, '/').split('/'))
-  const out: string[] = []
-  for (const part of parts) {
-    if (!part || part === '.') continue
-    if (part === '..') { if (out.length && out.at(-1) !== '..') out.pop(); else out.push('..'); continue }
-    out.push(part)
-  }
-  return out.join('/')
-}
-
-function resolveSitePath(base: string, reference: string): string | null {
-  if (reference.startsWith('//') || reference.includes('\\')) return null
-  const key = reference.startsWith('/') ? resolveRelative('', reference.slice(1)) : resolveRelative(base, reference)
-  return key && key !== '..' && !key.startsWith('../') ? key : null
-}
-
-export function resolveResourcePath(baseDir: string, reference: string): string | null {
-  return reference.startsWith('/') && !/^https?:\/\//i.test(baseDir)
-    ? resolveSitePath('', reference)
-    : resolveRelative(baseDir, reference)
-}
+export { resolveRelative, resolveResourcePath }
 
 function rewriteRelative(reference: string, context: Context, baseDir: string, sink: Sink, siblings: Map<string, Uint8Array>): { value: string; changed: boolean } {
   const key = resolveResourcePath(baseDir, reference)
@@ -744,15 +699,9 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
     edits.set(key, edit)
   }
   const handled = new Set<Node>()
-  const staticString = (value: Node): string | null => {
-    if (value.type === 'Literal' && typeof value.value === 'string') return value.value
-    if (value.type === 'TemplateLiteral' && (value.expressions as Node[]).length === 0)
-      return ((value.quasis as Array<{ value: { cooked: string | null } }>)[0]?.value.cooked) ?? null
-    return null
-  }
   // Resolve only unambiguous top-level const strings. A shadow, reassignment or
   // non-literal initializer makes a sink unknown and therefore a clear failure.
-  const { declarations, ambiguous, resolverNames, mutableMetaUrl, mediaDeclarators } = closureProof.names
+  const { declarations, ambiguous, resolverNames, mediaDeclarators } = closureProof.names
   const constants = analysis.constants ?? new Map<string, string>()
   if (!analysis.constants) for (const statement of root.body as Node[]) if (statement.type === 'VariableDeclaration' && statement.kind === 'const') {
     for (const declarator of statement.declarations as Node[]) {
@@ -831,45 +780,16 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
     handled.add(value)
     addEdit({ start: value.start, end: value.end, value: jsString(next) })
   }
-  // With a relative public base, Vite can wrap a module asset URL in another
-  // URL constructor and stringify both arguments with an empty prefix.
-  const unstringify = (node: Node): Node => node.type === 'BinaryExpression' && node.operator === '+'
-    && staticString(node.left as Node) === '' ? node.right as Node : node
-  const moduleUrlLiteral = (value: Node): Node | undefined => {
-    if (sourceType !== 'module' || mutableMetaUrl || declarations.has('URL') || ambiguous.has('URL')) return
-    let node = value
-    for (;;) {
-      if (node.type === 'MemberExpression' && memberName(node) === 'href') node = node.object as Node
-      if (node.type !== 'NewExpression' || (node.callee as Node)?.type !== 'Identifier' || (node.callee as Node).name !== 'URL') return
-      const args = node.arguments as Node[]
-      if (args.length !== 2 || !isMetaUrl(unstringify(args[1]))) return
-      node = unstringify(args[0])
-      if (staticString(node) !== null) return node
-    }
-  }
+  const moduleUrlLiteral = (value: Node) => sourceType === 'module' ? staticModuleUrl(value, closureProof) : undefined
   const capturedFetch = new Set<Node>()
-  const captureFetch = (call: Node, callee: Node): boolean => {
-    if (sink.fetchBase === undefined || call.type !== 'CallExpression') return false
-    const args = call.arguments as Node[]
-    if (args.length !== 1) return false
-    const receiver = callee.type === 'MemberExpression' ? callee.object as Node : callee
-    const name = String(receiver.name)
-    if (receiver.type !== 'Identifier' || receiver !== callee && !['window', 'self', 'globalThis'].includes(name)
-      || declarations.has(name) || ambiguous.has(name)) return false
-    const moduleAsset = moduleUrlLiteral(args[0])
-    const target = moduleAsset ?? args[0]
-    const reference = staticString(target)?.trim()
-    if (!reference) return false
-    // A standalone workbook page serves this exact request itself. Keep the
-    // authored call intact, even next to an unrelated data file of the same name.
-    if (sink.workbookResponse && !moduleAsset && (reference === './workbook.json' || reference === 'workbook.json')) return true
-    // A previously exported page already carries the complete response.
-    const embedded = /^data:([^;,]+);base64,/i.exec(reference)
-    if (embedded && FETCH_DATA_TYPES.has(embedded[1].toLowerCase())) return true
+  const captureFetch = (call: Node): boolean => {
+    if (sink.fetchBase === undefined) return false
+    const item = staticDataFetch(call, closureProof, { module: sourceType === 'module', workbookResponse: sink.workbookResponse })
+    if (!item) return false
+    if (item.supplied) return true
+    const { target, reference, moduleAsset } = item
     const key = resolveSitePath(moduleAsset ? baseDir : sink.fetchBase, reference)
-    // Unknown extensions also default to octet-stream. Only explicit data
-    // formats are local file references, not arbitrary application endpoints.
-    if (!key || !FETCH_DATA_TYPES.has(MEDIA_TYPES[extensionOf(key)])) return false
+    if (!key || !fetchDataMime(key)) return false
     const bytes = siblingResource(sink, siblings, key)
     if (bytes) writeString(target, placeholder(addResource(sink, bytes, mediaTypeForPath(key),
       { kind: 'relative', context: 'js-string', reference })))
@@ -936,13 +856,9 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
     const directory = resolveRelative(sink.documentBase ?? baseDir, prefix)
     if (!directory) return false
     let found = false
-    for (const [path, bytes] of siblings) {
-      if (!path.startsWith(directory + '/') || path.slice(directory.length + 1).includes('/')) continue
-      const mime = mediaTypeForPath(path)
-      if (!mime.startsWith('image/')) continue
+    for (const { path, mime, reference } of imageDirectoryEntries(siblings.keys(), directory, prefix)) {
       found = true
-      const reference = prefix + path.slice(directory.length + 1)
-      siblingResource(sink, siblings, path)
+      const bytes = siblingResource(sink, siblings, path)!
       dynamicUrls.set(reference, placeholder(addResource(sink, bytes, mime, { kind: 'relative', context: 'js-string', reference, path })))
     }
     if (!found || sink.closedDirectories && !sink.closedDirectories.has(directory))
@@ -1140,7 +1056,7 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       const name = callee?.type === 'Identifier' ? String(callee.name) : callee ? memberName(callee) : null
       if (name && ['fetch', 'importScripts', 'WebSocket', 'EventSource', 'Worker', 'SharedWorker', 'XMLHttpRequest', 'sendBeacon'].includes(name)) {
         const modulepreloadPolyfill = name === 'fetch' && closureProof.inInert(node)
-        if (name === 'fetch' && !modulepreloadPolyfill && callee && (closureProof.forwardsFetch(callee) || captureFetch(node, callee))) capturedFetch.add(callee)
+        if (name === 'fetch' && !modulepreloadPolyfill && callee && (closureProof.forwardsFetch(callee) || captureFetch(node))) capturedFetch.add(callee)
         else if (!modulepreloadPolyfill) addDiagnostic(sink, 'warning', 'unsupported-network-sink', `脚本网络/动态调用保留原样执行: ${name}；本地相对数据不会打包，fetch/EventSource/WebSocket 仅允许工程声明的精确 HTTPS/WSS 源，远程脚本/模块/Worker 被 CSP 阻止；请内联数据或使用已声明源`)
       }
       if (node.type === 'NewExpression' && name === 'Audio' && (node.arguments as Node[])[0]) urlSink((node.arguments as Node[])[0], 'Audio', declarations.has('Audio') ? 'unknown' : 'media')
@@ -1355,8 +1271,16 @@ function keptStyleAttributes(attrs: ParsedAttr[]): ParsedAttr[] {
 export const isPlainRecordText = (text: string) => !/[\r\n\u2028\u2029\x00\\<>`${}/:]/.test(text)
 
 function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Array>, baseDir = '', embedded = false,
-  ranges?: ExtractHtmlResourcesResult['textRanges']): string {
+  ranges?: ExtractHtmlResourcesResult['textRanges'], documentPath?: string): string {
   const priorFetchBase = sink.fetchBase
+  const priorModules = sink.modules
+  // A shared file can consume different import maps and document-relative URLs.
+  // Keep cycle detection local to each parser document while reusing syntax analysis.
+  if (documentPath) {
+    sink.modules = new Map()
+    sink.frameModules ??= new Map()
+    sink.frameModules.set(documentPath, sink.modules)
+  }
   if (!embedded && priorFetchBase !== undefined) sink.fetchBase = baseDir
   // HTML's first base applies to references before it too. Parse only markup,
   // skipping raw text so a string in a program cannot change the resource root.
@@ -1387,8 +1311,11 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
   sink.documentBase = baseDir
   sink.workbookResponse = false
   sink.domElements = new Map(); sink.moduleAliases = new Map()
+  const framePaths = new Map<number, string>()
   const metadata = (node: DefaultTreeAdapterTypes.Node): void => {
     if ('tagName' in node) {
+      if (node.tagName === 'iframe' && documentPath !== undefined && node.sourceCodeLocation)
+        framePaths.set(node.sourceCodeLocation.startOffset, childModuleDocumentPath(documentPath, framePaths.size))
       if (node.tagName === 'script' && node.attrs.some(a => a.name === 'data-guoling-workbook-snapshot' && a.value === 'workbook.json'))
         sink.workbookResponse = true
       const id = node.attrs.find(attribute => attribute.name === 'id')?.value
@@ -1408,6 +1335,7 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
   // Embedded assets are often much larger than the DOM used for ID and
   // import-map lookup. Reuse the editor's raw-text-aware parse here.
   metadata(parseHtmlSourceDocument(html))
+  if (framePaths.size) sink.javascriptAnalysisCache ??= new Map()
   const parts: string[] = []
   let i = 0
   let mediaParent: string | null = null
@@ -1458,7 +1386,7 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
       const src = attributeBy(tag.attrs, 'src')
       const srcdoc = attributeBy(tag.attrs, 'srcdoc')
       if (srcdoc) {
-        srcdoc.value = transformHtml(decodeEntities(srcdoc.rawValue), sink, siblings, baseDir)
+        srcdoc.value = transformHtml(decodeEntities(srcdoc.rawValue), sink, siblings, baseDir, false, undefined, framePaths.get(tagStart))
         srcdoc.hasValue = true
         srcdoc.changed = true
         if (src) src.drop = true
@@ -1470,7 +1398,7 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
           if (sink.htmlStack.has(key)) addDiagnostic(sink, 'error', 'recursive-html-document', `嵌入 HTML 循环引用，无法建立离线文档：${key}`, reference)
           else {
             sink.htmlStack.add(key)
-            const content = transformHtml(decodeText(bytes, true, sink, key), sink, siblings, directoryOf(key))
+            const content = transformHtml(decodeText(bytes, true, sink, key), sink, siblings, directoryOf(key), false, undefined, framePaths.get(tagStart))
             sink.htmlStack.delete(key)
             src.drop = true
             // The embedded document keeps the name of the file it came from.
@@ -1630,6 +1558,7 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
   }
   sink.domElements = priorDom; sink.moduleAliases = priorAliases; sink.fetchBase = priorFetchBase; sink.documentBase = priorBase
   sink.workbookResponse = priorResponse
+  sink.modules = priorModules
   return parts.join('')
 }
 
@@ -1643,8 +1572,17 @@ export function extractHtmlResources(input: ExtractHtmlResourcesInput): ExtractH
   sink.onJavaScriptAnalysis = input.onJavaScriptAnalysis
   const siblings = siblingMap(input.siblingFiles)
   const ranges: ExtractHtmlResourcesResult['textRanges'] = input.collectTextRanges ? [] : undefined
-  const html = transformHtml(input.html, sink, siblings, '', false, ranges)
+  const html = transformHtml(input.html, sink, siblings, '', false, ranges, '')
   ranges?.sort((a, b) => a.start - b.start)
-  return { html, ...(ranges && { textRanges: ranges }), ...(sink.modules.size ? { modules: Object.fromEntries(sink.modules) } : {}), resources: [...sink.resources.values()],
+  // Preserve one logical file per site path. Only different projections need a local override.
+  const moduleOverrides: NonNullable<ExtractHtmlResourcesResult['moduleOverrides']> = {}
+  for (const [documentPath, modules] of sink.frameModules ?? []) {
+    for (const [name, source] of modules) {
+      if (!sink.modules.has(name)) sink.modules.set(name, source)
+      else if (sink.modules.get(name) !== source) (moduleOverrides[documentPath] ??= Object.create(null))[name] = source
+    }
+  }
+  return { html, ...(ranges && { textRanges: ranges }), ...(sink.modules.size ? { modules: Object.fromEntries(sink.modules) } : {}),
+    ...(Object.keys(moduleOverrides).length ? { moduleOverrides } : {}), resources: [...sink.resources.values()],
     remoteReferences: sink.remoteReferences, diagnostics: sink.diagnostics, localReferences: [...sink.localReferences] }
 }

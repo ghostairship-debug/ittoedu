@@ -1,6 +1,7 @@
 import { tokenizer } from 'acorn'
 import { parse, type DefaultTreeAdapterTypes } from 'parse5'
-import type { ModuleCompilationInput, ModuleCompilationResult } from './contracts'
+import type { HtmlModuleDocument, ModuleCompilationInput, ModuleCompilationResult } from './contracts'
+import { childModuleDocumentPath } from './modulePath'
 import { webModuleCompilationInput, webModuleGraphForDocument, type WebModuleGraph } from './moduleGraph'
 
 export type CompileWebProgram = (input: ModuleCompilationInput) => Promise<ModuleCompilationResult>
@@ -71,11 +72,11 @@ export function portableModuleMap(graph: WebModuleGraph) {
  * document.write, or serialized functions are needed for a local reader. */
 export async function portablePrograms(html: string, modules: Record<string, string> | undefined,
   compile: CompileWebProgram, unavailable: (reason: string) => Error = reason => new Error(reason),
-  minifyClassic?: (code: string) => Promise<string>) {
+  minifyClassic?: (code: string) => Promise<string>, moduleOverrides?: HtmlModuleDocument['moduleOverrides']) {
   if (!modules && !/data-cw-(?:defer|async)|data-guoling-classic-source/i.test(html)) return html
   let graph: WebModuleGraph | undefined
   if (modules) {
-    const prepared = webModuleCompilationInput({ html, modules })
+    const prepared = webModuleCompilationInput({ html, modules, moduleOverrides })
     if (!prepared) throw unavailable('未找到本地 ES 模块的执行入口。')
     const result = await compile(prepared.input)
     if (result.status !== 'ready') throw unavailable(result.diagnostics.map(item => item.message).join('；'))
@@ -93,7 +94,7 @@ export async function portablePrograms(html: string, modules: Record<string, str
       if ('tagName' in node && node.tagName === 'iframe') {
         const index = frameIndex++, srcdoc = node.attrs.find(a => a.name === 'srcdoc')
         const span = node.sourceCodeLocation?.attrs?.srcdoc
-        if (srcdoc && span) pending.push(project(srcdoc.value, documentPath ? documentPath + '/' + index : String(index)).then(value => {
+        if (srcdoc && span) pending.push(project(srcdoc.value, childModuleDocumentPath(documentPath, index)).then(value => {
           edits.push({ start: span.startOffset, end: span.endOffset, value: 'srcdoc="' + quote(value) + '"' })
         }))
       }

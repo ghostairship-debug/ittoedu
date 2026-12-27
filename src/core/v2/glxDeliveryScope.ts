@@ -110,7 +110,9 @@ function prepare(project: ProjectData, input: DeliveryScope, options: Options) {
   const roots = new Set(owners.map(owner => owner.path))
   // An embedded document is content, not a link. Do not silently publish an
   // omitted page through an iframe (including nested frames) or strip the frame.
-  const needed = deliveryFiles(draft, roots, (path, root) => {
+  // The selected page's workbook response shadows any same-named raw data file.
+  // The public readings themselves are scoped below, after route validation.
+  const needed = deliveryFiles({ ...draft, bindings: project.bindings }, roots, (path, root) => {
     if (!/\.html?$/i.test(path)) return
     const omitted = project.deck.pages.find(p => p.path === path)
     if (!omitted) return

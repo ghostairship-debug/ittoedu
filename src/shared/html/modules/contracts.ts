@@ -2,6 +2,8 @@
 export interface HtmlModuleDocument {
   html: string
   modules?: Record<string, string>
+  /** Only files whose rewritten resource URLs differ from the common source, keyed by parser document. */
+  moduleOverrides?: Record<string, Record<string, string>>
 }
 
 /** A compiler receives the document's source files and local resolution scopes. */
@@ -14,6 +16,7 @@ export interface ModuleCompilationInput {
     namespace: string
     entries: readonly string[]
     bindings: Readonly<Record<string, string>>
+    overrides?: Readonly<Record<string, string>>
   }[]
   options?: { preserveModules?: boolean; sourceMap?: boolean; minify?: boolean }
 }

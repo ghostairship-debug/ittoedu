@@ -1,3 +1,8 @@
+/** Parser documents use iframe slots, including siblings without a local source. */
+export function childModuleDocumentPath(parent: string, slot: number): string {
+  return parent ? `${parent}/${slot}` : String(slot)
+}
+
 // URL parameters distinguish runtime modules but never belong to a filesystem path.
 export function modulePathname(reference: string) {
   const encoded = reference.split(/[?#]/, 1)[0]!
