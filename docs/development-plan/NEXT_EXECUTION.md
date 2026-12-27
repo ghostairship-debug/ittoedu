@@ -5,13 +5,13 @@
 <a id="active-frontier"></a>
 ## 现在先做什么
 
-**[Antigravity 联审](INTERACTIVE_CREATION_PLAN.md#joint-review)已通过，产品开发暂停。** 获准后按[任务包](INTERACTIVE_CREATION_PLAN.md#work)接手。第一层并行处理 [A 导出与另存结算](INTERACTIVE_CREATION_PLAN.md#package-a)、[B 多文件接稿与预览](INTERACTIVE_CREATION_PLAN.md#package-b)、[C 普通会话与交件](INTERACTIVE_CREATION_PLAN.md#package-c)。C 统一集成执行器，[D 独立实操](INTERACTIVE_CREATION_PLAN.md#independent)从可运行稿开始，核心动作过关再进领域包。
+**先看[联审任务包实测](benchmarks/prearranged-1227.md)和[当前候选](benchmarks/prearranged-1227.md#rc)。** 第一层已处理回执结算、分批接稿、同稿交件和多材料未存稿。领域动作已实操，未发现需新建细分能力的缺口。保留原有工程和作者选择，按出现问题的实际用户动作接手。
 
-落地前核对[普通写入的默认行为取舍](INTERACTIVE_CREATION_PLAN.md#prearranged)。无结束信号时允许作者继续，未明确收尾的单页可能多一轮正常回复。保留现有显式结束和续作能力。方案评审不授权改动产品、重发旧请求或发行。
+用户已同意[普通写入的默认行为](INTERACTIVE_CREATION_PLAN.md#prearranged)。无结束信号时允许作者继续，未明确收尾的单页可能多一轮正常回复。保留显式结束和专用单件交稿。接稿后自动运行、观察和按选择交件，不能凭文字、文件顺序或计时推断创作意图。
 
 2026-12-27 [桌面体验专项](benchmarks/ux-release-1227.md)已并入主线。保留[第 13 版试用入口](file:///D:/果铃工作台/output/ux-release-1227/启动果铃工作台.cmd)和[操作图解](file:///D:/果铃工作台/output/ux-release-1227/试用图解.html)。此次合并不启动其他开发或发行。
 
-2026-12-27 [长程开发](INTERACTIVE_CREATION_LONG_RUN.md)已结束，保留[已验动作、候选打包和同题对照](benchmarks/interactive-longrun-1227.md)。当前入口为[本机 Windows x64 便携版](file:///D:/果铃工作台/output/longrun-1227/candidate-2/guoling-workbench-portable-0.0.1.exe)。本轮未发布或替换日常安装。
+2026-12-27 [此前长程开发](INTERACTIVE_CREATION_LONG_RUN.md)已结束，保留[当时的动作、候选打包和同题对照](benchmarks/interactive-longrun-1227.md)。本轮未发布或替换日常安装。
 
 前六批入口和证据保留。第三批《南栀窑·釉色试片架》和第五批《拾味冰铺》的中断请求及依赖不重放，已停止的《萤火晚安》不续跑。此次《潮池观察窗》和《露珠剧场》均已结，不重发。
 
@@ -28,6 +28,7 @@
 
 | 要核对的判断 | 证据 |
 |---|---|
+| 多文件首创、同稿交件和实际收益 | [联审后第一层](benchmarks/prearranged-1227.md#first) · [同档盲评](benchmarks/prearranged-1227.md#pair) · [成品验收](benchmarks/prearranged-1227.md#rc) |
 | 普通聊天实际走了哪条路 | [旧版 579 次请求](benchmarks/creation-live01-1226.md) · [首次入口调整](benchmarks/creation-default-1226.md) |
 | 返修后是否仍节省用量和时间 | [预编排与内外部对照](benchmarks/creation-prearranged-1226.md) · [同稿跟进](benchmarks/creation-handoff-1226.md) |
 | 观察、定位和手改能否一起用 | [集成实测](benchmarks/creation-integration-1226.md) · [编辑回归](EDITING_REGRESSION.md) |
@@ -40,10 +41,10 @@
 <a id="launch"></a>
 ## 新窗口启动提示词
 
-[本次长程开发启动词](INTERACTIVE_CREATION_LONG_RUN.md#start)留档，既有委托已完成。当前保持暂停。
+[原长程开发启动词](INTERACTIVE_CREATION_LONG_RUN.md#start)仅留档。已结委托不重发，未知结果不重放。
 
 其他具体委托可复用下面的交接说明。
 
 ```text
-请在 D:\果铃工作台 按 AGENTS.md 和 DEVELOPMENT.md 接手。先看 docs/development-plan/CURRENT_STATUS.md 的接手现场与已结请求，按需看 benchmarks/interactive-longrun-1227.md。以本次具体委托和实际当前稿为准，保留手改。沿用账号、费用和发布边界，已结请求不重发，未知副作用不重放。
+请在 D:\果铃工作台 按 AGENTS.md 和 DEVELOPMENT.md 接手。先看 docs/development-plan/CURRENT_STATUS.md 的接手现场与已结请求，按需看 docs/development-plan/benchmarks/prearranged-1227.md。以本次具体委托和实际当前稿为准，保留手改。沿用账号、费用和发布边界，已结请求不重发，未知副作用不重放。
 ```

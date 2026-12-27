@@ -1,6 +1,6 @@
 # 果铃工作台长程开发计划 · 以可发布为目标
 
-2026-12-27 的[长程委托](#start)已结束，保留[成品验收与对照](benchmarks/interactive-longrun-1227.md)，未对外发布。**复核后，复杂首创只能确认局部预编排。** 下次获准开发从[联审后的任务包](INTERACTIVE_CREATION_PLAN.md#work)接续，旧排期、检查点与启动词不触发开工或发行。
+2026-12-27 的[长程委托](#start)已结束，保留[当时的成品验收与对照](benchmarks/interactive-longrun-1227.md)，未对外发布。复核发现复杂首创仅部分预编排。后续获准实施[联审任务包](INTERACTIVE_CREATION_PLAN.md#work)，详见[新候选与实测](benchmarks/prearranged-1227.md)。旧排期、检查点与启动词不触发开工或发行。
 
 [开发原则](../../DEVELOPMENT.md) · [当前现场](CURRENT_STATUS.md#接手现场) · [产品承诺](ai-native/README.md#product-outcomes) · [核心用户动作](INTERACTIVE_CREATION_PLAN.md#usable) · [操作与恢复](WORKING_PROTOCOL.md)
 

@@ -4,13 +4,15 @@
 
 ## 接手现场
 
-**复杂首创只确认局部预编排，第一层独立性尚未通过验收。** 以桌面体验专项合并版 `f2667ddc7` 为基线，[Antigravity 与 Codex 联审](INTERACTIVE_CREATION_PLAN.md#joint-review)通过了[方案及任务包](INTERACTIVE_CREATION_PLAN.md#work)。尚未实施或重新打包，开发保持暂停。
+**[联审任务包](INTERACTIVE_CREATION_PLAN.md#work)已实施，产品源 `61ce8a98a454`。** [Windows x64 本地便携版](file:///D:/果铃工作台/output/prearranged-1227/rc/candidate-61ce8a98a454/guoling-workbench-portable-0.0.1.exe) · [逐层实操与交付判断](benchmarks/prearranged-1227.md) · [同模型同档等质对照](benchmarks/prearranged-1227.md#pair)。仅供本地验收，未签名、未对外发布或替换日常安装。
 
-已复现[普通导出结算随聊天措辞变化](INTERACTIVE_CREATION_PLAN.md#baseline)。多文件装配只在部分批次自动取状态，后续实操与交付仍主要由作者组织。沿用[第 13 版专项实操](benchmarks/ux-release-1227.md)中未受影响的证据，固定回复不能代替真实创作验证。
+普通写稿没有明确结束信号时允许继续。果铃按实际依赖接稿、自动观察更新、保留未存手改，按作者已有选择保存、导出与回看。拒写和换名看实际版本与绑定。工具、玩法、分工、检查和结束时点由作者决定。第一层实测与领域动作通过，未新增细分包。区分固定响应验证的机制、真实作者的选择和交付件能否操作。
 
-[Windows x64 本地候选 2](file:///D:/果铃工作台/output/longrun-1227/candidate-2/guoling-workbench-portable-0.0.1.exe)保留已验证的用户动作，尚未对外发布。版本 0.0.1，产品源 `a6a4a3271be0`。普通材料首创、未存稿接力、冷开再改、GLX 接手与独立离线交付均有[逐层实操和当时的发布判断](benchmarks/interactive-longrun-1227.md)。含外置媒体的 GLX 网页请带完整媒体目录或交付 ZIP。未测实体手机。
+两道 Astra High 新题均首版等质。上一构建《留一格给灯塔》创作用时和含缓存估算成本基本持平。最终构建《泥岩侦探社》创作用时多 6.48%，估算成本少 11.41%。没有证据表明复杂首创已稳定提速。最终包用真实 ACP 订阅完成《山坡巡灯站》，内置连接在全新隔离目录需重新登录，成品内置会话用固定回复验证。预览卡仍可能把独立页的版本显示得像原稿，详见[验收范围和保留问题](benchmarks/prearranged-1227.md#rc)。已结束的创作、续改及对照均不重发。
 
-本次首创、停止、续改与对照均已结。Astra High《露珠剧场》两组同等达标，果铃作者耗时多 6.4%，含准备及独验的有效工作时间多 10.3%，同费率估算积分少 6.4%。本轮已收口，不自动续发或发行。
+此前长程开发的[候选 2](file:///D:/果铃工作台/output/longrun-1227/candidate-2/guoling-workbench-portable-0.0.1.exe)及[当时的发布判断](benchmarks/interactive-longrun-1227.md)保留备查。含外置媒体的 GLX 网页请带完整媒体目录或交付 ZIP。未测实体手机。
+
+此前 Astra High《露珠剧场》两组同等达标，果铃作者耗时多 6.4%，含准备及独验的有效工作时间多 10.3%，同费率估算积分少 6.4%。原委托已结，不自动续发或发行。
 
 ### 前批记录
 
