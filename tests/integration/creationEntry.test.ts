@@ -132,6 +132,69 @@ it('returns to direct submission after looking up a project file while keeping c
   expect(await readFile(join(workspaceRoot, 'report.html'), 'utf8')).toBe(content)
 })
 
+it('reveals the requested full page operation while keeping the ordinary submission compact', async () => {
+  const { send, requests } = await creationWorkspace(turn => turn === 1
+    ? { name: 'tools.load', input: { names: ['html.create'] } } : '已查看。', undefined, true, preview)
+  const end = await send('先看一下能不能做图和交互。')
+  expect(end.status).toBe('completed')
+  const pages = requests.map(turn => turn.tools?.filter(tool => tool.name === 'html.create'))
+  expect(pages[0]?.[0]?.inputSchema.properties).not.toHaveProperty('steps')
+  expect(pages[1]).toHaveLength(1)
+  expect(pages[1]?.[0]?.inputSchema.properties).toHaveProperty('steps')
+  expect(requests[1]?.tools).toHaveLength(3)
+})
+
+it('loads named operations after workflow discovery and keeps the selected check through project reads', async () => {
+  const allowed = ['file.patch', 'view.check', 'document.export']
+  const unavailable = ['local.run', 'compute.run']
+  const content = '<!doctype html><title>收获</title><p>蓝色 14</p>'
+  const calls = [
+    { name: 'tools.load', input: {} }, { name: 'file.list', input: {} }, loadWorkflow,
+    { name: 'tools.load', input: { names: [...allowed, ...unavailable] } },
+    { name: 'file.read', input: { path: 'colors.md' } },
+    { name: 'tools.load', input: { names: ['view.check'] } },
+    { name: 'file.grep', input: { path: 'colors.md', query: '蓝色' } },
+    loadWorkflow, { name: 'html.create', input: { path: 'report.html', content } },
+  ]
+  const { workspaceRoot, requests, send } = await creationWorkspace(turn => calls[turn - 1] ?? '收到。',
+    undefined, true, preview, true)
+  await writeFile(join(workspaceRoot, 'instructions.txt'), '按原配色记录')
+  await writeFile(join(workspaceRoot, 'counts.csv'), '数量\n14')
+  await writeFile(join(workspaceRoot, 'colors.md'), '蓝色')
+  const end = await send('参考目录中原有的配色和固定材料，做一张记录页。', ['instructions.txt', 'counts.csv'])
+  const author = end.tools.filter(t => !t.origin)
+  expect(author.filter(t => t.result?.kind === 'error')).toEqual([])
+  expect(author.map(t => t.call.name)).toEqual(calls.map(t => t.name))
+  expect(end.status, JSON.stringify(end.failure)).toBe('completed')
+  expect(requests).toHaveLength(calls.length)
+  const menus = requests.map(request => request.tools?.map(t => t.name) ?? [])
+  expect(menus[1]).toEqual(expect.arrayContaining([...allowed, 'ask_user']))
+  expect(menus[2]).not.toContain('ask_user')
+  for (const i of [3, 8]) {
+    const plan = requests[i].tools?.find(t => t.name === 'workflow')
+    expect(JSON.stringify(plan?.inputSchema)).toContain('"plan"')
+    expect(menus[i]).toEqual(expect.arrayContaining(['html.create', 'file.write', 'tools.load']))
+  }
+  const discovery = requests[3].tools?.find(t => t.name === 'tools.load')?.inputSchema.properties as
+    { names: { items: { enum?: string[] } } }
+  expect(discovery).toHaveProperty('names.items')
+  if (discovery.names.items.enum) expect(discovery.names.items.enum).toEqual(expect.arrayContaining(allowed))
+  expect(author[3].result).toMatchObject({ kind: 'read', data: { loaded: expect.arrayContaining(allowed) } })
+  expect(author[5].result).toMatchObject({ kind: 'read', data: { loaded: ['view.check'] } })
+  expect(menus[4]).toEqual(expect.arrayContaining(allowed))
+  expect(menus[4]).not.toContain('ask_user')
+  for (const i of [5, 7]) {
+    expect(menus[i]).toEqual(expect.arrayContaining(['view.check', 'file.read', 'file.grep', 'html.create', 'file.write']))
+    expect(menus[i]).not.toContain('workflow')
+    expect(menus[i]).not.toContain('ask_user')
+  }
+  for (const name of unavailable) {
+    expect(menus.flat()).not.toContain(name)
+    expect(author[3].result).not.toMatchObject({ data: { loaded: expect.arrayContaining([name]) } })
+  }
+  expect(await readFile(join(workspaceRoot, 'report.html'), 'utf8')).toBe(content)
+})
+
 it('passes original text attachments by admitted identity even without a workspace path', async () => {
   const { workspaceRoot, send, materials, requests } = await creationWorkspace(turn => {
     if (turn === 1) return loadWorkflow

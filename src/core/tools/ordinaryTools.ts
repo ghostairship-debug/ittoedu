@@ -83,7 +83,7 @@ export const standaloneHtmlExport: ModelToolDefinition = {
 export function withInteractiveCreation(tool: ModelToolDefinition): ModelToolDefinition {
   if (tool.name !== 'view.check') return tool
   return { ...tool, description: tool.description +
-    ' 连续点击或输入默认 final，保留每步画面用 all。末步 frames 可给松开后观察时长 durationMs 和裁剪 clip，取前中后画面。迟到反馈用 view.observe 补看，无需重复输入。',
+    ' 多步默认留末图和手势关键帧，逐步留图用 all。末步 frames 可给松开后观察时长 durationMs、裁剪 clip，取前中后画面。迟到反馈用 view.observe 补看，无需重复输入。',
     inputSchema: fields({ ...tool.inputSchema.properties as ModelJsonObject,
       detail: choice('state', 'final', 'all'), frames: viewActionFrames }, 'steps') }
 }

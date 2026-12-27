@@ -48,14 +48,16 @@ export const targetRead = agentFileSchemas['file.read'].pick({ offset: true, cur
 export const targetGrep = agentFileSchemas['file.grep'].pick({ query: true, limit: true, view: true })
   .extend({ target, offset: z.number().int().nonnegative().optional() })
 
-/** Only the ordinary conversation selects a lighter default. Other clients,
- * explicit playback and gestures keep the original frame sequence. */
+/** Keep the last picture and every continuous gesture. Explicit playback
+ * and callers outside ordinary conversation keep the full frame sequence. */
 export function ordinaryCheckInput(input: unknown) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return input
   const { detail, ...rest } = input as Record<string, unknown>
   if (detail === 'all') return rest
-  if (detail === undefined && !rest.frames && Array.isArray(rest.steps) && rest.steps.length > 1
-    && rest.steps.every(step => step?.action === 'click' || step?.action === 'input')) return { ...rest, detail: 'final' }
+  if (detail === undefined && !rest.frames && Array.isArray(rest.steps) && rest.steps.length > 1) {
+    const motion = rest.steps.some(step => step?.action === 'drag' || step?.action === 'holdKey')
+    return { ...rest, detail: motion ? 'auto' : 'final' }
+  }
   return input
 }
 

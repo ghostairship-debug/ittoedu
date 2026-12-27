@@ -42,12 +42,15 @@ it('uses only the last picture while checking every intermediate reading, includ
     data: { check: { status: 'passed', appliedSteps: [0, 1, 2], matchedSteps: [1, 2], observationStep: 2 } } })
 })
 
-it('uses the final image for ordinary clicks and inputs while keeping requested frames and motion', () => {
+it('uses the final image for ordinary clicks and inputs while keeping requested frames and motion', async () => {
   const clicks = { steps: [{ action: 'click' }, { action: 'input' }] }
   expect(ordinaryCheckInput(clicks)).toEqual({ ...clicks, detail: 'final' })
   expect(ordinaryCheckInput({ ...clicks, detail: 'all' })).toEqual(clicks)
   expect(ordinaryCheckInput({ ...clicks, detail: 'state' })).toMatchObject({ detail: 'state' })
-  expect(ordinaryCheckInput({ steps })).toEqual({ steps })
+  const mixed = await run(ordinaryCheckInput({ steps }) as object)
+  expect(mixed.captures).toEqual([1, 3])
+  expect(mixed.calls[0]).toMatchObject({ gesture: { action: 'drag', pointer: 'touch' } })
+  expect(mixed.result).toMatchObject({ data: { check: { status: 'passed', appliedSteps: [0, 1, 2], matchedSteps: [1, 2] } } })
 })
 
 it('preserves full visual checks, state-only checks and explicitly timed end frames', async () => {

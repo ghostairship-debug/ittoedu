@@ -20,8 +20,8 @@ export const pageCreation = 'html.create'
 const finish = { type: 'boolean' }
 const continueHint = '默认结束，可用 note 留说明。要查看实测结果或继续操作，填 finish=false。'
 export const generalEntry: ModelToolDefinition = {
-  name: 'tools.load', description: '需要其他操作时，加载本次授权的通用工具（文件、搜索、计算、图片等）。',
-  inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  name: 'tools.load', description: '仅缺操作时按 names 选取已授权工具，或用 {} 展开目录。',
+  inputSchema: { type: 'object', properties: { names: { type: 'array', items: { type: 'string' } } }, additionalProperties: false },
 }
 
 const pagePath = z.string().regex(/\.html?$/i)

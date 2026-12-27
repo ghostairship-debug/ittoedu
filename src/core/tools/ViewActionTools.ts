@@ -27,7 +27,7 @@ const expected = z.union([...pageExpectations, z.strictObject({ locationId: labe
 const actionFields = { handle, detail, expect: expected.optional(), frames: viewActionFramesSchema.optional() }
 const stepFields = { target: stepTarget, expect: expected.optional() }
 const checkFields = {
-  detail: z.enum(['state', 'final']).optional(),
+  detail: z.enum(['state', 'final', 'auto']).optional(),
   frames: actionFields.frames,
   viewport: observationViewportSchema.optional(),
   purpose: z.enum(['required', 'diagnostic']).optional(),
@@ -310,7 +310,7 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
   currentHtmlScope?: (path?: string) => Promise<boolean>,
   reveal?: (input: HtmlActionRevealInput) => Promise<ToolResult | undefined>): Promise<ToolResult> {
   const { steps, frames, detail, ...target } = input
-  // The batch alone owns 'final'. Every earlier observation still resolves
+  // The batch alone owns the capture mode. Every observation still resolves
   // targets, checks version and expectations, and records the actual input.
   const intermediate = detail ? { detail: 'state' as const } : {}
   const check: ViewCheckReceipt = { status: 'unverified', steps: [] }
@@ -401,7 +401,8 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
     const { target: _target, expect, ...action } = step
     const gesture = action.action === 'holdKey' || action.action === 'drag' ? action : undefined
     const last = index === steps.length - 1
-    const capture = last && frames ? { frames } : last && detail === 'final' ? {} : intermediate
+    const picture = last && detail === 'final' || detail === 'auto' && (last || gesture)
+    const capture = last && frames ? { frames } : picture ? {} : intermediate
     const result = await act(index, tool, { handle, ...capture,
       ...(expect && { expect }), ...(gesture && { gesture }),
       ...(step.action === 'input' ? { value: step.value } : {}) })

@@ -47,16 +47,14 @@ type Entry = Pick<Awaited<ReturnType<typeof prepareOrdinaryContext>>,
 // A compact files action and the optional full plan share a single workflow
 // registration. Expanding other authorized tools must not disable either.
 export const planDiscovery: ModelToolDefinition = {
-  name: generalEntry.name, description: '当前工具可直接使用。仅缺少所需操作时用 {} 展开其他授权工具；完整编排用 names:["workflow"]。',
-  inputSchema: { type: 'object', properties: { names: { type: 'array', items: { type: 'string', enum: ['workflow'] } } },
-    additionalProperties: false },
+  ...generalEntry, description: generalEntry.description + '完整编排可用 names:["workflow"]。',
 }
 
 export function checkDiscovery(input: unknown, definition: ModelToolDefinition) {
   const fields = definition.inputSchema.properties
   if (!input || typeof input !== 'object' || Array.isArray(input)
     || Object.keys(input).some(key => key !== 'names' || !fields || typeof fields !== 'object' || !Object.hasOwn(fields, key))
-    || 'names' in input && (!Array.isArray(input.names) || input.names.some(name => name !== planStartTool.name)))
+    || 'names' in input && (!Array.isArray(input.names) || input.names.some(name => typeof name !== 'string' || !name.trim())))
     throw new Error('请按当前 tools.load 提供的参数展开工具。')
 }
 
@@ -64,20 +62,23 @@ type OrdinaryMenu = {
   tools: ModelToolDefinition[]; entryMenu?: ModelToolDefinition[]; planLoaded?: boolean
 }
 
-function wantsPlan(input: unknown) {
-  return !!input && typeof input === 'object' && 'names' in input && Array.isArray(input.names) && input.names.includes(planStartTool.name)
+function discoveryNames(input: unknown): string[] {
+  return input && typeof input === 'object' && 'names' in input && Array.isArray(input.names) ? input.names : []
 }
 
 export function loadOrdinaryTools(active: OrdinaryMenu, input: unknown) {
   const creation = active.entryMenu?.some(t => t.name === directPageEntry.name) ? active.entryMenu : undefined
-  if (active.tools.includes(planDiscovery) && wantsPlan(input)) {
+  const names = discoveryNames(input)
+  if (active.tools.includes(planDiscovery) && names.includes(planStartTool.name)) {
     const previous = active.tools.find(t => t.name === planStartTool.name)
     const workflow = withCreationEntry(planStartTool, previous)
     active.tools = [...active.tools.filter(t => t !== planDiscovery && t !== previous), workflow]
     active.planLoaded = true
-    const direct = creation?.filter(t => t.name !== workflow.name && t.name !== generalEntry.name) ?? []
-    active.entryMenu = [...direct, workflow, generalEntry]
-    return [workflow.name]
+  }
+  if (names.length) {
+    const selected = active.tools.filter(t => t.name !== generalEntry.name && names.includes(t.name))
+    if (!creation && selected.length) active.entryMenu = [...selected, generalEntry]
+    return selected.map(t => t.name)
   }
   if (!creation) active.entryMenu = undefined
   return active.tools.map(t => t.name)
@@ -92,21 +93,32 @@ export function ordinaryCreationMenu({ entryMenu, tools, record }: OrdinaryMenu 
   const actions = record.tools.filter(t => !t.origin && !t.notInvokedReason)
   const last = actions.at(-1)
   if (!last) return entryMenu
-  if (actions.some(t => t.requestId === last.requestId && t.call.name === generalEntry.name
-    && t.result?.kind === 'read' && !wantsPlan(t.call.input))) return tools
+  const discoveries = actions.filter(t => t.call.name === generalEntry.name && t.result?.kind === 'read')
+  if (discoveries.some(t => t.requestId === last.requestId && !discoveryNames(t.call.input).length)) return tools
   const used = new Set(actions.map(t => t.call.name))
+  // Explicitly named actions stay available across intervening reads. An
+  // inspected but unused plan must not follow every subsequent submission.
+  const selection = discoveries.findLast(t => discoveryNames(t.call.input).length)
+  const picked = discoveryNames(selection?.call.input)
+  const plan = tools.find(t => t.name === planStartTool.name)
+  if (plan && (used.has(plan.name) || selection && picked.includes(plan.name)
+    && !actions.slice(actions.indexOf(selection) + 1).some(t => savedFilePath(t)))) {
+    entryMenu = [...entryMenu.filter(t => t.name !== plan.name && t.name !== generalEntry.name), plan, generalEntry]
+  }
+  const page = picked.includes(directPageEntry.name) && tools.find(t => t.name === directPageEntry.name)
+  if (page) entryMenu = entryMenu.map(t => t.name === page.name ? page : t)
   const lookup = ['file.list', 'file.read', 'file.grep']
   const browsing = lookup.some(name => used.has(name)) || used.has('compute.run') || used.has('local.run')
   const editing = used.has('file.patch') || used.has('file.save')
     || actions.some(t => (t.call.name === 'file.read' || t.call.name === 'file.grep') && t.result?.kind === 'read' || savedFilePath(t))
   const inspecting = used.has('view.check') || used.has('view.observe')
   const more = tools.filter(t => !entryMenu.some(item => item.name === t.name) && t.name !== planStartTool.name
-    && (used.has(t.name) || browsing && lookup.includes(t.name)
+    && (used.has(t.name) || picked.includes(t.name) || browsing && lookup.includes(t.name)
       || editing && (t.name === 'file.patch' || t.name === 'file.save')
       || inspecting && t.name.startsWith('view.')))
   if (!hasPage) return [...entryMenu, ...more]
   return [...tools.filter(t => t.name.startsWith('file.') || t.name.startsWith('view.')
-    || t.name === 'document.export' || more.includes(t)),
+    || t.name === 'document.export' || t === page || more.includes(t)),
     ...entryMenu.filter(t => t.name === planStartTool.name || t.name === generalEntry.name)]
 }
 
@@ -216,8 +228,8 @@ export async function prepareOrdinaryEntry(context: Entry) {
     // The author's brief, not the presence of siblings, determines whether
     // the project needs reading. A known path can be read directly.
     const discover = { ...expand, description: (supplied ? '固定材料已提供全文。' : '')
-      + '按用户要求选入口，需要原工程时再读。新建可直接交稿，仅缺所需操作时用 {} 展开。'
-      + optional }
+      + '按用户要求选入口，需要原工程时再读。' + generalEntry.description
+      + (plans ? '可选独立作者用 workflow。' : '') }
     entryMenu = [directPageEntry, ...available.filter(t => t.name === 'file.write'
       || context.revisionTarget && (t.name === 'file.patch' || t.name === 'file.save')),
       ...method ? [method] : [],
@@ -233,6 +245,8 @@ export async function prepareOrdinaryEntry(context: Entry) {
     entryMenu = [...direct, ...single ? [single] : [], ...offered ? [offered] : [], discover]
   }
   const guidance = automatic[0]
+  if (page && supplied && guidance?.role === 'system' && typeof guidance.content === 'string')
+    guidance.content += '\n原件可直接交稿。单页用 html.create，分件用 file.write，可同批或分批交。宿主按实际引用装配、试运行，交稿可附另存、检查和说明。当前材料已全文在场，按委托需要再查其他内容。'
   if (pinned.some(file => /\.csv$/i.test(file)) && context.workspaceTools.some(t => t.name === 'document.export')
     && !textOnly && guidance?.role === 'system' && typeof guidance.content === 'string') {
     guidance.content += "\n工程 ES 模块可用 import rows from './文件.csv'，普通脚本可用 import('./文件.csv').then(({default: rows}) => …)。首行为列名，值为文本，导出内嵌整表。直接交单个 HTML 请自带数据。"
