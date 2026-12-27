@@ -483,9 +483,9 @@ export function webModuleCompilationInput(data: HtmlModuleDocument): {
     if ('childNodes' in node) node.childNodes.forEach(facts)
   }
   facts(parsed)
-  const bindings = htmlModuleImportMapBindings(parsed, target =>
-    localModulePath(target, documentBase ? `${documentBase}/__document.html` : '', true))
-  documents.push({ path: documentPath, keys, bindings })
+  const current = { path: documentPath, keys, bindings: {} }
+  documents.push(current)
+  let mapImporter = documentBase ? `${documentBase}/__document.html` : ''
   const visit = (node: DefaultTreeAdapterTypes.Node): void => {
     if ('tagName' in node && node.tagName === 'iframe') {
       const index = iframeIndex++, srcdoc = node.attrs.find(item => item.name === 'srcdoc')?.value
@@ -499,6 +499,8 @@ export function webModuleCompilationInput(data: HtmlModuleDocument): {
         keys.push(entryKey)
         const base = node.attrs.find(item => item.name === 'data-guoling-module-base')?.value ?? documentBase
         const importer = base ? `${base}/__document.html` : ''
+        // When a page becomes srcdoc, its module tags retain the document directory shared by its import maps.
+        mapImporter ||= importer
         const src = node.attrs.find(item => item.name === 'src')?.value
         if (src !== undefined) {
           const path = localModulePath(src, importer, true)
@@ -515,6 +517,7 @@ export function webModuleCompilationInput(data: HtmlModuleDocument): {
     if ('childNodes' in node) node.childNodes.forEach(visit)
   }
   visit(parsed)
+  current.bindings = htmlModuleImportMapBindings(parsed, target => localModulePath(target, mapImporter, true))
   }
   documentEntries(data.html, '')
   if (!Object.keys(entries).length) return undefined
