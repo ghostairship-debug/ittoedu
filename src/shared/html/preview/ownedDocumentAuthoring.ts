@@ -294,11 +294,7 @@ export function installOwnedDocumentAuthoring(token: string, documentPath: strin
   const multiply = (a: Matrix, b: Matrix): Matrix => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1],
     a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]]
   const point = (m: Matrix, x: number, y: number) => ({ x: m[0] * x + m[2] * y + m[4], y: m[1] * x + m[3] * y + m[5] })
-  const inversePoint = (m: Matrix, x: number, y: number) => {
-    const determinant = m[0] * m[3] - m[1] * m[2]
-    return Math.abs(determinant) < 1e-10 ? undefined : { x: (m[3] * (x - m[4]) - m[2] * (y - m[5])) / determinant,
-      y: (-m[1] * (x - m[4]) + m[0] * (y - m[5])) / determinant }
-  }
+  const { inversePoint } = frameFacts
   // Child coordinates are its viewport CSS pixels. Include border/padding,
   // individual transforms and ancestor zoom before composing the next realm.
   const frameMatrix = (frame: HTMLIFrameElement, child: Child): Matrix | undefined => {

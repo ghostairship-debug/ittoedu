@@ -141,8 +141,18 @@ it('keeps the frame helper portable and includes padding and negative scale in v
     const lab = (window as any).AuthorFacts, frame = document.querySelector('iframe')!
     const factory = new Function(`return (${lab.createAuthoringFrameGeometry.toString()})`)(), facts = factory()
     const matrix = facts.frameMatrix(frame, { width: 200, height: 100 })
-    return { matrix, corner: facts.transformRect({ x: 0, y: 0, width: 200, height: 100 }, matrix) }
+    const child = frame.contentDocument!
+    child.body.innerHTML = '<p style="font:20px monospace">red blue</p>'
+    const text = child.querySelector('p')!.firstChild!, glyph = child.createRange()
+    glyph.setStart(text, 5); glyph.setEnd(text, 6)
+    const box = glyph.getBoundingClientRect()
+    const point = facts.pointInDocument(document, child, 395 - .5 * (box.left + box.width * .2), 105 + .5 * (box.top + box.height / 2))
+    const caret = child.caretPositionFromPoint(point.x, point.y)
+    return { matrix, corner: facts.transformRect({ x: 0, y: 0, width: 200, height: 100 }, matrix),
+      offset: caret?.offsetNode === text ? caret.offset : undefined, padding: facts.pointInDocument(document, child, 397, 125) }
   })
+  expect(result.offset).toBe(5)
+  expect(result.padding).toBeUndefined()
   expect(result.matrix).toEqual([-.5, 0, 0, .5, 395, 105])
   expect(result.corner).toEqual({ x: 295, y: 105, width: 100, height: 50 })
 })

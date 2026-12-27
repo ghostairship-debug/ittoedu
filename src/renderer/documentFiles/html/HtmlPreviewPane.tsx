@@ -19,7 +19,7 @@ import { HtmlLightEditOverlay } from './HtmlLightEditOverlay'
 import { HtmlChangesDialog } from './HtmlChangesDialog'
 import { hasHtmlChanges } from './htmlOriginalChanges'
 import { commitHtmlSource } from './commitHtmlSource'
-import { probeLabel, registerHtmlInspection, resolveHtmlProbe } from './htmlRegionTargets'
+import { htmlViewportPoints, probeLabel, registerHtmlInspection, resolveHtmlProbe } from './htmlRegionTargets'
 import { HtmlElementInspector, prepareHtmlSourceCard } from './HtmlElementInspector'
 import { openTextCard } from '../../workbench/elementCards/ElementTextCards'
 import type { HtmlSourceAddress } from '../../../shared/html/sourceEditCommands'
@@ -457,6 +457,13 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     if (!transform.current || event.pointerId !== transform.current.pointerId) return
     event.preventDefault(); event.stopPropagation()
     await finishTransformAt({ x: event.clientX, y: event.clientY, shift: event.shiftKey, alt: event.altKey }, event.pointerId)
+  }
+  function pickPreview(event: React.MouseEvent<HTMLIFrameElement>) {
+    if (!event.nativeEvent.isTrusted || event.button !== 0 || !active || !editMode || !inspectable || hand || contentEditing) return
+    const [point] = htmlViewportPoints(event.currentTarget, [{ x: event.clientX, y: event.clientY }])
+    if (!point) return
+    event.preventDefault()
+    controller.current?.pickAt(point, event.type === 'dblclick' ? 'edit' : 'select')
   }
   handleGestureRef.current = (gesture, target) => {
     const iframe = frame.current
@@ -1247,6 +1254,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     <div className="html-preview-pane__workspace">
       <div className="html-preview-pane__body document-canvas" {...canvas.viewport}>
         <iframe ref={frame} title="HTML 预览" src={lease.url} sandbox={previewSandbox} referrerPolicy="no-referrer"
+          onPointerDown={pickPreview} onDoubleClick={pickPreview}
           data-authoring-active={editMode || modePending || contentEditing || inspecting || hand || undefined}
           style={{ pointerEvents: hand || modePending || modeIssue || gestureFrame && transform.current?.gesture.mode !== 'drag'
             ? 'none' : undefined, left: canvas.left, top: canvas.top,

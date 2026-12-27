@@ -51,7 +51,7 @@ export function createAuthoringFrameGeometry() {
     }
     return linear
   }
-  const frameMatrix = (frame: HTMLIFrameElement, childSize?: { width: number; height: number }, rect = frame.getBoundingClientRect()): Matrix | undefined => {
+  const frameBox = (frame: HTMLIFrameElement, childSize?: { width: number; height: number }, rect = frame.getBoundingClientRect()) => {
     const view = frame.ownerDocument.defaultView
     if (!view || !rect.width || !rect.height) return
     const css = view.getComputedStyle(frame), number = (value: string) => parseFloat(value) || 0
@@ -72,10 +72,12 @@ export function createAuthoringFrameGeometry() {
     const contentWidth = Math.max(0, width - borderX - paddingX), contentHeight = Math.max(0, height - borderY - paddingY)
     if (!(contentWidth > 0 && contentHeight > 0)) return
     if (childSize && !(childSize.width > 0 && childSize.height > 0)) return
-    return multiply(linear, [childSize ? contentWidth / childSize.width : 1, 0, 0, childSize ? contentHeight / childSize.height : 1,
+    const matrix = multiply(linear, [childSize ? contentWidth / childSize.width : 1, 0, 0, childSize ? contentHeight / childSize.height : 1,
       (MatrixClass ? number(css.borderLeftWidth) : frame.clientLeft) + number(css.paddingLeft),
       (MatrixClass ? number(css.borderTopWidth) : frame.clientTop) + number(css.paddingTop)])
+    return { matrix, contentWidth, contentHeight }
   }
+  const frameMatrix = (...args: Parameters<typeof frameBox>) => frameBox(...args)?.matrix
   const transformTextStyle = (style: Record<string, string | undefined> | undefined, matrix: Matrix) => {
     if (!style) return undefined
     const parts = /^matrix\(([^)]+)\)$/.exec(style.transform ?? '')?.[1]?.split(',').map(Number)
@@ -83,5 +85,23 @@ export function createAuthoringFrameGeometry() {
     const combined = multiply([matrix[0], matrix[1], matrix[2], matrix[3], 0, 0], local)
     return { ...style, transform: `matrix(${combined.join(',')})`, 'transform-origin': '0 0' }
   }
-  return { frameIdentity, frameMatrix, transformTextStyle, multiply, transformRect, viewportLinearMatrix }
+  const inversePoint = (m: Matrix, x: number, y: number) => {
+    const determinant = m[0] * m[3] - m[1] * m[2]
+    return Math.abs(determinant) < 1e-10 ? undefined : { x: (m[3] * (x - m[4]) - m[2] * (y - m[5])) / determinant,
+      y: (-m[1] * (x - m[4]) + m[0] * (y - m[5])) / determinant }
+  }
+  const pointInFrame = (frame: HTMLIFrameElement, x: number, y: number) => {
+    const box = frameBox(frame)
+    if (!box) return
+    const point = inversePoint(box.matrix, x, y)
+    if (point && point.x >= 0 && point.y >= 0 && point.x < box.contentWidth && point.y < box.contentHeight) return point
+  }
+  const pointInDocument = (source: Document, target: Document, x: number, y: number): { x: number; y: number } | undefined => {
+    if (source === target) return { x, y }
+    const frame = target.defaultView?.frameElement
+    if (frame?.localName !== 'iframe') return
+    const parent = pointInDocument(source, frame.ownerDocument, x, y)
+    return parent && pointInFrame(frame as HTMLIFrameElement, parent.x, parent.y)
+  }
+  return { frameIdentity, frameMatrix, inversePoint, pointInFrame, pointInDocument, transformTextStyle, multiply, transformRect, viewportLinearMatrix }
 }

@@ -287,6 +287,10 @@ export class HtmlPreviewController {
     await this.resolve([report])
     return this.selected?.report.handle === report.handle ? this.selected : null
   }
+  pickAt(point: { x: number; y: number }, intent: 'select' | 'edit'): void {
+    if (!this.active || !this.visible || !this.editMode) return
+    this.iframe.contentWindow?.postMessage({ type: 'html-preview.pick', loadId: this.lease.loadId, ...point, intent }, '*')
+  }
   selectSource(domPath: HtmlTargetReport['domPath'], kind: HtmlTargetReport['kind'] | null, expectedText?: string): void {
     if (!this.active || !this.visible) return
     this.iframe.contentWindow?.postMessage({ type: 'html-preview.select-source', loadId: this.lease.loadId, domPath, kind,

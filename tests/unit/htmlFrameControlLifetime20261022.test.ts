@@ -74,6 +74,76 @@ it('draws child outlines locally and only resumes full binding for a source look
   expect(scan).toHaveBeenCalledOnce()
 })
 
+it('picks visible opaque text through the frame transform without replaying an interaction', () => {
+  document.body.innerHTML = '<iframe style="border:0;width:200px;height:100px;padding-right:8px"></iframe>'
+  const frame = document.querySelector('iframe')!, child = frame.contentDocument!, view = child.defaultView as Window & typeof globalThis
+  child.body.innerHTML = '<p style="color:black">A new friend starts</p>'
+  const paragraph = child.querySelector('p')!
+  // Expose the frame to the parent as opaque at half scale. Only the child can hit its text.
+  Object.defineProperties(frame, {
+    contentDocument: { value: null }, clientWidth: { value: 208 }, clientHeight: { value: 100 },
+    getBoundingClientRect: { value: () => new DOMRect(100, 20, 104, 50) },
+  })
+  Object.defineProperties(child, {
+    elementFromPoint: { value: () => paragraph },
+    caretPositionFromPoint: { value: () => ({ offsetNode: paragraph.firstChild, offset: 6 }) },
+  })
+  const makeRange = child.createRange.bind(child)
+  vi.spyOn(child, 'createRange').mockImplementation(() => Object.assign(makeRange(), {
+    getBoundingClientRect: () => new view.DOMRect(10, 10, 120, 24),
+  }))
+  vi.spyOn(view, 'requestAnimationFrame').mockReturnValue(1)
+  const interaction = vi.fn()
+  for (const type of ['pointerdown', 'click', 'dblclick']) view.addEventListener(type, interaction, true)
+  const toChild = vi.spyOn(view, 'postMessage').mockImplementation(() => {})
+  const toParent = vi.spyOn(view.parent, 'postMessage').mockImplementation(() => {})
+  const receive = (data: unknown) => view.dispatchEvent(new view.MessageEvent('message', { source: view.parent, data }))
+  const reply = (data: unknown) => window.dispatchEvent(new MessageEvent('message', { source: view, data }))
+  const parentBridge = installHtmlFrameAuthoring(createDomAuthoring, document)
+  disposers.push(() => parentBridge.dispose())
+  // jsdom has no browser paint stack. Resolve only this exact point to the real text node.
+  const childBridge = installHtmlFrameAuthoring((root, options) => {
+    const owner = createDomAuthoring(root, options)
+    return { ...owner, hit: (x, y) => x === 32 && y === 18 ? owner.describe(paragraph.firstChild!) ?? undefined : undefined }
+  }, child)
+  disposers.push(() => childBridge.dispose())
+  const selected = vi.fn()
+  parentBridge.onTargets(selected)
+  parentBridge.setEditMode(true, true)
+  expect(parentBridge.pickFrameAt?.(frame, 116, 29, 'select')).toBe(false)
+  const hello = toParent.mock.calls.find(call => call[0].type === 'hello')![0]
+  reply(hello)
+  const state = toChild.mock.calls.find(call => call[0].type === 'state')![0]
+  receive(state)
+  toParent.mockClear()
+  expect(parentBridge.pickFrameAt?.(frame, 202, 29, 'select')).toBe(false) // frame padding
+  expect(parentBridge.pickFrameAt?.(frame, 116, 29, 'select')).toBe(true)
+  const pick = toChild.mock.calls.at(-1)![0]
+  expect(pick).toMatchObject({ type: 'pick', token: hello.token, route: state.route, x: 32, y: 18, intent: 'select', pickId: expect.any(Number) })
+  receive({ ...pick, token: 'previous-document' })
+  receive({ ...pick, route: '/another-child' })
+  expect(toParent).not.toHaveBeenCalled()
+  receive(pick)
+  expect(toParent).toHaveBeenCalledOnce()
+  const result = toParent.mock.calls[0]![0]
+  expect(result).toMatchObject({ type: 'targets', pickId: pick.pickId, intent: 'select', targets: [{
+    rawText: 'A new friend starts', selection: { anchor: 6, focus: 6 },
+  }] })
+  reply({ ...result, pickId: pick.pickId - 1 })
+  expect(selected).not.toHaveBeenCalled()
+  reply(result)
+  reply(result)
+  expect(selected).toHaveBeenCalledOnce()
+  expect(selected).toHaveBeenCalledWith(expect.objectContaining({ targets: [
+    expect.objectContaining({ rect: { x: 105, y: 25, width: 60, height: 12 } }),
+  ] }))
+  toParent.mockClear()
+  receive({ ...state, visible: false }); receive(pick)
+  receive({ ...state, editMode: false }); receive(pick)
+  expect(toParent).not.toHaveBeenCalled()
+  expect(interaction).not.toHaveBeenCalled()
+})
+
 it('moves selected child text without rediscovering outlines and still observes real edits and release', async () => {
   document.body.innerHTML = '<iframe></iframe>'
   const child = document.querySelector('iframe')!.contentDocument!, view = child.defaultView as Window & typeof globalThis

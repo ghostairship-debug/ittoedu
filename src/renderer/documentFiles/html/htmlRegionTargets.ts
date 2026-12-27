@@ -31,14 +31,18 @@ export function probeSelector(probe: HtmlElementProbe) {
   return probe.path.map(step => step.name + ':nth-child(' + (step.index + 1) + ')').join(' > ')
 }
 
-export async function inspectHtmlAt(frame: HTMLIFrameElement, points: Point[], ancestors: boolean) {
-  const owner = owners.get(frame)
-  if (!owner) return []
+export function htmlViewportPoints(frame: HTMLIFrameElement, points: Point[]) {
   const box = frame.getBoundingClientRect()
   if (!box.width || !box.height || !frame.clientWidth || !frame.clientHeight) return []
   const sx = frame.offsetWidth / box.width, sy = frame.offsetHeight / box.height
-  const local = points.map(({ x, y }) => ({ x: (x - box.left) * sx - frame.clientLeft, y: (y - box.top) * sy - frame.clientTop }))
+  return points.map(({ x, y }) => ({ x: (x - box.left) * sx - frame.clientLeft, y: (y - box.top) * sy - frame.clientTop }))
     .filter(p => p.x >= 0 && p.y >= 0 && p.x < frame.clientWidth && p.y < frame.clientHeight)
+}
+export async function inspectHtmlAt(frame: HTMLIFrameElement, points: Point[], ancestors: boolean) {
+  const owner = owners.get(frame)
+  if (!owner) return []
+  const local = htmlViewportPoints(frame, points)
+  if (!local.length) return []
   const probes = await owner.broker.inspect(local, ancestors, ancestors)
   if (owners.get(frame) !== owner) return []
   return probes.map(probe => ({ probe, node: resolveHtmlProbe(owner.analysis, probe) }))

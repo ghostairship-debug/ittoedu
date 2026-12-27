@@ -98,7 +98,8 @@ type PlaceImage = { type: 'html-preview.place-image'; loadId: string; patch: Pla
 type DevelopmentStyles = { type: 'html-preview.styles'; loadId: string; styles: { id: string; css: string }[]; inline?: HtmlPreviewStylePatch[]; previewKey?: string }
 type Scroll = { type: 'html-preview.scroll'; loadId: string; x: number; y: number; dx: number; dy: number }
 type WriterCommand = { type: 'html-preview.writer'; loadId: string } & HtmlWriterRequest
-type Command = Init | WriterCommand | Scroll | HtmlAnimationCommand | HtmlPointProbeRequest | Patch | PlaceImage | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource | DevelopmentStyles | InnerAction
+type PickPoint = { type: 'html-preview.pick'; loadId: string; x: number; y: number; intent: 'select' | 'edit' }
+type Command = Init | WriterCommand | Scroll | HtmlAnimationCommand | HtmlPointProbeRequest | Patch | PlaceImage | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource | PickPoint | DevelopmentStyles | InnerAction
 
 interface RuntimeNodeTracking {
   markupOf: ReturnType<typeof inlineMarkupWrites>['lookup']
@@ -910,12 +911,15 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     // same painted target, including decorations with pointer-events:none.
     return isPreviewNode(observed) ? observed : null
   }
-  const targetReportAt = (event: MouseEvent) => tracking.previewRead(() => {
+  type PickLocation = PointerLocation & { type: string }
+  const targetReportAt = (event: PickLocation) => tracking.previewRead(() => {
     const target = pickTarget(event)
     if (isImage(target) || isDrawing(target)) return report(target, true)
     const text = target
     const value = text && report(text, true)
-    const local = text && authoringCaretOffset(text.ownerDocument, text, event.clientX, event.clientY)
+    const source = isNode(event.target) ? event.target.ownerDocument ?? doc : doc
+    const point = text && frameFacts.pointInDocument(source, text.ownerDocument, event.clientX, event.clientY)
+    const local = point && authoringCaretOffset(text!.ownerDocument, text, point.x, point.y)
     const run = text && paragraphTextRun(text)
     // The editor resolves a word boundary to the preceding word. At the
     // beginning of a right-hand fragment the pointer is already in the next.
@@ -968,36 +972,45 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         return markup
       }, paragraphTarget, layers))
   }
-  const onClick = (event: MouseEvent) => {
-    if (turning && event.target === turning && !event.isTrusted) return
-    if (!visible || !loadId || event.button !== 0) return
-    if (!editMode) { previewClick = event.detail === 2 ? event : undefined; return }
-    tracking.previewRead(() => authoring.refresh())
+  // On the first paint Chromium can deliver the press to the iframe element and
+  // the release to the embedded page. Ask its authoring adapter what was hit.
+  const pickAt = (event: PickLocation, native?: MouseEvent) => {
+    const { clientX, clientY } = event, edit = event.type === 'dblclick'
+    if (!edit) tracking.previewRead(() => authoring.refresh())
     const targetReport = targetReportAt(event)
+    const hit = !targetReport && (!native || native.isTrusted) && (event.type === 'pointerdown' || edit)
+      && isNode(event.target) && event.target.ownerDocument === doc && doc.elementFromPoint(clientX, clientY)
+    if (frameBridge.pickFrameAt?.(hit instanceof win.HTMLIFrameElement ? hit : null, clientX, clientY, edit ? 'edit' : 'select')) return
+    if (targetReport) { native?.preventDefault(); native?.stopImmediatePropagation() }
     const element = isNode(event.target) && event.target.nodeType === 1 ? event.target as Element : undefined
     const drawing = targetReport?.kind === 'image' && !targetReport.attributeName
+    if (edit) {
+      if (!targetReport) return
+      selected = targetReport.handle; drawMarkers()
+      if (drawing) {
+        // A double click on a drawing inspects the painted part, not an image URL.
+        selected = null
+        send({ event: 'targets', targets: [], intent: 'select', probes: inspect([{ x: clientX, y: clientY }], true, true) })
+      } else send({ event: 'targets', targets: [targetReport], intent: 'edit' })
+      return
+    }
     const probes = element?.ownerDocument === doc && (drawing || !targetReport || element.closest('button,a[href],[role="button"]'))
       ? inspect([{ x: event.clientX, y: event.clientY }], true) : []
     const generated = probes.some(probe => probe.markup && (probe.receiver || !targetReport))
     selected = targetReport?.handle ?? null
     drawMarkers()
     send({ event: 'targets', targets: targetReport ? [targetReport] : [], intent: 'select', ...(generated || drawing && probes.length ? { probes } : {}) })
-    if (targetReport) { event.preventDefault(); event.stopImmediatePropagation() }
     if (targetReport?.geometry && targetReport.authoring) return targetReport.handle
+  }
+  const onClick = (event: MouseEvent) => {
+    if (turning && event.target === turning && !event.isTrusted) return
+    if (!visible || !loadId || event.button !== 0) return
+    if (!editMode) { previewClick = event.detail === 2 ? event : undefined; return }
+    return pickAt(event, event)
   }
   const onDoubleClick = (event: MouseEvent) => {
     if (!visible || !loadId || !editMode || event.button !== 0) return
-    const targetReport = targetReportAt(event)
-    if (targetReport) {
-      selected = targetReport.handle; drawMarkers()
-      if (targetReport.kind === 'image' && !targetReport.attributeName) {
-        // Inspect the painted part on double-click. Moving the drawing and
-        // editing an inner path need neither an image URL nor a replacement file.
-        selected = null
-        send({ event: 'targets', targets: [], intent: 'select', probes: inspect([{ x: event.clientX, y: event.clientY }], true, true) })
-      } else send({ event: 'targets', targets: [targetReport], intent: 'edit' })
-      event.preventDefault(); event.stopImmediatePropagation()
-    }
+    pickAt(event, event)
   }
   const onPreviewDoubleClick = (event: MouseEvent) => {
     if (!visible || !loadId || editMode || event.button !== 0 || !previewTextGesture(event)
@@ -1397,6 +1410,13 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         }
       })
       event.ports[0]?.postMessage(true)
+      return
+    }
+    if (message.type === 'html-preview.pick' && editMode && visible) {
+      const { x, y, intent } = message
+      if ((intent !== 'select' && intent !== 'edit') || !Number.isFinite(x) || !Number.isFinite(y)) return
+      const target = doc.elementFromPoint(x, y)
+      if (target) pickAt({ target, clientX: x, clientY: y, type: intent === 'edit' ? 'dblclick' : 'pointerdown' })
       return
     }
     if (message.type === 'html-preview.inspect-points' && visible) {
