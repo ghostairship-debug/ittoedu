@@ -382,6 +382,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
     // Enter can arrive from the find field. ProseMirror only scrolls a focused selection.
     view.focus()
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, match.from, match.to)).scrollIntoView())
+    alignPageAfterJump()
   }
   function replaceFound(all: boolean) {
     const view = kernel.current?.view
@@ -545,17 +546,35 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
   const paginated = pageLayout.status === 'paginated' && !!pageLayout.geometry
   const paginationPending = pageLayout.pending || pageLayout.version !== readVersion()
   const currentPage = Math.max(0, Math.min(visiblePage, pageLayout.pages.length - 1))
+  const pageSampleY = (scroll: HTMLElement) => scroll.getBoundingClientRect().top + Math.min(scroll.clientHeight / 3, 100)
+  const pageBounds = (index: number) => paper.current?.querySelector(`[data-word-editing-page="${index + 1}"]`)?.getBoundingClientRect()
+  function alignPageAfterJump() {
+    const scroll = viewport.current, head = kernel.current?.view.state.selection.head
+    if (!paginated || paginationPending || !scroll || head === undefined) return
+    const page = pageLayout.pages.find(value => head >= value.from && head < value.to)
+    const box = page && pageBounds(page.index)
+    if (!box) return
+    // ProseMirror revealed the match, but the page controls can still point
+    // at its neighbour. Move only the near edge past the sampling line.
+    const sample = pageSampleY(scroll)
+    if (box.top > sample) scroll.scrollTop += box.top - sample
+    else if (box.bottom <= sample) scroll.scrollTop -= sample - box.bottom + 1
+  }
+  function navigateHeading(index: number) {
+    kernel.current?.focusParagraph(index)
+    alignPageAfterJump()
+  }
   function navigatePage(index: number) {
-    if (!paginated || paginationPending || !viewport.current || !paper.current) return
-    const target = paper.current.querySelector<HTMLElement>(`[data-word-editing-page="${index + 1}"]`)
+    if (!paginated || paginationPending || !viewport.current) return
+    const target = pageBounds(index)
     if (!target) return
-    viewport.current.scrollTop += target.getBoundingClientRect().top - viewport.current.getBoundingClientRect().top - 12
+    viewport.current.scrollTop += target.top - viewport.current.getBoundingClientRect().top - 12
   }
   useLayoutEffect(() => {
     const scroll = viewport.current, element = paper.current
     if (!scroll || !element || !paginated) return
     const updatePage = () => {
-      const top = scroll.getBoundingClientRect().top + Math.min(scroll.clientHeight / 3, 100)
+      const top = pageSampleY(scroll)
       const pages = [...element.querySelectorAll<HTMLElement>('[data-word-editing-page]')]
       const index = pages.findIndex(page => page.getBoundingClientRect().bottom > top)
       setVisiblePage(index < 0 ? Math.max(0, pages.length - 1) : index)
@@ -668,7 +687,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
         { label: '视图', toolbarLabel: 'Word 视图', content: <>
           <RibbonGroup label="导航">
             <RibbonButton icon={PanelLeft} label="切换大纲" caption="大纲" aria-pressed={outlineOpen} onClick={() => setOutlineOpen(value => !value)} />
-            <select aria-label="标题导航" value="" onChange={event => { if (event.target.value) kernel.current?.focusParagraph(Number(event.target.value)) }}>
+            <select aria-label="标题导航" value="" onChange={event => { if (event.target.value) navigateHeading(Number(event.target.value)) }}>
               <option value="">跳转到标题或分页段落</option>
               {headings.map(item => <option key={item.index} value={item.index}>第 {item.index + 1} 段 · {item.text.slice(0, 40) || '空段落'}</option>)}
             </select>
@@ -694,7 +713,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
     {changedOutside && <DismissibleError className="office-leaf-message" message="文件已被其他操作更新。当前输入已保留，保存时将检查原版本，避免覆盖新内容。" />}
     <DismissibleError className="office-leaf-message" message={error} onDismiss={() => setError(null)} />
     <div className="office-word-workspace">
-    {outlineOpen && <WordDocumentOutline entries={outline} sections={inspection?.sections ?? []} paragraph={selection?.index} onNavigate={index => kernel.current?.focusParagraph(index)} onSection={(section, paragraph) => { setPageSectionIndex(section); kernel.current?.focusParagraph(paragraph) }} onClose={() => setOutlineOpen(false)} />}
+    {outlineOpen && <WordDocumentOutline entries={outline} sections={inspection?.sections ?? []} paragraph={selection?.index} onNavigate={navigateHeading} onSection={(section, paragraph) => { setPageSectionIndex(section); navigateHeading(paragraph) }} onClose={() => setOutlineOpen(false)} />}
     <div ref={viewport} className="office-leaf-scroll" {...pagePan}>
       <p className="office-leaf-hint" title="拖动页边空白，或按住鼠标中键拖动画面">{paginated ? '按完整段落与表格分页编辑 · 原件排版与实际页码可查看版式预览' : '连续正文编辑 · 原件分栏、分页与页码设置保留'}</p>
       <div className="office-word-pagination-canvas" style={{ zoom: (zoom === 'fit' ? fitZoom : zoom) / 100, width: `${page?.width || 210}mm` }}>

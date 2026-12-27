@@ -90,6 +90,41 @@ describe('Word outline navigation and caret break controls', () => {
     expect(paragraphs[0].node.textContent).toBe('首个自定义标题（补访）')
   })
 
+  it('uses the destination page for outline and search jumps, then follows manual scrolling again', () => {
+    const getKernel = captureKernel()
+    const { container } = render(<DocxFileEditor snapshot={fixture()} name="outline.docx" onEdit={vi.fn()} onUndo={vi.fn()} onRedo={vi.fn()} />)
+    const { view } = getKernel(), pagination = vi.mocked(wordKernel.createWordEditor).mock.calls[0][2].pagination!
+    const viewport = container.querySelector<HTMLElement>('.office-leaf-scroll')!
+    Object.defineProperty(viewport, 'clientHeight', { value: 500 })
+    const pages = wordParagraphs(view.state.doc).map(({ from, to }, index) => ({ index, from: from - 1, to: to + 1, top: 800 * index }))
+    act(() => pagination.changed({ version: pagination.read().version, status: 'paginated', pages, spaces: [],
+      geometry: { width: 500, height: 780, gap: 20, top: 20, bottom: 20, left: 20, right: 20, contentWidth: 460, contentHeight: 740 } }))
+    for (const page of pages) {
+      const shell = container.querySelector<HTMLElement>(`[data-word-editing-page="${page.index + 1}"]`)!
+      shell.getBoundingClientRect = () => new DOMRect(0, page.top - viewport.scrollTop, 500, 780)
+    }
+    const checkPage = (page: number) => { fireEvent.scroll(viewport); expect(screen.getByLabelText('转到编辑页')).toHaveValue(page) }
+    viewport.scrollTop = 1350
+    checkPage(2)
+    fireEvent.click(screen.getByRole('button', { name: '定位标题：深层标题' }))
+    checkPage(3)
+    fireEvent.click(screen.getByRole('button', { name: '上一编辑页' }))
+    checkPage(2)
+    fireEvent.click(screen.getByRole('button', { name: '查找替换' }))
+    const find = screen.getByLabelText('查找文字')
+    find.focus()
+    fireEvent.change(find, { target: { value: '标题' } })
+    viewport.scrollTop = 1350
+    fireEvent.keyDown(find, { key: 'Enter' })
+    checkPage(3)
+    viewport.scrollTop = 750
+    checkPage(2)
+    // A backwards hit at the foot of page one must not snap back to its top.
+    fireEvent.keyDown(view.dom, { key: 'F3', shiftKey: true })
+    checkPage(1)
+    expect(viewport.scrollTop).toBeGreaterThan(600)
+  })
+
   it('uses the original paragraph index for navigation and publishes an exact caret page-break request', async () => {
     const getKernel = captureKernel(), original = fixture(), onEdit = vi.fn(async () => original)
     render(<DocxFileEditor snapshot={original} name="outline.docx" onEdit={onEdit} onUndo={vi.fn()} onRedo={vi.fn()} />)
