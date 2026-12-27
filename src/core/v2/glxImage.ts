@@ -63,20 +63,24 @@ export function prepareGlxImage(
   const path = 'files/' + id + '.' + extension
   if (Object.hasOwn(data.files, path)) throw new Error('工程中的图片原件已存在')
   const { blocks, states } = data.canvas
+  const filename = target.change?.kind === 'replace' && target.change.filename.split(/[\\/]/).pop()
+  const name = filename && validName.safeParse(filename).success ? filename : undefined
   if (target.blockId !== undefined) {
     if (target.frame || target.point) throw new Error('替换图片不接受插入位置与尺寸')
     const block = editableImage(data, page.id, target.blockId)
     const placements = target.replaceShared
       ? blocks.filter(item => item.path === block.path && !item.locked) : [block]
-    for (const placement of placements) placement.path = path
+    for (const placement of placements) {
+      placement.path = path
+      if (name && placement.name === undefined) placement.name = name
+    }
   } else {
     if (target.replaceShared) throw new Error('请先指定要替换的图片')
     const onPage = blocksForPage(data, page.id)
     const { x, y, width, height } = target.frame ?? suggestedImageFrame(page, image, target.point, target.autoPlace ? onPage : undefined)
     const z = onPage.reduce((max, block) => Math.max(max, block.frame.z), 0) + 1
-    const name = target.change?.kind === 'replace' && target.change.filename.split(/[\\/]/).pop()
     blocks.push({ id, pageId: page.id, path, shared: true, frame: { x, y, w: width, h: height, z },
-      ...(name && validName.safeParse(name).success && { name }) })
+      ...(name && { name }) })
     const shown = states.find(state => state.pageId === page.id && (target.stateId ? state.id === target.stateId : state.initial))
     if (target.stateId && !shown) throw new Error('当前画面已改变，请重新放置图片')
     shown?.visibleBlockIds?.push(id)
