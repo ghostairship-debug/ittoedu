@@ -4,7 +4,9 @@
 
 ## 接手现场
 
-**[Windows x64 本地候选 2](file:///D:/果铃工作台/output/longrun-1227/candidate-2/guoling-workbench-portable-0.0.1.exe)通过本轮核心验收，尚未对外发布。** 版本 0.0.1，产品源 `a6a4a3271be0`。普通材料首创、未存稿接力、冷开再改、GLX 接手与独立离线交付均有[逐层实操和发布判断](benchmarks/interactive-longrun-1227.md)。含外置媒体的 GLX 网页请带完整媒体目录或交付 ZIP。未测实体手机。
+**复杂首创只确认局部预编排，第一层独立性尚未通过验收。** 多文件装配后软件自动读取页面状态，后续实操与交付仍主要由作者逐项组织。已收敛[职责与独立验收](INTERACTIVE_CREATION_PLAN.md#prearranged)，尚未实施。开发保持暂停。
+
+[Windows x64 本地候选 2](file:///D:/果铃工作台/output/longrun-1227/candidate-2/guoling-workbench-portable-0.0.1.exe)保留已验证的用户动作，尚未对外发布。版本 0.0.1，产品源 `a6a4a3271be0`。普通材料首创、未存稿接力、冷开再改、GLX 接手与独立离线交付均有[逐层实操和当时的发布判断](benchmarks/interactive-longrun-1227.md)。含外置媒体的 GLX 网页请带完整媒体目录或交付 ZIP。未测实体手机。
 
 本次首创、停止、续改与对照均已结。Astra High《露珠剧场》两组同等达标，果铃作者耗时多 6.4%，含准备及独验的有效工作时间多 10.3%，同费率估算积分少 6.4%。本轮已收口，不自动续发或发行。
 

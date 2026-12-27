@@ -20,7 +20,7 @@
 
 **JSON 的位置。** 可以是作者创作的数据文件、工具参数，或已有明确数据任务的返回格式。例如主动发起的批量翻译可以一次返回多行。不设统一回复信封、特殊围栏、魔法前缀或隐藏命令。不让模型先选择模式，不让软件或额外模型按提示语分诊。普通聊天里展示同样的 JSON 没有操作效力。通用编辑能力足够时不另建 JSON 写入途径。
 
-**按条件接收原件。** [现有交件入口](../../../src/main/workbench/execution/creationEntry.ts)在材料齐备、只需新建一份文件的适用会话中可提供 `file.deliver`。作者先指定路径，随后才将原文交到该位置。可用条件受会话历史、附件和当前编辑上下文影响，见[执行器](../../../src/main/workbench/execution/ExecutionEngine.ts)中的 `offerDelivery`。已有稿件可直接修改，具备相应能力时可随 `file.patch` 请求保存该版并附实测动作。多份成果可分批交付，或按需使用[自编排](07-production.md#p2)。
+**按实际操作接收原件。** [普通入口](../../../src/main/workbench/execution/ordinaryEntry.ts)可用 `file.write` 分批交文件。已有稿件可直接修改，具备相应能力时可随 `file.patch` 请求保存该版并附实测动作。授权工作副本的实际变更、事先绑定的输出位沿各自已有约定接回。普通回复不转作文件。[第三批](../INTERACTIVE_CREATION_PLAN.md#batch3)已移除单件直返入口。当前多文件接续的缺口见[通用预编排方案](../INTERACTIVE_CREATION_PLAN.md#prearranged)，无需为此启用[自编排](07-production.md#p2)。
 
 **独立网页。** [网页创作入口](../../../src/main/workbench/execution/htmlCreation.ts)可用时，作者能以 `html.create` 交源码、可选插画需求和实测步骤。软件沿授权处理素材、保存和观察，报告实际画面、运行诊断和定位结果。作者也可选普通工具或只答复。有人插入修改或追加要求后，旧流程不再替用户自动保存。预览、实际编辑和保存重开按各自证据判断。
 
