@@ -174,7 +174,7 @@ export async function prepareOrdinaryEntry(context: Entry) {
   const writing = context.canPlan && !board && !entry && !pageAtSend
     && attachments.every(a => a.representationId === 'original-text' && a.role !== 'target' && !a.region)
     && !context.localEdits && !context.editingProgram && !input.skills?.length
-    && !input.documents.some(doc => doc.selection?.length || doc.glxSelection || doc.glxReferences?.length)
+    && !input.documents.some(doc => doc.selection?.length || doc.htmlReferences?.length || doc.glxSelection || doc.glxReferences?.length)
   const compactAuthor = writing && !context.continuation && !context.revisionTarget?.html && !context.tableSource
     && input.documents.every(doc => doc.pinned) && !input.fileContext?.officeCard && !pageAssetReceipts?.length
     && !has('office.inspect') && has('file.read') && has('file.write')

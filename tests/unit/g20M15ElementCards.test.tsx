@@ -187,7 +187,7 @@ it('tracks the visible GLX caption in page coordinates rather than the hidden ma
   Object.defineProperties(page, { offsetWidth: { value: 1000 }, offsetHeight: { value: 600 } })
   page.getBoundingClientRect = () => new DOMRect(30, 40, 500, 300)
   const picked = { path: 'header.html', revision: 3, blockId: 'label', hit: { text: '示意标题' } } as GlxInlineHit
-  expect(glxInlinePoint(view.container, picked)).toEqual({ surfaceId: 'live', revision: 3, x: 260, y: 360, rendered: 'header.html · 示意标题' })
+  expect(glxInlinePoint(view.container, picked)).toEqual({ surfaceId: 'live', revision: 3, stateId: null, x: 260, y: 360, rendered: 'header.html · 示意标题' })
   expect(glxInlinePoint(view.container, { ...picked, blockId: 'other' })).toBeUndefined()
 })
 
@@ -229,6 +229,35 @@ it('offers model setup once on an unsent card, keeping its draft until the user 
     act(() => { elementCards.forgetDocument('doc'); elementCards.setWorkspace(null) })
     window.desktopAPI = previous
   }
+})
+
+it.each(['read-only', 'full'] as const)('keeps an HTML location in the private card reference and checks its revision on send (%s)', async permission => {
+  const f = executionFixture()
+  const reference = { documentId: 'doc', epoch: 'epoch', revision: 3,
+    htmlFocus: { page: { index: 2, count: 5, title: '练习' }, element: { label: '标题 · 练习', location: 'main > section > h1' } } }
+  let revision = 3
+  const cards = new ElementCardController({ execution: () => f.execution, settings,
+    snapshot: async () => ({ documentId: 'doc', epoch: 'epoch', revision } as DocumentSnapshot) })
+  cards.setWorkspace('workspace')
+  cards.setPermission(permission)
+  const main = await f.api.createConversation('workspace', '普通对话')
+  await f.api.draft({ workspaceId: 'workspace', conversationId: main.conversationId, expectedRevision: main.revision,
+    documents: [], text: '保留主对话的输入', permission })
+  const key = cards.openHtmlLocation('第 3 页 · 标题 · 练习', reference, { left: 50, top: 100 })
+  cards.setDraft(key, '把标题加粗')
+  expect(f.api.send).not.toHaveBeenCalled()
+  revision = 4
+  await expect(cards.send(key, '把标题加粗')).rejects.toThrow('网页已变化')
+  expect(f.api.send).not.toHaveBeenCalled()
+  expect(cards.view(key)?.draft).toBe('把标题加粗')
+  const next = cards.openHtmlLocation('第 3 页 · 标题 · 练习', { ...reference, revision }, { left: 50, top: 100 })
+  await cards.send(next, '把标题加粗')
+  expect(f.api.send).toHaveBeenCalledOnce()
+  const input = f.api.send.mock.calls[0][0]
+  expect(input.conversationId).not.toBe(main.conversationId)
+  expect(input.text).toBe('把标题加粗')
+  expect(input.documents).toEqual([{ ...reference, revision, writable: permission === 'read-only' ? [] : [{ kind: 'document' }] }])
+  expect(await f.api.conversation('workspace', main.conversationId)).toMatchObject({ inputDraft: '保留主对话的输入' })
 })
 
 it('persists a late screenshot for an already folded GLX card while a different draft is saving', async () => {

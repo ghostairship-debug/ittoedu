@@ -143,7 +143,7 @@ test('U08 edits source-owned third-party layout, shared CSS and program data, sa
     await page.getByRole('button', { name: '添加', exact: true }).click()
     await page.getByRole('menu', { name: '添加内容' }).getByRole('menuitem', { name: '引用当前文档' }).click()
     await page.getByRole('button', { name: /^查看引用与附件/ }).click()
-    await expect(page.getByLabel('本条消息的引用', { exact: true })).toContainText('garden.html')
+    await expect(page.getByLabel('本条消息的引用', { exact: true }).getByLabel('garden.html', { exact: true })).toHaveText('garden')
     await page.getByRole('button', { name: '关闭引用与附件', exact: true }).click()
     await page.getByRole('region', { name: '创作助手', exact: true }).getByRole('button', { name: '发送', exact: true }).click()
     await expect(page.getByText('已观察修改后的当前网页。', { exact: true })).toBeVisible({ timeout: 45_000 })

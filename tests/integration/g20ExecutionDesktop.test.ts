@@ -626,8 +626,9 @@ describe('G20 execution desktop integration', () => {
       return f.documents.open(file)
     }
     const notes = await open('值班条.txt'), selected = await open('选区.md'), closed = await open('关闭.md')
-    const moved = await open('原位置.md')
-    const refs = [reference(f.document), reference(notes, []), {
+    const moved = await open('原位置.md'), page = await open('页面.html')
+    const quotedPage = { ...reference(page, []), htmlFocus: { page: { index: 1, count: 3, title: '路线', text: '下一站' } } }
+    const refs = [reference(f.document), reference(notes, []), quotedPage, {
       ...reference(selected, []), selection: [{ kind: 'markdown-range', from: 0, to: 2 }],
     }, reference(closed), reference(moved)].map(ref => ({ ...ref, pinned: true }))
     await f.service.operate({ type: 'draft', ...chat, expectedRevision: conversation.revision, text: '继续写课件', documents: refs })
@@ -646,11 +647,13 @@ describe('G20 execution desktop integration', () => {
       expect(restored[1]).toMatchObject({ documentId: notes.documentId, writable: [], revision: 1 })
       expect(await documents.internalAPI.read(notes.documentId)).toMatchObject({ dirty: true, model: { source: '未保存的新内容' } })
       expect(await fs.readFile(path.join(f.workspace, '值班条.txt'), 'utf8')).toBe('磁盘内容')
-      expect(restored.slice(2)).toEqual(refs.slice(2))
+      expect(restored[2]).toMatchObject({ documentId: page.documentId, writable: [], htmlFocus: quotedPage.htmlFocus })
+      expect(restored[2].epoch).not.toBe(page.epoch)
+      expect(restored.slice(3)).toEqual(refs.slice(3))
       expect(documents.registry.has(selected.documentId)).toBe(false)
       expect(documents.registry.has(closed.documentId)).toBe(false)
       expect(documents.registry.has(moved.documentId)).toBe(false)
-      const pins = restored.slice(0, 2)
+      const pins = restored.slice(0, 3)
       expect(await prepareSendDocuments(pins, { read: id => documents.internalAPI.read(id), drainDocuments: async () => true })).toBe(true)
       expect(await cold.operate({ type: 'prepare-documents', ...chat, documents: pins })).toEqual(pins)
     } finally {

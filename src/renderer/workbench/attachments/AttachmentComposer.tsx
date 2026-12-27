@@ -17,7 +17,7 @@ export interface AttachmentComposerProps {
   onChange(value: InputAttachmentReference[], previous: readonly InputAttachmentReference[]): void
   disabled?: boolean
   onBusyChange?(busy: boolean): void
-  renderReferences?(summary: { count: number; first?: string; error: boolean; preparing: boolean }, details: ReactNode): ReactNode
+  renderReferences?(summary: { count: number; first?: string; thumbnail?: ReactNode; error: boolean; preparing: boolean }, details: ReactNode): ReactNode
   /** A function child receives the add actions for a "+" menu; plain children keep the inline buttons. */
   children?: ReactNode | ((actions: AttachmentActions) => ReactNode)
 }
@@ -540,6 +540,8 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     {renderReferences ? renderReferences({
       count: ids.length + jobs.length,
       first: jobs[0]?.name ?? snapshots[ids[0]]?.name ?? (ids.length ? '附件快照' : undefined),
+      thumbnail: !jobs.length && api?.readThumbnail && snapshots[ids[0]]?.representations.some(rep => rep.kind === 'image')
+        ? <AttachmentThumbnail api={api} snapshot={snapshots[ids[0]]} /> : undefined,
       error: Boolean(error || pasteIssue || jobs.some(job => job.state === 'failed') || ids.some(id => snapshotErrors[id] && !snapshots[id])),
       preparing: busy || preparing,
     }, details) : details}

@@ -7,8 +7,11 @@
   --assistant-clearance: 0px;
 }
 .workspace-grid[data-floating=true] {
-  --assistant-clearance: 70px;
+  --assistant-clearance: calc(70px + var(--reference-space, 0px) + var(--screenshot-space, 0px));
   --assistant-panel-height: clamp(288px, 40vh, 410px);
+  /* Reserve the collapsed input's visible rows so they never cover the last page controls. */
+  &:has(.execution-assistant__composer > :not([hidden]) .attachment-composer > :is(.execution-assistant__reference-strip, .execution-assistant__reference-summary)) { --reference-space: 36px; }
+  &:has(.execution-assistant__composer > :not([hidden]) .region-draft__bar) { --screenshot-space: 36px; }
 }
 .workspace-opening-file {
   position: fixed; z-index: 23; inset: auto 0 88px; margin: auto;

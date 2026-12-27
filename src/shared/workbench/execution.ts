@@ -2,7 +2,7 @@ import type { ExecutionFileContext } from './fileContext'
 import type { ModelChatMessage, ModelFailure, ModelSelection } from './modelProvider'
 import type { ModelToolCall, ToolResult, ToolTarget } from './tools'
 import type { InputAttachmentReference, InputContext, PayloadManifest } from './attachments'
-import type { DisclosedExecutionSettings, ExecutionMaterials, ExecutionSendInput, WebTaskAuthorization } from './executionDesktop'
+import type { DisclosedExecutionSettings, ExecutionMaterials, ExecutionSendInput, HtmlFocus, WebTaskAuthorization } from './executionDesktop'
 import type { ExecutionPermissionMode } from './executionPermission'
 import type { ConversationHome, ExecutionAdvancementMode } from './conversations'
 import type { EditTarget } from './editSession'
@@ -82,6 +82,8 @@ export interface ExecutionStart extends TaskCapabilitySelection {
     glxSelection?: ExecutionSendInput['documents'][number]['glxSelection']
     /** Optional UI descriptions of relationships or cells, separate from authorizations. */
     glxReferences?: readonly string[]
+    /** Visible HTML quotations, never write targets. Multiple pins can share one source. */
+    htmlReferences?: readonly HtmlFocus[]
     writable: readonly ToolTarget[]; selection?: readonly ToolTarget[] }[]
   contentOutput?: ExecutionContentOutput
   materials?: ExecutionMaterials

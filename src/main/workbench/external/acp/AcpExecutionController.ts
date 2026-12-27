@@ -12,6 +12,7 @@ import { AcpHandoffFacts } from './AcpHandoffFacts';
 import { acpImageResult, type AcpImageResult } from './AcpImageResult';
 import { AcpHtmlEntry, type HtmlDocuments } from './AcpHtmlEntry';
 import { acpPagePrompt, boundPage, type AcpPageEnd } from './AcpPageContext';
+import { htmlReferenceFacts } from '../../execution/ordinaryReply';
 
 type Identity = { workspaceId: string; conversationId: string };
 interface Turn { runId: string; taskId: string; messages: Map<string, string>; startedAt: number; generation: number; images: Promise<void>[]; html?: AcpHtmlEntry; protectedProject: boolean }
@@ -185,8 +186,9 @@ export class AcpExecutionController {
     if (!this.currentAuthority(authority)) { turn.html?.close(); return this.stopAcceptedBeforePrompt(turn); }
     const documentPrompt = currentPage ? input.text + '\n\n' + currentPage.text
       : documents.length ? input.text + '\n\n果铃文档引用（当前版本与范围，调用领域工具前重新读取）：\n'
-      + JSON.stringify(documents.map(({ documentId, epoch, revision, writable, selection, canvasPoint, glxSelection, referenceId, displayLabel }) => ({
+      + JSON.stringify(documents.map(({ documentId, epoch, revision, writable, selection, canvasPoint, glxSelection, htmlFocus, referenceId, displayLabel }) => ({
         documentId, epoch, revision, writable, selection, glxSelection,
+        ...(htmlFocus && { htmlFocus: htmlReferenceFacts(htmlFocus) }),
         glxReference: glxFocusLabel({ documentId, referenceId, displayLabel }),
         canvasPoint: canvasPoint && canvasPoint.epoch === epoch && canvasPoint.revision === revision
           && (glxSelection?.pageId === canvasPoint.surfaceId || selection?.some(scope => scope.kind === 'course-surface' && scope.surfaceId === canvasPoint.surfaceId)) ? canvasPoint : undefined,

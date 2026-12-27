@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import type { DocumentContextSelection } from '../../shared/document/ports'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
-import type { ExecutionDocumentReference, ExecutionSelectionTarget } from '../../shared/workbench/executionDesktop'
+import type { ExecutionDocumentReference, ExecutionSelectionTarget, HtmlFocus } from '../../shared/workbench/executionDesktop'
 import { readTarget, prepareExecutionContentOutput } from '../../core/tools/ToolTargets'
 import type { ExecutionContentOutput } from '../../shared/workbench/execution'
 import type { UserQuestionView } from '../../shared/workbench/userQuestion'
@@ -28,9 +28,8 @@ export interface SelectionCapture {
   source?: string
   visibleContext?: string
 }
-export type ContextualEditRequest =
-  | { selection: SelectionCapture; instruction: string; contentOutput?: ExecutionContentOutput; draftOnly?: boolean }
-  | { htmlLocation: Pick<DocumentSnapshot, 'documentId' | 'epoch' | 'revision'>; instruction: string; draftOnly: true }
+export type ContextualEditRequest = { selection: SelectionCapture; instruction: string; contentOutput?: ExecutionContentOutput; draftOnly?: boolean }
+type HtmlView = Pick<DocumentSnapshot, 'epoch' | 'revision'> & HtmlFocus
 export function captureSelection(snapshot: DocumentSnapshot, targets: readonly ExecutionSelectionTarget[], label: string, source?: string): SelectionCapture {
   if (!targets.length) throw new Error('没有选中内容，请先选择明确的修改范围。')
   for (const target of targets) {
@@ -60,6 +59,7 @@ export function capturePlainTextSelection(snapshot: DocumentSnapshot, value: Doc
 /** Renderer selection/pin projection. It cannot dispatch edits or widen host write grants. */
 export class SelectionContextController {
   private manual = new Map<string, SelectionCapture>()
+  private htmlViews = new Map<string, HtmlView>()
   private pinned = new Map<string, SelectionCapture>()
   private version = 0
   private tickets = new Map<string, object>()
@@ -102,6 +102,13 @@ export class SelectionContextController {
     await this.appendReference(id, focus)
   }
   getManual(id: string) { return this.manual.get(id) ?? null }
+  getHtmlFocus(id: string) { return this.htmlViews.get(id) }
+  setHtmlFocus(id: string, view: HtmlView | null) {
+    if (JSON.stringify(this.htmlViews.get(id) ?? null) === JSON.stringify(view)) return
+    if (view) this.htmlViews.set(id, structuredClone(view))
+    else this.htmlViews.delete(id)
+    this.notify()
+  }
   getPinned(id: string) { return this.pinned.get(id) ?? null }
   subscribeDocumentClosed(listener: (documentId: string, epoch?: string) => void) {
     this.closedListeners.add(listener)
@@ -110,7 +117,7 @@ export class SelectionContextController {
   /** Called only by the document lifecycle owner, never by a temporarily hidden view. */
   closeDocument(id: string, epoch?: string) {
     if (epoch && this.epochs.has(id) && this.epochs.get(id) !== epoch) return
-    this.manual.delete(id); this.tickets.delete(id); this.epochs.delete(id); this.removed.delete(id)
+    this.manual.delete(id); this.htmlViews.delete(id); this.tickets.delete(id); this.epochs.delete(id); this.removed.delete(id)
     this.preparers.delete(id); this.clearers.delete(id); this.targetViews.delete(id)
     this.foreground.delete(id)
     // Frozen task pins retain their original authorization/session semantics.
@@ -227,16 +234,6 @@ export class SelectionContextController {
   addToDraft(selection: SelectionCapture, instruction = '') {
     return this.deliver(selection, instruction, 'draft')
   }
-  /** A preview hit can describe a location even when there is no source field.
-   * Keep it out of the edit-target and immediate submission paths. */
-  async addHtmlLocationToDraft(committed: DocumentSnapshot, instruction: string) {
-    const { documentId, epoch, revision } = committed
-    const snapshot = await this.prepare(documentId)
-    if (snapshot.epoch !== epoch || snapshot.revision !== revision || snapshot.model.kind !== 'text' || snapshot.model.resources.glx)
-      throw new Error('网页已变化，请重新选择对象。')
-    if (!this.requestHandler) throw new Error('统一创作助手尚未就绪。')
-    this.requestHandler({ htmlLocation: { documentId, epoch, revision }, instruction, draftOnly: true })
-  }
   private async deliver(selection: SelectionCapture, instruction: string, intent: 'draft' | 'content' | 'edit') {
     if ((intent !== 'draft' && !instruction.trim()) || !selection.targets.length) throw new Error('请选择内容并输入修改要求。')
     const snapshot = await this.prepare(selection.documentId)
@@ -260,13 +257,18 @@ export function selectionReference(value: SelectionCapture, writable: boolean, r
 
 /** Pin the selection seen before the editor drained. Main maps that revision through the actual edit history. */
 export function captureDocumentReference(snapshot: DocumentSnapshot, writable: boolean,
-  manual = workbenchSelection.getManual(snapshot.documentId)): ExecutionDocumentReference {
+  manual = workbenchSelection.getManual(snapshot.documentId),
+  view = workbenchSelection.getHtmlFocus(snapshot.documentId)): ExecutionDocumentReference {
+  // Page/DOM observations describe what was in view, never an editable source range.
+  const visible = view && view.epoch === snapshot.epoch && view.revision === snapshot.revision
+    && snapshot.model.kind === 'text' && !snapshot.model.resources.glx
+    ? { htmlFocus: { ...(view.page && { page: view.page }), ...(view.element && { element: view.element }) } } : {}
   if (manual) {
     if (manual.documentId !== snapshot.documentId || manual.epoch !== snapshot.epoch || manual.revision > snapshot.revision)
       throw new Error('捕获的文档已改变，请重新选择后发送。')
     if (manual.revision === snapshot.revision) captureSelection(snapshot, manual.targets, manual.label)
-    return selectionReference(manual, writable)
+    return { ...selectionReference(manual, writable), ...(manual.revision === snapshot.revision && visible) }
   }
-  return { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
+  return { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, ...visible,
     writable: writable ? [{ kind: 'document' }] : [] }
 }

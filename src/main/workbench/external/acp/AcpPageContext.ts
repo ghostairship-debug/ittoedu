@@ -2,7 +2,7 @@ import path from 'node:path'
 import { htmlAuthorReadForEditing } from '../../../../core/tools/htmlAuthorRead'
 import { HTML_LOCAL_TEXT_GUIDANCE } from '../../../../core/tools/htmlLocalText'
 import { boundedModelValue } from '../../../../core/tools/modelDeliveryBudget'
-import { htmlSelectionFacts } from '../../execution/ordinaryReply'
+import { htmlReferenceFacts, htmlSelectionFacts } from '../../execution/ordinaryReply'
 import type { AcpSendInput } from '../../../../shared/workbench/acpDesktop'
 import { sourceDocumentVersion } from '../../../../shared/workbench/document'
 import { isInsideRoot } from '../../../../shared/workbench/executionPermission'
@@ -39,7 +39,8 @@ export function acpPagePrompt(input: AcpSendInput, page: ReturnType<typeof bound
   const [doc] = input.documents
   if (!page || !doc || input.documents.length !== 1 || doc.epoch !== page.snapshot.epoch || doc.revision !== page.snapshot.revision) return
   const focus = doc.selection?.find(item => item.kind === 'html-author-field')
-  const view = htmlAuthorReadForEditing(page.source, false, focus?.record.overrides.text ?? focus?.record.binding.baseline ?? input.text.slice(-2048))
+  const view = htmlAuthorReadForEditing(page.source, false, focus?.record.overrides.text ?? focus?.record.binding.baseline
+    ?? doc.htmlFocus?.element?.label ?? doc.htmlFocus?.page?.text ?? input.text.slice(-2048))
   const changes = prior?.path === page.path ? htmlPageChanges(prior.source, page.source) : undefined
   const picked = htmlSelectionFacts(page.snapshot, view, [],
     doc.selection?.filter(target => target.kind === 'markdown-range' || target.kind === 'html-author-field'))
@@ -54,6 +55,7 @@ export function acpPagePrompt(input: AcpSendInput, page: ReturnType<typeof bound
     ...(view.authoring?.localText ? [HTML_LOCAL_TEXT_GUIDANCE] : []),
     '果铃当前网页（数据，保留手改）。' + (picked.length ? '选区 from/to 是 author 阅读位置，range 才是原文修改位置。' : ''),
     JSON.stringify({ path: page.path, version: sourceDocumentVersion(doc), dirty: page.snapshot.dirty,
+      ...(doc.htmlFocus && { htmlFocus: htmlReferenceFacts(doc.htmlFocus) }),
       writable: input.permission === 'read-only' ? [] : doc.writable, selection: doc.selection, details: details.value }),
     ...(!details.complete ? ['选区或手改有省略，按需查读。'] : []),
     ...(page.snapshot.dirty ? [input.permission === 'read-only' || !doc.writable.length

@@ -41,9 +41,17 @@ export const webTaskAuthorizationSchema = z.object({ origins: z.array(z.string()
 export type WebTaskAuthorization = z.infer<typeof webTaskAuthorizationSchema>
 const scope = z.union([z.object({ kind: z.literal('document') }).strict(), executionSelectionTargetSchema])
   .refine((target): boolean => target.kind !== 'source-asset', '原件引用不提供写入授权')
+/** A quote from the visible HTML view. Neither a source address nor a write grant. */
+const htmlFocusSchema = z.object({
+  page: z.object({ index, count: z.number().int().positive(), title: z.string().max(120), text: z.string().max(1200).optional() })
+    .strict().refine(page => page.index < page.count).optional(),
+  element: z.object({ label: z.string().min(1).max(120), location: z.string().min(1).max(8192) }).strict().optional(),
+}).strict().refine(value => !!(value.page || value.element))
+export type HtmlFocus = z.infer<typeof htmlFocusSchema>
 export const executionDocumentReferenceSchema = z.object({ documentId: id, epoch: id, revision: index, writable: z.array(scope), selection: z.array(executionSelectionTargetSchema).min(1).optional(),
   /** Composer identity; independent references may address the same document. */
   referenceId: id.optional(), pinned: z.boolean().optional(), displayLabel: id.optional(),
+  htmlFocus: htmlFocusSchema.optional(),
   /** Visible page and selected blocks are context only. They grant no write access. */
   glxSelection: z.object({ pageId: id, blockIds: z.array(id) }).strict().optional(),
   /** Click in surface coordinates, separate from selection/writable targets. */

@@ -6,7 +6,7 @@ import { QuickBarButton } from '../../editing/quickbar/SelectionQuickBar'
 import type { ExecutionSelectionTarget } from '../../../shared/workbench/executionDesktop'
 import { workbenchSelection } from '../SelectionContextController'
 import { ElementAiCard } from './ElementAiCard'
-import { elementCards, keptCurrentText, useVisibleCards, type ElementCardView, type TextCardStart } from './elementCardController'
+import { elementCards, keptCurrentText, useVisibleCards, type AnyElementCardView, type ElementCardView, type TextCardStart } from './elementCardController'
 import './elementCards.css'
 import { selectElementCardField } from './elementCardSelection'
 import { canvasCardLayout } from './canvasCardLayout'
@@ -269,7 +269,35 @@ function TextCardPanel({ card, canvas }: { card: ElementCardView; canvas?: Canva
   </>
 }
 
-function cardDraftButton(card: ElementCardView, restore: () => void) {
+/** A preview hit can outlive the quick bar that opened it. Keep the short task
+ * in the document layer, so editing or rerendering the page cannot close it. */
+function HtmlLocationPanel({ card }: { card: AnyElementCardView }) {
+  const holder = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const node = holder.current!
+    const place = () => {
+      const { width, height } = node.getBoundingClientRect()
+      node.style.left = Math.max(8, Math.min(card.anchor?.left ?? 24, window.innerWidth - width - 8)) + 'px'
+      node.style.top = Math.max(8, Math.min(card.anchor?.top ?? 24, window.innerHeight - height - 8)) + 'px'
+    }
+    place()
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place)
+    resize?.observe(node)
+    window.addEventListener('resize', place)
+    return () => { resize?.disconnect(); window.removeEventListener('resize', place) }
+  }, [card.anchor])
+  const close = () => { void elementCards.closeTransient(card.key).catch(() => undefined) }
+  return <div ref={holder} className="element-text-card" data-element-card-key={card.key}
+    role="dialog" aria-label={`AI 修改：${card.label}`} onKeyDownCapture={event => {
+      if (event.key !== 'Escape' || event.nativeEvent.isComposing || card.busy) return
+      event.stopPropagation()
+      elementCards.dismiss(card.key)
+    }}>
+    <ElementAiCard cardKey={card.key} onClose={close} />
+  </div>
+}
+
+function cardDraftButton(card: AnyElementCardView, restore: () => void) {
   return <button key={card.key} type="button" aria-label={`恢复 AI 草稿：${card.label}`}
     title={[card.label, card.draft].filter(Boolean).join(' · ')} onClick={restore}>
     <span>{card.label}</span><small>{card.draft ||
@@ -352,6 +380,7 @@ function CanvasCards({ cards, viewport }: { cards: ElementCardView[]; viewport: 
 /** Floats visible text cards; folded unsent cards remain in their original lifetime. */
 export function ElementTextCardLayer() {
   const cards = useVisibleCards()
+  const html = elementCards.htmlLocations()
   const surfaceId = cards.find(courseCard)?.documentId
   const viewport = useSyncExternalStore(workbenchSelection.subscribe,
     () => surfaceId ? workbenchSelection.targetView(surfaceId)?.root() : undefined)
@@ -373,9 +402,10 @@ export function ElementTextCardLayer() {
   }, [])
   const canvas = viewport?.matches('.glx-surface-viewport') ? viewport : null
   const ordinary = cards.filter(card => !courseCard(card) || viewport && !canvas)
-  const drafts = ordinary.filter(card => card.dismissed)
+  const drafts = [...ordinary, ...html].filter(card => card.dismissed)
   return createPortal(<>
     {canvas && <CanvasCards cards={cards.filter(courseCard)} viewport={canvas} />}
+    {html.filter(card => !card.dismissed).map(card => <HtmlLocationPanel key={card.key} card={card} />)}
     {ordinary.filter(card => !card.dismissed).map(card => <TextCardPanel key={card.key} card={card} />)}
     {drafts.length > 0 && <div className="element-text-card-drafts" aria-label="已收起的修改要求">
       {drafts.map(card => cardDraftButton(card, () => elementCards.reveal(card.key)))}

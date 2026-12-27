@@ -392,10 +392,18 @@
 .execution-assistant__references .execution-assistant__chip { display: inline-flex; align-items: center; gap: 3px; min-width: 0; max-width: 100%; padding: 2px 3px 2px 6px; font-size: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-muted); }
 .execution-assistant__chip-label { display: flex; flex: 1 1 auto; min-width: 0; max-width: 220px; font-size: 12px; white-space: nowrap; }
 .execution-assistant__chip button { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 26px; height: 26px; border: 0; padding: 0; color: var(--text-secondary); background: transparent; }
+.execution-assistant__chip > small { color: var(--green-deep); flex: none; font-size: 11px; }
+.execution-assistant__chip > button[aria-pressed] {
+  width: auto; height: 24px; padding: 0 4px; gap: 3px; white-space: nowrap; font-size: 12px;
+  border-radius: 5px; color: var(--green-deep);
+}
+.execution-assistant__chip > button[aria-pressed=true] { color: var(--on-accent); background: var(--accent); }
+.execution-assistant__chip > button[aria-pressed=true]:hover:not(:disabled) { background: var(--accent-hover); color: var(--on-accent); }
+.execution-assistant__chip[data-pinned=true] { border-color: var(--accent-edge); }
 .execution-assistant__chip-label > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .execution-assistant__chip-label > span + span { flex: none; }
-.execution-assistant__chip-scope { flex: 0 0 auto; max-width: min(165px, 42cqi); border-left: 1px solid var(--border); }
-.execution-assistant__chip-scope > summary { display: flex; align-items: center; gap: 3px; padding: 3px 4px; list-style: none; border-radius: 4px; cursor: pointer; color: var(--text-secondary); }
+.execution-assistant__chip-scope { flex: 0 0 auto; max-width: min(260px, 44%); }
+.execution-assistant__chip-scope > summary { display: flex; align-items: center; gap: 3px; padding: 3px 5px; list-style: none; border-radius: 5px; cursor: pointer; color: var(--green-deep); background: var(--accent-faint); font-weight: 600; }
 .execution-assistant__chip-scope > summary::-webkit-details-marker { display: none; }
 .execution-assistant__chip-scope > summary:hover, .execution-assistant__chip-scope[open] > summary { background: var(--accent-soft); }
 .execution-assistant__chip-scope > summary[aria-disabled="true"] { cursor: default; opacity: .6; }
@@ -575,38 +583,54 @@
   :is(.execution-assistant__plus-button, .execution-assistant__config, .execution-assistant__reference-summary):is(:hover:not(:disabled), [aria-expanded=true]) {
     background: var(--accent-faint); box-shadow: inset 0 0 0 1px var(--accent-edge); color: var(--accent);
   }
-  .execution-assistant__config, .execution-assistant__reference-summary {
+  .execution-assistant__config {
     position: sticky; bottom: 0; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
     white-space: nowrap; grid-column: 3; width: auto; padding: 0 12px; font-size: 14px; font-weight: 600;
   }
   .execution-assistant__actions > .execution-assistant__config { position: static; }
-  .attachment-composer > .execution-assistant__reference-summary {
-    grid-column: 2; order: 2; justify-self: start; cursor: pointer; min-width: 0; max-width: min(100%, 25cqi);
-    font-size: 12px; font-weight: 400; gap: 4px; height: 28px; padding: 0 7px; border: 0; border-radius: 8px;
+  .execution-assistant__reference-strip {
+    display: flex; align-items: flex-start; gap: 4px; flex-wrap: wrap;
+    grid-column: 1 / -1; order: -2; min-width: 0; width: 100%;
+  }
+  .execution-assistant__reference-list {
+    container: references / inline-size;
+    flex: 1 1 min(270px, 100% - 46px); min-width: 0; display: grid; gap: 4px;
+    max-height: 74px; overflow: auto; scrollbar-width: thin;
+  }
+  .execution-assistant__reference-list .execution-assistant__references { overflow: visible; max-height: none; }
+  .execution-assistant__reference-list .execution-assistant__chip { width: 100%; }
+  .execution-assistant__reference-list .execution-assistant__chip-label { max-width: none; }
+  .execution-assistant__reference-summary {
+    display: inline-flex; align-items: center; justify-content: center;
+    justify-self: start; cursor: pointer; min-width: 0; max-width: 100%; white-space: nowrap;
+    font-size: 12px; font-weight: 500; gap: 4px; height: 32px; padding: 0 6px; border: 0; border-radius: 8px;
     color: var(--green-deep); background: var(--accent-faint);
   }
-  &:is([data-dock=right], [data-expanded=true]) .attachment-composer > .execution-assistant__reference-summary { max-width: 100%; }
+  .attachment-composer > .execution-assistant__reference-summary { grid-column: 1 / -1; order: -2; }
+  .execution-assistant__reference-summary > .attachment-composer__thumbnail { flex: none; width: 42px; height: 28px; }
   .execution-assistant__reference-summary > span { overflow: hidden; text-overflow: ellipsis; }
   .execution-assistant__reference-summary > :is(strong, svg) { flex: none; }
   .execution-assistant__reference-summary[data-error=true] { color: var(--danger); background: var(--danger-soft); }
 }
 @container assistant (width < 475px) {
   .workspace-region--assistant:is([data-dock=bottom], [data-dock=right]) {
-    .execution-assistant__config > span,
-    &[data-dock=bottom][data-expanded=false] .execution-assistant__reference-summary > span { display: none; }
+    .execution-assistant__config > span { display: none; }
+    .execution-assistant__chip > button[aria-pressed] > svg { display: none; }
+    .execution-assistant__chip > button:not([aria-pressed]) { width: 21px; }
     .execution-assistant__config { padding: 0; }
     .execution-assistant__composer { column-gap: 4px; }
     .execution-assistant__composer .execution-assistant__actions { gap: 3px; }
     .execution-assistant__actions > button, .execution-assistant__actions > .primary-button { width: 28px; height: 28px; }
   }
 }
-/* Stop, pause and adjust need a full row. Keep the selection readable above it. */
-@container assistant (340px <= width < 415px) {
-  .workspace-region--assistant[data-dock=right] .execution-assistant__composer:has(.execution-assistant__stop) {
-    grid-template-columns: auto minmax(0, 1fr) minmax(0, max-content);
-    .attachment-composer > .execution-assistant__reference-summary {
-      grid-column: 1 / -1; order: -1; position: static;
-    }
+/* Size to the space left beside the attachment, including screenshot previews. */
+@container references (width < 360px) {
+  .workspace-region--assistant:is([data-dock=right], [data-dock=bottom][data-expanded=true]) .execution-assistant__reference-list {
+    .execution-assistant__chip { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; row-gap: 0; }
+    .execution-assistant__chip > button[aria-pressed] { grid-column: 3; }
+    .execution-assistant__chip[data-pinned=true] .execution-assistant__chip-label { grid-column: 1 / 3; }
+    .execution-assistant__chip-scope { grid-row: 2; grid-column: 1 / -1; max-width: 100%; }
+    .execution-assistant__chip-scope > summary { justify-content: space-between; }
   }
 }
 @container assistant (width < 340px) {
@@ -618,9 +642,6 @@
     .execution-assistant__composer { grid-template-columns: auto minmax(0, 1fr); }
     .execution-assistant__composer .execution-assistant__actions { grid-column: 2; }
     .execution-assistant__plus-button { width: 30px; height: 30px; }
-    .attachment-composer > .execution-assistant__reference-summary {
-      grid-column: 1 / -1; order: -1; position: static; max-width: 100%; justify-self: start;
-    }
   }
 }
 
@@ -628,9 +649,17 @@
 .workspace-region--assistant[data-dock="bottom"][data-expanded="false"] {
   .execution-assistant__notice, .execution-assistant__main > :not(.execution-assistant__composer),
   .execution-assistant__composer > :not(:has(> .attachment-composer), .execution-assistant__config),
-  .attachment-composer > :not(.execution-assistant__input-row, .execution-assistant__reference-summary),
+  .attachment-composer > :not(.execution-assistant__input-row, .execution-assistant__reference-summary, .execution-assistant__reference-strip),
   .execution-assistant__actions > :not(.primary-button, .studio-selection-edit, .execution-assistant__replace-text, .execution-assistant__stop, .execution-assistant__config) { display: none; }
   .execution-assistant__main { justify-content: center; }
+  &:has(.execution-assistant__composer > :not([hidden]) :is(.execution-assistant__reference-strip, .region-draft__bar, .attachment-composer > .execution-assistant__reference-summary)) {
+    height: auto; border-radius: 15px; padding-block: 6px;
+    .execution-assistant__composer { flex-wrap: wrap; row-gap: 4px; }
+    .attachment-composer > .execution-assistant__reference-summary { flex-basis: 100%; }
+    .execution-assistant__reference-strip { flex-wrap: nowrap; }
+    .execution-assistant__reference-strip:has(.execution-assistant__reference-list) .execution-assistant__reference-summary { max-width: 25%; }
+    .execution-assistant__reference-list { max-height: 34px; }
+  }
   .execution-assistant__composer {
     display: flex; align-items: center; margin: 0; padding: 0; width: 100%; min-height: 34px;
     max-height: none; border: 0; overflow: visible; background: transparent;
@@ -761,7 +790,6 @@
 .execution-assistant__reference-panel > header { display: flex; align-items: center; justify-content: space-between; padding-left: 6px; font-weight: 600; }
 .execution-assistant__reference-panel > header button { display: grid; place-items: center; padding: 5px; border: 0; color: inherit; background: transparent; }
 .execution-assistant__reference-panel > header button:hover { background: var(--surface-muted); }
-.execution-assistant__reference-panel .execution-assistant__chip > small { color: var(--green-deep); flex: none; font-size: 11px; }
 .execution-assistant__reference-panel :is(.execution-assistant__references, .attachment-composer__references) { max-height: none; overflow: visible; }
 .execution-assistant__reference-panel .execution-assistant__chip { width: 100%; }
 .execution-assistant__reference-panel :is(input, select) { min-width: 0; max-width: 100%; }

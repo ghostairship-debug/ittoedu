@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Sparkles } from 'lucide-react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { HtmlElementProbe, HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
@@ -11,6 +11,8 @@ import { QuickBarButton } from '../../editing/quickbar/SelectionQuickBar'
 import { DismissibleError } from '../../ui/DismissibleError'
 import { captureSelection, workbenchSelection } from '../../workbench/SelectionContextController'
 import { TextAiButton, textCardLabel } from '../../workbench/elementCards/ElementTextCards'
+import { elementCards } from '../../workbench/elementCards/elementCardController'
+import { htmlElementLabel } from './htmlReferenceFocus'
 import type { HtmlSelectedTarget } from './htmlPreviewController'
 
 export function canAddressHtmlField({ report, resolved }: HtmlSelectedTarget) {
@@ -57,16 +59,30 @@ export function htmlLocationQuote({ target, probe, candidates }: HtmlLocation) {
 export function HtmlLocationAiButton({ committed, disabled, ...location }: HtmlLocation & {
   committed: DocumentSnapshot; disabled?: boolean
 }) {
+  const anchor = useRef<HTMLDivElement>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  async function add() {
+  async function open() {
     setBusy(true); setError('')
-    try { await workbenchSelection.addHtmlLocationToDraft(committed, htmlLocationQuote(location)) }
+    try {
+      const { documentId, epoch, revision } = committed
+      const rect = anchor.current?.getBoundingClientRect()
+      const focus = workbenchSelection.getHtmlFocus(documentId)
+      const page = focus?.epoch === epoch && focus.revision === revision ? focus.page : undefined
+      const element = { label: htmlElementLabel(location), location: htmlLocationQuote(location) }
+      const snapshot = await workbenchSelection.prepare(documentId)
+      if (snapshot.documentId !== documentId || snapshot.epoch !== epoch || snapshot.revision !== revision
+        || snapshot.model.kind !== 'text' || snapshot.model.resources.glx)
+        throw new Error('网页已变化，请重新选择对象。')
+      const label = page ? `第 ${page.index + 1} 页 · ${element.label}` : element.label
+      elementCards.openHtmlLocation(label, { documentId, epoch, revision, htmlFocus: { page, element } },
+        { left: rect?.left ?? 24, top: (rect?.bottom ?? 16) + 8 })
+    }
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
     finally { setBusy(false) }
   }
-  return <div className="selection-quick-bar__anchor">
-    <QuickBarButton label="AI 修改" text="AI 修改" icon={<Sparkles size={14} />} disabled={busy || disabled} onClick={() => void add()} />
+  return <div ref={anchor} className="selection-quick-bar__anchor">
+    <QuickBarButton label="AI 修改" text="AI 修改" icon={<Sparkles size={14} />} disabled={busy || disabled} onClick={() => void open()} />
     <DismissibleError message={error} onDismiss={() => setError('')} />
   </div>
 }

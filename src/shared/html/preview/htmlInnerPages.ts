@@ -3,7 +3,7 @@ import type { previewPageRoutes } from '../v2/previewPageRoutes'
 import type { revealSlides } from '../v2/glxRevealSlides'
 
 export type InnerItem = HtmlPanel | { kind: 'program' | 'reveal'; title: string; active?: boolean; disabled?: boolean }
-export type InnerAction = { type: 'html-preview.inner'; loadId: string; target?: { index: number; item: InnerItem } }
+export type InnerAction = { type: 'html-preview.inner'; loadId: string; context?: boolean; target?: { index: number; item: InnerItem } }
 
 /** Runs inside the author preview, including the native document of a compiled
  * HTML file. Listing never dispatches an event, calls a setter or plays a row. */

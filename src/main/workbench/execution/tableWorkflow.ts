@@ -115,7 +115,7 @@ export function tableReference(input: ExecutionStart, paths?: ExecutionRunRecord
   const canonical = (file: string) => normalizeWorkspacePath(path.resolve(input.workspaceRoot ?? '.', file))
   if (input.boundReadPaths?.some(file => canonical(file) !== canonical(source))) return
   if (doc) {
-    if (doc.selection?.length || doc.glxSelection || doc.glxReferences?.length) return
+    if (doc.selection?.length || doc.htmlReferences?.length || doc.glxSelection || doc.glxReferences?.length) return
     const version = doc.epoch && doc.revision !== undefined
       ? sourceDocumentVersion({ documentId: doc.documentId, epoch: doc.epoch, revision: doc.revision }) : undefined
     return { path: source, documentId: doc.documentId, version }

@@ -180,7 +180,7 @@ test('M30 T1 fixture: zero-document delivery, HTML editing, review, fork and liv
     await page.getByRole('button', { name: '添加', exact: true }).click()
     await page.getByRole('menu', { name: '添加内容' }).getByRole('menuitem', { name: '引用当前文档' }).click()
     await page.getByRole('button', { name: /^查看引用与附件/ }).click()
-    await expect(page.getByLabel('本条消息的引用', { exact: true })).toContainText('report.html')
+    await expect(page.getByLabel('本条消息的引用', { exact: true }).getByLabel('report.html', { exact: true })).toHaveText('report')
     await page.getByRole('button', { name: '关闭引用与附件', exact: true }).click()
     await page.getByRole('region', { name: '创作助手', exact: true }).getByRole('button', { name: '发送', exact: true }).click()
     await expect(page.getByText('已观察并点击当前 HTML 页面。', { exact: true })).toBeVisible()

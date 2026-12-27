@@ -2,6 +2,7 @@ import { nativeFrameSource } from '../../../shared/html/nativeFrameSource'
 import { markTextOrigins } from '../../../shared/html/htmlTextOrigin'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { innerPageControls, programPageControl } from '../../../shared/html/preview/htmlInnerPages'
+import { htmlPageContext } from '../../../shared/html/preview/htmlPageContext'
 import { revealSlides } from '../../../shared/html/v2/glxRevealSlides'
 import { htmlPanelNavigation, htmlTabNavigation, panelTurns } from '../../../shared/html/v2/htmlPanelNavigation'
 import { previewPageRoutes } from '../../../shared/html/v2/previewPageRoutes'
@@ -35,7 +36,8 @@ export function previewPageProjection(source: string) {
       if (!receipt) return;
       try {
         const result = m.target ? pages.locate(m.target) : pages.read();
-        Promise.resolve(result).then(v => receipt.postMessage(v), () => receipt.postMessage(false));
+        if (m.context && !m.target) receipt.postMessage({ items: m.editMode ? result : [], page: (${htmlPageContext.toString()})(document, result) });
+        else Promise.resolve(result).then(v => receipt.postMessage(v), () => receipt.postMessage(false));
       } catch { receipt.postMessage(false) }
     });
   })(${cursor})`.replace(/<\/script/gi, '<\\/script')

@@ -56,7 +56,7 @@ function outstanding(record: ExecutionRunRecord, sources: readonly { source: str
   const references = input.fileContext?.references.filter(item => item.scope !== 'file' || item.focus
     || item.bindingVersion !== undefined || !sources.some(s => s.source === item.path && (!item.fileVersion || s.sourceVersion === item.fileVersion)))
   const reasons = pendingReasons({ attachments: input.inputContext?.attachments, references, steering: record.steering,
-    selection: input.fileContext?.officeCard || input.documents.some(d => d.pinned || d.selection?.length || d.glxSelection || d.glxReferences?.length) })
+    selection: input.fileContext?.officeCard || input.documents.some(d => d.pinned || d.selection?.length || d.htmlReferences?.length || d.glxSelection || d.glxReferences?.length) })
   if (input.materials) reasons.push('课程材料未处理')
   return reasons
 }

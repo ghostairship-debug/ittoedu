@@ -67,7 +67,7 @@ function wholeFilePins(input: PresetRead['record']['input'], documentPaths?: Pre
   }
   for (const doc of input.documents) {
     const file = documentPaths?.[doc.documentId]
-    if (file && doc.pinned && !doc.selection?.length && !doc.glxSelection && !doc.glxReferences?.length && !doc.canvasPoint) pin(file)
+    if (file && doc.pinned && !doc.selection?.length && !doc.htmlReferences?.length && !doc.glxSelection && !doc.glxReferences?.length && !doc.canvasPoint) pin(file)
     else complete = false
   }
   for (const ref of context?.references ?? []) {

@@ -3,6 +3,7 @@ import { boundedModelValue, MODEL_DELIVERY_BYTES, modelJsonBytes, modelJsonFits 
 import { indexHtmlElements, scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { scripts, syntax } from '../../../shared/html/programRouteSyntax'
 import type { ExecutionRunRecord, ExecutionStart, ExecutionToolRecord } from '../../../shared/workbench/execution'
+import type { HtmlFocus } from '../../../shared/workbench/executionDesktop'
 import { validHomePath } from '../../../shared/workbench/conversations'
 import { isInsideRoot, recordedPermissionMode } from '../../../shared/workbench/executionPermission'
 import { readPageFrame, workflowPageSaves } from './effectivePageDraft'
@@ -167,6 +168,14 @@ export function htmlOpenPreview(source: string, limit: number) {
   if (modelJsonBytes({ authorIndex }) < modelJsonBytes(source.slice(chars, limit))) return { chars, authorIndex }
 }
 
+/** Quotes are read context only. A preview element need not have a source target. */
+export function htmlReferenceFacts({ page, element }: HtmlFocus) {
+  return {
+    ...(page && { page: { number: page.index + 1, count: page.count, title: page.title, text: page.text } }),
+    ...(element && { element }),
+  }
+}
+
 export function htmlSelectionFacts(snapshot: DocumentSnapshot, view: ReturnType<typeof htmlAuthorReadForEditing>,
   files: PageSource[], selection: readonly ToolTarget[] = []) {
   const { source } = view
@@ -247,7 +256,12 @@ function htmlMaterial(input: ExecutionStart, snapshot: DocumentSnapshot, view: R
     return render(files.length || known.size ? '沿用的关联源码 [' + retained.map(member).join(',') + ']' : '', changed)
   }, indexedMaterial(previous) {
     let body = source
-    if (!modelJsonFits(source, MODEL_DELIVERY_BYTES)) {
+    // Runtime pages often share one script. Never fabricate a source range from a page
+    // number. In a searchable workspace, give the actual rendered quote, hand edits and
+    // selected author fields first. The current source is still available on demand.
+    if (page.htmlReferences?.some(ref => ref.page && ref.page.count > 1 && ref.page.text?.trim())) {
+      body = '已附所引页面的画面文字。源文件含其他页面，按需用 file.grep 定位、file.read 补读当前稿。'
+    } else if (!modelJsonFits(source, MODEL_DELIVERY_BYTES)) {
       const index = authorPageIndex(source)
       if (Buffer.byteLength(index) < Buffer.byteLength(source)) body = index
     }
@@ -291,8 +305,9 @@ export async function currentHtmlManuscript(input: ExecutionStart, snapshot: Doc
   if (!page || !isHtmlDocument(snapshot) || snapshot.model.kind !== 'text' || snapshot.model.resources.glx
     || page.selection?.some(item => item.kind !== 'html-author-field' && item.kind !== 'markdown-range')) return
   const focus = page.selection?.find(item => item.kind === 'html-author-field')
+  const quote = page.htmlReferences?.[0]
   const view = htmlAuthorReadForEditing(snapshot.model.source, false,
-    focus?.record.overrides.text ?? focus?.record.binding.baseline ?? input.instruction.slice(-2048))
+    focus?.record.overrides.text ?? focus?.record.binding.baseline ?? quote?.element?.label ?? quote?.page?.text ?? input.instruction.slice(-2048))
   const { resources, files, versions } = await htmlSourceInputs(input, snapshot, runId, view.source, reader)
   if (!files) return
   return htmlMaterial(input, { ...snapshot, model: { ...snapshot.model, resources } }, view, files, versions)

@@ -27,7 +27,7 @@ import { glxFocusReferences } from '../../src/renderer/glx/glxAiFocus'
 import { modelToProjectData, projectDataToGlxModel } from '../../src/core/v2/glxDocumentModel'
 import { createNamedSelectionFixture } from '../helpers/g20NamedSelectionFixture'
 import { restoreLegacyBoard } from '../fixtures/legacyStudioBoards'
-import { workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
+import { captureDocumentReference, workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
 import { XlsxChartSourceTabs } from '../../src/renderer/documentFiles/html/useXlsxChartSources'
 import { officeFocus } from '../../src/renderer/workbench/officeFocus'
 import { executionInputMessages } from '../../src/shared/workbench/executionInputMessages'
@@ -2594,7 +2594,8 @@ it('attaches a chosen workspace image result to a message only after selection, 
   const bytes = Uint8Array.of(4, 5, 6)
   const readChoice = vi.fn(async (_ref: typeof ref, thumbnail: boolean) => thumbnail ? { bytes: Uint8Array.of(1), mimeType: 'image/jpeg' } : full.promise)
   const snapshot = { id: '11111111-1111-4111-8111-111111111111', name: '图片成果 1280×720.png', source: { kind: 'file' }, gaps: [],
-    representations: [{ id: 'image', kind: 'image', mediaType: 'image/png' }] }
+    representations: [{ id: 'image', kind: 'image', mediaType: 'image/png',
+      provenance: { originalDigest: 'a'.repeat(64), originalByteLength: bytes.length, producer: 'original-v1', complete: true, downsampled: false } }] }
   const receive = vi.fn(async () => snapshot)
   const readRepresentation = vi.fn(async () => ({ bytes }))
   vi.stubGlobal('URL', class extends URL { static createObjectURL = () => 'blob:image'; static revokeObjectURL = vi.fn() })
@@ -2751,23 +2752,30 @@ it('sends a text-only adjustment on the existing task without capturing temporar
   expect(screen.getByRole('button', { name: '加入队列' })).toBeEnabled()
 })
 
-it('adds a visual HTML quote alongside the current draft without inventing a writable field or sending it', async () => {
+it('follows HTML pages and selected objects without putting the locator in the draft or granting writes', async () => {
   const { api } = executionFixture([{ ...conversation('sample', '示范'), inputDraft: '保留原要求' }])
   const identity = { documentId: 'web', epoch: 'current', revision: 2 }
   const snapshot = { ...identity, model: { kind: 'text', source: '<canvas></canvas>', resources: { assets: {}, components: {} } } } as DocumentSnapshot
-  const unregister = workbenchSelection.register('web', async () => snapshot)
+  const page = { index: 1, count: 5, title: '例句拆解' }
+  const element = { label: '标题 · 定语从句', location: '{"selector":"main > h1"}' }
+  workbenchSelection.setHtmlFocus('web', { ...identity, page })
   try {
-    render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(false)}
-      captureDocuments={async () => [{ ...identity, writable: [] }]} prepareSend={async () => true} />)
+    render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)}
+      captureDocuments={async () => [captureDocumentReference(snapshot, false)]} prepareSend={async () => true} />)
     const input = await screen.findByDisplayValue('保留原要求')
-    await act(async () => workbenchSelection.addHtmlLocationToDraft(snapshot, '网页对象 canvas'))
-    await waitFor(() => expect(input).toHaveFocus())
-    expect(input).toHaveValue('保留原要求\n\n网页对象 canvas')
-    expect(api.draft).toHaveBeenLastCalledWith(expect.objectContaining({
-      documents: [expect.objectContaining({ ...identity, pinned: true, writable: [] })],
-    }))
+    await waitFor(() => expect(document.body.textContent).toContain('第 2 页'))
+    await act(async () => workbenchSelection.setHtmlFocus('web', { ...identity, page, element }))
+    await waitFor(() => expect(document.body.textContent).toContain('标题 · 定语从句'))
+    expect(input).toHaveValue('保留原要求')
+    expect(document.body.textContent).not.toContain('main > h1')
     expect(api.send).not.toHaveBeenCalled()
-  } finally { unregister() }
+    const send = screen.getByRole('button', { name: '发送' })
+    await waitFor(() => expect(send).toBeEnabled())
+    fireEvent.click(send)
+    await waitFor(() => expect(api.send).toHaveBeenCalledWith(expect.objectContaining({
+      text: '保留原要求', documents: [expect.objectContaining({ ...identity, htmlFocus: { page, element }, writable: [] })],
+    })))
+  } finally { workbenchSelection.setHtmlFocus('web', null) }
 })
 
 it('appends a hand-edit example to the main draft without submitting or losing the original input', async () => {

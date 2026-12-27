@@ -20,6 +20,8 @@ import { HtmlPreviewController } from '../../src/renderer/documentFiles/html/htm
 import { HtmlLightEditOverlay } from '../../src/renderer/documentFiles/html/HtmlLightEditOverlay'
 import { HtmlSelectionToolbar } from '../../src/renderer/documentFiles/html/HtmlSelectionToolbar'
 import { workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
+import { elementCards } from '../../src/renderer/workbench/elementCards/elementCardController'
+import { ElementTextCardLayer } from '../../src/renderer/workbench/elementCards/ElementTextCards'
 import { HtmlTextDrafts } from '../../src/renderer/documentFiles/html/htmlTextDrafts'
 import { createDomAuthoring } from '../../src/shared/html/preview/authoringDom'
 import { HTML_AUTHORING_CONSUMER_ID, extractHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
@@ -469,22 +471,25 @@ it('keeps an AI action for a drawing, a partial selection and a layout-only obje
   const resolved = { handle: 'plot', status: 'editable' as const, locator: { documentId: 'doc', epoch: 'epoch', revision: 1,
     bindingVersion: 1, targetKind: 'image' as const, elementSpan: { start: 0, end: 27 }, valueSpan: null, attributeName: null, expectedRaw: '' } }
   const view = render(createElement(HtmlSelectionToolbar, { ...props, target: { report, resolved } }))
+  render(createElement(ElementTextCardLayer))
+  onTestFinished(() => elementCards.forgetDocument(committed.documentId))
   expect(screen.queryByRole('button', { name: '编辑图片' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'AI 修改' }))
-  await waitFor(() => expect(request).toHaveBeenCalledOnce())
-  expect(request.mock.calls[0][0].instruction).toContain('plot')
+  expect(await screen.findByRole('dialog', { name: 'AI 修改：图形' })).toBeTruthy()
+  expect(screen.getByRole('textbox', { name: 'AI 修改要求' })).toHaveValue('')
+  fireEvent.click(screen.getByRole('button', { name: '关闭 AI 卡' }))
   view.rerender(createElement(HtmlSelectionToolbar, { ...props, partialSource: true, target: {
     report: { ...report, kind: 'text', rawText: '倒计时', authoring: undefined },
     resolved: { ...resolved, locator: { ...resolved.locator, targetKind: 'text', liveText: 'none' } },
   } }))
   expect(screen.queryByRole('button', { name: '编辑文字' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'AI 修改' }))
-  await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
-  expect(request.mock.calls[1][0].instruction).toContain('倒计时')
+  expect(await screen.findByRole('dialog', { name: /倒计时/ })).toBeTruthy()
+  expect(request).not.toHaveBeenCalled()
   expect(props.prepareTarget).not.toHaveBeenCalled()
 })
 
-it('quotes a dynamic HTML hit in the draft without granting a field or submitting a request', async () => {
+it('opens an isolated short task with a hidden location for a dynamic HTML hit, refusing stale revisions', async () => {
   const committed = { documentId: 'doc', epoch: 'epoch', revision: 1,
     model: { kind: 'text', source: '<html><body><img alt="图"><p>计数 1</p></body></html>', resources: { assets: {}, components: {} } },
     binding: { kind: 'file', path: '/lesson.html', version: 'v1', bindingVersion: 1 } } as DocumentSnapshot
@@ -498,6 +503,10 @@ it('quotes a dynamic HTML hit in the draft without granting a field or submittin
   let snapshot = committed
   onTestFinished(workbenchSelection.register(committed.documentId, async () => snapshot))
   onTestFinished(workbenchSelection.onRequest(request))
+  workbenchSelection.setHtmlFocus('doc', { epoch: 'epoch', revision: 1, page: { index: 2, count: 4, title: '练习' } })
+  onTestFinished(() => { workbenchSelection.setHtmlFocus('doc', null); elementCards.forgetDocument('doc') })
+  render(createElement(ElementTextCardLayer))
+  const open = vi.spyOn(elementCards, 'openHtmlLocation')
   const mounted = render(createElement(HtmlLightEditOverlay, { ...props, target: image }))
   expect(screen.getByRole('button', { name: '替换图片' })).toBeTruthy()
   expect(screen.getByRole('button', { name: 'AI 修改' })).toBeTruthy()
@@ -507,15 +516,20 @@ it('quotes a dynamic HTML hit in the draft without granting a field or submittin
     resolved: { handle: 'dynamic', status: 'not-editable', reason: 'script-created' } } }))
   expect(screen.queryByRole('textbox')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'AI 修改' }))
-  await waitFor(() => expect(request).toHaveBeenCalledOnce())
-  const [draft] = request.mock.calls[0]
-  expect(draft).toEqual({ draftOnly: true, htmlLocation: { documentId: 'doc', epoch: 'epoch', revision: 1 },
-    instruction: expect.any(String) })
-  expect(JSON.parse(draft.instruction.split('\n')[1])).toMatchObject({ text: '计数 1', section: 3, path: 'p[4]', rect: [1, 1, 40, 30] })
+  const panel = await screen.findByRole('dialog', { name: /第 3 页 · 文字 · 计数 1/ })
+  expect(panel.textContent).not.toContain('p[4]')
+  expect(screen.getByRole('textbox', { name: 'AI 修改要求' })).toHaveValue('')
+  expect(screen.queryByRole('checkbox', { name: '仅修改此选区' })).toBeNull()
+  expect(request).not.toHaveBeenCalled()
+  const [,reference] = open.mock.calls[0]
+  expect(reference).toMatchObject({ documentId: 'doc', epoch: 'epoch', revision: 1, htmlFocus: { page: { index: 2 } } })
+  expect(JSON.parse(reference.htmlFocus.element!.location.split('\n')[1])).toMatchObject({ text: '计数 1', section: 3, path: 'p[4]', rect: [1, 1, 40, 30] })
+  fireEvent.click(screen.getByRole('button', { name: '关闭 AI 卡' }))
   snapshot = { ...committed, revision: 2 }
   fireEvent.click(screen.getByRole('button', { name: 'AI 修改' }))
   expect(await screen.findByText('网页已变化，请重新选择对象。')).toBeTruthy()
-  expect(request).toHaveBeenCalledOnce()
+  expect(open).toHaveBeenCalledOnce()
+  expect(request).not.toHaveBeenCalled()
   mounted.unmount()
 })
 

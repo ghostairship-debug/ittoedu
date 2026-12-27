@@ -11,6 +11,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { promises as fs } from 'node:fs'
 import { executionDesktopRequestSchema, executionDocumentReferenceSchema, executionContentOutputSchema, executionSelectionTargetSchema, glxFocusLabel, matchesDisclosedSelection, type ConversationHomeInput, type ExecutionDocumentReference, type ExecutionSendInput, type ExecutionSendResult, type ExecutionSubmissionRecord, type RendererTimingStamp } from '../../../shared/workbench/executionDesktop'
+import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
 import type { ConversationMessage, ConversationRecord } from '../../../shared/workbench/conversations'
 import { userMessageWindow } from '../../../shared/workbench/executionUserMessageWindow'
 import type { ExecutionTimelineViewInput } from '../../../shared/workbench/executionDesktop'
@@ -113,7 +114,9 @@ function operationFailure(error: unknown, type: unknown): DesktopOperationError 
 }
 /** The space's session list leaves out the conversations behind element AI cards (M15). */
 function listed(records: ConversationRecord[]): ConversationRecord[] { return records.filter(record => !record.element) }
-const wholeSourcePin = (reference: ExecutionDocumentReference) => reference.pinned === true
+// A quoted HTML view can be reattached to its own journal just like a file pin.
+// Editable ranges still need their original selection and are not restored here.
+const restorableSourcePin = (reference: ExecutionDocumentReference) => reference.pinned === true
   && !reference.selection?.length && !reference.glxSelection && !reference.canvasPoint
   && reference.writable.every(target => target.kind === 'document')
 /** An object or document block that still exists is the same target after other edits; a text range never is. */
@@ -677,10 +680,11 @@ export class ExecutionDesktopService {
   private refs(documents: ExecutionDocumentReference[]) {
     const { registry } = this.options.documents
     return documents.map(document => {
-      const session = wholeSourcePin(document) && registry.has(document.documentId) ? registry.get(document.documentId) : undefined
+      const session = restorableSourcePin(document) && registry.has(document.documentId) ? registry.get(document.documentId) : undefined
       const binding = session && !session.glx ? session.readIdentity().binding : undefined
       return { contextRefId: document.referenceId ?? document.documentId, documentId: document.documentId,
         ...(binding?.kind === 'file' && { pinnedPath: binding.path }),
+        ...(document.htmlFocus && { htmlFocus: document.htmlFocus }),
         ...(document.referenceId ? { referenceId: document.referenceId } : {}), ...(document.pinned !== undefined ? { pinned: document.pinned } : {}),
         ...(document.displayLabel ? { displayLabel: document.displayLabel } : {}), epoch: document.epoch, revision: document.revision, writeScope: document.writable, ...(document.selection?.length ? { selection: document.selection } : {}) }
     })
@@ -690,6 +694,7 @@ export class ExecutionDesktopService {
     // Only changed explicit references represent another draft, as in the composer's continuation check.
     const pinned = (refs: ConversationRecord['frozenContextRefs']) => refs.filter(ref => ref.pinned !== false).map(ref => ({
       documentId: ref.documentId, epoch: ref.epoch, revision: ref.revision, writable: ref.writeScope ?? [],
+      ...(ref.htmlFocus && { htmlFocus: ref.htmlFocus }),
       ...(ref.selection?.length ? { selection: ref.selection } : {}),
     }))
     const canonical = (value: unknown) => JSON.stringify(value, (_key, item: unknown) => item && typeof item === 'object' && !Array.isArray(item)
@@ -741,9 +746,10 @@ export class ExecutionDesktopService {
       const workspace = await this.conversations.readWorkspace(input.workspaceId)
       if (!workspace || conversation.element) return input.documents
       return Promise.all(input.documents.map(async reference => {
-        if (!wholeSourcePin(reference)) return reference
+        if (!restorableSourcePin(reference)) return reference
         const pin = conversation.frozenContextRefs.find(item => item.pinned && item.documentId === reference.documentId
           && item.epoch === reference.epoch && !item.selection?.length && !item.selectionId
+          && !!item.htmlFocus === !!reference.htmlFocus && (!item.htmlFocus || item.referenceId === reference.referenceId)
           && item.writeScope?.every(scope => scope.kind === 'document'))
         if (!pin) return reference
         // Preserve unresolved pins for the existing removal/reselection UI. A broken
@@ -855,6 +861,7 @@ export class ExecutionDesktopService {
           throw refused('请在网页中重新选择需要改写的文字。')
       }
       if (snapshot.epoch !== reference.epoch && !reference.pinned) throw executionInputError('document-session-changed')
+      if (reference.htmlFocus && !isHtmlDocument(snapshot)) throw executionInputError('document-range-changed')
       if (!snapshot.model.resources.glx && reference.selection?.some(target => target.kind === 'source-asset'))
         throw executionInputError('document-range-changed')
       if (snapshot.binding.kind === 'file') boundReadPaths.push(snapshot.binding.path)
@@ -872,6 +879,7 @@ export class ExecutionDesktopService {
         if (duplicate.epoch !== reference.epoch || duplicate.revision !== reference.revision) throw executionInputError('document-session-changed')
         duplicate.writable = uniqueTargets([...duplicate.writable, ...reference.writable])
         if (label) duplicate.glxReferences = [...new Set([...(duplicate.glxReferences ?? []), label])]
+        if (reference.htmlFocus) duplicate.htmlReferences = [...duplicate.htmlReferences ?? [], reference.htmlFocus]
         if (!reference.pinned) delete duplicate.pinned
         if (reference.canvasPoint) duplicate.canvasPoint = reference.canvasPoint
         const selected = [...duplicate.selection ?? [], ...reference.selection ?? []]
@@ -890,6 +898,7 @@ export class ExecutionDesktopService {
       } else documents.push({ documentId: reference.documentId, epoch: reference.epoch, revision: reference.revision,
         ...(reference.pinned && { pinned: true }),
         ...(reference.canvasPoint && { canvasPoint: reference.canvasPoint }),
+        ...(reference.htmlFocus && { htmlReferences: [reference.htmlFocus] }),
         ...(label && { glxReferences: [label] }),
         ...(reference.glxSelection && { glxSelection: reference.glxSelection }),
         writable: reference.writable, ...(reference.selection?.length ? { selection: reference.selection } : {}) })

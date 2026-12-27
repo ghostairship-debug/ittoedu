@@ -14,7 +14,7 @@ beforeAll(async () => {
 })
 afterAll(() => browser?.close())
 
-async function mount(source: string, glx = false) {
+async function mount(source: string, glx = false, editing = true) {
   const page = await browser.newPage({ offline: true })
   onTestFinished(() => page.close())
   let body = source
@@ -29,24 +29,63 @@ async function mount(source: string, glx = false) {
       '<iframe src="/preview" sandbox="allow-scripts" width="800" height="550"></iframe>' })
   })
   await page.goto('https://edit.test/')
-  if (!glx) await page.evaluate(() => new Promise<void>(done => {
+  if (!glx) await page.evaluate(editing => new Promise<void>(done => {
     const target = document.querySelector('iframe')!.contentWindow!
     window.addEventListener('message', event => {
       if (event.data?.event === 'ready') target.postMessage({ type: 'html-preview.edit-mode',
-        loadId: 'l', requestId: 'r', enabled: true, revision: 1 }, '*')
+        loadId: 'l', requestId: 'r', enabled: editing, revision: 1 }, '*')
       if (event.data?.event === 'edit-mode-ready') done()
     })
     target.postMessage({ type: 'html-preview.init', leaseId: 'a', loadId: 'l' }, '*')
-  }))
+  }), editing)
   const send = (command: unknown) => page.evaluate(command => new Promise<unknown>(done => {
     const { port1, port2 } = new MessageChannel()
     port1.onmessage = e => { port1.close(); done(e.data) }
     document.querySelector('iframe')!.contentWindow!.postMessage(command, '*', [port2])
   }), command)
-  return { preview: page.frameLocator('iframe'), send,
+  return { preview: page.frameLocator('iframe'), send, page,
     outline: () => send({ type: 'html-preview.inner', loadId: 'l' }) as Promise<{ title: string; active?: boolean; owner?: string }[]>,
     open: (index: number, item: unknown) => send({ type: 'html-preview.inner', loadId: 'l', target: { index, item } }) }
 }
+
+it('follows the live page in playback without turning pages, exporting form values or re-reading timer ticks', async () => {
+  const { preview, page, send, open } = await mount(`<body><header><nav><button class="tab" aria-current="page">概览</button>
+    <button class="tab">单元</button></nav></header>
+    <main><h1>迎春</h1><p>枝条</p><p hidden>隐藏答案</p><textarea>私密输入</textarea>
+    <script>window.secret = 5</script><span contenteditable>未存手改</span></main>
+    <footer><nav><button aria-label="第1页 迎春" aria-current="page"></button><button aria-label="第2页 暮春"></button></nav>
+    <span role="timer">01:01</span></footer><script>
+      const buttons = document.querySelectorAll('footer button')
+      buttons[1].onclick = () => {
+        buttons[0].removeAttribute('aria-current')
+        buttons[1].setAttribute('aria-current','page')
+        document.querySelector('main').innerHTML = '<h1>暮春</h1><p>花瓣</p>'
+      }
+    </script></body>`, false, false)
+  const context = () => send({ type: 'html-preview.inner', loadId: 'l', context: true })
+  expect(await context()).toEqual({ items: [], page: { title: '迎春', count: 2, index: 0, text: '迎春 枝条' } })
+  expect(await open(1, { kind: 'tab', title: '单元' })).toBe(false)
+  await page.evaluate(() => {
+    document.body.dataset.updates = '0'
+    window.addEventListener('message', e => {
+      if (e.data?.type === 'html-preview.inner-ready') document.body.dataset.updates = String(Number(document.body.dataset.updates) + 1)
+    })
+  })
+  await preview.locator('footer button').last().click()
+  await page.waitForFunction(() => document.body.dataset.updates !== '0')
+  expect(await context()).toEqual({ items: [], page: { title: '暮春', count: 2, index: 1, text: '暮春 花瓣' } })
+  await preview.locator('[role=timer]').evaluate(node => {
+    node.textContent = '01:02'
+    return new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+  })
+  expect(await page.locator('body').getAttribute('data-updates')).toBe('1')
+  await preview.locator('footer nav').evaluate(node => {
+    node.setAttribute('hidden', '')
+    node.querySelector('[aria-current]')!.setAttribute('aria-label', '第2页 隐藏标题')
+    node.before('02 / 02')
+  })
+  expect(await context()).toEqual({ items: [], page: { title: '暮春', count: 2, index: 1, text: '暮春 花瓣' } })
+})
 
 it('visits hidden sibling sections for editing without changing the application state', async () => {
   const { preview, outline, open } = await mount(`<main>

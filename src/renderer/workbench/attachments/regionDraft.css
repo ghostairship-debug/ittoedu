@@ -72,9 +72,9 @@
     .region-draft__chip button:last-child { grid-column: 3; }
   }
 }
-/* Keep the selected pixels, number and remove action visible without opening chat over the canvas. */
+/* Keep the screenshot in the reference band, above the compact input. */
 .workspace-region--assistant[data-dock=bottom][data-expanded=false] {
-  .region-draft__bar { order: 2; max-width: min(36cqi, 256px); padding: 0; }
+  .region-draft__bar { order: -1; flex-basis: 100%; padding: 0; }
   .region-draft__clear { display: none; }
   .region-draft__chip button { padding: 2px 4px; }
   .region-draft__thumb img { width: 42px; height: 26px; }
@@ -83,7 +83,5 @@
     .region-draft__chip button { padding-inline: 3px; }
     .region-draft__thumb img { width: 32px; }
   }
-  .region-draft__thumb:has(img) span, .region-draft__chip small,
-  .region-draft__chip button[aria-pressed], .region-draft__chip button[title^="更新截图"],
   .region-draft__warning { display: none; }
 }

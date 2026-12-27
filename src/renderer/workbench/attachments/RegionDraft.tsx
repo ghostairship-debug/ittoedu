@@ -160,7 +160,9 @@ export const RegionDraft = forwardRef<RegionDraftHandle, RegionDraftProps>(funct
           </button>
           {referenceOnly && <small>仅作画面参考</small>}
           <button type="button" title={pinLabel} aria-label={pinLabel}
-            aria-pressed={pinned} disabled={disabled} onClick={() => model.pin(id, !pinned)}>{pinned ? <Pin size={14} /> : <PinOff size={14} />}</button>
+            aria-pressed={pinned} disabled={disabled} onClick={() => model.pin(id, !pinned)}>
+            {shortcut && slots.length === 1 ? (pinned ? '已固定' : '固定') : pinned ? <Pin size={14} /> : <PinOff size={14} />}
+          </button>
           {update && <button type="button" disabled={disabled || loading} title={'更新截图 ' + token} aria-label={'更新截图 ' + token} onClick={() => update(id)}><RefreshCw size={13} /></button>}
           <button type="button" disabled={disabled} aria-label={'移除选区 ' + token} title={'移除选区 ' + token} onClick={() => remove(id, token)}><X size={14} /></button>
         </div>

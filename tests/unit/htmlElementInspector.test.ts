@@ -114,7 +114,7 @@ describe('HTML point inspection', () => {
     expect(resolveHtmlProbe(analysis, shifted)).toBeUndefined()
   })
 
-  it('quotes an unbound canvas position and source clues without copying the page into the AI draft', async () => {
+  it('keeps unbound canvas location private to a short task without copying the page into the AI draft', async () => {
     const { doc, analysis } = setup()
     const [canvas] = probeHtmlElements(doc, [{ x: 2, y: 1 }], false, () => true)
     const committed = { documentId: 'canvas', epoch: 'a', revision: 2,
@@ -123,18 +123,20 @@ describe('HTML point inspection', () => {
     const request = vi.fn()
     const unregister = workbenchSelection.register('canvas', async () => committed)
     const unsubscribe = workbenchSelection.onRequest(request)
+    const open = vi.spyOn(elementCards, 'openHtmlLocation')
     const view = render(createElement(HtmlElementInspector, { frame: { current: document.createElement('iframe') },
       analysis, lease, committed, initial: [canvas], select() {}, close() {} }))
     try {
       expect(request).not.toHaveBeenCalled()
       fireEvent.click(view.getByRole('button', { name: 'AI 修改' }))
-      await waitFor(() => expect(request).toHaveBeenCalledOnce())
-      const [draft] = request.mock.calls[0]
-      expect(draft.draftOnly).toBe(true)
-      expect(draft.instruction).toContain('art')
-      expect(draft.instruction).not.toContain('private')
-      expect(draft.instruction).not.toContain('getContext')
-    } finally { view.unmount(); unsubscribe(); unregister() }
+      await waitFor(() => expect(open).toHaveBeenCalledOnce())
+      expect(request).not.toHaveBeenCalled()
+      const [,reference] = open.mock.calls[0]
+      const location = reference.htmlFocus.element!.location
+      expect(location).toContain('art')
+      expect(location).not.toContain('private')
+      expect(location).not.toContain('getContext')
+    } finally { view.unmount(); unsubscribe(); unregister(); open.mockRestore(); elementCards.forgetDocument('canvas') }
   })
 
   it('opens AI only for the chosen source range and refuses a stale revision', async () => {

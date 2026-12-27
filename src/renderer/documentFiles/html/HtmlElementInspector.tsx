@@ -1,5 +1,5 @@
 import { DismissibleError } from '../../ui/DismissibleError'
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type RefObject, type PointerEvent } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject, type PointerEvent } from 'react'
 import { Copy, X } from 'lucide-react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
@@ -27,6 +27,7 @@ interface InspectorProps {
   lease: HtmlPreviewLease
   select(address: HtmlSourceAddress | null): void
   onTextTarget?(target: HtmlSelectedTarget | null): void
+  onProbe?(probe: Hit['probe'] | null): void
   reveal?(address: HtmlSourceAddress): void
   continueWithAi?(revision: number, probe: Hit['probe']): void
   close(): void
@@ -169,7 +170,7 @@ function ElementProperties({ frame, hit, analysis, committed, lease, reveal, clo
       <CssAnimationFields frame={frame} loadId={lease.loadId} analysis={analysis} observation={probe.animation} committed={committed}
         disabled={busy || hasEdits} onPending={setMotionPending} close={close} />
     </Suspense>}
-    {!node && !title && !probe.animation && <p>可以将画面位置引用到 AI 草稿，或选择下方的相关源码。</p>}
+    {!node && !title && !probe.animation && <p>已选中画面位置，也可选择下方的相关源码。</p>}
     {!!clues.length && <label className="html-inspector__clues">修改范围
       <select value={clue ?? ''} disabled={busy} onChange={event => {
         const index = event.currentTarget.value === '' ? null : Number(event.currentTarget.value)
@@ -231,6 +232,11 @@ export function HtmlElementInspector({ frame, initial, view = { left: 0, top: 0,
   }
   const [hits, setHits] = useState<Hit[]>(() => initial?.map(probe => ({ probe, node: resolveHtmlProbe(props.analysis, probe) })) ?? [])
   const [index, setIndex] = useState(() => primary(hits))
+  const probe = hits[index]?.probe, { onProbe } = props
+  useLayoutEffect(() => {
+    onProbe?.(probe ?? null)
+    return () => onProbe?.(null)
+  }, [onProbe, probe])
   // Whichever glyph in the same control was picked, place the panel on
   // the same side. Keep the actual point for large drawings and containers.
   const leftOfControl = (hit?: Hit) => !!hit && hit.probe.rect.x + hit.probe.rect.width / 2 > (frame.current?.clientWidth ?? 0) / 2

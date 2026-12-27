@@ -25,6 +25,7 @@ import { htmlPanelNavigation, panelTurns } from '../v2/htmlPanelNavigation'
 import type { previewPageRoutes } from '../v2/previewPageRoutes'
 import { revealSlides } from '../v2/glxRevealSlides'
 import { innerPageControls, programPageControl, type InnerAction } from './htmlInnerPages'
+import { htmlPageContext } from './htmlPageContext'
 
 /** React 19 dev builds retain the JSX call stack on host fibers. Only report
  * the caller within this frame; no local file or write instruction comes from the page. */
@@ -835,7 +836,31 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     inspected = undefined
     send({ event: 'inspection-lost' })
   }
+  // Refresh the passive chat reference when the original page navigates in
+  // playback. Ignore animation style ticks and collapse related DOM writes.
+  const pageHeading = 'h1,h2,h3,[role=heading]'
+  const pageBoundary = 'main,section,article,nav,[role=tabpanel],[role=tab],[aria-current],' + pageHeading
+  const pageChanged = (r: MutationRecord) => {
+    if (r.type === 'characterData') return !!r.target.parentElement?.closest(pageHeading)
+    const node = r.target as Element
+    if (r.type === 'childList') return !!node.closest?.(pageHeading)
+      || [...r.addedNodes, ...r.removedNodes].some(n => n.nodeType === Node.ELEMENT_NODE
+        && ((n as Element).matches(pageBoundary) || (n as Element).querySelector(pageBoundary)))
+    if (r.attributeName === 'style') return node.matches('section,article,[role=tabpanel]')
+      && /display|visibility/i.test((r.oldValue ?? '') + node.getAttribute('style'))
+    if (r.attributeName === 'class') return node.matches('section,article,[role=tabpanel],[role=tab],nav button')
+    return ['aria-current', 'aria-selected', 'aria-hidden', 'hidden'].includes(r.attributeName!)
+  }
+  let pageFrame = 0
+  const refreshPage = (records: MutationRecord[]) => {
+    if (pageFrame || !visible || !loadId || !records.some(pageChanged)) return
+    pageFrame = win.requestAnimationFrame(() => {
+      pageFrame = 0
+      if (visible && !disposed) win.parent.postMessage({ type: 'html-preview.inner-ready', loadId }, '*')
+    })
+  }
   const observer = new MutationObserver(records => {
+    refreshPage(records)
     if (projection.active()) tracking.withoutTracking(() => projection.remount(records))
     // Keep the first value, even after several page switches. A script can
     // add a class to an existing section without creating a different page.
@@ -1140,7 +1165,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   const childLoaded = (event: Event) => {
     if (isNode(event.target) && (event.target as Element).localName === 'iframe') {
       syncDocuments(); scheduleDiscovery()
-      if (editMode && plan?.native) win.parent.postMessage({ type: 'html-preview.inner-ready', loadId }, '*')
+      if (plan?.native) win.parent.postMessage({ type: 'html-preview.inner-ready', loadId }, '*')
     }
   }
   const detachChild = (document: Document, entry: ChildDocument) => {
@@ -1170,6 +1195,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       const Observer = (view as Window & typeof globalThis | null)?.MutationObserver
       if (!Observer) continue
       const observer = new Observer(records => {
+        if (plan?.native) refreshPage(records)
         const roots = mutationRoots(records)
         if (roots.length) { pruneDisconnected(); scheduleDiscovery(true, roots) }
       })
@@ -1286,13 +1312,16 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (message.type === 'html-preview.inner') {
       const port = event.ports[0]
       if (!port) return
-      if (!visible || !editMode) return port.postMessage(false)
+      if (!visible || !editMode && (!message.context || message.target)) return port.postMessage(false)
       try {
         if (plan?.native) {
           const child = nativePage()
           if (!child) return port.postMessage(false)
-          child.postMessage({ type: 'html-preview.native-pages', target: message.target }, '*', [port])
-        } else if (!message.target) port.postMessage(pages.read())
+          child.postMessage({ type: 'html-preview.native-pages', target: message.target, context: message.context, editMode }, '*', [port])
+        } else if (!message.target) port.postMessage(readAuthoring(() => {
+          const items = pages.read()
+          return message.context ? { items: editMode ? items : [], page: htmlPageContext(doc, items) } : items
+        }))
         else Promise.resolve(pages.locate(message.target)).then(ok => {
           if (ok) scheduleDiscovery()
           port.postMessage(ok)
@@ -1749,6 +1778,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     for (const [document, entry] of childDocuments) detachChild(document, entry)
     childDocuments.clear()
     if (discoveryFrame) win.cancelAnimationFrame(discoveryFrame)
+    if (pageFrame) win.cancelAnimationFrame(pageFrame)
     tracking.withoutTracking(() => markers?.remove())
     win.removeEventListener('message', onMessage)
     pagination.destroy()

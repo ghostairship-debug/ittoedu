@@ -35,7 +35,8 @@ import { LocalAuthorTransformGesture, type FreeResizeHandle } from '../../../sha
 import { frameToSpaceMatrix, transformPoint } from '../../../shared/affineGeometry'
 import type { HtmlFrame, ComponentAuthorGeometry } from '../../../shared/html/preview/contracts'
 import { captureSelection, workbenchSelection } from '../../workbench/SelectionContextController'
-import { canAddressHtmlField, htmlFieldAddress } from './HtmlTargetAiButton'
+import { canAddressHtmlField, htmlFieldAddress, htmlLocationQuote } from './HtmlTargetAiButton'
+import { htmlElementLabel } from './htmlReferenceFocus'
 import { HtmlPinnedReferences } from './HtmlPinnedReferences'
 import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
 import { htmlNodePath, htmlTargetFromPreview, htmlTargetNode, sourceElementStyleChange, sourceTextChange, type HtmlEditingTarget } from './htmlEditingTarget'
@@ -166,6 +167,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   const [selected, setSelected] = useState<HtmlSelectedTarget | null>(null)
   const [chosenField, setChosenField] = useState<ProgramTextChoice>()
   const [inspectedText, setInspectedText] = useState<HtmlSelectedTarget | null>(null)
+  const [inspectedProbe, setInspectedProbe] = useState<HtmlElementProbe | null>(null)
   const [issue, setIssue] = useState<string | null>(null)
   const [responsiveNotice, setResponsiveNotice] = useState<string | null>(null)
   const [diagnostics, setDiagnostics] = useState<string[]>([])
@@ -931,8 +933,9 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     return pending.result
   }
   finishInlineRef.current = async (value, retain) => (await finishInline(value, retain)) !== null
-  const pagesReady = active && editMode && frameReady && !stale && !modePending && !modeIssue
-  const inner = useHtmlInnerPages(frame, lease.loadId, pagesReady, committed.revision, setIssue)
+  const canReadPage = active && frameReady && !stale && !modeIssue
+  const pagesReady = canReadPage && editMode && !modePending
+  const inner = useHtmlInnerPages(frame, lease.loadId, canReadPage, committed.revision, setIssue, pagesReady)
   const usesSections = pagesReady && pageCount > 0 && (!inner.items.length || inner.items[0].kind === 'heading')
   const sections = useMemo(() => {
     if (!usesSections) return
@@ -940,7 +943,27 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     return result?.kind === 'sections' && result.pages.length === pageCount ? result.pages : undefined
   }, [usesSections, source, pageCount])
   const entries = sections ? sections.map((p, i) => ({ kind: 'sections' as const, title: p.title, active: i === page }))
-    : inner.items
+    : pagesReady ? inner.items : []
+  useLayoutEffect(() => {
+    if (!active) return
+    return () => workbenchSelection.setHtmlFocus(committed.documentId, null)
+  }, [active, committed.documentId])
+  useLayoutEffect(() => {
+    if (!active) return
+    const { documentId, epoch, revision } = committed
+    if (!canReadPage) { workbenchSelection.setHtmlFocus(documentId, null); return }
+    const current = inner.page
+    const location = inspectedProbe ? { probe: inspectedProbe } : fieldSelection ? { target: fieldSelection } : undefined
+    // A DOM observation supplements an exact field when available. It never
+    // turns a runtime-only element into a source range or broadens a write.
+    workbenchSelection.setHtmlFocus(documentId, {
+      epoch, revision,
+      page: pageCount > 1 && (!current || current.count === 1)
+        ? { index: page, count: pageCount, title: current?.title || '当前页', text: current?.text }
+        : current ?? { index: 0, count: 1, title: '当前页' },
+      ...(location && { element: { label: htmlElementLabel(location), location: htmlLocationQuote(location).slice(0, 8192) } }),
+    })
+  }, [active, canReadPage, committed, inner.page, pageCount, page, inspectedProbe, fieldSelection])
   const leavePageSelection = () => {
     controller.current?.clearSelection()
     setHand(false)
@@ -1270,7 +1293,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
         {imageDrop.overlay}
         {(inspecting || picked && !selected && editMode) && keepInspector && <HtmlElementInspector key={lease.loadId + ':' + committed.revision + ':' + pickSerial}
           initial={picked} frame={frame} view={canvas} analysis={analysis} committed={committed} lease={lease}
-          onTextTarget={setInspectedText}
+          onTextTarget={setInspectedText} onProbe={setInspectedProbe}
           close={() => {
             if (inspecting && container.current?.querySelector('.html-inspector:focus-within')) inspectorButton.current?.focus({ preventScroll: true })
             setInspecting(false)

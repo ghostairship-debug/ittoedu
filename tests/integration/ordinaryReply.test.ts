@@ -246,6 +246,62 @@ it('binds a GLX block patch to its own source and verifies only the committed re
   } } } })
 })
 
+it('sends pinned HTML pages and a dynamic element as read context, keeping the draft and grants separate', async () => {
+  const { service, send, requests, documents, workspace, conversationId } = await fixture(['已比较。', '已查看。'])
+  const file = join(workspace.rootPath, 'walk.html')
+  const source = '<html><body><aside>仅整稿包含此段</aside><main></main><script>let page=2</script></body></html>'
+  await writeFile(file, source)
+  const { documentId, epoch, revision } = await documents.open(file)
+  const base = { documentId, epoch, revision, writable: [{ kind: 'document' as const }] }
+  const first = { ...base, pinned: true, referenceId: 'first', htmlFocus: {
+    page: { index: 0, count: 3, title: '启程', text: '出站口' } } }
+  const second = { ...base, pinned: false, referenceId: 'second', htmlFocus: {
+    page: { index: 1, count: 3, title: '中途', text: '玻璃平台' },
+    element: { label: '按钮「补给」', location: '{"selector":".rest-stop"}' } } }
+  const text = '请比较这两处。'
+  const identity = { workspaceId: workspace.workspaceId, conversationId }
+  const current = await service.operate({ type: 'conversation', ...identity }) as ConversationRecord
+  const draft = await service.operate({ type: 'draft', ...identity, expectedRevision: current.revision,
+    text, documents: [first, second], attachments: [] }) as ConversationRecord
+  expect(draft.inputDraft).toBe(text)
+  expect(draft.frozenContextRefs).toMatchObject([{ htmlFocus: first.htmlFocus }, { htmlFocus: second.htmlFocus }])
+  const run = await send(text, { permission: 'read-only', documents: [first, second] })
+  expect(run.input.instruction).toBe(text)
+  expect(run.input.documents).toEqual([expect.objectContaining({ writable: [], htmlReferences: [first.htmlFocus, second.htmlFocus] })])
+  const facts = requests[0].messages.map(message => message.content).join('\n')
+  expect(facts).toContain('"number":1,"count":3')
+  expect(facts).toContain('"number":2,"count":3')
+  expect(facts).toContain('出站口')
+  expect(facts).toContain('玻璃平台')
+  expect(facts).toContain('.rest-stop')
+  expect(facts).not.toContain('仅整稿包含此段')
+  expect(toolsIn(requests[0])).toContain(modelToolWireName('file.read'))
+  await send('再看整个文档。', { permission: 'read-only', documents: [base] })
+  const whole = JSON.stringify(requests[1].messages)
+  expect(whole).toContain('仅整稿包含此段')
+  expect(whole).not.toContain('.rest-stop')
+})
+
+it('applies a page-focused patch against the unsaved HTML draft without saving or touching another page', async () => {
+  const { send, requests, workspace, documents } = await fixture([
+    { name: 'file.patch', input: { path: 'walk.html', oldText: '人工写的东门', newText: '东门集合' } }, '已改。'])
+  const file = join(workspace.rootPath, 'walk.html')
+  const original = '<html><body><section>原来的门</section><section>西门</section></body></html>'
+  const draft = original.replace('原来的门', '人工写的东门').replace('西门', '西门手改保留')
+  await writeFile(file, original)
+  const { documentId, epoch, revision } = await documents.open(file)
+  await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: draft } } })
+  const session = documents.registry.get(documentId)
+  await send('改成东门集合。', { documents: [{ documentId, epoch, revision: session.read().revision,
+    htmlFocus: { page: { index: 0, count: 2, title: '门口', text: '人工写的东门' } }, writable: [{ kind: 'document' }] }] })
+  const prompt = JSON.stringify(requests[0].messages)
+  expect(prompt).toContain('人工写的东门')
+  expect(prompt).not.toContain('西门手改保留')
+  expect(session.read()).toMatchObject({ dirty: true, model: { source: draft.replace('人工写的东门', '东门集合') } })
+  expect(await readFile(file, 'utf8')).toBe(original)
+})
+
 it('keeps the selected originals on two GLX pages when the current page follows a pinned block', async () => {
   const { send, requests, documents } = await fixture(['两份说明。'])
   const { documentId, epoch, revision } = await glxDraft(documents, '看板', '<h1>首页</h1>', {

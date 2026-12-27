@@ -324,6 +324,41 @@ it('identifies the referenced document when two workspaces have the same filenam
   expect(references).not.toHaveTextContent('北岸')
 })
 
+it('shows the HTML target, scope and pin above the input before opening attachment details', async () => {
+  const name = '定语从句·初中英语互动课件.html', path = 'C:/workspace/' + name
+  officeFocus.setOpenFiles([{ documentId: 'lesson', name, path, format: 'html' }], path)
+  const captureDocuments = vi.fn(async () => [{
+    documentId: 'lesson', epoch: 'e', revision: 1, writable: [{ kind: 'document' as const }],
+    htmlFocus: {
+      page: { index: 1, count: 10, title: '知识讲解' },
+      element: { label: '标题：先行词', location: '{"selector":"#private-target"}' },
+    },
+  }])
+  const surface: WorkbenchSurface = {
+    mode: 'studio', hasDocument: true, section: 'design', studioTabs: ['design'], studioHost: null,
+    studioReference: { current: null }, mountStudio: vi.fn(), openStudio: vi.fn(), closeStudio: vi.fn(),
+    showChat: vi.fn(), showDocument: vi.fn(), expand: vi.fn(), expanded: false, setExpanded: vi.fn(), welcomeActions: null,
+  }
+  render(<WorkbenchSurfaceContext.Provider value={surface}>
+    <ExecutionAssistant root="C:/workspace" api={api([])} settingsAPI={settingsAPI()} captureDocuments={captureDocuments} prepareSend={vi.fn(async () => true)} />
+  </WorkbenchSurfaceContext.Provider>)
+  const strip = await screen.findByRole('group', { name: '引用与附件' })
+  const input = screen.getByRole('textbox', { name: '给果铃AI发消息' })
+  expect(strip.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(strip).toHaveTextContent('跟随')
+  expect(strip).not.toHaveTextContent(/\.html|#private-target/)
+  expect(input).toHaveValue('')
+  const scope = await within(strip).findByLabelText(/切换引用范围：.*第 2 页 · 标题：先行词/)
+  expect(within(strip).getByRole('button', { name: /^固定 / })).toHaveTextContent('固定')
+  fireEvent.click(scope)
+  fireEvent.click(within(strip).getByRole('button', { name: '当前页' }))
+  expect(await within(strip).findByLabelText(/切换引用范围：.*第 2 页 · 知识讲解/)).toBeVisible()
+  expect(within(strip).getByRole('button', { name: /^取消固定 / })).toHaveTextContent('已固定')
+  fireEvent.click(within(strip).getByRole('button', { name: /^取消固定 / }))
+  expect(await within(strip).findByLabelText(/切换引用范围：.*第 2 页 · 标题：先行词/)).toBeVisible()
+  expect(surface.expand).not.toHaveBeenCalled()
+})
+
 it('switches the scope of a long PPT filename and pins the chosen page across navigation', async () => {
   const name = '年终经营复盘培训材料及项目阶段验收数据汇总最终演示文稿.pptx'
   const path = `C:/workspace/${name}`

@@ -79,7 +79,10 @@ interface ElementCardViewFields {
   undoUnavailable: string | null
 }
 export type ElementCardView = ElementCardViewFields & { kind: 'element' | 'text'; target: ExecutionSelectionTarget }
-export type AnyElementCardView = ElementCardView | (ElementCardViewFields & { kind: 'office' | 'studio'; target: null })
+export type AnyElementCardView = ElementCardView | (ElementCardViewFields & { kind: 'office' | 'studio' | 'html-location'; target: null })
+type HtmlCardReference = Pick<ExecutionDocumentReference, 'documentId' | 'epoch' | 'revision'> & {
+  htmlFocus: NonNullable<ExecutionDocumentReference['htmlFocus']>
+}
 export function keptCurrentText(card: AnyElementCardView, entry: ElementCardEntry) {
   return card.projection.items.some(item => item.runId === entry.runId && item.data.question?.compareText
     && item.data.answer?.choices[0] === 0)
@@ -119,7 +122,8 @@ interface CardRecord {
   attachments: InputAttachmentReference[]
   references?: ExecutionDocumentReference[]
   group?: readonly ExecutionSelectionTarget[]
-  kind: 'element' | 'text' | 'office' | 'studio'
+  kind: AnyElementCardView['kind']
+  htmlReference?: HtmlCardReference
   anchor: { left: number; top: number } | null
   /** A text card: what its range held after the last request (undefined before the first check, null once lost). */
   content?: string | null
@@ -280,7 +284,7 @@ export class ElementCardController {
     if (cached) return cached
     const view: AnyElementCardView = {
       regionOwner: card.regionOwner, regionBusy: !!card.regionBusy, attachments: card.attachments, references: card.references ?? [], canReceiveImage: this.canReceiveImage,
-      ...(card.kind === 'office' || card.kind === 'studio' ? { kind: card.kind, target: null } as const : { kind: card.kind, target: card.target! }),
+      ...(card.kind === 'element' || card.kind === 'text' ? { kind: card.kind, target: card.target! } : { kind: card.kind, target: null } as const),
       key, group: card.group, dismissed: Boolean(card.dismissed), anchor: card.anchor, textLost: card.kind === 'text' && card.content === null ? TEXT_LOST : null, documentId: card.documentId, workspaceId: card.workspaceId, epoch: card.capture?.epoch, revision: card.capture?.revision, label: card.label,
       entries: card.entries, textStart: card.textStart, projection: card.projection, restrictToSelection: card.restrictToSelection === true, canDirectText: this.canDirectText(card),
       busy: Boolean(card.sends.size || card.closing || card.unconfirmed || card.entries.some(entry => entry.state === 'sending' || entry.state === 'queued' || entry.state === 'running')),
@@ -355,10 +359,30 @@ export class ElementCardController {
   openStudio(label: string, studioContext: NonNullable<CardRecord['studioContext']>): string {
     return this.openLocalCard(label, { kind: 'studio', studioContext })
   }
+  /** A live DOM hit identifies a place in a document, not a writable field. */
+  openHtmlLocation(label: string, reference: HtmlCardReference, anchor: { left: number; top: number }) {
+    for (const card of this.cards.values()) {
+      if (card.documentId !== reference.documentId) continue
+      if (card.kind === 'html-location' && JSON.stringify(card.htmlReference) === JSON.stringify(reference)) {
+        card.anchor = anchor; this.reveal(card.key)
+        return card.key
+      }
+      if (card.kind === 'text' || card.kind === 'html-location') this.dismiss(card.key)
+    }
+    this.observeDocuments()
+    return this.openLocalCard(label, { kind: 'html-location', htmlReference: structuredClone(reference), anchor })
+  }
+  htmlLocations() {
+    return [...this.cards.values()].filter(card => card.kind === 'html-location')
+      .map(card => this.view(card.key)!).filter(card => this.inFocus(card)
+        && (!card.dismissed || card.draft.trim() || card.attachments.length || card.regionBusy))
+  }
   private openLocalCard(label: string, input: { kind: 'office'; prepareOffice: CardRecord['prepareOffice']; confirmOffice: CardRecord['confirmOffice'] }
+    | { kind: 'html-location'; htmlReference: HtmlCardReference; anchor: { left: number; top: number } }
     | { kind: 'studio'; studioContext: NonNullable<CardRecord['studioContext']> }) {
     const key = `${input.kind}:${crypto.randomUUID()}`
-    this.cards.set(key, { key, ...input, anchor: null, documentId: key, label, target: null,
+    this.cards.set(key, { key, anchor: null, ...input,
+      documentId: input.kind === 'html-location' ? input.htmlReference.documentId : key, label, target: null,
       regionOwner: 'card:' + crypto.randomUUID(), attachments: [],
       workspaceId: this.workspace?.workspaceId ?? null, conversation: null, entries: [], textStart: 0,
       projection: emptyExecutionProjection(''), error: '', draft: '', closing: false, sends: new Map(), sending: Promise.resolve(), catchUp: Promise.resolve() })
@@ -379,7 +403,7 @@ export class ElementCardController {
    * an unsent card folds and keeps its draft in the same record.
    */
   openText(input: OpenText): string {
-    for (const card of [...this.cards.values()]) if (card.kind === 'text') this.dismissText(card.key)
+    for (const card of [...this.cards.values()]) if (card.kind === 'text' || card.kind === 'html-location') this.dismiss(card.key)
     const key = `${input.documentId}:text:${crypto.randomUUID()}`
     this.cards.set(key, { key, kind: 'text', anchor: input.anchor, content: input.content ?? undefined, documentId: input.documentId, label: input.label,
       regionOwner: 'card:' + crypto.randomUUID(), attachments: [],
@@ -495,12 +519,14 @@ export class ElementCardController {
         revision: snapshot.revision, targets: structuredClone([...(card.group ?? [card.target])]), label: card.label } : undefined)
       for (let attempt = 0; ; attempt++) {
         const references = card.references
-        const documents = capture ? [selectionReference(capture, this.permission !== 'read-only', card.restrictToSelection === true), ...(references ?? [])] : []
+        const documents = card.htmlReference ? [this.htmlDocument(card.htmlReference, this.permission)]
+          : capture ? [selectionReference(capture, this.permission !== 'read-only', card.restrictToSelection === true), ...(references ?? [])] : []
         const current = await api.conversation(workspaceId, card.conversation.conversationId) ?? card.conversation
         const sameContext = current.frozenContextRefs.length === documents.length && current.frozenContextRefs.every((ref, index) => {
           const document = documents[index]!
           return ref.documentId === document.documentId && ref.epoch === document.epoch && ref.revision === document.revision
             && ref.referenceId === document.referenceId && ref.displayLabel === document.displayLabel
+            && JSON.stringify(ref.htmlFocus) === JSON.stringify(document.htmlFocus)
             && JSON.stringify(ref.selection) === JSON.stringify(document.selection) && JSON.stringify(ref.writeScope) === JSON.stringify(document.writable)
         })
         if (current.inputDraft === card.draft && references === card.references && sameContext && sameAttachments(current.inputAttachments, card.attachments)) {
@@ -583,6 +609,10 @@ export class ElementCardController {
     }
   }
 
+  private htmlDocument(reference: HtmlCardReference, permission: ExecutionPermissionMode): ExecutionDocumentReference {
+    return { ...structuredClone(reference), writable: permission === 'read-only' ? [] : [{ kind: 'document' }] }
+  }
+
   /** All asynchronous preparation stays inside the card's cancellation lifetime. */
   async send(key: string, instruction: string, selected?: SelectionCapture | (() => Promise<SelectionCapture>), directOutput?: 'text'): Promise<void> {
     const card = this.cards.get(key), text = instruction.trim(), api = this.ports.execution()
@@ -628,7 +658,13 @@ export class ElementCardController {
       const project = office?.fileContext.officeCard?.project
       const document = capture && 'targets' in capture ? capture : undefined
       alive()
-      if (card.kind === 'studio' ? !studioContext : card.kind === 'office' ? !office : !document || document.documentId !== card.documentId
+      const html = card.htmlReference
+      if (html) {
+        const snapshot = await this.ports.snapshot?.(html.documentId)
+        alive()
+        if (!snapshot || snapshot.documentId !== html.documentId || snapshot.epoch !== html.epoch || snapshot.revision !== html.revision)
+          throw new Error('网页已变化，请重新选择对象。')
+      } else if (card.kind === 'studio' ? !studioContext : card.kind === 'office' ? !office : !document || document.documentId !== card.documentId
         || document.targets.length !== (card.group?.length ?? 1)
         || card.kind === 'element' && elementCardKey(document.documentId, document.targets[0]!, document.targets) !== key)
         throw new Error('选中的对象已改变，请重新选择后发送。')
@@ -654,7 +690,7 @@ export class ElementCardController {
       const request = { workspaceId, conversationId: current.conversationId, submissionId,
         text: studioContext ?? [text, office?.selectionInstruction, document?.visibleContext && card.target?.kind.startsWith('course-')
           ? '选中位置（画面数据）' + JSON.stringify(document.visibleContext) : undefined].filter(Boolean).join('\n\n'),
-        documents: document ? [selectionReference(document, permission !== 'read-only', restrictToSelection), ...references]
+        documents: html ? [this.htmlDocument(html, permission)] : document ? [selectionReference(document, permission !== 'read-only', restrictToSelection), ...references]
           : project ? [{ ...project, writable: permission === 'read-only' ? [] : [{ kind: 'document' as const }] }] : [],
         attachments: structuredClone(attachments), mode: 'queue' as const,
         ...(office ? { fileContext: office.fileContext } : {}),

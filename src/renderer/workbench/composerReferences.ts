@@ -31,9 +31,36 @@ export function singleHtmlTextReference(references: readonly ExecutionDocumentRe
     || references.some(item => item.pinned || item.documentId !== reference.documentId || item !== reference && item.selection?.length)) return
   return { ...reference, writable: [target], selection: [target] }
 }
+function htmlLabel(reference: ExecutionDocumentReference) {
+  const page = reference.htmlFocus?.page, element = reference.htmlFocus?.element
+  const position = page && page.count > 1 ? `第 ${page.index + 1} 页` : '当前页'
+  const selected = reference.selection?.[0]
+  const caption = element?.label ?? (selected ? targetLabel(selected) : undefined)
+  if (caption) return page && page.count > 1 ? `${position} · ${caption}` : caption
+  const title = page?.title.trim().replace(/\.html?$/i, '')
+  return title && title !== position && title !== '当前页' ? `${position} · ${title}` : position
+}
+
+/** A visible object narrows the page quote. Only an independently resolved
+ * field can supply an edit target. Neither choice changes the document grant. */
+function htmlChoices(reference: ExecutionDocumentReference): ExecutionDocumentReference[] {
+  const { page, element } = reference.htmlFocus!
+  const prefix = `${reference.documentId}:html:${page?.index ?? 'view'}`
+  const choices: ExecutionDocumentReference[] = []
+  if (page) {
+    const current = { ...reference, htmlFocus: { page }, selection: undefined, pinned: false, referenceId: prefix }
+    choices.push({ ...current, displayLabel: htmlLabel(current) })
+  }
+  if (element || reference.selection?.length) {
+    const key = JSON.stringify(reference.selection ?? element?.location)
+    choices.push({ ...reference, pinned: false, displayLabel: htmlLabel(reference), referenceId: prefix + ':element:' + key })
+  }
+  return choices
+}
 /** The document/page and every selected element have independent pin/remove controls. */
 export function splitComposerReferences(captured: readonly ExecutionDocumentReference[]): ExecutionDocumentReference[] {
   return captured.flatMap(reference => {
+    if (reference.htmlFocus) return htmlChoices(reference)
     const focus = reference.glxSelection
     // The working canvas and the source editor describe the same block. Build
     // both chip identities in schema order, including an explicit state if set.
@@ -92,6 +119,7 @@ export function regionLocation(documents: readonly ExecutionDocumentReference[],
 /** A canvas focus already locates its parent page. Keep page/file choices available without adding duplicate context. */
 export function automaticComposerReferences(captured: readonly ExecutionDocumentReference[]) {
   return captured.flatMap(reference => {
+    if (reference.htmlFocus) return htmlChoices(reference).slice(-1)
     if (glxFocusLabel(reference)) return [{ ...reference, pinned: false }]
     const split = splitComposerReferences([reference])
     if (reference.selection?.some(target => target.kind === 'source-asset')) return split.slice(1)
@@ -105,7 +133,7 @@ export function automaticComposerReferences(captured: readonly ExecutionDocument
 }
 
 export function wholeDocumentReference(reference: ExecutionDocumentReference) {
-  return { ...reference, selection: undefined, glxSelection: undefined, canvasPoint: undefined,
+  return { ...reference, selection: undefined, htmlFocus: undefined, glxSelection: undefined, canvasPoint: undefined,
     referenceId: `${reference.documentId}:file`, displayLabel: isGlxReference(reference) ? '全作' : '文档' }
 }
 /** Opening the source tab of a restricted selection also emits a document
@@ -133,7 +161,12 @@ export function mergeAutomaticReferences(current: readonly ExecutionDocumentRefe
   })
   for (const reference of [...pins, ...automatic]) {
     if (!reference.pinned && removed.has(referenceIdentity(reference))) continue
-    const target = glxFocusLabel(reference) ? referenceIdentity(reference) : JSON.stringify([reference.documentId, reference.selection ?? []])
+    // While the preview remounts it can briefly report just the document.
+    // A pin must not acquire an extra whole-file reference in that window.
+    if (!reference.pinned && pins.some(pin => pin.documentId === reference.documentId
+      && pin.epoch === reference.epoch && (reference.htmlFocus || pin.htmlFocus) && (!reference.htmlFocus?.element && !reference.selection?.length
+        || !pin.htmlFocus && !pin.selection?.length))) continue
+    const target = reference.htmlFocus || glxFocusLabel(reference) ? referenceIdentity(reference) : JSON.stringify([reference.documentId, reference.selection ?? []])
     const fixed = merged.get(target)
     if (!fixed) merged.set(target, reference)
     else if (!reference.pinned && reference.canvasPoint && !fixed.canvasPoint?.rendered && fixed.epoch === reference.epoch)
@@ -161,6 +194,15 @@ export function documentScopeOptions(reference: ExecutionDocumentReference, curr
   const currentScope = current?.documentId === reference.documentId && current.epoch === reference.epoch
     ? retainGlxScope(current, [reference]) : undefined
   const split = currentScope ? splitComposerReferences([currentScope]) : []
+  if (currentScope?.htmlFocus || reference.htmlFocus) {
+    const options: { id: string; label: string; target?: ExecutionDocumentReference }[] = []
+    const page = split.find(value => value.htmlFocus?.page && !value.htmlFocus.element && !value.selection)
+    const element = split.find(value => value.htmlFocus?.element || value.selection?.length)
+    if (element) options.push({ id: 'selection', label: element.htmlFocus?.element?.label ?? element.displayLabel ?? '所选元素', target: element })
+    options.push({ id: 'page', label: '当前页', target: page },
+      { id: 'file', label: '整个文档', target: wholeDocumentReference(reference) })
+    return options
+  }
   const page = split.find(value => value.selection?.[0]?.kind === 'course-surface')
   const selected = split.filter(value => value.selection?.some(target => target.kind !== 'course-surface'))
   const targets = selected.flatMap(value => value.selection ?? [])
@@ -182,6 +224,7 @@ export function documentScopeOptions(reference: ExecutionDocumentReference, curr
 }
 
 export function documentReferenceLocation(reference: ExecutionDocumentReference, snapshot?: DocumentSnapshot, projected?: ProjectData): string | undefined {
+  if (reference.htmlFocus) return htmlLabel(reference)
   const focus = glxFocusLabel(reference)
   if (focus) return focus
   // A pinned placement can still be named by its page and block IDs after a

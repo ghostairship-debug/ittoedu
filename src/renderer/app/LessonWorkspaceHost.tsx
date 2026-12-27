@@ -117,6 +117,7 @@ export const LessonWorkspaceHost = forwardRef<LessonWorkspaceShellHandle, Lesson
           const documentId = editor.session.documentId
           if (!documentId) throw new Error('文档会话尚未就绪')
           const manual = workbenchSelection.getManual(documentId)
+          const htmlView = workbenchSelection.getHtmlFocus(documentId)
           const glxSelection = editor.glxSelection?.()
           const point = editor.glxPoint?.()
           const original = editor.glxOriginal?.()
@@ -128,7 +129,7 @@ export const LessonWorkspaceHost = forwardRef<LessonWorkspaceShellHandle, Lesson
           // HTML over IPC while switching or closing an unrelated tab.
           const snapshot = prepare ? await api.documents!.read(documentId) : editor.session.committedDocument
           if (!snapshot) return []
-          if (!snapshot.model.resources.glx) return [captureDocumentReference(snapshot, writable, manual)]
+          if (!snapshot.model.resources.glx) return [captureDocumentReference(snapshot, writable, manual, htmlView)]
           if (focus) return glxFocusReferences(editor.glxProject?.() ?? modelToProjectData(snapshot.model),
             captureDocumentReference(snapshot, writable, null), focus, glxSelection)
           // The front GLX editor owns its selection, even when no page is in view.

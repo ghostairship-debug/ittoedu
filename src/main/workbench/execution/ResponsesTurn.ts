@@ -30,7 +30,10 @@ export function responsesTurnScope(input: ExecutionStart) {
   // A model catalog refresh may fill in the context window between turns.
   // Honor the live budget below without treating it as a change of endpoint.
   const { connection, model, apiProtocol, parameters } = selection
-  return JSON.stringify([input.conversationId, input.workspaceRoot, input.permission, connection, model, apiProtocol, parameters])
+  // A page quotation may omit the surrounding source. Switching back to the whole
+  // document requires the ordinary full presentation even if the file did not change.
+  const focusedHtml = input.documents.some(document => document.htmlReferences?.length)
+  return JSON.stringify([input.conversationId, input.workspaceRoot, input.permission, connection, model, apiProtocol, parameters, focusedHtml])
 }
 
 export function previousResponsesTurn(turn: ResponsesTurn | undefined, scope: string | undefined,
