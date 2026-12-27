@@ -57,7 +57,8 @@ import { DismissibleError } from '../ui/DismissibleError'
 import { AttachmentComposer } from './attachments/AttachmentComposer'
 import { attachmentDraftChange, canonicalJSON, sameAttachments } from './attachments/attachmentDraftChange'
 import { userMessageWindow } from './userMessageWindow'
-import { isExecutionInputError } from '../../shared/workbench/executionInputMessages'
+import { executionInputMessages, isExecutionInputError } from '../../shared/workbench/executionInputMessages'
+import { LocateDocumentButton } from './LocateDocumentButton'
 import './executionAssistant.css'
 import { bodyStreamingLabel, bodyStreamingRecord, configuredBodyStreamingAlternatives } from '../../shared/workbench/bodyStreaming'
 import { useWorkbenchSurface } from '../lessonWorkspace/view/WorkbenchSurface'
@@ -169,6 +170,11 @@ const sameExecutionReferences = (a: readonly ExecutionDocumentReference[], b: re
   a.map(({ referenceId: _id, pinned: _pin, displayLabel: _label, ...reference }) => reference),
   b.map(({ referenceId: _id, pinned: _pin, displayLabel: _label, ...reference }) => reference))
 const canRestoreDraft = (item: ExecutionSubmissionRecord) => item.state === 'failed' || item.state === 'starting' && !!item.failure
+function refusedSelectionDocument(item: ExecutionSubmissionRecord) {
+  if (item.failure?.code !== 'not-accepted' || !item.failure.message.includes(executionInputMessages['document-range-changed'][0])) return
+  const documentId = item.documents.find(ref => ref.selection?.length)?.documentId
+  if (documentId && item.documents.every(ref => ref.documentId === documentId)) return documentId
+}
 const closedBeforeSend = (item: ExecutionSubmissionRecord) => item.state === 'cancelled' && !item.runId
   && item.failure?.code === 'document-close-cancelled'
 function useRestoreAttachmentNames(submissions: ExecutionSubmissionRecord[], conversationId: string | undefined, showClosed: boolean) {
@@ -1346,7 +1352,19 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     }
     return options
   }, [settings, streamingAlternatives, modelCatalogs])
-  const pendingMessages = submissions.filter(item => item.state !== 'accepted' && item.state !== 'cancelled')
+  const { pendingMessages, earlierRefusals } = useMemo(() => {
+    // An unconfirmed receipt still needs attention even after a later message succeeds.
+    let latestSend = 0
+    for (const item of submissions) if (item.conversationId === active?.conversationId && item.state === 'accepted')
+      latestSend = Math.max(latestSend, item.createdAt)
+    const pendingMessages: ExecutionSubmissionRecord[] = [], earlierRefusals: ExecutionSubmissionRecord[] = []
+    for (const item of submissions) {
+      if (item.state === 'accepted' || item.state === 'cancelled' || item.conversationId !== active?.conversationId) continue
+      if (item.state === 'failed' && item.failure?.code === 'not-accepted' && item.updatedAt < latestSend) earlierRefusals.push(item)
+      else pendingMessages.push(item)
+    }
+    return { pendingMessages, earlierRefusals }
+  }, [submissions, active?.conversationId])
   const runningRoute = run && ['queued', 'running', 'stopping'].includes(run.status)
     ? modelRoute(run.input.selection.model, run.input.selection.connection) : undefined
   const routes: ModelRoute[] = pendingMessages.map(item => item.model)
@@ -2480,6 +2498,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   })), [active?.conversationId, submissions])
   const selectedTextReference = singleHtmlTextReference(documents)
   const firstDocument = selectedTextReference ?? documents[0]
+  const rangeCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const ref of documents) if (ref.selection?.length === 1 && ref.selection[0]?.kind === 'markdown-range')
+      counts.set(ref.documentId, (counts.get(ref.documentId) ?? 0) + 1)
+    return counts
+  }, [documents])
   const firstFile = fileReferences[0]
   // Open tabs can outlive a workspace switch. Match the tab's folder hint by document ID.
   const hasDocumentReference = Boolean(firstDocument)
@@ -2493,7 +2517,10 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     })
     return labels
   }, [openFiles, documentNames, hasDocumentReference])
-  const documentLabel = firstDocument && (documentReferenceDetails[referenceIdentity(firstDocument)]?.location
+  const firstRangeCount = firstDocument && rangeCounts.get(firstDocument.documentId)
+  const documentLabel = firstDocument && firstRangeCount && firstRangeCount > 1
+    ? `${referenceNames[firstDocument.documentId] ?? '当前文档'} · ${firstRangeCount} 条文字引用`
+    : firstDocument && (documentReferenceDetails[referenceIdentity(firstDocument)]?.location
     || (firstDocument.displayLabel === '文档' ? undefined : firstDocument.displayLabel)
     || referenceNames[firstDocument.documentId] || firstDocument.displayLabel)
   const firstReference = displayDraft.snapshots[0]?.name
@@ -2567,8 +2594,10 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const details = documentReferenceDetails[identity]
         const path = file?.path ?? details?.path
         const location = details?.location ?? documentReferenceLocation(value)
-        const placement = value.selection?.length === 1 && value.selection[0]?.kind === 'course-instance' && !glxFocusLabel(value)
-          ? location : undefined
+        const sole = value.selection?.length === 1 ? value.selection[0] : undefined
+        const placement = sole?.kind === 'course-instance' && !glxFocusLabel(value) ? location
+          : sole?.kind === 'markdown-range' && (rangeCounts.get(value.documentId) ?? 0) > 1
+            ? `选中时 ${sole.from + 1}–${sole.to}` : undefined
         const controlName = placement ? `${name} ${placement}` : name
         const choices = documentScopeOptions(value, currentDocuments.find(current => current.documentId === value.documentId),
           file?.format === 'glx' || !!value.glxSelection || Boolean(value.selection?.some(target => 'surfaceId' in target)))
@@ -2885,24 +2914,41 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           </button>
         </DismissibleError>}
 
-        {pendingMessages.map(item => <article className={`execution-assistant__submission execution-assistant__submission--${item.state}`} key={item.submissionId} aria-label="待处理消息">
-          <header><strong>{item.state === 'queued' ? `排队中${item.position ? ` · 第 ${item.position} 条` : ''}` : item.state === 'starting' ? '正在确认' : '未发送'}</strong>
-            <small>{modelRouteLabel(item.model, routes, 'queue')}</small></header>
-          <p>{item.state === 'queued' || canRestoreDraft(item) ? <>{item.text}{restoreAttachmentSummary(item, restoreAttachmentNames)}</> : item.text || `附件 ${item.attachments.length} 个`}</p>
-          {item.state === 'queued' && queuedReferenceSummary(item, root)}
-          {acpExternal && item.state === 'queued' && <p className="execution-assistant__submission-note">切回果铃内置后可执行这条排队消息。</p>}
-          {item.queuePausedReason === 'user' && <p className="execution-assistant__submission-note">后续任务已暂停，消息和草稿仍保留。
-            <button type="button" disabled={queueExecutionDisabled} onClick={() => { void api?.resumeQueue({ workspaceId: item.workspaceId, conversationId: item.conversationId }).catch(cause => setError(String(cause))) }}>继续排队任务</button></p>}
-          <DismissibleError className="execution-assistant__submission-note" message={item.failure?.message} />
-          <div className="execution-assistant__submission-actions">
-            {item.state === 'queued' && <button type="button" onClick={() => void runQueuedNow(item)} disabled={queueExecutionDisabled}>立即执行（先停止当前任务）</button>}
-            {item.state === 'queued' && !item.studioPlan && <button type="button" onClick={() => void restoreSubmission(item)} disabled={queueExecutionDisabled || attachmentBusy}
-              title="移出队列，取回这条消息的文字、附件和引用。再次发送时使用当前模型和权限。">撤回编辑</button>}
-            {item.state === 'queued' && <button type="button" onClick={() => void removeQueued(item)} disabled={busy}>删除排队消息</button>}
-            {(item.state === 'starting' || item.failure?.code === 'ack-unconfirmed') && <button type="button" onClick={() => void submit(item.mode, { retry: item })} disabled={busy}>用同一提交确认</button>}
-            {canRestoreDraft(item) && <button type="button" onClick={() => void restoreSubmission(item)} disabled={busy || attachmentBusy}>恢复到输入框</button>}
-          </div>
-        </article>)}
+        {pendingMessages.map(item => {
+          const original = refusedSelectionDocument(item)
+          return <article className={`execution-assistant__submission execution-assistant__submission--${item.state}`} key={item.submissionId} aria-label="待处理消息">
+            <header><strong>{item.state === 'queued' ? `排队中${item.position ? ` · 第 ${item.position} 条` : ''}` : item.state === 'starting' ? '正在确认' : '未发送'}</strong>
+              <small>{modelRouteLabel(item.model, routes, 'queue')}</small></header>
+            <p>{item.state === 'queued' || canRestoreDraft(item) ? <>{item.text}{restoreAttachmentSummary(item, restoreAttachmentNames)}</> : item.text || `附件 ${item.attachments.length} 个`}</p>
+            {item.state === 'queued' && queuedReferenceSummary(item, root)}
+            {acpExternal && item.state === 'queued' && <p className="execution-assistant__submission-note">切回果铃内置后可执行这条排队消息。</p>}
+            {item.queuePausedReason === 'user' && <p className="execution-assistant__submission-note">后续任务已暂停，消息和草稿仍保留。
+              <button type="button" disabled={queueExecutionDisabled} onClick={() => { void api?.resumeQueue({ workspaceId: item.workspaceId, conversationId: item.conversationId }).catch(cause => setError(String(cause))) }}>继续排队任务</button></p>}
+            {item.failure?.code === 'not-accepted'
+              ? <details><summary>查看未发送原因</summary><p>{item.failure.message}</p></details>
+              : <DismissibleError className="execution-assistant__submission-note" message={item.failure?.message} />}
+            <div className="execution-assistant__submission-actions">
+              {item.state === 'queued' && <button type="button" onClick={() => void runQueuedNow(item)} disabled={queueExecutionDisabled}>立即执行（先停止当前任务）</button>}
+              {item.state === 'queued' && !item.studioPlan && <button type="button" onClick={() => void restoreSubmission(item)} disabled={queueExecutionDisabled || attachmentBusy}
+                title="移出队列，取回这条消息的文字、附件和引用。再次发送时使用当前模型和权限。">撤回编辑</button>}
+              {item.state === 'queued' && <button type="button" onClick={() => void removeQueued(item)} disabled={busy}>删除排队消息</button>}
+              {(item.state === 'starting' || item.failure?.code === 'ack-unconfirmed') && <button type="button" onClick={() => void submit(item.mode, { retry: item })} disabled={busy}>用同一提交确认</button>}
+              {original && onLocateDocument && <LocateDocumentButton documentId={original}
+                documentName={referenceNames[original]} onLocateDocument={onLocateDocument} />}
+              {canRestoreDraft(item) && <button type="button" onClick={() => void restoreSubmission(item)} disabled={busy || attachmentBusy}>恢复到输入框</button>}
+            </div>
+          </article>
+        })}
+        {earlierRefusals.length > 0 && <details className="execution-assistant__earlier" key={`earlier-${active?.conversationId}`}>
+          <summary>之前未发送的消息（{earlierRefusals.length}）</summary>
+          {earlierRefusals.map(item => <article className="execution-assistant__submission" key={item.submissionId} aria-label="之前未发送的消息">
+            <p>{item.text}{restoreAttachmentSummary(item, restoreAttachmentNames)}</p>
+            <p><small>{item.failure?.message}</small></p>
+            <div className="execution-assistant__submission-actions">
+              <button type="button" disabled={busy || attachmentBusy} onClick={() => void restoreSubmission(item)}>恢复到输入框</button>
+            </div>
+          </article>)}
+        </details>}
         {closedMessages.length > 0 && <details className="execution-assistant__submission" key={active?.conversationId} open={showClosed}
           onToggle={event => setExpandedClosed(event.currentTarget.open ? active?.conversationId : undefined)}>
           <summary style={{ cursor: 'pointer' }}>文档关闭前未发送的消息（{closedMessages.length}）</summary>

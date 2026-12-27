@@ -196,6 +196,10 @@
 .execution-assistant__history > section[aria-label="用户消息历史"] > header nav { display: flex; flex-wrap: wrap; gap: 4px; }
 .execution-assistant__history > section[aria-label="用户消息历史"] > header button { padding: 3px 5px; font-size: 12px; }
 .execution-assistant__submission { margin: 0 0 12px auto; max-width: min(680px, 92%); border: 1px dashed var(--text-muted); border-radius: 10px; padding: 10px 12px; background: var(--surface-muted); }
+.execution-assistant__earlier { margin: 4px 0 4px auto; width: fit-content; max-width: 100%; }
+.execution-assistant__earlier > summary, .execution-assistant__submission summary {
+  color: var(--text-secondary); font-size: 12px; padding: 5px 2px; cursor: pointer;
+}
 .execution-assistant__submission header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; }
 .execution-assistant__submission p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .execution-assistant__submission small,

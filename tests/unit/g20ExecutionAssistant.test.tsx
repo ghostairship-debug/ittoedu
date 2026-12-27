@@ -728,6 +728,8 @@ it('labels a send Main refused before acceptance as not executed and keeps "unco
   await waitFor(() => expect(refused).toHaveTextContent('已拒绝，未执行'))
   expect(refused).toHaveTextContent('已确认不支持图片输入')
   expect(refused).not.toHaveTextContent('未确认执行器是否收到')
+  expect(screen.getAllByRole('alert')).toHaveLength(1)
+  expect(within(refused).getByText('查看未发送原因').closest('details')).not.toHaveAttribute('open')
   expect(within(refused).queryByRole('button', { name: '用同一提交确认' })).toBeNull()
   expect(composer).toHaveValue('这张图是什么？')
   // Only a send whose record cannot be read afterwards stays unknown and offers the same-submission confirmation.
@@ -1025,6 +1027,31 @@ const queuedSubmission = (submissionId: string): ExecutionSubmissionRecord => ({
   submissionId, workspaceId: 'workspace', conversationId: 'a',
   state: 'queued', mode: 'queue', text: '已接收的要求', documents: [], attachments: [], createdAt: 1, updatedAt: 1,
   model: { provider: 'fixture', model: 'fixture', accountId: 'fixture', billing: 'unknown' },
+})
+
+it('folds only older known refusals after another send succeeds and keeps the draft available', async () => {
+  const { api } = executionFixture([conversation('a', '继续核对')])
+  const earlier: ExecutionSubmissionRecord = { ...queuedSubmission('earlier'), state: 'failed', text: '先查手写记录',
+    failure: { code: 'not-accepted', message: '已拒绝，未执行：原选区已经变化。' } }
+  vi.mocked(api.submissions).mockResolvedValue([
+    { ...earlier, submissionId: 'recent', text: '新的拒绝', createdAt: 3, updatedAt: 3 },
+    { ...queuedSubmission('accepted'), state: 'accepted', runId: 'run', createdAt: 2, updatedAt: 2 },
+    { ...earlier, submissionId: 'unknown', text: '收到回复了吗', failure: { code: 'ack-unconfirmed', message: '未确认' } },
+    earlier,
+  ])
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)}
+    captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />)
+  const older = await screen.findByText('之前未发送的消息（1）')
+  expect(older.closest('details')).not.toHaveAttribute('open')
+  expect(screen.getByText('新的拒绝')).toBeVisible()
+  expect(screen.getByRole('button', { name: '用同一提交确认' })).toBeVisible()
+  fireEvent.click(older)
+  const previous = await screen.findByRole('article', { name: '之前未发送的消息' })
+  expect(previous).toHaveTextContent('原选区已经变化')
+  expect(within(previous).queryByRole('alert')).toBeNull()
+  fireEvent.click(within(previous).getByRole('button', { name: '恢复到输入框' }))
+  await waitFor(() => expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('先查手写记录'))
+  expect(api.send).not.toHaveBeenCalled()
 })
 
 it('recovers a document-close cancellation as a new draft without old or automatic write targets', async () => {
