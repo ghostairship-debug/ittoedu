@@ -568,6 +568,54 @@ it('names the refused export and its next step without implying that an unknown 
   expect(runEndSummary(ambiguous)).not.toContain('未导出')
 })
 
+it('does not report the old export as current when refreshing that very file was refused', () => {
+  const destination = '家长版.html', message = '已保留原文件。请用新文件名导出。'
+  const source = { documentId: 'source', epoch: 'author', currentRevision: 0, format: 'html-offline', warnings: [] }
+  const write = (path: string, index: number) => tool('document.export', { format: source.format, destination: path },
+    { kind: 'read', data: { ...source, path, status: 'written', exportedRevision: source.currentRevision, fileVersion: 'first' } }, index)
+  const refused = tool('document.export', { format: source.format, destination }, {
+    kind: 'error', code: 'delivery-rejected', message, data: { ...source, status: 'rejected', reason: message },
+  }, 2)
+  refused.effectTargets = [{ documentId: source.documentId, epoch: source.epoch, target: { kind: 'document' } }]
+  const record = run(write('C:/fixture/家长版.html', 1), refused)
+  record.input.workspaceRoot = 'C:/fixture'
+  expect(executionExitDecision(record)).toMatchObject({ status: 'continue', remaining: [
+    { callId: refused.callId, name: 'task.delivery', message: expect.stringContaining(message) },
+  ] })
+  expect(runEndSummary({ ...record, status: 'partial' })).toContain('未导出“家长版.html”。已保留原文件。请用新文件名导出')
+  for (const path of [destination, '家长版（新）.html']) {
+    expect(executionExitDecision({ ...record, tools: [...record.tools, write(path, 3)] })).toMatchObject({ status: 'completed', remaining: [] })
+  }
+  // A fresh revision delivered under a new name resolves an ordinary refused
+  // refresh. A user- or task-specified original still has to be updated.
+  const first = record.tools[0]!
+  source.currentRevision = 1
+  const latest = tool('document.export', { format: source.format, destination }, {
+    kind: 'error', code: 'delivery-rejected', message, data: { ...source, status: 'rejected', reason: message },
+  }, 4)
+  latest.effectTargets = refused.effectTargets
+  const alternative = write('家长版（新）.html', 5)
+  const recovered = { ...record, tools: [first, latest, alternative] }
+  expectCompletedWithWarnings(recovered, latest)
+  const missing = expect.objectContaining({ name: 'task.delivery', message: expect.stringContaining('家长版.html') })
+  const named = { ...record.input, instruction: '请更新家长版.html' }
+  for (const tools of [recovered.tools, [latest, alternative]]) {
+    expect(executionCompletionIssues({ ...record, tools, input: named })).toContainEqual(missing)
+  }
+  expectCompletedWithWarnings({ ...record, tools: [latest, alternative] }, latest)
+  const occupied = { ...latest, callId: 'occupied', call: { name: 'document.export',
+    input: { format: source.format, destination: '被占用的另一份.html' } } }
+  expectCompletedWithWarnings({ ...recovered, tools: [first, latest, occupied, alternative] }, latest, occupied)
+  const other = write('家长版（新）.html', 1)
+  expect(executionCompletionIssues({ ...record, tools: [other, latest, alternative] })).toContainEqual(missing)
+  const specified = { ...first, call: { ...first.call, name: 'task.delivery' } }
+  const companion = { ...first, origin: 'host' as const,
+    hostExpectedDocument: { documentId: source.documentId, epoch: source.epoch, revision: 0 } }
+  for (const required of [specified, companion]) {
+    expect(executionCompletionIssues({ ...recovered, tools: [required, latest, alternative] })).toContainEqual(missing)
+  }
+})
+
 it('settles a repeated rejected Save As only after saving the current alternate export in place', () => {
   const occupied = 'old/index.html', alternate = 'new/index.html'
   const source = { documentId: 'source', epoch: 'author', format: 'html-offline', currentRevision: 0, warnings: [] }

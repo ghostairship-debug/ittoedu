@@ -711,11 +711,14 @@ function resolvedSaveAs(record: SettledExecutionRun, request: SettledExecutionTo
     return other?.status === 'rejected' && output.documentId === other.documentId && output.epoch === other.epoch
       && output.format === other.format && output.exportedRevision === other.currentRevision
   })
-  const relative = path.posix.relative(deliveryPath(record, '.'), refused)
-  const named = [record.input.instruction, record.input.originalInstruction,
+  return { saved, destination, settled: sameOutput && !userNamedDelivery(record, refused) }
+}
+
+function userNamedDelivery(record: ExecutionRunRecord, target: string) {
+  const relative = path.posix.relative(deliveryPath(record, '.'), target)
+  return [record.input.instruction, record.input.originalInstruction,
     ...record.steering?.filter(item => !item.senderRunId).map(item => item.text) ?? []]
     .some(text => text && pathKey(text).includes(relative))
-  return { saved, destination, settled: sameOutput && !named }
 }
 
 // An author can replace a generated HTML page with an independently written
@@ -844,7 +847,7 @@ function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCompletion
 
 /** Delivery obligations use the final typed intent and actual save/export facts,
  * not the sequence of content-writing attempts which led to that result. */
-function deliveryCompletionIssues(record:ExecutionRunRecord):ExecutionCompletionIssue[] {
+function deliveryCompletionIssues(record: SettledExecutionRun): ExecutionCompletionIssue[] {
   const issues = [...pendingSourceWrites(record), ...revisionDeliveryIssues(record)]
   // The publication owner supplies a concrete destination and immutable source
   // version. This is an output obligation, independently of intermediate calls.
@@ -899,7 +902,7 @@ function deliveryCompletionIssues(record:ExecutionRunRecord):ExecutionCompletion
   }
   // A second destination is not a refresh of the first. A rejected intermediate
   // attempt may still be superseded by a successful alternative for that format.
-  const exports = record.tools.flatMap(tool => {
+  const exports = record.tools.flatMap((tool, order) => {
     const input = deliveryInput(tool)
     if (tool.call.name !== 'document.export' && !(terminalDelivery(tool) && input?.format)) return []
     const documentId = deliveryDocument(record, tool)
@@ -907,26 +910,47 @@ function deliveryCompletionIssues(record:ExecutionRunRecord):ExecutionCompletion
     const format = input?.format ?? exported?.format ?? 'html-offline'
     const destination = typeof input?.destination === 'string' ? input.destination : exported?.path
     const target = destination && deliveryPath(record, destination)
-    return [{ tool, documentId, format, destination, target, exported, key: JSON.stringify([documentId, format, target]) }]
+    return [{ tool, order, documentId, format, destination, target, exported, refusal: rejectedExport(tool),
+      key: JSON.stringify([documentId, format, target]) }]
   })
   const requests = new Map<string, typeof exports[number]>()
   const lastAttempts = new Map<string, typeof exports[number]>()
+  const requiredTargets = new Set<string>()
   for (const request of exports) {
     const group = JSON.stringify([request.documentId, request.format])
     const prior = lastAttempts.get(group)
     if (!prior || !terminalDelivery(prior.tool)) lastAttempts.set(group, request)
-    if (terminalDelivery(request.tool) || request.exported?.status === 'written') requests.set(request.key, request)
+    const required = terminalDelivery(request.tool)
+      || request.tool.origin === 'host' && request.tool.hostExpectedDocument
+      || request.refusal && request.target && userNamedDelivery(record, request.target)
+    if (required) requiredTargets.add(request.key)
+    // A refused refresh supersedes the old success for this exact destination.
+    if (required || request.exported?.status === 'written' || request.refusal && request.target)
+      requests.set(request.key, request)
   }
   for (const request of lastAttempts.values()) if (!requests.has(request.key)) requests.set(request.key, request)
-  for (const { tool, documentId, format, destination, target } of requests.values()) {
+  for (const { tool, order, documentId, format, destination, target, key, refusal: rejected } of requests.values()) {
     if (writtenCompanion(record, tool)) continue
-    const actual = exports.findLast(({ exported: fact }) => fact?.status === 'written'
+    const actual = exports.findLast(({ exported: fact, order: writtenAt }) => fact?.status === 'written'
+      && (!rejected || writtenAt > order)
       && deliveryDocumentId(record, fact.documentId) === documentId && fact.format === format
       && (!target || exportPaths(fact).some(filename => deliveryPath(record, filename) === target)))?.exported
     if (actual && currentDocumentExport(record, actual)) continue
     if (directHtmlReplacement(record, tool)) continue
     const output = destination ? format + ' ' + destination : format
-    const refusal = !actual && rejectedExport(tool)
+    const refusal = !actual && rejected
+    // A replacement name can retire an ordinary refused attempt, never a
+    // mandated destination or a different output that was already requested.
+    if (refusal && target && !requiredTargets.has(key) && tool.result?.kind === 'error' && tool.origin !== 'host') {
+      const failed = tool.result.data as ExportReceipt
+      const next = exports.find(item => item.order > order && item.documentId === documentId
+        && item.format === format && !item.refusal)
+      const replacement = next?.exported
+      if (next && next.tool.origin !== 'host' && next.tool.sourceRunId === tool.sourceRunId
+        && replacement && replacement.epoch === failed.epoch && replacement.exportedRevision === failed.currentRevision
+        && currentDocumentExport(record, replacement)
+        && !exports.some(item => item.order < order && item.key === next.key && item.exported?.status === 'written')) continue
+    }
     const message = refusal ? (destination ? '未导出“' + destination + '”。' : '未导出文件。') + refusal.reason
       : output + ' 尚未确认真实写入目标路径并匹配当前文档版本'
     issues.push({name:'task.delivery',status:'unverified',...(documentId?{documentId}:{}),
