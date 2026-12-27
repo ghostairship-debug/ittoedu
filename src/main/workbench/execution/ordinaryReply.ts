@@ -213,7 +213,7 @@ export function htmlSelectionFacts(snapshot: DocumentSnapshot, view: ReturnType<
 function htmlMaterial(input: ExecutionStart, snapshot: DocumentSnapshot, view: ReturnType<typeof htmlAuthorReadForEditing>,
   files: PageSource[], versions?: Map<string, string>): SubmittedPage {
   const { source } = view
-  const page = input.documents[0]!
+  const page = input.documents.find(doc => doc.documentId === snapshot.documentId)!
   const picked = htmlSelectionFacts(snapshot, view, files, page.selection)
   const root = input.workspaceRoot
   // Imported/untitled attachments have no workspace identity. In particular,
@@ -278,7 +278,14 @@ export async function ordinaryPage(input: ExecutionStart, snapshot: DocumentSnap
     if (input.contentOutput || input.permission !== 'read-only' && !page.writable.some(programWriteScope)) return
     return programPage(snapshot, page)
   }
-  if (!isHtmlDocument(snapshot) || snapshot.model.kind !== 'text'
+  return currentHtmlManuscript(input, snapshot, runId, reader)
+}
+
+/** Source projection for a bound page. Multi-document turns keep their own
+ * complete material context and never inherit a single-page history. */
+export async function currentHtmlManuscript(input: ExecutionStart, snapshot: DocumentSnapshot, runId: string, reader: PageReader) {
+  const page = input.documents.find(doc => doc.documentId === snapshot.documentId)
+  if (!page || !isHtmlDocument(snapshot) || snapshot.model.kind !== 'text' || snapshot.model.resources.glx
     || page.selection?.some(item => item.kind !== 'html-author-field' && item.kind !== 'markdown-range')) return
   const focus = page.selection?.find(item => item.kind === 'html-author-field')
   const view = htmlAuthorReadForEditing(snapshot.model.source, false,

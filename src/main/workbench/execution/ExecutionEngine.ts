@@ -7417,6 +7417,14 @@ export class ExecutionEngine {
                   input = edit
                 } else {
                   if (!deliveryTarget) throw new Error('无法确定同版交付入口。请指明本次新建的网页，或分别修改和保存。')
+                  if (input.deliver === true && deliveryTarget === active.revisionTarget && record.input.documents.length > 1
+                    && !('path' in input || 'target' in input))
+                    throw new Error('当前有多个文档，请在补丁中指明要交付的文件。')
+                  if (input.deliver === true && 'target' in input && typeof input.target === 'string') {
+                    const handle = await this.options.gateway.resolveEditTarget(record.runId, input.target)
+                    if (handle.documentId !== deliveryTarget.documentId || handle.epoch !== deliveryTarget.epoch)
+                      throw new Error('修改目标与本次交付文档不一致。')
+                  }
                   const request = revisionRequest(input, deliveryTarget, sentTools, record.input.workspaceRoot ?? '',
                     active.submittedPage?.versions, index === completed.toolCalls.length - 1 && !limited && !record.workflow
                       && !active.pageReview && completed.toolCalls.every(t => t.name === 'file.patch'),

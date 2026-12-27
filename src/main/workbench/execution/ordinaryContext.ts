@@ -19,7 +19,7 @@ import { pageCreation } from './htmlCreation'
 import { EDITABLE_SOURCE_GUIDANCE, suggestEditableSource } from './editableSourceGuidance'
 import type { createRunToolContext } from './ExecutionContextProjection'
 import { htmlPageChanges } from './htmlPageChanges'
-import type { SubmittedPage } from './ordinaryReply'
+import { currentHtmlManuscript, type SubmittedPage } from './ordinaryReply'
 import { programSelections, selectedProgramOriginals } from './programSelectionContext'
 import { previousResponsesTurn, responsesTurnScope, type ResponsesTurn } from './ResponsesTurn'
 import { tableReference } from './tableWorkflow'
@@ -27,6 +27,7 @@ import { tableReference } from './tableWorkflow'
 export const DELIVERY_GUIDANCE = '复用已有回执，按需实测变化、排查和修复问题。完成要求的保存、导出和验用，达到当前要求后及时交付。简明指出成品位置、关键变化和未完成项，不必复述操作过程。'
 
 type Host = {
+  registry: Parameters<typeof currentHtmlManuscript>[3]['registry']
   gateway: Pick<DocumentToolGateway, 'ordinaryTools' | 'describeRun'>
   files?: AgentFileService
   interactiveCreation?: boolean
@@ -146,7 +147,18 @@ async function capabilities(host: Host, turn: Turn, glx: DocumentSnapshot[]) {
   const blank = newWorkspace && !input.inputContext?.attachments.length && !grant.boundPaths?.length
     && await readdir(input.workspaceRoot!).then(entries => !entries.length, () => false)
   const workspaceTools: ModelToolDefinition[] = []
-  const currentFile = single && documents[0]
+  // Whole-file pins remain independent references. A focused page must
+  // already be in the submitted grant. A tab alone never supplies a target.
+  const unpinned = input.documents.filter(doc => !doc.pinned)
+  const focus = !single && unpinned.length === 1 && !input.documents.some(doc => doc.selection?.length
+    || doc.glxSelection || doc.glxReferences?.length) ? unpinned[0] : undefined
+  const focusedPage = focus && focus.writable.some(scope => scope.kind === 'document')
+    && input.fileContext?.openFiles.some(file => file.active && file.documentId === focus.documentId)
+    ? documents.find(doc => doc.documentId === focus.documentId && isHtmlDocument(doc)) : undefined
+  const currentFile = single ? documents[0] : focusedPage
+  const manuscript = focus && focusedPage && composer && desktop && writable && host.creationCoordination !== false
+    ? await currentHtmlManuscript(input, focusedPage, grant.runId, host)
+    : current.manuscript
   if (ordinary) {
     for (const tool of host.gateway.ordinaryTools({ external: true, runId: grant.runId })) {
       const entry = withPageDelivery(tool)
@@ -154,12 +166,12 @@ async function capabilities(host: Host, turn: Turn, glx: DocumentSnapshot[]) {
     }
     workspaceTools.push(...ordinaryTools.filter(tool => tool.name === USER_QUESTION_TOOL))
   }
-  const revisionTarget = composer && desktop && writable && host.creationCoordination !== false && whole
+  const revisionTarget = composer && desktop && writable && host.creationCoordination !== false && (whole || !!focusedPage)
     && currentFile?.binding.kind === 'file' && (currentFile.model.kind === 'markdown'
       || currentFile.model.kind === 'text' && !currentFile.model.resources.glx)
     && workspaceTools.some(t => t.name === 'file.save')
     ? { documentId: currentFile.documentId, epoch: currentFile.epoch, revision: currentFile.revision,
-        path: currentFile.binding.path, html: isHtmlDocument(currentFile), basis: current.manuscript?.snapshot ?? currentFile }
+        path: currentFile.binding.path, html: isHtmlDocument(currentFile), basis: manuscript?.snapshot ?? currentFile }
     : undefined
   if (revisionTarget) offerRevisionDelivery(workspaceTools, revisionTarget.html, host.interactiveCreation !== false)
   const tableSource = composer && host.files?.readCurrentMaterial && tableReference(input, turn.documentPaths)
@@ -179,7 +191,7 @@ async function capabilities(host: Host, turn: Turn, glx: DocumentSnapshot[]) {
   const editSelection = ordinary && !current.contentOutput && writable && selection?.length === 1
     && (hit?.kind === 'html-author-field' && hit.field === 'text' || hit?.kind === 'markdown-range') ? selection[0]?.writableTarget : undefined
   const canPlan = !!(composer && desktop && input.workspaceId && input.workspaceRoot && writable && !scoped.length)
-  return { tools, workspaceTools, canPlan, revisionTarget, tableSource, scoped, newWorkspace, blank, editSelection, whole }
+  return { tools, workspaceTools, canPlan, revisionTarget, tableSource, scoped, newWorkspace, blank, editSelection, whole, manuscript }
 }
 
 /** Separate frozen manuscript facts from reusable instructions. */
@@ -223,12 +235,14 @@ function appendDocumentFacts(turn: Turn, glx: DocumentSnapshot[], automatic: Mod
 
 type Capabilities = Awaited<ReturnType<typeof capabilities>>
 
-function pageContext(turn: Turn, { tools, newWorkspace, whole, scoped }: Capabilities, automatic: ModelChatMessage[]) {
+function pageContext(turn: Turn, { tools, newWorkspace, whole, scoped, manuscript }: Capabilities, automatic: ModelChatMessage[]) {
   const { input, history, current } = turn
-  const { manuscript, htmlBinding, contentOutput } = current
+  const { htmlBinding, contentOutput } = current
   const page = manuscript?.snapshot
-  const path = page?.binding.kind === 'file' && htmlBinding === 'file' ? page.binding.path : undefined
-  const searchable = !!(path && history.workspaceInput && input.workspaceRoot && isInsideRoot(input.workspaceRoot, path)
+  const file = page?.binding.kind === 'file' ? page.binding.path : undefined
+  const path = htmlBinding === 'file' ? file : undefined
+  const searchable = !!(file && (history.workspaceInput || input.documents.length > 1)
+    && input.workspaceRoot && isInsideRoot(input.workspaceRoot, file)
     && ['file.grep', 'file.read'].every(name => tools.some(tool => tool.name === name)) && manuscript?.pageFacts)
   const responsesScope = turn.mode === 'ordinary' && turn.desktop && history.workspaceInput && (newWorkspace || path)
     && (!input.inputContext?.context.length || history.priorMessages)
