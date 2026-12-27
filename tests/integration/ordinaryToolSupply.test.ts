@@ -18,7 +18,7 @@ import { createXlsx } from '../../src/main/workbench/office/xlsxContent'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
 import { withRevisionDelivery } from '../../src/main/workbench/execution/creationEntry'
-import { generalEntry, pageEntry } from '../../src/main/workbench/execution/htmlCreation'
+import { pageEntry } from '../../src/main/workbench/execution/htmlCreation'
 import { explorationTool } from '../../src/main/workbench/execution/authorExploration'
 import { writtenPages } from '../../src/main/workbench/execution/ordinaryReply'
 import { executionCompletionIssues } from '../../src/main/workbench/execution/executionOutcome'
@@ -80,7 +80,7 @@ function expectStaticTools(packets: (Body | Wire)[], extra: readonly OrdinaryToo
   if (scoped === 'glx') definitions.push({ name: wire(projectEditToolDefinition.name),
     description: projectEditToolDefinition.description, parameters: projectEditToolDefinition.inputSchema })
   const special = offer === 'expanded'
-    ? [pageEntry(ordinaryTools.find(t => t.name === 'view.check')!, false)[0], explorationTool, generalEntry]
+    ? [pageEntry(ordinaryTools.find(t => t.name === 'view.check')!, false)[0], explorationTool]
     : extra.includes('local.run') || extra.includes('view.observe') ? [explorationTool] : []
   for (const tool of special) {
     definitions.push({ name: wire(tool.name), description: tool.description, parameters: tool.inputSchema })
@@ -2467,33 +2467,45 @@ function latestTarget(request: Wire) {
   return latestDocuments(request)[0]?.target
 }
 
-it('loads only the authorized ordinary tools before answering a workspace question', async () => {
-  const h = await desktop((_, i) => [{ name: 'tools.load', input: {} }, { name: 'file.list', input: {} }, '工作区为空。'][i])
+it('answers a directory question through read without expanding the author menu', async () => {
+  const h = await desktop((_, i) => i === 0 ? read('.') : '工作区为空。')
   const unused = async (): Promise<never> => { throw Error('A directory read needs no preview') }
   enableDelivery(h, { htmlActions: { execute: unused, readResource: unused } })
   const run = await h.send('当前目录里有哪些文件？')
-  expectAuthorTools(h.bodies.slice(0, 1), ['run'])
-  expectOrdinaryRead(h.bodies[1])
-  expect(parameters(h.bodies[0], 'tools.load')).toBeDefined()
+  expectAuthorTools(h.bodies, ['run'])
+  expect(parameters(h.bodies[0], 'tools.load')).toMatchObject({ required: ['names'], properties: { names: { minItems: 1 } } })
   expect(parameters(h.bodies[0], 'local.run')).toBeUndefined()
-  // The regular first request bears this cost. The full catalog is opt-in.
   expect(Buffer.byteLength(JSON.stringify(h.bodies[0].tools), 'utf8')).toBeLessThanOrEqual(15_000)
   expect(parameters(h.bodies[0], 'run')).toMatchObject({ properties: { page: { type: 'string' }, input: { type: 'array' } } })
   expect(parameters(h.bodies[0], 'write')).toMatchObject({ properties: { offline: expect.any(Object) } })
+  expect(run.tools).toMatchObject([
+    { call: { name: 'file.list', input: { path: '.' } }, result: { kind: 'read', data: { entries: [] } } },
+  ])
+  expect(run.messages.at(-1)?.content).toBe('工作区为空。')
+})
+
+it('retains the author menu and adds only the named, authorized service definitions', async () => {
+  const names = ['file.list', 'file.read', 'file.grep', 'file.write', 'file.patch', ...deliveryTools,
+    'view.observe', 'view.check', 'ask_user', 'html.create', 'agent.explore']
+  const h = await desktop((_, i) => [load(...names), { name: 'file.list', input: {} }, '工作区为空。'][i])
+  const unused = async (): Promise<never> => { throw Error('A directory read needs no preview') }
+  enableDelivery(h, { htmlActions: { execute: unused, readResource: unused } })
+  const run = await h.send('核对指定工具并列出目录。')
+  expectAuthorTools(h.bodies.slice(0, 1), ['run'])
+  expectOrdinaryRead(h.bodies[1])
   expect(parameters(h.bodies[1], 'html.create')).toMatchObject({ properties: { steps: { type: 'array' } } })
   expect(parameters(h.bodies[1], 'view.check')).toMatchObject({ properties: { steps: { type: 'array' } } })
   expect(parameters(h.bodies[1], 'file.write')).toMatchObject({ properties: {
     destination: { type: 'string' }, reuseDestination: { type: 'boolean' }, finish: { type: 'boolean' },
     note: { type: 'string' }, check: { type: 'object' },
   } })
-  expectStaticTools(h.bodies.slice(1, 2), [...deliveryTools, 'view.observe', 'view.check'], undefined, 'expanded')
-  expect(h.bodies[2].tools?.filter(t => t.function.name !== wire('file.list'))).toEqual(h.bodies[0].tools)
-  expect(h.bodies[2].tools?.map(t => t.function.name)).toContain(wire('file.list'))
+  const added = new Set(names.map(wire))
+  expect(h.bodies[1].tools?.filter(t => !added.has(t.function.name))).toEqual(h.bodies[0].tools)
+  const extensions = h.bodies[1].tools?.filter(t => added.has(t.function.name))
+  expectStaticTools([{ ...h.bodies[1], tools: extensions }], [...deliveryTools, 'view.observe', 'view.check'], undefined, 'expanded')
+  expect(h.bodies[2].tools).toEqual(h.bodies[1].tools)
   expect(run.tools).toMatchObject([
-    { call: { name: 'tools.load' }, result: { kind: 'read', data: {
-      loaded: ['file.list', 'file.read', 'file.grep', 'file.write', 'file.patch', ...deliveryTools,
-        'view.observe', 'view.check', 'ask_user', 'html.create', 'agent.explore'],
-    } } },
+    { call: { name: 'tools.load' }, result: { kind: 'read', data: { loaded: names } } },
     { call: { name: 'file.list' }, result: { kind: 'read', data: { entries: [] } } },
   ])
   expect(run.messages.at(-1)?.content).toBe('工作区为空。')

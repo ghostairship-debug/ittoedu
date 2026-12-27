@@ -1,5 +1,6 @@
 import type { DocumentToolGateway } from '../../../core/tools/DocumentToolGateway'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
+import { supportsOrdinaryExternal } from '../../../core/tools/ordinaryTools'
 import { explorationTool } from './authorExploration'
 import { authorRead } from './authorRead'
 import { authorWrite } from './authorWrite'
@@ -59,6 +60,34 @@ export function checkDiscovery(input: unknown, definition: ModelToolDefinition) 
     || Object.keys(input).some(key => key !== 'names' || !fields || typeof fields !== 'object' || !Object.hasOwn(fields, key))
     || 'names' in input && (!Array.isArray(input.names) || input.names.some(name => typeof name !== 'string' || !name.trim())))
     throw new Error('请按当前 tools.load 提供的参数展开工具。')
+  if (definition.inputSchema.required && (!('names' in input) || !Array.isArray(input.names) || !input.names.length))
+    throw new Error('只按名称选用需要的专业操作。普通读写和试运行已可用。')
+}
+
+// The ordinary author never needs an empty discovery round. Use the real
+// names of granted extensions and keep the manuscript tools in place.
+function namedExtensions(tools: ModelToolDefinition[]): ModelToolDefinition {
+  const examples: string[] = []
+  const add = (name: string, purpose: string) => {
+    if (tools.some(t => t.name === name)) examples.push(purpose + ' ' + name)
+  }
+  const external = (name: string) => tools.some(t => t.name === name && supportsOrdinaryExternal(t))
+  add('file.write', external('file.write') ? '空白工程、复制或图片服务' : '空白工程或复制')
+  add('file.patch', '仅改不存')
+  add('file.save', '另存')
+  add('file.read', '历史或作业')
+  if (external('file.grep')) add('file.grep', '联网搜索')
+  add('html.create', '插图装配')
+  add('view.observe', '精细取景')
+  add('compute.run', 'Python')
+  add('workflow', '协作')
+  add('ask_user', '用户选择')
+  return {
+    name: generalEntry.name,
+    description: '仅按名增加专业操作，如' + examples.join('，') + '。',
+    inputSchema: { type: 'object', properties: { names: { type: 'array', items: { type: 'string' }, minItems: 1 } },
+      required: ['names'], additionalProperties: false },
+  }
 }
 
 type OrdinaryMenu = {
@@ -199,10 +228,7 @@ export async function prepareOrdinaryEntry(context: Entry) {
   if (compactAuthor || plans || page || entry || supplied) tools.push(expand)
   let entryMenu: ModelToolDefinition[] | undefined
   if (compactAuthor) {
-    // The directory remains available for authorized services without a
-    // manuscript equivalent, including media, workflows and specialist edits.
-    const extensions = { ...expand, description: '仅需专业扩展时按 names 选取，或 {} 查看可用扩展。' }
-    entryMenu = [authorWrite(tools), authorRead(tools), authorRun(tools), ...method ? [method] : [], extensions]
+    entryMenu = [authorWrite(tools), authorRead(tools), authorRun(tools), ...method ? [method] : [], namedExtensions(tools)]
       .filter((t): t is ModelToolDefinition => !!t)
   } else if (board) entryMenu = storyboardEntry
   else if (entry) entryMenu = [...presetMenu(entry.tool, context.tableSource ? base.find(t => t.name === 'file.read') : undefined,
@@ -238,7 +264,7 @@ export async function prepareOrdinaryEntry(context: Entry) {
   }
   const guidance = automatic[0]
   if (compactAuthor && guidance?.role === 'system' && typeof guidance.content === 'string')
-    guidance.content += '\n按委托决定是否读旧稿。可直接交一件或分件交，宿主保存、装配、试运行，在新交件上执行指定操作。'
+    guidance.content += '\n讨论直接答。资料齐就用 write 交原件，可分批。按委托需要才读旧稿。保存、装配、试运行和所选离线交付由宿主办理。'
   else if (page && supplied && guidance?.role === 'system' && typeof guidance.content === 'string')
     guidance.content += '\n原件可直接交稿。单页用 html.create，分件用 file.write，可同批或分批交。宿主按实际引用装配、试运行，交稿可附另存、检查和说明。当前材料已全文在场，按委托需要再查其他内容。'
   if (pinned.some(file => /\.csv$/i.test(file)) && context.workspaceTools.some(t => t.name === 'document.export')

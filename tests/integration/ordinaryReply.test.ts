@@ -2029,17 +2029,36 @@ it('assembles interrupted html.create fragments only at an exact overlap', () =>
     .toEqual({ path, content: first + middle + tail, steps: checkPage.input.steps })
 })
 
+it.each([{}, { names: [] }])('keeps the ordinary author menu after an empty extension request (%j)', async input => {
+  const { send, requests, documents, workspace } = await fixture([{ name: 'tools.load', input }, writePage])
+  previewPage(documents)
+  const run = await send('创建计数网页 index.html。')
+  expect(requests).toHaveLength(2)
+  expect(toolsIn(requests[0])).toEqual(['write', 'read', 'run', 'tools.load'].map(modelToolWireName))
+  expect(requests[1].tools).toEqual(requests[0].tools)
+  expect(run.tools[0].result).toMatchObject({ kind: 'error', code: 'invalid-tool-arguments' })
+  expect(run.tools.some(t => t.call.name === 'file.list')).toBe(false)
+  expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(finishPage.input.content)
+})
+
 it('keeps free-form HTML available without a genre-specific author on either menu', async () => {
   const { send, requests, documents, workspace } = await fixture([
-    { name: 'tools.load', input: {} }, submitPage,
+    load('html.create', 'file.write'), submitPage,
   ])
   previewPage(documents)
   await send('新建单屏回合游戏，点击计数落子。')
   expect(requests).toHaveLength(2)
+  const extension = requests[0].tools?.find(t => t.function.name === modelToolWireName('tools.load'))
+  expect(extension?.function).toMatchObject({
+    description: expect.stringContaining('html.create'),
+    parameters: { required: ['names'], properties: { names: { type: 'array', minItems: 1 } } },
+  })
   for (const [index, request] of requests.entries()) {
     expect(toolsIn(request)).not.toContain(modelToolWireName('game.create'))
+    expect(toolsIn(request)).not.toContain(modelToolWireName('file.list'))
     expect(toolsIn(request)).toContain(modelToolWireName(index ? 'file.write' : 'write'))
   }
+  expect(toolsIn(requests[1])).toContain(modelToolWireName('html.create'))
   expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(submitPage.input.content)
 })
 

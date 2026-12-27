@@ -8,7 +8,8 @@ import { AgentFileService } from '../../src/main/workbench/execution/AgentFileSe
 import { writtenPages } from '../../src/main/workbench/execution/ordinaryReply'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
 
-const loadWorkflow = { name: 'tools.load', input: { names: ['workflow'] } }
+const load = (...names: string[]) => ({ name: 'tools.load', input: { names } })
+const loadWorkflow = load('workflow')
 const authoring = ['write', 'read', 'run', 'tools.load']
 const preview: NonNullable<Parameters<typeof creationWorkspace>[3]> = {
   execute: async (_, { documentId, epoch, revision }) => ({
@@ -59,25 +60,30 @@ it.each(['standalone', 'project'])('keeps the author in control of an unpinned, 
 })
 
 it('offers direct submission on the blank desktop and independent authors on demand', async () => {
-  const { requests, send } = await creationWorkspace(n => n === 1 ? { name: 'tools.load', input: {} } : '只讨论。',
+  const { requests, send } = await creationWorkspace(n => n === 1 ? load('file.write', 'workflow', 'html.create', 'file.read') : '只讨论。',
     undefined, true, preview)
   const end = await send('先看看可以怎么做。')
   expect(end.status).toBe('completed')
   expect(requests[0].tools?.map(t => t.name)).toEqual(expect.arrayContaining(authoring))
-  expect(requests[0].tools?.find(t => t.name === 'tools.load')?.inputSchema.properties).toHaveProperty('names')
+  const extensions = requests[0].tools?.find(t => t.name === 'tools.load')
+  expect(extensions?.inputSchema).toMatchObject({
+    required: ['names'], properties: { names: { minItems: 1, items: { type: 'string' } } },
+  })
+  expect(extensions?.description).toContain('workflow')
+  expect(extensions?.description).not.toContain('compute.run')
   expect(requests[0].tools?.some(t => ['file.list', 'file.grep', 'workflow', 'local.run'].includes(t.name))).toBe(false)
   expect(requests[0].tools?.find(t => t.name === 'write')?.inputSchema.properties).not.toHaveProperty('steps')
   expect(requests[1].tools?.find(t => t.name === 'html.create')?.inputSchema.properties).toHaveProperty('steps')
   const expanded = requests[1].tools?.map(t => t.name)
   expect(expanded).toEqual(expect.arrayContaining(['file.write', 'workflow', 'html.create', 'file.read']))
-  expect(requests[1].tools?.find(t => t.name === 'workflow')?.inputSchema.properties).toHaveProperty('files')
+  expect(JSON.stringify(requests[1].tools?.find(t => t.name === 'workflow')?.inputSchema)).toContain('"files"')
   expect(expanded).not.toContain('file.deliver')
   expect(expanded).not.toContain('game.create')
 })
 
 it.each([false, true])('offers the compact page first with complete open pins, even alongside other files (%s)', async nearby => {
   const { host, workspaceRoot, send, requests } = await creationWorkspace(turn => turn === 1
-    ? { name: 'tools.load', input: {} } : '先讨论。')
+    ? load('file.read', 'file.patch', 'view.check', 'document.export', 'html.create') : '先讨论。')
   await host.files.registerRoot(workspaceRoot)
   const documents = []
   for (const [name, content] of [['note.txt', '只收获叶片'], ['harvest.csv', '编号,数量\n007,14']]) {
@@ -108,10 +114,10 @@ it.each([false, true])('offers the compact page first with complete open pins, e
   expect(requests[1].tools?.find(tool => tool.name === 'html.create')?.inputSchema.properties).toHaveProperty('illustration')
 })
 
-it('keeps the requested search after a catalog lookup without adding unrequested operations', async () => {
+it('keeps the named search through subsequent reads without adding unrequested operations', async () => {
   const content = '<!doctype html><title>收获</title><p>青色标记 14</p>'
   const { workspaceRoot, requests, send } = await creationWorkspace((turn, request) => {
-    if (turn === 1) return { name: 'tools.load', input: {} }
+    if (turn === 1) return load('file.grep')
     if (turn === 2) return { name: 'file.grep', input: { path: 'colors.md', query: '青色' } }
     if (turn === 3) return { name: 'read', input: { from: 'colors.md' } }
     if (turn === 4 && JSON.stringify(request.messages).includes('青色标记'))
@@ -127,7 +133,8 @@ it('keeps the requested search after a catalog lookup without adding unrequested
   expect(end.tools.filter(t => t.result?.kind === 'error')).toEqual([])
   expect(requests).toHaveLength(4)
   expect(requests[0].tools?.map(t => t.name)).toEqual(expect.arrayContaining(authoring))
-  expect(requests[1].tools?.map(t => t.name)).toContain('workflow')
+  expect(requests[1].tools?.map(t => t.name)).not.toContain('workflow')
+  expect(requests[1].tools).toEqual(requests[2].tools)
   expect(requests[2].tools?.map(t => t.name)).toContain('file.grep')
   expect(requests[2].tools?.filter(t => t.name !== 'file.grep')).toEqual(requests[0].tools)
   expect(requests[3].tools).toEqual(requests[2].tools)
@@ -152,7 +159,7 @@ it('loads named operations after workflow discovery and keeps the selected check
   const unavailable = ['local.run', 'compute.run']
   const content = '<!doctype html><title>收获</title><p>蓝色 14</p>'
   const calls = [
-    { name: 'tools.load', input: {} }, { name: 'file.list', input: {} }, loadWorkflow,
+    load('file.list'), { name: 'file.list', input: {} }, loadWorkflow,
     { name: 'tools.load', input: { names: [...allowed, ...unavailable] } },
     { name: 'read', input: { from: 'colors.md' } },
     { name: 'tools.load', input: { names: ['view.check', 'file.grep'] } },
@@ -171,7 +178,8 @@ it('loads named operations after workflow discovery and keeps the selected check
   expect(end.status, JSON.stringify(end.failure)).toBe('completed')
   expect(requests).toHaveLength(calls.length)
   const menus = requests.map(request => request.tools?.map(t => t.name) ?? [])
-  expect(menus[1]).toEqual(expect.arrayContaining([...allowed, 'ask_user']))
+  expect(menus[1]).toContain('file.list')
+  expect(requests[1].tools?.filter(t => t.name !== 'file.list')).toEqual(requests[0].tools)
   expect(menus[2]).not.toContain('ask_user')
   expect(menus[2]).not.toContain('file.grep')
   for (const i of [3, 8]) {
@@ -285,11 +293,11 @@ it('does not resolve a refused creation as a dependency from the workspace', asy
   expect(requests.every(r => !JSON.stringify(r.messages).includes('const stale'))).toBe(true)
 })
 
-it.each([false, true])('offers independent files with shared agreements and both pins (expand ordinary tools: %s)', async expand => {
+it.each([false, true])('offers independent files with shared agreements and both pins (also load file.write: %s)', async expand => {
   const files = [{ path: 'test.js', task: '写逻辑' }, { path: 'guide.md', task: '写使用说明' }]
   const shared = '从 test.js 导出 n，说明中也沿用该名称。'
   const { workspaceRoot, requests, send } = await creationWorkspace((turn, request) => {
-    if (turn === 1) return expand ? { name: 'tools.load', input: {} } : loadWorkflow
+    if (turn === 1) return expand ? load('workflow', 'file.write') : loadWorkflow
     if (turn === 2) return { name: 'workflow', input: { files, shared, finish: true } }
     if (request.tools?.length) return '已收到'
     return JSON.stringify(request.messages).includes('写逻辑') ? 'export const n = 14' : '本周有十四名。'
@@ -301,12 +309,13 @@ it.each([false, true])('offers independent files with shared agreements and both
   const authorTurns = 2
   expect(requests[0].tools?.map(t => t.name)).toContain('write')
   expect(requests[0].tools?.map(t => t.name)).not.toContain('workflow')
-  expect(requests[1].tools?.map(t => t.name)).toContain(expand ? 'file.write' : 'write')
+  expect(requests[1].tools?.map(t => t.name)).toContain('write')
+  expect(requests[1].tools?.some(t => t.name === 'file.write')).toBe(expand)
   expect(JSON.stringify(requests.slice(0, authorTurns).map(r => r.messages))).not.toContain('先 file.write')
   const workflows = requests[1].tools?.filter(t => t.name === 'workflow')
   expect(workflows).toHaveLength(1)
   expect(JSON.stringify(workflows![0].inputSchema)).toContain('"files"')
-  expect(JSON.stringify(workflows![0].inputSchema).includes('"plan"')).toBe(!expand)
+  expect(JSON.stringify(workflows![0].inputSchema)).toContain('"plan"')
   expect(JSON.stringify(requests[0])).not.toContain('file.deliver')
   expect(end.tools[0].result).toMatchObject({ kind: 'read', data: { loaded: expect.arrayContaining(['workflow']) } })
   expect(end.workflow?.status, diagnostic).toBe('completed')
@@ -518,7 +527,7 @@ it('exposes export on the first request after a direct page write following a pa
 it('returns a skipped same-batch follow-up to the author without replaying it', async () => {
   const { send, requests } = await creationWorkspace(turn => {
     if (turn === 1) return loadWorkflow
-    if (turn === 2) return { name: 'tools.load', input: {} }
+    if (turn === 2) return load('workflow', 'file.read')
     if (turn === 3) return [{ name: 'workflow', input: { files: [{ path: 'notes.md', task: '写介绍' }], finish: true } },
       { name: 'file.read', input: { path: 'notes.md' } }]
     return turn === 4 ? '正文' : '收到'
