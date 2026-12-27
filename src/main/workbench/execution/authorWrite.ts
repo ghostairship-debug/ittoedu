@@ -35,8 +35,8 @@ export function authorWrite(tools: readonly ModelToolDefinition[]): ModelToolDef
   return { name: 'write', inputSchema: inputSchema as ModelJsonObject,
     description: (write ? '交一件原文。路径只新建，替换用已读引用。' : '')
       + (patch ? '同稿局改给一组旧文和新文，已绑定可省 to。按路径改时 old 可用 read 范围回执的 ref。' : '')
-      + (page || write?.original ? '单给新网页路径，下一发交原文。' : '')
-      + (offline ? 'offline 选独立页。' + (reuse ? 'true 沿用本次目标。' : '') : '')
+      + (page ? '单给新网页路径，下一发直交原文即结束。' : write?.original ? '单给新网页路径，下一发交原文。' : '')
+      + (offline ? '随正文给 offline 路径即装配导出独立页。' + (reuse ? 'true 沿用本次目标。' : '') : '')
       + (exportPage ? '仅重导已读入口可省正文。' : '')
       + '普通稿 finish=true 才结束，可附 note。' }
 }
