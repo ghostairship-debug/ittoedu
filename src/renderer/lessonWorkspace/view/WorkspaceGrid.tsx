@@ -155,7 +155,8 @@ export function WorkspaceGrid({ layout, mobilePane, inspectors, resources, conte
    <div className="workspace-region workspace-region--assistant" inert={drawer} data-dock={home ? 'home' : right ? 'right' : 'bottom'}
      data-expanded={expanded} hidden={!visible} style={{ height: panelHeight }}
      onKeyDown={event => {
-       if (event.key === 'Escape' && event.currentTarget.contains(event.target as Node) && !event.defaultPrevented && !event.nativeEvent.isComposing && bottom && expanded
+       if (event.key === 'Escape' && event.currentTarget.contains(event.target as Node) && !event.defaultPrevented
+          && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && bottom && expanded
           && !(event.target as HTMLElement).closest('[role="dialog"],[role="menu"],[aria-expanded="true"]:not(.assistant-grip)')) {
          event.preventDefault()
          surface?.setExpanded(false)

@@ -8,12 +8,12 @@ import { STORAGE_KEY, useWorkbenchLayoutPrefs, type WorkbenchLayoutController } 
 afterEach(() => { cleanup(); localStorage.clear() })
 
 let layout: WorkbenchLayoutController
-function Harness() {
+function Harness({ setExpanded = vi.fn() }: { setExpanded?: (expanded: boolean) => void }) {
   layout = useWorkbenchLayoutPrefs()
-  const surface = { mode: 'document', expanded: true, setExpanded: vi.fn() } as unknown as WorkbenchSurface
+  const surface = { mode: 'document', expanded: true, setExpanded } as unknown as WorkbenchSurface
   return <WorkbenchSurfaceContext.Provider value={surface}>
     <WorkspaceGrid layout={layout} mobilePane="workbench" selectPane={vi.fn()}
-      resources="文件" content="编辑器" assistant="对话" />
+      resources="文件" content="编辑器" assistant={<textarea aria-label="对话草稿" />} />
   </WorkbenchSurfaceContext.Provider>
 }
 
@@ -121,6 +121,17 @@ it('ignores secondary-button movement and stops resizing on lost pointer capture
   pointer('pointermove', 250)
   expect(changed).toHaveBeenCalledTimes(1)
   expect(element).not.toHaveClass('is-dragging')
+})
+
+it('keeps the bottom composer open on an IME Escape and collapses on a regular Escape', () => {
+  const setExpanded = vi.fn()
+  render(<Harness setExpanded={setExpanded} />)
+  const input = screen.getByRole('textbox', { name: '对话草稿' })
+  expect(fireEvent.keyDown(input, { key: 'Escape', isComposing: true })).toBe(true)
+  expect(fireEvent.keyDown(input, { key: 'Escape', keyCode: 229, isComposing: false })).toBe(true)
+  expect(setExpanded).not.toHaveBeenCalled()
+  expect(fireEvent.keyDown(input, { key: 'Escape', keyCode: 27 })).toBe(false)
+  expect(setExpanded).toHaveBeenCalledExactlyOnceWith(false)
 })
 
 it('uses the default bottom height until explicitly adjusted and restores custom height after remount', () => {
