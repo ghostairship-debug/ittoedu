@@ -131,7 +131,7 @@ export interface CaptureDocumentSourceOptions {
    * actual captured members so the same disk owner can observe their changes. */
   onDependencyDirectory?(relative: string, files?: ReadonlyMap<string, Uint8Array>): void
   /** Passive consumers proven by this same source/dependency analysis. */
-  onHtmlResourceSources?(sources: HtmlResourceSource[]): void
+  onHtmlResourceSources?(sources: HtmlResourceSource[], csvImports?: string[]): void
 }
 
 /** The source binding is only a fallback location. No source file or directory is
@@ -203,7 +203,7 @@ export async function prepareDocumentSave(model: DocumentModel, binding: Documen
   let references: string[]
   if (format === 'html') {
     const closure = await captureHtml(model, binding, options, htmlSaveAnalysis(binding.kind === 'file' ? binding.path : binding.suggestedName))
-    options.onHtmlResourceSources?.(htmlResourceSources(closure.remoteReferences))
+    options.onHtmlResourceSources?.(htmlResourceSources(closure.remoteReferences), closure.csvImports)
     diagnostics.push(...closure.diagnostics)
     references = closure.localReferences
     for (const diagnostic of closure.diagnostics) if (diagnostic.code === 'missing-relative-resource' && diagnostic.reference

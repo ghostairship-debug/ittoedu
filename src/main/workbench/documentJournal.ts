@@ -501,6 +501,7 @@ export interface PublishedSourceObservation {
   model: DocumentModel
   publication: DocumentSourcePublication
   sources: HtmlResourceSource[]
+  csvImports?: string[]
   directoryDependency: boolean
 }
 
@@ -907,10 +908,12 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
       if (input.model.resources.glx) return { model: input.model }
       let directoryDependency = false
       let sources: HtmlResourceSource[] = []
+      let csvImports: string[] | undefined
       const prepared = await prepareDocumentSave(input.model, input.sourceBinding, { currentSource: options.currentSource,
         format: sourceDocumentFormat(input.model, input.sourceBinding) ?? sourceDocumentFormat(input.model, input.targetBinding),
-        onDependencyDirectory: () => { directoryDependency = true }, onHtmlResourceSources: value => { sources = value } })
-      if (prepared.sourcePublication) preparedSources.set(prepared.model, { publication: prepared.sourcePublication, sources, directoryDependency })
+        onDependencyDirectory: () => { directoryDependency = true },
+        onHtmlResourceSources: (value, imports) => { sources = value; csvImports = imports } })
+      if (prepared.sourcePublication) preparedSources.set(prepared.model, { publication: prepared.sourcePublication, sources, csvImports, directoryDependency })
       return prepared
     },
     append(state) {

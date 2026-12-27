@@ -26,7 +26,7 @@ import { legacyConsumerId, legacyRuleScript } from '../../shared/html/v2/legacyR
 import { publicReadings } from './workbook'
 import { fetchDataMime } from '../htmlImport/staticDataFetch'
 import { dynamicImageResolver } from '../htmlImport/extractHtmlResources'
-import { glxImportMapBindings, glxScriptResources, glxSitePath, hasWorkbookSnapshot } from '../v2/glxSitePath'
+import { classicTableImports, glxImportMapBindings, glxScriptResources, glxSitePath, hasWorkbookSnapshot } from '../v2/glxSitePath'
 
 export const safeTransformOptions = Object.freeze({
   target: browserCompatibilityTarget,
@@ -135,7 +135,7 @@ const local = (ref: string) => !/^(?:[a-z][\w+.-]*:|\/\/|#)/i.test(ref)
 
 type ReaderImportMap = { document: string; bindings: Readonly<Record<string, string>> }
 type ReaderDocument = { owner: string; workbookResponse: boolean }
-type ReaderEntry = { path: string; inline?: string; loader: 'js' | 'css' }
+type ReaderEntry = { path: string; inline?: string; loader: 'js' | 'css'; suffix?: string; alias?: string }
 export type PreviewImageUrl = (path: string, mime: string, value: Uint8Array) => string | undefined
 
 export class ReaderSources {
@@ -300,7 +300,7 @@ export class ReaderSources {
         api.onResolve({ filter: /.*/ }, args => {
           if (args.kind === 'entry-point') {
             const entry = entries.get(Number(args.path))!
-            return entry.inline === undefined ? { path: entry.path, namespace: 'project' }
+            return entry.inline === undefined ? { path: entry.path, namespace: 'project', suffix: entry.suffix }
               : { path: args.path, namespace: 'inline' }
           }
           if (map && ['import-statement', 'dynamic-import'].includes(args.kind) && Object.hasOwn(map.bindings, args.path))
@@ -361,7 +361,9 @@ export class ReaderSources {
       })
       graph.modules[file] = { code: body, imports }
     }
-    const shared = entries.size > 1 ? portableModuleMap(graph) : undefined
+    const aliases = new Map<string, string>()
+    for (const [id, entry] of entries) if (entry.alias) aliases.set(entry.alias, graph.entries[id])
+    const shared = entries.size > 1 || aliases.size ? portableModuleMap(graph, aliases) : undefined
     for (const [id, entry] of entries) {
       const path = graph.entries[id]
       if (!graph.modules[path]) throw new Error('模块需要额外交付文件 ' + entry.path)
@@ -419,11 +421,35 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
   const document = { owner, workbookResponse }
   const slice = (n: number) => html.slice(tokens[n].span.start, tokens[n].span.end)
   const entries = new Map<number, ReaderEntry>()
+  const classic = new Map<number, string>()
+  const tables = new Map<string, string>()
   if (sources) tokens.forEach(({ kind, name, attributes = [] }, index) => {
     if (kind !== 'start-tag' || name !== 'script' || attributes.some(a => editorAttribute.test(a.name))) return
     const attr = (key: string) => attributes.find(a => a.name === key)?.decodedValue?.trim()
-    if (attr('type')?.split(';')[0].toLowerCase() !== 'module' || legacyConsumerId.test(attr('id') ?? '')) return
+    if (legacyConsumerId.test(attr('id') ?? '')) return
+    const type = attr('type')?.split(';')[0].toLowerCase()
     const ref = attr('src')
+    if (type !== 'module') {
+      if (type && !/^(?:text|application)\/(?:java|ecma)script$/.test(type) || ref && !local(ref)) return
+      const script = ref ? sources.path(owner, ref) : owner
+      let code = ref ? sources.text(script) : tokens[index + 1]?.kind === 'raw-text' ? slice(index + 1) : ''
+      // Keep the script classic. Its imported table joins the module build,
+      // with the same URL and object identity as a static ES import.
+      for (const { reference, start, end } of classicTableImports(code).reverse()) {
+        const path = sources.path(script, reference)
+        const suffix = reference.match(/[?#].*$/)?.[0]
+        const url = path + (suffix ?? '')
+        let alias = tables.get(url)
+        if (!alias) {
+          alias = 'reader-table-' + tables.size
+          tables.set(url, alias)
+          entries.set(-tables.size, { path, loader: 'js', alias, suffix })
+        }
+        code = code.slice(0, start) + JSON.stringify(alias) + code.slice(end)
+        classic.set(index, code)
+      }
+      return
+    }
     if (ref) {
       if (!local(ref)) return
       const path = sources.path(owner, ref)
@@ -476,7 +502,7 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
       continue
     }
 
-    if (scripts?.element && scripts.code.has(i)) {
+    if (scripts?.element && (scripts.code.has(i) || classic.has(i))) {
       output += scripts.element
       scripts.element = ''
     }
@@ -523,7 +549,7 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
           const path = sources.path(owner, ref)
           if (sheet ? !/\.css$/i.test(path) : !/\.[cm]?[jt]sx?$/i.test(path)) throw new Error('网页代码文件类型错误 ' + path)
           const bundled = sheet ? await sources.stylesheet(sources.text(path), path) :
-            type === 'module' ? scripts!.code.get(i)! : await minify(sources.scriptResources(sources.text(path), document))
+            type === 'module' ? scripts!.code.get(i)! : await minify(sources.scriptResources(classic.get(i) ?? sources.text(path), document))
           const uri = 'data:text/' + (sheet ? 'css' : 'javascript') + ';charset=utf-8,' + encodeURIComponent(bundled)
           replacement = a.name + '="' + escapeHtml(uri) + '"'
         } else if (name === 'iframe' && a.name === 'src' && /\.html?(?:[?#]|$)/i.test(ref)) {
@@ -555,7 +581,8 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
       tag = tag.replace(/^<img/i, match => match + ' data-guoling-source-image="' + imageIndex++ + '"')
     output += tag
     if ((js || css) && tokens[i + 1]?.kind === 'raw-text') {
-      const raw = slice(++i)
+      const raw = classic.get(i) ?? slice(i + 1)
+      i++
       const code = sources && js && !scripts?.code.has(i - 1) ? sources.scriptResources(raw, document, type === 'module' ? owner : undefined) : raw
       // The local sheet carries per-view conditions next to each rule.
       // A CSS minifier discards those comments and changes the source that

@@ -601,15 +601,51 @@ export function agentFileReceipt(name: string, result: ToolResult, input?: unkno
       return { ...result, data: current }
     }
   }
-  if (name !== 'file.save' || result.data.status !== 'saved') return result
-  const warnings = result.data.warnings
-  if (!Array.isArray(warnings) || !warnings.every(item => typeof item === 'string')) return result
+  const data = agentDeliveryData(name, result.data)
+  return data === result.data ? result : { ...result, data }
+}
+
+// Only the host's fixed UI advice is omitted. Keep the exact diagnostic
+// details, receipt identities and outcomes, including a later dirty draft.
+function agentDeliveryData(name: string, data: Record<string, unknown>) {
+  const { warnings, offlineHtml } = data
+  if (name === 'document.export' && data.status === 'written' && data.format === 'html-offline') {
+    const copy = { ...data }
+    if (typeof offlineHtml === 'string') copy.offlineHtml = offlineHtml.replace(/，运行效果须另行验证。$/u, '。打包信息不包含断网实测。')
+    if (Array.isArray(warnings)) copy.warnings = warnings.map(item =>
+      typeof item === 'string' ? item.replace(/。请断网打开导出的文件确认。$/u, '。') : item)
+    return copy
+  }
+  if (name !== 'file.save' || data.status !== 'saved'
+    || !Array.isArray(warnings) || !warnings.every(item => typeof item === 'string')) return data
   const counts = new Map<string, number>()
   for (const text of warnings) counts.set(text, (counts.get(text) ?? 0) + 1)
-  if (counts.size === warnings.length) return result
+  if (counts.size === warnings.length) return data
   const summary = { warnings: [...counts.keys()], warningCounts: [...counts.values()] }
-  if (modelJsonBytes(summary) >= modelJsonBytes(warnings)) return result
-  return { ...result, data: { ...result.data, ...summary } }
+  return modelJsonBytes(summary) < modelJsonBytes(warnings) ? { ...data, ...summary } : data
+}
+
+/** Host-initiated delivery reports bypass ordinary tool messages. Apply the
+ * same warning projection and keep the actual check, errors and image facts. */
+export function revisionDeliveryModelReceipt(receipt: Record<string, unknown>): Record<string, unknown> {
+  const copy = { ...receipt }
+  for (const [key, result] of Object.entries(receipt)) {
+    if (!record(result) || result.kind !== 'read' || !record(result.data)) continue
+    const data = result.data
+    if (key === 'save' || key.startsWith('save:') || key === 'export') {
+      copy[key] = { ...result, data: agentDeliveryData(key === 'export' ? 'document.export' : 'file.save', data) }
+    } else if (key === 'observation' && data.detail === 'state' && !data.image) {
+      const state = { ...data }
+      if (Array.isArray(data.diagnostics)) state.diagnostics = data.diagnostics.map(item =>
+        item === '仅观察页面文字与控件状态，未截屏。画布内容与视觉效果需用 view.observe 的默认截图。'
+          ? '本次观察了页面文字与控件状态，终态未截图。' : item)
+      const source = data.fullObservationSource
+      if (record(source) && typeof source.notice === 'string') state.fullObservationSource = { ...source,
+        notice: source.notice.replace('查当前页用 view.observe query。', '').replace(/看画布或布局用 view\.observe 的默认截图。$/u, '') }
+      copy[key] = { ...result, data: state }
+    }
+  }
+  return copy
 }
 
 /** Legacy journal projection and all current public consumers share one delivery ceiling. */

@@ -58,6 +58,10 @@ export interface ExtractHtmlResourcesResult extends HtmlModuleDocument {
   textRanges?: Array<{ start: number; end: number }>
   /** Actual normalized local dependencies, including unresolved references. */
   localReferences: string[]
+  /** Module identity includes the URL suffix. File reads use localReferences. */
+  csvImports?: string[]
+  /** Portable classic scripts can import alongside ES entries in the same document. */
+  classicImports?: Record<string, Record<string, string>>
   resources: ExtractedResource[]
   remoteReferences: RemoteReference[]
   diagnostics: ImportDiagnostic[]

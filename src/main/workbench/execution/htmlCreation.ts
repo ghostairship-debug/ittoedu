@@ -12,12 +12,13 @@ import type { ModelToolCall, ToolResult } from '../../../shared/workbench/tools'
 import { assemblePageAssets, assetFacts, dropPageAssets, pageAssetsCurrent, pageAssetSlotSchema, type PageAssetOptions, type PageAssetState } from './pageAssetAssembly'
 import { htmlEditReceipt, type HtmlPagePatch } from './htmlEditEvidence'
 import { inspectPage, observationChanged, pageVerdict, usablePreview, type PageInspection } from './pageDelivery'
+import { runPageSubmission } from './pageSubmission'
 import { missingPageResources, pageDeliveryTimingBreakdown, resolveEffectivePageDraft, toolNotStarted,
   type CurrentPage, type EffectivePageDraft, EffectivePageDraftStore, type PageIdentity, type PageStage, type PageTimingEvents } from './effectivePageDraft'
 
 export const pageCreation = 'html.create'
 const finish = { type: 'boolean' }
-const continueHint = '默认结束。要查看实测结果或继续操作，填 finish=false。'
+const continueHint = '默认结束，可用 note 留说明。要查看实测结果或继续操作，填 finish=false。'
 export const generalEntry: ModelToolDefinition = {
   name: 'tools.load', description: '需要其他操作时，加载本次授权的通用工具（文件、搜索、计算、图片等）。',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -34,7 +35,7 @@ export function pageOriginalPath(input: unknown, workspaceRoot?: string) {
 }
 
 const pageDescription = '新建独立 HTML。直接交完整源码 content，默认 index.html。或单独只给相对路径 path，下一轮无工具直交网页原文。软件自动保存和试运行。'
-const pageBody = { finish, path: { type: 'string' }, content: { type: 'string' } }
+const pageBody = { finish, path: { type: 'string' }, content: { type: 'string' }, note: { type: 'string' } }
 export const directPageEntry: ModelToolDefinition = {
   name: pageCreation,
   description: pageDescription + continueHint,
@@ -63,7 +64,7 @@ export function pageFollowupTools(tools: readonly ModelToolDefinition[]): ModelT
     if (t.name !== 'file.patch') return t
     const { oldText, newText, edits, range, inlineImages, retry, omit } = t.inputSchema.properties as ModelJsonObject
     return { ...t, description: t.description + '已绑定当前页及版本。软件自动保存、复验并交付。' + continueHint,
-      inputSchema: { ...t.inputSchema, properties: { oldText, newText, edits, range, inlineImages, retry, omit, finish } } }
+      inputSchema: { ...t.inputSchema, properties: { oldText, newText, edits, range, inlineImages, retry, omit, finish, note: pageBody.note } } }
   }), generalEntry]
 }
 
@@ -253,9 +254,8 @@ export async function createAndReviewPage<T extends ReviewTool>(
       saved.identity = effective.identity
     } else if (final && effective.status === 'verified') effective.status = 'unverified'
   }
-  const { runHtmlCreationGraph } = await import('./htmlCreationGraph.js')
-  await runHtmlCreationGraph({
-    initialPreview,
+  await runPageSubmission({
+    preview: initialPreview ? undefined : 'both',
     artwork: draft && (draft.illustration || draft.assets?.length) && 'canGenerate' in options ? async () => {
       const assembled = await assemblePageAssets({ ...assetOptions, content: draft.content, slots: draft.assets ?? [],
         illustration: draft.illustration, canGenerate: options.canGenerate, signal, runTool: (id, call) => run('art', call, id) })
@@ -283,11 +283,11 @@ export async function createAndReviewPage<T extends ReviewTool>(
       saved = { callId, path, steps, identity: effective.identity }
       return true
     } : undefined,
-    observe: async size => {
-      const viewport = size === 'desktop' ? { width: 1280, height: 800 } : { width: 390, height: 844 }
+    observe: async (size, options) => {
+      const viewport = options.viewport ?? { width: 1280, height: 800 }
       if (effective?.status === 'stale') return false
       const frame = await run(size, { name: 'view.observe',
-        input: { path: saved!.path, viewport, detail: initialPreview ? 'state' : 'low' } })
+        input: { path: saved!.path, ...options, viewport } })
       const result = frame.result
       observations.push(result)
       if (result?.kind !== 'read') { facts[size] = result; return false }

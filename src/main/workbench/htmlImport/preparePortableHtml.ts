@@ -134,5 +134,5 @@ export async function preparePortableHtml(group: ArtifactGroupInput | OfflineDoc
       }
       return result
     },
-    unavailable, reader ? minify : undefined, overrides))
+    unavailable, reader ? minify : undefined, overrides, closure.classicImports))
 }

@@ -1,6 +1,7 @@
 import type { HtmlSourceToken } from '../../shared/html/htmlSourceScanner'
 import { htmlModuleImportMapBindings, localModulePath } from '../../shared/html/modules/moduleGraph'
 import { parseSourceSyntax } from '../../shared/html/modules/sourceSyntax'
+import { moduleImportReferences } from '../../shared/runtime/moduleImportReferences'
 import { resolveRelative, resolveResourcePath } from '../../shared/html/resourcePath'
 import { analyzeJavaScriptClosure } from '../htmlImport/javascriptClosureProof'
 import { imageDirectoryEntries, mediaTypeForPath } from '../htmlImport/resourceMedia'
@@ -23,6 +24,16 @@ export function glxImportMapBindings(html: string) {
 export function hasWorkbookSnapshot(tokens: readonly HtmlSourceToken[]) {
   return tokens.some(t => t.kind === 'start-tag' && t.name === 'script'
     && t.attributes?.some(a => a.name === 'data-guoling-workbook-snapshot' && a.decodedValue === 'workbook.json'))
+}
+
+/** Only import() can name a module in classic JS. Keep fetch and require intact. */
+export function classicTableImports(code: string) {
+  if (!code.includes('import') || !/\.csv/i.test(code)) return []
+  try {
+    return moduleImportReferences(code).flatMap(({ reference, start, end }) =>
+      reference && /^(?:\.{1,2}\/|\/(?!\/))[^?#]+\.csv(?:[?#]|$)/i.test(reference)
+        ? [{ reference, start, end }] : [])
+  } catch { return [] }
 }
 
 type ScriptImage = { start: number; end: number } & (

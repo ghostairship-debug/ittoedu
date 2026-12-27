@@ -1,12 +1,14 @@
 import path from 'node:path'
 import { z } from 'zod'
 import { savedFilePath } from '../../../core/tools/modelToolResult'
+import { deliveryCheck, deliveryCheckHint, finishDeliveryHint, pagePreviewChoices } from '../../../core/tools/ordinaryTools'
 import { viewCheckInputSchema } from '../../../core/tools/ViewActionTools'
 import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import type { ModelJsonObject, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import type { WorkflowPlan } from '../../../core/tools/WorkflowIntent'
+import type { DeliveryRequest } from './revisionDelivery'
 
 /** The author chooses an output here. The entry itself must come from the
  * subsequent successful write receipts, never a path inferred from the brief. */
@@ -23,28 +25,52 @@ export function creationDestination(input: object, tool: ModelToolDefinition, ro
   return destination
 }
 
+/** Closing text belongs to the author's explicit finish, never to a write,
+ * save or check. The engine reports it only after a settled delivery. */
+export function deliveryConclusion(finish: unknown, note: unknown) {
+  if (finish !== undefined && typeof finish !== 'boolean') throw new Error('finish 仅接受布尔值。')
+  if (note !== undefined && (finish !== true || typeof note !== 'string'))
+    throw new Error('交稿说明 note 仅适用于 finish:true，需为文本。')
+  return { finish, note: note?.trim() || undefined }
+}
+
+export function creationWriteRequest(input: object, tool: ModelToolDefinition, root?: string | null):
+  { write: object; delivery?: DeliveryRequest; note?: string; preview?: typeof pagePreviewChoices[number] } {
+  const { destination, check, note, preview, ...write } = input as Record<string, unknown>
+  const fields = tool.inputSchema.properties as ModelJsonObject
+  const conclusion = deliveryConclusion(write.finish, note)
+  if (preview !== undefined && (!fields?.preview || write.mode !== 'create' || 'from' in write || 'project' in write))
+    throw new Error('随稿画面只用于新建网页或关联文件。')
+  if (note !== undefined && (write.mode !== 'create' || !fields?.note))
+    throw new Error('仅新建交稿可随稿提供 note。')
+  if (check !== undefined && (!fields?.check || destination === undefined))
+    throw new Error('新建时的 check 需随 destination 在交付页实测。')
+  const delivery = destination === undefined ? undefined
+    : { destination: creationDestination(input, tool, root), check, ...conclusion }
+  return { write, delivery, note: conclusion.note, preview: z.enum(pagePreviewChoices).optional().parse(preview) }
+}
+
 // Refer to the existing action vocabulary on this same menu. No second copy
 // of the click, input and gesture schemas is sent with every patch.
 export function withRevisionDelivery(tool: ModelToolDefinition, interactive: boolean, canExport = false): ModelToolDefinition {
   if (tool.name !== 'file.patch') return tool
   const fields = tool.inputSchema.properties as ModelJsonObject
   if (fields?.deliver && (!canExport || fields.destination) && (!interactive || fields.check)) return tool
-  const check = { type: 'object', properties: { steps: { type: 'array', items: { type: 'object' } },
-    viewport: { type: 'object' }, frames: { type: 'object' } }, required: ['steps'], additionalProperties: false }
   return { ...tool, description: tool.description +
     (fields?.deliver ? '' :
-      ' 可同轮写多个文件。需保存时，在入口或其关联文件的任一补丁设一次 deliver:true，整批执行后保存关联修改与入口并回看。省略沿用普通编辑。') +
+      ' 入口或关联文件的任一补丁设一次 deliver:true，整批后保存关联修改与入口并回看。省略沿用普通编辑。' + finishDeliveryHint) +
     (canExport && !fields?.destination ? ' 要求独立网页时可同时给 destination（输出 .html 路径），导出同版后检查交付页。' : '') +
-    (interactive && !fields?.check ? ' 可随 deliver:true 附 check，沿用 view.check 的 steps 和可选 viewport、frames，按 label 在保存版实测。' : ''),
+    (interactive && !fields?.check ? ' 随 deliver:true ' + deliveryCheckHint : ''),
     inputSchema: { ...tool.inputSchema, properties: { ...fields,
-      deliver: { type: 'boolean' }, ...(canExport && { destination: { type: 'string' } }), ...(interactive && { check }) } } }
+      deliver: { type: 'boolean' }, finish: { type: 'boolean' }, note: { type: 'string' },
+      ...(canExport && { destination: { type: 'string' } }), ...(interactive && { check: deliveryCheck }) } } }
 }
 
 /** A revision can change every handle. Only accept fresh named actions on
  * the saved entry, never a supplied project, target or previous capture. */
 export function revisionCheck(check: unknown, path: string) {
-  if (!check || typeof check !== 'object' || Object.keys(check).some(k => !['steps', 'viewport', 'frames'].includes(k))) return
-  const result = viewCheckInputSchema.safeParse({ ...check, path, ...(!('frames' in check) && { detail: 'state' }) })
+  if (!check || typeof check !== 'object' || Object.keys(check).some(k => !['steps', 'viewport', 'frames', 'detail'].includes(k))) return
+  const result = viewCheckInputSchema.safeParse({ ...(!('frames' in check) && { detail: 'final' }), ...check, path })
   if (result.success && result.data.steps.every(step => 'label' in step.target)) return result.data
 }
 

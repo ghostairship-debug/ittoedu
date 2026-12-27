@@ -772,8 +772,16 @@ function pendingSourceWrites(record: ExecutionRunRecord): ExecutionCompletionIss
 
 // Handles expire on save. A fresh named action can replace a stale handle,
 // but a different value, explicit assertion or viewport cannot settle it.
-function coversRevisionCheck(request: unknown, action: ViewCheckInput, receipt: ViewCheckReceipt) {
+function coversRevisionCheck(request: unknown, action: ViewCheckInput, receipt: ViewCheckReceipt, ownReview: boolean) {
   const wanted = request as Partial<ViewCheckInput> | null
+  // Only an explicit final frame is a delivery obligation. A successful
+  // action or an image from an earlier step cannot supply that frame.
+  if (wanted?.detail === 'final') {
+    const last = receipt.steps.at(-1)
+    if (!last || last.index !== action.steps.length - 1 || last.result.kind !== 'read'
+      || !(last.result.data as Partial<ObservationResult> | null)?.image?.resourceId) return false
+  }
+  if (ownReview) return true
   const same = (a: unknown, b: unknown) => JSON.stringify(stable(a)) === JSON.stringify(stable(b))
   if (!Array.isArray(wanted?.steps) || wanted.steps.length !== action.steps.length
     || wanted.viewport && !same(wanted.viewport, action.viewport)
@@ -837,15 +845,17 @@ function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCompletion
       if (checked || !exported || check?.status !== 'passed') continue
       // Its own successful review remains a fact about this delivery, even
       // after a later edit starts a different review on the next revision.
-      if (tool.origin === 'host' && tool.callId === patch.callId + ':revisit') { checked = true; continue }
-      if (required.size) continue
       const action = tool.call.input as ViewCheckInput
+      const ownReview = tool.origin === 'host' && tool.callId === patch.callId + ':revisit'
+      if (!coversRevisionCheck(intent.check, action, check, ownReview)) continue
+      if (ownReview) { checked = true; continue }
+      if (required.size) continue
       const before = check.steps[0]?.before
       if (intent.destination) {
         if (!('path' in action) || deliveryPath(record, action.path) !== target) continue
       } else if (!before || deliveryDocumentId(record, before.documentId) !== documentId
         || before.revision !== currentRevision(record, before.documentId, before.epoch)) continue
-      checked = coversRevisionCheck(intent.check, action, check)
+      checked = true
     }
     if (required.size) missing.push('保存本批原件')
     if (!exported) missing.push('导出 ' + intent.destination)

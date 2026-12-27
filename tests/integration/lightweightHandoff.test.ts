@@ -47,7 +47,7 @@ it.each([true, false])('only an explicit original submission binds a new non-HTM
   expect(await readFile(join(workspaceRoot, path), 'utf8')).toBe(source)
 })
 
-type Wire = { input: unknown[]; tools?: { name: string }[]; prompt_cache_key?: string }
+type Wire = { input: unknown[]; tools?: { name: string; parameters: { properties: Record<string, unknown> } }[]; prompt_cache_key?: string }
 
 // Capture exactly what the Responses adapter would send. No provider usage
 // or cache hits are simulated. The workspace, edit and original write paths are real.
@@ -108,6 +108,13 @@ it.each(['original', 'inline'])('hands the saved page and human edit to the next
   const first = await send('新建独立网页 meeting.html。', { fileContext: { openFiles: [],
     references: [{ pinned: true, path: 'brief.txt', scope: 'file' }] } })
   expect(packets).toHaveLength(firstEdit)
+  const menu = packets[0].tools!
+  expect(menu.map(tool => tool.name)).toEqual(['html.create', 'file.write', 'tools.load'].map(modelToolWireName))
+  expect(first.tools.filter(tool => !tool.origin).map(tool => tool.call.name)).toEqual(['html.create'])
+  const write = menu[1].parameters.properties
+  expect(write).toMatchObject({ original: { type: 'boolean' }, finish: { type: 'boolean' }, note: { type: 'string' } })
+  expect(write).not.toHaveProperty('destination')
+  expect(write).not.toHaveProperty('check')
   expect(raw[0]).toContain('南厅有四十七个座位')
   const filename = join(workspace.rootPath, path)
   expect(await readFile(filename, 'utf8')).toBe(source)
@@ -124,7 +131,8 @@ it.each(['original', 'inline'])('hands the saved page and human edit to the next
     const previousBytes = Buffer.from(raw[index - 1] ?? ''), currentBytes = Buffer.from(raw[index])
     let common = 0
     while (common < previousBytes.length && currentBytes[common] === previousBytes[common]) common++
-    return { index, tools: packet.tools?.length ?? 0, bytes: currentBytes.length, common,
+    return { index, tools: packet.tools?.length ?? 0, toolBytes: Buffer.byteLength(JSON.stringify(packet.tools ?? [])),
+      bytes: currentBytes.length, common,
       keyMatch: !!prior?.prompt_cache_key && prior.prompt_cache_key === packet.prompt_cache_key,
       inputPrefix: !!prior && JSON.stringify(packet.input.slice(0, prior.input.length)) === JSON.stringify(prior.input),
       rows: packet.input.length, artwork: raw[index].split('intact artwork').length - 1 }

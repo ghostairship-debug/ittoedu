@@ -246,7 +246,7 @@ export type ExecutionRunDisplay = Pick<ExecutionRunRecord, 'runId' | 'version' |
   requests: Pick<ExecutionRunRecord['requests'][number], 'kind' | 'selection' | 'failure' | 'usage' | 'inputTokens' | 'outputTokens'>[]
   tools: (Pick<ExecutionRunRecord['tools'][number], 'origin' | 'notInvokedReason' | 'state'> & { call: { name: string } })[]
   storyboardProposal?: { version: string; reply: string }
-  preview?: { saved: boolean; written?: string; action?: {
+  preview?: { saved: boolean; written?: string; exported?: { name: string; sourceRevision: number }; action?: {
     receipt?: Pick<import('./toolPorts').ActionReceiptFacts, 'operationId' | 'dispatch' | 'application' | 'goal'>
     target?: string; at?: number
   } }

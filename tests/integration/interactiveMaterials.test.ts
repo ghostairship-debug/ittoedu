@@ -95,12 +95,12 @@ it('previews the actual pinned paths and resumes an oversized table at the displ
   expect(await readdir(workspaceRoot)).toHaveLength(3)
 })
 
-it('uses the saved page for optional frame checks and keeps ordinary checks state-only', () => {
+it('uses the saved page for optional frames and returns only the final view for ordinary delivery steps', () => {
   const step = { action: 'click', target: { label: '测量' } }
   const steps = [step], path = 'index.html'
   const frames = { durationMs: 300, clip: { x: 0, y: 0, width: 120, height: 90 } }
   expect(revisionCheck({ steps, frames }, path)).toEqual({ path, steps, frames })
-  expect(revisionCheck({ steps }, path)).toEqual({ path, steps, detail: 'state' })
+  expect(revisionCheck({ steps }, path)).toEqual({ path, steps, detail: 'final' })
   expect(revisionCheck({ steps, frames, path: 'other.html' }, path)).toBeUndefined()
   expect(revisionCheck({ steps: [{ ...step, target: { handle: 'stale' } }], frames }, path)).toBeUndefined()
   const patch = { name: 'file.patch', description: '', inputSchema: { type: 'object' as const, properties: {} } }

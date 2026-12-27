@@ -17,7 +17,7 @@ import { DocumentHostService } from '../../src/main/workbench/DocumentHostServic
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
 import { withRevisionDelivery } from '../../src/main/workbench/execution/creationEntry'
-import { pageEntry } from '../../src/main/workbench/execution/htmlCreation'
+import { generalEntry, pageEntry } from '../../src/main/workbench/execution/htmlCreation'
 import { writtenPages } from '../../src/main/workbench/execution/ordinaryReply'
 import { executionCompletionIssues } from '../../src/main/workbench/execution/executionOutcome'
 import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
@@ -45,25 +45,26 @@ const parameters = (body: Body, name: string) => body.tools?.find(tool => tool.f
 // Derive the contract from services installed by each fixture, independently of the wire.
 const deliveryTools = ['file.save', 'document.export'] as const
 function expectStaticTools(packets: (Body | Wire)[], extra: readonly OrdinaryToolName[] = [], scoped?: 'glx' | 'element' | 'empty',
-  offer?: 'expanded' | 'revision') {
+  offer?: 'expanded' | 'revision' | 'created') {
   const first = packets[0]
   const names: OrdinaryToolName[] = ['file.list', 'file.read', 'file.grep', 'file.write']
   if (scoped !== 'empty') names.push('file.patch')
   // Blank workspaces have no document to save/export yet. The writer can
   // still offer delivery of a new page if the service is already granted.
   const canExport = extra.includes('document.export')
-  const revision = offer === 'revision' || offer === 'expanded' && scoped !== 'empty'
-  names.push(...extra.filter(name => scoped !== 'empty' || name !== 'file.save' && name !== 'document.export'), 'ask_user')
+  const revision = offer === 'revision' || offer === 'created'
+  names.push(...extra.filter(name => scoped !== 'empty' || name !== 'file.save' && name !== 'document.export'))
+  if (offer !== 'created') names.push('ask_user')
   const definitions = ordinaryTools.filter(tool => names.includes(tool.name))
-    .map(tool => withPageDelivery(tool, canExport)).map(withInteractiveCreation)
+    .map(tool => withPageDelivery(tool, canExport, names.includes('view.check'))).map(withInteractiveCreation)
     .map(tool => revision ? withRevisionDelivery(tool, names.includes('view.check'), canExport) : tool)
     .map(tool => tool.name === 'document.export' && scoped !== 'glx' ? standaloneHtmlExport : tool).map(tool => ({
     name: wire(tool.name), description: tool.description, parameters: tool.inputSchema,
   }))
   expect(definitions.map(tool => tool.name)).toEqual(names.map(name => wire(name)))
   const base = definitions.slice()
-  if (offer === 'expanded') {
-    const tool = pageEntry(ordinaryTools.find(t => t.name === 'view.check')!, false)[0]
+  if (offer === 'expanded' || offer === 'created') {
+    const tool = offer === 'created' ? generalEntry : pageEntry(ordinaryTools.find(t => t.name === 'view.check')!, false)[0]
     definitions.push({ name: wire(tool.name), description: tool.description, parameters: tool.inputSchema })
   }
   if (scoped === 'glx') definitions.push({ name: wire(projectEditToolDefinition.name),
@@ -83,7 +84,7 @@ function expectStaticTools(packets: (Body | Wire)[], extra: readonly OrdinaryToo
 function expectToolsAfterCreation(packets: (Body | Wire)[], createAt = 0, extra: readonly OrdinaryToolName[] = [],
   mode?: 'expanded') {
   expectStaticTools(packets.slice(0, createAt + 1), extra, 'empty', mode)
-  expectStaticTools(packets.slice(createAt + 1), extra, undefined, mode ?? (extra.includes('file.save') ? 'revision' : undefined))
+  expectStaticTools(packets.slice(createAt + 1), extra, undefined, mode === 'expanded' ? 'created' : extra.includes('file.save') ? 'revision' : undefined)
 }
 
 const page = '<!doctype html><html><body><h1>开放日</h1><button onclick="this.disabled=true">报名 9 席</button></body></html>'
@@ -2386,7 +2387,13 @@ it('loads only the authorized ordinary tools before answering a workspace questi
   enableDelivery(h, { htmlActions: { execute: unused, readResource: unused } })
   const run = await h.send('当前目录里有哪些文件？')
   expect(h.bodies[0].tools?.map(tool => tool.function.name)).toEqual(['file.write', 'html.create', 'tools.load'].map(wire))
-  expectStaticTools(h.bodies.slice(1), [...deliveryTools, 'view.observe', 'view.check'], 'empty', 'expanded')
+  expect(parameters(h.bodies[0], 'file.write')).toMatchObject({ properties: {
+    destination: { type: 'string' }, finish: { type: 'boolean' }, note: { type: 'string' }, check: { type: 'object' },
+  } })
+  expectStaticTools(h.bodies.slice(1, 2), [...deliveryTools, 'view.observe', 'view.check'], 'empty', 'expanded')
+  const lookup = ['file.list', 'file.read', 'file.grep'].map(wire)
+  expect(h.bodies[2].tools).toEqual([...h.bodies[0].tools!,
+    ...h.bodies[1].tools!.filter(tool => lookup.includes(tool.function.name))])
   expect(run.tools).toMatchObject([
     { call: { name: 'tools.load' }, result: { kind: 'read', data: {
       loaded: ['file.list', 'file.read', 'file.grep', 'file.write', 'view.observe', 'view.check', 'ask_user', 'html.create'],
@@ -2436,7 +2443,10 @@ it('keeps the Luna prefix and resolves only the submitted observation after the 
   expect(JSON.stringify(requests[3].input.slice(requests[2].input.length))).toContain('current-2')
   readResource.mockRejectedValue(new Error('Original capture released'))
   const { documentId, epoch, revision } = h.documents.registry.list()[0]!
-  const second = await h.send('复核上次原图和控件。', { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
+  const pageInput = { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' as const }] }] }
+  const second = await h.send('复核上次原图和控件。', pageInput)
+  expect(requests[3].tools.map(tool => tool.name)).toContain(wire('tools.load'))
+  expect(requests[4].tools.map(tool => tool.name)).not.toContain(wire('tools.load'))
   for (const [i, request] of requests.slice(1).entries())
     expect(request.input.slice(0, requests[i].input.length)).toEqual(requests[i].input)
   expect(second.tools[0].result, JSON.stringify(second.tools.map(t => [t.call, t.result]).slice(0,2)).slice(0,900)).toMatchObject({ kind: 'read', data: { imagesPrepared: 1 } })
@@ -2447,6 +2457,13 @@ it('keeps the Luna prefix and resolves only the submitted observation after the 
   expect(fresh.find(item => item.type === 'function_call_output')?.output).not.toContain('base64')
   expect(JSON.stringify(fresh).match(/最后一个控件/g) ?? []).toHaveLength(0)
   expect(second.tools[1].result).toMatchObject({ kind: 'read', data: { text: JSON.stringify([{ handle: 'current-2', text: '最后一个控件' }]) } })
+  // A real capability disappearing is different from folding the catalog.
+  const grant = h.documents.tools.ordinaryTools.bind(h.documents.tools)
+  vi.spyOn(h.documents.tools, 'ordinaryTools').mockImplementation(options => grant(options).filter(tool => !tool.name.startsWith('view.')))
+  await h.send('现在仅根据源码说明。', pageInput)
+  expect(requests[7].tools.map(tool => tool.name)).not.toContain(wire('view.observe'))
+  expect(requests[7].input.some(item => item.type === 'function_call')).toBe(false)
+  expect(images(7)).toBeUndefined()
 })
 
 it('keeps the Luna prefix within each turn, carrying only the last automatic preview and explicit high detail', async () => {
@@ -2896,6 +2913,9 @@ it('keeps a native Responses prefix through observing the newly written page, ed
   expect(requests[0].input[0].role).toBe('developer')
   expect(requests[0].tools.map(tool => tool.name)).toEqual(['file.write', 'html.create', 'tools.load'].map(wire))
   expectToolsAfterCreation(requests.slice(1), 0, [...deliveryTools, 'view.observe', 'view.check'], 'expanded')
+  expect(requests[2].tools.find(tool => tool.name === wire('file.patch'))).toMatchObject({ parameters: { properties: {
+    deliver: { type: 'boolean' }, destination: { type: 'string' }, finish: { type: 'boolean' }, note: { type: 'string' }, check: { type: 'object' },
+  } } })
   for (const [i, request] of requests.slice(1).entries()) {
     expect(request.prompt_cache_key).toBe(requests[0].prompt_cache_key)
     expect(request.input.slice(0, requests[i].input.length)).toEqual(requests[i].input)

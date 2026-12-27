@@ -27,7 +27,7 @@ const expected = z.union([...pageExpectations, z.strictObject({ locationId: labe
 const actionFields = { handle, detail, expect: expected.optional(), frames: viewActionFramesSchema.optional() }
 const stepFields = { target: stepTarget, expect: expected.optional() }
 const checkFields = {
-  detail,
+  detail: z.enum(['state', 'final']).optional(),
   frames: actionFields.frames,
   viewport: observationViewportSchema.optional(),
   purpose: z.enum(['required', 'diagnostic']).optional(),
@@ -302,14 +302,17 @@ function implicitInputResult(requested: string, after?: ObservedElement): NonNul
 }
 
 /** Sequential dispatch uses the same authorization and receipt producers as individual actions. */
-export async function executeViewCheck(input: ViewCheckInput, observe: (target: Omit<ViewCheckInput, 'steps'>) => Promise<ToolResult>,
+export async function executeViewCheck(input: ViewCheckInput, observe: (target: Omit<ViewCheckInput, 'steps' | 'detail' | 'frames'> & { detail?: 'state' }) => Promise<ToolResult>,
   act: (index: number, tool: ViewActionToolName, input: { handle: string; value?: string; detail?: 'state'; expect?: Expectation; gesture?: ViewGesture; frames?: ViewActionFrames }) => Promise<ToolResult>,
   currentIdentity: () => ObservationResult['identity'] | null,
   handleElements?: (handle: string) => ObservationResult['elements'],
   sameControl?: (before: string, after: string) => boolean | undefined,
   currentHtmlScope?: (path?: string) => Promise<boolean>,
   reveal?: (input: HtmlActionRevealInput) => Promise<ToolResult | undefined>): Promise<ToolResult> {
-  const { steps, frames, ...target } = input
+  const { steps, frames, detail, ...target } = input
+  // The batch alone owns 'final'. Every earlier observation still resolves
+  // targets, checks version and expectations, and records the actual input.
+  const intermediate = detail ? { detail: 'state' as const } : {}
   const check: ViewCheckReceipt = { status: 'unverified', steps: [] }
   let current: ReadResult | undefined
   let receipt: ActionReceiptFacts | undefined
@@ -334,7 +337,7 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
   }
   const first = steps[0]!.target
   if (!('handle' in first)) {
-    check.initial = await observe(target)
+    check.initial = await observe({ ...target, ...intermediate })
     if (check.initial.kind !== 'read') return finish()
     current = check.initial
     check.observationStep = -1
@@ -360,7 +363,7 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
       && observed?.source === 'isolated-html-preview' && observed.identity?.loadId && observed.generation !== undefined
       && !incompleteFrameCoverage(observed)) {
       const revealed = await reveal({ generation: observed.generation, loadId: observed.identity.loadId,
-        action: step.action, target: wanted, ...(input.detail && { detail: input.detail }) })
+        action: step.action, target: wanted, ...intermediate })
       if (revealed) {
         const next = observationData(revealed)
         const prior = observed.identity
@@ -397,7 +400,9 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
     }
     const { target: _target, expect, ...action } = step
     const gesture = action.action === 'holdKey' || action.action === 'drag' ? action : undefined
-    const result = await act(index, tool, { handle, ...(frames && index === steps.length - 1 ? { frames } : input.detail ? { detail: input.detail } : {}),
+    const last = index === steps.length - 1
+    const capture = last && frames ? { frames } : last && detail === 'final' ? {} : intermediate
+    const result = await act(index, tool, { handle, ...capture,
       ...(expect && { expect }), ...(gesture && { gesture }),
       ...(step.action === 'input' ? { value: step.value } : {}) })
     const outcome = observationData(result)

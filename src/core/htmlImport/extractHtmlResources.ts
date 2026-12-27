@@ -62,6 +62,9 @@ type Sink = {
   domElements: Map<string, Usage>
   moduleAliases: Map<string, string>
   localReferences: Set<string>
+  csvImports?: Set<string>
+  classicImports?: Map<string, Map<string, string>>
+  parserDocument?: string
   resourceReferences?: ExtractHtmlResourcesInput['resourceReferences']
   closedDirectories?: ReadonlySet<string>
   javascriptSerial?: number
@@ -967,9 +970,27 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       const source = node.source as Node | undefined
       const reference = source && staticString(source)
       const alias = reference && sink.moduleAliases.get(reference)
-      if (alias) collectModule(alias, '', outputSink, siblings)
-      else if (reference && /^(?:\.{1,2}\/|\/(?!\/))/.test(reference)) collectModule(reference, baseDir, outputSink, siblings)
-      else {
+      if (alias || reference && /^(?:\.{1,2}\/|\/(?!\/))/.test(reference)) {
+        const specifier = alias || reference!, base = alias ? '' : baseDir
+        collectModule(specifier, base, outputSink, siblings)
+        const key = resolveResourcePath(base, specifier)
+        if (key && /\.csv$/i.test(key)) {
+          const url = key + (specifier.match(/[?#].*$/)?.[0] ?? '')
+          sink.csvImports ??= new Set()
+          sink.csvImports.add(url)
+          // A classic script may move from a subdirectory into the HTML
+          // itself. Bind its original URL before that base is lost.
+          if (source && sourceType === 'script' && sink.fetchBase !== undefined) {
+            const document = sink.parserDocument ?? ''
+            const documents = sink.classicImports ??= new Map()
+            const imports = documents.get(document) ?? new Map<string, string>()
+            documents.set(document, imports)
+            const name = imports.get(url) ?? 'reader-table-' + imports.size
+            imports.set(url, name)
+            writeString(source, name)
+          }
+        }
+      } else {
         addDiagnostic(outputSink, 'warning', 'unresolved-module-reference',
           `模块引用 ${reference ? clip(reference, 100) : '（运行时动态表达式）'} 已保留；仅可静态读取的本地模块进入工程，其他依赖在运行时报告`, reference ?? undefined)
         if (reference && /^(?:\/|[a-zA-Z][a-zA-Z0-9+.-]*:)/.test(reference)) {
@@ -1275,6 +1296,8 @@ export const isPlainRecordText = (text: string) => !/[\r\n\u2028\u2029\x00\\<>`$
 function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Array>, baseDir = '', embedded = false,
   ranges?: ExtractHtmlResourcesResult['textRanges'], documentPath?: string): string {
   const priorFetchBase = sink.fetchBase
+  const priorDocument = sink.parserDocument
+  sink.parserDocument = documentPath ?? priorDocument
   const priorModules = sink.modules
   // A shared file can consume different import maps and document-relative URLs.
   // Keep cycle detection local to each parser document while reusing syntax analysis.
@@ -1560,6 +1583,7 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
   }
   sink.domElements = priorDom; sink.moduleAliases = priorAliases; sink.fetchBase = priorFetchBase; sink.documentBase = priorBase
   sink.workbookResponse = priorResponse
+  sink.parserDocument = priorDocument
   sink.modules = priorModules
   return parts.join('')
 }
@@ -1585,6 +1609,9 @@ export function extractHtmlResources(input: ExtractHtmlResourcesInput): ExtractH
     }
   }
   return { html, ...(ranges && { textRanges: ranges }), ...(sink.modules.size ? { modules: Object.fromEntries(sink.modules) } : {}),
+    ...(sink.csvImports && { csvImports: [...sink.csvImports] }),
+    ...(sink.classicImports && { classicImports: Object.fromEntries([...sink.classicImports].map(([document, imports]) =>
+      [document, Object.fromEntries([...imports].map(([url, name]) => [name, url]))])) }),
     ...(Object.keys(moduleOverrides).length ? { moduleOverrides } : {}), resources: [...sink.resources.values()],
     remoteReferences: sink.remoteReferences, diagnostics: sink.diagnostics, localReferences: [...sink.localReferences] }
 }

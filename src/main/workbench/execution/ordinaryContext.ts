@@ -174,8 +174,9 @@ async function capabilities(host: Host, turn: Turn, glx: DocumentSnapshot[]) {
   if (ordinary) {
     const granted = host.gateway.ordinaryTools({ external: true, runId: grant.runId })
     const canExport = granted.some(tool => tool.name === 'document.export')
+    const interactive = host.interactiveCreation !== false && granted.some(tool => tool.name === 'view.check')
     for (const tool of granted) {
-      const entry = withPageDelivery(tool, canExport)
+      const entry = withPageDelivery(tool, canExport, interactive)
       workspaceTools.push(host.interactiveCreation === false ? entry : withInteractiveCreation(entry))
     }
     workspaceTools.push(...ordinaryTools.filter(tool => tool.name === USER_QUESTION_TOOL))

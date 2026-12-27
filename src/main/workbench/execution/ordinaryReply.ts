@@ -5,8 +5,8 @@ import { scripts, syntax } from '../../../shared/html/programRouteSyntax'
 import type { ExecutionRunRecord, ExecutionStart, ExecutionToolRecord } from '../../../shared/workbench/execution'
 import { validHomePath } from '../../../shared/workbench/conversations'
 import { isInsideRoot, recordedPermissionMode } from '../../../shared/workbench/executionPermission'
-import { readPageFrame } from './effectivePageDraft'
-import { serviceToolOutcome } from '../../../core/tools/modelToolResult'
+import { readPageFrame, workflowPageSaves } from './effectivePageDraft'
+import { savedFilePath, serviceToolOutcome } from '../../../core/tools/modelToolResult'
 import { authorPageRange, htmlAuthorReadForEditing, rawPageRange } from '../../../core/tools/htmlAuthorRead'
 import { hasHtmlTextOverrides } from '../../../shared/html/liveEdit'
 import { htmlProgramTextOrigin, readHtmlAuthorField, readTarget } from '../../../core/tools/ToolTargets'
@@ -329,13 +329,13 @@ export async function htmlSourceInputs(input: ExecutionStart, snapshot: Document
 export function writtenPages(record: ExecutionRunRecord): string[] {
   if (record.input.directOutput || record.input.permission === 'read-only' || record.workflow && record.workflow.status !== 'completed'
     || record.delegatedBy || record.frozenReview) return []
-  const paths = new Set<string>()
+  const paths = new Set(workflowPageSaves(record).map(tool => savedFilePath(tool)!))
   const pageWrites = record.workflow && new Set(record.tools.filter(t => !t.origin && t.call.name === 'html.create')
     .map(t => t.callId + ':write'))
   for (const tool of record.tools) {
     if (tool.state !== 'returned' || tool.result?.kind !== 'read') continue
-    // The graph settles its own outputs. A later ordinary write is still a
-    // normal page, even when the completed graph is retained for provenance.
+    // Other host outputs stay with the graph. An ordinary html.create
+    // still runs its own file.write through the host after a graph.
     if (pageWrites && tool.origin === 'host' && !pageWrites.has(tool.callId)) continue
     for (const file of copiedPages(tool)) paths.add(file)
     const data = tool.result.data as { path?: string; saved?: boolean } | null

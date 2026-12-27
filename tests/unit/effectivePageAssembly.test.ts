@@ -1,8 +1,12 @@
 // @vitest-environment node
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
+import { compileWorkflowPlan } from '../../src/core/tools/WorkflowIntent'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../src/shared/workbench/execution'
-import { assembledPage, EffectivePageDraftStore, referencedPageFiles, resolveEffectivePageDraft, unresolvedPageResources } from '../../src/main/workbench/execution/effectivePageDraft'
+import { creationPlan } from '../../src/main/workbench/execution/creationEntry'
+import { assembledPage, EffectivePageDraftStore, referencedPageFiles, resolveEffectivePageDraft, unresolvedPageResources, workflowFileSaves, workflowPageSaves } from '../../src/main/workbench/execution/effectivePageDraft'
+import { writtenPages } from '../../src/main/workbench/execution/ordinaryReply'
+import { createWorkflow } from '../../src/main/workbench/execution/workflowGraph'
 
 const workspaceRoot = path.resolve('assembly-fixture')
 const file = (name: string) => path.resolve(workspaceRoot, name)
@@ -30,10 +34,57 @@ function fixture() {
       callId: tool.callId, path: target, source, receipt: tool.result })
     return tool
   }
-  return { action, write, sources, bindings, read, remaining: () => unresolvedPageResources(record, drafts),
+  return { record, action, write, sources, bindings, read, remaining: () => unresolvedPageResources(record, drafts),
     preview: (...batch: ExecutionToolRecord[]) => assembledPage(record, drafts, batch, read, (id, expected) =>
       !expected || expected.epoch === 'original' && expected.bindingVersion === 1 ? bindings.get(id) : undefined) }
 }
+
+it('assembles only the published terminal HTML of a files request and follows its actual dependencies', async () => {
+  const { record, action, sources, preview, remaining, write } = fixture()
+  const files = [{ path: 'sketch.html', task: '原型' }, { path: 'app.js', task: '脚本' },
+    { path: 'show.htm', task: '成稿', after: ['sketch.html', 'app.js'] }]
+  const request = action('workflow', { files, finish: false }, { kind: 'read', data: {} })
+  const workflow = createWorkflow(compileWorkflowPlan(creationPlan(request.call.input, ['做一个互动网页'], [], record).plan))
+  record.workflow = workflow
+  const saves = workflow.definition.nodes.flatMap(node => {
+    workflow.nodes[node.id]!.status = 'succeeded'
+    if (node.kind !== 'tool') return []
+    const { destination } = node.call.input as { destination: string }
+    const save = action(node.call.name, node.call.input, { kind: 'read', data: { status: 'written',
+      sourceKind: 'delegation', sourceId: 'delegate-job@' + destination, path: file(destination),
+      version: 'sha256:' + String(files.findIndex(f => f.path === destination)).repeat(64) } })
+    save.origin = 'host'
+    workflow.nodes[node.id]!.callId = save.callId
+    return [save]
+  })
+  expect(workflowFileSaves(record)).toEqual([])
+  workflow.status = 'completed'
+  const entry = file('show.htm')
+  expect(workflowFileSaves(record)).toEqual(saves)
+  expect(workflowFileSaves(record)[1]?.result).toMatchObject({ data: { path: file('app.js'), version: 'sha256:' + '1'.repeat(64) } })
+  expect(workflowPageSaves(record)).toEqual([saves[2]])
+  expect(writtenPages(record)).toEqual([entry])
+  expect(await preview(...saves)).toBe(entry)
+  sources.set(entry, '<script type="module" src="app.js"></script>')
+  sources.set(file('app.js'), 'import "./data.js"')
+  expect(await preview(write('notes.txt', 'app.js'))).toBeUndefined()
+  expect(await preview(write('data.js', 'document.title="Ready"'))).toBe(entry)
+  action('view.observe', { path: entry }, { kind: 'read', data: {
+    observationIssues: [{ kind: 'image-load-failed', target: 'cover.png' }],
+  } })
+  expect(await remaining()).toEqual(['show.htm（cover.png）'])
+
+  const receipt = saves[2]!.result!
+  saves[2]!.result = { kind: 'error', code: 'save-failed', message: '未保存' }
+  expect(workflowFileSaves(record)).toEqual(saves.slice(0, 2))
+  expect(writtenPages(record)).toEqual([])
+  expect(await preview(...saves)).toBeUndefined()
+  saves[2]!.result = receipt
+  request.call.input = { action: 'start', plan: {} }
+  expect(workflowFileSaves(record)).toEqual([])
+  expect(writtenPages(record)).toEqual([])
+  expect(await preview(...saves)).toBeUndefined()
+})
 
 it.each([0, 1])('settles a late cover only in the reassembled viewport (revision %i)', async revision => {
   const { write, preview, action, remaining } = fixture()

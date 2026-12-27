@@ -84,10 +84,11 @@ export function rememberResponsesTurn(scope: string, record: ExecutionRunRecord,
 /** A connection change invalidates the prefix. A prefix can never supply tools. */
 export function extendResponsesTurn(turn: ResponsesTurn, messages: ModelChatMessage[],
   tools: ModelToolDefinition[], pageUpdate?: ModelChatMessage) {
-  // Scope, page and history were matched by previousResponsesTurn. Optional
-  // parameters (e.g. saving a patch) need not invalidate manuscript history.
-  // Never reuse old definitions: the current request supplies the entire menu.
-  if (turn.toolNames.length !== tools.length || tools.some((t, i) => t.name !== turn.toolNames[i])) return
+  // Scope, page and history already match. Expanding the same menu can
+  // replace tools.load with concrete actions. Losing an action still resets
+  // history. Only the current request supplies definitions and permissions.
+  const available = new Set(tools.map(tool => tool.name))
+  if (turn.toolNames.some(name => name !== 'tools.load' && !available.has(name))) return
   const guidance = messages[0]?.content, document = messages[1]
   if (typeof guidance !== 'string' || messages[0]?.role !== 'system' || !document
     || (document.role !== 'user' && document.role !== 'system') || messages.slice(2).some(message => message.role === 'system')) return

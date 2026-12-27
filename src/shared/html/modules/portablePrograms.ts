@@ -37,8 +37,9 @@ function scriptUrl(code: string) {
 // Use one native module identity per original URL. The import map preserves
 // shared evaluation and cycles, including entries in different script tags.
 // Workers have no access to the page's import map, so their imports use URLs.
-export function portableModuleMap(graph: WebModuleGraph) {
+export function portableModuleMap(graph: WebModuleGraph, aliases?: Map<string, string>) {
   const names = new Map(Object.keys(graph.modules).map((path, i) => [path, 'reader-m' + i]))
+  for (const [alias, path] of aliases ?? []) names.set(path, alias)
   const workers = new Map<string, string>()
   const pending = new Set<string>()
   function prepare(path: string, worker = false): string {
@@ -72,11 +73,12 @@ export function portableModuleMap(graph: WebModuleGraph) {
  * document.write, or serialized functions are needed for a local reader. */
 export async function portablePrograms(html: string, modules: Record<string, string> | undefined,
   compile: CompileWebProgram, unavailable: (reason: string) => Error = reason => new Error(reason),
-  minifyClassic?: (code: string) => Promise<string>, moduleOverrides?: HtmlModuleDocument['moduleOverrides']) {
+  minifyClassic?: (code: string) => Promise<string>, moduleOverrides?: HtmlModuleDocument['moduleOverrides'],
+  classicImports?: Record<string, Record<string, string>>) {
   if (!modules && !/data-cw-(?:defer|async)|data-guoling-classic-source/i.test(html)) return html
   let graph: WebModuleGraph | undefined
   if (modules) {
-    const prepared = webModuleCompilationInput({ html, modules, moduleOverrides })
+    const prepared = webModuleCompilationInput({ html, modules, moduleOverrides }, classicImports)
     if (!prepared) throw unavailable('未找到本地 ES 模块的执行入口。')
     const result = await compile(prepared.input)
     if (result.status !== 'ready') throw unavailable(result.diagnostics.map(item => item.message).join('；'))
@@ -86,10 +88,15 @@ export async function portablePrograms(html: string, modules: Record<string, str
 
   async function project(source: string, documentPath: string): Promise<string> {
     const local = webModuleGraphForDocument(graph, documentPath)
-    const map = local && Object.keys(local.entries).length ? portableModuleMap(local) : undefined
+    const aliases = new Map<string, string>()
+    for (const name of Object.keys(classicImports?.[documentPath] ?? {})) {
+      const path = local?.entries[documentPath ? documentPath + ':' + name : name]
+      if (path) aliases.set(name, path)
+    }
+    const map = local && Object.keys(local.entries).length ? portableModuleMap(local, aliases) : undefined
     const edits: Edit[] = []
     const pending: Promise<void>[] = []
-    let scriptIndex = 0, frameIndex = 0, inserted = false
+    let scriptIndex = 0, frameIndex = 0, insertAt: number | undefined
     function visit(node: DefaultTreeAdapterTypes.Node) {
       if ('tagName' in node && node.tagName === 'iframe') {
         const index = frameIndex++, srcdoc = node.attrs.find(a => a.name === 'srcdoc')
@@ -104,13 +111,13 @@ export async function portablePrograms(html: string, modules: Record<string, str
         const attrs = Object.fromEntries(node.attrs.map(attr => [attr.name, attr.value]))
         const entry = local?.entries[documentPath ? documentPath + ':' + index : String(index)]
         const start = location.startOffset, end = location.endOffset
+        if (map && (entry || aliases.size)) insertAt ??= start
         if (entry && map) {
           const rest = node.attrs.filter(a => !['src', 'integrity', 'data-guoling-module-base'].includes(a.name))
             .map(a => ' ' + a.name + '="' + quote(a.value) + '"').join('')
           const load = 'import ' + JSON.stringify(map.names.get(entry)) + ';'
-          edits.push({ start, end, value: (inserted ? '' : map.element) + '<script' + rest + (attrs.src === undefined
+          edits.push({ start, end, value: '<script' + rest + (attrs.src === undefined
             ? '>' + load : ' src="' + scriptUrl(load) + '">') + '</script>' })
-          inserted = true
         } else {
           const classic = capturedClassicScript(attrs, source.slice(location.startTag.endOffset, location.endTag?.startOffset ?? end))
           if (classic) pending.push(Promise.resolve(minifyClassic ? minifyClassic(classic.source) : classic.source).then(code => {
@@ -122,6 +129,7 @@ export async function portablePrograms(html: string, modules: Record<string, str
     }
     visit(parse(source, { sourceCodeLocationInfo: true }))
     await Promise.all(pending)
+    if (map && insertAt !== undefined) edits.push({ start: insertAt, end: insertAt, value: map.element })
     return apply(source, edits)
   }
   return project(html, '')

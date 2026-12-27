@@ -1,7 +1,8 @@
 import path from 'node:path'
 import { imageDirectoryEntries } from '../../../core/htmlImport/resourceMedia'
 import type { ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
-import { committedFact, persistedFilePath, saveFact } from '../../../core/tools/modelToolResult'
+import { committedFact, persistedFilePath, savedFilePath, saveFact } from '../../../core/tools/modelToolResult'
+import { plannedWorkflowProduct, workflowTaskIdentity } from '../../../core/tools/WorkflowIntent'
 import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
 import { sourceDocumentVersion } from '../../../shared/workbench/document'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
@@ -116,6 +117,48 @@ export async function savedPageMissing(root: string, file: string, source: strin
   return missingPageResources(source, await missingFiles(root, file, source))
 }
 
+export type PageRun = Pick<ExecutionRunRecord, 'workflow'> & {
+  input: Pick<ExecutionRunRecord['input'], 'workspaceRoot'>
+  tools: readonly ExecutionToolRecord[]
+}
+
+/** Keep the original ordered publication receipts, including their versions.
+ * A saved script can be linked to a page even when it is not a final output. */
+export function workflowFileSaves({ workflow, tools, input: { workspaceRoot: root } }: PageRun, terminalHtml = false): ExecutionToolRecord[] {
+  if (!root || workflow?.status !== 'completed') return []
+  const requested = new Set<string>()
+  for (const tool of tools) {
+    if (tool.origin || tool.call.name !== 'workflow' || tool.state !== 'returned' || tool.result?.kind !== 'read') continue
+    const files = (tool.call.input as { files?: { path: string }[] } | null)?.files
+    if (!Array.isArray(files)) continue
+    for (const file of files) {
+      const name = typeof file?.path === 'string' && file.path.trim()
+      if (name && (!terminalHtml || /\.html?$/i.test(name))) requested.add(workflowTaskIdentity(name))
+    }
+  }
+  if (!requested.size) return []
+  const consumed = terminalHtml && new Set(workflow.definition.nodes.flatMap(node => node.needs ?? []))
+  const publications = new Map<string, string>()
+  for (const node of workflow.definition.nodes) {
+    const save = workflow.nodes[node.id]
+    if (!node.needs?.[0] || !requested.has(node.needs[0]) || consumed && consumed.has(node.id)
+      || save?.status !== 'succeeded' || !save.callId) continue
+    const product = plannedWorkflowProduct(workflow.definition, node)
+    if (product) publications.set(save.callId, path.resolve(root, product.file))
+  }
+  return tools.filter(tool => {
+    const target = publications.get(tool.callId)
+    if (!target || tool.origin !== 'host' || tool.state !== 'returned') return false
+    const saved = savedFilePath(tool)
+    return !!saved && !path.relative(target, saved)
+  })
+}
+
+/** Intermediate pages remain sources and do not open as additional entries. */
+export function workflowPageSaves(run: PageRun) {
+  return workflowFileSaves(run, true)
+}
+
 /** An edit in an open editor has an applied document receipt, not a disk save.
  * Only a confirmed effect can prompt a refresh. The requested path alone can't. */
 function changedFile(tool: ExecutionToolRecord, currentPath?: (documentId: string) => string | undefined) {
@@ -203,6 +246,10 @@ export async function assembledPage(record: ExecutionRunRecord, drafts: Effectiv
   }
   if (!changed.size) return
   const entries = new Map<string, { path: string; source?: string; status?: EffectivePageDraft['status'] }>()
+  for (const save of workflowPageSaves(record)) {
+    const file = savedFilePath(save)!
+    entries.set(key(file), { path: file })
+  }
   for (const tool of record.tools) {
     const draft = drafts.get(tool.callId)
     if (draft && isInsideRoot(root, draft.path)) {
@@ -344,9 +391,7 @@ function observeImages(latest: Map<string, PageResources>, key: (target: string)
 
 /** Settle each target from its last save or still-unsaved submission. Only disk
  * references can be supplied later without a new page write. */
-export async function unresolvedPageResources(run: {
-  input: Pick<ExecutionRunRecord['input'], 'workspaceRoot'>; tools: ExecutionToolRecord[]
-}, drafts?: EffectivePageDraftStore) {
+export async function unresolvedPageResources(run: PageRun, drafts?: EffectivePageDraftStore) {
   const root = run.input.workspaceRoot
   const key = (target: string) => {
     const file = path.resolve(root ?? '', target)
@@ -354,6 +399,7 @@ export async function unresolvedPageResources(run: {
   }
   const latest = new Map<string, PageResources>()
   const problems: string[] = []
+  const workflowPages = new Set(workflowPageSaves(run))
   for (const tool of run.tools) {
     const { callId, call, result } = tool
     if (result?.kind !== 'read') continue
@@ -375,7 +421,7 @@ export async function unresolvedPageResources(run: {
     const draft = drafts?.get(callId)
     const saved = draft ?? (data?.effectiveDraft?.callId === callId ? data.effectiveDraft : undefined)
     const target = unsaved ? (call.input as { path?: string }).path ?? 'index.html'
-      : saved?.path ?? (data?.saved ? data.path : undefined)
+      : saved?.path ?? (data?.saved || workflowPages.has(tool) ? data.path : undefined)
     if (!target) {
       if (call.name === 'file.create' || call.name === 'file.write') problems.push(...data?.missing ?? [])
       continue

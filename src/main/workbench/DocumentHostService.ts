@@ -75,6 +75,7 @@ async function loadDocumentModel(driver: DocumentDriver, bytes: Uint8Array): Pro
 export type { DocumentSaveFact } from '../../shared/workbench/documentSave'
 
 type HtmlDiskObservation = { path: string; version: string; model: DocumentModel; dependencies: ReadonlyMap<string, string>; sources: HtmlResourceSource[];
+  csvImports?: string[]
   directories?: ReadonlyMap<string, readonly string[] | null>; physical?: ReadonlyMap<string, string>; dependenciesChanged?: boolean }
 
 /** App-owned singleton, independent of renderer lifetime and active surface. */
@@ -595,19 +596,21 @@ export class DocumentHostService {
       return { model: await captureDocumentSaveModel(model, binding) }
     const directories = new Map<string, readonly string[] | null>()
     let sources: HtmlResourceSource[] = []
+    let csvImports: string[] | undefined
     const captured = await prepareDocumentSave(model, binding, { onDependencyDirectory: (relative, files) => {
       directories.set(relative, files ? [...files.keys()].sort() : null)
     },
-      onHtmlResourceSources: value => { sources = value } })
-    return { model: captured.model, observation: this.sourceDiskObservation(captured.model, binding, captured.sourcePublication, sources, directories.size > 0, directories) }
+      onHtmlResourceSources: (value, imports) => { sources = value; csvImports = imports } })
+    return { model: captured.model, observation: this.sourceDiskObservation(captured.model, binding, captured.sourcePublication, sources, csvImports, directories.size > 0, directories) }
   }
   private sourceDiskObservation(model: DocumentModel, binding: DocumentSnapshot['binding'], publication: DocumentSourcePublication | undefined,
-    sources: HtmlResourceSource[], directoryDependency: boolean, directories?: ReadonlyMap<string, readonly string[] | null>): HtmlDiskObservation | undefined {
+    sources: HtmlResourceSource[], csvImports: string[] | undefined, directoryDependency: boolean,
+    directories?: ReadonlyMap<string, readonly string[] | null>): HtmlDiskObservation | undefined {
     if (!isSourceDocumentModel(model) || binding.kind !== 'file' || binding.version === null
       || (directoryDependency && !directories) || publication?.componentDirectories.length) return
     const dependencies = new Map((publication?.references ?? []).map(reference => [reference, 'missing']))
     for (const file of publication?.files ?? []) dependencies.set(file.path, file.version)
-    return { path: binding.path, version: binding.version, model, dependencies, sources, directories }
+    return { path: binding.path, version: binding.version, model, dependencies, sources, csvImports, directories }
   }
   private async unchangedHtmlDependencies(observation: HtmlDiskObservation): Promise<boolean> {
     const root = path.dirname(observation.path)
@@ -656,13 +659,14 @@ export class DocumentHostService {
   /** Reuse the disk preparation already completed by this same Session. A new
    * source or a changed/missing/reappearing dependency gets a fresh analysis. */
   async readCapturedHtmlPreviewSources(documentId: string, source: string, rootRealPath: string): Promise<{
-    sources: HtmlResourceSource[]; dependencies: ReadonlyMap<string, string>
+    sources: HtmlResourceSource[]; dependencies: ReadonlyMap<string, string>; csvImports?: string[]
   } | undefined> {
     const session = this.registry.get(documentId), previous = this.htmlDiskObservations.get(session)
     if (!previous || previous.model.kind !== 'text' || previous.model.source !== source
       || canonicalKey(path.dirname(previous.path)) !== canonicalKey(rootRealPath)
       || !await this.unchangedDiskObservation(previous, false)) return
-    return { sources: previous.sources.map(value => ({ ...value })), dependencies: new Map(previous.dependencies) }
+    return { sources: previous.sources.map(value => ({ ...value })), dependencies: new Map(previous.dependencies),
+      ...(previous.csvImports && { csvImports: [...previous.csvImports] }) }
   }
   private async openFile(filename: string, attachTab = false, passphrase?: string): Promise<DocumentSnapshot> {
     if (!path.isAbsolute(filename)) throw new Error('文档路径必须是绝对路径')
@@ -906,7 +910,7 @@ export class DocumentHostService {
           && progress.binding.kind === 'file' && prepared.binding.path === progress.binding.path
           && prepared.binding.bindingVersion === progress.binding.bindingVersion && prepared.binding.version === progress.binding.version
           && this.registry.has(documentId) && this.registry.get(documentId) === session) {
-          const observation = this.sourceDiskObservation(prepared.model, prepared.binding, prepared.publication, prepared.sources, prepared.directoryDependency)
+          const observation = this.sourceDiskObservation(prepared.model, prepared.binding, prepared.publication, prepared.sources, prepared.csvImports, prepared.directoryDependency)
           verifiedStamp = prepared.stamp
           if (observation && verifiedStamp && !observation.dependencies.size)
             observation.physical = new Map([[observation.path, `${observation.path}:${verifiedStamp}`]])

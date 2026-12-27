@@ -9,6 +9,13 @@ import { writtenPages } from '../../src/main/workbench/execution/ordinaryReply'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
 
 const loadWorkflow = { name: 'tools.load', input: { names: ['workflow'] } }
+const preview: NonNullable<Parameters<typeof creationWorkspace>[3]> = {
+  execute: async (_, { documentId, epoch, revision }) => ({
+    source: 'isolated-html-preview', identity: { documentId, epoch, revision }, detail: 'state',
+    viewport: { width: 1280, height: 800 }, readyState: 'complete', errors: [], elements: [],
+  }),
+  readResource: async () => { throw Error('Unexpected screenshot') },
+}
 
 it.each(['standalone', 'project'])('keeps the author in control of an unpinned, nonempty workspace (%s)', async mode => {
   const standalone = mode === 'standalone'
@@ -22,13 +29,7 @@ it.each(['standalone', 'project'])('keeps the author in control of an unpinned, 
     if (!standalone && turn === 2 && JSON.stringify(request.messages).includes(previous))
       return { name: 'file.write', input: { mode: 'create', path: 'summary.js', content: companion } }
     return '收到。'
-  }, undefined, true, {
-    execute: async (_, { documentId, epoch, revision }) => ({
-      source: 'isolated-html-preview', identity: { documentId, epoch, revision }, detail: 'state',
-      viewport: { width: 1280, height: 800 }, readyState: 'complete', errors: [], elements: [],
-    }),
-    readResource: async () => { throw Error('Unexpected screenshot') },
-  })
+  }, undefined, true, preview)
   await writeFile(join(workspaceRoot, 'gauge.js'), previous)
   await writeFile(join(workspaceRoot, 'other.md'), '旧活动的手写备注')
   const prefetch = vi.spyOn(AgentFileService.prototype, 'readCurrentMaterial')
@@ -37,6 +38,7 @@ it.each(['standalone', 'project'])('keeps the author in control of an unpinned, 
     : '读取 gauge.js，再补一份 summary.js 导出当前水位。')
   const first = requests[0].tools?.map(t => t.name)
   expect(first).toEqual(expect.arrayContaining(['html.create', 'file.read', 'file.list', 'file.write']))
+  expect(first).not.toContain('workflow')
   const supplied = prefetch.mock.calls.map(([, file]) => basename(file))
   expect(supplied).not.toContain('other.md')
   if (standalone) expect(supplied).not.toContain('gauge.js')
@@ -54,27 +56,21 @@ it.each(['standalone', 'project'])('keeps the author in control of an unpinned, 
   expect(await readFile(join(workspaceRoot, 'gauge.js'), 'utf8')).toBe(previous)
 })
 
-it('keeps free writes and independent authors visible before and after expanding the blank desktop', async () => {
-  const { host, requests, send } = await creationWorkspace(n => n === 1 ? { name: 'tools.load', input: {} } : '只讨论。')
-  const base = host.tools.ordinaryTools()
-  vi.spyOn(host.tools, 'ordinaryTools').mockReturnValue([...base, ...ordinaryTools.filter(t => t.name.startsWith('view.')
-    && !base.some(b => b.name === t.name))])
+it('offers direct submission on the blank desktop and independent authors on demand', async () => {
+  const { requests, send } = await creationWorkspace(n => n === 1 ? { name: 'tools.load', input: {} } : '只讨论。',
+    undefined, true, preview)
   const end = await send('先看看可以怎么做。')
   expect(end.status).toBe('completed')
-  expect(requests[0].tools?.map(t => t.name)).toEqual(['file.write', 'html.create', 'workflow', 'tools.load'])
+  expect(requests[0].tools?.map(t => t.name)).toEqual(['file.write', 'html.create', 'tools.load'])
+  expect(requests[0].tools?.at(-1)?.description).toContain('names:["workflow"]')
   expect(requests[0].tools?.find(t => t.name === 'html.create')?.inputSchema.properties).not.toHaveProperty('steps')
   expect(requests[1].tools?.find(t => t.name === 'html.create')?.inputSchema.properties).toHaveProperty('steps')
   const expanded = requests[1].tools?.map(t => t.name)
   expect(expanded).toEqual(expect.arrayContaining(['file.write', 'workflow', 'html.create', 'file.read']))
+  expect(requests[1].tools?.find(t => t.name === 'workflow')?.inputSchema.properties).toHaveProperty('files')
   expect(expanded).not.toContain('file.deliver')
   expect(expanded).not.toContain('game.create')
 })
-
-function enableExport(host: Awaited<ReturnType<typeof creationWorkspace>>['host']) {
-  const tools = host.tools.ordinaryTools.bind(host.tools)
-  const delivery = ordinaryTools.find(tool => tool.name === 'document.export')!
-  vi.spyOn(host.tools, 'ordinaryTools').mockImplementation(options => [...tools(options), delivery])
-}
 
 it.each([false, true])('offers the compact page first with complete open pins, even alongside other files (%s)', async nearby => {
   const { host, workspaceRoot, send, requests } = await creationWorkspace(turn => turn === 1
@@ -94,16 +90,46 @@ it.each([false, true])('offers the compact page first with complete open pins, e
   vi.spyOn(host.tools, 'runImageRoles').mockReturnValue({ generate: { status: 'configured' }, edit: { status: 'configured' } })
   const end = await send('根据固定材料讨论。', [], documents)
   expect(end.status, JSON.stringify(end.failure)).toBe('completed')
-  expect(requests[0].tools?.map(tool => tool.name)).toEqual(['html.create', 'file.write', 'workflow', 'tools.load'])
+  expect(requests[0].tools?.map(tool => tool.name)).toEqual(['html.create', 'file.write', 'tools.load'])
   expect(requests[0].tools?.[0].inputSchema.properties).not.toHaveProperty('assets')
   const first = JSON.stringify(requests[0].messages)
   expect(first).toContain('只收获叶片')
   expect(first).toContain('007,14')
+  expect(first).toContain("import rows from './文件.csv'")
+  expect(first).toContain("import('./文件.csv')")
   expect(first).not.toContain('不应预读的正文')
   expect(requests[1].tools?.map(tool => tool.name)).toEqual(expect.arrayContaining([
     'file.read', 'file.patch', 'view.check', 'document.export', 'html.create',
   ]))
   expect(requests[1].tools?.find(tool => tool.name === 'html.create')?.inputSchema.properties).toHaveProperty('illustration')
+})
+
+it('returns to direct submission after looking up a project file while keeping continuous exploration available', async () => {
+  const content = '<!doctype html><title>收获</title><p>青色标记 14</p>'
+  const { workspaceRoot, requests, send } = await creationWorkspace((turn, request) => {
+    if (turn === 1) return { name: 'tools.load', input: {} }
+    if (turn === 2) return { name: 'file.read', input: { path: 'colors.md' } }
+    if (turn === 3) return { name: 'file.grep', input: { path: 'colors.md', query: '青色' } }
+    if (turn === 4 && JSON.stringify(request.messages).includes('青色标记'))
+      return { name: 'html.create', input: { path: 'report.html', content } }
+    return '收到。'
+  }, undefined, true, preview)
+  await writeFile(join(workspaceRoot, 'instructions.txt'), '根据旧配色做记录')
+  await writeFile(join(workspaceRoot, 'counts.csv'), '数量\n14')
+  await writeFile(join(workspaceRoot, 'colors.md'), '青色标记')
+  const end = await send('查旧文件的配色再做一张记录页。', ['instructions.txt', 'counts.csv'])
+  expect(end.status, JSON.stringify(end.failure)).toBe('completed')
+  expect(end.tools.filter(t => !t.origin).map(t => t.call.name)).toEqual(['tools.load', 'file.read', 'file.grep', 'html.create'])
+  expect(end.tools.filter(t => t.result?.kind === 'error')).toEqual([])
+  expect(requests).toHaveLength(4)
+  expect(requests[0].tools?.map(t => t.name)).toEqual(['html.create', 'file.write', 'tools.load'])
+  expect(requests[1].tools?.map(t => t.name)).toContain('workflow')
+  expect(requests[2].tools?.map(t => t.name)).toEqual([
+    'html.create', 'file.write', 'tools.load', 'file.list', 'file.read', 'file.grep', 'file.patch', 'file.save',
+  ])
+  expect(requests[2].tools?.[0]).toEqual(requests[0].tools?.[0])
+  expect(requests[3].tools).toEqual(requests[2].tools)
+  expect(await readFile(join(workspaceRoot, 'report.html'), 'utf8')).toBe(content)
 })
 
 it('passes original text attachments by admitted identity even without a workspace path', async () => {
@@ -311,6 +337,8 @@ it('overlaps independent file authors and passes all three saved sources to the 
   expect(end.status, JSON.stringify(end.failure)).toBe('completed')
   expect(end.workflow?.status).toBe('completed')
   expect(end.requests).toHaveLength(1)
+  expect(writtenPages(end)).toEqual([join(workspaceRoot, entry.path)])
+  expect(end.tools.some(t => t.call.name === 'view.observe')).toBe(false)
   expect(requests[0].tools?.map(tool => tool.name)).toContain('workflow')
   expect(requests).toHaveLength(1 + files.length)
   expect(peak).toBeGreaterThanOrEqual(2)
@@ -329,23 +357,57 @@ it('overlaps independent file authors and passes all three saved sources to the 
   expect(await readFile(join(workspaceRoot, entry.path), 'utf8')).toBe(html)
 }, 15000)
 
-it('leaves the author in charge of checking the actual delivery when requested', async () => {
-  const { send, requests, host } = await creationWorkspace(turn => {
+it.each([true, false])('observes the workflow page once and leaves follow-up to the author (finish: %s)', async finish => {
+  const html = '<!doctype html><p>原文</p>'
+  const { send, requests, host, workspaceRoot } = await creationWorkspace(turn => {
     if (turn === 1) return loadWorkflow
-    if (turn === 2) return { name: 'workflow', input: { files: [{ path: 'index.html', task: '做交互' }], finish: false } }
-    return turn === 3 ? '<!doctype html><p>原文</p>' : '已交件'
-  })
-  enableExport(host)
-  const end = await send('做一个新网页，完成后我还要提问。')
-  expect(end.status).toBe('completed')
-  expect(requests).toHaveLength(4)
+    if (turn === 2) return { name: 'workflow', input: { files: [{ path: 'index.html', task: '做交互' }], finish } }
+    return turn === 3 ? html : '已交件'
+  }, undefined, true, preview, true)
+  const end = await send(finish ? '做一个新网页。' : '做一个新网页，完成后我还要提问。')
+  expect(end.status, JSON.stringify(end.failure ?? end.remainingGoal)).toBe('completed')
+  expect(requests).toHaveLength(finish ? 3 : 4)
+  const path = join(workspaceRoot, 'index.html')
+  expect(writtenPages(end)).toEqual([path])
+  const page = host.registry.list().find(s => s.binding.kind === 'file' && s.binding.path === path)
+  expect(page).toMatchObject({ dirty: false, model: { source: html } })
+  expect(end.tools.filter(t => t.call.name === 'view.observe')).toMatchObject([{
+    origin: 'host', callId: expect.stringMatching(/:assembled$/), call: { input: { path, detail: 'state' } },
+    result: { kind: 'read', data: { identity: { documentId: page!.documentId, epoch: page!.epoch, revision: page!.revision } } },
+  }])
+  if (finish) return
   expect(requests[3].tools?.map(t => t.name)).toContain('file.read')
   expect(requests[3].tools?.find(t => t.name === 'document.export')?.description)
     .toMatch(/format="html-offline".*内嵌.*CSS.*JS.*图片.*单文件 HTML.*无需.*Python/)
   expect(requests[3].tools?.map(t => t.name)).not.toContain('delegate.agent')
   expect(JSON.stringify(requests[3].messages)).toContain('已保存 index.html')
   expect(JSON.stringify(requests[3].messages)).not.toContain('needsReview=true')
-  expect(writtenPages(end)).toEqual([])
+})
+
+it('delivers a workflow page from a final patch to its script without a separate author round', async () => {
+  const source = 'window.stock = 17'
+  const html = '<!doctype html><title>库存</title><script src="data.js"></script>'
+  const files = [{ path: 'data.js', task: '提供库存' }, { path: 'index.html', task: '显示库存', after: ['data.js'] }]
+  const { send, requests, workspaceRoot } = await creationWorkspace(turn => {
+    if (turn === 1) return loadWorkflow
+    if (turn === 2) return { name: 'workflow', input: { files, finish: false } }
+    if (turn === 3) return source
+    if (turn === 4) return html
+    if (turn === 5) return { name: 'file.patch', input: { path: 'data.js', oldText: '17', newText: '28',
+      deliver: true, destination: 'reader.html', finish: true } }
+    return '已收到。'
+  }, undefined, true, preview, true)
+  const end = await send('做库存页和数据脚本，交件前把库存更新成 28。')
+  const detail = JSON.stringify([end.remainingGoal, end.failure, end.tools.map(t => [t.call.name,
+    t.result?.kind === 'error' || t.call.name === 'file.save' ? t.result : t.result?.kind])])
+  expect(end.status, detail).toBe('completed')
+  expect(requests, detail).toHaveLength(5)
+  const entry = join(workspaceRoot, 'index.html')
+  expect(end.tools.find(t => t.call.name === 'file.patch')?.revisionDelivery, detail).toMatchObject({ path: entry })
+  expect(end.tools.filter(t => t.call.name === 'document.export'), detail).toHaveLength(1)
+  expect(await readFile(join(workspaceRoot, 'data.js'), 'utf8')).toBe('window.stock = 28')
+  expect(await readFile(entry, 'utf8')).toBe(html)
+  expect(await readFile(join(workspaceRoot, 'reader.html'), 'utf8')).toMatch(/window\.stock\s*=\s*28/)
 })
 
 it('accepts an ordinary single-page submission after optional authors have finished', async () => {
@@ -355,28 +417,23 @@ it('accepts an ordinary single-page submission after optional authors have finis
     if (n === 3) return '操作说明'
     if (n === 4) return { name: 'html.create', input: { path: 'demo.html', content: '<!doctype html><p>演示</p>' } }
     return '已保存'
-  }, undefined, true, {
-    execute: async (_, { documentId, epoch, revision }) => ({
-      source: 'isolated-html-preview', identity: { documentId, epoch, revision }, detail: 'state',
-      readyState: 'complete', viewport: { width: 1280, height: 800 }, errors: [], elements: [],
-    }),
-    readResource: async () => { throw Error('No frame requested') },
-  })
+  }, undefined, true, preview)
   const end = await send('做一个带说明的演示。')
   expect(end.status, JSON.stringify(end.remainingGoal)).toBe('completed')
+  expect(end.tools[0].result).toMatchObject({ kind: 'read', data: { loaded: ['workflow'] } })
+  expect(requests[1].tools?.map(tool => tool.name)).toEqual(['file.write', 'html.create', 'workflow', 'tools.load'])
   expect(writtenPages(end)).toEqual([join(workspaceRoot, 'demo.html')])
   expect(requests).toHaveLength(4)
 })
 
 it('exposes export on the first request after a direct page write following a partial delivery', async () => {
-  const { send, requests, host } = await creationWorkspace(n => {
+  const { send, requests } = await creationWorkspace(n => {
     if (n === 1) return loadWorkflow
     if (n === 2) return { name: 'workflow', input: { files: [{ path: 'guide.md', task: '写说明' }] } }
     if (n === 3) return '操作说明'
     if (n === 4) return { name: 'file.write', input: { mode: 'create', path: 'demo.html', content: '<!doctype html><p>演示</p>' } }
     return '已保存'
-  })
-  enableExport(host)
+  }, undefined, true, undefined, true)
   const end = await send('做一个带说明的演示。')
   expect(end.status).toBe('completed')
   expect(requests[4].tools?.map(t => t.name)).toContain('document.export')

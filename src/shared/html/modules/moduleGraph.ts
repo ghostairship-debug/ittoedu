@@ -462,7 +462,7 @@ function normalizedModuleFiles(sources: Record<string, string>) {
 }
 
 /** The HTML stays author source; generated inline entry names exist only in this projection. */
-export function webModuleCompilationInput(data: HtmlModuleDocument): {
+export function webModuleCompilationInput(data: HtmlModuleDocument, classicImports?: Record<string, Record<string, string>>): {
   input: ModuleCompilationInput
   entries: Record<string, string>
   documentContexts: Record<string, Pick<WebModuleResolutionContext, 'namespace' | 'bindings'>>
@@ -490,6 +490,15 @@ export function webModuleCompilationInput(data: HtmlModuleDocument): {
   facts(parsed)
   const current = { path: documentPath, keys, bindings: {} }
   documents.push(current)
+  // A literal import() in a classic script is a graph root, but the
+  // script itself must retain its original parser timing and scope.
+  for (const [name, url] of Object.entries(classicImports?.[documentPath] ?? {})) {
+    const path = localModulePath(url, '', true)
+    if (!path) continue
+    const key = documentPath ? documentPath + ':' + name : name
+    keys.push(key)
+    entries[key] = path
+  }
   let mapImporter = documentBase ? `${documentBase}/__document.html` : ''
   const visit = (node: DefaultTreeAdapterTypes.Node): void => {
     if ('tagName' in node && node.tagName === 'iframe') {

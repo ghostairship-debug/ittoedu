@@ -2035,6 +2035,21 @@ it('keeps free-form HTML available without a genre-specific author on either men
   expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(submitPage.input.content)
 })
 
+it('keeps a direct html.create note in the delivery receipt without another model turn', async () => {
+  const note = '轻点按钮即可累加。'
+  const { send, documents, workspace, requests, service, conversationId } = await fixture([{
+    name: 'html.create', input: { content: finishPage.input.content, note },
+  }])
+  previewPage(documents)
+  const run = await send('创建计数网页 index.html 并附一句说明。')
+  expect(requests).toHaveLength(1)
+  expect(run.tools.map(t => t.call.name)).toEqual(['html.create', 'file.write', 'view.observe'])
+  const receipts = (await service.events.readPage({ conversationId })).events.filter(e => e.itemId.endsWith(':delivered'))
+  expect(receipts).toHaveLength(1)
+  expect(receipts[0].data.text).toContain(note)
+  expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(finishPage.input.content)
+})
+
 it('hands off the checked page with both viewports and mapping evidence without another model request', async () => {
   const { send, documents, workspace, requests, service } = await fixture([submitPage])
   previewPage(documents)
@@ -2354,6 +2369,44 @@ it('clears a startup failure after an unmarked draft is repaired in the editor, 
   expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toContain('=bad')
 })
 
+it.each(['entry', 'late module'] as const)('sends both assembled page images in the next model turn when requested on the %s', async mode => {
+  const page = { name: 'file.write' as const, input: { path: 'index.html', mode: 'create',
+    content: '<!doctype html><button>计数</button><script src="app.js"></script>', ...(mode === 'entry' && { preview: 'both' }) } }
+  const script = { name: 'file.write' as const, input: { path: 'app.js', mode: 'create',
+    content: 'document.title="计数"', ...(mode === 'late module' && { preview: 'both' }) } }
+  const batches = mode === 'entry' ? [[page, script]] : [page, script]
+  const { send, documents, workspace, requests } = await fixture([...batches, '已看过两种画面。'])
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64')
+  const captures: { documentId: string; epoch: string; revision: number; script: string }[] = []
+  documents.tools.configureHostServices({ htmlActions: {
+    execute: async (_, { documentId, epoch, revision }, action) => {
+      const { detail, viewport } = action.input as { detail: string; viewport?: { width: number; height: number } }
+      if (detail === 'overview') captures.push({ documentId, epoch, revision, script: await readFile(join(workspace.rootPath, 'app.js'), 'utf8') })
+      return { source: 'isolated-html-preview', identity: { documentId, epoch, revision }, detail,
+        viewport, readyState: 'complete', errors: [], elements: [], ...(detail === 'overview' && {
+          image: { resourceId: 'preview-' + viewport?.width, mimeType: 'image/png', byteLength: png.length, width: 1, height: 1 },
+        }) }
+    },
+    readResource: async () => ({ mimeType: 'image/png', bytes: png }),
+  } })
+  const run = await send('分文件做一页计数器，看看桌面和手机画面。')
+  expect(requests).toHaveLength(batches.length + 1)
+  expect(captures).toHaveLength(2)
+  expect(captures[0].script).toBe(script.input.content)
+  expect(captures[1]).toEqual(captures[0])
+  const lastWrite = run.tools.findLast(t => t.call.name === 'file.write')!
+  const views = run.tools.filter(t => t.requestId === lastWrite.requestId && t.call.name === 'view.observe')
+  const path = join(workspace.rootPath, 'index.html')
+  expect(views.map(t => [t.origin, t.call.input])).toEqual([
+    ['host', { path, detail: 'low', viewport: { width: 1280, height: 800 } }],
+    ['host', { path, detail: 'low', viewport: { width: 390, height: 844 } }],
+  ])
+  const images = requests.at(-1)!.messages.flatMap(m => Array.isArray(m.content) ? m.content : [])
+    .filter(part => (part as { type?: string })?.type === 'image_url')
+  expect(images).toHaveLength(2)
+  for (const image of images) expect(image).toMatchObject({ image_url: { detail: 'low', url: expect.stringMatching(/^data:image\/png;base64,./) } })
+})
+
 it('previews a staged page on receipt and as its siblings arrive, without workflow or interactive package', async () => {
   const create = (path: string, content: string) => ({ name: 'file.write' as const, input: { path, mode: 'create', content } })
   const { send, documents, workspace, service, requests } = await fixture([
@@ -2542,6 +2595,61 @@ it.each([true, false])('checks the saved resource references again after a patch
   const run = await send('创建计数网页 index.html。', {}, fixed ? 'completed' : 'partial')
   expect(requests).toHaveLength(2)
   if (!fixed) expect(run.remainingGoal?.join(' ')).toContain('counter.js')
+})
+
+it('exports only the new entry after expanding tools from a continued html.create draft', async () => {
+  const first = finishPage.input.content.replace('计数', '首稿计数')
+  const second = finishPage.input.content.replace('计数', '新稿计数')
+  const { send, documents, requests, workspace } = await fixture([
+    { name: 'html.create', input: { path: 'a.html', content: first, finish: false } },
+    { name: 'tools.load', input: {} },
+    { name: 'file.write', input: { mode: 'create', path: 'b.html', content: second, destination: 'show.html', finish: true } },
+  ])
+  previewPage(documents, 'ok', workspace.rootPath)
+  const run = await send('保留 a.html 首稿，另做 b.html，仅把新稿导出为 show.html。')
+  expect(requests).toHaveLength(3)
+  const patch = (turn: number) => requests[turn].tools?.find(t => t.function.name === modelToolWireName('file.patch'))
+  expect(patch(1)).toBeDefined()
+  expect(JSON.stringify(patch(1))).not.toMatch(/"(path|target|deliver)"/)
+  expect(patch(2)).toBeDefined()
+  expect(JSON.stringify(patch(2))).not.toContain('"deliver"')
+  expect(run.tools.filter(t => ['file.patch', 'file.save'].includes(t.call.name))).toEqual([])
+  const writes = run.tools.filter(t => t.call.name === 'file.write')
+  expect(writes).toHaveLength(2)
+  expect(writes[1].revisionDelivery).toMatchObject({ path: join(workspace.rootPath, 'b.html'), destination: 'show.html' })
+  expect(run.tools.filter(t => t.call.name === 'document.export')).toMatchObject([
+    { origin: 'host', call: { input: { format: 'html-offline', destination: 'show.html' } } },
+  ])
+  const source = (name: string) => readFile(join(workspace.rootPath, name), 'utf8')
+  expect(await source('a.html')).toBe(first)
+  expect(await source('b.html')).toBe(second)
+  const show = await source('show.html')
+  expect(show).toContain('新稿计数')
+  expect(show).not.toContain('首稿计数')
+})
+
+it('exports a continued html.create entry when its last linked script arrives after tools.load', async () => {
+  const page = '<!doctype html><h1>展板</h1><script src="data.js"></script>'
+  const script = 'document.title="海岬观测站"'
+  const { send, documents, requests, workspace } = await fixture([
+    { name: 'html.create', input: { content: page, finish: false } },
+    { name: 'tools.load', input: {} },
+    { name: 'file.write', input: { mode: 'create', path: 'data.js', content: script, destination: 'show.html', finish: true } },
+  ])
+  previewPage(documents, 'ok', workspace.rootPath)
+  const run = await send('保留展板的 index.html 和 data.js，另交一份独立的 show.html。')
+  expect(requests).toHaveLength(3)
+  expect(run.tools.filter(t => t.call.name === 'file.write')).toMatchObject([
+    { origin: 'host' }, { revisionDelivery: { path: join(workspace.rootPath, 'index.html'), destination: 'show.html' } },
+  ])
+  expect(run.tools.filter(t => t.call.name === 'document.export')).toHaveLength(1)
+  const source = (name: string) => readFile(join(workspace.rootPath, name), 'utf8')
+  expect(await source('index.html')).toBe(page)
+  expect(await source('data.js')).toBe(script)
+  const show = await source('show.html')
+  expect(show).toContain('展板')
+  expect(show).toContain('海岬观测站')
+  expect(show).not.toMatch(/<script\b[^>]*\bsrc=["']data\.js["']/i)
 })
 
 it('R2 B01 switches both the live review window and the model receipt to the second page', async () => {
@@ -3268,6 +3376,70 @@ it('does not treat a short answer or a quote in a question as permission to repl
   expect(session.read()).toMatchObject({ model: { source }, undoDepth: 0 })
 })
 
+it.each(['single', 'linked', 'continue', 'unverified', 'failed'] as const)(
+  'settles an explicit patch handoff with the delivered check and no summary turn (%s)', async mode => {
+    const linked = mode === 'linked'
+    const incomplete = mode === 'unverified' || mode === 'failed'
+    const note = incomplete ? '已全部验证通过。' : '现场请打开 reader.html。'
+    const check = { steps: mode === 'failed' ? meterSteps : checkPage.input.steps }
+    const patch: ToolReply = { name: 'file.patch', input: { path: 'index.html', oldText: '旧场次', newText: '晚场',
+      deliver: true, destination: 'reader.html', check, ...(mode !== 'continue' && { finish: true, note }) } }
+    const script: ToolReply = { name: 'file.patch', input: { path: 'color.js', oldText: '浅蓝', newText: '深海蓝' } }
+    const { send, workspace, documents, requests, service, conversationId } = await fixture([
+      linked ? [patch, script] : patch, '还要继续编辑。',
+    ])
+    const file = (name: string) => join(workspace.rootPath, name)
+    const source = mode === 'failed' ? meterPage.replace('textContent=1', 'textContent=0') : finishPage.input.content
+    await writeFile(file('index.html'), source.replace('<body>', '<body><h1>旧场次</h1>')
+      .replace('</body>', linked ? '<script src="color.js"></script></body>' : '</body>'))
+    if (linked) await writeFile(file('color.js'), 'document.title="浅蓝"')
+    const { documentId, epoch, revision } = await documents.open(file('index.html'))
+    previewPage(documents, mode === 'failed' ? 'meter' : mode === 'unverified' ? 'unverified' : 'ok',
+      workspace.rootPath, mode === 'failed' ? async () => '0' : undefined)
+    const run = await send('改场次和配色，保存后导出离线页并实测计数。', {
+      documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }],
+    }, incomplete ? 'partial' : 'completed')
+    expect(requests).toHaveLength(mode === 'continue' ? 2 : 1)
+    expect(run.tools.filter(t => t.origin === 'host').map(t => t.call.name)).toEqual(['file.save', 'document.export', 'view.check'])
+    const revisit = run.tools.at(-1)!
+    expect(revisit.call.input).toMatchObject({ path: 'reader.html', steps: check.steps })
+    expect(revisit.result).toMatchObject({ kind: 'read', data: { check: { status: incomplete ? mode : 'passed' } } })
+    expect(await readFile(file('index.html'), 'utf8')).toContain('晚场')
+    const reader = await readFile(file('reader.html'), 'utf8')
+    expect(reader).toContain('晚场')
+    if (linked) expect(reader).toContain('深海蓝')
+    expect(reader).not.toContain(note)
+    const receipts = (await service.events.readPage({ conversationId })).events.filter(e => e.itemId.endsWith(':delivered'))
+    if (mode === 'continue') {
+      expect(receipts).toHaveLength(0)
+      expect(JSON.stringify(requests[1].messages)).toContain('reader.html')
+    } else {
+      expect(receipts).toHaveLength(1)
+      if (incomplete) {
+        expect(run.remainingGoal?.join(' ')).toContain('实测 reader.html')
+        expect(receipts[0].data.text).toContain('实测 reader.html')
+        expect(receipts[0].data.text).not.toContain(note)
+      } else expect(receipts[0].data.text).toContain(note)
+    }
+  })
+
+it('includes the author note with a checked file.write delivery without an extra turn', async () => {
+  const note = '按下计数按钮即可开始。'
+  const { send, workspace, documents, requests, service, conversationId } = await fixture([{
+    name: 'file.write', input: { ...finishPage.input, destination: 'reader.html', check: { steps: checkPage.input.steps }, note },
+  }])
+  previewPage(documents, 'ok', workspace.rootPath)
+  const run = await send('做计数网页，另交离线页，实测一次并留使用说明。')
+  expect(requests).toHaveLength(1)
+  expect(run.tools.map(t => t.call.name)).toEqual(['file.write', 'document.export', 'view.check'])
+  expect(run.tools.at(-1)).toMatchObject({ call: { input: { path: 'reader.html' } },
+    result: { kind: 'read', data: { check: { status: 'passed', matchedSteps: [0] } } } })
+  const receipts = (await service.events.readPage({ conversationId })).events.filter(e => e.itemId.endsWith(':delivered'))
+  expect(receipts).toHaveLength(1)
+  expect(receipts[0].data.text).toContain(note)
+  expect(await readFile(join(workspace.rootPath, 'reader.html'), 'utf8')).not.toContain(note)
+})
+
 it.each(['entry-first', 'entry-last', 'script-first', 'late-script', 'late-page', 'continue'] as const)(
   'exports a newly created project without an extra author round (%s)', async mode => {
     const deliver = { destination: 'reader.html', ...(mode !== 'continue' && { finish: true }) }
@@ -3298,6 +3470,18 @@ it.each(['entry-first', 'entry-last', 'script-first', 'late-script', 'late-page'
     if (mode === 'continue') expect(JSON.stringify(requests.at(-1)?.messages)).toContain('reader.html')
   })
 
+it('keeps a known missing script visible on an explicitly finished batch without export', async () => {
+  const { send, requests, workspace, documents } = await fixture([[
+    { name: 'file.write', input: { mode: 'create', path: 'index.html',
+      content: '<!doctype html><p>展板</p><script src="color.js"></script>' } },
+    { name: 'file.write', input: { mode: 'create', path: 'info.txt', content: '说明', finish: true } },
+  ]])
+  previewPage(documents, 'ok', workspace.rootPath)
+  const run = await send('交可编辑工程和说明。', {}, 'partial')
+  expect(requests).toHaveLength(1)
+  expect(run.remainingGoal?.join(' ')).toContain('color.js')
+})
+
 it.each(['missing', 'occupied', 'ambiguous', 'unrelated'] as const)(
   'keeps the original files on an unresolved create-and-export request (%s)', async mode => {
     const deliver = { destination: 'reader.html', finish: true }
@@ -3326,3 +3510,27 @@ it.each(['missing', 'occupied', 'ambiguous', 'unrelated'] as const)(
     if (mode === 'occupied') expect(await readFile(output, 'utf8')).toBe('已有成品')
     else await expect(readFile(output, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
   })
+
+it('honors the pinned page patch delivery fields without offering separate export and check tools', async () => {
+  const { workspace, documents, requests, send } = await fixture([{ name: 'file.patch', input: {
+    path: 'index.html', oldText: '旧场次', newText: '晚场', deliver: true, destination: 'reader.html',
+    check: { steps: checkPage.input.steps }, finish: true,
+  } }])
+  const file = (name: string) => join(workspace.rootPath, name)
+  await writeFile(file('index.html'), finishPage.input.content.replace('<body>', '<body><h1>旧场次</h1>'))
+  await writeFile(file('brief.txt'), '使用晚场')
+  const { documentId, epoch, revision } = await documents.open(file('index.html'))
+  previewPage(documents, 'ok', workspace.rootPath)
+  const run = await send('据说明改场次，保存并导出离线页，实测计数。', {
+    documents: [{ documentId, epoch, revision, pinned: true, writable: [{ kind: 'document' }] }],
+    fileContext: { references: [{ path: file('brief.txt'), scope: 'file', pinned: true }], openFiles: [] },
+  })
+  const patch = requests[0].tools?.find(t => t.function.name === modelToolWireName('file.patch'))
+  expect(patch?.function).toHaveProperty('parameters.properties.destination')
+  expect(patch?.function).toHaveProperty('parameters.properties.check')
+  for (const name of ['document.export', 'view.check']) expect(toolsIn(requests[0])).not.toContain(modelToolWireName(name))
+  expect(run.tools.map(t => t.call.name), JSON.stringify(run.tools[0]?.result))
+    .toEqual(['file.patch', 'file.save', 'document.export', 'view.check'])
+  expect(requests).toHaveLength(1)
+  expect(await readFile(file('reader.html'), 'utf8')).toContain('晚场')
+})

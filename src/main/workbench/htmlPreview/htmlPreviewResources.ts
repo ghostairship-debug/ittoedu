@@ -86,12 +86,13 @@ export async function resolveHtmlPreviewResource(rootRealPath: string, relativeP
 }
 
 const resourceDigest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
-type ResourceCollection = { sources: HtmlResourceSource[]; dependencies: ReadonlyMap<string, string>; localReferences?: readonly string[] }
+type ResourceCollection = { sources: HtmlResourceSource[]; dependencies: ReadonlyMap<string, string>;
+  localReferences?: readonly string[]; csvImports?: readonly string[] }
 
 /** An untitled lease has no directory. Resource-only edits advance the same
  * revision as source edits, so its file map and remote grants advance together. */
 export function createDraftHtmlPreviewResources() {
-  let current: { revision: number; files: Map<string, Uint8Array>; sources?: Promise<HtmlResourceSource[]> } | undefined
+  let current: { revision: number; files: Map<string, Uint8Array>; sources?: Promise<HtmlResourceSource[]>; csvImports?: string[] } | undefined
   function forSnapshot(snapshot: DocumentSnapshot) {
     if (current?.revision !== snapshot.revision) {
       current = { revision: snapshot.revision, files: sourceResourceFiles(snapshot.model.resources) }
@@ -100,10 +101,14 @@ export function createDraftHtmlPreviewResources() {
   }
   return {
     read: (snapshot: DocumentSnapshot, relativePath: string) => forSnapshot(snapshot).files.get(relativePath),
+    csvImports: () => current?.csvImports,
     collect(source: string, snapshot: DocumentSnapshot) {
       const draft = forSnapshot(snapshot)
       return draft.sources ??= analyzeHtmlResources({ html: source, siblingFiles: draft.files })
-        .then(result => htmlResourceSources(result.remoteReferences))
+        .then(result => {
+          draft.csvImports = result.csvImports?.filter(name => draft.files.has(name.split(/[?#]/, 1)[0]!))
+          return htmlResourceSources(result.remoteReferences)
+        })
     },
   }
 }
@@ -130,7 +135,8 @@ async function collectResourceSources(source: string, root: string, current?: Re
       dependencies.set(relative, resourceDigest(bytes))
       return bytes
     } })
-  return { sources: htmlResourceSources(result.remoteReferences), dependencies, localReferences: result.localReferences }
+  return { sources: htmlResourceSources(result.remoteReferences), dependencies,
+    localReferences: result.localReferences, csvImports: result.csvImports }
 }
 
 export async function collectHtmlPreviewResourceSources(source: string, rootRealPath: string): Promise<HtmlResourceSource[]> {
@@ -204,7 +210,7 @@ export function createHtmlPreviewResourceCollector(
     return { ...(localModels.length && { localModels }), ...(localScripts.length && { localScripts }),
       ...(localData.length && { localData }) }
   }
-  return Object.assign(collect, { localFiles })
+  return Object.assign(collect, { localFiles, csvImports: () => retained?.collection.csvImports })
 }
 
 /** Existing media-only callers keep the same grant scope. New consumers use the typed source declaration. */

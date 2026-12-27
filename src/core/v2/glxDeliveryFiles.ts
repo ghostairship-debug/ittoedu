@@ -7,7 +7,7 @@ import { sourceImports } from '../../shared/html/modules/sourceSyntax'
 import { mapSrcsetUrls } from '../../shared/html/responsiveImage'
 import { publicReadings } from '../delivery/workbook'
 import { fetchDataMime } from '../htmlImport/staticDataFetch'
-import { glxImportMapBindings, glxScriptResources, glxSitePath, hasWorkbookSnapshot } from './glxSitePath'
+import { classicTableImports, glxImportMapBindings, glxScriptResources, glxSitePath, hasWorkbookSnapshot } from './glxSitePath'
 import type { ProjectData } from './guolingProject'
 import { pathKey } from './projectPaths'
 
@@ -57,7 +57,10 @@ export function deliveryFiles(project: ProjectData, roots: Set<string>, dependen
         else for (const { path } of image.entries) include(path)
       }
     }
-    if (context?.module === false && path === context.owner) return
+    if (context?.module === false && path === context.owner) {
+      for (const { reference } of classicTableImports(text)) follow(path, reference, context, 'import')
+      return
+    }
     if (!/\b(?:export|import|require|URL)\b/.test(text)) return
     const refs = sourceImports(text, undefined, literal => follow(path, String(literal.value)))
     for (const ref of refs ?? []) {

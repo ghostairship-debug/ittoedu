@@ -1,5 +1,6 @@
 import type { DocumentToolGateway } from '../../../core/tools/DocumentToolGateway'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
+import { savedFilePath } from '../../../core/tools/modelToolResult'
 import { planStartTool } from '../../../core/tools/WorkflowTools'
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
 import type { ModelChatMessage, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
@@ -59,19 +60,54 @@ export function checkDiscovery(input: unknown, definition: ModelToolDefinition) 
     throw new Error('请按当前 tools.load 提供的参数展开工具。')
 }
 
-export function loadOrdinaryTools(active: {
+type OrdinaryMenu = {
   tools: ModelToolDefinition[]; entryMenu?: ModelToolDefinition[]; planLoaded?: boolean
-}, input: unknown) {
-  const names = input && typeof input === 'object' && 'names' in input ? input.names : undefined
-  active.entryMenu = undefined
-  if (active.tools.includes(planDiscovery) && Array.isArray(names) && names.includes(planStartTool.name)) {
+}
+
+function wantsPlan(input: unknown) {
+  return !!input && typeof input === 'object' && 'names' in input && Array.isArray(input.names) && input.names.includes(planStartTool.name)
+}
+
+export function loadOrdinaryTools(active: OrdinaryMenu, input: unknown) {
+  const creation = active.entryMenu?.some(t => t.name === directPageEntry.name) ? active.entryMenu : undefined
+  if (active.tools.includes(planDiscovery) && wantsPlan(input)) {
     const previous = active.tools.find(t => t.name === planStartTool.name)
     const workflow = withCreationEntry(planStartTool, previous)
     active.tools = [...active.tools.filter(t => t !== planDiscovery && t !== previous), workflow]
     active.planLoaded = true
-    if (names.length === 1) active.entryMenu = [workflow, generalEntry]
+    const direct = creation?.filter(t => t.name !== workflow.name && t.name !== generalEntry.name) ?? []
+    active.entryMenu = [...direct, workflow, generalEntry]
+    return [workflow.name]
   }
-  return (active.entryMenu ?? active.tools).map(t => t.name)
+  if (!creation) active.entryMenu = undefined
+  return active.tools.map(t => t.name)
+}
+
+/** Expand the authorized catalog for the requested turn. Keep the author's
+ * actual operations available alongside submission, not every unused tool. */
+export function ordinaryCreationMenu({ entryMenu, tools, record }: OrdinaryMenu & {
+  record: Pick<ExecutionRunRecord, 'tools'>
+}, hasPage: boolean) {
+  if (!entryMenu?.some(t => t.name === directPageEntry.name)) return entryMenu
+  const actions = record.tools.filter(t => !t.origin && !t.notInvokedReason)
+  const last = actions.at(-1)
+  if (!last) return entryMenu
+  if (actions.some(t => t.requestId === last.requestId && t.call.name === generalEntry.name
+    && t.result?.kind === 'read' && !wantsPlan(t.call.input))) return tools
+  const used = new Set(actions.map(t => t.call.name))
+  const lookup = ['file.list', 'file.read', 'file.grep']
+  const browsing = lookup.some(name => used.has(name)) || used.has('compute.run') || used.has('local.run')
+  const editing = used.has('file.patch') || used.has('file.save')
+    || actions.some(t => (t.call.name === 'file.read' || t.call.name === 'file.grep') && t.result?.kind === 'read' || savedFilePath(t))
+  const inspecting = used.has('view.check') || used.has('view.observe')
+  const more = tools.filter(t => !entryMenu.some(item => item.name === t.name) && t.name !== planStartTool.name
+    && (used.has(t.name) || browsing && lookup.includes(t.name)
+      || editing && (t.name === 'file.patch' || t.name === 'file.save')
+      || inspecting && t.name.startsWith('view.')))
+  if (!hasPage) return [...entryMenu, ...more]
+  return [...tools.filter(t => t.name.startsWith('file.') || t.name.startsWith('view.')
+    || t.name === 'document.export' || more.includes(t)),
+    ...entryMenu.filter(t => t.name === planStartTool.name || t.name === generalEntry.name)]
 }
 
 async function materialEntry({ run, services, canPlan, tableSource, fileMessage, automatic, board, continuation }: Entry) {
@@ -142,6 +178,7 @@ export async function prepareOrdinaryEntry(context: Entry) {
   // Project the first turn from the same catalog used after discovery.
   const workflow = creation && plans ? withCreationEntry(creationEntry, method) : method
   const expand = plans ? planDiscovery : generalEntry
+  const optional = plans ? creation ? '可选并行制作或完整编排用 names:["workflow"]。' : '完整编排可用 names:["workflow"]。' : ''
   const supplied = writing && !context.continuation && has('file.write') && !input.context?.length
     && (wholeSources || newWorkspace && attachments.length && !input.materials && !run.boundPaths?.length && inlineSourceAttachments(attachments))
     && (!history.length || context.suppliedHistory && !context.previousPage)
@@ -180,10 +217,10 @@ export async function prepareOrdinaryEntry(context: Entry) {
     // the project needs reading. A known path can be read directly.
     const discover = { ...expand, description: (supplied ? '固定材料已提供全文。' : '')
       + '按用户要求选入口，需要原工程时再读。新建可直接交稿，仅缺所需操作时用 {} 展开。'
-      + (plans ? '完整编排可用 names:["workflow"]。' : '') }
+      + optional }
     entryMenu = [directPageEntry, ...available.filter(t => t.name === 'file.write'
       || context.revisionTarget && (t.name === 'file.patch' || t.name === 'file.save')),
-      ...workflow ? [workflow] : [],
+      ...method ? [method] : [],
       ...supplied ? [] : available.filter(t => ['file.read', 'file.list', 'file.grep', 'view.check'].includes(t.name)),
       discover]
   } else if (page || supplied) {
@@ -191,12 +228,14 @@ export async function prepareOrdinaryEntry(context: Entry) {
       : available.filter(t => t.name.startsWith('file.') || t.name === 'document.export'
         || t.name === 'view.check' || check && t.name === 'view.observe')
     const single = page && (images || pageAssetReceipts?.length || !plans ? page : directPageEntry)
-    entryMenu = [...direct, ...single ? [single] : [], ...workflow ? [workflow] : [], expand]
+    const offered = page ? method : workflow
+    const discover = page && plans ? { ...expand, description: '仅缺所需操作时用 {} 展开。' + optional } : expand
+    entryMenu = [...direct, ...single ? [single] : [], ...offered ? [offered] : [], discover]
   }
   const guidance = automatic[0]
   if (pinned.some(file => /\.csv$/i.test(file)) && context.workspaceTools.some(t => t.name === 'document.export')
     && !textOnly && guidance?.role === 'system' && typeof guidance.content === 'string') {
-    guidance.content += "\n工程 ES 模块可直接 import rows from './文件.csv'，首行为列名，值均为文本。导出独立网页会带整表。只写一个 HTML 时请自带数据。"
+    guidance.content += "\n工程 ES 模块可用 import rows from './文件.csv'，普通脚本可用 import('./文件.csv').then(({default: rows}) => …)。首行为列名，值为文本，导出内嵌整表。直接交单个 HTML 请自带数据。"
   }
   return { tools, entryMenu, entry, pageAssetReceipts, sourceVersions, creation }
 }

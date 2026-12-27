@@ -10,7 +10,8 @@ import type { ModelToolDefinition } from '../../../shared/workbench/modelProvide
 import type { SaveReceipt } from '../../../shared/workbench/toolPorts'
 import { readDocumentFileVersion } from '../documentJournal'
 import { sourceResourceDigest, sourceResourceFiles, sourceResourcesCurrent } from '../documentSourceResources'
-import { referencedPageFiles } from './effectivePageDraft'
+import { referencedPageFiles, workflowFileSaves, type PageRun } from './effectivePageDraft'
+import { deliveryConclusion } from './creationEntry'
 import type { SourcePreview } from './sourceContext'
 
 type Version = NonNullable<ExecutionToolRecord['hostExpectedDocument']>
@@ -19,19 +20,34 @@ export type RevisionTarget = Version & {
   createdMembers?: ReadonlyMap<string, string>
   savedMembers?: { versions: ReadonlyMap<string, string>; historyStart: number }
 }
-export type DeliveryRequest = { check?: unknown; destination?: string }
+export type DeliveryRequest = { check?: unknown; destination?: string; finish?: boolean; note?: string }
 
-/** A new work has no manuscript at dispatch. The same batch can still attach
- * a script to its page. Only an actual create receipt supplies a candidate. */
-export function createdPageWrites(target: RevisionTarget, history: readonly ExecutionToolRecord[]) {
+/** A workflow publication and a direct create carry their original disk
+ * versions on different receipts. A later file read cannot supply either. */
+function pageCreations(record: PageRun, entryOnly = false) {
+  const published = new Set(workflowFileSaves(record, entryOnly))
+  // html.create writes the author's page through one host child operation.
+  const pageWrites = new Map(record.tools.filter(t => !t.origin && t.call.name === 'html.create'
+    && t.state === 'returned' && t.result?.kind === 'read').map(t => [t.callId + ':write', t.requestId]))
+  const receipts = []
+  for (const tool of record.tools) {
+    if (tool.state !== 'returned' || tool.result?.kind !== 'read') continue
+    const direct = tool.call.name === 'file.write' && (tool.call.input as { mode?: string } | null)?.mode === 'create'
+      && (!tool.origin || tool.origin === 'host' && pageWrites.get(tool.callId) === tool.requestId)
+    if (!direct && !published.has(tool)) continue
+    const file = savedFilePath(tool)
+    const data = tool.result.data as { afterVersion?: string; version?: string } | null
+    const version = direct ? data?.afterVersion : data?.version
+    if (file && typeof version === 'string' && version.startsWith('sha256:')) receipts.push({ tool, file, version })
+  }
+  return receipts
+}
+
+export function createdPageWrites(target: RevisionTarget, record: PageRun) {
   const base = path.dirname(target.path)
   const written = new Map<string, string>()
-  for (const tool of history) {
-    if (tool.state !== 'returned' || tool.call.name !== 'file.write' || tool.result?.kind !== 'read'
-      || (tool.call.input as { mode?: string } | null)?.mode !== 'create') continue
-    const file = savedFilePath(tool)
-    const version = (tool.result.data as { afterVersion?: string } | null)?.afterVersion
-    if (file && path.relative(file, target.path) && isInsideRoot(base, file) && version?.startsWith('sha256:'))
+  for (const { file, version } of pageCreations(record)) {
+    if (path.relative(file, target.path) && isInsideRoot(base, file))
       written.set(file, target.savedMembers?.versions.get(file) ?? version)
   }
   return written
@@ -39,10 +55,10 @@ export function createdPageWrites(target: RevisionTarget, history: readonly Exec
 
 /** Resolve actual links after edits, without using the observed versions as
  * edit or save authority. Unrelated writes never enter the delivery. */
-export async function createdPageMembers(target: RevisionTarget, history: readonly ExecutionToolRecord[],
+export async function createdPageMembers(target: RevisionTarget, record: PageRun,
   registry: DocumentRegistry, read: (file: string) => Promise<string | undefined> | undefined, refused: string[] = []) {
   if (!target.html) return new Map<string, string>()
-  const written = createdPageWrites(target, history)
+  const written = createdPageWrites(target, record)
   if (!written.size && !refused.length) return written
   const base = path.dirname(target.path)
   const entry = registry.findOpenFile(target.path)?.read()
@@ -61,7 +77,7 @@ export async function createdPageMembers(target: RevisionTarget, history: readon
 }
 
 export async function prepareRevisionDelivery(target: RevisionTarget, members: ReadonlyMap<string, string> | undefined,
-  calls: readonly ExecutionToolRecord[], registry: DocumentRegistry, history: readonly ExecutionToolRecord[],
+  calls: readonly ExecutionToolRecord[], registry: DocumentRegistry, record: PageRun,
   root: string, read: (file: string) => Promise<string | undefined> | undefined, sources?: ReadonlyMap<string, SourcePreview>) {
   const refused = new Map<ExecutionToolRecord, string>()
   const destination = calls.find(tool => tool.revisionDelivery)?.revisionDelivery?.destination
@@ -79,11 +95,11 @@ export async function prepareRevisionDelivery(target: RevisionTarget, members: R
       || [...members?.keys() ?? [], ...target.savedMembers?.versions.keys() ?? []].some(key => sameWorkspacePath(file, key))) return
     refused.set(tool, file)
   }
-  const linked = await createdPageMembers(target, history, registry, read, [...refused.values()])
+  const linked = await createdPageMembers(target, record, registry, read, [...refused.values()])
   if (!linked) return
   if (destination && [target.path, ...linked.keys()].some(file => sameWorkspacePath(file, path.resolve(root, destination)))) return
   if (target.createdMembers) target.createdMembers = linked
-  return revisionReceipts(target, members, refused.size ? calls.filter(tool => !refused.has(tool)) : calls, registry, history, linked, sources)
+  return revisionReceipts(target, members, refused.size ? calls.filter(tool => !refused.has(tool)) : calls, registry, record, linked, sources)
 }
 
 // Delivery belongs to the patch that requested it, never to its position.
@@ -91,10 +107,12 @@ export async function prepareRevisionDelivery(target: RevisionTarget, members: R
 export function revisionRequest(input: object, target: RevisionTarget, tools: ModelToolDefinition[],
   root: string, members: ReadonlyMap<string, string> | undefined, canDeliver: boolean, interactive: boolean) {
   members = target.createdMembers ?? target.savedMembers?.versions ?? members
-  const { deliver, destination, check, ...edit } = input as {
-    deliver: unknown; destination?: string; check?: unknown; path?: string; target?: string; source?: string
+  const { deliver, destination, check, finish, note, ...edit } = input as {
+    deliver: unknown; destination?: string; check?: unknown; finish?: unknown; note?: unknown; path?: string; target?: string; source?: string
   }
   if (typeof deliver !== 'boolean') throw new Error('deliver 只接受布尔值。')
+  const conclusion = deliveryConclusion(finish, note)
+  if (!deliver && conclusion.finish) throw new Error('补丁收尾需同时选择 deliver:true。')
   if (check !== undefined && !(deliver && interactive && target.html && tools.some(t => t.name === 'view.check')))
     throw new Error('随补丁提交的 check 只适用于可交互网页的 deliver:true。')
   if (destination !== undefined && !(deliver && target.html && tools.some(t => t.name === 'document.export')
@@ -107,7 +125,7 @@ export function revisionRequest(input: object, target: RevisionTarget, tools: Mo
       && !members?.has(path.resolve(root, edit.path)))
     throw new Error('仅能在可交付的当前稿或关联文件的补丁上请求交付。')
   if (!edit.target && !edit.path) edit.path = target.path
-  return { edit, delivery: { check, destination } }
+  return { edit, delivery: { check, destination, ...conclusion } }
 }
 
 // Clean HTML may have absorbed one or more disk writes between model turns.
@@ -150,8 +168,9 @@ function onlyDependencyRefreshes(target: RevisionTarget, session: DocumentSessio
  * members only a successful operation on the supplied document grants a save.
  * An interrupted/failed batch never dispatches a dependent delivery. */
 export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<string, string> | undefined,
-  calls: readonly ExecutionToolRecord[], registry: DocumentRegistry, history: readonly ExecutionToolRecord[],
+  calls: readonly ExecutionToolRecord[], registry: DocumentRegistry, record: PageRun,
   linked = target.createdMembers, sources?: ReadonlyMap<string, SourcePreview>) {
+  const history = record.tools
   const entry = { documentId: target.documentId, epoch: target.epoch, revision: target.revision }
   const pending = new Map<string, { expected: Version; file: string; beforeDiskVersion: string }>()
   const versions = new Map(target.createdMembers ?? target.savedMembers?.versions ?? members)
@@ -259,10 +278,9 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     // the author's actual create receipt can settle the clean entry save.
     if (!target.html || target.basis.dirty || target.basis.binding.kind !== 'file'
       || !requested.revisionDelivery?.destination || (requested.call.input as { mode?: string })?.mode !== 'create') return
-    creation = history.findLast(tool => !tool.origin && tool.state === 'returned' && tool.call.name === 'file.write'
-      && (tool.call.input as { mode?: string })?.mode === 'create' && sameWorkspacePath(savedFilePath(tool), target.path))
-    if (creation?.result?.kind !== 'read'
-      || (creation.result.data as { afterVersion?: string })?.afterVersion !== 'sha256:' + target.basis.binding.version) return
+    const entryWrite = pageCreations(record, true).findLast(receipt => sameWorkspacePath(receipt.file, target.path))
+    if (entryWrite?.version !== 'sha256:' + target.basis.binding.version) return
+    creation = entryWrite.tool
   }
   let before = target.revision
   for (const call of calls) {

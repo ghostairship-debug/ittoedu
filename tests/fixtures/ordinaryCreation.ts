@@ -11,6 +11,10 @@ import type { InputAttachmentReference, InputContext } from '../../src/shared/wo
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { NativeTaskRunner } from '../../src/main/workbench/delegation/NativeTaskRunner'
 import { freezeTaskInputs } from '../../src/main/workbench/delegation/freezeTaskInputs'
+import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
+import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
+import { buildHtmlDocumentDelivery } from '../../src/main/workbench/delivery/htmlDocumentDelivery'
+import { resolveExportDestination, resolveSaveDestination, workbenchExportWriter } from '../../src/main/workbench/workbenchDeliveryAdapters'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
@@ -52,6 +56,7 @@ export async function creationWorkspace(
   onSaved?: (engine: ExecutionEngine, runId: string, path: string) => Promise<void>,
   creationCoordination?: boolean,
   htmlActions?: HostToolServices['htmlActions'],
+  delivery = false,
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'general-creation-'))
   const workspaceRoot = join(dir, 'workspace')
@@ -73,6 +78,20 @@ export async function creationWorkspace(
   }
   host.tools.configureHostServices({
     htmlActions,
+    deliveries: delivery ? new DocumentDeliveryService({
+      documents: { read: host.internalAPI.read, saveWithFact: host.saveWithFact.bind(host),
+        lookupSave: host.lookupSave.bind(host),
+        withFileLease: (id, work) => host.registry.get(id).withFileLease(lease => work(() => lease.read())) },
+      operations: new DocumentDeliveryOperationStore(join(dir, 'delivery')), authorize: async () => {},
+      workspaceRoot: runId => host.tools.runFileAccess(runId)?.workspaceRoot,
+      resolveSaveDestination: ({ runId, snapshot, requested }) => resolveSaveDestination(runId, snapshot, requested,
+        () => ({ permission: 'workspace', workspaceRoot })),
+      resolveExportDestination: ({ runId, snapshot, requested, suggestedName, format }) =>
+        resolveExportDestination(runId, snapshot, requested, suggestedName, format, () => ({ permission: 'workspace', workspaceRoot })),
+      buildHtml: (runId, snapshot, options) => buildHtmlDocumentDelivery(host, snapshot,
+        { runId, permission: 'workspace', workspaceRoot }, options),
+      writer: workbenchExportWriter,
+    }) : undefined,
     jobs: new HostJobService({ delegation, images: {} as ImageGenerationService }),
     materials: {
       admit: async (_, ids) => {

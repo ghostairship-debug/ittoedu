@@ -19,6 +19,13 @@ const read = { ...location, ...origin, ...page, view: choice('author', 'raw'), v
 const edit = { oldText: text, newText: text, range: fields({ from: number, to: number }, 'from', 'to') }
 const dimensions = { width: number, height: number }
 const preview = { ...location, viewport: fields(dimensions, 'width', 'height'), purpose: choice('required', 'diagnostic') }
+const checkDetail = choice('state', 'final')
+// Keep the operation schema on view.check. Both delivery paths refer to it.
+export const deliveryCheck = fields({ steps: array({ type: 'object' }), viewport: { type: 'object' }, frames: { type: 'object' },
+  detail: checkDetail }, 'steps')
+export const deliveryCheckHint = '可附 check，如 {steps:[{action:"click",target:{label:"开始"}}]}。按名操作默认只看末图，detail:"state" 只取状态。'
+export const finishDeliveryHint = '交稿时可设 finish:true 并用 note 留说明，省略则可继续。'
+export const pagePreviewChoices = ['desktop', 'mobile', 'both'] as const
 const job = { job: text, cancel: { type: 'boolean', const: true } }
 export const jobUsage = '查进度用 file.read({source:"jobs",job})。仅取消时单独传 job 和 cancel=true。'
 export const officeFileKinds = ['docx', 'xlsx', 'pptx'] as const
@@ -50,8 +57,8 @@ const definitions = [
   { name: 'view.observe', description: '看布局用默认或 low。查状态用 detail=state，可加 query 按名称找控件，不截图。独立网页用 inspect 传视口 CSS 像素 {x,y} 或当前控件 {handle}，查看命中顺序、相邻元素、样式及可追溯源码。high 取视口内全部元素及高清原图，errors 读网页错误。', inputSchema:
     fields({ ...preview, ...page, query: text, inspect: viewInspect, detail: choice('auto', 'low', 'high', 'state', 'errors'),
       clip: fields({ x: number, y: number, ...dimensions }, 'x', 'y', 'width', 'height') }) },
-  { name: 'view.check', description: `预览点击、输入、持续按键或鼠标/触摸拖动，1 至 ${MAX_VIEW_CHECK_STEPS} 步。持续动作默认看关键帧，只需状态用 detail=state。优先完整 label，也可用唯一可见短名、可选 role，同名用 within 指定容器标题。仅第一步可改用当前 handle，此时省略页面目标和尺寸。后续步骤用 label。expect.text 短时等待新出现的完整可见文字。`, inputSchema:
-    fields({ ...preview, detail: choice('state'), steps: viewCheckSteps }, 'steps') },
+  { name: 'view.check', description: `预览点击、输入、持续按键或鼠标/触摸拖动，1 至 ${MAX_VIEW_CHECK_STEPS} 步。持续动作默认看关键帧。detail=state 只取状态，final 中间步骤仅状态，末步保留画面及关键帧。优先完整 label，也可用唯一可见短名、可选 role，同名用 within 指定容器标题。仅第一步可改用当前 handle，此时省略页面目标和尺寸。后续步骤用 label。expect.text 短时等待新出现的完整可见文字。`, inputSchema:
+    fields({ ...preview, detail: checkDetail, steps: viewCheckSteps }, 'steps') },
   { name: 'compute.run', description: '运行 Python，code 或 script 二选一。sources 填工作区路径，不接受 target 句柄。工程文件填 projectSources。' + jobUsage, inputSchema:
     fields({ ...job, code: text, script: text, dependencies: strings, project: text, projectSources: strings, sources: strings,
       inputArgs: bool, outputNames: strings }) },
@@ -76,12 +83,13 @@ export const standaloneHtmlExport: ModelToolDefinition = {
 export function withInteractiveCreation(tool: ModelToolDefinition): ModelToolDefinition {
   if (tool.name !== 'view.check') return tool
   return { ...tool, description: tool.description +
-    ' 末步可用 frames 指定松开后观察时长 durationMs 和可选裁剪 clip，取操作前、中、后画面。迟到反馈用 view.observe 补看，无需重复输入。',
-    inputSchema: fields({ ...tool.inputSchema.properties as ModelJsonObject, frames: viewActionFrames }, 'steps') }
+    ' 连续点击或输入默认 final，保留每步画面用 all。末步 frames 可给松开后观察时长 durationMs 和裁剪 clip，取前中后画面。迟到反馈用 view.observe 补看，无需重复输入。',
+    inputSchema: fields({ ...tool.inputSchema.properties as ModelJsonObject,
+      detail: choice('state', 'final', 'all'), frames: viewActionFrames }, 'steps') }
 }
 
 /** Only the built-in conversation can hand its final reply to the host. */
-export function withPageDelivery(tool: ModelToolDefinition, canExport = false): ModelToolDefinition {
+export function withPageDelivery(tool: ModelToolDefinition, canExport = false, interactive = false): ModelToolDefinition {
   // Only managed connections issue operation tickets and handoff sections.
   if (tool.name === 'file.read') {
     const { ticket, ...properties } = tool.inputSchema.properties as ModelJsonObject
@@ -92,9 +100,12 @@ export function withPageDelivery(tool: ModelToolDefinition, canExport = false): 
   if (tool.name !== 'file.write') return tool
   return { ...tool, description: '新建文本也可只给 mode=create、path 和 original:true，下一轮无工具交原文。' +
     (canExport ? '要另交离线单页，在最后一批新建的 HTML 入口或唯一新入口的关联文件上给一次 destination（另一 .html 路径），宿主随稿内嵌依赖。' : '') +
-    '原文或网页交稿后无需继续可设 finish:true。复制当前稿传 from 相对路径与目标 path，省略 content。新网页保存后自动预览，可继续创作。' + tool.description,
-    inputSchema: fields({ ...tool.inputSchema.properties as ModelJsonObject, original: bool, finish: bool,
-      ...(canExport && { destination: text }) }, 'mode') }
+    (canExport && interactive ? '随 destination ' + deliveryCheckHint : '') +
+    finishDeliveryHint + '复制当前稿传 from 相对路径与目标 path，省略 content。新网页自动试运行。' +
+    (interactive ? '需看装配后的画面可随新稿给 preview，both 看桌面和手机。' : '') + tool.description,
+    inputSchema: fields({ ...tool.inputSchema.properties as ModelJsonObject, original: bool, finish: bool, note: text,
+      ...(interactive && { preview: choice(...pagePreviewChoices) }),
+      ...(canExport && { destination: text, ...(interactive && { check: deliveryCheck }) }) }, 'mode') }
 }
 // Fixed connection variants. Managed agents use their native network and image services.
 const webSource = choice(...origin.source.enum, 'web')

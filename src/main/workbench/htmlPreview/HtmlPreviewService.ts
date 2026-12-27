@@ -114,7 +114,7 @@ export interface HtmlPreviewServiceOptions {
   readOpenedSource?(filename: string): Promise<DocumentSnapshot | undefined>
   readDocumentIdentity?(documentId: string): Promise<Pick<DocumentSnapshot, 'documentId' | 'epoch' | 'revision' | 'binding'> & { kind: DocumentSnapshot['model']['kind'] }>
   readCapturedHtmlPreviewSources?(documentId: string, source: string, rootRealPath: string): Promise<{
-    sources: HtmlResourceSource[]; dependencies: ReadonlyMap<string, string>
+    sources: HtmlResourceSource[]; dependencies: ReadonlyMap<string, string>; csvImports?: readonly string[]
   } | undefined>
   networkOwner(): PreviewNetworkDocumentOwner | null
   currentMainFrame(): HtmlPreviewMainFrame | null
@@ -141,6 +141,7 @@ interface ActiveLease {
   entryName: string
   resourceSources: HtmlResourceSource[]
   collectResources(source: string, snapshot: DocumentSnapshot): Promise<HtmlResourceSource[]>
+  csvImports(): readonly string[] | undefined
   readDraftResource?(snapshot: DocumentSnapshot, relativePath: string): Uint8Array | undefined
   missingDraftResource?: boolean
   openedSources?: ReadonlyMap<string, Uint8Array>
@@ -150,7 +151,7 @@ interface ActiveLease {
   snapshot: DocumentSnapshot
   snapshotRead?: { identity: string; promise: Promise<DocumentSnapshot> }
   embeddedAssets: ReadonlyMap<string, CompiledHtmlPreviewAsset>
-  entryProjection?: { source: string; resourceUrls: readonly string[]; body: string;
+  entryProjection?: { source: string; resourceUrls: readonly string[]; body: string; csvImports?: readonly string[];
     assets: ReadonlyMap<string, CompiledHtmlPreviewAsset> }
   unregisterFrame: () => void
 }
@@ -175,17 +176,18 @@ function notFound(method: string): Response { return htmlPreviewResponse('Not fo
 // Electron's protocol handler does not retain Request.destination. An import
 // map allows a module and fetch() to use the same file without changing the
 // author's source, raw CSV response or a project's own development loader.
-function projectCsvImports(html: string, lease: ActiveLease) {
-  const files = lease.public.localData?.filter(item => /\.csv$/i.test(item.name))
+function projectCsvImports(html: string, lease: ActiveLease, files?: readonly string[]) {
   if (!files?.length) return html
   const first = scanHtmlSource(html).tokens.find(token => token.kind === 'start-tag' && token.name === 'script'
-    && token.attributes?.some(a => a.name === 'type' && a.decodedValue?.trim().toLowerCase() === 'module'))
+    && !token.attributes?.some(a => a.name === 'type' && a.decodedValue?.trim().toLowerCase() === 'importmap'))
   if (!first) return html
-  const imports = Object.fromEntries(files.map(({ name }) => {
-    const url = htmlPreviewFileUrl(lease.token, name)
-    return [url, url + '?csv=' + lease.token]
+  const imports = Object.fromEntries(files.flatMap((name, index) => {
+    const file = name.split(/[?#]/, 1)[0]!
+    if (!lease.readDraftResource && !lease.public.localData?.some(item => item.name === file)) return []
+    const url = htmlPreviewFileUrl(lease.token, file)
+    return [[new URL(url + name.slice(file.length)).href, url + '?csv=' + lease.token + '&id=' + index]]
   }))
-  const map = '<script type="importmap">' + JSON.stringify({ imports }) + '</script>'
+  const map = '<script type="importmap">' + JSON.stringify({ imports }).replaceAll('<', '\\u003c') + '</script>'
   return html.slice(0, first.span.start) + map + html.slice(first.span.start)
 }
 
@@ -322,6 +324,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       || htmlPreviewBindingVersion(binding) !== request.expectedBindingVersion) throw new Error('HTML preview document binding changed')
     let rootRealPath = '', entryRealPath = ''
     let collectResources: ActiveLease['collectResources'], readDraftResource: ActiveLease['readDraftResource']
+    let csvImports: ActiveLease['csvImports']
     const openedSources = new Map<string, Uint8Array>()
     const openedDocuments = new Map<string, DocumentSnapshot>()
     let readLocalFiles: ReturnType<typeof createHtmlPreviewResourceCollector>['localFiles'] | undefined
@@ -338,10 +341,12 @@ export class HtmlPreviewService implements HtmlPreviewHost {
           return document
         }, files: openedSources }, htmlSaveAnalysis(binding.path))
       collectResources = source => collect(source, rootRealPath)
+      csvImports = collect.csvImports
       readLocalFiles = collect.localFiles
     } else {
       const draft = createDraftHtmlPreviewResources()
       collectResources = draft.collect
+      csvImports = draft.csvImports
       readDraftResource = draft.read
     }
     const entryName = path.basename(binding.kind === 'file' ? binding.path : binding.suggestedName)
@@ -409,6 +414,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       draft.snapshot = snapshotNow
       draft.resourceSources = resourceSources
       draft.collectResources = collectResources
+      draft.csvImports = csvImports
       draft.openedSources = openedSources
       draft.development = development
       delete draft.readDraftResource
@@ -433,7 +439,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       jsxMaps: lease.development?.running ? new Map() : undefined,
       styles: lease.development?.currentDraft ? new Set() : undefined,
       owner: current.owner, rootRealPath, entryRealPath, binding, entryName,
-      resourceSources, collectResources, readDraftResource, openedSources, loadedFiles: new Set(), frameSources: {}, snapshot: snapshotNow, embeddedAssets: new Map(), unregisterFrame }
+      resourceSources, collectResources, csvImports, readDraftResource, openedSources, loadedFiles: new Set(), frameSources: {}, snapshot: snapshotNow, embeddedAssets: new Map(), unregisterFrame }
     for (const old of this.leases.values()) {
       if (old.tabId === request.tabId && old.webContentsId === current.frame.webContentsId) {
         if (old.development === development) delete old.development
@@ -698,7 +704,8 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       } catch { return notFound(method) }
       lease.resourceSources = resourceSources
       let projected = lease.entryProjection
-      if (development || !projected || projected.source !== source || projected.resourceUrls.length !== resourceUrls.length
+      const csvImports = development ? undefined : lease.csvImports()
+      if (development || !projected || projected.source !== source || projected.csvImports !== csvImports || projected.resourceUrls.length !== resourceUrls.length
         || projected.resourceUrls.some((url, index) => url !== resourceUrls[index])) {
         const script = this.options.agentBundlePath
           ? `<script src="/${lease.token}/_agent/${HTML_PREVIEW_AGENT_PATH}"></script>` : ''
@@ -707,8 +714,8 @@ export class HtmlPreviewService implements HtmlPreviewHost {
         const entry = development ? await developmentEntry(development, assets.source) : assets.source
         const normalized = normalizeHtmlPreviewMediaReferences(entry, resourceUrls)
         const body = script ? injectEarlyPreviewAgent(normalized, script, !development) : normalized
-        projected = { source, resourceUrls, assets: assets.assets,
-          body: development ? body : projectCsvImports(body, lease) }
+        projected = { source, resourceUrls, assets: assets.assets, csvImports,
+          body: projectCsvImports(body, lease, csvImports) }
         lease.entryProjection = projected
       }
       lease.embeddedAssets = projected.assets
@@ -726,7 +733,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       const held = lease.readDraftResource?.(snapshot, target.relativePath) ?? lease.openedSources?.get(filename)
       if (lease.readDraftResource && !held) { lease.missingDraftResource = true; return notFound(method) }
       let bytes: Uint8Array | null = method === 'HEAD' ? null : held ?? new Uint8Array(await fs.readFile(filename))
-      if (contentType.startsWith('text/csv') && target.hasQuery && new URL(request.url).search === '?csv=' + lease.token) {
+      if (contentType.startsWith('text/csv') && target.hasQuery && new URL(request.url).searchParams.get('csv') === lease.token) {
         contentType = 'text/javascript; charset=utf-8'
         if (bytes) {
           const { contents } = await csvModule(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
