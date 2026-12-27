@@ -2368,6 +2368,30 @@ it('previews a staged page on receipt and as its siblings arrive, without workfl
   expect(run.tools.at(-1)).toMatchObject({ origin: 'host', result: { kind: 'read', data: { readyState: 'complete' } } })
   expect(requests).toHaveLength(4)
   expect(JSON.stringify(requests[3].messages)).toContain('本批原件装配后的预览')
+  const patches = requests.map(r => r.tools?.find(t => t.function.name === modelToolWireName('file.patch')))
+  expect(JSON.stringify(patches[0])).toContain('"deliver"')
+  expect(JSON.stringify(patches[0])).toContain('"destination"')
+  for (const patch of patches.slice(1)) expect(patch).toEqual(patches[0])
+})
+
+it('keeps the delivery contract stable across a pinned multi-file creation without authorizing a premature save', async () => {
+  const early = { name: 'file.patch' as const, input: { path: 'notes.txt', oldText: '原文', newText: '改写', deliver: true } }
+  const { send, documents, workspace, requests } = await fixture([early,
+    { name: 'file.write', input: { mode: 'create', path: 'data.js', content: 'const n = 7' } },
+    { name: 'file.write', input: { mode: 'create', path: 'index.html',
+      content: '<!doctype html><script src="data.js"></script><button>计数</button>' } },
+    { name: 'file.patch', input: { path: 'index.html', oldText: '计数', newText: '新计数', deliver: true, destination: 'out.html' } },
+    '已检查。'])
+  const note = join(workspace.rootPath, 'notes.txt')
+  await writeFile(note, '原文')
+  previewPage(documents, 'ok', workspace.rootPath)
+  const run = await send('按固定资料制作互动作品。', { fileContext: { references: [{ path: note, scope: 'file', pinned: true }], openFiles: [] } })
+  const patches = requests.map(r => r.tools?.find(t => t.function.name === modelToolWireName('file.patch')))
+  expect(JSON.stringify(patches[0])).toContain('"destination"')
+  for (const patch of patches.slice(1)) expect(patch).toEqual(patches[0])
+  expect(run.tools[0].result?.kind).toBe('error')
+  expect(await readFile(note, 'utf8')).toBe('原文')
+  expect(await readFile(join(workspace.rootPath, 'out.html'), 'utf8')).toContain('新计数')
 })
 
 it.each(['ok', 'error', 'repair'] as const)('offers observation and checks before writing a page from two pins without discovery (%s)', async mode => {

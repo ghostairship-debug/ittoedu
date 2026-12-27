@@ -12,14 +12,16 @@ import type { WorkflowPlan } from '../../../core/tools/WorkflowIntent'
 // of the click, input and gesture schemas is sent with every patch.
 export function withRevisionDelivery(tool: ModelToolDefinition, interactive: boolean, canExport = false): ModelToolDefinition {
   if (tool.name !== 'file.patch') return tool
+  const fields = tool.inputSchema.properties as ModelJsonObject
+  if (fields?.deliver && (!canExport || fields.destination) && (!interactive || fields.check)) return tool
   const check = { type: 'object', properties: { steps: { type: 'array', items: { type: 'object' } },
     viewport: { type: 'object' }, frames: { type: 'object' } }, required: ['steps'], additionalProperties: false }
   return { ...tool, description: tool.description +
-    ((tool.inputSchema.properties as ModelJsonObject)?.deliver ? '' :
-      ' 可同一轮按文件分别调用 file.patch，各按自己的版本修改。仅在要求保存原件时，在最后一项设 deliver:true，保存本批修改与入口并回看。省略沿用普通编辑。') +
-    (canExport ? ' 明确要求独立网页时可同时给 destination（输出 .html 路径），导出同版后检查交付页。' : '') +
-    (interactive ? ' 可随 deliver:true 附 check，沿用 view.check 的 steps 和可选 viewport、frames，按 label 在保存版实测。' : ''),
-    inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties as ModelJsonObject,
+    (fields?.deliver ? '' :
+      ' 可同轮分文件修改。已有当前稿或新建网页且要求保存时，可在最后一项设 deliver:true，保存本批修改与入口并回看。省略沿用普通编辑。') +
+    (canExport && !fields?.destination ? ' 要求独立网页时可同时给 destination（输出 .html 路径），导出同版后检查交付页。' : '') +
+    (interactive && !fields?.check ? ' 可随 deliver:true 附 check，沿用 view.check 的 steps 和可选 viewport、frames，按 label 在保存版实测。' : ''),
+    inputSchema: { ...tool.inputSchema, properties: { ...fields,
       deliver: { type: 'boolean' }, ...(canExport && { destination: { type: 'string' } }), ...(interactive && { check }) } } }
 }
 

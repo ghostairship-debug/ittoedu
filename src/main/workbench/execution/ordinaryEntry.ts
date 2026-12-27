@@ -10,7 +10,7 @@ import type { WorkflowLibraryStore } from '../WorkflowLibraryStore'
 import { creationEntry, withCreationEntry } from './creationEntry'
 import { generalEntry, pageEntry } from './htmlCreation'
 import { imageReference } from './imageExportWorkflow'
-import { workspaceFileMenu, type prepareOrdinaryContext } from './ordinaryContext'
+import { offerRevisionDelivery, workspaceFileMenu, type prepareOrdinaryContext } from './ordinaryContext'
 import { unfinishedPageAssetTools } from './pageAssetAssembly'
 import { pdfReferences, pdfTool } from './pdfWorkflow'
 import { presetEntry, presetMenu } from './presetEntry'
@@ -29,6 +29,7 @@ type Entry = Pick<Awaited<ReturnType<typeof prepareOrdinaryContext>>,
     gateway: Pick<DocumentToolGateway, 'supportsPlanAuthors' | 'runImageRoles'>
     workflowLibrary?: Pick<WorkflowLibraryStore, 'enabled' | 'hasEnabled'>
     creationCoordination?: boolean
+    interactiveCreation?: boolean
   }
   automatic: ModelChatMessage[]
   fileMessage?: ModelChatMessage
@@ -168,6 +169,10 @@ export async function prepareOrdinaryEntry(context: Entry) {
   const available = supplied && !has('document.export')
     ? workspaceFileMenu(context.workspaceTools, { writable: true, project: false, format: 'html' }, base)
     : base
+  // Keep the optional patch fields stable across a long series of writes,
+  // just like the exporter. Only the actual receipt can bind a new page.
+  if (supplied && has('file.save') && available.some(t => t.name === 'document.export'))
+    offerRevisionDelivery(context.workspaceTools, true, services.interactiveCreation !== false, available)
   const tools = [...available]
   if (workflow) {
     if (context.tableSource) tools.unshift(workflow)
