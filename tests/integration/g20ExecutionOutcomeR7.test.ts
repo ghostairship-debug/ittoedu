@@ -586,8 +586,8 @@ it('does not report the old export as current when refreshing that very file was
   for (const path of [destination, '家长版（新）.html']) {
     expect(executionExitDecision({ ...record, tools: [...record.tools, write(path, 3)] })).toMatchObject({ status: 'completed', remaining: [] })
   }
-  // A fresh revision delivered under a new name resolves an ordinary refused
-  // refresh. A user- or task-specified original still has to be updated.
+  // A separate destination can recover an ordinary attempt. A bound target
+  // still requires its own receipt, regardless of the wording in chat.
   const first = record.tools[0]!
   source.currentRevision = 1
   const latest = tool('document.export', { format: source.format, destination }, {
@@ -596,13 +596,18 @@ it('does not report the old export as current when refreshing that very file was
   latest.effectTargets = refused.effectTargets
   const alternative = write('家长版（新）.html', 5)
   const recovered = { ...record, tools: [first, latest, alternative] }
+  const decision = executionExitDecision(recovered)
   expectCompletedWithWarnings(recovered, latest)
+  const summary = runEndSummary({ ...recovered, status: 'completed' })
+  expect(summary).toContain('“家长版.html”未写入（被拒）')
+  expect(summary).toContain('已写入“家长版（新）.html”')
+  expect(summary).not.toContain('已写入“C:/fixture/家长版.html”')
   const missing = expect.objectContaining({ name: 'task.delivery', message: expect.stringContaining('家长版.html') })
-  const named = { ...record.input, instruction: '请更新家长版.html' }
-  for (const tools of [recovered.tools, [latest, alternative]]) {
-    expect(executionCompletionIssues({ ...record, tools, input: named })).toContainEqual(missing)
+  for (const instruction of ['请保留原文件，换名交付。', '请保留原文件家长版.html，换名交付。', '请更新家长版.html', '请更新原文件，不允许换名。']) {
+    expect(executionExitDecision({ ...recovered, input: { ...record.input, instruction } })).toEqual(decision)
   }
-  expectCompletedWithWarnings({ ...record, tools: [latest, alternative] }, latest)
+  expectCompletedWithWarnings({ ...record, tools: [latest, alternative],
+    steering: [{ submissionId: 'ask', acceptedAt: 3, text: '保留家长版.html' }] }, latest)
   const occupied = { ...latest, callId: 'occupied', call: { name: 'document.export',
     input: { format: source.format, destination: '被占用的另一份.html' } } }
   expectCompletedWithWarnings({ ...recovered, tools: [first, latest, occupied, alternative] }, latest, occupied)
@@ -612,7 +617,9 @@ it('does not report the old export as current when refreshing that very file was
   const companion = { ...first, origin: 'host' as const,
     hostExpectedDocument: { documentId: source.documentId, epoch: source.epoch, revision: 0 } }
   for (const required of [specified, companion]) {
-    expect(executionCompletionIssues({ ...recovered, tools: [required, latest, alternative] })).toContainEqual(missing)
+    const bound = { ...recovered, tools: [required, latest, alternative] }
+    expect(executionCompletionIssues(bound)).toContainEqual(missing)
+    expectCompletedWithWarnings({ ...bound, tools: [...bound.tools, write(destination, 6)] }, latest)
   }
 })
 
@@ -650,8 +657,11 @@ it('settles a repeated rejected Save As only after saving the current alternate 
   const copyMissing = expect.objectContaining({ status: 'unsaved', callId: rejected.callId,
     message: expect.stringContaining('当前稿已保存到 C:/fixture/new/index.html，另存目标 old/index.html 被拒') })
   expect(executionCompletionIssues({ ...record, tools: [exported, saved(53), rejected, saved(62)] })).toContainEqual(copyMissing)
-  expect(executionCompletionIssues({ ...record, input: { ...record.input, instruction: '还要交付 Old\\index.html' } }))
-    .toContainEqual(copyMissing)
+  const mentioned = { ...record, input: { ...record.input, originalInstruction: '还要交付 Old\\index.html' } }
+  expect(executionExitDecision(mentioned)).toEqual(executionExitDecision(record))
+  const summary = runEndSummary({ ...mentioned, status: 'completed' })
+  expect(summary).toContain('“old/index.html”未写入（被拒）')
+  expect(summary).toContain('已写入“C:/fixture/new/index.html”')
   outputState.dirty = true
   expect(executionCompletionIssues(record)).toContainEqual(expect.objectContaining({ status: 'unsaved' }))
   outputState.dirty = false

@@ -711,14 +711,7 @@ function resolvedSaveAs(record: SettledExecutionRun, request: SettledExecutionTo
     return other?.status === 'rejected' && output.documentId === other.documentId && output.epoch === other.epoch
       && output.format === other.format && output.exportedRevision === other.currentRevision
   })
-  return { saved, destination, settled: sameOutput && !userNamedDelivery(record, refused) }
-}
-
-function userNamedDelivery(record: ExecutionRunRecord, target: string) {
-  const relative = path.posix.relative(deliveryPath(record, '.'), target)
-  return [record.input.instruction, record.input.originalInstruction,
-    ...record.steering?.filter(item => !item.senderRunId).map(item => item.text) ?? []]
-    .some(text => text && pathKey(text).includes(relative))
+  return { saved, destination, settled: sameOutput }
 }
 
 // An author can replace a generated HTML page with an independently written
@@ -920,9 +913,9 @@ function deliveryCompletionIssues(record: SettledExecutionRun): ExecutionComplet
     const group = JSON.stringify([request.documentId, request.format])
     const prior = lastAttempts.get(group)
     if (!prior || !terminalDelivery(prior.tool)) lastAttempts.set(group, request)
+    // A destination obligation comes from a bound operation, never from chat text.
     const required = terminalDelivery(request.tool)
       || request.tool.origin === 'host' && request.tool.hostExpectedDocument
-      || request.refusal && request.target && userNamedDelivery(record, request.target)
     if (required) requiredTargets.add(request.key)
     // A refused refresh supersedes the old success for this exact destination.
     if (required || request.exported?.status === 'written' || request.refusal && request.target)
@@ -1215,6 +1208,24 @@ export function executionCompletionIssues(record: ExecutionRunRecord): Execution
   return issues
 }
 
+/** Show what was refused and what was written without claiming that an
+ * alternate destination fulfilled the user's request for another path. */
+function deliveryRetrySummary(record: ExecutionRunRecord) {
+  const results = new Map<string, string>()
+  for (const tool of record.tools) {
+    const refused = rejectedExport(tool)?.destination ?? rejectedSaveAs(tool)?.destination
+    if (refused) {
+      results.set(deliveryPath(record, refused), `“${refused}”未写入（被拒）`)
+    } else if (results.size) {
+      const exported = exportFact(tool.call.name, tool.result)
+      const saved = saveFact(tool.call.name, tool.result)
+      const file = currentExport(exported) ? exported?.path : currentSave(saved) ? saved?.path : undefined
+      if (file) results.set(deliveryPath(record, file), `已写入“${file}”`)
+    }
+  }
+  return [...results.values()].join('；')
+}
+
 /** Only receipt-backed facts are summarized; scratch cleanup is not a new task failure. */
 export function runEndSummary(record: ExecutionRunRecord): string | undefined {
   const noteProblems = record.tools.filter(tool => tool.call.name === 'task.note').flatMap(tool => {
@@ -1231,7 +1242,8 @@ export function runEndSummary(record: ExecutionRunRecord): string | undefined {
       ?? (tool.result?.kind === 'error' ? tool.result.message : '画面不可用')))].join('；') : undefined
   const auditWarnings=executionAuditWarnings(record)
   const auditWarning=auditWarnings.length?'中间操作警告 '+auditWarnings.length+' 项，完整失败与诊断已保留在运行记录':undefined
-  if (record.status === 'completed') return [record.failure?.message, diagnosticWarning, noteWarning,auditWarning].filter(Boolean).join('；') || undefined
+  if (record.status === 'completed') return [record.failure?.message, diagnosticWarning, noteWarning,
+    auditWarning && deliveryRetrySummary(record), auditWarning].filter(Boolean).join('；') || undefined
   const parts: string[] = []
   if (record.remainingGoal?.length) parts.push('剩余工作：' + record.remainingGoal.join('；'))
   if (record.status === 'stopped') parts.push('任务已停止')
