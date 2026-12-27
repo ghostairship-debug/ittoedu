@@ -1,6 +1,6 @@
 # 果铃轻量创作与复杂工程预编排执行方案
 
-2026-12-27 · **[本轮实施与验收](benchmarks/lightweight-1227.md)** · 产品源 `3ab48b96a679` · [开发方法论](../../DEVELOPMENT.md) · [接手现场](NEXT_EXECUTION.md#active-frontier)
+2026-12-27 · **[默认接稿、实发与验收](benchmarks/default-prearranged-1227.md)** · 产品源 `93414ba4a50d` · [此前轻量版](benchmarks/lightweight-1227.md) · [开发方法论](../../DEVELOPMENT.md) · [接手现场](NEXT_EXECUTION.md#active-frontier)
 
 [取舍](#choices) · [默认过程](#prearranged) · [复杂工程](#complex) · [任务包](#light-work) · [独立验收](#independent) · [交付判断](#accept) · [上轮实施](benchmarks/prearranged-1227.md)
 
@@ -35,6 +35,10 @@
 **一次操作办完，与作者决定结束创作分开。** 普通写稿不再凭首个 HTML 可运行、批次形状、静默时长或省略 `finish` 结束会话。沿用作者自然终答和已约定的结束语义。普通写入可显式使用现有 `finish:true` 表示本次收尾，`false` 保留续作，均非必填。[单件交稿](../../src/main/workbench/execution/htmlCreation.ts)已有明确的默认结束约定，仍可一次收尾。普通保存、`deliver:true` 或指定路径本身都不代表整件完成。终答不能把已知失败变成成功。
 
 **已确认的取舍。** 普通写入可能是单页终稿，也可能只是多页作品的首页。用户已同意[省略结束信号时允许继续](../../src/core/tools/ordinaryTools.ts)。普通单页可能多一次作者回复，计入时间与成本。保留自动接稿、运行、回执和明确结束时的一次交件。不得用隐藏调用、强制确认或新增必填项弥补。
+
+**落实到默认入口。** [普通交稿](../../src/main/workbench/execution/pageSubmission.ts)从本次已有成果接续。已有正文直接接，分件按实际引用复用，独立作者生成的终端页凭真实发布回执加入。只交单 HTML 时无需再走任务分配。需要其他能力可以[按名取用](../../src/main/workbench/execution/ordinaryEntry.ts)，局部探索不得让一次展开变成整场全量工具，也不能让已有授权因短菜单而不可用。每次更改入口，同时看正常交稿、真正需要读工程和展开后转回三种路径。
+
+**怎样判定实际减负。** [实发和盲验](benchmarks/default-prearranged-1227.md#pair)分别列明第一份可操作快照、实际送验文件的最后写入、说明与自然结束。事先写明的固定响应只证明能力。材料全文已供仍重读、已授权操作被拒、工作流只展开未使用、画面已经取得后再请求都要计入实发，不从总耗时里扣掉。减少截帧时核对同样的真实动作、读数、必要关键帧和中断位置。
 
 <a id="complex"></a>
 ## 2　让复杂工程也走短流程

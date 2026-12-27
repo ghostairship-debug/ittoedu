@@ -4,9 +4,11 @@
 
 ## 接手现场
 
-**[轻量创作与复杂工程预编排](INTERACTIVE_CREATION_PLAN.md#light-work)已实施，产品源 `3ab48b96a679`。** [逐层动作、真实单页与两组同档对照](benchmarks/lightweight-1227.md)。固定双料首轮 4 项，旁有工程文件也保留短入口。可一次交齐，也可先报路径再无工具交原文。多文件可按实际依赖随最后一批新建或改稿交独立页。真实复杂首创仍可能先展开工具和列目录，尚未证实稳定提速。
+**[普通创作预编排](INTERACTIVE_CREATION_PLAN.md#prearranged)产品源 `93414ba4a50d`。** [逐层实操、同档盲验和发布判断](benchmarks/default-prearranged-1227.md)。固定文本双料首轮三项。新稿、补丁、可选作者的正式发布原件都能接续已选交付。按名取用只返回已授权的操作，普通单页默认轻量试运行。真实作者仍可能展开目录和主动检查，实发记录须与固定回复分列。
 
-[本轮 Windows x64 便携候选](file:///D:/果铃工作台/output/light-1227/rc/candidate-3ab48b96a679/guoling-workbench-portable-0.0.1.exe) · [本机成品实操和边界](benchmarks/lightweight-1227.md#rc)。未签名、未对外发布或替换日常安装。
+[Windows x64 便携候选](file:///D:/果铃工作台/output/default-1227/rc/candidate-93414ba4a50d/guoling-workbench-portable-0.0.1.exe)与[本机验收范围](benchmarks/default-prearranged-1227.md#rc)。16 项制品检查通过。最终构建实发《把大海挂到天上》两端同档通过，首创仍有重复查读和初稿后缓存输入下降。《一船茶，一船灯》果铃第 19 发结果未知，缺独立页，见[对账边界](#已结请求不重发)。两题不足以证明稳定优势或全部发布条件满足。未签名、未发布、未替换日常安装。
+
+[上一版轻量创作任务包](benchmarks/lightweight-1227.md)产品源 `3ab48b96a679` · [当时的 Windows x64 便携版](file:///D:/果铃工作台/output/light-1227/rc/candidate-3ab48b96a679/guoling-workbench-portable-0.0.1.exe) · [本机成品实操和边界](benchmarks/lightweight-1227.md#rc)。
 
 **[上轮联审任务包](INTERACTIVE_CREATION_PLAN.md#work)产品源 `61ce8a98a454`。** [上一版 Windows x64 本地便携版](file:///D:/果铃工作台/output/prearranged-1227/rc/candidate-61ce8a98a454/guoling-workbench-portable-0.0.1.exe) · [逐层实操与交付判断](benchmarks/prearranged-1227.md) · [同模型同档等质对照](benchmarks/prearranged-1227.md#pair)。仅供本地验收，未签名、未对外发布或替换日常安装。
 
@@ -56,6 +58,8 @@
 ## 已结请求不重发
 
 新请求先核意向、[账号与费用范围](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)、实际回执和本机恢复记录，不并发占用登录。下列未知请求及依赖保持暂停，其他独立工作可以继续。
+
+- **《一船茶，一船灯》** 果铃第 19 发 `d72bc8bd-d3df-40fc-9e08-923b39342e01.attempt-1` 在接收函数参数时发生 `UND_ERR_SOCKET`。[原始响应记录](file:///D:/Guoling-Acceptance/default-1227/compare-next/runs/first/astra/A/initial/requests.jsonl)显示 HTTP 200、body-read、结果未知，前 18 发有用量。保留已确认的原件，不补写、不续跑、不重发。若有可核对的原服务终态和用量，先按原请求身份对账。旧题未交单文件成品，不得用冷开或其他题的结果替代。
 
 - **第五批《拾味冰铺》**果铃第 6 次实发在收到 HTTP 200 后响应流中断，`chatgpt-transport / unknown`，用量未知。终态 `partial`，仅留下四份脚本，缺入口、样式和独立页。[请求记录](file:///D:/Guoling-Acceptance/batch5-1226/compare/runs/first/astra/A/initial/requests.jsonl)中的后 5 次重试已由验收脚本在本地拦截。保留原件和记录，不重发或续跑其依赖。
 

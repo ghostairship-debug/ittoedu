@@ -5,9 +5,9 @@
 <a id="active-frontier"></a>
 ## 现在先做什么
 
-**[轻量创作任务包](INTERACTIVE_CREATION_PLAN.md#light-work)已实施，产品源 `3ab48b96a679`。** 先看[入口、同版交件和同档对照](benchmarks/lightweight-1227.md)。保留短入口，目录有旧文件也由作者按用户指令决定是否读取和采用哪个入口。不得以真实模型主动展开为由强制走固定路线。固定回复的最短过程、真实作者选择及发行判断分开。
+**[普通入口预编排任务包](INTERACTIVE_CREATION_PLAN.md#prearranged)已实施，产品源 `93414ba4a50d`。** 先看[实发、同版交件和成品验收](benchmarks/default-prearranged-1227.md)。保留直接交稿和按名取用。目录有旧文件也由作者按用户指令决定是否读取和采用哪个入口。不得以真实模型主动展开为由强制走固定路线。固定回复的最短过程、真实作者选择及发行判断分开。
 
-用户已同意[普通写入的默认行为](INTERACTIVE_CREATION_PLAN.md#prearranged)。无结束信号时允许作者继续，未明确收尾的单页可能多一轮正常回复。保留显式结束和专用单件交稿。接稿后自动运行、观察和按选择交件，不能凭文字、文件顺序或计时推断创作意图。
+用户已同意[普通写入的默认行为](INTERACTIVE_CREATION_PLAN.md#prearranged)。无结束信号时允许作者继续，未明确收尾的单页可能多一轮正常回复。保留显式结束与单件直交的默认收尾。接稿后自动运行、观察和按选择交件，不能凭文字、文件顺序或计时推断创作意图。
 
 2026-12-27 [桌面体验专项](benchmarks/ux-release-1227.md)已并入主线。保留[第 13 版试用入口](file:///D:/果铃工作台/output/ux-release-1227/启动果铃工作台.cmd)和[操作图解](file:///D:/果铃工作台/output/ux-release-1227/试用图解.html)。此次合并不启动其他开发或发行。
 
