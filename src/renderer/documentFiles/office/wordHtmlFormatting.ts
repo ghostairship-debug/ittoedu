@@ -1,4 +1,5 @@
 import type { DocxParagraphStyle } from '../../../shared/workbench/docxFormatting'
+import { firstCssFontFamily } from '../../../shared/fonts/firstCssFontFamily'
 
 export const wordHighlightColors: Record<string, string> = { yellow: '#ffff00', green: '#00ff00', cyan: '#00ffff', magenta: '#ff00ff', blue: '#0000ff', red: '#ff0000', darkBlue: '#000080', darkCyan: '#008080', darkGreen: '#008000', darkMagenta: '#800080', darkRed: '#800000', darkYellow: '#808000', darkGray: '#808080', lightGray: '#c0c0c0', black: '#000000', white: '#ffffff' }
 const namedColors: Record<string, string> = { black: '000000', silver: 'C0C0C0', gray: '808080', grey: '808080', white: 'FFFFFF', maroon: '800000', red: 'FF0000', purple: '800080', fuchsia: 'FF00FF', magenta: 'FF00FF', green: '008000', lime: '00FF00', olive: '808000', yellow: 'FFFF00', navy: '000080', blue: '0000FF', teal: '008080', aqua: '00FFFF', cyan: '00FFFF', orange: 'FFA500', rebeccapurple: '663399' }
@@ -26,8 +27,7 @@ export function readWordHtmlHighlight(value: string) {
   return name ? { value: name } : false
 }
 export function readWordHtmlFontFamily(value: string) {
-  const match = value.trim().match(/^(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^,]+))/)
-  const family = (match?.[1] ?? match?.[2] ?? match?.[3] ?? '').replace(/\\(["'\\])/g, '$1').trim()
+  const family = firstCssFontFamily(value)
   return family && family.length <= 128 && !/[\u0000-\u001f\u007f]/.test(family) ? { value: family } : false
 }
 function points(value: string): number | undefined {
