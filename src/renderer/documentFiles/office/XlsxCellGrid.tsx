@@ -19,7 +19,7 @@ export interface XlsxCellGridHandle {
   editCell(): void
   viewport(): HTMLElement | null
   selectionRect(readText: (cell: string) => string): QuickBarAnchor | null
-  barAboveOffset(anchor: QuickBarRect, bounds: QuickBarBounds, size: { width: number; height: number }, readText: (cell: string) => string): number | undefined
+  barPlacement(anchor: QuickBarRect, bounds: QuickBarBounds, size: { width: number; height: number }, readText: (cell: string) => string): number | 'inline' | undefined
 }
 interface Props {
   sheetName: string; rowCount: number; columnCount: number; busy: boolean; selectedCell: string; gestureVersion: string
@@ -118,10 +118,10 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
     // In a filled column both vertical placements can cover values, including
     // the total just recalculated on Enter. Use blank space past the data.
     const index = rowIndex(range.first.row), column = columnIndexes.get(range.first.column)
-    if (!multiple && index && column && index + 1 < rows.length && !merged(selection.end)) {
-      const nearby = [rows[index - 1], rows[index], rows[index + 1]]
+    if (!multiple && index !== undefined && column && index + 1 < rows.length && !merged(selection.end)) {
+      const nearby = rows.slice(Math.max(0, index - 1), index + 2)
       const filled = (row: number, col: number) => readText(cellName({ row, column: col }))
-      if (filled(nearby[0], range.first.column) && filled(nearby[2], range.first.column)) {
+      if ((!index || filled(rows[index - 1], range.first.column)) && filled(rows[index + 1], range.first.column)) {
         let edge = rect.right, right = edge
         for (let i = column; i < visibleColumns.length && edge < bounds.right; i++) {
           edge += visibleWidth(i)
@@ -133,15 +133,14 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
     }
     return rect
   }
-  function barAboveOffset(anchor: QuickBarRect, bounds: QuickBarBounds, size: { width: number; height: number }, readText: (cell: string) => string) {
+  function barPlacement(anchor: QuickBarRect, bounds: QuickBarBounds, size: { width: number; height: number }, readText: (cell: string) => string) {
     if (multiple || !size.width) return
     const index = rowIndex(range.first.row), column = columnIndexes.get(range.first.column)
-    if (!index || !column) return
+    if (index === undefined || !column) return
     const above = placeQuickBar(anchor, bounds, size)
-    if (above.placement !== 'above') return
+    if (above.placement === 'beside') return
     const offset = bounds.bottom - bounds.top
     const below = placeQuickBar(anchor, bounds, size, 8, offset)
-    if (below.placement !== 'below') return
 
     // Right-edge clamping can move the bar left of its anchor. Walk only the
     // visible columns its actual width touches, using the same limits as RDG.
@@ -167,9 +166,11 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
       }
       return false
     }
-    if (occupied(-1, above.top) && !occupied(1, below.top)) return offset
+    if (above.placement === 'above' && !occupied(-1, above.top)) return
+    if (below.placement === 'below' && !occupied(1, below.top)) return offset
+    return 'inline' as const
   }
-  useImperativeHandle(ref, () => ({ jump: cell => { cancelGesture(undefined, false); select(cell) }, selectRange: value => { cancelGesture(undefined, false); const area = parseXlsxSelectionRange(value); restoreSelection(singleXlsxGridSelection(cellName(area.first), cellName(area.last))); setEngaged(true) }, editCell: () => editRaw(selection.end), viewport: () => grid.current?.element ?? null, barAboveOffset,
+  useImperativeHandle(ref, () => ({ jump: cell => { cancelGesture(undefined, false); select(cell) }, selectRange: value => { cancelGesture(undefined, false); const area = parseXlsxSelectionRange(value); restoreSelection(singleXlsxGridSelection(cellName(area.first), cellName(area.last))); setEngaged(true) }, editCell: () => editRaw(selection.end), viewport: () => grid.current?.element ?? null, barPlacement,
     selectionRect }))
   useLayoutEffect(() => { const target = position(props.selectedCell)!; grid.current?.setActivePosition({ idx: columnIndexes.get(target.column) ?? 1, rowIdx: rowIndex(target.row) ?? 0 }, { shouldFocus: false }) }, [rowIndex, columnIndexes])
   function editRaw(cell: string) {

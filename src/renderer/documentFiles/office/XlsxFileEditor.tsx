@@ -61,6 +61,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const columnDrafts = useRef(new Map<string, { type: 'columnWidth'; sheet: string; column: number; width: number }>())
   const baseline = useRef<OfficeDocumentSnapshot | null>(null), latest = useRef(snapshot); latest.current = snapshot
   const busyRef = useRef(false), composing = useRef(false), grid = useRef<XlsxCellGridHandle>(null)
+  const formulaRow = useRef<HTMLDivElement>(null)
   const handledReveal = useRef<RevealCell | undefined>(undefined)
   const [workspaceJump, setWorkspaceJump] = useState<RevealCell>()
   const inFlight = useRef<Promise<boolean> | undefined>(undefined)
@@ -825,7 +826,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     {sheetAction && <form className="office-leaf-toolbar" onSubmit={event => { event.preventDefault(); void applySheetAction() }}><label>工作表名称 <input autoFocus aria-label="工作表名称" value={sheetInput} onChange={event => setSheetInput(event.target.value)} /></label><button type="submit" disabled={singleRangeDisabled}>确定</button><button type="button" onClick={() => setSheetAction(null)}>取消</button></form>}
     {find && sheet && <XlsxFindBar sheet={sheet} sheets={sheets} disabled={busy || dirty} commit={commit} scope={find.scope} showReplace={find.replace}
       onReplaceChange={replace => setFind({ ...find, replace })} onClose={() => setFind(null)} onJump={match => showCell(match.sheet, match.cell)} />}
-    <div className="office-sheet-formula"><input aria-label="转到单元格" title={`转到单元格或范围 · 当前选区 ${rangeLabel}`} value={addressInput} onChange={event => setAddressInput(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); jump(addressInput) } }} /><span aria-hidden="true">fx</span>
+    <div ref={formulaRow} className="office-sheet-formula"><input aria-label="转到单元格" title={`转到单元格或范围 · 当前选区 ${rangeLabel}`} value={addressInput} onChange={event => setAddressInput(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); jump(addressInput) } }} /><span aria-hidden="true">fx</span>
       <input aria-label="单元格内容或公式" disabled={busy || !sheet} readOnly={selectedSubordinate || multipleRanges} aria-invalid={selectedFeedback?.state === 'invalid' || undefined} title={multipleRanges ? '多区域仅批量设置格式；请先恢复单区再编辑内容。' : selectedSubordinate ? `合并单元格，请编辑 ${cellName(selectedMerge!.first)}` : selectedFeedback?.message} value={editorText(selectedCell)} onChange={event => typeCell(selectedCell, event.target.value)} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }} onKeyDown={event => {
         if (event.nativeEvent.isComposing || composing.current || event.nativeEvent.keyCode === 229) return
         if (event.key === 'Enter') { event.preventDefault(); void commit() }
@@ -872,11 +873,15 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     </nav>
     <OfficeSelectionTools active={active && !awaitingInput} selectionKey={`${sheet?.name ?? ''}:${JSON.stringify(selectedRanges)}`}
       viewport={() => grid.current?.viewport() ?? null} measure={measureSelection} placementKey={`${snapshot.binding.bindingVersion}:${editVersion.current}`}
-      aboveOffset={singleCellSelected ? (anchor, bounds, size) => grid.current?.barAboveOffset(anchor, bounds, size, editorText) : undefined}
+      aboveOffset={singleCellSelected ? (anchor, bounds, size) => {
+        const placement = grid.current?.barPlacement(anchor, bounds, size, editorText)
+        if (placement !== 'inline') return placement
+        if (!embedded && formulaRow.current) return { inlineHost: formulaRow.current }
+      } : undefined}
       suspended={busy} selection={sheet && selectedRanges?.length ? { scope: 'range', focus: { sheet: sheet.name, part: sheet.part, ...(multipleRanges ? { ranges: [...selectedRanges] } : { range: selectedRanges[0] }) },
         label: `${sheet.name}!${selectedRanges.join('、')}`, editScope: { format: 'xlsx', sheet: sheet.name, ...(multipleRanges ? { ranges: [...selectedRanges] } : { range: selectedRanges[0] }) },
         readEditVersion: () => editVersion.current } : null}>
-      {singleCellSelected && <QuickBarButton label="编辑单元格" text="编辑单元格" disabled={selectedSubordinate} onClick={() => grid.current?.editCell()} />}
+      {singleCellSelected && <QuickBarButton label="编辑单元格" text="编辑单元格" icon={<FilePenLine className="office-xlsx-edit-icon" size={14} />} disabled={selectedSubordinate} onClick={() => grid.current?.editCell()} />}
       {sheet && embedded?.onRangeAction && <>
         <QuickBarButton label="放置所选表区" text="放到画布" onClick={() => embedded.onRangeAction?.('place', sheet.name, actionRanges)} />
         <QuickBarButton label="用选区生成原生图表" text="图表" disabled={singleRangeDisabled}

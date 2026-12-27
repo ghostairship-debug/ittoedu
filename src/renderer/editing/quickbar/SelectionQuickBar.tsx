@@ -34,8 +34,8 @@ export interface SelectionQuickBarProps {
   suspended?: boolean
   /** A different selection closes open popovers. */
   selectionKey?: string
-  /** Distance kept above the selection, e.g. to leave a rotation handle reachable. */
-  aboveOffset?: number | ((anchor: QuickBarRect, bounds: QuickBarBounds, size: { width: number; height: number }) => number | undefined)
+  /** Clearance above the selection. A measured bar may also dock inline if it would cover adjacent controls. */
+  aboveOffset?: number | ((anchor: QuickBarRect, bounds: QuickBarBounds, size: { width: number; height: number }) => number | { inlineHost: HTMLElement } | undefined)
   children: ReactNode
 }
 
@@ -57,7 +57,9 @@ function FloatingQuickBar({ anchor, bounds, avoid, label, suspended = false, sel
   useEffect(() => { if (suspended) setOpen(null) }, [suspended])
   const measureRow = useCallback((row: HTMLDivElement | null) => {
     observer.current?.disconnect(); observer.current = null
-    if (!row) return
+    // Keep the floating dimensions while docked. Compact inline buttons must
+    // not convince placement that the full toolbar now fits beside the text.
+    if (!row || row.parentElement?.dataset.placement === 'inline') return
     const measure = () => {
       const next = { width: row.offsetWidth, height: row.offsetHeight }
       setSize(previous => previous && previous.width === next.width && previous.height === next.height ? previous : next)
@@ -91,7 +93,9 @@ function FloatingQuickBar({ anchor, bounds, avoid, label, suspended = false, sel
   // within the same edges used for placement, including when a panel opens.
   const gap = 8
   const maxWidth = Math.max(0, bounds.right - bounds.left - 2 * gap)
-  const offset = typeof aboveOffset === 'function' ? aboveOffset(anchor, bounds, measured) : aboveOffset
+  const placement = typeof aboveOffset === 'function' ? aboveOffset(anchor, bounds, measured) : aboveOffset
+  const inlineHost = typeof placement === 'object' ? placement.inlineHost : null
+  const offset = typeof placement === 'number' ? placement : undefined
   const outside = avoid && placeQuickBar(avoid, bounds, measured, gap)
   const position = outside && outside.placement !== 'inside' ? outside : placeQuickBar(anchor, bounds, measured, gap, offset)
   // Popovers may leave the selection's editor; only the window limits them.
@@ -100,14 +104,14 @@ function FloatingQuickBar({ anchor, bounds, avoid, label, suspended = false, sel
   const maxHeight = Math.max(0, (direction === 'up' ? spaceAbove : spaceBelow) - 8)
   const hidden = suspended || !size
   return createPortal(<QuickBarContext.Provider value={{ open, setOpen, direction, maxHeight }}>
-    <div ref={container} className="selection-quick-bar" data-selection-quick-bar="true" data-placement={position.placement}
-      data-suspended={suspended || undefined} style={{ left: position.left, top: position.top, maxWidth, visibility: hidden ? 'hidden' : undefined, pointerEvents: hidden ? 'none' : undefined }}
+    <div ref={container} className="selection-quick-bar" data-selection-quick-bar="true" data-placement={inlineHost ? 'inline' : position.placement}
+      data-suspended={suspended || undefined} style={{ ...(!inlineHost && { left: position.left, top: position.top, maxWidth }), visibility: hidden ? 'hidden' : undefined, pointerEvents: hidden ? 'none' : undefined }}
       onPointerDown={stop} onMouseDown={stop} onMouseUp={stop} onClick={stop} onDoubleClick={stop}
       onTouchStart={stop} onTouchEnd={stop} onTouchCancel={stop} onContextMenu={stop} onWheel={stop}
       onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape' && open) { event.preventDefault(); setOpen(null) } }}>
       <div ref={measureRow} className="selection-quick-bar__row" role="toolbar" aria-label={label}>{children}</div>
     </div>
-  </QuickBarContext.Provider>, document.body)
+  </QuickBarContext.Provider>, inlineHost ?? document.body)
 }
 
 export interface QuickBarButtonProps {

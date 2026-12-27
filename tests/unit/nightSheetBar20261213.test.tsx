@@ -14,6 +14,7 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(156)
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(34)
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.dataset.cell === 'B1') return new DOMRect(184, 30, 128, 30)
     return this.dataset.cell === 'B2' ? new DOMRect(184, 60, 128, 30) : new DOMRect(0, 0, 900, 350)
   })
 })
@@ -27,12 +28,13 @@ afterAll(() => {
 const frame = () => act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
 const bar = () => document.querySelector<HTMLElement>('[data-selection-quick-bar]')
 
-async function selectB2(sheet: Partial<Worksheet> = {}, rect?: DOMRect) {
+async function selectB2(sheet: Partial<Worksheet> = {}, rect?: DOMRect, embedded = false) {
   const binding = { path: 'C:/test.xlsx', fileVersion: 'v1', bindingVersion: 1 }
   const data: Worksheet = { name: 'Data', cells: [{ cell: 'B1', value: 2 }, { cell: 'C1', value: 100 },
     { cell: 'B2', value: 3, formula: 'LOG10(A2)' }], ...sheet }
   render(<OfficeSelectionHost.Provider value={{ path: binding.path, prepare: async () => true }}>
     <XlsxFileEditor name="test.xlsx" onEdit={vi.fn()} onUndo={vi.fn()} onRedo={vi.fn()}
+      embedded={embedded ? { bindingKey: 'sheet', sheet: 'Data', cell: 'B2', onRangeAction: vi.fn() } : undefined}
       snapshot={{ binding, inspection: { format: 'xlsx', sheets: [data] }, bytes: new Uint8Array(), history: { undoDepth: 0, redoDepth: 0, entries: [] } }} />
   </OfficeSelectionHost.Provider>)
   const cell = document.querySelector('[data-cell="B2"]')!
@@ -60,9 +62,34 @@ it('uses adjacent visible rows and their real heights when choosing the empty si
   expect(bar()?.style.top).toBe('98px')
 })
 
-it('retains normal placement when the lower edge would conceal a formula', async () => {
+it('keeps both filled rows clickable and edits from the same formula-row toolbar', async () => {
+  await selectB2({ cells: [{ cell: 'B1', value: '地点' }, { cell: 'B2', value: '北区' }, { cell: 'B3', value: '南区' }, { cell: 'G2', value: 6 }] })
+  const dock = document.querySelector('.office-sheet-formula')
+  expect(bar()?.parentElement).toBe(dock)
+  expect(document.querySelectorAll('[data-selection-quick-bar]')).toHaveLength(1)
+  expect(document.querySelector('[data-cell="B2"] + .office-xlsx-fill-handle')).toBeInTheDocument()
+  fireEvent.keyDown(document.querySelector('[data-cell="B2"]')!, { key: 'ArrowUp' })
+  await frame(); await frame()
+  expect(document.querySelector('[aria-label="转到单元格"]')).toHaveValue('B1')
+  expect(bar()?.parentElement).toBe(dock)
+  expect(bar()?.querySelector('[title="AI 修改"]')).toBeInTheDocument()
+  fireEvent.click(bar()!.querySelector('[aria-label="编辑单元格"]')!)
+  await frame()
+  expect(bar()).toBeNull()
+  expect(document.querySelector('[data-cell="B1"]')).toHaveFocus()
+})
+
+it('keeps all six embedded workbook actions together outside the formula row', async () => {
+  await selectB2({ cells: [{ cell: 'B1', value: '地点' }, { cell: 'B2', value: '北区' }, { cell: 'B3', value: '南区' }, { cell: 'G2', value: 6 }] }, undefined, true)
+  expect(bar()?.parentElement).toBe(document.body)
+  expect(Array.from(bar()!.querySelectorAll('button'), button => button.title)).toEqual([
+    'AI 修改', '编辑单元格', '放置所选表区', '用选区生成原生图表', '选区联动与使用处', '使用原格试算',
+  ])
+})
+
+it('avoids both the header and a formula at the lower edge', async () => {
   await selectB2({ cells: [{ cell: 'B1', value: 'data' }, { cell: 'C4', value: null, formula: 'A1' }] })
-  expect(bar()?.style.top).toBe('18px')
+  expect(bar()?.dataset.placement).toBe('inline')
 })
 
 it('checks the full measured width across narrow columns, even past a hidden column', async () => {
@@ -75,7 +102,7 @@ it('checks the full measured width across narrow columns, even past a hidden col
 it('does not move down onto another value near the far end of the toolbar', async () => {
   await selectB2({ columnWidths: [{ min: 2, max: 5, width: 5 }],
     cells: [{ cell: 'B1', value: 'header' }, { cell: 'E3', value: 0 }] }, new DOMRect(184, 60, 39, 29))
-  expect(bar()?.style.top).toBe('18px')
+  expect(bar()?.dataset.placement).toBe('inline')
 })
 
 it('checks left of the selected cell when the right edge shifts the toolbar', async () => {
@@ -107,13 +134,13 @@ it('hides the toolbar behind the frozen headings and restores it when the anchor
   expect(bar()?.style.top).toBe('97px')
 })
 
-it('returns above the anchor after the viewport becomes too short', async () => {
+it('keeps the occupied upper row accessible after the viewport becomes too short', async () => {
   await selectB2()
   expect(bar()?.style.top).toBe('98px')
   document.querySelector<HTMLElement>('[role="grid"]')!.getBoundingClientRect = () => new DOMRect(0, 0, 900, 125)
   fireEvent.resize(window)
   await frame()
-  expect(bar()?.style.top).toBe('18px')
+  expect(bar()?.dataset.placement).toBe('inline')
 })
 
 it('leaves a multi-cell selection at its normal anchor after a single-cell selection', async () => {
