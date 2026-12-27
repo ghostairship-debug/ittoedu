@@ -90,7 +90,7 @@ export function withPageDelivery(tool: ModelToolDefinition): ModelToolDefinition
         section: choice('deck', 'canvas', 'bindings') }) }
   }
   if (tool.name !== 'file.write') return tool
-  return { ...tool, description: '复制单文件当前稿用 create，传工作区相对源路径 from 和目标 path，省略 content，不覆盖。独立网页用 create 指定 path，软件保存和检查。可同批接 view.check 用 label 和 expect 验证关键互动。还有后续工作才填 finish=false。' + tool.description,
+  return { ...tool, description: '复制单文件当前稿用 create，传工作区相对源路径 from 和目标 path，省略 content，不覆盖。新网页保存后自动预览，可继续创作。同批可用 view.check 实操。独立网页交稿后无需再操作时可设 finish=true。' + tool.description,
     inputSchema: fields({ ...tool.inputSchema.properties as ModelJsonObject, finish: bool }, 'mode') }
 }
 // Fixed connection variants. Managed agents use their native network and image services.

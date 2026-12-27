@@ -127,13 +127,13 @@ import type { WorkflowNode, WorkflowNodeState } from '../../../shared/workbench/
 import { createAndReviewPage, pageCheckFacts, pageCreation, pageDraftPreview, pageFollowupTools, pageSubmission, reviewMessages, type PageReview, type PageReviewWindow } from './htmlCreation'
 import { checkDiscovery, loadOrdinaryTools, planDiscovery, prepareOrdinaryEntry } from './ordinaryEntry'
 import { inspectPage, mayRepeatPageCheck, observationChanged, pageVerdict, remainingPageProblems, reviewedPageOnly, settleInspection, usablePreview, type PageInspection } from './pageDelivery'
-import { assembledPage, EffectivePageDraftStore, pageTimingEvents, receiptStage, registerSavedPage, writtenPageTiming,
+import { assembledPage, EffectivePageDraftStore, pageTimingEvents, readPageFrame, receiptStage, registerSavedPage, writtenPageTiming,
   resolveEffectivePageDraft, verifyEffectiveDraftIdentity, type CurrentPage, type PageInterval } from './effectivePageDraft'
 import { finishPageDraft, interruptedPageDraft, type HtmlCreationDraft } from './htmlCreationContinuation'
 import { boardEditingPrompt, storyboardMessage, timelineSnapshot } from '../../../shared/workbench/storyboardChat'
 import { storyboardDecision, storyboardEntry } from './storyboardChat'
 import { changedCreationSource, changedPinnedSource, hasChangedSourcePreview, type SourcePreview } from './sourceContext'
-import { revisionReceipts, revisionRequest, type RevisionTarget, type DeliveryRequest } from './revisionDelivery'
+import { createdPageMembers, createdPageWrites, revisionReceipts, revisionRequest, type RevisionTarget, type DeliveryRequest } from './revisionDelivery'
 import { creationPlan, revisionCheck } from './creationEntry'
 import { existingDeliverySummary, existingDeliveryVersion, hasPendingOfficeDraft, prepareExistingDelivery, programEditNeedsReview, retryableOfflineExport } from './existingDelivery'
 import { frozenNativeTaskTargetContexts } from '../delegation/frozenNativeTaskTargetContexts'
@@ -248,16 +248,17 @@ interface ActiveRun {
   textOnly?: boolean
   workspaceInput?: { source?: string }
   deliveredReplies?: Map<string, string>
-  newWorkspace?: boolean
   pageDrafts: EffectivePageDraftStore
   inlinedHtmlFiles: Set<string>
   pageWaits: PageInterval[]
   previewedPage?: boolean
+  createdPages?: Map<string, RevisionTarget>
   htmlBinding?: 'draft' | 'file'
   htmlFileAtSend?: { documentId: string; path: string; revision: number; target: string }
   /** Same source as the sent document, including the software-owned edits
    * deliberately omitted from the model's author view. */
   sourceVersions?: Map<string, SourcePreview>
+  writtenPageSources?: Map<string, Map<string, SourcePreview>>
   submittedPage?: { documentId: string; revision: number; searchable: boolean; update?: ModelChatMessage
     rewriteSource?: string; files?: PresentedSource[]; versions?: Map<string, string> }
   htmlTarget?: string
@@ -3375,7 +3376,7 @@ export class ExecutionEngine {
       preparationSignal.throwIfAborted()
       if (this.closing) throw new Error('应用正在关闭；已保留准备记录，未发送模型请求')
       const active: ActiveRun = { record, affinityConversationId, responsesScope, priorTurn, contextScale: 1, forceCompaction: false, contextMessages: [], deliveredFileReads: new Set(), contextImageSources: new Map(),
-        textOnly, workspaceInput, deliveredReplies, newWorkspace, htmlBinding, copySource, submittedPage, htmlTarget: htmlBinding ? reference?.target : undefined, editingProgram, ordinary: ordinaryRequest, currentDocumentFacts: initialDocumentFacts,
+        textOnly, workspaceInput, deliveredReplies, htmlBinding, copySource, submittedPage, htmlTarget: htmlBinding ? reference?.target : undefined, editingProgram, ordinary: ordinaryRequest, currentDocumentFacts: initialDocumentFacts,
         studioBindings, fixedStudio, pageDrafts: new EffectivePageDraftStore(), inlinedHtmlFiles: new Set(), pageWaits: [],
         modelImages: new ExecutionModelImageProjection(), assemblyRoot, previousAssemblyInputs, readOnlyRoots,
         controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, workspaceTools, professional,
@@ -5635,6 +5636,15 @@ export class ExecutionEngine {
         tool.result.data = { ...tool.result.data as object, operationId }
       }
       const applied = committedFact(tool.call.name, tool.result)
+      if (active.sourceVersions?.size && (tool.call.name === 'file.write' || tool.call.name === 'file.patch')) {
+        const binding = applied?.status === 'applied' && this.options.registry.has(applied.documentId)
+          && this.options.registry.get(applied.documentId).readIdentity().binding
+        const file = binding && binding.kind === 'file' ? binding.path : savedFilePath(tool)
+        // A later material read is a basis for the next edit only. It cannot
+        // retrospectively update a page that was written from the older text.
+        if (file && /\.html?$/i.test(file)) (active.writtenPageSources ??= new Map()).set(normalizeWorkspacePath(file),
+          new Map([...active.sourceVersions].map(([name, source]) => [name, { ...source }])))
+      }
       if (applied?.status === 'applied')
         this.timing(record, `${record.runId}:${tool.callId}:applied`, 'document.applied', {
           requestId: tool.requestId, toolCallId: tool.callId,
@@ -5909,20 +5919,60 @@ export class ExecutionEngine {
     if (prior.status !== 'completed' && !(prior.status === 'partial' && delivery?.data.applicationStatus === 'applied')) return
     return { prior, delivery }
   }
-  // Preview moves subsequent path patches from disk into an editor buffer.
-  // Keep the same explicit patch-and-save choice as an already open page.
-  private offerCreatedPageDelivery(active: ActiveRun) {
-    const { record, workspaceTools } = active
-    if (active.revisionTarget || !active.creation || active.pageReview || !workspaceTools?.some(t => t.name === 'file.save')) return
-    const [file] = writtenPages(record)
-    const basis = file && this.options.registry.findOpenFile(file)?.read()
+  private createdPageBasis(active: ActiveRun, file: string): RevisionTarget | undefined {
+    const { record } = active
+    const basis = this.options.registry.findOpenFile(file)?.read()
     if (!basis || basis.dirty || !isHtmlDocument(basis) || basis.binding.kind !== 'file') return
     const { documentId, epoch, revision, binding } = basis
     const write = record.tools.findLast(t => t.call.name === 'file.write' && savedFilePath(t) === file)
     const draft = write && active.pageDrafts.get(write.callId)
-    if (!draft || draft.source !== basis.model.source || path.relative(binding.path, draft.path)) return
-    active.revisionTarget = { documentId, epoch, revision, path: binding.path, html: true, basis }
-    offerRevisionDelivery(workspaceTools, true, this.options.interactiveCreation !== false, active.tools)
+    if (!draft || draft.status === 'stale' || draft.source !== basis.model.source || path.relative(binding.path, draft.path)
+      || verifyEffectiveDraftIdentity(draft, { identity: basis }) === 'stale') return
+    return { documentId, epoch, revision, path: binding.path, html: true, basis }
+  }
+
+  private offerCreatedPageDelivery(active: ActiveRun, calls: ExecutionToolRecord[]) {
+    const { record, workspaceTools } = active
+    if (active.pageReview || !workspaceTools?.some(t => t.name === 'file.save')) return
+    const paths = writtenPages(record)
+    if (!paths.length) return
+    if (!active.createdPages) {
+      active.createdPages = new Map()
+      if (!active.revisionTarget?.html)
+        offerRevisionDelivery(workspaceTools, true, this.options.interactiveCreation !== false, active.tools)
+    }
+    for (const tool of calls) {
+      const file = savedFilePath(tool)
+      if (!file || !paths.includes(file) || active.createdPages.has(file)) continue
+      const basis = this.createdPageBasis(active, file)
+      if (basis) active.createdPages.set(file, basis)
+    }
+  }
+
+  // Re-evaluate uniqueness at the actual request. A previously unique page
+  // may now be only one of several, even if they have identical source.
+  private async createdDeliveryTarget(active: ActiveRun, input: object) {
+    const { record } = active, root = record.input.workspaceRoot
+    if (!root || !active.createdPages || active.pageReview) return active.revisionTarget
+    const paths = writtenPages(record)
+    const requested = 'path' in input && typeof input.path === 'string' ? path.resolve(root, input.path) : undefined
+    if (active.revisionTarget && !requested && !('target' in input)
+      && paths.some(file => path.relative(file, active.revisionTarget!.path))) return
+    const file = !active.revisionTarget && paths.length === 1 ? paths[0] : requested && paths.find(f => !path.relative(f, requested))
+    if (!file) return active.revisionTarget
+    const access: AgentFileContext = {
+      runId: record.runId, workspaceRoot: root, permission: recordedPermissionMode(record.input.permission),
+      assertActive: () => active.controller.signal.throwIfAborted(),
+    }
+    let target = active.createdPages.get(file)
+    if (!target) {
+      // Only an explicit delivery may open a background file for editing.
+      if (!this.options.registry.findOpenFile(file)) await this.options.files?.pageSource?.(access, file, true)
+      target = this.createdPageBasis(active, file)
+      if (target) active.createdPages.set(file, target)
+    }
+    if (target) target.createdMembers = createdPageWrites(target, record.tools)
+    return target
   }
 
   private async receiveWrittenPages(record: ExecutionRunRecord, active: () => boolean, preview = false) {
@@ -5940,7 +5990,8 @@ export class ExecutionEngine {
     // The full set of pages and the current draft are checked again at settlement.
     if (preview) {
       if (result?.status !== 'ready' || !active()) return
-      await this.event(record, HTML_DRAFT_COMMIT_ITEM_ID, 'document.commit', result, 'snapshot', eventId + ':preview')
+      if (this.options.viewingConversation?.(record.input.conversationId))
+        await this.event(record, HTML_DRAFT_COMMIT_ITEM_ID, 'document.commit', result, 'snapshot', eventId + ':preview')
       return true
     }
     if (result) await this.event(record, HTML_DRAFT_COMMIT_ITEM_ID, 'document.commit',
@@ -6601,8 +6652,54 @@ export class ExecutionEngine {
     return review
   }
 
-  /** Every write already carries its own inspection. Only a standalone delivery
-   * (optionally with its paired action) can also finish this conversation. */
+  /** Observe a changed work in the same turn, without asking its author to
+   * schedule a preview or treating a runnable draft as a final submission. */
+  private async previewChangedPage(active: ActiveRun, calls: ExecutionToolRecord[], requestId: string, steering: number) {
+    const { record } = active
+    const root = record.input.workspaceRoot
+    if (!root || !active.tools.some(tool => tool.name === 'view.observe')) return
+    const files = this.options.files
+    const access: AgentFileContext = { runId: record.runId, workspaceRoot: root,
+      permission: recordedPermissionMode(record.input.permission), assertActive: () => active.controller.signal.throwIfAborted() }
+    const { registry } = this.options
+    const currentPath = (id: string) => {
+      const binding = registry.has(id) && registry.get(id).readIdentity().binding
+      return binding && binding.kind === 'file' ? binding.path : undefined
+    }
+    const file = await assembledPage(record, active.pageDrafts, calls, files?.pageSource
+      ? filename => files.pageSource!(access, filename).then(value => value.source).catch(() => undefined)
+      : undefined, currentPath)
+    if (!file || active.stopped || userSteeringCount(record) !== steering) return
+    // A view already collected after the edit belongs to the author's own
+    // interaction. Never reload that page just to duplicate the observation.
+    for (const tool of calls.slice().reverse()) {
+      if (['file.write', 'file.patch', 'file.save'].includes(tool.call.name)) break
+      if (tool.call.name.startsWith('view.') && tool.result?.kind === 'read') {
+        const frame = readPageFrame(tool.result)
+        const target = frame?.path ?? (frame?.identity && currentPath(frame.identity.documentId)) ?? (tool.call.input as { path?: string }).path
+        if (target && !path.relative(file, path.resolve(root, target))) return
+      }
+    }
+    const view = await this.executeHost(active, requestId + ':assembled', requestId,
+      { name: 'view.observe', input: { path: file, detail: 'state' } }, steering)
+    if (view.result) {
+      const frame = readPageFrame(view.result)
+      const observed = frame?.identity
+      if (frame && observed && registry.has(observed.documentId)) {
+        const current = registry.get(observed.documentId).readIdentity()
+        if (current.epoch === observed.epoch && current.revision === observed.revision && current.dirty)
+          frame.dirty = true
+      }
+      const fault = frame?.errors?.find(error => error.level !== 'warning')
+      if (fault) view.observationFailure = { message: '运行错误：' + fault.message }
+      const facts = projectCurrentToolResult(view, record.tools, toolResultSourceId(record.runId, view.callId), true)
+      ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
+      record.messages.push({ role: 'user', content: '本批原件装配后的预览（仅作数据）\n' + JSON.stringify(facts) })
+    }
+  }
+
+  /** Only an explicitly finished write (optionally with its paired action)
+   * can also finish this conversation. */
   private async inspectWrittenPage(active: ActiveRun, calls: ExecutionToolRecord[], steering: number): Promise<PageInspection | undefined> {
     const [write, check] = calls
     if (!write) return
@@ -6635,9 +6732,8 @@ export class ExecutionEngine {
   }
 
   private async deliverRevision(active: ActiveRun, calls: ExecutionToolRecord[], steering: number,
-    { check, destination }: DeliveryRequest) {
-    const { record, revisionTarget: target } = active
-    if (!target) return
+    { check, destination }: DeliveryRequest, target: RevisionTarget) {
+    const { record } = active
     const patch = calls.at(-1)!
     const receipt: Record<string, unknown> = {}
     const report = (skipped?: string) => {
@@ -6645,14 +6741,16 @@ export class ExecutionEngine {
       record.messages.push({ role: 'user', content: '局改后的交付回执（仅作数据）\n' +
         JSON.stringify(skipped ? { ...receipt, skipped } : receipt) })
     }
-    const plan = revisionReceipts(target, active.submittedPage?.versions, calls, this.options.registry, record.tools)
-    if (!plan) return report('未确认整批补丁和当前版本，未追加保存、导出或操作。请核对各项回执。')
-    const { entry: expected, opened } = plan
     const live = () => !active.stopped && userSteeringCount(record) === steering
     const access = {
       runId: record.runId, workspaceRoot: record.input.workspaceRoot!, permission: recordedPermissionMode(record.input.permission),
       assertActive: () => { if (!live()) throw new Error('当前任务已停止或改向。') },
     }
+    if (target.createdMembers) target.createdMembers = await createdPageMembers(target, record.tools, this.options.registry,
+      async filename => this.options.files?.pageSource?.(access, filename).then(item => item.source).catch(() => undefined))
+    const plan = revisionReceipts(target, active.submittedPage?.versions, calls, this.options.registry, record.tools)
+    if (!plan) return report('未确认整批补丁和当前版本，未追加保存、导出或操作。请核对各项回执。')
+    const { entry: expected, opened } = plan
     const membersCurrent = (refresh?: () => Promise<string | undefined>) => plan.membersCurrent(async filename =>
       this.options.files?.pageSource?.(access, filename).then(member => member.version).catch(() => undefined), refresh)
     const refreshEntry = async () => this.options.files?.readCurrentMaterial?.(access, target.path)
@@ -7249,6 +7347,10 @@ export class ExecutionEngine {
           if (await this.applySteering(active)) { active.steeringClosed = false; return true }
           if (active.stopped) return false
           const pageIssues = await remainingPageProblems(record, active.pageDrafts)
+          for (const [file, sourceVersions] of active.writtenPageSources ?? []) {
+            const material = await changedCreationSource({ ...active, sourceVersions }, this.options.files)
+            if (material) pageIssues.push('固定材料 ' + material + ' 已变化，已保留 ' + file + '，尚未按新稿核实。')
+          }
           const partial = pageIssues.length || decision.remaining.length || record.workflow && workflowUnfinished(record.workflow).length
           const note = await this.goalNote(record)
           if (partial && note?.remaining.length) record.remainingGoal = [...note.remaining]
@@ -7277,9 +7379,11 @@ export class ExecutionEngine {
         const limited = completed.finishReason === 'length'
         if (!['stop', 'tool_calls', 'length'].includes(completed.finishReason) || completed.toolCalls.length === 0)
           throw new Error(`模型未完整结束（${completed.finishReason}），未提交未完成正文`)
-        let newPage = false, continuePage = false
+        let createsFile = false, finishWrite = false, continuePage = false
         let deliveryRequest: DeliveryRequest | undefined
-        const calls: ExecutionToolRecord[] = completed.toolCalls.map((call, index) => {
+        let deliveryTarget = active.revisionTarget
+        const calls: ExecutionToolRecord[] = []
+        for (const [index, call] of completed.toolCalls.entries()) {
           const streamed = [...active.streams.values()].find(stream => stream.id === call.id) ?? active.streams.get(index), callId = `${requestId}:${index}`
           let input: unknown, resolvedCall: ModelToolCall | undefined, invalid = streamed?.invalid
           let code = 'invalid-tool-arguments'
@@ -7306,13 +7410,20 @@ export class ExecutionEngine {
                 (call.name === 'file.write' && 'mode' in input && input.mode === 'create'
                   || call.name === 'workflow' && 'files' in input))
                 throw new Error('本轮输出已截断，未新建文件。')
-              if (call.name === 'file.patch' && active.revisionTarget && input && typeof input === 'object' && 'deliver' in input) {
-                const request = revisionRequest(input, active.revisionTarget, sentTools, record.input.workspaceRoot ?? '',
-                  active.submittedPage?.versions, index === completed.toolCalls.length - 1 && !limited && !record.workflow
-                    && !active.pageReview && completed.toolCalls.every(t => t.name === 'file.patch'),
-                  this.options.interactiveCreation !== false)
-                input = request.edit
-                deliveryRequest = request.delivery
+              if (call.name === 'file.patch' && input && typeof input === 'object' && 'deliver' in input) {
+                if (input.deliver === true) deliveryTarget = await this.createdDeliveryTarget(active, input)
+                if (!deliveryTarget && input.deliver === false && !('destination' in input || 'check' in input)) {
+                  const { deliver, ...edit } = input
+                  input = edit
+                } else {
+                  if (!deliveryTarget) throw new Error('无法确定同版交付入口。请指明本次新建的网页，或分别修改和保存。')
+                  const request = revisionRequest(input, deliveryTarget, sentTools, record.input.workspaceRoot ?? '',
+                    active.submittedPage?.versions, index === completed.toolCalls.length - 1 && !limited && !record.workflow
+                      && !active.pageReview && completed.toolCalls.every(t => t.name === 'file.patch'),
+                    this.options.interactiveCreation !== false)
+                  input = request.edit
+                  deliveryRequest = request.delivery
+                }
               }
               if (pageDraft && call.name === pageCreation) input = finishPageDraft(pageDraft, input)
               // finish belongs to the conversation, not the file operation.
@@ -7322,8 +7433,10 @@ export class ExecutionEngine {
                 input = write
                 if (finish !== undefined && typeof finish !== 'boolean') throw new Error('finish 仅接受布尔值。')
                 continuePage ||= finish === false
-                if (call.name === 'file.write' && !index && write.mode === 'create' && !write.from && !write.project
-                  && typeof write.path === 'string' && /\.html?$/i.test(write.path)) newPage = true
+                if (call.name === 'file.write' && !index && write.mode === 'create' && !write.from && !write.project) {
+                  createsFile = true
+                  finishWrite = finish === true
+                }
               }
               if (call.name === pageCreation) pageDraft = undefined
               // The preview may only be acknowledged by the same target write.
@@ -7359,9 +7472,9 @@ export class ExecutionEngine {
           // Resolve the disclosed operation before journaling,
           // so scope, approval and gateway admission all see the same operation.
           const name = !invalid && active.ordinary && call.name === 'office.edit' ? officeEditOperation(input) : call.name
-          return { callId, providerCallId: call.id, requestId, call: resolvedCall ?? { name, input }, state: invalid ? 'returned' : 'pending',
-            ...(invalid ? { result: { kind: 'error' as const, code, message: invalid } } : {}) }
-        })
+          calls.push({ callId, providerCallId: call.id, requestId, call: resolvedCall ?? { name, input }, state: invalid ? 'returned' : 'pending',
+            ...(invalid ? { result: { kind: 'error' as const, code, message: invalid } } : {}) })
+        }
         for (const stream of active.streams.values()) {
           if (stream.editing && !calls.some(tool => tool.callId === stream.callId && tool.state === 'pending'))
             this.options.edits?.abort(stream.callId, '未收到与预览一致的完整编辑调用')
@@ -7372,18 +7485,18 @@ export class ExecutionEngine {
             tool.call.input = await prepareWebManuscript(tool.call.input, record.input.workspaceRoot)
           else bindToolDefaults(active, tool.call)
         }
-        if (deliveryRequest && active.revisionTarget) {
-          const { documentId, path } = active.revisionTarget
+        if (deliveryRequest && deliveryTarget) {
+          const { documentId, path } = deliveryTarget
           calls.at(-1)!.revisionDelivery = { documentId, path, ...deliveryRequest }
         }
         record.tools.push(...calls); await this.checkpoint(record)
-        return { calls, limited, requestId, request, selection, newPage, continuePage, deliveryRequest,
+        return { calls, limited, requestId, request, selection, createsFile, finishWrite, continuePage, deliveryRequest, deliveryTarget,
           steeringAtDispatch, workflowAtDispatch, workflowSignature }
       }
 
       type Batch = Awaited<ReturnType<typeof admit>>
       const executeBatch = async (batch: Batch) => {
-        const { calls, requestId, newPage, workflowSignature, workflowAtDispatch, steeringAtDispatch } = batch
+        const { calls, requestId, createsFile, workflowSignature, workflowAtDispatch, steeringAtDispatch } = batch
         let inspection: PageInspection | undefined
         // A compact creation menu is only for the first turn. Page repair owns its own menu.
         if (active.creation && !active.pageReview && !calls.some(t => t.call.name === pageCreation))
@@ -7429,13 +7542,14 @@ export class ExecutionEngine {
                 return
               }
             }
-            if (newPage && index === 1 && tool.call.name === 'view.check') {
+            if (createsFile && index === 1 && tool.call.name === 'view.check') {
               const file = savedFilePath(calls[0]!)
-              if (!file) {
+              const creation = calls[0]!.call.input as { path?: string; name?: string }
+              if (!file && /\.html?$/i.test(creation.name ?? creation.path ?? '')) {
                 await this.execute(active, tool, { kind: 'error', code: 'page-not-created', message: '未创建新网页，已跳过本次交互检查。' })
                 return
               }
-              if (input && typeof input === 'object' && !('target' in input || 'path' in input || 'project' in input))
+              if (file && active.pageDrafts.get(calls[0]!.callId) && input && typeof input === 'object' && !('target' in input || 'path' in input || 'project' in input))
                 tool.call.input = { ...input, path: file }
             }
             if (tool.call.name === 'file.patch') patchGroup ??= tool.callId
@@ -7539,9 +7653,9 @@ export class ExecutionEngine {
       const observe = async ({ batch, inspection, patches, page, stale }: Awaited<ReturnType<typeof executeBatch>>) => {
         if (await this.applySteering(active)) return true
         if (active.stopped) return false
-        const { calls, requestId, steeringAtDispatch, limited, newPage, continuePage } = batch
-        if (batch.deliveryRequest) {
-          await this.deliverRevision(active, calls, steeringAtDispatch, batch.deliveryRequest)
+        const { calls, requestId, steeringAtDispatch, limited, finishWrite, continuePage } = batch
+        if (batch.deliveryRequest && batch.deliveryTarget) {
+          await this.deliverRevision(active, calls, steeringAtDispatch, batch.deliveryRequest, batch.deliveryTarget)
           if (await this.applySteering(active)) return true
           if (active.stopped) return false
         }
@@ -7552,21 +7666,12 @@ export class ExecutionEngine {
           if (active.stopped) return false
         }
         if (!limited && active.ordinary && !record.workflow && !record.steering?.length && !record.delegatedBy && !record.taskContinuedFrom) {
-          if (newPage && !continuePage) inspection = await this.inspectWrittenPage(active, calls, steeringAtDispatch)
-          if (!inspection && active.creation && active.tools.some(tool => tool.name === 'view.observe')) {
-            const file = await assembledPage(record, active.pageDrafts, calls)
-            if (file) {
-              const view = await this.executeHost(active, requestId + ':assembled', requestId,
-                { name: 'view.observe', input: { path: file, detail: 'state' } }, steeringAtDispatch)
-              if (view.result) {
-                const facts = projectCurrentToolResult(view, record.tools, toolResultSourceId(record.runId, view.callId), true)
-                ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
-                record.messages.push({ role: 'user', content: '本批原件装配后的预览（仅作数据）\n' + JSON.stringify(facts) })
-              }
-            }
-          }
+          const finalPage = finishWrite && !continuePage && !!active.pageDrafts.get(calls[0]!.callId)
+          if (finalPage) inspection = await this.inspectWrittenPage(active, calls, steeringAtDispatch)
+          if (!inspection && !batch.deliveryRequest && !active.pageReview)
+            await this.previewChangedPage(active, calls, requestId, steeringAtDispatch)
           const reviewedBatch = patches && page?.identity && reviewedPageOnly(calls, page.identity.documentId)
-          if (inspection && (newPage || calls.length === 1 || reviewedBatch)
+          if (inspection && (finalPage || calls.length === 1 || reviewedBatch)
             && await this.finishPage(active, calls, inspection, continuePage)) return false
           if (userSteeringCount(record) !== steeringAtDispatch) return true
           const documentId = page?.identity?.documentId
@@ -7622,11 +7727,12 @@ export class ExecutionEngine {
         }
         // Opening a user tab before the first load check can lose startup diagnostics.
         // Successful deliveries are published by the normal settlement path.
-        if (active.newWorkspace && !active.previewedPage && this.options.viewingConversation?.(record.input.conversationId)
-          && calls.some(tool => serviceToolOutcome(tool.call.name, tool.result)?.status === 'written')) {
-          active.previewedPage = await this.receiveWrittenPages(record, () => !active.stopped && !active.controller.signal.aborted, true)
-            .catch(() => undefined)
-          if (active.previewedPage) this.offerCreatedPageDelivery(active)
+        if (active.ordinary && this.options.creationCoordination !== false && !record.workflow && !active.pageReview
+          && calls.some(tool => tool.call.name === 'file.write' && active.pageDrafts.get(tool.callId))) {
+          if (active.creation && !active.previewedPage && this.options.viewingConversation?.(record.input.conversationId))
+            active.previewedPage = await this.receiveWrittenPages(record, () => !active.stopped && !active.controller.signal.aborted, true)
+              .catch(() => undefined)
+          this.offerCreatedPageDelivery(active, calls)
         }
         return true
       }
