@@ -1,6 +1,6 @@
 # 果铃工作台长程开发计划 · 以可发布为目标
 
-2026-12-27 的[长程委托](#start)已结束，保留[成品验收与对照](benchmarks/interactive-longrun-1227.md)，未对外发布。**复核后，复杂首创只能确认局部预编排。** 本页同步修订第一层通过条件。下次获准开发从[第一层断点](INTERACTIVE_CREATION_PLAN.md#prearranged)接续，旧排期、检查点与启动词不触发开工或发行。
+2026-12-27 的[长程委托](#start)已结束，保留[成品验收与对照](benchmarks/interactive-longrun-1227.md)，未对外发布。**复核后，复杂首创只能确认局部预编排。** 下次获准开发从[联审后的任务包](INTERACTIVE_CREATION_PLAN.md#work)接续，旧排期、检查点与启动词不触发开工或发行。
 
 [开发原则](../../DEVELOPMENT.md) · [当前现场](CURRENT_STATUS.md#接手现场) · [产品承诺](ai-native/README.md#product-outcomes) · [核心用户动作](INTERACTIVE_CREATION_PLAN.md#usable) · [操作与恢复](WORKING_PROTOCOL.md)
 
@@ -52,7 +52,7 @@
 4. 保存与交付。标准原件和 GLX 作者工程按既有承诺保存、冷开、继续编辑与再导出，交付件对应同一有效修订。
 5. 执行可靠性。停止、中断和恢复事实明确，已完成部分可用，未知请求不重放。优先处理阻止用户完成任务的传输与等待故障。
 
-**本层通过**　以上核心动作通过实操，并通过[通用预编排独立验收](INTERACTIVE_CREATION_PLAN.md#independent)。测试侧移除领域包、临时建图和通用 Agent 兜底。多文件作品在作者决定后无需模型逐步指挥既定操作，软件也不猜测创作意图或完成时机。只关交互包、只看成品能用或仅有单页通过都不足以过层。
+**本层通过**　按[第一层 A 至 D](INTERACTIVE_CREATION_PLAN.md#work)修复并验明以上核心动作。以[独立实操](INTERACTIVE_CREATION_PLAN.md#independent)确认软件可自行办完作者已选择的操作，普通写稿仍能继续，交付状态有实际依据。只关交互包、只看成品能用或仅有单页通过都不足以过层。
 
 ### 第二层　领域包
 

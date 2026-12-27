@@ -4,7 +4,9 @@
 
 ## 接手现场
 
-**复杂首创只确认局部预编排，第一层独立性尚未通过验收。** 多文件装配后软件自动读取页面状态，后续实操与交付仍主要由作者逐项组织。已收敛[职责与独立验收](INTERACTIVE_CREATION_PLAN.md#prearranged)，尚未实施。开发保持暂停。
+**复杂首创只确认局部预编排，第一层独立性尚未通过验收。** 以桌面体验专项合并版 `f2667ddc7` 为基线，[Antigravity 与 Codex 联审](INTERACTIVE_CREATION_PLAN.md#joint-review)通过了[方案及任务包](INTERACTIVE_CREATION_PLAN.md#work)。尚未实施或重新打包，开发保持暂停。
+
+已复现[普通导出结算随聊天措辞变化](INTERACTIVE_CREATION_PLAN.md#baseline)。多文件装配只在部分批次自动取状态，后续实操与交付仍主要由作者组织。沿用[第 13 版专项实操](benchmarks/ux-release-1227.md)中未受影响的证据，固定回复不能代替真实创作验证。
 
 [Windows x64 本地候选 2](file:///D:/果铃工作台/output/longrun-1227/candidate-2/guoling-workbench-portable-0.0.1.exe)保留已验证的用户动作，尚未对外发布。版本 0.0.1，产品源 `a6a4a3271be0`。普通材料首创、未存稿接力、冷开再改、GLX 接手与独立离线交付均有[逐层实操和当时的发布判断](benchmarks/interactive-longrun-1227.md)。含外置媒体的 GLX 网页请带完整媒体目录或交付 ZIP。未测实体手机。
 

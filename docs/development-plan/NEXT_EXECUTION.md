@@ -5,7 +5,9 @@
 <a id="active-frontier"></a>
 ## 现在先做什么
 
-**目前只收敛方案，开发暂停。** 下次获准继续此目标时，从[第一层的三个断点](INTERACTIVE_CREATION_PLAN.md#prearranged)开始。先让普通入口的多文件接稿、运行和明确交付摆脱对调用顺序的依赖。按[独立验收](INTERACTIVE_CREATION_PLAN.md#independent)证实作者不必逐步指挥、软件不替作者猜意图，再进入领域包。已验证的单页和用户手改能力要保留。
+**[Antigravity 联审](INTERACTIVE_CREATION_PLAN.md#joint-review)已通过，产品开发暂停。** 获准后按[任务包](INTERACTIVE_CREATION_PLAN.md#work)接手。第一层并行处理 [A 导出与另存结算](INTERACTIVE_CREATION_PLAN.md#package-a)、[B 多文件接稿与预览](INTERACTIVE_CREATION_PLAN.md#package-b)、[C 普通会话与交件](INTERACTIVE_CREATION_PLAN.md#package-c)。C 统一集成执行器，[D 独立实操](INTERACTIVE_CREATION_PLAN.md#independent)从可运行稿开始，核心动作过关再进领域包。
+
+落地前核对[普通写入的默认行为取舍](INTERACTIVE_CREATION_PLAN.md#prearranged)。无结束信号时允许作者继续，未明确收尾的单页可能多一轮正常回复。保留现有显式结束和续作能力。方案评审不授权改动产品、重发旧请求或发行。
 
 2026-12-27 [桌面体验专项](benchmarks/ux-release-1227.md)已并入主线。保留[第 13 版试用入口](file:///D:/果铃工作台/output/ux-release-1227/启动果铃工作台.cmd)和[操作图解](file:///D:/果铃工作台/output/ux-release-1227/试用图解.html)。此次合并不启动其他开发或发行。
 
