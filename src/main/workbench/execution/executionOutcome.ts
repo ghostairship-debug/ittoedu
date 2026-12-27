@@ -652,6 +652,15 @@ function currentFileSave(record: SettledExecutionRun, request: SettledExecutionT
   return fact
 }
 
+export function rejectedExport(request: ExecutionToolRecord) {
+  if ((request.call.name !== 'document.export' && request.call.name !== 'task.delivery')
+    || request.result?.kind !== 'error' || request.result.code !== 'delivery-rejected') return
+  const rejected = request.result.data as ExportReceipt | undefined
+  if (rejected?.status !== 'rejected' || !rejected.format) return
+  const destination = deliveryInput(request)?.destination
+  return { destination: typeof destination === 'string' ? destination : undefined, reason: request.result.message }
+}
+
 export function rejectedSaveAs(request: ExecutionToolRecord) {
   if (request.origin === 'host' || request.call.name !== 'file.save' || request.result?.kind !== 'error'
     || request.result.code !== 'delivery-rejected') return
@@ -917,8 +926,11 @@ function deliveryCompletionIssues(record:ExecutionRunRecord):ExecutionCompletion
     if (actual && currentDocumentExport(record, actual)) continue
     if (directHtmlReplacement(record, tool)) continue
     const output = destination ? format + ' ' + destination : format
+    const refusal = !actual && rejectedExport(tool)
+    const message = refusal ? (destination ? '未导出“' + destination + '”。' : '未导出文件。') + refusal.reason
+      : output + ' 尚未确认真实写入目标路径并匹配当前文档版本'
     issues.push({name:'task.delivery',status:'unverified',...(documentId?{documentId}:{}),
-      callId:tool.callId,receiptCallId:tool.callId,requestId:tool.requestId,message:output+' 尚未确认真实写入目标路径并匹配当前文档版本'})
+      callId:tool.callId,receiptCallId:tool.callId,requestId:tool.requestId,message})
   }
   return issues
 }

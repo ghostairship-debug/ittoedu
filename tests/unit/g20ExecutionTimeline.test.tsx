@@ -257,6 +257,21 @@ it('keeps each history event readable while shortening only identical, adjacent 
   expect(screen.queryByText(/正文同事件/)).toBeNull()
 })
 
+it('shows the next step for a refused export without opening a tool and keeps previous successful receipts out of error details', () => {
+  const message = '已保留原文件。请用新文件名导出。'
+  const items = [
+    item(0, 'tool', { toolName: 'document.export', status: 'written', error: '导出文件已写入' }),
+    item(1, 'tool', { toolName: 'document.export', status: 'failed', label: '导出 家长版.html', error: message }),
+    item(2, 'run.end', { status: 'partial' }),
+  ]
+  render(<ExecutionTimeline projection={{ conversationId: 'export', cursor: 3, items }} />)
+  expect(screen.getByText(message)).toBeVisible()
+  const group = expand(screen.getByText('1 次工具调用').closest('article')!)
+  const success = expand(within(group).getByRole('article', { name: '工具执行' }))
+  expect(success).toHaveTextContent('导出文件已写入')
+  expect(success).not.toHaveTextContent('错误详情')
+})
+
 it('surfaces the current edit once and separates later unsaved changes from the earlier file receipt', () => {
   const locate = vi.fn(), open = vi.fn(), name = '清晨观察.html'
   const tab = { kind: 'document' as const, id: 'a', documentId: 'a', path: 'D:/作品/' + name, name, dirty: true, lesson: null }

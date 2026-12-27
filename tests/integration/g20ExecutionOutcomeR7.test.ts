@@ -554,6 +554,20 @@ it('recognizes the requested copy saved by its own document only at the confirme
   record.currentDocuments.source.revision++
   expect(executionCompletionIssues(record)).toContainEqual(missing)
 })
+it('names the refused export and its next step without implying that an unknown result is a refusal', () => {
+  const destination = '家长版.html', message = '已保留原文件。请用新文件名导出。'
+  const input = { format: 'html-offline', destination }
+  const attempt = tool('document.export', input, {
+    kind: 'error', code: 'delivery-rejected', message, data: { status: 'rejected', reason: message, format: input.format,
+      documentId: 'source', epoch: 'author', currentRevision: 0, warnings: [] },
+  }, 1)
+  const partial = { ...run(attempt), status: 'partial' as const }
+  expect(runEndSummary(partial)).toContain('未导出“家长版.html”。已保留原文件。请用新文件名导出')
+  expect(executionCompletionIssues(partial)).toContainEqual(expect.objectContaining({ name: 'task.delivery', status: 'unverified' }))
+  const ambiguous = { ...partial, tools: [{ ...attempt, result: error('delivery-outcome-unknown') }] }
+  expect(runEndSummary(ambiguous)).not.toContain('未导出')
+})
+
 it('settles a repeated rejected Save As only after saving the current alternate export in place', () => {
   const occupied = 'old/index.html', alternate = 'new/index.html'
   const source = { documentId: 'source', epoch: 'author', format: 'html-offline', currentRevision: 0, warnings: [] }

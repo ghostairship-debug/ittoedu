@@ -348,6 +348,8 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, draftSubtitle, c
   const savedFile = isSavedFile(item)
   const editConflict = item.type === 'tool' && item.source === 'builtin' && facts.application === 'conflict'
     && (item.data.toolName === 'text.replace' || item.data.toolName === 'project.apply')
+  const exportFailure = item.type === 'tool' && item.source === 'builtin' && item.data.toolName === 'document.export'
+    && item.data.status === 'failed' && !userDenied
   const body = <>
     {nativeImage && imageResults?.readChoice && <WorkspaceImageThumbnail source={nativeImage} read={imageResults.readChoice} alt="原生 Agent 返回图片" />}
     {item.type === 'image' && item.data.jobId && imageResults && workspaceId && conversationId
@@ -375,10 +377,12 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, draftSubtitle, c
       if (nativeImage && field === 'output') return null
       const text = item.data[field], ref = item.data[`${field}Ref`]
       if (text === undefined && !ref) return null
-      const draftNote = field === 'error' && item.data.status === 'draft-applied'
-      if (draftNote && text && !ref && readBody && 'body' in item
+      // Older service receipts also copied their successful status message into error.
+      const receiptNote = field === 'error' && item.source === 'builtin'
+        && ['draft-applied', 'written', 'saved', 'generated', 'applied-with-diagnostics'].includes(item.data.status ?? '')
+      if (receiptNote && text && !ref && readBody && 'body' in item
         && item.body.parts.some(part => part.kind === 'text' && part.text === text)) return null
-      const label = draftNote ? '修改说明' : detailLabels[field]
+      const label = receiptNote ? item.data.status === 'draft-applied' ? '修改说明' : '执行说明' : detailLabels[field]
       return <section className="execution-timeline__detail" key={field} aria-label={label}><h4>{label} <small>敏感值已隐藏</small></h4>
         {ref ? <BlobContent key={ref.id} content={{ kind: 'blob', ref }} readBlob={readBlob} /> : <TextContent text={text!} />}
       </section>
@@ -395,7 +399,7 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, draftSubtitle, c
       {fragment && <header><strong>回复中断，以下是已收到的片段</strong></header>}
       {heading !== titles.text && <header><strong>{heading}</strong></header>}{source && <small>{source}</small>}{body}
       <MessageTime time={item.firstTime ?? item.time} /></>}
-    {editConflict && !expanded && <div role="status">
+    {(editConflict || exportFailure) && !expanded && <div role="status">
       {item.data.error ? <TextContent text={item.data.error} />
         : <ItemContent item={item} readBlob={readBlob} readBody={readBody} snapshotVersion={snapshotVersion} />}
     </div>}

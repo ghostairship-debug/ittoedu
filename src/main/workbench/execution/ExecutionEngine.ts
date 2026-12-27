@@ -45,7 +45,7 @@ import { effectiveModelProtocol } from '../../../shared/workbench/modelRouting'
 import { captureMainTiming, ExecutionEventStore, type ExecutionTimingMark, type ExecutionTimingStage } from './ExecutionEventStore'
 import { conflictsWithUnresolvedEffects, type UnresolvedEffect } from './executionEffectScope'
 import { committed, delegationJobProducer, fileCreated, fileOpened, persistedToolWork, executionCompletionIssues, executionExitDecision, executionFinalReply, textDeliveryBody, runningExecutionJobs, unresolvedToolFailures, runEndSummary, serviceToolOutcome, toolFailed,
-  currentSourceDiagnostics, verifiableContentDiagnostics, rejectedSaveAs, savedSelection, trustedRunDocumentIds, writtenCompanion, workflowHandoffGoals, type SettledExecutionTool, type SettledExecutionRun } from './executionOutcome'
+  currentSourceDiagnostics, verifiableContentDiagnostics, rejectedExport, rejectedSaveAs, savedSelection, trustedRunDocumentIds, writtenCompanion, workflowHandoffGoals, type SettledExecutionTool, type SettledExecutionRun } from './executionOutcome'
 export { trustedRunDocumentIds } from './executionOutcome'
 import { applicationEventFacts, committedFact, contentApplyFact, currentSave, knownApplication, reconciledToolResult, saveFact } from './executionToolFacts'
 import { ExecutionRunStore } from './ExecutionRunStore'
@@ -5739,18 +5739,19 @@ export class ExecutionEngine {
         await this.registerHtmlSave(active, tool, current)
     }
     const formalExport = exportFact(tool.call.name, tool.result)
+    const exportRefusal = rejectedExport(tool)
     // The journal retains the host child identity; the UI consumes the normal
     // Save/Export presentation and its existing saved-file action.
     const visibleToolName = tool.call.name === 'task.delivery'
-      ? formalSave ? 'file.save' : formalExport ? 'document.export' : tool.call.name : tool.call.name
+      ? formalSave ? 'file.save' : formalExport || exportRefusal ? 'document.export' : tool.call.name : tool.call.name
     const savedPath = savedFilePath(tool)
     const saved = !!formalSave || !!savedPath
     // Only a display label for the receipt. Opening still resolves the original tool result.
     const root = record.input.workspaceRoot
     const targetLabel = savedPath && root && isInsideRoot(root, savedPath)
       ? safeDetailString(path.relative(root, savedPath).replace(/\\/g, '/')) : undefined
-    const refused = rejectedSaveAs(tool)?.destination
-    const label = refused ? '另存为 ' + safeDetailString(root && isInsideRoot(root, refused)
+    const refused = exportRefusal?.destination ?? rejectedSaveAs(tool)?.destination
+    const label = refused ? (exportRefusal ? '导出 ' : '另存为 ') + safeDetailString(root && isInsideRoot(root, refused)
       ? path.relative(root, refused).replace(/\\/g, '/') : refused) : timelineToolLabel(visibleToolName)
     await this.event(record, tool.callId, 'tool', { toolName: visibleToolName, label,
       status: stoppedAtApproval ? 'not-started' : serviceOutcome?.status
@@ -5767,7 +5768,8 @@ export class ExecutionEngine {
       ...(targetLabel ? { targetLabel } : {}),
       ...(saved ? { saveStatus: formalSave && !currentSave(formalSave) && !savedSelection(tool) ? 'failed' : 'saved', ...(formalSave ? { documentId: formalSave.documentId, revision: formalSave.savedRevision } : {}), ...(typeof fileReceipt?.path === 'string'
         ? { documentName: fileReceipt.path.replace(/\\/g, '/').split('/').at(-1) } : {}) } : {}),
-      ...(!stoppedAtApproval && publicResult?.kind === 'error' ? { error: safeDetailString(publicResult.message) } : serviceOutcome ? { error: safeDetailString(serviceOutcome.message) } : {}),
+      ...(!stoppedAtApproval && publicResult?.kind === 'error' ? { error: safeDetailString(publicResult.message) }
+        : serviceOutcome && ['failed', 'unknown', 'stopped'].includes(serviceOutcome.status) ? { error: safeDetailString(serviceOutcome.message) } : {}),
       ...(visibleToolName === 'compute.run' && serviceOutcome?.status === 'pending' ? { label: '计算任务已提交', error: undefined } : {}),
       ...(jobRead(tool.call) === 'wait' && serviceOutcome?.status === 'failed' ? failedComputeDisplay(publicResult, serviceOutcome.message) : {}),
       ...applicationEventFacts(tool.call.name, tool.result) })
