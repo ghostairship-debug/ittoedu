@@ -7,7 +7,7 @@ import { officeTableTargets } from '../../shared/workbench/officeTableTargets'
 import { wordSources } from '../../shared/workbench/wordSources'
 import { workspaceOfficeLinksRequestSchema } from '../../shared/workbench/workspaceOfficeLinks'
 import { checkedOffice, wordReference, type GuolingLinkageAdapters } from './guolingLinkage'
-import { trackWorkbookReferences } from './guolingLinkageTargets'
+import { trackWorkbookReferences } from './guolingWorkbookReferences'
 import type { ProjectData } from './guolingProject'
 import { sourceIndex } from './projectPaths'
 

@@ -23,16 +23,20 @@ it('keeps the suggested reader path and output bound to the chosen GLX when anot
   const h = await programSession({ [path]: '<p>甲班</p>' })
   dialog.showSaveDialog.mockResolvedValueOnce({ canceled: true })
   expect(await deliver(h)).toBeNull()
-  expect(dialog.showSaveDialog).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ defaultPath: '原件联动.html' }))
+  expect(dialog.showSaveDialog).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ defaultPath: '原件联动 - 读者版.html' }))
   await h.save('第一课.甲班.glx')
   const destination = join(h.root, '第一课.甲班.html')
+  const previous = join(h.root, '第一课.甲班 - 读者版.html')
+  await writeFile(previous, '上次交付')
   dialog.showSaveDialog.mockImplementationOnce(async () => {
     const other = await h.host.createGlx(projectModel({ [path]: '<p>乙班</p>' }))
     await h.host.saveGlx(other.documentId, join(h.root, '乙班.glx'))
     return { canceled: false, filePath: destination }
   })
   expect(await deliver(h)).toMatchObject({ path: destination })
-  expect(dialog.showSaveDialog).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ defaultPath: destination }))
+  expect(dialog.showSaveDialog).toHaveBeenLastCalledWith(expect.anything(),
+    expect.objectContaining({ defaultPath: join(h.root, '第一课.甲班 - 读者版-2.html') }))
+  expect(await readFile(previous, 'utf8')).toBe('上次交付')
   const output = await readFile(destination, 'utf8')
   expect(output).toContain('甲班')
   expect(output).not.toContain('乙班')
@@ -69,6 +73,22 @@ it('reports the placed HTML with a broken relative image, preserves a previous o
   await expect(deliver(h)).resolves.toMatchObject({ path: retry })
   expect(await readFile(retry, 'utf8')).toContain('修订后的图表')
   expect(h.owner.read().dirty).toBe(true)
+})
+
+it('locates missing responsive image candidates relative to the HTML base, excluding same-named images elsewhere', async () => {
+  const png = await readFile('tests/fixtures/g20M17/local-media.png')
+  const srcset = '低清.png 1x, 湖畔%20高清.png?size=2 2x'
+  const h = await programSession({
+    [path]: '<img srcset="' + srcset + '">',
+    '低清.png': png, '湖畔 高清.png': png, '素材/低清.png': png,
+    '记录/图表.html': '<base href="../素材/"><img srcset="' + srcset + '">',
+    '素材/插图.html': '<picture><source srcset="' + srcset + '"><img src="低清.png"></picture>',
+  })
+  await h.project([{ op: 'block.place', block: block('chart', '记录/图表.html') },
+    { op: 'block.place', block: block('picture', '素材/插图.html') }])
+  dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: join(h.root, '湿地观察.html') })
+  await expect(deliver(h)).rejects.toMatchObject({ name: 'UserFacingError',
+    message: '找不到工程内的文件「素材/湖畔 高清.png」，请检查引用路径。\n相关原件 · 记录/图表.html\n相关原件 · 素材/插图.html' })
 })
 
 it('identifies the workbook requiring public cells even when another placed filename is its suffix', async () => {

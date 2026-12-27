@@ -1,12 +1,56 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { createRef } from 'react'
 import sharp from 'sharp'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MediaFilesService } from '../../src/main/workbench/mediaFiles/MediaFilesService'
+import { useDocumentCanvas } from '../../src/renderer/documentFiles/DocumentCanvas'
 import { MediaFileEditor, type MediaFileEditorHandle } from '../../src/renderer/documentFiles/media/MediaFileEditor'
 
 vi.mock('../../src/renderer/documentFiles/media/PdfPagePreview', () => ({ PdfPagePreview: () => null }))
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+it('keeps the previous pan for undo when a narrower crop constrains the displayed offset', () => {
+  const initialProps = { width: 800, height: 480 }
+  const { result, rerender } = renderHook((size: typeof initialProps) => useDocumentCanvas(size, true), { initialProps })
+  const original = { zoom: 2, x: 470, y: 20 }
+  act(() => result.current.restoreView(original))
+  rerender({ width: 80, height: 130 })
+  // The crop is already rendered when the editor captures the view for undo.
+  expect(result.current.view).toEqual(original)
+})
+
+it('fits only a successful file crop and restores the zoomed view on keyboard undo', async () => {
+  vi.stubGlobal('URL', class extends URL { static createObjectURL() { return 'blob:crop' }; static revokeObjectURL() {} })
+  const snapshot = { binding: { path: 'fixture.png', fileVersion: '1', bindingVersion: 1 },
+    content: { kind: 'image' as const, mimeType: 'image/png', width: 200, height: 100, editable: true, bytes: Uint8Array.of(1) } }
+  const cropped = { ...snapshot, content: { ...snapshot.content, width: 100, height: 50 } }
+  const preview = vi.fn(async () => cropped).mockRejectedValueOnce(new Error('草稿预览失败'))
+  const { container } = render(<MediaFileEditor snapshot={snapshot} port={{ preview, save: async () => cropped, reload: async () => snapshot }} />)
+  const page = container.querySelector<HTMLElement>('.media-file-editor__page')!
+  const viewport = page.parentElement!
+  const overlay = screen.getByLabelText('拖动选择编辑区域')
+  Object.assign(overlay, { setPointerCapture: vi.fn(), releasePointerCapture: vi.fn(),
+    getBoundingClientRect: () => new DOMRect(0, 0, 250, 125) })
+  const crop = async () => {
+    const button = screen.getByRole('button', { name: '框选裁剪' })
+    button.focus(); fireEvent.click(button)
+    const pointer = (type: string, x: number, y: number) => fireEvent(overlay,
+      Object.assign(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y }), { pointerId: 1 }))
+    pointer('pointerdown', 150, 80)
+    await act(async () => { pointer('pointerup', 25, 17.5) })
+  }
+  fireEvent.click(screen.getByRole('button', { name: '放大画布' }))
+  expect(page.style.width).toBe('250px')
+  await crop()
+  expect(page.style.width).toBe('250px')
+  await crop()
+  expect(viewport).toHaveFocus()
+  expect(page.style.width).toBe('100px')
+  await act(async () => { fireEvent.keyDown(viewport, { key: 'z', ctrlKey: true }) })
+  expect(page.style.width).toBe('250px')
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重做' })) })
+  expect(page.style.width).toBe('100px')
+})
 
 it.each(['hide', 'blur'])('cancels a captured crop on %s without changing earlier edits', async interruption => {
   vi.stubGlobal('URL', class extends URL { static createObjectURL() { return 'blob:crop' }; static revokeObjectURL() {} })

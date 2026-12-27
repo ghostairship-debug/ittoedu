@@ -1,9 +1,10 @@
 import { DismissibleError } from '../../ui/DismissibleError'
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { htmlPreviewBindingVersion, type HtmlDevelopmentStatus, type HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
-import { PlainTextDocumentEditor, type PlainTextDocumentEditorHandle } from '../PlainTextDocumentEditor'
+import { PlainTextDocumentEditor, type PlainTextDocumentEditorHandle, type PlainTextSourceRange } from '../PlainTextDocumentEditor'
 import { HtmlPreviewPane } from './HtmlPreviewPane'
+import type { InlineTextHistory } from '../../ui/CanvasPlainTextEditor'
 import { useHtmlDevelopmentService } from './HtmlDevelopmentService'
 import { useHtmlPortableExport } from './HtmlPortableExport'
 import { HtmlTableChart } from './HtmlTableChart'
@@ -16,6 +17,8 @@ import type { DocumentHostAPI } from '../../../shared/workbench/desktop'
 import { HtmlTextDraftRecovery } from './htmlTextDraftRecovery'
 import { ListVideo } from 'lucide-react'
 
+type EditorTarget = HtmlEditingTarget & { backward?: boolean }
+
 export interface HtmlDocumentEditorProps {
   tabId: string
   active?: boolean
@@ -26,6 +29,7 @@ export interface HtmlDocumentEditorProps {
   onRedo(): void
   onSave?(): void
   onPendingDraftChange?(dirty: boolean): void
+  onInlineHistoryChange?(history: InlineTextHistory | null): void
   onPendingScriptsChange?(names: string[]): void
   documentActions?: ReactNode
   onTargetSource?(target: HtmlSourceSelection | null): void
@@ -41,38 +45,34 @@ export interface HtmlDocumentEditorHandle extends PlainTextDocumentEditorHandle 
 }
 
 /** HTML is still one canonical text document. The preview lease is a view of its committed source. */
-export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocumentEditorProps>(function HtmlDocumentEditor({ tabId, active = true, committed, source, onDraft, onUndo, onRedo, onSave, onPendingDraftChange, onPendingScriptsChange, documentActions, onTargetSource, documents, onOpenDocument, onOpenModel }, ref) {
+export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocumentEditorProps>(function HtmlDocumentEditor({ tabId, active = true, committed, source, onDraft, onUndo, onRedo, onSave, onPendingDraftChange, onInlineHistoryChange, onPendingScriptsChange, documentActions, onTargetSource, documents, onOpenDocument, onOpenModel }, ref) {
   const committedSource = committed.model.kind === 'text' ? committed.model.source : ''
   const latestSource = useRef(source); latestSource.current = source
   const latestCommittedSource = useRef(committedSource); latestCommittedSource.current = committedSource
-  const [mode, setMode] = useState<'preview' | 'source'>('preview')
+  // A new, empty page has no preview element to type into. Once editing has
+  // begun the author owns the view, including after undo or deleting all text.
+  const [mode, setMode] = useState<'preview' | 'source'>(() =>
+    committed.binding.kind === 'untitled' && !source && !committedSource ? 'source' : 'preview')
   const [previewLease, setLease] = useState<HtmlPreviewLease | null>(null)
   // A development frame can disappear before the user clicks Save. Track
   // only modules edited on this page, not every draft in the Vite project.
-  const [modules, setModules] = useState(() => new Map<string, EditedModule>())
-  // The editor is keyed by document lifetime. Preserve only edits belonging to
-  // this lifetime when a host reuses the component for another document.
-  const moduleOwner = useRef(`${committed.documentId}:${committed.epoch}`)
-  useEffect(() => {
-    const owner = `${committed.documentId}:${committed.epoch}`
-    if (moduleOwner.current !== owner) { moduleOwner.current = owner; setModules(new Map()) }
-  }, [committed.documentId, committed.epoch])
+  const modules = useMemo(() => new Map<string, EditedModule>(), [committed.documentId, committed.epoch])
   const pendingScripts = useCallback(() => {
     const local = previewLease?.openScripts?.filter(s => s.dirty && !modules.has(s.documentId)) ?? []
     return [...local, ...modules.values()]
   }, [previewLease?.openScripts, modules])
-  // Publish only from the current render. An async save may finish after a
-  // lease update, so publishing from its captured closure restores stale flags.
-  useEffect(() => { onPendingScriptsChange?.(pendingScripts().map(s => s.name)) }, [onPendingScriptsChange, pendingScripts])
+  // Save events can refresh the lease before saveScripts resolves. Publish
+  // from the current render only, never from the lease captured before await.
+  const [moduleVersion, modulesChanged] = useReducer((version: number) => version + 1, 0)
+  useEffect(() => onPendingScriptsChange?.(pendingScripts().map(s => s.name)),
+    [onPendingScriptsChange, pendingScripts, moduleVersion])
   useEffect(() => {
     return (documents ?? window.desktopAPI?.documents)?.subscribe?.(event => {
       const head = event.type === 'closed' ? event : event.type === 'changed' ? event.snapshot : event.head
       const edited = modules.get(head.documentId)
       if (edited?.epoch === head.epoch && (!('dirty' in head) || !head.dirty && !head.saving && !head.saveError && head.revision >= edited.revision)) {
-        setModules(current => {
-          if (current.get(head.documentId) !== edited) return current
-          const next = new Map(current); next.delete(head.documentId); return next
-        })
+        modules.delete(head.documentId)
+        modulesChanged()
       }
       if (!('dirty' in head) || head.dirty || head.saving || head.saveError) return
       const saved = previewLease?.openScripts?.find(script => script.documentId === head.documentId
@@ -90,13 +90,32 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
   const programInput = useRef<(() => Promise<boolean>) | null>(null)
   const composing = useRef(false)
   const latestRevision = useRef(committed.revision); latestRevision.current = committed.revision
-  const [target, setTarget] = useState<HtmlEditingTarget | null>(null)
-  const selectTarget = (value: HtmlEditingTarget | null) => {
+  const [target, setTarget] = useState<EditorTarget | null>(null)
+  const pendingSourceRange = useRef<{ text: string; target: EditorTarget } | null>(null)
+  const selectTarget = (value: EditorTarget | null) => {
+    pendingSourceRange.current = null
     setTarget(value)
     onTargetSource?.(value?.source && source === committedSource && value.revision === committed.revision
       ? { revision: value.revision, from: value.source.from, to: value.source.to } : null)
   }
+  // CodeMirror reports the new caret in the same update as onDraft, before
+  // the document session publishes that revision. Never use it on older text.
+  const selectSourceRange = (range: PlainTextSourceRange | null) => {
+    const text = sourceEditor.current?.flush().source
+    if (!range || text === undefined) return selectTarget(null)
+    const next: EditorTarget = { revision: range.revision, backward: range.backward,
+      source: { kind: 'text', from: range.from, to: range.to } }
+    if (text === source && source === committedSource) return selectTarget(next)
+    selectTarget(null)
+    pendingSourceRange.current = { text, target: next }
+  }
   useEffect(() => { selectTarget(null) }, [committed.documentId, committed.epoch])
+  useEffect(() => {
+    const pending = pendingSourceRange.current
+    if (!pending) return
+    if (pending.text !== source) pendingSourceRange.current = null
+    else if (source === committedSource) selectTarget({ ...pending.target, revision: committed.revision })
+  }, [source, committedSource, committed.revision])
   const textDrafts = useMemo(() => new HtmlTextDrafts(), [committed.documentId, committed.epoch])
   const inputOwner = useRef({ documentId: committed.documentId, epoch: committed.epoch, drafts: textDrafts })
   inputOwner.current = { documentId: committed.documentId, epoch: committed.epoch, drafts: textDrafts }
@@ -116,7 +135,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     ? target.source ?? htmlTargetNode(target, analysis.nodes, committed.revision)?.address : undefined, [mode, source, committedSource, target, analysis, committed.revision])
   useEffect(() => {
     if (mode === 'source' && active && sourceAddress) sourceEditor.current?.revealRange({
-      revision: committed.revision, from: sourceAddress.from, to: sourceAddress.to,
+      revision: committed.revision, from: sourceAddress.from, to: sourceAddress.to, backward: target?.backward,
     })
   }, [mode, active, committed.revision, analysis])
   useEffect(() => { if (source !== committedSource && target) selectTarget(null) }, [source, committedSource, target])
@@ -163,10 +182,10 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
           const saved = await (documents ?? window.desktopAPI.documents!).save(script.documentId)
           if (saved.dirty) throw new Error(script.name + ' 仍有未保存的修改。')
         }
-        if (modules.get(script.documentId) === script) setModules(current => {
-          if (current.get(script.documentId) !== script) return current
-          const next = new Map(current); next.delete(script.documentId); return next
-        })
+        if (modules.get(script.documentId) === script) {
+          modules.delete(script.documentId)
+          modulesChanged()
+        }
       }
       return true
     } catch (error) { setViewIssue(error instanceof Error ? error.message : String(error)); return false }
@@ -210,6 +229,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     })
   }, [documentId, epoch, tabId])
   const viewPosition = useMemo(() => ({ current: { index: 0, scroll: 0 } }), [documentId, epoch])
+  const [insertedFigure, setInsertedFigure] = useState<{ revision: number; from: number }>()
   useEffect(() => {
     const files = window.desktopAPI?.workspaceFiles
     if (!files) { setLease(null); setPreviewError('HTML 预览服务尚未就绪，可切换到源码继续编辑。'); return }
@@ -306,7 +326,8 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     </>}
     <div className="html-document-editor__utilities">
       <div className="html-document-editor__insert" role="group" aria-label="网页工具">
-        <HtmlTableChart key={epoch} committed={committed} analysis={analysis} documents={documents} />
+        <HtmlTableChart key={epoch} committed={committed} analysis={analysis} documents={documents}
+          onInserted={mode === 'preview' ? setInsertedFigure : undefined} />
         {offerPlayback && <button type="button" disabled={changingBar} onClick={() => void togglePlayback()}
             aria-label={playback ? '移除播放条' : '添加播放条'}
             title={playback ? '移除播放条，保留网页原有动画' : '添加播放条，控制开场 CSS 动画的暂停、拖看与倒放。只有循环动画时可拖看完整一轮。'}>
@@ -339,9 +360,10 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     </details>}
     <div className="html-document-editor__preview" hidden={mode !== 'preview'}>
       {lease ? <HtmlPreviewPane onOpenDocument={onOpenDocument} lease={lease} liveDraft={liveDraft} committed={committed} analysis={analysis} tabId={tabId} textDrafts={textDrafts} active={active && mode === 'preview'} viewPosition={viewPosition}
-        documents={documents} target={target} onTargetChange={selectTarget} onInlineDraftChange={setInlineDraftId} programInput={programInput}
+        documents={documents} target={target} insertedFigure={insertedFigure} onTargetChange={mode === 'preview' ? selectTarget : undefined}
+        onInlineDraftChange={setInlineDraftId} onInlineHistoryChange={onInlineHistoryChange} programInput={programInput}
         sourceOpen={active && mode === 'source'}
-        onModuleEdit={edited => { setModules(current => new Map(current).set(edited.documentId, edited)) }}
+        onModuleEdit={edited => { modules.set(edited.documentId, edited); modulesChanged() }}
         onRevealSource={address => { selectTarget({ revision, source: address }); setViewIssue(null); setMode('source') }}
         onUndo={onUndo} onRedo={onRedo} onSave={onSave} toolbarLeading={viewControls}
         pendingSourceDraft={source !== committedSource} onReloadRequest={() => reloadPreview.current?.()}
@@ -355,7 +377,8 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     {mode === 'source' && <div className="html-document-editor__source">
       {target?.authorKey && !sourceAddress && <p role="status">当前作者字段在这版源码中没有唯一的静态位置；可继续修改实现源码。</p>}
       <PlainTextDocumentEditor snapshot={committed} documentEpoch={committed.epoch} documentId={committed.documentId} active={active} ref={sourceEditor} source={source} revision={revision} onDraft={onDraft} onUndo={onUndo} onRedo={onRedo}
-        onSelectionRange={range => selectTarget(range && source === committedSource ? { revision: range.revision, source: { kind: 'text', from: range.from, to: range.to } } : null)} />
+        placeholder="输入文字或粘贴 HTML，点「预览」查看网页。"
+        focusOnMount={!sourceAddress} onSelectionRange={selectSourceRange} />
     </div>}
   </div>
 })

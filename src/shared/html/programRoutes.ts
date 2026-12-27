@@ -141,7 +141,8 @@ function pure(node: AnyNode | null): boolean {
   }
 }
 
-function actionLabel(action: AnyNode, ast: Syntax, labels: Map<string, string>) {
+type ActionLabels = Pick<ReadonlyMap<string, string>, 'get'>
+function actionLabel(action: AnyNode, ast: Syntax, labels: ActionLabels) {
   const scope = ast.enclosing(action)
   const owner = scope && ast.parent(scope)
   let origin = ast.script(action).label
@@ -326,13 +327,15 @@ export function analyzeProgramRoutes(html: string, kind: 'html' | 'module' = 'ht
 
 function sourcePlan(html: string, kind: 'html' | 'module', entryHtml?: string) {
   if (kind === 'html' && !/<script\b/i.test(html)) return
-  const { inputs, labels, opaque } = scripts(html, kind, entryHtml, 'interactive')
-  const ast = syntax(inputs)
-  const plan = analyzeRouteSyntax(ast, labels)
-  return { plan, ast, complete: !opaque.length, sections: !plan && kind === 'html' ? sectionRoutes(html, ast) : undefined }
+  const page = scripts(html, kind, entryHtml, 'interactive')
+  const ast = syntax(page.inputs)
+  // Reading labels builds the full DOM and its accessible names. Only a
+  // fixed navigation action that references an element needs that lookup.
+  const plan = analyzeRouteSyntax(ast, { get: id => page.labels.get(id) })
+  return { plan, ast, complete: !page.opaque.length, sections: !plan && kind === 'html' ? sectionRoutes(html, ast) : undefined }
 }
 
-export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
+export function analyzeRouteSyntax(ast: Syntax, labels: ActionLabels) {
   const views = programViewTable(ast)
   if (views) return { ...views, ast }
   const { nodes, ref, parent, enclosing, key, source } = ast

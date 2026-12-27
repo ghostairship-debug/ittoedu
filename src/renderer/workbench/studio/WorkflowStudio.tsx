@@ -9,7 +9,7 @@ import { acceptsStudioInput, compileStudioPlan, freezeStudioSubmission, isStudio
 import type { WorkflowState } from '../../../shared/workbench/workflow'
 import { FitRow } from '../../ui/FitRow'
 import { DismissibleError } from '../../ui/DismissibleError'
-import { arrange, blankBoard, collectionSchema, connect, copyNodes, forgetEditedOrigins, makeBoard, makeNode, readBoard, removeSelection, researchPlan, workflowItems, type Board, type BoardSelection, type StudioCollection } from './board'
+import { arrange, blankBoard, collectionSchema, connect, copyNodes, forgetEditedOrigins, makeBoard, makeNode, readBoard, removeSelection, researchPlan, studioNodeLabels, workflowItems, type Board, type BoardSelection, type StudioCollection } from './board'
 import { WorkflowShelf } from './WorkflowShelf'
 import { exampleBoard } from './boardExamples'
 import { kindIcon, StudioCanvas } from './StudioCanvas'
@@ -79,6 +79,7 @@ export default function WorkflowStudio(props: Props) {
   const visited = props.openSections ?? localTabs
   const board = data.items.find(entry => entry.id === data.active)!.board
   const { plan } = board
+  const labels = studioNodeLabels(plan.nodes)
   const [selected, setSelected] = useState<BoardSelection>([])
   const selection = Array.isArray(selected) ? selected : []
   const chosen = plan.nodes.filter(n => selection.includes(n.id))
@@ -88,6 +89,11 @@ export default function WorkflowStudio(props: Props) {
   const taskLabel = node?.kind === 'webpage' ? '公开网址' : node && isStudioSource(node.kind) ? '检索词' : '任务内容'
   const history = useRef<{ past: Board[]; future: Board[]; field?: string }>({ past: [], future: [] })
   const studio = useRef<HTMLElement>(null)
+  const taskInput = useRef<HTMLTextAreaElement>(null)
+  const editNode = () => {
+    if (!surface?.inspectorVisible) surface?.showInspector?.()
+    requestAnimationFrame(() => taskInput.current?.focus())
+  }
   const reviewPanel = useRef<HTMLElement>(null)
   const returnFocus = useRef<HTMLElement | null>(null)
   const file = useRef<HTMLInputElement>(null)
@@ -273,7 +279,7 @@ export default function WorkflowStudio(props: Props) {
       <button type="button" title="复制所选节点及内部连线 (Ctrl+D)" aria-label="复制节点" onClick={copy}><Copy size={15}/><span>复制</span></button>
       <button type="button" title="删除节点" aria-label="删除节点" className="studio-remove" onClick={remove}><Trash2 size={15}/><span>删除</span></button>
       <StudioPopover label="更多节点操作" className="studio-node-more" button={<Ellipsis size={16}/>}>
-        {node && surface?.showInspector && <button type="button" onClick={surface.showInspector}><PanelRight size={15}/>编辑节点属性</button>}
+        {node && surface?.showInspector && <button type="button" onClick={editNode}><PanelRight size={15}/>编辑节点属性</button>}
         <button type="button" onClick={() => setConfirmation('save')}><BookmarkPlus size={15}/>存为片段 · {chosen.length}</button>
       </StudioPopover>
     </>
@@ -303,7 +309,7 @@ export default function WorkflowStudio(props: Props) {
     </select></label>}
     <label>节点名称<input value={node.label} maxLength={100} onChange={e => updateNode({ label: e.target.value }, 'label')}/></label>
     <label>{taskLabel}
-      <textarea rows={5} maxLength={16000} value={node.task} placeholder="说明这个节点要做什么" onChange={e => updateNode({ task: e.target.value }, 'task')}/></label>
+      <textarea ref={taskInput} rows={5} maxLength={16000} value={node.task} placeholder="说明这个节点要做什么" onChange={e => updateNode({ task: e.target.value }, 'task')}/></label>
     {node.context !== undefined && <label>片段要求<textarea rows={3} maxLength={16000} value={node.context}
       onChange={e => updateNode({ context: e.target.value }, 'context')}/></label>}
     {node.origin && <small>引用自流程库 · 第 {node.origin.revision} 版</small>}
@@ -316,7 +322,7 @@ export default function WorkflowStudio(props: Props) {
       <legend>接收上游结果</legend>{plan.nodes.filter(other => other !== node && acceptsStudioInput(node.kind, other.kind)).map(other =>
         <label key={other.id}><input type="checkbox" checked={node.needs.includes(other.id)} onChange={() => {
           try { change(connect(board, other.id, node.id)) } catch (e) { fail(e) }
-        }}/>{other.label}</label>)}
+        }}/>{labels.get(other.id)!.title}</label>)}
     </fieldset>}
     {state?.nodes[node.id]?.error && <DismissibleError message={state.nodes[node.id].error}/>}
     {publication && props.runningPlan?.delivery && <small>{publication.status === 'succeeded' ? '已保存' : '交付目标'} · {studioDeliveryName(node, plan.nodes.indexOf(node), props.runningPlan.delivery.key)}</small>}
@@ -410,8 +416,8 @@ export default function WorkflowStudio(props: Props) {
             return <button key={kind} onClick={() => add(kind)}><Icon size={15}/>{studioLabels[kind]}</button>
           })}</div>}
         </div>
-        <StudioCanvas key={data.active + viewportKey} board={board} hand={hand} selection={selected}
-          onSelection={pick} onInspect={surface?.showInspector} onChange={change} onError={setError} workflow={state}
+        <StudioCanvas key={data.active + viewportKey} board={board} labels={labels} hand={hand} selection={selected}
+          onSelection={pick} onInspect={editNode} onChange={change} onError={setError} workflow={state}
           onAdd={() => setMenu(true)}>{actions}</StudioCanvas>
         {surface?.boardInspectorHost ? createPortal(inspector, surface.boardInspectorHost) : inspector}
       </div>

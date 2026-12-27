@@ -18,6 +18,38 @@ export function StudioLibrary(props: Props) {
   return <WorkspaceLibrary key={props.workspaceId} {...props} />
 }
 
+// Use the whole library so filtering and reordering never change a duplicate's label.
+function distinguishEntries(items: StudioEntry[]) {
+  const groups = new Map<string, StudioEntry[]>()
+  for (const item of items) {
+    const group = groups.get(item.title)
+    if (group) group.push(item)
+    else groups.set(item.title, [item])
+  }
+  const labels = new Map<string, { name: string; offset: number }>()
+  for (const group of groups.values()) {
+    if (group.length < 2) continue
+    const first = group[0].text
+    let common = first.length
+    for (const { text } of group.slice(1)) {
+      let i = 0
+      while (i < common && text[i] === first[i]) i++
+      common = i
+    }
+    const offset = group.every(item => item.text.length === common) ? 0 : common
+    group.forEach((item, i) => labels.set(item.id, { name: item.title + '（同名 ' + (i + 1) + '）', offset }))
+  }
+  return labels
+}
+
+// The list shows just two lines. Bring the match or first differing passage into view.
+function excerptAt(text: string, offset: number, length = 0) {
+  const start = Math.max(0, offset - 8), end = start + 240
+  const matchEnd = Math.min(offset + length, end)
+  return <>{start > 0 && '…'}{text.slice(start, offset)}
+    {length > 0 && <mark>{text.slice(offset, matchEnd)}</mark>}{text.slice(matchEnd, end)}</>
+}
+
 function WorkspaceLibrary({ workspaceId, onInsert }: Props) {
   const [items, setItems] = useState<StudioEntry[]>([])
   const [chosen, setChosen] = useState<string[]>([])
@@ -61,11 +93,21 @@ function WorkspaceLibrary({ workspaceId, onInsert }: Props) {
     try { return { text: composeLibrary(selected, values), warning: '' } }
     catch (reason) { return { text: '', warning: message(reason) } }
   }, [selected, values, fieldWarning])
+  const duplicates = useMemo(() => distinguishEntries(items), [items])
+  const displayName = (item: StudioEntry) => duplicates.get(item.id)?.name ?? item.title
   const matching = useMemo(() => {
     const term = query.trim().toLowerCase()
-    return items.filter(item => (filter === 'all' || item.kind === filter)
-      && (!term || [item.title, item.text, item.source].some(value => value?.toLowerCase().includes(term))))
-  }, [items, query, filter])
+    return items.flatMap(item => {
+      if (filter !== 'all' && item.kind !== filter) return []
+      const hit = term ? item.text.toLowerCase().indexOf(term) : -1
+      if (term && hit < 0 && !item.title.toLowerCase().includes(term)) {
+        const source = item.source ?? '', at = source.toLowerCase().indexOf(term)
+        return at < 0 ? [] : [{ item, excerpt: <>来源 · {excerptAt(source, at, term.length)}</> }]
+      }
+      const excerpt = hit >= 0 ? excerptAt(item.text, hit, term.length) : excerptAt(item.text, duplicates.get(item.id)?.offset ?? 0)
+      return [{ item, excerpt }]
+    })
+  }, [items, query, filter, duplicates])
   function edit(draft: StudioEntry, before?: StudioEntry) {
     setEditing({ draft, before }); setDeleting(false); setNotice(''); setError('')
   }
@@ -164,11 +206,11 @@ function WorkspaceLibrary({ workspaceId, onInsert }: Props) {
           </select>
         </div>
         <div className="lib-list">
-          {matching.map(item => <div className="lib-item" data-selected={chosen.includes(item.id)} key={item.id}>
-            <label><input type="checkbox" checked={chosen.includes(item.id)} onChange={() => toggle(item.id)} aria-label={'选择 ' + item.title}/>
-              <span><strong>{item.title}</strong><small>{libraryKinds[item.kind]} · {item.text.length.toLocaleString()} 字符</small><span className="lib-excerpt">{item.text.slice(0, 240)}</span></span>
+          {matching.map(({ item, excerpt }) => <div className="lib-item" data-selected={chosen.includes(item.id)} key={item.id}>
+            <label><input type="checkbox" checked={chosen.includes(item.id)} onChange={() => toggle(item.id)} aria-label={'选择 ' + displayName(item)}/>
+              <span><strong>{displayName(item)}</strong><small>{libraryKinds[item.kind]} · {item.text.length.toLocaleString()} 字符</small><span className="lib-excerpt">{excerpt}</span></span>
             </label>
-            <button type="button" className="lib-icon" disabled={busy} aria-label={'编辑 ' + item.title} onClick={() => edit(item, item)}><Pencil size={15}/></button>
+            <button type="button" className="lib-icon" disabled={busy} aria-label={'编辑 ' + displayName(item)} onClick={() => edit(item, item)}><Pencil size={15}/></button>
           </div>)}
           {!matching.length && <p className="lib-empty">{items.length ? '没有匹配的条目，试试其他关键词。' : '导入一个文本文件，或新建条目后粘贴常用内容。'}</p>}
         </div>
@@ -183,10 +225,10 @@ function WorkspaceLibrary({ workspaceId, onInsert }: Props) {
         </div>
         {!!selected.length && <div className="lib-selection">
           {selected.map((item, i) => <div className="lib-actions" key={item.id}>
-            <span>{i + 1}. {item.title}</span>
-            <button type="button" className="lib-icon" disabled={!i} aria-label={'上移 ' + item.title} onClick={() => move(i, -1)}><ArrowUp size={14}/></button>
-            <button type="button" className="lib-icon" disabled={i === selected.length - 1} aria-label={'下移 ' + item.title} onClick={() => move(i, 1)}><ArrowDown size={14}/></button>
-            <button type="button" className="lib-icon" aria-label={'移除 ' + item.title} onClick={() => toggle(item.id)}><X size={14}/></button>
+            <span>{i + 1}. {displayName(item)}</span>
+            <button type="button" className="lib-icon" disabled={!i} aria-label={'上移 ' + displayName(item)} onClick={() => move(i, -1)}><ArrowUp size={14}/></button>
+            <button type="button" className="lib-icon" disabled={i === selected.length - 1} aria-label={'下移 ' + displayName(item)} onClick={() => move(i, 1)}><ArrowDown size={14}/></button>
+            <button type="button" className="lib-icon" aria-label={'移除 ' + displayName(item)} onClick={() => toggle(item.id)}><X size={14}/></button>
           </div>)}
           {fields.map(key => <label key={key}><span>{key}</span><input value={values.get(key) ?? ''} placeholder="留空保留占位符" onChange={e => setValues(new Map(values).set(key, e.target.value))}/></label>)}
         </div>}

@@ -77,6 +77,7 @@ type Init = { type: 'html-preview.init'; leaseId: string; loadId: string }
 type Patch = { type: 'html-preview.patch'; loadId: string; value: string; expected: string; authoringAnchor?: string; authoringRecords?: Record<string, ComponentAuthorRecord>
   format?: import('../generatedTextFormat').GeneratedFormat
   liveStyle?: import('../liveStyleScope').FrameStyleChange
+  previewKey?: string
   live?: HtmlProjectionAddress }
   & ({ handle: string; kind: 'text' | 'image' }
     | { handle?: never; kind: 'text'; domPath: HtmlPreviewTargetReport['domPath']; attributes: Record<string, string> })
@@ -90,14 +91,15 @@ type Selection = { type: 'html-preview.selection'; loadId: string; handle: strin
 type AuthoringRecords = { type: 'html-preview.authoring-records'; loadId: string; records: Record<string, ComponentAuthorRecord> }
 const previewGeometrySchema = componentAuthorRecordSchema.shape.overrides.shape.geometry.unwrap()
 type AuthoringPreview = { type: 'html-preview.authoring-preview'; loadId: string; authorKey: string; geometry: ComponentAuthorGeometry | null }
-type CardTargets = { type: 'html-preview.card-targets'; loadId: string; authorKeys: string[] }
+type CardTargets = { type: 'html-preview.card-targets'; loadId: string; authorKeys: string[]; sourceText?: { key: string; record: ComponentAuthorRecord } }
 type SelectAuthor = { type: 'html-preview.select-author'; loadId: string; authorKey: string }
 type SelectSource = { type: 'html-preview.select-source'; loadId: string; domPath: HtmlPreviewTargetReport['domPath']; kind: 'text' | 'image' | null; expectedText?: string }
 type PlaceImage = { type: 'html-preview.place-image'; loadId: string; patch: PlacedImagePatch }
-type DevelopmentStyles = { type: 'html-preview.styles'; loadId: string; styles: { id: string; css: string }[]; inline?: HtmlPreviewStylePatch[] }
+type DevelopmentStyles = { type: 'html-preview.styles'; loadId: string; styles: { id: string; css: string }[]; inline?: HtmlPreviewStylePatch[]; previewKey?: string }
 type Scroll = { type: 'html-preview.scroll'; loadId: string; x: number; y: number; dx: number; dy: number }
 type WriterCommand = { type: 'html-preview.writer'; loadId: string } & HtmlWriterRequest
-type Command = Init | WriterCommand | Scroll | HtmlAnimationCommand | HtmlPointProbeRequest | Patch | PlaceImage | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource | DevelopmentStyles | InnerAction
+type PickPoint = { type: 'html-preview.pick'; loadId: string; x: number; y: number; intent: 'select' | 'edit' }
+type Command = Init | WriterCommand | Scroll | HtmlAnimationCommand | HtmlPointProbeRequest | Patch | PlaceImage | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource | PickPoint | DevelopmentStyles | InnerAction
 
 interface RuntimeNodeTracking {
   markupOf: ReturnType<typeof inlineMarkupWrites>['lookup']
@@ -661,11 +663,16 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   let markers: HTMLDivElement | null = null
   let markerContent: ShadowRoot | null = null
   const markerByHandle = new Map<string, HTMLDivElement>()
-  const drawMarkers = () => {
+  const drawMarkers = (resizing?: MessagePort) => {
     if (!visible) { tracking.withoutTracking(() => markers?.remove()); return }
     const measurements = readAuthoring(() => {
       cardReports()
       if (!editMode || !visible) return []
+      if (resizing && selected) {
+        const node = nodes.get(selected)
+        const measured = isPreviewNode(node) && authoring.geometry(node)
+        if (measured) resizing.postMessage({ frame: measured.frame, parentToInstance: measured.parentToInstance })
+      }
       const documents = authoring.documents()
       return [...candidates].flatMap(handle => {
         if (handle === selected) return [] // The host draws the selection and its handles.
@@ -904,12 +911,15 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     // same painted target, including decorations with pointer-events:none.
     return isPreviewNode(observed) ? observed : null
   }
-  const targetReportAt = (event: MouseEvent) => tracking.previewRead(() => {
+  type PickLocation = PointerLocation & { type: string }
+  const targetReportAt = (event: PickLocation) => tracking.previewRead(() => {
     const target = pickTarget(event)
     if (isImage(target) || isDrawing(target)) return report(target, true)
     const text = target
     const value = text && report(text, true)
-    const local = text && authoringCaretOffset(text.ownerDocument, text, event.clientX, event.clientY)
+    const source = isNode(event.target) ? event.target.ownerDocument ?? doc : doc
+    const point = text && frameFacts.pointInDocument(source, text.ownerDocument, event.clientX, event.clientY)
+    const local = point && authoringCaretOffset(text!.ownerDocument, text, point.x, point.y)
     const run = text && paragraphTextRun(text)
     // The editor resolves a word boundary to the preceding word. At the
     // beginning of a right-hand fragment the pointer is already in the next.
@@ -962,35 +972,45 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         return markup
       }, paragraphTarget, layers))
   }
-  const onClick = (event: MouseEvent) => {
-    if (turning && event.target === turning && !event.isTrusted) return
-    if (!visible || !loadId || event.button !== 0) return
-    if (!editMode) { previewClick = event.detail === 2 ? event : undefined; return }
-    tracking.previewRead(() => authoring.refresh())
+  // On the first paint Chromium can deliver the press to the iframe element and
+  // the release to the embedded page. Ask its authoring adapter what was hit.
+  const pickAt = (event: PickLocation, native?: MouseEvent) => {
+    const { clientX, clientY } = event, edit = event.type === 'dblclick'
+    if (!edit) tracking.previewRead(() => authoring.refresh())
     const targetReport = targetReportAt(event)
+    const hit = !targetReport && (!native || native.isTrusted) && (event.type === 'pointerdown' || edit)
+      && isNode(event.target) && event.target.ownerDocument === doc && doc.elementFromPoint(clientX, clientY)
+    if (frameBridge.pickFrameAt?.(hit instanceof win.HTMLIFrameElement ? hit : null, clientX, clientY, edit ? 'edit' : 'select')) return
+    if (targetReport) { native?.preventDefault(); native?.stopImmediatePropagation() }
     const element = isNode(event.target) && event.target.nodeType === 1 ? event.target as Element : undefined
     const drawing = targetReport?.kind === 'image' && !targetReport.attributeName
+    if (edit) {
+      if (!targetReport) return
+      selected = targetReport.handle; drawMarkers()
+      if (drawing) {
+        // A double click on a drawing inspects the painted part, not an image URL.
+        selected = null
+        send({ event: 'targets', targets: [], intent: 'select', probes: inspect([{ x: clientX, y: clientY }], true, true) })
+      } else send({ event: 'targets', targets: [targetReport], intent: 'edit' })
+      return
+    }
     const probes = element?.ownerDocument === doc && (drawing || !targetReport || element.closest('button,a[href],[role="button"]'))
       ? inspect([{ x: event.clientX, y: event.clientY }], true) : []
     const generated = probes.some(probe => probe.markup && (probe.receiver || !targetReport))
     selected = targetReport?.handle ?? null
     drawMarkers()
     send({ event: 'targets', targets: targetReport ? [targetReport] : [], intent: 'select', ...(generated || drawing && probes.length ? { probes } : {}) })
-    if (targetReport) { event.preventDefault(); event.stopImmediatePropagation() }
+    if (targetReport?.geometry && targetReport.authoring) return targetReport.handle
+  }
+  const onClick = (event: MouseEvent) => {
+    if (turning && event.target === turning && !event.isTrusted) return
+    if (!visible || !loadId || event.button !== 0) return
+    if (!editMode) { previewClick = event.detail === 2 ? event : undefined; return }
+    return pickAt(event, event)
   }
   const onDoubleClick = (event: MouseEvent) => {
     if (!visible || !loadId || !editMode || event.button !== 0) return
-    const targetReport = targetReportAt(event)
-    if (targetReport) {
-      selected = targetReport.handle; drawMarkers()
-      if (targetReport.kind === 'image' && !targetReport.attributeName) {
-        // Inspect the painted part on double-click. Moving the drawing and
-        // editing an inner path need neither an image URL nor a replacement file.
-        selected = null
-        send({ event: 'targets', targets: [], intent: 'select', probes: inspect([{ x: event.clientX, y: event.clientY }], true, true) })
-      } else send({ event: 'targets', targets: [targetReport], intent: 'edit' })
-      event.preventDefault(); event.stopImmediatePropagation()
-    }
+    pickAt(event, event)
   }
   const onPreviewDoubleClick = (event: MouseEvent) => {
     if (!visible || !loadId || editMode || event.button !== 0 || !previewTextGesture(event)
@@ -1028,12 +1048,10 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     return current
   }
-  const gesture: NonNullable<PreviewInputOwner['options']['gesture']> = (point, event, phase) => {
+  const gesture: NonNullable<PreviewInputOwner['options']['gesture']> = (point, event, phase, dragHandle) => {
     if (phase === 'start') {
-      const target = selected ? nodes.get(selected) : undefined
-      const value = isPreviewNode(target) ? report(target) : undefined
-      pointerTarget = value?.geometry && value.authoring && isNode(event.target)
-        ? { handle: value.handle, pointerId: (event as PointerEvent).pointerId ?? 0, document: event.target.ownerDocument ?? doc } : undefined
+      pointerTarget = dragHandle && dragHandle === selected && nodes.get(dragHandle)?.isConnected && isNode(event.target)
+        ? { handle: dragHandle, pointerId: (event as PointerEvent).pointerId ?? 0, document: event.target.ownerDocument ?? doc } : undefined
     }
     const current = pointerTarget
     if (!current) return
@@ -1086,7 +1104,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       win.getSelection()?.removeAllRanges()
       selected = target.handle
       send({ event: 'targets', targets: [target], intent: 'select' })
-      gesture({ x: down.clientX, y: down.clientY }, down, 'start')
+      gesture({ x: down.clientX, y: down.clientY }, down, 'start', target.handle)
     }
     gesture({ x: event.clientX, y: event.clientY }, event, 'update')
   }, previewOptions)
@@ -1247,6 +1265,12 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   win.addEventListener('pointerdown', dragImage)
   win.addEventListener('pointerup', endImageDrag)
   win.addEventListener('pointercancel', endImageDrag)
+  const previewGeometry = (key: string, geometry: ComponentAuthorGeometry | null) => {
+    if (elementPreview.preview(key, geometry)) return false
+    tracking.withoutTracking(() => authoring.previewGeometry(key, geometry, previewMoves))
+    frameBridge.previewGeometry(key, geometry)
+    return true
+  }
   const onMessage = (event: MessageEvent<Command>) => tracking.previewRead(() => {
     if (event.source !== win.parent || !event.data || typeof event.data !== 'object') return
     const message = event.data
@@ -1313,6 +1337,9 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       return
     }
     if (message.type === 'html-preview.styles') {
+      // Restore the exact pre-gesture style for comparison and apply the
+      // committed style in this same task, with no intermediate paint.
+      if (typeof message.previewKey === 'string') previewGeometry(message.previewKey, null)
       const updates = new Map<HTMLStyleElement, string>()
       const sheets = Array.from(doc.querySelectorAll<HTMLStyleElement>('style'))
       const reject = () => event.ports[0]?.postMessage(false)
@@ -1385,6 +1412,13 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       event.ports[0]?.postMessage(true)
       return
     }
+    if (message.type === 'html-preview.pick' && editMode && visible) {
+      const { x, y, intent } = message
+      if ((intent !== 'select' && intent !== 'edit') || !Number.isFinite(x) || !Number.isFinite(y)) return
+      const target = doc.elementFromPoint(x, y)
+      if (target) pickAt({ target, clientX: x, clientY: y, type: intent === 'edit' ? 'dblclick' : 'pointerdown' })
+      return
+    }
     if (message.type === 'html-preview.inspect-points' && visible) {
       if (typeof message.requestId !== 'string' || !Array.isArray(message.points) || message.points.length > HTML_PREVIEW_TARGET_MAX) return
       const probes = inspect(message.points, message.includeAncestors === true, message.includeLayers === true)
@@ -1433,7 +1467,18 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     if (message.type === 'html-preview.card-targets') {
       if (!Array.isArray(message.authorKeys) || message.authorKeys.length > HTML_PREVIEW_TARGET_MAX || message.authorKeys.some(key => typeof key !== 'string' || !key)) return
-      cardAuthorKeys = message.authorKeys; cardReports(); return
+      cardAuthorKeys = message.authorKeys
+      readAuthoring(() => {
+        const resume = message.sourceText
+        if (resume && cardAuthorKeys.includes(resume.key)) {
+          const record = componentAuthorRecordSchema.safeParse(resume.record)
+          const node = record.success && authoring.resumeSourceText?.(resume.key, record.data,
+            text => text.parentNode?.childNodes.length === 1 && !tracking.isRuntimeNode(text))
+          if (node) handleOf(node)
+        }
+        cardReports()
+      })
+      return
     }
     if (message.type === 'html-preview.select-author' && typeof message.authorKey === 'string' && editMode && visible) {
       const node = [...nodes.values()].find(node => authoring.describe(node)?.authorKey === message.authorKey)
@@ -1443,10 +1488,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     if (message.type === 'html-preview.authoring-preview') {
       if (typeof message.authorKey !== 'string' || message.geometry !== null && !previewGeometrySchema.safeParse(message.geometry).success) return
-      if (elementPreview.preview(message.authorKey, message.geometry)) return
-      tracking.withoutTracking(() => authoring.previewGeometry(message.authorKey, message.geometry, previewMoves))
-      frameBridge.previewGeometry(message.authorKey, message.geometry)
-      drawMarkers()
+      if (previewGeometry(message.authorKey, message.geometry)) drawMarkers(event.ports[0])
       return
     }
     if (message.type === 'html-preview.authoring-records') {
@@ -1515,7 +1557,9 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     if (message.type === 'html-preview.patch' && typeof message.value === 'string') {
       if (message.liveStyle) {
-        frameBridge.projectStyle?.(message.liveStyle, message.handle)
+        const remote = message.handle && frameBridge.isRemoteHandle(message.handle)
+        if (message.previewKey && !remote) previewGeometry(message.previewKey, null)
+        frameBridge.projectStyle?.(message.liveStyle, message.handle, remote ? message.previewKey : undefined)
         if (!message.live) return
       }
       if (message.format) {
@@ -1628,6 +1672,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         // One source edit. The layout observer recomputes the display gaps.
         for (const part of textRun?.fragments.slice(1) ?? []) part.remove()
         node.data = message.value
+        // Keep the observed field identity on a confirmed source replacement.
+        authoring.advanceSourceText?.(node, message.expected)
       }
       if (message.kind === 'image' && isImage(node)) {
         let original = imageOriginals.get(node)

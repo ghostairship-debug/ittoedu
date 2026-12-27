@@ -2,6 +2,7 @@
 import { JSDOM } from 'jsdom'
 import { expect, it } from 'vitest'
 import { compileDelivery } from '../../src/core/delivery'
+import { renderTextOriginal } from '../../src/core/delivery/html'
 import { changeFlowTableStructure as change } from '../../src/core/tools/flowTableContentOperations'
 import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { descendants, NS, OfficePackage } from '../../src/main/workbench/office/officePackage'
@@ -75,6 +76,36 @@ it('keeps the caption and styled text with the column when inserting rows and mo
   expect(Array.from(html.querySelectorAll('th'), th => th.textContent)).toEqual(['乙', '甲'])
   expect(Array.from(html.querySelectorAll('tbody tr:last-child td'), td => td.textContent)).toEqual(['另一列', '强调文字'])
   expect(html.querySelector('strong')?.textContent).toBe('强调')
+})
+
+it('projects saved Markdown table objects into the reader without exposing disabled headers or changing the editable original', async () => {
+  const { merged } = rectangle()
+  merged.columns[0].textAlign = 'right'
+  merged.headerEnabled = false
+  const source = tableSource(merged)
+  const reader = JSDOM.fragment(await renderTextOriginal(source, '活动.md'))
+  const anchor = reader.querySelector('td')
+  expect(reader.querySelector('pre, th')).toBeNull()
+  expect(anchor?.colSpan).toBe(2)
+  expect(anchor?.rowSpan).toBe(2)
+  expect(anchor?.align).toBe('right')
+  expect(anchor?.textContent).toBe('😀强调下方末格')
+  expect(anchor?.querySelectorAll('br')).toHaveLength(3)
+  expect(readTable(source)).toEqual(merged)
+  const author = JSDOM.fragment(blockHtml(merged, context))
+  expect(author.querySelector('table')?.dataset.header).toBe('off')
+  expect(author.querySelector('th')?.textContent).toBe('甲')
+})
+
+it('keeps Markdown code examples, invalid fences and non-table objects in code blocks', async () => {
+  const example = tableSource(rectangle().merged)
+  const invalid = '```cw-object-v1\n{unfinished}\n```'
+  const code = JSON.stringify({ kind: 'flow-block', block: { id: 'demo', type: 'code', code: '示例' }, resources: { assets: [], components: [] } })
+  const source = '````markdown\n' + example + '````\n\n' + invalid + '\n\n```cw-object-v1\n' + code + '\n```'
+  const reader = JSDOM.fragment(await renderTextOriginal(source, '示例.md'))
+  expect(reader.querySelector('table')).toBeNull()
+  expect(Array.from(reader.querySelectorAll('pre code'), node => node.textContent?.trimEnd()))
+    .toEqual([example.trimEnd(), '{unfinished}', code])
 })
 
 function wordTable(bytes: Uint8Array) {

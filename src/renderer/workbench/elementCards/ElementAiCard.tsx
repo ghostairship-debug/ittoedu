@@ -6,7 +6,7 @@ import type { ExecutionSelectionTarget } from '../../../shared/workbench/executi
 import { ExecutionApprovalCard } from '../ExecutionApprovalCard'
 import { ExecutionQuestionCard } from '../ExecutionQuestionCard'
 import type { SelectionCapture } from '../SelectionContextController'
-import { elementCardKey, elementCards, keptCurrentText, useElementCard, type ElementCardEntry, type ElementCardEntryState } from './elementCardController'
+import { CardModelRequired, elementCardKey, elementCards, keptCurrentText, useElementCard, type ElementCardEntry, type ElementCardEntryState } from './elementCardController'
 import './elementCards.css'
 import { ExecutionTimeline } from '../ExecutionTimeline'
 import { ExecutionReplyContent } from '../ExecutionReplyContent'
@@ -20,9 +20,9 @@ const STATE_LABEL: Record<ElementCardEntryState, string> = {
 }
 
 /** The element's own AI card (M15): its requests and replies, questions and approvals, and an input for the next one. */
-export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict = true, renderProposal, initialProposal }: { cardKey: string; capture?(): Promise<SelectionCapture>; onClose(): void; onRebind?(): void; canRestrict?: boolean; renderProposal?(entry: ElementCardEntry): React.ReactNode; initialProposal?: React.ReactNode }) {
+export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict = true, renderProposal, initialProposal, officeSelectionText }: { cardKey: string; capture?(): Promise<SelectionCapture>; onClose(): void; onRebind?(): void; canRestrict?: boolean; renderProposal?(entry: ElementCardEntry): React.ReactNode; initialProposal?: React.ReactNode; officeSelectionText?: string }) {
   const card = useElementCard(cardKey)
-  const [sending, setSending] = useState(false), [error, setError] = useState('')
+  const [sending, setSending] = useState(false), [error, setError] = useState<string | CardModelRequired>('')
   const draft = card?.draft ?? ''
   const setDraft = (value: string) => elementCards.setDraft(cardKey, value)
   const [conflict, setConflict] = useState<{ direction: 'undo' | 'redo'; submissionId: string; fields: readonly string[] } | null>(null)
@@ -42,7 +42,7 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
     if (!text || sending) return
     setSending(true); setError('')
     try { await elementCards.send(cardKey, text, capture, directOutput) }
-    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+    catch (reason) { setError(reason instanceof CardModelRequired ? reason : reason instanceof Error ? reason.message : String(reason)) }
     finally { setSending(false) }
   }
   const revert = async (direction: 'undo' | 'redo', submissionId: string, force = false) => {
@@ -55,9 +55,13 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
   }
   const question = card.question, approval = card.approval, text = card.kind === 'text', office = card.kind === 'office', studio = card.kind === 'studio', temporary = card.kind !== 'element'
   const baseline = card.target?.kind === 'html-author-field' ? card.target.record.overrides.text ?? card.target.record.binding?.baseline : undefined
+  const selectionText = office ? officeSelectionText : card.canDirectText && typeof baseline === 'string' ? baseline.trim() : undefined
   const showRegions = !studio && Boolean(window.desktopAPI?.captureAuthoringObservation || card.attachments.length || card.regionBusy || card.entries.some(entry => entry.attachments?.length))
   const cannotSendImages = card.attachments.length > 0 && !card.canReceiveImage
-  const cardError = error || card.error || card.textLost
+  const setup = error instanceof CardModelRequired && !studio && elementCards.openModelSettings
+  const cardError = error instanceof CardModelRequired
+    ? error.message + (setup ? '' : '请在对话栏的模型设置中选择连接和模型。')
+    : error || card.error || card.textLost
   const sendDisabled = !draft.trim() || sending || card.closing || card.unconfirmed || card.regionBusy || cannotSendImages ||
     temporary && (card.busy || Boolean(card.textLost))
   const insertNumber = (value: string) => {
@@ -90,9 +94,9 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
         title={glx ? '收起卡片，保留草稿和任务' : card.busy ? '任务结束后可关闭；可先停止任务' : '关闭（修改保留）'} onClick={onClose}>×</button>
     </header>
     <div ref={body} className="element-ai-card__body" onScroll={event => { const node = event.currentTarget; follow.current = node.scrollHeight - node.clientHeight - node.scrollTop < 32 }}>
-    {count === 0 && card.canDirectText && typeof baseline === 'string' &&
-      <p className="element-ai-card__request" title={baseline}>
-        选中的文字「{baseline.trim().slice(0, 100)}{baseline.trim().length > 100 ? '…' : ''}」
+    {count === 0 && selectionText !== undefined &&
+      <p className="element-ai-card__request" title={office ? officeSelectionText : baseline} style={office ? { whiteSpace: 'pre-wrap' } : undefined}>
+        选中的文字「{selectionText.slice(0, 100).replace(/[\ud800-\udbff]$/, '')}{selectionText.length > 100 ? '…' : ''}」
       </p>}
     {process.items.length > 0 && <ExecutionTimeline projection={process}
       readBlob={ref => window.desktopAPI!.execution!.blob(card.projection.conversationId, ref)} workspaceId={card.workspaceId ?? undefined} />}
@@ -107,6 +111,7 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
       ? <p className="element-ai-card__hint">{card.canDirectText ? '点“只改文字”替换选中文字，保留样式。要改样式或其他内容，点“发送”或按回车。'
         : card.target?.kind === 'html-author-field' && card.target.field === 'src' ? '告诉 AI 怎么修改这张图片。'
         : studio ? 'AI 会根据选中对象的属性提出修改。核对后可应用到原处，再继续编辑。' : office ? 'AI 会参考打开卡片时的选区，按你的要求修改文档。修改可在文档中撤销或重做。' : text ? '告诉 AI 怎么改这段文字，可以连续追问；选择仅修改选区可限定范围。关闭卡片后修改保留。'
+        : glx && card.group ? `AI 会优先处理打开卡片时选定的 ${card.group.length} 个对象。改选画布上的对象不会改变这张卡的目标。`
         : '告诉 AI 怎么改它。AI 会优先处理这个对象，也可按要求协调同文档中的其他内容。'}</p>
       : <ol className="element-ai-card__log" aria-label="修改记录">
         {card.entries.map(entry => <li key={entry.submissionId} className="element-ai-card__entry" data-state={entry.state}>
@@ -117,6 +122,7 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
             再引用选区{ref.region.number && regionNumber(ref.region.number)} · {ref.region.pageName ?? regionSummary(ref.region)}
           </button>)}
           <p className="element-ai-card__state">{keptCurrentText(card, entry) ? '已保留现句，建议未应用'
+            : text && entry.state === 'partial' && entry.change?.state === 'none' && !entry.change.unavailable ? '未修改选区'
             : text && entry.state === 'completed' && entry.reply && entry.change?.state === 'none' ? '已回复，未修改选区'
             : text && entry.state === 'completed' && entry.change?.state === 'applied' ? '已应用修改'
             : text && entry.state === 'completed' && entry.change?.state === 'undone' ? '已撤销修改'
@@ -133,7 +139,13 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
     {approval && <ExecutionApprovalCard key={`${approval.runId}:${approval.callId}`} pending={approval}
       readBlob={ref => window.desktopAPI!.execution!.blob(card.projection.conversationId, ref)}
       onDecide={decision => elementCards.approve(cardKey, approval.runId, approval.callId, decision)} />}
-    {cardError && <DismissibleError className="element-ai-card__failure" message={cardError} onDismiss={() => setError('')} />}
+    {cardError && <DismissibleError className="element-ai-card__failure" message={cardError} onDismiss={() => setError('')}>
+      {setup && <div className="element-ai-card__actions"><button type="button" onClick={() => {
+        input.current?.focus({ preventScroll: true })
+        setError('')
+        setup()
+      }}>打开模型设置</button></div>}
+    </DismissibleError>}
     {card.refreshError && <div className="element-ai-card__failure">
       <DismissibleError message={card.refreshError} />
       <div className="element-ai-card__actions">
@@ -156,7 +168,8 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
         onChange={event => setDraft(event.target.value)}
         onKeyDown={event => {
           if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return
-          event.preventDefault(); if (!sendDisabled) void send()
+          event.preventDefault()
+          if (!event.repeat && !sendDisabled) void send()
         }} />
       {!!card.references.length && <div aria-label="本卡固定引用" className="element-ai-card__actions">
         {card.references.map(reference => {
@@ -190,7 +203,7 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
       </div>}
       {glx && card.restrictToSelection && <small className="element-ai-card__hint">
         {card.target?.kind === 'course-surface' ? '写入范围为所在页原件。' : card.group?.length
-          ? `写入范围为选中的 ${card.group.length} 个对象。` : '写入范围为所在对象。'}可读取已授权的相关材料。
+          ? `只修改打开卡片时选定的 ${card.group.length} 个对象。` : '写入范围为所在对象。'}可读取已授权的相关材料。
       </small>}
       {card.canDirectText && card.target?.kind === 'html-author-field' && card.restrictToSelection &&
         <small className="element-ai-card__hint">等待时可继续编辑。改到同一句时保留你的文字。</small>}

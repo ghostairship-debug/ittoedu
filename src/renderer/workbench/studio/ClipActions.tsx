@@ -8,19 +8,29 @@ import './clipActions.css'
 /** Draft steps end at the GLX write. The enclosing document owns every step after that. */
 export function useClipHistory<T>() {
   const [draft, setDraft] = useState<T>()
-  const { current: steps } = useRef<{ undo: (T | undefined)[]; redo: (T | undefined)[]; field?: string }>({ undo: [], redo: [] })
+  type Stacks = { undo: (T | undefined)[]; redo: (T | undefined)[] }
+  const { current: steps } = useRef<Stacks & { field?: Stacks & { name: string } }>({ undo: [], redo: [] })
   function reset(next?: T) {
     steps.undo = []; steps.redo = []; steps.field = undefined
     setDraft(next)
   }
   function record(next: T, field?: string) {
-    if (!field || steps.field !== field) {
-      steps.undo.push(draft)
-      if (steps.undo.length > 25) steps.undo.shift()
+    if (!field || steps.field?.name !== field) {
+      // Esc can cancel a focused edit without consuming a prior undo or redo.
+      steps.field = field ? { name: field, undo: steps.undo, redo: steps.redo } : undefined
+      steps.undo = [...steps.undo.slice(-24), draft]
+      steps.redo = []
     }
-    steps.field = field
-    steps.redo = []
     setDraft(next)
+  }
+  function cancelField(name: string) {
+    if (steps.field?.name !== name) return
+    const previous = steps.undo.at(-1)
+    steps.undo = steps.field.undo
+    steps.redo = steps.field.redo
+    steps.field = undefined
+    setDraft(previous)
+    return { draft: previous }
   }
   function undo(redo: boolean) {
     const source = redo ? steps.redo : steps.undo, target = redo ? steps.undo : steps.redo
@@ -31,7 +41,7 @@ export function useClipHistory<T>() {
     setDraft(next)
     return next
   }
-  return { draft, record, reset, undo, endField: () => { steps.field = undefined },
+  return { draft, record, reset, undo, cancelField, endField: () => { steps.field = undefined },
     canUndo: !!steps.undo.length, canRedo: !!steps.redo.length }
 }
 

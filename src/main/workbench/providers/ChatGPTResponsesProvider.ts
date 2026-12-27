@@ -466,16 +466,18 @@ class ResponsesProvider implements ModelProvider {
       const rejection = !sawFramedEvent && kind !== 'server' && providerFailure?.code === 'chatgpt-provider-sse-error'
         ? providerFailure.failure : undefined
       const outcome = rejection ? 'rejected' : attempted ? 'unknown' : 'not-sent'
-      const reason = providerFailure?.incompleteReason
+      const filtered = providerFailure?.incompleteReason === 'content_filter'
       const problem = aborted ? '任务已停止，模型请求被撤销'
         : idleCode ? '长时间未收到网络数据，连接已结束'
-        : providerFailure ? `响应未完成${reason ? `（${reason}）` : ''}`
+        : providerFailure ? '响应未完成'
         : error instanceof TruncatedStreamError ? '响应流在完成前结束'
         : kind === 'protocol' ? '响应格式无法解析' : '未取得完整结果'
-      const message = rejection ? rejection.message
+      const message = filtered ? `${providerLabel} 因内容过滤未完成回复。请核对已有内容，调整要求后再发送。`
+        : rejection ? rejection.message
         : attempted ? `${providerLabel} ${problem}，结果未知，未自动重发。请先核对已完成的操作。`
         : `${providerLabel} 请求未发送。`
       yield event({ type: 'response.failed', failure: { ...(providerFailure?.failure ?? {}), ...(providerRequestId ? { providerRequestId } : {}),
+        ...(filtered ? { providerCode: 'content_filter' } : {}),
         ...(providerFailure ? { httpStatus: 200 } : {}), outcome, kind, code: providerFailure?.failure?.code ?? failureCode(code), message,
         ...((kind === 'transport' || kind === 'timeout') ? { transport: { ...transportDiagnostic(error, response, response?.status),
           ...(timing.lastBodyReadAt !== undefined && { bodyIdleMs: Math.max(0, now() - timing.lastBodyReadAt) }),

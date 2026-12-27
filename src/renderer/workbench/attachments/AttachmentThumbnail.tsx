@@ -27,7 +27,7 @@ export function AttachmentThumbnail({ api, snapshot }: { api?: AttachmentsDeskto
     }).catch(() => undefined)
     return () => { active = false; if (owned) URL.revokeObjectURL(owned) }
   }, [api, snapshot.id, representation?.id, visible])
-  return api?.readThumbnail && representation ? <span ref={host} style={{ width: 64, height: 64, display: 'block' }}>
-    {url && <img src={url} alt={`${snapshot.name}缩略图`} style={{ width: 64, height: 64, objectFit: 'contain', display: 'block' }} />}
+  return api?.readThumbnail && representation ? <span ref={host} className="attachment-composer__thumbnail">
+    {url && <img src={url} alt={`${snapshot.name}缩略图`} />}
   </span> : null
 }

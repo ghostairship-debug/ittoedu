@@ -1,7 +1,30 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
-import { httpFailureKind, providerStreamFailure } from '../../src/main/workbench/providers/providerHttpFailure'
+import { httpFailure, httpFailureKind, providerStreamFailure } from '../../src/main/workbench/providers/providerHttpFailure'
 import { modelGenerationRetry } from '../../src/main/workbench/execution/modelGenerationRetry'
+
+it.each([
+  [401, 'auth', '认证'],
+  [402, 'quota', '额度'],
+  [503, 'server', '服务'],
+] as const)('describes HTTP %i to the user without exposing fields or response data', async (status, kind, description) => {
+  const failure = await httpFailure(Response.json({ error: { message: 'private provider detail'.repeat(400) } }, { status }))
+  expect(failure).toMatchObject({ httpStatus: status, kind, code: `http-${status}` })
+  expect(failure.message).toContain(`HTTP ${status}`)
+  expect(failure.message).toContain(description)
+  expect(failure.message).not.toMatch(/kind|private provider detail/)
+})
+
+it('offers a model change only for a structured model_not_found and never returns the provider message', async () => {
+  const reject = (status: number, error: Record<string, string>) => httpFailure(Response.json({ error }, { status }))
+  const model = await reject(404, { code: 'model_not_found', message: 'private fixture detail' })
+  expect(model).toMatchObject({ kind: 'protocol', code: 'model_not_found', httpStatus: 404 })
+  expect(model.message).not.toContain('private fixture detail')
+  expect(modelGenerationRetry({ retrySafety: 'pure-generation' }, { ...model, outcome: 'rejected' }, 1)).toEqual({ kind: 'stop' })
+  expect(await reject(400, { type: 'model_not_found' })).toMatchObject({ code: 'model_not_found' })
+  expect(providerStreamFailure({ code: 'model_not_found', message: 'private fixture detail' })).toMatchObject({ kind: 'protocol', code: 'model_not_found' })
+  expect(await reject(404, { code: 'not_found', message: 'model_not_found' })).toMatchObject({ kind: 'protocol', code: 'http-404' })
+})
 
 it('classifies the observed OAuth server_is_overloaded SSE code for the existing bounded generation retry', () => {
   const classified = providerStreamFailure({ code: 'server_is_overloaded', type: 'service_unavailable_error', message: 'private provider payload' })

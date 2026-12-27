@@ -1,10 +1,10 @@
 import { DismissibleError } from '../../ui/DismissibleError'
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowBigRight, ArrowDown, ArrowUp, Bold, Circle,
   ClipboardPaste, Copy, CopyPlus, Crop, Check, ImagePlus, PanelBottomClose, PanelRightClose, Eraser, ExternalLink, Group, Hand, Image, Italic, Layers, List, ListOrdered,
   ListX, Minus, MousePointer2, Paintbrush, PanelsTopLeft, Play, Plus, Presentation, RectangleHorizontal,
-  Redo2, Save, SaveAll, Scan, Scissors, Search, SlidersHorizontal, Square, SquareDashedMousePointer,
+  Redo2, Scan, Scissors, Search, SlidersHorizontal, Square, SquareDashedMousePointer,
   SquareRoundCorner, Table2, TableCellsMerge, TableCellsSplit, TableColumnsSplit, TableRowsSplit, type LucideIcon, TextCursorInput, Trash2, Triangle, Underline, Undo2, Ungroup, X,
 } from 'lucide-react'
 import type { EditorSession, SelectionPane, SlideEditor } from '@web-ppt/editor'
@@ -27,7 +27,7 @@ import { pptxTableCellsLabel } from '../../workbench/officeFocus'
 import './pptxFileEditor.css'
 import { registerRegionShapes } from './pptxRegionShapes'
 import { colorHex, PptxDesignTools, PptxMotionTools } from './PptxDesignTools'
-import { OfficeRibbon, RibbonButton, RibbonGroup, RibbonRow } from './OfficeRibbon'
+import { OfficeRibbon, RibbonButton, RibbonGroup, RibbonRow, RibbonSaveActions } from './OfficeRibbon'
 import './pptxRibbon.css'
 import { PptxPageLabel } from './PptxPageLabel'
 import { FitRow } from '../../ui/FitRow'
@@ -60,6 +60,7 @@ export interface PptxFileEditorProps {
   onDiscardLocalChanges?(): Promise<void>
   name: string
   active?: boolean
+  retrySaveAs?: boolean
   autoSave?: boolean
   onAutoSaveChange?(enabled: boolean): void
   onSave?(): Promise<boolean>
@@ -147,11 +148,13 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   const [zoom, setZoom] = useState(0)
   const pan = usePptxPan(viewport, ready > 0 && props.active !== false && !playing)
   const zoomRef = useRef(zoom); zoomRef.current = zoom
+  const lastFit = useRef<{ viewport: HTMLElement; ready: number; width: number; height: number; zoom: number } | null>(null)
   const resizeCanvas = useRef<(() => void) | null>(null)
   const [converting, setConverting] = useState(false)
   useEffect(() => registerRegionShapes(surface.current, () => session.current?.editor, () => view.current?.slideId), [ready, playing])
   useEffect(() => { resizeCanvas.current?.() }, [zoom])
   const [playbackIndex, setPlaybackIndex] = useState(0)
+  const returningFromPlayback = useRef(false)
   const [error, setError] = useState<string | null>(null), [openError, setOpenError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
   const [discard, setDiscard] = useState<'confirm' | 'reloading' | null>(null)
@@ -274,6 +277,9 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     }
     let cancelled = false
     deferredSnapshot.current = false
+    // History replaces the slide view asynchronously. Keep the keyboard on
+    // its stable host until the new view mounts, unless focus moves elsewhere.
+    if (view.current?.element === document.activeElement) surface.current?.focus({ preventScroll: true })
     unwatch.current?.(); selectionPane.current?.destroy(); selectionPane.current = null; view.current?.destroy(); view.current = null
     session.current?.dispose(); session.current = null
     propertyProjection.current = null
@@ -358,12 +364,25 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     showPage(mounted.slideId)
     const unregister = toolbar.current ? mounted.registerTextUi(toolbar.current) : () => {}
     const fit = () => {
-      const scale = fitPptxViewport(available, container, current.editor.doc.meta, zoomRef.current)
+      if (latest.current.active === false) return
+      const { clientWidth: width, clientHeight: height } = available
+      const zoom = zoomRef.current, previous = lastFit.current
+      const scale = fitPptxViewport(available, container, current.editor.doc.meta, zoom)
       mounted.setZoom(scale)
-      centerPptxViewport(available)
+      // The scroll container survives tab switches. Both remount and the first
+      // resize notification must leave its native pan alone at the same size.
+      if (previous?.viewport !== available || previous.ready !== ready || previous.zoom !== zoom
+        || previous.width !== width || previous.height !== height) {
+        centerPptxViewport(available)
+        lastFit.current = { viewport: available, ready, width, height, zoom }
+      }
     }
     resizeCanvas.current = fit
     const observer = new ResizeObserver(fit); observer.observe(available); fit(); publishFocus()
+    if (document.activeElement === container || returningFromPlayback.current && document.activeElement === document.body) {
+      mounted.element.focus({ preventScroll: true })
+    }
+    returningFromPlayback.current = false
     if (enterText.current) {
       enterText.current = false
       // The SDK starts its own text editor on double-click. Forward the opening
@@ -406,7 +425,18 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     const element = root.current
     if (!element) return
     const keydown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setContextMenu(null)
+      if (event.key === 'Escape') {
+        setContextMenu(null)
+        const field = event.target
+        if (!event.isComposing && event.keyCode !== 229 && !composing.current && field instanceof HTMLElement
+          && field === document.activeElement && field.matches('[contenteditable="true"]') && surface.current?.contains(field)) {
+          // The SDK consumes Escape at the text field and removes it. Run after
+          // that handler on the same target, before the next key is dispatched.
+          field.addEventListener('keydown', completed => {
+            if (completed === event && !field.isConnected && document.activeElement === document.body) focusCanvas()
+          }, { once: true })
+        }
+      }
       if (event.isComposing || !(event.ctrlKey || event.metaKey) || props.active === false) return
       const key = event.key.toLowerCase()
       if (key === 's' || key === 'z' || key === 'y') {
@@ -518,6 +548,19 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     selectPptxContextTarget(editor, slideId, targetId)
     setContextMenu({ x: Math.max(0, Math.min(x - box.left, box.width - 190)), y: Math.max(0, Math.min(y - box.top, box.height - 360)) })
   }
+  function focusCanvas() {
+    if (latest.current.active === false) return
+    const canvas = view.current?.element ?? surface.current
+    canvas?.focus({ preventScroll: true })
+  }
+  function revealCurrentPage() {
+    const rail = root.current?.querySelector('.pptx-editor__pages ol')
+    const current = rail?.querySelector('[aria-current="page"]')
+    if (!rail || !current) return
+    const bounds = rail.getBoundingClientRect(), item = current.getBoundingClientRect()
+    if (item.top < bounds.top) rail.scrollTop += item.top - bounds.top
+    else if (item.bottom > bounds.bottom) rail.scrollTop += item.bottom - bounds.bottom
+  }
   function navigate(id: SlideId, target?: Selection) {
     if (composing.current || propertyDraft.current) { setError('请先完成当前输入。'); return }
     setPropertyTarget(null); setContextMenu(null)
@@ -525,6 +568,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
       view.current?.setSlide(id)
       if (target) session.current?.editor.select(target)
       setPage(id); publishFocus()
+      if (document.activeElement?.closest('.pptx-editor__pages')) focusCanvas()
     }
     catch (reason) { setError(message(reason)) }
   }
@@ -543,10 +587,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         // A previously panned or enlarged slide can leave the target off screen.
         if (zoomRef.current) setZoom(0)
         else if (viewport.current) centerPptxViewport(viewport.current)
-        requestAnimationFrame(() => {
-          if (view.current?.slideId === target.slide)
-            root.current?.querySelector('.pptx-editor__pages [aria-current="page"]')?.scrollIntoView?.({ block: 'nearest' })
-        })
+        if (target.slide === page) revealCurrentPage()
       } catch (reason) { setError(message(reason)) }
       finally { request.handled() }
     }
@@ -612,6 +653,9 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   const tableHasCell = selection.kind === 'table' && selection.cells.length > 0 || selection.kind === 'text' && Boolean(selection.cell)
   const tableProperties = session.current && page ? queryPptxTableSelection(session.current.editor, page) : null
   const index = page ? slides.indexOf(page) : 0
+  // Follow keyboard navigation and slide reordering. Typing or rendering a
+  // thumbnail must leave a manually scrolled rail and the canvas focus alone.
+  useLayoutEffect(() => { if (page && !playing) revealCurrentPage() }, [page, index, playing])
   const button = (label: ReactNode, title: string, action: () => void, disabled = false) =>
     <button type="button" title={title} aria-label={title} disabled={!canEdit || disabled} onClick={action}>{label}</button>
   const scales = [25, 50, 75, 100, 125, 150, 200, 300]
@@ -721,7 +765,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     setPropertyTarget({ part: slide.origin.part, shapeId, shapeKind: kind })
   }
   async function togglePlayback() {
-    if (playing) setPlaying(false)
+    if (playing) { returningFromPlayback.current = true; setPlaying(false) }
     else if (await flushRef.current()) { setPlaybackIndex(rememberedIndex.current); setPlaying(true) }
   }
   function groupObjects() {
@@ -801,17 +845,14 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         start: fieldSpan ? editableText!.rendered[0].slice(0, fieldSpan.run).join('').length + fieldSpan.from : 0,
         text: fieldSpan ? editableText!.selected : '' } : undefined} />}
     {props.onAutoSaveChange && <label className="office-autosave-toggle"><input type="checkbox" role="switch" checked={props.autoSave ?? false}
-      onChange={event => props.onAutoSaveChange?.(event.target.checked)} />自动保存</label>}
-    <span className="file-save-pair">
-      <RibbonButton icon={Save} label="保存" title="保存（Ctrl+S）" onClick={() => { void (props.onSave?.() ?? flushRef.current()) }}
-        disabled={!ready || propertyDirty || saving} />
-      {props.onSaveAs && <RibbonButton icon={SaveAll} label="另存为" disabled={!ready || propertyDirty || saving} onClick={() => void props.onSaveAs?.()} />}
-    </span>
+      onChange={event => props.onAutoSaveChange?.(event.target.checked)} />{props.autoSave && props.retrySaveAs ? '自动保存已暂停' : '自动保存'}</label>}
+    <RibbonSaveActions busy={!ready || propertyDirty || saving} dirty retrySaveAs={props.retrySaveAs}
+      onSave={() => { void (props.onSave?.() ?? flushRef.current()) }} onSaveAs={props.onSaveAs} />
     <RibbonButton icon={Undo2} label="撤销" title="撤销（Ctrl+Z）" disabled={!canEdit || saving || !dirty && !props.snapshot.history?.undoDepth}
       onClick={() => void history('undo')} />
     <RibbonButton icon={Redo2} label="重做" title="重做（Ctrl+Y）" disabled={!canEdit || saving || !props.snapshot.history?.redoDepth}
       onClick={() => void history('redo')} />
-    {playing ? <button type="button" className="pptx-editor__play" disabled={saving || !ready} onClick={() => void togglePlayback()}>
+    {playing ? <button type="button" className="pptx-editor__play" title="返回编辑（Esc）" disabled={saving || !ready} onClick={() => void togglePlayback()}>
       <Square size={14} />返回编辑
     </button> : <RibbonButton icon={Play} label="播放" disabled={saving || !ready}
       className="pptx-editor__play" onClick={() => void togglePlayback()} />}
@@ -930,11 +971,14 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         onOpenExternal={props.onOpenExternal} onImportGlx={props.onImportGlx}
         onReload={async () => { await props.onReload(); setReload(n => n + 1) }} /></>
       : playing ? <PptxFilePreview bytes={source.current.bytes} name={props.name} active={props.active} initialSlide={playbackIndex} startPlaying editorPlayback
+        onExitPlayback={() => { if (!saving && ready) void togglePlayback() }}
         onPageChange={at => {
           setPlaybackIndex(at)
           rememberedIndex.current = at
           const editor = session.current?.editor, slideId = editor?.doc.slideOrder[at]
           rememberedPart.current = slideId ? editor?.doc.slides[slideId]?.origin?.part : undefined
+          // The edit canvas is unmounted during playback. Reference the displayed page without its old object selection.
+          latest.current.onFocusChange?.({ page: at, part: rememberedPart.current, shapeIds: [] })
         }}
         onOpenExternal={props.onOpenExternal} onImportGlx={props.onImportGlx} />
       : <div className="pptx-editor__body">
@@ -958,7 +1002,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         </aside>
         <div className="pptx-editor__viewport" ref={viewport} data-zoomed={zoom > 0} {...pan.events}>
           {!ready && <p role="status">正在打开可编辑文稿…</p>}
-          <div ref={surface} className="pptx-editor__surface" data-testid="pptx-edit-surface" inert={propertyDirty || undefined}
+          <div ref={surface} className="pptx-editor__surface" data-testid="pptx-edit-surface" tabIndex={-1} inert={propertyDirty || undefined}
             onPointerDownCapture={() => { pointerDown.current = true }}
             onContextMenu={event => {
               const target = event.target as Element
@@ -982,7 +1026,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
           }} />}
         </div>
       </div>}
-    <OfficeSelectionTools active={props.active !== false && !playing}
+    <OfficeSelectionTools active={props.active !== false && !playing} focusEditor={focusCanvas}
       viewport={() => viewport.current} measure={measureSelection} aboveOffset={32} selectionKey={JSON.stringify([page, selection])} placementKey={sequence.current + '/' + zoom}
       suspended={!canEdit || Boolean(contextMenu) || composing.current || timingOpen}
       selection={officeSelection}>

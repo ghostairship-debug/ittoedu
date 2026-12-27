@@ -91,6 +91,8 @@
 }
 .lesson-workspace-toolbar .lesson-layout-presets > button { min-height: 40px; padding: 6px 8px; }
 .lesson-layout-presets .lesson-layout-preview { width: 42px; height: 28px; }
+.lesson-layout-presets:has(.lesson-layout-dock-note) { gap: 3px; padding-bottom: 6px; margin-bottom: 4px; }
+.lesson-layout-dock-note { padding-left: 9px; color: var(--text-secondary); font-size: 12px; line-height: 18px; }
 .lesson-workspace-toolbar .lesson-layout-popover button[aria-pressed=true] {
   background: var(--accent-soft);
   color: var(--green-deep);
@@ -127,7 +129,8 @@
 .workspace-grid .lesson-workspace-navigation,
 .workspace-grid .lesson-workspace-chat { border: 0; }
 .workspace-grid .workbench-splitter::after { background: transparent; }
-.workspace-grid .workbench-splitter:is(:hover,:focus-visible,.is-dragging)::after { background: var(--accent); }
+.workspace-grid .workbench-splitter:is(:hover,:focus,.is-dragging)::after { background: var(--accent); }
+.workspace-grid .workbench-splitter:focus::after { inset: 1px; opacity: 1; }
 .workspace-grid .lesson-workspace-section-splitter { border: none; background: transparent; }
 .workspace-grid .lesson-workspace-section-splitter[hidden] { display: none; }
 .lesson-workspace-navigation .lesson-workspace-pane > header {
@@ -151,9 +154,15 @@
   color: var(--text-secondary);
   background: transparent;
 }
-.lesson-workspace-navigation .workspace-empty-files { padding: 4px 16px 12px; }
-.workspace-empty-files p { font-size: 12px; margin: 4px 0 14px; line-height: 1.7; color: var(--text-muted); }
-.workspace-empty-files button { display: flex; justify-content: center; align-items: center; gap: 7px; width: 100%; padding: 7px 4px; background: var(--surface-muted); border-color: transparent; }
+.lesson-workspace-navigation .lesson-workspace-files .workspace-empty-files {
+  padding: 0 8px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.workspace-empty-files button {
+  display: flex; justify-content: center; align-items: center; gap: 7px; width: 100%;
+  min-height: 34px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  color: var(--green-deep); background: var(--panel-bg);
+}
 .workspace-empty-files button:hover:not(:disabled) { color: var(--accent); background: var(--accent-soft); }
 .lesson-workspace-navigation .workspace-files-tree { font-size: 13px; }
 .workspace-files-tree .workspace-tree-row { margin-block: 1px; min-height: 30px; }

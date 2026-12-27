@@ -68,7 +68,12 @@
 .glx-m-view img, .glx-m-view iframe { width: 100%; height: min(255px, 32vh); object-fit: contain; border: 0 }
 .glx-m-view pre { padding: 12px; margin: 0; white-space: pre-wrap; font: inherit }
 .glx-materials > footer { border-top: 1px solid var(--m-line) }
-.glx-materials > footer span { margin-left: auto; color: var(--m-muted) }
+.glx-materials > footer > span {
+  flex: 1 1 220px; min-width: 0; display: flex; align-items: center; justify-content: flex-end;
+  flex-wrap: wrap; gap: 2px 7px; color: var(--m-muted)
+}
+.glx-materials > footer bdi { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--m-ink) }
+.glx-materials > footer strong { color: var(--m-ink); font-weight: 600 }
 .glx-materials > footer button.glx-m-primary { background: var(--m-accent); color: white; border-color: var(--m-accent) }
 .glx-materials button.glx-m-danger { color: #a23c2a; border-color: #a23c2a4d }
 .glx-m-status { padding: 5px 18px 11px; color: var(--m-muted); font-size: 12px }
@@ -79,6 +84,7 @@
 .glx-m-review div { display: flex; gap: 8px }
 @media (max-width: 700px) {
   .glx-materials > :is(header,footer,.glx-m-tools) { padding: 8px }
+  .glx-materials > footer > span { order: -1; flex-basis: 100%; justify-content: flex-start }
   .glx-m-body { grid-template-columns: minmax(0,1fr); grid-template-rows: 52% 48% }
   .glx-m-body aside { border-top: 1px solid var(--m-line) }
   .glx-m-view, .glx-m-view img, .glx-m-view iframe { height: 130px }

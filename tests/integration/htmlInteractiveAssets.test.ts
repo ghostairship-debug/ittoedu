@@ -14,6 +14,8 @@ import { importGlxOriginal } from '../../src/main/workbench/glx/GlxInsert'
 import { renderGlxSource } from '../../src/main/workbench/glx/GlxPreview'
 import { modelToProjectData } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
 import { exportHtmlDocument } from '../../src/main/workbench/htmlImport/exportHtmlDocument'
+import { preparePortableHtml } from '../../src/main/workbench/htmlImport/preparePortableHtml'
+import { captureHtmlClosure, readHtmlClosure } from '../../src/main/workbench/htmlImport/readHtmlClosure'
 import { HtmlPreviewService } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
 import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { makeGlb } from './fixtures/makeGlb'
@@ -84,6 +86,75 @@ async function checkLegend(page: Page) {
   await expect.poll(() => frame.locator('output').textContent()).toBe('图例 · 港口')
   expect(await frame.locator('main').evaluate(element => getComputedStyle(element).color)).toBe('rgb(25, 53, 77)')
 }
+
+it('keeps child import maps relative to their own pages across module entries in offline HTML', { timeout: 30_000 }, async ({ onTestFinished }) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'html-frame-maps-'))
+  onTestFinished(() => fs.rm(root, { recursive: true, force: true, maxRetries: 3 }))
+  const text = `<!doctype html><meta charset="utf-8"><output></output>
+    <script type="importmap">{"imports":{"bay":"./reading.js"}}</script>
+    <script type="module">import {value} from "bay"; document.querySelector("output").textContent = value</script>
+    <iframe title="北湾" src="/cards/north/count.html"></iframe>
+    <iframe title="南湾" src="./cards/south/count.html"></iframe>`
+  const card = `<!doctype html><meta charset="utf-8"><button></button><output></output>
+    <script type="importmap">{"imports":{"region":"/reading.js","bay":"./reading.js"}}</script>
+    <script type="module" src="/label.js"></script>
+    <script type="module">
+      import {value as region} from "region"
+      import {value as bay} from "bay"
+      import {value as direct} from "./reading.js"
+      document.querySelector("button").onclick = () => document.querySelector("output").textContent = [region, bay, direct].join(" / ")
+    </script>`
+  const htmlPath = path.join(root, 'index.html')
+  await fs.writeFile(htmlPath, text)
+  await fs.writeFile(path.join(root, 'reading.js'), 'export const value="全区 82"')
+  await fs.writeFile(path.join(root, 'label.js'), 'import {value} from "bay"; document.querySelector("button").textContent = value')
+  const bays = { north: '北湾 37', south: '南湾 45' }
+  for (const [name, value] of Object.entries(bays)) {
+    const dir = path.join(root, 'cards', name)
+    await fs.mkdir(dir, { recursive: true })
+    await fs.writeFile(path.join(dir, 'count.html'), card)
+    await fs.writeFile(path.join(dir, 'reading.js'), `export const value="${value}"`)
+  }
+  const closure = await readHtmlClosure({ htmlPath, rootDir: root, portableData: true })
+  const output = path.join(root, 'delivery', 'offline.html')
+  await fs.mkdir(path.dirname(output))
+  await fs.writeFile(output, await preparePortableHtml({ filename: 'index.html', text, closure }))
+  const browser = await launchTestChromium()
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  await page.goto(pathToFileURL(output).href)
+  await expect.poll(() => page.locator('output').textContent()).toBe('全区 82')
+  for (const [title, value] of [['北湾', bays.north], ['南湾', bays.south]]) {
+    const frame = page.frameLocator(`iframe[title="${title}"]`)
+    await expect.poll(() => frame.locator('button').textContent()).toBe(value)
+    await frame.getByRole('button').click()
+    expect(await frame.locator('output').textContent()).toBe(`全区 82 / ${value} / ${value}`)
+  }
+})
+
+it.for(['fetch', 'alias'])('captures the %s dependency of a shared module in each frame', { timeout: 30_000 }, async (mode, { onTestFinished }) => {
+  const text = '<iframe src="/north/page.html"></iframe><iframe src="./south/page.html"></iframe>'
+  const map = mode === 'alias' ? '<script type="importmap">{"imports":{"bay":"./reading.js"}}</script>' : ''
+  const card = `<output></output>${map}<script type="module" src="/scripts/label.js"></script>`
+  const read = mode === 'alias' ? 'import { value } from "bay"' : 'const { value } = await fetch("./reading.json").then(r => r.json())'
+  const files = new Map<string, Uint8Array>([
+    ['north/page.html', Buffer.from(card)], ['south/page.html', Buffer.from(card)],
+    ['scripts/label.js', Buffer.from('import { value } from "./read.js"; document.querySelector("output").textContent = value')],
+    ['scripts/read.js', Buffer.from(read + '\nexport { value }')],
+  ])
+  for (const [name, value] of [['north', 37], ['south', 45]] as const) {
+    if (mode === 'alias') files.set(`${name}/reading.js`, Buffer.from(`export const value = ${value}`))
+    else files.set(`${name}/reading.json`, Buffer.from(JSON.stringify({ value })))
+  }
+  const closure = await captureHtmlClosure({ html: text, portableData: true, readRelative: async name => files.get(name) })
+  const bytes = await preparePortableHtml({ filename: 'index.html', text, closure })
+  const browser = await launchTestChromium()
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  await page.setContent(new TextDecoder().decode(bytes))
+  await expect.poll(() => page.frameLocator('iframe').nth(0).locator('output').textContent()).toBe('37')
+  await expect.poll(() => page.frameLocator('iframe').nth(1).locator('output').textContent()).toBe('45')
+})
 
 it.for(['relative', 'site-root'])('runs %s local links through preview and fully offline delivery', { timeout: 30_000 }, async (paths, { onTestFinished }) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'html-interactive-assets-'))

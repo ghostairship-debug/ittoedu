@@ -2,19 +2,21 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import type { Worksheet } from '../../shared/workbench/xlsxProductivity'
-import { chartSettings, checkedFigure, type DataFigure } from './glxDataFigure'
+import { checkedFigure, type DataFigure } from './glxDataFigure'
+import { allChartSettings } from './glxDataFigureSettings'
 import './GlxExerciseDialog.css'
 
 type Trial = NonNullable<ProjectData['bindings']['trials']>[number]
 type Input = {
   initial: DataFigure
+  position?: number
   values?: Map<string, Worksheet['cells'][number]>
   book?: { path: string; sheet: string; trial?: Trial }
   onApply(value: DataFigure, trial?: Trial): void | Promise<void>
   onClose(): void
 }
 
-export function GlxDataFigureDialog({ initial, values, book, onApply, onClose }: Input) {
+export function GlxDataFigureDialog({ initial, position, values, book, onApply, onClose }: Input) {
   const modal = useRef<HTMLDialogElement>(null)
   const [value, set] = useState(initial)
   const [error, warn] = useState('')
@@ -56,7 +58,7 @@ export function GlxDataFigureDialog({ initial, values, book, onApply, onClose }:
   }
   return createPortal(<dialog className="glx-exercise-dialog" ref={modal} aria-label="图表与读数"
     onCancel={e => { e.preventDefault(); if (!busy) onClose() }} onKeyDown={e => e.stopPropagation()}>
-    <header><strong>图表与读数</strong><small>{book?.sheet}</small></header>
+    <header><strong>图表与读数</strong><small>{position ? '仅修改第 ' + position + ' 张图表' : book?.sheet}</small></header>
     <label>标题<input value={value.title} onChange={e => patch({ title: e.target.value })} /></label>
     <label>显示方式<select value={value.type} onChange={e => patch({ type: e.target.value as DataFigure['type'] })}>
       <option value="bar">柱状图</option><option value="line">折线图</option><option value="value">文字读数</option>
@@ -111,14 +113,29 @@ export function GlxDataFigureDialog({ initial, values, book, onApply, onClose }:
 export function GlxDataFigureSettings({ source, disabled, onApply }: {
   source: string; disabled: boolean; onApply(source: string): void
 }) {
-  const editor = useMemo(() => chartSettings(source), [source])
-  const [current, set] = useState<typeof editor>()
-  if (!editor) return null
+  const editors = useMemo(() => allChartSettings(source), [source])
+  const [chosen, choose] = useState(-1)
+  const [current, set] = useState<{ editor: (typeof editors)[number]; position?: number }>()
+  const multiple = editors.length > 1
+  const editor = editors[multiple ? chosen : 0]
+  useLayoutEffect(() => { choose(-1) }, [source])
+  if (!editors.length) return null
   return <>
-    <button type="button" disabled={disabled} onClick={() => set(editor)}>编辑图表与读数</button>
-    {current && <GlxDataFigureDialog initial={current.value} onClose={() => set(undefined)} onApply={next => {
-      if (current !== editor) throw new Error('原件已变化，请重新打开图表设置。')
-      onApply(editor.replace(next))
-    }} />}
+    {multiple && <div className="glx-source-fields">
+      <select aria-label="选择图表与读数" disabled={disabled} value={editor ? chosen : ''}
+        onChange={event => choose(Number(event.target.value))}>
+        <option disabled value="">选择图表与读数</option>
+        {editors.map(({ value }, i) => <option key={i} value={i}>
+          第 {i + 1} 张 · {value.title.trim() || { bar: '柱状图', line: '折线图', value: '文字读数' }[value.type]}
+        </option>)}
+      </select>
+    </div>}
+    <button type="button" disabled={disabled || !editor}
+      onClick={() => set({ editor, position: multiple ? chosen + 1 : undefined })}>编辑图表与读数</button>
+    {current && <GlxDataFigureDialog initial={current.editor.value} position={current.position}
+      onClose={() => set(undefined)} onApply={next => {
+        if (current.editor !== editor) throw new Error('原件已变化，请重新打开图表设置。')
+        onApply(editor.replace(next))
+      }} />}
   </>
 }

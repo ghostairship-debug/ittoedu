@@ -706,8 +706,8 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
         setOverlap(undefined)
         viewport.current?.focus({ preventScroll: true })
       }}
-      style={{ left: Math.max(4, Math.min(overlap.x, size.w - 210)),
-        top: Math.max(4, Math.min(overlap.y, size.h - 330)) }}>
+      style={{ '--glx-anchor-x': overlap.x + 'px',
+        top: Math.max(4, Math.min(overlap.y, size.h - 330)) } as React.CSSProperties}>
       {hits.length > 1 && <>
         <strong>选择重叠对象</strong>
         {hits.map(b => action(b.name || b.path, () => {
@@ -740,8 +740,8 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
     bottom: visibleOutline.y + visibleOutline.h,
   }
   const floating = toolbar && {
-    left: Math.max(Math.min(205, size.w / 2), Math.min(Math.max(size.w / 2, size.w - 205), toolbar.left)),
-    top: toolbar.bottom + 55 <= size.h ? Math.max(6, toolbar.bottom + 14) : Math.max(6, Math.min(size.h - 46, toolbar.top - 70)),
+    '--glx-anchor-x': toolbar.left + 'px',
+    top: removal ? undefined : toolbar.bottom + 55 <= size.h ? Math.max(6, toolbar.bottom + 14) : Math.max(6, Math.min(size.h - 46, toolbar.top - 70)),
   }
   // Live HTML manages focus on its iframe, leaving an adjacent refresh control accessible.
   const innerEdit = (path: string) => !!onOriginalPointer && html(path) && typeof project.files[path] === 'string'
@@ -800,7 +800,7 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
     </div>
     <div role="group" aria-label="画布工具" className="glx-surface-controls">
       {!preview && !readOnly && !framing && floating && !draft && !marquee && !hand && !overlap &&
-        <div className="glx-surface-floating" style={removal ? { left: floating.left } : floating} data-removing={removal || undefined}>
+        <div className="glx-surface-floating" style={floating} data-removing={removal || undefined}>
           {removal ? <form className="glx-surface-removal" onSubmit={event => {
             event.preventDefault()
             remove(new FormData(event.currentTarget))
@@ -887,6 +887,7 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, fra
           {framing ? <div className="glx-camera-tools" ref={setTools} /> :
             readOnly ? <span role="status">生成中 · 只读预览</span> : selection ?
             <span>{chosen.length} 项 · Shift 限轴或等比 · Alt 隐藏辅助线</span> :
+            !blocks.length && onContextInsert ? <span>右键空白处插入 · 可直接拖入或粘贴图片</span> :
             <span>{onOriginalPointer ? '双击改字 · 拖边缘移动整件 · 空白处框选' : '拖动框选 · 双击编辑原件'}</span>}
         </>}
         {!framing && <span className="glx-surface-size">{Math.round(selection && !preview ? selection.w : target.w)} × {Math.round(selection && !preview ? selection.h : target.h)}</span>}

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { restoreLegacyBoard } from '../fixtures/legacyStudioBoards'
@@ -16,6 +16,53 @@ const board = () => readBoard(JSON.parse(localStorage.getItem('guoling.studio.v1
 const key = (key: string, ctrlKey = false) => fireEvent.keyDown(screen.getByLabelText('工作流画布'), { key, ctrlKey })
 beforeEach(() => restoreLegacyBoard(props.workspaceId))
 afterEach(() => { cleanup(); localStorage.clear(); vi.clearAllMocks() })
+
+it('double-clicking an empty node puts typing and Backspace in the task field', async () => {
+  render(<WorkflowStudio {...props} workspaceId="empty-board"/>)
+  fireEvent.click(screen.getByText('添加第一个节点'))
+  fireEvent.click(screen.getByText('分析与写作'))
+  const task = screen.getByPlaceholderText('说明这个节点要做什么')
+  const hint = screen.getByText('双击填写任务')
+  fireEvent.click(hint)
+  expect(task).not.toHaveFocus()
+  fireEvent.doubleClick(hint)
+  await waitFor(() => expect(task).toHaveFocus())
+  fireEvent.change(task, { target: { value: '整理课堂笔记' } })
+  fireEvent.keyDown(task, { key: 'Backspace' })
+  expect(screen.getByText('整理课堂笔记', { selector: 'em' })).toBeVisible()
+  expect(props.onRun).not.toHaveBeenCalled()
+})
+
+it('matches copied and unnamed inputs to their canvas numbers even when the receiving node is between them', () => {
+  localStorage.removeItem('guoling.studio.v1:selection')
+  render(<WorkflowStudio {...props}/>)
+  fireEvent.click(screen.getByText('添加第一个节点'))
+  fireEvent.click(screen.getByText('分析与写作'))
+  fireEvent.click(screen.getByText('添加节点'))
+  fireEvent.click(screen.getByText('交互网页', { selector: 'button' }))
+  const choose = (label: string) => fireEvent.click(screen.getByText(label, { selector: 'strong' }))
+  choose('分析与写作')
+  fireEvent.click(screen.getByLabelText('复制节点'))
+  const [first, page, copy] = board().plan.nodes
+  choose('交互网页')
+  const inputs = () => screen.getByRole('group', { name: '接收上游结果' })
+  expect(inputs().querySelectorAll('label')).toHaveLength(2)
+  expect([...inputs().querySelectorAll('label')].map(el => el.textContent)).toEqual(['01 · 分析与写作', '03 · 分析与写作'])
+  fireEvent.click(screen.getByLabelText('03 · 分析与写作'))
+  expect(board().plan.nodes[1]).toEqual({ ...page, needs: [copy.id] })
+  expect(screen.getByLabelText('01 · 分析与写作')).not.toBeChecked()
+  fireEvent.click(screen.getByLabelText('01 · 分析与写作'))
+  expect(board().plan.nodes[1].needs).toEqual([copy.id, first.id])
+  fireEvent.click(screen.getAllByText('分析与写作', { selector: 'strong' })[1])
+  fireEvent.change(screen.getByLabelText('节点名称'), { target: { value: '' } })
+  choose('交互网页')
+  expect(screen.getByLabelText('03 · 未命名节点')).toBeChecked()
+  expect(screen.getByLabelText('连线：03 · 未命名节点 → 02 · 交互网页')).toBeVisible()
+  fireEvent.click(screen.getByLabelText('03 · 未命名节点'))
+  expect(board().plan.nodes[1]).toEqual({ ...page, needs: [first.id] })
+  expect(board().plan.nodes[2]).toEqual({ ...copy, label: '' })
+  expect(props.onRun).not.toHaveBeenCalled()
+})
 
 it('references and edits the whole selection, keeping the graph and unselected tasks intact', () => {
   render(<WorkflowStudio {...props}/>)
@@ -51,7 +98,7 @@ it('copies internal edges, deletes via the context menu, removes wires and reope
   fireEvent.contextMenu(screen.getAllByText('检索 1').at(-1)!)
   fireEvent.click(screen.getByLabelText('删除节点'))
   expect(board()).toEqual(before)
-  fireEvent.click(screen.getByLabelText('连线：检索 1 → 核对与汇总'))
+  fireEvent.click(screen.getByLabelText('连线：01 · 检索 1 → 03 · 核对与汇总'))
   fireEvent.click(screen.getByText('删除连线'))
   expect(board().plan.nodes[2].needs).toEqual([before.plan.nodes[1].id])
   key('z', true)

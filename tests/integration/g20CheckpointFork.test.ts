@@ -36,8 +36,8 @@ describe('M30 U2 checkpoint and fork', () => {
   it('forks a goal draft without old grants, tool calls, provider or queued work', () => {
     const source = indexUserCheckpoint({ run, conversation, contentVersions: [{ documentId: 'doc-a', revision: 19 }] })
     const fork = forkDraftFromCheckpoint({ source, run })
-    expect(fork.title).toBe('完善电路课件')
-    expect(fork.inputDraft).toContain('完善电路课件')
+    expect(fork.title).toBe('续作 · 完善电路课件')
+    expect(fork.inputDraft.split('\n')[0]).toBe('完善电路课件')
     expect(fork.advisoryRemaining).toEqual(['补充串联实验'])
     expect(fork.inputDraft).not.toContain('补充串联实验')
     expect(fork.inputDraft).toContain('重新读取当前文件')
@@ -46,6 +46,15 @@ describe('M30 U2 checkpoint and fork', () => {
     for (const secret of ['old-secret', 'old-paid-model', 'old-grant', 'old-call', 'old-request', 'port-old', 'attachment-old'])
       expect(JSON.stringify(fork)).not.toContain(secret)
     expect(Object.keys(fork).sort()).toEqual(['advisoryRemaining', 'inputDraft', 'replaysPreviousCalls', 'requiresFreshAuthorization', 'source', 'title'])
+  })
+
+  it('keeps a single continuation prefix when the task already starts with it', () => {
+    const title = '续作 · 完善电路课件'
+    const next = { ...run, input: { ...run.input, instruction: title } }
+    const source = indexUserCheckpoint({ run: next, conversation, contentVersions: [] })
+    const fork = forkDraftFromCheckpoint({ source, run: next })
+    expect(fork.title).toBe(title)
+    expect(fork.inputDraft.split('\n')[0]).toBe(title)
   })
 
   it('rejects stale source and keeps a user-adjusted instruction separate from source identity', () => {

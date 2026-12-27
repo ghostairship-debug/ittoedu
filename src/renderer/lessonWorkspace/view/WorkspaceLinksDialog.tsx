@@ -1,7 +1,7 @@
 import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUpRight, History, Link2, RotateCw, X } from 'lucide-react'
+import { ArrowUpRight, History, Link2, RotateCw, TriangleAlert, X } from 'lucide-react'
 import type { LessonDirectoryEntry } from '../../../shared/lessonDesktopContract'
 import type { EmbeddedWorkbookOrigin } from '../../../shared/workbench/workbookStructureSchema'
 import type { RegisteredWorkspaceRoot, WorkspaceFilesAPI } from '../../../shared/workbench/workspaceFiles'
@@ -164,6 +164,7 @@ export function WorkspaceLinksDialog({ root, workspaceId, files, entry, onOpen, 
   const [error, setError] = useState('')
   const [choosing, setChoosing] = useState(false)
   const [query, setQuery] = useState('')
+  const [onlyUnavailable, setOnlyUnavailable] = useState(false)
   useLayoutEffect(() => {
     const node = dialog.current!
     node.showModal()
@@ -173,7 +174,11 @@ export function WorkspaceLinksDialog({ root, workspaceId, files, entry, onOpen, 
     let active = true
     setData(undefined); setError('')
     void files({ type: 'workspace-links', workspaceId, request: { action: 'inspect', entryId: entry.entryId } })
-      .then(result => { if (active) setData(result) })
+      .then(result => {
+        if (!active) return
+        setData(result)
+        if (!result.references.some(item => item.state === 'unavailable')) setOnlyUnavailable(false)
+      })
       .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : String(reason)) })
     return () => { active = false }
   }, [files, workspaceId, entry.entryId, reload])
@@ -189,10 +194,12 @@ export function WorkspaceLinksDialog({ root, workspaceId, files, entry, onOpen, 
   const groups = new Map<string, WorkspaceLinkInspection['references']>()
   const keyword = query.trim().toLowerCase()
   const includes = (...parts: string[]) => !keyword || parts.some(text => text.toLowerCase().includes(keyword))
-  const via = data?.via?.filter(item => includes(item.document, ...(item.intermediate ?? []), item.project))
-  const internal = data?.internal?.filter(item => matchesSource(item, keyword))
-  let matches = 0
+  const via = onlyUnavailable ? [] : data?.via?.filter(item => includes(item.document, ...(item.intermediate ?? []), item.project))
+  const internal = onlyUnavailable ? [] : data?.internal?.filter(item => matchesSource(item, keyword))
+  let matches = 0, unavailable = 0
   for (const item of data?.references ?? []) {
+    if (item.state === 'unavailable') unavailable++
+    else if (onlyUnavailable) continue
     const name = item.destination === data?.path ? item.source : item.destination
     if (!includes(name, item.location, modeLabel[item.mode], stateLabel[item.state]) && !matchesArea(item, keyword)) continue
     matches++
@@ -212,10 +219,16 @@ export function WorkspaceLinksDialog({ root, workspaceId, files, entry, onOpen, 
     {error ? <DismissibleError message={error} /> : !data ? <p role="status">正在读取工作空间中已保存的关联…</p> : <>
       {(query || data.references.length > 1 || data.internal?.length) ? <input type="search" className="form-input" value={query}
         aria-label="查找文件关联" placeholder="搜索文件、单元格、采用值或状态" onChange={e => setQuery(e.target.value)} /> : null}
+      <div className="workspace-links__summary">
       <p>{keyword && !matches && !internal?.length && !via?.length ? '没有找到相符的关联或原件。'
         : data.internal?.length && !data.references.length ? '此工程没有工作空间外链。'
-        : '关联文件 · ' + groups.size + ' 份 · ' + matches + (keyword ? ' / ' + data.references.length : '') + ' 处'}</p>
-      <div className="workspace-links__results" key={keyword}>
+        : '关联文件 · ' + groups.size + ' 份 · ' + matches + (keyword || onlyUnavailable ? ' / ' + data.references.length : '') + ' 处'}</p>
+      {unavailable > 0 && <button type="button" aria-pressed={onlyUnavailable} aria-label="只看不可用的来源"
+        onClick={() => setOnlyUnavailable(!onlyUnavailable)}>
+        <TriangleAlert size={14} />{unavailable} 处来源不可用 · {onlyUnavailable ? '取消筛选' : '只看这些'}
+      </button>}
+      </div>
+      <div className="workspace-links__results" key={onlyUnavailable + ':' + keyword}>
       {!data.internal?.length && data.references.length === 0 && <p>未找到已保存的关联。Word 和 PPT 可关联 Excel，PPT 还可引用 Word。选中 GLX 内的原件后，在属性中选择「工作空间关联」。</p>}
       <ul>{[...groups].map(([name, items]) => {
         const reverse = items[0].destination === name
@@ -235,9 +248,11 @@ export function WorkspaceLinksDialog({ root, workspaceId, files, entry, onOpen, 
         return <li key={name}>
           <div><div><small>{reverse ? '使用此文件' : '引用来源'}</small><b>{name}</b></div>
             {canOpen && <button type="button" aria-label={'打开 ' + name} onClick={() => open(name)}>打开 <ArrowUpRight size={14} /></button>}</div>
-          {items.length > 3 && !keyword
+          {items.length > 3 && !keyword && !onlyUnavailable
             ? <details><summary>{items.length} 处引用 · {common ? labels[0] : [...new Set(labels)].join('、')}</summary>{positions}</details>
             : <>{positions}{common && <small>{labels[0]}</small>}</>}
+          {!reverse && onOpen && items.some(item => item.state === 'unavailable' && item.placement && 'fieldId' in item.placement) &&
+            <p>文件改名或移动后，可先定位，再到文稿的关联列表中点「更改」。</p>}
         </li>
       })}</ul>
       {!!via?.length && <section className="workspace-links__chain" aria-label="间接引用">

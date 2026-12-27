@@ -34,7 +34,7 @@ export function TextFormatActions({ view, patch, editText, alignment = true, hig
   const value = textFormatState(view)
   return <>
     {editText && <QuickBarButton label="编辑文字" icon={<Pencil size={14} />} onClick={editText} />}
-    <TextFormatControls value={value} scope={scope} commitSizeOnBlur={commitSizeOnBlur} onStyle={style => patch({ style })}
+    <TextFormatControls value={value} cssFontList scope={scope} commitSizeOnBlur={commitSizeOnBlur} onStyle={style => patch({ style })}
       onToggle={key => patch(textFormatTogglePatch(view, key))} onStep={fontSizeStep => patch({ fontSizeStep })}
       highlight={highlight} alignment={alignment ? { value: view.style.align, set: align => patch({ style: { align } }) } : undefined} />
   </>

@@ -60,8 +60,19 @@ it('lets the author choose one complete document by title without opening its ne
   render(<ExecutionTimeline projection={projection(reply(first + '\n第二份\n' + second))} onOpenHtmlReply={onOpenHtmlReply} />)
   expect(screen.getByRole('button', { name: /作为网页打开.*课堂甲/ })).toBeEnabled()
   fireEvent.click(screen.getByRole('button', { name: /作为网页打开.*课堂乙/ }))
-  await waitFor(() => expect(onOpenHtmlReply).toHaveBeenCalledWith('run', second))
+  await waitFor(() => expect(onOpenHtmlReply).toHaveBeenCalledWith('run', second, '课堂乙'))
   expect(onOpenHtmlReply).toHaveBeenCalledTimes(1)
+})
+
+it('keeps a path or long choice title out of the subtitle without changing the document source', async () => {
+  const onOpenHtmlReply = vi.fn(async () => {})
+  const pageA = first.replace('课堂甲', '../目录/index.html')
+  const pageB = second.replace('课堂乙', '水'.repeat(40) + '乙')
+  render(<ExecutionTimeline projection={projection(reply(pageA + '\n第二份\n' + pageB))} onOpenHtmlReply={onOpenHtmlReply} />)
+  fireEvent.click(screen.getByRole('button', { name: /作为网页打开.*index.html/ }))
+  await waitFor(() => expect(onOpenHtmlReply).toHaveBeenCalledWith('run', pageA, '网页 1'))
+  fireEvent.click(screen.getByRole('button', { name: /作为网页打开.*乙/ }))
+  await waitFor(() => expect(onOpenHtmlReply).toHaveBeenCalledWith('run', pageB, '水'.repeat(20) + '…' + '水'.repeat(9) + '乙'))
 })
 
 it('defers long body reads and discovers an offscreen alternative before choosing a page', async () => {
@@ -75,7 +86,7 @@ it('defers long body reads and discovers an offscreen alternative before choosin
   expect(window.readBody).toHaveBeenCalledWith({ runId: 'run', itemId: 'request:text.delta', part: 0, complete: true })
   expect(onOpenHtmlReply).not.toHaveBeenCalled()
   fireEvent.click(choose)
-  await waitFor(() => expect(onOpenHtmlReply).toHaveBeenCalledWith('run', long))
+  await waitFor(() => expect(onOpenHtmlReply).toHaveBeenCalledWith('run', long, '课堂乙'))
   expect(window.readBody).toHaveBeenCalledTimes(1)
 })
 

@@ -1,3 +1,35 @@
+.workspace-tab-rename {
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-md);
+  max-height: calc(100dvh - 32px);
+  box-shadow: var(--shadow-lg);
+  background: var(--panel-bg);
+  -webkit-app-region: no-drag;
+}
+.workspace-tab-rename::backdrop {
+  background: var(--scrim);
+  backdrop-filter: blur(3px);
+}
+.workspace-tab-rename .lesson-modal {
+  padding: 20px 20px 0;
+  color: var(--text-primary);
+  font-size: 13px;
+  white-space: normal;
+}
+.workspace-tab-rename .lesson-modal > .lesson-modal-actions {
+  margin: 2px -20px 0;
+  padding: 12px 20px;
+}
+.workspace-tab-rename .workspace-tab-rename__path {
+  direction: rtl;
+  white-space: nowrap;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 0;
+  user-select: text;
+}
 .lesson-workspace-shell .workspace-document-tabs.workspace-document-tabs {
   box-sizing: border-box;
   display: flex;
@@ -28,13 +60,23 @@
   color: var(--accent);
   background: var(--accent-soft);
 }
+.workspace-document-tabs .workspace-home-link span { display: none; }
+@media (min-width: 1100px) {
+  .workspace-document-tabs > .workspace-home-link {
+    width: auto;
+    grid-auto-flow: column;
+    gap: 5px;
+    padding: 0 8px;
+  }
+  .workspace-document-tabs .workspace-home-link span { display: block; font-size: 13px; white-space: nowrap; }
+}
 .workspace-document-tabs > .workspace-tab-search { flex: none; }
 .workspace-document-tabs > [role=tablist][data-overflow=false] + .workspace-tab-search { display: none; }
 .lesson-workspace-toolbar .workspace-document-tabs > [role=tablist] {
   flex: 0 1 auto;
   height: 100%;
   min-width: 0;
-  gap: 2px;
+  gap: 3px;
   padding: 0;
   align-items: stretch;
   overflow: auto hidden;
@@ -47,25 +89,30 @@
 .workspace-document-tabs > [role=tablist] > button[role=tab] {
   box-sizing: border-box;
   flex: 0 1 auto;
-  min-width: min(96px, 100%);
-  max-width: min(230px, 100%);
+  /* Percentage minimums disappear during the tab strip's intrinsic
+     sizing pass. Reserve the actual caption width before it can scroll. */
+  min-width: 114px;
+  max-width: 230px;
   height: 100%;
   padding: 0;
   border: 0;
   border-bottom: 2px solid transparent;
   border-radius: 0;
   background: transparent;
-  color: var(--text-primary);
+  color: var(--text-secondary);
   box-shadow: none;
 }
 .workspace-document-tabs > [role=tablist] > button[role=tab] { min-width: auto; padding-inline: 12px; }
+.workspace-document-tabs .lesson-workbench-tab[data-selected]:has(.workspace-tab-caption small) {
+  min-width: 150px;
+}
 .lesson-workspace-shell .workspace-document-tabs .lesson-workbench-tab[data-selected=true],
 .workspace-document-tabs > [role=tablist] > button[role=tab][aria-selected=true] {
   flex-shrink: 0;
   border-bottom-color: var(--accent);
   color: var(--accent);
   font-weight: 600;
-  background: transparent;
+  background: var(--accent-faint);
 }
 .workspace-document-tabs .lesson-workbench-tab[data-selected]:hover,
 .workspace-document-tabs > [role=tablist] > button[role=tab]:hover { background: var(--surface-muted); }
@@ -83,7 +130,36 @@
   background: transparent;
   color: inherit;
 }
-.workspace-document-tabs .lesson-workbench-tab .workspace-tab-icon { color: inherit; }
+.workspace-document-tabs .workspace-tab-caption {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+  line-height: 18px;
+}
+.workspace-tab-caption small {
+  display: flex;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+.workspace-document-tabs .workspace-tab-caption .workspace-entry-name { flex: 1; min-width: 0; }
+.workspace-document-tabs .workspace-tab-folder-end {
+  flex: none;
+  max-width: 44%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.workspace-document-tabs [aria-selected=true] .workspace-tab-caption small { color: var(--green-deep); }
+.workspace-document-tabs [role=tab]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+  border-radius: var(--radius-sm);
+}
 .workspace-document-tabs .workspace-studio-menu-host {
   display: grid;
   place-items: center;
@@ -97,8 +173,8 @@
   display: inline-grid;
   flex: none;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   margin: 2px 3px 0 0;
   border: 0;
@@ -106,7 +182,7 @@
   background: transparent;
   color: inherit;
 }
-.workspace-document-tabs .lesson-workbench-tab .lesson-icon-button:hover { background: var(--accent-soft); }
+.workspace-document-tabs .lesson-workbench-tab .lesson-icon-button:hover { color: var(--text-primary); background: var(--border); }
 .workspace-document-tabs .workspace-tab-search > summary { anchor-name: --workspace-tab-picker; }
 .workspace-document-tabs .workspace-tab-search__panel {
   position: fixed;
@@ -114,11 +190,19 @@
   top: var(--window-height);
   top: calc(anchor(bottom) + 7px);
   right: 8px;
-  right: clamp(8px, anchor(right), max(8px, 100vw - 278px));
+  right: clamp(8px, anchor(right), max(8px, 100vw - 344px));
+  width: min(334px, 100vw - 32px);
   grid-template-columns: minmax(0, 1fr);
   z-index: 210;
 }
-@media (max-width: 780px) {
+.workspace-tab-search__panel button .workspace-tab-caption { line-height: 19px; }
+.workspace-tab-search__panel button .workspace-tab-caption small { font-size: 12px; line-height: 17px; }
+.workspace-tab-search__panel button:focus-visible { outline-offset: -2px; }
+@media (max-width: 1100px) {
+  .workspace-document-tabs .lesson-workbench-tab[data-selected] { max-width: min(230px, 100%); }
+}
+@media (max-width: 860px) {
   .lesson-workspace-shell .workspace-document-tabs.workspace-document-tabs { gap: 2px; }
   .workspace-document-tabs .lesson-workbench-tab button[role=tab][aria-selected] { padding-inline-start: 4px; gap: 4px; }
+  .workspace-document-tabs .lesson-workbench-tab[data-selected]:has(.workspace-tab-caption small) { min-width: 136px; }
 }

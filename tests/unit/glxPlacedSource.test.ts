@@ -58,6 +58,21 @@ it('counts all mixed cards once and forks their program together from a separate
   expect(saved.canvas.blocks[0].path).toBe(here.path)
 })
 
+it('returns only the committed revision for subscribed page edits and preserves full replies for other clients', async () => {
+  const h = await setup()
+  const before = h.snapshot().deck.pages[1]
+  const request = { type: 'project', documentId: h.documentId, epoch: h.epoch, baseRevision: h.session.revision,
+    operations: [{ op: 'page.update', pageId: before.id, patch: { title: '观测安排' } }] }
+  const receipt = await operateGlx(h.host, undefined!, { ...request, headOnly: true })
+  expect(receipt).not.toHaveProperty('model')
+  expect(receipt).toMatchObject({ epoch: h.epoch, revision: request.baseRevision + 1 })
+  expect(h.snapshot().deck.pages[1]).toMatchObject({ title: '观测安排', path: before.path })
+  await expect(operateGlx(h.host, undefined!, { ...request, headOnly: true })).rejects.toThrow('工程已更新')
+  expect((await h.history('undo')).deck.pages[1]).toEqual(before)
+  const full = await operateGlx(h.host, undefined!, { ...request, baseRevision: h.session.revision })
+  expect(full).toHaveProperty('model.resources.assets')
+})
+
 it('applies source ranges to the chosen placement only on the exact original revision', async () => {
   const h = await setup()
   const from = html.indexOf('天文')

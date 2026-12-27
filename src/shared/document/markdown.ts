@@ -128,8 +128,10 @@ export function serializeDocumentMarkdown(document: MarkdownDocument, target: 'f
         return `${blockHeader({ id: block.id })}${block.items.map((item, index) => `${block.ordered ? `${(block.start ?? 1) + index}.` : '-'} ${preferStandardFormatting ? '' : metadata('item', { id: item.id })}${inline(item.content)}`).join('\n')}`
       case 'table': {
         if (block.merges !== undefined || block.caption || block.headerEnabled === false || block.columns.some(c => /[|\n]/.test(inline(c.header) + c.id)) || block.rows.some(r => /[|\n]/.test(r.id) || Object.values(r.cells).some(c => /[|\n]/.test(inline(c))))) return object(block)
+        const markers = { left: ':---', center: ':---:', right: '---:' }
+        const separators = block.columns.map(c => c.textAlign ? markers[c.textAlign] : '---')
         const headers = block.columns.map(c => `${inline(c.header)}${preferStandardFormatting ? '' : ' ' + metadata('column', { id: c.id })}`)
-        return `${blockHeader({ id: block.id })}| ${headers.join(' | ')} |\n| ${block.columns.map(() => '---').join(' | ')} |\n${block.rows.map(r => `| ${block.columns.map((c, i) => `${!preferStandardFormatting && i === 0 ? metadata('row', { id: r.id }) : ''}${inline(r.cells[c.id]!)}`).join(' | ')} |`).join('\n')}`
+        return `${blockHeader({ id: block.id })}| ${headers.join(' | ')} |\n| ${separators.join(' | ')} |\n${block.rows.map(r => `| ${block.columns.map((c, i) => `${!preferStandardFormatting && i === 0 ? metadata('row', { id: r.id }) : ''}${inline(r.cells[c.id]!)}`).join(' | ')} |`).join('\n')}`
       }
       case 'formula': {
         const { type: _type, latex, ...meta } = block
@@ -389,8 +391,10 @@ export function parseDocumentMarkdown(source: string, options: MarkdownOptions):
         }
         case 'table': {
           const table = token as Tokens.Table
-          if (table.align.some(a => a !== null)) error('表格列对齐没有正式字段，不能静默丢失', token.raw)
-          const columns = table.header.map(c => { const info = idMarker(c.text, 'column'); return { id: info.id, header: text(info.source.trimEnd()) } })
+          const columns = table.header.map(c => {
+            const info = idMarker(c.text, 'column')
+            return { id: info.id, header: text(info.source.trimEnd()), ...(c.align && { textAlign: c.align }) }
+          })
           const rows = table.rows.map(cells => {
             const info = idMarker(cells[0]!.text, 'row')
             return { id: info.id, cells: Object.fromEntries(cells.map((cell, i) => [columns[i]!.id, text(i === 0 ? info.source : cell.text)])) }

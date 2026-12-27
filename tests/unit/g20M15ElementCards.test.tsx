@@ -6,7 +6,7 @@ import { ElementTextCardLayer } from '../../src/renderer/workbench/elementCards/
 import { ElementAiButton, ElementAiCard } from '../../src/renderer/workbench/elementCards/ElementAiCard'
 import { RegionDraftModel } from '../../src/renderer/workbench/attachments/regionDraftModel'
 import { ElementCardIndicator } from '../../src/renderer/workbench/elementCards/ElementCardIndicator'
-import { ElementCardController, elementCardKey, elementCards, type ElementCardView } from '../../src/renderer/workbench/elementCards/elementCardController'
+import { ElementCardController, elementCardKey, elementCards, textCardLabel, type ElementCardView } from '../../src/renderer/workbench/elementCards/elementCardController'
 import { workbenchSelection, type SelectionCapture } from '../../src/renderer/workbench/SelectionContextController'
 import type { ConversationElementScope, ConversationRecord } from '../../src/shared/workbench/conversations'
 import { inputAttachmentReferenceSchema } from '../../src/shared/workbench/attachments'
@@ -197,6 +197,39 @@ function pickedRegion(number: number, page: number) {
       surfaceId: 'page-' + page, page, documentId: 'glx-card', revision: 1, capturedAt: 100,
       viewport: { width: 240, height: 140 }, crop: { x: 3, y: 6, width: 80, height: 50 }, candidates: [] } })
 }
+
+it('offers model setup once on an unsent card, keeping its draft until the user sends again', async () => {
+  const f = executionFixture(), api = settings(), previous = window.desktopAPI
+  vi.mocked(api.read).mockResolvedValueOnce({ ...await api.read(), connections: [] })
+  const setup = vi.fn()
+  window.desktopAPI = { execution: f.execution, executionSettings: api } as unknown as typeof previous
+  elementCards.setWorkspace('workspace')
+  elementCards.openModelSettings = setup
+  const key = elementCards.ensure({ documentId: 'doc', target: target('a'), label: '标题' })
+  try {
+    elementCards.reveal(key)
+    render(<ElementAiCard cardKey={key} onClose={vi.fn()} capture={() => Promise.resolve(capture('a'))} />)
+    const input = screen.getByRole('textbox', { name: 'AI 修改要求' })
+    fireEvent.change(input, { target: { value: '保留字体，只改标题' } })
+    const send = screen.getByRole('button', { name: '发送' })
+    fireEvent.click(send)
+    const connect = await screen.findByRole('button', { name: '打开模型设置' })
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(elementCards.view(key)).toMatchObject({ busy: false, entries: [] })
+    fireEvent.click(connect)
+    expect(setup).toHaveBeenCalledOnce()
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('保留字体，只改标题')
+    expect(f.api.createConversation).not.toHaveBeenCalled()
+    expect(f.api.send).not.toHaveBeenCalled()
+    fireEvent.click(send)
+    await waitFor(() => expect(f.api.send).toHaveBeenCalledOnce())
+  } finally {
+    elementCards.openModelSettings = undefined
+    act(() => { elementCards.forgetDocument('doc'); elementCards.setWorkspace(null) })
+    window.desktopAPI = previous
+  }
+})
 
 it('persists a late screenshot for an already folded GLX card while a different draft is saving', async () => {
   const f = executionFixture(), cards = new ElementCardController({ execution: () => f.execution, settings })
@@ -585,8 +618,9 @@ it('anchors a GLX group card to live objects and confines only its explicitly lo
   const unregister = workbenchSelection.register(documentId, async () => snapshot)
   elementCards.setWorkspace('glx-cards')
   elementCards.setPermission('workspace')
+  const project = modelToProjectData(snapshot.model)
   function Canvas() {
-    const ask = useGlxAiCard({ documentId, root, active: true, onPage, select })
+    const ask = useGlxAiCard({ documentId, project, snapshot, root, active: true, onPage, select })
     return <div ref={root}>
       <div className="glx-surface-page" data-page-id="behind" hidden />
       <div className="glx-surface-page" data-page-id="start">
@@ -594,6 +628,7 @@ it('anchors a GLX group card to live objects and confines only its explicitly lo
         <div className="glx-surface-block" data-block-id="common" />
         <div className="glx-surface-block" data-block-id="second" hidden />
       </div>
+      <button onClick={() => ask(['first', 'common'])}>按名称打开</button>
       <button onClick={() => ask(['first', 'common'], '主标题与配图')}>打开</button>
       <button onClick={() => ask(['second'])}>隐藏对象</button>
       <ElementTextCardLayer />
@@ -603,12 +638,17 @@ it('anchors a GLX group card to live objects and confines only its explicitly lo
     render(<Canvas />)
     fireEvent.click(screen.getByText('隐藏对象'))
     expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByText('按名称打开'))
+    const named = within(screen.getByRole('dialog'))
+    expect(named.getByText('first.html、common.html')).toHaveAttribute('title', 'first.html、common.html')
+    expect(named.getByText(/改选.*不会改变/)).toHaveTextContent('2 个对象')
     fireEvent.click(screen.getByText('打开'))
     const panel = within(await screen.findByRole('dialog', { name: 'AI 修改：主标题与配图' }))
     const input = panel.getByRole('textbox'), lock = panel.getByRole('checkbox', { name: '本次仅修改此选区' })
     const targets = [sceneTarget('first'), sceneTarget('common')]
     expect(elementCardKey(documentId, targets[0]!, targets)).toBe(elementCardKey(documentId, targets[1]!, [...targets].reverse()))
     fireEvent.click(lock)
+    expect(panel.getByText(/只修改打开卡片时选定的 2 个对象/)).toBeVisible()
     fireEvent.change(input, { target: { value: '统一尺寸' } })
     fireEvent.keyDown(input, { key: 'Enter', keyCode: 229, isComposing: true })
     expect(f.api.send).not.toHaveBeenCalled()
@@ -1014,6 +1054,12 @@ it('sends a selected HTML heading as plain text only for the explicit click and 
     fireEvent.click(undo)
     await waitFor(() => expect(card.getByRole('button', { name: '重做这张卡的 AI 修改' })).toBeEnabled())
     fireEvent.change(input, { target: { value: '标题加粗' } })
+    // Releasing Shift while holding the Enter used for a newline must not submit.
+    await act(async () => {
+      expect(fireEvent.keyDown(input, { key: 'Enter', repeat: true })).toBe(false)
+      expect(fireEvent.keyDown(input, { key: 'Enter', repeat: true, shiftKey: true })).toBe(true)
+    })
+    expect(f.api.send).toHaveBeenCalledOnce()
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(f.api.send).toHaveBeenCalledTimes(2))
     const normal = f.api.send.mock.calls[1]![0]
@@ -1094,6 +1140,12 @@ it('does not offer direct text output for an HTML image or a field without a con
   expect(cards.view(key)?.canDirectText).toBe(false)
 })
 
+it('keeps the last character of a truncated card title intact', () => {
+  const start = '湖'.repeat(15)
+  expect(textCardLabel(start + '🦢在水面')).toBe(`“${start}🦢…”`)
+  expect(textCardLabel(' \n ')).toBe('空白文字')
+})
+
 it('M15 a text card sends to where its text is now, waits for the previous request, and ends when closed', async () => {
   const f = executionFixture(), d = documentsFixture()
   let source = '# 标题\n\n**加粗**文字\n', revision = 1
@@ -1117,6 +1169,7 @@ it('M15 a text card sends to where its text is now, waits for the previous reque
   const moved = { kind: 'markdown-range' as const, from: 8, to: 11 }
   f.finish('c1', 'run-1', { state: 'applied', fields: ['文字'], target: moved, content: '更粗的', epoch: 'epoch', revision: 2 })
   await waitFor(() => expect(cards.view(key)).toMatchObject({ busy: false, target: moved }))
+  expect(cards.view(key)?.label).toBe('“更粗的”')
   await cards.send(key, '再短一点', undefined)
   expect(f.api.send.mock.calls[1]![0].documents).toEqual([{ documentId: 'doc', epoch: 'epoch', revision: 2, selection: [moved], writable: [moved] }])
   const second = f.finish('c1', 'run-2', { state: 'applied', fields: ['文字'], target: moved, content: '更粗的', epoch: 'epoch', revision: 2 })

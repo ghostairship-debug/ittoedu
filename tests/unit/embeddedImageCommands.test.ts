@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
 import { adoptSource, planSourceLink, SourceLinkConflict } from '../../src/core/office/linkage'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { prepareGlxImage } from '../../src/core/v2/glxImage'
 import { modelToProjectData, projectDataToGlxModel } from '../../src/core/v2/glxDocumentModel'
 import { glxOfficeSession } from '../helpers/glxOfficeSession'
@@ -32,6 +33,27 @@ it('replaces just one shared picture, preserving other blocks, HTML and independ
   const prior = await scope.history('undo')
   expect(prior.canvas.blocks.map(b => b.path)).toEqual(['files/original.svg', 'files/original.svg'])
   expect(prior.files['files/revised.svg']).toBeUndefined()
+})
+
+it('labels unnamed replacements from the filename without changing custom layer names or alternative text', () => {
+  const image = { bytes: new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>'),
+    mimeType: 'image/svg+xml', width: 24, height: 24 }
+  const pageId = 'start'
+  const model = prepareGlxImage(createGlxModel({ title: '观察记录' }), { pageId }, image, 'original')
+  const project = modelToProjectData(model)
+  const [block] = project.canvas.blocks
+  block.image = { alt: '清晨的湖面' }
+  project.canvas.blocks.push({ ...block, id: 'copy', name: '手改的图层名称', frame: { ...block.frame, z: 2 } })
+  const source = projectDataToGlxModel(project, model)
+  const replace = (filename?: string) => modelToProjectData(prepareGlxImage(source, {
+    pageId, blockId: block.id, replaceShared: true,
+    change: filename ? { kind: 'replace', filename, mimeType: image.mimeType, bytes: image.bytes } : undefined,
+  }, image, 'updated')).canvas.blocks
+  const changed = replace('C:\\甲组/插画\\候鸟 (新版).svg')
+  expect(changed.map(b => b.name)).toEqual(['候鸟 (新版).svg', '手改的图层名称'])
+  expect(changed.map(b => b.image?.alt)).toEqual(['清晨的湖面', '清晨的湖面'])
+  expect(replace()[0].name).toBeUndefined()
+  expect(replace('=不支持的图层名.svg')[0].name).toBeUndefined()
 })
 
 it('protects an edited picture when its source changes and detaches without replacing local pixels', () => {

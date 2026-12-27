@@ -97,10 +97,27 @@ test('design and storyboard expose reversible selection actions with both inspec
     await subtitle.fill('中镜手改。')
     await subtitle.press('Backspace')
     await expect(subtitle).toHaveValue('中镜手改')
+    const viewport = await app.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0]
+      const size = window.getContentSize()
+      window.setContentSize(738, 539)
+      return size
+    })
+    await expect(page.locator('.workspace-grid')).toHaveAttribute('data-pinned', 'false')
+    await expect.poll(() => story.locator('canvas[data-rendered]').evaluate(canvas => {
+      const inspector = document.querySelector('.workspace-inspectors:not([hidden])')
+      return !!inspector && canvas.getBoundingClientRect().right <= inspector.getBoundingClientRect().left + 1
+    })).toBe(true)
+    const bar = story.getByRole('toolbar', { name: '镜头操作' })
+    await bar.getByRole('button', { name: '复制' }).click()
+    await expect(clips).toHaveCount(4)
+    await story.getByLabel('撤销分镜编辑').click()
+    await expect(clips).toHaveCount(3)
+    await expect(subtitle).toHaveValue('中镜手改')
+    await app.evaluate(({ BrowserWindow }, [width, height]) => BrowserWindow.getAllWindows()[0].setContentSize(width, height), viewport)
     await story.getByLabel('镜头设置', { exact: true }).click()
     await clips.nth(0).click()
     await story.getByLabel('多选镜头 3').click()
-    const bar = story.getByRole('toolbar', { name: '镜头操作' })
     await expect(bar).toContainText('已选 2 个镜头')
     await screenshot('story-selection')
     await details(bar, ['开场.webm', '收尾.webm'], '中间.webm')

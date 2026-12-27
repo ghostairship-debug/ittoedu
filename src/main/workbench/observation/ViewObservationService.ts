@@ -1,6 +1,6 @@
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ObservationClip, ObservationResult, ObservationServicePort, ObservationViewport, PageObservationResult } from '../../../shared/workbench/toolPorts'
-import sharp from 'sharp'
+import { getImageDecoder } from '../imageDecoder'
 import { frozenCandidateObservationBindingSchema, glxObservationTarget, observationSnapshotMatches, sameFrozenCandidateObservation,
   sameObservationIdentity, sameObservationTarget, type FrozenCandidateObservationBinding,
   type ViewObservationCapture, type ViewObservationIdentity, type ViewObservationSnapshot } from '../../../shared/workbench/viewObservation'
@@ -206,7 +206,7 @@ export class ViewObservationService implements ObservationServicePort {
     const width = Math.min(originalImage.width, Math.ceil((clip.x + clip.width) * scale.x)) - left
     const height = Math.min(originalImage.height, Math.ceil((clip.y + clip.height) * scale.y)) - top
     const capturedClip = { x: left / scale.x, y: top / scale.y, width: width / scale.x, height: height / scale.y }
-    const bytes = await sharp(originalBytes).extract({ left, top, width, height }).png().toBuffer()
+    const bytes = await getImageDecoder()(originalBytes).extract({ left, top, width, height }).png().toBuffer()
     if (signal?.aborted || this.stopped.has(runId)) throw new Error('观察已取消')
     const image = await this.options.images.put(runId, bytes, width, height)
     // Handles continue to address the original page. Cropping never remaps or

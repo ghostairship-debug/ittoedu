@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ExecutionAssistant, type ExecutionAssistantHandle } from '../../src/renderer/workbench/ExecutionAssistant'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
@@ -232,6 +233,40 @@ it('releases the actual timeline consumer when the mounted Assistant closes', as
   const consumer = vi.mocked(api.timeline).mock.calls[0]![1]!
   view.unmount()
   expect(api.releaseTimeline).toHaveBeenCalledWith('a', consumer)
+})
+
+it.each(['editor', 'document', 'search'] as const)('does not steal focus after a new %s action during a conversation switch', async target => {
+  const next = conversation('b', '乙会话', '乙草稿')
+  const { api, state } = executionFixture([conversation('a', '甲会话'), next])
+  const delayed = deferred<ConversationRecord>()
+  vi.mocked(api.conversation).mockImplementation(async (_, id) => id === 'b' ? delayed.promise : state.get(id) ?? null)
+  let navigation = 'page-1'
+  render(<><input aria-label="文档编辑" autoFocus />
+    <ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)}
+      captureDocuments={async () => []} captureNavigationIdentity={() => navigation} prepareSend={async () => true} /></>)
+  const editor = screen.getByLabelText('文档编辑')
+  const button = await screen.findByRole('button', { name: '乙会话' })
+  await waitFor(() => expect(button).toBeEnabled())
+  expect(editor).toHaveFocus()
+  const search = screen.getByLabelText('搜索会话')
+  if (target === 'search') {
+    search.focus()
+    fireEvent.change(search, { target: { value: '乙' } })
+    fireEvent.keyDown(search, { key: 'Enter' })
+  } else {
+    button.focus()
+    fireEvent.click(button)
+  }
+  await waitFor(() => expect(api.conversation).toHaveBeenCalledWith('workspace', 'b'))
+  if (target === 'editor') editor.focus()
+  if (target === 'document') navigation = 'page-2'
+  if (target === 'search') fireEvent.change(search, { target: { value: '甲' } })
+  await act(async () => delayed.resolve(next))
+  const composer = screen.getByLabelText('给果铃AI发消息')
+  expect(composer).toHaveValue('乙草稿')
+  expect(composer).not.toHaveFocus()
+  if (target === 'editor') expect(editor).toHaveFocus()
+  if (target === 'search') expect(search).toHaveFocus()
 })
 
 it('does not pin or save a late current-document capture into a different conversation', async () => {
@@ -693,6 +728,8 @@ it('labels a send Main refused before acceptance as not executed and keeps "unco
   await waitFor(() => expect(refused).toHaveTextContent('已拒绝，未执行'))
   expect(refused).toHaveTextContent('已确认不支持图片输入')
   expect(refused).not.toHaveTextContent('未确认执行器是否收到')
+  expect(screen.getAllByRole('alert')).toHaveLength(1)
+  expect(within(refused).getByText('查看未发送原因').closest('details')).not.toHaveAttribute('open')
   expect(within(refused).queryByRole('button', { name: '用同一提交确认' })).toBeNull()
   expect(composer).toHaveValue('这张图是什么？')
   // Only a send whose record cannot be read afterwards stays unknown and offers the same-submission confirmation.
@@ -704,6 +741,158 @@ it('labels a send Main refused before acceptance as not executed and keeps "unco
   const unknown = screen.getAllByRole('article', { name: '待处理消息' })[1]!
   await waitFor(() => expect(unknown).toHaveTextContent('未确认执行器是否收到'))
   expect(within(unknown).getByRole('button', { name: '用同一提交确认' })).toBeInTheDocument()
+})
+
+it('keeps the composer read-only while sending and does not restore the submitted text on blur', async () => {
+  const { api, state } = executionFixture([conversation('a', '会话 A', '准备发送'), conversation('b', '会话 B')])
+  const accept = vi.mocked(api.send).getMockImplementation()!
+  const release = deferred<void>()
+  vi.mocked(api.send).mockImplementationOnce(async input => {
+    await release.promise
+    return accept(input)
+  })
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)}
+    captureDocuments={async () => []} prepareSend={async () => true} />)
+  await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeEnabled())
+  const composer = screen.getByRole('textbox', { name: '给果铃AI发消息' })
+  composer.focus()
+  fireEvent.keyDown(composer, { key: 'Enter' })
+  await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
+  expect(composer).toHaveAttribute('readonly')
+  expect(screen.getByRole('button', { name: '会话 B' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '新建果铃AI会话' })).toBeDisabled()
+  await act(async () => {
+    fireEvent.blur(composer)
+    release.resolve()
+  })
+  expect(composer).toHaveValue('')
+  expect(state.get('a')?.messages).toHaveLength(1)
+  expect(state.get('a')?.inputDraft).toBe('')
+})
+
+it.each(['lookup', 'reply'] as const)('keeps the next draft when %s confirms an earlier builtin send after a lost acknowledgement', async path => {
+  const { api, state } = executionFixture([conversation('a', '会话 A'), conversation('b', '会话 B')])
+  const accept = vi.mocked(api.send).getMockImplementation()!
+  const lost = new Error('确认暂时不可用')
+  let accepted: ExecutionSendResult
+  vi.mocked(api.send).mockImplementationOnce(async input => {
+    accepted = await accept(input)
+    throw lost
+  }).mockImplementation(async () => {
+    if (path === 'lookup') throw lost
+    return accepted
+  })
+  vi.mocked(api.submission).mockRejectedValueOnce(lost).mockImplementation(async () => accepted.submission)
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)}
+    captureDocuments={async () => []} prepareSend={async () => true} />)
+  await waitFor(() => expect(screen.getByLabelText('当前模型')).toHaveTextContent('fixture-model'))
+  const composer = await screen.findByRole('textbox', { name: '给果铃AI发消息' })
+  fireEvent.change(composer, { target: { value: '第一条已提交' } })
+  fireEvent.keyDown(composer, { key: 'Enter' })
+  const confirm = await screen.findByRole('button', { name: '用同一提交确认' })
+  await waitFor(() => expect(confirm).toBeEnabled())
+  fireEvent.change(composer, { target: { value: '保留这条未发草稿' } })
+  // The lookup sees the new draft. A direct reply can arrive before blur has saved it.
+  if (path === 'lookup') {
+    fireEvent.blur(composer)
+    await waitFor(() => expect(state.get('a')?.inputDraft).toBe('保留这条未发草稿'))
+  }
+  await act(async () => fireEvent.click(confirm))
+  expect(api.submission).toHaveBeenCalledTimes(path === 'lookup' ? 2 : 1)
+  const original = accepted!.submission.submissionId
+  expect(vi.mocked(api.send).mock.calls.map(([input]) => input.submissionId)).toEqual([original, original])
+  expect(composer).toHaveValue('保留这条未发草稿')
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: '会话 B' })))
+  expect(state.get('a')?.inputDraft).toBe('保留这条未发草稿')
+})
+
+it('keeps background run hints in the rail and picker across switches without loading each conversation', async () => {
+  const { api, emit } = executionFixture([conversation('a', '湖岸观察'), conversation('b', '新会话', '乙组草稿')])
+  const surface = { mode: 'home', composerRef: createRef<HTMLTextAreaElement>() } as WorkbenchSurface
+  const view = (root: string) => <WorkbenchSurfaceContext.Provider value={surface}>
+    <ExecutionAssistant root={root} api={api} settingsAPI={settingsFixture(false)} captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />
+  </WorkbenchSurfaceContext.Provider>
+  const mounted = render(view('C:/workspace'))
+  const rail = within(screen.getByRole('complementary', { name: '会话列表' }))
+  const original = await rail.findByRole('button', { name: '湖岸观察' })
+  const state = (sequence: number, runId: string, data: ExecutionEvent['data']) =>
+    act(() => emit({ ...streamEvent(sequence, ''), runId, itemId: 'run-state', type: 'run.state', data }))
+  state(1, 'one', { status: 'running', phase: 'generating' })
+  await act(async () => fireEvent.click(rail.getByRole('button', { name: '新会话' })))
+  expect(original).toHaveAccessibleDescription('进行中')
+  const reads = vi.mocked(api.run).mock.calls.length
+  state(2, 'one', { status: 'waiting', phase: 'user' })
+  expect(original).toHaveTextContent('等你处理')
+  fireEvent.click(screen.getByRole('button', { name: '切换会话 · 新会话' }))
+  const picker = within(screen.getByRole('dialog', { name: '切换会话' }))
+  const item = picker.getByRole('button', { name: '湖岸观察' })
+  expect(item).toHaveAccessibleDescription('等你处理')
+  state(3, 'two', { status: 'running' })
+  act(() => emit(streamEvent(4, '', 'one')))
+  expect(item).toHaveAccessibleDescription('进行中')
+  expect(api.run).toHaveBeenCalledTimes(reads)
+  expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('乙组草稿')
+  vi.mocked(api.workspace).mockResolvedValueOnce({
+    workspace: { ...workspace, workspaceId: 'other' }, conversations: [{ ...conversation('other', '同名测试'), workspaceId: 'other' }],
+  })
+  mounted.rerender(view('C:/other'))
+  expect(await rail.findByRole('button', { name: '同名测试' })).not.toHaveAttribute('aria-description')
+  act(() => emit(streamEvent(5, '', 'two')))
+  mounted.rerender(view('C:/workspace'))
+  expect(await rail.findByRole('button', { name: '湖岸观察' })).not.toHaveAttribute('aria-description')
+  expect(api.subscribe).toHaveBeenCalledTimes(1)
+})
+
+it('keeps a renamed conversation visible and returns focus when clearing a failed search', async () => {
+  const { api } = executionFixture([conversation('a', '湖岸观察', '未发送的观察记录')])
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(false)} captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />)
+  const rail = within(screen.getByRole('complementary', { name: '会话列表' }))
+  const trigger = await rail.findByRole('button', { name: '管理会话 湖岸观察' })
+  const search = rail.getByRole('textbox', { name: '搜索会话' })
+  fireEvent.change(search, { target: { value: '湖岸' } })
+  fireEvent.click(trigger)
+  fireEvent.click(rail.getByRole('menuitem', { name: '重命名' }))
+  fireEvent.change(rail.getByRole('textbox', { name: '重命名 湖岸观察' }), { target: { value: '清晨调查' } })
+  fireEvent.click(rail.getByRole('button', { name: '保存' }))
+  await waitFor(() => expect(api.renameConversation).toHaveBeenCalledOnce())
+  expect(search).toHaveValue('')
+  expect(rail.getByRole('button', { name: '清晨调查' })).toHaveAttribute('aria-current', 'page')
+  await waitFor(() => expect(rail.getByRole('button', { name: '管理会话 清晨调查' })).toHaveFocus())
+  fireEvent.change(search, { target: { value: '没有结果' } })
+  fireEvent.click(rail.getByRole('button', { name: '清除搜索' }))
+  expect(search).toHaveFocus()
+  expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('未发送的观察记录')
+})
+
+it('lets home users tell duplicate unsent conversations apart and close the correct management menu', async () => {
+  const { api } = executionFixture([conversation('a', '新会话', '绘制路线'), conversation('b', '新会话', '准备地图')])
+  const surface = { mode: 'home', hasDocument: false, section: null, composerRef: createRef<HTMLTextAreaElement>() } as WorkbenchSurface
+  render(<WorkbenchSurfaceContext.Provider value={surface}>
+    <ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(false)} captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />
+  </WorkbenchSurfaceContext.Provider>)
+  const rail = within(screen.getByRole('complementary', { name: '会话列表' }))
+  const rows = await rail.findAllByRole('button', { name: '新会话' })
+  expect(rows[0]).toHaveTextContent('绘制路线')
+  expect(rows[1]).toHaveTextContent('准备地图')
+  const trigger = rail.getAllByRole('button', { name: '管理会话 新会话' })[0]
+  fireEvent.click(trigger)
+  fireEvent.keyDown(trigger, { key: 'Escape' })
+  expect(rail.queryByRole('menu')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '切换会话 · 新会话' }))
+  const picker = within(screen.getByRole('dialog', { name: '切换会话' }))
+  fireEvent.change(picker.getByRole('textbox', { name: '筛选会话' }), { target: { value: '地图' } })
+  fireEvent.click(picker.getByRole('button', { name: '管理会话 新会话' }))
+  fireEvent.click(picker.getByRole('menuitem', { name: '重命名' }))
+  const field = picker.getByRole('textbox', { name: '重命名 新会话' })
+  fireEvent.keyDown(field, { key: 'Escape', isComposing: true })
+  expect(field).toHaveFocus()
+  fireEvent.keyDown(field, { key: 'Escape' })
+  expect(picker.queryByRole('textbox', { name: '重命名 新会话' })).toBeNull()
+  fireEvent.click(picker.getByRole('button', { name: '新会话' }))
+  await waitFor(() => expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('准备地图'))
+  expect(api.deleteConversation).not.toHaveBeenCalled()
+  expect(api.renameConversation).not.toHaveBeenCalled()
+  expect(api.send).not.toHaveBeenCalled()
 })
 
 it('shows the specific reason Main gives when a blurred draft or a session rename is not saved', async () => {
@@ -738,7 +927,18 @@ it('restoring an old failed message keeps a different new draft until an explici
   fireEvent.click(restore)
   const conflict = await screen.findByRole('alertdialog', { name: '输入框已有另一份草稿' })
   expect(input).toHaveValue('新要求要保留')
-  fireEvent.click(within(conflict).getByRole('button', { name: '保留当前输入' }))
+  const user = userEvent.setup()
+  const keep = within(conflict).getByRole('button', { name: '保留当前输入' })
+  expect(keep).toHaveFocus()
+  await user.tab({ shift: true })
+  expect(within(conflict).getByRole('button', { name: '替换为这条消息' })).toHaveFocus()
+  await user.tab()
+  expect(keep).toHaveFocus()
+  await user.keyboard('{Escape}')
+  expect(input).toHaveFocus()
+  expect(input).toHaveValue('新要求要保留')
+  fireEvent.click(restore)
+  fireEvent.click(await screen.findByRole('button', { name: '保留当前输入' }))
   expect(input).toHaveValue('新要求要保留')
   fireEvent.click(restore)
   fireEvent.click(await screen.findByRole('button', { name: '替换为这条消息' }))
@@ -829,6 +1029,104 @@ const queuedSubmission = (submissionId: string): ExecutionSubmissionRecord => ({
   model: { provider: 'fixture', model: 'fixture', accountId: 'fixture', billing: 'unknown' },
 })
 
+it('folds only older known refusals after another send succeeds and keeps the draft available', async () => {
+  const { api } = executionFixture([conversation('a', '继续核对')])
+  const earlier: ExecutionSubmissionRecord = { ...queuedSubmission('earlier'), state: 'failed', text: '先查手写记录',
+    failure: { code: 'not-accepted', message: '已拒绝，未执行：原选区已经变化。' } }
+  vi.mocked(api.submissions).mockResolvedValue([
+    { ...earlier, submissionId: 'recent', text: '新的拒绝', createdAt: 3, updatedAt: 3 },
+    { ...queuedSubmission('accepted'), state: 'accepted', runId: 'run', createdAt: 2, updatedAt: 2 },
+    { ...earlier, submissionId: 'unknown', text: '收到回复了吗', failure: { code: 'ack-unconfirmed', message: '未确认' } },
+    earlier,
+  ])
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)}
+    captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />)
+  const older = await screen.findByText('之前未发送的消息（1）')
+  expect(older.closest('details')).not.toHaveAttribute('open')
+  expect(screen.getByText('新的拒绝')).toBeVisible()
+  expect(screen.getByRole('button', { name: '用同一提交确认' })).toBeVisible()
+  fireEvent.click(older)
+  const previous = await screen.findByRole('article', { name: '之前未发送的消息' })
+  expect(previous).toHaveTextContent('原选区已经变化')
+  expect(within(previous).queryByRole('alert')).toBeNull()
+  fireEvent.click(within(previous).getByRole('button', { name: '恢复到输入框' }))
+  await waitFor(() => expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('先查手写记录'))
+  expect(api.send).not.toHaveBeenCalled()
+})
+
+it('recovers a document-close cancellation as a new draft without old or automatic write targets', async () => {
+  localStorage.setItem('guoling.execution.permission.v1:workspace', 'read-only')
+  const { api } = executionFixture([conversation('a', '关文档后', '待写草稿')])
+  const attachment = { attachmentId: '11111111-1111-4111-8111-111111111111', representationId: 'source', role: 'reference' as const }
+  const closed: ExecutionSubmissionRecord = { ...queuedSubmission('closed'), text: '介绍水草', state: 'cancelled', permission: 'full',
+    documents: [{ documentId: 'closed', epoch: 'then', revision: 1, pinned: true, writable: [{ kind: 'document' }] }],
+    attachments: [attachment], failure: { code: 'document-close-cancelled', message: '已取消：关联文档正在关闭。' } }
+  vi.mocked(api.submissions).mockResolvedValue([
+    closed,
+    { ...closed, submissionId: 'deleted', text: '已主动删除', failure: { code: 'cancelled-by-user', message: '已从队列移除。' } },
+  ])
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} prepareSend={async () => true}
+    captureDocuments={async () => [{ documentId: 'another', epoch: 'now', revision: 1, writable: [{ kind: 'document' }] }]} />)
+  const input = await screen.findByRole('textbox', { name: '给果铃AI发消息' })
+  const history = await screen.findByText('文档关闭前未发送的消息（1）')
+  expect(screen.queryByText('介绍水草')).toBeNull()
+  fireEvent.click(history)
+  const restore = await screen.findByRole('button', { name: '恢复到输入框' })
+  expect(screen.queryByText('已主动删除')).toBeNull()
+  fireEvent.click(restore)
+  fireEvent.click(await screen.findByRole('button', { name: '保留当前输入' }))
+  expect(input).toHaveValue('待写草稿')
+  fireEvent.click(restore)
+  fireEvent.click(await screen.findByRole('button', { name: '替换为这条消息' }))
+  expect(input).toHaveValue('介绍水草')
+  await waitFor(() => expect(history.closest('details')).not.toHaveAttribute('open'))
+  expect(restore).not.toBeInTheDocument()
+  expect(input).toHaveFocus()
+  expect(api.deleteSubmission).not.toHaveBeenCalled()
+  expect(api.resumeQueue).not.toHaveBeenCalled()
+  expect(api.send).not.toHaveBeenCalled()
+  fireEvent.change(input, { target: { value: '只列两种水草' } })
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
+  const sent = vi.mocked(api.send).mock.calls[0]![0]
+  expect(sent).toMatchObject({ text: '只列两种水草', permission: 'read-only', attachments: [attachment], documents: [], fileContext: { references: [] } })
+  expect(sent.submissionId).not.toBe('closed')
+  expect(sent.retryOfRunId).toBeUndefined()
+})
+
+it('identifies restorable attachments in both the failed card and confirmation, without reading their bodies', async () => {
+  const { api } = executionFixture([conversation('a', '旧稿恢复', '核对集合时间')])
+  const snapshot = vi.fn(async (id: string) => {
+    if (id === 'missing-id') throw new Error('unavailable')
+    return { id, name: '北门集合表.txt' }
+  })
+  const readRepresentation = vi.fn()
+  vi.stubGlobal('desktopAPI', { attachments: { snapshot, readRepresentation } })
+  const old = { attachmentId: 'old-id', representationId: 'page-one' }
+  vi.mocked(api.submissions).mockResolvedValue([
+    { ...queuedSubmission('old'), text: '核对集合时间', state: 'failed', attachments: [
+      old, { ...old, representationId: 'page-two' }, { attachmentId: 'missing-id', representationId: 'source', role: 'target' },
+    ] },
+    { ...queuedSubmission('accepted'), state: 'accepted', attachments: [{ ...old, attachmentId: 'accepted-id' }] },
+  ])
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(false)} captureDocuments={async () => []} prepareSend={async () => true} />)
+  const restore = await screen.findByRole('button', { name: '恢复到输入框' })
+  const card = restore.closest('article')!
+  await waitFor(() => expect(card).toHaveTextContent('北门集合表.txt'))
+  fireEvent.click(restore)
+  const dialog = await screen.findByRole('alertdialog', { name: '输入框已有另一份草稿' })
+  for (const node of [card, dialog]) {
+    expect(node).toHaveTextContent('核对集合时间')
+    expect(node).toHaveTextContent('附件 2 个')
+    expect(node).toHaveTextContent('北门集合表.txt')
+    expect(node).toHaveTextContent('待处理附件')
+    expect(node).not.toHaveTextContent('missing-id')
+  }
+  expect(snapshot.mock.calls.map(([id]) => id).sort()).toEqual(['missing-id', 'old-id'])
+  expect(readRepresentation).not.toHaveBeenCalled()
+  expect(api.send).not.toHaveBeenCalled()
+})
+
 it.each(['send', 'submissions'] as const)('does not restore a queued card from a late %s after the same submission started', async late => {
   const original = conversation('a', '续作', '已接收的要求')
   const { api, emit } = executionFixture([original])
@@ -852,6 +1150,34 @@ it.each(['send', 'submissions'] as const)('does not restore a queued card from a
   }
   expect(screen.queryByRole('article', { name: '待处理消息' })).toBeNull()
   expect(api.send).toHaveBeenCalledOnce()
+})
+
+it('keeps the new draft usable when a stale running snapshot arrives after stop', async () => {
+  const original = conversation('a', '停止后继续输入')
+  original.runIndex.builtinRunIds.push('run')
+  const { api, emit } = executionFixture([original])
+  const first = run('a')
+  const late = deferred<ExecutionRunRecord>()
+  vi.mocked(api.run).mockResolvedValueOnce(first).mockReturnValueOnce(late.promise)
+  vi.mocked(api.stop).mockResolvedValueOnce({ ...first, status: 'stopped', version: 2 })
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} captureDocuments={async () => []} prepareSend={async () => true} />)
+  const stop = await screen.findByRole('button', { name: '停止当前' })
+  await act(async () => emit({ ...streamEvent(1, ''), type: 'run.state', data: { status: 'retrying', phase: 'retry' } }))
+  expect(api.run).toHaveBeenCalledTimes(2)
+  stop.focus()
+  fireEvent.click(stop)
+  const send = await screen.findByRole('button', { name: '发送' })
+  const composer = screen.getByRole('textbox', { name: '给果铃AI发消息' })
+  expect(composer).not.toHaveAttribute('readonly')
+  expect(composer).toHaveFocus()
+  fireEvent.change(composer, { target: { value: '改下一处' } })
+  await act(async () => late.resolve(first))
+  expect(composer).toHaveValue('改下一处')
+  expect(screen.queryByRole('button', { name: '停止当前' })).toBeNull()
+  expect(api.send).not.toHaveBeenCalled()
+  fireEvent.click(send)
+  await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
+  expect(vi.mocked(api.send).mock.calls[0][0]).toMatchObject({ text: '改下一处', conversationId: 'a' })
 })
 
 it('keeps the next run visible when stop-and-pause finishes after the queue advanced', async () => {
@@ -1065,7 +1391,11 @@ it('shows an actionable configuration error and does not prepare or send an unco
   fireEvent.click(screen.getByRole('button', { name: '发送' }))
   const alert = await screen.findByRole('alert')
   expect(alert).toHaveTextContent('尚未配置可用的对话模型')
-  expect(alert).toHaveTextContent('连接、模型和账号')
+  expect(alert).toHaveTextContent('消息未发送，草稿已保留')
+  fireEvent.click(screen.getByRole('button', { name: '打开模型设置' }))
+  expect(await screen.findByRole('dialog', { name: '模型与连接' })).toBeVisible()
+  fireEvent.click(await screen.findByRole('button', { name: '关闭模型连接设置' }))
+  expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('保持用户原话')
   expect(prepareSend).not.toHaveBeenCalled()
   expect(api.send).not.toHaveBeenCalled()
   expect(screen.getAllByRole('button', { name: /切换模型|切换/ }).length).toBeGreaterThan(0)
@@ -1109,7 +1439,7 @@ it('M12 keeps a newer teacher draft when blur persistence overlaps an explicit c
   expect(api.send).not.toHaveBeenCalled()
 })
 
-function selectionContinuationFixture(fault: 'auth' | 'transport' | 'unknown' = 'auth') {
+function selectionContinuationFixture(fault: 'auth' | 'transport' | 'protocol' = 'auth', code: string = fault) {
   // Main stores frozen refs as `refs()` does and returns submissions in schema key
   // order (writable before selection); the restored composer view orders them differently.
   const range = { kind: 'markdown-range' as const, from: 2, to: 6 }
@@ -1127,7 +1457,7 @@ function selectionContinuationFixture(fault: 'auth' | 'transport' | 'unknown' = 
   })
   vi.mocked(api.run).mockResolvedValue({ ...run('a'), status: 'failed', requests: [{ requestId: 'request', state: 'failed', failure: fault === 'auth'
       ? { outcome: 'rejected', kind: 'auth', code: 'http-401', message: 'HTTP 401', httpStatus: 401 }
-      : { outcome: 'unknown', kind: fault === 'transport' ? 'transport' : 'protocol', code: 'response-incomplete', message: '结果未知' } }] })
+      : { outcome: 'unknown', kind: fault, code, message: '结果未知' } }] })
   const documents = [{ documentId: 'doc', epoch: 'epoch', revision: 3, writable: [range], selection: [range] }]
   vi.mocked(api.submissions).mockResolvedValue([{ submissionId: 'submission', workspaceId: 'workspace', conversationId: 'a', state: 'accepted' as const,
     mode: 'queue' as const, text: '原任务', documents, attachments: [], runId: 'run',
@@ -1157,6 +1487,23 @@ it('M12 lets the teacher clear the restored draft and still continue the frozen 
   expect(vi.mocked(api.send).mock.calls[0][0]).toMatchObject({ text: '原任务', documents, retryOfRunId: 'run' })
 })
 
+it('opens model selection without resending when the requested model is unavailable', async () => {
+  const { api } = selectionContinuationFixture('protocol', 'model_not_found')
+  const change = await screen.findByRole('button', { name: '更换模型' })
+  expect(screen.getByRole('alert')).toHaveTextContent(/模型不存在.*无权使用/)
+  fireEvent.click(change)
+  expect(await screen.findByRole('group', { name: '对话模型选择' })).toBeVisible()
+  expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('原任务')
+  expect(api.send).not.toHaveBeenCalled()
+})
+
+it('keeps generic 404 recovery separate from a missing model', async () => {
+  selectionContinuationFixture('protocol', 'http-404')
+  await screen.findByRole('button', { name: '连接恢复后继续此任务' })
+  expect(screen.getByRole('alert')).toHaveTextContent('检查连接配置')
+  expect(screen.queryByRole('button', { name: '更换模型' })).toBeNull()
+})
+
 it('continues the frozen task once after an authentication failure', async () => {
   const { api, documents } = selectionContinuationFixture('auth')
   const retry = await screen.findByRole('button', { name: '连接恢复后继续此任务' })
@@ -1166,7 +1513,7 @@ it('continues the frozen task once after an authentication failure', async () =>
   expect(vi.mocked(api.send).mock.calls[0][0]).toMatchObject({ text: '原任务', documents, retryOfRunId: 'run' })
 })
 
-function reopenedTask(reason: 'auth' | 'question') {
+function reopenedTask(reason: 'auth' | 'question' | 'request') {
   const restored = conversation('a', '重开会话')
   restored.runIndex.builtinRunIds = ['run']
   const { api } = executionFixture([restored])
@@ -1182,6 +1529,11 @@ function reopenedTask(reason: 'auth' | 'question') {
     original.status = 'failed'
     original.requests = [{ requestId: 'request', state: 'failed', failure: {
       outcome: 'rejected', kind: 'auth', code: 'http-401', message: 'HTTP 401', httpStatus: 401 } }]
+  } else if (reason === 'request') {
+    original.status = 'interrupted'
+    original.failure = { code: 'application-interrupted', outcome: 'unknown', message: '上次运行已中断' }
+    original.requests = [{ requestId: 'first', state: 'completed' }, { requestId: 'second', state: 'failed', failure: {
+      kind: 'transport', code: 'interrupted-request', outcome: 'unknown', message: '应用中断前的模型结果未知，未自动重发' } }]
   } else {
     original.status = 'interrupted'
     original.failure = { code: 'application-interrupted', message: '上次运行已中断' }
@@ -1239,9 +1591,24 @@ it('offers a single explicit continuation of a reopened task interrupted while a
   expect(vi.mocked(api.send).mock.calls[0][0]).toMatchObject({ conversationId: 'a', text: '原任务', permission: 'ask', retryOfRunId: 'run' })
 })
 
+it('distinguishes a request interrupted by app exit from an exhausted network retry', async () => {
+  const { api } = reopenedTask('request')
+  const retry = await screen.findByRole('button', { name: '继续中断的任务' })
+  const notice = screen.getByRole('alert')
+  expect(notice).toHaveTextContent(/请求.*结果未知.*未自动重发/)
+  expect(notice).not.toHaveTextContent(/检查网络|重试未能恢复/)
+  expect(api.send).not.toHaveBeenCalled()
+  fireEvent.click(retry)
+  await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
+  expect(vi.mocked(api.send).mock.calls[0][0]).toMatchObject({ text: '原任务', retryOfRunId: 'run' })
+})
+
 it('explains a transport interruption and offers a manual continuation', async () => {
   const { api } = selectionContinuationFixture('transport')
-  expect(await screen.findByRole('alert')).toHaveTextContent('模型连接中断')
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent(/模型连接中断.*结果未知.*未自动重发/)
+  expect(alert).not.toHaveTextContent('重试未能恢复')
+  expect(api.send).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: '连接恢复后继续此任务' }))
   await waitFor(() => expect(api.send).toHaveBeenCalledTimes(1))
 })
@@ -1255,14 +1622,43 @@ it('keeps a newer draft when a connection fails', async () => {
   expect(api.send).not.toHaveBeenCalled()
 })
 
-it('does not label an unknown provider outcome as a local request limit', async () => {
-  const { api } = selectionContinuationFixture('unknown')
-  await screen.findByRole('textbox', { name: '给果铃AI发消息' })
-  expect(await screen.findByRole('alert')).toHaveTextContent('模型响应不完整')
-  expect(screen.getByRole('button', { name: '核对结果后继续此任务' })).toBeEnabled()
+it('explains a filtered response and distinguishes reported usage from billing', async () => {
+  const restored = conversation('a', '恢复会话')
+  restored.runIndex.builtinRunIds = ['run']
+  const { api } = executionFixture([restored])
+  vi.mocked(api.run).mockResolvedValue({ ...run('a'), status: 'failed', requests: [{
+    requestId: 'request', state: 'failed', usage: { totalTokens: 42, raw: {} },
+    failure: { outcome: 'unknown', kind: 'server', code: 'responses-provider-response-incomplete',
+      providerCode: 'content_filter', httpStatus: 200, message: '响应未完成' },
+  }] })
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)}
+    captureDocuments={async () => []} prepareSend={async () => true} />)
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent(/内容过滤.*已报告用量.*计费/)
+  expect(alert).not.toHaveTextContent(/HTTP 200|content_filter|用量未知|连接恢复/)
+  expect(api.send).not.toHaveBeenCalled()
+})
+
+it.each(['response-incomplete', 'incomplete-stream', 'chatgpt-stream-truncated', 'responses-stream-truncated'])('offers manual review after a truncated response (%s)', async protocol => {
+  const { api, documents } = selectionContinuationFixture('protocol', protocol)
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('模型响应不完整')
+  expect(alert).toHaveTextContent('结果和用量未知')
   expect(api.send).not.toHaveBeenCalled()
   expect(screen.queryByRole('button', { name: '连接恢复后继续此任务' })).toBeNull()
   expect(screen.queryByText(/本次已达到.*模型请求上限/)).toBeNull()
+  fireEvent.click(within(alert).getByRole('button', { name: '核对结果后继续此任务' }))
+  await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
+  expect(vi.mocked(api.send).mock.calls[0][0]).toMatchObject({ text: '原任务', documents, retryOfRunId: 'run' })
+})
+
+it('keeps a protocol mismatch distinct from a truncated response and dismisses it without sending', async () => {
+  const { api } = selectionContinuationFixture('protocol', 'chatgpt-protocol-mismatch')
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('请检查连接配置')
+  fireEvent.click(within(alert).getByRole('button', { name: '关闭提示' }))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(api.send).not.toHaveBeenCalled()
 })
 
 it('gives IME and menus priority, keeps Shift+Enter multiline, and funnels Enter and the button through one submission path', async () => {
@@ -1685,8 +2081,15 @@ it('refreshes the current ChatGPT quota automatically, after a task, and on manu
   try {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '刷新额度' })) })
     expect(summary).toHaveTextContent('62%')
+    const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '给果铃AI发消息' })
+    input.focus()
+    fireEvent.change(input, { target: { value: '保留这段未发送的文字' } })
+    input.setSelectionRange(2, 4)
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
     expect(summary).toHaveTextContent('58%')
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('保留这段未发送的文字')
+    expect([input.selectionStart, input.selectionEnd]).toEqual([2, 4])
     view.unmount()
     await vi.advanceTimersByTimeAsync(60_000)
     expect(query).toHaveBeenCalledTimes(4)
@@ -1748,6 +2151,72 @@ it('distinguishes the optional plan from the default ChatGPT connection on the s
   expect(within(menu).getByRole('group', { name: /连接 openai · ChatGPT 账号/ })).toBeVisible()
   expect(within(menu).getByRole('group', { name: /连接 openai · ChatGPT 套餐直连/ })).toBeVisible()
   expect(settingsAPI.startOAuthLogin).not.toHaveBeenCalled()
+})
+
+it('distinguishes same-model routes for the running task, queued message and next send using their own accounts', async () => {
+  const current = conversation('a', '同一个型号')
+  current.runIndex.builtinRunIds.push('run')
+  const { api } = executionFixture([current])
+  const live = run('a')
+  const runningId = '123e4567-e89b-12d3-a456-426614173762'
+  const queuedId = '123e4567-e89b-12d3-a456-426614174419'
+  live.input.selection.model = 'fixture-model'
+  Object.assign(live.input.selection.connection, { provider: 'fixture-provider', accountId: runningId,
+    auth: { kind: 'oauth', credentialRef: 'private' }, billing: { kind: 'subscription' } })
+  vi.mocked(api.run).mockResolvedValue(live)
+  vi.mocked(api.submissions).mockResolvedValue([{ submissionId: 'q', workspaceId: 'workspace', conversationId: 'a',
+    state: 'queued', mode: 'queue', text: '待处理', documents: [], attachments: [], createdAt: 2, updatedAt: 2,
+    model: { provider: 'fixture-provider', model: 'fixture-model', accountId: queuedId, billing: 'metered' } }])
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)}
+    captureDocuments={async () => []} prepareSend={async () => true} />)
+  const route = await screen.findByText(/当前任务：/)
+  const queued = await screen.findByRole('article', { name: '待处理消息' })
+  expect(route).toHaveTextContent('当前任务：尾号 3762 · 订阅 · fixture-model')
+  expect(queued).toHaveTextContent('fixture-provider · 尾号 4419 · 按量付费 · fixture-model')
+  expect(screen.getByLabelText('当前模型')).toHaveTextContent('teacher-account · Token Plan · fixture-model')
+  expect(document.body.innerHTML).not.toContain(runningId)
+  expect(document.body.innerHTML).not.toContain(queuedId)
+})
+
+it('distinguishes same-model routes across providers without repeating the queued provider', async () => {
+  const current = conversation('a', '不同供应商')
+  current.runIndex.builtinRunIds.push('run')
+  const { api } = executionFixture([current])
+  const live = run('a')
+  live.input.selection.model = 'fixture-model'
+  live.input.selection.connection.provider = 'studio'
+  vi.mocked(api.run).mockResolvedValue(live)
+  vi.mocked(api.submissions).mockResolvedValue([{ submissionId: 'q', workspaceId: 'workspace', conversationId: 'a',
+    state: 'queued', mode: 'queue', text: '待处理', documents: [], attachments: [], createdAt: 2, updatedAt: 2,
+    model: { provider: 'workshop', model: 'fixture-model', accountId: 'unused-label', billing: 'metered' } }])
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)}
+    captureDocuments={async () => []} prepareSend={async () => true} />)
+  expect(await screen.findByText(/当前任务：/)).toHaveTextContent('当前任务：studio · fixture-model')
+  const queued = await screen.findByRole('article', { name: '待处理消息' })
+  expect(within(queued).getByText('workshop · fixture-model')).toBeVisible()
+  expect(screen.getByLabelText('当前模型')).toHaveTextContent('fixture-provider · fixture-model')
+})
+
+it('distinguishes same-model routes by billing alone and leaves unrelated model names compact', async () => {
+  const { api } = executionFixture([conversation('a', '同一账号')])
+  const settings = settingsView(true)
+  const other = structuredClone(settings.connections[0]!)
+  other.connection.id = 'second'
+  other.connection.billing = { kind: 'metered' }
+  settings.connections.push(other)
+  settings.modelFavorites = [{ connectionId: 'second', model: 'fixture-model' }]
+  const settingsAPI = settingsFixture(true)
+  vi.mocked(settingsAPI.read).mockResolvedValue(settings)
+  vi.mocked(api.submissions).mockResolvedValue([{ submissionId: 'q', workspaceId: 'workspace', conversationId: 'a',
+    state: 'queued', mode: 'queue', text: '待处理', documents: [], attachments: [], createdAt: 2, updatedAt: 2,
+    model: { provider: 'fixture-provider', model: 'another-model', accountId: 'other', billing: 'subscription' } }])
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsAPI}
+    captureDocuments={async () => []} prepareSend={async () => true} />)
+  const queued = await screen.findByRole('article', { name: '待处理消息' })
+  expect(screen.getByLabelText('当前模型')).toHaveTextContent('Token Plan · fixture-model')
+  expect(screen.getByLabelText('当前模型')).not.toHaveTextContent('teacher-account')
+  expect(queued).toHaveTextContent('fixture-provider · another-model')
+  expect(queued).not.toHaveTextContent('订阅')
 })
 
 it('shows all account models immediately, pins favorites first, and searches without auto-favoriting OAuth models', async () => {
@@ -2340,6 +2809,31 @@ it.each([false, true])('keeps GLX focus when drafting and can explicitly replace
     selection: [{ kind: 'course-instance', ...chosen }], writable: [{ kind: 'document' }], revision: 4,
     canvasPoint: { surfaceId: chosen.surfaceId, rendered: chosen.surfaceId + ' 标题' },
   }])
+})
+
+it.each([false, true])('removing the last GLX reference leaves this message unbound after a focus refresh (switched: %s)', async switched => {
+  const { api } = executionFixture([conversation('glx-remove', '移除引用')])
+  let documentId = 'book'
+  const capture = async () => [{ documentId, epoch: 'e', revision: 4, writable: [{ kind: 'document' as const }],
+    glxSelection: { pageId: 'A', blockIds: [] } }]
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} captureDocuments={capture} prepareSend={async () => true} />)
+  const remove = await screen.findByRole('button', { name: /移除引用.*当前页面/ })
+  const input = screen.getByRole('textbox', { name: '给果铃AI发消息' })
+  fireEvent.change(input, { target: { value: '只讨论这条消息' } })
+  if (switched) {
+    documentId = 'other'
+    await act(async () => workbenchSelection.glxFocusChanged())
+    await screen.findByRole('button', { name: '改用当前选择' })
+  }
+  fireEvent.click(remove)
+  await waitFor(() => expect(api.draft).toHaveBeenCalled())
+  expect(vi.mocked(api.draft).mock.calls.at(-1)?.[0].documents).toEqual([])
+  await act(async () => workbenchSelection.glxFocusChanged())
+  expect(screen.queryByRole('button', { name: /移除引用.*当前页面/ })).toBeNull()
+  expect(input).toHaveValue('只讨论这条消息')
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
+  expect(vi.mocked(api.send).mock.calls[0]![0].documents).toEqual([])
 })
 
 it('uses GLX whole-work reference, independently appends pages and resumes following without changing permission', async () => {

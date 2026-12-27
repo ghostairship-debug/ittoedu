@@ -73,6 +73,7 @@ it('S10-T07 shows the pending modification as an approval card and sends the cho
   const approve = vi.fn<NonNullable<ExecutionDesktopAPI['approve']>>(async () => ({ runId: 'run' }) as Awaited<ReturnType<NonNullable<ExecutionDesktopAPI['approve']>>>)
   render(<ExecutionAssistant root="C:/workspace" api={api(approvalEvents, { approve })} settingsAPI={settingsAPI()} captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />)
   const card = await screen.findByRole('region', { name: '修改请求' })
+  expect(card).toHaveTextContent('本次任务权限为“修改前询问”')
   expect(card).toHaveTextContent('修改正文 · 教案.md')
   expect(within(card).getByLabelText('修改内容')).toHaveTextContent('原文：旧句子')
   expect(within(card).getByLabelText('修改内容')).toHaveTextContent('改为：新句子')
@@ -136,11 +137,14 @@ it('switches and creates conversations on the canvas without leaving the editor 
     <ExecutionAssistant root="C:/workspace" api={desktop} settingsAPI={settingsAPI()} captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />
   </WorkbenchSurfaceContext.Provider>)
   const side = within(screen.getByRole('complementary', { name: '会话列表' }))
-  const input = () => screen.getByRole('textbox', { name: '给果铃AI发消息' })
+  const input = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: '给果铃AI发消息' })
   await waitFor(() => expect(side.getByRole('button', { name: '海报配色' })).toBeEnabled())
   fireEvent.change(input(), { target: { value: '这是第一条会话的草稿' } })
+  input().setSelectionRange(2, 5, 'backward')
   fireEvent.click(side.getByRole('button', { name: '海报配色' }))
   await waitFor(() => expect(input()).toHaveValue('青绿'))
+  expect(input()).toHaveFocus()
+  expect(input().selectionStart).toBe(2)
   expect(surface.expand).toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: '切换会话 · 海报配色' }))
   const picker = within(screen.getByRole('dialog', { name: '切换会话' }))
@@ -149,9 +153,12 @@ it('switches and creates conversations on the canvas without leaving the editor 
   expect(side.getByRole('button', { name: '海报配色' })).toHaveAttribute('aria-current', 'page')
   fireEvent.click(picker.getByRole('button', { name: '权限会话' }))
   await waitFor(() => expect(input()).toHaveValue('这是第一条会话的草稿'))
+  expect(input()).toHaveFocus()
+  expect(input()).toMatchObject({ selectionStart: 2, selectionEnd: 5, selectionDirection: 'backward' })
   expect(screen.queryByRole('dialog', { name: '切换会话' })).toBeNull()
   fireEvent.click(side.getByRole('button', { name: '新建会话' }))
   await screen.findByRole('button', { name: '切换会话 · 新会话' })
+  expect(input()).toHaveFocus()
   expect(input()).toHaveValue('')
   expect(surface.showChat).not.toHaveBeenCalled()
   expect(desktop.send).not.toHaveBeenCalled()
@@ -295,6 +302,28 @@ it.each(['current', 'stale'])('never routes the pencil for a %s storyboard snaps
   expect(send).not.toHaveBeenCalled()
 })
 
+it('identifies the referenced document when two workspaces have the same filename', async () => {
+  const files = ['南岸', '北岸'].map(documentId => ({
+    documentId, path: 'C:/' + documentId + '/观察单.txt', name: '观察单.txt', format: 'text',
+  }))
+  officeFocus.setOpenFiles(files, files[0]!.path)
+  const captureDocuments = vi.fn(async () => [{ documentId: '南岸', epoch: 'e', revision: 1, writable: [{ kind: 'document' as const }] }])
+  const surface: WorkbenchSurface = {
+    mode: 'studio', hasDocument: true, section: 'design', studioTabs: ['design'], studioHost: null,
+    studioReference: { current: null }, mountStudio: vi.fn(), openStudio: vi.fn(), closeStudio: vi.fn(),
+    showChat: vi.fn(), showDocument: vi.fn(), expand: vi.fn(), expanded: true, setExpanded: vi.fn(), welcomeActions: null,
+  }
+  render(<WorkbenchSurfaceContext.Provider value={surface}>
+    <ExecutionAssistant root="C:/北岸" api={api([])} settingsAPI={settingsAPI()} captureDocuments={captureDocuments} prepareSend={vi.fn(async () => true)} />
+  </WorkbenchSurfaceContext.Provider>)
+  const summary = await screen.findByRole('button', { name: /查看引用与附件/ })
+  expect(summary).toHaveTextContent('南岸 / 观察单.txt')
+  fireEvent.click(summary)
+  const references = screen.getByLabelText('本条消息的引用')
+  expect(within(references).getByTitle(files[0]!.path)).toHaveTextContent('南岸 / 观察单.txt')
+  expect(references).not.toHaveTextContent('北岸')
+})
+
 it('switches the scope of a long PPT filename and pins the chosen page across navigation', async () => {
   const name = '年终经营复盘培训材料及项目阶段验收数据汇总最终演示文稿.pptx'
   const path = `C:/workspace/${name}`
@@ -358,9 +387,125 @@ it('sends a fixed GLX object with the active Office page and freezes both during
   expect(input.fileContext?.references).toEqual([expect.objectContaining({ path, scope: 'page', focus: { page: 2 } })])
 })
 
+const queued: ExecutionSubmissionRecord = { submissionId: '11111111-1111-4111-8111-111111111111', workspaceId: 'workspace', conversationId: 'c1', state: 'queued', mode: 'queue',
+  text: '排队的修改', documents: [], attachments: [], permission: 'ask', model: { provider: 'fixture-provider', model: 'fixture-model', accountId: 'account', billing: 'metered' }, createdAt: 1, updatedAt: 1, position: 1 }
+
+it('names each pinned source from the queued submission without labeling automatic context', async () => {
+  const pending: ExecutionSubmissionRecord = { ...queued,
+    documents: [
+      { documentId: 'a', epoch: 'one', revision: 0, writable: [], pinned: true, displayLabel: '所选文字',
+        selection: [{ kind: 'markdown-range', from: 11, to: 17 }] },
+      { documentId: 'b', epoch: 'two', revision: 0, writable: [], pinned: false, displayLabel: '文档' },
+    ],
+    fileContext: {
+      openFiles: [
+        { path: 'C:\\workspace\\甲组\\观测.md', documentId: 'a', format: 'markdown', active: false },
+        { path: 'C:\\workspace\\乙组\\观测.md', documentId: 'b', format: 'markdown', active: true },
+      ],
+      references: [{ path: 'C:/workspace/材料/统计.xlsx', scope: 'range', focus: { sheet: '记录', range: 'B3' }, pinned: true }],
+    },
+  }
+  render(<ExecutionAssistant root="C:/workspace" api={api([], { submissions: async () => [pending] })} settingsAPI={settingsAPI()}
+    captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />)
+  const card = await screen.findByRole('article', { name: '待处理消息' })
+  expect(card).toHaveTextContent('甲组 / 观测.md · 所选文字')
+  expect(card).toHaveTextContent('材料 / 统计.xlsx · 记录!B3')
+  expect(card).not.toHaveTextContent(/乙组|workspace/)
+  expect(within(card).getByRole('button', { name: '删除排队消息' })).toBeEnabled()
+})
+
+it('updates the remaining queue position after removal while keeping the next draft', async () => {
+  const next = { ...queued, submissionId: '22222222-2222-4222-8222-222222222222', position: 2, text: '剩余任务' }
+  let waiting = [queued, next]
+  const service = api([], {
+    submissions: async () => waiting,
+    deleteSubmission: async ({ submissionId }) => {
+      expect(submissionId).toBe(queued.submissionId)
+      waiting = [{ ...next, position: 1 }]
+      return { ...queued, state: 'cancelled' }
+    },
+  })
+  render(<ExecutionAssistant root="C:/workspace" api={service} settingsAPI={settingsAPI()}
+    captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />)
+  await screen.findByText('排队中 · 第 2 条')
+  const input = screen.getByRole('textbox', { name: '给果铃AI发消息' })
+  fireEvent.change(input, { target: { value: '接下来的草稿' } })
+  const first = screen.getByText(queued.text).closest('article')!
+  fireEvent.click(within(first).getByRole('button', { name: '删除排队消息' }))
+  await waitFor(() => expect(screen.getByRole('article', { name: '待处理消息' })).toHaveTextContent('排队中 · 第 1 条'))
+  expect(screen.getByText(next.text)).toBeVisible()
+  expect(input).toHaveValue('接下来的草稿')
+  expect(service.send).not.toHaveBeenCalled()
+})
+
+it('withdraws the original page for this message only, then follows the open page again', async () => {
+  const path = 'C:/workspace/讲义.pptx'
+  officeFocus.setOpenFiles([{ path, name: '讲义.pptx', format: 'pptx' }], path)
+  officeFocus.updateLocation(path, { page: 6 })
+  const pending: ExecutionSubmissionRecord = { ...queued, fileContext: {
+    openFiles: [], references: [{ path, scope: 'page', focus: { page: 2 }, pinned: false }],
+  } }
+  const send = vi.fn<ExecutionDesktopAPI['send']>(async input => ({
+    conversation: structuredClone(conversation), submission: { ...queued, submissionId: input.submissionId },
+  }))
+  const service = api([], { send, submissions: async () => [pending], deleteSubmission: async () => ({ ...pending, state: 'cancelled' }) })
+  render(<ExecutionAssistant root="C:/workspace" api={service} settingsAPI={settingsAPI()}
+    captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />)
+  fireEvent.click(await screen.findByRole('button', { name: '撤回编辑' }))
+  await screen.findByLabelText('切换引用范围：讲义.pptx，第 3 页')
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(send).toHaveBeenCalledOnce())
+  expect(send.mock.calls[0]![0].fileContext?.references).toEqual(pending.fileContext?.references)
+  await screen.findByLabelText('切换引用范围：讲义.pptx，第 7 页')
+  expect(screen.queryByLabelText('切换引用范围：讲义.pptx，第 3 页')).toBeNull()
+})
+
+it('keeps the queue intact while files for another draft are being added', async () => {
+  let finish!: () => void
+  const select = vi.fn(() => new Promise<never[]>(resolve => { finish = () => resolve([]) }))
+  vi.stubGlobal('desktopAPI', { attachments: { select } })
+  try {
+    const service = api([], { submissions: async () => [queued] })
+    render(<ExecutionAssistant root="C:/workspace" api={service} settingsAPI={settingsAPI()}
+      captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />)
+    const edit = await screen.findByRole('button', { name: '撤回编辑' })
+    fireEvent.click(screen.getByRole('button', { name: '添加' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /添加附件/ }))
+    await waitFor(() => expect(edit).toBeDisabled())
+    expect(screen.getByRole('button', { name: '删除排队消息' })).toBeEnabled()
+    await act(async () => finish())
+    await waitFor(() => expect(edit).toBeEnabled())
+    expect(service.deleteSubmission).not.toHaveBeenCalled()
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('withdraws a waiting message for editing only after confirmation and cancellation', async () => {
+  const remove = vi.fn<ExecutionDesktopAPI['deleteSubmission']>()
+    .mockRejectedValueOnce(new Error('队列已经开始执行'))
+    .mockResolvedValueOnce({ ...queued, state: 'cancelled' })
+  const service = api([], { submissions: async () => [queued], deleteSubmission: remove })
+  render(<ExecutionAssistant root="C:/workspace" api={service} settingsAPI={settingsAPI()}
+    captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />)
+  const edit = await screen.findByRole('button', { name: '撤回编辑' })
+  const input = screen.getByRole('textbox', { name: '给果铃AI发消息' })
+  fireEvent.change(input, { target: { value: '下一份草稿' } })
+  fireEvent.click(edit)
+  fireEvent.click(await screen.findByRole('button', { name: '保留当前输入' }))
+  expect(input).toHaveValue('下一份草稿')
+  expect(remove).not.toHaveBeenCalled()
+  fireEvent.click(edit)
+  fireEvent.click(await screen.findByRole('button', { name: '撤回并替换' }))
+  await screen.findByText('队列已经开始执行')
+  expect(input).toHaveValue('下一份草稿')
+  fireEvent.change(input, { target: { value: '' } })
+  fireEvent.click(edit)
+  await waitFor(() => expect(input).toHaveValue(queued.text))
+  expect(input).toHaveFocus()
+  expect(screen.queryByRole('article', { name: '待处理消息' })).toBeNull()
+  expect(service.send).not.toHaveBeenCalled()
+})
+
 it('M07-T07 a queued message can run now: Main stops the current task and starts that same accepted submission', async () => {
-  const queued: ExecutionSubmissionRecord = { submissionId: '11111111-1111-4111-8111-111111111111', workspaceId: 'workspace', conversationId: 'c1', state: 'queued', mode: 'queue',
-    text: '排队的修改', documents: [], attachments: [], permission: 'ask', model: { provider: 'fixture-provider', model: 'fixture-model', accountId: 'account', billing: 'metered' }, createdAt: 1, updatedAt: 1, position: 1 }
   const send = vi.fn<ExecutionDesktopAPI['send']>()
   const deleteSubmission = vi.fn<ExecutionDesktopAPI['deleteSubmission']>()
   const runQueued = vi.fn<NonNullable<ExecutionDesktopAPI['runQueued']>>(async () => ({ submission: { ...queued, state: 'accepted' }, conversation: structuredClone(conversation) }))

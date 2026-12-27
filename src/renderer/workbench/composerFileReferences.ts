@@ -5,7 +5,7 @@ export type FileReferenceChoice = ExecutionFileReference['scope'] | 'focus'
 export type ExplicitFileReferenceScope = ExecutionFileReference['scope']
 export const fileReferenceIdentity = (reference: ExecutionFileReference): string =>
   `${focusPathKey(reference.path)}:${reference.scope}:${JSON.stringify(reference.focus ?? {})}`
-const pinnedImage = (reference: ExecutionFileReference) => reference.pinned && reference.scope === 'object' && reference.focus?.image !== undefined
+const versionLocalImage = (reference: ExecutionFileReference) => reference.scope === 'object' && reference.focus?.image !== undefined
 
 export function fileFocusReference(file: FocusedWorkbenchFile | undefined, choice: FileReferenceChoice = 'focus', pinned = false): ExecutionFileReference | undefined {
   if (!file) return undefined
@@ -23,17 +23,18 @@ export function fileFocusReference(file: FocusedWorkbenchFile | undefined, choic
     ...(file.fileVersion ? { fileVersion: file.fileVersion } : {}), ...(file.bindingVersion ? { bindingVersion: file.bindingVersion } : {}) }
 }
 
-export function captureFileContext(files: readonly FocusedWorkbenchFile[], pinned: readonly ExecutionFileReference[], removed: ReadonlySet<string>): ExecutionFileContext {
-  // Image indices are version-local: a fixed image keeps its selection-time
+export function captureFileContext(files: readonly FocusedWorkbenchFile[], pinned: readonly ExecutionFileReference[], removed: ReadonlySet<string>,
+  withdrawn?: { file?: ExecutionFileReference }): ExecutionFileContext {
+  // Image indices are version-local: a fixed or withdrawn image keeps its selection-time
   // version until explicitly reselected. Other pins retain their existing rules.
   const pins = pinned.map(reference => {
-    if (pinnedImage(reference)) return structuredClone(reference)
+    if (versionLocalImage(reference)) return structuredClone(reference)
     const file = files.find(value => focusPathKey(value.path) === focusPathKey(reference.path))
     return { ...structuredClone(reference), ...(file?.fileVersion ? { fileVersion: file.fileVersion } : {}),
       ...(file?.bindingVersion ? { bindingVersion: file.bindingVersion } : {}) }
   })
   const active = files.find(file => file.active && !file.documentId)
-  const automatic = fileFocusReference(active)
+  const automatic = withdrawn ? withdrawn.file : fileFocusReference(active)
   if (automatic) {
     const identity = fileReferenceIdentity(automatic)
     if (!removed.has(identity) && !pins.some(pin => fileReferenceIdentity(pin) === identity)) pins.push(automatic)
@@ -55,7 +56,7 @@ export function refreshFileContextVersions(captured: ExecutionFileContext, curre
     if (file.focus?.image !== undefined && (next.fileVersion !== file.fileVersion || next.bindingVersion !== file.bindingVersion)) delete next.focus
     return next
   }),
-    references: captured.references.map(reference => pinnedImage(reference) ? structuredClone(reference) : ({ ...structuredClone(reference), ...version(reference.path) })) }
+    references: captured.references.map(reference => versionLocalImage(reference) ? structuredClone(reference) : ({ ...structuredClone(reference), ...version(reference.path) })) }
 }
 
 export function fileReferenceLabel(reference: ExecutionFileReference): string {
@@ -64,7 +65,10 @@ export function fileReferenceLabel(reference: ExecutionFileReference): string {
   if (reference.scope === 'object' && focus?.tableCells?.length && focus.page !== undefined) return `第 ${focus.page + 1} 页 · ${pptxTableCellsLabel(focus.tableCells)}`
   if (reference.scope === 'object') return `第 ${focus?.page !== undefined ? focus.page + 1 : '?'} 页 · ${focus?.shapeIds?.length ?? 0} 个对象`
   if (reference.scope === 'page') return `第 ${focus?.page !== undefined ? focus.page + 1 : '?'} 页`
-  if (reference.scope === 'range') return `单元格 ${focus?.ranges?.join('、') ?? focus?.range ?? ''}`
+  if (reference.scope === 'range') {
+    const address = focus?.ranges?.join('、') ?? focus?.range ?? ''
+    return focus?.sheet ? `${focus.sheet}!${address}` : `单元格 ${address}`
+  }
   if (reference.scope === 'sheet') return focus?.sheet ? `工作表 · ${focus.sheet}` : '工作表'
   if (reference.scope === 'paragraph') return focus?.paragraph !== undefined ? `第 ${focus.paragraph + 1} 段` : '段落'
   return /\.xlsx$/i.test(reference.path) ? '整个工作簿' : '整个文档'
@@ -74,7 +78,6 @@ export function fileReferenceLocation(reference: ExecutionFileReference): string
   const focus = reference.focus
   if (reference.scope === 'object' && focus?.image !== undefined) return `${fileReferenceLabel(reference)}${focus.paragraph !== undefined ? `（第 ${focus.paragraph + 1} 段${focus.part ? `，${focus.part}` : ''}）` : focus.part ? `（${focus.part}）` : ''}`
   if (reference.scope === 'object' && focus?.shapeIds?.length) return `${fileReferenceLabel(reference)}（对象 ID ${focus.shapeIds.join('、')}）`
-  if (reference.scope === 'range' && focus?.sheet) return `${focus.sheet}!${focus.ranges?.join('、') ?? focus.range}`
   if (reference.scope === 'paragraph' && focus?.paragraph === undefined && focus?.paragraphId) return `段落 ${focus.paragraphId}`
   return fileReferenceLabel(reference)
 }

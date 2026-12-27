@@ -222,6 +222,23 @@ it('does not upgrade an unresolved runtime failure when a legacy child terminal 
   expect(result.job).toMatchObject({ status: 'ready', candidateComplete: false })
 }, 30_000)
 
+it('excludes only undispatched patches from unresolved effects when a worker is stopped', () => {
+  const queued: ExecutionToolRecord = { callId: 'second', providerCallId: 'second', requestId: 'turn',
+    state: 'pending', call: patchPages('初稿', '新要求')[1]! }
+  const record: ExecutionRunRecord = { schemaVersion: 1, runId: 'child', version: 1, status: 'stopped', createdAt: 1, updatedAt: 2,
+    delegatedBy: { runId: 'parent', jobId: 'pages' },
+    input: { conversationId: 'child', taskId: 'child', instruction: '改两页', selection, permission: 'workspace', documents: [] },
+    messages: [], initialMessageCount: 0, requests: [], tools: [queued] }
+  const issue = (status: ExecutionRunRecord['status'], tool: ExecutionToolRecord = queued) =>
+    executionCompletionIssues({ ...record, status, tools: [tool] }).find(item => item.callId === queued.callId)?.status
+  expect(issue('stopped')).toBeUndefined()
+  expect(issue('running')).toBe('pending')
+  expect(issue('interrupted')).toBe('pending')
+  expect(issue('stopped', { ...queued, state: 'executing' })).toBe('pending')
+  expect(issue('stopped', { ...queued, state: 'returned',
+    result: { kind: 'error', code: 'tool-outcome-unknown', message: '未确认' } })).toBe('unknown')
+})
+
 it('distinguishes required preview failures from diagnostics and only clears failures on a fresh check of the same page', () => {
   const observation = (callId: string, locationId: string, revision: number, failed = false, purpose = 'required'): ExecutionToolRecord => ({
     callId, providerCallId: callId, requestId: 'r1', state: 'returned', call: { name: 'view.observe', input: { purpose } },

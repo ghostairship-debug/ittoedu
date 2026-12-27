@@ -20,7 +20,8 @@ it('keeps the editor footer on the displayed slide throughout playback and retur
     fetch('/deck.pptx').then(res => res.arrayBuffer()).then(data => {
       const snapshot = { bytes: new Uint8Array(data), binding: { path: '/deck.pptx', bindingVersion: 1, fileVersion: 'one' } }
       createRoot(document.getElementById('app')).render(<PptxFileEditor name="放映页码.pptx" snapshot={snapshot}
-        active onDirtyChange={() => {}} onCommit={readOnly} onUndo={readOnly} onRedo={readOnly} onReload={readOnly} />)
+        active onDirtyChange={() => {}} onCommit={readOnly} onUndo={readOnly} onRedo={readOnly} onReload={readOnly}
+        onFocusChange={focus => { document.getElementById('app').dataset.focus = JSON.stringify(focus) }} />)
     })
   `, loader: 'tsx', resolveDir: process.cwd() }, bundle: true, jsx: 'automatic', platform: 'browser', target: 'es2022',
     define: { 'process.env.NODE_ENV': '"production"' }, write: false, outfile: 'deck.js', logLevel: 'silent' })
@@ -36,23 +37,60 @@ it('keeps the editor footer on the displayed slide throughout playback and retur
     await page.addScriptTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.js'))!.text })
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     const footer = page.locator('.pptx-editor__footer')
+    const focus = async () => JSON.parse(await page.locator('#app').getAttribute('data-focus') ?? '{}')
     await page.getByRole('tab', { name: '放映', exact: true }).click()
     await button('从当前页播放').click()
     const checkPage = async (index: number) => {
       const label = '第 ' + index + ' / 11 页'
       await page.getByLabel('幻灯片导航', { exact: true }).getByText(label, { exact: true }).waitFor()
       expect(await footer.innerText()).toContain(label)
+      expect(await focus()).toMatchObject({ page: index - 1, shapeIds: [] })
     }
     for (let index = 1; index <= 11; index++) {
-      if (index > 1) await button('下一步').click()
+      if (index === 3) await page.keyboard.press('PageDown')
+      else if (index > 1) await button('下一步').click()
       await checkPage(index)
       const screenshot = process.env.GUOLING_PPTX_SCREENSHOT
       if (screenshot && [4, 11].includes(index)) await page.screenshot({ path: screenshot.replace(/\.png$/, '-' + index + '.png') })
     }
-    await button('上一步').click()
+    await page.keyboard.press('ArrowLeft')
     await checkPage(10)
-    await button('返回编辑').click()
+    await button('上一步').click()
+    await checkPage(9)
+    await page.keyboard.press('Space')
+    await checkPage(10)
+    const tabToNext = async () => {
+      await page.keyboard.press('Shift+Tab')
+      await page.keyboard.press('Shift+Tab')
+      expect(await button('下一步').evaluate(el => el === document.activeElement)).toBe(true)
+    }
+    await tabToNext()
+    await page.keyboard.press('Enter')
+    await checkPage(11)
+    expect(await page.locator('.pptx-file-preview__viewport').evaluate(el => el === document.activeElement)).toBe(true)
+    await page.keyboard.press('ArrowLeft')
+    await checkPage(10)
+    await page.keyboard.press('Escape')
     await page.locator('[aria-label="幻灯片 10"][aria-current="page"]').waitFor()
     expect(await footer.innerText()).toContain('第 10 / 11 页')
+    await page.keyboard.press('PageUp')
+    await page.locator('[aria-label="幻灯片 9"][aria-current="page"]').waitFor()
+    expect((await focus()).page).toBe(8)
+    await button('播放').click()
+    await checkPage(9)
+    await tabToNext()
+    await page.keyboard.press('Enter')
+    await checkPage(10)
+    expect(await button('下一步').evaluate(el => el === document.activeElement)).toBe(true)
+    await page.keyboard.press('Escape')
+    await page.locator('[aria-label="幻灯片 10"][aria-current="page"]').waitFor()
+    await button('播放').click()
+    await checkPage(10)
+    await button('切到静态预览').click()
+    await page.getByText('原演示文稿 · 静态预览').waitFor()
+    await button('返回编辑').click()
+    await page.locator('[aria-label="幻灯片 10"][aria-current="page"]').waitFor()
+    await page.keyboard.press('PageDown')
+    await page.locator('[aria-label="幻灯片 11"][aria-current="page"]').waitFor()
   } finally { await browser.close() }
 }, 60_000)

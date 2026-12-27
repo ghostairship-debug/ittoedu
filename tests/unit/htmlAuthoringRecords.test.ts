@@ -439,12 +439,15 @@ it('compiles one real HTML pointer stream through the iframe and parent matrices
     if (request.type === 'html-preview.resolve-target') return service.resolveTarget(request, context())
     return service.edit(request, context())
   } })
-  const view = render(createElement(HtmlPreviewPane, { lease, committed: session.read(), tabId: 'tab', textDrafts: new HtmlTextDrafts(), onUndo() {}, onRedo() {} }))
+  const props = { lease, committed: session.read(), tabId: 'tab', textDrafts: new HtmlTextDrafts(), onUndo() {}, onRedo() {} }
+  const view = render(createElement(HtmlPreviewPane, props))
   const iframe = view.getByTitle('HTML 预览') as HTMLIFrameElement
   Object.defineProperty(iframe, 'offsetWidth', { configurable: true, value: 400 })
   Object.defineProperty(iframe, 'offsetHeight', { configurable: true, value: 200 })
   iframe.getBoundingClientRect = () => ({ x: 100, y: 50, left: 100, top: 50, width: 400, height: 200, right: 500, bottom: 250, toJSON() {} })
-  const posted = vi.spyOn(iframe.contentWindow!, 'postMessage').mockImplementation(() => {})
+  const posted = vi.spyOn(iframe.contentWindow!, 'postMessage').mockImplementation((...args: unknown[]) => {
+    if ((args[0] as { type: string }).type === 'html-preview.styles') (args[2] as MessagePort[])[0]!.postMessage(true)
+  })
   const report = { handle: 'title', kind: 'text', domPath: [{ name: 'html', index: 0 }, { name: 'body', index: 1 }, { name: 'p', index: 0 }],
     sectionOrder: null, rawText: 'Hello', attributeName: null, rect: { x: 20, y: 40, width: 200, height: 40 }, scriptCreated: false, bindingStatus: 'bound',
     authoring: { authorKey: 'title-key', record: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0, attributes: { id: 'title' } }], textIndex: 0, baseline: 'Hello' }, overrides: {} } },
@@ -480,8 +483,11 @@ it('compiles one real HTML pointer stream through the iframe and parent matrices
     expect(new DOMParser().parseFromString(saved.source, 'text/html').querySelector('p')!.style.translate).toBe('20px 10px')
     expect(readHtmlAuthoringRecords(saved.source)).toEqual({})
     const previews = posted.mock.calls.map(call => call[0]).filter(item => item.type === 'html-preview.authoring-preview')
-    expect(previews.filter(item => item.geometry !== null).at(-1).geometry).toMatchObject({ translateX: 20, translateY: 10 })
-    expect(previews.at(-1).geometry).toBeNull()
+    expect(previews.at(-1).geometry).toMatchObject({ translateX: 20, translateY: 10 })
+    view.rerender(createElement(HtmlPreviewPane, { ...props, committed: session.read() }))
+    const messages = posted.mock.calls.map(call => call[0])
+    expect(messages.find(item => item.type === 'html-preview.styles')).toMatchObject({ previewKey: 'title-key' })
+    expect(messages.some(item => item.type === 'html-preview.authoring-preview' && item.geometry === null)).toBe(false)
   } finally { view.unmount(); posted.mockRestore(); Reflect.set(window, 'desktopAPI', previous); vi.unstubAllGlobals() }
 })
 

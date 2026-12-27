@@ -21,6 +21,14 @@ function play(html: string) {
   return Function(body + '\nreturn {view,next,jump,home,scoreTo,visits,b,check}')()
 }
 
+it('reads the accessible name of a fixed navigation button from its element ID', () => {
+  const page = source
+    .replace('<button id="back">', '<span id="caption">Review</span><button id="back" aria-labelledby="caption">')
+    .replace('</script>', '\ndocument.getElementById("back").onclick=()=>show(1)</script>')
+  const action = inspectProgramRoutes(page)?.fixed.find(item => item.title === 'Review')
+  expect(action).toMatchObject({ target: 'b', label: 'Review · show(1)' })
+})
+
 it('keeps typed page fields with their record through a reorder and a later edit in the same module', () => {
   const code = `const items=[{id:'a',title:'同名',起点:-3,visible:false,单位:'米',total:base},
       {id:'b',title:'同名',起点:-3,visible:false,单位:'米',total:base}]

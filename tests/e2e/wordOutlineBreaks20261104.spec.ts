@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Locator } from '@playwright/test'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
@@ -8,6 +8,14 @@ import { inspectOfficeContent } from '../../src/main/workbench/office/OfficeCont
 import { children, descendants, NS, OfficePackage } from '../../src/main/workbench/office/officePackage'
 import { auditExportPng } from '../fixtures/auditExportPng'
 import { launchM20, chooseM20Workspace, m20Row, closeM20, m20Evidence } from './helpers/g20M20Harness'
+
+async function showOutline(editor: Locator) {
+  const toggle = editor.getByRole('button', { name: '文档大纲', exact: true })
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
+  const outline = editor.getByRole('navigation', { name: '文档大纲', exact: true })
+  await expect(outline).toBeVisible()
+  return outline
+}
 
 test('native Word outline navigates a safe body split, preserves protected objects and isolates the new section header', async ({}, info) => {
   test.skip(process.platform !== 'win32'); test.setTimeout(180000)
@@ -53,7 +61,7 @@ test('native Word outline navigates a safe body split, preserves protected objec
     await editor.getByRole('tab', { name: '开始', exact: true }).click()
     await fifth.click(); await page.keyboard.press('Home'); await page.keyboard.press('Shift+End')
     await format.getByLabel('段落样式', { exact: true }).selectOption('Heading1'); await idle()
-    const outline = editor.getByRole('navigation', { name: '文档大纲', exact: true })
+    const outline = await showOutline(editor)
     await outline.getByLabel('筛选大纲标题', { exact: true }).fill('Table')
     const heading = outline.getByRole('button', { name: '定位标题：Table below.', exact: true })
     await expect(heading).toBeVisible(); await heading.click(); await expect(heading).toHaveAttribute('aria-current', 'location')
@@ -163,7 +171,7 @@ test('Word image inserts through the picker, resizes on canvas, retains shared h
 
     facts.phase = 'fit-and-200-percent-scroll'
     const zoom = editor.getByLabel('页面缩放', { exact: true })
-    await expect(zoom).toHaveValue('fit'); await expect(editor.getByRole('navigation', { name: '文档大纲', exact: true })).toBeVisible()
+    await expect(zoom).toHaveValue('fit'); await showOutline(editor)
     await expect.poll(async () => (await layout()).overflow).toBeLessThanOrEqual(2)
     const initialFit = await layout(); expect(initialFit.clientWidth).toBeGreaterThan(200)
     await zoom.selectOption('200')
@@ -294,7 +302,7 @@ test('Word image inserts through the picker, resizes on canvas, retains shared h
     page.on('pageerror', error => errors.push(error.message)); await chooseM20Workspace(app, page, workspace); await m20Row(page, name).dblclick()
     editor = page.locator('.office-word-editor').filter({ visible: true }); picture = editor.getByRole('img', { name: imageName, exact: true })
     await expect(picture).toBeVisible({ timeout: 45000 }); await expect(editor.getByLabel('页面缩放', { exact: true })).toHaveValue('fit')
-    await expect(editor.getByRole('navigation', { name: '文档大纲', exact: true })).toBeVisible()
+    await showOutline(editor)
     await expect.poll(async () => (await layout()).overflow).toBeLessThanOrEqual(2)
     await expect.poll(() => picture.evaluate(element => ({ width: (element as HTMLImageElement).naturalWidth, height: (element as HTMLImageElement).naturalHeight }))).toEqual({ width: 120, height: 60 })
     expect((await current()).inspection).toEqual(saved); expect(errors).toEqual([])

@@ -6,8 +6,10 @@ import type { ProjectData } from '../../core/v2/guolingProject'
 import type { TextRunStyle } from '../../shared/contracts/native-v1/types'
 import { reconcilePassageExtras } from '../../shared/html/v2/glxPassage'
 import { QuickBarButton, QuickBarSeparator, SelectionQuickBar } from '../editing/quickbar/SelectionQuickBar'
+import type { QuickBarBounds } from '../editing/quickbar/placeQuickBar'
 import { TextFormatControls } from '../editing/quickbar/TextFormatControls'
 import { GlxArticleLayout } from './GlxArticleLayout'
+import { watchGlxToolBounds } from './GlxInlineBar'
 import { GlxPassageTools } from './GlxPassageTools'
 import { history, moveParagraph, passageClipboard, passageFormat, record, startPassage, stylePassage, togglePassage } from './glxPassageCommands'
 import { passageAt, passageRange, passageSelection, passageSource, splitPassage } from './glxPassageSource'
@@ -29,7 +31,7 @@ type Props = {
   draft:PassageDraft; project:ProjectData; busy:boolean; onSubmit():Promise<boolean>; onCancel():void
   onDirty(value:boolean):void; onError(message:string):void
 }
-type Box = {bounds:DOMRect;anchor:DOMRect;top:number;index:number}
+type Box = {bounds:QuickBarBounds;anchor:DOMRect;top:number;index:number}
 export function GlxPassageEditor(props:Props) {
   const {draft,busy,project,onSubmit,onCancel}=props
   const {placement:p,session:s,hit}=draft, {geometry:g}=s.article
@@ -47,21 +49,18 @@ export function GlxPassageEditor(props:Props) {
     view.dispatch(view.state.tr.setSelection(passageSelection(view.state.doc,from,to)).scrollIntoView())
     view.focus()
   }
-  function measure() {
-    const view=active.current, outer=ref.current
-    const viewport=outer?.closest('.glx-surface-viewport')
-    if (!view || !outer || !viewport) return
-    const index=Math.min(s.state.selection.$from.index(0),view.dom.children.length-1)
-    const child=view.dom.children[index] as HTMLElement | undefined
-    if (!child) return
-    const at=view.coordsAtPos(s.state.selection.head)
-    const anchor = new DOMRect(at.left,at.top,Math.max(1,at.right-at.left),at.bottom-at.top)
-    position({bounds:viewport.getBoundingClientRect(),anchor,index,top:child.offsetTop})
-  }
-
   useLayoutEffect(() => {
     const outer=ref.current!, root=mount.current!
     let next=0
+    function measure() {
+      if (!readBounds || !active.current) return
+      const index=Math.min(s.state.selection.$from.index(0),view.dom.children.length-1)
+      const child=view.dom.children[index] as HTMLElement | undefined
+      if (!child) return
+      const at=view.coordsAtPos(s.state.selection.head)
+      const anchor = new DOMRect(at.left,at.top,Math.max(1,at.right-at.left),at.bottom-at.top)
+      position({bounds:readBounds(),anchor,index,top:child.offsetTop})
+    }
     const schedule=() => { cancelAnimationFrame(next); next=requestAnimationFrame(measure) }
     const reflect = (state:EditorState,changed:boolean) => {
       s.state=state
@@ -126,6 +125,8 @@ export function GlxPassageEditor(props:Props) {
     }
     document.addEventListener('pointerdown',outside,true)
     const resize=new ResizeObserver(schedule)
+    const viewport=outer.closest('.glx-surface-viewport')
+    const readBounds=viewport && watchGlxToolBounds(viewport,resize)
     resize.observe(outer)
     schedule()
     return () => {

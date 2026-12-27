@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { useRef, useState } from 'react'
 import { createCanvas } from '@napi-rs/canvas'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -157,6 +157,77 @@ it('keeps the preview focus on shortcut capture and explains non-visual capabili
   expect(ui.queryByRole('button', { name: '引用截图' })).toBeNull()
   fireEvent.keyDown(input, { key: 'Escape' })
   expect(release).toHaveBeenCalledOnce()
+})
+
+it('cancels a slow capture with Escape and releases the late frame without opening the picker', async () => {
+  const release = vi.fn(), report = vi.fn()
+  let complete!: (frame: Awaited<ReturnType<typeof frameSource.captureRegionFrame>>) => void
+  const capture = vi.spyOn(frameSource, 'captureRegionFrame').mockImplementation(() => new Promise(resolve => { complete = resolve }))
+  const ui = render(<VisualRegionButton documents={[]} shortcut disabled={false} canCapture canReceiveImage report={report} />)
+  const button = ui.getByRole('button', { name: '选区' })
+  fireEvent.click(button)
+  await waitFor(() => expect(capture).toHaveBeenCalledOnce())
+  fireEvent.keyDown(window, { key: 'Escape', isComposing: true })
+  expect(button).toHaveAttribute('aria-busy', 'true')
+  fireEvent.keyDown(window, { key: 'Escape' })
+  expect(button).toBeEnabled()
+  complete({ image: new Image(), bounds: { x: 0, y: 0, width: 640, height: 480 }, capturedAt: 1,
+    location: {}, anchors: [], release, sameView: () => true })
+  await waitFor(() => expect(release).toHaveBeenCalledOnce())
+  expect(ui.queryByRole('dialog')).toBeNull()
+  expect(report).not.toHaveBeenCalled()
+})
+
+it('keeps each numbered picture with its source and actions when removing the middle picture', () => {
+  vi.stubGlobal('desktopAPI', { captureAuthoringObservation: vi.fn() })
+  function Composer() {
+    const [attachments, setAttachments] = useState([1, 2, 3].map<InputAttachmentReference>(number => ({
+      attachmentId: 'image' + number, representationId: 'png', delivery: 'inline',
+      region: { id: 'mark' + number, number, file: '湖岸.html', originMessage: 'previous', capturedAt: 1, mode: 'rectangle',
+        viewport: { width: 800, height: 450 }, crop: { x: number * 20, y: 15, width: 30, height: 60 }, candidates: [] },
+    })))
+    return <RegionDraft label="输入" owner="draft" text="" documents={[]} canReceiveImage
+      attachments={attachments} onChange={setAttachments} report={vi.fn()} onInsert={vi.fn()} />
+  }
+  const ui = render(<Composer />)
+  const picture = (token: string) => within(ui.getByRole('group', { name: '选区 ' + token + ' 湖岸.html · 仅作画面参考' }))
+  fireEvent.click(picture('③').getByRole('button', { name: '固定引用 ③' }))
+  fireEvent.click(picture('②').getByRole('button', { name: '移除选区 ②' }))
+  expect(ui.queryByRole('group', { name: /选区 ②/ })).toBeNull()
+  expect(picture('①').getByRole('button', { name: '固定引用 ①' })).toHaveAttribute('aria-pressed', 'false')
+  expect(picture('③').getByRole('button', { name: '取消固定 ③' })).toHaveAttribute('aria-pressed', 'true')
+  expect(picture('③').getByTitle('更新截图 ③')).toBeEnabled()
+  expect(picture('③').getByTitle('移除选区 ③')).toBeEnabled()
+  expect(picture('③').getByTitle('回看 ③ 湖岸.html · 仅作画面参考')).toBeEnabled()
+})
+
+it.each(['移除选区 ①', '清空选区'])('returns to the draft caret after %s when no number needs correction', label => {
+  const text = '改为号字，保留蓝色。'
+  function Composer() {
+    const input = useRef<HTMLTextAreaElement>(null)
+    const [attachments, setAttachments] = useState<InputAttachmentReference[]>([{
+      attachmentId: 'image', representationId: 'png', delivery: 'inline',
+      region: { id: 'mark', number: 1, originMessage: 'previous', capturedAt: 1, mode: 'rectangle',
+        viewport: { width: 800, height: 450 }, crop: { x: 20, y: 15, width: 30, height: 60 }, candidates: [] },
+    }])
+    return <>
+      <RegionDraft label="输入" owner="draft" text={text} documents={[]} canReceiveImage
+        inputRef={input} attachments={attachments} onChange={setAttachments} report={vi.fn()} onInsert={vi.fn()}
+        onFocusInput={() => input.current?.focus({ preventScroll: true })} />
+      <textarea ref={input} defaultValue={text} />
+    </>
+  }
+  const ui = render(<Composer />)
+  const input = ui.getByRole('textbox') as HTMLTextAreaElement
+  const remove = ui.getByRole('button', { name: label })
+  input.focus()
+  input.setSelectionRange(2, 2)
+  remove.focus()
+  fireEvent.click(remove)
+  expect(remove).not.toBeInTheDocument()
+  expect(input).toHaveFocus()
+  expect(input).toHaveValue(text)
+  expect([input.selectionStart, input.selectionEnd]).toEqual([2, 2])
 })
 
 it('returns to the composer on one click, keeps the previous picture on a cancelled retake and hides only capture when no file is open', async () => {

@@ -346,6 +346,8 @@ it('uses a single selected version as the disk baseline and refreshes the list w
   expect(await compare.findByText('磁盘缺失')).toBeVisible()
   expect(compare.queryByText('70%')).toBeNull()
   expect(requests.map(item => item.action)).toEqual(['list', 'disk', 'course-diff', 'disk'])
+  fireEvent(screen.getByRole('dialog', { name: '本地版本' }), new Event('cancel', { cancelable: true }))
+  expect(button('对比磁盘稿')).toHaveFocus()
 })
 
 it('compares only saved manifests until the user requests the changed workbook, then resets details on version change', async () => {
@@ -356,6 +358,10 @@ it('compares only saved manifests until the user requests the changed workbook, 
   fireEvent.click(button('本地版本'))
   fireEvent.click(await screen.findByRole('button', { name: '对比版本' }))
   const compare = within(screen.getByRole('region', { name: '版本差异' }))
+  const baseline = compare.getByRole('combobox', { name: '比较基准' }) as HTMLSelectElement
+  expect(baseline).toHaveFocus()
+  expect(baseline.title).toBe(baseline.selectedOptions[0].text)
+  expect(baseline.title).toMatch(/^试讲稿 · /)
   expect(compare.getByText('内容变化').parentElement).toHaveTextContent('报名.xlsx')
   expect(compare.getByText('仅基准版有').parentElement).toHaveTextContent('说明.docx')
   expect(compare.getByText('仅所选版有').parentElement).toHaveTextContent('春游.glx')
@@ -365,9 +371,12 @@ it('compares only saved manifests until the user requests the changed workbook, 
   expect(compare.getAllByRole('cell').map(cell => cell.textContent)).toEqual(['65', '75'])
   expect(requests.slice(1)).toEqual(['c', 'a'].map(key => ({ action: 'read', commit: key.repeat(40), path: '报名.xlsx' })))
   fireEvent.change(compare.getByLabelText('比较基准'), { target: { value: 'd'.repeat(40) } })
+  expect(baseline.title).toBe(baseline.selectedOptions[0].text)
+  expect(baseline.title).toMatch(/^第一版 · /)
   expect(compare.getByText('0 个文件有差异 · 2 个相同')).toBeVisible()
   expect(compare.queryByText('原表!F1')).toBeNull()
   fireEvent.click(button('返回版本列表'))
+  expect(button('对比版本')).toHaveFocus()
   expect(screen.getByRole('region', { name: '版本文件清单' })).toBeVisible()
   expect(requests).toHaveLength(3)
 })

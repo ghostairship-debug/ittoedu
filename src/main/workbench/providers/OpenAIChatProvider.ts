@@ -318,8 +318,10 @@ export class OpenAIChatProvider implements ModelProvider {
       }
       yield event({ type: 'response.failed', failure: { outcome: attempted ? 'unknown' : 'not-sent', kind,
         code: idleCode ?? (error instanceof ProtocolError ? error.message : kind),
-        message: idleCode ? '模型响应长时间未收到网络数据，连接已结束；是否重试由执行器决定，已提交工具不会重放。'
-          : attempted ? '模型请求结果未能完整确认；片段与已提交工具保留，是否重试由执行器决定。' : '模型请求尚未发送。',
+        message: idleCode ? '模型长时间没有响应，连接已结束。请检查网络。'
+          : !attempted ? '模型请求尚未发送。'
+            : error instanceof ProtocolError && error.message === 'invalid-json-event' ? '模型回复格式无法解析。请检查连接配置。'
+              : '模型请求结果未能完整确认。已保留回复片段和已完成的操作，请先核对。',
         ...(httpStatus !== undefined ? { httpStatus } : {}), ...(providerRequestId ? { providerRequestId } : {}) } })
     } finally {
       options.signal?.removeEventListener('abort', abort)

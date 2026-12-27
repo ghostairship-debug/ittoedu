@@ -38,7 +38,46 @@
 @container document-editor (max-width: 929px) {
   .lesson-document-editor__header > .fit-row + .fit-row { border-top: 1px solid var(--border); }
 }
-.lesson-document-status { margin-right: 4px; color: var(--text-muted); }
+.document-toolbar .lesson-document-status {
+  color: var(--text-secondary); font-size: 12px; margin-inline: 2px 5px;
+}
+.lesson-document-status[data-state]::before {
+  display: inline-block; width: 6px; height: 6px; margin-right: 6px;
+  content: ''; border-radius: 50%; vertical-align: 2px; background: var(--success);
+}
+.lesson-document-status[data-state=dirty]::before { background: var(--apricot); }
+.lesson-document-status[data-state=saving]::before { background: var(--info); }
+.lesson-document-status[data-state=error] { color: var(--danger); }
+.lesson-document-status[data-state=error]::before { background: currentColor; }
+.lesson-document-history { display: inline-flex; align-items: center; }
+.document-toolbar .lesson-document-history button { width: 30px; padding-inline: 4px; }
+.document-toolbar .lesson-document-saves > button:first-child { font-weight: 600; }
+.document-toolbar .lesson-document-auto {
+  cursor: pointer; min-height: 29px; padding-inline: 4px; gap: 6px;
+  color: var(--text-secondary); border-radius: var(--radius-sm);
+}
+.lesson-document-auto:hover:not(:has(:disabled)) { background: var(--panel-bg-hover); color: var(--text-primary); }
+@media (forced-colors: none) {
+  .lesson-document-auto input[role=switch] {
+    appearance: none; display: flex; align-items: center; box-sizing: border-box;
+    width: 26px; height: 16px; padding: 2px; border: 0; border-radius: 9px;
+    background: var(--text-muted); color: var(--panel-bg); cursor: inherit;
+  }
+  .lesson-document-auto input[role=switch]::before {
+    content: ''; width: 12px; height: 12px; background: currentColor; border-radius: 50%;
+  }
+  .lesson-document-auto input[role=switch]:checked {
+    background: var(--accent); color: var(--on-accent); justify-content: flex-end;
+  }
+  .lesson-document-auto input[role=switch]:disabled { opacity: .5; cursor: default; }
+}
+.document-toolbar :is(.lesson-document-auto input, .lesson-document-history button, .lesson-document-saves button):focus-visible {
+  outline: 2px solid var(--accent); outline-offset: -1px;
+}
+.document-toolbar .lesson-document-auto input:focus-visible { outline-offset: 2px; }
+@container document-editor (width < 970px) {
+  .lesson-document-saves > button > svg { display: none; }
+}
 .lesson-document-more { position: relative; }
 .lesson-document-more__menu {
   position: absolute;
@@ -56,7 +95,6 @@
 .lesson-document-more__menu > button { justify-content: flex-start; }
 .html-document-editor__views {
   display: inline-flex;
-  margin-left: 6px;
   gap: 2px;
   padding: 2px;
   border-radius: var(--radius-sm);
@@ -95,43 +133,81 @@
 .shared-document-toolbar-options summary { cursor: pointer; padding: 4px; }
 .shared-document-toolbar-options > [role=group] > button,
 .lesson-document-editor__markdown-toolbar .shared-document-form > button,
-:is(.lesson-document-editor--text, .lesson-document-editor--markdown, .lesson-document-editor--html) > :is(aside, [role=alert]) button {
+:is(.lesson-document-editor--text, .lesson-document-editor--markdown, .lesson-document-editor--html) > :is(aside, [role=alert]):not(.document-save-notice) button {
   min-height: 28px; padding: 4px 7px; background: var(--panel-bg); color: var(--text-primary);
   border: 1px solid var(--border); border-radius: var(--radius-sm);
 }
 
 .lesson-document-editor__markdown-body {
   flex: 1; min-height: 0; min-width: 0; overflow: auto;
-  padding: 18px clamp(12px, 2.5%, 28px) calc(18px + var(--assistant-clearance, 0px));
+  padding: 18px clamp(12px, 2.5%, 28px); margin-bottom: var(--assistant-clearance, 0px);
 }
 .lesson-document-editor__markdown-body > .shared-document-editor {
   max-width: 920px; margin-inline: auto; min-height: 100%; box-shadow: var(--shadow-md);
 }
 .lesson-document-editor__markdown-body > .shared-document-editor .ProseMirror { padding-bottom: 52px; }
 .plain-text-document-editor {
+  margin-bottom: var(--assistant-clearance, 0px);
   flex: 1 1 0; min-height: 0; min-width: 0; overflow: hidden;
   color-scheme: light; color: var(--text-primary); background: var(--canvas-bg);
 }
 .plain-text-document-editor .cm-editor { height: 100%; font-size: 14px; }
 .plain-text-document-editor .cm-editor.cm-focused { outline: none; }
 .plain-text-document-editor .cm-editor .cm-scroller { overflow: auto; line-height: 1.65; font-family: Consolas, "Microsoft YaHei", monospace; }
-.plain-text-document-editor .cm-editor .cm-content { padding: 18px clamp(12px, 3%, 36px) calc(28px + var(--assistant-clearance, 0px)); }
+.plain-text-document-editor .cm-editor .cm-content { padding: 18px clamp(12px, 3%, 36px) 28px; }
 .plain-text-document-editor .cm-editor .cm-content ::selection { background: var(--accent-soft); }
 
-:is(.lesson-document-editor--text,.lesson-document-editor--markdown,.lesson-document-editor--html) > :is(aside, [role=alert]),
+:is(.lesson-document-editor--text,.lesson-document-editor--markdown,.lesson-document-editor--html) > :is(aside, [role=alert]):not(.document-save-notice),
 .html-document-editor > :is(details,[role=alert]), .html-document-editor__preview > p, .html-document-editor__source > p {
   flex: none; max-height: 35%; overflow: auto; overflow-wrap: anywhere;
   padding: 8px 12px; margin: 0; color: var(--apricot); background: var(--apricot-soft);
 }
-.document-conflict-hunk {
-  margin: 12px 0; padding: 12px; min-width: 0; border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+aside.document-conflict[role=alert]:not(.document-save-notice) {
+  flex: 0 1 auto; max-height: min(65%, calc(100% - var(--assistant-clearance, 0px) - 64px));
+  padding: 0 12px 8px; background: var(--panel-bg); color: var(--text-primary);
+  border-bottom: 1px solid var(--border-strong); scroll-padding-top: 48px; overflow-anchor: none;
 }
-.document-conflict-hunk legend { font-weight: 600; }
-.document-conflict-hunk p { font-size: 13px; margin: 4px 0 12px; }
-.document-conflict-alternatives { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 12px; }
-.document-conflict-alternatives > div { min-width: 0; }
-.document-conflict-hunk pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; margin: 8px 0; padding: 10px; background: var(--panel-bg); border: 1px solid var(--border); }
-.document-conflict-hunk mark { background: var(--apricot-soft); color: var(--apricot); }
-.document-conflict-hunk details { margin-top: 12px; }
-.document-conflict-hunk textarea { display: block; width: 100%; min-height: 70px; margin: 8px 0; }
-.document-conflict-hunk button { margin: 4px 4px 4px 0; }
+.document-conflict > header {
+  position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 2px 14px;
+  justify-content: space-between; align-items: baseline; margin: 0 -12px 4px; padding: 7px 12px;
+  color: var(--text-primary); background: var(--apricot-soft); line-height: 1.5;
+}
+.document-conflict > header span { font-size: 12px; }
+.document-conflict-hunk {
+  margin: 0; padding: 4px 0; border: 0; min-width: 0; color: var(--text-primary);
+}
+.document-conflict-hunk legend { max-width: 100%; font-weight: 600; padding: 4px 0; }
+.document-conflict-hunk :is(legend, summary, label) span {
+  font-weight: 400; color: var(--text-secondary); margin-inline-start: 12px; font-size: 12px;
+}
+.document-conflict-position {
+  display: block; white-space: pre-line; color: var(--text-secondary); margin-bottom: 6px;
+  max-height: 80px; overflow: auto;
+}
+.document-conflict-alternatives {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 158px), 1fr)); gap: 10px;
+}
+.document-conflict-alternatives > div {
+  min-width: 0; display: grid; grid-template-rows: 1fr auto; gap: 5px;
+}
+.document-conflict-hunk pre {
+  white-space: pre-wrap; overflow-wrap: anywhere; max-height: 138px; overflow: auto; margin: 0;
+  font: 13px/1.5 Consolas, "Microsoft YaHei", monospace; padding: 6px 8px; background: var(--surface-muted);
+  border-radius: var(--radius-sm); color: var(--text-secondary);
+}
+.document-conflict-hunk mark {
+  background: var(--accent-soft); color: var(--green-deep); font-weight: 700; outline: 1px solid var(--accent);
+}
+.document-conflict-hunk details { margin-top: 4px; }
+.document-conflict-hunk summary { width: fit-content; padding: 5px 0; cursor: pointer; color: var(--green-deep); }
+.document-conflict-hunk textarea {
+  display: block; width: 100%; min-height: 62px; margin: 5px 0; padding: 6px;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  color: var(--text-primary); background: var(--panel-bg); resize: vertical;
+}
+aside.document-conflict[role=alert] .document-conflict-hunk button:hover {
+  background: var(--accent-soft); border-color: var(--accent); color: var(--green-deep);
+}
+.document-conflict-hunk :is(button, summary, textarea):focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 1px;
+}

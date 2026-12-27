@@ -6,6 +6,7 @@ export interface OfficeLeafEditorProps {
   snapshot: OfficeDocumentSnapshot
   name: string
   active?: boolean
+  retrySaveAs?: boolean
   autoSave?: boolean
   onAutoSaveChange?(enabled: boolean): void
   onSave?(): Promise<boolean>

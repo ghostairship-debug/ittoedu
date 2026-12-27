@@ -128,6 +128,33 @@ export function exerciseHtml(question: Exercise) {
     '<title>互动题</title><style>' + styles + '</style><body>\n' + field(question) + '\n<script>' + behavior + '</script></body></html>'
 }
 
+// The author sandbox blocks form submission before the original judge can
+// receive its event. Keep the judge (including edits in older projects) and
+// deliver just the local event, never a native form request.
+export function exercisePreviewScript(source: string) {
+  if (!source.includes('<form class="exercise"')) return ''
+  const exercise = scanHtmlSource(source).tokens.find(token => token.kind === 'start-tag' && token.name === 'form' &&
+    source.startsWith('<form class="exercise"', token.span.start))
+  const kind = exercise?.attributes?.find(attribute => attribute.name === 'data-kind')?.decodedValue
+  if (!kind || !Object.hasOwn(exerciseKinds, kind)) return ''
+  return `;window.addEventListener("DOMContentLoaded", () => {
+    const form = document.querySelector("form.exercise[data-kind=${kind}][data-correct][data-incorrect]")
+    const submitter = form?.querySelector("footer button[type=submit]")
+    if (!submitter || submitter.form !== form) return
+    let checking = false
+    window.addEventListener("click", event => {
+      if (event.defaultPrevented || event.target.closest?.("button") !== submitter || submitter.disabled) return
+      event.preventDefault()
+      if (checking) return
+      checking = true
+      try {
+        if (form.noValidate || submitter.formNoValidate || form.reportValidity())
+          form.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true, submitter }))
+      } finally { checking = false }
+    })
+  }, { once: true });`
+}
+
 // Read settings from the visible HTML itself. Keep edits outside this form,
 // especially a hand-written judge. A customized form remains editable in source.
 export function exerciseEditor(source: string) {

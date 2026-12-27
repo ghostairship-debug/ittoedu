@@ -1,8 +1,10 @@
+import { distinguishFileFolders } from '../../lessonWorkspace/view/workspaceFileLabels'
 import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { originalMedia, type AttachmentSnapshot, type InputAttachmentReference } from '../../../shared/workbench/attachments'
 import { isOfficeReference, officeAttachmentPreview } from '../../../shared/workbench/officeAttachmentPreview'
 import { candidateSummary, regionSummary, type VisualRegion } from '../../../shared/workbench/visualRegion'
+import { attachmentDraftChange } from './attachmentDraftChange'
 import { AttachmentThumbnail } from './AttachmentThumbnail'
 import { readAttachmentFile, type IntakeJob } from './attachmentIntake'
 import type { AttachmentIntakeFile, AttachmentsDesktopAPI } from '../../../shared/workbench/attachmentsDesktop'
@@ -30,7 +32,7 @@ export interface AttachmentActions {
   canAdd: boolean
   canReference: boolean
 }
-type ComposerJob = IntakeJob & { draft?: { onReady(name: string): void; resolve(): void; reject(reason: unknown): void } }
+type ComposerJob = IntakeJob & { retrying?: boolean; pasteIssueId?: symbol; draft?: { onReady(name: string): void; resolve(): void; reject(reason: unknown): void } }
 const references = (snapshot: AttachmentSnapshot): InputAttachmentReference[] => snapshot.representations.map(representation => {
   // A picked UTF-8 file already is the user's material. Leave delivery
   // implicit until the host knows the model window. A linked page remains
@@ -41,7 +43,7 @@ const references = (snapshot: AttachmentSnapshot): InputAttachmentReference[] =>
 })
 const htmlImage = /<img\b[^>]*\bsrc\s*=\s*(["'])(data:image\/(png|jpeg|webp|gif);base64,([^"']+))\1/gi
 
-function embeddedClipboardImages(html: string) {
+function embeddedImages(html: string, source: 'paste' | 'drop') {
   const files: File[] = []
   let invalid = 0
   for (const match of html.matchAll(htmlImage)) {
@@ -54,15 +56,17 @@ function embeddedClipboardImages(html: string) {
     }
     catch { invalid++; continue }
     const kind = match[3].toLowerCase()
-    files.push(new File([bytes], `粘贴图片${files.length + 1}.${kind === 'jpeg' ? 'jpg' : kind}`, { type: `image/${kind}` }))
+    files.push(new File([bytes], `${source === 'paste' ? '粘贴' : '拖入'}图片${files.length + 1}.${kind === 'jpeg' ? 'jpg' : kind}`, { type: `image/${kind}` }))
   }
   return { files, invalid }
 }
 
 /** The compact composer may render only its summary. Build the rows only when it mounts the details. */
-function AttachmentDetails({ value, children }: {
+function AttachmentDetails({ value, snapshots, workspaceDirectory, children }: {
   value: readonly InputAttachmentReference[]
-  children(groups: ReadonlyMap<string, InputAttachmentReference[]>): ReactNode
+  snapshots: Readonly<Record<string, AttachmentSnapshot>>
+  workspaceDirectory?: string
+  children(groups: ReadonlyMap<string, InputAttachmentReference[]>, folders: ReadonlyMap<string, string>): ReactNode
 }) {
   const groups = useMemo(() => {
     const byId = new Map<string, InputAttachmentReference[]>()
@@ -73,7 +77,45 @@ function AttachmentDetails({ value, children }: {
     }
     return byId
   }, [value])
-  return children(groups)
+  const folders = useMemo(() => {
+    const root = workspaceDirectory?.replace(/\\/g, '/').replace(/\/?$/, '/')
+    const files = [...groups.keys()].flatMap(id => {
+      const snapshot = snapshots[id]
+      if (snapshot?.source.kind !== 'workspace' || !snapshot.source.pathHint) return []
+      const path = snapshot.source.pathHint.replace(/\\/g, '/')
+      return [{ id, name: snapshot.name, path: root && path.startsWith(root) ? path.slice(root.length) : path }]
+    })
+    const labels = distinguishFileFolders(files, '工作空间根目录')
+    return new Map(files.map((file, index) => [file.id, labels[index] || file.path.split('/').at(-2) || '工作空间根目录']))
+  }, [groups, snapshots, workspaceDirectory])
+  return children(groups, folders)
+}
+
+type Preview = { id: string; name: string; representationId?: string; page?: number; text?: string; url?: string; mediaType?: string }
+
+function AttachmentPreview({ preview, folder, close }: { preview: Preview; folder?: string; close(): void }) {
+  const [zoom, setZoom] = useState('fit')
+  const video = preview.mediaType?.startsWith('video/'), audio = preview.mediaType?.startsWith('audio/')
+  const image = preview.url && !video && !audio
+  return <div role="dialog" aria-label={`附件预览：${preview.name}`} className="attachment-composer__preview">
+    <div className="attachment-composer__options">
+      <strong>{preview.name}{folder && ' · ' + folder}{preview.page && ' · 第 ' + preview.page + ' 页'}</strong>
+      {image && <select aria-label="图片预览缩放" value={zoom} onChange={event => setZoom(event.currentTarget.value)}>
+        <option value="fit">查看全图</option>
+        <option value="width">适合宽度</option>
+        <option value="actual">实际大小</option>
+      </select>}
+      <button type="button" onClick={close}>关闭预览</button>
+    </div>
+    {preview.url && video ? <video controls src={preview.url} aria-label={preview.name} style={{ maxWidth: '100%', maxHeight: 300 }} />
+      : preview.url && audio ? <audio controls src={preview.url} aria-label={preview.name} style={{ maxWidth: '100%' }} />
+      : preview.url ? <div key={zoom} className="attachment-composer__image" data-zoom={zoom}>
+        <img src={preview.url} alt={preview.name} />
+      </div> : <pre style={{ whiteSpace: 'pre-wrap', maxHeight: 300, overflow: 'auto' }}>{preview.text}</pre>}
+    <small>{audio || video ? '本机播放所选原件。可在消息里指定要用的时段。'
+      : image ? '缩放只用于查看，不改变发送内容。'
+      : '预览来自所选快照。文本预览最多显示 10000 字符，不改变实际发送内容。'}</small>
+  </div>
 }
 
 /** Controlled draft references only. Intake, extraction and preview all use the main snapshot owner. */
@@ -85,14 +127,15 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
   const jobsRef = useRef<ComposerJob[]>([]), pending = useRef(new Map<string, { controller: AbortController; requestId: string }>())
   const [referencing, setReferencing] = useState(false), [workspaceEntries, setWorkspaceEntries] = useState<{ id: string; name: string; kind: 'file' | 'directory' }[]>([]), [workspace, setWorkspace] = useState<{ workspaceId: string; directoryId: string; rootId: string }>()
   const [error, setError] = useState(''), [operations, setOperations] = useState(0)
+  const [pasteIssue, setPasteIssue] = useState<{ id: symbol; invalid?: number }>()
   const busy = operations > 0
   const [snapshotErrors, setSnapshotErrors] = useState<Record<string, string>>({})
   const [ranges, setRanges] = useState<Record<string, string>>({})
   const [imageModes, setImageModes] = useState<Record<string, 'auto' | 'all'>>({})
   const [extracting, setExtracting] = useState<{ name: string; loaded: number; total: number } | null>(null)
   const [previewSelection, setPreviewSelection] = useState<Record<string, string>>({})
-  const [preview, setPreview] = useState<{ name: string; text?: string; url?: string; mediaType?: string } | null>(null)
-  const current = useRef(value), change = useRef(onChange), live = useRef(true), request = useRef<string | null>(null), previewURL = useRef<string | null>(null), composing = useRef(false)
+  const [preview, setPreview] = useState<Preview | null>(null)
+  const current = useRef(value), change = useRef(onChange), live = useRef(true), request = useRef<string | null>(null), composing = useRef(false)
   current.current = value; change.current = onChange
   useEffect(() => {
     live.current = true
@@ -106,9 +149,15 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
       }
       const grants = jobsRef.current.flatMap(job => job.authorizationId ? [job.authorizationId] : [])
       for (let offset = 0; offset < grants.length; offset += 200) void api?.release(grants.slice(offset, offset + 200)).catch(() => undefined)
-      if (previewURL.current) URL.revokeObjectURL(previewURL.current)
     }
   }, [api])
+  useEffect(() => {
+    if (preview && !ids.includes(preview.id)) setPreview(null)
+  }, [ids, preview])
+  useEffect(() => {
+    const url = preview?.url
+    if (url) return () => URL.revokeObjectURL(url)
+  }, [preview?.url])
   const preparing = jobs.some(job => job.state === 'queued' || job.state === 'reading' || job.state === 'preparing')
   useEffect(() => { onBusyChange?.(busy || preparing) }, [busy, preparing, onBusyChange])
   const readSnapshot = (id: string) => {
@@ -132,7 +181,13 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     return () => { active = false }
   }, [api, ids, snapshotReads])
   const apply = (next: InputAttachmentReference[]) => { const previous = current.current; current.current = next; change.current(next, previous) }
-  const append = (snapshot: AttachmentSnapshot, region?: VisualRegion) => {
+  const append = (snapshot: AttachmentSnapshot, { region, retrying }: ComposerJob) => {
+    // The user may have picked the repaired file again before retrying its earlier failure.
+    if (retrying && snapshot.source.kind === 'file' && snapshot.source.pathHint && current.current.some(ref => {
+      const existing = snapshots[ref.attachmentId]
+      return existing?.source.kind === 'file' && existing.source.pathHint === snapshot.source.pathHint
+        && existing.digest === snapshot.digest
+    })) return
     setSnapshots(previous => ({ ...previous, [snapshot.id]: snapshot }))
     apply([...current.current, ...references(snapshot).map(ref => region ? { ...ref, region } : ref)])
   }
@@ -175,7 +230,15 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
           // The owner captures text and references together in onChange. Do not
           // yield between applying the summary and appending its resource.
           job.draft?.onReady(snapshot.name)
-          append(snapshot, job.region)
+          append(snapshot, job)
+          // A later image can replace a missing paste. A sibling from the same
+          // paste or a late completion from an older batch cannot.
+          if (job.pasteIssueId && snapshot.representations.some(rep => rep.kind === 'image')) {
+            setPasteIssue(issue => {
+              if (!issue || issue.id !== job.pasteIssueId) return issue
+              return issue.invalid && issue.invalid > 1 ? { ...issue, invalid: issue.invalid - 1 } : undefined
+            })
+          }
           updateJobs(jobs => jobs.filter(item => item.id !== job.id))
           job.draft?.resolve()
           if (job.authorizationId) void api.release([job.authorizationId]).catch(() => undefined)
@@ -242,12 +305,18 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
       } }])
   })
   const receive = (files: File[], source: 'paste' | 'drop') => {
-    enqueue(files.map(file => ({ id: crypto.randomUUID(), name: file.name || '粘贴图片.png', state: 'queued', run: async (signal, progress, requestId) => {
+    enqueue(files.map(file => ({ id: crypto.randomUUID(), pasteIssueId: pasteIssue?.id, name: file.name || '粘贴图片.png', state: 'queued', run: async (signal, progress, requestId) => {
       const bytes = await readAttachmentFile(file, signal, progress); signal.throwIfAborted()
       return api!.receive({ requestId, name: file.name || '粘贴图片.png', bytes, source, ...(file.type ? { mediaType: file.type } : {}) })
     } })))
   }
-  const granted = (files: AttachmentIntakeFile[]) => enqueue(files.map(file => ({ id: crypto.randomUUID(), name: file.name, authorizationId: file.authorizationId, state: 'queued', run: async (signal, _progress, requestId) => {
+  const receiveEmbedded = (html: string, source: 'paste' | 'drop') => {
+    const embedded = embeddedImages(html, source)
+    if (embedded.invalid) setPasteIssue({ id: Symbol(), invalid: embedded.invalid })
+    if (embedded.files.length) receive(embedded.files, source)
+    return Boolean(embedded.files.length || embedded.invalid)
+  }
+  const granted = (files: AttachmentIntakeFile[]) => enqueue(files.map(file => ({ id: crypto.randomUUID(), pasteIssueId: pasteIssue?.id, name: file.name, authorizationId: file.authorizationId, state: 'queued', run: async (signal, _progress, requestId) => {
     signal.throwIfAborted()
     let source = file
     if (!source.authorizationId && source.workspace) source = (await api!.workspaceFiles({ workspaceId: source.workspace.workspaceId, entryIds: [source.workspace.entryId] }))[0]
@@ -286,7 +355,8 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     if (!derived.representations.length) { setError('所选页面没有可提取的文字或图片；原有材料仍保留，可调整页范围。'); return }
     const selected = current.current.filter(ref => ref.attachmentId === snapshot.id), role = selected[0]?.role
     const delivery: 'source' | 'inline' = selected.every(ref => ref.delivery === 'source') ? 'source' : 'inline'
-    apply([...current.current.filter(ref => ref.attachmentId !== snapshot.id), ...references(derived).map(ref => ({ ...ref, delivery, ...(role ? { role } : {}) }))])
+    const replacement = references(derived).map(ref => ({ ...ref, delivery, ...(role ? { role } : {}) }))
+    apply(attachmentDraftChange(current.current, selected, replacement))
   })
   const cancelExtraction = () => {
     const requestId = request.current
@@ -294,8 +364,9 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     setExtracting(null)
     if (requestId) void api?.cancel(requestId).catch(() => undefined)
   }
-  const showPreview = (snapshot: AttachmentSnapshot) => work(async () => {
+  const showPreview = (snapshot: AttachmentSnapshot, choice = previewSelection[snapshot.id]) => work(async () => {
     const selected = current.current.filter(ref => ref.attachmentId === snapshot.id)
+    const owner = { id: snapshot.id, name: snapshot.name }
     if (isOfficeReference(snapshot)) {
       const requestId = crypto.randomUUID(); request.current = requestId
       setExtracting({ name: snapshot.name, loaded: 0, total: 0 })
@@ -303,20 +374,20 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
       if (!live.current || request.current !== requestId) return
       const excerpt = await officeAttachmentPreview(derived, api!)
       if (live.current && request.current === requestId && current.current.some(ref => ref.attachmentId === snapshot.id))
-        setPreview({ name: snapshot.name, text: excerpt })
+        setPreview({ ...owner, text: excerpt })
       return
     }
     const image = snapshot.representations.find(rep => rep.kind === 'image' && selected.some(ref => ref.representationId === rep.id))
     const text = snapshot.representations.find(rep => rep.kind === 'text' && selected.some(ref => ref.representationId === rep.id))
-    const representation = snapshot.representations.find(rep => rep.id === previewSelection[snapshot.id] && selected.some(ref => ref.representationId === rep.id)) ?? image ?? text ?? originalMedia(snapshot)
-    if (!representation) { setPreview({ name: snapshot.name, text: '原件已保存。先提取后可预览将要发送的表示。' }); return }
+    const representation = snapshot.representations.find(rep => rep.id === choice && selected.some(ref => ref.representationId === rep.id)) ?? image ?? text ?? originalMedia(snapshot)
+    if (!representation) { setPreview({ ...owner, text: '原件已保存。提取后即可预览要发送的内容。' }); return }
     const read = await api!.readRepresentation(snapshot.id, representation.id)
-    if (!live.current) return
-    if (previewURL.current) URL.revokeObjectURL(previewURL.current)
-    previewURL.current = representation.kind !== 'text' ? URL.createObjectURL(new Blob([Uint8Array.from(read.bytes).buffer], { type: representation.mediaType })) : null
-    setPreview({ name: snapshot.name, ...(previewURL.current ? { url: previewURL.current, mediaType: representation.mediaType } : { text: new TextDecoder().decode(read.bytes).slice(0, 10000) }) })
+    if (!live.current || !current.current.some(ref => ref.attachmentId === snapshot.id)) return
+    const url = representation.kind !== 'text' ? URL.createObjectURL(new Blob([Uint8Array.from(read.bytes).buffer], { type: representation.mediaType })) : null
+    setPreview({ ...owner, representationId: representation.id, page: representation.provenance.locator?.page,
+      ...(url ? { url, mediaType: representation.mediaType } : { text: new TextDecoder().decode(read.bytes).slice(0, 10000) }) })
   })
-  const details = <AttachmentDetails value={value}>{groups => <>
+  const details = <AttachmentDetails value={value} snapshots={snapshots} workspaceDirectory={workspaceDirectory}>{(groups, folders) => <>
     {typeof children === 'function' ? busy && <div className="attachment-composer__status"><span role="status">正在处理附件… {request.current && <button type="button" onClick={cancelExtraction}>取消</button>}</span></div>
       : <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
       <button type="button" disabled={!api || disabled || busy} onClick={() => void work(async () => { granted(await api!.select()) })}>添加附件</button>
@@ -325,12 +396,19 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
       {busy && <span role="status">正在处理附件… {request.current && <button type="button" onClick={cancelExtraction}>取消</button>}</span>}
     </div>}
     {preparing && <p role="status">附件正在准备，完成前不能发送；可以取消单项处理。</p>}
-    {jobs.map(job => <div key={job.id} aria-label={`附件准备：${job.name}`} style={{ border: '1px solid #cbd5e1', padding: 8, marginTop: 6 }}>
-      <strong>{job.name}</strong> · {job.state === 'queued' ? '等待准备' : job.state === 'reading' ? '读取中' : job.state === 'preparing' ? '正在创建快照' : job.state === 'cancelled' ? '已取消，此项不会发送' : '失败，此项不会发送'}
+    {jobs.map(job => <div key={job.id} aria-label={`附件准备：${job.name}`} className="attachment-composer__job">
+      <div><strong>{job.name}</strong> · {job.state === 'queued' ? '等待准备' : job.state === 'reading' ? '读取中' : job.state === 'preparing' ? '正在创建快照' : job.state === 'cancelled' ? '已取消，此项不会发送'
+        : !job.authorizationId ? '失败，此项不会发送'
+          : ids.some(id => snapshots[id]?.name === job.name) ? '此前添加失败。若已补上同名附件，可移除失败项。'
+          : '添加失败。修正原文件后点“重试”，无需重新选择。'}</div>
       {(job.state === 'reading' || job.state === 'preparing') && <><progress aria-label={`${job.name}读取进度`} max={1} value={job.progress} />{job.progress !== undefined && <span>{Math.round(job.progress * 100)}%</span>}</>}
       <DismissibleError message={job.error} />
-      {['queued', 'reading', 'preparing'].includes(job.state) ? <button type="button" onClick={() => stopJob(job)}>取消处理</button> : <button type="button" disabled={disabled || pending.current.has(job.id)} onClick={() => { updateJobs(jobs => jobs.map(item => item.id === job.id ? { ...item, state: 'queued', progress: undefined, error: undefined } : item)); pump() }}>重试</button>}
-      <button type="button" onClick={() => stopJob(job, true)}>移除失败项</button>
+      <div className="attachment-composer__options">
+        {job.state === 'failed' || job.state === 'cancelled' ? <>
+          <button type="button" disabled={disabled || pending.current.has(job.id)} onClick={() => { updateJobs(jobs => jobs.map(item => item.id === job.id ? { ...item, state: 'queued', retrying: true, progress: undefined, error: undefined } : item)); pump() }}>重试</button>
+          <button type="button" onClick={() => stopJob(job, true)}>移除失败项</button>
+        </> : <button type="button" onClick={() => stopJob(job)}>取消处理</button>}
+      </div>
     </div>)}
     {referencing && workspace && <section role="dialog" aria-label="引用空间文件"><button type="button" onClick={() => { void listWorkspace(workspace.workspaceId, workspace.rootId, workspace.rootId).catch(reason => setError(String(reason))) }}>工作空间根目录</button><button type="button" onClick={() => setReferencing(false)}>关闭引用列表</button>
       {workspaceEntries.map(entry => <button type="button" key={entry.id} onClick={() => { void work(async () => { if (entry.kind === 'directory') await listWorkspace(workspace.workspaceId, entry.id, workspace.rootId); else { granted(await api!.workspaceFiles({ workspaceId: workspace.workspaceId, entryIds: [entry.id] })); setReferencing(false) } }) }}>{entry.kind === 'directory' ? '文件夹：' : '引用：'}{entry.name}</button>)}
@@ -346,39 +424,57 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
       const extractable = (pending && !media) || Boolean(snapshot.derivedFrom && snapshot.coverage)
       const sourceId = snapshot.derivedFrom ?? id
       const selected = groups.get(id)!
+      const folder = folders.get(id)
+      const suffix = folder ? ' · ' + folder : ''
+      const isTarget = selected[0]?.role === 'target'
       const options = !pending && selected.length > 1 ? new Map(snapshot.representations.map(rep => [rep.id, rep])) : null
       const sourceOnly = selected.every(ref => ref.delivery === 'source')
       const region = selected[0]?.region
-      const preview = !region && selected[0]?.role !== 'target' && isOfficeReference(snapshot)
+      const officePreview = !region && !isTarget && isOfficeReference(snapshot)
       const automaticText = selected.some(ref => !ref.delivery && ref.representationId === 'original-text')
-      const deliveryLabel = media ? '保留媒体原件，本轮只附文件信息' : preview ? '普通助手开场可附文字预览，其余按需读取' : sourceOnly ? '供助手按需读取'
-        : automaticText ? '随本轮发送，超出上下文时按需读取' : pending ? '原件目录' : `本轮直接发送 · ${selected.length} 个表示`
+      const deliveryLabel = media ? '保留媒体原件，本轮只附文件信息' : officePreview ? '普通助手开场可附文字预览，其余按需读取' : sourceOnly ? '供助手按需读取'
+        : automaticText ? '随本轮发送，超出上下文时按需读取' : pending ? '尚未提取内容' : `本轮直接发送 · ${selected.length} 项内容`
       return <details key={sourceId} className="attachment-composer__reference">
         <summary title={`${snapshot.source.pathHint ?? snapshot.name} · ${snapshot.source.kind === 'workspace' ? '工作空间文件' : '附件'} · ${deliveryLabel}`}>
-          <AttachmentThumbnail api={api} snapshot={snapshot} /><strong>{snapshot.name}</strong>
-          <span className="attachment-composer__source">{snapshot.source.kind === 'workspace' ? '工作空间快照' : '附件快照'}</span>
-          <button type="button" aria-label={`移除附件 ${snapshot.name}`} title="移除引用" disabled={busy || disabled} onClick={event => { event.preventDefault(); apply(current.current.filter(ref => ref.attachmentId !== id)) }}>×</button>
+          <AttachmentThumbnail api={api} snapshot={snapshot} />
+          <strong>{snapshot.name}{folder && <small>{folder}</small>}</strong>
+          <span className="attachment-composer__source" data-target={isTarget}>{isTarget ? '待处理附件' : snapshot.source.kind === 'workspace' ? '工作空间快照' : '附件快照'}</span>
+          <button type="button" aria-label={`移除附件 ${snapshot.name}${suffix}`} title="移除引用" disabled={busy || disabled} onClick={event => { event.preventDefault(); apply(current.current.filter(ref => ref.attachmentId !== id)) }}>×</button>
         </summary>
         <div className="attachment-composer__reference-details">
-        {snapshot.source.pathHint && <div>{snapshot.source.pathHint}</div>}
-        <span style={{ fontSize: 12 }}>{Math.ceil(snapshot.byteLength / 1024)} KB · {deliveryLabel} · 尚未发送</span>
+        {snapshot.source.pathHint && <div className="attachment-composer__path" title={snapshot.source.pathHint}>{snapshot.source.pathHint}</div>}
+        <span>{Math.ceil(snapshot.byteLength / 1024)} KB · {deliveryLabel} · 尚未发送</span>
         {region && <div style={{ fontSize: 12, overflowWrap: 'anywhere', marginTop: 4 }}>
           {regionSummary(region)}
           {region.candidates.length > 0 && <details><summary>查看定位线索</summary>
             <ul>{region.candidates.map((item, index) => <li key={index}>{candidateSummary(item)}</li>)}</ul>
           </details>}
         </div>}
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
-          {options && <select aria-label={`${snapshot.name}预览表示`} value={previewSelection[id] ?? snapshot.representations.find(rep => rep.kind === 'image')?.id ?? selected[0].representationId} onChange={event => setPreviewSelection(previous => ({ ...previous, [id]: event.target.value }))}>
-            {selected.map(ref => { const rep = options.get(ref.representationId)!; return <option key={ref.representationId} value={ref.representationId}>{rep.provenance.locator?.page ? `第 ${rep.provenance.locator.page} 页 · ` : ''}{rep.kind === 'image' ? '图片' : '文本'} · {rep.provenance.locator?.paragraph ?? ref.representationId}</option> })}
+        <div className="attachment-composer__options">
+          {options && <select aria-label={`${snapshot.name}预览表示`} disabled={busy || disabled}
+            value={previewSelection[id] ?? snapshot.representations.find(rep => rep.kind === 'image')?.id ?? selected[0].representationId}
+            onChange={event => {
+              const choice = event.currentTarget.value
+              setPreviewSelection(previous => ({ ...previous, [id]: choice }))
+              if (preview?.id === id) {
+                setPreview(null)
+                void showPreview(snapshot, choice)
+              }
+            }}>
+            {selected.map(ref => {
+              const rep = options.get(ref.representationId)!, locator = rep.provenance.locator
+              return <option key={rep.id} value={rep.id}>
+                {locator?.page ? `第 ${locator.page} 页 · ` : ''}{rep.kind === 'image' ? '图片' : '文本'}
+                {rep.provenance.producer !== 'pdfjs-v1' && ' · ' + (locator?.paragraph ?? rep.id)}
+              </option>
+            })}
           </select>}
           <button type="button" disabled={busy || disabled} onClick={() => void showPreview(snapshot)}>预览材料内容</button>
-          {!pending && <label><input type="checkbox" checked={!sourceOnly} disabled={busy || disabled}
-            onChange={event => apply(current.current.map(ref => ref.attachmentId === id ? { ...ref, delivery: event.target.checked ? 'inline' : 'source' } : ref))} />直接发送所选表示到本轮</label>}
-          <select aria-label={`${snapshot.name}用途`} disabled={busy || disabled} value={selected[0]?.role ?? 'reference'} onChange={event => apply(current.current.map(ref => ref.attachmentId === id ? { ...ref, role: event.target.value as 'reference' | 'target' } : ref))}>
+          <select aria-label={`${snapshot.name}用途${suffix}`} disabled={busy || disabled} value={selected[0]?.role ?? 'reference'} onChange={event => apply(current.current.map(ref => ref.attachmentId === id ? { ...ref, role: event.target.value as 'reference' | 'target' } : ref))}>
             <option value="reference">参考资料</option><option value="target">待处理附件</option>
           </select>
-          <button type="button" disabled={busy || disabled} onClick={() => apply(current.current.filter(ref => ref.attachmentId !== id))}>移除</button>
+          {!pending && <label><input type="checkbox" checked={!sourceOnly} disabled={busy || disabled}
+            onChange={event => apply(current.current.map(ref => ref.attachmentId === id ? { ...ref, delivery: event.target.checked ? 'inline' : 'source' } : ref))} />本轮直接发送所选内容</label>}
           {extractable && <>{/\.xlsx$/i.test(snapshot.name) ? <span>提取可见单元格、公式与重算结果</span>
             : <input aria-label={`${snapshot.name}页范围`} placeholder={/\.docx$/i.test(snapshot.name) ? 'Word 仅支持全文' : '页范围，如 1-3；留空为全部'} disabled={busy || disabled || /\.docx$/i.test(snapshot.name)} value={ranges[sourceId] ?? (snapshot.coverage?.selectedPages ? `${snapshot.coverage.selectedPages.from}-${snapshot.coverage.selectedPages.to}` : '')} onChange={event => setRanges(previous => ({ ...previous, [sourceId]: event.target.value }))} />}
             {/\.pdf$/i.test(snapshot.name) && <select aria-label={`${snapshot.name}图片提取方式`} disabled={busy || disabled} value={imageModes[sourceId] ?? snapshot.coverage?.imageMode ?? (snapshot.coverage ? 'all' : 'auto')} onChange={event => setImageModes(previous => ({ ...previous, [sourceId]: event.target.value as 'auto' | 'all' }))}>
@@ -387,22 +483,17 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
             <button type="button" disabled={busy || disabled} onClick={() => void extract(snapshot)}>{pending ? '提取内容' : '重新提取'}</button></>}
         </div>
         {snapshot.coverage?.selectedPages && <div style={{ fontSize: 12 }}>已选第 {snapshot.coverage.selectedPages.from}–{snapshot.coverage.selectedPages.to} 页，共 {snapshot.coverage.totalPages} 页</div>}
-        {snapshot.gaps.map((gap, index) => <div key={index} style={{ fontSize: 12, color: '#92400e' }}>{gap.message}</div>)}
+        {snapshot.gaps.map((gap, index) => <div key={index} style={{ color: 'var(--apricot)' }}>{gap.message}</div>)}
         </div>
       </details>
     })}</div>
     {extracting && <div role="status">正在提取 {extracting.name}：{extracting.total ? `${extracting.loaded}/${extracting.total} 页已保留` : '读取首批页码…'}
       <button type="button" onClick={cancelExtraction}>取消后续提取</button></div>}
     <DismissibleError message={error} onDismiss={() => setError('')} />
-    {preview && <div role="dialog" aria-label={`附件预览：${preview.name}`} style={{ border: '1px solid #94a3b8', padding: 10, marginTop: 8 }}>
-      <strong>{preview.name}</strong><button type="button" onClick={() => { if (previewURL.current) URL.revokeObjectURL(previewURL.current); previewURL.current = null; setPreview(null) }}>关闭预览</button>
-      {preview.url && preview.mediaType?.startsWith('video/') ? <video controls src={preview.url} aria-label={preview.name} style={{ maxWidth: '100%', maxHeight: 300 }} />
-        : preview.url && preview.mediaType?.startsWith('audio/') ? <audio controls src={preview.url} aria-label={preview.name} style={{ maxWidth: '100%' }} />
-        : preview.url ? <img src={preview.url} alt={preview.name} style={{ maxWidth: '100%', maxHeight: 300 }} /> : <pre style={{ whiteSpace: 'pre-wrap', maxHeight: 300, overflow: 'auto' }}>{preview.text}</pre>}
-      <small>{preview.mediaType?.startsWith('audio/') || preview.mediaType?.startsWith('video/')
-        ? '本机播放所选原件。可在消息里指定要用的时段。'
-        : '预览来自所选快照。文本预览最多显示 10000 字符，不改变实际发送内容。'}</small>
-    </div>}
+    {pasteIssue && <DismissibleError onDismiss={() => setPasteIssue(undefined)} message={pasteIssue.invalid
+      ? `HTML 中有 ${pasteIssue.invalid} 张图片数据无效，请复制这些图片后重试` : 'HTML 图片不含可读取的本地字节，请复制图片本身或保存后添加附件'} />}
+    {preview && groups.has(preview.id) && <AttachmentPreview key={JSON.stringify([preview.id, preview.representationId])}
+      preview={preview} folder={folders.get(preview.id)} close={() => setPreview(null)} />}
   </>}</AttachmentDetails>
   return <div className="attachment-composer"
     onCompositionStartCapture={event => { if (event.target instanceof HTMLTextAreaElement && event.target.hasAttribute('data-attachment-paste-target')) composing.current = true }}
@@ -420,15 +511,12 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
       : [...event.clipboardData.items].filter(item => item.kind === 'file').flatMap(item => { const file = item.getAsFile(); return file ? [file] : [] })
     if (files.length) { if (!preserveHtmlText) event.preventDefault(); event.stopPropagation(); receive(files, 'paste'); return }
     if (/<img\b/i.test(html)) {
-      const embedded = embeddedClipboardImages(html)
-      if (embedded.invalid) setError(`HTML 中有 ${embedded.invalid} 张图片数据无效，请复制这些图片后重试`)
-      if (embedded.files.length || embedded.invalid) {
+      if (receiveEmbedded(html, 'paste')) {
         if (!preserveHtmlText) event.preventDefault()
         event.stopPropagation()
-        if (embedded.files.length) receive(embedded.files, 'paste')
         return
       }
-      setError('HTML 图片不含可读取的本地字节，请复制图片本身或保存后添加附件')
+      setPasteIssue({ id: Symbol() })
     }
     // Plain text and HTML text remain native textarea editing. Explorer
     // CF_HDROP normally has neither and uses the controlled clipboard bridge.
@@ -441,13 +529,18 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
       if (!api || disabled) return
       const raw = event.dataTransfer.getData('application/x-guoling-workspace-entries')
       if (raw) { event.preventDefault(); event.stopPropagation(); void work(async () => { const data = JSON.parse(raw); if (typeof data.workspaceId !== 'string' || !Array.isArray(data.ids)) throw new Error('资源树引用无效'); granted(await api.workspaceFiles({ workspaceId: data.workspaceId, entryIds: data.ids })) }, 'intake'); return }
-      if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); receive([...event.dataTransfer.files], 'drop') }
+      if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); receive([...event.dataTransfer.files], 'drop'); return }
+      // Keep native drop positioning and undo for the text accompanying an embedded image.
+      if (event.target instanceof HTMLTextAreaElement && event.target.hasAttribute('data-attachment-paste-target')
+        && !composing.current && !event.defaultPrevented && receiveEmbedded(event.dataTransfer.getData('text/html'), 'drop')) {
+        event.stopPropagation()
+      }
     }}>
     {typeof children === 'function' ? null : children}
     {renderReferences ? renderReferences({
       count: ids.length + jobs.length,
       first: jobs[0]?.name ?? snapshots[ids[0]]?.name ?? (ids.length ? '附件快照' : undefined),
-      error: Boolean(error || jobs.some(job => job.state === 'failed') || ids.some(id => snapshotErrors[id] && !snapshots[id])),
+      error: Boolean(error || pasteIssue || jobs.some(job => job.state === 'failed') || ids.some(id => snapshotErrors[id] && !snapshots[id])),
       preparing: busy || preparing,
     }, details) : details}
     {typeof children === 'function' && children({ addRegion, addImageResult, addHtmlResource, addFiles: () => void work(async () => { granted(await api!.select()) }), referenceWorkspace: () => void startReference(),

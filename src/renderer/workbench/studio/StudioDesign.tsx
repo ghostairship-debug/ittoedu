@@ -71,7 +71,14 @@ function Numeric({ label, value, min = -64000, max = 64000, set }: {
 }) {
   const rounded = Math.round(value * 10) / 10
   return <label>{label}<input key={rounded} type="number" min={min} max={max} defaultValue={rounded} aria-label={label}
-    onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }}
+    onKeyDown={e => {
+      if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+      if (e.key === 'Enter') e.currentTarget.blur()
+      if (e.key !== 'Escape' || e.currentTarget.value === String(rounded)) return
+      e.preventDefault(); e.stopPropagation()
+      e.currentTarget.value = String(rounded)
+      e.currentTarget.select()
+    }}
     onBlur={e => {
       const input = e.currentTarget
       if (!input.value || !Number.isFinite(input.valueAsNumber)) { input.value = String(rounded); return }
@@ -205,10 +212,11 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
   const chosen = visible.layers.filter(l => selected.includes(l.id)), single = chosen.length === 1 ? chosen[0] : undefined
   const overflow = single && clippedText.get(single.id)
   const editable = chosen.filter(l => !l.locked)
+  const opacity = Math.round((editable[0]?.opacity ?? 1) * 100)
   const drawing = !!preview
   const put = (next: DesignDesk) => {
     if (!local) return
-    setDesk(next); setError(''); setStatus('正在保存…')
+    setDesk(next); setError(''); setExported(''); setStatus('正在保存…')
     const tick = ++saveTick.current
     void saveDesign(local.workspaceId, owner.current, next).then(() => {
       if (alive.current && tick === saveTick.current) { setSaveError(''); setStatus('已保存在本机') }
@@ -279,13 +287,16 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
     if (!inspectorHost) setPanel(true)
     else if (!surface?.inspectorVisible) surface?.showInspector?.()
     setPropertiesOpen(true)
-    if (editText) requestAnimationFrame(() => textInput.current?.select())
+    if (editText) requestAnimationFrame(() => {
+      textInput.current?.focus()
+      textInput.current?.select()
+    })
   }
   const insert = (type: LayerKind) => {
     setHand(false)
     const width = board.width * (type === 'text' ? .62 : .32), height = type === 'text' ? board.height * .2 : Math.min(width, board.height * .42)
     append([newLayer(type, { width, height, fontSize: Math.max(1, Math.round(board.width / 20)), x: (board.width - width) / 2, y: (board.height - height) / 2 })])
-    if (type === 'text' && panelVisible) showProperties(true)
+    if (type === 'text') showProperties(true)
   }
   const imageLayer = (name: string, image: Blob, originalWidth: number, originalHeight: number, index = 0) => {
     const ratio = Math.min(board.width * .65 / originalWidth, board.height * .65 / originalHeight, 1)
@@ -293,9 +304,12 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
     return newLayer('image', { name, image, width, height,
       x: (board.width - width) / 2 + index % 5 * board.width * .025, y: (board.height - height) / 2 + index % 5 * board.height * .025 })
   }
+  const beginFileAction = () => {
+    setBusy(true); setError(''); setExported('')
+  }
   const addImages = async (files: File[], replace?: string) => {
     if (!files.length || busy || gesture.current) return
-    setBusy(true)
+    beginFileAction()
     try {
       const entries: DesignLayer[] = [], cache = new Map(images)
       for (const [i, file] of files.entries()) {
@@ -375,7 +389,7 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
   }
   const importProject = async (file: File, preserveIds = false) => {
     if (busy || gesture.current) return
-    setBusy(true)
+    beginFileAction()
     try {
       const svg = /\.(zip|svg)$/i.test(file.name)
         ? (await import('./designSvg')).readDesignSvg(await drawingBytes(file)) : undefined
@@ -397,7 +411,7 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
     finally { setBusy(false) }
   }
   const exportSvg = async () => {
-    setBusy(true); setError(''); setExported('')
+    beginFileAction()
     try {
       const copy = embedded?.drawingCopy?.()
       const bytes = await (await import('./designSvg')).exportDesignSvg(board)
@@ -411,7 +425,7 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
   }
   const receiveSvg = async (file: File) => {
     if (busy || gesture.current || !embedded?.drawingCopy) return
-    setBusy(true); setError(''); setExported('')
+    beginFileAction()
     try {
       const base = waiting ? await drawingBytes(file) : await embedded.drawingCopy().base()
       if (!base) {
@@ -434,7 +448,7 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
     finally { setBusy(false) }
   }
   const exportProject = async () => {
-    setBusy(true); setError('')
+    beginFileAction()
     try {
       const bytes = await packDesign(board)
       const saved = await window.desktopAPI.exportBinary({ extension: 'json', bytes,
@@ -444,7 +458,7 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
     finally { setBusy(false) }
   }
   const exportPng = async () => {
-    setBusy(true); setError('')
+    beginFileAction()
     try {
       const blob = await designPng(board, images)
       const saved = await window.desktopAPI.exportBinary({ extension: 'png', suggestedName: blob.name,
@@ -669,9 +683,11 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
               </>}
             </div>}
           </details>
-          <label>不透明度<input type="range" min={0} max={100} value={Math.round((editable[0]?.opacity ?? 1) * 100)}
-            onPointerDown={() => { if (embedded) stack.current.field = undefined }}
-            onChange={e => patch({ opacity: Number(e.target.value) / 100 }, 'opacity')}/>{Math.round((editable[0]?.opacity ?? 1) * 100)}%</label>
+          <label>不透明度<input type="range" min={0} max={100} value={opacity} aria-valuetext={opacity + '%'}
+            onPointerDown={() => { stack.current.field = undefined }}
+            onChange={e => patch({ opacity: Number(e.target.value) / 100 }, 'opacity')}/>
+            <span aria-hidden="true" style={{ minWidth: 'calc(3ch + 1em)', textAlign: 'right' }}>{opacity}%</span>
+          </label>
           <div className="design-row">{alignments.map(([key, label, Icon]) =>
             <button key={key} title={label} aria-label={label} type="button" onClick={() => align(key)}><Icon size={15}/></button>)}</div>
           {editable.length >= 3 && <div className="design-row">
@@ -687,8 +703,15 @@ function DesignEditor({ local, embedded }: { local: Props; embedded?: never } | 
     onDrop={e => { e.preventDefault(); e.stopPropagation(); void addImages(Array.from(e.dataTransfer.files)) }}
     onPaste={e => { if (!input(e.target) && e.clipboardData.files.length) { e.preventDefault(); void addImages(Array.from(e.clipboardData.files)) } }}
     onKeyDown={event => {
-      if (input(event.target) || (event.target as Element).closest('[contenteditable], dialog.studio-object-ai') || event.nativeEvent.isComposing || busy) return
+      if ((event.target as Element).closest('[contenteditable], dialog.studio-object-ai') || event.nativeEvent.isComposing || busy) return
       const key = event.key.toLowerCase(), command = event.ctrlKey || event.metaKey, n = event.shiftKey ? 10 : 1
+      // Native undo on a closed property selector can revert the last textarea edit instead.
+      const propertyHistory = command && (key === 'z' || key === 'y') && (
+        event.target instanceof HTMLInputElement && event.target.type === 'range'
+        || event.target instanceof HTMLSelectElement && !event.target.matches(':open')
+          && event.target.closest('.design-text-format, .design-properties')
+      )
+      if (input(event.target) && !propertyHistory) return
       if (gesture.current && key !== 'escape') return
       if (command && key === 'z') undo(event.shiftKey)
       else if (command && key === 'y') undo(true)

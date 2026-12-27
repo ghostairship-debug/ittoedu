@@ -6,7 +6,7 @@ describe('M29 media capability boundary', () => {
     const submit = vi.fn()
     const service = new MediaCapabilityService([{ kind: 'speech', submit, cancelRun: vi.fn() }])
     service.beginRun('run', { writable: true })
-    expect(service.discover('run')).toEqual([
+    expect(await service.discover('run')).toEqual([
       { kind: 'speech', engine: 'local', status: 'not-configured', reason: expect.any(String) },
       { kind: 'speech', engine: 'remote', status: 'not-configured', reason: expect.any(String) },
       { kind: 'video', status: 'not-configured', reason: expect.any(String) },
@@ -16,6 +16,42 @@ describe('M29 media capability boundary', () => {
       expect((await service.start('run', { kind, prompt: 'A sample' })).status).toBe('not-configured')
     }
     expect(submit).not.toHaveBeenCalled()
+  })
+
+  it('loads local voices once on demand and never dispatches after a stop during discovery', async () => {
+    const submit = vi.fn()
+    const service = new MediaCapabilityService([{ kind: 'speech', submit, cancelRun: vi.fn() }])
+    const capability = { kind: 'speech' as const, route: 'windows-local' as const, billing: 'local' as const, verified: true as const,
+      model: 'Windows.SystemSpeech' as const, speech: { voices: ['fixture'], defaultVoice: 'fixture', formats: ['wav' as const], defaultFormat: 'wav' as const } }
+    let finish!: () => void
+    const voices = new Promise<void>(resolve => { finish = resolve })
+    const loadLocalSpeech = vi.fn(async () => { await voices; return { capability } })
+    service.beginRun('writer', { writable: true, loadLocalSpeech })
+    expect((await service.start('writer', { kind: 'speech', engine: 'remote', prompt: 'Hi' })).status).toBe('not-configured')
+    expect(loadLocalSpeech).not.toHaveBeenCalled()
+    const first = service.start('writer', { kind: 'speech', prompt: 'First' })
+    const second = service.start('writer', { kind: 'speech', engine: 'local', prompt: 'Second' })
+    expect(loadLocalSpeech).toHaveBeenCalledOnce()
+    await service.stopRun('writer')
+    finish()
+    for (const pending of [first, second]) expect(await pending).toMatchObject({ status: 'rejected', reason: '任务已停止' })
+    expect(submit).not.toHaveBeenCalled()
+  })
+
+  it('retains the frozen remote engine when local voice discovery is unavailable', async () => {
+    const service = new MediaCapabilityService([{ kind: 'speech', submit: vi.fn(), cancelRun: vi.fn() }])
+    const loadLocalSpeech = vi.fn(async () => ({ reason: 'No local voices' }))
+    service.beginRun('author', { writable: true, loadLocalSpeech, capabilities: [{ kind: 'speech', connectionId: 'connection',
+      connectionRevision: 1, model: 'remote', verified: true, billing: 'metered',
+      speech: { voices: ['fixture'], defaultVoice: 'fixture', formats: ['wav'], defaultFormat: 'wav' } }] })
+    expect(loadLocalSpeech).not.toHaveBeenCalled()
+    expect(await service.discover('author')).toMatchObject([
+      { engine: 'local', status: 'not-configured', reason: 'No local voices' },
+      { engine: 'remote', status: 'available', model: 'remote' },
+      { kind: 'video' }, { kind: 'music' },
+    ])
+    expect(await service.start('author', { kind: 'speech', prompt: 'Hi' })).toMatchObject({ status: 'not-configured', reason: 'No local voices' })
+    expect(loadLocalSpeech).toHaveBeenCalledOnce()
   })
 
   it('rejects invalid parameters and read-only or stopped tasks before provider submission', async () => {

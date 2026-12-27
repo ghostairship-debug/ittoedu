@@ -142,6 +142,17 @@ describe('current source capture and exact publication', () => {
     await expect(fs.access(path.join(f.destination, 'missing.png'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
+  it('explains that a file cannot be used as the Save As folder and keeps the draft', async () => {
+    const f = await fixture('<p>原稿</p>')
+    await edit(f, '<p>当前稿</p>')
+    const fallback = { code: 'DOCUMENT_OPERATION_FAILED', message: '失败', title: '文档操作未完成', suggestion: '请重试' }
+    const problem = await f.host.saveToPath(f.documentId, path.join(f.filename, '副本.html'))
+      .catch(error => normalizeDesktopError(error, fallback))
+    expect(problem).toMatchObject({ code: 'SAVE_LOCATION_UNAVAILABLE', suggestion: expect.stringContaining('文件夹') })
+    expect(await fs.readFile(f.filename, 'utf8')).toBe('<p>原稿</p>')
+    expect(await f.host.internalAPI.read(f.documentId)).toMatchObject({ dirty: true, model: { source: '<p>当前稿</p>' } })
+  })
+
   it('names the conflicting stylesheet and saves the page after an explicit stylesheet save', async () => {
     const markup = '<link rel="stylesheet" href="theme.css"><h1>草稿</h1>'
     const f = await fixture(markup, { 'theme.css': 'h1{color:red}' })

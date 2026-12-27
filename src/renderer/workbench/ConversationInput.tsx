@@ -1,5 +1,5 @@
 import { DismissibleError } from '../ui/DismissibleError'
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { AtSign, CircleAlert, FileText, Folder, MessageCircleQuestion, Paperclip, SlidersHorizontal, Shield, Plus, Sparkles, ChevronLeft } from 'lucide-react'
 import type { SkillCatalogEntry } from '../../shared/workbench/skillCatalogDesktop'
@@ -25,23 +25,77 @@ interface WorkspaceEntry { entryId: string; name: string; kind: 'file' | 'direct
 interface Directory { id: string; name: string }
 interface Choice { id: string; label: string; detail?: string; group: string; icon: typeof FileText; select(): void }
 
+// Chromium keeps the old scroll offset when a multiline draft shrinks to one
+// unwrapped line. Reveal the active end without changing selection or focus.
+function revealCompactSelection(input: HTMLTextAreaElement) {
+  if (input !== document.activeElement || !input.closest('.workspace-region--assistant[data-dock=bottom][data-expanded=false]')) return
+  const { value, selectionStart, selectionEnd, selectionDirection, clientHeight, clientWidth } = input
+  const backward = selectionDirection === 'backward'
+  const caret = backward ? selectionStart : selectionEnd
+  const before = value.slice(0, caret)
+  if (input.scrollHeight > clientHeight) input.scrollTop = (before.match(/\n/g)?.length ?? 0) * clientHeight
+  if (input.scrollWidth <= clientWidth) return
+  const context = document.createElement('canvas').getContext('2d')
+  if (!context) return
+  const style = getComputedStyle(input)
+  context.font = style.font
+  const width = clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+  const start = before.lastIndexOf('\n') + 1, end = value.indexOf('\n', caret)
+  const left = context.measureText(value.slice(start, Math.max(start, selectionStart))).width
+  const right = context.measureText(value.slice(start, end < 0 ? selectionEnd : Math.min(end, selectionEnd))).width
+  if (left < input.scrollLeft || right > input.scrollLeft + width) {
+    const center = right - left < width ? (left + right) / 2 : backward ? left : right
+    input.scrollLeft = center - width / 2
+  }
+}
+
 /** Only transient candidate UI; draft, references and intake stay with their existing owners. */
 export function ConversationInput(props: Props) {
   const surface = useWorkbenchSurface()
-  const [trigger, setTrigger] = useState<ComposerTrigger | null>(null)
+  const [pickerTarget, setTrigger] = useState<ComposerTrigger | null>(null)
+  const [composing, setComposing] = useState(false)
+  // Hide candidates during IME preedit without leaving the selected directory.
+  const trigger = composing ? null : pickerTarget
   const [active, setActive] = useState(0), [loading, setLoading] = useState(false), [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
   const [skills, setSkills] = useState<readonly SkillCatalogEntry[]>([]), [warnings, setWarnings] = useState<readonly string[]>([])
   const [workspaceId, setWorkspaceId] = useState(''), [directories, setDirectories] = useState<Directory[]>([]), [entries, setEntries] = useState<WorkspaceEntry[]>([])
   const [cursor, setCursor] = useState<string | undefined>()
-  const [position, setPosition] = useState({ left: 8, bottom: 8, width: 320 })
-  const popup = useRef<HTMLDivElement>(null), live = useRef(true), composing = useRef(false), generation = useRef(0)
+  const [position, setPosition] = useState<CSSProperties>()
+  const popup = useRef<HTMLDivElement>(null), live = useRef(true), generation = useRef(0)
   const menuId = useId()
   useEffect(() => { live.current = true; return () => { live.current = false; generation.current++ } }, [])
-  const place = () => {
-    const rect = props.inputRef.current?.getBoundingClientRect()
-    if (rect) { const width = Math.min(360, Math.max(240, rect.width), window.innerWidth - 16); setPosition({ width, left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)), bottom: Math.max(8, window.innerHeight - rect.top + 6) }) }
-  }
+  useLayoutEffect(() => {
+    const input = props.inputRef.current
+    if (!input || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => revealCompactSelection(input))
+    observer.observe(input)
+    return () => observer.disconnect()
+  }, [props.inputRef])
+  const pickerOpen = Boolean(trigger)
+  useLayoutEffect(() => {
+    const input = props.inputRef.current
+    if (!pickerOpen || !input) return
+    const composer = input.closest('.execution-assistant__composer') ?? input
+    const place = () => {
+      const rect = input.getBoundingClientRect()
+      const width = Math.min(360, Math.max(240, rect.width), window.innerWidth - 16)
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))
+      // The home composer can sit halfway down the window. Leave its toolbar
+      // accessible when the list fits better underneath.
+      const bottom = window.innerHeight - rect.top + 6, top = composer.getBoundingClientRect().bottom + 6
+      const above = window.innerHeight - bottom - 8, below = window.innerHeight - top - 8
+      const height = Math.min(300, window.innerHeight * .42)
+      setPosition(above >= Math.min(height, below)
+        ? { width, left, bottom, maxHeight: Math.min(height, above) }
+        : { width, left, top, maxHeight: Math.min(height, below) })
+    }
+    place()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(place)
+    observer.observe(composer)
+    return () => observer.disconnect()
+  }, [pickerOpen, props.inputRef])
   const loadDirectory = async (id: string, trail: Directory[], selectedWorkspace = workspaceId, pageCursor?: string) => {
     const service = window.desktopAPI?.workspaceFiles
     if (!service) throw new Error('工作空间文件服务不可用')
@@ -55,30 +109,35 @@ export function ConversationInput(props: Props) {
     finally { if (live.current && token === generation.current) setLoading(false) }
   }
   const refresh = async (kind: '/' | '@') => {
-    if (kind === '/') {
-      const service = window.desktopAPI?.skillCatalog
-      if (!service) { setError('Skill目录服务不可用；常用操作仍可使用。'); return }
-      const token = ++generation.current; setLoading(true); setError('')
-      try { const view = await service({ workspaceDirectory: props.workspaceDirectory }); if (live.current && token === generation.current) { setSkills(view.entries); setWarnings(view.warnings) } }
-      catch (failure) { if (live.current && token === generation.current) setError(failure instanceof Error ? failure.message : 'Skill目录未能读取') }
-      finally { if (live.current && token === generation.current) setLoading(false) }
-    } else {
-      setEntries([]); setDirectories([]); setCursor(undefined); setError('')
-      if (props.allowAttachments === false) return
-      if (!props.workspaceDirectory) return
-      if (!window.desktopAPI?.workspaceFiles) { setError('暂时无法读取工作空间文件。'); return }
-      const token = ++generation.current
-      try { const root = await window.desktopAPI.workspaceFiles({ type: 'root', directory: props.workspaceDirectory }); if (live.current && token === generation.current) await loadDirectory(root.rootEntryId, [{ id: root.rootEntryId, name: '工作空间' }], root.workspaceId) }
-      catch (failure) { if (live.current && token === generation.current) setError(failure instanceof Error ? failure.message : '工作空间未能读取') }
+    const token = ++generation.current
+    setLoading(true); setError('')
+    try {
+      if (kind === '/') {
+        setSkills([]); setWarnings([])
+        const service = window.desktopAPI?.skillCatalog
+        if (!service) { setError('Skill目录服务不可用；常用操作仍可使用。'); return }
+        const view = await service({ workspaceDirectory: props.workspaceDirectory })
+        if (live.current && token === generation.current) { setSkills(view.entries); setWarnings(view.warnings) }
+      } else {
+        setEntries([]); setDirectories([]); setCursor(undefined)
+        if (props.allowAttachments === false || !props.workspaceDirectory) return
+        if (!window.desktopAPI?.workspaceFiles) { setError('暂时无法读取工作空间文件。'); return }
+        const root = await window.desktopAPI.workspaceFiles({ type: 'root', directory: props.workspaceDirectory })
+        if (live.current && token === generation.current) await loadDirectory(root.rootEntryId, [{ id: root.rootEntryId, name: '工作空间' }], root.workspaceId)
+      }
+    } catch (failure) {
+      if (live.current && token === generation.current) setError(failure instanceof Error ? failure.message : kind === '/' ? 'Skill目录未能读取' : '工作空间未能读取')
+    } finally {
+      if (live.current && token === generation.current) setLoading(false)
     }
   }
   useEffect(() => {
-    if (!trigger) return
-    place(); setActive(0); void refresh(trigger.kind)
+    if (!pickerTarget) return
+    setActive(0); void refresh(pickerTarget.kind)
     // A query filters already loaded metadata; it does not re-scan on every keystroke.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     return () => { generation.current++ }
-  }, [trigger?.kind, props.workspaceDirectory, props.allowAttachments])
+  }, [pickerTarget?.kind, pickerTarget?.from, props.workspaceDirectory, props.allowAttachments])
   useEffect(() => { if (props.disabled || props.readOnly) setTrigger(null) }, [props.disabled, props.readOnly])
   useEffect(() => {
     if (!trigger) return
@@ -86,12 +145,27 @@ export function ConversationInput(props: Props) {
     const close = () => setTrigger(null)
     document.addEventListener('pointerdown', dismiss); window.addEventListener('resize', close)
     return () => { document.removeEventListener('pointerdown', dismiss); window.removeEventListener('resize', close) }
-  }, [Boolean(trigger), props.inputRef])
+  }, [pickerOpen, props.inputRef])
+  const closePicker = () => { setTrigger(null); props.inputRef.current?.focus({ preventScroll: true }) }
   const consume = (insertion = '', restoreFocus = true) => {
     if (!trigger) return
     const next = replaceComposerTrigger(props.value, trigger, insertion)
     props.onChange(next.text); setTrigger(null)
     if (restoreFocus) requestAnimationFrame(() => { props.inputRef.current?.focus(); props.inputRef.current?.setSelectionRange(next.caret, next.caret) })
+  }
+  const changeDirectory = (trail: Directory[]) => {
+    // Keep the @ and the surrounding draft, but start a fresh search in this folder.
+    if (trigger?.query) {
+      const next = replaceComposerTrigger(props.value, trigger, '@')
+      props.onChange(next.text)
+      setTrigger({ ...trigger, query: '', to: next.caret })
+      requestAnimationFrame(() => {
+        const input = props.inputRef.current
+        if (input?.value === next.text) input.setSelectionRange(next.caret, next.caret)
+      })
+    }
+    setActive(0); setEntries([]); setCursor(undefined); setDirectories(trail)
+    void loadDirectory(trail.at(-1)!.id, trail)
   }
   const command = (id: string, label: string, icon: Choice['icon'], action: () => void): Choice => ({ id, label, icon, group: '常用操作', select: () => {
     if (id === 'attach' && !props.actions.canAdd) { setError('附件正在处理，请稍后再添加。'); return }
@@ -122,16 +196,18 @@ export function ConversationInput(props: Props) {
     command('model', '选择模型', SlidersHorizontal, props.onModel),
     command('permission', '权限设置', Shield, props.onPermission), command('conversation', '新建会话', Plus, props.onNewConversation),
   ] : trigger?.kind === '@' ? [
-    ...referenceChoices(),
+    ...(directories.length > 1 ? [] : referenceChoices()),
     ...entries.map(entry => ({ id: entry.entryId, label: entry.name, detail: directories.map(item => item.name).join('/'), group: '工作空间文件', icon: entry.kind === 'directory' ? Folder : FileText,
-      select: () => { if (entry.kind === 'directory') { setActive(0); void loadDirectory(entry.entryId, [...directories, { id: entry.entryId, name: entry.name }]) } else if (props.actions.canReference) { consume(); props.actions.referenceEntries(workspaceId, [entry.entryId]) } else setError('附件正在处理，请稍后再引用文件。') } })),
+      select: () => { if (entry.kind === 'directory') { changeDirectory([...directories, { id: entry.entryId, name: entry.name }]) } else if (props.actions.canReference) { consume(); props.actions.referenceEntries(workspaceId, [entry.entryId]) } else setError('附件正在处理，请稍后再引用文件。') } })),
   ] : []
   const query = trigger?.query.toLocaleLowerCase() ?? ''
-  const filtered = choices.filter(choice => `${choice.label} ${choice.detail ?? ''} ${choice.id}`.toLocaleLowerCase().includes(query))
+  const filtered = choices.filter(choice => `${choice.label} ${choice.detail ?? ''} ${trigger?.kind === '/' ? choice.id : ''}`.toLocaleLowerCase().includes(query))
   const selected = Math.min(active, Math.max(0, filtered.length - 1))
   useEffect(() => { popup.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' }) }, [selected, query])
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+    if (composing || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+    // Holding Enter to confirm a candidate must not submit when the picker closes.
+    if (event.key === 'Enter' && event.repeat && !event.shiftKey) { event.preventDefault(); return }
     const command = parseExecutionCommand(props.value)
     if (event.key === 'Enter' && !event.shiftKey && command.orchestration && !command.instruction) {
       setTrigger(null); props.onKeyDown(event); return
@@ -139,6 +215,7 @@ export function ConversationInput(props: Props) {
     if (trigger && !event.shiftKey) {
       if (event.key === 'Escape') { event.preventDefault(); setTrigger(null); return }
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setActive(filtered.length ? (selected + (event.key === 'ArrowDown' ? 1 : -1) + filtered.length) % filtered.length : 0); return }
+      if (trigger.kind === '@' && loading && event.key === 'Enter' && !filtered[selected]) { event.preventDefault(); return }
       if ((event.key === 'Enter' || event.key === 'Tab') && filtered[selected]) { event.preventDefault(); filtered[selected].select(); return }
     }
     props.onKeyDown(event)
@@ -152,11 +229,11 @@ export function ConversationInput(props: Props) {
       aria-activedescendant={trigger && filtered[selected] ? `${menuId}-${selected}` : undefined} data-attachment-paste-target value={props.value} disabled={props.disabled} readOnly={props.readOnly}
       placeholder={props.placeholder ?? '问果铃 AI，或 @ 引用项目文件…'} title="按 / 选择操作，按 @ 引用文件与选区"
       onFocus={props.onFocus} onBlur={props.onBlur} onKeyDown={keyDown}
-      onCompositionStart={() => { composing.current = true; setTrigger(null); props.onCompositionStart() }}
-      onCompositionEnd={event => { composing.current = false; props.onCompositionEnd(); setTrigger(composerTrigger(event.currentTarget.value, event.currentTarget.selectionStart)) }}
-      onChange={event => { props.onChange(event.target.value); if (!composing.current) { setActive(0); setTrigger(composerTrigger(event.target.value, event.target.selectionStart)) } }}
+      onCompositionStart={() => { setComposing(true); props.onCompositionStart() }}
+      onCompositionEnd={event => { setComposing(false); setActive(0); props.onCompositionEnd(); setTrigger(composerTrigger(event.currentTarget.value, event.currentTarget.selectionStart)) }}
+      onChange={event => { props.onChange(event.target.value); if (!composing) { setActive(0); setTrigger(composerTrigger(event.target.value, event.target.selectionStart)) } }}
       onSelect={event => {
-        if (!trigger || composing.current) return
+        if (!trigger) return
         const { value, selectionStart: caret } = event.currentTarget
         // A click in the picker can report textarea selection on mouseup,
         // before the option's click. Button-opened pickers have no typed @.
@@ -168,15 +245,18 @@ export function ConversationInput(props: Props) {
       disabled={props.disabled || props.readOnly} aria-haspopup="listbox" aria-expanded={trigger?.kind === '@'}
       onMouseDown={event => event.preventDefault()} onClick={() => {
         const input = props.inputRef.current
-        if (!input || composing.current) return
+        if (!input || composing) return
         input.focus()
         // The picker button has no typed token to remove from the draft.
         const caret = input.selectionStart
         setTrigger({ kind: '@', query: '', from: caret, to: caret })
       }}><AtSign size={16} /></button>
-    {trigger && createPortal(<div ref={popup} className="execution-assistant__command-menu" style={position}>
-      <header><strong>{trigger.kind === '/' ? 'Skill与常用操作' : '引用工作空间内容'}</strong><button type="button" aria-label="关闭候选" onClick={() => { setTrigger(null); props.inputRef.current?.focus() }}>×</button></header>
-      {trigger.kind === '@' && directories.length > 1 && <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => { const trail = directories.slice(0, -1); setActive(0); void loadDirectory(trail.at(-1)!.id, trail) }}><ChevronLeft size={14} />返回上一级 · {directories.at(-1)?.name}</button>}
+    {trigger && createPortal(<div ref={popup} className="execution-assistant__command-menu" style={position} onKeyDown={event => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
+      event.preventDefault(); event.stopPropagation(); closePicker()
+    }}>
+      <header><strong>{trigger.kind === '/' ? 'Skill与常用操作' : '引用工作空间内容'}</strong><button type="button" aria-label="关闭候选" onClick={closePicker}>×</button></header>
+      {trigger.kind === '@' && directories.length > 1 && <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => changeDirectory(directories.slice(0, -1))}><ChevronLeft size={14} />返回上一级 · {directories.at(-1)?.name}</button>}
       {loading && <p role="status">正在读取…</p>}
       {error && <div onMouseDown={event => event.preventDefault()}>
         <DismissibleError key={retry} message={error} onDismiss={() => props.inputRef.current?.focus()} />

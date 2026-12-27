@@ -56,7 +56,11 @@ function valueUnit(raw: string) {
 
 /** A normal HTML table is the only data source. The small script follows the selected cell
  * through DOM changes, and runs unchanged in standalone files without a workbench runtime. */
-export function insertTableFigure(analysis: HtmlSourceAnalysis, table: DataTable, options: FigureOptions, importedId?: string,
+export function insertTableFigure(...args: Parameters<typeof prepareTableFigure>) {
+  return prepareTableFigure(...args).source
+}
+
+export function prepareTableFigure(analysis: HtmlSourceAnalysis, table: DataTable, options: FigureOptions, importedId?: string,
   series?: XlsxTrialSeries, existingReadingId?: string) {
   const { source } = analysis
   const { node, cells, coordinates } = table
@@ -139,15 +143,18 @@ export function insertTableFigure(analysis: HtmlSourceAnalysis, table: DataTable
 ${readerLabel ? `<input type="range" aria-label="调整${escape(readerLabel)}" min="${series.minimum}" max="${series.maximum}" step="1" value="${series.original}" style="width:100%;height:32px;margin:0;accent-color:var(--trial-accent,#07856e)">` : ''}
 <script>${tableTrial.trim()}(${series.minimum},${series.maximum},${series.original},${JSON.stringify(trials).replaceAll('<', '\\u003c')});</script>
 </div>` : ''
-  markup += `
+  const figure = `
 <figure${trialOrigin} style="margin:1em 0;max-width:42em;padding:1em;border:1px solid rgba(128,128,128,.28);border-radius:.75em${trialOrigin ? ';--trial-color:#5383cc;--trial-accent:#07856e' : ''}">
 <figcaption style="display:flex;gap:.6em;justify-content:space-between;align-items:baseline;flex-wrap:wrap;margin-bottom:1em"><strong>${escape(title)}</strong><output for="${escape(readingId)}" style="font-weight:650;font-variant-numeric:tabular-nums"></output></figcaption>
 <div style="display:grid;grid-template-columns:minmax(3em,auto) minmax(3em,1fr) auto;align-items:center;gap:.65em 1em"></div>
 <script>${drawTable.trim()}(${args});</script>${controls}
 </figure>\n`
   const body = node ? undefined : analysis.nodes.find(n => n.name === 'body')
-  changes.push({ at: node?.address?.to ?? body?.contentSpan?.to ?? body?.address?.to ?? source.length, insert: markup })
-  return changes.sort((a, b) => b.at - a.at).reduce((s, { at, insert }) => s.slice(0, at) + insert + s.slice(at), source)
+  const at = node?.address?.to ?? body?.contentSpan?.to ?? body?.address?.to ?? source.length
+  changes.push({ at, insert: markup + figure })
+  const next = changes.sort((a, b) => b.at - a.at).reduce((s, { at, insert }) => s.slice(0, at) + insert + s.slice(at), source)
+  // Cell ids may have been inserted before the figure. The suffix after it is unchanged.
+  return { source: next, figureStart: next.length - (source.length - at) - figure.length + figure.indexOf('<figure') }
 }
 
 export interface ExcelTableSource {

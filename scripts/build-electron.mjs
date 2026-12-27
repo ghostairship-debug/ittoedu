@@ -45,6 +45,14 @@ child.on('exit', async (code) => {
         entryPoints: [playback], outfile: playback, allowOverwrite: true,
         platform: 'node', target: 'es2022', minify: true, charset: 'utf8', sourcemap: 'linked',
       })
+      // One lazy CommonJS module keeps the graph and saver on the same runtime
+      // without opening hundreds of dependency files on the first turn.
+      const graph = path.join('main', 'workbench', 'execution', 'langGraphRuntime')
+      await build({
+        entryPoints: [path.join(workspace, 'src', graph + '.ts')], outfile: path.join(output, graph + '.js'),
+        bundle: true, platform: 'node', format: 'cjs', target: 'es2022', external: ['zod'],
+        minifySyntax: true, minifyWhitespace: true, keepNames: true, legalComments: 'eof', sourcemap: 'linked',
+      })
       await writePixabayDefaultKey(output)
       const builtAt = new Date().toISOString()
       let revision = 'unversioned'

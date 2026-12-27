@@ -6,6 +6,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { readUtf8File } from '../readUtf8File'
+import { textChangePreview } from '../../../shared/workbench/executionReview'
 import type { DocumentHostService } from '../DocumentHostService'
 import { AgentFileOutcomeUnknown, textPageEnd, type AgentFileContext, type AgentFileOutcome } from '../../../core/tools/AgentFileTools'
 import { WorkspaceFilesError } from '../WorkspaceFiles'
@@ -406,7 +407,8 @@ export class AgentFileText {
     // unseen human change does not turn that change into a new read.
     if (!rebased && !notices.size && (!edits || this.diskReads.get(context.runId)?.get(filename)?.version === current.version))
       this.rememberDiskSource(context.runId, filename, afterVersion, next)
-    return { savedHtml: html ? next : undefined, data: { path: filename, operationId, status: 'written', beforeVersion: current.version,
+    return { savedHtml: html ? next : undefined, reviewPreview: textChangePreview(current.source, next),
+      data: { path: filename, operationId, status: 'written', beforeVersion: current.version,
       ...(notices.size ? { advisories: [...notices].map(message => ({ code: 'authoring-preserved', message })) } : {}),
       afterVersion, saved: true, dirty: false } }
   }

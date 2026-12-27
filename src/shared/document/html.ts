@@ -3,6 +3,7 @@ import type { NativeChartContent, TextRunStyle } from '../contracts/native-v1/ty
 import { assetReferencePath, componentReferenceName, courseComponentNameIssue } from '../composition/projectReferences'
 import { parse, type DefaultTreeAdapterTypes } from 'parse5'
 import type { DocumentBlock as FlowBlock } from './content'
+import { renderDocumentText } from './render'
 import { chartDataSchema, chartSeriesValues, createChartData } from '../nativeChartData'
 import { changeChartType, chartSeriesColors, retainedChartIds } from '../nativeChartOperations'
 import { normalizeDocumentText, type FlowInline, type FlowTextContent, type MathStyle } from './content'
@@ -121,6 +122,28 @@ function chartPayload(chart: NativeChartContent): unknown {
     style: chart.style }
 }
 
+/** Author HTML keeps a disabled header so it can be switched back on. Readers see only visible cells. */
+export function tableHtml(block: Of<'table'>, mode: 'source' | 'reader'): string {
+  const inline = mode === 'reader' ? renderDocumentText : inlineHtml
+  const align = (column: Of<'table'>['columns'][number]) => mode === 'reader' && column.textAlign ? ` align="${column.textAlign}"` : ''
+  const spans = new Map<string, { rows: number; columns: number }>(), covered = new Set<string>()
+  for (const merge of block.merges ?? []) {
+    spans.set(`${merge.rowIds[0]}\u0000${merge.columnIds[0]}`, { rows: merge.rowIds.length, columns: merge.columnIds.length })
+    for (const row of merge.rowIds) for (const column of merge.columnIds) if (row !== merge.rowIds[0] || column !== merge.columnIds[0]) covered.add(`${row}\u0000${column}`)
+  }
+  const header = mode === 'reader' || block.headerEnabled === undefined ? '' : ` data-header="${block.headerEnabled ? 'on' : 'off'}"`
+  const rows = block.rows.map(row => `<tr>${block.columns.flatMap(column => {
+    const key = `${row.id}\u0000${column.id}`
+    if (covered.has(key)) return []
+    const span = spans.get(key)
+    const attributes = `${span && span.rows > 1 ? ` rowspan="${span.rows}"` : ''}${span && span.columns > 1 ? ` colspan="${span.columns}"` : ''}`
+    return [`<td${attributes}${align(column)}>${inline(row.cells[column.id] ?? { inlines: [] })}</td>`]
+  }).join('')}</tr>`).join('\n')
+  const headings = mode === 'reader' && block.headerEnabled === false ? '' :
+    `<thead><tr>${block.columns.map(column => `<th${align(column)}>${inline(column.header)}</th>`).join('')}</tr></thead>\n`
+  return `<table${header}>\n${block.caption ? `<caption>${inline(block.caption)}</caption>\n` : ''}${headings}<tbody>\n${rows}\n</tbody>\n</table>`
+}
+
 export function blockHtml(block: Block, context: FlowHtmlContext): string {
   switch (block.type) {
     case 'paragraph': return `<p${paragraphStyle(block)}>${inlineHtml(block.content)}</p>`
@@ -141,22 +164,7 @@ export function blockHtml(block: Block, context: FlowHtmlContext): string {
       const media = block.mediaKind === 'image' ? `<img src="${src}"${label}>` : `<${block.mediaKind} src="${src}"${label} controls></${block.mediaKind}>`
       return `<figure${attributes}>${media}${block.caption ? `<figcaption>${inlineHtml(block.caption)}</figcaption>` : ''}</figure>`
     }
-    case 'table': {
-      const spans = new Map<string, { rows: number; columns: number }>(), covered = new Set<string>()
-      for (const merge of block.merges ?? []) {
-        spans.set(`${merge.rowIds[0]}\u0000${merge.columnIds[0]}`, { rows: merge.rowIds.length, columns: merge.columnIds.length })
-        for (const row of merge.rowIds) for (const column of merge.columnIds) if (row !== merge.rowIds[0] || column !== merge.columnIds[0]) covered.add(`${row}\u0000${column}`)
-      }
-      const header = block.headerEnabled === undefined ? '' : ` data-header="${block.headerEnabled ? 'on' : 'off'}"`
-      const rows = block.rows.map(row => `<tr>${block.columns.flatMap(column => {
-        const key = `${row.id}\u0000${column.id}`
-        if (covered.has(key)) return []
-        const span = spans.get(key)
-        const attributes = `${span && span.rows > 1 ? ` rowspan="${span.rows}"` : ''}${span && span.columns > 1 ? ` colspan="${span.columns}"` : ''}`
-        return [`<td${attributes}>${inlineHtml(row.cells[column.id] ?? { inlines: [] })}</td>`]
-      }).join('')}</tr>`).join('\n')
-      return `<table${header}>\n${block.caption ? `<caption>${inlineHtml(block.caption)}</caption>\n` : ''}<thead><tr>${block.columns.map(column => `<th>${inlineHtml(column.header)}</th>`).join('')}</tr></thead>\n<tbody>\n${rows}\n</tbody>\n</table>`
-    }
+    case 'table': return tableHtml(block, 'source')
     case 'chart': return `<guoling-chart data-height="${block.height}"><script type="application/json">${scriptJson(chartPayload(block.chart))}</script></guoling-chart>`
     case 'formula': {
       const css = [block.style?.fontSize !== undefined ? `font-size:${block.style.fontSize}px` : '', block.style?.color ? `color:${block.style.color}` : ''].filter(Boolean).join(';')

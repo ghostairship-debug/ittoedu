@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { createRef, useState } from 'react'
+import type { OfficeEditorHandle } from '../../src/renderer/documentFiles/office/officeEditorHandle'
+import userEvent from '@testing-library/user-event'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { XlsxFileEditor } from '../../src/renderer/documentFiles/office/XlsxFileEditor'
@@ -26,6 +28,124 @@ function clipboard() { const values = new Map<string, string>(); return { getDat
 async function select(ref: string) { const address = screen.getByRole('textbox', { name: '转到单元格' }); fireEvent.change(address, { target: { value: ref } }); fireEvent.keyDown(address, { key: 'Enter' }); await waitFor(() => expect(screen.getByText(/Shift \+ 单击/).parentElement).toHaveTextContent(ref)) }
 
 describe('Excel grid validation and commit navigation', () => {
+  it('finishes the disk write before an Enter confirming the next value', async () => {
+    const user = userEvent.setup(), ref = createRef<OfficeEditorHandle>()
+    const order: string[] = []
+    let finish!: () => void, release!: () => void
+    const onEdit = vi.fn<OfficeLeafEditorProps['onEdit']>(async () => {
+      order.push('edit')
+      if (order.length === 1) await new Promise<void>(done => { finish = done })
+      return snapshot(7, order.length + 1)
+    })
+    render(<XlsxFileEditor ref={ref} snapshot={snapshot()} name="rules.xlsx" onEdit={onEdit} onUndo={vi.fn()} onRedo={vi.fn()} />)
+    input('7')
+    act(() => { void ref.current!.flushForSave!(async () => {
+      order.push('save')
+      await new Promise<void>(done => { release = done })
+      return true
+    }) })
+    await user.keyboard('5{Enter}')
+    await act(async () => finish())
+    expect(order).toEqual(['edit', 'save'])
+    await act(async () => release())
+    expect(order).toEqual(['edit', 'save', 'edit'])
+    expect(onEdit.mock.calls[1][1]).toEqual({ format: 'xlsx', edits: [{ sheet: 'Data', cell: 'A1', value: 75 }] })
+  })
+
+  it('saves the confirmed prefix and retains a suffix typed before earlier cells finish', async () => {
+    const user = userEvent.setup(), ref = createRef<OfficeEditorHandle>()
+    let accept!: (result: OfficeDocumentSnapshot) => void
+    const onEdit = vi.fn<OfficeLeafEditorProps['onEdit']>(() => new Promise(done => { accept = done }))
+    const dirty = vi.fn()
+    render(<XlsxFileEditor ref={ref} snapshot={snapshot()} name="rules.xlsx" onEdit={onEdit} onDirtyChange={dirty} onUndo={vi.fn()} onRedo={vi.fn()} />)
+    const start = input('7')
+    fireEvent.keyDown(start, { key: 'Enter' })
+    await user.keyboard('8')
+    let saving!: Promise<boolean>
+    const publish = vi.fn(async () => true)
+    act(() => { saving = ref.current!.flushForSave!(publish) })
+    await user.keyboard('9')
+    expect(field('A2')).toHaveValue('89')
+    await act(async () => { accept(snapshot(7, 2)) })
+    expect(onEdit.mock.calls[1]).toEqual([snapshot(7, 2).binding, { format: 'xlsx', edits: [{ sheet: 'Data', cell: 'A2', value: 8 }] }])
+    const accepted = snapshot(7, 3)
+    if (accepted.inspection.format !== 'xlsx') throw new Error('Expected workbook')
+    accepted.inspection.sheets[0].cells.push({ cell: 'A2', value: 8 })
+    await act(async () => { accept(accepted); expect(await saving).toBe(true) })
+    expect(publish).toHaveBeenCalledTimes(1)
+    expect(field('A2')).toHaveValue('89')
+    expect(field('A2')).toHaveFocus()
+    expect(dirty).toHaveBeenLastCalledWith(true)
+    act(() => { void ref.current!.flush() })
+    expect(onEdit.mock.calls[2]).toEqual([accepted.binding, { format: 'xlsx', edits: [{ sheet: 'Data', cell: 'A2', value: 89 }] }])
+    await act(async () => { accept(snapshot(7, 4)) })
+    expect(dirty).toHaveBeenLastCalledWith(false)
+  })
+
+  it('keeps typing into the next cell and sends only confirmed edits against the returned binding', async () => {
+    const user = userEvent.setup()
+    let accept!: (next: OfficeDocumentSnapshot) => void
+    const onEdit = vi.fn<OfficeLeafEditorProps['onEdit']>(() => new Promise(done => { accept = done }))
+    render(<Harness onEdit={onEdit} />)
+    const start = input('7')
+    fireEvent.keyDown(start, { key: 'Enter' })
+    await user.keyboard('8{Enter}')
+    expect(field('A2')).toHaveValue('8')
+    fireEvent.compositionStart(field('A3'))
+    expect(onEdit).toHaveBeenCalledTimes(1)
+    await act(async () => { accept(snapshot(7, 2)) })
+    await waitFor(() => expect(onEdit).toHaveBeenCalledTimes(2))
+    expect(onEdit.mock.calls[1]).toEqual([snapshot(7, 2).binding, { format: 'xlsx', edits: [{ sheet: 'Data', cell: 'A2', value: 8 }] }])
+    fireEvent.compositionEnd(field('A3'))
+    await user.keyboard('9')
+    await act(async () => { accept(snapshot(7, 3)) })
+    expect(field('A3')).toHaveValue('9')
+    expect(field('A3')).toHaveFocus()
+    expect(onEdit).toHaveBeenCalledTimes(2)
+  })
+
+  it('retains both cells when the first edit fails without resubmitting or stealing focus', async () => {
+    const user = userEvent.setup()
+    let reject!: (error: Error) => void
+    const onEdit = vi.fn<OfficeLeafEditorProps['onEdit']>(() => new Promise((_, fail) => { reject = fail }))
+    render(<><Harness onEdit={onEdit} /><button>另一个标签</button></>)
+    const start = input('15')
+    fireEvent.keyDown(start, { key: 'Enter' })
+    await user.keyboard('8{Enter}')
+    const other = screen.getByRole('button', { name: '另一个标签' })
+    act(() => other.focus())
+    await act(async () => { reject(new Error('A1 超出范围')) })
+    expect(screen.getByRole('alert')).toHaveTextContent('A1 超出范围')
+    expect(field()).toHaveValue('15')
+    expect(field('A2')).toHaveValue('8')
+    expect(onEdit).toHaveBeenCalledTimes(1)
+    expect(other).toHaveFocus()
+    // Clicking the earlier rejected value must allow correction without
+    // resubmitting that same error or cancelling the second cell.
+    await user.click(field())
+    expect(onEdit).toHaveBeenCalledTimes(1)
+    expect(field()).toHaveFocus()
+    await user.keyboard('{Control>}a{/Control}6{Enter}')
+    expect(onEdit.mock.calls[1][1]).toEqual({ format: 'xlsx', edits: [
+      { sheet: 'Data', cell: 'A1', value: 6 }, { sheet: 'Data', cell: 'A2', value: 8 },
+    ] })
+  })
+
+  it('keeps the original basis when a concurrent edit changed the next unconfirmed cell', async () => {
+    const user = userEvent.setup()
+    let accept!: (result: OfficeDocumentSnapshot) => void
+    const onEdit = vi.fn<OfficeLeafEditorProps['onEdit']>(() => new Promise(done => { accept = done }))
+    render(<Harness onEdit={onEdit} />)
+    const start = input('7')
+    fireEvent.keyDown(start, { key: 'Enter' })
+    await user.keyboard('8{Enter}')
+    const merged = snapshot(7, 2)
+    if (merged.inspection.format !== 'xlsx') throw new Error('Expected workbook')
+    merged.inspection.sheets[0].cells.push({ cell: 'A2', value: 6 })
+    await act(async () => { accept(merged) })
+    expect(onEdit.mock.calls[1]).toEqual([snapshot().binding, { format: 'xlsx', edits: [{ sheet: 'Data', cell: 'A2', value: 8 }] }])
+  })
+
   it('waits for the owner before Enter navigation, ignores duplicate Enter and displays the acknowledged dependent value', async () => {
     let resolve!: (value: OfficeDocumentSnapshot) => void
     const onEdit = vi.fn<OfficeLeafEditorProps['onEdit']>(() => new Promise(done => { resolve = done }))

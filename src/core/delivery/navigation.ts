@@ -407,7 +407,15 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
     'nav button:disabled{cursor:default;color:#778}' : '') +
     (menus ? 'details>:nth-child(2){position:absolute;bottom:100%;right:0;margin:0 0 6px;max-height:70vh;overflow:auto;background:white;color:#132037;padding:12px;border-radius:8px;box-shadow:0 2px 12px #0003}' +
       'details button:not([hidden]){display:block;margin:4px 0}details button[aria-pressed=true]{background:#132037;color:white}' : '') +
-    (cameras ? 'section[data-camera]{overflow:visible}' : '') + (present?.styles ?? '')
+    (cameras ? 'section[data-camera]{overflow:visible}' : '') + (present?.styles ?? '') +
+    // Before fit() scales a new page it can inflate the fixed bar's containing
+    // block. Keep its line wrapping tied to the viewport when measuring it.
+    (buttons && loading !== 'print' ? '@media screen and (pointer:coarse){' +
+      'nav{max-width:calc(100vw - 16px)}nav button,nav summary{box-sizing:border-box;min-width:44px;min-height:44px}' +
+      (menus ? 'nav summary{line-height:32px}nav details>:nth-child(2){max-height:min(70vh,calc(100vh - 100% - 46px))}' : '') +
+      (present || mix ? 'nav details label{display:flex;align-items:center;gap:6px;min-height:44px;margin:0}' +
+        'nav select,nav input[type=range]{min-width:44px;min-height:44px}' : '') +
+      '}' + (menus ? '@media screen and (pointer:coarse) and (max-height:420px){nav>button,nav summary{padding-inline:3px}}' : '') : '')
 
   const entry = pages.indexOf(entryPage(project))
   const runtime = `
@@ -523,13 +531,26 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
         const next = visit = {}
         next.ready = new Promise(resolve => { next.finish = resolve })
         ${shared ? `message.hidden = true
-        if (programs.has(id) && turn !== 'arrived' && (active || programs.origin(id) !== id)) {
-          programs.prepare(page, turn, () => visit === next).catch(() => false).then(ok => {
+        const switching = programs.has(id) && turn !== 'arrived'
+        const opening = switching && !active && programs.origin(id) === id ? '${deck.entryPageId ? 'entry' : 'program'}' : undefined
+        if (switching) {
+          if (opening) {
+            // Inline startup code can navigate, and needs a visible viewport.
+            active = page
+            index = pages.indexOf(page)
+            page.hidden = false
+            fit()
+          }
+          programs.prepare(page, turn, () => visit === next, opening).catch(() => false).then(position => {
             if (visit !== next) return
-            if (ok) return commit()
+            if (position) {
+              id = position
+              page = pageFor(id)
+              return commit()
+            }
             message.textContent = '原网页未能进入该页，请先完成当前步骤。 ×'
             message.hidden = false
-            if (!active) {
+            if (!active || opening) {
               const first = programs.origin(id)
               if (first && first !== id) return go(first)
               // A single copied scene can require the program's own start.
@@ -547,10 +568,10 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
           ${variables ? 'next.restoring = true' : ''}
           camera = restore()
         }` : ''}
-        const pageChanged = active !== page
+        const pageChanged = ${shared ? '!!opening || ' : ''}active !== page
         ${cameras ? `if (!returning && camera === undefined)
           camera = cameras.find(c => c.pageId === id && c.initial && !c.block?.hidden)` : ''}
-        if (active && !returning) journey.move(current(), {pageId:id${cameras ? ',cameraId:camera?.id' : ''}})
+        if (active && !returning${shared ? ' && !opening' : ''}) journey.move(current(), {pageId:id${cameras ? ',cameraId:camera?.id' : ''}})
         ${transitions ? `const from = active?.style.transform
         moving?.cancel()` : ''}
         ${placements ? 'if (active) player.cancelPlacementClicks(active)' : ''}

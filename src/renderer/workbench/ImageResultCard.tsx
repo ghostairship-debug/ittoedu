@@ -1,8 +1,12 @@
 import { DismissibleError } from '../ui/DismissibleError'
+import { distinguishTabNames } from '../lessonWorkspace/view/workspaceFileLabels'
+import { useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSourceContext'
 import { suggestedImageFrame } from '../../core/v2/glxImage'
 import { modelToProjectData } from '../../core/v2/glxDocumentModel'
+import { blocksForPage } from '../../core/v2/guolingProject'
 import { originalImageExtension } from '../../shared/document/fileResourceMime'
 import { isHtmlDocument } from '../../shared/workbench/htmlDocumentExport'
+import { workspaceFormatMatches } from '../../shared/workbench/workspaceLinks'
 import { authorInlineGraphic } from '../../shared/html/inlineGraphic'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { DocumentHostAPI } from '../../shared/workbench/desktop'
@@ -26,6 +30,9 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
   const [view, setView] = useState<ImageResultView>(), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const [readError, setReadError] = useState(''), [reload, setReload] = useState(0)
   const [available, setAvailable] = useState<DocumentSnapshot[]>([])
+  const tabs = useWorkspaceMediaSource().workbookTabs?.tabs
+  const previousTabs = useRef(tabs)
+  const readOpenedTarget = useRef<((id: string) => void) | null>(null)
   const [destination, setDestination] = useState<{ documentId: string; epoch: string }>()
   const [pageId, setPageId] = useState(''), [blockId, setBlockId] = useState('')
   const [resourceId, setResourceId] = useState(''), [preview, setPreview] = useState<string>(), [prompt, setPrompt] = useState('')
@@ -42,8 +49,10 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
     const stop = api.subscribe(event => { if (event.job.jobId === owner.jobId && event.conversationId === owner.conversationId && event.workspaceId === owner.workspaceId) refresh() })
     refresh(); return () => { alive = false; stop() }
   }, [api, identity, refreshVersion, reload])
+  // A pending or interrupted request can be viewed without loading any open manuscripts.
+  const hasImages = Boolean(view?.job.resources.length)
   useEffect(() => {
-    if (!documents) return
+    if (!documents || !hasImages) return
     let alive = true
     const available = new Map<string, DocumentSnapshot>(), observed = new Map<string, { epoch: string; sequence: number }>()
     const closed = new Set<string>(), reading = new Set<string>(), readAgain = new Set<string>()
@@ -67,6 +76,9 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
         reading.delete(id)
         if (alive && readAgain.delete(id)) refresh(id)
       })
+    }
+    readOpenedTarget.current = id => {
+      if (!available.has(id) && !reading.has(id)) refresh(id)
     }
     void documents.list().then(values => { for (const value of values) accept(value) }).catch(() => {})
     const stop = documents.subscribe(event => {
@@ -96,10 +108,24 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
         catch { refresh(head.documentId) }
       }
     })
-    return () => { alive = false; stop() }
-  }, [documents])
+    return () => { alive = false; readOpenedTarget.current = null; stop() }
+  }, [documents, hasImages])
+  // Opening an existing file attaches a session without emitting a document change.
+  useEffect(() => {
+    const previous = previousTabs.current
+    previousTabs.current = tabs
+    if (!tabs || tabs === previous) return
+    const known = new Set(previous?.map(tab => tab.documentId))
+    for (const tab of tabs) {
+      if (tab.kind === 'document' && tab.documentId && !known.has(tab.documentId)
+        && (tab.glx || workspaceFormatMatches(tab.name, 'html'))) readOpenedTarget.current?.(tab.documentId)
+    }
+  }, [tabs])
   useEffect(() => { ++previewGeneration.current; setPreview(undefined); return () => { ++previewGeneration.current } }, [resourceId])
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview) }, [preview])
+  const documentNames = useMemo(() => distinguishTabNames(available.map(({ binding }) => binding.kind === 'file'
+    ? { name: binding.path.split(/[\\/]/).pop() || binding.path, path: binding.path }
+    : { name: binding.suggestedName, path: '' })), [available])
   const selected = available.find(value => value.documentId === destination?.documentId && value.epoch === destination.epoch)
   const documentId = selected?.documentId ?? ''
   const model = selected?.model
@@ -108,8 +134,17 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
     try { return modelToProjectData(model) } catch { return null }
   }, [model])
   const page = project?.deck.pages.find(item => item.id === pageId)
-  const pictures = project?.canvas.blocks.filter(block => block.pageId === page?.id && originalImageExtension(block.path)) ?? []
-  const picture = pictures.find(block => block.id === blockId)
+  const pictures = useMemo(() => {
+    if (!project || !page) return []
+    // Match the layer panel's top-to-bottom numbering, including non-image layers.
+    return blocksForPage(project, page.id).reverse().flatMap((block, index) => {
+      if (block.pageId !== page.id || !originalImageExtension(block.path)) return []
+      const name = block.name || (/^files\/[\da-f-]{36}\./i.test(block.path) ? '' : block.path.split('/').pop())
+      const heading = name ? `${index + 1} · ${name}` : `图层 ${index + 1}`
+      return [{ block, label: `${heading} · X ${block.frame.x} Y ${block.frame.y}` }]
+    })
+  }, [project, page])
+  const picture = pictures.find(({ block }) => block.id === blockId)?.block
   const resource = view?.job.resources.find(value => value.resourceId === resourceId)
   const frame = parseFrame(frameValues)
   useEffect(() => {
@@ -175,12 +210,13 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
       {view.job.resources.length > 1 && <label>图片<select value={resourceId} onChange={event => setResourceId(event.target.value)}>{view.job.resources.map((resource, index) => <option key={resource.resourceId} value={resource.resourceId}>图片 {index + 1}（{resource.width}×{resource.height}）</option>)}</select></label>}
       <button type="button" disabled={busy} onClick={() => void act(async () => { const ticket = previewGeneration.current, result = await api.preview({ ...owner, resourceId }); if (ticket === previewGeneration.current) setPreview(URL.createObjectURL(new Blob([Uint8Array.from(result.bytes).buffer], { type: result.mimeType }))) })}>预览图片</button>
       {preview && <img className="image-result-card__preview" src={preview} alt="生成的图片预览" />}
-      <label>应用到文档<select value={documentId} disabled={busy} onChange={event => {
+      <label>应用到文档<select value={documentId} title={selected?.binding.kind === 'file' ? selected.binding.path : undefined} disabled={busy} onChange={event => {
         const item = available.find(doc => doc.documentId === event.target.value)
         setDestination(item && { documentId: item.documentId, epoch: item.epoch }); setPageId(''); setBlockId('')
       }}>
         <option value="">请选择果铃工程或网页</option>
-        {available.map(doc => <option key={doc.documentId} value={doc.documentId}>{doc.binding.kind === 'untitled' ? doc.binding.suggestedName : doc.binding.path.split(/[\\/]/).pop()}</option>)}
+        {available.map(({ documentId, binding }, index) => <option key={documentId} value={documentId}
+          title={binding.kind === 'file' ? binding.path : undefined}>{documentNames[index]}</option>)}
       </select></label>
       {model?.resources.glx && !project && <DismissibleError message="无法读取当前工程的页面，请检查文档后重试。" />}
       {project && <label>目标页面<select value={page?.id ?? ''} disabled={busy} onChange={event => { setPageId(event.target.value); setBlockId('') }}>
@@ -194,9 +230,9 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
         </div>
         <small>按页面坐标设置；插入后也可选中图片继续移动、缩放。</small>
       </details>}
-      {pictures.length > 0 && <label>替换目标<select value={picture?.id ?? ''} disabled={busy} onChange={event => setBlockId(event.target.value)}>
+      {pictures.length > 0 && <label>替换目标<select value={picture?.id ?? ''} title={picture?.path} disabled={busy} onChange={event => setBlockId(event.target.value)}>
         <option value="">请选择图片</option>
-        {pictures.map((item, index) => <option key={item.id} value={item.id}>{index + 1} · {item.path.split('/').pop()}（X {item.frame.x} · Y {item.frame.y}）</option>)}
+        {pictures.map(({ block, label }) => <option key={block.id} value={block.id} title={block.path}>{label}</option>)}
       </select></label>}
       <div>{(!selected || project) && <button type="button" disabled={busy || !page || !frame || Boolean(retryKind)} onClick={() => void act(() => apply('insert'))}>插入图片</button>}
         <button type="button" disabled={busy || (!picture && !htmlImage) || Boolean(retryKind)} onClick={() => void act(() => apply('replace'))}>替换选中图片</button></div>

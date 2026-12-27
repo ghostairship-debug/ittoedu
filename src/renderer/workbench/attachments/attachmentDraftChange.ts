@@ -8,16 +8,21 @@ export const sameAttachments = (a: readonly InputAttachmentReference[], b: reado
 /** Apply a completed operation to its original draft, preserving changes made while it was processing. */
 export function attachmentDraftChange(current: readonly InputAttachmentReference[], previous: readonly InputAttachmentReference[], next: readonly InputAttachmentReference[]): InputAttachmentReference[] {
   const before = new Map(previous.map(ref => [key(ref), ref])), after = new Map(next.map(ref => [key(ref), ref]))
-  const removed = previous.filter(ref => !after.has(key(ref)))
-  // Extraction replaces a source. If it has since been removed, a late result must not restore it.
-  const replacementStillWanted = removed.length === 0 || removed.some(ref => current.some(value => key(value) === key(ref)))
+  const removed = previous.some(ref => !after.has(key(ref)))
+  const existing = new Set(current.map(key))
+  const additions = [...after].filter(([id]) => !before.has(id) && !existing.has(id)).map(([, ref]) => ref)
+  let replaced = false
   const result = current.flatMap(ref => {
     const original = before.get(key(ref))
     if (!original) return [ref]
     const changed = after.get(key(ref))
-    if (!changed) return []
+    if (!changed) {
+      // Replace all pages at their source's first current slot. A removed source has no slot to refill.
+      if (replaced) return []
+      replaced = true
+      return additions
+    }
     return [canonicalJSON(original) === canonicalJSON(ref) ? changed : ref]
   })
-  if (replacementStillWanted) for (const ref of next) if (!before.has(key(ref)) && !result.some(value => key(value) === key(ref))) result.push(ref)
-  return orderRegionReferences(result)
+  return orderRegionReferences(removed ? result : result.concat(additions))
 }

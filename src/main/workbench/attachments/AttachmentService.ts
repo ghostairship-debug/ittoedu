@@ -234,12 +234,13 @@ export class AttachmentService implements AttachmentReader {
   async receiveAuthorizedFile(authorized: { path: string; kind?: 'file' | 'workspace'; authorizationId: string; name?: string },
     options: FileProgress = {}): Promise<AttachmentSnapshot> {
     abort(options.signal)
+    const name = authorized.name ?? path.basename(authorized.path)
+    const source = { kind: authorized.kind ?? 'file', authorizationId: authorized.authorizationId, pathHint: authorized.path }
+    let bytes: Buffer
     const handle = await fs.open(authorized.path, 'r')
     try {
       const before = await handle.stat()
       if (!before.isFile()) throw new AttachmentError('not-a-file', '附件必须是普通文件')
-      const name = authorized.name ?? path.basename(authorized.path)
-      const source = { kind: authorized.kind ?? 'file', authorizationId: authorized.authorizationId, pathHint: authorized.path }
       const chunks = fileChunks(handle, before, options)
       const mime = attachmentMediaType(fileResourceMime(name))
       if (before.size && mime) {
@@ -249,11 +250,11 @@ export class AttachmentService implements AttachmentReader {
         if (!imageType(prefix) && prefix.toString('ascii', 0, 5) !== '%PDF-' && !prefix.subarray(0, 2).equals(Buffer.from('PK')))
           return await this.receiveMediaSnapshot(name, source, mime, chunks, options.signal)
       }
-      const bytes = Buffer.alloc(before.size)
+      bytes = Buffer.alloc(before.size)
       let offset = 0
       for await (const chunk of chunks) offset += chunk.copy(bytes, offset)
-      return this.receiveOwnedBytes({ name, source, bytes }, options)
     } finally { await handle.close() }
+    return this.receiveOwnedBytes({ name, source, bytes }, options)
   }
 
   /** Existing conversation media remain immutable attachments, using their

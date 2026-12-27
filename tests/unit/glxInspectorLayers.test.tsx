@@ -59,6 +59,64 @@ function mount(selected = ['a'], image = false, across = false, prerequisite = f
     apply: (name: string) => act(() => fireEvent.click(button(name))), act }
 }
 
+it('distinguishes a live web selection from a placed object and keeps same-named originals separate', () => {
+  const first = '初稿/index.html', second = '定稿/index.html', page = 'web/import/观察.html'
+  const project = parseProject({
+    manifest: { schemaVersion: 2, projectId: 'course', title: '观察', entry: page },
+    deck: { pages: [{ id: 'one', title: '湖岸', path: page, width: 960, height: 540 }], toc: [{ pageIds: ['one'] }] },
+    files: { [page]: '观察', [first]: '初稿', [second]: '定稿' },
+    canvas: { blocks: [{ id: 'note', pageId: 'one', path: first, frame: { x: 0, y: 10, w: 80, h: 90, z: 1 } }],
+      cameras: [], states: [] },
+    bindings: { links: [] },
+  })
+  const onOpen = vi.fn()
+  const panel = (inlineSelectionCount: number) => <GlxInspector pageId="one" project={project} selected={[]}
+    inlineSelectionCount={inlineSelectionCount} onSelect={vi.fn()} onOpen={onOpen} onCamera={vi.fn()}
+    onState={vi.fn()} onEdit={vi.fn()} onError={vi.fn()} />
+  const { rerender } = render(panel(2))
+  expect(screen.getByText('网页内容 · 已选 2 项')).toBeVisible()
+  expect(screen.queryByLabelText('对象X')).not.toBeInTheDocument()
+  expect(screen.getByLabelText('工程原件')).toHaveDisplayValue('观察.html')
+  expect(screen.getByLabelText('工程原件')).toHaveValue(page)
+  change('工程原件', second)
+  expect(screen.getByLabelText('工程原件')).toHaveDisplayValue(second)
+  fireEvent.click(button('打开原件'))
+  expect(onOpen).toHaveBeenCalledWith(second)
+  rerender(panel(0))
+  expect(screen.queryByText('网页内容 · 已选 2 项')).not.toBeInTheDocument()
+})
+
+it('identifies same-named web imports and their styles by page while opening the exact original', () => {
+  const roots = ['web/b9804957-d00d-4e94-8772-4b10fe5e4510/', 'web/a4a261aa-ebcc-4b51-8c0c-cb43e9185812/']
+  const { open } = mount([], false, false, false, project => {
+    roots.forEach((root, i) => {
+      project.deck.pages[i].path = root + '观察.html'
+      project.files[root + '观察.html'] = '<link rel="stylesheet" href="观测.css">'
+      project.files[root + '观测.css'] = 'body{color:' + (i ? 'navy' : 'green') + '}'
+    })
+  })
+  const source = screen.getByLabelText('工程原件')
+  expect(source).toHaveDisplayValue('第 1 页 · 观察.html')
+  expect(source).toHaveAttribute('title', roots[0] + '观察.html')
+  const blue = roots[1] + '观测.css'
+  change('工程原件', blue)
+  expect(source).toHaveDisplayValue('第 2 页 · 观测.css')
+  expect(source).toHaveAttribute('title', blue)
+  fireEvent.click(button('打开原件'))
+  expect(open).toHaveBeenCalledWith(blue)
+})
+
+it('keeps the exact dragged coordinate when editing a different axis', async () => {
+  const x = 136.81632653061223
+  const { project, apply } = mount(['a'], false, false, false, p => { p.canvas.blocks[0].frame.x = x })
+  const field = screen.getByLabelText('对象X')
+  expect(field).toHaveValue(String(x))
+  expect(field).toHaveAttribute('title', String(x))
+  change('对象Y', '15.25')
+  await apply('应用位置和尺寸')
+  expect(project().canvas.blocks[0].frame).toMatchObject({ x, y: 15.25 })
+})
+
 it('moves only unlocked members as a single selection and edits mixed opacity without overwriting the originals', async () => {
   const { project, apply, demo } = mount(['a', 'b', 'c'])
   expect(screen.getByText(/可改 2 项.*跳过 1 项/)).toBeInTheDocument()

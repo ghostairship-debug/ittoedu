@@ -161,7 +161,9 @@ export function PageDetails({ page, project, readOnly, onLocate, onCamera, onSta
   if (template && ids.length === 1) return <GlxPageTemplate key={page.id} {...{ page, project, readOnly, onEdit, run }} copyIssue={restrictions.copy}
     onBack={() => setTemplate(false)} />
   return <div className="glx-rail-pop glx-rail-details" role="dialog" aria-label="页面选项">
-    <div><strong>{ids.length > 1 ? '已选 ' + ids.length + ' 页' : page.title}</strong><button onClick={close} aria-label="关闭页面选项"><X size={14} /></button></div>
+    <div><strong>{ids.length > 1 ? '已选 ' + ids.length + ' 页'
+      : '第 ' + (project.deck.pages.findIndex(item => item.id === page.id) + 1) + ' 页 · ' + page.title}</strong>
+      <button onClick={close} aria-label="关闭页面选项"><X size={14} /></button></div>
     <div>
       {ids.length === 1 && <button disabled={readOnly} onClick={rename}><Pencil size={13} />改名</button>}
       <button disabled={readOnly || !!restrictions.copy} title={restrictions.copy} onClick={duplicate}><Copy size={13} />复制</button>

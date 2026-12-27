@@ -1873,6 +1873,19 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
       return (scope === root ? nodesWithin(root) : [scope, ...nodesWithin(scope)]).filter(sourceTarget)
     },
     describe,
+    /** A reloaded preview can recover a source-backed card via the same
+     * binding as the original observation, without creating a saved override. */
+    resumeSourceText(authorKey: string, record: ComponentAuthorRecord, isOriginal: (node: Node) => boolean) {
+      if (record.kind !== 'text' || record.scope?.['html:frame'] || options.records()[authorKey] || observedNodes.has(authorKey)) return
+      const { node, status } = resolve(record)
+      if (status !== 'bound' || !node || node.nodeType !== 3 || descriptions.has(node)
+        || authorValueOf(node) !== record.binding.baseline || !isOriginal(node)) return
+      observedNodes.set(authorKey, node)
+      descriptions.set(node, { scope: ordered(scopeOf(elementOf(node))), observation: {
+        node, authorKey, record, initialValue: record.binding.baseline, bindingStatus: 'bound',
+      } })
+      return node
+    },
     /** The source owner edited this exact original Text in place. Script
      * replacement and redraw still follow the normal binding resolution. */
     advanceSourceText(node: Text, before: string) {

@@ -1,7 +1,7 @@
 import { DismissibleError } from '../ui/DismissibleError'
 import {flowObjectDropPreviewPlugin,showFlowObjectDropPreview,type FlowObjectDropPreview} from './documentFlowObjectPreview'
 import { bindMarkdownIdentities, type MarkdownProjection } from '../../shared/document/markdownIdentity'
-import { editMarkdownSource, sameMarkdownContent } from '../../shared/document/markdownSourceEdit'
+import { prepareMarkdownEdit, sameMarkdownContent } from '../../shared/document/markdownSourceEdit'
 import { editorPositionToPoint } from './documentAdapter'
 import { availableDocumentSourceMap, deferDocumentSource } from './deferredDocumentSource'
 import type { ExecutionSelectionTarget } from '../../shared/workbench/executionDesktop'
@@ -9,8 +9,8 @@ import { workbenchSelection } from '../workbench/SelectionContextController'
 import { cancelEditPreview, useEditPreviews } from '../workbench/EditPreviewProjection'
 import { projectDocumentRanges } from '../../shared/document/textInteraction'
 import { pinnedSelectionKey, pinnedSelectionPlugin, sourcePinnedSelectionEffect, sourcePinnedSelectionField } from './selectionDecorations'
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, useMemo, type ReactNode } from 'react'
-import { Baseline, Bold, Highlighter, Italic, Underline, Link2, List, MoreHorizontal, Sigma, SlidersHorizontal, Strikethrough, Table2, Superscript, Subscript, Code, Eraser, X } from 'lucide-react'
+import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useRef, useState, useMemo, type ReactNode } from 'react'
+import { ArrowRight, ChevronDown, TriangleAlert, Baseline, Bold, Highlighter, Italic, Underline, Link2, List, MoreHorizontal, Sigma, SlidersHorizontal, Strikethrough, Table2, Superscript, Subscript, Code, Eraser, X } from 'lucide-react'
 import { stepFontSize } from '../../shared/fontSizeStep'
 import { LatexFormulaAuthoringEditor } from '../ui/LatexFormulaAuthoringEditor'
 import { TextFormatControls } from '../editing/quickbar/TextFormatControls'
@@ -28,7 +28,9 @@ import { markdown } from '@codemirror/lang-markdown'
 import { foldGutter, foldEffect } from '@codemirror/language'
 import { parseDocumentMarkdown, serializeDocumentMarkdown, type MarkdownDocument, type MarkdownOptions } from '../../shared/document/markdown'
 import type { DocumentDiagnostic, DocumentSelection, DocumentContextSelection, DocumentPoint } from '../../shared/document/ports'
-import { mapDocumentSelectionToSource, type MarkdownSourceMap } from '../../shared/document/markdownSourceMap'
+import { mapDocumentSelectionToSource, slotKey, type MarkdownSourceMap } from '../../shared/document/markdownSourceMap'
+import { editorOffset, editorText, reconcileEditorText, sourceOffset } from '../documentFiles/plainTextSourceMapping'
+import { sourceNavigation } from '../documentFiles/sourceNavigation'
 import type { TextRunStyle } from '../../shared/contracts/native-v1/types'
 import { buildFlowTextStyleCss } from '../../shared/flowRichText'
 import { Plugin, PluginKey } from 'prosemirror-state'
@@ -52,7 +54,37 @@ import { insertDocumentBlocks, documentInsertionBlockId, DocumentInsertionTarget
 import { createChartData } from '../../shared/nativeChartData'
 import type { DocumentClipboardResourcePort } from './documentClipboard'
 import './sharedDocumentEditor.css'
+import './sourceDiagnostics.css'
 import { layoutPreviewClipboard, layoutPreviewKey, layoutPreviewPlugin, layoutPreviewRange, layoutPreviewRanges, sourcePreviewRanges, sourcePreviewEffect, sourcePreviewExtensions, sourcePreviewField, type DocumentEditPreview } from './editPreviewWidgets'
+
+function SourceDiagnostics({ issues, onLocate }: { issues: DocumentDiagnostic[]; onLocate(issue: DocumentDiagnostic): boolean }) {
+  const [expanded, setExpanded] = useState(false)
+  const listId = useId()
+  const first = issues[0]
+  const count = `${issues.length} 处源文问题`
+  const action = expanded ? '收起' : '展开'
+  const locationButton = (issue: DocumentDiagnostic) =>
+    <button type="button" className="document-source-issues__location" title="定位到源码"
+      onMouseDown={event => event.preventDefault()} onClick={() => { if (onLocate(issue)) setExpanded(false) }}>
+      <span>第 {issue.line} 行，第 {issue.column} 列</span>
+      <span>{issue.message}</span>
+      <ArrowRight size={14} aria-hidden="true" />
+    </button>
+  return <div className="document-source-issues" role="alert" aria-label="源文问题">
+    {issues.length === 1 ? locationButton(first) : <>
+      <button type="button" className="document-source-issues__summary" aria-expanded={expanded} aria-controls={listId}
+        aria-label={`${action} ${count}`} onMouseDown={event => event.preventDefault()} onClick={() => setExpanded(!expanded)}>
+        <TriangleAlert size={15} aria-hidden="true" />
+        <strong>{count}</strong>
+        <span className="document-source-issues__preview">{expanded ? '选择一项定位到源码' : `第 ${first.line} 行起 · ${first.message}`}</span>
+        {action}<ChevronDown size={14} aria-hidden="true" />
+      </button>
+      <ul id={listId} hidden={!expanded}>
+        {expanded && issues.map((issue, index) => <li key={index}>{locationButton(issue)}</li>)}
+      </ul>
+    </>}
+  </div>
+}
 
 const FORMAT_FLAGS = ['bold', 'italic', 'underline', 'strike', 'emphasis'] as const
 
@@ -186,6 +218,7 @@ export interface SharedDocumentEditorProps {
   projectionDiagnostics?: readonly DocumentDiagnostic[]
   sourceMap?: MarkdownSourceMap
   initialMode?: 'layout' | 'source'
+  focusOnMount?: boolean
   /** Main Flow owns semantic drafts; materialize source only at an actual source boundary. */
   deferLayoutSource?: boolean
   readOnly?: boolean
@@ -222,7 +255,7 @@ export interface SharedDocumentEditorProps {
   onDiscardDraft?(): boolean | void | Promise<boolean | void>
   /** Durably retain unapplied raw source, then return to the current formal document. */
   onPreserveDraft?(): Promise<boolean>
-  onDraft(source: string, diagnostics: DocumentDiagnostic[]): void
+  onDraft(source: string, diagnostics: DocumentDiagnostic[], projection?: MarkdownProjection): void
   onCompositionChange?(composing: boolean, source: string): void
   onSelection?(selection: DocumentSelection | null): void
   onContextualTargetChange?(target: DocumentContextSelection | null): void
@@ -298,6 +331,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   const flowDrag=useRef<{sourceId:string;rects:Map<string,DOMRect>;wrap:'none'|'left'|'right'|'both';widthPercent?:number;height:number;commit:Promise<((drop:FlowObjectDrop)=>Promise<void>)|null>;preview:FlowObjectDropPreview|null}|null>(null)
   const objectPreviewPlugin=useMemo(()=>flowObjectDropPreviewPlugin(),[])
   const documentScope = (props.contentScope ?? 'document') === 'document'
+  const markdownFile = props.target === 'file' && !props.lightTextFormatting
   const [format, setFormat] = useState<ReturnType<typeof readDocumentFormatting>>({ color: undefined, highlightColor: undefined, paragraphType: '', fontFamily: undefined, fontSize: undefined, flags: { bold: false, italic: false, underline: false, strike: false, emphasis: false } })
   const [mode, setMode] = useState<'layout' | 'source'>(documentScope ? props.initialMode ?? (props.sourceDraft === undefined ? 'layout' : 'source') : 'layout')
   const [diagnostics, setDiagnostics] = useState<DocumentDiagnostic[]>(() => [...(props.sourceDiagnostics ?? props.projectionDiagnostics ?? [])])
@@ -319,6 +353,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   const blockDragHandlers = useRef<{ over(event: DragEvent): void; drop(event: DragEvent): void } | null>(null)
   const [blockDrop, setBlockDrop] = useState<DocumentBlockDropTarget | null>(null)
   const formattingMenu = useContextMenu()
+  const [toolbarOptions, setToolbarOptions] = useState<HTMLDivElement | null>(null)
   const [linkDraft, setLinkDraft] = useState<string | null>(null)
   const [contextualTarget, setContextualTarget] = useState<DocumentContextSelection | null>(null)
   /** Each newly published target; the quick bar closes its popovers when it changes. */
@@ -393,7 +428,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   const syncingSource = useRef(false)
   const layoutSelection = useRef<ReturnType<Selection['toJSON']> | null>(null)
   const sourceSelection = useRef<{ anchor: number; head: number } | null>(null)
-  const focusAfterSwitch = useRef(false)
+  const focusAfterSwitch = useRef(Boolean(props.focusOnMount && props.active !== false))
   const sourceGroup = useRef({ id: crypto.randomUUID(), time: 0 })
   const contextualTargetRef = useRef<DocumentContextSelection | null>(null)
   const projection = useRef(suppliedProjection), receivedProjection = useRef(suppliedProjection)
@@ -498,14 +533,31 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
       label: selection.kind === 'cells' ? '所选单元格' : selection.kind === 'text' && selection.anchor.blockId !== selection.head.blockId ? '所选内容' : labels[block?.type ?? ''] ?? '所选对象',
       ...(mapped?.status === 'unmapped' ? { message: mapped.message } : {}) })
   }
+  // CodeMirror counts one position per line break. Document targets, diagnostics and
+  // Markdown source maps use offsets in the original file, including both halves of CRLF.
+  function visiblePosition(raw: number) { return editorOffset(draft.current, raw) }
+  function sourcePieces(preview: DocumentEditPreview) {
+    const pieces = sourcePreviewRanges(preview, mapRef.current, draft.current, toEditorDocument(projection.current.document.content))
+    if (!draft.current.includes('\r')) return pieces
+    return pieces.map(piece => ({ ...piece, from: visiblePosition(piece.from), to: visiblePosition(piece.to),
+      protectedFrom: piece.protectedFrom === undefined ? undefined : visiblePosition(piece.protectedFrom),
+      protectedTo: piece.protectedTo === undefined ? undefined : visiblePosition(piece.protectedTo) }))
+  }
   function publishSourceSelection(view: SourceView) {
     if (sourceComposing.current) { publishContextualTarget(null); return }
-    const ranges = view.state.selection.ranges.filter(range => !range.empty).map(range => ({ from: range.from, to: range.to, before: draft.current.slice(range.from, range.to) }))
+    const ranges = view.state.selection.ranges.filter(range => !range.empty).map(range => {
+      const from = sourceOffset(draft.current, range.from), to = sourceOffset(draft.current, range.to)
+      return { from, to, before: draft.current.slice(from, to) }
+    })
     if (!ranges.length) { publishContextualTarget(null); return }
     publishContextualTarget({ selection: null, ranges, revision: latest.current.revision, mode: 'source', source: draft.current, label: '所选源文' })
   }
   function readSourceText(document: SourceText): string {
-    if (sourceText.current?.document !== document) sourceText.current = { document, value: document.toString() }
+    if (sourceText.current?.document !== document) {
+      const visible = document.toString()
+      const value = markdownFile && draft.current.includes('\r') ? reconcileEditorText(draft.current, visible) : visible
+      sourceText.current = { document, value }
+    }
     return sourceText.current.value
   }
   function acceptSourceDocument(document: SourceText) {
@@ -522,7 +574,8 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     const result = parseDocumentMarkdown(text, { ...editorMarkdownOptions(current), previous: projection.current })
     sourceInvalid.current = result.status !== 'valid'
     reportDiagnostics(result.diagnostics)
-    current.onDraft(text, result.diagnostics)
+    if (current.target === 'file' && result.status === 'valid') current.onDraft(text, result.diagnostics, result)
+    else current.onDraft(text, result.diagnostics)
     if (result.status === 'valid') {
       projection.current = result; mapRef.current = result.sourceMap
       if (Date.now() - sourceGroup.current.time > 800) sourceGroup.current.id = crypto.randomUUID()
@@ -729,17 +782,22 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
         return commit(document, operation, owner)
       }
       const current = projection.current
-      const text = documentScope && owner.target === 'file' ? editMarkdownSource(draft.current, current.document, document, current.sourceMap,
-        editorMarkdownOptions(owner)) : serializeDocumentMarkdown(document, owner.target)
+      const options = { ...editorMarkdownOptions(owner), previous: current }
+      const edit = documentScope && owner.target === 'file'
+        ? prepareMarkdownEdit(draft.current, current.document, document, current.sourceMap, options) : undefined
+      const text = edit?.source ?? serializeDocumentMarkdown(document, owner.target)
       let nextDocument = document, issues: DocumentDiagnostic[] = []
       if (documentScope) {
-        const parsed = parseDocumentMarkdown(text, { ...editorMarkdownOptions(owner), previous: current })
+        const parsed = edit?.parsed ?? parseDocumentMarkdown(text, options)
         if (parsed.status !== 'valid') throw new Error('修改无法完整对应源文，原输入仍保留。')
-        if (sameMarkdownContent(parsed.document, document)) bindMarkdownIdentities(parsed, document)
+        if (edit?.matches || sameMarkdownContent(parsed.document, document)) bindMarkdownIdentities(parsed, document)
         nextDocument = parsed.document; issues = parsed.diagnostics
         projection.current = parsed; mapRef.current = parsed.sourceMap
       } else projection.current = { source: text, document, sourceMap: { blocks: [] } }
-      draft.current = text; sourceInvalid.current = false; reportDiagnostics(issues); owner.onDraft(text, issues); owner.onDocumentDraft?.(nextDocument, operation)
+      draft.current = text; sourceInvalid.current = false; reportDiagnostics(issues)
+      if (documentScope && owner.target === 'file') owner.onDraft(text, issues, projection.current)
+      else owner.onDraft(text, issues)
+      owner.onDocumentDraft?.(nextDocument, operation)
       draftSession.receive(nextDocument)
       return commit(nextDocument, operation, owner)
     },
@@ -774,20 +832,39 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
       if (restoreSourceSelection.current && sourceSelection.current) {
         restoreSourceSelection.current = false
         const selected = sourceSelection.current
-        const range = layoutPreviewRange(editor.view.state.doc, { editId: 'mode-selection', target: { kind: 'markdown-range', from: Math.min(selected.anchor, selected.head), to: Math.max(selected.anchor, selected.head) }, value: '', cancel() {} }, mapRef.current)
-        if (range) editor.view.updateState(editor.view.state.apply(editor.view.state.tr.setSelection(TextSelection.create(editor.view.state.doc, selected.anchor <= selected.head ? range.from : range.to, selected.anchor <= selected.head ? range.to : range.from))))
+        const { state } = editor.view
+        // A caret at a formatting boundary may have a mapped glyph on only one side.
+        // Resolve that glyph, then collapse to the same edge in the rendered paragraph.
+        const caret = markdownFile && selected.anchor === selected.head ? sourceOffset(draft.current, selected.head) : undefined
+        const unit = caret === undefined ? undefined : mapRef.current.blocks.find(block => block.from <= caret && block.to >= caret)
+          ?.slots.flatMap(slot => slot.units).find(unit => unit.from === caret || unit.to === caret)
+        const from = unit?.from ?? caret ?? sourceOffset(draft.current, Math.min(selected.anchor, selected.head))
+        const to = unit?.to ?? caret ?? sourceOffset(draft.current, Math.max(selected.anchor, selected.head))
+        const range = layoutPreviewRange(state.doc, { editId: 'mode-selection', target: { kind: 'markdown-range', from, to }, value: '', cancel() {} }, mapRef.current)
+        if (range) {
+          const selection = unit ? TextSelection.create(state.doc, caret === unit.from ? range.from : range.to)
+            : TextSelection.create(state.doc, selected.anchor <= selected.head ? range.from : range.to, selected.anchor <= selected.head ? range.to : range.from)
+          editor.view.updateState(state.apply(state.tr.setSelection(selection)))
+        } else if (caret === draft.current.length) {
+          // The final line break in a file has no corresponding glyph in the last paragraph.
+          editor.view.updateState(state.apply(state.tr.setSelection(Selection.atEnd(state.doc))))
+        }
       } else if (layoutSelection.current) {
         try { editor.view.updateState(editor.view.state.apply(editor.view.state.tr.setSelection(Selection.fromJSON(editor.view.state.doc, layoutSelection.current)))) } catch { /* The owner may have replaced the selected block. */ }
       }
       setInputActive(editor.isInputActive())
-      if (focusAfterSwitch.current) { editor.setInputActive(true); editor.view.focus(); focusAfterSwitch.current = false }
+      if (focusAfterSwitch.current) {
+        editor.setInputActive(true); editor.view.focus(); focusAfterSwitch.current = false
+        // ProseMirror ignores scrolling until the DOM selection belongs to its view.
+        if (markdownFile && editor.view.dom.clientHeight) editor.view.dispatch(editor.view.state.tr.scrollIntoView())
+      }
       queueMicrotask(() => { if (layout.current === editor) updateActiveBlock(editor.view.state) })
       return () => { reportLayoutMount?.(null); setActiveBlock(null); layoutSelection.current = editor.view.state.selection.toJSON(); editor.destroy(); if (layout.current === editor) layout.current = null }
     }
     if (mode === 'source' && sourceHost.current) {
       const materializedLayout = deferredLayoutSource && !sourceInvalid.current && !restoredDiagnostics.current
       if (materializedLayout) materializeSource(true)
-      source.current = new SourceView({ parent: sourceHost.current, state: SourceState.create({ doc: draft.current, extensions: [SourceState.allowMultipleSelections.of(true), sourcePinnedSelectionField, ...sourcePreviewExtensions(previewBlocked), markdown(), lineNumbers(), foldGutter(), SourceView.lineWrapping, SourceState.readOnly.of(Boolean(latest.current.readOnly)),
+      source.current = new SourceView({ parent: sourceHost.current, state: SourceState.create({ doc: draft.current, extensions: [SourceState.allowMultipleSelections.of(true), sourcePinnedSelectionField, ...sourcePreviewExtensions(previewBlocked), markdown(), lineNumbers(), foldGutter(), SourceView.lineWrapping, sourceNavigation, SourceState.readOnly.of(Boolean(latest.current.readOnly)),
         SourceView.contentAttributes.of({ 'aria-label': '正文源文编辑' }),
         sourceKeymap.of([{ key: 'Mod-z', run: () => { void navigateHistory('undo'); return true } }, { key: 'Mod-Shift-z', run: () => { void navigateHistory('redo'); return true } }, { key: 'Mod-y', run: () => { void navigateHistory('redo'); return true } }]),
         SourceView.domEventHandlers({ compositionstart: () => { sourceComposing.current = true }, compositionend: (_event, view) => {
@@ -801,8 +878,8 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
         }),
       ] }) })
       const editor = source.current
-      if (sourceSelection.current) editor.dispatch({ selection: { anchor: Math.min(editor.state.doc.length, sourceSelection.current.anchor), head: Math.min(editor.state.doc.length, sourceSelection.current.head) }, effects: SourceView.scrollIntoView(Math.min(editor.state.doc.length, sourceSelection.current.anchor)) })
-      const folds = [...draft.current.matchAll(/^```cw-object-v1\s*\n[\s\S]*?^```/gm)].map(match => foldEffect.of({ from: match.index! + match[0].indexOf('\n'), to: match.index! + match[0].length - 3 }))
+      if (sourceSelection.current) editor.dispatch({ selection: { anchor: Math.min(editor.state.doc.length, sourceSelection.current.anchor), head: Math.min(editor.state.doc.length, sourceSelection.current.head) }, scrollIntoView: true })
+      const folds = [...editor.state.doc.toString().matchAll(/^```cw-object-v1\s*\n[\s\S]*?^```/gm)].map(match => foldEffect.of({ from: match.index! + match[0].indexOf('\n'), to: match.index! + match[0].length - 3 }))
       if (folds.length) source.current.dispatch({ effects: folds })
       publishSourceSelection(editor)
       if (!draftSession.rejected && !materializedLayout) {
@@ -830,11 +907,11 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     draft.current = text
     if (source.current) {
       syncingSource.current = true
-      const previous = readSourceText(source.current.state.doc)
-      let from = 0, before = previous.length, after = text.length
-      while (from < before && from < after && previous[from] === text[from]) from++
-      while (before > from && after > from && previous[before - 1] === text[after - 1]) { before--; after-- }
-      source.current.dispatch({ changes: { from, to: before, insert: text.slice(from, after) }, effects: sourcePreviewEffect.of(null) })
+      const previous = source.current.state.doc.toString(), visible = editorText(text)
+      let from = 0, before = previous.length, after = visible.length
+      while (from < before && from < after && previous[from] === visible[from]) from++
+      while (before > from && after > from && previous[before - 1] === visible[after - 1]) { before--; after-- }
+      source.current.dispatch({ changes: { from, to: before, insert: visible.slice(from, after) }, effects: sourcePreviewEffect.of(null) })
       syncingSource.current = false
     }
     const parsed = deferredLayoutSource && props.sourceDraft === undefined ? { status: 'valid' as const, document: projection.current.document, sourceMap: projection.current.sourceMap, diagnostics: [] }
@@ -862,13 +939,19 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
       sourceMapForTargets(allPreviews.map(preview => preview.target))
       view.dispatch(view.state.tr.setMeta(layoutPreviewKey, allPreviews.flatMap(preview => layoutPreviewRanges(view.state.doc, preview, mapRef.current))))
     }
-    if (source.current) source.current.dispatch({ effects: sourcePreviewEffect.of(allPreviews.flatMap(preview => sourcePreviewRanges(preview, mapRef.current, draft.current, toEditorDocument(projection.current.document.content)))) })
+    if (source.current) source.current.dispatch({ effects: sourcePreviewEffect.of(allPreviews.flatMap(sourcePieces)) })
   }, [mode, allPreviews, props.revision, props.document])
   useEffect(() => {
     // A current field owns selection; a late body revision must not republish its retained PM target.
     // Real text clicks and transactions still report through publishLayoutSelection.
-    if (latest.current.contextualCardSuppressed) return
-    if(mode==='layout' && layout.current && latest.current.active!==false){const selection=layout.current.readSelection();latest.current.onSelection?.(selection ? {...selection,revision:props.revision}:null)}
+    if (latest.current.contextualCardSuppressed || latest.current.active === false || mode !== 'layout' || !layout.current) return
+    const selection = layout.current.readSelection()
+    latest.current.onSelection?.(selection ? { ...selection, revision: props.revision } : null)
+  }, [props.revision])
+  useEffect(() => {
+    // An inactive editor may have received a replacement that collapsed its
+    // selection. Refresh only an outdated target when its tab becomes active.
+    if (props.active === false || latest.current.contextualCardSuppressed) return
     const current = contextualTargetRef.current
     if (!current || current.revision === props.revision) return
     // A committed edit such as formatting keeps the same selection: report it again at the new revision so the
@@ -876,11 +959,11 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     if (mode === 'layout' && layout.current) { const selection = layout.current.readSelection(); if (selection) { publishLayoutSelection(selection, false); return } }
     else if (mode === 'source' && source.current) { publishSourceSelection(source.current); return }
     publishContextualTarget(null)
-  }, [props.revision])
+  }, [props.revision, props.active])
   function clearDocumentSelection(targets?: readonly ExecutionSelectionTarget[]) {
     const raw = source.current
     if (raw && targets) {
-      const removed = targets.flatMap(target => !isDocumentRange(target) ? [] : sourcePreviewRanges({ editId: 'remove-selection', target, value: '', cancel() {} }, mapRef.current, draft.current, toEditorDocument(projection.current.document.content)))
+      const removed = targets.flatMap(target => !isDocumentRange(target) ? [] : sourcePieces({ editId: 'remove-selection', target, value: '', cancel() {} }))
       const retained = raw.state.selection.ranges.filter(selected => !removed.some(value => selected.from < value.to && selected.to > value.from))
       if (retained.length === raw.state.selection.ranges.length) return
       raw.dispatch({ selection: retained.length ? SourceSelection.create(retained) : SourceSelection.cursor(raw.state.selection.main.head) })
@@ -897,7 +980,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
       if (!isDocumentRange(target)) return null
       sourceMapForTargets([target])
       const preview = { editId: 'card-result', target, value: '', cancel() {} }
-      const pieces = mode === 'layout' && layout.current ? layoutPreviewRanges(layout.current.view.state.doc, preview, mapRef.current) : sourcePreviewRanges(preview, mapRef.current, draft.current, toEditorDocument(projection.current.document.content))
+      const pieces = mode === 'layout' && layout.current ? layoutPreviewRanges(layout.current.view.state.doc, preview, mapRef.current) : sourcePieces(preview)
       return pieces.length ? { from: Math.min(...pieces.map(piece => piece.from)), to: Math.max(...pieces.map(piece => piece.to)), pieces } : null
     }
     const clear = workbenchSelection.registerSelectionClearer(props.cardDocumentId, clearDocumentSelection)
@@ -937,7 +1020,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
       const view = layout.current.view
       view.dispatch(view.state.tr.setMeta(pinnedSelectionKey, [...pins.flatMap(pin => layoutPreviewRanges(view.state.doc, pin, mapRef.current)), ...(localPin?.mode === 'layout' && localPin.revision === props.revision ? [localPin] : [])]))
     }
-    if (source.current) source.current.dispatch({ effects: sourcePinnedSelectionEffect.of([...pins.flatMap(pin => sourcePreviewRanges(pin, mapRef.current, draft.current, toEditorDocument(projection.current.document.content))), ...(localPin?.mode === 'source' && localPin.revision === props.revision ? [localPin] : [])]) })
+    if (source.current) source.current.dispatch({ effects: sourcePinnedSelectionEffect.of([...pins.flatMap(sourcePieces), ...(localPin?.mode === 'source' && localPin.revision === props.revision ? [localPin] : [])]) })
   }, [mode, props.pinnedTargets, props.revision, fallbackMap, localPin])
   useImperativeHandle(ref, () => ({
     objectPointer: acceptObjectPointer,
@@ -1112,11 +1195,23 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     publishContextualTarget(null)
     if (mode === 'layout') {
       if (!layout.current?.flush()) return
+      if (linkTarget.current) closeLink(false)
       if (deferredLayoutSource) materializeSource(true)
       const state = layout.current.view.state, anchor = editorPositionToPoint(state.doc, state.selection.anchor), head = editorPositionToPoint(state.doc, state.selection.head)
-      if (anchor && head) {
+      if (markdownFile && state.selection.empty && anchor) {
+        // A caret has no writable text range. Map the insertion edge separately
+        // so the selection used for AI edits continues to require visible text.
+        const units = mapRef.current.blocks.find(block => block.blockId === anchor.blockId)
+          ?.slots.find(slot => slot.key === slotKey(anchor.slot))?.units
+        const raw = units?.[anchor.offset - 1]?.to ?? units?.[anchor.offset]?.from
+        const position = raw === undefined ? null : visiblePosition(raw)
+        sourceSelection.current = position === null ? null : { anchor: position, head: position }
+      } else if (anchor && head) {
         const mapped = mapDocumentSelectionToSource(draft.current, mapRef.current, { kind: 'text', revision: latest.current.revision, anchor, head })
-        if (mapped.status === 'mapped' && mapped.ranges.length) { const from = mapped.ranges[0].from, to = mapped.ranges.at(-1)!.to; sourceSelection.current = state.selection.anchor <= state.selection.head ? { anchor: from, head: to } : { anchor: to, head: from } }
+        if (mapped.status === 'mapped' && mapped.ranges.length) {
+          const from = visiblePosition(mapped.ranges[0].from), to = visiblePosition(mapped.ranges.at(-1)!.to)
+          sourceSelection.current = state.selection.anchor <= state.selection.head ? { anchor: from, head: to } : { anchor: to, head: from }
+        }
       }
       focusAfterSwitch.current = true; setMode('source')
     }
@@ -1131,11 +1226,12 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     }
   }
   function locateDiagnostic(diagnostic: DocumentDiagnostic) {
-    if (sourceComposing.current || layout.current && !layout.current.flush()) return
-    const anchor = Math.min(draft.current.length, diagnostic.offset), head = Math.min(draft.current.length, Math.max(diagnostic.offset, diagnostic.endOffset))
+    if (sourceComposing.current || layout.current && !layout.current.flush()) return false
+    const anchor = visiblePosition(diagnostic.offset), head = visiblePosition(Math.max(diagnostic.offset, diagnostic.endOffset))
     sourceSelection.current = { anchor, head }; publishContextualTarget(null)
     if (source.current) { source.current.dispatch({ selection: { anchor, head }, effects: SourceView.scrollIntoView(anchor) }); source.current.focus() }
     else { focusAfterSwitch.current = true; setMode('source') }
+    return true
   }
   function style(patch: TextRunStyle | ((effective: TextRunStyle) => TextRunStyle)) {
     const editor = layout.current
@@ -1210,25 +1306,37 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     })
     return [...positions]
   }
-  function formatAsList() {
+  function formatAsList(ordered = false) {
     const editor = layout.current
     if (!editor) return
     editor.syncDomTextSelection()
     const state = editor.view.state
-    const ids = paragraphTypePositions(state, 'paragraph').map(position => state.doc.nodeAt(position)!.attrs.id as string)
-    let content = fromEditorDocument(state.doc)
+    const groups: { from: number; to: number; list: Extract<DocumentBlock, { type: 'list' }> }[] = []
     try {
-      for (const blockId of ids) content = applyDocumentBlockCommand(content, { action: 'convert', blockId, kind: 'list' })
-      if (ids.length) {
-        const selected = new Set(ids)
-        const blocks: DocumentBlock[] = []
-        for (const block of content.blocks) {
-          const previous = blocks.at(-1)
-          if (block.type === 'list' && previous?.type === 'list' && selected.has(block.id) && selected.has(previous.id)) {
-            blocks[blocks.length - 1] = { ...previous, items: [...previous.items, ...block.items] }
-          } else blocks.push(block)
+      for (const from of paragraphTypePositions(state, 'paragraph')) {
+        const node = state.doc.nodeAt(from)!
+        const block = fromEditorBlock(node)
+        const list = applyDocumentBlockCommand({ blocks: [block] }, { action: 'convert', blockId: block.id, kind: 'list' }).blocks[0]!
+        if (list.type !== 'list') continue
+        const previous = groups.at(-1)
+        if (previous?.to === from) {
+          previous.list.items.push(...list.items)
+          previous.to += node.nodeSize
+        } else groups.push({ from, to: from + node.nodeSize, list: { ...list, ordered } })
+      }
+      if (groups.length) {
+        const tr = state.tr
+        for (const { from, to, list } of groups.reverse()) tr.replaceWith(from, to, toEditorDocument({ blocks: [list] }).firstChild!)
+        if (state.selection instanceof TextSelection) {
+          // Each paragraph becomes a slot of the same size inside one new list wrapper.
+          const map = (pos: number) => {
+            const group = groups.find(({ from, to }) => from < pos && pos < to)
+            return group ? tr.mapping.map(group.from) + 1 + pos - group.from : tr.mapping.map(pos)
+          }
+          tr.setSelection(TextSelection.create(tr.doc, map(state.selection.anchor), map(state.selection.head)))
         }
-        applyDocumentContent({ ...content, blocks })
+        editor.boundary()
+        editor.view.dispatch(tr.scrollIntoView())
       }
     } catch (error) { fail((error as Error).message) }
     editor.view.focus()
@@ -1277,6 +1385,12 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     const node = selection instanceof NodeSelection ? selection.node : null
     const data = node?.type.name === 'math' || node?.type.name === 'formula' ? node.attrs.data : null
     setMathDraft({ latex: data?.latex ?? 'x^2', accessibleText: data?.accessibleText ?? '', display: documentScope && node?.type.name === 'formula', formulaId: data?.formulaId ?? crypto.randomUUID(), from: selection.from, to: selection.to,existing:Boolean(data) })
+  }
+  function closeLink(restoreFocus = true) {
+    linkTarget.current?.release()
+    linkTarget.current = null
+    setLinkDraft(null)
+    if (restoreFocus) layout.current?.view.focus()
   }
   function openLink() {
     const editor = layout.current
@@ -1382,11 +1496,12 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     { id: 'larger', label: '增大字号', run: () => style(effective => ({ fontSize: stepFontSize(effective.fontSize ?? 16, 1) })) },
     { id: 'clear', label: '清除文字格式', run: clearFormatting },
   ]
+  const paragraphTypeTools = !!((toolbarOptions || contextualTarget) && layout.current && paragraphTypePositions(layout.current.view.state, 'paragraph').length)
   const paragraphTypeControl = <select aria-label="段落类型" value={format.paragraphType} onChange={event => applyParagraphType(event.target.value)}><option value="" disabled>段落类型</option><option value="paragraph">正文</option>{[1, 2, 3, 4, 5, 6].map(level => <option key={level} value={level}>标题 {level}</option>)}</select>
   const toolbar = <div ref={toolbarRef} tabIndex={-1} className="shared-document-toolbar" onPointerDownCapture={() => layout.current?.syncDomTextSelection()} role={props.toolbarHost?.closest('[role="toolbar"]') ? undefined : 'toolbar'} aria-label={props.toolbarHost?.closest('[role="toolbar"]') ? undefined : '正文工具'}>
       {props.lightTextFormatting ? (mode === 'layout' ? <>
         {paragraphTypeControl}
-        <QuickBarButton label="列表" icon={<List size={16} />} onClick={formatAsList} />
+        <QuickBarButton label="列表" icon={<List size={16} />} onClick={() => formatAsList()} />
         <QuickBarButton label="粗体" icon={<Bold size={16} />} pressed={format.flags.bold} onClick={() => toggleStyle('bold')} />
         <QuickBarButton label="斜体" icon={<Italic size={16} />} pressed={format.flags.italic} onClick={() => toggleStyle('italic')} />
         <QuickBarButton label="删除线" icon={<Strikethrough size={16} />} pressed={format.flags.strike} onClick={() => toggleStyle('strike')} />
@@ -1417,7 +1532,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
         {!documentScope && <button type="button" aria-label="清除文字格式" title="清除文字格式" onMouseDown={event => event.preventDefault()} onClick={clearFormatting}><Eraser size={16} /></button>}
         {documentScope && paragraphTypeControl}
         {props.compactDocumentToolbar ? <QuickBarPopoverButton label="更多正文工具" icon={<MoreHorizontal size={16} />}>
-          {close => <div className="shared-document-toolbar-options">
+          {close => <div ref={setToolbarOptions} className="shared-document-toolbar-options">
             <div role="group" aria-label="文字格式">
               {formattingCommands.map(command => <button key={command.id} type="button" onMouseDown={event => event.preventDefault()} onClick={() => { command.run(); close() }}>{command.label}</button>)}
             </div>
@@ -1425,6 +1540,11 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
               <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => { openLink(); close() }}>链接</button>
               <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => { openMath(); close() }}>公式</button>
             </div>
+            {markdownFile && <div role="group" aria-label="段落列表">
+              {[true, false].map(ordered => <button key={String(ordered)} type="button"
+                disabled={!paragraphTypeTools}
+                onMouseDown={event => event.preventDefault()} onClick={() => { formatAsList(ordered); close() }}>{ordered ? '有序列表' : '无序列表'}</button>)}
+            </div>}
             <details><summary onMouseDown={event => event.preventDefault()}>文字颜色</summary><ColorSwatchPanel label="文字颜色" value={format.color} onPick={color => { if (color) style({ color }); close() }} /></details>
             <details><summary onMouseDown={event => event.preventDefault()}>高亮颜色</summary><ColorSwatchPanel label="高亮颜色" value={format.highlightColor} variant="highlight" onPick={highlightColor => { style({ highlightColor }); close() }} /></details>
           </div>}
@@ -1439,16 +1559,22 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
       {preserveButton}{discardButton}
     </div>
   const editorForms = <>
-    {linkDraft !== null && <form className="shared-document-form" aria-label="链接编辑" onSubmit={event => {
+    {linkDraft !== null && <form className="shared-document-form" aria-label="链接编辑" onKeyDown={event => {
+      if (event.key !== 'Escape' || event.nativeEvent.isComposing || event.keyCode === 229) return
+      event.preventDefault(); event.stopPropagation(); closeLink()
+    }} onSubmit={event => {
       event.preventDefault(); const editor = layout.current; if (!editor) return
       if (linkDraft && !/^(https?:|mailto:|#|\.\/|\.\.\/)/i.test(linkDraft)) { fail('请输入 https、mailto 或文档内相对链接'); return }
       editor.boundary(); const state = editor.view.state,selection=linkTarget.current?.resolve() ?? state.selection
       if (!linkDraft) editor.view.dispatch(state.tr.removeMark(selection.from, selection.to, documentEditorSchema.marks.link))
       else if (selection.empty) editor.view.dispatch(state.tr.insertText(linkDraft,selection.from,selection.to).addMark(selection.from, selection.from + linkDraft.length, documentEditorSchema.marks.link.create({ href: linkDraft })))
       else editor.view.dispatch(state.tr.addMark(selection.from, selection.to, documentEditorSchema.marks.link.create({ href: linkDraft })))
-      linkTarget.current?.release();linkTarget.current=null
-      setLinkDraft(null); editor.view.focus()
-    }}><label>链接地址<input aria-label="链接地址" value={linkDraft} onChange={event => setLinkDraft(event.target.value)} /></label><button type="submit">应用链接</button><button type="button" onClick={() => setLinkDraft(null)}>取消</button></form>}
+      closeLink()
+    }}>
+      <label>链接地址<input autoFocus aria-label="链接地址" value={linkDraft} onChange={event => setLinkDraft(event.target.value)} /></label>
+      <button type="submit">应用链接</button>
+      <button type="button" onClick={() => closeLink()}>取消</button>
+    </form>}
     {mathDraft && <div className="shared-document-form shared-document-form--formula" aria-label="公式编辑">
       <LatexFormulaAuthoringEditor id={mathDraft.formulaId} latex={mathDraft.latex} displayMode={mathDraft.display} accessibleText={mathDraft.accessibleText} autoFocus onCommit={applyMath} onCancel={() => setMathDraft(null)} />
       <label>朗读说明<input value={mathDraft.accessibleText} onChange={event => setMathDraft({ ...mathDraft, accessibleText: event.target.value })} /></label>
@@ -1468,7 +1594,6 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   const textObjectTools = selectedNode instanceof NodeSelection && (selectedNode.node.isTextblock || ['compound', 'layout_group', 'section'].includes(selectedNode.node.type.name))
   const textTools = !!(contextualTarget && mode === 'layout' && (textSelection || textObjectTools))
   const cellTextTools = !!(contextualTarget && mode === 'layout' && contextualTarget.selection?.kind === 'cells')
-  const paragraphTypeTools = !!(textTools && layout.current && paragraphTypePositions(layout.current.view.state, 'paragraph').length)
   const propertyId = contextualTarget?.selection?.kind === 'cells' ? contextualTarget.selection.tableId
     : contextualTarget?.selection?.kind === 'object' ? contextualTarget.selection.blockId : textSelection?.head.blockId
   const propertyBlock = props.target === 'file' && propertyId && layout.current ? (() => {
@@ -1484,7 +1609,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   // Component text/formula already has the full toolbar; document selections also need contextual actions.
   const quickBar = props.active !== false && documentScope && contextualTarget && !props.readOnly && !props.contextualCardSuppressed && quickBarPlace
     && <SelectionQuickBar anchor={quickBarPlace.anchor} bounds={quickBarPlace.bounds} avoid={quickBarPlace.avoid} label="选中内容快捷工具" selectionKey={selectionKey}
-      suspended={pointerGesture || dismissedGeneration === targetGeneration}>
+      suspended={pointerGesture || dismissedGeneration === targetGeneration || !!toolbarOptions || (markdownFile && (linkDraft !== null || !!mathDraft))}>
       {props.lightTextFormatting && (textTools || cellTextTools) && <>
         <QuickBarButton label="当前选区加粗" icon={<Bold size={14} />} pressed={format.flags.bold} onClick={() => toggleStyle('bold')} />
         <QuickBarButton label="当前选区斜体" icon={<Italic size={14} />} pressed={format.flags.italic} onClick={() => toggleStyle('italic')} />
@@ -1784,10 +1909,10 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
        <button type="button" onClick={() => setInsertionFallback(null)}>取消</button>
      </div>}
      {props.active !== false && blockDrop && !flowDrag.current?.preview && createPortal(<div className="document-block-drop-indicator" style={{ left: blockDrop.left, top: blockDrop.top, width: blockDrop.width }} />, window.document.body)}
-      {props.active !== false && documentScope && mode === 'layout' && !props.readOnly && handleBlock && <DocumentBlockHandle blockId={handleBlock.id} rect={handleBlock.rect} commands={activeBlockMenu(handleBlock.id)} disabledReason={previewSelection() ? '正在生成的范围暂时只读' : props.blockMoveDisabledReason?.(handleBlock.id) ?? null} onDragStart={id => { startFlowObjectDrag(id);draggingBlock.current = true; draggedBlockId.current = id; if (layout.current) draggedBlockContent.current = fromEditorDocument(layout.current.view.state.doc) }} />}
+      {props.active !== false && documentScope && mode === 'layout' && !props.readOnly && handleBlock && <DocumentBlockHandle blockId={handleBlock.id} rect={handleBlock.rect} commands={activeBlockMenu} disabledReason={previewSelection() ? '正在生成的范围暂时只读' : props.blockMoveDisabledReason?.(handleBlock.id) ?? null} onDragStart={id => { startFlowObjectDrag(id);draggingBlock.current = true; draggedBlockId.current = id; if (layout.current) draggedBlockContent.current = fromEditorDocument(layout.current.view.state.doc) }} />}
      {props.active !== false && allPreviews.length > 0 && <div className="document-generation-status" role="status">{allPreviews.length} 处正文正在生成，生成部分尚未保存。{allPreviews.map((preview, index) => <button key={preview.editId} type="button" aria-label={`停止生成第 ${index + 1} 处`} onClick={preview.cancel}>停止生成 {index + 1}</button>)}<DismissibleError message={commandError} onDismiss={() => setCommandError('')} /></div>}
     <DismissibleError message={operationError} onDismiss={() => setOperationError('')} />
-    {diagnostics.length > 0 && <ul role="alert" aria-label="源文问题">{diagnostics.map((diagnostic, index) => <li key={index}><button type="button" onMouseDown={event => event.preventDefault()} onClick={() => locateDiagnostic(diagnostic)}>第 {diagnostic.line} 行，第 {diagnostic.column} 列：{diagnostic.message}</button></li>)}</ul>}
+    {diagnostics.length > 0 && <SourceDiagnostics issues={diagnostics} onLocate={locateDiagnostic} />}
      {mode === 'layout' ? <div ref={layoutHost} /> : <div ref={sourceHost} />}
   </div>
 })

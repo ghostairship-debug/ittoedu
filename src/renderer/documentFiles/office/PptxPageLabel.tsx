@@ -41,8 +41,11 @@ export const PptxPageLabel = memo(function PptxPageLabel({ editor, id, index, re
     if (title.length >= 60) break
   }
   const label = title.trim().slice(0, 60) || '幻灯片 ' + (index + 1)
+  const { width, height } = editor.doc.meta
   return <span ref={host} className="pptx-page-label" data-hidden={hidden} title={(hidden ? '放映时隐藏 · ' : '') + label}>
     {hidden && <small>已隐藏</small>}
-    {url ? <img draggable={false} alt={label} src={url} /> : label}
+    <span className="pptx-page-label__preview" style={{ aspectRatio: width / height }}>
+      {url ? <img draggable={false} alt={label} src={url} /> : label}
+    </span>
   </span>
 })

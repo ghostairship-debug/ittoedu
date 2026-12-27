@@ -14,9 +14,18 @@ export function ReplyLink({ href, children }: { href: string; children: ReactNod
     <button type="button" aria-label="关闭提示" onClick={() => setError('')}>×</button></small>}</>
 }
 
-function replyTokens(tokens: readonly Token[]): ReactNode {
+type CodeAction = (text: string, readText?: () => Promise<string>) => ReactNode
+
+// Marked also emits a code token at an unfinished stream or page boundary.
+function completeCode(code: Tokens.Code) {
+  if (code.codeBlockStyle === 'indented') return true
+  const opening = /^ {0,3}(`{3,}|~{3,})/.exec(code.raw)?.[1]
+  return opening && /\n {0,3}(`{3,}|~{3,})\s*$/.exec(code.raw)?.[1]?.startsWith(opening)
+}
+
+function replyTokens(tokens: readonly Token[], renderCode?: (code: Tokens.Code) => ReactNode): ReactNode {
   return tokens.map((token, key) => {
-    const nested = () => replyTokens((token as Tokens.Generic).tokens ?? [])
+    const nested = () => replyTokens((token as Tokens.Generic).tokens ?? [], renderCode)
     switch (token.type) {
       case 'space': case 'def': return null
       case 'heading': return createElement(`h${(token as Tokens.Heading).depth}`, { key }, nested())
@@ -27,13 +36,20 @@ function replyTokens(tokens: readonly Token[]): ReactNode {
       case 'del': return <del key={key}>{nested()}</del>
       case 'br': return <br key={key} />
       case 'hr': return <hr key={key} />
-      case 'code': return <pre key={key}><code>{(token as Tokens.Code).text}</code></pre>
+      case 'code': {
+        const code = token as Tokens.Code
+        const action = renderCode?.(code)
+        return action ? <div className="execution-reply__code" key={key}>
+          <div className="execution-reply__code-bar"><span>{code.lang?.split(/\s+/)[0]}</span>{action}</div>
+          <pre><code>{code.text}</code></pre>
+        </div> : <pre key={key}><code>{code.text}</code></pre>
+      }
       case 'codespan': return <code key={key}>{(token as Tokens.Codespan).text}</code>
       case 'text': case 'escape': return <Fragment key={key}>{'tokens' in token && token.tokens ? nested() : decodeHTMLStrict((token as Tokens.Text).text)}</Fragment>
       case 'list': {
         const list = token as Tokens.List
         return createElement(list.ordered ? 'ol' : 'ul', { key, ...(list.ordered && list.start !== '' ? { start: list.start } : {}) },
-          list.items.map((item, index) => <li key={index}>{item.task && (item.checked ? '[x] ' : '[ ] ')}{replyTokens(item.tokens)}</li>))
+          list.items.map((item, index) => <li key={index}>{item.task && (item.checked ? '[x] ' : '[ ] ')}{replyTokens(item.tokens, renderCode)}</li>))
       }
       case 'table': {
         const table = token as Tokens.Table
@@ -56,7 +72,25 @@ function replyTokens(tokens: readonly Token[]): ReactNode {
 }
 
 /** Ordinary replies are read-only presentation; they do not enter the document import contract. */
-export const ExecutionReplyContent = memo(function ExecutionReplyContent({ text }: { text: string }) {
+export const ExecutionReplyContent = memo(function ExecutionReplyContent({ text, codeAction, readMore }: {
+  text: string; codeAction?: CodeAction; readMore?(): Promise<string>
+}) {
   const tokens = useMemo(() => marked.lexer(text, { gfm: true }), [text])
-  return <div className="execution-timeline__content execution-reply">{replyTokens(tokens)}</div>
+  let ordinal = 0
+  function action(code: Tokens.Code) {
+    const index = ordinal++
+    if (!readMore) return completeCode(code) && code.text ? codeAction?.(code.text) : null
+    return codeAction?.(code.text, async () => {
+      const full = await readMore()
+      // A page can end mid-line. Resolve the same block in the full reply only on click.
+      const blocks: Tokens.Code[] = []
+      marked.walkTokens(marked.lexer(full, { gfm: true }), token => {
+        if (token.type === 'code') blocks.push(token as Tokens.Code)
+      })
+      const block = blocks[index]
+      if (!full.startsWith(text) || !block?.text || !completeCode(block)) throw new Error('代码块尚未完整读取。')
+      return block.text
+    })
+  }
+  return <div className="execution-timeline__content execution-reply">{replyTokens(tokens, codeAction && action)}</div>
 })

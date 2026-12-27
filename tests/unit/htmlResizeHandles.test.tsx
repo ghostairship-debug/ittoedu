@@ -37,6 +37,29 @@ it('commits held arrows once in document pixels and restores the source with one
   } finally { restore() }
 })
 
+it('follows the reflowed text box during resize without writing its parent displacement into the source', async () => {
+  const { view, posted, session, current, restore } = await selection()
+  try {
+    const right = view.getByRole('button', { name: '缩放 HTML 对象 e' })
+    const outline = view.getByLabelText('HTML 对象选框')
+    const top = parseFloat(outline.style.top)
+    Object.defineProperty(right, 'setPointerCapture', { value: vi.fn() })
+    posted.mockImplementation((...args: unknown[]) => {
+      if ((args[0] as { type: string }).type !== 'html-preview.authoring-preview') return
+      const port = (args[2] as MessagePort[] | undefined)?.[0]
+      port?.postMessage({ frame: { ...report.geometry.frame, width: 120 }, parentToInstance: [2, 0, 0, 2, 0, -12] })
+    })
+    fireEvent.pointerDown(right, { pointerId: 1, button: 0, clientX: 320, clientY: 110 })
+    fireEvent.pointerMove(right, { pointerId: 1, clientX: 360, clientY: 110 })
+    await waitFor(() => expect(parseFloat(outline.style.top)).toBeLessThan(top))
+    expect(session.read().undoDepth).toBe(0)
+    fireEvent.pointerUp(right, { pointerId: 1, button: 0, clientX: 380, clientY: 110 })
+    await waitFor(() => expect(session.read().undoDepth).toBe(1))
+    expect(current()).toContain('width: 130px')
+    expect(current()).not.toContain('translate:')
+  } finally { restore() }
+})
+
 it('turns a selected field twice around its own center, preserving peers and native HTML', async () => {
   const { view, current, session, restore } = await selection()
   try {

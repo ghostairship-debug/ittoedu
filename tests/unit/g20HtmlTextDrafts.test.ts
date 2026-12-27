@@ -11,6 +11,43 @@ function target(source: string, text: string, handle = 'text'): HtmlSelectedTarg
     valueSpan: { start, end: start + text.length }, attributeName: null, expectedRaw: text } } }
 }
 
+it('keeps the same snapshot when finishing unchanged input, but refreshes its issue and source position', () => {
+  const source = '<p>old</p>', selected = target(source, 'old')
+  const drafts = new HtmlTextDrafts()
+  drafts.change(selected, source, 'new')
+  const snapshot = drafts.read()
+  let notifications = 0
+  const unsubscribe = drafts.subscribe(() => { notifications++ })
+  drafts.change(selected, source, 'new')
+  expect(drafts.read()).toBe(snapshot)
+  expect(notifications).toBe(0)
+  unsubscribe()
+
+  drafts.reconcile('<p>external</p>')
+  expect(drafts.read()[0].issue).toBeTruthy()
+  drafts.change(selected, source, 'new')
+  expect(drafts.read()[0].issue).toBeUndefined()
+  const shifted = '<h1>Title</h1>' + source
+  drafts.change(target(shifted, 'old'), shifted, 'new')
+  expect(drafts.read()).toMatchObject([{ source: shifted, from: shifted.indexOf('old'), value: 'new' }])
+})
+
+it('refreshes a live text target even when the caption and author key are unchanged', () => {
+  const source = '<p class="caption">old</p>'
+  const selected = target(source, 'old')
+  if (selected.resolved.status !== 'editable') throw new Error('Expected an editable target')
+  const authoring = { authorKey: 'title', record: { kind: 'text' as const, overrides: {},
+    binding: { kind: 'dom' as const, path: [{ tag: 'p', index: 0 }], textIndex: 0, baseline: 'old' } } }
+  const live = { tag: 'p', selector: '.caption', text: 'old', index: 0, display: 'block', movable: true,
+    rotatable: true, translate: 'none', rotate: 'none', scale: 'none' }
+  const hit: HtmlSelectedTarget = { report: { ...selected.report, authoring, live },
+    resolved: { ...selected.resolved, locator: { ...selected.resolved.locator, valueSpan: null, authoring, liveText: 'source' } } }
+  const drafts = new HtmlTextDrafts()
+  drafts.change(hit, source, 'new')
+  drafts.change({ ...hit, report: { ...hit.report, live: { ...live, selector: 'p.caption' } } }, source, 'new')
+  expect(drafts.read()[0].live?.selector).toBe('p.caption')
+})
+
 it('recovers drafts by source range after frame handles change and prepares all drafts with HTML escaping', () => {
   const source = '<p>first</p>\r\n<p>second</p>'
   const drafts = new HtmlTextDrafts()

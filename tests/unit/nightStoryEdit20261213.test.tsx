@@ -21,19 +21,71 @@ const trim = async (end: string) => {
   await act(async () => { fireEvent.blur(field) })
 }
 
-async function openVideo() {
+async function openShot(source: 'image' | 'video' = 'video') {
   const project = emptyStory()
-  const shot: StoryShot = { id: crypto.randomUUID(), asset: crypto.randomUUID(), name: '课堂.webm', mime: 'video/webm',
-    duration: 4, start: 0, end: 4, caption: '', fit: 'contain', muted: false }
+  const still = source === 'image'
+  const shot: StoryShot = { id: crypto.randomUUID(), asset: crypto.randomUUID(), start: 0, caption: '', fit: 'contain', muted: false,
+    name: still ? '湖岸.png' : '课堂.webm', mime: still ? 'image/png' : 'video/webm',
+    duration: still ? null : 4, end: still ? .7 : 4 }
   project.story.shots.push(shot)
-  project.media.set(shot.asset, new Blob(['video'], { type: shot.mime }))
+  project.media.set(shot.asset, new Blob([source], { type: shot.mime }))
   vi.mocked(readStoryDraft).mockResolvedValueOnce({ ...project, revision: null })
   render(<StudioStoryboard workspaceId="lesson" onInsert={() => {}} />)
   await screen.findByLabelText('镜头字幕')
 }
 
+it('discards an unfinished still duration on Escape before moving to the caption', async () => {
+  await openShot('image')
+  const field = screen.getByLabelText('停留时长（秒）')
+  field.focus()
+  fireEvent.change(field, { target: { value: '7' } })
+  fireEvent.keyDown(field, { key: 'Escape' })
+  await act(async () => { screen.getByLabelText('镜头字幕').focus() })
+  expect(saveStoryDraft).not.toHaveBeenCalled()
+  expect(field).toHaveValue(.7)
+  expect(screen.getByLabelText('撤销分镜编辑')).toBeDisabled()
+})
+
+it('undoes a shot fit change from the selector without reverting the caption', async () => {
+  await openShot('image')
+  const caption = screen.getByLabelText('镜头字幕')
+  const fit = screen.getByRole('combobox', { name: '画面适配' })
+  caption.focus()
+  await act(async () => { fireEvent.change(caption, { target: { value: '候鸟飞回湖岸' } }) })
+  expect(fireEvent.keyDown(caption, { key: 'z', ctrlKey: true })).toBe(true)
+  fit.focus()
+  expect(fireEvent.keyDown(fit, { key: 'ArrowDown' })).toBe(true)
+  await act(async () => { fireEvent.change(fit, { target: { value: 'cover' } }) })
+  expect(fireEvent.keyDown(fit, { key: 'z', ctrlKey: true, isComposing: true })).toBe(true)
+  expect(fireEvent.keyDown(fit, { key: 'Delete' })).toBe(true)
+  const saved = () => vi.mocked(saveStoryDraft).mock.lastCall![2].story.shots[0]
+  await act(async () => { expect(fireEvent.keyDown(fit, { key: 'z', ctrlKey: true })).toBe(false) })
+  expect(saved()).toMatchObject({ caption: '候鸟飞回湖岸', fit: 'contain' })
+  await act(async () => { expect(fireEvent.keyDown(fit, { key: 'y', ctrlKey: true })).toBe(false) })
+  expect(saved()).toMatchObject({ caption: '候鸟飞回湖岸', fit: 'cover' })
+})
+
+it('leaves composition keys to the input method and applies timing on Enter and blur', async () => {
+  await openShot()
+  const field = screen.getByLabelText('出点（秒）')
+  field.focus()
+  fireEvent.change(field, { target: { value: '3.5' } })
+  fireEvent.keyDown(field, { key: 'Escape', isComposing: true })
+  fireEvent.keyDown(field, { key: 'Enter', keyCode: 229 })
+  expect(field).toHaveFocus()
+  expect(field).toHaveValue(3.5)
+  expect(saveStoryDraft).not.toHaveBeenCalled()
+  await act(async () => { fireEvent.keyDown(field, { key: 'Enter' }) })
+  expect(vi.mocked(saveStoryDraft).mock.lastCall![2].story.shots[0].end).toBe(3.5)
+  field.focus()
+  fireEvent.change(field, { target: { value: '3.1' } })
+  await act(async () => { screen.getByLabelText('镜头字幕').focus() })
+  expect(saveStoryDraft).toHaveBeenCalledTimes(2)
+  expect(vi.mocked(saveStoryDraft).mock.lastCall![2].story.shots[0].end).toBe(3.1)
+})
+
 it('keeps the playhead and subtitle redo when a split and reordered clip is dropped back on itself', async () => {
-  await openVideo()
+  await openShot()
   seek('1')
   await click(screen.getByText('分割'))
   seek('2')
@@ -56,7 +108,7 @@ it('keeps the playhead and subtitle redo when a split and reordered clip is drop
 })
 
 it('keeps a trim available for redo when restore is pressed on an already full clip', async () => {
-  await openVideo()
+  await openShot()
   await trim('3')
   await click(screen.getByLabelText('撤销分镜编辑'))
   await click(screen.getByText('恢复全片'))

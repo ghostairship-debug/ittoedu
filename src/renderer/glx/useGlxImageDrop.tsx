@@ -112,6 +112,8 @@ export function useGlxImageDrop(props: Props) {
     const glx = window.desktopAPI.glx!
     const scope = { documentId: snapshot.documentId, epoch: snapshot.epoch, baseRevision: snapshot.revision }
     const at = point ?? anchor.current ?? placement(root.current, page)
+    // A picker insertion has a preferred position. Drops and pastes supply an exact point.
+    const autoPlace = picker && !point && !blockId
     const blocks = project.canvas.blocks
     let result: DocumentSnapshot | undefined
     let added: string | undefined
@@ -121,8 +123,9 @@ export function useGlxImageDrop(props: Props) {
       // Reusing a shared file creates a new placement, not a second byte store.
       if (!blockId && !blocks.some(item => item.path === path && !item.shared)) {
         const size = await readImageDimensions(file.bytes, file.mimeType)
-        const { x, y, width, height } = suggestedImageFrame(page, size, at)
-        const z = blocksForPage(project, page.id).reduce((max, item) => Math.max(max, item.frame.z), 0) + 1
+        const onPage = blocksForPage(project, page.id)
+        const { x, y, width, height } = suggestedImageFrame(page, size, at, autoPlace ? onPage : undefined)
+        const z = onPage.reduce((max, item) => Math.max(max, item.frame.z), 0) + 1
         added = crypto.randomUUID()
         const operations: ProjectEditInput['operations'] = [{ op: 'block.place',
           block: { id: added, path, pageId: page.id, shared: true, frame: { x, y, w: width, h: height, z } } }]
@@ -140,7 +143,7 @@ export function useGlxImageDrop(props: Props) {
           || live.current.pageId !== page.id) throw new Error('原稿已改变，保留了当前图片编辑，请核对后再继续。')
       } else check()
       result = await track(glx({ type: 'image', ...scope, pageId: page.id, change: input,
-        ...(blockId ? { blockId, replaceShared } : { point: at, stateId }) }))
+        ...(blockId ? { blockId, replaceShared } : { point: at, stateId, autoPlace }) }))
       if (!blockId) added = modelToProjectData(result.model).canvas.blocks.find(item =>
         item.pageId === page.id && !blocks.some(old => old.id === item.id))?.id
     }

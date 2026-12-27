@@ -1,7 +1,7 @@
 import { memo } from 'react'
-import { saveFact } from '../../core/tools/modelToolResult'
+import { saveFact, savedFilePath } from '../../core/tools/modelToolResult'
 import { isHtmlActionTool, type ViewCheckReceipt } from '../../core/tools/ViewActionTools'
-import type { ExecutionRunRecord } from '../../shared/workbench/execution'
+import type { ExecutionRunRecord, ExecutionToolRecord } from '../../shared/workbench/execution'
 import type { ActionReceiptFacts, PreviewDelta } from '../../shared/workbench/toolPorts'
 import type { ToolResult } from '../../shared/workbench/tools'
 import { isViewObservationTool } from '../../shared/workbench/viewObservation'
@@ -12,6 +12,24 @@ function observation(result?: ToolResult) {
   if (result?.kind === 'read' || result?.kind === 'error')
     return result.data as { actionReceipt?: ActionReceiptFacts; check?: ViewCheckReceipt
       identity?: Pick<PreviewDelta, 'documentId' | 'epoch' | 'revision' | 'bindingVersion'> } | undefined
+}
+
+// A new page can be written before it has a document session. Its writer
+// records the verified preview identity once the saved source is opened.
+function writtenPreview(run: ExecutionRunRecord, preview: PreviewDelta) {
+  for (const tool of run.tools) {
+    if (tool.state !== 'returned' || tool.call.name !== 'file.write' || tool.result?.kind !== 'read') continue
+    const path = savedFilePath(tool)
+    if (!path) continue
+    const { effectiveDraft } = tool.result.data as {
+      effectiveDraft?: { callId: string; path: string; status: string; identity?: ExecutionToolRecord['hostExpectedDocument'] }
+    }
+    const id = effectiveDraft?.identity
+    if (!id || effectiveDraft?.status !== 'verified' || effectiveDraft.callId !== tool.callId || effectiveDraft.path !== path
+      || id.documentId !== preview.documentId || id.epoch !== preview.epoch || id.revision !== preview.revision) continue
+    const file = path.replace(/\\/g, '/'), root = run.input.workspaceRoot?.replace(/\\/g, '/').replace(/\/+$/, '')
+    return root && file.startsWith(root + '/') ? file.slice(root.length + 1) : file.split('/').pop()
+  }
 }
 
 // The next action can return without any late DOM event. Its receipt then
@@ -60,18 +78,20 @@ export const ExecutionPreviewFacts = memo(function ExecutionPreviewFacts({ run }
     const fact = tool.state === 'returned' && saveFact(tool.call.name, tool.result)
     return fact && fact.documentId === last.documentId && fact.epoch === last.epoch && fact.savedRevision === last.revision
   })
+  const written = writtenPreview(run, last)
   const action = latestAction(run, last)
   const operation = action ? action.receipt?.operationId : last.operationId
   const error = recent.findLast(item => item.kind === 'error' && item.operationId === operation)
   const change = recent.findLast(item => item.kind === 'change' && item.operationId === operation)
   const time = (at: number) => new Date(at).toLocaleTimeString('zh-CN', { hour12: false })
-  const name = ({ documentId }: PreviewDelta) => run.documentPaths?.[documentId]?.split(/[\\/]/).pop()
+  const name = ({ documentId, sessionId }: PreviewDelta) => sessionId === last.sessionId && written
+    || run.documentPaths?.[documentId]?.split(/[\\/]/).pop()
     || tabs?.find(item => item.kind === 'document' && item.documentId === documentId)?.name || '预览'
   return <section aria-label="预览记录" className="execution-timeline__card execution-timeline__preview">
     <div className="execution-timeline__preview-heading"><strong>{name(last)} · 版本 {last.revision}</strong>
       {last.viewport && <span>{last.viewport.width} × {last.viewport.height}</span>}
       <span>{last.kind === 'closed' ? '观察截至' : action?.at !== undefined ? '收到回执' : '最近观察'} {time(action?.at ?? last.at)}</span></div>
-    <div>{saved ? '此版已保存' : '此版保存未确认'}{tab?.dirty && ' · 当前稿有未保存的修改'} · {action?.target &&
+    <div>{written ? '预览时已保存' : saved ? '此版已保存' : '此版保存未确认'}{tab?.dirty && ' · 当前稿有未保存的修改'} · {action?.target &&
       <>“<span className="execution-timeline__preview-target" title={action.target}>{action.target}</span>”</>}{actionLabel(action?.receipt)}</div>
     {error && <DismissibleError key={error.sessionId + ':' + error.at} message={'预览异常 · ' + error.text} dismissLabel="关闭预览异常" />}
     {change && <div className="execution-timeline__preview-change">观察到的变化 · {change.text}</div>}

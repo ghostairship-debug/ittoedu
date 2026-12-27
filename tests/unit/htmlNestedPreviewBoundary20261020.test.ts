@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { WebFrameMain } from 'electron'
-import { isAllowedEditorPreviewFrameUrl, isAllowedHtmlPreviewChildFrameUrl, registerHtmlPreviewFrameEntry } from '../../src/main/security'
+import { isAllowedEditorPreviewFrameUrl, isAllowedHtmlPreviewChildFrameUrl, isAllowedHtmlPreviewFrameUrl, registerHtmlPreviewFrameEntry } from '../../src/main/security'
 import { htmlPreviewFileUrl } from '../../src/main/workbench/htmlPreview/htmlPreviewProtocol'
 
 it('loads a nested HTML resource only through its active owner lease', () => {
@@ -17,6 +17,26 @@ it('loads a nested HTML resource only through its active owner lease', () => {
     expect(isAllowedHtmlPreviewChildFrameUrl('file:///C:/other.html', 71, frame)).toBe(false)
   } finally { unregister() }
   expect(isAllowedHtmlPreviewChildFrameUrl(htmlPreviewFileUrl(token, 'lesson.html'), 71, frame)).toBe(false)
+})
+
+it('loads a site-root HTML child like its relative sibling without granting a new preview entry', () => {
+  const entry = htmlPreviewFileUrl('a'.repeat(64), 'index.html')
+  const frame = { parent: { url: entry, parent: null } } as unknown as WebFrameMain
+  const north = new URL('/cards/north/count.html', entry).href
+  const south = new URL('./cards/south/count.html', entry).href
+  const unregister = registerHtmlPreviewFrameEntry(entry, 71)
+  try {
+    expect(isAllowedHtmlPreviewChildFrameUrl(south, 71, frame)).toBe(true)
+    expect(isAllowedHtmlPreviewChildFrameUrl(north, 71, frame)).toBe(true)
+    expect(isAllowedHtmlPreviewChildFrameUrl(north + '?day=1#count', 71, frame)).toBe(true)
+    expect(isAllowedHtmlPreviewFrameUrl(north, 71)).toBe(false)
+    expect(isAllowedHtmlPreviewChildFrameUrl(north, 72, frame)).toBe(false)
+    expect(isAllowedHtmlPreviewChildFrameUrl(north, 71)).toBe(false)
+    const other = htmlPreviewFileUrl('b'.repeat(64), 'index.html')
+    expect(isAllowedHtmlPreviewChildFrameUrl(new URL('/cards/north/count.html', other).href, 71, frame)).toBe(false)
+    expect(isAllowedHtmlPreviewChildFrameUrl(new URL('/label.js', entry).href, 71, frame)).toBe(false)
+  } finally { unregister() }
+  expect(isAllowedHtmlPreviewChildFrameUrl(north, 71, frame)).toBe(false)
 })
 
 it('loads an opaque Blob descendant only while its actual ancestor lease belongs to the consuming window', () => {

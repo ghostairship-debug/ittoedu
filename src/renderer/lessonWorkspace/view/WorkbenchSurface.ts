@@ -22,6 +22,7 @@ export interface WorkbenchSurface {
   studioReference: RefObject<(() => string) | null>
   composerRef?: RefObject<HTMLTextAreaElement | null>
   openSearch?(): void
+  recentProjectsRef?: RefObject<(() => void) | null>
   fileSearch?: RefObject<((query?: string) => void) | null>
   studioEdit?: RefObject<((instruction: string) => void) | null>
   timeline?: TimelineBinding

@@ -208,7 +208,7 @@ async function moveAndAlign(page: Page, { dashboard, price }: TicketLayout) {
 
 async function duplicateBooks(page: Page, { book }: TicketLayout) {
   const panel = page.getByLabel('画布检查器')
-  await panel.getByTitle(book, { exact: true }).click()
+  await panel.getByRole('button').and(panel.getByTitle(book, { exact: true })).click()
   const selected = page.locator('.glx-surface-block[data-selected=true]')
   for (const [label, x] of [['共享引用', '36'], ['新增独立副本', '310']]) {
     await panel.getByRole('button', { name: label, exact: true }).click()

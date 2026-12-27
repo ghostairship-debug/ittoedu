@@ -265,7 +265,7 @@ export function useGlxClipboard(props: Props) {
     : error ? '未粘贴。' + error + ' 来源「' + title + '」'
       : '待剪切 ' + source.blockIds.length + ' 项，粘贴成功后才会移走。'
   return createPortal(el('div', { className: 'glx-surface-floating', role: error ? 'alert' : 'status',
-    style: { left: '50%', top: 8, zIndex: 5, maxWidth: 'calc(100% - 12px)' } },
+    style: { left: 'calc(var(--glx-controls-width) / 2)', top: 8, zIndex: 5, maxWidth: 'calc(var(--glx-controls-width) - 12px)' } },
   el('div', { style: { padding: '0 6px', overflowWrap: 'anywhere' } }, message),
   locate && el('button', { type: 'button', disabled: removing, onClick: () => onLocate!(source.pageId, source.blockIds) }, '定位原件'),
   el('button', { type: 'button', disabled: removing, onClick: dismiss }, ticket.transferred ? '保留原件' : source.cut ? '取消剪切' : '关闭'),

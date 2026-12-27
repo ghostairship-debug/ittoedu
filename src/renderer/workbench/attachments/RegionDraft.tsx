@@ -92,7 +92,10 @@ export const RegionDraft = forwardRef<RegionDraftHandle, RegionDraftProps>(funct
   // A saved reference can be restored by switching conversations without a capture event.
   const ids = slots.map(slot => slot.id + ':' + slot.number).join('|')
   useLayoutEffect(() => {
-    if (bar.current) bar.current.scrollLeft = bar.current.scrollWidth
+    const el = bar.current
+    if (!el) return
+    el.scrollLeft = el.scrollWidth
+    el.scrollTop = el.scrollHeight
   }, [slots.at(-1)?.id])
   useLayoutEffect(() => { if (active) model.notify() }, [active, disabled, ids])
   useLayoutEffect(() => { props.onBusyChange?.(pending) }, [pending, props.onBusyChange])
@@ -114,6 +117,11 @@ export const RegionDraft = forwardRef<RegionDraftHandle, RegionDraftProps>(funct
     input.focus({ preventScroll: true })
     input.setSelectionRange(offset, offset + mark.length)
   }
+  const remove = (id?: string, token?: string) => {
+    model.remove(id); model.close()
+    if (token && text.includes(token)) locate(token)
+    else props.onFocusInput?.()
+  }
   const peers = canReceiveImage && !disabled ? model.peers : []
   const update = canCapture && canReceiveImage ? (id: string) => tool.current?.open(id) : undefined
   return <>
@@ -132,34 +140,38 @@ export const RegionDraft = forwardRef<RegionDraftHandle, RegionDraftProps>(funct
         }}>{other.props.label} · {regionNumber(item.number)} {item.ref?.region.pageName || (item.pending ? '收图中' : '选区')}</button>))}
       </details>}
     </div>
-    {(slots.length > 0 || missing.length > 0 || notice) && <div ref={bar} className="region-draft__bar" aria-label="本条画面选区">
+    {(slots.length > 0 || missing.length > 0 || notice) && <div className="region-draft__bar" aria-label="本条画面选区">
+      {!!slots.length && <div ref={bar} className="region-draft__pictures">
       {slots.map(({ id, number, ref: value, pinned, pending: loading }) => {
         const r = value?.region
         const token = regionNumber(number)
         const page = r?.pageName || (r?.page !== undefined ? '第' + (r.page + 1) + '页' : r?.file)
         const hit = r?.candidates.find(candidate => candidate.role === 'hit')
         const label = [page, hit?.text || (hit && candidateSummary(hit))].filter(Boolean).join(' · ') || '画面选区'
-        return <div key={id} className="region-draft__chip" data-pinned={pinned}>
+        const referenceOnly = value && stale(value)
+        const source = token + ' ' + label + (referenceOnly ? ' · 仅作画面参考' : '')
+        const pinLabel = (pinned ? '取消固定 ' : '固定引用 ') + token
+        return <div key={id} className="region-draft__chip" role="group" aria-label={'选区 ' + source} data-pinned={pinned}>
           <button type="button" title={'插入编号 ' + token} disabled={disabled} onClick={() => props.onInsert(token)}>{token}</button>
-          <button type="button" className="region-draft__thumb" title={'回看 ' + token + ' ' + label} disabled={!value}
+          <button type="button" className="region-draft__thumb" title={'回看 ' + source} disabled={!value}
             onClick={() => setPreview(id)}>
             {value && !loading && <Image key={value.attachmentId} value={value} />}
             <span>{loading ? '正在生成截图…' : label}</span>
           </button>
-          {value && stale(value) && <small>仅作画面参考</small>}
-          <button type="button" title={pinned ? '取消固定' : '固定引用'} aria-label={(pinned ? '取消固定 ' : '固定引用 ') + token}
+          {referenceOnly && <small>仅作画面参考</small>}
+          <button type="button" title={pinLabel} aria-label={pinLabel}
             aria-pressed={pinned} disabled={disabled} onClick={() => model.pin(id, !pinned)}>{pinned ? <Pin size={14} /> : <PinOff size={14} />}</button>
-          {update && <button type="button" disabled={disabled || loading} title="更新截图" aria-label={'更新截图 ' + token} onClick={() => update(id)}><RefreshCw size={13} /></button>}
-          <button type="button" disabled={disabled} aria-label={'移除选区 ' + token} title="移除选区" onClick={() => {
-            model.remove(id); model.close()
-            if (text.includes(token)) locate(token)
-          }}><X size={14} /></button>
+          {update && <button type="button" disabled={disabled || loading} title={'更新截图 ' + token} aria-label={'更新截图 ' + token} onClick={() => update(id)}><RefreshCw size={13} /></button>}
+          <button type="button" disabled={disabled} aria-label={'移除选区 ' + token} title={'移除选区 ' + token} onClick={() => remove(id, token)}><X size={14} /></button>
         </div>
       })}
-      {!!slots.length && <button type="button" disabled={disabled} onClick={() => { model.remove(); model.close() }}>清空选区</button>}
-      {missing.map(mark => <button key={mark} type="button" className="region-draft__missing" title="在输入中找到缺少的编号"
-        onClick={() => locate(mark)}>{mark} 缺少选区</button>)}
+      </div>}
+      {!!slots.length && <button type="button" className="region-draft__clear" disabled={disabled} onClick={() => remove()}>清空选区</button>}
       {notice && <span>{notice}</span>}
+      {!!missing.length && <div className="region-draft__missing-list">
+        {missing.map(mark => <button key={mark} type="button" className="region-draft__missing" title="在输入中找到缺少的编号"
+          onClick={() => locate(mark)}>{mark} 缺少选区</button>)}
+      </div>}
     </div>}
     {!!slots.length && !canReceiveImage && <DismissibleError className="region-draft__warning"
       message="当前助手不能接收截图。请切换助手，或移除截图后发送。"/>}

@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createRef, useState } from 'react'
 import { EditorView as SourceView } from '@codemirror/view'
 import { parseDocumentMarkdown } from '../../src/shared/document/markdown'
-import { editMarkdownSource } from '../../src/shared/document/markdownSourceEdit'
+import { editMarkdownSource, prepareMarkdownEdit } from '../../src/shared/document/markdownSourceEdit'
 import { SharedDocumentEditor, type SharedDocumentEditorHandle } from '../../src/renderer/document/SharedDocumentEditor'
 import * as sessions from '../../src/renderer/document/editorSession'
 
@@ -62,7 +62,11 @@ it('writes an edited raw fragment into source and lets its repaired syntax becom
   const before = parse(mixed), after = structuredClone(before.document), raw = after.content.blocks[2]
   if (raw.type !== 'code') throw new Error('fixture')
   raw.code = '修好的正文😀。\n\n第二段。'
-  const output = editMarkdownSource(mixed, before.document, after, before.sourceMap, options())
+  const edit = prepareMarkdownEdit(mixed, before.document, after, before.sourceMap, { ...options(), previous: before })
+  const output = edit.source
+  expect(edit.matches).toBeFalsy()
+  expect(edit.parsed?.document.content.blocks.map(block => block.type)).toEqual(['heading', 'paragraph', 'paragraph', 'paragraph', 'code', 'paragraph'])
+  expect(edit.parsed?.sourceMap.blocks.at(-1)?.blockId).toBe(before.sourceMap.blocks.at(-1)?.blockId)
   expect(output).toBe(mixed.replace('<div>Keep RAW</div>', '修好的正文😀。\r\n\r\n第二段。'))
   const repaired = parse(output)
   expect(repaired.document.content.blocks.map(block => block.type)).toEqual(['heading', 'paragraph', 'paragraph', 'paragraph', 'code', 'paragraph'])
@@ -103,6 +107,28 @@ function replaceBodyText(editor: ReturnType<typeof sessions.createLayoutEditor>,
   if (from < 0) throw new Error(`Missing editor text: ${text}`)
   act(() => editor.view.dispatch(editor.view.state.tr.insertText(replacement, from, from + text.length)))
 }
+
+it('keeps repeated source issues compact and locates the last block without changing the CRLF manuscript', async () => {
+  const blocks = ['测量', '比较', '分享'].map(label => '<div>教师提示 · ' + label + '</div>')
+  const source = ['# 观察课', ...blocks].join('\r\n\r\n') + '\r\n'
+  const ui = renderEditor(source)
+  const toggle = screen.getByRole('button', { name: '展开 3 处源文问题' })
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  expect(screen.queryByRole('button', { name: /第 7 行，第 1 列/ })).toBeNull()
+  fireEvent.click(toggle)
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  fireEvent.click(screen.getByRole('button', { name: '收起 3 处源文问题' }))
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(toggle)
+  fireEvent.click(screen.getByRole('button', { name: /第 7 行，第 1 列/ }))
+  const cm = SourceView.findFromDOM(ui.container.querySelector('.cm-content')!)!
+  const { from, to } = cm.state.selection.main
+  expect(cm.state.sliceDoc(from, to).trim()).toBe(blocks[2])
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  const current = await ui.handle.current!.drainSource()
+  expect(current.source).toBe(source)
+  expect(current.diagnostics).toHaveLength(3)
+})
 
 it('switches between body and source with diagnostics, selects the full issue range and repairs a raw block in body', async () => {
   const source = '# Good heading\n\nBefore normal.\n\n<div>Keep RAW</div>\n\nAfter normal.\n'

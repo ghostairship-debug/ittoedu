@@ -150,6 +150,14 @@ describe('readHtmlRawText', () => {
     const missing = '<style>a{}'
     expect(readHtmlRawText(missing, 7, 'style').close).toBeNull()
   })
+
+  it('starts in the requested script and skips other closing tags in its text', () => {
+    const body = 'const snippet = "<span>图片</span></scripture>"'
+    const source = '<script></script><script>' + body + '</ScRiPt\t>'
+    const raw = readHtmlRawText(source, source.indexOf(body), 'script')
+    expect(slice(source, raw.body)).toBe(body)
+    expect(slice(source, raw.close!)).toBe('</ScRiPt\t>')
+  })
 })
 
 describe('decodeHtmlEntities', () => {

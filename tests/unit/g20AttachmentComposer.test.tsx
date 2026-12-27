@@ -8,6 +8,7 @@ import { useState } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AttachmentComposer, type AttachmentActions } from '../../src/renderer/workbench/attachments/AttachmentComposer'
+import { attachmentDraftChange } from '../../src/renderer/workbench/attachments/attachmentDraftChange'
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
 import { WorkspaceFiles } from '../../src/main/workbench/WorkspaceFiles'
 import { WorkspaceFilesDesktopService } from '../../src/main/workbench/workspaceFilesDesktopService'
@@ -55,6 +56,71 @@ it('keeps screenshot bytes path-free, deduplicates mixed HTML paste, and leaves 
   expect(fireEvent.paste(screen.getByLabelText('正文'), { clipboardData: { files: [image], items: [], getData: () => '' } })).toBe(true)
   expect(f.api.clipboardFiles).not.toHaveBeenCalled(); expect(refs).toHaveLength(1)
 })
+it('clears only recovered HTML paste warnings after successful replacement images', async () => {
+  const { api } = await fixture()
+  const receive = api.receive
+  api.receive = async input => {
+    if (input.name === 'unreadable.png') throw new Error('这张图片没有读取成功')
+    return receive(input)
+  }
+  render(<Harness api={api} changed={() => {}} />)
+  const input = screen.getByLabelText('聊天')
+  const png = await sharp({ create: { width: 1, height: 1, channels: 4, background: '#11aa66' } }).png().toBuffer()
+  const image = (name: string) => new File([png], name, { type: 'image/png' })
+  const broken = '<img src="data:image/png;base64,???">'
+  fireEvent.paste(input, { clipboardData: { files: [], items: [], getData: (type: string) => type === 'text/html'
+    ? broken + broken + '<img src="data:image/png;base64,' + png.toString('base64') + '">' : '' } })
+  await screen.findByLabelText('移除附件 粘贴图片1.png')
+  fireEvent.drop(input, { dataTransfer: { files: [new File(['笔记'], '笔记.txt'), image('unreadable.png')], getData: () => '' } })
+  await screen.findByLabelText('移除附件 笔记.txt')
+  await screen.findByText('这张图片没有读取成功')
+  expect(screen.getByText(/2 张图片数据无效/)).toBeVisible()
+  fireEvent.paste(input, { clipboardData: { files: [image('更正1.png')], getData: () => '' } })
+  await screen.findByLabelText('移除附件 更正1.png')
+  expect(screen.getByText(/1 张图片数据无效/)).toBeVisible()
+  fireEvent.drop(input, { dataTransfer: { files: [image('更正2.png')], getData: () => '' } })
+  await screen.findByLabelText('移除附件 更正2.png')
+  expect(screen.queryByText(/图片数据无效/)).toBeNull()
+  expect(screen.getByText('这张图片没有读取成功')).toBeVisible()
+})
+
+it('starts each text preview at the top when switching between same-name snapshots', async () => {
+  const { api, store } = await fixture()
+  const refs = await Promise.all(['甲组', '乙组'].map(async group => {
+    const snapshot = await store.receiveBytes({ name: '记录.txt', bytes: strToU8(group + '\n' + '观察记录\n'.repeat(100)), source: { kind: 'paste' } })
+    return { attachmentId: snapshot.id, representationId: 'original-text', role: 'reference' as const }
+  }))
+  render(<AttachmentComposer api={api} value={refs} onChange={() => {}} />)
+  await waitFor(() => expect(screen.getAllByText('记录.txt')).toHaveLength(2))
+  const triggers = screen.getAllByText('记录.txt').map(label => label.closest('summary')!)
+  for (const [index, group] of ['甲组', '乙组'].entries()) {
+    fireEvent.click(triggers[index])
+    fireEvent.click(within(triggers[index].closest('details')!).getByRole('button', { name: '预览材料内容' }))
+    const text = await screen.findByText(new RegExp('^' + group), { selector: 'pre' })
+    if (index === 0) text.scrollTop = 450
+    else expect(text.scrollTop).toBe(0)
+  }
+})
+
+it('closes only the removed snapshot preview when attachments share a name', async () => {
+  const { api } = await fixture()
+  render(<Harness api={api} changed={() => {}} />)
+  const input = screen.getByLabelText('聊天')
+  const drop = (text: string) => fireEvent.drop(input, { dataTransfer: { files: [new File([text], '同名.txt')], getData: () => '' } })
+  const remove = () => screen.getAllByRole('button', { name: '移除附件 同名.txt' })
+  drop('甲稿')
+  await screen.findByLabelText('移除附件 同名.txt')
+  drop('乙稿')
+  await waitFor(() => expect(remove()).toHaveLength(2))
+  fireEvent.click(remove()[0].closest('summary')!)
+  fireEvent.click(screen.getAllByRole('button', { name: '预览材料内容' })[0])
+  await screen.findByText('甲稿')
+  fireEvent.click(remove()[1])
+  expect(screen.getByText('甲稿')).toBeVisible()
+  fireEvent.click(remove()[0])
+  expect(screen.queryByRole('dialog', { name: '附件预览：同名.txt' })).toBeNull()
+})
+
 it('commits the summary before its UTF-8 page and leaves no standalone retry on failure or cancellation', async () => {
   const { api, store } = await fixture()
   const source = '<!doctype html>\r\n<p>试算图表</p>\n'
@@ -155,6 +221,47 @@ it('uses the same distinct names for repeated trial summaries and pages in the d
   expect(pages).toEqual(summaries)
 })
 
+it.each([
+  ['same file', false, false, 1],
+  ['same name in another folder', true, false, 2],
+  ['new content at the same path', false, true, 2],
+] as const)('retries only a missing local attachment after a corrected selection (%s)', async (_, anotherFolder, changed, count) => {
+  const { api, store, root } = await fixture()
+  const file = path.join(root, '数量.csv'), other = path.join(root, '另一组', '数量.csv')
+  await fs.mkdir(path.dirname(other))
+  await fs.writeFile(file, new Uint8Array([0, 1, 2]))
+  let selected = file
+  const grants = new Map<string, string>()
+  api.select = async () => {
+    const authorizationId = randomUUID()
+    grants.set(authorizationId, selected)
+    return [{ name: '数量.csv', authorizationId }]
+  }
+  api.receiveGranted = ({ authorizationId }) => store.receiveAuthorizedFile({ path: grants.get(authorizationId)!, authorizationId })
+  api.release = async ids => { ids.forEach(id => grants.delete(id)) }
+  let references: InputAttachmentReference[] = []
+  render(<Harness api={api} changed={next => { references = next }} />)
+  const choose = () => fireEvent.click(screen.getByRole('button', { name: '添加附件' }))
+  choose()
+  const retry = await screen.findByRole('button', { name: '重试' })
+  const job = screen.getByLabelText('附件准备：数量.csv')
+  expect(job).toHaveTextContent('修正原文件后点“重试”')
+  fireEvent.click(within(job).getByRole('button', { name: '关闭提示' }))
+  expect(within(job).queryByRole('alert')).toBeNull()
+  await fs.writeFile(file, '白鹭,3')
+  if (anotherFolder) { await fs.writeFile(other, '白鹭,3'); selected = other }
+  choose()
+  await waitFor(() => expect(references).toHaveLength(1))
+  const first = references[0]!.attachmentId
+  expect(job).toHaveTextContent('此前添加失败')
+  if (changed) await fs.writeFile(file, '白鹭,5')
+  fireEvent.click(retry)
+  await waitFor(() => expect(screen.queryByRole('button', { name: '重试' })).toBeNull())
+  await waitFor(() => expect(grants.size).toBe(0))
+  expect(references).toHaveLength(count)
+  expect(references[0]!.attachmentId).toBe(first)
+})
+
 it('preserves successful same-name snapshots across a retry and cancelled late result, and references real workspace files through the same intake', async () => {
   const f = await fixture(); let refs: InputAttachmentReference[] = [], failed = false, release!: () => void
   const original = f.api.receive
@@ -184,7 +291,7 @@ it('preserves successful same-name snapshots across a retry and cancelled late r
   const snapshot = await f.store.readSnapshot(refs[3].attachmentId); expect(snapshot.source.kind).toBe('workspace')
   expect(refs[3]).toMatchObject({ role: 'reference', representationId: 'original-text' })
   expect(refs[3]?.delivery).toBeUndefined()
-  const control = screen.getAllByLabelText('直接发送所选表示到本轮')[3] as HTMLInputElement
+  const control = screen.getAllByLabelText('本轮直接发送所选内容')[3] as HTMLInputElement
   expect(control.checked).toBe(true)
   fireEvent.click(control)
   expect(refs[3]?.delivery).toBe('source')
@@ -195,6 +302,27 @@ it('preserves successful same-name snapshots across a retry and cancelled late r
   fireEvent.drop(screen.getByLabelText('聊天'), { dataTransfer: { files: [], getData: () => JSON.stringify({ workspaceId: root.workspaceId, ids: [entry.entryId] }) } })
   await waitFor(() => expect(refs).toHaveLength(5))
   expect((await f.store.readSnapshot(refs[4].attachmentId)).digest).not.toBe(snapshot.digest)
+})
+
+it('distinguishes same-name workspace references and the target before opening or removing them', async () => {
+  const { root, store, api } = await fixture()
+  const refs = await Promise.all(['', '甲/原稿', '乙/原稿'].map(async (directory, index) => {
+    const file = path.join(root, directory, '同名.txt')
+    await fs.mkdir(path.dirname(file), { recursive: true })
+    await fs.writeFile(file, '材料' + index)
+    const snapshot = await store.receiveAuthorizedFile({ path: file, kind: 'workspace', authorizationId: randomUUID() })
+    const role = index === 2 ? 'target' as const : 'reference' as const
+    return { attachmentId: snapshot.id, representationId: 'original-text', role }
+  }))
+  const change = vi.fn()
+  render(<AttachmentComposer api={api} workspaceDirectory={root} value={refs} onChange={change} />)
+  await waitFor(() => expect(screen.getAllByText('同名.txt')).toHaveLength(3))
+  const summary = (folder: string) => screen.getByText(folder).closest('summary')!
+  expect(summary('工作空间根目录')).toBeVisible()
+  expect(summary('乙 / 原稿')).toHaveTextContent('待处理附件')
+  expect(summary('甲 / 原稿')).not.toHaveTextContent('待处理附件')
+  fireEvent.click(screen.getByRole('button', { name: /移除附件 同名.txt.*甲/ }))
+  expect(change).toHaveBeenCalledWith([refs[0], refs[2]], refs)
 })
 
 function twoSlides() {
@@ -231,7 +359,7 @@ it('keeps page reselection after actual Office extraction and preserves the curr
   await waitFor(() => expect(refs[0]?.attachmentId).not.toBe(originalId))
   expect(screen.getByLabelText('two.pptx页范围')).toHaveValue('1-1')
   fireEvent.change(screen.getByLabelText('two.pptx用途'), { target: { value: 'target' } })
-  fireEvent.click(screen.getByLabelText('直接发送所选表示到本轮'))
+  fireEvent.click(screen.getByLabelText('本轮直接发送所选内容'))
   fireEvent.change(screen.getByLabelText('two.pptx页范围'), { target: { value: '2-2' } })
   fireEvent.click(screen.getByRole('button', { name: '重新提取' }))
   await waitFor(async () => expect((await f.store.readSnapshot(refs[0]!.attachmentId)).coverage?.selectedPages).toEqual({ from: 2, to: 2 }))
@@ -250,6 +378,17 @@ it('keeps page reselection after actual Office extraction and preserves the curr
   expect(f.api.cancel).toHaveBeenCalled()
 })
 
+it('replaces extracted pages once in the current order while keeping concurrent edits and removals', () => {
+  const file = () => ({ attachmentId: randomUUID(), representationId: 'original-text' })
+  const first = file(), middle = file(), last = file(), added = file()
+  const oldPage = { ...file(), representationId: 'page-1' }, oldImage = { ...oldPage, representationId: 'image-1' }
+  const page = { ...file(), representationId: 'page-2' }, image = { ...page, representationId: 'image-2' }
+  const previous = [first, middle, oldPage, oldImage, last], next = [first, middle, page, image, last]
+  const edited = { ...middle, role: 'target' as const }
+  expect(attachmentDraftChange([edited, oldPage, oldImage, last, added], previous, next)).toEqual([edited, page, image, last, added])
+  expect(attachmentDraftChange([edited, last, added], previous, next)).toEqual([edited, last, added])
+})
+
 it('applies the PDF image mode before and after extraction without losing a blank selection source', async () => {
   const inputs: { images?: 'auto' | 'all'; pages?: { from: number; to: number } }[] = []
   const f = await fixture({ extract: async input => {
@@ -262,11 +401,15 @@ it('applies the PDF image mode before and after extraction without losing a blan
   render(<Harness api={f.api} changed={value => { refs = value }} />)
   fireEvent.drop(screen.getByLabelText('聊天'), { dataTransfer: { files: [new File(['%PDF-1.7'], 'notes.pdf')], getData: () => '' } })
   await waitFor(() => expect(refs).toHaveLength(1))
+  fireEvent.drop(screen.getByLabelText('聊天'), { dataTransfer: { files: [new File(['补充说明'], 'extra.txt')], getData: () => '' } })
+  await waitFor(() => expect(refs).toHaveLength(2))
+  const extra = refs[1]
   fireEvent.click(screen.getByText('notes.pdf').closest('summary')!)
   fireEvent.change(screen.getByLabelText('notes.pdf页范围'), { target: { value: '1-1' } })
   fireEvent.change(screen.getByLabelText('notes.pdf图片提取方式'), { target: { value: 'all' } })
   fireEvent.click(screen.getByRole('button', { name: '提取内容' }))
   await waitFor(() => expect(screen.getByRole('button', { name: '重新提取' })).not.toBeDisabled())
+  expect(refs.at(-1)).toEqual(extra)
   expect(inputs[0]).toMatchObject({ images: 'all', pages: { from: 1, to: 1 } })
   expect(screen.getByLabelText('notes.pdf图片提取方式')).toHaveValue('all')
   fireEvent.change(screen.getByLabelText('notes.pdf图片提取方式'), { target: { value: 'auto' } })
@@ -274,6 +417,7 @@ it('applies the PDF image mode before and after extraction without losing a blan
   fireEvent.click(screen.getByRole('button', { name: '重新提取' }))
   await waitFor(() => expect(inputs[1]).toMatchObject({ images: 'auto', pages: { from: 2, to: 2 } }))
   await waitFor(() => expect(screen.getByRole('button', { name: '重新提取' })).not.toBeDisabled())
+  expect(refs.at(-1)).toEqual(extra)
   const prior = [...refs]
   fireEvent.change(screen.getByLabelText('notes.pdf页范围'), { target: { value: '3-3' } })
   fireEvent.click(screen.getByRole('button', { name: '重新提取' }))
@@ -292,7 +436,7 @@ it('previews a local video as a source without offering page extraction or inlin
   expect(refs[0]).toMatchObject({ representationId: 'original-file', delivery: 'source' })
   fireEvent.click(screen.getByText('校运会.webm'))
   expect(screen.queryByText('提取内容')).toBeNull()
-  expect(screen.queryByText('直接发送所选表示到本轮')).toBeNull()
+  expect(screen.queryByText('本轮直接发送所选内容')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '预览材料内容' }))
   const player = await screen.findByLabelText('校运会.webm')
   expect(player.tagName).toBe('VIDEO')

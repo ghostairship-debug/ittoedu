@@ -72,3 +72,11 @@
 .workspace-recovery-panel :is([role=alert],.recovery-discard) { color: var(--danger); }
 .workspace-recovery-panel .recovery-discard:hover:not(:disabled) { background: var(--danger-soft); border-color: var(--danger); }
 .workspace-recovery-panel button:disabled { opacity: .5; cursor: default; }
+.workspace-recovery-confirm .modal-backdrop { z-index: 1101; }
+.workspace-recovery-confirm ul {
+  margin: 0 18px 16px;
+  padding: 0 0 0 20px;
+  max-height: 32dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}

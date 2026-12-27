@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
 import path from 'node:path'
 import { readUtf8File } from '../readUtf8File'
+import type { ChangeReviewEntry } from '../../../shared/workbench/executionReview'
 import { getGlxKey, getGlxRunKey, GlxLockedError, glxOwnerForPath, glxOwnerForRun, isGlxDocument, parseGlxJson, protectGlxJson, rememberGlxRun } from '../../../core/glx/auxiliary'
 import { createGlxKey, GLX_SEAL_OVERHEAD, sealGlx, unlockGlxAppKey, unsealGlx, type GlxHeader } from '../../../core/glx/crypto'
 
@@ -94,7 +95,7 @@ export interface ChangeReviewCapture {
     | { kind: 'binary'; version: string; mode: number; blob: ReviewBlob }
     | { kind: 'document'; documentId: string; epoch: string; revision: number }
     | { kind: 'unavailable'; reason: string }
-  after?: { version: string; identity?: string; mode?: number; documentId?: string; epoch?: string; revision?: number }
+  after?: { version: string; identity?: string; mode?: number; documentId?: string; epoch?: string; revision?: number; sealedPreview?: string }
 }
 
 /** One durable preparation per tool call. A crash after a write leaves an unverified capture, never a rollback grant. */
@@ -181,7 +182,25 @@ export class ChangeReviewStore {
     return value
   }
 
-  async save(value: ChangeReviewCapture): Promise<void> {
+  /** This is historical display data only. Keep it with the original encrypted snapshot. */
+  preview(value: ChangeReviewCapture): ChangeReviewEntry['preview'] {
+    const blob = value.before.kind === 'file' && value.before.blob
+    if (!blob || !blob.wrappedKey || !value.after?.sealedPreview) return
+    try {
+      const bytes = unsealGlx(unlockGlxAppKey(blob.wrappedKey).dek, `review-preview:${blob.id}:${value.after.version}`,
+        Buffer.from(value.after.sealedPreview, 'base64'))
+      return JSON.parse(bytes.toString('utf8'))
+    } catch { return undefined }
+  }
+
+  async save(value: ChangeReviewCapture, preview?: ChangeReviewEntry['preview']): Promise<void> {
+    const blob = value.before.kind === 'file' && value.before.blob
+    if (preview && value.after && blob && blob.wrappedKey) {
+      try {
+        value.after.sealedPreview = sealGlx(unlockGlxAppKey(blob.wrappedKey).dek, `review-preview:${blob.id}:${value.after.version}`,
+          Buffer.from(JSON.stringify(preview))).toString('base64')
+      } catch { /* Missing display data must not invalidate the original receipt. */ }
+    }
     const filename = this.filename(value.runId, value.callId)
     const captured = 'blob' in value.before ? value.before.blob?.glxDocumentId : undefined
     const owners = [this.documentId, value.before.kind === 'document' ? value.before.documentId : undefined,

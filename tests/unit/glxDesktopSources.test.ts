@@ -23,6 +23,15 @@ async function openProject() {
   return { ...h, change }
 }
 
+it('distinguishes a missing project from an existing file with an invalid GLX header', async () => {
+  const h = await openProject()
+  const path = join(h.root, '湖岸观察.glx')
+  const open = () => operateGlx(h.host, {} as BrowserWindow, { type: 'open', path })
+  await expect(open()).rejects.toMatchObject({ message: expect.stringContaining('原位置找不到'), suggestion: expect.stringContaining('打开文件') })
+  await writeFile(path, '损坏的工程')
+  await expect(open()).rejects.toThrow('不是可识别的 GLX')
+})
+
 it('honors the desktop choice to insert independent sections as one page', async () => {
   const h = await openProject()
   const input = join(h.root, '笔记.html')

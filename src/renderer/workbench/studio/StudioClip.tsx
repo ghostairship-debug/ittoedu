@@ -8,14 +8,36 @@ import { alignVtt, loadCurrentClip, saveCurrentClip, trimClip } from './storyboa
 type Draft = Omit<Parameters<typeof saveCurrentClip>[1], 'revision'> & { edits: Record<number, string> }
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
-export function ClipRange({ start, end, update, preview }: {
-  start: number; end?: number; update(start: number, end?: number): void; preview(): void
+function ClipPoint({ label, value, placeholder, change, cancel }: {
+  label: string; value?: number; placeholder: string; change(value?: number): void; cancel(): void
+}) {
+  const [editing, setEditing] = useState<'empty' | 'number'>()
+  // Keep the field clear while replacing a time. The parent still owns the
+  // effective range for immediate preview and saving from the keyboard.
+  return <label>{label}<input type="number" min={0} step="0.001" placeholder={placeholder}
+    value={editing === 'empty' ? '' : value ?? ''}
+    onChange={event => {
+      const text = event.currentTarget.value
+      setEditing(text === '' ? 'empty' : 'number')
+      change(text === '' ? undefined : Number(text))
+    }}
+    onBlur={() => setEditing(undefined)}
+    onKeyDown={event => {
+      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+      if (event.key === 'Enter') event.currentTarget.blur()
+      if (event.key !== 'Escape' || !editing) return
+      event.preventDefault(); event.stopPropagation()
+      setEditing(undefined)
+      cancel()
+    }}/></label>
+}
+
+export function ClipRange({ start, end, update, preview, cancel }: {
+  start: number; end?: number; update(start: number, end?: number): void; preview(): void; cancel(): void
 }) {
   return <div className="studio-row">
-    <label>入点（秒）<input type="number" min={0} step="0.001" value={start}
-      onChange={event => update(Number(event.target.value), end)}/></label>
-    <label>出点（秒）<input type="number" min={0} step="0.001" value={end ?? ''} placeholder="原片结尾"
-      onChange={event => update(start, event.target.value === '' ? undefined : Number(event.target.value))}/></label>
+    <ClipPoint label="入点（秒）" value={start} placeholder="原片开头" cancel={cancel} change={value => update(value ?? 0, end)}/>
+    <ClipPoint label="出点（秒）" value={end} placeholder="原片结尾" cancel={cancel} change={value => update(start, value)}/>
     <button type="button" onClick={preview}>预览片段</button>
   </div>
 }
@@ -168,8 +190,13 @@ export function StudioClip({ workspaceId, close, open = true, onInsert, reopen }
           setCaption={(i, text) => edit({ ...draft, edits: { ...draft.edits, [i]: text } })}
           apply={patch => edit({ ...draft, trimStart: patch.start ?? draft.trimStart, trimEnd: patch.end ?? draft.trimEnd,
             captions: track && { ...track, offsetSeconds: patch.offset ?? offset } })}/>
-        <ClipRange start={draft.trimStart} end={draft.trimEnd}
-          update={(trimStart, end) => { setSelected(undefined); edit({ ...draft, trimStart, trimEnd: end ?? draft.duration }, 'range') }}
+        <ClipRange start={draft.trimStart} end={draft.trimEnd} cancel={() => history.cancelField('range')}
+          update={(trimStart, end) => {
+            const trimEnd = end ?? draft.duration
+            if (trimStart === draft.trimStart && trimEnd === draft.trimEnd) return
+            setSelected(undefined)
+            edit({ ...draft, trimStart, trimEnd }, 'range')
+          }}
           preview={() => void run(async () => {
             trimClip(draft)
             const video = player.current!

@@ -11,6 +11,39 @@ function expectInsideCanvas(position: ReturnType<typeof placeQuickBar>, size = b
   expect(position.top + size.height).toBeLessThanOrEqual(canvas.bottom)
 }
 
+it('places the bar beside actual text and clears an adjacent line within its height', () => {
+  const current = { left: 360, top: 141, width: 150, height: 17 }
+  const next = { left: 360, top: 164, width: 255, height: 17 }
+  const anchor = { ...current, width: 820, textRows: [current, next] }
+  const position = placeQuickBar(anchor, canvas, bar)
+  expect(position).toEqual({ left: 623, top: 132.5, placement: 'beside' })
+  expectInsideCanvas(position)
+})
+
+it('uses space beside a Word heading when only its top padding has scrolled out of view', () => {
+  const bounds = { left: 409, top: 170, right: 1278, bottom: 753 }
+  const heading = { left: 537, top: 175, width: 223, height: 29 }
+  const firstLine = { left: 537, top: 224, width: 588, height: 21 }
+  const anchor = { left: 531, top: 152, width: 614, height: 59, textRows: [heading, firstLine] }
+  const position = placeQuickBar(anchor, bounds, { width: 235, height: 34 })
+  expect(position).toEqual({ left: 768, top: 178, placement: 'beside' })
+})
+
+it('does not use the next paragraph as a side anchor after the heading itself scrolls away', () => {
+  const heading = { left: 360, top: 90, width: 190, height: 29 }
+  const next = { left: 360, top: 140, width: 130, height: 20 }
+  const anchor = { left: 354, top: 67, width: 614, height: 59, textRows: [heading, next] }
+  expect(placeQuickBar(anchor, canvas, bar).placement).toBe('below')
+})
+
+it('keeps the vertical fallback when there is no room at the end of a text line', () => {
+  const text = { left: 320, top: 132, width: 682, height: 20 }
+  const anchor = { ...text, width: 75, textRows: [text] }
+  const position = placeQuickBar(anchor, canvas, bar)
+  expect(position).toEqual({ left: 320, top: 160, placement: 'below' })
+  expectInsideCanvas(position)
+})
+
 it('M21 puts the quick bar above the selection, left-aligned, like the text editing toolbar', () => {
   const anchor = { left: 500, top: 400, width: 200, height: 100 }
   const position = placeQuickBar(anchor, canvas, bar)

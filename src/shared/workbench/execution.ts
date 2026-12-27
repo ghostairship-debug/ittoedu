@@ -8,6 +8,8 @@ import type { ConversationHome, ExecutionAdvancementMode } from './conversations
 import type { EditTarget } from './editSession'
 import type { SavedCourseIdentity } from './documentSave'
 import type { SpeechSelectionSnapshot } from './speechSettings'
+import type { ExecutionSelectionSnapshot } from './executionSettings'
+import type { FrozenSearchSelection } from './searchSettings'
 import type { TaskCapabilitySelection } from './taskCapabilities'
 import type { FrozenReviewIdentity } from './toolPorts'
 
@@ -35,6 +37,12 @@ export interface ExecutionContentOutput {
   visibleContext?: string
 }
 
+/** Main resolves both available and unavailable routes when accepting a submission. */
+export interface FrozenToolSelections {
+  search: FrozenSearchSelection
+  images: Record<'imageGenerate' | 'imageEdit', ExecutionSelectionSnapshot | null>
+}
+
 /** Main freezes this from the user's action; model output never supplies authority. */
 export interface ExecutionStart extends TaskCapabilitySelection {
   /** Initial disclosure chosen by the native worker host, independent of grants. */
@@ -60,6 +68,7 @@ export interface ExecutionStart extends TaskCapabilitySelection {
   nativeConcurrencyLimit?: number
   /** Explicit speech route frozen when Main accepted this task, independent of text/image roles. */
   speechSelection?: SpeechSelectionSnapshot
+  toolSelections?: FrozenToolSelections
   /** Optional visual fallback fixed when this task was accepted. */
   visionSelection?: ModelSelection
   /** Optional user-selected no-tool compression route; absent uses the frozen main model. */

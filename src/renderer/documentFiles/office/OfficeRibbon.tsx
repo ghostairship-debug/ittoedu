@@ -22,20 +22,30 @@ export function RibbonRow({ children }: { children: ReactNode }) {
   return <div className="office-ribbon__row">{children}</div>
 }
 
-export function RibbonFileActions({ name, busy, dirty, onSave, onSaveAs, autoSave, onAutoSaveChange,
-  undoDisabled, redoDisabled, onUndo, onRedo }: {
-  name: string; busy: boolean; dirty: boolean; onSave(): void; onSaveAs?(): void
+type SaveActions = { busy: boolean; dirty: boolean; retrySaveAs?: boolean; onSave(): void; onSaveAs?(): void }
+
+export function RibbonSaveActions({ busy, dirty, retrySaveAs, onSave, onSaveAs }: SaveActions) {
+  if (retrySaveAs && onSaveAs) return <span className="file-save-pair">
+    <button type="button" title="重新选择另存位置（Ctrl+S）" disabled={busy} onClick={onSaveAs}>重试另存</button>
+    <button type="button" disabled={busy || !dirty} onClick={onSave}>保存原件</button>
+  </span>
+  return <span className="file-save-pair">
+    <RibbonButton label="保存" icon={Save} title="保存（Ctrl+S）" onClick={onSave} disabled={busy || !dirty} />
+    {onSaveAs && <RibbonButton label="另存为" icon={SaveAll} onClick={onSaveAs} disabled={busy} />}
+  </span>
+}
+
+export function RibbonFileActions({ name, busy, dirty, onSave, onSaveAs, retrySaveAs, autoSave, onAutoSaveChange,
+  undoDisabled, redoDisabled, onUndo, onRedo }: SaveActions & {
+  name: string
   autoSave?: boolean; onAutoSaveChange?(enabled: boolean): void
   undoDisabled: boolean; redoDisabled: boolean; onUndo(): void; onRedo(): void
 }) {
   return <>
     <span role="status" title={name} className="office-leaf-status">{busy ? '正在处理…' : dirty ? '有未保存修改' : '已保存'}</span>
     {onAutoSaveChange && <label className="office-autosave-toggle"><input type="checkbox" role="switch" checked={autoSave ?? false}
-      onChange={event => onAutoSaveChange(event.target.checked)} />自动保存</label>}
-    <span className="file-save-pair">
-      <RibbonButton label="保存" icon={Save} title="保存（Ctrl+S）" onClick={onSave} disabled={busy || !dirty} />
-      {onSaveAs && <RibbonButton label="另存为" icon={SaveAll} onClick={onSaveAs} disabled={busy} />}
-    </span>
+      onChange={event => onAutoSaveChange(event.target.checked)} />{autoSave && retrySaveAs ? '自动保存已暂停' : '自动保存'}</label>}
+    <RibbonSaveActions busy={busy} dirty={dirty} retrySaveAs={retrySaveAs} onSave={onSave} onSaveAs={onSaveAs} />
     <RibbonButton label="撤销" icon={Undo2} title="撤销（Ctrl+Z）" disabled={undoDisabled} onClick={onUndo} />
     <RibbonButton label="重做" icon={Redo2} title="重做（Ctrl+Y）" disabled={redoDisabled} onClick={onRedo} />
   </>

@@ -63,6 +63,9 @@ import type { ExecutionDelegationChildIdentity, ExecutionDelegationChildView } f
 import { emptyExecutionProjection, HTML_DRAFT_COMMIT_ITEM_ID } from '../../../shared/workbench/executionEvents'
 import { taskTargetDeclaration } from '../../../shared/workbench/taskTargetContext'
 import { freezeSpeechSelection } from '../speechSelection'
+import { freezeImageSelections } from '../images/frozenImageRoles'
+import { freezeSearchSelection } from '../network/SearchRouter'
+import { defaultSearchSettings } from '../../../shared/workbench/searchSettings'
 
 export interface ExecutionDesktopServiceOptions {
   subscribePreview?: import('./ExecutionEngine').ExecutionEngineOptions['subscribePreview']
@@ -937,15 +940,17 @@ export class ExecutionDesktopService {
       throw error
     })
     let selection = await select('conversation')
-    const speechSelection = input.directOutput ? undefined : freezeSpeechSelection(await this.options.settings.read())
+    const settings = await this.options.settings.read()
+    const speechSelection = input.directOutput ? undefined : freezeSpeechSelection(settings)
     const nativeConcurrencyLimit = selection.nativeConcurrencyLimit
-    if (input.disclosedSettings && !matchesDisclosedSelection(input.disclosedSettings, selection)) throw executionInputError('disclosed-settings-changed')
+    if (input.disclosedSettings && (settings.profile.revision !== input.disclosedSettings.profileRevision
+      || !matchesDisclosedSelection(input.disclosedSettings, selection))) throw executionInputError('disclosed-settings-changed')
     let selectionReason = '使用接受提交时配置的会话角色'
     if (explicitImages && needsVisionRole(selection.connection.capabilities.vision)) {
       // A separately configured vision role remains the explicit override. Without it,
       // an unknown capability stays on the selected conversation model; the provider
       // can then report its real support instead of forcing another role to be set up.
-      if ((await this.options.settings.read()).profile.roles.vision) {
+      if (settings.profile.roles.vision) {
         selection = await select('vision')
         if (input.disclosedSettings && !matchesDisclosedSelection(input.disclosedSettings, selection)) throw executionInputError('disclosed-settings-changed')
         selectionReason = '当前输入含图片，使用接受提交时配置的视觉角色'
@@ -954,23 +959,36 @@ export class ExecutionDesktopService {
       }
       if (selection.connection.capabilities.vision === 'unsupported') throw executionInputError('vision-unsupported')
     }
-    let visionSelection: ModelSelection | undefined
+    let visionSelection: Awaited<ReturnType<typeof select>> | undefined
     let visionUnavailableReason: string | undefined
     if (!input.directOutput) {
       if (selection.role === 'vision') visionSelection = selection
-      else if ((await this.options.settings.read()).profile.roles.vision) {
+      else if (settings.profile.roles.vision) {
         try { visionSelection = await select('vision') }
         catch (error) { visionUnavailableReason = error instanceof Error ? error.message : '视觉模型连接不可用' }
+        if (visionSelection && input.disclosedSettings && !matchesDisclosedSelection(input.disclosedSettings, visionSelection))
+          throw executionInputError('disclosed-settings-changed')
       } else visionUnavailableReason = '任务接受时未配置视觉模型角色'
     }
     let compressionSelection: ModelSelection | undefined, compressionUnavailableReason: string | undefined
-    if (!input.directOutput && (await this.options.settings.read()).profile.roles.compression) {
+    if (!input.directOutput && settings.profile.roles.compression) {
       try {
         compressionSelection = await this.options.settings.snapshot('compression')
       } catch (error) { compressionUnavailableReason = error instanceof Error ? error.message : '压缩模型连接不可用' }
       if (compressionSelection && input.disclosedSettings
         && !matchesDisclosedSelection(input.disclosedSettings, compressionSelection as Awaited<ReturnType<ExecutionSettingsStore['snapshot']>>))
         throw executionInputError('disclosed-settings-changed')
+    }
+    // Resolve paid tool routes now. A later composer change must neither
+    // invalidate a queued turn nor redirect it to a different account.
+    const toolSelections: ExecutionStart['toolSelections'] = input.directOutput ? {
+      search: { settings: { ...defaultSearchSettings(), mode: 'off' }, profileRevision: settings.profile.revision, openai: null, deepseek: null },
+      images: { imageGenerate: null, imageEdit: null },
+    } : {
+      search: freezeSearchSelection(settings, selection),
+      images: await freezeImageSelections(role => settings.profile.roles[role]
+        ? this.options.settings.snapshot(role) : Promise.resolve(null), input.disclosedSettings)
+        .catch(error => { throw executionInputError('disclosed-settings-changed', error) }),
     }
     const now = Date.now(), attachmentIds = [...new Set(attachments.map(reference => reference.attachmentId))]
     const officeDraftBases = this.officeDraftBases(input.fileContext)
@@ -991,7 +1009,7 @@ export class ExecutionDesktopService {
         ...(input.orchestration ? { orchestration: input.orchestration, originalInstruction: input.text } : {}),
         ...(input.directOutput ? { directOutput: input.directOutput } : {}),
         ...studio,
-        nativeConcurrencyLimit, speechSelection,
+        nativeConcurrencyLimit, speechSelection, toolSelections,
         ...(compressionSelection ? { compressionSelection } : {}), ...(compressionUnavailableReason ? { compressionUnavailableReason } : {}),
         ...(contentOutput ? { contentOutput: structuredClone(contentOutput) } : {}),
         ...(input.materials ? { materials: structuredClone(input.materials) } : {}),
@@ -1675,7 +1693,11 @@ export class ExecutionDesktopService {
           const record = await this.submissions.read(input.submissionId)
           return record && record.workspaceId === input.workspaceId && record.conversationId === input.conversationId ? await this.publicSubmission(record) : null
         }
-        case 'submissions': return await Promise.all((await this.submissions.list()).filter(record => record.workspaceId === input.workspaceId && record.conversationId === input.conversationId).map(record => this.publicSubmission(record)))
+        // A queued start can fail without a new run. The list read triggered by
+        // run.end must observe afterRunEnd's result, just like the conversation.
+        case 'submissions': return await this.serial(input.conversationId, async () => Promise.all((await this.submissions.list())
+          .filter(record => record.workspaceId === input.workspaceId && record.conversationId === input.conversationId)
+          .map(record => this.publicSubmission(record))))
         case 'run-queued': return await this.serial(input.conversationId, async () => {
           await this.awaitRecoveryAndRebind()
           const record = await this.submissions.read(input.submissionId)

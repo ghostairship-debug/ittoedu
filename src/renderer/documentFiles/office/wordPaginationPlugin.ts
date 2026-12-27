@@ -53,13 +53,15 @@ function measure(view: EditorView, request: ReturnType<WordPaginationOptions['re
   })
   if (reason) return empty(request.version, reason, waiting ? 'waiting' : 'continuous')
   const existingSpaces = new Map(wordPaginationKey.getState(view.state)?.decorations.find().map(value => [value.from, Number(value.spec.wordPageSpace)] as const) ?? [])
-  let top = 0, after = 0
+  // Check one gap against the previous rendered edge. Summing fractional CSS
+  // margins and page spacers from the first paragraph accumulates rounding
+  // until adding the page spacers itself makes an otherwise valid layout fail.
+  let bottom = 0, after = 0
   for (let index = 0; index < blocks.length; index++) {
     const block = blocks[index], height = existingSpaces.get(block.from)
-    if (height !== undefined) { top += after + height; after = 0 }
-    top += Math.max(after, block.before)
-    if (Math.abs(tops[index] - top) > 1) return empty(request.version, '当前正文间距无法稳定落在页内，继续连续编辑；可使用版式预览。')
-    top += block.height; after = block.after
+    const gap = height === undefined ? Math.max(after, block.before) : after + height + block.before
+    if (Math.abs(tops[index] - bottom - gap) > 1) return empty(request.version, '当前正文间距无法稳定落在页内，继续连续编辑；可使用版式预览。')
+    bottom = tops[index] + block.height; after = block.after
   }
   return planWordPages(blocks, geometry, request.version)
 }
@@ -71,6 +73,18 @@ function gapDecorations(document: ProseMirrorNode, layout: WordPaginationLayout)
     element.dataset.wordPageSpace = String(space.page + 1); element.style.height = `${space.height}px`
     return element
   }, { key: `page:${space.page}:${space.height.toFixed(4)}`, wordPageSpace: space.height, side: -1, ignoreSelection: true, stopEvent: () => true })))
+}
+
+export function preserveWordCaretPosition(view: EditorView, change: () => void) {
+  const viewport = view.dom.closest<HTMLElement>('.office-leaf-scroll')
+  let anchor: number | undefined
+  if (viewport && view.hasFocus()) {
+    try { anchor = view.coordsAtPos(view.state.selection.head).top } catch { /* The DOM may be hidden. */ }
+  }
+  change()
+  if (anchor !== undefined && viewport) {
+    try { viewport.scrollTop += view.coordsAtPos(view.state.selection.head).top - anchor } catch { /* Selection remains owned by PM. */ }
+  }
 }
 
 /** Page gaps are view decorations. Every transaction this plugin sends has no
@@ -113,13 +127,7 @@ export function wordPagination(options: WordPaginationOptions) {
         if (source !== view.state.doc || latest.version !== request.version || latest.enabled !== request.enabled || latest.inspection !== request.inspection || latest.suspended || view.composing || composing || pointerDown) { schedule(); return }
         const previous = wordPaginationKey.getState(view.state)
         if (JSON.stringify(previous?.layout) === JSON.stringify(layout)) { publish(); return }
-        const viewport = view.dom.closest<HTMLElement>('.office-leaf-scroll')
-        let anchor: number | undefined
-        if (viewport && view.hasFocus()) { try { anchor = view.coordsAtPos(view.state.selection.head).top } catch { /* An unfocused/hidden DOM needs no scroll correction. */ } }
-        view.dispatch(view.state.tr.setMeta(wordPaginationKey, { document: source, layout }).setMeta('addToHistory', false))
-        if (anchor !== undefined && viewport && source === view.state.doc) {
-          try { viewport.scrollTop += view.coordsAtPos(view.state.selection.head).top - anchor } catch { /* Selection remains owned by PM. */ }
-        }
+        preserveWordCaretPosition(view, () => view.dispatch(view.state.tr.setMeta(wordPaginationKey, { document: source, layout }).setMeta('addToHistory', false)))
         publish()
       }
       function schedule() { if (!destroyed && frame === undefined) frame = win.requestAnimationFrame(run) }

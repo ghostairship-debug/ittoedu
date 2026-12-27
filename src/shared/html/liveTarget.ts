@@ -290,5 +290,5 @@ export function liveTarget(el: Element, node?: Node | null, readRecord = typeof 
     ...(workbookCell && { workbookCell }),
     translate: style.translate || 'none', rotate: style.rotate || 'none', scale: style.scale || 'none',
     ...(guard && { guard }),
-    ...(index >= 0 && { index, text: node!.nodeValue ?? '', isolated, textBox, localText, ...(ordinal && { ordinal }) }) }
+    ...(index >= 0 && { index, text: node!.nodeValue ?? '', isolated, localText, ...(textBox && { textBox }), ...(ordinal && { ordinal }) }) }
 }

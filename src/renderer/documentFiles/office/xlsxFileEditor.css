@@ -73,6 +73,7 @@
   background: var(--accent-soft);
 }
 .office-sheet-editor .office-sheet-formula {
+  container: sheet-formula / inline-size;
   min-height: 40px;
   gap: 6px;
   padding: 5px 10px;
@@ -83,6 +84,25 @@
 .office-sheet-editor .office-sheet-formula > input[aria-invalid=true] { border-color: var(--danger); }
 .office-sheet-editor .office-sheet-formula > span { font: italic 600 16px Georgia, serif; color: var(--accent); margin-inline: 3px; }
 .office-sheet-editor .office-sheet-formula > select { max-width: 20%; }
+.office-xlsx-edit-icon { display: none; }
+.office-sheet-formula > .selection-quick-bar {
+  position: static;
+  display: flex;
+  align-items: center;
+  flex: none;
+  order: 1;
+  height: 29px;
+}
+.office-sheet-formula > .selection-quick-bar .selection-quick-bar__row {
+  box-shadow: none;
+  min-height: 29px;
+  padding-block: 0;
+}
+@container sheet-formula (max-width: 540px) {
+  .office-sheet-formula > .selection-quick-bar .selection-quick-bar__button { padding: 0; }
+  .office-sheet-formula > .selection-quick-bar .selection-quick-bar__button span { display: none; }
+  .office-sheet-formula > .selection-quick-bar .office-xlsx-edit-icon { display: block; }
+}
 .office-sheet-formula > .office-xlsx-group-buttons { width: min(272px,42%); }
 .office-xlsx-group-buttons > .fit-row__content { justify-content: flex-end; gap: 2px; }
 .office-xlsx-group-buttons button { border-color: transparent; color: var(--text-secondary); }

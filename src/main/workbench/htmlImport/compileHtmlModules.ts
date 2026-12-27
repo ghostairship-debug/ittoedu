@@ -18,6 +18,7 @@ export async function compileHtmlModules(input: ModuleCompilationInput): Promise
   if (input.htmlModuleDocuments?.length) {
     for (const document of input.htmlModuleDocuments) {
       const result = await compileHtmlModules({ ...input, htmlModuleDocuments: undefined, htmlModuleBindings: document.bindings,
+        files: document.overrides ? { ...input.files, ...document.overrides } : input.files,
         entry: document.entries[0] ?? input.entry, moduleEntries: document.entries })
       diagnostics.push(...(result.status === 'ready' ? result.artifact.diagnostics : result.diagnostics))
       if (result.status !== 'ready') continue

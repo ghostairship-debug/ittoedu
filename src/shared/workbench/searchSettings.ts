@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { ModelJson, ModelConnectionSnapshot } from './modelProvider'
+import type { ModelJson, ModelConnectionSnapshot, ModelSelection } from './modelProvider'
 const json: z.ZodType<ModelJson> = z.lazy(() => z.union([z.null(), z.boolean(), z.number().finite(), z.string(), z.array(json), z.record(z.string(), json)]))
 const selection = z.object({ connectionId: z.string().trim().min(1), model: z.string().trim().min(1),
   parameters: z.record(z.string(), json).optional(), capabilityModel: z.string().trim().min(1).optional() }).strict()
@@ -16,6 +16,13 @@ export const searchSettingsSchema = z.object({
 export type SearchSettings = Omit<z.infer<typeof searchSettingsSchema>, 'openai' | 'deepseek'> & {
   openai: import('./executionSettings').ExecutionRoleSelection | null
   deepseek: import('./executionSettings').ExecutionRoleSelection | null
+}
+export interface FrozenSearchSelection {
+  settings: SearchSettings
+  profileRevision: number
+  openai: ModelSelection | null
+  deepseek: ModelSelection | null
+  diagnostic?: string
 }
 export const defaultSearchSettings = (): SearchSettings => ({ mode: 'auto', openai: null, deepseek: null, independent: 'exa', searxngURL: '' })
 export function supportsOpenAISearch(connection: ModelConnectionSnapshot): boolean {

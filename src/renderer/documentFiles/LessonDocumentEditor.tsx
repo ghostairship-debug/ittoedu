@@ -1,15 +1,15 @@
 import { DismissibleError } from '../ui/DismissibleError'
-import { documentSaveLabel, saveFailureMessage } from '../lessonWorkspace/view/WorkspaceDocumentStatus'
+import type { InlineTextHistory } from '../ui/CanvasPlainTextEditor'
+import { documentSaveLabel, draftSaveFailure } from '../lessonWorkspace/view/WorkspaceDocumentStatus'
 import { editorShortcut } from '../../shared/editorShortcuts'
-import type { MarkdownProjection } from '../../shared/document/markdownIdentity'
 import { captureMarkdownSelection, capturePlainTextSelection, usePinnedSelection, workbenchSelection } from '../workbench/SelectionContextController'
 import { ElementCardIndicator, documentCardNavigation } from '../workbench/elementCards/ElementCardIndicator'
 import { TextAiButton, textCardLabel } from '../workbench/elementCards/ElementTextCards'
 import { prepareDocumentTextEdit, requestDocumentSelection } from '../document/documentSelectionCommands'
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { SharedDocumentEditor, type SharedDocumentEditorHandle } from '../document/SharedDocumentEditor'
 import type { ContextualEditTarget, DocumentContextSelection } from '../../shared/document/ports'
-import { parseDocumentMarkdown, type MarkdownDocument } from '../../shared/document/markdown'
+import { parseDocumentMarkdown, type MarkdownDocument, type MarkdownParseResult } from '../../shared/document/markdown'
 import { documentRefLabel, type DocumentFileRef } from '../../shared/document/ports'
 import { DocumentFileSession, type RecoverableDocumentFilePort } from './documentFileSession'
 import { PlainTextDocumentEditor, type PlainTextDocumentEditorHandle } from './PlainTextDocumentEditor'
@@ -22,7 +22,7 @@ import { walkDocument, type DocumentBlock } from '../../shared/document/content'
 import { resolveFileDocumentImage } from '../../shared/document/fileImageReference'
 import { cancelEditPreview, useEditPreviews } from '../workbench/EditPreviewProjection'
 import { mapMarkdownRange } from '../../core/tools/ToolTargets'
-import { Redo2, Undo2 } from 'lucide-react'
+import { Redo2, Save, SaveAll, Undo2 } from 'lucide-react'
 import { FitRow } from '../ui/FitRow'
 import './documentCanvas.css'
 import { documentResourceReferences } from '../../shared/document/resources'
@@ -31,8 +31,8 @@ import { buildNativeChartSvg } from '../../shared/nativeChartSvg'
 export interface LessonDocumentEditorHandle {
   session: DocumentFileSession
   getContextualEditTarget(): ContextualEditTarget | null
-  flush(): Promise<boolean>
-  saveAs(): Promise<boolean>
+  flush(action?: 'shortcut'): Promise<boolean>
+  saveAs(onNeedsAttention?: () => void): Promise<boolean>
   close(): Promise<boolean>
   preserveDraft(mode?: 'save' | 'preserve'): Promise<boolean>
   preserveAndClose(): Promise<boolean>
@@ -64,15 +64,94 @@ function rememberLightFormat(filename: string, enabled: boolean) {
 }
 type PreparedFileInput = { ready: boolean; source: string; issue?: string; sourceChangeHints?: Array<{ from: number; to: number; inserted: number }> }
 function ConflictHunk({ hunk, index, session }: { hunk: DocumentConflictHunk; index: number; session: DocumentFileSession }) {
-  const merged = session.getSnapshot().conflictDrafts[hunk.id] ?? hunk.local
-  const sessionConflict = session.getSnapshot().conflictOrigin === 'session'
-  const localLabel = sessionConflict ? '本次输入' : '当前稿', remoteLabel = sessionConflict ? '当前稿' : '磁盘稿'
-  return <fieldset className="document-conflict-hunk"><legend>冲突 {index + 1}</legend>
-    <p>其余不冲突的修改已保留，只选择这一处。</p>
-    <div className="document-conflict-alternatives"><div><strong>{localLabel}</strong><pre>{hunk.contextBefore}<mark>{hunk.local || '（删除）'}</mark>{hunk.contextAfter}</pre><button type="button" onClick={() => { void session.resolveConflictHunk(hunk.id, 'local') }}>此处保留{localLabel}</button></div>
-      <div><strong>{remoteLabel}</strong><pre>{hunk.contextBefore}<mark>{hunk.remote || '（删除）'}</mark>{hunk.contextAfter}</pre><button type="button" onClick={() => { void session.resolveConflictHunk(hunk.id, 'remote') }}>此处采用{remoteLabel}</button></div></div>
-    <details><summary>手动合并这一处</summary><label>合并内容<textarea value={merged} onChange={event => session.setConflictDraft(hunk.id, event.target.value)} /></label><button type="button" onClick={() => { void session.resolveConflictHunk(hunk.id, 'local', merged) }}>应用这一处合并</button></details>
+  const state = session.getSnapshot()
+  const draft = state.conflictDrafts[hunk.id]
+  const merged = draft ?? hunk.local
+  const sessionConflict = state.conflictOrigin === 'session'
+  const localLabel = sessionConflict ? '本次输入' : '当前稿', remoteLabel = sessionConflict ? '当前稿' : state.conflictOrigin === 'earlier-disk' ? '先前磁盘稿' : '磁盘稿'
+  const card = useRef<HTMLFieldSetElement>(null)
+  function resolve(choice: 'local' | 'remote', text?: string) {
+    const next = [card.current?.nextElementSibling, card.current?.previousElementSibling]
+      .find(node => node instanceof HTMLFieldSetElement)
+    const editor = card.current?.closest('section')
+    void session.resolveConflictHunk(hunk.id, choice, text).then(() => {
+      const result = session.getSnapshot()
+      if (next || result.conflict || result.error || !editor?.isConnected || document.activeElement !== document.body) return
+      editor.querySelector<HTMLElement>('.lesson-document-editor__text-body [contenteditable=true], .lesson-document-editor__markdown-body .ProseMirror[contenteditable=true]')?.focus({ preventScroll: true })
+    })
+    if (next instanceof HTMLFieldSetElement) {
+      next.focus({ preventScroll: true })
+      requestAnimationFrame(() => {
+        if (document.activeElement !== next) return
+        if (next.parentElement && !next.previousElementSibling?.matches('fieldset')) next.parentElement.scrollTop = 0
+        else next.scrollIntoView({ block: 'nearest' })
+      })
+    }
+  }
+  // Neighbouring lines in the original context may themselves have been edited.
+  const before = hunk.contextBefore.split(/\r?\n/).at(-1)
+  const after = hunk.contextAfter.split(/\r?\n/)[0]
+  function alternative(choice: 'local' | 'remote', action: string) {
+    return <div>
+      <pre>{before}<mark>{hunk[choice] || '（删除）'}</mark>{after}</pre>
+      <button type="button" onClick={() => resolve(choice)}>{action}</button>
+    </div>
+  }
+  return <fieldset className="document-conflict-hunk" ref={card} tabIndex={-1} aria-label={`冲突 ${index + 1}`} disabled={hunk.resolution !== null}>
+    <legend>冲突 {index + 1}{hunk.label && ` · ${hunk.label}`}{index === 0 && <span>{hunk.resolution !== null ? '正在核对磁盘文件…' : '其余不冲突的修改已保留'}</span>}</legend>
+    {!before?.trim() && !after?.trim() && !hunk.label && <small className="document-conflict-position">
+      原文位置　{hunk.contextBefore}<strong>{hunk.base || '（插入）'}</strong>{hunk.contextAfter}
+    </small>}
+    <div className="document-conflict-alternatives">
+      {alternative('local', `此处保留${localLabel}`)}
+      {alternative('remote', `此处采用${remoteLabel}`)}
+    </div>
+    <details onToggle={event => {
+      const panel = event.currentTarget
+      if (!panel.open || !panel.matches(':focus-within')) return
+      panel.querySelector('textarea')?.focus({ preventScroll: true })
+      panel.scrollIntoView({ block: 'nearest' })
+    }}>
+      <summary>手动合并这一处{draft !== undefined && <span>有未应用的输入</span>}</summary>
+      <label>合并内容<span aria-hidden="true">只替换标出的部分</span>
+        <textarea aria-label="合并内容" value={merged} onChange={event => session.setConflictDraft(hunk.id, event.target.value)} />
+      </label>
+      <button type="button" onClick={() => resolve('local', merged)}>应用这一处合并</button>
+    </details>
   </fieldset>
+}
+
+// Native scroll anchoring follows a visible page during a resize, but not a
+// hidden tab. Remember its middle block only for the duration of that switch.
+function useMarkdownReadingPosition(active: boolean) {
+  const viewport = useRef<HTMLDivElement>(null)
+  const reading = useRef<{ block: Element; offset: number; width: number; top: number } | null>(null)
+  useLayoutEffect(() => {
+    if (!active) return
+    const pane = viewport.current, saved = reading.current
+    reading.current = null
+    // Restore synchronously. A new selection, navigation or document takes priority.
+    if (pane && saved && pane.contains(saved.block) && pane.clientWidth !== saved.width &&
+      pane.scrollTop === saved.top && !pane.matches(':focus-within')) {
+      pane.scrollTop += saved.block.getBoundingClientRect().top - pane.getBoundingClientRect().top - saved.offset
+    }
+    return () => {
+      const pane = viewport.current
+      if (!pane?.scrollTop) return
+      const blocks = pane.querySelector('.ProseMirror')?.children
+      if (!blocks?.length) return
+      const bounds = pane.getBoundingClientRect(), middle = bounds.top + bounds.height / 2
+      let first = 0, last = blocks.length - 1
+      while (first < last) {
+        const mid = Math.floor((first + last) / 2)
+        if (blocks[mid].getBoundingClientRect().bottom < middle) first = mid + 1
+        else last = mid
+      }
+      const block = blocks[first]
+      reading.current = { block, offset: block.getBoundingClientRect().top - bounds.top, width: pane.clientWidth, top: pane.scrollTop }
+    }
+  }, [active])
+  return viewport
 }
 
 export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, LessonDocumentEditorProps>(function LessonDocumentEditor({ documentRef, documentId, sessionKey, active = true, port, onDirtyChange, onClosed, onOpenDocument, onOpenModel, onSelectionChange, onContextualCommand, onContextualDismiss }, ref) {
@@ -80,12 +159,14 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
   const session = useMemo(() => new DocumentFileSession(documentRef, port, documentId), [identity, port])
   const lifetime = useMemo(() => ({ leases: 0, opened: false }), [session])
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot)
+  const markdownViewport = useMarkdownReadingPosition(active)
   const editor = useRef<SharedDocumentEditorHandle>(null)
   const textEditor = useRef<PlainTextDocumentEditorHandle>(null)
   const htmlEditor = useRef<HtmlDocumentEditorHandle>(null)
   const htmlTabId = useMemo(() => sessionKey ?? crypto.randomUUID(), [sessionKey])
   const [error, setError] = useState<string | null>(null)
   const [htmlPendingDraft, setHtmlPendingDraft] = useState(false)
+  const [inlineHistory, setInlineHistory] = useState<InlineTextHistory | null>(null)
   const [pendingScripts, setPendingScripts] = useState<string[]>([])
   const draftError = useRef<string | null>(null)
   const pinned = usePinnedSelection(session.documentId)
@@ -132,7 +213,7 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
       return [{ editId: generation.editId, sequence: generation.sequence, target, value: generation.value, cancel: () => { void cancelEditPreview(generation).catch(reason => setError((reason as Error).message)) } }]
     } catch { return [] }
   }), [generations, committed?.epoch, committed?.revision, committed?.model.kind, committed?.model.kind === 'markdown' ? committed.model.source : undefined, state.source])
-  const lastProjection = useRef<MarkdownProjection | undefined>(undefined)
+  const lastProjection = useMemo<{ current?: Extract<MarkdownParseResult, { status: 'valid' }> }>(() => ({}), [session])
   const [clipboard, setClipboard] = useState<FileClipboardContext | null>(null)
   const resourceContext = useRef<{ context: FileClipboardContext; versions: Map<string, string>; mappings: Map<string, string> } | null>(null)
   const operationGroup = useRef<string | undefined>(undefined)
@@ -149,12 +230,14 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
   const lightFormat = Boolean(isTxt && (lightFormatChoice?.session === session ? lightFormatChoice.enabled : textPath && prefersLightFormat(textPath)))
   const captureSelection = lightFormat ? capturePlainTextSelection : captureMarkdownSelection
   const isMarkdown = committed?.model.kind === 'markdown' || lightFormat
+  const focusNewDocument = active && committed?.binding.kind === 'untitled' && committed.revision === 0 && state.source === ''
   useEffect(() => {
     if (isTxt && textPath && lightFormatChoice?.session === session) rememberLightFormat(textPath, lightFormatChoice.enabled)
   }, [isTxt, textPath, lightFormatChoice, session])
   const [markdownToolbar, setMarkdownToolbar] = useState<HTMLDivElement | null>(null)
   const parsedSource = useMemo(() => {
     if (!isMarkdown) return null
+    if (lastProjection.current?.source === state.source) return lastProjection.current
     const parsed = parseDocumentMarkdown(state.source, { createId: () => crypto.randomUUID(), target: 'file', recoverUnsupportedBlocks: true, resolveImage, previous: lastProjection.current })
     if (parsed.status === 'valid') lastProjection.current = parsed
     return parsed
@@ -219,10 +302,14 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
     if (includeScripts && htmlEditor.current && !await htmlEditor.current.saveScripts()) return false
     return session.flush()
   }
-  async function saveAs() {
+  async function saveAs(onNeedsAttention?: () => void) {
     const current = await activeDraft()
     if (current && !current.ready) return false
+    // Cancelling a retry preserves the previous error and its retry action.
+    const before = session.getSnapshot().saveAsFailure
     const saved = await session.saveAs()
+    const failure = session.getSnapshot().saveAsFailure
+    if (!saved && failure && failure !== before) onNeedsAttention?.()
     const binding = session.committedDocument?.binding
     if (saved && isTxt && binding?.kind === 'file') {
       rememberLightFormat(binding.path, lightFormat)
@@ -302,28 +389,62 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
     container.append(element)
     return () => URL.revokeObjectURL(url)
   }
-  useImperativeHandle(ref, () => ({ session, getContextualEditTarget: () => bindTarget(editor.current?.getContextualEditTarget() ?? null), flush, saveAs, preserveDraft, close: async () => {
+  const retryCopy = state.saveAsFailure
+  const primarySave = () => retryCopy ? saveAs() : flush()
+  // A retry must disclose the same write scope as the toolbar, including linked scripts.
+  const includeScripts = !retryCopy && pendingScripts.length > 0
+  const saveFromButton = () => includeScripts ? flush(true) : primarySave()
+  function keepWriting(event: React.MouseEvent<HTMLElement>) {
+    if (event.button !== 0) return
+    const control = event.currentTarget
+    const focused = control.ownerDocument.activeElement
+    if (focused?.matches('[contenteditable="true"], textarea') && control.closest('section')?.contains(focused))
+      event.preventDefault()
+  }
+  function navigateHistory(action: 'undo' | 'redo') {
+    if (inlineHistory) inlineHistory.navigate(action)
+    else void session[action]()
+  }
+  const saveTitle = retryCopy ? '重新选择另存位置 · Ctrl+S' : includeScripts
+    ? '先保存 ' + pendingScripts.join('、') + '，再保存当前网页' : '保存 · Ctrl+S'
+  useImperativeHandle(ref, () => ({ session, getContextualEditTarget: () => bindTarget(editor.current?.getContextualEditTarget() ?? null),
+    flush: action => action === 'shortcut' ? primarySave() : flush(), saveAs, preserveDraft, close: async () => {
     if (!port.documents?.setInputOwner) {
       const current = await activeDraft()
       if (current && !current.ready) return false
     }
     return session.close()
   }, preserveAndClose }))
-  const status = state.conflict ? state.conflictOrigin === 'session' ? '本次输入待合并' : '存在文件冲突' : committed ? `${documentSaveLabel({ ...committed, dirty: state.dirty, saving: state.saving })}${htmlPendingDraft ? ' · 有未应用文字稿' : ''}` : '正在打开'
+  const status = state.conflict ? state.conflictOrigin === 'session' ? '本次输入待合并' : '存在文件冲突'
+    : committed ? documentSaveLabel({ ...committed, dirty: state.dirty || htmlPendingDraft, saving: state.saving }) : '正在打开'
+  const draftDetail = !state.conflict && committed && htmlPendingDraft ? '有未应用文字稿' : ''
+  const scriptDetail = pendingScripts.length ? `${pendingScripts.length} 份脚本未存` : ''
+  const saveStatus = scriptDetail ? '网页' + status : status
+  const statusText = [saveStatus, draftDetail, scriptDetail].filter(Boolean).join(' · ')
   const documentActions = <>
     {active && committed && <ElementCardIndicator documentId={committed.documentId} navigation={documentCardNavigation(setError)} />}
-    <span role="status" className="lesson-document-status" title={pendingScripts.join('、') || undefined}>
-      {pendingScripts.length ? `网页${status} · ${pendingScripts.length} 份脚本未存` : status}
+    <span role="status" className="lesson-document-status" aria-label={statusText}
+      title={pendingScripts.length ? statusText + '\n' + pendingScripts.join('、') : statusText}
+      data-state={state.saving ? 'saving' : state.conflict || committed?.saveError ? 'error'
+        : state.dirty || htmlPendingDraft || pendingScripts.length || committed?.binding.kind !== 'file' ? 'dirty' : 'saved'}>
+      {saveStatus}
+      {draftDetail && <span className="lesson-document-draft"><span> · </span>{draftDetail}</span>}
+      {scriptDetail && <> · {scriptDetail}</>}
     </span>
-    <button type="button" aria-label="撤销" title="撤销" disabled={!committed?.undoDepth || state.saving || state.composing || Boolean(state.conflict) || state.recovery} onClick={() => { void session.undo() }}><Undo2 size={16} aria-hidden="true" /></button>
-    <button type="button" aria-label="重做" title="重做" disabled={!committed?.redoDepth || state.saving || state.composing || Boolean(state.conflict) || state.recovery} onClick={() => { void session.redo() }}><Redo2 size={16} aria-hidden="true" /></button>
-    <span className="file-save-pair">
-      <button type="button" disabled={state.saving || state.composing || Boolean(state.conflict) || state.recovery} title={pendingScripts.length ? '保存当前网页和 ' + pendingScripts.join('、') : undefined}
-        onClick={() => { void flush(true) }}>{pendingScripts.length ? '保存网页和脚本' : '保存'}</button>
-      <button type="button" disabled={!committed || state.saving || state.composing || state.conflictHunks.length > 0} onClick={() => { void saveAs() }}>另存为</button>
+    <span className="lesson-document-history" role="group" aria-label="编辑历史" onMouseDown={keepWriting}>
+      <button type="button" aria-label="撤销" title="撤销 · Ctrl+Z" disabled={!(inlineHistory?.undo ?? committed?.undoDepth) || state.saving || state.composing || Boolean(state.conflict) || state.recovery} onClick={() => navigateHistory('undo')}><Undo2 size={16} aria-hidden="true" /></button>
+      <button type="button" aria-label="重做" title="重做 · Ctrl+Y" disabled={!(inlineHistory?.redo ?? committed?.redoDepth) || state.saving || state.composing || Boolean(state.conflict) || state.recovery} onClick={() => navigateHistory('redo')}><Redo2 size={16} aria-hidden="true" /></button>
     </span>
-    <label><input type="checkbox" role="switch" checked={state.autoSave} disabled={state.saving || state.composing || Boolean(state.conflict) || state.recovery} onChange={event => session.setAutoSave(event.target.checked)} />自动保存</label>
-    {committed?.undoHead?.actor === 'agent' && !state.recovery && !state.conflict && <details className="lesson-document-more"><summary aria-label="文档更多操作">文件</summary>
+    <span className="file-save-pair lesson-document-saves" onMouseDown={keepWriting}>
+      <button type="button" disabled={state.saving || state.composing || Boolean(state.conflict) || state.recovery} title={saveTitle}
+        onClick={() => { void saveFromButton() }}><Save size={15} aria-hidden="true" />{retryCopy ? '重试另存' : includeScripts ? '保存网页和脚本' : '保存'}</button>
+      {(!retryCopy || state.conflict || state.recovery) && <button type="button" aria-label="另存为" title="另存为 · Ctrl+Shift+S"
+        disabled={!committed || state.saving || state.composing || state.conflictHunks.length > 0} onClick={() => { void saveAs() }}>
+        <SaveAll size={15} aria-hidden="true" /><span>另存为</span>
+      </button>}
+    </span>
+    <label className="lesson-document-auto"><input type="checkbox" role="switch" checked={state.autoSave} disabled={state.saving || state.composing || Boolean(state.conflict) || state.recovery} onChange={event => session.setAutoSave(event.target.checked)} />自动保存</label>
+    {committed?.undoHead?.actor === 'agent' && !htmlPendingDraft && !state.recovery && !state.conflict && <details className="lesson-document-more"><summary aria-label="文档更多操作">文件</summary>
       <div className="lesson-document-more__menu">
       <button type="button" onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); void session.undoLatestAgent() }}>撤销最近 AI 修改</button>
       </div>
@@ -331,7 +452,13 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
   </>
   return <section className={isHtml ? 'lesson-document-editor--html' : isMarkdown ? 'lesson-document-editor--markdown' : 'lesson-document-editor--text'} aria-label={`教学文档 ${documentRefLabel(currentRef)}`} inert={state.closeSuspended || undefined} onCompositionStartCapture={() => session.setComposing(true)} onCompositionEndCapture={() => { queueMicrotask(() => session.setComposing(false)) }} onKeyDownCapture={event => {
     const shortcut = editorShortcut(event.nativeEvent)
-    if (shortcut === 'save' || shortcut === 'save-as') { event.preventDefault(); event.stopPropagation(); void (shortcut === 'save-as' ? saveAs() : flush(true)) }
+    if (shortcut === 'save' || shortcut === 'save-as') { event.preventDefault(); event.stopPropagation(); void (shortcut === 'save-as' ? saveAs() : primarySave()) }
+    if ((shortcut === 'undo' || shortcut === 'redo') && event.target instanceof Element &&
+      event.target.closest('.lesson-document-history, .lesson-document-saves')) {
+      event.preventDefault(); event.stopPropagation()
+      if (!state.composing && !state.saving && !state.conflict && !state.recovery)
+        void (shortcut === 'undo' ? session.undo() : session.redo())
+    }
   }}>
     {!isHtml && <header className="lesson-document-editor__header">
       <FitRow className="document-toolbar lesson-document-editor__actions">
@@ -343,31 +470,37 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
         <div ref={setMarkdownToolbar} className="lesson-document-editor__markdown-toolbar" inert={state.conflictHunks.length > 0} />
       </FitRow>}
     </header>}
-    <DismissibleError message={error ?? (committed?.saveError && state.error === committed.saveError
-      ? saveFailureMessage(committed.saveError) + '当前稿仍保留。' : state.error)} onDismiss={() => setError(null)}>
-      {!error && committed?.saveError && state.error === committed.saveError &&
-        <details><summary>技术详情</summary>{committed.saveError}</details>}
-      {committed && !state.conflict && !state.recovery && (state.dirty || committed.saveError) && <>
-        <button type="button" disabled={state.saving || state.composing} onClick={() => { void flush(true) }}>重试保存</button>
-        <button type="button" disabled={state.saving || state.composing} onClick={() => { void saveAs() }}>另存当前稿</button>
+    <DismissibleError className="document-save-notice" key={retryCopy?.attempt} message={error ?? (retryCopy && state.error === retryCopy.message
+      ? draftSaveFailure(committed?.saveError ?? retryCopy.message, true) : committed?.saveError && state.error === committed.saveError
+      ? draftSaveFailure(committed.saveError, false) : state.error)} onDismiss={() => setError(null)}>
+      {committed && !state.conflict && !state.recovery && (state.dirty || committed.saveError || retryCopy) && <>
+        <button type="button" className="document-save-notice__retry" disabled={state.saving || state.composing} title={saveTitle}
+          onClick={() => { void saveFromButton() }}>{retryCopy ? '重试另存' : includeScripts ? `保存网页和 ${pendingScripts.length} 份脚本` : '重试保存'}</button>
+        {!retryCopy && <button type="button" disabled={state.saving || state.composing} onClick={() => { void saveAs() }}>另存当前稿</button>}
       </>}
       {onClosed && <>
         <button type="button" onClick={() => { void preserveAndClose().then(closed => { if (closed) onClosed() }) }}>保留恢复稿后关闭</button>
-        <button type="button" onClick={() => { void session.discardAndClose().then(closed => { if (closed) onClosed() }) }}>放弃未保存更改并关闭</button>
+        <button type="button" className="document-save-notice__discard" onClick={() => { void session.discardAndClose().then(closed => { if (closed) onClosed() }) }}>放弃未保存更改并关闭</button>
       </>}
+      {!error && state.error && (state.error === committed?.saveError || state.error === retryCopy?.message) &&
+        <details><summary>技术详情</summary>{state.error}</details>}
     </DismissibleError>
     {state.recovery && <aside role="alert">已找到未保存恢复稿，请比较后继续。{state.conflictHunks.length ? <span>请逐处处理下方冲突。</span> : <button type="button" onClick={() => { void session.resolveConflict('recovery') }}>保留恢复稿并保存</button>}</aside>}
     {state.retainedSourceConflicts.length > 0 && <aside aria-label="保留的手动合并恢复稿"><p>原冲突上下文尚未匹配，以下输入可复制到当前冲突处，原记录继续保留。</p>{state.retainedSourceConflicts.map((candidate, index) => <details key={index}><summary>手动合并候选 {index + 1}</summary><details><summary>原始源文</summary><pre>{candidate.source}</pre></details>{candidate.hunks.map((hunk, hunkIndex) => <label key={hunkIndex}>未应用输入<textarea readOnly value={hunk.text} /></label>)}</details>)}</aside>}
-    {state.conflict && <aside role="alert">
-      <p>{state.conflict === 'deleted' ? '磁盘文档已删除，当前稿已保留。' : state.conflictOrigin === 'session' ? '当前稿与本次输入在同一处有修改，原稿均已保留，请比较后选择。' : '磁盘稿与当前稿在同一处有修改，请比较后选择。'}</p>
+    {state.conflict && <aside role="alert" className={state.conflictHunks.length ? 'document-conflict' : undefined}>
+      {state.conflictHunks.length ? <header>
+        <strong>{state.conflictOrigin === 'earlier-disk' ? '磁盘文件再次变化' : state.conflictOrigin === 'session' ? '当前稿与本次输入在同一处有修改' : '磁盘稿与当前稿在同一处有修改'}</strong>
+        <span>还剩 {state.conflictHunks.length} 处{state.conflictOrigin === 'earlier-disk' ? '，选完后会与最新文件核对' : state.conflictOrigin !== 'session' && '，选完后会保存到原文件'}</span>
+      </header> : <p>{state.conflict === 'deleted' ? '磁盘文档已删除，当前稿已保留。' : state.conflictOrigin === 'session' ? '当前稿与本次输入在同一处有修改，原稿均已保留，请比较后选择。' : '磁盘稿与当前稿在同一处有修改，请比较后选择。'}</p>}
       {state.conflictHunks.map((hunk, index) => <ConflictHunk key={hunk.id} hunk={hunk} index={index} session={session} />)}
       {Object.entries(state.conflictDrafts).filter(([id]) => !state.conflictHunks.some(hunk => hunk.id === id)).map(([id, text]) => <details key={id} open><summary>已保留的手动合并输入</summary><label>未应用输入<textarea value={text} onChange={event => session.setConflictDraft(id, event.target.value)} /></label><p>原冲突边界已改变；可将这段输入复制到当前冲突处再应用。</p><button type="button" onClick={() => session.removeConflictDraft(id)}>移除此输入</button></details>)}
       {!state.conflictHunks.length && <>{state.conflict !== 'deleted' && <><details><summary>查看{state.conflictOrigin === 'session' ? '当前稿' : '磁盘稿'}</summary><pre>{state.conflict.source}</pre></details><button type="button" onClick={() => { void session.resolveConflict('disk') }}>采用{state.conflictOrigin === 'session' ? '当前稿' : '磁盘稿'}</button></>}
       <button type="button" disabled={state.saving || state.composing || state.conflictHunks.length > 0} onClick={() => { void (state.conflict === 'deleted' ? saveAs() : session.resolveConflict('local')) }}>{state.conflict === 'deleted' ? '另存当前稿' : '保留当前稿并保存'}</button></>}
     </aside>}
-    {isHtml && committed && <div className="lesson-document-editor__html-body" inert={state.conflictHunks.length > 0}><HtmlDocumentEditor ref={htmlEditor} active={active} tabId={htmlTabId} committed={committed} source={state.source} documents={port.documents} onOpenDocument={onOpenDocument} onOpenModel={onOpenModel} documentActions={documentActions} onPendingDraftChange={setHtmlPendingDraft} onPendingScriptsChange={setPendingScripts} onDraft={source => { const ticket = ++draftTicket.current; queueMicrotask(() => { if (ticket === draftTicket.current) session.edit(source, operationGroup.current) }) }} onUndo={() => session.undo()} onRedo={() => session.redo()} onSave={() => { void flush(true) }} /></div>}
-    {isText && !isHtml && !lightFormat && committed && <div className="lesson-document-editor__text-body" inert={state.conflictHunks.length > 0}><PlainTextDocumentEditor snapshot={committed} documentEpoch={committed.epoch} documentId={session.documentId ?? undefined} active={active} ref={textEditor} source={state.source} revision={committed.revision} onDraft={source => { const ticket = ++draftTicket.current; queueMicrotask(() => { if (ticket === draftTicket.current) session.edit(source, operationGroup.current) }) }} onUndo={() => session.undo()} onRedo={() => session.redo()} /></div>}
-    {committed && isMarkdown && parsedSource && <div className="lesson-document-editor__markdown-body" inert={state.conflictHunks.length > 0}><SharedDocumentEditor ref={editor} toolbarHost={markdownToolbar} compactDocumentToolbar lightTextFormatting={lightFormat} cardDocumentId={session.documentId ?? undefined} cardEpoch={committed.epoch} cardRevision={committed.model.source === state.source ? committed.revision : undefined} active={active} document={document} revision={state.source} sourceDraft={state.source} target="file" initialMode={parsedSource.status === 'valid' ? 'layout' : 'source'} resolveImage={resolveImage}
+    {isHtml && committed && <div className="lesson-document-editor__html-body" inert={state.conflictHunks.length > 0}>
+      <HtmlDocumentEditor ref={htmlEditor} active={active} tabId={htmlTabId} committed={committed} source={state.source} documents={port.documents} onOpenDocument={onOpenDocument} onOpenModel={onOpenModel} documentActions={documentActions} onPendingDraftChange={setHtmlPendingDraft} onInlineHistoryChange={setInlineHistory} onPendingScriptsChange={setPendingScripts} onDraft={source => { const ticket = ++draftTicket.current; queueMicrotask(() => { if (ticket === draftTicket.current) session.edit(source, operationGroup.current) }) }} onUndo={() => session.undo()} onRedo={() => session.redo()} onSave={() => { void primarySave() }} /></div>}
+    {isText && !isHtml && !lightFormat && committed && <div className="lesson-document-editor__text-body" inert={state.conflictHunks.length > 0}><PlainTextDocumentEditor focusOnMount={focusNewDocument} snapshot={committed} documentEpoch={committed.epoch} documentId={session.documentId ?? undefined} active={active} ref={textEditor} source={state.source} revision={committed.revision} onDraft={source => { const ticket = ++draftTicket.current; queueMicrotask(() => { if (ticket === draftTicket.current) session.edit(source, operationGroup.current) }) }} onUndo={() => session.undo()} onRedo={() => session.redo()} /></div>}
+    {committed && isMarkdown && parsedSource && <div ref={markdownViewport} className="lesson-document-editor__markdown-body" inert={state.conflictHunks.length > 0}><SharedDocumentEditor ref={editor} focusOnMount={focusNewDocument} toolbarHost={markdownToolbar} compactDocumentToolbar lightTextFormatting={lightFormat} cardDocumentId={session.documentId ?? undefined} cardEpoch={committed.epoch} cardRevision={committed.model.source === state.source ? committed.revision : undefined} active={active} document={document} revision={state.source} sourceDraft={state.source} target="file" initialMode={parsedSource.status === 'valid' ? 'layout' : 'source'} resolveImage={resolveImage}
       projectionDiagnostics={parsedSource.diagnostics}
       sourceMap={parsedSource.status === 'valid' ? parsedSource.sourceMap : undefined}
       editPreviews={editPreviews}
@@ -376,7 +509,16 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
         const assetId = block.type === 'media' ? block.assetId : block.type === 'component' ? block.staticFallbackAssetId : null
         return assetId ? clipboard?.assets[assetId] : undefined
       }}
-      onDraft={source => { const ticket = ++draftTicket.current; queueMicrotask(() => { if (ticket === draftTicket.current) session.edit(source, operationGroup.current) }) }}
+      onDraft={(source, diagnostics, projection) => {
+        const ticket = ++draftTicket.current
+        queueMicrotask(() => {
+          if (ticket !== draftTicket.current) return
+          session.edit(source, operationGroup.current)
+          // The accepted edit and later external updates need one set of block and item IDs.
+          if (projection && session.getSnapshot().source === projection.source)
+            lastProjection.current = { ...projection, status: 'valid', diagnostics }
+        })
+      }}
        onChange={(next, operation) => {
          if (operation.preparedResources) session.prepareAttachments((operation.preparedResources as FilePreparedDocumentResources).attachments)
          operationGroup.current = operation.historyGroup; return true

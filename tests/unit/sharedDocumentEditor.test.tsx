@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { createRef, StrictMode } from 'react'
 import { render, cleanup, act, fireEvent, within } from '@testing-library/react'
 import { SharedDocumentEditor, type SharedDocumentEditorHandle } from '@/renderer/document/SharedDocumentEditor'
-import { serializeDocumentMarkdown } from '@/shared/document/markdown'
+import type { MarkdownProjection } from '@/shared/document/markdownIdentity'
+import { parseDocumentMarkdown, serializeDocumentMarkdown } from '@/shared/document/markdown'
 import { TextSelection } from 'prosemirror-state'
 import { Slice } from 'prosemirror-model'
 import { splitBlock, joinBackward } from 'prosemirror-commands'
@@ -90,6 +91,51 @@ describe('sharedDocumentEditor', () => {
       const flowBlock = fromEditorDocument(flowEditor.view.state.doc).blocks[0]
       expect(flowBlock.type === 'paragraph' && flowBlock.content.inlines.every(value => value.type !== 'text' || !value.style?.bold)).toBe(true)
     } finally { cleanup(); toolbarHost.remove(); factory.mockRestore(); bounds.mockRestore() }
+  })
+  it('formats selected Markdown paragraphs as one numbered list while keeping a backward selection and inline marks', () => {
+    const factory = vi.spyOn(editorSession, 'createLayoutEditor')
+    const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 100, 520, 400))
+    try {
+      const draft = '# 标题\n\n测**量初温**\n\n记录[读数](<./table.md>)\n'
+      const options = { target: 'file' as const, createId: () => crypto.randomUUID(), recoverUnsupportedBlocks: true }
+      const initial = parseDocumentMarkdown(draft, options)
+      if (initial.status !== 'valid') throw new Error('Expected two valid paragraphs')
+      let parsed: MarkdownProjection | undefined
+      const change = vi.fn(() => true)
+      const props = { compactDocumentToolbar: true, initialMode: 'layout' as const, target: 'file' as const, onChange: change,
+        onDraft: (_text: string, _issues: unknown, value?: MarkdownProjection) => { parsed = value }, onUndo() {}, onRedo() {} }
+      const original = <SharedDocumentEditor {...props} document={initial.document} sourceDraft={draft} sourceMap={initial.sourceMap} revision={draft} />
+      const view = render(original)
+      const editor = factory.mock.results.at(-1)!.value as ReturnType<typeof createLayoutEditor>
+      editor.view.setProps({ handleScrollToSelection: () => true })
+      const doc = editor.view.state.doc
+      const selection = TextSelection.create(doc, doc.content.size - 2, doc.firstChild!.nodeSize + 2)
+      act(() => { editor.view.focus(); editor.view.dispatch(editor.view.state.tr.setSelection(selection)) })
+      const toolbar = within(view.getByRole('toolbar', { name: '正文工具' }))
+      fireEvent.click(toolbar.getByRole('button', { name: '更多正文工具' }))
+      expect(view.queryByRole('toolbar', { name: '选中内容快捷工具' })).toBeNull()
+      fireEvent.click(toolbar.getByRole('button', { name: '有序列表' }))
+      const after = editor.view.state
+      expect(fromEditorDocument(after.doc).blocks.slice(1)).toMatchObject([
+        { type: 'list', ordered: true, items: initial.document.content.blocks.slice(1).map(block => ({ content: 'content' in block && block.content })) },
+      ])
+      expect(after.selection).toMatchObject({ anchor: selection.anchor + 1, head: selection.head + 1 })
+      expect(view.queryByRole('alert')?.textContent).toBeUndefined()
+      expect(change).toHaveBeenCalledWith(expect.objectContaining({ content: fromEditorDocument(after.doc) }), expect.anything())
+      if (!parsed) throw new Error('Expected the accepted projection for the file host')
+      const source = parsed.source
+      view.rerender(<SharedDocumentEditor {...props} document={parsed.document} sourceDraft={source} sourceMap={parsed.sourceMap} revision={source} />)
+      expect(editor.view.state.selection.toJSON()).toEqual(after.selection.toJSON())
+      const caret = after.selection.head
+      act(() => editor.view.dispatch(editor.view.state.tr.setSelection(TextSelection.create(after.doc, caret))))
+      const externalSource = source.replace('# 标题', '# 课前标题')
+      const external = parseDocumentMarkdown(externalSource, { ...options, previous: parsed })
+      if (external.status !== 'valid') throw new Error('Expected a heading and a numbered list')
+      view.rerender(<SharedDocumentEditor {...props} document={external.document} sourceDraft={externalSource} sourceMap={external.sourceMap} revision={externalSource} />)
+      expect(editor.view.state.selection.head).toBe(caret + 2)
+      view.rerender(original)
+      expect(fromEditorDocument(editor.view.state.doc).blocks.map(block => block.type)).toEqual(['heading', 'paragraph', 'paragraph'])
+    } finally { cleanup(); factory.mockRestore(); bounds.mockRestore() }
   })
   it('retains Flow presentation views through resource refresh without changing document content', () => {
     const element = document.createElement('div'); document.body.append(element)
@@ -288,6 +334,33 @@ describe('sharedDocumentEditor', () => {
   })
 })
 
+
+it('refreshes an outdated selection after a background edit without taking focus from the next draft', () => {
+  const factory = vi.spyOn(editorSession, 'createLayoutEditor'), handle = createRef<SharedDocumentEditorHandle>()
+  const props = { target: 'file' as const, initialMode: 'layout' as const, onChange: vi.fn(), onDraft() {}, onUndo() {}, onRedo() {} }
+  const view = (active: boolean, text: string) => <><input aria-label="草稿" /><SharedDocumentEditor {...props}
+    ref={handle} active={active} revision={text} document={{ content: { blocks: [{ id: 'body', type: 'paragraph',
+      content: { inlines: [{ type: 'text', text }] } }] }, resources: emptyDocumentResources() }} /></>
+  try {
+    const ui = render(view(true, '先看鸟类。'))
+    const editor = factory.mock.results.at(-1)!.value as ReturnType<typeof createLayoutEditor>
+    act(() => editor.view.dispatch(editor.view.state.tr.setSelection(TextSelection.create(editor.view.state.doc, 5, 1))))
+    const draft = ui.getByRole('textbox', { name: '草稿' })
+    draft.focus()
+    const selected = handle.current!.getContextualEditTarget()
+    expect(selected?.revision).toBe('先看鸟类。')
+    ui.rerender(view(false, '先看鸟类。'))
+    ui.rerender(view(true, '先看鸟类。'))
+    expect(handle.current!.getContextualEditTarget()).toEqual(selected)
+    ui.rerender(view(false, '先看鸟类。'))
+    ui.rerender(view(false, '记录水位。'))
+    expect(editor.view.state.selection.empty).toBe(true)
+    ui.rerender(view(true, '记录水位。'))
+    expect(handle.current!.getContextualEditTarget()).toBeNull()
+    expect(draft).toHaveFocus()
+    expect(props.onChange).not.toHaveBeenCalled()
+  } finally { cleanup(); factory.mockRestore() }
+})
 
 it.each([[2, 2], [1, 3]])('retains the current field owner through a late revision and lets the same PM selection %s:%s reclaim ownership', (from, to) => {
   const factory = vi.spyOn(editorSession, 'createLayoutEditor')

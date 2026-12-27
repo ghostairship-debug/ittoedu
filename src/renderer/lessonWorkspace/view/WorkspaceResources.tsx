@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
+import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import { Folder, FolderOpen, ChevronRight, ChevronDown } from 'lucide-react'
 import type { LessonWorkspaceViewProps } from './lessonWorkspaceViewTypes'
-import type { WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
+import { DEFAULT_PREFS, LAYOUT_LIMITS, type WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
 import { LessonDirectoryTree } from './LessonDirectoryTree'
 import { WorkbenchSplitter } from './WorkbenchSplitter'
 import { WorkbenchSessionDock } from '../../workbench/WorkbenchSessionPortal'
@@ -13,6 +14,8 @@ export function WorkspaceResources({ props, layout }: {
 }) {
  const { state, actions } = props
  const surface = useWorkbenchSurface()
+ const currentFilePath = !surface || surface.mode === 'document'
+   ? props.tabs?.tabs.find(tab => tab.id === props.tabs.activeTab)?.path : undefined
  const navigation = useRef<HTMLDivElement>(null)
  const [fileTools, setFileTools] = useState<HTMLDivElement | null>(null)
  const [height, setHeight] = useState(700)
@@ -23,11 +26,21 @@ export function WorkspaceResources({ props, layout }: {
  }, [])
  const { explorerOpen, conversationsOpen } = layout.prefs
  const split = explorerOpen && conversationsOpen && !!state.workspace
+ // A short drawer still needs a header, a search field and a readable first row on
+ // each side of the 5px divider. Constrain the display without rewriting the saved ratio.
+ const usable = Math.max(0, height - 5)
+ const minGroup = Math.min(120, usable / 2)
+ const sessionMin = Math.max(height * LAYOUT_LIMITS.sessionsRatio.min, minGroup)
+ const sessionMax = Math.max(sessionMin, Math.min(height * LAYOUT_LIMITS.sessionsRatio.max, usable - minGroup))
+ const sessionHeight = Math.max(sessionMin, Math.min(sessionMax, height * layout.prefs.sessionsRatio))
  const toolbar = surface && explorerOpen && state.workspace && props.workspaceFiles
  const selectFile = (entry: Parameters<typeof actions.openFile>[0], target?: WorkspaceFileTarget) => {
-   if (surface) surface.showDocument()
-   else { layout.setContentClosed(false); actions.setMobilePane('workbench') }
-   if (!target) { void actions.run(() => actions.openFile(entry)); return }
+   // A new active tab reveals itself on success. Until then the user may
+   // still be working in chat or Studio, including after a failed open.
+   if (!surface) { layout.setContentClosed(false); actions.setMobilePane('workbench') }
+   else if (props.tabs.tabs.some(tab => tab.id === props.tabs.activeTab && sameWorkspacePath(tab.path, entry.path))) surface.showDocument()
+   else layout.dismissDrawer()
+   if (!target) { void actions.openFile(entry); return }
    if (target === 'source') {
      void actions.run(() => props.tabs.openTab({ kind: 'document', path: entry.path, name: entry.name, lesson: state.lesson }))
      return
@@ -59,7 +72,7 @@ export function WorkspaceResources({ props, layout }: {
        {!props.workspaceFiles && <button type="button" className="workspace-tree-root" aria-label="工作空间根目录" title={state.workspace} onClick={() => actions.setSelectedDirectory(state.workspace!)}><Folder size={16} aria-hidden="true" /><span>{state.workspace.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || state.workspace}</span></button>}
        <WorkspaceFileToolsHost.Provider value={fileTools}>
        <LessonDirectoryTree refreshVersion={state.treeVersion} files={props.workspaceFiles} directory={state.workspace} operation={props.operation}
-         onFile={selectFile}
+         currentFilePath={currentFilePath} onFile={selectFile}
          onOpenFolder={(workspaceId, entryId) => void actions.run(() => actions.openWorkspace({ workspaceId, entryId }))}
          onDirectory={actions.setSelectedDirectory} onSaveDirectoryChange={props.onSaveDirectoryChange}
          onImportGlx={path => void actions.run(async () => {
@@ -68,17 +81,18 @@ export function WorkspaceResources({ props, layout }: {
            else { layout.setContentClosed(false); actions.setMobilePane('workbench') }
          })} />
        </WorkspaceFileToolsHost.Provider>
-     </div> : <div className="lesson-pane-body workspace-empty-files" hidden={!explorerOpen}><p>打开文件夹后可管理文件。</p>
+     </div> : <div className="lesson-pane-body workspace-empty-files" hidden={!explorerOpen}>
        <button type="button" onClick={() => void actions.run(() => actions.openWorkspace())}><FolderOpen size={16} aria-hidden="true" />打开文件夹</button>
      </div>}
    </section>
-   <div className="lesson-workspace-section-splitter" hidden={!split}
-     onPointerDownCapture={layout.beginResize} onPointerUp={layout.endResize} onPointerCancel={layout.endResize} onLostPointerCapture={layout.endResize}>
-     <WorkbenchSplitter label="调整资源管理器与会话列表高度" orientation="horizontal" direction={-1} value={height * layout.prefs.sessionsRatio}
-       onResizeDelta={delta => layout.setSessionsRatio(layout.prefs.sessionsRatio + delta / Math.max(1, height))} />
+   <div className="lesson-workspace-section-splitter" hidden={!split}>
+     {split && layout.navVisible && <WorkbenchSplitter label="调整资源管理器与会话列表高度" orientation="horizontal" direction={-1} value={sessionHeight}
+       min={sessionMin} max={sessionMax} onReset={() => layout.setSessionsRatio(DEFAULT_PREFS.sessionsRatio)}
+       onResizeStart={layout.beginResize} onResizeEnd={layout.endResize}
+       onResizeDelta={delta => layout.setSessionsRatio((sessionHeight + delta) / height)} />}
    </div>
    <section className="lesson-workspace-pane lesson-workspace-sessions" data-collapsed={!conversationsOpen} aria-label="会话管理区"
-     style={conversationsOpen ? { flex: split ? `0 0 ${layout.prefs.sessionsRatio * 100}%` : '1 1 auto', maxHeight: 'none' } : undefined}>
+     style={conversationsOpen ? { flex: split ? `0 0 ${sessionHeight / height * 100}%` : '1 1 auto', maxHeight: 'none' } : undefined}>
      <button type="button" className="workspace-group-toggle workspace-sessions-toggle"
        aria-label={conversationsOpen ? '收起会话列表' : '展开会话列表'}
        title={conversationsOpen ? '收起会话列表' : '展开会话列表'}

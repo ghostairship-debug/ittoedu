@@ -79,6 +79,82 @@ it('references the controlled workspace entry rather than a decorative filename 
   expect(input).toHaveValue('看看 ')
   expect(sendKey).not.toHaveBeenCalled()
 })
+it('searches each opened directory without leaking the previous query, results, or Enter into the draft', async () => {
+  let finish!: () => void
+  const pending = new Promise<void>(resolve => { finish = resolve })
+  vi.stubGlobal('desktopAPI', { workspaceFiles: async ({ type, directoryEntryId }: { type: string; directoryEntryId?: string }) => {
+    if (type === 'root') return { workspaceId: 'space', rootEntryId: 'root' }
+    if (directoryEntryId === 'root') return { entries: [
+      { status: 'accessible', entryId: 'dir', name: '教研一组', kind: 'directory' },
+      { status: 'accessible', entryId: 'root-note', name: '材料.txt', kind: 'file' },
+    ] }
+    await pending
+    return { entries: [{ status: 'accessible', entryId: 'nested-note', name: '材料.txt', kind: 'file' }] }
+  } })
+  const { input, sendKey, referenceEntries } = fixture()
+  fireEvent.change(input, { target: { value: '保留 @教研 后文', selectionStart: 6 } })
+  fireEvent.click(await screen.findByRole('option', { name: /教研一组/ }))
+  expect(input).toHaveValue('保留 @ 后文')
+  expect(screen.queryByRole('option', { name: /材料.txt/ })).toBeNull()
+  fireEvent.change(input, { target: { value: '保留 @材料 后文', selectionStart: 6 } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(sendKey).not.toHaveBeenCalled()
+  expect(referenceEntries).not.toHaveBeenCalled()
+  finish()
+  await screen.findByRole('option', { name: /材料.txt.*教研一组/ })
+  fireEvent.keyDown(input, { key: 'Tab' })
+  expect(referenceEntries).toHaveBeenCalledWith('space', ['nested-note'])
+  expect(input).toHaveValue('保留  后文')
+})
+
+it.each([
+  { action: 'commit', value: '参考 @样本 后文', caret: 6, entry: 'new' },
+  { action: 'cancel', value: '参考 @ 后文', caret: 4, entry: 'new' },
+  { action: 'move to another @', value: '改为参考 @样本 后文', caret: 8, entry: 'old' },
+  { action: 'clear', value: '', caret: 0, entry: null },
+])('scopes workspace references to the active @ after IME $action', async ({ value, caret, entry }) => {
+  vi.stubGlobal('desktopAPI', { workspaceFiles: async ({ type, directoryEntryId }: { type: string; directoryEntryId?: string }) => {
+    if (type === 'root') return { workspaceId: 'space', rootEntryId: 'root' }
+    if (directoryEntryId === 'root') return { entries: [
+      { status: 'accessible', entryId: 'dir', name: '北岸小组', kind: 'directory' },
+      { status: 'accessible', entryId: 'old', name: '样本.txt', kind: 'file' },
+    ] }
+    return { entries: [{ status: 'accessible', entryId: 'new', name: '样本.txt', kind: 'file' }] }
+  } })
+  const { input, sendKey, referenceEntries } = fixture()
+  fireEvent.change(input, { target: { value: '参考 @ 后文', selectionStart: 4 } })
+  fireEvent.click(await screen.findByRole('option', { name: /北岸小组/ }))
+  await screen.findByRole('option', { name: /样本.*北岸小组/ })
+  fireEvent.compositionStart(input)
+  fireEvent.change(input, { target: { value: '参考 @yang 后文', selectionStart: 8 } })
+  expect(screen.queryByRole('listbox')).toBeNull()
+  fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+  expect(sendKey).not.toHaveBeenCalled()
+  fireEvent.change(input, { target: { value, selectionStart: caret } })
+  fireEvent.compositionEnd(input)
+  if (!entry) {
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(referenceEntries).not.toHaveBeenCalled()
+    return
+  }
+  await screen.findByRole('option', { name: entry === 'new' ? /样本.*北岸小组/ : /样本.*工作空间$/ })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(referenceEntries).toHaveBeenCalledWith('space', [entry])
+  expect(input).toHaveValue(value.replace(/@样本|@/, ''))
+  expect(sendKey).not.toHaveBeenCalled()
+})
+
+it('matches workspace files by visible text without exposing opaque entry IDs in search', async () => {
+  vi.stubGlobal('desktopAPI', { workspaceFiles: async ({ type }: { type: string }) => type === 'root'
+    ? { workspaceId: 'space', rootEntryId: 'root' }
+    : { entries: [{ status: 'accessible', entryId: 'ff001122', name: '材料.txt', kind: 'file' }] } })
+  const { input } = fixture()
+  fireEvent.change(input, { target: { value: '@材料', selectionStart: 3 } })
+  await screen.findByRole('option', { name: /材料.txt/ })
+  fireEvent.change(input, { target: { value: '@ff00', selectionStart: 5 } })
+  expect(screen.queryByRole('option', { name: /材料.txt/ })).toBeNull()
+})
+
 it('keeps a button-opened picker through textarea selection events until the file click', async () => {
   vi.stubGlobal('desktopAPI', { workspaceFiles: async ({ type }: { type: string }) => type === 'root'
     ? { workspaceId: 'space', rootEntryId: 'root' }
@@ -96,6 +172,42 @@ it('keeps a button-opened picker through textarea selection events until the fil
   expect(sendKey).not.toHaveBeenCalled()
 })
 
+it('does not offer stale skills or directory notes after reopening a failed catalog', async () => {
+  const skillCatalog = vi.fn()
+    .mockResolvedValueOnce({ entries: [{ name: '旧目录/精修', description: '旧说明' }], warnings: ['先前的目录提示'] })
+    .mockRejectedValueOnce(new Error('目录暂时不可用'))
+  vi.stubGlobal('desktopAPI', { skillCatalog })
+  const { input } = fixture()
+  fireEvent.change(input, { target: { value: '/', selectionStart: 1 } })
+  await screen.findByRole('option', { name: /旧目录/ })
+  fireEvent.keyDown(input, { key: 'Escape' })
+  fireEvent.change(input, { target: { value: '请 /', selectionStart: 3 } })
+  await screen.findByText('目录暂时不可用')
+  expect(screen.queryByRole('option', { name: /旧目录/ })).toBeNull()
+  expect(screen.queryByText('先前的目录提示')).toBeNull()
+  expect(screen.getByRole('option', { name: '选择模型' })).toBeVisible()
+})
+
+it('keeps the picker loading indicator scoped to its current request and returns focus on Escape', async () => {
+  vi.stubGlobal('desktopAPI', {
+    skillCatalog: () => new Promise(() => {}),
+    workspaceFiles: vi.fn().mockRejectedValue(new Error('工作空间不可用')),
+  })
+  const { input, sendKey } = fixture()
+  fireEvent.change(input, { target: { value: '/', selectionStart: 1 } })
+  await screen.findByText('正在读取…')
+  fireEvent.change(input, { target: { value: '@', selectionStart: 1 } })
+  await screen.findByText('工作空间不可用')
+  expect(screen.queryByText('正在读取…')).toBeNull()
+  const close = screen.getByRole('button', { name: '关闭候选' })
+  close.focus()
+  fireEvent.keyDown(close, { key: 'Escape' })
+  expect(screen.queryByRole('listbox')).toBeNull()
+  expect(input).toHaveFocus()
+  expect(input).toHaveValue('@')
+  expect(sendKey).not.toHaveBeenCalled()
+})
+
 it('IME confirmation and candidate Escape never send; normal Enter is delegated after closing', async () => {
   vi.stubGlobal('desktopAPI', { skillCatalog: vi.fn(async () => ({ entries: [], warnings: [] })) })
   const { input, sendKey } = fixture()
@@ -108,6 +220,19 @@ it('IME confirmation and candidate Escape never send; normal Enter is delegated 
   await waitFor(() => expect(screen.getByRole('listbox')).toBeTruthy())
   fireEvent.keyDown(input, { key: 'Escape' })
   expect(input).toHaveValue('/')
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(sendKey).toHaveBeenCalledOnce()
+})
+
+it('one held Enter only chooses the reference, even when the picker has already closed', () => {
+  const { input, sendKey, reference } = fixture()
+  fireEvent.change(input, { target: { value: '先引用 @', selectionStart: 5 } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(reference).toHaveBeenCalledOnce()
+  expect(input).toHaveValue('先引用 ')
+  expect(fireEvent.keyDown(input, { key: 'Enter', repeat: true })).toBe(false)
+  expect(sendKey).not.toHaveBeenCalled()
+  fireEvent.keyUp(input, { key: 'Enter' })
   fireEvent.keyDown(input, { key: 'Enter' })
   expect(sendKey).toHaveBeenCalledOnce()
 })

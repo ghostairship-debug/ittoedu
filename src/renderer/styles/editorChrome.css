@@ -70,7 +70,6 @@
 .office-leaf-toolbar > strong, .pptx-editor__toolbar > strong { font-size: 13px; }
 .html-preview-pane__toolbar, .html-document-editor__toolbar { padding: 5px 8px; }
 .html-preview-pane__edit[aria-pressed=true] { color: var(--on-accent); }
-.html-structure-editor { padding: 12px; }
 .html-structure-editor fieldset { min-width: 0; border-radius: 9px; }
 .html-structure-editor__tree button[aria-pressed=true] { color: var(--green-deep); }
 .html-structure-editor__tree ul:not(:first-child) { border-left: 1px solid var(--border); }

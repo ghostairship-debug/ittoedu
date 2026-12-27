@@ -1,10 +1,11 @@
-import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { pagePlacements } from '../../core/v2/glxSourceUsage'
 import { Check, Copy, FilePenLine, Focus, Layers, Link2, Pencil, Plus, Trash2, X, type LucideIcon } from 'lucide-react'
 import { blockOnPage, blocksForPage, type BackgroundScope, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import type { GlxDocumentScope } from '../../shared/workbench/glxDesktop'
 import { copyPath } from './glxCopyPath'
+import { originalLabels } from './glxOriginalLabels'
 import { blockDraft, readNumber, readRect, useGlxInspectorDrafts, type GlxInspectorHandle } from './useGlxInspectorDrafts'
 import { NumberInput, RectFields } from './GlxInspectorFields'
 import type { InspectorRecoveryOwner } from './useGlxInspectorRecovery'
@@ -31,6 +32,7 @@ type Operations = ProjectEditInput['operations']
 export interface GlxInspectorProps extends GlxRouteProps {
   recovery?: InspectorRecoveryOwner
   pageObjects?: ReactNode
+  inlineSelectionCount?: number
   project: ProjectData
   scope?: GlxDocumentScope
   onMaterials?(): void
@@ -74,7 +76,9 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
   const visible = (id: string) => !!props.showAllLayers || blocks.some(b => b.id === id && inScene(state, b))
   const chosen = blocks.filter(b => selected.includes(b.id) && visible(b.id))
   const single = chosen.length === 1 ? chosen[0] : undefined
-  const sources = [...Object.keys(files), ...manifest.media ?? []]
+  const sources = useMemo(() => [...Object.keys(files), ...manifest.media ?? []], [files, manifest.media])
+  const sourceLabel = useMemo(() => originalLabels(sources, 'path', deck.pages), [sources, deck.pages])
+  const inlineCount = props.inlineSelectionCount ?? 0
   const [picked, setPicked] = useState<string>()
   const [view, setView] = useState<{ edit: Edit; pageId: string; id: string }>()
   const editing = view?.pageId === pageId ? view.edit : undefined
@@ -98,7 +102,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
   const owner = canvas.blocks.find(b => b.path === source)
   const placeable = owner?.shared !== false && (manifest.media?.includes(source) ||
     /\.(?:html?|docx|pptx|xlsx|md|markdown|txt|jpe?g|gif|png|webp|avif|svg)$/i.test(source))
-  const label = (b: Block) => (blocks.indexOf(b) + 1) + ' · ' + (b.name || b.path.split('/').pop())
+  const label = (b: Block) => (blocks.indexOf(b) + 1) + ' · ' + (b.name || sourceLabel(b.path))
   const readings = new Map([...new Set(blocks.map(b => b.path))].map(path => [path, glxBindingLabel(project, path)]))
   const uses = [
     ...pagePlacements(project, source, pageId).map(p => ({ pageId: p.id, id: undefined, name: p.title + ' · 页底稿' })),
@@ -344,7 +348,9 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
       </section>
     </details>
     <details open data-zone="属性">
-      <summary>属性 {single && <small>{single.name || single.path.split('/').pop()}</small>}</summary>
+      <summary>属性 {single ? <small title={single.path}>{single.name || sourceLabel(single.path)}</small>
+        : chosen.length ? <small>多选</small>
+        : inlineCount > 0 && <small>网页内容 · 已选 {inlineCount} 项</small>}</summary>
       <section>
       {single && !single.locked && !single.hidden && <>
         <form key={reset + single.id + JSON.stringify(single.frame) + !!drafts.get('frame:' + single.id)?.input?.restored} inert={readOnly} {...bindBlock(single, 'frame')}>
@@ -375,7 +381,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
         <GlxMediaEditor key={single.id} project={project} block={single} scope={props.scope} pageId={pageId}
           onPick={props.onMediaPick} onSelect={onSelect} onEdit={commit} onError={onError} readOnly={readOnly} />
         </>}
-        <div className="glx-inspector__actions">
+        <div className="glx-inspector__actions glx-inspector__copies">
           <button type="button" disabled={readOnly || !single.shared} title="引用同一份原件，位置可独立调整"
             onClick={() => place(single.path, single)}><Link2 size={13} />共享引用</button>
           <button type="button" disabled={readOnly || !!copyRestriction}
@@ -391,7 +397,10 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
           </>)}
       </>}
       {chosen.length > 0 ? <GlxObjectProperties forms={forms} chosen={chosen} project={project} pageId={pageId}
-        selectedPages={pages} readOnly={readOnly} onDemonstrate={props.onDemonstrate} /> : <p>选中画面上的对象，或从图层中选择。</p>}
+        selectedPages={pages} readOnly={readOnly} onDemonstrate={props.onDemonstrate} />
+        : inlineCount > 0 ? <p>在画面上编辑，或使用选区工具。</p>
+        : !blocks.length && props.pageObjects ? <p>双击文字可直接修改，也可展开“网页内容”选择对象。</p>
+        : <p>选中对象后，可在这里调整位置和大小。</p>}
     </section>
     </details>
     <details data-zone="页面">
@@ -408,7 +417,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
           onClick={() => item.pageId && onLocate?.(item.pageId, item.id)}><span>{item.name}</span></button>)}
       </details>}
       <select aria-label="工程原件" value={source} title={source} onChange={event => setPicked(event.target.value)}>
-        {sources.map(path => <option key={path}>{path}</option>)}
+        {sources.map(path => <option key={path} value={path} title={path}>{sourceLabel(path)}</option>)}
       </select>
       {props.onMaterials && <button type="button" disabled={readOnly} onClick={() => props.onMaterials?.()}>打开素材库</button>}
       <div className="glx-inspector__actions">

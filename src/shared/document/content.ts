@@ -16,7 +16,9 @@ export type FlowInline = { rangeIds?: string[] } & (
   | { type: 'component'; instanceId: string; accessibleText: string; style?: TextRunStyle; link?: InlineLink }
 )
 export interface FlowTextContent { inlines: FlowInline[] }
-type ParagraphStyle = { textAlign?: 'left' | 'center' | 'right'; lineSpacing?: number; textDefaults?: TextRunStyle }
+const textAlignment = z.enum(['left', 'center', 'right'])
+type TextAlignment = z.infer<typeof textAlignment>
+type ParagraphStyle = { textAlign?: TextAlignment; lineSpacing?: number; textDefaults?: TextRunStyle }
 export type DocumentBlock = { id: string } & (
   | ({ type: 'paragraph'; content: FlowTextContent } & ParagraphStyle)
   | ({ type: 'heading'; content: FlowTextContent; level: 1 | 2 | 3 | 4 | 5 | 6 } & ParagraphStyle)
@@ -28,7 +30,7 @@ export type DocumentBlock = { id: string } & (
    * now at that path and drops the binding when it goes. Without `source`, `assetId` is required.
    */
   | { type: 'media'; assetId?: string; source?: string; mediaKind: 'image' | 'audio' | 'video'; altText?: string; caption?: FlowTextContent; layout: 'content-width' | 'wide' | 'full-width'; wrap?: 'none' | 'left' | 'right' | 'both'; crop?: { left: number; top: number; right: number; bottom: number }; cropX?: number; cropY?: number }
-  | { type: 'table'; caption?: FlowTextContent; headerEnabled?: boolean; columns: { id: string; header: FlowTextContent }[]; rows: { id: string; cells: Record<string, FlowTextContent> }[]; merges?: TableMergeRegion[] }
+  | { type: 'table'; caption?: FlowTextContent; headerEnabled?: boolean; columns: { id: string; header: FlowTextContent; textAlign?: TextAlignment }[]; rows: { id: string; cells: Record<string, FlowTextContent> }[]; merges?: TableMergeRegion[] }
   | { type: 'chart'; chart: NativeChartContent; height: number }
   | { type: 'formula'; formulaId: string; latex: string; accessibleText: string; style?: MathStyle }
   | { type: 'code'; code: string; language?: string }
@@ -91,10 +93,10 @@ const media = z.object({ ...base, type: z.literal('media'), assetId: documentIdS
     ctx.addIssue({ code: 'custom', path: ['crop'], message: '图片每个方向的裁剪总量必须小于 99%' })
   }
 })
-const paragraph = { content: documentTextContentSchema, textAlign: z.enum(['left', 'center', 'right']).optional(), lineSpacing: z.number().finite().min(0).max(200).optional(), textDefaults: documentTextStyleSchema.optional() }
+const paragraph = { content: documentTextContentSchema, textAlign: textAlignment.optional(), lineSpacing: z.number().finite().min(0).max(200).optional(), textDefaults: documentTextStyleSchema.optional() }
 const table = z.object({
   ...base, type: z.literal('table'), caption: documentTextContentSchema.optional(), headerEnabled: z.boolean().optional(),
-  columns: z.array(z.object({ id: documentIdSchema, header: documentTextContentSchema }).strict()).min(1).max(256),
+  columns: z.array(z.object({ id: documentIdSchema, header: documentTextContentSchema, textAlign: textAlignment.optional() }).strict()).min(1).max(256),
   rows: z.array(z.object({ id: documentIdSchema, cells: ownRecordSchema(z.string(), documentTextContentSchema) }).strict()).max(100000),
   merges: z.array(tableMergeRegionSchema).max(10000).optional(),
 }).strict().superRefine((block, ctx) => {

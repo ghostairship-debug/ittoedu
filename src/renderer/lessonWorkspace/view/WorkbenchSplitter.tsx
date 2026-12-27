@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react'
+import { useLayoutEffect, useRef, type PointerEvent } from 'react'
 
 export type ContentDockEdge = 'left' | 'right' | 'top' | 'bottom'
 
@@ -8,71 +8,88 @@ export function contentDockResizeSign(dock: ContentDockEdge): 1 | -1 {
 }
 
 interface SplitterProps {
-  /** 分隔线可访问名称 */
   label: string
-  /** 拖动方向：vertical 分隔线调整水平宽度；horizontal 调整上下高度 */
   orientation: 'vertical' | 'horizontal'
-  /** 当前尺寸（仅用于 aria-valuenow 展示） */
   value: number
-  /** 方向符号：+1 表示向坐标轴正方向拖动增大尺寸，-1 表示反向 */
+  min: number
+  max: number
   direction?: 1 | -1
   onResizeDelta(deltaPx: number): void
+  onResizeStart?(): void
+  onResizeEnd?(): void
+  onReset?(): void
   className?: string
 }
 
-/**
- * 可调分隔线：指针拖动 + 键盘方向键，输出像素增量由父级换算并夹取。
- */
-export function WorkbenchSplitter({ label, orientation, value, direction = 1, onResizeDelta, className }: SplitterProps) {
-  const dragState = useRef<{ pointerId: number; startPos: number } | null>(null)
-
-  const onPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    event.preventDefault()
-    const host = event.currentTarget
-    host.setPointerCapture(event.pointerId)
-    dragState.current = {
-      pointerId: event.pointerId,
-      startPos: orientation === 'vertical' ? event.clientX : event.clientY,
-    }
-    host.classList.add('is-dragging')
-  }, [orientation])
-
-  const onPointerMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    const drag = dragState.current
-    if (!drag || drag.pointerId !== event.pointerId) return
-    const pos = orientation === 'vertical' ? event.clientX : event.clientY
-    const delta = (pos - drag.startPos) * direction
-    if (delta !== 0) {
-      drag.startPos = pos
-      onResizeDelta(delta)
-    }
-  }, [orientation, direction, onResizeDelta])
-
-  const endDrag = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    dragState.current = null
-    event.currentTarget.classList.remove('is-dragging')
+export function WorkbenchSplitter({ label, orientation, value, min, max, direction = 1,
+  onResizeDelta, onResizeStart, onResizeEnd, onReset, className }: SplitterProps) {
+  const drag = useRef<{ id: number; origin: number; initial: number; moved: boolean; end: typeof onResizeEnd } | null>(null)
+  // A narrower window can remove the divider before pointerup or lostpointercapture.
+  useLayoutEffect(() => () => {
+    drag.current?.end?.()
+    drag.current = null
   }, [])
-
-  const nudge = useCallback((delta: number) => {
-    onResizeDelta(delta * direction)
-  }, [direction, onResizeDelta])
-
+  const vertical = orientation === 'vertical'
+  const position = (event: PointerEvent) => vertical ? event.clientX : event.clientY
+  const resize = (requested: number) => {
+    const next = Math.min(max, Math.max(min, requested))
+    // A constrained pane may be smaller than the user's saved desktop width.
+    if (next !== value) onResizeDelta(next - value)
+  }
+  const endDrag = (event: PointerEvent<HTMLDivElement>) => {
+    const start = drag.current
+    if (start?.id !== event.pointerId) return
+    drag.current = null
+    event.currentTarget.classList.remove('is-dragging')
+    start.end?.()
+    // A click opts into keyboard resizing. A drag leaves the editor and its selection alone.
+    if (event.type === 'pointerup' && !start.moved) event.currentTarget.focus({ preventScroll: true })
+  }
   return <div
     role="separator"
     tabIndex={0}
     aria-label={label}
+    title={`拖动调整，或单击后按${vertical ? '左右' : '上下'}键微调${onReset ? '。双击或聚焦后按 Enter 恢复默认' : ''}`}
+    aria-keyshortcuts={`${vertical ? 'ArrowLeft ArrowRight' : 'ArrowUp ArrowDown'}${onReset ? ' Enter' : ''}`}
     aria-orientation={orientation}
+    aria-valuemin={Math.round(min)}
+    aria-valuemax={Math.round(max)}
     aria-valuenow={Math.round(value)}
-    className={`workbench-splitter workbench-splitter--${orientation}${className ? ` ${className}` : ''}`}
-    onPointerDown={onPointerDown}
-    onPointerMove={onPointerMove}
+    aria-valuetext={Math.round(value) + ' 像素'}
+    className={`workbench-splitter workbench-splitter--${orientation}${className ? ' ' + className : ''}`}
+    onPointerDown={event => {
+      if (event.button !== 0 || !event.isPrimary) return
+      event.preventDefault()
+      event.currentTarget.setPointerCapture(event.pointerId)
+      drag.current = { id: event.pointerId, origin: position(event), initial: value, moved: false, end: onResizeEnd }
+      event.currentTarget.classList.add('is-dragging')
+      onResizeStart?.()
+    }}
+    onPointerMove={event => {
+      const start = drag.current
+      if (start?.id !== event.pointerId) return
+      const delta = position(event) - start.origin
+      if (delta !== 0) start.moved = true
+      resize(start.initial + delta * direction)
+    }}
     onPointerUp={endDrag}
     onPointerCancel={endDrag}
+    onLostPointerCapture={endDrag}
+    onDoubleClick={event => { if (event.button === 0) onReset?.() }}
     onKeyDown={event => {
-      if (orientation === 'vertical' && event.key === 'ArrowLeft') { event.preventDefault(); nudge(-16) }
-      if (orientation === 'vertical' && event.key === 'ArrowRight') { event.preventDefault(); nudge(16) }
-      if (orientation === 'horizontal' && event.key === 'ArrowUp') { event.preventDefault(); nudge(-16) }
-      if (orientation === 'horizontal' && event.key === 'ArrowDown') { event.preventDefault(); nudge(16) }
+      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+      if (event.key === 'Enter' && onReset) {
+        event.preventDefault()
+        event.stopPropagation()
+        onReset()
+        return
+      }
+      const delta = event.key === (vertical ? 'ArrowLeft' : 'ArrowUp') ? -16
+        : event.key === (vertical ? 'ArrowRight' : 'ArrowDown') ? 16 : 0
+      if (!delta) return
+      event.preventDefault()
+      event.stopPropagation()
+      resize(value + delta * direction)
     }}
   />
 }

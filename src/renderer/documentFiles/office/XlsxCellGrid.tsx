@@ -1,6 +1,6 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type CompositionEvent, type InputEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { DataGrid, type Column, type ColumnWidths, type DataGridHandle } from 'react-data-grid'
-import { placeQuickBar, type QuickBarBounds, type QuickBarRect } from '../../editing/quickbar/placeQuickBar'
+import { placeQuickBar, type QuickBarAnchor, type QuickBarBounds, type QuickBarRect } from '../../editing/quickbar/placeQuickBar'
 import { cellName, columnName, parsedMergedRanges, position, rangeBetween, rangeContains, type CellRange } from './xlsxGridModel'
 import { XLSX_CLIPBOARD_MIME, type XlsxClipboardSnapshot } from './xlsxClipboardModel'
 import { parseXlsxSelectionRange } from '../../../shared/workbench/xlsxSelection'
@@ -11,6 +11,11 @@ import 'react-data-grid/lib/styles.css'
 import './xlsxCellGrid.css'
 
 export interface XlsxCellPresentation { display: string; editor: string; formula: boolean; draft?: boolean; validation?: XlsxCellValidationFeedback; style?: Worksheet['cells'][number]['style']; dataBar?: string }
+function cellTitle({ display, editor, formula, validation }: XlsxCellPresentation) {
+  const details = [formula ? editor : '', validation?.message].filter(Boolean).join(' · ')
+  return formula && display !== editor && display.trim() ? display + '\n' + details : details || undefined
+}
+
 type CellField = HTMLInputElement | HTMLTextAreaElement
 const isCellField = (target: EventTarget | null): target is CellField => target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
 export interface XlsxCellGridHandle {
@@ -18,8 +23,8 @@ export interface XlsxCellGridHandle {
   selectRange(range: string): void
   editCell(): void
   viewport(): HTMLElement | null
-  selectionRect(): DOMRect | null
-  barAboveOffset(anchor: QuickBarRect, bounds: QuickBarBounds, size: { width: number; height: number }, readText: (cell: string) => string): number | undefined
+  selectionRect(readText: (cell: string) => string): QuickBarAnchor | null
+  barPlacement(anchor: QuickBarRect, bounds: QuickBarBounds, size: { width: number; height: number }, readText: (cell: string) => string): number | 'inline' | undefined
 }
 interface Props {
   sheetName: string; rowCount: number; columnCount: number; busy: boolean; selectedCell: string; gestureVersion: string
@@ -33,12 +38,14 @@ interface Props {
   onFocus(cell: string): void
   onSelection(ranges: readonly string[] | null): void
   onDraft(cell: string, text: string): void
+  onCancelEdit?(cell: string): boolean
   onColumnWidth(column: number, pixels: number): void
   onPaste(text: string, cell: string, internalData?: string): void
   onCopy(range: CellRange, mode: 'copy' | 'cut'): XlsxClipboardSnapshot | null
   onCancelCut(): void
   onComposition(active: boolean): void
-  onCommit(): Promise<boolean>
+  nextInput?: string
+  onCommit(advance?: string): Promise<boolean>
   onFill(source: CellRange, target: CellRange, direction: 'down' | 'right'): Promise<boolean>
   onNotice(message: string): void
 }
@@ -58,7 +65,9 @@ function borderCss(edge?: { style: string; color?: string }): string | undefined
 /** RDG owns viewport, focus traversal and resizing. Drafts and durable history stay with the file owner. */
 export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxCellGrid(props, ref) {
   const grid = useRef<DataGridHandle>(null), extensionTarget = useRef<string | null>(null)
-  const navigationPending = useRef(false), composing = useRef(false), mounted = useRef(true)
+  const navigationPending = useRef(false), mounted = useRef(true)
+  const composing = useRef<'replace' | 'insert' | null>(null)
+  const pendingMove = useRef<{ target: string } | null>(null)
   const gesture = useRef<GridGesture | null>(null)
   const pan = useRef<{ pointer: number; x: number; y: number } | null>(null)
   const plainPaste = useRef(false)
@@ -104,33 +113,48 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
     if (changed.selection === selection) return
     restoreSelection(changed.selection, focus)
   }
-  function selectionRect() {
+  const visibleWidth = (i: number) => Math.max(minWidth, Math.min(maxWidth, widths.get(columnName(visibleColumns[i]))!.width))
+  function selectionRect(readText: (cell: string) => string): QuickBarAnchor | null {
     const rect = input(selection.end)?.getBoundingClientRect(), viewport = grid.current?.element
     if (!rect || !viewport) return null
     const bounds = viewport.getBoundingClientRect()
     // Virtualized inputs can remain mounted underneath the sticky headings.
     if (rect.right <= bounds.left + rowHeadingWidth || rect.bottom <= bounds.top + columnHeadingHeight) return null
+    // In a filled column both vertical placements can cover values, including
+    // the total just recalculated on Enter. Use blank space past the data.
+    const index = rowIndex(range.first.row), column = columnIndexes.get(range.first.column)
+    if (!multiple && index !== undefined && column && index + 1 < rows.length && !merged(selection.end)) {
+      const nearby = rows.slice(Math.max(0, index - 1), index + 2)
+      const filled = (row: number, col: number) => readText(cellName({ row, column: col }))
+      if ((!index || filled(rows[index - 1], range.first.column)) && filled(rows[index + 1], range.first.column)) {
+        let edge = rect.right, right = edge
+        for (let i = column; i < visibleColumns.length && edge < bounds.right; i++) {
+          edge += visibleWidth(i)
+          if (nearby.some(row => filled(row, visibleColumns[i]))) right = edge
+        }
+        const { left, top, width, height } = rect
+        return { left, top, width, height, textRows: [{ left, top, width: right - left, height }] }
+      }
+    }
     return rect
   }
-  function barAboveOffset(anchor: QuickBarRect, bounds: QuickBarBounds, size: { width: number; height: number }, readText: (cell: string) => string) {
+  function barPlacement(anchor: QuickBarRect, bounds: QuickBarBounds, size: { width: number; height: number }, readText: (cell: string) => string) {
     if (multiple || !size.width) return
     const index = rowIndex(range.first.row), column = columnIndexes.get(range.first.column)
-    if (!index || !column) return
+    if (index === undefined || !column) return
     const above = placeQuickBar(anchor, bounds, size)
-    if (above.placement !== 'above') return
+    if (above.placement === 'beside') return
     const offset = bounds.bottom - bounds.top
     const below = placeQuickBar(anchor, bounds, size, 8, offset)
-    if (below.placement !== 'below') return
 
     // Right-edge clamping can move the bar left of its anchor. Walk only the
     // visible columns its actual width touches, using the same limits as RDG.
     const left = Math.max(above.left, bounds.left + rowHeadingWidth), right = Math.min(above.left + size.width, bounds.right)
-    const width = (i: number) => Math.max(minWidth, Math.min(maxWidth, widths.get(columnName(visibleColumns[i]))!.width))
     let i = column - 1, x = anchor.left
-    while (i > 0 && x > left) x -= width(--i)
+    while (i > 0 && x > left) x -= visibleWidth(--i)
     const covered: number[] = []
     for (; i < visibleColumns.length && x < right; i++) {
-      x += width(i)
+      x += visibleWidth(i)
       if (x > left) covered.push(visibleColumns[i])
     }
     const height = (row: number) => typeof rowHeight === 'number' ? rowHeight : rowHeight(row)
@@ -147,9 +171,11 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
       }
       return false
     }
-    if (occupied(-1, above.top) && !occupied(1, below.top)) return offset
+    if (above.placement === 'above' && !occupied(-1, above.top)) return
+    if (below.placement === 'below' && !occupied(1, below.top)) return offset
+    return 'inline' as const
   }
-  useImperativeHandle(ref, () => ({ jump: cell => { cancelGesture(undefined, false); select(cell) }, selectRange: value => { cancelGesture(undefined, false); const area = parseXlsxSelectionRange(value); restoreSelection(singleXlsxGridSelection(cellName(area.first), cellName(area.last))); setEngaged(true) }, editCell: () => editRaw(selection.end), viewport: () => grid.current?.element ?? null, barAboveOffset,
+  useImperativeHandle(ref, () => ({ jump: cell => { cancelGesture(undefined, false); select(cell) }, selectRange: value => { cancelGesture(undefined, false); const area = parseXlsxSelectionRange(value); restoreSelection(singleXlsxGridSelection(cellName(area.first), cellName(area.last))); setEngaged(true) }, editCell: () => editRaw(selection.end), viewport: () => grid.current?.element ?? null, barPlacement,
     selectionRect }))
   useLayoutEffect(() => { const target = position(props.selectedCell)!; grid.current?.setActivePosition({ idx: columnIndexes.get(target.column) ?? 1, rowIdx: rowIndex(target.row) ?? 0 }, { shouldFocus: false }) }, [rowIndex, columnIndexes])
   function editRaw(cell: string) {
@@ -160,19 +186,61 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
     setRawCell(cell)
     requestAnimationFrame(() => { const field = input(cell); field?.focus(); field?.select() })
   }
-  async function commitAndSelect(cell: string, target: string) {
-    if (navigationPending.current || props.busy || composing.current) return
+  function ownsFocus() {
+    const viewport = grid.current?.element, current = document.activeElement
+    return !!viewport && !viewport.closest('[hidden],[inert]') &&
+      (current === document.body || current === viewport.closest('.office-sheet-editor') || viewport.contains(current))
+  }
+  // Keep the acknowledged selection until new input actually starts. The next
+  // field receives native input (including IME) while the owner is calculating.
+  useLayoutEffect(() => {
+    const next = props.nextInput
+    if (!next || pendingMove.current?.target !== next || !ownsFocus()) return
+    const field = input(next)
+    if (!field || field.disabled || field.readOnly) return
+    field.focus({ preventScroll: true })
+    field.select()
+  }, [props.nextInput])
+  function startInput(cell: string) {
+    if (pendingMove.current?.target !== cell || props.nextInput !== cell) return
+    pendingMove.current = null
+    navigationPending.current = false
+    select(cell, false, false)
+  }
+  function selectForReplacement(cell: string, field: CellField) {
+    // First input replaces the formatted display. F2 and drafts keep their native caret.
+    if (rawCell === cell || props.cell(cell).draft || field.readOnly) return false
+    field.select()
+    return true
+  }
+  function typeInCell(cell: string, field: CellField) {
+    if (field.readOnly || field.disabled) return
+    cancelGesture(undefined, false)
+    startInput(cell)
+    setRawCell(cell)
+    props.onDraft(cell, field.value)
+  }
+  async function commitAndSelect(cell: string, target: string, keyboard = false) {
+    if (navigationPending.current || props.busy && props.nextInput !== cell || composing.current) return
+    const move = { target }
+    pendingMove.current = move
     navigationPending.current = true
     const field = input(cell), start = field?.selectionStart, end = field?.selectionEnd
     let accepted = false
-    try { accepted = await props.onCommit() }
+    try { accepted = await props.onCommit(keyboard && !multiple && cell !== target && !merged(target) ? target : undefined) }
     finally {
-      navigationPending.current = false
-      if (mounted.current) {
-        if (accepted) select(target)
+      if (pendingMove.current === move && mounted.current) {
+        pendingMove.current = null
+        navigationPending.current = false
+        if (accepted) select(target, false, ownsFocus())
         else {
           select(cell, false, false); setRawCell(cell)
-          requestAnimationFrame(() => { const field = input(cell); field?.focus(); if (field && start !== null && start !== undefined && end !== null && end !== undefined) field.setSelectionRange(start, end) })
+          if (ownsFocus()) requestAnimationFrame(() => {
+            if (!ownsFocus() || pendingMove.current) return
+            const field = input(cell)
+            field?.focus()
+            if (field && start != null && end != null) field.setSelectionRange(start, end)
+          })
         }
       }
     }
@@ -305,17 +373,35 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
         const cell = key + row, value = props.cell(cell), merge = merged(cell), subordinate = !!merge && cellName(merge.first) !== cell
         const Field = value.style?.wrapText ? 'textarea' : 'input'
         return <><Field data-cell={cell} aria-label={`${props.sheetName}!${cell}`} className="office-xlsx-cell-input" tabIndex={tabIndex}
-          disabled={props.busy} readOnly={subordinate || nonContiguous} aria-invalid={value.validation?.state === 'invalid' || undefined} data-validation-state={value.validation?.state}
-          title={nonContiguous ? '多区域可批量设置格式；单击恢复单区后编辑内容。' : subordinate ? `合并单元格，请编辑 ${cellName(merge!.first)}` : [value.formula ? value.editor : '', value.validation?.message ?? ''].filter(Boolean).join(' · ') || undefined}
+          disabled={props.busy && cell !== props.nextInput} readOnly={subordinate || nonContiguous} aria-invalid={value.validation?.state === 'invalid' || undefined} data-validation-state={value.validation?.state}
+          title={nonContiguous ? '多区域可批量设置格式；单击恢复单区后编辑内容。' : subordinate ? `合并单元格，请编辑 ${cellName(merge!.first)}` : cellTitle(value)}
           placeholder={subordinate ? `合并：${cellName(merge!.first)}` : undefined}
           value={rawCell === cell ? value.editor : value.display}
           style={{ fontWeight: value.style?.bold ? 700 : undefined, fontStyle: value.style?.italic ? 'italic' : undefined, fontFamily: value.style?.fontFamily, fontSize: value.style?.fontSize ? `${value.style.fontSize}pt` : undefined,
             ...(value.style?.wrapText ? { resize: 'none', whiteSpace: 'pre-wrap', lineBreak: 'anywhere', lineHeight: 1.35 } as const : {}),
             textDecoration: value.style?.underline ? 'underline' : undefined, color: value.style?.color, backgroundColor: value.style?.background, backgroundImage: value.dataBar, textAlign: value.style?.horizontal,
             borderLeft: borderCss(value.style?.border?.left), borderRight: borderCss(value.style?.border?.right), borderTop: borderCss(value.style?.border?.top), borderBottom: borderCss(value.style?.border?.bottom) }}
-          onFocus={() => { grid.current?.setActivePosition({ idx: columnIndexes.get(number) ?? 1, rowIdx: rowIndex(row) ?? 0 }, { shouldFocus: false }); props.onFocus(cell) }}
-          onChange={(event: ChangeEvent<CellField>) => { if (!subordinate && !nonContiguous) { cancelGesture(undefined, false); setRawCell(cell); props.onDraft(cell, event.target.value) } }}
-          onCompositionStart={() => { if (nonContiguous) { props.onNotice('请先单击恢复单区，再输入内容。'); return } cancelGesture(undefined, false); composing.current = true; setRawCell(cell); props.onComposition(true) }} onCompositionEnd={() => { composing.current = false; props.onComposition(false) }} />
+          onFocus={() => {
+            grid.current?.setActivePosition({ idx: columnIndexes.get(number) ?? 1, rowIdx: rowIndex(row) ?? 0 }, { shouldFocus: false })
+            if (pendingMove.current?.target !== cell) props.onFocus(cell)
+          }}
+          // React skips onChange when the first keystroke replaces the selection with the same text.
+          // Handle every input once, including an unchanged display, and keep change-only edits.
+          onInput={(event: InputEvent<CellField>) => typeInCell(cell, event.currentTarget)}
+          onChange={(event: ChangeEvent<CellField>) => { if (event.nativeEvent.type === 'change') typeInCell(cell, event.currentTarget) }}
+          onCompositionStart={(event: CompositionEvent<CellField>) => {
+            if (nonContiguous) { props.onNotice('请先单击恢复单区，再输入内容。'); return }
+            cancelGesture(undefined, false); startInput(cell)
+            // Keep the displayed value selected until the first input supplies the draft.
+            composing.current = selectForReplacement(cell, event.currentTarget) ? 'replace' : 'insert'
+            props.onComposition(true)
+          }}
+          onCompositionEnd={(event: CompositionEvent<CellField>) => {
+            // Chromium can delete the entire replacement before reporting cancellation.
+            const cancelled = composing.current === 'replace' && event.data === '' && !event.currentTarget.value
+            composing.current = null; props.onComposition(false)
+            if (cancelled) { props.onCancelEdit?.(cell); setRawCell(null) }
+          }} />
           {engaged && !rawCell && !props.busy && !dragPreview && !subordinate && !nonContiguous && cell === cellName(range.last) && <button type="button" className="office-xlsx-fill-handle" aria-label="拖拽填充内容与公式" title="向下或向右拖动；至少两个数值种子可延伸等差序列，公式按相对引用填充，保留目标格式" tabIndex={-1} onMouseDown={startFill} onClick={event => { event.preventDefault(); event.stopPropagation() }} />}
         </>
       },
@@ -365,7 +451,14 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
         if (event.button !== 0) { event.preventGridDefault(); return }
         const cell = column.key + row
         if (rawCell === cell) { event.preventGridDefault(); return }
-        if (rawCell) { event.preventDefault(); event.preventGridDefault(); void commitAndSelect(rawCell, cell); return }
+        // A rejected batch may include an earlier cell. Let the user return
+        // to that draft and fix it without resubmitting the same invalid batch.
+        if (rawCell) {
+          event.preventDefault(); event.preventGridDefault()
+          if (props.cell(cell).draft) { select(cell); input(cell)?.focus() }
+          else void commitAndSelect(rawCell, cell)
+          return
+        }
         if (event.shiftKey && !additive) { event.preventDefault(); event.preventGridDefault(); select(column.key + row, true); return }
         event.preventDefault(); event.preventGridDefault(); if (!additive) select(cell); setEngaged(true)
         const source = rangeBetween(cell)
@@ -383,13 +476,15 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
         editRaw(cell)
       }}
       onActivePositionChange={({ column, row }) => {
-        if (gesture.current) return
+        if (gesture.current || pendingMove.current) return
         if (!column || !row || column.key === 'row') return
         const cell = column.key + row, synchronized = extensionTarget.current === cell
         extensionTarget.current = null
         if (!synchronized && nonContiguous) return
         if (!synchronized) setSelection(singleXlsxGridSelection(cell))
-        props.onFocus(cell)
+        // Mounting mirrors the parent's active cell into the grid. Echoing
+        // that initial address can overwrite a newer explicit reveal.
+        if (cell !== props.selectedCell) props.onFocus(cell)
       }}
       onCellKeyDown={(args, event) => {
         if (gesture.current) { event.preventDefault(); event.preventGridDefault(); return }
@@ -400,20 +495,24 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
         const arrow = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }[event.key]
         const nextVisible = (rowOffset: number, columnOffset: number) => cellName({ row: rows[Math.max(0, Math.min(rows.length - 1, (rowIndex(point.row) ?? 0) + rowOffset))] ?? point.row,
           column: visibleColumns[Math.max(0, Math.min(visibleColumns.length - 1, (columnIndexes.get(point.column) ?? 1) - 1 + columnOffset))] ?? point.column })
-        if ((event.key === 'Enter' || event.key === 'Tab' || arrow) && (props.busy || navigationPending.current)) { event.preventDefault(); event.preventGridDefault(); return }
+        if ((event.key === 'Enter' || event.key === 'Tab' || arrow) && (props.busy && (cell !== props.nextInput || arrow) || navigationPending.current)) { event.preventDefault(); event.preventGridDefault(); return }
         if (field && rawCell === cell && event.shiftKey && arrow) { event.preventGridDefault(); return }
         if (event.shiftKey && arrow) { event.preventDefault(); event.preventGridDefault(); select(nextVisible(arrow[0], arrow[1]), true); return }
-        if (event.key === 'Enter' || event.key === 'Tab') { event.preventDefault(); event.preventGridDefault(); void commitAndSelect(cell, nextVisible(event.key === 'Enter' ? event.shiftKey ? -1 : 1 : 0, event.key === 'Tab' ? event.shiftKey ? -1 : 1 : 0)); return }
+        if (event.key === 'Enter' || event.key === 'Tab') { event.preventDefault(); event.preventGridDefault(); void commitAndSelect(cell, nextVisible(event.key === 'Enter' ? event.shiftKey ? -1 : 1 : 0, event.key === 'Tab' ? event.shiftKey ? -1 : 1 : 0), true); return }
         if (arrow && (!field || event.key === 'ArrowUp' || event.key === 'ArrowDown') && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); event.preventGridDefault(); void commitAndSelect(cell, nextVisible(arrow[0], arrow[1])); return }
         if (event.key === 'F2') { event.preventDefault(); event.preventGridDefault(); editRaw(cell); return }
-        if (event.key === 'Escape') { props.onCancelCut(); setRawCell(null); setSelection(singleXlsxGridSelection(cell)); if (nonContiguous) props.onNotice('已恢复单个单元格选择。') }
+        if (event.key === 'Escape') {
+          const cancelled = props.onCancelEdit?.(cell)
+          if (cancelled || rawCell === cell) { event.preventDefault(); event.preventGridDefault(); event.stopPropagation() }
+          props.onCancelCut(); setRawCell(null); setSelection(singleXlsxGridSelection(cell))
+          if (nonContiguous) props.onNotice('已恢复单个单元格选择。')
+          return
+        }
         if (nonContiguous && !event.ctrlKey && !event.metaKey && !event.altKey && (event.key.length === 1 || event.key === 'Backspace' || event.key === 'Delete')) { event.preventDefault(); event.preventGridDefault(); props.onNotice('多区域暂仅支持格式修改；请先单击恢复单区，再编辑或清空内容。'); return }
         if (field && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) { event.preventGridDefault(); return }
-        if (!props.busy && !event.ctrlKey && !event.metaKey && !event.altKey && (event.key.length === 1 || event.key === 'Backspace' || event.key === 'Delete')) {
+        if ((!props.busy || cell === props.nextInput) && !event.ctrlKey && !event.metaKey && !event.altKey && (event.key.length === 1 || event.key === 'Backspace' || event.key === 'Delete')) {
           if (field) {
-            // In selection mode the input contains a formatted display (e.g. 75%).
-            // Replace it with the first keystroke, leaving native caret editing to F2 and drafts.
-            if (rawCell !== cell && !props.cell(cell).draft && !field.readOnly) field.select()
+            selectForReplacement(cell, field)
             event.preventGridDefault()
             return
           }

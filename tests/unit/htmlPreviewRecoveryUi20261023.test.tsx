@@ -106,6 +106,37 @@ it('patches an exact selected text change despite an unrelated malformed tail, w
   expect(view.workspaceFiles.mock.calls.filter(([request]) => request.type === 'html-preview.open')).toHaveLength(1)
 })
 
+it.each(['before', 'after'])('uses the inline edit as the next patch baseline when its snapshot arrives %s the receipt during a source switch', async order => {
+  const view = await preview()
+  const switchTo = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+  switchTo('编辑')
+  await waitFor(() => expect(view.request().enabled).toBe(true)); view.acknowledge()
+  view.send({ event: 'targets', intent: 'edit', targets: [{ handle: 'field', kind: 'text', domPath: [{ name: 'p', index: 0 }],
+    sectionOrder: null, rawText: 'old', attributeName: null, rect: { x: 20, y: 20, width: 80, height: 20 }, scriptCreated: false }] })
+  const input = await screen.findByRole('textbox', { name: '编辑此处文字' })
+  input.textContent = 'inline'; fireEvent.input(input)
+  let release!: () => void
+  const receipt = new Promise<void>(resolve => { release = resolve })
+  view.workspaceFiles.mockImplementationOnce(async () => {
+    await receipt
+    return { status: 'applied', revision: 2, patch: { kind: 'text', handle: 'field', value: 'inline' } } as never
+  }).mockResolvedValueOnce({ revision: 2, targets: [{ handle: 'field', status: 'editable', locator: {
+    revision: 2, targetKind: 'text', valueSpan: { start: 3, end: 9 }, expectedRaw: 'inline',
+  } }] } as never)
+  const commit = (source: string, revision: number) => view.mounted.rerender(<HtmlDocumentEditor {...view.props} source={source}
+    committed={{ ...view.props.committed, revision, model: { ...view.props.committed.model, source } }} />)
+  const button = screen.getByRole('button', { name: '源码' })
+  await act(async () => button.focus())
+  fireEvent.click(button)
+  if (order === 'before') commit('<p>inline</p>', 2)
+  await act(async () => release())
+  if (order === 'after') commit('<p>inline</p>', 2)
+  commit('<p>source</p>', 3)
+  switchTo('预览')
+  expect(view.messages.mock.calls.map(([message]) => message).filter(message => message.type === 'html-preview.patch'))
+    .toEqual([expect.objectContaining({ expected: 'old', value: 'inline' }), expect.objectContaining({ expected: 'inline', value: 'source' })])
+})
+
 it.each(['static', 'generated'])('saves an active %s title once without re-parsing its pending draft', async kind => {
   const generated = kind === 'generated'
   const initial = generated ? '<main></main><script>document.querySelector("main").innerHTML="<p class=title>old</p>"</script>' : source

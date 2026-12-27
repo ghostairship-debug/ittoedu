@@ -24,3 +24,7 @@
 .html-table-chart footer { justify-content: flex-end; }
 .html-table-chart footer button[type=submit] { background: var(--green-deep, #13604e); color: white; padding-inline: 14px; }
 .html-table-chart button:disabled { opacity: .55; }
+@media (max-height: 640px) {
+  .html-table-chart { padding: 16px; }
+  .html-table-chart form { gap: 10px; }
+}

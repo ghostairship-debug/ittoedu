@@ -1,5 +1,5 @@
 import { DismissibleError } from '../ui/DismissibleError'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { FilePlus2, FolderInput, LocateFixed, Search, Trash2, X } from 'lucide-react'
 import { glxMaterialLocations } from '../../core/v2/glxMaterialIndex'
 import { modelToProjectData } from '../../core/v2/glxDocumentModel'
@@ -35,6 +35,7 @@ type Tab = 'project' | 'lesson' | 'unused'
 export function GlxMaterialsDialog({ project, snapshot, pageId, stateId, point, selected, workspaceDirectory,
   onClose, onLocate, onSelect, onEdit, track, receive, onCrossProject }:Props) {
   const modal = useRef<HTMLDialogElement>(null)
+  const selectionId = useId()
   const [tab, setTab] = useState<Tab>('project')
   const [busy, wait] = useState(false), [issue, warn] = useState(''), [notice, notify] = useState('')
   const [query, search] = useState(''), [kind, filter] = useState(''), [duration, range] = useState('')
@@ -72,7 +73,12 @@ export function GlxMaterialsDialog({ project, snapshot, pageId, stateId, point, 
     materialMatches(item, query, kind, duration, lengths[item.path] ?? undefined, bodies[item.path] ?? undefined))
   const active = visible.find(row => row.path === current) ?? visible[0]
   const locations = active && !external ? glxMaterialLocations(uses, active.path) : []
-  const picked = checked.length ? rows.filter(row => checked.includes(row.path)) : active ? [active] : []
+  // The preview follows the filter, while an explicit selection can span several searches.
+  const marked = new Set(checked)
+  const picked = marked.size ? rows.filter(row => marked.has(row.path)) : active ? [active] : []
+  const outside = marked.size ? picked.length - visible.filter(row => marked.has(row.path)).length : 0
+  const nameOf = (row: typeof rows[number]) => row.fragment && row.title !== row.origin ? row.title + ' · ' + row.origin : row.origin
+  const single = picked.length === 1 ? nameOf(picked[0]) : ''
   const unavailable = picked.find(row => row.unavailable)?.unavailable
   const measuring = duration && rows.find(row => playable(row) && !Object.hasOwn(lengths, row.path))
   // The common image formats only need a header read. Ask the browser for
@@ -236,13 +242,13 @@ export function GlxMaterialsDialog({ project, snapshot, pageId, stateId, point, 
           </div>
           {!visible.length && <p>{cleaning && unused.size === 0 ? '没有可清理的未用素材。' : measuring ? '正在读取媒体时长…' : reading ? '正在检索 Office 原件…' : '暂无匹配素材。'}</p>}
           {visible.map(row => <div key={row.path} className="glx-m-row" data-active={row === active}>
-            <input type="checkbox" aria-label={'选择 ' + row.title} checked={checked.includes(row.path)} disabled={busy} onChange={e => {
+            <input type="checkbox" aria-label={'选择 ' + nameOf(row)} checked={marked.has(row.path)} disabled={busy} onChange={e => {
               check(e.currentTarget.checked ? [...checked, row.path] : checked.filter(p => p !== row.path)); inspect(row.path)
             }}/>
             <button type="button" aria-pressed={active === row} onClick={() => inspect(row.path)}
               draggable={!external && !busy && !row.unavailable}
               onDragStart={event => {
-                const group = checked.includes(row.path) ? picked : [row]
+                const group = marked.has(row.path) ? picked : [row]
                 const issue = group.find(item => item.unavailable)?.unavailable
                 if (external || busy || issue) { event.preventDefault(); if (issue) warn(issue); return }
                 event.dataTransfer.effectAllowed = 'copy'
@@ -293,12 +299,17 @@ export function GlxMaterialsDialog({ project, snapshot, pageId, stateId, point, 
           <button disabled={busy} onClick={() => local(false)}><FilePlus2/>从本地放入</button>
           <button disabled={busy} onClick={() => local(true)}>本地文件仅入库</button>
         </>}
-        <span>{checked.length ? '已选 ' + picked.length + ' 项' : active ? '当前项' : ''}
-          {!!picked.length && !cleaning && (point ? ' · 指定落点' : ' · 页面居中')}</span>
-        {cleaning ? <button disabled={busy || !picked.length} className="glx-m-danger" onClick={() => review(picked.map(row => row.path))}>
+        <span id={selectionId} role="status">
+          {!!picked.length && <>
+            {cleaning ? '待清理' : external ? '已选' : '将放入'} {single ? <bdi title={single}>{single}</bdi> : picked.length + ' 项'}
+            {!!outside && <strong>{single ? '不在当前结果中' : outside + ' 项不在当前结果中'}</strong>}
+            {!cleaning && (point ? '指定落点' : '页面居中')}
+          </>}
+        </span>
+        {cleaning ? <button aria-describedby={selectionId} disabled={busy || !picked.length} className="glx-m-danger" onClick={() => review(picked.map(row => row.path))}>
           <Trash2/>清理所选</button> : <>
-          {external && <button disabled={busy || !picked.length} onClick={() => insert(true)}>仅入库</button>}
-          <button className="glx-m-primary" disabled={busy || !picked.length || !!unavailable}
+          {external && <button aria-describedby={selectionId} disabled={busy || !picked.length} onClick={() => insert(true)}>仅入库</button>}
+          <button className="glx-m-primary" aria-describedby={selectionId} disabled={busy || !picked.length || !!unavailable}
             onClick={() => insert()}>{external ? '带出处放入当前页' : '放入当前页'}</button>
         </>}
       </footer>

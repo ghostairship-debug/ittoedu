@@ -1,6 +1,7 @@
 import { officeFocus } from '../../workbench/officeFocus'
 import { captureMarkdownSelection, workbenchSelection } from '../../workbench/SelectionContextController'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
+import type { DocumentTabInfo } from '../../../shared/workbench/desktop'
 import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { ContextualEditTarget } from '../../../shared/document/ports'
@@ -18,6 +19,14 @@ import type { WorkspaceCellTarget, WorkspaceObjectTarget, WorkspaceWordTarget } 
 
 export type GlxDestination = WorkspaceObjectTarget | WorkspaceCellTarget
 type OfficeDestination = { id: string } | WorkspaceCellTarget | WorkspaceWordTarget
+
+// Desktop Ctrl+S and window-captured Ctrl+Shift+S / Ctrl+W bypass
+// a dialog's own key handler. Native modals and the delivery form own
+// shortcuts even during a focus change. Cached panels must have focus.
+function documentShortcutsBlocked() {
+  return !!document.activeElement?.closest('[aria-modal=true]:not([hidden])') ||
+    !!document.querySelector('dialog[open], .glx-delivery[aria-modal=true]:not([hidden])')
+}
 
 // Only tab lifecycle and the last committed view are shared between text and GLX.
 export type LessonDocumentEditorHandle = Omit<SourceEditor, 'session'> & {
@@ -38,6 +47,7 @@ export type LessonFileTab = {
   id: string
   glx?: boolean
   documentId?: string
+  replyTitle?: string
   path: string
   name: string
   kind: 'document' | 'material' | 'media' | 'presentation' | 'word' | 'spreadsheet'
@@ -48,12 +58,14 @@ export type LessonFileTab = {
   officeSnapshot?: OfficeDocumentSnapshot
   officePending?: boolean
   officeSaveAsPending?: boolean
+  officeSaveAsFailure?: string
   officeStale?: boolean
   officeMessage?: string
   officeError?: string
   officeInputDirty?: boolean
   officeAutoSave?: boolean
-  officeClosePending?: boolean
+  /** Each close request should refocus the prompt, even after a failed save. */
+  officeClosePending?: number
   officeCloseLocked?: boolean
   officeWindowSuspended?: boolean
   dirty: boolean
@@ -77,7 +89,7 @@ export interface DocumentTabsController {
   cancelNavigation(): void
   setActiveTab(tab: string): void
   attachGlx(snapshot: DocumentSnapshot, foreground: boolean): void
-  focusDocument(documentId: string): Promise<void | boolean>
+  focusDocument(documentId: string, replyTitle?: string): Promise<void | boolean>
   openTab(tab: Omit<LessonFileTab, 'dirty' | 'id' | 'documentId'>): Promise<void>
   closeTab(tab: LessonFileTab): Promise<boolean>
   removeTab(path: string): void
@@ -109,7 +121,7 @@ export interface DocumentTabsController {
   setOfficeAutoSave(id: string, enabled: boolean): void
   resolveOfficeClose(id: string, choice: 'save' | 'discard' | 'cancel'): Promise<boolean>
   saveActiveDocument(): Promise<'document' | 'none'>
-  saveTab(id: string, asCopy?: boolean): Promise<boolean | undefined>
+  saveTab(id: string, asCopy?: boolean, onNeedsAttention?: () => void): Promise<boolean | undefined>
   drainAll(documentIds?: readonly string[]): Promise<boolean>
   captureMediaDrafts(source: string, kind: 'file' | 'directory'): MediaFileDraftInput[]
   preserveAll(mode?: 'save' | 'preserve', documentIds?: readonly string[], canFinalize?: () => boolean): Promise<boolean>
@@ -121,6 +133,11 @@ export interface DocumentTabsController {
   activeDocumentTarget(): ActiveDocumentTarget | undefined
   selectionChanged(path: string): void
   sendContextualCommand(path: string, instruction: string, target: ContextualEditTarget): void
+}
+
+// Queued React updates must not close over an editor handle and its document snapshots.
+function linkTabDocument(id: string, documentId: string) {
+  return (current: LessonFileTab[]) => current.map(tab => tab.id === id ? { ...tab, documentId } : tab)
 }
 
 /** Owns only transient document-tab state and document-session lifecycles. */
@@ -209,20 +226,27 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     return true
   }
   /** Menu actions keep the chosen tab's identity even when it is in the background. */
-  async function saveTab(id: string, asCopy = false): Promise<boolean | undefined> {
+  async function saveTab(id: string, asCopy = false, onNeedsAttention?: () => void): Promise<boolean | undefined> {
     const tab = tabsRef.current.find(item => item.id === id)
     if (!tab || tab.kind === 'material') return
-    if (isOfficeTab(tab)) return asCopy ? saveOfficeAs(id) : saveOffice(id)
+    if (isOfficeTab(tab)) return asCopy ? saveOfficeAs(id, onNeedsAttention) : saveOffice(id)
     const editor = tab.kind === 'media' ? mediaEditors.current.get(id) : documents.current.get(id)
     if (!editor) return
-    return asCopy ? editor.saveAs() : editor.flush()
+    return asCopy ? editor.saveAs(onNeedsAttention) : editor.flush()
+  }
+  // Ctrl+S preserves a pending Save As retry for this document only.
+  // Explicit tab menu and lifecycle saves still use their own save choice.
+  function savePrimary(tab: LessonFileTab) {
+    if (tab.kind === 'document') return documents.current.get(tab.id)?.flush('shortcut')
+    if (tab.kind === 'media') return mediaEditors.current.get(tab.id)?.flush('shortcut')
+    return saveTab(tab.id, Boolean(tab.officeSaveAsFailure))
   }
   async function saveActiveDocument(): Promise<'document' | 'none'> {
-    if (!documentVisible.current) return 'none'
+    if (!documentVisible.current || documentShortcutsBlocked()) return 'none'
     const tab = tabsRef.current.find(item => item.id === activeTab)
     if (!tab) return 'none'
     if (tab.kind === 'material') return 'none'
-    const saved = await saveTab(tab.id)
+    const saved = await savePrimary(tab)
     if (saved === undefined) throw new Error('当前文件尚未就绪，请稍后重试保存')
     if (!saved && isOfficeTab(tab)) throw new Error('当前 Office 修改尚未保存，请处理编辑区提示')
     return 'document'
@@ -297,7 +321,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
       for (const tab of tabsRef.current) scheduleOfficeAutoSave(tab.id)
     }
   }
-  function attachSourceTab(snapshot: DocumentSnapshot, requested?: Pick<LessonFileTab, 'path' | 'name' | 'lesson'>) {
+  function attachSourceTab(snapshot: DocumentSnapshot | DocumentTabInfo, requested?: Partial<Pick<LessonFileTab, 'path' | 'name' | 'lesson' | 'replyTitle'>>) {
     const id = snapshot.documentId
     if (tabsRef.current.some(tab => tab.id === id)) return
     const path = snapshot.binding.kind === 'file' ? snapshot.binding.path : requested?.path ?? ''
@@ -305,7 +329,8 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     // The document host owns the source. Replace only its read-only preview, after opening succeeded.
     const preview = path && tabsRef.current.find(tab => isSvgPreview(tab) && normalized(tab.path) === normalized(path))
     const opened: LessonFileTab = { id, documentId: id, path, name, kind: 'document', dirty: snapshot.dirty,
-      ...(snapshot.model.resources.glx && { glx: true }),
+      ...(!path && requested?.replyTitle && { replyTitle: requested.replyTitle }),
+      ...(('model' in snapshot ? snapshot.model.resources.glx : snapshot.glx) && { glx: true }),
       lesson: requested?.lesson ?? (preview ? preview.lesson : null) }
     const attach = (current: LessonFileTab[]) => {
       if (current.some(tab => tab.id === id)) return current
@@ -336,7 +361,8 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
       return
     }
     if (tab.kind === 'document') {
-      const snapshot = await documentPort.documents?.open(tab.path)
+      const documents = documentPort.documents
+      const snapshot = await (documents?.openForTab?.(tab.path) ?? documents?.open(tab.path))
       if (!snapshot) throw new Error('文档服务尚未连接')
       attachSourceTab(snapshot, tab)
       if (ticket === navigation.current) setActive(snapshot.documentId)
@@ -372,28 +398,33 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     attachSourceTab(snapshot)
     if (foreground) setActive(snapshot.documentId)
   }
-  async function focusDocument(documentId: string) {
+  async function focusDocument(documentId: string, replyTitle?: string) {
     const api = documentPort.documents
     if (!api) throw new Error('文档服务尚未连接')
     const ticket = ++navigation.current
     const snapshot = await api.read(documentId)
     if (ticket !== navigation.current) return false
-    attachSourceTab(snapshot)
+    attachSourceTab(snapshot, { replyTitle })
     setActive(documentId)
     return true
   }
   async function closeTab(tab: LessonFileTab) {
     if (isOfficeTab(tab)) {
       if (officeAutoSaveSuspended.current) return false
+      // A disk write can precede its clean snapshot. Wait for that save only,
+      // then check for newer edits without reclaiming focus after navigation.
+      const ticket = navigation.current, saving = officeSaves.current.get(tab.id)
+      const saved = saving ? await saving : true
+      if (officeAutoSaveSuspended.current) return false
       const current = tabsRef.current.find(item => item.id === tab.id)
       if (!current) return true
       if (current.dirty || officeMutations.current.has(tab.id)) {
         clearOfficeAutoSave(tab.id)
-        updateOfficeTab(tab.id, item => ({ ...item, officeClosePending: true }))
-        setActiveTab(tab.id)
+        updateOfficeTab(tab.id, item => ({ ...item, officeClosePending: (item.officeClosePending ?? 0) + 1 }))
+        if (ticket === navigation.current) setActiveTab(tab.id)
         return false
       }
-      return resolveOfficeClose(tab.id, 'save')
+      return saved && resolveOfficeClose(tab.id, 'save')
     }
     if (tab.kind === 'media') {
       const editor = mediaEditors.current.get(tab.id)
@@ -413,17 +444,22 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     mediaEditors.current.delete(id); officeEditors.current.delete(id); officeEditorRefs.current.delete(id)
     editorRefs.current.delete(id); mediaEditorRefs.current.delete(id)
     documents.current.delete(id); subscriptions.current.get(id)?.(); subscriptions.current.delete(id)
+    const index = tabsRef.current.findIndex(item => item.id === id)
     const remaining = tabsRef.current.filter(item => item.id !== id)
     tabsRef.current = remaining; setTabs(remaining)
-    if (activeTabRef.current === id) setActiveTab(remaining.at(-1)?.id ?? '')
+    if (activeTabRef.current === id) setActiveTab((remaining[index] ?? remaining.at(-1))?.id ?? '')
   }
   function registerEditor(id: string, editor: LessonDocumentEditorHandle | null) {
     subscriptions.current.get(id)?.(); subscriptions.current.delete(id)
     if (!editor) { documents.current.delete(id); return }
     documents.current.set(id, editor)
     const follow = () => {
+      if (documents.current.get(id) !== editor) return
       const documentId = editor.session.documentId
-      if (documentId) setTabs(current => current.some(tab => tab.id === id && tab.documentId !== documentId) ? current.map(tab => tab.id === id ? { ...tab, documentId } : tab) : current)
+      if (!documentId || !tabsRef.current.some(tab => tab.id === id && tab.documentId !== documentId)) return
+      const link = linkTabDocument(id, documentId)
+      tabsRef.current = link(tabsRef.current)
+      setTabs(link)
     }
     subscriptions.current.set(id, editor.session.subscribe(follow)); follow()
   }
@@ -434,7 +470,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     const name = snapshot.binding.kind === 'file' ? filename.split(/[\\/]/).pop() ?? filename : snapshot.binding.suggestedName
     const tab = tabsRef.current.find(item => item.documentId === snapshot.documentId || documents.current.get(item.id)?.session.documentId === snapshot.documentId)
     if (!tab || tab.path === filename && tab.name === name) return
-    setTabs(current => current.map(item => item.id === tab.id ? { ...item, documentId: snapshot.documentId, path: filename, name } : item))
+    setTabs(current => current.map(item => item.id === tab.id ? { ...item, documentId: snapshot.documentId, path: filename, name, replyTitle: undefined } : item))
   }), [documentPort.documents])
   useEffect(() => window.desktopAPI?.onMediaArtifactBindingChanged?.(({ before, binding, officeDraftSave }) => {
     const matches = (current: MediaFileSnapshot['binding']) => normalized(current.path) === normalized(before.path)
@@ -540,7 +576,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     latestOfficeBindings.current.set(id, snapshot.binding)
     officeFocus.updateBinding(snapshot.binding.path, snapshot.binding)
     updateOfficeTab(id, current => ({ ...current,
-      ...(previousPath === undefined ? {} : { docxSnapshot: undefined }),
+      ...(previousPath === undefined ? {} : { docxSnapshot: undefined, officeSaveAsFailure: undefined }),
       ...('pdfBytes' in snapshot ? { docxSnapshot: snapshot } : snapshot.inspection?.format === 'docx' || snapshot.inspection?.format === 'xlsx'
         ? { officeSnapshot: snapshot as OfficeDocumentSnapshot } : { pptxSnapshot: snapshot as PptxPreviewSnapshot }),
       path: snapshot.binding.path, name: snapshot.binding.path.split(/[\\/]/).pop() ?? current.name,
@@ -701,7 +737,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
   function scheduleOfficeAutoSave(id: string) {
     clearOfficeAutoSave(id)
     const tab = tabsRef.current.find(item => item.id === id)
-    if (!tab?.officeAutoSave || !tab.dirty || tab.officeClosePending || officeAutoSaveSuspended.current) return
+    if (!tab?.officeAutoSave || !tab.dirty || tab.officeSaveAsFailure || tab.officeClosePending || officeAutoSaveSuspended.current) return
     officeAutoSaveTimers.current.set(id, setTimeout(() => {
       officeAutoSaveTimers.current.delete(id)
       void saveOffice(id, true)
@@ -713,31 +749,43 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
   }
   async function saveOffice(id: string, automatic = false): Promise<boolean> {
     const existing = officeSaves.current.get(id)
-    if (existing) {
+    const capture = officeEditors.current.get(id)?.flushForSave
+    if (existing && (!capture || tabsRef.current.find(tab => tab.id === id)?.officeSaveAsPending)) {
       const completed = await existing
       const tab = tabsRef.current.find(item => item.id === id)
-      if (!tab || tab.officeError || (!completed && !tab.dirty)) return false
+      if (!tab || tab.officeError || (!completed && (!tab.dirty || tab.officeSaveAsFailure))) return false
       // A second save must drain even a currently clean-looking tab: history
       // may still be in progress before it publishes its new draft snapshot.
       if (officeSaves.current.get(id) === existing) officeSaves.current.delete(id)
       return saveOffice(id, automatic)
     }
-    const saving = Promise.resolve().then(async () => {
-      clearOfficeAutoSave(id)
-      if (!await drainOfficeInputs(id, automatic)) return false
+    const publish = async () => {
+      const mutation = officeMutations.current.get(id)
+      if (mutation) try { await mutation } catch { return false }
       const tab = tabsRef.current.find(item => item.id === id)
-      if (!tab || automatic && (!tab.officeAutoSave || tab.officeClosePending || officeAutoSaveSuspended.current)) return false
+      if (!tab || automatic && (!tab.officeAutoSave || tab.officeSaveAsFailure || tab.officeClosePending || officeAutoSaveSuspended.current)) return false
       try {
         if (tab.pptxSnapshot?.draftDirty) await mutatePptx(id, { type: 'pptx-preview.save', binding: tab.pptxSnapshot.binding })
         if (tab.officeSnapshot?.draftDirty) await mutateOffice(id, { type: 'office-document.save', binding: tab.officeSnapshot.binding })
-        return !tabsRef.current.find(item => item.id === id)?.dirty
+        return true
       } catch { return false }
+    }
+    const saving = Promise.resolve().then(async () => {
+      clearOfficeAutoSave(id)
+      // A spreadsheet can keep receiving native input during calculation.
+      // Capture each save at the keystroke, with the disk write in the same
+      // sequence as Enter. Closing and other consumers still drain all input.
+      const written = capture ? await capture(publish) : await drainOfficeInputs(id, automatic) && await publish()
+      if (!written) return false
+      const tab = tabsRef.current.find(item => item.id === id)
+      if (tab && !tab.dirty && tab.officeSaveAsFailure) updateOfficeTab(id, current => ({ ...current, officeSaveAsFailure: undefined }))
+      return !!tab && !tab.dirty
     })
     officeSaves.current.set(id, saving)
     try { return await saving }
     finally { if (officeSaves.current.get(id) === saving) officeSaves.current.delete(id) }
   }
-  async function saveOfficeAs(id: string): Promise<boolean> {
+  async function saveOfficeAs(id: string, onNeedsAttention?: () => void): Promise<boolean> {
     const saveAs = window.desktopAPI?.saveFileArtifactAs
     if (!saveAs || officeSaves.current.has(id)) return false
     const saving = Promise.resolve().then(async () => {
@@ -754,7 +802,8 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
         publishOfficeSnapshot(id, result.snapshot, tab.path)
         return true
       } catch (reason) {
-        updateOfficeTab(id, current => ({ ...current, officeError: reason instanceof Error ? reason.message : String(reason) }))
+        updateOfficeTab(id, current => ({ ...current, officeSaveAsFailure: reason instanceof Error ? reason.message : String(reason) }))
+        onNeedsAttention?.()
         return false
       } finally {
         updateOfficeTab(id, current => ({ ...current, officePending: false, officeSaveAsPending: false, officeMessage: undefined }))
@@ -784,7 +833,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     if (officeAutoSaveSuspended.current) return false
     if (choice === 'cancel') {
       if (officeCloseAttempts.current.has(id)) return false
-      updateOfficeTab(id, current => ({ ...current, officeClosePending: false }))
+      updateOfficeTab(id, current => ({ ...current, officeClosePending: undefined }))
       scheduleOfficeAutoSave(id)
       return false
     }
@@ -897,12 +946,12 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
       const tab = tabsRef.current.find(item => item.id === activeTab)
       if (!tab) return
       const key = event.key.toLowerCase()
-      if (key === 'w') { event.preventDefault(); void closeTab(tab) }
-      else if (key === 's' && tab.kind !== 'material') {
-        event.preventDefault()
-        event.stopPropagation()
-        void saveTab(tab.id, event.shiftKey)
-      }
+      if (key !== 'w' && (key !== 's' || tab.kind === 'material')) return
+      event.preventDefault()
+      if (key === 's') event.stopPropagation()
+      if (documentShortcutsBlocked()) return
+      if (key === 'w') void closeTab(tab)
+      else void (event.shiftKey ? saveTab(tab.id, true) : savePrimary(tab))
     }
     window.addEventListener('keydown', keydown, true)
     return () => window.removeEventListener('keydown', keydown, true)

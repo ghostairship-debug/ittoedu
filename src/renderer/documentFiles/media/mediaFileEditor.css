@@ -9,10 +9,16 @@
   background: var(--canvas-workspace);
 }
 .lesson-file-tab:has(> .media-file-editor) { padding: 0; overflow: hidden; }
+.lesson-file-tab > .media-file-editor > .media-file-editor__scroll { margin-bottom: var(--assistant-clearance, 0px); }
 .media-file-editor__bars { flex: none; }
 @container (min-width: 1060px) {
   .media-file-editor__bars { display: grid; grid-template-columns: minmax(0, .45fr) minmax(0, .55fr); }
   .media-file-editor__bars > .fit-row + .fit-row { border-left: 1px solid var(--border); }
+}
+/* The image tools need ~740px in the 55% column even at FitRow's smallest scale. */
+@container (1060px <= width < 1360px) {
+  .media-file-editor__bars[data-kind=image] { display: block; }
+  .media-file-editor__bars[data-kind=image] > .fit-row + .fit-row { border-left: 0; }
 }
 .media-file-editor__pages { display: inline-flex; align-items: center; margin-left: auto; gap: 4px; }
 .media-file-editor__autosave { margin-inline: 6px 2px; }

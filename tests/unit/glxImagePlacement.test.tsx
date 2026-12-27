@@ -225,6 +225,27 @@ it('leaves an animated original intact when a pixel edit is requested', async ()
   expect((await sharp(h.bytes(path), { animated: true }).metadata()).pages).toBe(2)
 })
 
+it('avoids covering a title with a picker image but allows an explicit drop on the same spot', async () => {
+  const title = { id: 'title', pageId: 'start', path: 'title.html', shared: true,
+    frame: { x: 510, y: 328, w: 260, h: 64, z: 1 } }
+  const h = await glxOfficeSession({ 'title.html': '<p>湖边观察课</p>',
+    '.guoling/canvas.json': JSON.stringify({ blocks: [title], cameras: [], states: [] }) })
+  const bytes = await sharp({ create: { width: 400, height: 300, channels: 4, background: 'blue' } }).png().toBuffer()
+  const insert = (autoPlace?: boolean) => operateGlx(h.host, undefined!, {
+    type: 'image', documentId: h.documentId, epoch: h.epoch, baseRevision: h.session.revision,
+    pageId: 'start', point: { x: 640, y: 360 }, autoPlace,
+    change: { kind: 'replace', filename: '湖畔.png', mimeType: 'image/png', bytes: Uint8Array.from(bytes) },
+  })
+  await insert(true)
+  const [heading, image] = h.snapshot().canvas.blocks
+  expect(heading.frame).toEqual(title.frame)
+  const { x, w } = image.frame
+  expect(x + w <= title.frame.x || x >= title.frame.x + title.frame.w).toBe(true)
+  expect((await h.history('undo')).canvas.blocks).toHaveLength(1)
+  await insert()
+  expect(h.snapshot().canvas.blocks.at(-1)?.frame).toMatchObject({ x: 440, y: 210, w: 400, h: 300 })
+})
+
 it('drops at the scaled pointer, offers to replace on an image, and leaves input paste alone', async () => {
   const h = await setup()
   const dom = new JSDOM()

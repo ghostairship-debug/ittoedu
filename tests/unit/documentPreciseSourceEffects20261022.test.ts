@@ -27,12 +27,12 @@ it('keeps the normal lossless replacement when range facts omit another actual s
 })
 
 it('retains distant accepted source ranges, group Undo/Redo and every receipt through a cold checkpoint', async () => {
-  const middle = 'unchanged author body '.repeat(50_000), before = `old-records|${middle}|old-consumer`
+  const original = '\uFEFFold-records📖e\u0301\r\n', middle = 'unchanged author body '.repeat(50_000), before = `${original}|${middle}|old-consumer`
   let durable!: DurableDocumentState
   const persistence = { async append(state: DurableDocumentState) { durable = state }, async save(): Promise<never> { throw new Error('No file save in the source effect fixture') } }
   const driver = new TextDriver(), session = await DocumentSession.create({ documentId: 'source-ranges', epoch: 'live', saved: true,
     binding: { kind: 'untitled', suggestedName: 'work.html' }, model: { kind: 'text', source: before, resources: { assets: {}, components: {} } } }, driver, persistence)
-  const first: SourceEdit[] = [{ from: 0, to: 'old-records'.length, text: 'new-records' },
+  const first: SourceEdit[] = [{ from: 0, to: original.length, text: '\uFEFFnew-records🖋️e\u0301\r\n' },
     { from: before.length - 'old-consumer'.length, to: before.length, text: 'upgraded-consumer' }]
   const after = apply(before, first)
   const dispatch = async (source: string, changes: SourceRangeChange[], operationId: string) => session.execute({ documentId: session.documentId, epoch: 'live',
@@ -42,6 +42,11 @@ it('retains distant accepted source ranges, group Undo/Redo and every receipt th
   const second = { from: 2, to: 5, text: 'WXYZ' }, latest = apply(after, [second])
   expect((await dispatch(latest, [{ from: second.from, to: second.to, inserted: second.text.length }], 'amend')).status).toBe('applied')
   expect(session.read().undoDepth).toBe(1)
+  expect(durable.past[0]?.effects?.[0]).toBe(durable.operations[0]?.effect)
+  expect(durable.operations[0]?.effect).toMatchObject({ edits: [
+    { from: 0, removed: original, text: first[0]!.text },
+    { from: first[1]!.from, removed: 'old-consumer', text: first[1]!.text },
+  ] })
   for (const type of ['undo', 'redo'] as const) {
     expect((await session.execute({ documentId: session.documentId, epoch: 'live', operationId: type, actor: 'human', baseRevision: session.readIdentity().revision,
       mutation: { type } })).status).toBe('applied')

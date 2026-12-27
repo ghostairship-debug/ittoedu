@@ -38,6 +38,11 @@
 .design-list button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .design-manage { display: flex; gap: 4px; justify-content: space-between; padding-top: 4px; border-top: 1px solid var(--border); }
 .design-main { position: relative; flex: 1; display: flex; min-width: 0; min-height: 0; }
+/* Keep the full toolbar while fitting the canvas beside a floating inspector. */
+.workspace-grid[data-pinned=false] > .workspace-inspectors:not([hidden])
+  ~ .workspace-region--content .workspace-studio-host .design-area {
+  margin-right: calc(var(--inspector-width) + var(--inspector-inset));
+}
 .design-area {
   overflow: clip; flex: 1; position: relative; min-width: 0; min-height: 0;
   background: var(--canvas-workspace); touch-action: none; cursor: grab;

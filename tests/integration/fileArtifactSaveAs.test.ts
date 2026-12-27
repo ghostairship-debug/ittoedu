@@ -61,6 +61,22 @@ it.each(['docx', 'xlsx', 'pptx'] as const)('copies the current %s draft and keep
   expect(JSON.stringify(inspectOfficeContent(await fs.readFile(source), format))).toContain('Original')
 }, 20_000)
 
+it('distinguishes the original, an open target and an incompatible extension before writing a copy', async () => {
+  const { directory, host } = await workspace()
+  const source = path.join(directory, '原图.png'), other = path.join(directory, '另一个窗口.png')
+  await fs.writeFile(source, await sharp({ create: { width: 80, height: 40, channels: 3, background: '#ffffff' } }).png().toBuffer())
+  const binding = await host.artifacts.bind(source)
+  for (const [filePath, message] of [[source, '所选文件就是原件。'], [other, '目标文件已在工作台打开。'],
+    [path.join(directory, '副本.jpg'), '此文件应保存为 .png。']] as const) {
+    desktop.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath })
+    await expect(saveFileArtifactAs({} as never, {
+      kind: 'media', binding, openPaths: [source, other], operations: [{ type: 'image.rotate', degrees: 90 }],
+    })).rejects.toMatchObject({ name: 'DesktopOperationError', title: '另存为未完成', message, suggestion: expect.stringContaining('请') })
+  }
+  await expect(sharp(source).metadata()).resolves.toMatchObject({ width: 80, height: 40 })
+  await expect(fs.stat(other)).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
 it('copies an edited image at native size while leaving its source untouched', async () => {
   const { directory, host } = await workspace()
   const source = path.join(directory, 'source.png'), target = path.join(directory, 'copy.png')

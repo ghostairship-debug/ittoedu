@@ -1,3 +1,5 @@
+import type { HtmlModuleDocument } from '../../shared/html/modules/contracts'
+
 export interface ExtractedResourceOrigin {
   kind: 'data-uri' | 'relative'
   context: 'html-attr' | 'srcset' | 'css-url' | 'js-string' | 'unknown'
@@ -52,13 +54,10 @@ export interface ExtractHtmlResourcesInput {
   closedDirectories?: ReadonlySet<string>
 }
 
-export interface ExtractHtmlResourcesResult {
+export interface ExtractHtmlResourcesResult extends HtmlModuleDocument {
   textRanges?: Array<{ start: number; end: number }>
-  html: string
   /** Actual normalized local dependencies, including unresolved references. */
   localReferences: string[]
-  /** Local ES-module source stays editable; runtime compilation is a projection. */
-  modules?: Record<string, string>
   resources: ExtractedResource[]
   remoteReferences: RemoteReference[]
   diagnostics: ImportDiagnostic[]

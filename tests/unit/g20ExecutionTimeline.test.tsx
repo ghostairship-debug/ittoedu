@@ -9,6 +9,385 @@ afterEach(cleanup)
 const item = (index: number, type: ExecutionItem['type'] = 'text', data: ExecutionItem['data'] = {}): ExecutionItem => ({ taskId: 'task', runId: 'run', itemId: `item-${index}`, source: 'builtin', type, time: index, sequence: index + 1, data, content: [] })
 function expand(card: HTMLElement) { const details = card.querySelector('details')!; act(() => { details.open = true; fireEvent(details, new Event('toggle')) }); return details }
 
+it('reports a failed document lookup inside a saved receipt and retries by the original document identity', async () => {
+  const saved = item(0, 'tool', { toolName: 'file.save', status: 'completed', saveStatus: 'saved', documentName: '观察记录.html', documentId: 'original' })
+  const openFile = vi.fn(), locate = vi.fn(async (_id: string) => {}).mockRejectedValueOnce(new Error('C:/private/session'))
+  render(<ExecutionTimeline projection={{ conversationId: 'saved', cursor: 1, items: [saved] }}
+    onOpenSavedFile={openFile} onLocateDocument={locate} />)
+  expand(screen.getByRole('article', { name: '工具组' }))
+  const card = screen.getByRole('article', { name: '工具执行' })
+  expand(card)
+  const button = within(card).getByRole('button', { name: '定位文档：观察记录.html' })
+  fireEvent.click(button)
+  const alert = await within(card).findByRole('alert')
+  expect(alert).toHaveTextContent('无法定位')
+  expect(alert).not.toHaveTextContent('C:/private')
+  fireEvent.click(button)
+  expect(within(card).queryByRole('alert')).toBeNull()
+  expect(locate.mock.calls).toEqual([['original'], ['original']])
+  expect(openFile).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['部分完成', '部分完成'],
+  ['文件未导出', '文件未导出 · 部分完成'],
+])('deduplicates identical run status without dropping the time or a different heading (%s)', (label, expected) => {
+  const time = new Date(2026, 11, 27, 9, 7).getTime()
+  const result = { ...item(0, 'run.end', { status: 'partial', label }), time }
+  render(<ExecutionTimeline projection={{ conversationId: 'partial', cursor: 1, items: [result] }} />)
+  expand(screen.getByRole('article', { name: '工具组' }))
+  const summary = screen.getByRole('article', { name: '任务结果' }).querySelector('summary')!
+  const stamp = summary.querySelector('time')
+  expect(stamp).toHaveAttribute('datetime', new Date(time).toISOString())
+  expect(summary.textContent).toBe(expected + stamp!.textContent)
+})
+
+it('labels a failed run once and keeps its reason available in the details', () => {
+  const failure = { ...item(0, 'run.end', { label: '执行失败', status: 'failed' }),
+    content: [{ kind: 'text' as const, text: '模型连接认证失败（HTTP 401）。' }] }
+  render(<ExecutionTimeline projection={{ conversationId: 'failed', cursor: 1, items: [failure] }} />)
+  const card = screen.getByRole('article', { name: '任务结果' })
+  expect(card.querySelector('summary')).toHaveTextContent('执行失败')
+  expect(card.querySelector('summary')).not.toHaveTextContent('· 失败')
+  expect(expand(card)).toHaveTextContent('HTTP 401')
+})
+
+it('keeps the newly opened tool group in view while new events arrive and offers each file once', () => {
+  const projection = { conversationId: 'review', cursor: 2, items: [
+    item(0, 'tool', { label: '读取文档', status: 'completed' }),
+    item(1, 'tool', { toolName: 'file.save', status: 'completed', saveStatus: 'saved' as const, documentName: '观察记录.html' }),
+  ] }
+  const open = vi.fn()
+  const view = (source: ExecutionProjection) => <div className="execution-assistant__history" data-testid="transcript">
+    <ExecutionTimeline projection={source} onOpenSavedFile={open} />
+  </div>
+  const { rerender } = render(view(projection))
+  const host = screen.getByTestId('transcript')
+  Object.defineProperties(host, {
+    clientHeight: { value: 300 },
+    scrollHeight: { get: () => host.querySelector('.execution-timeline__group-details') ? 1000 : 500 },
+  })
+  host.scrollTop = 200; fireEvent.scroll(host)
+  expand(screen.getByRole('article', { name: '工具组' }))
+  expect(host.scrollTop).toBe(200)
+  rerender(view({ ...projection, cursor: 3, items: [...projection.items, item(2)] }))
+  expect(host.scrollTop).toBe(200)
+  fireEvent.click(screen.getByRole('button', { name: '打开文件：观察记录.html' }))
+  expect(open).toHaveBeenCalledExactlyOnceWith('run', 'item-1')
+  fireEvent.click(screen.getByRole('button', { name: '回到最新' }))
+  expect(host.scrollTop).toBe(1000)
+})
+
+it('pauses on a single line of upward scrolling and follows again at the fractional bottom', () => {
+  const view = (cursor: number) => <div className="execution-assistant__history" data-testid="transcript">
+    <ExecutionTimeline projection={{ conversationId: 'live', cursor, items: Array.from({ length: cursor }, (_, index) => item(index)) }} />
+  </div>
+  const { rerender } = render(view(1))
+  const host = screen.getByTestId('transcript')
+  let height = 1000
+  Object.defineProperties(host, { clientHeight: { value: 300 }, scrollHeight: { get: () => height } })
+  host.scrollTop = 676
+  fireEvent.scroll(host)
+  height += 120
+  rerender(view(2))
+  expect(host.scrollTop).toBe(676)
+  const jump = screen.getByRole('button', { name: '回到最新' })
+  expect(jump).toBeVisible()
+  expect(jump).toHaveAttribute('title', '回到最新')
+  host.scrollTop = height - host.clientHeight - .5
+  fireEvent.scroll(host)
+  expect(screen.queryByRole('button', { name: '回到最新' })).toBeNull()
+  height += 120
+  rerender(view(3))
+  expect(host.scrollTop).toBe(height)
+})
+
+it('follows a late continuation notice outside the timeline unless reading history', () => {
+  const projection = { conversationId: 'failed', cursor: 1, items: [item(0)] }
+  const view = (notice: string | null) => <div className="execution-assistant__history" data-testid="transcript">
+    <ExecutionTimeline projection={projection} continuationNotice={notice} />
+    {notice && <div role="alert">{notice}<button>继续此任务</button></div>}
+  </div>
+  const { rerender } = render(view(null))
+  const host = screen.getByTestId('transcript')
+  Object.defineProperties(host, {
+    clientHeight: { value: 215 },
+    scrollHeight: { get: () => host.querySelector('[role="alert"]') ? 356 : 265 },
+  })
+  host.scrollTop = 50
+  fireEvent.scroll(host)
+  rerender(view('请检查连接配置'))
+  expect(host.scrollTop).toBe(host.scrollHeight)
+  rerender(view(null))
+  host.scrollTop = 10
+  fireEvent.scroll(host)
+  rerender(view('请检查连接配置'))
+  expect(host.scrollTop).toBe(10)
+  expect(screen.getByRole('button', { name: '回到最新' })).toBeVisible()
+})
+
+it.each([
+  { start: 420, end: 401, situation: 'reading earlier rows' },
+  { start: 662, end: 643, situation: 'reading just above the latest message' },
+  { start: 676, end: 648, situation: 'clamped by the new scroll limit' },
+  { start: 700, end: 648, situation: 'following the latest message' },
+])('accounts for a disappearing task header when $situation', ({ start, end }) => {
+  const reply = { ...item(0), content: [{ kind: 'text' as const, text: '东门悬铃木\n\n小路石楠' }] }
+  const view = (done: boolean) => <div className="execution-assistant__main" data-testid="panel">
+    <header>{!done && <small>当前任务</small>}</header>
+    <div className="execution-assistant__history" data-testid="transcript">
+      <ExecutionTimeline projection={{ conversationId: 'header', cursor: done ? 2 : 1,
+        items: done ? [reply, item(1, 'run.end', { status: 'completed' })] : [reply] }} />
+    </div>
+  </div>
+  const { rerender } = render(view(false))
+  const panel = screen.getByTestId('panel'), host = screen.getByTestId('transcript')
+  const card = screen.getByRole('article', { name: '回复' })
+  const running = () => !!panel.querySelector('header > small')
+  let scroll = start
+  // The task label and composer controls collapse at opposite ends of the transcript.
+  Object.defineProperties(host, {
+    clientHeight: { get: () => running() ? 300 : 352 }, scrollHeight: { value: 1000 },
+    scrollTop: { get: () => Math.min(scroll, 1000 - host.clientHeight), set: (n: number) => { scroll = Math.max(0, n) } },
+  })
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const top = running() ? 122 : 103
+    if (this === panel) return new DOMRect(0, 52, 334, 800)
+    if (this === host) return new DOMRect(0, top, 334, host.clientHeight)
+    if (!card.contains(this)) return new DOMRect()
+    const second = this.tagName === 'P' && this.textContent === '小路石楠'
+    return new DOMRect(0, top - host.scrollTop + (second ? 400 : 0), 334, this.tagName === 'P' ? 400 : 800)
+  })
+  try {
+    fireEvent.scroll(host)
+    rerender(view(true))
+    expect(host.scrollTop).toBe(end)
+  } finally { rect.mockRestore() }
+})
+
+it('keeps the same part of a long reply visible when the final answer heading appears', () => {
+  const draft = { ...item(0, 'text', { status: 'running' }), content: [{ kind: 'text' as const, text: '分段观察记录' }] }
+  const view = (done: boolean) => <div className="execution-assistant__history" data-testid="transcript">
+    <ExecutionTimeline projection={{ conversationId: 'live', cursor: done ? 2 : 1, items: [
+      done ? { ...draft, data: { status: 'completed', label: '最终回答' } } : draft,
+    ] }} />
+  </div>
+  const { rerender } = render(view(false))
+  const host = screen.getByTestId('transcript')
+  Object.defineProperties(host, { clientHeight: { value: 300 }, scrollHeight: { value: 1000 } })
+  const card = screen.getByRole('article', { name: '回复' })
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (!card.contains(this)) return new DOMRect()
+    const heading = this !== card && card.querySelector('header') ? 22.5 : 0
+    return new DOMRect(0, heading - host.scrollTop, 300, 1000)
+  })
+  try {
+    host.scrollTop = 420
+    fireEvent.scroll(host)
+    rerender(view(true))
+    expect(screen.getByText('最终回答')).toBeVisible()
+    expect(host.scrollTop).toBe(442.5)
+  } finally { rect.mockRestore() }
+})
+
+it('keeps the visible paragraph when a long reply reflows between a document and the side panel', () => {
+  const reply = { ...item(0), content: [{ kind: 'text' as const, text: '上游\n\n浅滩\n\n下游' }] }
+  const view = (cursor: number) => <div className="execution-assistant__history" data-testid="transcript">
+    <ExecutionTimeline projection={{ conversationId: 'reflow', cursor, items: [reply] }} />
+  </div>
+  const { rerender } = render(view(1))
+  const host = screen.getByTestId('transcript')
+  Object.defineProperties(host, { clientHeight: { value: 200 }, scrollHeight: { value: 1400 } })
+  const card = screen.getByRole('article', { name: '回复' })
+  let firstHeight = 350
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (!card.contains(this)) return new DOMRect()
+    const paragraph = this.tagName === 'P'
+    const top = paragraph && this.textContent !== '上游' ? firstHeight + (this.textContent === '下游' ? 180 : 0) : 0
+    const height = paragraph ? this.textContent === '上游' ? firstHeight : 180 : 1400
+    return new DOMRect(0, top - host.scrollTop, 300, height)
+  })
+  try {
+    host.scrollTop = 360
+    fireEvent.scroll(host)
+    firstHeight = 720
+    rerender(view(2))
+    expect(host.scrollTop).toBe(730)
+    firstHeight = 350
+    rerender(view(3))
+    expect(host.scrollTop).toBe(360)
+    expect(screen.getByRole('button', { name: '回到最新' })).toBeVisible()
+  } finally { rect.mockRestore() }
+})
+
+it('focuses an explicitly opened history search and returns Escape to its trigger after composition', () => {
+  const search = vi.fn(), close = vi.fn()
+  const view = (open: boolean) => <><button>搜索历史</button>
+    <ExecutionTimeline projection={emptyExecutionProjection('find')} searchEvents={search}
+      historySearchOpen={open} onHistorySearchClose={close} /></>
+  const { rerender } = render(view(false))
+  const trigger = screen.getByRole('button', { name: '搜索历史' })
+  trigger.focus()
+  rerender(view(true))
+  const input = screen.getByLabelText('历史关键词')
+  expect(input).toHaveFocus()
+  fireEvent.keyDown(input, { key: 'Escape', isComposing: true })
+  expect(close).not.toHaveBeenCalled()
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(close).toHaveBeenCalledOnce()
+  rerender(view(false))
+  expect(trigger).toHaveFocus()
+  expect(search).not.toHaveBeenCalled()
+})
+
+it('keeps each history event readable while shortening only identical, adjacent replies on the same page', async () => {
+  const text = '晨间路线位于松林观测点。步道东口有一棵山核桃。'
+  const hit = (sequence: number, changes: Partial<ExecutionEvent> = {}, excerpt = text) => ({
+    event: { eventId: String(sequence), conversationId: 'find', taskId: 'task', runId: 'run', itemId: 'answer',
+      source: 'builtin' as const, type: 'text' as const, update: 'snapshot' as const, time: 1, sequence, data: { text }, ...changes },
+    excerpt
+  })
+  const search = vi.fn(async ({ after }: { after?: number }) => after
+    ? { hits: [hit(7), hit(8, { runId: 'other' }), hit(9, { runId: 'other', data: { text: text + '后续补充。' } }),
+      hit(10, { data: { text: '松林' } }, '松林'), hit(11, { data: { text: '松林' } }, '松林')], cursor: 11, hasMore: false }
+    : { hits: [hit(5, { update: 'append' }), hit(6)], cursor: 6, hasMore: true })
+  render(<ExecutionTimeline projection={emptyExecutionProjection('find')} historySearchOpen searchEvents={search} />)
+  fireEvent.change(screen.getByLabelText('历史关键词'), { target: { value: '松林' } })
+  fireEvent.click(screen.getByRole('button', { name: '搜索全部历史' }))
+  const first = await screen.findByText(/历史事件 5/)
+  const second = screen.getByText(/历史事件 6/)
+  expect(first).toHaveTextContent(text)
+  expect(second).toHaveTextContent('正文同事件 5')
+  for (const summary of [first, second]) {
+    fireEvent.click(summary)
+    expect(summary.closest('details')).toHaveAttribute('open')
+    expect(summary.closest('details')!.querySelector('.execution-reply')).toHaveTextContent(text)
+  }
+  fireEvent.click(screen.getByRole('button', { name: '继续搜索更后记录' }))
+  expect(await screen.findByText(/历史事件 7/)).toHaveTextContent(text)
+  expect(screen.getByText(/历史事件 8/)).toHaveTextContent(text)
+  expect(screen.getByText(/历史事件 9/)).toHaveTextContent(text)
+  expect(screen.getByText(/历史事件 11/)).toHaveTextContent('松林')
+  expect(screen.queryByText(/正文同事件/)).toBeNull()
+})
+
+it('names the actual written export in a closed group, separate from a generated preview and an editable save', () => {
+  const items = [
+    item(0, 'tool', { toolName: 'document.export', status: 'written', targetLabel: '家长/记录.html' }),
+    item(1, 'tool', { toolName: 'document.export', status: 'generated', targetLabel: '教师/记录.html' }),
+  ]
+  const projection = { conversationId: 'export', cursor: 2, items }
+  const { rerender } = render(<ExecutionTimeline projection={projection} onOpenSavedFile={vi.fn()} />)
+  const group = () => screen.getByRole('article', { name: '工具组' })
+  expect(group()).toHaveTextContent('已导出 家长/记录.html')
+  expect(group()).not.toHaveTextContent(/教师|打开文件|已保存/)
+  rerender(<ExecutionTimeline projection={{ ...projection, cursor: 3, items: [items[0],
+    item(1, 'tool', { toolName: 'document.export', status: 'written', targetLabel: '教师/记录.html' })] }} />)
+  expect(group()).toHaveTextContent('已导出 2 次')
+})
+
+it('shows the next step for a refused export without opening a tool and keeps previous successful receipts out of error details', () => {
+  const message = '已保留原文件。请用新文件名导出。'
+  const items = [
+    item(0, 'tool', { toolName: 'document.export', status: 'written', error: '导出文件已写入' }),
+    item(1, 'tool', { toolName: 'document.export', status: 'failed', label: '导出 家长版.html', error: message }),
+    item(2, 'run.end', { status: 'partial' }),
+  ]
+  render(<ExecutionTimeline projection={{ conversationId: 'export', cursor: 3, items }} />)
+  expect(screen.getByText(message)).toBeVisible()
+  const group = expand(screen.getByText('1 次工具调用').closest('article')!)
+  const success = expand(within(group).getByRole('article', { name: '工具执行' }))
+  expect(success).toHaveTextContent('导出文件已写入')
+  expect(success).not.toHaveTextContent('错误详情')
+})
+
+it('surfaces the current edit once and separates later unsaved changes from the earlier file receipt', () => {
+  const locate = vi.fn(), open = vi.fn(), name = '清晨观察.html'
+  const tab = { kind: 'document' as const, id: 'a', documentId: 'a', path: 'D:/作品/' + name, name, dirty: true, lesson: null }
+  const edit = (index: number) => item(index, 'tool', { toolName: 'file.patch', status: 'draft-applied',
+    documentId: 'a', applicationStatus: 'applied', revision: index + 1, error: '已应用到当前编辑稿，尚未写盘' })
+  const receipt = item(3, 'tool', { toolName: 'file.save', status: 'completed', saveStatus: 'saved',
+    documentId: 'a', revision: 2, documentName: name, targetLabel: name })
+  const items = [edit(0), edit(1)], saved = [...items, item(2), receipt]
+  const view = (entries: ExecutionItem[], current?: typeof tab) =>
+    <WorkspaceMediaSourceProvider directory="D:/作品" workbookTabs={{
+      tabs: [{ ...tab, id: 'b', documentId: 'b', path: 'D:/作品/同名/' + name }, ...(current ? [current] : [])],
+      prepareOfficeFiles: async () => true,
+    }}><ExecutionTimeline projection={{ conversationId: 'existing', cursor: entries.length, items: entries }}
+      onLocateDocument={locate} onOpenSavedFile={open} /></WorkspaceMediaSourceProvider>
+  const { rerender } = render(view(items, tab))
+  fireEvent.click(screen.getByRole('button', { name: '回到编辑稿：清晨观察.html' }))
+  expect(locate).toHaveBeenCalledExactlyOnceWith('a')
+  expect(screen.getByText('当前稿有未保存的修改。')).toBeVisible()
+  const group = expand(screen.getByRole('article', { name: '工具组' }))
+  const card = within(group).getAllByRole('article', { name: '工具执行' })[0]!
+  expect(expand(card)).not.toHaveTextContent(/错误详情|draft-applied/)
+  expect(card).toHaveTextContent('已应用到当前编辑稿，尚未写盘')
+  rerender(view(saved, { ...tab, dirty: false }))
+  expect(screen.queryByText(/当前稿有未保存/)).toBeNull()
+  rerender(view(saved, tab))
+  expect(screen.getByText('本次保存已完成，当前稿另有未保存的修改。')).toBeVisible()
+  expect(screen.queryByRole('button', { name: /^回到编辑稿/ })).toBeNull()
+  rerender(view(saved, { ...tab, path: 'D:/作品/校订/' + name }))
+  fireEvent.click(screen.getByRole('button', { name: '打开文件：清晨观察.html' }))
+  fireEvent.click(screen.getByRole('button', { name: '回到编辑稿：校订 / 清晨观察.html' }))
+  expect(open).toHaveBeenCalledExactlyOnceWith('run', receipt.itemId)
+  expect(locate.mock.calls).toEqual([['a'], ['a']])
+  rerender(view(saved))
+  expect(screen.queryByRole('button', { name: /^回到编辑稿/ })).toBeNull()
+  expect(screen.queryByText(/当前稿.*未保存/)).toBeNull()
+  const created = item(4, 'tool', { toolName: 'file.write', status: 'draft-applied', applicationStatus: 'applied', documentId: 'a' })
+  const cardReceipt = { ...item(5, 'document.commit', { applicationStatus: 'applied', documentId: 'a', documentName: '未命名.html' }),
+    itemId: HTML_DRAFT_COMMIT_ITEM_ID + ':' + created.itemId }
+  rerender(view([created, cardReceipt], tab))
+  expect(screen.getAllByRole('button', { name: /^(打开草稿|回到编辑稿)/ })).toHaveLength(1)
+})
+
+it('distinguishes same-name draft receipts by their page titles and opens the original IDs in reverse order', () => {
+  const draft = (index: number, id: string, title: string) => ({
+    ...item(index, 'document.commit', { applicationStatus: 'applied', documentId: id, documentName: '未命名.html', targetLabel: title }),
+    itemId: HTML_DRAFT_COMMIT_ITEM_ID + ':' + id,
+  })
+  const locate = vi.fn()
+  const first = draft(0, 'north', '观鸟日记')
+  const view = (...items: ExecutionItem[]) =>
+    <ExecutionTimeline projection={{ conversationId: 'drafts', cursor: items.length, items }} onLocateDocument={locate} />
+  const { rerender } = render(view(first))
+  expect(screen.getByRole('button', { name: '打开草稿：未命名.html' })).toBeVisible()
+  rerender(view(first, draft(1, 'south', '观鱼日记')))
+  for (const title of ['观鱼日记', '观鸟日记']) {
+    const button = screen.getByRole('button', { name: '打开草稿：' + title + ' / 未命名.html' })
+    expect(button).toHaveAttribute('title', title + ' / 未命名.html')
+    fireEvent.click(button)
+  }
+  expect(locate.mock.calls).toEqual([['south', '观鱼日记'], ['north', '观鸟日记']])
+})
+
+it('opens existing webpage files by document ID and distinguishes them by the shortest folder after a write', () => {
+  const page = (index: number, root: string) => ({
+    ...item(index, 'document.commit', { applicationStatus: 'applied', documentId: root, documentName: '记录.html',
+      label: '网页文件可编辑', targetLabel: root + '/资料/记录.html' }), runId: root, itemId: HTML_DRAFT_COMMIT_ITEM_ID,
+  })
+  const projection: ExecutionProjection = { conversationId: 'named', cursor: 2, items: [page(0, '甲'), page(1, '乙')] }
+  const locate = vi.fn()
+  const view = (path: string, name: string) => <WorkspaceMediaSourceProvider directory="D:/作品" workbookTabs={{
+    tabs: [{ kind: 'document', id: '乙', documentId: '乙', path, name, dirty: true, lesson: null }],
+    prepareOfficeFiles: async () => true,
+  }}><ExecutionTimeline projection={projection} onLocateDocument={locate} /></WorkspaceMediaSourceProvider>
+  const { rerender } = render(view('D:/作品/乙/资料/记录.html', '记录.html'))
+  const second = screen.getByRole('button', { name: '回到编辑稿：乙 / 资料 / 记录.html' })
+  expect(second).toHaveAttribute('title', '乙/资料/记录.html')
+  fireEvent.click(second)
+  rerender(view('D:/作品/校订/乙/资料/记录.html', '记录.html'))
+  expect(screen.getByRole('button', { name: '回到编辑稿：校订 / 乙 / 资料 / 记录.html' }))
+    .toHaveAttribute('title', '校订/乙/资料/记录.html')
+  rerender(view('D:/作品/校订/教师稿.html', '教师稿.html'))
+  const moved = screen.getByRole('button', { name: '回到编辑稿：教师稿.html' })
+  expect(moved).toHaveAttribute('title', '校订/教师稿.html')
+  fireEvent.click(moved)
+  expect(locate.mock.calls).toEqual([['乙'], ['乙']])
+})
+
 it('tracks the same live webpage through Save As and later edits without rewriting its creation receipt', () => {
   const receipt = '可继续编辑，尚未保存。 草稿已收录网页附件 图例.html'
   const draft = { ...item(0, 'document.commit', { applicationStatus: 'applied', documentId: 'draft', documentName: '未命名.html' }),
@@ -60,6 +439,133 @@ it('updates saved, ended and parent facts for an unchanged tool item without rep
   rerender(<ExecutionTimeline projection={projection} />)
   expect(screen.getByRole('article', { name: '工具执行' })).toBe(card)
   expect(card).toHaveTextContent('任务已结束')
+})
+
+it('labels a stopped reply fragment, keeps the saved file accessible and skips empty interruption cards', () => {
+  const open = vi.fn()
+  const items = [
+    item(0, 'tool', { toolName: 'file.write', status: 'written', saveStatus: 'saved', documentName: '第一份.md' }),
+    { ...item(1, 'text', { status: 'interrupted' }), content: [{ kind: 'text' as const, text: '第二份已经保存' }] },
+    item(2, 'reasoning', { status: 'interrupted' }),
+    item(3, 'text', { status: 'interrupted' }),
+    item(4, 'run.end', { status: 'stopped' }),
+  ]
+  render(<ExecutionTimeline projection={{ conversationId: 'cut', cursor: 5, items }} onOpenSavedFile={open} />)
+  const reply = screen.getByRole('article', { name: '回复' })
+  expect(reply).toHaveTextContent(/回复中断.*片段.*第二份已经保存/)
+  expect(screen.queryByRole('article', { name: '模型提供的思考' })).toBeNull()
+  expect(screen.getByText('已停止').closest('summary')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '打开文件：第一份.md' }))
+  expect(open).toHaveBeenCalledExactlyOnceWith('run', 'item-0')
+})
+
+it('marks an in-flight reply as a fragment only after the stop receipt arrives', () => {
+  const draft = { ...item(0, 'text', { status: 'running' }), content: [{ kind: 'text' as const, text: '第二份已经保存' }] }
+  const projection = { conversationId: 'stop', cursor: 1, items: [draft] }
+  const { rerender } = render(<ExecutionTimeline projection={projection} />)
+  expect(screen.getByRole('article', { name: '回复' })).not.toHaveTextContent('回复中断')
+  rerender(<ExecutionTimeline projection={{ ...projection, cursor: 2, items: [draft, item(1, 'run.end', { status: 'stopped' })] }} />)
+  expect(screen.getByRole('article', { name: '回复' })).toHaveTextContent(/回复中断.*片段.*第二份已经保存/)
+})
+
+it('keeps saved files and marks a missing tool receipt as unconfirmed after app interruption', () => {
+  const saved = item(0, 'tool', { toolName: 'file.write', status: 'written', saveStatus: 'saved', documentName: '第一份.md' })
+  const pending = item(1, 'tool', { status: 'running', toolName: 'file.write', label: '准备写入文件' })
+  const projection = { conversationId: 'restart', cursor: 2, items: [saved, pending] }
+  const open = vi.fn()
+  const { rerender } = render(<ExecutionTimeline projection={projection} onOpenSavedFile={open} />)
+  const group = () => screen.getByRole('article', { name: '工具组' }).querySelector('summary')
+  expect(group()).toHaveTextContent('正在准备写入文件')
+  rerender(<ExecutionTimeline projection={{ ...projection, cursor: 3, items: [saved, pending, item(2, 'run.end', { status: 'interrupted' })] }}
+    onOpenSavedFile={open} />)
+  expect(group()).toHaveTextContent('1 次工具调用 · 1 项结果未确认')
+  expect(group()).not.toHaveTextContent(/正在|未执行/)
+  fireEvent.click(screen.getByRole('button', { name: '打开文件：第一份.md' }))
+  expect(open).toHaveBeenCalledExactlyOnceWith('run', 'item-0')
+})
+
+it('counts interrupted preparations separately from calls with unknown outcomes', () => {
+  const items = [
+    item(0, 'tool', { toolName: 'file.write', status: 'completed', saveStatus: 'saved', documentName: '甲组练习.md' }),
+    ...Array.from({ length: 5 }, (_, i) => item(i + 1, 'tool', { toolName: 'file.write', phase: 'generating', status: 'interrupted' })),
+    item(6, 'tool', { phase: 'tool', status: 'unknown', transportDelivery: 'unknown' }),
+    item(7, 'run.end', { status: 'partial' }),
+  ]
+  render(<ExecutionTimeline projection={{ conversationId: 'outcomes', cursor: items.length, items }} />)
+  const summary = screen.getByRole('article', { name: '工具组' }).querySelector('summary')
+  expect(summary).toHaveTextContent('2 次工具调用 · 准备中断 5 次，未执行')
+  expect(summary).not.toHaveTextContent('5 项未执行')
+  expect(summary).toHaveTextContent('部分完成')
+  const details = expand(screen.getByRole('article', { name: '工具组' }))
+  const steps = [...details.querySelectorAll('article summary')]
+  const preparations = steps.filter(step => step.textContent?.includes('准备中断，未执行'))
+  expect(preparations).toHaveLength(5)
+  expect(steps.some(step => step.textContent?.includes('结果未知'))).toBe(true)
+  const preparation = expand(preparations[0]!.closest('article')!)
+  expect(preparation.querySelector('dd')).toHaveTextContent('准备中断，未执行')
+})
+
+it('counts explicitly unstarted actions separately from preparation attempts and actual calls', () => {
+  const items = [
+    item(0, 'tool', { toolName: 'file.write', status: 'not-started' }),
+    item(1, 'tool', { toolName: 'file.write', phase: 'generating', status: 'interrupted' }),
+  ]
+  render(<ExecutionTimeline projection={{ conversationId: 'unstarted', cursor: items.length, items }} />)
+  const summary = screen.getByRole('article', { name: '工具组' }).querySelector('summary')
+  expect(summary).toHaveTextContent('准备中断 1 次，未执行')
+  expect(summary).toHaveTextContent('1 项未执行')
+  expect(summary).not.toHaveTextContent(/工具调用|执行记录/)
+})
+
+it('keeps an explicit user refusal visible after the final failed tool receipt', () => {
+  const request: ExecutionEvent = {
+    conversationId: 'deny', taskId: 'task', runId: 'run', itemId: 'write', source: 'builtin', type: 'tool',
+    eventId: 'ask', time: 1, sequence: 1, update: 'append',
+    data: { toolName: 'file.write', label: '写入文件', status: 'approval', approval: { reason: 'ask', documents: ['甲.md'], summary: '更新甲稿' } },
+  }
+  const projection = foldExecutionEvents(emptyExecutionProjection('deny'), [
+    request, { ...request, eventId: 'deny', time: 2, sequence: 2, data: { status: 'denied', decision: 'deny' } },
+    { ...request, eventId: 'result', time: 3, sequence: 3, update: 'snapshot', data: { status: 'failed', text: '你拒绝了这次修改，文件没有改变' } },
+  ])
+  render(<ExecutionTimeline projection={projection} />)
+  const card = screen.getByText('写入文件').closest('article')!
+  expect(card.querySelector('summary')).toHaveTextContent('你已拒绝')
+  const details = expand(card)
+  expect(details.querySelector('dd')).toHaveTextContent('你已拒绝，未执行')
+  expect(details).toHaveTextContent('你拒绝了这次修改，文件没有改变')
+  expect(details).not.toHaveTextContent('失败')
+})
+
+it('keeps tool failures, policy refusals and unknown results distinct from a user refusal', () => {
+  const approval = { reason: 'ask' as const, documents: ['甲.md'], summary: '更新甲稿' }
+  const items = [
+    item(0, 'tool', { approval, label: '确认后写入', status: 'failed', decision: 'allow' }),
+    item(1, 'tool', { approval, label: '权限受限', status: 'denied' }),
+    item(2, 'tool', { approval, label: '未收到结果', status: 'unknown' }),
+  ]
+  render(<ExecutionTimeline projection={{ conversationId: 'other', cursor: items.length, items }} />)
+  const failed = screen.getByText('确认后写入').closest('article')!
+  expect(failed.querySelector('summary')).toHaveTextContent('失败')
+  expect(expand(failed).querySelector('dd')).toHaveTextContent('执行失败')
+  expect(screen.getByText('权限受限').closest('summary')).toHaveTextContent('· 已拒绝')
+  expect(screen.getByText('未收到结果').closest('summary')).toHaveTextContent('结果未知')
+})
+
+it('keeps an approval stop on the individual card without counting it as an executed call', () => {
+  const request: ExecutionEvent = {
+    conversationId: 'stop', taskId: 'task', runId: 'run', itemId: 'write', source: 'builtin', type: 'tool',
+    eventId: 'ask', time: 1, sequence: 1, update: 'snapshot',
+    data: { toolName: 'file.write', label: '写入文件', status: 'approval', approval: { reason: 'ask', documents: ['补充材料.md'], summary: '新增补充材料' } },
+  }
+  const projection = foldExecutionEvents(emptyExecutionProjection('stop'), [
+    request, { ...request, eventId: 'skip', time: 2, sequence: 2, data: { status: 'not-started' } },
+    { ...request, eventId: 'end', time: 3, sequence: 3, itemId: 'end', type: 'run.end', data: { status: 'stopped' } },
+  ])
+  render(<ExecutionTimeline projection={projection} />)
+  expect(screen.getByText('写入文件').closest('summary')).toHaveTextContent('未执行')
+  const summary = screen.getByRole('article', { name: '工具组' }).querySelector('summary')
+  expect(summary).toHaveTextContent('已停止')
+  expect(summary).not.toHaveTextContent(/工具调用|准备中断|项未执行/)
 })
 
 it('keeps reply text free of terminal badges and retains the run result in expandable process details', () => {
@@ -184,7 +690,11 @@ it('pages 5000 records and preserves scrolled position, focused input, and expan
   expect(document.activeElement).toBe(input)
   fireEvent.click(screen.getByRole('button', { name: /读取更早记录/ }))
   expect(pageEntries()).toHaveLength(100)
-  fireEvent.click(screen.getByRole('button', { name: /回到最新/ }))
+  const jump = screen.getByRole('button', { name: '回到最新（100 条新记录）' })
+  expect(jump).toHaveAttribute('title', '回到最新（100 条新记录）')
+  expect(jump).toHaveTextContent('99+')
+  expect(document.activeElement).toBe(input)
+  fireEvent.click(jump)
   expect(pageEntries()).toHaveLength(100)
   expect(host.scrollTop).toBe(10000)
 })

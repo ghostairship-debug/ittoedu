@@ -11,6 +11,7 @@ it('keeps native undo and redo in Word tool inputs while preserving file save an
     history: { undoDepth: 1, redoDepth: 1, entries: [] },
     inspection: { format: 'docx', tables: [], paragraphs: [{ index: 0, text: '文稿正文', editable: true }] },
   }} onEdit={vi.fn()} onUndo={onUndo} onRedo={onRedo} onSave={onSave} />)
+  fireEvent.click(screen.getByRole('button', { name: '文档大纲' }))
   const filter = screen.getByLabelText('筛选大纲标题')
   filter.focus()
   fireEvent.change(filter, { target: { value: '主题' } })

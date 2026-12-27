@@ -64,6 +64,31 @@ it('reveals a dirty active Word tab from chat and keeps the draft on cancel', as
   expect(officeDocument.mock.calls.map(([request]) => request.type)).toEqual(['office-document.open'])
 })
 
+it('routes Ctrl+W and Escape to the close prompt, then restores the edited field without saving', async () => {
+  const { officeDocument } = await fixture(['文稿.docx'])
+  const input = screen.getByLabelText('文稿.docx 正文')
+  input.focus()
+  fireEvent.change(input, { target: { value: '继续编辑的草稿' } })
+  fireEvent.keyDown(input, { key: 'w', ctrlKey: true })
+  const cancel = within(prompt()).getByText('取消关闭')
+  expect(cancel).toHaveFocus()
+  fireEvent.keyDown(cancel, { key: 'Escape', isComposing: true })
+  expect(cancel).toHaveFocus()
+  // The prompt is inline. A teacher can resume editing while it remains open.
+  input.focus()
+  fireEvent.change(input, { target: { value: '第二次输入' } })
+  expect(input).toHaveFocus()
+  fireEvent.keyDown(input, { key: 'w', ctrlKey: true })
+  expect(cancel).toHaveFocus()
+  const discard = within(prompt()).getByText('放弃更改')
+  discard.focus()
+  fireEvent.keyDown(discard, { key: 'Escape' })
+  expect(screen.queryByLabelText('关闭前处理未保存的修改')).toBeNull()
+  expect(input).toHaveFocus()
+  expect(input).toHaveValue('第二次输入')
+  expect(officeDocument.mock.calls.map(([request]) => request.type)).toEqual(['office-document.open'])
+})
+
 it('stops batch close at the dirty file and exposes its prompt from Studio', async () => {
   const { shell } = await fixture(['先关.docx', '保留.docx', '后续.docx'])
   fireEvent.click(screen.getByRole('tab', { name: '保留.docx' }))

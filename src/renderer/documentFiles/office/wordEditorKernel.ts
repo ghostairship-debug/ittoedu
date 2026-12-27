@@ -4,16 +4,18 @@ import { EditorView } from 'prosemirror-view'
 import { baseKeymap, splitBlock, toggleMark } from 'prosemirror-commands'
 import { keymap } from 'prosemirror-keymap'
 import { tableEditing } from 'prosemirror-tables'
-import { toWordEditorDocument, wordEditorSchema, wordListDecorations, wordParagraphs, wordTransactionEdits, wordHtmlPasteTransaction, wordHtmlPasteMeta, type WordEdit, type WordInspection } from './wordEditorModel'
+import { toWordEditorDocument, wordEditorSchema, wordListDecorations, wordParagraphs, wordTransactionEdits, wordHtmlPasteTransaction, type WordEdit, type WordInspection } from './wordEditorModel'
 import { wordImagePlugin, wordImagePosition } from './wordImagePlugin'
 import { captureWordToolbarSelection } from './wordToolbarSelection'
 import { wordTableResizing } from './wordTableResizing'
 import { wordListKeyboard } from './wordListKeyboard'
 import { normalizeWordClipboardHtml } from './wordHtmlFormatting'
-import { wordPagination, type WordPaginationOptions } from './wordPaginationPlugin'
+import { preserveWordCaretPosition, wordPagination, type WordPaginationOptions } from './wordPaginationPlugin'
+
+export const wordReplaceMeta = 'word-find-replace'
 
 export interface WordKernelOptions {
-  changed(edits: WordEdit[]): void
+  changed(edits: WordEdit[], separateHistory: boolean): void
   selection(state: EditorState): void
   composition(active: boolean): void
   input?(pending: boolean): void
@@ -27,6 +29,28 @@ export interface WordKernelOptions {
   resizeTableColumns?(table: number, widths: number[], version: string): Promise<boolean>
   readVersion?(): string
   pagination?: WordPaginationOptions
+}
+
+function restoredSelection({ selection, doc }: EditorState, next: EditorState['doc']) {
+  // Keep a body caret before the same suffix on undo/redo. For a change
+  // within a paragraph, only compare the local suffix in that paragraph.
+  const cursor = selection instanceof TextSelection ? selection.$cursor : null
+  const changedParagraphCount = doc.childCount !== next.childCount
+  if (cursor?.depth === 1 && (changedParagraphCount || doc.content.size !== next.content.size)) {
+    const head = selection.head + next.content.size - doc.content.size
+    if (head > 0 && head < next.content.size) {
+      const target = next.resolve(head)
+      if (target.depth === 1 && target.parent.inlineContent) {
+        const sameSuffix = changedParagraphCount
+          ? doc.textBetween(selection.head, doc.content.size, '\n') === next.textBetween(head, next.content.size, '\n')
+          : target.index(0) === cursor.index(0) && target.parent.content.size !== cursor.parent.content.size &&
+            cursor.parent.content.cut(cursor.parentOffset).eq(target.parent.content.cut(target.parentOffset))
+        if (sameSuffix) return TextSelection.create(next, head)
+      }
+    }
+  }
+  try { return selection.getBookmark().resolve(next) }
+  catch { return Selection.near(next.resolve(Math.min(next.content.size, selection.head))) }
 }
 
 /** Input/selection belongs to ProseMirror; persistence and history remain in the Office file owner. */
@@ -88,9 +112,10 @@ export function createWordEditor(element: HTMLElement, inspection: WordInspectio
         if (next.doc !== view.state.doc) for (const paragraph of wordParagraphs(next.doc)) if (paragraph.node.attrs.index !== paragraph.index) indexed.setNodeMarkup(paragraph.pos, undefined, { ...paragraph.node.attrs, index: paragraph.index })
         if (indexed.docChanged) next = next.apply(indexed)
         view.updateState(next)
-        if (edits.length) options.changed(edits)
+        const paste = transaction.getMeta('paste') === true
+        if (edits.length) options.changed(edits, paste || transaction.getMeta(wordReplaceMeta) === true)
         options.selection(next)
-        if (edits.length && (transaction.getMeta(wordHtmlPasteMeta) !== undefined || edits.some(edit => edit.type === 'textStyle' || edit.type === 'paragraphStyle' || edit.type === 'replaceRange' && (edit.paragraphs.length > 1 || edit.start.paragraph !== edit.end.paragraph)))) queueMicrotask(() => { if (!view.composing) options.stage() })
+        if (edits.length && (paste || edits.some(edit => edit.type === 'textStyle' || edit.type === 'paragraphStyle' || edit.type === 'replaceRange' && (edit.paragraphs.length > 1 || edit.start.paragraph !== edit.end.paragraph)))) queueMicrotask(() => { if (!view.composing) options.stage() })
       } catch (error) {
         view.updateState(view.state)
         options.error(error instanceof Error ? error.message : String(error))
@@ -103,16 +128,18 @@ export function createWordEditor(element: HTMLElement, inspection: WordInspectio
     setEditable(value: boolean) { editable = value; view.setProps({ editable: () => editable }) },
     reset(value: WordInspection) {
       const document = toWordEditorDocument(value)
-      let selection: Selection
-      try { selection = view.state.selection.getBookmark().resolve(document) }
-      catch { selection = Selection.near(document.resolve(Math.min(document.content.size, view.state.selection.head))) }
-      view.updateState(state(document, selection)); options.selection(view.state)
+      const selection = restoredSelection(view.state, document)
+      // A fresh state has no page gaps until the next measurement. Keep the
+      // same caret anchor while they disappear as well as when they return.
+      preserveWordCaretPosition(view, () => view.updateState(state(document, selection)))
+      options.selection(view.state)
     },
     focusParagraph(index: number, offset = 0) {
       const paragraph = wordParagraphs(view.state.doc).find(paragraph => paragraph.index === index)
       if (!paragraph) return
-      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, paragraph.from + Math.min(offset, paragraph.node.content.size))).scrollIntoView())
+      // ProseMirror skips scrolling while the browser selection belongs to the outline.
       view.focus()
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, paragraph.from + Math.min(offset, paragraph.node.content.size))).scrollIntoView())
     },
     focusImage(index: number) {
       const position = wordImagePosition(view.state, index)

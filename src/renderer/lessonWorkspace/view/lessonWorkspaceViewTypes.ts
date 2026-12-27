@@ -20,6 +20,7 @@ export interface LessonWorkspaceViewProps {
     creating: boolean;
     error: string | null;
     busy: boolean;
+    openingFile?: LessonDirectoryEntry;
     importingCourse: boolean;
     treeVersion: number;
     explorerOpen: boolean;
@@ -35,6 +36,7 @@ export interface LessonWorkspaceViewProps {
   };
   actions: {
     dismissError(): void;
+    backgroundOpen(): void;
     run(action: () => Promise<void>): Promise<void>;
     openWorkspace(directory?: string | WorkspaceFolderSelection, create?: boolean, onOpened?: () => void): Promise<void>;
     removeWorkspace(directory: string): Promise<void>;

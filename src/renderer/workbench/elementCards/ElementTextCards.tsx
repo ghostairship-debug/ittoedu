@@ -14,13 +14,9 @@ import { canvasCardLayout } from './canvasCardLayout'
 /** What a text card starts from: the selected range, a name for it, and what the range holds now. */
 export type { TextCardStart }
 
-/** A short name for selected text, as a card title. */
-export function textCardLabel(text: string): string {
-  const flat = text.replace(/\s+/g, ' ').trim()
-  return flat.length > 16 ? `“${flat.slice(0, 16)}…”` : `“${flat}”`
-}
+export { textCardLabel } from './elementCardController'
 
-const textAnchors = new Map<string, { documentId: string; node: HTMLElement; target: string; selectionIdentity: string; stable?: boolean }>()
+const textAnchors = new Map<string, { documentId: string; node: HTMLElement; target: string; selectionIdentity: string; stable?: boolean; focusFrom?: Element }>()
 const anchorChanged = 'guoling:text-card-anchor-changed'
 let rebindKey: string | null = null
 const rebindListeners = new Set<() => void>()
@@ -66,8 +62,17 @@ export function cardPosition(card: ElementCardView, node: HTMLElement | null, re
     && rect.bottom > clip.top && rect.top < clip.bottom && rect.right > clip.left && rect.left < clip.right)
   if (!visible || !rect) return null
   const below = rect.bottom + 8
-  const top = below + height > viewportHeight - 8 && rect.top - height - 8 >= 8 ? rect.top - height - 8 : below
-  return { left: Math.max(8, Math.min(rect.left, viewportWidth - width - 8)), top: Math.max(8, Math.min(top, viewportHeight - height - 8)),
+  // Leave room for the result badge above the text. A short window can
+  // fit the card beside the selection even if neither vertical gap is tall enough.
+  const above = rect.top - height - 22
+  const fitsBelow = below + height <= viewportHeight - 8
+  let left = rect.left
+  if (!fitsBelow && above < 8) {
+    if (rect.left >= width + 16) left = rect.left - width - 8
+    else if (rect.right + width + 16 <= viewportWidth) left = rect.right + 8
+  }
+  const top = fitsBelow || above < 8 ? below : above
+  return { left: Math.max(8, Math.min(left, viewportWidth - width - 8)), top: Math.max(8, Math.min(top, viewportHeight - height - 8)),
     target: { left: Math.max(rect.left, clip.left), top: Math.max(rect.top, clip.top), width: Math.min(rect.right, clip.right) - Math.max(rect.left, clip.left), height: Math.min(rect.bottom, clip.bottom) - Math.max(rect.top, clip.top) } }
 }
 
@@ -90,6 +95,7 @@ export function openTextCard(value: TextCardStart, anchor: HTMLElement | null, s
     if (same) elementCards.revealText(key, position)
   }
   attachAnchor(key, anchor, value.target, selectionIdentity, stable, documentId)
+  return key
 }
 
 /**
@@ -128,7 +134,15 @@ export function TextAiButton({ documentId, selectionIdentity, start, disabledRea
       const rect = anchor.current?.getBoundingClientRect()
       void start().then(value => {
         if (latestIdentity.current !== openingIdentity || value.capture.documentId !== documentId || requestedKey !== rebindKey) throw new Error('选区已变化，请重新选中文字再试。')
-        openTextCard(value, textAnchor ?? anchor.current, openingIdentity, Boolean(textAnchor), rect)
+        // Finishing an inline HTML edit unmounts the quick bar. The preview stays registered.
+        const html = value.target.kind === 'html-author-field' ? root : null
+        const owner = html ?? textAnchor
+        const key = openTextCard(value, owner ?? anchor.current, openingIdentity, Boolean(owner), rect)
+        const linked = textAnchors.get(key), focused = document.activeElement
+        if (linked && html && focused && (focused === html.closest('.html-preview-pane') || focused === html || anchor.current?.contains(focused))) {
+          linked.focusFrom = focused
+          focused.addEventListener('blur', () => { delete linked.focusFrom }, { once: true })
+        }
       }).catch(reason => setError(reason instanceof Error ? reason.message : String(reason)))
         .finally(() => { if (requestedKey && rebindKey === requestedKey) setRebind(null) })
     }} />
@@ -176,15 +190,31 @@ function TextCardPanel({ card, canvas }: { card: ElementCardView; canvas?: Canva
     update()
     return () => { observer.disconnect(); resize?.disconnect(); document.removeEventListener('scroll', update, true); window.removeEventListener('resize', update); window.removeEventListener(anchorChanged, update) }
   }, [card.key, card.epoch, card.revision, JSON.stringify(card.target), card.textLost, pendingRebind, targetView, canvas !== undefined])
-  const completed = card.entries.some(entry => ['completed', 'partial'].includes(entry.state) && !keptCurrentText(card, entry))
+  const htmlText = card.kind === 'text' && card.target.kind === 'html-author-field' && card.target.field === 'text'
+  const latest = card.entries.length > card.textStart ? card.entries.at(-1) : undefined
+  const completed = htmlText
+    ? card.entries.slice(card.textStart).some(entry => entry.change?.state === 'applied' && !entry.change.unavailable)
+    : card.entries.some(entry => ['completed', 'partial'].includes(entry.state) && !keptCurrentText(card, entry))
+  // Editing the field can retire its preview anchor while the original request is still in flight.
+  const preview = htmlText && !position ? targetView?.root() : null
+  const missingField = preview?.isConnected
+  const recovering = missingField && (latest?.state === 'partial' || latest?.state === 'failed'
+    || latest?.state === 'completed' && Boolean(card.draft.trim()))
+  const waiting = missingField && latest?.state === 'running' && !card.question && !card.approval
   const selectResult = () => {
     setSelectionError('')
     void selectElementCardField(card)
       .catch(error => setSelectionError(error instanceof Error ? error.message : '结果暂不可定位，请重新选择。'))
   }
-  const fallback = card.anchor && (pendingRebind || detached && (card.draft.trim() || card.attachments.length || card.regionBusy)) ? { ...card.anchor } : null
+  const fallback = card.anchor && (pendingRebind || recovering || waiting || detached && (card.draft.trim() || card.attachments.length || card.regionBusy)) ? { ...card.anchor } : null
   if (fallback) {
     const { width, height } = holder.current?.getBoundingClientRect() ?? { width: 320, height: 300 }
+    if (preview && (recovering || waiting || pendingRebind)) {
+      // Leave the original side of the preview free for selecting the edited text again.
+      const frame = preview.getBoundingClientRect()
+      fallback.left = fallback.left < frame.left + frame.width / 2 ? frame.right - (width || 320) - 8 : frame.left + 8
+      fallback.top = frame.top + 8
+    }
     if (pendingRebind) {
       const quickBar = document.querySelector('[data-selection-quick-bar]')?.getBoundingClientRect()
       if (quickBar && quickBar.bottom > fallback.top && quickBar.top < fallback.top + height)
@@ -195,6 +225,26 @@ function TextCardPanel({ card, canvas }: { card: ElementCardView; canvas?: Canva
   }
   const placement = canvas === undefined ? position ?? fallback : canvas
   const highlight = canvas === undefined ? position : canvas
+  const linked = textAnchors.get(card.key)
+  useLayoutEffect(() => {
+    // The frame can report its rectangle after the panel has mounted hidden.
+    if (!position || !linked?.focusFrom) return
+    const from = linked.focusFrom
+    delete linked.focusFrom
+    if (document.activeElement === from)
+      holder.current?.querySelector<HTMLTextAreaElement>('.element-ai-card__form > textarea')?.focus({ preventScroll: true })
+  }, [linked, position])
+  function close() {
+    if (pendingRebind) setRebind(null)
+    if (card.kind !== 'text') return elementCards.dismiss(card.key, true)
+    const panel = holder.current
+    const editor = card.target.kind === 'html-author-field' && panel?.contains(document.activeElement)
+      ? targetView?.root()?.closest<HTMLElement>('.html-preview-pane') : null
+    void elementCards.closeText(card.key).then(() => {
+      if (editor?.isConnected && (document.activeElement === document.body || panel?.contains(document.activeElement)))
+        editor.focus({ preventScroll: true })
+    }).catch(() => undefined)
+  }
   return <>
     {completed && highlight && <>
       <span className="element-card-result-highlight" aria-hidden="true" style={highlight.target} />
@@ -207,10 +257,14 @@ function TextCardPanel({ card, canvas }: { card: ElementCardView; canvas?: Canva
       <DismissibleError message={selectionError} onDismiss={() => setSelectionError('')} />
       {pendingRebind ? <div className="element-text-card__binding" role="status">请重新选中文字，再点“AI 修改”保留当前输入。</div>
         : card.textLost ? <div className="element-text-card__binding" role="status">原文字已改变，请重新选择要修改的文字。</div>
+        : recovering ? <div className="element-text-card__binding" role="status">
+          {latest.change?.state === 'none' && !latest.change.unavailable ? '本次未修改选区。' : '原选区暂时无法定位。'}点“重选”后重新选择当前文字。
+        </div>
+        : waiting ? <div className="element-text-card__binding" role="status">原选区暂时无法定位。任务仍在进行，可在此停止。</div>
         : fallback && <div className="element-text-card__binding" role="status">原选区暂不在视图中，修改要求已保留。</div>}
       <ElementAiCard cardKey={card.key} capture={card.kind === 'element' ? () => elementCards.captureCurrent(card.key) : undefined}
         onRebind={card.kind === 'text' ? () => setRebind(card.key) : undefined}
-        onClose={() => { if (pendingRebind) setRebind(null); if (card.kind === 'text') void elementCards.closeText(card.key).catch(() => undefined); else elementCards.dismiss(card.key, true) }} />
+        onClose={close} />
     </div>
   </>
 }

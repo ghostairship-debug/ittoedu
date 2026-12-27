@@ -72,6 +72,25 @@ it('routes attachment paste only from the chat textarea and leaves IME compositi
   expect(Buffer.from(f.receive.mock.calls[0][0].bytes)).toEqual(png)
 })
 
+it('takes embedded images from a dropped HTML paragraph without replacing native text handling', async () => {
+  const f = await fixture(); let refs: InputAttachmentReference[] = []
+  const image = await sharp({ create: { width: 95, height: 53, channels: 3, background: '#a5243a' } }).png().toBuffer()
+  const html = `<p>水鸟有三只。<img src="data:image/png;base64,${image.toString('base64')}">本周再查。</p>`
+  const dataTransfer = clipboard([], html, '水鸟有三只。本周再查。')
+  render(<Harness api={f.api} changed={next => { refs = next }} />)
+  expect(fireEvent.drop(screen.getByLabelText('其他输入'), { dataTransfer })).toBe(true)
+  const chat = screen.getByLabelText('聊天')
+  expect(fireEvent.drop(chat, { dataTransfer: clipboard([], '<img src="https://example.invalid/remote.png">', '外部图片') })).toBe(true)
+  expect(fireEvent.drop(chat, { dataTransfer })).toBe(true)
+  await waitFor(() => expect(refs).toHaveLength(1))
+  expect(f.receive).toHaveBeenCalledTimes(1)
+  const snapshot = await f.service.readSnapshot(refs[0].attachmentId)
+  expect(snapshot.source.kind).toBe('drop')
+  expect(snapshot.representations[0]).toMatchObject({ kind: 'image', width: 95, height: 53 })
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(f.clipboardFiles).not.toHaveBeenCalled()
+})
+
 it('accepts a bytes-backed HTML image once, prefers a real clipboard File over duplicate HTML, and keeps plain text native', async () => {
   const f = await fixture(); let refs: InputAttachmentReference[] = []
   const png = await sharp({ create: { width: 3, height: 2, channels: 4, background: '#963' } }).png().toBuffer()

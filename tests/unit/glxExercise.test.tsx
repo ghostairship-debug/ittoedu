@@ -2,9 +2,59 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { GlxExerciseDialog, GlxExerciseSettings } from '../../src/renderer/glx/GlxExerciseDialog'
 import { artwork } from '../../src/renderer/glx/GlxInsertMenu'
-import { exerciseEditor, exerciseHtml, newExercise } from '../../src/shared/html/v2/glxExercise'
+import { exerciseEditor, exerciseHtml, exercisePreviewScript, newExercise } from '../../src/shared/html/v2/glxExercise'
 
 afterEach(cleanup)
+
+it('runs the existing judge once on a preview click, leaving cancellations, validation and native submit intact', async () => {
+  const question = newExercise()
+  question.prompt = '哪边更多？'
+  question.rows = ['东岸 15 只', '北岸 24 只'].map((label, i) => ({ label, correct: i === 1, answer: '' }))
+  const html = exerciseHtml(question).replace('form.dataset.correct :', '"手改反馈" :')
+  const preview = exercisePreviewScript(html)
+  expect(preview).not.toBe('')
+  expect(exercisePreviewScript('<!-- ' + html + ' -->')).toBe('')
+  expect(exercisePreviewScript('<form class="exercise" data-kind="other"><button>发出</button></form>')).toBe('')
+  const frame = document.createElement('iframe')
+  document.body.append(frame)
+  onTestFinished(() => frame.remove())
+  const win = frame.contentWindow! as Window & typeof globalThis
+  win.document.body.innerHTML = html
+  win.eval(preview)
+  win.eval(win.document.scripts[0].textContent!)
+  win.dispatchEvent(new win.Event('DOMContentLoaded'))
+  const form = win.document.forms[0]
+  const button = form.querySelector<HTMLButtonElement>('button[type=submit]')!
+  const [wrong, right] = form.querySelectorAll('input')
+  const feedback = form.querySelector('.feedback')!
+  const answers = vi.fn()
+  form.addEventListener('answer', answers)
+  button.addEventListener('click', event => event.preventDefault(), { once: true })
+  button.click()
+  expect(feedback.textContent).toBe('')
+  wrong.required = true
+  button.click()
+  expect(feedback.textContent).toBe('')
+  wrong.click()
+  const submissions = vi.fn((event: SubmitEvent) => { expect(event.submitter).toBe(button); button.click() })
+  form.addEventListener('submit', submissions)
+  // The sandbox delivers the click but cannot start a native form submission.
+  const check = () => button.dispatchEvent(new win.Event('click', { bubbles: true, cancelable: true }))
+  expect(check()).toBe(false)
+  expect(submissions).toHaveBeenCalledOnce()
+  expect(feedback.textContent).toBe('再试一次。')
+  form.querySelector<HTMLButtonElement>('button[type=reset]')!.click()
+  await Promise.resolve()
+  expect(wrong.checked).toBe(false)
+  expect(feedback.textContent).toBe('')
+  right.click()
+  check()
+  expect(feedback.textContent).toBe('手改反馈')
+  expect(answers).toHaveBeenCalledTimes(2)
+  form.removeEventListener('submit', submissions)
+  form.requestSubmit(button)
+  expect(answers).toHaveBeenCalledTimes(3)
+})
 
 it('authors an exercise, reopens edited native text and retains a custom judge', () => {
   if (!HTMLDialogElement.prototype.showModal) {

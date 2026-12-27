@@ -7,6 +7,8 @@
 
 **目前只收敛方案，开发暂停。** 下次获准继续此目标时，从[第一层的三个断点](INTERACTIVE_CREATION_PLAN.md#prearranged)开始。先让普通入口的多文件接稿、运行和明确交付摆脱对调用顺序的依赖。按[独立验收](INTERACTIVE_CREATION_PLAN.md#independent)证实作者不必逐步指挥、软件不替作者猜意图，再进入领域包。已验证的单页和用户手改能力要保留。
 
+2026-12-27 [桌面体验专项](benchmarks/ux-release-1227.md)已并入主线。保留[第 13 版试用入口](file:///D:/果铃工作台/output/ux-release-1227/启动果铃工作台.cmd)和[操作图解](file:///D:/果铃工作台/output/ux-release-1227/试用图解.html)。此次合并不启动其他开发或发行。
+
 2026-12-27 [长程开发](INTERACTIVE_CREATION_LONG_RUN.md)已结束，保留[已验动作、候选打包和同题对照](benchmarks/interactive-longrun-1227.md)。当前入口为[本机 Windows x64 便携版](file:///D:/果铃工作台/output/longrun-1227/candidate-2/guoling-workbench-portable-0.0.1.exe)。本轮未发布或替换日常安装。
 
 前六批入口和证据保留。第三批《南栀窑·釉色试片架》和第五批《拾味冰铺》的中断请求及依赖不重放，已停止的《萤火晚安》不续跑。此次《潮池观察窗》和《露珠剧场》均已结，不重发。

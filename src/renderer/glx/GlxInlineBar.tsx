@@ -4,16 +4,28 @@ import type { GlxBindingSeed } from './GlxBindingsDialog'
 import { connectedReading } from './GlxBindingsHtml'
 import { CodeXml, Focus, ImagePlus, Layers, MousePointerClick, Play, Pencil, Sparkles, Table2 } from 'lucide-react'
 import { QuickBarButton, QuickBarLabel, QuickBarPopoverButton, QuickBarSeparator, SelectionQuickBar } from '../editing/quickbar/SelectionQuickBar'
-import { unionBoxes, type QuickBarRect } from '../editing/quickbar/placeQuickBar'
+import { unionBoxes, type QuickBarBounds, type QuickBarRect } from '../editing/quickbar/placeQuickBar'
 import { liveImageField, type EditorHit } from './glxSourceEditing'
 import { canPickRecord, effectiveTextField, type InlinePlacement } from './glxInlineTarget'
 import { programArea } from './glxProgramPoint'
 import { programMedia } from './glxProgramMedia'
 
+// Both text editors render their bars into document.body. The inspector
+// narrows the tools without resizing the artwork underneath it.
+export function watchGlxToolBounds(viewport: Element, resize: ResizeObserver) {
+  const tools = viewport.parentElement?.querySelector(':scope > .glx-surface-controls > .glx-surface-tools')
+  resize.observe(viewport)
+  if (tools) resize.observe(tools)
+  return (): QuickBarBounds => {
+    const { left, top, right, bottom } = viewport.getBoundingClientRect()
+    return { left, top, bottom, right: tools ? Math.min(right, tools.getBoundingClientRect().right) : right }
+  }
+}
+
 export function GlxInlineBar({ anchor, label, hit, children, suspended }: {
   anchor: RefObject<HTMLElement | null>; label: string; hit: EditorHit; children: ReactNode; suspended?: boolean
 }) {
-  const [box, setBox] = useState<{ anchor: DOMRect; bounds: DOMRect; avoid?: QuickBarRect }>()
+  const [box, setBox] = useState<{ anchor: DOMRect; bounds: QuickBarBounds; avoid?: QuickBarRect }>()
   useLayoutEffect(() => {
     const node = anchor.current, viewport = node?.closest<HTMLElement>('.glx-surface-viewport')
     if (!node || !viewport) return
@@ -35,10 +47,11 @@ export function GlxInlineBar({ anchor, label, hit, children, suspended }: {
       // clearance as the handles of the path under this selection.
       const points = host?.querySelectorAll(':scope > .glx-time-path circle:is([data-point], [data-percent])')
       const avoid = points?.length ? unionBoxes([anchor, ...Array.from(points, p => p.getBoundingClientRect())]) : undefined
-      setBox({ anchor, bounds: viewport.getBoundingClientRect(), avoid: avoid ? { ...avoid, left: anchor.left } : undefined })
+      setBox({ anchor, bounds: readBounds(), avoid: avoid ? { ...avoid, left: anchor.left } : undefined })
     }
     const resize = new ResizeObserver(measure), move = new MutationObserver(measure)
-    resize.observe(node); resize.observe(viewport)
+    const readBounds = watchGlxToolBounds(viewport, resize)
+    resize.observe(node)
     if (panel) resize.observe(panel)
     for (let element = node.parentElement; element && element !== viewport; element = element.parentElement)
       move.observe(element, element === host

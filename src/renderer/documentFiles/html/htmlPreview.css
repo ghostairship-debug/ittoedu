@@ -36,7 +36,7 @@
 }
 .html-preview-pane__bars > .document-toolbar { flex: 1 1 max-content; }
 .html-document-editor > .html-document-editor__toolbar { flex: none; border-bottom: 1px solid var(--border); }
-.document-toolbar .html-document-editor__views { margin: 0 8px 0 0; }
+.document-toolbar .html-document-editor__views { margin-inline-end: 6px; }
 .document-toolbar .html-document-editor__views button[aria-pressed=true] {
   color: var(--green-deep); background: var(--panel-bg); font-weight: 600;
 }
@@ -50,22 +50,79 @@
 .html-document-editor__export, .html-preview-pane__display .document-canvas-zoom {
   padding-left: 6px; margin-left: 2px; border-left: 1px solid var(--border);
 }
-.html-document-editor__export button { color: var(--green-deep); font-weight: 500; }
-.html-document-editor__export select { font: inherit; }
-.html-preview-pane__toolbar > .html-preview-pane__edit { min-width: calc(4em + 16px); }
-.html-preview-pane__toolbar > .html-preview-pane__edit[aria-pressed=true] { color: var(--green-deep); }
-@container document-editor (width < 810px) {
-  .html-document-editor__utilities { width: 100%; justify-content: space-between; }
-  .html-document-editor__export { padding-left: 0; margin-left: 0; border-left: none; }
+.html-document-editor__export button.html-portable-export {
+  display: inline-block; color: var(--on-accent); background: var(--accent); font-weight: 600;
 }
-@container document-editor (width < 530px) {
-  .html-preview-pane__toolbar > button:has(svg) span { display: none; }
-  .html-preview-pane__bars > .document-toolbar,
-  .html-document-editor > .html-document-editor__toolbar { gap: 2px; padding-inline: 4px; }
-  .html-document-editor__toolbar .lesson-document-status { max-width: 100%; white-space: normal; }
-  .html-document-editor__toolbar .html-document-editor__views { margin: 0; }
-  .html-document-editor__toolbar .file-save-pair { gap: 0; }
-  .html-preview-pane__toolbar > button:has(> svg:only-child) { padding-inline: 4px; }
+.html-document-editor__export button.html-portable-export:hover:not(:disabled) {
+  color: var(--on-accent); background: var(--accent-hover);
+}
+.html-document-editor__export select { font: inherit; }
+/* Avoid shifting the edited line when a pending inline draft adds detail.
+   At the narrowest widths the full message is in the title and accessible name. */
+@container document-editor (width < 1000px) {
+  .html-document-editor__toolbar .lesson-document-status { line-height: 15px; }
+  .lesson-document-draft { display: block; }
+  .lesson-document-draft > span { display: none; }
+}
+@container document-editor (width < 650px) {
+  .lesson-document-draft { display: none; }
+}
+/* Leave room for “本次修改” before the first edit, so the canvas stays put. */
+.html-preview-pane__bars > .html-preview-pane__toolbar:not(:has(.html-preview-pane__pages)) { flex-basis: 712px; }
+.html-preview-pane__toolbar > .html-preview-pane__edit { min-width: calc(4em + 36px); }
+.document-toolbar.html-preview-pane__toolbar button[aria-pressed=true],
+.html-preview-pane__more[open] > summary {
+  color: var(--green-deep);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-edge);
+}
+.document-toolbar.html-preview-pane__toolbar > .html-preview-pane__edit[aria-pressed=true] {
+  color: var(--on-accent); background: var(--accent); box-shadow: none;
+}
+.html-preview-pane__display .document-canvas-zoom > span {
+  color: var(--text-primary); font-weight: 500; font-variant-numeric: tabular-nums;
+}
+@container html-preview (width < 712px) {
+  .html-preview-pane__toolbar .html-preview-pane__detail { display: none; }
+  .html-preview-pane__toolbar > .html-preview-pane__edit { min-width: calc(4em + 16px); }
+}
+@container html-preview (width < 580px) {
+  .html-preview-pane__bars > .html-preview-pane__toolbar { gap: 2px; padding-inline: 4px; }
+  .html-preview-pane__bars > .document-toolbar.html-preview-pane__toolbar > button { padding-inline: 4px; gap: 3px; }
+  .html-preview-pane__toolbar > .html-preview-pane__edit { min-width: calc(4em + 10px); }
+  .html-preview-pane__display .document-canvas-zoom { padding-left: 3px; margin-left: 0; }
+  .html-preview-pane__display .document-canvas-zoom > span { min-width: 42px; }
+  .html-preview-pane__toolbar .html-preview-pane__more > summary { padding-inline: 5px; }
+}
+@container document-editor (width < 890px) {
+  .html-document-editor__insert button span { display: none; }
+  .html-document-editor__insert button:has(svg) { width: 30px; padding-inline: 4px; }
+}
+@container document-editor (width < 720px) {
+  .document-toolbar.html-document-editor__toolbar { font-size: 12px; gap: 2px; padding-inline: 5px; }
+  .html-document-editor__toolbar .html-document-editor__views { margin-inline-end: 0; }
+  .html-document-editor__toolbar .html-document-editor__views button { padding-inline: 5px; }
+  .html-document-editor__toolbar .lesson-document-saves > button[aria-label] > svg { display: block; }
+  .html-document-editor__toolbar .lesson-document-saves > button[aria-label] > span,
+  .html-document-editor__export .html-export-detail { display: none; }
+  .html-document-editor__toolbar .lesson-document-saves > button[aria-label] { width: 29px; padding: 4px; }
+  .document-toolbar.html-document-editor__toolbar .lesson-document-saves { gap: 1px; }
+  .document-toolbar.html-document-editor__toolbar .lesson-document-auto { padding-inline: 2px; gap: 4px; }
+  .html-document-editor__utilities { gap: 2px; }
+  .html-document-editor__export { margin-left: 0; padding-left: 3px; }
+}
+@container document-editor (width < 580px) {
+  .html-preview-pane__bars > .document-toolbar.html-document-editor__toolbar,
+  .html-document-editor > .document-toolbar.html-document-editor__toolbar { padding-inline: 3px; gap: 1px; }
+  .html-document-editor__export .html-export-format,
+  .html-document-editor__toolbar .lesson-document-status[data-state]::before { display: none; }
+  .document-toolbar.html-document-editor__toolbar .lesson-document-status { margin-inline: 1px; }
+  .document-toolbar.html-document-editor__toolbar .lesson-document-history button,
+  .html-document-editor__insert button:has(svg) { width: 27px; min-width: 27px; }
+  .document-toolbar.html-document-editor__toolbar .lesson-document-auto { padding-inline: 0; }
+  .html-document-editor__toolbar .lesson-document-auto input[role=switch] { width: 23px; }
+  .html-document-editor__toolbar .html-document-editor__export select { padding-inline: 2px; }
+  .html-document-editor__export { padding-left: 0; border-left: 0; }
 }
 @container document-editor (width < 400px) {
   .html-document-editor__utilities { width: auto; }
@@ -73,9 +130,22 @@
   .html-preview-pane__display .document-canvas-zoom { margin-left: 0; padding-left: 0; }
 }
 .html-preview-pane__pages { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
-.html-preview-extra-style { display: grid; gap: 8px; padding: 8px; min-width: 220px; }
-.html-preview-extra-style label { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: center; }
-.html-preview-extra-style input { min-width: 0; width: 140px; }
+.html-preview-extra-style {
+  display: grid; gap: 8px; box-sizing: border-box; width: min(248px, 80vw); padding: 12px;
+  background: var(--panel-bg); color: var(--text-primary); border: 1px solid var(--border-strong);
+  border-radius: 8px; font-size: 13px; line-height: 1.4;
+}
+.html-preview-extra-style label { display: grid; grid-template-columns: 5em 1fr; gap: 8px; align-items: center; }
+.html-preview-extra-style :is(input, button) {
+  box-sizing: border-box; min-width: 0; min-height: 30px; padding: 4px 7px; font: inherit; border-radius: 5px;
+}
+.html-preview-extra-style input {
+  width: 100%; color: inherit; background: var(--surface-muted); border: 1px solid var(--border-strong);
+}
+.html-preview-extra-style input::placeholder { color: var(--text-muted); }
+.html-preview-extra-style button { color: var(--on-accent); background: var(--accent); border: 0; cursor: pointer; }
+.html-preview-extra-style button:hover:not(:disabled) { background: var(--accent-hover); }
+.html-preview-extra-style button:disabled { color: var(--text-muted); background: var(--surface-muted); cursor: default; }
 .html-preview-jsx-text {
   box-sizing: border-box; width: min(300px, 80vw); padding: 12px; white-space: normal;
   line-height: 1.5; overflow-wrap: anywhere; border: 1px solid var(--border); border-radius: 8px;
@@ -90,14 +160,19 @@
 .html-preview-pane__more { position: relative; }
 .html-preview-pane__more > div {
   position: absolute; right: 0; top: calc(100% + 4px); z-index: 15;
-  width: min(220px, 85cqi); display: grid; padding: 5px; white-space: normal;
+  width: min(248px, 85cqi); display: grid; padding: 6px; white-space: normal;
   border: 1px solid var(--border); border-radius: var(--radius-md);
   background: var(--panel-bg-elevated); box-shadow: var(--shadow-md);
 }
 .html-preview-pane__more > div > button { justify-content: flex-start; gap: 8px; }
-.html-preview-pane__more > div > span { margin-top: 4px; padding: 7px; border-top: 1px solid var(--border); font-size: 12px; }
+.html-preview-pane__more > div > span { padding: 2px 8px 6px; font-size: 12px; line-height: 1.5; }
+.html-preview-pane__more > div > [role=status] { padding-top: 7px; border-top: 1px solid var(--border); }
 
-.html-preview-pane__workspace { display: flex; flex: 1 1 0; min-height: 0; min-width: 0; }
+.html-preview-pane__workspace {
+  display: flex; flex: 1 1 0; min-height: 0; min-width: 0;
+  /* Keep both the page and the last structure control above the floating composer. */
+  margin-bottom: var(--assistant-clearance, 0px);
+}
 .html-image-drop, .html-image-drop-guide { position: absolute; z-index: 25; }
 .html-image-drop-guide {
   pointer-events: none; box-sizing: border-box; background: color-mix(in srgb, var(--accent) 22%, transparent);
@@ -107,8 +182,16 @@
   position: absolute; bottom: calc(100% + 5px); left: -4px; white-space: nowrap;
   font-size: 12px; border-radius: 4px; padding: 3px 7px; color: white; background: var(--accent);
 }
-/* Author controls can sit at any bottom edge of a responsive page. */
-.html-preview-pane__body { margin-bottom: var(--assistant-clearance, 0px); }
+.html-document-editor__source .cm-placeholder { color: var(--text-secondary); }
+.html-preview-pane__body .html-preview-empty {
+  position: absolute; inset: 0; margin: auto; width: fit-content; height: fit-content;
+  max-width: calc(100% - 24px); padding: 20px 24px; border: 1px dashed var(--border);
+  border-radius: var(--radius-lg); display: grid; justify-items: center; gap: 10px;
+  background: var(--panel-bg); color: var(--green-deep);
+}
+.html-preview-empty span { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.html-preview-empty small { font-size: 13px; color: var(--text-secondary); }
+.html-preview-pane__body .html-preview-empty:hover { border-color: var(--accent); background: var(--accent-soft); }
 .html-preview-pane__body > iframe {
   position: absolute;
   display: block;
@@ -180,7 +263,7 @@
   flex: none;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 12px 12px calc(12px + var(--assistant-clearance, 0px));
+  padding: 12px;
   border-left: 1px solid var(--border);
   background: var(--panel-bg);
   font-size: 13px;

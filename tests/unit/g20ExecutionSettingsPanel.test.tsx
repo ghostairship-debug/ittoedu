@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ExecutionSettingsPanel } from '../../src/renderer/workbench/ExecutionSettingsPanel'
 import type { ExecutionSettingsAPI } from '../../src/shared/workbench/executionSettingsDesktop'
@@ -51,6 +52,104 @@ function setup() {
   return { api, state }
 }
 
+it('shows how to connect after saving an empty role setup', async () => {
+  const { api } = setup()
+  render(<ExecutionSettingsPanel open api={api} onClose={vi.fn()} />)
+  const save = screen.getByRole('button', { name: '保存模型角色' })
+  await waitFor(() => expect(save).toBeEnabled())
+  fireEvent.click(save)
+  expect(await screen.findByText(/尚未设置主力模型，暂时无法对话/)).toBeVisible()
+  expect(screen.queryByText(/下次任务生效/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '去连接模型' }))
+  expect(screen.getByRole('region', { name: 'ChatGPT 登录' })).toHaveFocus()
+  expect(api.startOAuthLogin).not.toHaveBeenCalled()
+})
+
+it('allows clearing the primary role and directs the user back to the role selector', async () => {
+  const { api, state } = setup()
+  state.connections = [connected('connection')]
+  state.profile.roles.conversation = { connectionId: 'connection', model: 'available-model' }
+  render(<ExecutionSettingsPanel open api={api} onClose={vi.fn()} />)
+  const chooser = screen.getByLabelText('主力模型连接')
+  await waitFor(() => expect(chooser).toHaveValue('connection'))
+  fireEvent.change(chooser, { target: { value: '' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存模型角色' }))
+  expect(await screen.findByText(/尚未设置主力模型，暂时无法对话/)).toBeVisible()
+  expect(state.profile.roles.conversation).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '选择主力模型' }))
+  expect(chooser).toHaveFocus()
+})
+
+it('distinguishes a saved primary model from a missing API key and keeps the connection draft', async () => {
+  const { api, state } = setup()
+  state.connections = [{ ...connected('connection'), hasCredential: false }]
+  state.profile.roles.conversation = { connectionId: 'connection', model: 'available-model' }
+  render(<ExecutionSettingsPanel open api={api} onClose={vi.fn()} />)
+  await waitFor(() => expect(screen.getByLabelText('主力模型连接')).toHaveValue('connection'))
+  fireEvent.change(screen.getByLabelText('账号标识'), { target: { value: '待确认' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存模型角色' }))
+  expect(await screen.findByText(/主力模型缺少 API Key/)).toBeVisible()
+  const save = screen.getByText('保存连接', { selector: 'button' })
+  save.scrollIntoView = vi.fn()
+  fireEvent.click(screen.getByRole('button', { name: '填写 API Key' }))
+  expect(save.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
+  expect(screen.getByLabelText('API Key')).toHaveFocus()
+  expect(screen.getByLabelText('账号标识')).toHaveValue('待确认')
+  expect(api.saveConnection).not.toHaveBeenCalled()
+  expect(api.discoverModels).not.toHaveBeenCalled()
+})
+
+it.each([true, false])('clears the previous role receipt when switching to an unsaved connection (credential: %s)', async hasCredential => {
+  const { api, state } = setup()
+  state.connections = [{ ...connected('connection'), hasCredential }, connected('other')]
+  state.profile.roles.conversation = { connectionId: 'connection', model: 'available-model' }
+  render(<ExecutionSettingsPanel open api={api} onClose={vi.fn()} />)
+  const chooser = screen.getByLabelText('主力模型连接')
+  await waitFor(() => expect(chooser).toHaveValue('connection'))
+  fireEvent.click(screen.getByRole('button', { name: '保存模型角色' }))
+  expect(await screen.findByText(hasCredential ? /下次任务生效/ : /主力模型缺少 API Key/)).toBeVisible()
+  if (!hasCredential) expect(screen.getByRole('button', { name: '填写 API Key' })).toBeVisible()
+  fireEvent.change(chooser, { target: { value: 'other' } })
+  expect(chooser).toHaveValue('other')
+  expect(screen.queryByText(/模型角色已保存/)).toBeNull()
+  expect(screen.queryByRole('button', { name: '填写 API Key' })).toBeNull()
+  expect(state.profile.roles.conversation?.connectionId).toBe('connection')
+  expect(api.saveProfile).toHaveBeenCalledOnce()
+})
+
+it('opens the failed request connection even when the main model changed afterwards', async () => {
+  const { api, state } = setup()
+  state.connections = [connected('new'), connected('failed')]
+  state.profile.roles.conversation = { connectionId: 'new', model: 'new-model' }
+  render(<ExecutionSettingsPanel open initialConnectionId="failed" api={api} onClose={vi.fn()} />)
+  await waitFor(() => expect(screen.getByLabelText('选择连接')).toHaveValue('failed'))
+  expect(screen.getByLabelText('API 地址')).toHaveValue('https://failed.invalid/v1')
+  expect(screen.getByLabelText('API Key')).toHaveValue('')
+  expect(screen.getByLabelText('API Key').closest('details')).toHaveAttribute('open')
+  expect(api.saveConnection).not.toHaveBeenCalled()
+})
+
+it('restores the keyboard save action after a disabled settings fieldset moves focus to the dialog', async () => {
+  const { api, state } = setup()
+  let finish!: () => void
+  const pending = new Promise<void>(resolve => { finish = resolve })
+  vi.mocked(api.saveProfile).mockImplementation(async input => {
+    await pending
+    state.profile = { ...state.profile, revision: 1, nativeConcurrencyLimit: input.nativeConcurrencyLimit }
+    return structuredClone(state.profile)
+  })
+  render(<ExecutionSettingsPanel open api={api} onClose={vi.fn()} />)
+  const save = await screen.findByRole('button', { name: '保存子任务设置' })
+  await waitFor(() => expect(save).toBeEnabled())
+  save.focus()
+  fireEvent.click(save)
+  expect(save).toBeDisabled()
+  // Chromium blurs a button inside a disabled fieldset, but jsdom doesn't.
+  screen.getByRole('dialog').focus()
+  await act(async () => { finish() })
+  expect(save).toHaveFocus()
+})
+
 it('D1 exposes default child capacity and saves a bounded new-task setting independently of model drafts', async () => {
   const { api, state } = setup()
   state.connections = [connected('connection')]
@@ -66,13 +165,19 @@ it('D1 exposes default child capacity and saves a bounded new-task setting indep
   fireEvent.change(capacity, { target: { value: '33' } })
   fireEvent.click(screen.getByRole('button', { name: '保存子任务设置' }))
   await screen.findByRole('alert')
+  expect(capacity).toHaveFocus()
   expect(api.saveProfile).not.toHaveBeenCalled()
   fireEvent.change(capacity, { target: { value: '16' } })
+  expect(screen.queryByRole('alert')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '保存子任务设置' }))
   await waitFor(() => expect(api.saveProfile).toHaveBeenCalledWith({ expectedRevision: 0,
     nativeConcurrencyLimit: 16, roles: { conversation: null, vision: null, imageGenerate: null, imageEdit: null } }))
   expect(screen.getByRole('status')).toHaveTextContent('新任务生效')
   expect(screen.getByLabelText('主力模型连接')).toHaveValue('connection')
+  fireEvent.change(capacity, { target: { value: '8' } })
+  expect(screen.queryByText(/子任务并发上限已保存/)).toBeNull()
+  expect(screen.getByText(/尚未保存.*16/)).toBeVisible()
+  expect(api.saveProfile).toHaveBeenCalledOnce()
 })
 
 it('R01 model routing converts output cap keys without deleting the selected cap or unrelated parameters', async () => {
@@ -106,6 +211,32 @@ it('NI05 exposes optional compression in existing model settings and saves only 
   expect(api.probeCapabilities).not.toHaveBeenCalled()
 })
 
+it('focuses the missing account and distinguishes an edited API address from saved credentials', async () => {
+  const { api } = setup()
+  render(<ExecutionSettingsPanel open api={api} onClose={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: '配置 API Key' }))
+  const save = screen.getByRole('button', { name: '保存连接' })
+  const url = screen.getByLabelText('API 地址'), key = screen.getByLabelText('API Key'), account = screen.getByLabelText('账号标识')
+  fireEvent.change(screen.getByLabelText('供应商标识'), { target: { value: 'local' } })
+  fireEvent.change(url, { target: { value: 'http://127.0.0.1:3000/v1' } })
+  fireEvent.change(key, { target: { value: 'fixture-key' } })
+  fireEvent.click(save)
+  expect(account).toHaveFocus()
+  expect(screen.getByRole('alert')).toHaveTextContent(/请填写账号标识/)
+  expect(key).toHaveValue('fixture-key')
+  expect(api.saveConnection).not.toHaveBeenCalled()
+  fireEvent.change(account, { target: { value: 'local-test' } })
+  fireEvent.click(save)
+  await screen.findByText('凭据已安全保存。')
+  fireEvent.change(url, { target: { value: 'http://127.0.0.1:3001/v1' } })
+  expect(screen.queryByText('凭据已安全保存。')).toBeNull()
+  expect(screen.getByText(/重新输入 API Key.*留空将只保存配置/)).toBeVisible()
+  fireEvent.click(save)
+  await screen.findByText(/填写 API Key 并再次保存/)
+  expect(screen.getByRole('button', { name: '读取模型目录' })).toBeDisabled()
+  expect(api.discoverModels).not.toHaveBeenCalled()
+})
+
 it('saves a write-only key, clears it, edits role parameters and revokes without claiming verified capability', async () => {
   const { api } = setup()
   const close = vi.fn()
@@ -129,6 +260,7 @@ it('saves a write-only key, clears it, edits role parameters and revokes without
   await waitFor(() => expect(api.saveProfile).toHaveBeenCalledWith({ expectedRevision: 0, roles: {
     conversation: { connectionId: 'connection', model: 'available-model', parameters: { reasoning_effort: 'high' } }, vision: null, imageGenerate: null, imageEdit: null,
   } }))
+  expect(await screen.findByText(/模型角色已保存。下次任务生效/)).toBeVisible()
   await waitFor(() => expect(screen.getByRole('button', { name: '读取模型目录' })).toBeEnabled())
   fireEvent.click(screen.getByRole('button', { name: '读取模型目录' }))
   await screen.findByText('available-model')
@@ -336,6 +468,27 @@ it('reuses the signed-in ChatGPT account when a pending login and an active plan
   expect(api.saveProfile).not.toHaveBeenCalled()
 })
 
+it('keeps Escape working during an account quota query without submitting it twice', async () => {
+  const user = userEvent.setup()
+  const { api, state } = setup(); imageSettings(state)
+  state.connections[0]!.hasCredential = true
+  let finish!: () => void
+  const pending = new Promise<void>(resolve => { finish = resolve })
+  api.chatGPTUsage = vi.fn(async () => { await pending; return { windows: [{ seconds: 604800, usedPercent: 25 }] } })
+  const onClose = vi.fn()
+  render(<ExecutionSettingsPanel open api={api} onClose={onClose} />)
+  const query = await screen.findByRole('button', { name: '查询额度' })
+  await user.click(query)
+  await user.keyboard('{Escape}')
+  expect(onClose).toHaveBeenCalledTimes(1)
+  expect(query).toHaveAttribute('aria-disabled', 'true')
+  await user.click(query)
+  await user.keyboard('{Enter} ')
+  expect(api.chatGPTUsage).toHaveBeenCalledTimes(1)
+  await act(async () => { finish() })
+  expect(query).not.toHaveAttribute('aria-disabled', 'true')
+})
+
 it('shows saved login emails and queries each account on demand without blocking switching on a partial failure', async () => {
   const { api, state } = setup(); imageSettings(state)
   const first = state.connections[0]!
@@ -484,7 +637,10 @@ it('retries a concrete model directory error without discarding saved or unsaved
   fireEvent.change(within(main).getByLabelText('自定义主力模型'), { target: { value: 'manual-draft-model' } })
   fireEvent.click(within(main).getByRole('button', { name: '重试主力模型目录' }))
   await waitFor(() => expect(within(main).getByRole('option', { name: 'available-model' })).toBeInTheDocument())
-  expect(within(main).getByLabelText('主力模型')).toHaveValue('manual-draft-model')
+  const model = within(main).getByLabelText('主力模型')
+  expect(model).toHaveValue('manual-draft-model')
+  expect(model).toHaveDisplayValue('manual-draft-model（未保存）')
+  expect(within(model).getByRole('option', { name: 'saved-model（已保存）' })).toBeInTheDocument()
   expect(within(main).queryByText('模型目录返回 HTTP 403，请检查连接权限。')).toBeNull()
   expect(api.discoverModels).toHaveBeenCalledTimes(2)
   expect(api.saveProfile).not.toHaveBeenCalled()
@@ -756,6 +912,134 @@ it('saves a capability reference and native effort without JSON while preserving
     vision, imageGenerate: null, imageEdit: null,
   } }))
   expect(api.probeCapabilities).not.toHaveBeenCalled()
+})
+
+it('keeps keyboard focus in first-time setup and reaches API settings without a login or save', async () => {
+  const { api } = setup()
+  const close = vi.fn()
+  render(<ExecutionSettingsPanel open api={api} onClose={close} />)
+  const configure = await screen.findByRole('button', { name: '配置 API Key' })
+  expect(screen.getByRole('dialog')).toHaveFocus()
+  fireEvent.click(configure)
+  expect(screen.getByText('连接详情').closest('details')).toHaveFocus()
+  expect(screen.getByLabelText('API Key')).toBeEnabled()
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  expect(close).toHaveBeenCalledOnce()
+  expect(api.startOAuthLogin).not.toHaveBeenCalled()
+  expect(api.saveConnection).not.toHaveBeenCalled()
+  expect(api.discoverModels).not.toHaveBeenCalled()
+})
+
+it('keeps connection editing and Escape available while reading a directory and ignores a late result from another connection', async () => {
+  const { api, state } = setup(), close = vi.fn()
+  state.connections = [connected('first'), connected('connection')]
+  let complete!: (value: Awaited<ReturnType<typeof api.discoverModels>>) => void
+  vi.mocked(api.discoverModels).mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+  render(<ExecutionSettingsPanel open api={api} onClose={close} />)
+  fireEvent.click(screen.getByRole('button', { name: '连接管理' }))
+  const read = screen.getByRole('button', { name: '读取模型目录' })
+  await waitFor(() => expect(read).toBeEnabled())
+  fireEvent.click(read)
+  expect(read).toBeDisabled()
+  expect(screen.getByLabelText('API 地址')).toBeEnabled()
+  expect(screen.getByRole('button', { name: '关闭模型连接设置' })).toBeEnabled()
+  expect(screen.getByRole('status')).toHaveTextContent(/正在读取模型目录/)
+  fireEvent.change(screen.getByLabelText('选择连接'), { target: { value: 'connection' } })
+  fireEvent.click(read)
+  await screen.findByText('available-model')
+  await act(async () => complete({ connectionId: 'first', connectionRevision: 1, models: [{ id: 'late-model' }],
+    capabilitiesVerified: false, source: 'live', checkedAt: '2026-09-25T00:00:00.000Z' }))
+  expect(screen.queryByText('late-model')).toBeNull()
+  expect(screen.getByText('available-model')).toBeInTheDocument()
+  vi.mocked(api.discoverModels).mockImplementationOnce(() => new Promise(() => {}))
+  fireEvent.click(read)
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+  expect(close).toHaveBeenCalledOnce()
+  expect(api.discoverModels).toHaveBeenCalledTimes(3)
+  expect(api.saveConnection).not.toHaveBeenCalled()
+  expect(api.probeCapabilities).not.toHaveBeenCalled()
+})
+
+it('ignores a late directory failure after saving a new revision of the same connection', async () => {
+  const { api, state } = setup()
+  state.connections = [connected('connection')]
+  let fail!: (reason: Error) => void
+  vi.mocked(api.discoverModels).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
+  vi.mocked(api.saveConnection).mockImplementationOnce(async input => {
+    const updated = connected('connection', 2)
+    updated.connection.baseURL = input.connection.baseURL
+    state.connections = [updated]
+    return updated
+  })
+  render(<ExecutionSettingsPanel open api={api} onClose={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: '连接管理' }))
+  const read = screen.getByRole('button', { name: '读取模型目录' })
+  await waitFor(() => expect(read).toBeEnabled())
+  fireEvent.click(read)
+  fireEvent.change(screen.getByLabelText('API 地址'), { target: { value: 'http://127.0.0.1:3000/v1' } })
+  fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'new-fixture-key' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存连接' }))
+  await screen.findByText(/连接设置已保存/)
+  await act(async () => fail(new Error('旧地址读取失败')))
+  expect(screen.queryByText('旧地址读取失败')).toBeNull()
+  expect(screen.getByRole('status')).toHaveTextContent('连接设置已保存')
+  expect(screen.getByLabelText('API Key')).toHaveValue('')
+  expect(read).toBeEnabled()
+  expect(api.discoverModels).toHaveBeenCalledOnce()
+  expect(api.probeCapabilities).not.toHaveBeenCalled()
+})
+
+it('hides a previous directory on edits or failure and allows a retry without saving changes', async () => {
+  const { api, state } = setup()
+  state.connections = [connected('connection')]
+  render(<ExecutionSettingsPanel open api={api} onClose={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: '连接管理' }))
+  const read = screen.getByRole('button', { name: '读取模型目录' })
+  await waitFor(() => expect(read).toBeEnabled())
+  fireEvent.click(read)
+  await screen.findByText('available-model')
+  const url = screen.getByLabelText('API 地址')
+  fireEvent.change(url, { target: { value: 'http://127.0.0.1:3000/v1' } })
+  expect(read).toBeDisabled()
+  expect(screen.queryByText('available-model')).toBeNull()
+  expect(screen.queryByText(/已读取 1 个模型/)).toBeNull()
+  fireEvent.change(url, { target: { value: state.connections[0]!.connection.baseURL } })
+  vi.mocked(api.discoverModels).mockRejectedValueOnce(new Error('模型目录读取超时，请重试。'))
+  fireEvent.click(read)
+  await screen.findByText('模型目录读取超时，请重试。')
+  expect(screen.queryByText('available-model')).toBeNull()
+  expect(read).toBeEnabled()
+  vi.mocked(api.discoverModels).mockResolvedValueOnce({ connectionId: 'connection', connectionRevision: 1, models: [{ id: 'cached-model' }],
+    capabilitiesVerified: false, source: 'cache', checkedAt: '2026-09-25T00:00:00.000Z' })
+  fireEvent.click(read)
+  await screen.findByText('cached-model')
+  expect(screen.getByRole('status')).toHaveTextContent(/缓存.*重试.*连接尚未确认/)
+  expect(screen.queryByText('模型目录读取超时，请重试。')).toBeNull()
+  fireEvent.click(read)
+  await screen.findByText('available-model')
+  expect(screen.queryByText('cached-model')).toBeNull()
+  expect(screen.getByRole('status')).toHaveTextContent(/已读取 1 个模型/)
+  expect(api.saveConnection).not.toHaveBeenCalled()
+  expect(api.probeCapabilities).not.toHaveBeenCalled()
+})
+
+it('guides an empty directory retry and explains where to put the model without changing the profile', async () => {
+  const { api, state } = setup()
+  state.connections = [connected('connection')]
+  vi.mocked(api.discoverModels).mockResolvedValueOnce({ connectionId: 'connection', connectionRevision: 1, models: [],
+    capabilitiesVerified: false, source: 'live', checkedAt: '2026-09-25T00:00:00.000Z' })
+  render(<ExecutionSettingsPanel open api={api} onClose={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: '连接管理' }))
+  const read = screen.getByRole('button', { name: '读取模型目录' })
+  await waitFor(() => expect(read).toBeEnabled())
+  fireEvent.click(read)
+  expect(await screen.findByRole('status')).toHaveTextContent(/没有返回模型.*重试.*模型角色.*手动指定/)
+  fireEvent.click(read)
+  await screen.findByText('available-model')
+  expect(screen.getByRole('status')).toHaveTextContent(/已读取 1 个模型.*模型角色.*保存/)
+  expect(api.discoverModels).toHaveBeenCalledTimes(2)
+  expect(api.probeCapabilities).not.toHaveBeenCalled()
+  expect(api.saveProfile).not.toHaveBeenCalled()
 })
 
 it('navigates connection settings without closing the panel or overwriting drafts', async () => {

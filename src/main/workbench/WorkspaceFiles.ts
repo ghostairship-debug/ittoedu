@@ -318,7 +318,21 @@ export class WorkspaceFiles {
     if (cursor && Number(cursor[1]) !== listing.sequence) throw new WorkspaceFilesError('stale-directory-cursor', '目录内容已变化，请重新读取列表')
     const page = listing.children.slice(offset, offset + limit)
     const entries: WorkspaceListItem[] = []
-    for (const child of page) entries.push(await this.listItem(input.workspaceId, directory.resolvedPath, child))
+    // Overlap only filesystem reads. Assign handles in listing order so a
+    // rename or hard link sees the identities established by earlier entries.
+    const batchSize = 8
+    for (let i = 0; i < page.length; i += batchSize) {
+      const batch = await Promise.all(page.slice(i, i + batchSize).map(child =>
+        this.inspectListItem(input.workspaceId, directory.resolvedPath, child)))
+      for (const item of batch) {
+        if ('status' in item) { entries.push(item); continue }
+        const { name, resolved, kind, stat } = item
+        try {
+          const entry = await this.issueEntry(input.workspaceId, resolved, kind, stat, resolved)
+          entries.push({ status: 'accessible', entryId: entry.entryId, name, kind })
+        } catch (error) { entries.push(this.blockedListItem(name, error)) }
+      }
+    }
     const next = offset + page.length
     return { entries, ...(next < listing.children.length ? { nextCursor: `${listing.sequence}:${next}` } : {}) }
   }
@@ -819,19 +833,19 @@ export class WorkspaceFiles {
     await visit(root)
   }
 
-  private async listItem(workspaceId: string, parent: string, child: Dirent): Promise<WorkspaceListItem> {
+  private blockedListItem(name: string, error: unknown): WorkspaceListItem {
+    const outside = error instanceof WorkspaceFilesError && error.code === 'outside-workspace'
+    return { status: 'blocked', name, reason: outside ? 'outside-workspace' : 'unsupported-entry' }
+  }
+
+  private async inspectListItem(workspaceId: string, parent: string, child: Dirent) {
     const candidate = path.join(parent, child.name)
     try {
       const resolved = await fs.realpath(candidate)
       this.assertContained(workspaceId, resolved)
       const stat = await fs.lstat(candidate, { bigint: true })
-      const kind = this.kindOf(stat)
-      const entry = await this.issueEntry(workspaceId, resolved, kind, stat, resolved)
-      return { status: 'accessible', entryId: entry.entryId, name: child.name, kind }
-    } catch (error) {
-      if (error instanceof WorkspaceFilesError && error.code === 'outside-workspace') return { status: 'blocked', name: child.name, reason: 'outside-workspace' }
-      return { status: 'blocked', name: child.name, reason: 'unsupported-entry' }
-    }
+      return { name: child.name, resolved, stat, kind: this.kindOf(stat) }
+    } catch (error) { return this.blockedListItem(child.name, error) }
   }
 
   private async resolveMutableSource(workspaceId: string, entryId: string): Promise<ResolvedWorkspaceEntry> {

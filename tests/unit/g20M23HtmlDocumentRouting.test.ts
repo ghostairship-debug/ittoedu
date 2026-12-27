@@ -72,11 +72,50 @@ it('starts HTML in an isolated preview and keeps its iframe when switching to so
   expect((frame.closest('.html-document-editor__preview') as HTMLElement | null)?.hidden).toBe(false)
   fireEvent.click(screen.getByRole('button', { name: '源码' }))
   expect((frame.closest('.html-document-editor__preview') as HTMLElement | null)?.hidden).toBe(true)
-  expect(screen.getByRole('textbox', { name: '纯文本编辑' })).toBeTruthy()
+  const sourceEditor = () => screen.getByRole('textbox', { name: '纯文本编辑' })
+  expect(document.activeElement).toBe(sourceEditor())
+  act(() => EditorView.findFromDOM(sourceEditor())!.dispatch({ selection: { anchor: 8, head: 3 } }))
   fireEvent.click(screen.getByRole('button', { name: '预览' }))
   expect(screen.getByTitle('HTML 预览')).toBe(frame)
   expect(mounted.container.querySelector('.cm-editor')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '源码' }))
+  expect(document.activeElement).toBe(sourceEditor())
+  expect(EditorView.findFromDOM(sourceEditor())!.state.selection.main).toMatchObject({ anchor: 8, head: 3 })
   mounted.unmount(); cleanup()
+})
+
+it('dismisses the preview menu before exiting pan mode and leaves IME Escape alone', async () => {
+  const source = '<p>湖岸观察</p>'
+  const committed = { documentId: 'doc', epoch: 'epoch', revision: 1, model: { kind: 'text', source, resources: { assets: {}, components: {} } },
+    binding: { kind: 'file', path: '/lesson/page.html', version: 'v1', bindingVersion: 1 } } as DocumentSnapshot
+  const workspaceFiles = async (request: { type: string }) => request.type === 'html-preview.open'
+    ? { leaseId: 'lease', documentId: 'doc', epoch: 'epoch', revision: 1, bindingVersion: 1, loadId: 'load', url: 'courseware-preview://pan.app/page.html' }
+    : { released: true }
+  Object.defineProperty(window, 'desktopAPI', { configurable: true, value: { workspaceFiles } })
+  render(createElement(HtmlDocumentEditor, { tabId: 'tab', committed, source, onDraft: vi.fn(), onUndo: vi.fn(), onRedo: vi.fn() }))
+  const pan = await screen.findByRole('button', { name: '平移画布' })
+  fireEvent.click(pan)
+  const more = screen.getByLabelText('预览更多操作')
+  fireEvent.click(more)
+  const reload = screen.getByRole('button', { name: '重新加载预览' })
+  reload.focus()
+  fireEvent.keyDown(reload, { key: 'Escape', isComposing: true })
+  expect(more.closest('details')?.open).toBe(true)
+  expect(pan).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.keyDown(reload, { key: 'Escape' })
+  expect(more.closest('details')?.open).toBe(false)
+  expect(more).toHaveFocus()
+  expect(pan).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.keyDown(more, { key: 'Escape' })
+  expect(pan).toHaveAttribute('aria-pressed', 'false')
+
+  fireEvent.click(more)
+  reload.focus()
+  expect(more.closest('details')?.open).toBe(true)
+  pan.focus()
+  expect(more.closest('details')?.open).toBe(false)
+  expect(pan).toHaveFocus()
+  expect(reload).toHaveAccessibleDescription(/重置.*进度/)
 })
 
 it('keeps source input through view changes and mounts the latest canonical source only on demand', async () => {
@@ -114,6 +153,55 @@ it('keeps source input through view changes and mounts the latest canonical sour
   fireEvent.click(screen.getByRole('button', { name: '源码' }))
   expect(EditorView.findFromDOM(screen.getByRole('textbox', { name: '纯文本编辑' }))!.state.doc.toString()).toBe(updated)
   expect(ref.current!.flush()).toMatchObject({ ready: true, source: updated })
+})
+
+it('keeps the running page and the source caret when editing the second matching caption from source', async () => {
+  const original = '<html><head></head>\r\n<body><p id="a">已记录</p><p id="b">已记录</p></body></html>'
+  const draft = original.replace('id="b">已记录', 'id="b">待复核')
+  const first = original.indexOf('已记录'), edited = draft.indexOf('待复核')
+  let revision = 1, opens = 0
+  const workspaceFiles = vi.fn(async (request: { type: string }) => {
+    if (request.type === 'html-preview.resolve-target') return { revision, targets: [{ handle: 'first', status: 'editable',
+      locator: { documentId: 'doc', epoch: 'epoch', revision, bindingVersion: 1, targetKind: 'text', attributeName: null,
+        elementSpan: { start: original.indexOf('<p'), end: first + 7 }, valueSpan: { start: first, end: first + 3 }, expectedRaw: '已记录' } }] }
+    if (request.type !== 'html-preview.open') return { released: true }
+    return { leaseId: 'lease-' + ++opens, documentId: 'doc', epoch: 'epoch', revision, bindingVersion: 1, loadId: 'load-' + opens,
+      url: 'courseware-preview://generation-' + opens + '.app/page.html' }
+  })
+  Object.defineProperty(window, 'desktopAPI', { configurable: true, value: { workspaceFiles } })
+  const onDraft = vi.fn(), onTargetSource = vi.fn()
+  const view = (source: string, accepted: string) => createElement(HtmlDocumentEditor, { tabId: 'tab', source, onDraft, onTargetSource,
+    onUndo: vi.fn(), onRedo: vi.fn(), committed: { documentId: 'doc', epoch: 'epoch', revision,
+      model: { kind: 'text', source: accepted, resources: { assets: {}, components: {} } },
+      binding: { kind: 'file', path: '/lesson/page.html', version: 'v1', bindingVersion: 1 } } as DocumentSnapshot })
+  const mounted = render(view(original, original))
+  const frame = await screen.findByTitle<HTMLIFrameElement>('HTML 预览')
+  const posted = vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation(() => {})
+  act(() => { window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, data: { protocol: 1,
+    leaseId: 'lease-1', loadId: 'load-1', event: 'ready', sectionCount: 0, sectionsAmbiguous: false } })) })
+  act(() => { window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, data: { protocol: 1,
+    leaseId: 'lease-1', loadId: 'load-1', event: 'targets', seq: 1, intent: 'select', targets: [{ handle: 'first', kind: 'text',
+      domPath: [{ name: 'html', index: 0 }, { name: 'body', index: 1 }, { name: 'p', index: 0 }], sectionOrder: null,
+      rawText: '已记录', attributeName: null, rect: { x: 10, y: 60, width: 42, height: 18 }, scriptCreated: false }] } })) })
+  await waitFor(() => expect(onTargetSource).toHaveBeenLastCalledWith({ revision, from: first, to: first + 3 }))
+  const editor = () => EditorView.findFromDOM(screen.getByRole('textbox', { name: '纯文本编辑' }))!
+  const switchTo = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+  switchTo('源码')
+  const code = editor(), from = code.state.doc.toString().lastIndexOf('已记录')
+  act(() => code.dispatch({ changes: { from, to: from + 3, insert: '待复核' }, selection: { anchor: from + 3 } }))
+  expect(onDraft).toHaveBeenCalledWith(draft)
+  mounted.rerender(view(draft, original))
+  expect(onTargetSource).toHaveBeenLastCalledWith(null)
+  revision++
+  mounted.rerender(view(draft, draft))
+  switchTo('预览')
+  await act(async () => {})
+  expect(posted).toHaveBeenCalledWith(expect.objectContaining({ type: 'html-preview.patch', expected: '已记录',
+    value: '待复核', attributes: { id: 'b' } }), '*')
+  expect.soft(opens).toBe(1)
+  switchTo('源码')
+  expect.soft(editor().state.selection.main.head).toBe(from + 3)
+  expect(onTargetSource).toHaveBeenLastCalledWith({ revision, from: edited + 3, to: edited + 3 })
 })
 
 it('reloads a changed HTML source with a fresh lease while keeping the view and releasing the latest lease on close', async () => {

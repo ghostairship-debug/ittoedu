@@ -96,6 +96,21 @@ export function normalizeDesktopError(
   const code = systemErrorCode(error)
   recordDesktopError(error, fallback.code)
 
+  if (error instanceof DocumentSaveFailure && error.publication === 'not-published') {
+    const cause = error.cause as NodeJS.ErrnoException | undefined
+    // Creating the output folder can fail before staging. On Windows, opening
+    // the candidate under a regular file reports ENOENT instead of ENOTDIR.
+    const blockedFolder = code === 'EEXIST' && cause?.syscall === 'mkdir'
+    const missingFolder = (code === 'ENOTDIR' || code === 'ENOENT') && cause?.syscall === 'open'
+      && cause.path?.endsWith('.tmp')
+    if (blockedFolder || missingFolder) return {
+      code: 'SAVE_LOCATION_UNAVAILABLE',
+      title: '保存位置不可用',
+      message: blockedFolder ? '要创建的文件夹与已有文件同名。' : '所选路径下找不到可用的文件夹。',
+      suggestion: '请选择其他文件夹，或重新连接保存位置后重试。',
+    }
+  }
+
   if (error instanceof DocumentSaveFailure && code === 'resource-conflict' && error.publication === 'not-published') {
     return {
       code: 'DOCUMENT_RESOURCE_CONFLICT',

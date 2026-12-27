@@ -190,6 +190,22 @@ export function documentReferenceLocation(reference: ExecutionDocumentReference,
   const project = snapshot?.model.resources.glx && snapshot.epoch === reference.epoch && (placement || snapshot.revision === reference.revision)
     ? projected ?? modelToProjectData(snapshot.model) : undefined
   const title = (id: string) => project?.deck.pages.find(page => page.id === id)?.title ?? id
+  const point = reference.canvasPoint
+  if (point?.rendered) {
+    // Only move a verified original path. A user caption can itself contain
+    // the separator. Keep the captured address and all following lines intact.
+    const caption = point.rendered.split('\n', 1)[0]
+    const page = project?.deck.pages.find(page => page.id === point.surfaceId)
+    if (!project || !page) return caption
+    const target = reference.selection?.[0]
+    const block = target?.kind === 'course-instance'
+      ? blocksForPage(project, page.id).find(item => item.id === target.instanceId) : undefined
+    const path = block?.path ?? page.path
+    const prefix = path + ' · '
+    if (caption !== path && !caption.startsWith(prefix)) return caption
+    const text = caption.slice(prefix.length).trim()
+    return [text, block?.name?.trim(), page.title, path].filter(Boolean).join(' · ')
+  }
   const textSource = (snapshot?.model.kind === 'text' || snapshot?.model.kind === 'markdown') && snapshot.epoch === reference.epoch && snapshot.revision === reference.revision
     ? snapshot.model.source : undefined
   const locations = reference.selection?.map(target => {
@@ -206,7 +222,8 @@ export function documentReferenceLocation(reference: ExecutionDocumentReference,
     }
     if (target.kind === 'markdown-range') {
       const excerpt = textSource?.slice(target.from, Math.min(target.to, target.from + 56)).trim()
-      return excerpt ? `文字「${excerpt}${target.to - target.from > 56 ? '…' : ''}」` : `文字位置 ${target.from + 1}–${target.to}`
+      if (excerpt) return `文字「${excerpt}${target.to - target.from > 56 ? '…' : ''}」`
+      return `${textSource === undefined ? '选中时的位置' : '文字位置'} ${target.from + 1}–${target.to}`
     }
     if (target.kind === 'html-author-field') {
       const { binding, scope } = target.record
@@ -217,6 +234,5 @@ export function documentReferenceLocation(reference: ExecutionDocumentReference,
     }
     return targetLabel(target)
   })
-  if (reference.canvasPoint?.rendered) return reference.canvasPoint.rendered.split('\n', 1)[0]
   return locations?.length ? locations.join('；') : undefined
 }

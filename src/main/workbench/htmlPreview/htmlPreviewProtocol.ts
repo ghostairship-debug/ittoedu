@@ -7,11 +7,16 @@ export function htmlPreviewOrigin(token: string): string {
 }
 export const HTML_PREVIEW_AGENT_PATH = 'html-preview-agent.iife.js'
 
-/** The site's own root-relative requests keep the same private origin. */
+const previewUrl = /^courseware-preview:\/\/([a-f0-9]{32})\.([a-f0-9]{32})\.app(\/[^?#]*)(\?[^#]*)?(?:#.*)?$/i
+
+/** The development server needs the original request path. Local previews
+ * and child navigation use the same decoded file under the private origin. */
 export function siteRootTarget(url: string) {
-  const match = /^courseware-preview:\/\/([a-f0-9]{32})\.([a-f0-9]{32})\.app(\/[^#]*)$/i.exec(url)
+  const match = previewUrl.exec(url)
   if (!match || /^\/[a-f0-9]{64}\//i.test(match[3])) return null
-  return { kind: 'site' as const, token: match[1] + match[2], path: match[3] }
+  const token = match[1] + match[2]
+  return { kind: 'site' as const, token, path: match[3] + (match[4] ?? ''),
+    file: fileTarget(token, match[3].split('/').slice(1), Boolean(match[4])) }
 }
 
 export type HtmlPreviewProtocolTarget =
@@ -27,9 +32,16 @@ function decodeSegment(raw: string): string | null {
   return value
 }
 
+function fileTarget(token: string, parts: string[], hasQuery: boolean) {
+  if (!parts.length) return null
+  const decoded = parts.map(decodeSegment)
+  if (decoded.some(part => part === null)) return null
+  return { kind: 'file' as const, token, relativePath: (decoded as string[]).join('/'), hasQuery }
+}
+
 /** Parse the raw URL path before using URL, which normalizes dot segments. */
 export function parseHtmlPreviewProtocolUrl(rawUrl: string): HtmlPreviewProtocolTarget | null {
-  const match = /^courseware-preview:\/\/([a-f0-9]{32})\.([a-f0-9]{32})\.app(\/[^?#]*)(\?[^#]*)?(?:#.*)?$/i.exec(rawUrl)
+  const match = previewUrl.exec(rawUrl)
   if (!match) return null
   const parts = match[3].split('/').slice(1)
   const token = parts.shift()
@@ -40,10 +52,7 @@ export function parseHtmlPreviewProtocolUrl(rawUrl: string): HtmlPreviewProtocol
     try { const assetId = decodeURIComponent(parts[0].slice(6)); return assetId ? { kind: 'asset', token, assetId } : null }
     catch { return null }
   }
-  if (kind !== 'file' || parts.length === 0) return null
-  const decoded = parts.map(decodeSegment)
-  if (decoded.some(part => part === null)) return null
-  return { kind: 'file', token, relativePath: (decoded as string[]).join('/'), hasQuery: Boolean(match[4]) }
+  return kind === 'file' ? fileTarget(token, parts, Boolean(match[4])) : null
 }
 
 export function htmlPreviewFileUrl(token: string, relativePath: string): string {

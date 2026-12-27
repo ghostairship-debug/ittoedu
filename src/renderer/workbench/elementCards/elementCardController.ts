@@ -58,6 +58,8 @@ interface ElementCardViewFields {
   revision?: number
   label: string
   entries: readonly ElementCardEntry[]
+  /** Only entries from the most recent re-selection describe the current text. */
+  textStart: number
   /** Something is queued or running. */
   busy: boolean
   question: PendingQuestion | null
@@ -92,6 +94,14 @@ export interface ElementCardPorts {
 }
 
 interface PendingSend { cancelled: boolean; invoked: boolean; request?: ExecutionSendInput; done: Promise<void>; settle(): void }
+/** Title for a verbatim text selection. Keep whole code points at the cutoff. */
+export function textCardLabel(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  const prefix = flat.match(/^.{1,16}/u)?.[0]
+  if (!prefix) return '空白文字'
+  return `“${prefix}${prefix.length < flat.length ? '…' : ''}”`
+}
+
 export interface TextCardStart {
   target: ExecutionSelectionTarget
   capture: SelectionCapture
@@ -187,6 +197,10 @@ const RUN_STATE: Partial<Record<ExecutionRunRecord['status'], ElementCardEntrySt
   failed: 'failed', interrupted: 'failed', stopped: 'stopped',
 }
 
+export class CardModelRequired extends Error {
+  constructor() { super('尚未配置可用的对话模型。要求未发送，输入已保留。') }
+}
+
 export class ElementCardController {
   private readonly cards = new Map<string, CardRecord>()
   private readonly listeners = new Set<() => void>()
@@ -209,6 +223,7 @@ export class ElementCardController {
 
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
   readVersion = () => this.version
+  openModelSettings?: () => void
   private notify() { this.version += 1; this.views.clear(); for (const listener of this.listeners) listener() }
 
   /** The space the cards' conversations belong to and the permission level the assistant shows (the same for cards). */
@@ -267,7 +282,7 @@ export class ElementCardController {
       regionOwner: card.regionOwner, regionBusy: !!card.regionBusy, attachments: card.attachments, references: card.references ?? [], canReceiveImage: this.canReceiveImage,
       ...(card.kind === 'office' || card.kind === 'studio' ? { kind: card.kind, target: null } as const : { kind: card.kind, target: card.target! }),
       key, group: card.group, dismissed: Boolean(card.dismissed), anchor: card.anchor, textLost: card.kind === 'text' && card.content === null ? TEXT_LOST : null, documentId: card.documentId, workspaceId: card.workspaceId, epoch: card.capture?.epoch, revision: card.capture?.revision, label: card.label,
-      entries: card.entries, projection: card.projection, restrictToSelection: card.restrictToSelection === true, canDirectText: this.canDirectText(card),
+      entries: card.entries, textStart: card.textStart, projection: card.projection, restrictToSelection: card.restrictToSelection === true, canDirectText: this.canDirectText(card),
       busy: Boolean(card.sends.size || card.closing || card.unconfirmed || card.entries.some(entry => entry.state === 'sending' || entry.state === 'queued' || entry.state === 'running')),
       question: pendingQuestion(card.projection), approval: pendingApproval(card.projection), error: card.error, refreshError: card.refreshError ?? '', draft: card.draft, closing: card.closing, unconfirmed: Boolean(card.unconfirmed), ...steps(card.entries),
     }
@@ -621,7 +636,7 @@ export class ElementCardController {
       const settings = await this.ports.settings()?.read(); alive()
       const role = settings?.profile.roles.conversation
       const connection = settings?.connections.find(value => value.connection.id === role?.connectionId)
-      if (!settings || !role || !connection?.hasCredential || connection.revoked) throw new Error('尚未配置可用的对话模型。请先在模型设置中选择连接、模型和账号。')
+      if (!settings || !role || !connection?.hasCredential || connection.revoked) throw new CardModelRequired()
       if (document) {
         card.target = structuredClone(document.targets[0]!)
         card.capture = structuredClone(document)
@@ -675,7 +690,10 @@ export class ElementCardController {
         }
         this.notify(); return
       }
-      if (pending.invoked && pending.request) {
+      if (error instanceof CardModelRequired) {
+        // The draft never left the editor. Show setup once, outside the run history.
+        card.entries = card.entries.filter(entry => entry.submissionId !== submissionId)
+      } else if (pending.invoked && pending.request) {
         // Keep this entry nonterminal until a receipt or a definite refusal arrives.
         card.unconfirmed = pending.request
         this.patchEntry(card, submissionId, { failure: '发送结果尚未确认；请核对原提交，勿重复发送。' })
@@ -736,6 +754,10 @@ export class ElementCardController {
     if (card.kind !== 'text' || change.state === 'pending') return
     if (change.state !== 'none') card.pickedText = undefined
     if (!change.unavailable && change.target && change.content !== undefined && change.epoch !== undefined && change.revision !== undefined) {
+      // Follow a quoted selection through edits and undo. Named objects keep their own labels.
+      if (card.content != null && card.content !== change.content && card.label === textCardLabel(card.content)) {
+        card.label = textCardLabel(change.content)
+      }
       card.target = structuredClone(change.target); card.content = change.content
       card.capture = { documentId: card.documentId, epoch: change.epoch, revision: change.revision,
         targets: [structuredClone(change.target)], label: card.label }

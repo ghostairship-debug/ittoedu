@@ -1,4 +1,3 @@
-import { z } from 'zod'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import { publicReadings } from '../../core/delivery/workbook'
 import type { GlxSourceChange } from '../../shared/workbench/glxDesktop'
@@ -6,29 +5,10 @@ import { parseXlsxSelectionRange } from '../../shared/workbench/xlsxSelection'
 import { cellName } from '../../shared/workbench/xlsxCoordinates'
 import type { Worksheet } from '../../shared/workbench/xlsxProductivity'
 import { prepareArtwork } from './GlxInsertMenu'
+import { chartSettingsTag, type DataFigure } from './glxDataFigureSettings'
+export { chartSettings, type DataFigure } from './glxDataFigureSettings'
 
 type Trial = NonNullable<ProjectData['bindings']['trials']>[number]
-const schema = z.object({
-  title: z.string(), type: z.enum(['bar', 'line', 'value']), axes: z.boolean(), legend: z.boolean(),
-  maximum: z.string(), header: z.boolean(), category: z.boolean(),
-  columns: z.array(z.object({ color: z.string(), enabled: z.boolean() })),
-  grid: z.array(z.array(z.string()).min(1)).min(1),
-  sheet: z.string().optional(), occurrence: z.number().optional(),
-  trial: z.boolean(), threshold: z.string(), below: z.string(), above: z.string(),
-})
-export type DataFigure = z.infer<typeof schema>
-const marker = '<script type="application/json" class="chart-settings">'
-const encode = (config: DataFigure) => JSON.stringify(config).replaceAll('<', '\\u003c')
-
-export function chartSettings(source: string) {
-  const start = source.indexOf(marker)
-  if (start < 0) return
-  const from = start + marker.length, to = source.indexOf('</script>', from)
-  try {
-    const value = schema.parse(JSON.parse(source.slice(from, to)))
-    return { value, replace: (next: DataFigure) => source.slice(0, from) + encode(next) + source.slice(to) }
-  } catch { return }
-}
 
 export function figureDefaults(grid: string[][], header: boolean): DataFigure {
   const palette = ['#217969', '#d37e29', '#5865b2', '#bf506d', '#3479b1']
@@ -71,7 +51,7 @@ export function dataFigure(config: DataFigure) {
   return `<figure class="data-figure" style="margin:0;padding:12px;background:white;color:#163a3c;font:16px/1.45 system-ui">
 <figcaption style="font-weight:600"></figcaption>
 <div class="chart-tools"></div><div class="chart-view"></div><output aria-live="polite"></output>
-${marker}${encode(checkedFigure(config))}</script>
+${chartSettingsTag(checkedFigure(config))}
 <script>
 (() => {
   const figure = document.currentScript.parentElement

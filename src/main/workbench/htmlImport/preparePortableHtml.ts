@@ -47,8 +47,9 @@ export async function preparePortableHtml(group: ArtifactGroupInput | OfflineDoc
     || closure.localReferences.some(name => {
       const bytes = siblings?.get(name)
       return bytes && hasMaterialFilePlaceholder(name, bytes, globals)
-    }) || Object.entries(closure.modules ?? {}).some(([name, code]) =>
-      hasMaterialPlaceholder(code, /\.css$/i.test(name) ? 'css' : 'module', globals)))
+    }) || [closure.modules, ...Object.values(closure.moduleOverrides ?? {})].some(files =>
+      files && Object.entries(files).some(([name, code]) =>
+        hasMaterialPlaceholder(code, /\.css$/i.test(name) ? 'css' : 'module', globals))))
     throw unavailable('图片占位符尚未装配。')
   const missing = closure.diagnostics.filter(issue => ['missing-relative-resource', 'missing-relative-directory',
     'unmanaged-relative-resource', 'unsupported-css-import', 'recursive-html-document', 'unresolved-project-resource',
@@ -117,9 +118,11 @@ export async function preparePortableHtml(group: ArtifactGroupInput | OfflineDoc
     }
     page += embed(htmlSource.slice(cursor))
   }
-  const modules = closure.modules && Object.fromEntries(Object.entries(closure.modules).map(([key, code]) =>
+  const embedModules = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).map(([key, code]) =>
     [key, /\.css$/i.test(key) ? embed(code) : embedScript(code)]))
-  return finish(await portablePrograms(page, modules,
+  const overrides = closure.moduleOverrides && Object.fromEntries(Object.entries(closure.moduleOverrides)
+    .map(([documentPath, files]) => [documentPath, embedModules(files)]))
+  return finish(await portablePrograms(page, closure.modules && embedModules(closure.modules),
     async input => {
       const result = await compileHtmlModules(reader ? { ...input, options: { ...input.options, minify: true } } : input)
       if (result.status === 'ready') {
@@ -131,5 +134,5 @@ export async function preparePortableHtml(group: ArtifactGroupInput | OfflineDoc
       }
       return result
     },
-    unavailable, reader ? minify : undefined))
+    unavailable, reader ? minify : undefined, overrides))
 }

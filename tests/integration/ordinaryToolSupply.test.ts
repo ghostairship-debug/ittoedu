@@ -1180,6 +1180,105 @@ it('applies an untitled group once even when the old literals survive prefix and
   expect(run.tools[1].result).toMatchObject({ kind: 'read', data: { applied: false } })
 })
 
+it.each(['same', 'other'])('recognizes a repeated prefix only at the acknowledged span after a human edit (%s)', async where => {
+  const oldText = '湖岸观察', newText = '春季湖岸观察'
+  const source = '<html><body><header>原署名</header><h1>湖岸观察</h1><p>湖岸观察</p></body></html>'
+  const first = source.replace(oldText, newText), human = first.replace('原署名', '用户手改的署名')
+  const { documents, send } = await desktop(async (_, i) => {
+    if (i > 1) return '已更新。'
+    if (i) await session.execute({ documentId, epoch, baseRevision: session.read().revision, operationId: randomUUID(), actor: 'human',
+      mutation: { type: 'command', command: { type: 'markdown.replace', source: human } } })
+    const from = !i ? source.indexOf(oldText) : where === 'same' ? first.indexOf(oldText) : first.lastIndexOf(oldText)
+    return { name: 'file.patch', input: { oldText, newText, range: { from, to: from + oldText.length } } }
+  })
+  const session = await documents.registry.create({ kind: 'text', source, resources: { assets: {}, components: {} } }, '观察.html')
+  const { documentId, epoch, revision } = session.read()
+  const run = await send(where === 'same' ? '只在标题前加一次春季。' : '给标题和正文各加一次春季。',
+    { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
+  const expected = where === 'same' ? human : human.replace('<p>湖岸观察', '<p>春季湖岸观察')
+  expect(session.read()).toMatchObject({ revision: revision + (where === 'same' ? 2 : 3), model: { source: expected } })
+  expect(run.tools[1]).toMatchObject(where === 'same' ? { notInvokedReason: 'kept-current' } : { result: { result: { status: 'applied' } } })
+})
+
+it.each(['keep', 'apply', 'undo'])('compares the edited prefix of a repeated group member before applying it (%s)', async mode => {
+  const source = '<html><body><header>原署名</header><h1>湖岸观察</h1></body></html>'
+  const title = { oldText: '湖岸观察', newText: '春季湖岸观察' }
+  const mine = mode === 'undo' ? source : source.replace('原署名', '新署名').replace('湖岸观察', '秋季湖岸观察')
+  const { documents, service, conversationId, send } = await desktop(async (_, i) => {
+    if (!i) return { name: 'file.patch', input: { edits: [{ oldText: '原署名', newText: '新署名' }, title] } }
+    if (i > 1) return '标题已核对。'
+    await session.execute({ documentId, epoch, baseRevision: session.read().revision, operationId: randomUUID(), actor: 'human',
+      mutation: mode === 'undo' ? { type: 'undo' } : { type: 'command', command: { type: 'markdown.replace', source: mine } } })
+    return { name: 'file.patch', input: title }
+  })
+  const session = await documents.registry.create({ kind: 'text', source, resources: { assets: {}, components: {} } }, '观察.html')
+  const { documentId, epoch, revision } = session.read()
+  const pending = send('更新署名和标题。', { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
+  const question = await vi.waitFor(async () => {
+    const event = (await service.events.readPage({ conversationId })).events.find(item => item.data.question?.compareText)
+    expect(event?.data.question).toMatchObject({ text: '原句\n湖岸观察', options: [
+      { description: mode === 'undo' ? title.oldText : '秋季湖岸观察' }, { description: title.newText },
+    ] })
+    return event!
+  }, { timeout: 4000 })
+  expect(session.read()).toMatchObject({ model: { source: mine } })
+  await service.engine.answer({ runId: question.runId!, callId: question.itemId, answer: { choices: [mode === 'keep' ? 0 : 1] } })
+  await pending
+  expect(session.read()).toMatchObject({ model: { source: mode === 'keep' ? mine : mine.replace(/(秋季)?湖岸观察/, title.newText) } })
+})
+
+it('keeps an accepted prefix when the actual old text came from a concurrent edit', async () => {
+  const source = '<html><body><h1>湖岸观察</h1></body></html>'
+  const { documents, service, conversationId, send } = await desktop(async (_, i) => {
+    if (!i) await session.execute({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+      mutation: { type: 'command', command: { type: 'markdown.replace', source: source.replace('观察', '观测') } } })
+    return i < 2 ? { name: 'file.patch', input: { oldText: '湖岸观察', newText: '春季湖岸观察' } } : '已核对。'
+  })
+  const session = await documents.registry.create({ kind: 'text', source, resources: { assets: {}, components: {} } }, '观察.html')
+  const { documentId, epoch, revision } = session.read()
+  const pending = send('给标题加一次春季。', { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
+  const question = await vi.waitFor(async () => {
+    const event = (await service.events.readPage({ conversationId })).events.find(item => item.data.question?.compareText)
+    expect(event?.data.question?.options.map(option => option.description)).toEqual(['湖岸观测', '春季湖岸观察'])
+    return event!
+  }, { timeout: 4000 })
+  await service.engine.answer({ runId: question.runId!, callId: question.itemId, answer: { choices: [1] } })
+  const run = await pending
+  expect(run.tools[0].call.input).toMatchObject({ oldText: '湖岸观测' })
+  expect(run.tools.at(-1)?.notInvokedReason).toBe('kept-current')
+  expect(session.read()).toMatchObject({ revision: revision + 2, model: { source: source.replace('湖岸观察', '春季湖岸观察') } })
+})
+
+it('compares the complete replacement when part of a repeated batch was acknowledged earlier', async () => {
+  const source = '<html><body><h1>湖岸观察</h1><footer>署名</footer></body></html>'
+  const byline = { oldText: '署名', newText: '新署名' }
+  const edits = [byline, { oldText: '湖岸观察', newText: '春季湖岸观察' }]
+  const expected = source.replace('署名', '新署名').replace('湖岸观察', '春季湖岸观察')
+  const { documents, service, conversationId, send } = await desktop(async (_, i) => {
+    if (!i) return { name: 'file.patch', input: byline }
+    if (i > 2) return '标题已核对。'
+    if (i === 2) {
+      const before = session.read()
+      expect(before.model).toMatchObject({ source: expected })
+      await session.execute({ documentId, epoch, baseRevision: before.revision, operationId: randomUUID(), actor: 'human',
+        mutation: { type: 'command', command: { type: 'markdown.replace', source: expected.replace('观察', '观测') } } })
+    }
+    return { name: 'file.patch', input: { edits } }
+  })
+  const session = await documents.registry.create({ kind: 'text', source, resources: { assets: {}, components: {} } }, '观察.html')
+  const { documentId, epoch, revision } = session.read()
+  const pending = send('更新署名并且只在标题前加一次春季。', { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
+  const question = await vi.waitFor(async () => {
+    const event = (await service.events.readPage({ conversationId })).events.find(item => item.data.question?.compareText)
+    expect(event?.data.question?.options.map(option => option.description)).toEqual(['春季湖岸观测', '春季湖岸观察'])
+    return event!
+  }, { timeout: 4000 })
+  await service.engine.answer({ runId: question.runId!, callId: question.itemId, answer: { choices: [1] } })
+  const run = await pending
+  expect(run.tools[2].call.input).toMatchObject({ oldText: '春季湖岸观测', newText: '春季湖岸观察' })
+  expect(session.read().model).toMatchObject({ source: expected })
+})
+
 it('maps a named group across an unsaved human insertion before dispatch and undoes only the group', async () => {
   const path = 'venue.html'
   const source = '<html>\n<h1>南厅</h1>\n<p>八点</p>\n<footer>原署名</footer></html>'

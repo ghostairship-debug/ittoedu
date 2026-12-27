@@ -1,10 +1,30 @@
 import { describe, expect, it } from 'vitest'
 import { parseDocumentMarkdown, serializeDocumentMarkdown } from '../../src/shared/document/markdown'
+import { editMarkdownSource, sameMarkdownContent } from '../../src/shared/document/markdownSourceEdit'
 import { plainDocumentText } from '../../src/shared/document/content'
 import { sharedDocumentFixture } from '../fixtures/shared-document/content'
 import { resolveFileDocumentImage } from '../../src/shared/document/fileImageReference'
 const options = () => { let n = 0; return { createId: (kind: string) => `${kind}-${++n}` } }
 describe('cw-markdown-v1', () => {
+  it.each([
+    ['```js\n// 核对记录\n```', '```js\n// 核对记录。\n```'],
+    ['~~~~  js  \r\n// 行首\n// 核对记录\r\n~~~~~', '~~~~  js  \r\n// 行首\n// 核对记录。\r\n~~~~~'],
+    ['```\r\n```', '```\r\n。\r\n```'],
+  ])('edits existing file fences without inserting identities or changing the surrounding source: %s', (fence, expected) => {
+    const source = '<!--cw:block {"id":"heading"}-->\r\n# 记录\r\n\r\n' + fence + '\r\n\r\n后文\r\n'
+    const opts = { ...options(), target: 'file' as const, preferStandardFormatting: true }
+    const before = parseDocumentMarkdown(source, opts)
+    if (before.status !== 'valid') throw new Error('Expected a Markdown file')
+    const next = structuredClone(before.document)
+    const block = next.content.blocks[1]!
+    if (block.type !== 'code') throw new Error('Expected a fenced code block')
+    block.code += '。'
+    const saved = editMarkdownSource(source, before.document, next, before.sourceMap, { ...opts, previous: before })
+    expect(saved).toBe(source.replace(fence, expected))
+    const reopened = parseDocumentMarkdown(saved, opts)
+    expect(reopened.status === 'valid' && sameMarkdownContent(next, reopened.document)).toBe(true)
+  })
+
   it('round-trips full content, all styles, identities, objects and resource mappings', () => {
     const original = sharedDocumentFixture()
     const source = serializeDocumentMarkdown(original, 'file')
@@ -21,6 +41,24 @@ describe('cw-markdown-v1', () => {
     const reopened = parseDocumentMarkdown(saved, { createId: () => { throw new Error('不应重建已保存身份') } })
     expect(reopened.status, JSON.stringify(reopened.diagnostics)).toBe('valid')
     if (reopened.status === 'valid') expect(reopened.document).toEqual(first.document)
+  })
+  it.each([
+    ['甲\n\n1. 乙\n', true, '1) 甲\n\n1. 乙'],
+    ['甲\n\n- 乙\n', false, '* 甲\n\n- 乙'],
+    ['甲\n\n[备用]: ./table.md\n\n乙\n', true, '1. 甲\n2. 乙\n\n[备用]: ./table.md'],
+    ['[甲][备用]\r\n\r\n[备用]: ./table.md\r\n\r\n乙\r\n', true, '1. [甲][备用]\r\n2. 乙\r\n\r\n[备用]: ./table.md'],
+  ] as const)('keeps adjacent lists independent and preserves definitions when wrapping paragraphs in %s', (source, ordered, expected) => {
+    const opts = { ...options(), target: 'file' as const, preferStandardFormatting: true }
+    const parsed = parseDocumentMarkdown(source, opts)
+    if (parsed.status !== 'valid') throw new Error('Expected a file document')
+    const blocks = parsed.document.content.blocks
+    const items = blocks.flatMap(block => block.type === 'paragraph' ? [{ id: opts.createId('item'), content: block.content }] : [])
+    const list = { id: blocks[0]!.id, type: 'list' as const, ordered, items }
+    const next = { ...parsed.document, content: { blocks: [list, ...blocks.slice(items.length)] } }
+    const saved = editMarkdownSource(source, parsed.document, next, parsed.sourceMap, opts)
+    expect(saved.trimEnd()).toBe(expected)
+    const reopened = parseDocumentMarkdown(saved, opts)
+    expect(reopened.status === 'valid' && sameMarkdownContent(next, reopened.document)).toBe(true)
   })
   it('distinguishes literal dollars, formulas, and code, and keeps hard breaks', () => {
     const result = parseDocumentMarkdown('价格 \\$5，公式 $x^2$。  \n`$not math$`', options())

@@ -1,11 +1,11 @@
 import { DismissibleError } from '../ui/DismissibleError'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AppWindow } from 'lucide-react'
-import { htmlReplyCandidates, mayContainHtmlReply } from '../../shared/html/htmlReplyCandidates'
+import { htmlDraftSubtitle, htmlReplyCandidates, mayContainHtmlReply } from '../../shared/html/htmlReplyCandidates'
 
 export interface HtmlReplyTarget {
   runId: string
-  open(runId: string, source: string): Promise<void>
+  open(runId: string, source: string, replyTitle?: string): Promise<void>
   /** When a response spans text and blobs, never parse one part as the whole response. */
   readWhole?(): Promise<string>
 }
@@ -29,7 +29,7 @@ export function ExecutionHtmlReplyAction({ target, shown, readMore }: {
   }, [])
   if (partial ? !mayContainHtmlReply(shown) : !visible?.length) return null
 
-  async function open(source?: string) {
+  async function open(source?: string, replyTitle?: string) {
     if (busy) return
     setBusy(true)
     setIssue('')
@@ -42,7 +42,8 @@ export function ExecutionHtmlReplyAction({ target, shown, readMore }: {
         if (pages.length > 1) { setChoices(pages); return }
         source = pages[0].source
       }
-      if (source) await target.open(target.runId, source)
+      if (source && replyTitle) await target.open(target.runId, source, replyTitle)
+      else if (source) await target.open(target.runId, source)
     } catch (error) {
       if (active.current) setIssue(error instanceof Error ? error.message : '未能打开网页，请重试。')
     } finally {
@@ -54,7 +55,7 @@ export function ExecutionHtmlReplyAction({ target, shown, readMore }: {
   return <>
     {pages && pages.length > 1 ? pages.map((page, index) =>
       <button key={index} type="button" className="execution-reply__open-page" disabled={busy}
-        onClick={() => void open(page.source)} title={page.title}>
+        onClick={() => void open(page.source, htmlDraftSubtitle(page.title, `网页 ${index + 1}`))} title={page.title}>
         <AppWindow size={14} aria-hidden="true" /><span>作为网页打开 · {page.title}</span>
       </button>) : <button type="button" className="execution-reply__open-page" disabled={busy}
       onClick={() => void open(pages?.[0]?.source)} title="将回复中的网页作为独立草稿打开">

@@ -1,3 +1,4 @@
+import { UserFacingError } from '../shared/errors'
 import { fileCapabilities } from '../shared/workbench/sourceFileKind'
 import { authorizeWorkspaceFilesRoot, operateWorkspaceFiles } from './workbench/workspaceFilesDesktopService'
 import { app, dialog, shell, type BrowserWindow } from 'electron'
@@ -31,8 +32,18 @@ async function writeRecentWorkspaces(directories: string[]): Promise<void> {
   finally { await fs.rm(temporary, { force: true }) }
 }
 async function openWorkspace(directory: string, fromRecent: boolean): Promise<LessonDesktopResult> {
-  const real = await fs.realpath(directory)
-  if (!(await fs.stat(real)).isDirectory()) throw new Error('请选择工作空间目录')
+  let real: string
+  try {
+    real = await fs.realpath(directory)
+    if (!(await fs.stat(real)).isDirectory()) throw new Error('请选择工作空间目录')
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (fromRecent && (code === 'ENOENT' || code === 'ENOTDIR')) {
+      throw new UserFacingError('无法打开工作空间', '在原位置找不到这个文件夹。',
+        '如果文件夹已移动或改名，请用“打开文件夹”重新选择。', { cause: error })
+    }
+    throw error
+  }
   return recentWorkspaceWrites.run(true, async () => {
     const key = workspacePathKey(real)
     const previous = await recentWorkspaces()

@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { AArrowDown, AArrowUp, AlignCenter, AlignLeft, AlignRight, Baseline, Bold, Highlighter, Italic, Underline } from 'lucide-react'
 import type { TextRunStyle } from '../../../shared/contracts/native-v1/types'
 import { FONT_FAMILY_OPTIONS } from '../../../shared/fonts/fontFamilyCatalog'
+import { firstCssFontFamily } from '../../../shared/fonts/firstCssFontFamily'
 import { QuickBarButton, QuickBarColorButton, QuickBarLabel } from './SelectionQuickBar'
 
 export interface TextFormatState {
@@ -19,8 +20,9 @@ const ALIGN_ICON = { left: <AlignLeft size={14} />, center: <AlignCenter size={1
 const ALIGN_LABEL = { left: '左对齐', center: '居中', right: '右对齐' }
 
 /** Presentation shared by object-wide text and the professional editor's real range/caret commands. */
-export function TextFormatControls({ value, onStyle, onToggle, onStep, alignment, highlight = true, scope, commitSizeOnBlur }: {
+export function TextFormatControls({ value, onStyle, onToggle, onStep, alignment, highlight = true, scope, commitSizeOnBlur, cssFontList }: {
   value: TextFormatState
+  cssFontList?: boolean
   onStyle(patch: TextRunStyle): void
   onToggle(key: 'bold' | 'italic' | 'underline'): void
   onStep(direction: 1 | -1): void
@@ -39,8 +41,12 @@ export function TextFormatControls({ value, onStyle, onToggle, onStep, alignment
   const align = alignment?.value === 'mixed' ? 'left' : alignment?.value ?? 'left'
   const next = ALIGN_ORDER[(ALIGN_ORDER.indexOf(align) + 1) % ALIGN_ORDER.length]!
   const family = value.fontFamily ?? ''
-  const option = FONT_FAMILY_OPTIONS.find(item => item.family === family)
-  const fontLabel = family === 'mixed' ? '混合字体' : option?.label ?? (family || '默认字体')
+  // Keep the full CSS list as the selected value, including any fallback fonts.
+  const cssFamily = cssFontList && family !== '' && family !== 'mixed'
+  const primary = cssFamily ? firstCssFontFamily(family) || family : family
+  const option = FONT_FAMILY_OPTIONS.find(item => item.family === primary ||
+    cssFamily && (item.label === primary || item.family.toLowerCase() === primary.toLowerCase()))
+  const fontLabel = family === 'mixed' ? '混合字体' : option?.label ?? (primary || '默认字体')
   return <>
     {scope && <QuickBarLabel>{scope}</QuickBarLabel>}
     <QuickBarButton label="加粗" icon={<Bold size={14} />} pressed={value.bold} onClick={() => onToggle('bold')} />
@@ -57,11 +63,12 @@ export function TextFormatControls({ value, onStyle, onToggle, onStep, alignment
         if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setSizeDraft(undefined) }
       }} />
     <QuickBarButton label="增大字号" icon={<AArrowUp size={15} />} disabled={typeof value.fontSize === 'number' && value.fontSize >= 400} onClick={() => onStep(1)} />
-    <select aria-label="字体" title={fontLabel} value={family === 'mixed' ? '__mixed' : family} style={{ width: 'auto', maxWidth: 132 }}
+    <select aria-label="字体" title={cssFamily ? family : fontLabel} value={family === 'mixed' ? '__mixed' : family}
+      style={{ width: 'auto', maxWidth: cssFamily ? 148 : 132, ...(cssFamily && { textOverflow: 'ellipsis', paddingInlineEnd: 4 }) }}
       onChange={event => { if (event.target.value && event.target.value !== '__mixed') onStyle({ fontFamily: event.target.value }) }}>
       <option value="">默认字体</option>{family === 'mixed' && <option value="__mixed">混合字体</option>}
-      {family && family !== 'mixed' && !option && <option value={family}>{family}</option>}
-      {FONT_FAMILY_OPTIONS.map(option => <option key={option.family} value={option.family}>{option.label}</option>)}
+      {family && family !== 'mixed' && !option && <option value={family}>{fontLabel}</option>}
+      {FONT_FAMILY_OPTIONS.map(item => <option key={item.family} value={item === option ? family : item.family}>{item.label}</option>)}
     </select>
     <QuickBarColorButton label="文字颜色" icon={<Baseline size={14} />} value={value.color} onPick={color => { if (color) onStyle({ color }) }} />
     {highlight && <QuickBarColorButton label="高亮" icon={<Highlighter size={14} />} variant="highlight" value={value.highlightColor} onPick={highlightColor => onStyle({ highlightColor })} />}

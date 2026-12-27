@@ -97,6 +97,32 @@ describe('bounded Word editing pagination', () => {
     expect(f.transactions).toHaveLength(count); expect(f.transactions.every(transaction => transaction.steps.length === 0)).toBe(true)
     expect(wordPaginationKey.getState(f.view.state)?.layout.spaces[0].height).toBeCloseTo(84)
   })
+  it('does not remove page breaks when fractional gap rounding accumulates down the document', () => {
+    const f = fixture()
+    f.heights.fill(60)
+    f.setScale(1.02)
+    f.drain()
+    const spaces = f.view.dom.querySelectorAll<HTMLElement>('.office-word-page-space')
+    expect(spaces).toHaveLength(2)
+    // Each gap is individually within the 1px spacing tolerance, together they exceed it.
+    for (const gap of spaces) gap.style.height = (parseFloat(gap.style.height) - 0.6) + 'px'
+    const count = f.transactions.length
+    f.refresh(); f.drain()
+    expect(f.transactions).toHaveLength(count)
+    expect(wordPaginationKey.getState(f.view.state)?.layout.pages).toHaveLength(3)
+  })
+  it('still switches to continuous editing for an unexpected local gap', () => {
+    const f = fixture()
+    const second = f.view.dom.querySelector<HTMLElement>('[data-paragraph-index="1"]')!
+    const read = second.getBoundingClientRect.bind(second)
+    second.getBoundingClientRect = () => {
+      const box = read()
+      return new DOMRect(box.x, box.y + 2, box.width, box.height)
+    }
+    f.drain()
+    expect(wordPaginationKey.getState(f.view.state)?.layout.status).toBe('continuous')
+    expect(wordPaginationKey.getState(f.view.state)?.layout.reason).toContain('间距')
+  })
   it('normalizes CSS zoom without changing pagination, document or selection', () => {
     const f = fixture(); f.drain(); const initial = wordPaginationKey.getState(f.view.state)!.layout, document = f.view.state.doc
     f.setScale(2); f.refresh(); f.drain(); expect(wordPaginationKey.getState(f.view.state)!.layout).toEqual(initial); expect(f.view.state.doc).toBe(document)

@@ -129,8 +129,25 @@
 .workspace-versions__pair { margin-bottom: 18px; align-items: flex-end; }
 .workspace-versions__disk { flex: 1; min-width: 0; display: flex; gap: 8px; align-items: center; justify-content: space-between; }
 .workspace-versions__compare > p + h3 { margin-top: 12px; }
-.workspace-versions__pair label { flex: 1; min-width: 0; display: grid; }
-.workspace-versions__pair svg { margin-bottom: 9px; color: var(--text-muted); }
+.workspace-versions__pair label { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.workspace-versions__pair > svg { margin-bottom: 9px; color: var(--text-muted); }
+.workspace-versions__caption { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 6px; }
+.workspace-versions__selector { position: relative; display: grid; min-width: 0; }
+/* Keep the native picker, keyboard navigation and tooltip. Only the closed label needs middle truncation. */
+.workspace-versions__value {
+  position: absolute;
+  inset: 1px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 8px;
+  pointer-events: none;
+  color: var(--text-primary);
+  background: var(--panel-bg);
+  border-radius: calc(var(--radius-sm) - 1px);
+  font-size: 13px;
+}
+.workspace-versions__value svg { flex: none; color: var(--text-secondary); }
 .workspace-versions__pair select {
   width: 100%;
   min-width: 0;
@@ -175,6 +192,6 @@
   }
   .workspace-versions__list { border-right: none; border-bottom: 1px solid var(--border); }
   .workspace-versions__pair { display: grid; }
-  .workspace-versions__pair svg { display: none; }
+  .workspace-versions__pair > svg { display: none; }
   .workspace-versions__change { flex-wrap: wrap; gap: 6px; }
 }

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WorkspaceChrome } from '../../src/renderer/lessonWorkspace/view/WorkspaceChrome'
 import { WorkspaceResources } from '../../src/renderer/lessonWorkspace/view/WorkspaceResources'
 import { WorkbenchSurfaceContext, type WorkbenchSurface } from '../../src/renderer/lessonWorkspace/view/WorkbenchSurface'
-import { useWorkbenchLayoutPrefs } from '../../src/renderer/lessonWorkspace/view/useWorkbenchLayoutPrefs'
+import { STORAGE_KEY, useWorkbenchLayoutPrefs } from '../../src/renderer/lessonWorkspace/view/useWorkbenchLayoutPrefs'
 import type { LessonWorkspaceViewProps } from '../../src/renderer/lessonWorkspace/view/lessonWorkspaceViewTypes'
 
 afterEach(() => {
@@ -48,6 +48,21 @@ function renderWorkspace(workspace: string | null = '/workspace') {
 }
 
 describe('persistent workbench navigation', () => {
+  it('keeps the chosen right-side preset visible in a narrow window and returns keyboard focus after reset', () => {
+    vi.stubGlobal('innerWidth', 658)
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ navCollapsed: true, assistantDock: 'right' }))
+    renderWorkspace()
+    const trigger = screen.getByLabelText('布局')
+    fireEvent.click(trigger)
+    const selected = screen.getByRole('button', { name: '内容＋果铃AI' })
+    expect(selected).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('右侧对话暂放底部，拉宽窗口后恢复')).toBeVisible()
+    const reset = screen.getByRole('button', { name: '恢复默认布局' })
+    reset.focus(); fireEvent.click(reset)
+    expect(trigger).toHaveFocus()
+    expect(selected).not.toBeInTheDocument()
+  })
+
   it('routes header and Ctrl+K to the active GLX with live workbench actions', () => {
     const openGlxSearch = vi.fn(), select = vi.fn(), searchFiles = vi.fn(), applyGlxLayout = vi.fn()
     const saveTab = vi.fn(async () => true)
@@ -65,6 +80,7 @@ describe('persistent workbench navigation', () => {
     function Harness() { return <WorkspaceChrome props={props} layout={useWorkbenchLayoutPrefs()} /> }
     render(<WorkbenchSurfaceContext.Provider value={surface}><Harness /></WorkbenchSurfaceContext.Provider>)
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true, isComposing: true })
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true, keyCode: 229 })
     expect(openGlxSearch).not.toHaveBeenCalled()
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
     const summary = screen.getByLabelText('搜索与替换')
@@ -78,7 +94,7 @@ describe('persistent workbench navigation', () => {
     expect(searchFiles).toHaveBeenCalledWith('笔记')
     fireEvent.contextMenu(screen.getAllByRole('tab')[1]!)
     fireEvent.click(screen.getByRole('menuitem', { name: '另存为…' }))
-    expect(saveTab).toHaveBeenCalledExactlyOnceWith('b', true)
+    expect(saveTab).toHaveBeenCalledExactlyOnceWith('b', true, expect.any(Function))
     fireEvent.click(screen.getByLabelText('布局'))
     fireEvent.click(screen.getByRole('button', { name: '专注内容' }))
     expect(applyGlxLayout).toHaveBeenLastCalledWith('content')
@@ -87,6 +103,23 @@ describe('persistent workbench navigation', () => {
     fireEvent.click(screen.getByLabelText('布局'))
     fireEvent.click(screen.getByRole('button', { name: '开发布局' }))
     expect(applyGlxLayout).toHaveBeenLastCalledWith('developer')
+  })
+  it('matches either path separator and returns keyboard focus to the previous document control on Escape', async () => {
+    const select = renderWorkspace()
+    const tab = screen.getByRole('tab', { name: '策划.md' })
+    const search = screen.getByLabelText('搜索文件名、路径或命令')
+    tab.focus()
+    fireEvent.keyDown(tab, { key: 'k', ctrlKey: true })
+    await waitFor(() => expect(search).toHaveFocus())
+    fireEvent.change(search, { target: { value: 'workspace\\策划.md' } })
+    const result = within(search.closest('details')!).getByTitle('/workspace/策划.md')
+    expect(result).toHaveAttribute('aria-current', 'page')
+    fireEvent.keyDown(search, { key: 'Enter', keyCode: 229 })
+    expect(select).not.toHaveBeenCalled()
+    fireEvent.keyDown(search, { key: 'ArrowDown' })
+    expect(result).toHaveFocus()
+    fireEvent.keyDown(result, { key: 'Escape' })
+    expect(tab).toHaveFocus()
   })
   it('keeps the workspace picker accessible across manual collapse and layout presets', async () => {
     renderWorkspace()

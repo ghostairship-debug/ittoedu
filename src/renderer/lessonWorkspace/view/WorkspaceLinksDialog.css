@@ -26,6 +26,11 @@
 .workspace-links h2 { flex: 1; margin: 0; font-size: 17px; }
 .workspace-links header > svg { color: var(--accent); }
 .workspace-links p { margin: 4px 0 10px; color: var(--text-secondary); }
+.workspace-links__summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.workspace-links__summary p { margin: 4px 0; }
+.workspace-links .workspace-links__summary button { color: var(--apricot); background: var(--apricot-soft); }
+.workspace-links__summary button[aria-pressed=true] { box-shadow: inset 0 0 0 1px currentColor; }
+.workspace-links li p { margin: 4px 0 0; font-size: 12px; }
 .workspace-links ul { margin: 0; padding: 0; }
 .workspace-links li { list-style: none; padding: 8px 0 12px; border-top: 1px solid var(--border); }
 .workspace-links li > div { justify-content: space-between; }

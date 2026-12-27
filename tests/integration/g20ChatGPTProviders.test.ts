@@ -591,7 +591,7 @@ it('retains length termination and content filtering without publishing unfinish
       expect(events.at(-1)).toMatchObject({ type: 'response.completed', finishReason: 'length', toolCalls: [], assistant: { content: null } })
       expect(events.some(event => event.type === 'response.failed')).toBe(false)
     } else {
-      expect(events.at(-1)).toMatchObject({ type: 'response.failed', failure: { outcome: 'unknown', kind: 'server', code: 'chatgpt-provider-response-incomplete', message: expect.stringContaining(reason) } })
+      expect(events.at(-1)).toMatchObject({ type: 'response.failed', failure: { outcome: 'unknown', kind: 'server', code: 'chatgpt-provider-response-incomplete', providerCode: reason, message: expect.stringContaining('内容过滤') } })
       expect(events.some(event => event.type === 'response.completed')).toBe(false)
     }
     expect(requests).toBe(1)

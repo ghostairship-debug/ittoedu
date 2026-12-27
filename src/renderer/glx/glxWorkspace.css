@@ -76,34 +76,39 @@
   padding-inline: 13px;
 }
 .glx-actions button.glx-primary:hover, .glx-unlock button:not([type=button]):hover { background: #05655e; }
-.glx-auto { display: inline-flex; gap: 4px; align-items: center; margin-right: 5px; }
+.glx-auto { display: inline-flex; gap: 5px; align-items: center; min-height: 30px; padding-inline: 5px; white-space: nowrap; }
+.glx-auto:has(input:enabled) { cursor: pointer; }
 .glx-auto input { width: 13px; height: 13px; accent-color: #06786c; margin: 0; }
 .glx-divider { height: 20px; border-left: 1px solid var(--border); margin: 0 4px; }
 .glx-actions svg, .glx-banner svg { width: 16px; height: 16px; }
 .glx-spacer { flex: 1; }
-.glx-count { color: var(--text-secondary); margin: 0 6px; }
+.glx-actions > .glx-count {
+  display: flex; align-items: center; flex: 0 1 auto; min-width: 8ch;
+  margin: 0 6px; gap: 8px; color: var(--text-secondary); white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.glx-count > span:first-child { flex: none; color: var(--text-primary); }
+.glx-count > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .glx-stage { display: flex; flex: 1; min-height: 0; min-width: 0; position: relative; }
 .glx-sheet { flex: 1; min-width: 0; min-height: 0; }
 .lesson-workspace-shell .workspace-grid[data-floating=true] .glx-workspace { height: calc(100% - 76px); }
 .glx-frame { display: block; border: 0; width: 100%; height: 100%; }
 .glx-loading, .glx-preparing, .glx-preview-error { display: grid; place-items: center; height: 100%; padding: 12px; font-size: 13px; color: var(--text-secondary); }
 .glx-preview-error { color: #b45131; overflow: auto; }
-.glx-deep { position: absolute; inset: 0; min-width: 0; min-height: 0; z-index: 15; background: var(--panel-bg); }
-.glx-banner { background: #fff3e4; color: #833814; font-size: 13px; max-height: 96px; overflow: auto; }
-.glx-banner button { margin-left: auto; color: inherit; }
+.glx-deep { position: relative; flex: 1; min-width: 0; min-height: 0; z-index: 15; background: var(--panel-bg); }
+.glx-banner {
+  flex: none; max-height: min(35%, 160px); overflow: auto;
+  background: var(--apricot-soft); color: var(--text-primary); font-size: 13px;
+  border-radius: 0;
+}
+.glx-banner button { color: inherit; }
 .glx-unlock { width: min(385px, 90vw); background: var(--panel-bg); color: var(--text-primary); padding: 24px; border: 1px solid var(--border); border-radius: 14px; }
 .glx-unlock h2 { font-size: 18px; margin: 0 0 14px; }
 .glx-unlock label { font-size: 13px; overflow-wrap: anywhere; }
 .glx-unlock input { display: block; width: 100%; padding: 10px; margin: 14px 0; color: inherit; background: transparent; border: 1px solid var(--border); border-radius: 6px; }
 .glx-unlock footer { justify-content: flex-end; border: 0; padding: 6px 0 0; font-size: 13px; }
 .glx-unlock::backdrop { background: rgb(12 25 34 / 40%); }
-@container (max-width: 820px) {
-  .glx-actions { gap: 2px; padding: 4px; }
-  .glx-actions button { padding: 4px; }
-  .glx-stage > .glx-inspector { position: absolute; right: 0; z-index: 3; box-shadow: -6px 0 18px #0001; }
-}
 @container (max-width: 520px) {
-  .glx-stage > .glx-page-rail { position: absolute; left: 0; z-index: 3; }
   .glx-divider { display: none; }
 }
 
@@ -113,11 +118,25 @@
 .glx-embedded-frame { position: absolute; inset: 0 auto auto 0; }
 .glx-load-failure { position: absolute; left: 6px; top: 6px; background: var(--panel-bg); color: var(--text-primary); padding: 6px; }
 .glx-behavior-host { position: absolute; z-index: 2; top: 12px; right: 12px; max-height: calc(100% - 72px); overflow: auto; }
+/* Keep the selection bar clear of the placement panel, including its scrollbar. */
+.glx-sheet:has(> .glx-behavior-host > .glx-placement-behavior) {
+  --glx-placement-inset: min(260px, 58%);
+}
+.glx-behavior-host:has(> .glx-placement-behavior) {
+  max-width: calc(var(--glx-placement-inset) - 12px);
+}
 .glx-behavior-host:empty { display: none; }
 .glx-behavior-host[data-dock="bottom"] { top: auto; bottom: 12px; }
 .glx-behavior-host[data-dock="left"] { left: 12px; right: auto; }
-.glx-actions { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+.glx-actions { flex-wrap: nowrap; scrollbar-width: thin; }
 .glx-actions > * { flex-shrink: 0; }
+.glx-actions > .glx-crumb { flex-shrink: 1; }
+.glx-actions > .glx-presenter {
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
 .glx-actions > .glx-spacer { flex: 1 1 auto; }
 .glx-workspace[data-preview=true] .glx-inspector { pointer-events: none; opacity: .66; }
 
@@ -127,16 +146,37 @@
   padding: 5px 9px;
   overflow: visible;
 }
+.glx-actions > .glx-command-slot { flex: 1 1 0; min-width: 0; }
 .glx-commands {
   display: flex;
   align-items: center;
-  flex: 1 1 0;
   gap: 2px;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: thin;
 }
 .glx-commands > * { flex: none; }
+.glx-actions > .glx-run-option svg, .glx-commands .glx-tool-label svg { display: none; }
+.glx-more-trigger { anchor-name: --glx-more; margin-right: auto; }
+.glx-more-commands {
+  position: fixed;
+  position-anchor: --glx-more;
+  inset: auto;
+  left: clamp(6px, anchor(left), 100vw - 196px);
+  top: calc(anchor(bottom) + 6px);
+  width: 188px;
+  max-height: calc(100dvh - 108px);
+  box-sizing: border-box;
+  overflow: auto;
+  margin: 0;
+  padding: 5px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--panel-bg);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-md);
+}
+.glx-more-commands:popover-open { display: grid; gap: 1px; }
+.glx-actions .glx-more-commands > button { gap: 9px; padding: 6px 10px; }
+.glx-actions .glx-more-commands > button:not(:has(svg)) { padding-left: 35px; }
+.glx-actions .glx-more-commands > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .glx-actions > button:has(.lucide-play) { background: #16857312; color: var(--text-primary); }
 .glx-actions .glx-primary { height: 30px; }
 .glx-crumb { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
@@ -148,8 +188,6 @@
 .glx-stage > .glx-inspector { flex-basis: var(--glx-inspector-width, 268px); width: var(--glx-inspector-width, 268px); max-width: 100%; }
 .glx-split { flex: 0 0 5px; margin: 0 -3px 0 -2px; cursor: col-resize; z-index: 4; touch-action: none; }
 .glx-split:hover,.glx-split:focus-visible { background: #16857366; }
-.glx-deep { inset: 44px 0 0; }
-.glx-banner { position: absolute; inset: 44px 0 auto; z-index: 22; box-shadow: 0 3px 12px #623a1412; }
 .glx-insert-menu {
   position: fixed;
   margin: 0;
@@ -163,17 +201,36 @@
 }
 .glx-insert-menu:popover-open { display: grid; grid-template-columns: repeat(2, 84px); }
 .glx-insert-menu button { justify-content: flex-start; }
+.glx-workspace[data-compact=true] .glx-split { display: none; }
+.glx-workspace[data-compact=true] .glx-stage { --glx-overlay-width: min(268px, 58%); }
+.glx-workspace[data-compact=true] .glx-stage > .glx-inspector {
+  position: absolute; right: 0; top: 0; z-index: 3;
+  width: var(--glx-overlay-width); box-shadow: -6px 0 16px #12323814;
+}
+/* Leave the artwork at full size. Only its controls yield to the overlay. */
+.glx-workspace[data-compact=true][data-inspector=true][data-preview=false] :is(.glx-surface-tools, .glx-pages-slot) {
+  margin-right: var(--glx-overlay-width);
+}
+.glx-workspace[data-compact=true][data-inspector=true][data-preview=false] .glx-surface-tools {
+  container-type: inline-size;
+}
+.glx-workspace[data-compact=true][data-inspector=true][data-preview=false] .glx-surface {
+  --glx-inspector-inset: var(--glx-overlay-width);
+}
+.glx-workspace[data-compact=true] .glx-command-slot { width: max-content; flex: 0 1 auto; }
 @container (max-width: 820px) {
-  .glx-split { display: none; }
-  .glx-stage > .glx-inspector { position: absolute; right: 0; top: 0; box-shadow: -6px 0 16px #12323814; }
-  .glx-actions { padding: 5px 4px; }
-  .glx-actions button { gap: 4px; padding-inline: 6px; }
+  .glx-actions { padding: 3px 4px; gap: 2px; }
+  .glx-actions button { gap: 4px; padding: 4px 6px; }
   .glx-commands { gap: 0; }
+  .glx-actions > button.glx-primary { padding-inline: 7px; }
 }
 @container (max-width: 580px) {
-  .glx-actions { overflow-x: auto; }
-  .glx-commands { min-width: 116px; }
-  .glx-actions > button.glx-primary { padding-inline: 7px; }
+  .glx-actions { overflow-x: auto; gap: 1px; }
+  .glx-actions > .glx-command-slot { min-width: 38px; }
+  .glx-actions button { padding-inline: 4px; gap: 3px; }
+  .glx-actions > .glx-more-trigger { font-size: 0; gap: 0; }
+  .glx-actions > :is(.glx-turn, .glx-replay) { font-size: 0; gap: 0; }
+  .glx-actions > .glx-count { gap: 4px; margin-inline: 3px; }
 }
 
 
@@ -239,14 +296,29 @@
   padding: 4px 6px;
 }
 .glx-breadcrumb button:hover { color: var(--text-primary); background: var(--canvas-workspace); }
-.glx-commands { scrollbar-width: none; }
-.glx-commands::-webkit-scrollbar { display: none; }
-@container (max-width: 1050px) {
+@container (max-width: 1340px) {
+  .glx-actions:has(> .glx-run-option) .glx-commands .glx-condense { gap: 0; font-size: 0; }
+}
+@container (max-width: 1140px) {
   .glx-commands .glx-condense { gap: 0; font-size: 0; }
+  .glx-actions > .glx-run-option { font-size: 0; gap: 0; }
+  .glx-actions > .glx-run-option svg { display: block; }
+}
+@container (min-width: 821px) and (max-width: 1060px) {
+  :is(.glx-commands, .glx-actions) > button:not(.glx-primary) { padding-inline: 5px; }
+  .glx-actions { padding-inline: 4px; }
+  .glx-actions > button.glx-primary { padding-inline: 7px; }
+  .glx-actions, .glx-commands { gap: 1px; }
+}
+@container (max-width: 960px) {
+  .glx-commands .glx-tool-label { font-size: 0; gap: 0; }
+  .glx-commands .glx-tool-label svg { display: block; }
+}
+@container (max-width: 875px) {
+  .glx-commands .glx-current-page { font-size: 0; gap: 0; }
 }
 @container (max-width: 730px) {
   .glx-actions .glx-auto { font-size: 11px; }
-  .glx-commands { scrollbar-width: thin; }
   .glx-breadcrumb { padding: 2px 6px; gap: 3px; }
 }
 
@@ -260,7 +332,9 @@
   font-weight: 550;
 }
 .glx-map-stage { min-width: 0; flex: 1; min-height: 0; position: relative; overflow: hidden; }
-.glx-workspace[data-flow=true] > .glx-stage { position: absolute; inset: 40px 0 0; visibility: hidden; pointer-events: none; }
+.glx-workspace:is([data-flow=true], [data-original=true]) > .glx-stage {
+  position: absolute; inset: 44px 0 0; visibility: hidden; pointer-events: none;
+}
 
 .glx-actions .glx-trial-feedback {
   flex: 0 1 auto;

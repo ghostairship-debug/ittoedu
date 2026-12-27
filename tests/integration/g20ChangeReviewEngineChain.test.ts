@@ -41,7 +41,9 @@ it('backs review with a real engine run and rolls files back one by one without 
   const alpha = path.join(workspaceRoot, 'alpha.md')
   const beta = path.join(workspaceRoot, 'beta.md')
   await fs.writeFile(alpha, 'alpha-1\n')
-  await fs.writeFile(beta, 'beta-1\n')
+  const prefix = '已核对的长记录。\n'.repeat(600)
+  const betaBefore = prefix + '北岸鸟类：灰雁。\n', betaAfter = prefix + '北岸鸟类：野鸭。\n'
+  await fs.writeFile(beta, betaBefore)
   const host = new DocumentHostService(path.join(directory, 'host'))
   const registry = host.registry
   const gateway = host.tools
@@ -51,7 +53,7 @@ it('backs review with a real engine run and rolls files back one by one without 
   const provider: ModelProvider = { async *stream(request) {
     yield complete(request, ++turns === 1 ? [
       { id: 'write-alpha', name: 'file.write', argumentsText: JSON.stringify({ mode: 'replace', path: 'alpha.md', content: 'alpha-2\n', expectedVersion: version('alpha-1\n') }) },
-      { id: 'write-beta', name: 'file.write', argumentsText: JSON.stringify({ mode: 'replace', path: 'beta.md', content: 'beta-2\n', expectedVersion: version('beta-1\n') }) },
+      { id: 'write-beta', name: 'file.write', argumentsText: JSON.stringify({ mode: 'replace', path: 'beta.md', content: betaAfter, expectedVersion: version(betaBefore) }) },
     ] : [])
   } }
   const runDirectory = path.join(directory, 'runs')
@@ -74,11 +76,17 @@ it('backs review with a real engine run and rolls files back one by one without 
   const alphaRollback = await changeReview.rollback(stored, alphaEntry.entryId, { workspaceRoot, permission: 'workspace' })
   expect(alphaRollback).toMatchObject({ status: 'reverted', saved: true })
   expect(await fs.readFile(alpha, 'utf8')).toBe('alpha-1\n')
-  expect(await fs.readFile(beta, 'utf8')).toBe('beta-2\n')
+  expect(await fs.readFile(beta, 'utf8')).toBe(betaAfter)
+  expect(alphaEntry.preview).toMatchObject({ before: 'alpha-1\n', after: 'alpha-2\n', truncated: false })
+  expect(betaEntry.preview).toMatchObject({ line: 601, truncated: true,
+    before: expect.stringContaining('北岸鸟类：灰雁。'), after: expect.stringContaining('北岸鸟类：野鸭。') })
+  expect(JSON.stringify(stored.tools.map(item => item.result))).not.toContain('北岸鸟类')
   const pageAfterAlpha = await changeReview.inspect(stored, { limit: 10 })
   expect(pageAfterAlpha.entries.find(entry => entry.path === beta)).toMatchObject({ status: 'applied', availability: 'ready' })
   // Conflict refusal: a later human edit means the file no longer matches the recorded after-version.
   await fs.writeFile(beta, 'beta-human\n')
+  const checked = await new ExecutionChangeReviewService(host, path.join(directory, 'review')).inspect(stored)
+  expect(checked.entries.find(entry => entry.path === beta)).toMatchObject({ availability: 'conflict', preview: betaEntry.preview })
   const betaConflict = await changeReview.rollback(stored, betaEntry.entryId, { workspaceRoot, permission: 'workspace' })
   expect(betaConflict.status).toBe('conflict')
   expect(await fs.readFile(beta, 'utf8')).toBe('beta-human\n')
@@ -86,7 +94,7 @@ it('backs review with a real engine run and rolls files back one by one without 
     runId: started.runId, localProviderOnly: true, networkRequests: 0, completedRun: finished.status === 'completed',
     receipts: page.entries.length, files: page.files.length,
     alpha: { status: alphaEntry.status, availability: alphaEntry.availability, rollback: alphaRollback.status, content: 'alpha-1\\n' },
-    beta: { status: betaEntry.status, availability: betaEntry.availability, keptAfterSiblingRevert: 'beta-2\\n',
+    beta: { status: betaEntry.status, availability: betaEntry.availability, keptAfterSiblingRevert: betaAfter.split('\n').at(-2),
       conflictOnHumanEdit: betaConflict.status, preserved: 'beta-human\\n' },
   }, null, 2) + '\n')
 })

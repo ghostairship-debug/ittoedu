@@ -270,6 +270,41 @@ describe('local workspace schedules', () => {
     expect(api.send).not.toHaveBeenCalled()
   })
 
+  it('refreshes the open schedule without losing form input or carrying consent to a changed route', async () => {
+    const { api, ports, view, settingsAPI } = fixture()
+    const unavailable = { ...view, connections: [] }
+    settingsAPI.read.mockResolvedValueOnce(unavailable)
+    const panel = render(<StudioSchedule {...ports} />)
+    await screen.findByText('请先在设置中配置可用的对话模型。')
+    const consent = screen.getByRole('checkbox') as HTMLInputElement
+    expect(consent.disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText('任务内容'), { target: { value: '下次整理周报的提纲' } })
+    fireEvent.change(screen.getByLabelText('首次运行'), { target: { value: '2030-02-15T13:50' } })
+    fireEvent.change(screen.getByLabelText('重复'), { target: { value: 'weekly' } })
+    panel.rerender(<StudioSchedule {...ports} settings={view} />)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(consent.disabled).toBe(false)
+    fireEvent.click(consent)
+    panel.rerender(<StudioSchedule {...ports} settings={{ ...view }} />)
+    expect(consent.checked).toBe(true)
+
+    const changed = structuredClone(view)
+    changed.profile.roles.conversation!.model = 'updated'
+    panel.rerender(<StudioSchedule {...ports} settings={changed} />)
+    expect(screen.getByText(/provider · updated/)).toBeTruthy()
+    expect(consent.checked).toBe(false)
+    fireEvent.click(consent)
+    panel.rerender(<StudioSchedule {...ports} settings={unavailable} />)
+    expect(consent.checked).toBe(false)
+    expect(consent.disabled).toBe(true)
+    expect(screen.getByDisplayValue('下次整理周报的提纲')).toBeTruthy()
+    expect((screen.getByLabelText('首次运行') as HTMLInputElement).value).toBe('2030-02-15T13:50')
+    expect((screen.getByLabelText('重复') as HTMLSelectElement).value).toBe('weekly')
+    expect(screen.getByText(/填写内容尚未保存/)).toBeTruthy()
+    expect(readStudioTasks(workspaceId)).toEqual([])
+    expect(api.send).not.toHaveBeenCalled()
+  })
+
   it('requires explicit consent, clears it on edits, and can pause, resume and delete without calling the model', async () => {
     const { api, ports } = fixture()
     render(<StudioSchedule {...ports} />)

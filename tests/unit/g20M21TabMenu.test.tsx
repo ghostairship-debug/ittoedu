@@ -79,12 +79,35 @@ it('M21 gives each file tab one right-click menu whose unavailable items say why
   await waitFor(() => expect(openTabs()).toEqual(['教学稿.md', 'a.md']))
   const bound = (await canonical.documents.list()).find(value => value.binding.kind === 'file' && value.binding.path === '/workspace/a.md')!
   menu = tabMenu(/a\.md/)
+  expect(item('保存到原文件')).not.toHaveAttribute('aria-disabled', 'true')
   expect(item('关闭其他')).not.toHaveAttribute('aria-disabled')
   fireEvent.click(item('在资源管理器中显示'))
   await waitFor(() => expect(reveal).toHaveBeenCalledExactlyOnceWith(bound.documentId))
   menu = tabMenu(/a\.md/)
   fireEvent.click(item('用系统应用打开'))
   await waitFor(() => expect(operation).toHaveBeenCalledWith({ operation: 'open-external', path: '/workspace/a.md' }))
+})
+
+it('reveals a failed background Save As but leaves the active document alone when the retry is cancelled', async () => {
+  const { handle, canonical } = mount()
+  await act(async () => { await handle.current!.openFile('/workspace/a.md') })
+  await newDocument('前台稿')
+  const saveAs = vi.spyOn(canonical.documents, 'saveWithDialog').mockRejectedValueOnce(new Error('没有写入权限')).mockResolvedValueOnce(null)
+  const foreground = screen.getByRole('tab', { name: /前台稿/ })
+  const saveCopy = async () => {
+    const item = within(tabMenu(/a\.md/)).getByRole('menuitem', { name: '另存为…' })
+    await act(async () => { fireEvent.click(item) })
+  }
+  expect(foreground).toHaveAttribute('aria-selected', 'true')
+  await saveCopy()
+  expect(screen.getByRole('tab', { name: /a\.md/ })).toHaveAttribute('aria-selected', 'true')
+  const notice = () => screen.queryAllByRole('alert').find(alert => alert.textContent?.includes('另存失败'))
+  expect(notice()).toHaveTextContent('重试另存')
+  fireEvent.click(foreground)
+  await saveCopy()
+  expect(saveAs).toHaveBeenCalledTimes(2)
+  expect(foreground).toHaveAttribute('aria-selected', 'true')
+  expect(notice()).toBeUndefined()
 })
 
 it('M21 closes the tabs to the right and the other tabs from a tab menu', async () => {
@@ -112,6 +135,55 @@ it('M21 closes the tabs to the right and the other tabs from a tab menu', async 
   expect(close.mock.calls.map(([id]) => id)).toEqual(['three', 'one'])
 })
 
+it('moves focus with the selected tab and keeps the nearest neighbour on close', async () => {
+  const { handle, canonical } = mount()
+  canonical.documents.closeWithDialog = async id => {
+    await canonical.documents.close(id, false)
+    return true
+  }
+  await act(async () => { await handle.current!.openFile('/workspace/a.md') })
+  await newDocument('教案')
+  await newDocument('活动')
+  const [first, middle, last] = within(screen.getByRole('tablist', { name: '打开的文件' })).getAllByRole('tab')
+  last!.focus()
+  fireEvent.keyDown(last!, { key: 'ArrowLeft', keyCode: 229 })
+  expect(last).toHaveFocus()
+  fireEvent.keyDown(last!, { key: 'ArrowLeft' })
+  expect(middle).toHaveFocus()
+  expect(middle).toHaveAttribute('aria-selected', 'true')
+  fireEvent.keyDown(middle!, { key: 'Home' })
+  expect(first).toHaveFocus()
+  fireEvent.keyDown(first!, { key: 'F10', shiftKey: true })
+  expect(screen.getByRole('menu', { name: /标签菜单$/ })).toBeVisible()
+  fireEvent.keyDown(window, { key: 'Escape' })
+  expect(first).toHaveFocus()
+  const close = screen.getByRole('button', { name: '关闭 a.md' })
+  close.focus()
+  fireEvent.click(close)
+  await waitFor(() => expect(middle).toHaveAttribute('aria-selected', 'true'))
+  expect(middle).toHaveFocus()
+  expect(last).toHaveAttribute('tabindex', '-1')
+  fireEvent.keyDown(middle!, { key: 'End' })
+  expect(last).toHaveFocus()
+  expect(last).toHaveAttribute('aria-selected', 'true')
+})
+
+it('reveals the current tab on a repeat launch without exposing it for a failed open', async () => {
+  const { handle, canonical } = mount()
+  const open = vi.spyOn(canonical.documents, 'open')
+  await act(async () => { await handle.current!.openFile('/workspace/a.md') })
+  const home = screen.getByRole('button', { name: '返回果铃对话' })
+  fireEvent.click(home)
+  await act(async () => { await handle.current!.openFile('/workspace/missing.md') })
+  expect(home).toHaveAttribute('aria-pressed', 'true')
+  open.mockClear()
+  await act(async () => { await handle.current!.openFile('\\workspace\\a.md') })
+  expect(home).toHaveAttribute('aria-pressed', 'false')
+  expect(screen.getByRole('tab', { name: 'a.md' })).toHaveAttribute('aria-selected', 'true')
+  expect(open).not.toHaveBeenCalled()
+  expect(openTabs()).toEqual(['a.md'])
+})
+
 it('switches existing tabs by path or file name without recreating the session or accepting an IME Enter', async () => {
   const { handle, canonical } = mount()
   await act(async () => { await handle.current!.openFile('/workspace/a.md') })
@@ -132,5 +204,6 @@ it('switches existing tabs by path or file name without recreating the session o
   fireEvent.keyDown(input, { key: 'Enter' })
   await waitFor(() => expect(screen.getByRole('tab', { name: 'a.md' })).toHaveAttribute('aria-selected', 'true'))
   expect(toggle.closest('details')).not.toHaveAttribute('open')
+  await waitFor(() => expect(screen.getByRole('tab', { name: 'a.md' })).toHaveFocus())
   expect((await canonical.documents.list()).map(item => item.documentId)).toEqual(initial)
 })

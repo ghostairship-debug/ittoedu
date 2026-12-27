@@ -21,7 +21,7 @@ export type SearchField = {
   innerPage?: InnerPageTarget
   kind: SearchKind; label: string; value: string; from?: number; to?: number
   edit?: 'text' | 'html' | StyleKind
-  placeholder?: boolean
+  placeholder?: boolean; precedingText?: string
   quote?: '' | '"' | "'"; hidden?: boolean; theme?: boolean; cell?: string; sheet?: string
   issue?: 'error' | 'unverified'
 }
@@ -258,7 +258,19 @@ export function searchSource(path: string, source: string, links: Set<string>, r
           add({ kind: 'text', label: label + ' · ' + attr.name, value: attr.decodedValue, hidden, from: pos.start, to: pos.end })
       }
     }
-    for (const child of node.childNodes) visit(child, label, hidden, bound || !!attrs.id && links.has(attrs.id), end)
+    let previous: Html.ChildNode | undefined
+    for (const child of node.childNodes) {
+      const start = fields.length
+      visit(child, label, hidden, bound || !!attrs.id && links.has(attrs.id), end)
+      // Keep the label beside a short inline value in the preview only. It is
+      // neither part of the match nor part of the source range to replace.
+      if (previous?.nodeName === '#text' && 'tagName' in child && child.childNodes.length === 1 &&
+          child.childNodes[0].nodeName === '#text' && fields[start]?.kind === 'text' && fields[start].edit === 'html') {
+        const text = (previous as Html.TextNode).value.trim()
+        if (text) fields[start].precedingText = (text.length > 30 ? '…' : '') + text.slice(-30)
+      }
+      previous = child
+    }
     if (disclosure !== undefined && !('open' in attrs) && (name === 'dialog' || name === 'details')) {
       for (let i = firstChild; i < fields.length; i++) {
         const field = fields[i]

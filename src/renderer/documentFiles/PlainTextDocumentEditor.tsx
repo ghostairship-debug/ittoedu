@@ -6,19 +6,22 @@ import { capturePlainTextSelection, workbenchSelection } from '../workbench/Sele
 import { TextAiButton } from '../workbench/elementCards/ElementTextCards'
 import { prepareDocumentTextEdit } from '../document/documentSelectionCommands'
 import { SelectionQuickBar } from '../editing/quickbar/SelectionQuickBar'
-import { visibleBounds } from '../editing/quickbar/placeQuickBar'
+import { textBarAnchor, visibleBounds, type QuickBarAnchor } from '../editing/quickbar/placeQuickBar'
 import { cancelEditPreview, useEditPreviews } from '../workbench/EditPreviewProjection'
 import { sourcePreviewEffect, sourcePreviewExtensions } from '../document/editPreviewWidgets'
 import { Compartment, EditorState, type ChangeSet, type Text as EditorText } from '@codemirror/state'
 import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language'
-import { EditorView, keymap } from '@codemirror/view'
+import { EditorView, keymap, placeholder } from '@codemirror/view'
 import { applyEditorChanges, editorText, sourceOffset, editorOffset } from './plainTextSourceMapping'
 import { loadSourceLanguage } from './sourceLanguage'
+import { sourceNavigation } from './sourceNavigation'
+
+export type PlainTextSourceRange = { revision: number; from: number; to: number; backward?: boolean }
 
 export interface PlainTextDocumentEditorHandle {
   flush(): { ready: boolean; source: string }
   clearSelection(): void
-  revealRange(target: { revision: number; from: number; to: number }): boolean
+  revealRange(target: PlainTextSourceRange): boolean
 }
 export interface PlainTextDocumentEditorProps {
   filename?: string
@@ -26,12 +29,14 @@ export interface PlainTextDocumentEditorProps {
   documentEpoch?: string
   snapshot?: DocumentSnapshot
   active?: boolean
+  focusOnMount?: boolean
+  placeholder?: string
   source: string
   revision: number
   onDraft(source: string): void
   onUndo(): void
   onRedo(): void
-  onSelectionRange?(range: { revision: number; from: number; to: number } | null): void
+  onSelectionRange?(range: PlainTextSourceRange | null): void
 }
 
 function rangeRect(editor: EditorView | null, source: string, range: { from: number; to: number }) {
@@ -63,8 +68,9 @@ export const PlainTextDocumentEditor = forwardRef<PlainTextDocumentEditorHandle,
       || target.from < 0 || target.to < target.from || target.to > draft.current.length) return false
     // Explicit source jumps need surrounding context. Scrolling just to the
     // lower edge can leave the selected value under the floating composer.
-    const anchor = editorOffset(draft.current, target.from), head = editorOffset(draft.current, target.to)
-    current.dispatch({ selection: { anchor, head }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) })
+    const from = editorOffset(draft.current, target.from), to = editorOffset(draft.current, target.to)
+    const selection = target.backward ? { anchor: to, head: from } : { anchor: from, head: to }
+    current.dispatch({ selection, effects: EditorView.scrollIntoView(from, { y: 'center' }) })
     current.focus()
     return true
   }, clearSelection: () => {
@@ -76,7 +82,7 @@ export const PlainTextDocumentEditor = forwardRef<PlainTextDocumentEditorHandle,
     const publishSelection = (editor: EditorView) => {
       const current = editor.state.selection.main, source = draft.current
       const from = sourceOffset(source, current.from), to = current.empty ? from : sourceOffset(source, current.to)
-      latest.current.onSelectionRange?.({ revision: latest.current.revision, from, to })
+      latest.current.onSelectionRange?.({ revision: latest.current.revision, from, to, ...(current.head < current.anchor && { backward: true }) })
       const target: DocumentContextSelection | null = from === to ? null : { mode: 'source', revision: String(latest.current.revision), source, selection: null, ranges: [{ from, to, before: source.slice(from, to) }], label: '所选文字' }
       setSelection(target)
       const id = latest.current.documentId
@@ -85,7 +91,8 @@ export const PlainTextDocumentEditor = forwardRef<PlainTextDocumentEditorHandle,
     }
     let composition: { before: EditorText; changes: ChangeSet } | undefined
     const editor = new EditorView({ parent, state: EditorState.create({ doc: draft.current, extensions: [
-      EditorView.lineWrapping,
+      EditorView.lineWrapping, sourceNavigation,
+      props.placeholder ? placeholder(props.placeholder) : [],
       language.current.of([]),
       syntaxHighlighting(defaultHighlightStyle),
       sourcePreviewExtensions(() => setIssue('正在生成的范围暂时只读，请先停止这一处生成。')),
@@ -96,6 +103,17 @@ export const PlainTextDocumentEditor = forwardRef<PlainTextDocumentEditorHandle,
         { key: 'Mod-Shift-z', run: () => { latest.current.onRedo(); return true } },
       ]),
       EditorView.domEventHandlers({
+        beforeinput: (event, editor) => {
+          // Chromium can dispatch historyUndo to its last editing host even
+          // when a toolbar control or another document now owns the keyboard.
+          if (event.inputType !== 'historyUndo' && event.inputType !== 'historyRedo') return false
+          event.preventDefault()
+          if (editor.hasFocus && latest.current.active !== false && !composing.current) {
+            if (event.inputType === 'historyUndo') latest.current.onUndo()
+            else latest.current.onRedo()
+          }
+          return true
+        },
         compositionstart: () => { composing.current = 'active' },
         compositionend: (_event, current) => {
           // Include the final replacement CodeMirror can deliver just after compositionend.
@@ -130,6 +148,7 @@ export const PlainTextDocumentEditor = forwardRef<PlainTextDocumentEditorHandle,
       }),
     ] }) })
     view.current = editor
+    if (props.focusOnMount && props.active !== false) editor.focus()
     return () => { editor.destroy(); if (view.current === editor) view.current = null; composing.current = false }
   }, [])
   useEffect(() => {
@@ -175,13 +194,14 @@ export const PlainTextDocumentEditor = forwardRef<PlainTextDocumentEditorHandle,
     })
   }, [props.documentId, props.active])
   const selected = selection?.ranges?.[0]
-  const [placement, setPlacement] = useState<{ anchor: DOMRect; bounds: ReturnType<typeof visibleBounds> } | null>(null)
+  const [placement, setPlacement] = useState<{ anchor: QuickBarAnchor; bounds: ReturnType<typeof visibleBounds> } | null>(null)
   useEffect(() => {
     const editor = view.current
     if (!selected || !editor || props.active === false) { setPlacement(null); return }
     const update = () => {
       const anchor = rangeRect(editor, draft.current, selected), bounds = visibleBounds(editor.scrollDOM)
-      setPlacement(anchor && anchor.top < bounds.bottom && anchor.bottom > bounds.top ? { anchor, bounds } : null)
+      setPlacement(anchor && anchor.top < bounds.bottom && anchor.bottom > bounds.top
+        ? { anchor: textBarAnchor(anchor, editor.contentDOM, '.cm-line'), bounds } : null)
     }
     update()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)

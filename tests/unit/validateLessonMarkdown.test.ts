@@ -22,7 +22,7 @@ describe('read-only lesson Markdown candidate validation', () => {
     expect(validateLessonMarkdownSource({ source, file }).status).toBe('valid')
     expect(readFileSync(file)).toEqual(before)
   })
-  it('U07-validator-parity accepts projected nested lists, reports uneditable list line/column and refuses aligned tables and unknown math', () => {
+  it('U07-validator-parity accepts projected nested lists and aligned tables, reports uneditable lists and unknown math', () => {
     const { file } = fixture('# 教学\n\n- 上层\n  - 下层\n')
     expect(validateLessonMarkdown(file).status).toBe('valid')
     writeFileSync(file, '# 教学\n\n- 上层\n\n  ```js\n  x\n  ```\n')
@@ -32,8 +32,10 @@ describe('read-only lesson Markdown candidate validation', () => {
     expect(output[0]).toContain('此列表结构暂时不能可靠编辑')
     expect(validateLessonMarkdownSource({ source: readFileSync(file, 'utf8'), file }).diagnostics)
       .toEqual(validateLessonMarkdown(file).diagnostics)
-    writeFileSync(file, '| A |\n| :--- |\n| B |\n')
-    expect(validateLessonMarkdown(file).diagnostics[0]?.message).toContain('表格列对齐')
+    const aligned = '| A |\n| :--- |\n| B |\n'
+    writeFileSync(file, aligned)
+    expect(validateLessonMarkdown(file).status).toBe('valid')
+    expect(validateLessonMarkdownSource({ source: aligned, file }).status).toBe('valid')
     writeFileSync(file, '$\\unknown{x}$')
     expect(validateLessonMarkdown(file).status).toBe('invalid')
   })

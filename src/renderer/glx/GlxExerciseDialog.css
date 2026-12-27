@@ -1,6 +1,6 @@
 .glx-exercise-dialog {
   width: min(520px, 90vw); max-height: 85vh; overflow: auto; border: 0; padding: 22px; border-radius: 14px;
-  box-shadow: 0 15px 60px #18353335; color: #183533; font-size: 14px;
+  box-shadow: var(--shadow-lg); background: var(--panel-bg-elevated); color: var(--text-primary); font-size: 14px;
 }
 .glx-exercise-dialog::backdrop { background: #11292542 }
 .glx-exercise-dialog :is(header, footer, .glx-exercise-row, .glx-exercise-ranges) {
@@ -11,9 +11,9 @@
 .glx-exercise-dialog label { display: block; margin: 10px 0; flex: 1; min-width: 0 }
 .glx-exercise-dialog .glx-exercise-row { margin: 6px 0 }
 .glx-exercise-dialog :is(input:not([type=checkbox],[type=radio]), select, textarea) {
-  display: block; width: 100%; min-width: 0; box-sizing: border-box; padding: 7px; border: 1px solid #c8d9d7;
-  border-radius: 6px; background: #fff; color: inherit; font: inherit;
+  display: block; width: 100%; min-width: 0; box-sizing: border-box; padding: 7px; border: 1px solid var(--border-strong);
+  border-radius: 6px; background: var(--surface-muted); color: inherit; font: inherit;
 }
 .glx-exercise-dialog button { display: inline-flex; align-items: center; gap: 5px; padding: 6px 10px; border-radius: 6px }
-.glx-exercise-dialog button:not(.primary-button) { color: inherit; background: #f1f6f5; border: 0 }
-.glx-exercise-dialog [role=alert] { color: #972d23; margin-top: 8px }
+.glx-exercise-dialog button:not(.primary-button) { color: inherit; background: var(--panel-bg-hover); border: 0 }
+.glx-exercise-dialog [role=alert] { color: var(--danger); margin-top: 8px }

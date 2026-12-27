@@ -130,6 +130,52 @@ it('opens the original child records, frozen target and candidate source while k
   expect(api.delegationArtifact).toHaveBeenCalledWith({ ...identity, name: 'scene.html' })
 })
 
+it('distinguishes a returned dispatch receipt from the results of two children before and after the parent ends', () => {
+  const children = [view('A', 'ready'), view('B', 'failed')]
+  const { api } = fixture(children), { conversationId } = identity
+  const receipts = children.map((child, i) => ({
+    ...parentEntry(child, i + 1, conversationId),
+    data: { toolName: 'delegate.agent', label: '执行操作', status: 'pending', output: JSON.stringify({ kind: 'read', data: { job: child.jobId, status: 'running' } }) },
+  }))
+  const updates = children.map((child, i) => {
+    const entry = parentEntry(child, i + 3, conversationId)
+    return { ...entry, update: 'append' as const, data: { ...entry.data, jobId: child.jobId } }
+  })
+  const projection = foldExecutionEvents(emptyExecutionProjection(conversationId), [...receipts, ...updates])
+  const { rerender } = render(<ParentTimeline api={api} projection={projection} />)
+  expect(screen.getByRole('button', { name: /制作A场景.*候选已就绪/ })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /制作B场景.*失败/ })).toBeInTheDocument()
+  const tools = screen.getAllByRole('article', { name: '工具执行' })
+  for (const card of tools) expect(card.querySelector('summary')).toHaveTextContent('已委派')
+  const end = { ...event('parent', 5, 'run.end', { status: 'partial' }), conversationId, runId: identity.parentRunId }
+  rerender(<ParentTimeline api={api} projection={foldExecutionEvents(projection, [end])} />)
+  expect(screen.getByRole('region', { name: '任务过程' })).not.toHaveAttribute('aria-busy', 'true')
+  for (const card of tools) {
+    const details = card.querySelector('details')!
+    details.open = true; fireEvent(details, new Event('toggle'))
+    expect(details.querySelector('dd')).toHaveTextContent('已委派')
+    expect(details).not.toHaveTextContent('结果未确认')
+  }
+  expect(api.delegationChild).not.toHaveBeenCalled()
+})
+
+it('keeps unknown dispatch results and unmatched pending receipts unconfirmed', () => {
+  const child = view('A', 'unknown'), { api } = fixture([child]), { conversationId } = identity
+  const first = parentEntry(child, 1, conversationId), second = parentEntry(view('B'), 2, conversationId)
+  const pending = parentEntry(view('C'), 3, conversationId)
+  const projection = foldExecutionEvents(emptyExecutionProjection(conversationId), [
+    { ...first, data: { ...first.data, jobId: child.jobId, status: 'unknown', output: '未知' } },
+    { ...second, data: { ...second.data, jobId: 'other', status: 'pending', output: '等待回执' } },
+    { ...pending, data: { ...pending.data, jobId: 'C', status: 'pending' } },
+  ])
+  render(<ParentTimeline api={api} projection={projection} />)
+  const tools = screen.getAllByRole('article', { name: '工具执行' })
+  expect(tools[0].querySelector('summary')).toHaveTextContent('结果未知')
+  expect(screen.getByRole('button', { name: /制作A场景.*结果待确认/ })).toBeInTheDocument()
+  expect(tools[1].querySelector('summary')).toHaveTextContent('等待中')
+  expect(tools[2].querySelector('summary')).toHaveTextContent('等待中')
+})
+
 it('opens a historical readonly analysis report at its original tool slot without native message or resume controls', async () => {
   const analysis: ExecutionDelegationChildView = { ...view('A', 'ready'), goal: '核对叙事结构', executionKind: 'readonly',
     childRunId: undefined, target: undefined, artifacts: [{ name: 'report.md', byteLength: 18 }] }

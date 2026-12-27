@@ -57,6 +57,7 @@ it('shows signed bars in the editor and follows recalculated formulas after a va
   const grid = render(<XlsxFileEditor {...props} snapshot={snapshot(initial.bytes)} />)
   const field = (row: number) => screen.getByLabelText('偏差!B' + row)
   expect(field(2)).toHaveValue('-2')
+  expect(field(2)).toHaveAttribute('title', '-2\n=A2-$A$1')
   expect(field(2).style.backgroundImage).toContain('50%')
   expect(field(3)).toHaveValue('0')
   expect(field(4)).toHaveValue('2')
@@ -67,9 +68,34 @@ it('shows signed bars in the editor and follows recalculated formulas after a va
   const after = snapshot(edit.bytes, 2)
   grid.rerender(<XlsxFileEditor {...props} snapshot={after} />)
   expect(field(2)).toHaveValue('4')
-  expect(field(2)).toHaveAttribute('title', '=A2-$A$1')
+  expect(field(2)).toHaveAttribute('title', '4\n=A2-$A$1')
   expect(field(2).style.backgroundImage).toContain('50%')
   expect(field(3).style.backgroundImage).toContain('75%')
+})
+
+it('shows formatted formula results before the formula and validation without repeating missing results', () => {
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(900)
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(350)
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() })
+  const advice = '若不补水，西园至少要少浇 1 畦。'
+  const doc: OfficeDocumentSnapshot = {
+    binding: { path: 'C:/试算.xlsx', fileVersion: '1', bindingVersion: 1 }, bytes: new Uint8Array(),
+    history: { entries: [], undoDepth: 0, redoDepth: 0 },
+    inspection: { format: 'xlsx', sheets: [{ name: '试算', part: 'xl/worksheets/sheet1.xml', cells: [
+      { cell: 'A1', value: '', formula: '""' },
+      { cell: 'A2', value: null, formula: 'MISSING()' },
+      { cell: 'A3', value: advice },
+      { cell: 'E6', value: advice, formula: 'A3' },
+      { cell: 'H5', value: -4, display: '缺 4 吨', formula: 'C14-H14', validation: { state: 'invalid', message: '余量小于零' } },
+    ] }] },
+  }
+  render(<XlsxFileEditor name="试算.xlsx" snapshot={doc} onEdit={vi.fn()} onUndo={vi.fn()} onRedo={vi.fn()} />)
+  const field = (cell: string) => screen.getByLabelText('试算!' + cell)
+  expect(field('E6')).toHaveAttribute('title', advice + '\n=A3')
+  expect(field('H5')).toHaveAttribute('title', '缺 4 吨\n=C14-H14 · 余量小于零')
+  expect(field('A1')).toHaveAttribute('title', '=""')
+  expect(field('A2')).toHaveAttribute('title', '=MISSING()')
+  expect(field('A3')).not.toHaveAttribute('title')
 })
 
 it('reads the shared formula groups Excel writes back and leaves their grouping intact on edit', async () => {

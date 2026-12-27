@@ -1,6 +1,7 @@
 import { DismissibleError } from '../../ui/DismissibleError'
 import { useEffect, useState } from 'react'
-import { ArrowRight } from 'lucide-react'
+import { ArrowRight, ChevronDown } from 'lucide-react'
+import { WorkspaceEntryName } from './WorkspaceFileResults'
 import type { WorkspaceFilesAPI } from '../../../shared/workbench/workspaceFiles'
 import type { WorkspaceDiskVersion, WorkspaceVersion } from '../../../shared/workbench/workspaceVersions'
 import { fileCapabilities } from '../../../shared/workbench/sourceFileKind'
@@ -70,15 +71,25 @@ export function WorkspaceVersionsCompare({ workspaceId, files, versions, active,
       setSelected(version)
     }
   }
-  const selector = (label: string, start: boolean) => <label>
-    {label}
-    <select aria-label={label} value={(start ? before : after).commit}
-      onChange={event => choose(versions[event.target.selectedIndex], start)}>
-      {versions.map(item => <option key={item.commit} value={item.commit}>
-        {item.name} · {date.format(new Date(item.createdAt))}
-      </option>)}
-    </select>
-  </label>
+  const versionLabel = (item: WorkspaceVersion) => `${item.name} · ${date.format(new Date(item.createdAt))}`
+  const selector = (label: string, start: boolean) => {
+    const version = start ? before : after
+    return <label>
+      <span className="workspace-versions__caption">{label}
+        <time dateTime={version.createdAt}>{date.format(new Date(version.createdAt))}</time>
+      </span>
+      <span className="workspace-versions__selector">
+        <select aria-label={label} title={versionLabel(version)} value={version.commit}
+          onChange={event => choose(versions[event.target.selectedIndex], start)}>
+          {versions.map(item => <option key={item.commit} value={item.commit}>{versionLabel(item)}</option>)}
+        </select>
+        <span className="workspace-versions__value" aria-hidden="true">
+          <WorkspaceEntryName name={version.name} folder />
+          <ChevronDown size={15} />
+        </span>
+      </span>
+    </label>
+  }
 
   return <section className="workspace-versions__compare" aria-label="版本差异">
     <div className="workspace-versions__pair">

@@ -2,8 +2,15 @@ import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import { deliveryScopeIssues, projectDelivery, type DeliveryScope } from '../../core/v2/glxDeliveryScope'
 import type { ProjectData } from '../../core/v2/guolingProject'
+import { originalLabels } from './glxOriginalLabels'
 
 const ranges = { all: '全作', pages: '指定页面', program: '独立程序' }
+
+export function DeliveryFileOptions({ paths }: { paths: readonly string[] }) {
+  const label = originalLabels(paths, 'filename')
+  return paths.map(path => <option key={path} value={path} title={path}>{label(path)}</option>)
+}
+
 type Range = keyof typeof ranges
 type Issue = ReturnType<typeof deliveryScopeIssues>[number]
 type Resolution = { scope?: DeliveryScope; projected?: ProjectData; problem?: string; groups?: Map<string, Issue[]> }
@@ -84,6 +91,7 @@ export function GlxDeliveryRange({ range, project, pageId, selectedPages, active
   }
   return <section className="glx-delivery__range" aria-label="交付范围">
     <div className="glx-delivery__options" role="radiogroup" aria-label="选择范围">
+      <strong>交付范围</strong>
       {(Object.keys(ranges) as Range[]).map(value =>
         <label key={value}><input name="range" type="radio" checked={kind === value} onChange={() => {
           range.setKind(value)
@@ -124,9 +132,9 @@ export function GlxDeliveryRange({ range, project, pageId, selectedPages, active
     </>}
     {kind === 'program' && <>
       <label className="glx-delivery__source">选择程序
-        <select value={programPath} disabled={!programs.length} onChange={e => range.setProgram(e.target.value)}>
+        <select value={programPath} title={programPath} disabled={!programs.length} onChange={e => range.setProgram(e.target.value)}>
           {!programs.includes(programPath) && <option value={programPath} disabled>{programPath || '无可用 HTML 程序'}</option>}
-          {programs.map(path => <option value={path} key={path}>{path}</option>)}
+          <DeliveryFileOptions paths={programs} />
         </select>
       </label>
       <p>仅交付这份 HTML 及所需依赖，不带其他页面或画布放置。</p>
@@ -162,6 +170,5 @@ export function GlxDeliveryRange({ range, project, pageId, selectedPages, active
         </div>
       })}
     </div>}
-    {range.problem && <p role="status">{range.problem}</p>}
   </section>
 }

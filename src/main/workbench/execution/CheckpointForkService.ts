@@ -50,7 +50,9 @@ export function forkDraftFromCheckpoint(input: {
   if (!instruction) throw new Error('来源任务没有可继续的目标')
   const advisoryRemaining = input.run.workingNote?.remaining.slice(0, 8).map(item => bounded(item.trim(), 300)).filter(Boolean) ?? []
   const lines = [bounded(instruction, 8_000), '', '请先重新读取当前文件、材料和状态，再按本次授权继续。']
-  return { title: bounded(input.run.input.instruction.trim() || '继续任务', 80),
+  const title = input.run.input.instruction.trim() || '继续任务'
+  const prefix = '续作 · '
+  return { title: bounded(title.startsWith(prefix) ? title : prefix + title, 80),
     inputDraft: lines.join('\n'), advisoryRemaining, source: structuredClone(input.source),
     requiresFreshAuthorization: true, replaysPreviousCalls: false }
 }

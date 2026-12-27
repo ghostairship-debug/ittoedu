@@ -109,10 +109,10 @@ export function installOwnedDocumentBlobCarriers(win: Window & typeof globalThis
 export function installAuthoringInputArbitration(doc: Document, options: {
   editing(event?: Event): boolean
   contentEditing?(point: { x: number; y: number }, event: Event): boolean
-  select(point: { x: number; y: number }, event: Event, word?: boolean): void
+  select(point: { x: number; y: number }, event: Event, word?: boolean): string | void
   edit?(point: { x: number; y: number }, event: Event): void
   contextMenu?(point: { x: number; y: number }, event: Event): void
-  gesture?(point: { x: number; y: number }, event: Event, phase: 'start' | 'update' | 'end' | 'cancel'): void
+  gesture?(point: { x: number; y: number }, event: Event, phase: 'start' | 'update' | 'end' | 'cancel', dragHandle?: string): void
   extend?(point: { x: number; y: number }, event: Event): void
   hover?(point: { x: number; y: number }): void
 }) {
@@ -150,12 +150,13 @@ export function installAuthoringInputArbitration(doc: Document, options: {
       if (pointer.button === 0 && (event.type === 'pointerdown' || !pointerSelected)) {
         finish(event, 'cancel')
         const content = options.contentEditing?.(point, event) === true
-        options.select(point, event)
+        // Reuse a movable hit only for this press. The next event may hit another layout.
+        const dragHandle = options.select(point, event)
         pointerSelected = true
         if (event.type !== 'click') {
           press = { point, event, content, mouse: event.type === 'mousedown',
             ...(Number.isSafeInteger(pointer.pointerId) ? { pointerId: pointer.pointerId } : {}) }
-          if (!content) options.gesture?.(point, event, 'start')
+          if (!content) options.gesture?.(point, event, 'start', dragHandle || undefined)
           if (press.pointerId !== undefined) try { doc.documentElement.setPointerCapture(press.pointerId) } catch { /* Mouse-only input has no pointer capture. */ }
         }
       }
@@ -293,11 +294,7 @@ export function installOwnedDocumentAuthoring(token: string, documentPath: strin
   const multiply = (a: Matrix, b: Matrix): Matrix => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1],
     a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]]
   const point = (m: Matrix, x: number, y: number) => ({ x: m[0] * x + m[2] * y + m[4], y: m[1] * x + m[3] * y + m[5] })
-  const inversePoint = (m: Matrix, x: number, y: number) => {
-    const determinant = m[0] * m[3] - m[1] * m[2]
-    return Math.abs(determinant) < 1e-10 ? undefined : { x: (m[3] * (x - m[4]) - m[2] * (y - m[5])) / determinant,
-      y: (-m[1] * (x - m[4]) + m[0] * (y - m[5])) / determinant }
-  }
+  const { inversePoint } = frameFacts
   // Child coordinates are its viewport CSS pixels. Include border/padding,
   // individual transforms and ancestor zoom before composing the next realm.
   const frameMatrix = (frame: HTMLIFrameElement, child: Child): Matrix | undefined => {

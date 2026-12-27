@@ -99,7 +99,18 @@ export function glxEditorBridgeScript(html = '', canvasRows = false, localScript
     ${trialViewportScript(html,localScript)}
     (${installGlxBehaviorPreview.toString()})(editable);
     let previous;
+    const trialEscapes = new WeakSet();
     addEventListener('keydown', event => {
+      // Remember who owned Escape before page handlers can close a dialog or
+      // move focus. A consumed key must never close the trial as well.
+      if (event.key === 'Escape' && event.isTrusted && !event.repeat && !event.isComposing && !editable()
+        && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey
+        && !document.fullscreenElement && !document.pointerLockElement
+        && !event.composedPath().some(el => el instanceof Element &&
+          (el.isContentEditable || el.matches('input,textarea,select,[role=textbox],[role=combobox]')))
+        && !document.querySelector('dialog[open],:popover-open')
+        && !Array.from(document.querySelectorAll('[role=dialog],[role=alertdialog],[aria-modal=true]')).some(el => el.getClientRects().length))
+        trialEscapes.add(event);
       if (event.isTrusted && !event.repeat && !event.isComposing && (event.ctrlKey || event.metaKey)
         && event.shiftKey && !event.altKey && event.code === 'KeyX') {
         event.preventDefault();
@@ -107,6 +118,14 @@ export function glxEditorBridgeScript(html = '', canvasRows = false, localScript
         parent.postMessage({ type: 'glx.edit.regionShortcut' }, '*');
       }
     }, true);
+    addEventListener('keydown', event => {
+      if (!trialEscapes.has(event) || event.cancelBubble) return;
+      // The author can register window handlers after this bridge.
+      setTimeout(() => {
+        if (!event.defaultPrevented && !editable() && document.activeElement === event.target)
+          parent.postMessage({ type: 'glx.trial.escape' }, '*');
+      }, 0);
+    });
     // A brush is drawn on a photograph. Never sample a later screen as if it
     // were the one in the photograph. Observe only while the picker is open.
     let photo;

@@ -80,11 +80,11 @@ export type GlxSourceChange = { path: string; before?: string; after: string
 export type GlxAction =
   | { type: 'preview'; pageId: string; path?: string; blockId?: string; editing?: boolean }
   | { type: 'office'; action: 'office.inspect' | 'office.edit'; input: unknown }
-  | { type: 'project'; operations: ProjectEditInput['operations'] }
+  | { type: 'project'; operations: ProjectEditInput['operations']; headOnly?: boolean }
   | { type: 'source'; path: string; source: string; range?: { from: number; to: number }; edit?: GlxSourceEdit; headOnly?: boolean }
   | { type: 'sources'; changes: GlxSourceChange[]; operations?: ProjectEditInput['operations'] }
   | { type: 'image'; pageId: string; blockId?: string; change: GlxImageChange
-      stateId?: string; point?: { x: number; y: number }; replaceShared?: boolean }
+      stateId?: string; point?: { x: number; y: number }; autoPlace?: boolean; replaceShared?: boolean }
   | { type: 'bindings'; bindings: ProjectData['bindings']; change?: { path: string; before: string; after: string } }
   | { type: 'bind-schedule'; path: string; bytes: Uint8Array; source: ScheduleKey; targets: ScheduleBinding[] }
   | { type: 'assemble-poster'; assembly: PosterAssembly }
@@ -109,7 +109,7 @@ export type GlxDesktopRequest = { type: 'new'; title?: string }
   | (GlxAction & GlxDocumentScope)
 
 export type GlxDesktopResponse<T extends GlxDesktopRequest> =
-  T extends { type: 'source'; headOnly: true } ? DocumentSnapshotHead :
+  T extends { type: 'source' | 'project'; headOnly: true } ? DocumentSnapshotHead :
   T extends { type: 'recent-projects' } ? RecentProjectEntry[] :
   T extends { type: 'pick-original' } ? string | null :
   T extends { type: 'open' } ? DocumentSnapshot | 'locked' :

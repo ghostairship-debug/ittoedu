@@ -15,7 +15,7 @@ import { wordSources } from '../../../shared/workbench/wordSources'
 import { wordTargetKey } from '../../../shared/workbench/workspaceOfficeLinks'
 import type { OfficeEditorHandle } from './officeEditorHandle'
 import type { OfficeLeafEditorProps } from './officeLeafEditorProps'
-import { createWordEditor } from './wordEditorKernel'
+import { createWordEditor, wordReplaceMeta } from './wordEditorKernel'
 import { captureWordSaveFocus } from './wordSaveFocus'
 import { wordEditorSchema, wordFormatting, wordFormattingParagraphs, wordParagraphs, wordSelectedParagraphs, type WordEdit } from './wordEditorModel'
 import { QuickBarButton, QuickBarPopoverButton } from '../../editing/quickbar/SelectionQuickBar'
@@ -85,7 +85,7 @@ function fieldSelection(state: EditorState, fields: OfficeField[] | undefined, i
 
 /** ProseMirror supplies input and selection; the existing Office file service owns every write/history entry. */
 export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(function DocxFileEditor({
-  snapshot, name, active = true, onEdit, onUndo, onRedo, onDirtyChange, onFocusChange, autoSave, onAutoSaveChange, onSave, onSaveAs,
+  snapshot, name, active = true, onEdit, onUndo, onRedo, onDirtyChange, onFocusChange, retrySaveAs, autoSave, onAutoSaveChange, onSave, onSaveAs,
   initialParagraph, revealField,
 }, ref) {
   const [toolsOpen, setToolsOpen] = useState(true)
@@ -94,7 +94,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
   const officeHost = useContext(OfficeSelectionHost)
   const viewport = useRef<HTMLDivElement>(null), editVersion = useRef(0)
   const pagePan = useWordPagePan()
-  const pending = useRef<WordEdit[]>([]), baseline = useRef<OfficeDocumentSnapshot | null>(null)
+  const pending = useRef<Array<{ edits: WordEdit[]; separateHistory: boolean }>>([]), baseline = useRef<OfficeDocumentSnapshot | null>(null)
   const storyDrafts = useRef(new Map<string, WordStoryEdit>())
   const source = useRef(snapshot)
   const incoming = useRef(snapshot); incoming.current = snapshot
@@ -106,7 +106,10 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
   const [, update] = useState(0), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null)
   const [selection, setSelection] = useState<SelectionSummary | null>(null)
   const [engaged, setEngaged] = useState(false)
-  const [outlineOpen, setOutlineOpen] = useState(true)
+  const [outlineOpen, setOutlineOpen] = useState(() => {
+    const { inspection } = snapshot
+    return inspection.format === 'docx' && (!!inspection.outline?.length || (inspection.sections?.length ?? 0) > 1)
+  })
   const [copiedFormat, setCopiedFormat] = useState<WordCopiedFormat | null>(null)
   const [pageSectionIndex, setPageSectionIndex] = useState(0), [storyVariant, setStoryVariant] = useState<DocxSectionStory['variant']>('default'), [storyVisibility, setStoryVisibility] = useState<boolean>()
   const [imageSelection, setImageSelection] = useState<OfficeSelection | null>(null), [zoom, setZoom] = useState<number | 'fit'>('fit'), [fitZoom, setFitZoom] = useState(100), [pageGuides, setPageGuides] = useState(true)
@@ -156,10 +159,10 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
   useLayoutEffect(() => {
     if (!host.current || source.current.inspection.format !== 'docx') return
     kernel.current = createWordEditor(host.current, source.current.inspection, {
-      changed(edits) {
+      changed(edits, separateHistory) {
         editVersion.current++
         baseline.current ??= source.current
-        domInputPending.current = false; pending.current.push(...edits); callbacks.current.onDirtyChange?.(true); setError(null); update(value => value + 1)
+        domInputPending.current = false; pending.current.push({ edits, separateHistory }); callbacks.current.onDirtyChange?.(true); setError(null); update(value => value + 1)
       },
       selection: selectionChanged,
       composition(value) {
@@ -191,6 +194,14 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
     })
     selectionChanged(kernel.current.view.state)
     if (initialParagraph !== undefined && !revealField) kernel.current.focusParagraph(initialParagraph)
+    else if (active && !revealField && document.activeElement === document.body && !snapshot.draftDirty &&
+      !snapshot.history.undoDepth && !snapshot.history.redoDepth) {
+      const { paragraphs, tables } = source.current.inspection
+      if (paragraphs.length === 1 && !tables.length && !paragraphs[0].text && !paragraphs[0].images?.length && paragraphs[0].editable) {
+        kernel.current.focusParagraph(paragraphs[0].index)
+        setEngaged(false)
+      }
+    }
     return () => { saveFocus.current?.(false); saveFocus.current = null; kernel.current?.destroy(); kernel.current = null }
   }, [])
   useLayoutEffect(() => {
@@ -263,20 +274,30 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
     if (inFlight.current) return false
     if (composing.current || kernel.current?.view.composing) { setError('请先完成当前输入，再保存或切换。'); return false }
     const capturedStories = [...storyDrafts.current.entries()]
-    const edits = [...pending.current, ...capturedStories.map(([, edit]) => edit), ...extra]
-    if (!edits.length) return !domInputPending.current
+    const captured = pending.current.slice()
+    if (!captured.length && !capturedStories.length && !extra.length) return !domInputPending.current
     if (commandLock.current) return false
-    const prefixLength = pending.current.length, binding = (baseline.current ?? source.current).binding
+    let saved = baseline.current ?? source.current
     setSaving(true, extra.length > 0); setError(null)
     const writing = Promise.resolve().then(async () => {
       try {
-        const saved = await onEdit(binding, { format: 'docx', edits })
+        // Paste and find/replace each own an undo step. Only ordinary typing
+        // may share a step with a later toolbar command, including on retry.
+        const trailing = [...capturedStories.map(([, edit]) => edit), ...extra]
+        do {
+          const boundary = captured.findIndex(change => change.separateHistory)
+          const group = captured.splice(0, boundary < 0 ? captured.length : Math.max(1, boundary))
+          const edits = group.flatMap(change => change.edits)
+          if (boundary < 0) edits.push(...trailing.splice(0))
+          saved = await onEdit(saved.binding, { format: 'docx', edits })
+          pending.current.splice(0, group.length)
+          source.current = baseline.current = saved
+          displayedBinding.current = JSON.stringify(saved.binding)
+        } while (captured.length || trailing.length)
         // Let a native DOM mutation already queued in this turn reach PM before
         // deciding that the acknowledged projection can safely replace the view.
         await Promise.resolve()
-        pending.current.splice(0, prefixLength); source.current = saved
         for (const [key, edit] of capturedStories) if (storyDrafts.current.get(key) === edit) storyDrafts.current.delete(key)
-        displayedBinding.current = JSON.stringify(saved.binding)
         const remaining = hasDraft()
         baseline.current = remaining ? saved : null
         if (!remaining && saved.inspection.format === 'docx') kernel.current?.reset(saved.inspection)
@@ -357,7 +378,11 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
     const matches = wordFindMatches(view.state, findText, matchCase, wholeWord)
     const match = backwards ? [...matches].reverse().find(item => item.to <= view.state.selection.from) ?? matches.at(-1)
       : matches.find(item => item.from >= view.state.selection.to && (view.state.selection.empty || item.to !== view.state.selection.to)) ?? matches[0]
-    if (match) { view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, match.from, match.to)).scrollIntoView()); view.focus() }
+    if (!match) return
+    // Enter can arrive from the find field. ProseMirror only scrolls a focused selection.
+    view.focus()
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, match.from, match.to)).scrollIntoView())
+    alignPageAfterJump()
   }
   function replaceFound(all: boolean) {
     const view = kernel.current?.view
@@ -367,7 +392,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
     if (!selected.length) { findNext(); return }
     const transaction = view.state.tr
     for (const match of [...selected].reverse()) transaction.insertText(replacement, match.from, match.to)
-    view.dispatch(transaction); view.focus(); void commit()
+    view.dispatch(transaction.setMeta(wordReplaceMeta, true)); view.focus(); void commit()
   }
   async function tableCommand(action: Extract<DocxAdvancedEdit, { type: 'tableStructure' }>['action']) {
     if (!await commit()) return
@@ -521,17 +546,35 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
   const paginated = pageLayout.status === 'paginated' && !!pageLayout.geometry
   const paginationPending = pageLayout.pending || pageLayout.version !== readVersion()
   const currentPage = Math.max(0, Math.min(visiblePage, pageLayout.pages.length - 1))
+  const pageSampleY = (scroll: HTMLElement) => scroll.getBoundingClientRect().top + Math.min(scroll.clientHeight / 3, 100)
+  const pageBounds = (index: number) => paper.current?.querySelector(`[data-word-editing-page="${index + 1}"]`)?.getBoundingClientRect()
+  function alignPageAfterJump() {
+    const scroll = viewport.current, head = kernel.current?.view.state.selection.head
+    if (!paginated || paginationPending || !scroll || head === undefined) return
+    const page = pageLayout.pages.find(value => head >= value.from && head < value.to)
+    const box = page && pageBounds(page.index)
+    if (!box) return
+    // ProseMirror revealed the match, but the page controls can still point
+    // at its neighbour. Move only the near edge past the sampling line.
+    const sample = pageSampleY(scroll)
+    if (box.top > sample) scroll.scrollTop += box.top - sample
+    else if (box.bottom <= sample) scroll.scrollTop -= sample - box.bottom + 1
+  }
+  function navigateHeading(index: number) {
+    kernel.current?.focusParagraph(index)
+    alignPageAfterJump()
+  }
   function navigatePage(index: number) {
-    if (!paginated || paginationPending || !viewport.current || !paper.current) return
-    const target = paper.current.querySelector<HTMLElement>(`[data-word-editing-page="${index + 1}"]`)
+    if (!paginated || paginationPending || !viewport.current) return
+    const target = pageBounds(index)
     if (!target) return
-    viewport.current.scrollTop += target.getBoundingClientRect().top - viewport.current.getBoundingClientRect().top - 12
+    viewport.current.scrollTop += target.top - viewport.current.getBoundingClientRect().top - 12
   }
   useLayoutEffect(() => {
     const scroll = viewport.current, element = paper.current
     if (!scroll || !element || !paginated) return
     const updatePage = () => {
-      const top = scroll.getBoundingClientRect().top + Math.min(scroll.clientHeight / 3, 100)
+      const top = pageSampleY(scroll)
       const pages = [...element.querySelectorAll<HTMLElement>('[data-word-editing-page]')]
       const index = pages.findIndex(page => page.getBoundingClientRect().bottom > top)
       setVisiblePage(index < 0 ? Math.max(0, pages.length - 1) : index)
@@ -579,7 +622,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
         target: { format: 'docx', table: tableContext.table, row: tableContext.row, column: tableContext.column },
       } : undefined} target={selection?.editScope && selection.editScope.start.paragraph === selection.editScope.end.paragraph
         ? { paragraph: selection.index, start: selection.editScope.start.offset, text: selection.text } : undefined} />
-        <RibbonFileActions name={name} busy={busy} dirty={!!hasUnsavedChanges} onSave={() => void (onSave ?? commit)()}
+        <RibbonFileActions name={name} retrySaveAs={retrySaveAs} busy={busy} dirty={!!hasUnsavedChanges} onSave={() => void (onSave ?? commit)()}
         onSaveAs={onSaveAs} autoSave={autoSave} onAutoSaveChange={onAutoSaveChange}
         undoDisabled={busy || (!dirty && !snapshot.history.undoDepth)} redoDisabled={busy || dirty || !snapshot.history.redoDepth}
         onUndo={() => void history(false)} onRedo={() => void history(true)} /></>}
@@ -644,7 +687,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
         { label: '视图', toolbarLabel: 'Word 视图', content: <>
           <RibbonGroup label="导航">
             <RibbonButton icon={PanelLeft} label="切换大纲" caption="大纲" aria-pressed={outlineOpen} onClick={() => setOutlineOpen(value => !value)} />
-            <select aria-label="标题导航" value="" onChange={event => { if (event.target.value) kernel.current?.focusParagraph(Number(event.target.value)) }}>
+            <select aria-label="标题导航" value="" onChange={event => { if (event.target.value) navigateHeading(Number(event.target.value)) }}>
               <option value="">跳转到标题或分页段落</option>
               {headings.map(item => <option key={item.index} value={item.index}>第 {item.index + 1} 段 · {item.text.slice(0, 40) || '空段落'}</option>)}
             </select>
@@ -670,7 +713,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
     {changedOutside && <DismissibleError className="office-leaf-message" message="文件已被其他操作更新。当前输入已保留，保存时将检查原版本，避免覆盖新内容。" />}
     <DismissibleError className="office-leaf-message" message={error} onDismiss={() => setError(null)} />
     <div className="office-word-workspace">
-    {outlineOpen && <WordDocumentOutline entries={outline} sections={inspection?.sections ?? []} paragraph={selection?.index} onNavigate={index => kernel.current?.focusParagraph(index)} onSection={(section, paragraph) => { setPageSectionIndex(section); kernel.current?.focusParagraph(paragraph) }} onClose={() => setOutlineOpen(false)} />}
+    {outlineOpen && <WordDocumentOutline entries={outline} sections={inspection?.sections ?? []} paragraph={selection?.index} onNavigate={navigateHeading} onSection={(section, paragraph) => { setPageSectionIndex(section); navigateHeading(paragraph) }} onClose={() => setOutlineOpen(false)} />}
     <div ref={viewport} className="office-leaf-scroll" {...pagePan}>
       <p className="office-leaf-hint" title="拖动页边空白，或按住鼠标中键拖动画面">{paginated ? '按完整段落与表格分页编辑 · 原件排版与实际页码可查看版式预览' : '连续正文编辑 · 原件分栏、分页与页码设置保留'}</p>
       <div className="office-word-pagination-canvas" style={{ zoom: (zoom === 'fit' ? fitZoom : zoom) / 100, width: `${page?.width || 210}mm` }}>
@@ -679,7 +722,9 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
       <article ref={paper} className={`office-word-paper${paginated ? ' office-word-paper--paged' : ''}`} aria-label="Word 正文" data-word-pagination={paginated ? 'paginated' : pageLayout.status}
         style={{ ...(page ? { width: '100%', minHeight: paginated ? pageLayout.pages.length * pageLayout.geometry!.height + Math.max(0, pageLayout.pages.length - 1) * pageLayout.geometry!.gap : `${page.height}mm`, maxWidth: 'none', paddingTop: `${page.margins.top}mm`, paddingBottom: `${page.margins.bottom}mm`, paddingLeft: `${page.margins.left}mm`, paddingRight: `${page.margins.right}mm` } : {}) }}>
       {paginated && <div className="office-word-page-shells" aria-hidden="true">{pageLayout.pages.map(value => <div key={value.index} className="office-word-page-shell" data-word-editing-page={value.index + 1} style={{ top: value.top, height: pageLayout.geometry!.height }}><span>第 {value.index + 1} 页 · 编辑视图</span></div>)}</div>}
-      <div ref={host} className="office-word-pagination-host" onFocusCapture={() => setEngaged(true)} onBlurCapture={() => { const view = kernel.current?.view; if (view) captureWordToolbarSelection(view) }} />
+      <div ref={host} className="office-word-pagination-host" onFocusCapture={() => setEngaged(true)}
+        onPointerDownCapture={() => setEngaged(true)} onKeyDownCapture={() => setEngaged(true)}
+        onBlurCapture={() => { const view = kernel.current?.view; if (view) captureWordToolbarSelection(view) }} />
       {!selection && <button type="button" disabled={busy} onClick={() => void insert()}>添加第一段</button>}
       </article>
       {showStories && page?.stories?.filter(story => story.kind === 'footer' && story.variant === storyVariant).map(story => <WordPageStoryField key={`${page.index}:${story.kind}:${story.variant}`} section={page.index} story={story} draft={storyDrafts.current.get(storyKey(page.index, story))} busy={busy}
@@ -687,7 +732,8 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
     </div></div></div>
     <nav className="office-word-page-navigation" aria-label="Word 编辑页导航" aria-busy={!!paginationPending}>
       <FitRow className="office-leaf-toolbar office-word-page-tools">
-      <RibbonButton icon={PanelLeft} label="文档大纲" aria-expanded={outlineOpen} onClick={() => setOutlineOpen(value => !value)} />
+      <button type="button" className="office-word-outline-toggle" aria-label="文档大纲" title="文档大纲"
+        aria-expanded={outlineOpen} onClick={() => setOutlineOpen(value => !value)}><PanelLeft size={16} aria-hidden="true" />大纲</button>
       <select aria-label="页面缩放" value={zoom} onChange={event => setZoom(event.target.value === 'fit' ? 'fit' : Number(event.target.value))}><option value="fit">适合宽度</option>{[50, 75, 100, 125, 150, 200].map(value => <option key={value} value={value}>{value}%</option>)}</select>
       <label className="office-word-page-guide-toggle"><input type="checkbox" checked={pageGuides} disabled={busy || composing.current} onChange={event => setPageGuides(event.target.checked)} />分页编辑</label>
       <RibbonButton icon={ChevronUp} label="上一编辑页" disabled={!paginated || paginationPending || currentPage === 0} onClick={() => navigatePage(currentPage - 1)} />

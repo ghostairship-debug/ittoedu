@@ -13,7 +13,11 @@ const textBlock = (tag: string): NodeSpec => ({
 export const documentEditorSchema = new Schema({
   nodes: {
     doc: { content: 'block*' }, text: { group: 'inline' },
-    ...tableNodes({ tableGroup: 'table', cellContent: 'slot', cellAttributes: {} }),
+    ...tableNodes({ tableGroup: 'table', cellContent: 'slot', cellAttributes: {
+      textAlign: { default: null, setDOMAttr(value, attrs) {
+        if (value) attrs.style = `text-align:${value}`
+      } },
+    } }),
     table_container: { group: 'block', content: 'slot? table', isolating: true, attrs: blockAttrs,
       toDOM: node => ['figure', { 'data-document-id': node.attrs.id }, 0] },
     paragraph: textBlock('p'),

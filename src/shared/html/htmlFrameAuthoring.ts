@@ -1,4 +1,4 @@
-import { createDomAuthoring, domAuthoringFactorySource } from './preview/authoringDom'
+import { createDomAuthoring, domAuthoringFactorySource, type PreviewTranslations } from './preview/authoringDom'
 import { installHtmlBlobCapture, type HtmlBlobCaptureEntry } from './preview/htmlBlobCapture'
 import { installAuthoringInputArbitration, authoringCaretOffset } from './preview/ownedDocumentAuthoring'
 import { createAuthoringFrameGeometry } from './preview/authoringFrame'
@@ -195,9 +195,10 @@ export interface HtmlFrameAuthoringBridge {
   select(handle: string | null, editable: boolean, editing?: boolean): void
   previewGeometry(authorKey: string, geometry: ComponentAuthorRecord['overrides']['geometry'] | null): void
   isRemoteHandle(handle: string): boolean
+  pickFrameAt?(frame: HTMLIFrameElement | null, x: number, y: number, intent: 'select' | 'edit'): boolean
   project?(address: HtmlProjectionAddress, expected: string, value: string, handle?: string): void
   projectFormat?(format: GeneratedFormat): void
-  projectStyle?(style: FrameStyleChange, handle?: string): void
+  projectStyle?(style: FrameStyleChange, handle?: string, previewKey?: string): void
   onTargets(listener: (event: HtmlFrameTargetEvent) => void): () => void
   shadowRoot(host: Element): ShadowRoot | null | undefined
   resourceReference(value: string, relativeBase?: string): string | undefined
@@ -236,7 +237,8 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
   const projection = createProjection(doc, readRecord)
   const listeners = new Set<(event: HtmlFrameTargetEvent) => void>()
   const frameGeometry = frameFactory()
-  const children = new Map<HTMLIFrameElement, { route: string; source: string; sources: string[]; ready: boolean; aliasesSent?: boolean; token?: string; deltaState?: boolean; recordsVersion?: number; sourcesVersion?: number }>()
+  const children = new Map<HTMLIFrameElement, { route: string; source: string; sources: string[]; ready: boolean; aliasesSent?: boolean; token?: string; deltaState?: boolean; pickAt?: boolean; recordsVersion?: number; sourcesVersion?: number }>()
+  let pickId = 0, pendingPick: { frame: HTMLIFrameElement; token: string; route: string } | undefined
   const remoteHandles = new Set<string>(), handles = new WeakMap<Node, string>(), nodes = new Map<string, Node>()
   const selectedRoots = new Map<EventTarget, () => void>()
   const navigation = new WeakMap<HTMLIFrameElement, number>()
@@ -463,19 +465,34 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     if (scanQueued || disposed || !visible || !editMode || !adapter) return
     scanQueued = true; win.requestAnimationFrame(scan)
   }
+  const previewMoves: PreviewTranslations = new WeakMap()
+  const previewGeometry: HtmlFrameAuthoringBridge['previewGeometry'] = (authorKey, geometry) => {
+    // The host draws the moving selection. A child only needs to repaint its
+    // other hints on release or a real change (including layout and reflow).
+    adapter?.previewGeometry(authorKey, geometry ?? null, locateOnly ? previewMoves : undefined)
+    broadcast('preview', { authorKey, geometry })
+    if (!locateOnly) draw()
+    else if (!geometry) schedule()
+  }
+  const targetAt = (x: number, y: number, intent: 'select' | 'edit', pressed: boolean) => {
+    if (!adapter) return
+    const node = adapter.hit(x, y)?.node
+    const value = node && report(node, true)
+    if (!value) return
+    const offset = node && caretFactory(doc, node, x, y)
+    if (pressed) selectingText = node && offset !== undefined ? { node, handle: value.handle, anchor: offset } : undefined
+    if (offset !== undefined) value.selection = { anchor: offset, focus: offset, ...(intent === 'edit' ? { word: true } : {}) }
+    return value
+  }
   const clicked = (event: Event, point?: { x: number; y: number }, intent: 'select' | 'edit' = event.type === 'dblclick' ? 'edit' : 'select') => {
     const pointer = event as MouseEvent
     if (!adapter || !editMode || !visible || pointer.button !== 0) return
-    const x = point?.x ?? pointer.clientX, y = point?.y ?? pointer.clientY
-    const node = adapter.hit(x, y)?.node
-    const value = node && report(node, true)
+    const value = targetAt(point?.x ?? pointer.clientX, point?.y ?? pointer.clientY, intent, true)
     if (!value) { selected = null; emit('targets', [], 'select'); return }
-    const offset = node && caretFactory(doc, node, x, y)
-    selectingText = node && offset !== undefined ? { node, handle: value.handle, anchor: offset } : undefined
-    if (offset !== undefined) value.selection = { anchor: offset, focus: offset, ...(intent === 'edit' ? { word: true } : {}) }
     selected = value.handle; if (locateOnly) schedule(); else draw()
     emit('targets', [value], intent)
     event.preventDefault(); event.stopImmediatePropagation()
+    if (value.geometry && value.authoring) return value.handle
   }
   // Accessible child documents keep the top preview's author target owner;
   // opaque children report through their existing local adapter and bridge.
@@ -487,8 +504,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     },
     select: (point, event) => {
       const owner = (win as Window & { __cwHtmlPreviewInputOwner?: Parameters<typeof inputFactory>[1] }).__cwHtmlPreviewInputOwner
-      if (owner?.editing()) owner.select(point, event)
-      else clicked(event, point, 'select')
+      return owner?.editing() ? owner.select(point, event) : clicked(event, point, 'select')
     },
     edit: (point, event) => {
       const owner = (win as Window & { __cwHtmlPreviewInputOwner?: Parameters<typeof inputFactory>[1] }).__cwHtmlPreviewInputOwner
@@ -500,12 +516,12 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
       if (owner?.editing()) return owner.contentEditing?.(point, event) ?? false
       return Boolean(editingHandle && nodes.get(editingHandle) === adapter?.hit?.(point.x, point.y)?.node)
     },
-    gesture: (point, event, phase) => {
+    gesture: (point, event, phase, dragHandle) => {
       const owner = (win as Window & { __cwHtmlPreviewInputOwner?: Parameters<typeof inputFactory>[1] }).__cwHtmlPreviewInputOwner
-      if (owner?.editing()) { owner.gesture?.(point, event, phase); return }
+      if (owner?.editing()) { owner.gesture?.(point, event, phase, dragHandle); return }
       if (phase === 'start') {
-        const node = selected ? nodes.get(selected) : undefined, value = node ? report(node) : undefined
-        pointerTarget = value?.geometry && value.authoring ? { handle: value.handle, pointerId: (event as PointerEvent).pointerId ?? 0 } : undefined
+        pointerTarget = dragHandle && dragHandle === selected && nodes.get(dragHandle)?.isConnected
+          ? { handle: dragHandle, pointerId: (event as PointerEvent).pointerId ?? 0 } : undefined
       }
       if (!pointerTarget) return
       emitGesture({ ...pointerTarget, phase, x: point.x, y: point.y,
@@ -709,7 +725,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
   // must never apply it to a local element with the same selector and value.
   let forwarded: ReturnType<typeof createProjection> | undefined
   const sheets = new Map<string, FrameStyleChange>()
-  const forward = (change?: Projection, format?: GeneratedFormat, handle?: string, style?: FrameStyleChange) => {
+  const forward = (change?: Projection, format?: GeneratedFormat, handle?: string, style?: FrameStyleChange, previewKey?: string) => {
     forwarded ??= createProjection(doc, readRecord)
     if (change) forwarded.remember(change, change.before, change.after, true)
     if (format) forwarded.rememberFormat(format)
@@ -721,7 +737,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
       else sheets.set(style.frame, { ...style, expected })
     }
     for (const [frame, state] of children) if (state.ready && through(change?.frame ?? format?.frame ?? style?.frame, state.route))
-      frame.contentWindow?.postMessage({ protocol, type: 'project', change, format, handle, style }, '*')
+      frame.contentWindow?.postMessage({ protocol, type: 'project', change, format, handle, style, previewKey }, '*')
   }
   const mismatch = (handle: string) => {
     if (route) win.parent.postMessage({ protocol, type: 'patch-mismatch', handle }, '*')
@@ -731,7 +747,17 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     const value = event.data
     if (disposed || value?.protocol !== protocol || typeof value.type !== 'string') return
     if (event.source === win.parent && win.parent !== win) {
-      if (value.type === 'hello-request') { win.parent.postMessage({ protocol, type: 'hello', token, deltaState: true }, '*'); return }
+      if (value.type === 'hello-request') { win.parent.postMessage({ protocol, type: 'hello', token, deltaState: true, pickAt: true }, '*'); return }
+      if (value.type === 'pick') {
+        if (!adapter || !editMode || !visible || !route || value.route !== route || value.token !== token
+          || !Number.isSafeInteger(value.pickId) || !Number.isFinite(value.x) || !Number.isFinite(value.y)
+          || (value.intent !== 'select' && value.intent !== 'edit')) return
+        // Resolve an authoring target only. Never dispatch a click or start a drag in the work.
+        const target = targetAt(value.x, value.y, value.intent, false)
+        win.parent.postMessage({ protocol, type: 'targets', event: 'targets', targets: target ? [target] : [],
+          intent: target ? value.intent : 'select', pickId: value.pickId }, '*')
+        return
+      }
       if (value.type === 'state') {
         const changed = route !== value.route || observe !== value.observe
         const changedRecords = Object.hasOwn(value, 'records'), changedSources = Object.hasOwn(value, 'sources')
@@ -759,7 +785,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
         if (visible) schedule()
         if (visible) syncChildren(); else childrenDirty = true
         for (const frame of children.keys()) { const previous = children.get(frame)!; children.set(frame, { ...childState(frame), ready: previous.ready,
-          aliasesSent: previous.aliasesSent, token: previous.token, deltaState: previous.deltaState,
+          aliasesSent: previous.aliasesSent, token: previous.token, deltaState: previous.deltaState, pickAt: previous.pickAt,
           recordsVersion: previous.recordsVersion, sourcesVersion: previous.sourcesVersion }); sendState(frame) }
         return
       }
@@ -768,12 +794,15 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
         const destination = value.change?.frame ?? value.format?.frame ?? value.style?.frame
         if (!route || typeof destination !== 'string') return
         if (destination.startsWith(route + '/')) {
-          forward(value.change, value.format, value.handle, value.style)
+          forward(value.change, value.format, value.handle, value.style, value.previewKey)
           return
         }
         if (value.style) {
           const { frame, expected, css }: FrameStyleChange = value.style
           if (frame !== route || typeof css !== 'string') return
+          // Retire the temporary transform in the same task that applies this
+          // frame's CSS. History and remounted frames never replay the key.
+          if (typeof value.previewKey === 'string') adapter?.previewGeometry(value.previewKey, null)
           const old = doc.getElementById('gl-live-style')
           if (old && !(old instanceof win.HTMLStyleElement)) return mismatch(value.handle)
           const actual = old?.textContent ?? ''
@@ -820,7 +849,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
         if (locateOnly) schedule(); else draw()
         broadcast('select', { handle: value.handle, editable: value.editable, editing: value.editing === true }); return
       }
-      if (value.type === 'preview') { adapter?.previewGeometry(value.authorKey, value.geometry ?? null); draw(); broadcast('preview', { authorKey: value.authorKey, geometry: value.geometry }); return }
+      if (value.type === 'preview') { previewGeometry(value.authorKey, value.geometry); return }
     }
     const frame = allFrames().find(frame => frame.contentWindow === event.source)
     if (!frame) return
@@ -830,6 +859,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
       const state = children.get(frame)!
       if (state.token !== value.token) { state.token = value.token; state.aliasesSent = false; state.deltaState = false; state.recordsVersion = undefined; state.sourcesVersion = undefined }
       state.deltaState = value.deltaState === true
+      state.pickAt = value.pickAt === true
       state.ready = true; sendState(frame)
       for (const change of forwarded?.changes.values() ?? []) if (through(change.frame, state.route))
         frame.contentWindow?.postMessage({ protocol, type: 'project', change }, '*')
@@ -854,6 +884,12 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
       return
     }
     if (value.type === 'targets' && (value.event === 'targets' || value.event === 'edit-targets') && Array.isArray(value.targets)) {
+      if (value.pickId !== undefined) {
+        const state = children.get(frame)
+        if (!pendingPick || pendingPick.frame !== frame || value.pickId !== pickId
+          || !state?.ready || state.token !== pendingPick.token || state.route !== pendingPick.route) return
+      }
+      if (value.event === 'targets') pendingPick = undefined
       const map = frameGeometry.frameMatrix(frame)
       if (!map) return
       const targets = value.targets.slice(0, 64).map((target: HtmlPreviewTargetReport) => {
@@ -904,20 +940,32 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     domFactory: factory,
     setRecords(value) { records = value; recordsVersion++; adapter?.refresh(); for (const frame of children.keys()) sendState(frame); schedule() },
     setSources(value) { sources = value; sourcesVersion++; registerResources(); for (const frame of children.keys()) sendState(frame) },
-    setEditMode(value, local = false) { if (editMode !== value || locateOnly !== local) { confirmed.clear(); confirmationScan = undefined; selectingText = undefined; editingHandle = null; pointerTarget = undefined }
+    setEditMode(value, local = false) { if (editMode !== value || locateOnly !== local) { confirmed.clear(); confirmationScan = undefined; selectingText = undefined; editingHandle = null; pointerTarget = undefined; pendingPick = undefined }
       locateOnly = local
       editMode = value; if (!value) { adapter?.suppressText(); cursor('') }; for (const frame of children.keys()) sendState(frame); schedule(); draw() },
-    setVisibility(value) { setVisible(value); for (const frame of children.keys()) sendState(frame); draw() },
+    setVisibility(value) { if (!value) pendingPick = undefined; setVisible(value); for (const frame of children.keys()) sendState(frame); draw() },
     refresh() { adapter?.refresh(); syncChildren(); for (const frame of children.keys()) sendState(frame); schedule() },
     confirm(handles, scanId) { applyConfirmation(handles, scanId) },
     select(handle, editable, editing = false) {
       selected = nodes.has(handle ?? '') ? handle : null; editingHandle = selected && editable && editing ? selected : null
       adapter?.suppressText(editingHandle ? nodes.get(editingHandle) : undefined); draw(); broadcast('select', { handle, editable, editing })
     },
-    previewGeometry(authorKey, geometry) { adapter?.previewGeometry(authorKey, geometry ?? null); broadcast('preview', { authorKey, geometry }); draw() },
+    previewGeometry,
     isRemoteHandle(handle) { return remoteHandles.has(handle) },
+    pickFrameAt(frame, x, y, intent) {
+      pendingPick = undefined
+      if (!frame || !editMode || !visible || disposed || !frame.contentWindow) return false
+      const state = children.get(frame)
+      if (!state?.ready || !state.pickAt || !state.token || frame.contentDocument?.documentElement) return false
+      const local = frameGeometry.pointInFrame(frame, x, y)
+      if (!local) return false
+      pendingPick = { frame, token: state.token, route: state.route }
+      frame.contentWindow.postMessage({ protocol, type: 'pick', token: state.token, route: state.route,
+        ...local, intent, pickId: ++pickId }, '*')
+      return true
+    },
     projectFormat(format) { forward(undefined, format) },
-    projectStyle(style, handle) { forward(undefined, undefined, handle, style) },
+    projectStyle(style, handle, previewKey) { forward(undefined, undefined, handle, style, previewKey) },
     project(address, expected, next, handle) { forward({ ...address, before: expected, after: next }, undefined, handle) },
     onTargets(listener) { listeners.add(listener); return () => listeners.delete(listener) },
     shadowRoot(host) { return roots.get(host) ?? host.shadowRoot },
@@ -943,7 +991,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     records = stored.records ?? {}; sources = stored.sources ?? {}; registerResources()
   } catch { /* Source validation reports malformed author data separately. */ }
   syncChildren()
-  if (win.parent !== win) win.parent.postMessage({ protocol, type: 'hello', token, deltaState: true }, '*')
+  if (win.parent !== win) win.parent.postMessage({ protocol, type: 'hello', token, deltaState: true, pickAt: true }, '*')
   return api
 }
 

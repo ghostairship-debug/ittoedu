@@ -110,7 +110,7 @@ it('does not enable an unverified route or send OAuth, unsupported voice or refe
   f.service.beginRun('unconfigured', { writable: true })
   expect(await f.service.start('unconfigured', { kind: 'speech', engine: 'remote', prompt: 'Hi' })).toMatchObject({ status: 'not-configured' })
   f.service.beginRun('missing-voice-facts', { writable: true, capabilities: [{ ...capability, speech: undefined }] })
-  expect(f.service.discover('missing-voice-facts').find(entry => entry.engine === 'remote')).toMatchObject({ kind: 'speech', status: 'not-configured', reason: expect.stringContaining('声音角色或格式') })
+  expect((await f.service.discover('missing-voice-facts')).find(entry => entry.engine === 'remote')).toMatchObject({ kind: 'speech', status: 'not-configured', reason: expect.stringContaining('声音角色或格式') })
   expect(await f.service.start('missing-voice-facts', { kind: 'speech', engine: 'remote', prompt: 'Hi' })).toMatchObject({ status: 'not-configured' })
   expect(requests).toBe(0); expect(f.options.credentialResolver).not.toHaveBeenCalled()
 })

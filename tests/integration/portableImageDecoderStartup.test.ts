@@ -18,6 +18,7 @@ beforeAll(async () => {
     export * from './src/main/workbench/providers/ModelCapabilityProbe';
     export * from './src/main/workbench/mediaFiles/imageFileEditing';
     export * from './src/main/workbench/assetSources/OpenImageService';
+    export { ViewObservationService } from './src/main/workbench/observation/ViewObservationService';
     export * from './src/main/workbench/attachments/AttachmentService';
     export * from './src/main/workbench/attachments/attachmentOperationErrors';
     export * from './src/main/workbench/imageDecoder';

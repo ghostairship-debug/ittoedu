@@ -54,7 +54,11 @@ it('the home actions reuse document and import handlers and only reveal files af
   const view = render(start())
   const home = within(screen.getByRole('region', { name: '没有打开的文件' }))
   const files = within(home.getByRole('group', { name: '打开与导入' }))
-  expect(files.getAllByRole('button').map(button => button.textContent)).toEqual(['打开文件', '打开文件夹', '用已有文件新建果铃工程'])
+  const choices = files.getAllByRole('button')
+  expect(choices.map(button => button.getAttribute('aria-label'))).toEqual(['打开文件', '打开文件夹', '用已有文件新建果铃工程'])
+  expect(choices[0]).toHaveTextContent('打开文件直接查看或编辑原件')
+  expect(choices[1]).toHaveTextContent('打开文件夹')
+  expect(choices[2]).toHaveTextContent('用文件新建工程保留原文件')
   expect(home.queryByRole('button', { name: /自然语言创作|旧版 PPT|添加对话资料/ })).toBeNull()
   expect(home.queryByRole('button', { name: '新建 MD 文档' })).toBeNull()
   for (const name of ['工作流画布', '新建 果铃工程', '新建 HTML 网页', '更多格式', '新建 MD 文档', '新建 TXT 文档']) {
@@ -76,6 +80,20 @@ it('the home actions reuse document and import handlers and only reveal files af
   await waitFor(() => expect(revealFiles).toHaveBeenCalledOnce())
   expect(recent.getByRole('button', { name: '当前工作区' })).toHaveAttribute('title', 'D:/资料')
   expect(recent.queryByRole('button', { name: '资料' })).not.toBeInTheDocument()
+})
+
+it('shows the distinguishing workspace folder on same-name home cards and opens the exact selection', () => {
+  const openWorkspace = vi.fn()
+  const recent = ['甲班', '乙班', '丙班'].map(room => 'D:/' + room + '/公开课资料/第三单元/备课归档')
+  const host = { state: { recent }, tabs: { tabs: [] },
+    actions: { openWorkspace, run: (action: () => Promise<void>) => action() } } as unknown as LessonWorkspaceViewProps
+  render(<WorkspaceStart host={host} revealFiles={vi.fn()} />)
+  const cards = within(screen.getByRole('navigation', { name: '继续编辑' }))
+  const choice = cards.getByTitle(recent[1]!)
+  expect(within(choice).getByText('乙班')).toBeVisible()
+  expect(choice).toHaveAccessibleName('打开工作空间 ' + recent[1])
+  fireEvent.click(choice)
+  expect(openWorkspace).toHaveBeenCalledExactlyOnceWith(recent[1], false, expect.any(Function))
 })
 
 it('reveals the imported project from the tab menu only after the native selection succeeds', async () => {
@@ -115,8 +133,11 @@ it('opens only a selected file, preserving the active view and composer draft on
     <textarea ref={surface.composerRef} defaultValue="保留这份草稿"/>
   </WorkbenchSurfaceContext.Provider>)
   const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+  surface.composerRef!.current!.setSelectionRange(2, 4, 'backward')
   click('打开文件')
   await vi.waitFor(() => expect(pickWorkspaceFile).toHaveBeenCalledOnce())
+  await waitFor(() => expect(surface.composerRef?.current).toHaveFocus())
+  expect(surface.composerRef?.current).toMatchObject({ selectionStart: 2, selectionEnd: 4, selectionDirection: 'backward' })
   expect(surface.composerRef?.current).toHaveValue('保留这份草稿')
   expect(host.actions.openFile).not.toHaveBeenCalled()
   expect(showDocument).not.toHaveBeenCalled()

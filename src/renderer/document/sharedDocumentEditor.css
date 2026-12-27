@@ -99,6 +99,8 @@
 .document-block-handle > button:active { cursor: grabbing; }
 .document-block-drop-indicator { position: fixed; z-index: 40; height: 2px; pointer-events: none; background: #2563eb; }
 .shared-document-editor--file > div > .ProseMirror { padding-left: 36px; }
+.shared-document-editor--file .ProseMirror figure:has(> table) { margin-inline: 0; overflow-x: auto; }
+.shared-document-editor--file .ProseMirror pre[data-document-id] { overflow-x: auto; padding-inline-end: 4px; }
 
 /* SelectionQuickBar owns the client-space portal and placement; the host never inherits a text frame's scale. */
 .selection-quick-bar__row:has(> .native-text-toolbar-host) { height: auto; padding: 0; white-space: normal; }

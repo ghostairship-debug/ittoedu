@@ -1,3 +1,10 @@
+/* Keep the page's loading hint behind the iframe inside the isolated page. */
+.glx-live-host > .glx-preparing {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
 .glx-frame-refresh {
   position: absolute;
   inset: auto 8px 8px;

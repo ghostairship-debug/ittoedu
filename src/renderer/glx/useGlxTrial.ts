@@ -9,14 +9,14 @@ import type { GlxTrailStep } from './glxPathCheck'
 type Command = Parameters<typeof resolveGlxNavigation>[3]
 type Props = {
   root: RefObject<HTMLElement | null>; active: boolean; paused?: boolean; revision?: number; project?: ProjectData
-  pageId?: string; stateId?: string; cameraId?: string; onPage(id: string, turn?: PageTurn): void
+  pageId?: string; stateId?: string; cameraId?: string; onPage(id: string, turn?: PageTurn): void; onPause?(): void
   scene(id?: string): void; camera(id?: string): void; report(issue: string): void
   setPreviewRun(run: (value: number) => number): void
 }
 
 /** Author navigation never pushes history. Pausing a run keeps its actual return path. */
 export function useGlxTrial({ root, active, paused, revision, project, pageId, stateId, cameraId,
-  onPage, camera, scene, report, setPreviewRun }: Props) {
+  onPage, onPause, camera, scene, report, setPreviewRun }: Props) {
   const [feedback, setFeedback] = useState('')
   const unmanaged = useMemo(() => {
     if (!paused || !pageId || !project) return false
@@ -63,11 +63,19 @@ export function useGlxTrial({ root, active, paused, revision, project, pageId, s
     if (!active || !project || !pageId || !owner) return
     const navigate = (event: MessageEvent, completed?: Command) => {
       const value = event.data
-      if (!['glx.navigate','glx.office.active','glx.branch','glx.ppt.step','glx.variable'].includes(value?.type)) return
+      if (!['glx.navigate','glx.office.active','glx.branch','glx.ppt.step','glx.variable','glx.trial.escape'].includes(value?.type)) return
       const frames = Array.from(owner.querySelectorAll<HTMLIFrameElement>('.glx-frame')).filter(frame =>
         !frame.closest('[hidden],[inert]') && !frame.dataset.stale)
       const sender = frames.find(frame => frame.contentWindow === event.source)
       if (!sender) return
+      if (value.type === 'glx.trial.escape') {
+        if (sender === document.activeElement && onPause) {
+          // An inert iframe can still hold keyboard focus after the switch.
+          sender.closest<HTMLElement>('.glx-surface-viewport')?.focus({ preventScroll: true })
+          onPause()
+        }
+        return
+      }
       if (value.type === 'glx.variable') return history.variable(event)
       const holder = sender.closest<HTMLElement>('[data-block-id]')
       const block = holder?.dataset.blockId
@@ -148,7 +156,7 @@ export function useGlxTrial({ root, active, paused, revision, project, pageId, s
       finish.current = undefined
       held.current = pausePlacementClicks(owner)
     }
-  }, [active, project, pageId, onPage, stateId, cameraId, history, report, scene, camera, setPreviewRun, root, reset])
+  }, [active, project, pageId, onPage, onPause, stateId, cameraId, history, report, scene, camera, setPreviewRun, root, reset])
   const canVisit = useCallback((id: string) => {
     if (!active || !project || !pageId) return true
     const issue = history.leaving(project, pageId, stateId).blocked(id)

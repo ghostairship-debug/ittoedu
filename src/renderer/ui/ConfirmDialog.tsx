@@ -24,13 +24,25 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  const dialogRef = useRef<HTMLElement>(null)
   const cancelRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
-    if (!open) return
+    const dialog = dialogRef.current
+    if (!open || !dialog) return
     cancelRef.current?.focus()
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onCancel()
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+      if (event.key === 'Escape') { event.preventDefault(); onCancel(); return }
+      if (event.key !== 'Tab') return
+      // Include the selectable details field in the PPT conversion review.
+      const controls = dialog.querySelectorAll<HTMLElement>('button:enabled, textarea:enabled, input:enabled, select:enabled, a[href]')
+      const first = controls[0], last = controls[controls.length - 1]
+      if (!dialog.contains(document.activeElement) || document.activeElement === (event.shiftKey ? first : last)) {
+        event.preventDefault()
+        const next = event.shiftKey ? last : first
+        next?.focus()
+      }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -41,6 +53,7 @@ export function ConfirmDialog({
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={onCancel}>
       <section
+        ref={dialogRef}
         className={details ? 'modal modal--with-details' : 'modal'}
         role="alertdialog"
         aria-modal="true"

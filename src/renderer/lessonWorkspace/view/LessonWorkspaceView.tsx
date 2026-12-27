@@ -1,7 +1,9 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { LoaderCircle } from 'lucide-react'
 import type { LessonWorkspaceViewProps } from './lessonWorkspaceViewTypes'
 import { useWorkbenchLayoutPrefs } from './useWorkbenchLayoutPrefs'
 import { WorkspaceChrome } from './WorkspaceChrome'
+import { selectWorkspaceTab } from './WorkspaceDocumentTabs'
 import { WorkspaceResources } from './WorkspaceResources'
 import type { WorkspaceMediaSource } from '../workspaceMediaSourceContext'
 import { WorkspaceContentHost } from './WorkspaceContentHost'
@@ -19,10 +21,29 @@ import { DismissibleError } from '../../ui/DismissibleError'
 import type { StudioSection } from '../../workbench/studio/WorkflowStudio'
 export type { LessonWorkspaceViewProps } from './lessonWorkspaceViewTypes'
 
-export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
+function OpeningFile({ file, background }: {
+  file: NonNullable<LessonWorkspaceViewProps['state']['openingFile']>
+  background(): void
+}) {
+  const [visible, setVisible] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setVisible(true), 300)
+    return () => clearTimeout(timer)
+  }, [])
+  if (!visible) return null
+  return <div className="workspace-opening-file">
+    <LoaderCircle size={17} aria-hidden="true" />
+    <div role="status" title={file.path}>正在打开 <bdi>{file.name}</bdi></div>
+    <button type="button" onMouseDown={event => event.preventDefault()} onClick={background}
+      title="打开后只添加标签，留在当前界面">后台打开</button>
+  </div>
+}
+
+export function LessonWorkspaceView(props: LessonWorkspaceViewProps & { revealActiveTab?: RefObject<(() => void) | null> }) {
   const { state, tabs, actions } = props
   const studioReference = useRef<(() => string) | null>(null)
   const search = useRef<(() => void) | null>(null)
+  const recentProjectsRef = useRef<(() => void) | null>(null)
   const fileSearch = useRef<((query?: string) => void) | null>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
   const studioEdit = useRef<((instruction: string) => void) | null>(null)
@@ -56,12 +77,20 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
     layout.setContentClosed(false)
     actions.setMobilePane('workbench')
   }
+  useImperativeHandle(props.revealActiveTab, () => () => selectWorkspaceTab(null, showDocument))
   const showChat = () => {
+    actions.backgroundOpen()
+    const previous = document.activeElement
     layout.dismissDrawer()
     layout.setContentClosed(true)
     actions.setMobilePane('chat')
+    requestAnimationFrame(() => {
+      if (document.activeElement !== previous && document.activeElement !== document.body) return
+      composerRef.current?.focus()
+    })
   }
   const openStudio = (next: StudioSection) => {
+    actions.backgroundOpen()
     layout.dismissDrawer()
     setStudioTabs(current => current.includes(next) ? current : [...current, next])
     setSection(next)
@@ -110,7 +139,7 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
       if (!await editor.session.drain()) throw new Error('请先处理当前工程中正在编辑的内容。')
       if (navigation === tabs.captureNavigationIdentity()) editor.openGlxOffline()
     }) } : undefined,
-    composerRef, fileSearch, openSearch: () => search.current?.(),
+    composerRef, fileSearch, recentProjectsRef, openSearch: () => search.current?.(),
     mode, hasDocument, section, studioTabs, studioReference, studioEdit, clipEdit, canvasReference, timeline, setTimeline, studioHost, mountStudio, openStudio, closeStudio, showChat, showDocument,
     studioTitle, setStudioTitle, studioMenuHost, mountStudioMenu, inspectorHost, storyboardInspectorHost, boardInspectorHost,
     inspectorVisible,
@@ -144,6 +173,7 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
     <WorkbenchSessionPortalProvider><WorkbenchSurfaceContext.Provider value={surface}>
     <div className="lesson-workspace-shell" data-execution={true} data-surface={mode}>
       <WorkspaceChrome props={props} layout={layout} searchRef={search} />
+      {state.openingFile && <OpeningFile key={state.openingFile.path} file={state.openingFile} background={actions.backgroundOpen} />}
       <DismissibleError className="lesson-workspace-error" message={state.error} onDismiss={actions.dismissError} />
       {state.importingCourse && <div role="status" className="lesson-workspace-import-status">正在导入原件… <button type="button" onClick={actions.cancelImportGlx}>取消导入</button></div>}
       <WorkspaceGrid layout={layout} mobilePane={state.mobilePane} selectPane={actions.setMobilePane}

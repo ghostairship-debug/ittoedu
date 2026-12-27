@@ -44,6 +44,27 @@ it('arbitrates the first pointer event before authored handlers, then releases n
   } finally { release() }
 })
 
+it('passes a draggable hit only to the same press, even across cancellation and text selection', () => {
+  const select = vi.fn().mockReturnValueOnce('title').mockReturnValueOnce(undefined).mockReturnValueOnce('caption')
+  const gesture = vi.fn(), extend = vi.fn()
+  let text = false
+  const release = installAuthoringInputArbitration(document, {
+    editing: () => true, contentEditing: () => text, select, gesture, extend,
+  })
+  const fire = (type: string) => document.body.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0 }))
+  try {
+    fire('pointerdown'); fire('pointermove'); fire('pointercancel')
+    fire('pointerdown'); fire('pointerup')
+    text = true
+    fire('pointerdown'); fire('pointerup')
+    expect(gesture.mock.calls.map(([, event, phase, handle]) => [event.type, phase, handle])).toEqual([
+      ['pointerdown', 'start', 'title'], ['pointermove', 'update', undefined], ['pointercancel', 'cancel', undefined],
+      ['pointerdown', 'start', undefined], ['pointerup', 'end', undefined],
+    ])
+    expect(extend).toHaveBeenCalledTimes(1)
+  } finally { release() }
+})
+
 it('keeps one discovery IPC in flight and retains the latest scan without losing its chunks', async () => {
   const iframe = document.createElement('iframe'); document.body.append(iframe)
   const original = window.desktopAPI
@@ -142,6 +163,42 @@ it('offers a live program writer before display fallback and refreshes a linked 
     expect(onPatchMismatch).toHaveBeenCalledOnce()
     expect(onApplied).not.toHaveBeenCalled()
     expect(post).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'html-preview.patch' }), '*')
+  } finally { controller.dispose() }
+})
+
+it.each(['applied', 'rejected', 'page-change'])('hands the child preview to its own CSS receipt (%s)', async action => {
+  const iframe = document.createElement('iframe'); document.body.append(iframe)
+  const post = vi.spyOn(iframe.contentWindow!, 'postMessage').mockImplementation(() => {})
+  const onApplied = vi.fn(), onEditing = vi.fn()
+  const controller = new HtmlPreviewController(iframe, { leaseId: 'lease', loadId: 'load', documentId: 'doc', epoch: 'epoch',
+    revision: 1, bindingVersion: 1, url: 'https://preview.invalid/' }, {
+    onTarget: vi.fn(), onReady: vi.fn(), onEditModeReady: vi.fn(), onPage: vi.fn(), onEditing,
+    onApplied, onEditSettled: vi.fn(), onPatchMismatch: vi.fn(),
+  })
+  const liveStyle = { frame: 'slide', expected: '', css: 'p{translate:12px}' }
+  const target = { report: { scriptCreated: true, handle: 'caption', rawText: 'Text', live: {}, authoring: { authorKey: 'caption-key' } },
+    resolved: { status: 'editable', locator: { revision: 1, liveText: 'source', authoring: { record: { scope: { 'html:frame': 'slide' } } } } } }
+  let release!: () => void
+  const receipt = new Promise<void>(resolve => { release = resolve })
+  vi.stubGlobal('desktopAPI', { workspaceFiles: async () => {
+    await receipt
+    return action === 'rejected' ? { status: 'rejected', reason: 'conflict' } :
+      { status: 'applied', revision: 2, patch: { handle: 'caption', kind: 'text', value: 'Text', liveStyle } }
+  } })
+  try {
+    const operation = controller.editGeometry({ translateX: 12 }, target as unknown as Parameters<typeof controller.editGeometry>[1])
+    if (action === 'applied') controller.updateCommitted({
+      documentId: 'doc', epoch: 'epoch', revision: 2, undoHead: { operationId: onEditing.mock.calls[0]![0] },
+      binding: { kind: 'file', bindingVersion: 1 }, model: { kind: 'text', source: '' },
+    } as unknown as Parameters<typeof controller.updateCommitted>[0])
+    const resets = () => post.mock.calls.filter(([message]) => message.type === 'html-preview.authoring-preview' && message.geometry === null)
+    expect(resets()).toHaveLength(0)
+    if (action === 'page-change') controller.clearSelection()
+    release(); await operation
+    expect(resets()).toHaveLength(action === 'applied' ? 0 : 1)
+    const patch = post.mock.calls.find(([message]) => message.type === 'html-preview.patch')?.[0]
+    expect(patch?.previewKey).toBe(action === 'applied' ? 'caption-key' : undefined)
+    if (action !== 'rejected') expect(onApplied.mock.calls[0]![1]).not.toHaveProperty('previewKey')
   } finally { controller.dispose() }
 })
 

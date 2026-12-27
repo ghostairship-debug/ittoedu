@@ -49,6 +49,26 @@ it('anchors to the original down when a later drag point arrives before the inli
     else Reflect.deleteProperty(document, 'caretPositionFromPoint')
   }
 })
+it('keeps inline history while a formatting field has focus and releases it when the page changes', async () => {
+  const history = vi.fn(), commit = vi.fn()
+  const view = (page: string) => <>
+    <CanvasPlainTextEditor key={page} presentation="inline" bounds={bounds} label="Text" value={page}
+      onInlineHistoryChange={history} onCommit={commit} onCancel={vi.fn()} />
+    <div className="selection-quick-bar"><input aria-label="Line height" /></div>
+  </>
+  const ui = render(view('first'))
+  const initial = history.mock.lastCall?.[0]
+  expect(initial).toMatchObject({ undo: false, redo: false })
+  ui.getByLabelText('Line height').focus()
+  await Promise.resolve()
+  expect(commit).not.toHaveBeenCalled()
+  expect(history.mock.lastCall?.[0]).toBe(initial)
+  ui.rerender(view('next'))
+  expect(history.mock.calls.at(-2)?.[0]).toBeNull()
+  expect(history.mock.lastCall?.[0]).toMatchObject({ undo: false, redo: false })
+  ui.unmount()
+  expect(history.mock.lastCall?.[0]).toBeNull()
+})
 it('keeps IME draft input local and does not finish on Escape during composition', () => {
   const draft = vi.fn(), commit = vi.fn()
   const ui = render(<CanvasPlainTextEditor presentation="inline" bounds={bounds} label="标题" value="原文" onDraftChange={draft} onCommit={commit} onCancel={vi.fn()} />)

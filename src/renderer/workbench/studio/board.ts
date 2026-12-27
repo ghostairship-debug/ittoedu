@@ -61,6 +61,15 @@ export function researchPlan(entries: string[], brief = ''): Board {
     { ...makeNode('worker', '完整阅读上游结果，若交接摘要被截断，用 file.read 读取所附任务文件并按 nextCursor 续读。用 web.open 核实关键来源，按主题比较证据和分歧。列出可追溯的原始链接、发布日期及尚未核实的判断。', inputs.map(node => node.id), '核对与汇总'), singlePass: undefined }] })
 }
 
+/** Use canvas order before filtering the inputs of any one node. Names can be blank or shared by copies. */
+export function studioNodeLabels(nodes: readonly StudioNode[]) {
+  return new Map(nodes.map((node, index) => {
+    const number = String(index + 1).padStart(2, '0')
+    const label = node.label.trim() || '未命名节点'
+    return [node.id, { number, label, title: `${number} · ${label}` }]
+  }))
+}
+
 export function blankBoard(): Board {
   return makeBoard({ name: '新工作流', brief: '', nodes: [] })
 }

@@ -9,6 +9,7 @@ import { DELIVERY_GUIDANCE, hasOfficeOriginal, offerRevisionDelivery, prepareOrd
 import { boundedModelValue, modelJsonBytes } from '../../../core/tools/modelDeliveryBudget'
 import { htmlAuthorRead, htmlAuthorReadForEditing } from '../../../core/tools/htmlAuthorRead'
 import type { PageSource } from '../../../shared/html/pageSources'
+import { htmlDraftSubtitle, htmlPageTitle } from '../../../shared/html/htmlReplyCandidates'
 import { programRecordExcerpts } from '../../../shared/html/programDataContext'
 import { authorSourceAfterEdits, matchesOpenedDiskVersion, pendingRewriteSource } from './AgentFileText'
 import { applyTextPatches, matchTextPatches } from './textPatchMatch'
@@ -44,7 +45,7 @@ import { effectiveModelProtocol } from '../../../shared/workbench/modelRouting'
 import { captureMainTiming, ExecutionEventStore, type ExecutionTimingMark, type ExecutionTimingStage } from './ExecutionEventStore'
 import { conflictsWithUnresolvedEffects, type UnresolvedEffect } from './executionEffectScope'
 import { committed, delegationJobProducer, fileCreated, fileOpened, persistedToolWork, executionCompletionIssues, executionExitDecision, executionFinalReply, textDeliveryBody, runningExecutionJobs, unresolvedToolFailures, runEndSummary, serviceToolOutcome, toolFailed,
-  currentSourceDiagnostics, verifiableContentDiagnostics, savedSelection, trustedRunDocumentIds, writtenCompanion, workflowHandoffGoals, type SettledExecutionTool, type SettledExecutionRun } from './executionOutcome'
+  currentSourceDiagnostics, verifiableContentDiagnostics, rejectedExport, rejectedSaveAs, savedSelection, trustedRunDocumentIds, writtenCompanion, workflowHandoffGoals, type SettledExecutionTool, type SettledExecutionRun } from './executionOutcome'
 export { trustedRunDocumentIds } from './executionOutcome'
 import { applicationEventFacts, committedFact, contentApplyFact, currentSave, knownApplication, reconciledToolResult, saveFact } from './executionToolFacts'
 import { ExecutionRunStore } from './ExecutionRunStore'
@@ -2516,8 +2517,9 @@ export class ExecutionEngine {
       continuationDocumentIds: currentIds,
       currentDocuments: Object.fromEntries(snapshots.map(snapshot => [snapshot.documentId,
         { epoch: snapshot.epoch, revision: snapshot.revision, dirty: snapshot.dirty,
-          ...(snapshot.binding.kind === 'file' && isHtmlDocument(snapshot)
-            ? { htmlPath: snapshot.binding.path, fileVersion: 'sha256:' + snapshot.binding.version } : {}) }])) }
+          ...(snapshot.binding.kind !== 'file' ? {} : isHtmlDocument(snapshot)
+            ? { htmlPath: snapshot.binding.path, fileVersion: 'sha256:' + snapshot.binding.version }
+            : { filePath: snapshot.binding.path }) }])) }
   }
 
   private async publishEnd(record: ExecutionRunRecord): Promise<void> {
@@ -2543,12 +2545,15 @@ export class ExecutionEngine {
   private async publishCommit(record: ExecutionRunRecord, tool: ExecutionToolRecord): Promise<void> {
     const result = committedFact(tool.call.name, tool.result)
     if (!result) return
-    if (result.status === 'applied' && (tool.call.name === 'file.create'
-      || tool.call.name === 'file.write' && sourceDraft.safeParse(tool.call.input).success)) {
+    const draft = result.status === 'applied' && (tool.call.name === 'file.create' || tool.call.name === 'file.write')
+      ? sourceDraft.safeParse(tool.call.input).data : undefined
+    if (result.status === 'applied' && (tool.call.name === 'file.create' || draft)) {
       const itemId = HTML_DRAFT_COMMIT_ITEM_ID + ':' + tool.callId
       const data = tool.result?.kind === 'read' ? tool.result.data as { name?: string; missing?: string[]; pageReceipt?: string } : undefined
       const name = data?.name
+      const title = draft?.kind === 'html' && htmlDraftSubtitle(safeDetailString(htmlPageTitle(draft.content)))
       await this.event(record, itemId, 'document.commit', { operationId: result.operationId, documentId: result.documentId,
+        ...(title ? { targetLabel: title } : {}),
         revision: result.revision, status: 'applied', applicationStatus: 'applied', documentName: name,
         label: name && /\.html?$/i.test(name) ? '网页草稿已创建' : '草稿已创建',
         text: ['可继续编辑，尚未保存。', data?.pageReceipt, data?.missing?.length ? '缺少资源：' + data.missing.join('、') : ''].filter(Boolean).join(' '),
@@ -2695,6 +2700,7 @@ export class ExecutionEngine {
       for (const document of frozen.documents) document.writable = []
     }
     let verifiedLineage: ExecutionRunRecord[] | undefined
+    const selectionAdjustments: ModelChatMessage[] = []
     let acknowledgedTaskStatus: 'completed' | 'partial' | undefined
     let continuationReads: string[] = []
     let continuedDocumentIds = new Map<string, string>()
@@ -2798,7 +2804,13 @@ export class ExecutionEngine {
           && !previous.steering?.some(value => value.messageIndex === undefined)
           && executionCompletionIssues(settled).length === 0) acknowledgedTaskStatus = 'completed'
         const taskLineage = lineage.filter(run => ownRuns.has(run.runId))
-        const latestAdjustment = taskLineage.flatMap((run, runIndex) => (run.steering ?? []).map(value => ({ run, runIndex, value }))).at(-1)
+        const adjustments = taskLineage.flatMap((run, runIndex) => (run.steering ?? []).map(value => ({ run, runIndex, value })))
+        const latestAdjustment = adjustments.at(-1)
+        // The selection prompt uses the current target instead of general continuation facts.
+        // Preserve accepted user corrections even if the preceding request failed before dispatch.
+        if (frozen.contentOutput) for (const { value } of adjustments) {
+          if (!value.senderRunId) selectionAdjustments.push({ role: 'user', content: value.text })
+        }
         // A finish from before the latest accepted instruction cannot acknowledge that instruction.
         const coversAdjustment = (tool: SettledExecutionTool & { sourceRunId?: string }) => {
           if (!latestAdjustment) return true
@@ -2933,6 +2945,7 @@ export class ExecutionEngine {
         ...(projectOfficeCard && { projectOfficeCard }),
         ...(ordinaryProgram && frozen.permission !== 'read-only' && { coeditProgram: true }),
         speechSelection: structuredClone(frozen.speechSelection),
+        ...(frozen.toolSelections && { toolSelections: frozen.toolSelections }),
         ...(options?.delegatedBy ? { delegatedBy: structuredClone(options.delegatedBy) } : {}),
         ...(options?.documentGrant ? { delegatedDocument: structuredClone(options.documentGrant) } : {}),
         ...(options?.frozenReview ? { frozenReview: structuredClone(options.frozenReview) } : {}),
@@ -3322,6 +3335,8 @@ export class ExecutionEngine {
         ...(compiled ? { initialPayload: compiled.manifest, initialUserMessageIndex: compiled.manifest.userMessageIndex } : {}), ...(continuation ? { continuedFrom: continuation.runId } : {}),
         ...(continuation?.sameTask ? { taskContinuedFrom: continuation.runId } : {}),
         ...(hostContinuationImages.length ? { hostContinuationImages } : {}) }
+      // Keep the original submission intact and the corrections after it, also on payload recompilation.
+      if (contentOutput && selectionAdjustments.length) record.messages.push(...selectionAdjustments)
       if (record.workingNote?.experienceFlows && verifiedLineage) record.workingNote.experienceFlows = rebindExperienceFlowDecisions(
         record.workingNote.experienceFlows, continuationDocumentIds([...verifiedLineage, record], this.options.registry.list()))
       if (inheritedWorkflow) {
@@ -3608,6 +3623,21 @@ export class ExecutionEngine {
   }
   private abortPreviews(active: ActiveRun, reason: string) {
     for (const call of active.streams.values()) if (call.editing) this.options.edits?.abort(call.callId, reason)
+  }
+  private async clearStreams(active: ActiveRun) {
+    for (const stream of active.streams.values()) {
+      if (!stream.progressCount) continue
+      const tool = active.record.tools.findLast(tool => tool.callId === stream.callId)
+      if (tool) {
+        // A stopped serial batch can leave later calls queued. Only pending proves no dispatch.
+        if (active.stopped && tool.state === 'pending') await this.event(active.record, tool.callId, 'tool', {
+          toolName: tool.call.name, label: timelineToolLabel(tool.call.name), status: 'not-started', text: '任务已停止，此项操作未执行。' })
+        continue
+      }
+      await this.event(active.record, stream.callId, 'tool', { toolName: stream.name,
+        phase: 'generating', status: 'interrupted', text: '准备操作时中断，此次操作未执行。' })
+    }
+    active.streams.clear()
   }
   private preserveArgumentDrafts(active: ActiveRun, request: ExecutionRunRecord['requests'][number] | undefined) {
     if (!request || request.kind || request.state === 'completed' || request.argumentDrafts) return
@@ -5103,6 +5133,7 @@ export class ExecutionEngine {
       await this.event(record, 'run-state', 'run.state', { status: 'running', phase: 'tool', requestId: tool.requestId, label: timelineToolLabel(tool.call.name) })
       await this.event(record, tool.callId, 'tool', { toolName: tool.call.name, label: timelineToolLabel(tool.call.name), status: 'running' }, 'append')
     }
+    let stoppedAtApproval = false
     if (tool.state !== 'returned') {
       const known = precomputed ?? (tool.call.name === 'artifact.save' && this.options.artifacts
         ? await this.options.artifacts.lookup(this.options.gateway.operationIdentity(record.runId, tool.callId))
@@ -5191,7 +5222,10 @@ export class ExecutionEngine {
           message: imageRequest(tool.call) ? '你拒绝了这次图片请求，未发送。'
             : python ? '你拒绝了本次本机 Python 运行，未执行。' : local ? '你拒绝了这次本地命令，未执行。'
             : browserWrite ? '你拒绝了这次浏览器操作，未执行。' : '你拒绝了这次修改，文件没有改变' }
-        else if (decision === 'stopped' || active.stopped) tool.result = { kind: 'error', code: 'run-stopped', message: '运行已停止' }
+        else if (decision === 'stopped' || active.stopped) {
+          stoppedAtApproval = decision === 'stopped'
+          tool.result = { kind: 'error', code: 'run-stopped', message: '运行已停止' }
+        }
         else if (browserApprovalError) tool.result = { kind: 'error', code: 'browser-approval-failed', message: browserApprovalError }
         else {
           if ((decision === 'allow' || decision === 'allow-all') && (reason || active.approveAll)) {
@@ -5465,14 +5499,19 @@ export class ExecutionEngine {
                 assertActive: assertDispatchActive },
               name, page && draft ? { ...draft, content: copy?.source ?? page.source } : input,
                 this.options.gateway.operationIdentity(record.runId, tool.callId))
-              if (outcome.opened) {
-                const openedPath = (outcome.data as { path?: unknown }).path
-                const known = active.workspaceInput && (name === 'file.open' || name === 'file.read') && typeof openedPath === 'string'
-                  ? rewriteBasis(active, tool.requestId, openedPath) : undefined
-                const opened = await this.options.gateway.completeOpenedDocument(record.runId, outcome.opened,
-                  { selection: 'select', sourcePreviewChars: delivery?.inlined ? 0 : SELECTION_PREVIEW_CHARS,
-                    authoredDiskVersion: typeof known === 'object' && 'authored' in known && known.authored ? known.diskVersion : undefined,
-                    htmlPreview: active.workspaceInput && name === 'file.open' ? htmlOpenPreview : undefined })
+              const data = outcome.data as { saved?: boolean; path?: string; status?: string }
+              const openedPath = data?.path
+              const known = outcome.opened && active.workspaceInput && (name === 'file.open' || name === 'file.read') && typeof openedPath === 'string'
+                ? rewriteBasis(active, tool.requestId, openedPath) : undefined
+              const opened = outcome.opened && await this.options.gateway.completeOpenedDocument(record.runId, outcome.opened,
+                { selection: 'select', sourcePreviewChars: delivery?.inlined ? 0 : SELECTION_PREVIEW_CHARS,
+                  authoredDiskVersion: typeof known === 'object' && 'authored' in known && known.authored ? known.diskVersion : undefined,
+                  htmlPreview: active.workspaceInput && name === 'file.open' ? htmlOpenPreview : undefined }).catch(error => {
+                // Stop revokes new targets, but a confirmed file write already took effect.
+                if (active.stopped && data?.saved === true) return undefined
+                throw error
+              })
+              if (outcome.opened && opened) {
                 if (typeof openedPath === 'string' && !active.boundPaths.includes(openedPath)) active.boundPaths.push(openedPath)
                 active.documentNames.set(outcome.opened.documentId, baseName(outcome.opened.name))
                 const continuedImages = active.priorImages.length
@@ -5501,9 +5540,9 @@ export class ExecutionEngine {
                   if (!active.boundPaths.includes(path)) active.boundPaths.push(path)
                   this.extendWorkspaceTools(active, false, writable ? 'write' : 'read')
                 }
-                tool.result = { kind: 'read', data: outcome.data }
+                tool.result = { kind: 'read', data: outcome.opened
+                  ? { ...data, openError: '文件已保存，任务已停止，未取得新的编辑目标。' } : outcome.data }
               }
-              const data = outcome.data as { saved?: boolean; path?: string; status?: string }
               if (data?.saved || data?.status === 'applied' || data?.status === 'unchanged') delivery?.committed()
               const source = outcome.savedHtml ?? delivery?.source
               if (data?.saved && data.path && /\.html?$/i.test(data.path) && source !== undefined) {
@@ -5511,7 +5550,8 @@ export class ExecutionEngine {
                   !!create && !create.from)
               }
               if (tool.result && filePreflight?.paths.length && ['file.create', 'file.write', 'file.patch'].includes(tool.call.name))
-                await this.options.changeReview?.completeFileMutation({ runId: record.runId, callId: tool.callId, result: tool.result })
+                await this.options.changeReview?.completeFileMutation({ runId: record.runId, callId: tool.callId, result: tool.result,
+                  preview: outcome.reviewPreview })
             } else {
               if (route) throw new Error('当前连接缺少所需的工作空间或工具服务。')
               const officeMutation = !officeCard && !projectOffice && isOfficeContentTool(tool.call.name) && tool.call.name !== 'office.inspect'
@@ -5699,12 +5739,25 @@ export class ExecutionEngine {
         await this.registerHtmlSave(active, tool, current)
     }
     const formalExport = exportFact(tool.call.name, tool.result)
+    const exportRefusal = rejectedExport(tool)
     // The journal retains the host child identity; the UI consumes the normal
     // Save/Export presentation and its existing saved-file action.
     const visibleToolName = tool.call.name === 'task.delivery'
-      ? formalSave ? 'file.save' : formalExport ? 'document.export' : tool.call.name : tool.call.name
-    const saved = !!formalSave || !!savedFilePath(tool)
-    await this.event(record, tool.callId, 'tool', { toolName: visibleToolName, label: timelineToolLabel(visibleToolName), status: serviceOutcome?.status
+      ? formalSave ? 'file.save' : formalExport || exportRefusal ? 'document.export' : tool.call.name : tool.call.name
+    const savedPath = savedFilePath(tool)
+    const saved = !!formalSave || !!savedPath
+    // Only a display label for the receipt. Opening still resolves the original tool result.
+    const root = record.input.workspaceRoot
+    const exportPath = currentExport(formalExport) ? formalExport?.path : undefined
+    const displayPath = savedPath ?? exportPath
+    const targetLabel = displayPath && root && isInsideRoot(root, displayPath)
+      ? safeDetailString(path.relative(root, displayPath).replace(/\\/g, '/'))
+      : exportPath ? safeDetailString(baseName(exportPath)) : undefined
+    const refused = exportRefusal?.destination ?? rejectedSaveAs(tool)?.destination
+    const label = refused ? (exportRefusal ? '导出 ' : '另存为 ') + safeDetailString(root && isInsideRoot(root, refused)
+      ? path.relative(root, refused).replace(/\\/g, '/') : refused) : timelineToolLabel(visibleToolName)
+    await this.event(record, tool.callId, 'tool', { toolName: visibleToolName, label,
+      status: stoppedAtApproval ? 'not-started' : serviceOutcome?.status
       ?? (tool.result?.kind === 'document-operation' ? 'returned' : imageReady ? 'ready' : success ? 'completed' : 'failed'),
       text: safeDetailString(publicResult?.kind === 'error' ? publicResult.message : serviceOutcome?.message
         ?? (imageReady ? knownApplication(tool.call.name, tool.result) ? '图片已生成并正式应用到文档' : '图片已生成，尚未应用到文档'
@@ -5715,9 +5768,11 @@ export class ExecutionEngine {
         && typeof (tool.result.data as { documentId?: unknown })?.documentId === 'string'
         ? { documentId: (tool.result.data as { documentId: string }).documentId, documentName: baseName(fileReceipt.path) } : {}),
       ...delegationPublicationFact(tool.call.name, tool.result),
+      ...(targetLabel ? { targetLabel } : {}),
       ...(saved ? { saveStatus: formalSave && !currentSave(formalSave) && !savedSelection(tool) ? 'failed' : 'saved', ...(formalSave ? { documentId: formalSave.documentId, revision: formalSave.savedRevision } : {}), ...(typeof fileReceipt?.path === 'string'
         ? { documentName: fileReceipt.path.replace(/\\/g, '/').split('/').at(-1) } : {}) } : {}),
-      ...(publicResult?.kind === 'error' ? { error: safeDetailString(publicResult.message) } : serviceOutcome ? { error: safeDetailString(serviceOutcome.message) } : {}),
+      ...(!stoppedAtApproval && publicResult?.kind === 'error' ? { error: safeDetailString(publicResult.message) }
+        : serviceOutcome && ['failed', 'unknown', 'stopped'].includes(serviceOutcome.status) ? { error: safeDetailString(serviceOutcome.message) } : {}),
       ...(visibleToolName === 'compute.run' && serviceOutcome?.status === 'pending' ? { label: '计算任务已提交', error: undefined } : {}),
       ...(jobRead(tool.call) === 'wait' && serviceOutcome?.status === 'failed' ? failedComputeDisplay(publicResult, serviceOutcome.message) : {}),
       ...applicationEventFacts(tool.call.name, tool.result) })
@@ -5996,40 +6051,49 @@ export class ExecutionEngine {
     match: { from: number; to: number; text: string }, original: string, index: number) {
     const { record } = active, { runId } = record, { gateway } = this.options
     const range = { kind: 'markdown-range' as const, from: match.from, to: match.to }
-    let target = await gateway.issueTarget(runId, basis.documentId, range, { observed: basis })
+    const literal = await gateway.issueTarget(runId, basis.documentId, range, { observed: basis })
+    let target = literal
     const text = match.text
+    // Repeating an insertion can match the old literal inside its replacement.
+    // Locate the complete acknowledged span first, even when that literal was
+    // hand-edited. A batch may have submitted only its still-missing members.
+    if (text.length > original.length && text.includes(original)) {
+      let current: Awaited<ReturnType<typeof gateway.prepareQuestionDraft>> | undefined
+      for (let n = record.tools.length - 1; n >= 0 && target === literal; n--) {
+        const previous = record.tools[n]!, receipt = previous.result
+        if (previous.call.name !== 'file.patch' || receipt?.kind !== 'document-operation'
+          || receipt.result.status !== 'applied' || receipt.result.documentId !== basis.documentId) continue
+        const patch = previous.call.input as { edits?: { oldText: string; newText: string }[]; oldText?: string; newText?: string }
+        const edits = patch.edits ?? [patch]
+        if (edits.length !== receipt.affected.length) continue
+        for (const [i, edit] of edits.entries()) {
+          const handle = receipt.affected[i]
+          if (!handle || edit.newText !== text) continue
+          current ??= await gateway.prepareQuestionDraft(runId, literal)
+          const prior = await gateway.prepareQuestionDraft(runId, handle).catch(() => undefined)
+          if (prior?.revision !== current.revision || prior.target.kind !== 'markdown-range' || current.target.kind !== 'markdown-range'
+            || prior.target.from > current.target.from || prior.target.to < current.target.to) continue
+          // Accepting a suggestion records the actual hand-edited oldText.
+          // Only expanding a new conflict needs the original literal to agree.
+          if (prior.content === text) return { kept: text, alreadyPresent: true }
+          if (edit.oldText !== original) continue
+          target = handle
+          break
+        }
+      }
+    }
     for (let attempt = 1; ; attempt++) {
       try {
         const resolved = await gateway.resolveEditTarget(runId, target)
         if (resolved.target.kind !== 'markdown-range' || resolved.model.kind !== 'text') throw new Error('请重新读取当前网页')
         const { from, to } = resolved.target
-        // A prefix or suffix insertion can leave the old literal inside
-        // its replacement. Only the acknowledged span identifies a repeat.
-        if (text.length > original.length && text.includes(original)) {
-          const previous = record.tools.findLast(item => {
-            const receipt = item.result?.kind === 'document-operation' && item.result.result
-            return receipt && receipt.status === 'applied' && receipt.documentId === resolved.documentId
-              && receipt.revision === resolved.revision && item.call.name === 'file.patch'
-          })
-          if (previous?.result?.kind === 'document-operation') {
-            const patch = previous.call.input as { edits?: { newText: string }[]; newText?: string }
-            for (const [i, edit] of (patch.edits ?? [patch]).entries()) {
-              if (edit.newText !== text) continue
-              const handle = previous.result.affected[i]
-              const prior = handle && await gateway.resolveEditTarget(runId, handle).catch(() => undefined)
-              if (prior && prior.revision === resolved.revision && prior.target.kind === 'markdown-range'
-                && prior.target.from <= from && prior.target.to >= to
-                && resolved.model.source.slice(prior.target.from, prior.target.to) === text)
-                return { kept: text, alreadyPresent: true }
-            }
-          }
-        }
-        return { text, range: { from, to }, current: resolved.model.source.slice(from, to),
-          version: sourceDocumentVersion(resolved) }
+        const current = resolved.model.source.slice(from, to)
+        if (target !== literal && current === text) return { kept: text, alreadyPresent: true }
+        return { text, range: { from, to }, current, version: sourceDocumentVersion(resolved) }
       } catch (error) {
         if (!(error instanceof ToolError) || error.code !== 'target-conflict') throw error
         const draft = await gateway.prepareQuestionDraft(runId, target).catch(() => undefined)
-        if (!draft || !draft.content || draft.content === original) throw error
+        if (!draft || !draft.content || draft.content === original && target === literal) throw error
         if (draft.content === text) return { kept: draft.content, alreadyPresent: true }
         const choice = await this.compareText(active, tool.requestId, `${tool.callId}:compare-text-${index}-${attempt}`, original, draft.content, text)
         if (!choice || active.stopped) throw new Error('未确认修改，当前稿已保留。')
@@ -6925,7 +6989,8 @@ export class ExecutionEngine {
           sentTools, payloadDigest, requestId, request } = packet
         attempts += 1
         this.assertFrozenReviewRequestBudget(active)
-        record.requests.push(request); active.streams.clear(); await this.checkpoint(record)
+        await this.clearStreams(active)
+        record.requests.push(request); await this.checkpoint(record)
         if (active.stopped) {
           finishRequest(requestId, 'not-sent')
           request.state = 'failed'; request.failure = { outcome: 'not-sent', kind: 'aborted', code: 'stopped-before-send', message: '运行在模型请求发送前已停止' }
@@ -7023,7 +7088,7 @@ export class ExecutionEngine {
           const draft = sentTools.some(t => t.name === pageCreation) && active.streams.size === 1 && !active.streams.values().next().value?.invalid
             ? request.argumentDrafts?.[0] : undefined
           this.abortPreviews(active, '本次模型响应中断；未提交的片段已撤销，已完成修改不回退')
-          active.streams.clear()
+          await this.clearStreams(active)
           // Keep displayed fragments under this attempt, never as a completed assistant turn.
           await this.event(record, `${requestId}:text.delta`, 'text', { status: 'interrupted' }, 'append')
           await this.event(record, `${requestId}:reasoning.delta`, 'reasoning', { status: 'interrupted' }, 'append')
@@ -7200,7 +7265,9 @@ export class ExecutionEngine {
           await this.continueTruncatedResponse(active, request)
           return true
         }
-        throw new Error('模型未完整结束（' + completed.finishReason + '），未提交未完成正文')
+        throw new Error(completed.finishReason === 'content_filter'
+          ? '模型服务因内容过滤中断回复，回复片段未提交。请核对已有成果，调整要求后再发送。实际计费以服务方记录为准。'
+          : '模型未完整结束（' + completed.finishReason + '），未提交未完成正文')
       }
 
       const admit = async (frame: Generated) => {
@@ -7595,6 +7662,7 @@ export class ExecutionEngine {
       this.browserPauses.get(record.runId)?.release(); this.browserPauses.delete(record.runId)
       this.preserveArgumentDrafts(active, record.requests.at(-1))
       this.abortPreviews(active, '运行已结束')
+      await this.clearStreams(active)
       // The last model request may fail after a successful write. Publish
       // the settled file independently of any closing message or its status.
       if (!active.stopped) await this.receiveWrittenPages(record, () => !active.stopped && !active.controller.signal.aborted)

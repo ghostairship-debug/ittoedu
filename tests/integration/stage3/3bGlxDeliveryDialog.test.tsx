@@ -44,13 +44,17 @@ it('keeps the ordered subset, entry and repair when locating the original, witho
     deliver={request => deliver(revision, glxDeliveryRequestSchema.parse(request))} />
   const ui = render(view(true, 7))
   choose('指定页面')
+  const actions = screen.getByRole('button', { name: '导出网页' }).closest('footer')!
+  expect(within(actions).getByRole('status')).toHaveTextContent('请勾选要交付的页面')
   for (const n of [4, 2]) fireEvent.click(screen.getByRole('checkbox', { name: '选择第 ' + n + ' 页' }))
+  expect(within(actions).getByRole('status')).toHaveTextContent('请处理范围外的跳转目标')
   expect(screen.getByLabelText('交付入口')).toHaveValue('p4')
   expect(screen.getByRole('button', { name: '导出网页' })).toBeDisabled()
   submit('第 2 页上移')
   expect(screen.getByLabelText('交付入口')).toHaveValue('p2')
   enter('交付入口', 'p4')
   enter('处理范围外目标 · 内部通知', 'page:p2')
+  expect(actions).toHaveTextContent('仅交付所选 2 页')
   submit('定位原稿')
   expect(onLocate).toHaveBeenCalledWith('p4', undefined)
   ui.rerender(view(false, 7))
@@ -129,6 +133,87 @@ it('exports a chosen slide shot, resets the crop for Word, and locates static an
   expect(onClose).toHaveBeenCalledOnce()
 })
 
+it('explains the active format when an earlier print crop is outside the selected pages', () => {
+  const project = orderedPages()
+  render(<GlxDeliveryDialog files={Object.keys(project.files)} project={project} protectedByPassword={false}
+    onClose={vi.fn()} deliver={vi.fn()} />)
+  choose('打印 / PDF')
+  enter('打印取景', 'detail')
+  choose('指定页面')
+  fireEvent.click(screen.getByRole('checkbox', { name: '选择第 1 页' }))
+  expect(screen.getByRole('status')).toHaveTextContent('请重新选择取景')
+  choose('离线网页')
+  choose('增强档')
+  fireEvent.click(screen.getByRole('checkbox', { name: '限制文本选择和复制' }))
+  expect(screen.getByRole('status')).toHaveTextContent('请开启复制限制或填写一种水印')
+  enter('可见水印', '作者')
+  expect(screen.getByRole('button', { name: '导出网页' })).toBeEnabled()
+})
+
+it('changes reader turns only by explicit project edit and retains the ordered export and reading choices', async () => {
+  const project = orderedPages()
+  project.deck.navigation = 'authored'
+  const deliver = vi.fn().mockResolvedValue(null), onClose = vi.fn()
+  let finish!: () => void
+  const onReaderNavigation = vi.fn(() => new Promise<void>(resolve => { finish = resolve }))
+  const view = (draft: typeof project) => <GlxDeliveryDialog project={draft} files={Object.keys(project.files)}
+    protectedByPassword={false} onClose={onClose} deliver={deliver} onReaderNavigation={onReaderNavigation} />
+  const ui = render(view(project))
+  const turns = () => screen.getByRole('checkbox', { name: '显示读者翻页（全工程）' })
+  expect(turns()).not.toBeChecked()
+  expect(turns()).toHaveAccessibleDescription(/立即修改当前稿.*可在工程中撤销/)
+  expect(screen.getByText('由作品控制页面跳转')).toBeVisible()
+  expect(screen.getByRole('button', { name: '导出网页' })).toBeEnabled()
+  choose('指定页面')
+  fireEvent.click(screen.getByLabelText('选择第 2 页'))
+  expect(screen.queryByRole('checkbox', { name: /显示读者翻页/ })).toBeNull()
+  fireEvent.click(screen.getByLabelText('选择第 1 页'))
+  enter('交付入口', 'p1')
+  fireEvent.click(screen.getByLabelText(/允许读者在本机保存进度/))
+  expect(onReaderNavigation).not.toHaveBeenCalled()
+  fireEvent.click(turns())
+  expect(onReaderNavigation).toHaveBeenCalledWith('linear')
+  expect(screen.getByRole('button', { name: '正在更新工程…' })).toBeDisabled()
+  expect(deliver).not.toHaveBeenCalled()
+  ui.rerender(view({ ...project, deck: { ...project.deck, navigation: 'linear' } }))
+  finish()
+  await waitFor(() => expect(turns()).toBeEnabled())
+  expect(turns()).toBeChecked()
+  expect(turns()).toHaveFocus()
+  submit('导出网页')
+  await waitFor(() => expect(screen.getByRole('button', { name: '取消' })).toBeEnabled())
+  expect(deliver).toHaveBeenCalledWith({ type: 'reader', profile: 'safe', readerProgress: true,
+    scope: { pageIds: ['p2', 'p1'], entryPageId: 'p1' } })
+  submit('取消')
+  expect(onClose).toHaveBeenCalledOnce()
+  expect(onReaderNavigation).toHaveBeenCalledOnce()
+  ui.rerender(view(project))
+  expect(turns()).not.toBeChecked()
+})
+
+it('keeps the saved navigation when an edit fails and excludes print and shared program turns', async () => {
+  const project = orderedPages()
+  const onReaderNavigation = vi.fn().mockRejectedValue(new Error('工程已更新，请重新核对。'))
+  const view = () => <GlxDeliveryDialog project={project} files={Object.keys(project.files)} protectedByPassword={false}
+    onClose={vi.fn()} deliver={vi.fn()} onReaderNavigation={onReaderNavigation} />
+  const ui = render(view())
+  const turns = screen.getByRole('checkbox', { name: /显示读者翻页/ })
+  expect(turns).toBeChecked()
+  fireEvent.click(turns)
+  expect(onReaderNavigation).toHaveBeenCalledWith('authored')
+  expect(await screen.findByRole('alert')).toHaveTextContent('工程已更新')
+  expect(turns).toBeChecked()
+  submit('关闭提示')
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByRole('button', { name: '导出网页' })).toBeEnabled()
+  choose('打印 / PDF')
+  expect(screen.queryByRole('checkbox', { name: /显示读者翻页/ })).toBeNull()
+  choose('离线网页')
+  project.deck.pages[0].view = { kind: 'program', group: 'intro', index: 0 }
+  ui.rerender(view())
+  expect(screen.queryByRole('checkbox', { name: /显示读者翻页/ })).toBeNull()
+})
+
 it('only preloads all pages when requested by the author for a multi-page export', async () => {
   const project = orderedPages()
   const deliver = vi.fn().mockResolvedValue(null)
@@ -163,6 +248,9 @@ it('仅在作者打开进度选项后交付存档能力，切换到打印不夹�
 
 it('retains choices after cancelling the native picker and reports an enhanced reader fallback', async () => {
   const { deliver, onClose } = setup()
+  const packageHint = screen.getByText(/保存窗口.*文件类型.*网页与媒体压缩包.*ZIP/)
+  expect(packageHint).toBeVisible()
+  expect(packageHint).toHaveTextContent(/如有配套媒体文件夹.*HTML 一起发送/)
   submit('导出网页')
   await waitFor(() => expect(screen.getByRole('button', { name: '导出网页' })).toBeEnabled())
   expect(onClose).not.toHaveBeenCalled()
@@ -173,6 +261,7 @@ it('retains choices after cancelling the native picker and reports an enhanced r
   deliver.mockResolvedValueOnce({ path: 'D:\\交付\\阅读.zip', warnings: ['自检失败，已回退安全档'] })
   submit('导出网页')
   expect(await screen.findByText('自检失败，已回退安全档')).toBeVisible()
+  expect(screen.getByText('已导出读者网页包')).toBeVisible()
   expect(screen.getByText('D:\\交付\\阅读.zip')).toBeVisible()
   expect(deliver).toHaveBeenLastCalledWith({ type: 'reader', profile: 'enhanced',
     protection: { preventCopy: true, visibleWatermark: '作者', invisibleWatermark: '编号A' } })
@@ -198,6 +287,55 @@ it('keeps an existing password-protected project protected by default and requir
   submit('另存工程')
   await waitFor(() => expect(screen.getByRole('button', { name: '另存工程' })).toBeEnabled())
   expect(deliver).toHaveBeenLastCalledWith({ type: 'project', passphrase: null })
+})
+
+it('pauses autosave only while preparing to rebind the project and retries without retaining a password', async () => {
+  vi.stubGlobal('desktopAPI', { documents: { saveIndependentCopy: vi.fn() } })
+  const preparing = vi.fn(), deliver = vi.fn().mockRejectedValue(new Error('保存位置不可用'))
+  const dialog = (open: boolean, retryProject?: { locked: boolean }) => <GlxDeliveryDialog open={open}
+    files={['入口.html']} protectedByPassword={false} documentId="draft" epoch="one"
+    onPreparingProject={preparing} retryProject={retryProject} onClose={vi.fn()} deliver={deliver} />
+  const view = render(dialog(true))
+  expect(preparing).not.toHaveBeenCalled()
+  choose('可编辑工程')
+  expect(preparing).toHaveBeenLastCalledWith(true)
+  choose('独立副本')
+  expect(preparing).toHaveBeenLastCalledWith(false)
+  choose('另存并继续编辑')
+  choose('口令保护')
+  enter('设置口令', 'temporary')
+  enter('确认口令', 'temporary')
+  submit('另存工程')
+  expect(await screen.findByRole('alert')).toHaveTextContent('保存位置不可用')
+  expect(screen.getByLabelText('设置口令')).toHaveValue('')
+  expect(screen.getByLabelText('确认口令')).toHaveValue('')
+  expect(preparing).toHaveBeenLastCalledWith(true)
+  choose('普通工程')
+  choose('读者网页')
+  expect(preparing).toHaveBeenLastCalledWith(false)
+  view.rerender(dialog(false))
+  view.rerender(dialog(true, { locked: true }))
+  expect(preparing).toHaveBeenLastCalledWith(true)
+  expect(screen.getByRole('radio', { name: '口令保护' })).toBeChecked()
+  expect(screen.getByRole('button', { name: '另存工程' })).toBeDisabled()
+  view.rerender(dialog(false))
+  expect(preparing).toHaveBeenLastCalledWith(false)
+  expect(deliver).toHaveBeenCalledOnce()
+})
+
+it('shows the filename first and keeps distinct paths for same-named originals', async () => {
+  const deliver = vi.fn().mockResolvedValue(null)
+  const fullPath = '插图/封面.png'
+  render(<GlxDeliveryDialog files={['web/123/入口.html', '备选/封面.png', fullPath]} protectedByPassword={false}
+    onClose={vi.fn()} deliver={deliver} />)
+  choose('单个原件')
+  expect(screen.getByRole('option', { name: '入口.html' })).toHaveValue('web/123/入口.html')
+  expect(screen.getByRole('option', { name: '封面.png · 备选' })).toHaveValue('备选/封面.png')
+  expect(screen.getByRole('option', { name: '封面.png · 插图' })).toHaveValue(fullPath)
+  enter('选择原件', fullPath)
+  expect(screen.getByLabelText('选择原件')).toHaveAttribute('title', fullPath)
+  submit('导出原件')
+  await waitFor(() => expect(deliver).toHaveBeenCalledWith({ type: 'original', sourcePath: fullPath }))
 })
 
 it('passes only the selected original and keeps a failed delivery open', async () => {
@@ -233,8 +371,8 @@ it('locates a shared original without guessing a placement and retries against t
   const onClose = vi.fn(), onLocate = vi.fn(), onBindings = vi.fn()
   const submitDraft = vi.fn().mockRejectedValueOnce(new Error('网页导出未完成：请选择公开格。\n相关原件 · 资料/表.xlsx\n请修正后重新交付。'))
     .mockResolvedValue({ path: 'D:/简报.html' })
-  const view = (open: boolean, revision: number) => <GlxDeliveryDialog open={open} files={Object.keys(project.files)}
-    project={project} revision={revision} dirty protectedByPassword={false} onClose={onClose} onBindings={onBindings} onLocate={onLocate}
+  const view = (open: boolean, revision: number, dirty = true) => <GlxDeliveryDialog open={open} files={Object.keys(project.files)}
+    project={project} revision={revision} dirty={dirty} protectedByPassword={false} onClose={onClose} onBindings={onBindings} onLocate={onLocate}
     deliver={request => submitDraft(revision, request)} />
   const ui = render(view(true, 6))
   expect(screen.getByText(/含未保存修改/)).toBeVisible()
@@ -255,6 +393,15 @@ it('locates a shared original without guessing a placement and retries against t
   submit('导出网页')
   expect(await screen.findByText('D:/简报.html')).toBeVisible()
   expect(submitDraft).toHaveBeenLastCalledWith(7, { type: 'reader', profile: 'enhanced', protection: { preventCopy: true, visibleWatermark: '本月' } })
+  const receipt = screen.getByRole('status')
+  expect(receipt).toHaveTextContent('已导出读者网页副本')
+  expect(receipt).toHaveTextContent('工程仍有未保存的修改')
+  ui.rerender(view(true, 7, false))
+  expect(receipt).not.toHaveTextContent(/未保存|重新导出/)
+  ui.rerender(view(true, 8, false))
+  expect(receipt).toHaveTextContent('导出后工程有改动')
+  expect(receipt).toHaveTextContent('D:/简报.html')
+  expect(receipt).not.toHaveTextContent('未保存')
 })
 
 it('embeds only the checked Office source in the live project without saving a separate copy', async () => {

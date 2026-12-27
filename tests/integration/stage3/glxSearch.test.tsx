@@ -11,6 +11,53 @@ import { searchChanges, searchIndex, searchMatches, type GlxSearchChange } from 
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+it('keeps IME confirmation inside search and returns keyboard users to the invoking control', () => {
+  const close = vi.fn(), locate = vi.fn()
+  const origin = render(<button>发起查找</button>).getByRole('button')
+  origin.focus()
+  render(<GlxSearch open project={fixture()} revision={1} pageId="A" onClose={close} onEdit={vi.fn()} onLocate={locate} />)
+  const input = screen.getByLabelText('查找工程内容')
+  fireEvent.click(screen.getByRole('button', { name: '正文' }))
+  fireEvent.change(input, { target: { value: '标题' } })
+  for (const options of [{ isComposing: true }, { keyCode: 229 }]) fireEvent.keyDown(input, { key: 'Enter', ...options })
+  expect(locate).not.toHaveBeenCalled()
+  fireEvent.keyDown(input, { key: 'ArrowDown' })
+  const first = document.activeElement!
+  expect(first).toHaveTextContent('标题')
+  fireEvent.keyDown(first, { key: 'ArrowDown' })
+  const second = document.activeElement!
+  expect(second).not.toBe(first)
+  expect(second).toHaveTextContent('标题')
+  fireEvent.keyDown(second, { key: 'ArrowUp' })
+  expect(first).toHaveFocus()
+  fireEvent.keyDown(first, { key: 'ArrowUp' })
+  expect(input).toHaveFocus()
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(close).toHaveBeenCalledTimes(1)
+  expect(origin).toHaveFocus()
+})
+
+it('names the active project and routes Enter to a matched tab or a workspace search when no project content matches', () => {
+  const open = vi.fn(), files = vi.fn(), locate = vi.fn()
+  const commands = [
+    { label: '打开 甲班 / 观察.glx', file: { name: '甲班 / 观察.glx', path: '/甲班/观察.glx', current: false }, run: open },
+    { label: '打开 乙班 / 观察.glx', file: { name: '乙班 / 观察.glx', path: '/乙班/观察.glx', current: true }, run: vi.fn() },
+    { label: '搜索工作空间文件', run: files },
+  ]
+  render(<GlxSearch open project={fixture()} revision={1} pageId="A" commands={commands} onClose={vi.fn()} onEdit={vi.fn()} onLocate={locate} />)
+  expect(screen.getByLabelText('当前工程')).toHaveTextContent('乙班 / 观察.glx')
+  const input = screen.getByLabelText('查找工程内容')
+  fireEvent.change(input, { target: { value: '甲班' } })
+  expect(screen.queryByText('0 条结果')).not.toBeInTheDocument()
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(open).toHaveBeenCalledTimes(1)
+  expect(files).not.toHaveBeenCalled()
+  fireEvent.change(input, { target: { value: '气温记录' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(files).toHaveBeenCalledWith('气温记录')
+  expect(locate).not.toHaveBeenCalled()
+})
+
 const page = (id: string) => ({ id, title: '页面' + id, path: id + '.html', width: 600, height: 400 })
 const frame = { x: 0, y: 0, w: 70, h: 40, z: 1 }
 function fixture() {
@@ -31,6 +78,67 @@ function fixture() {
     }, bindings: { links: [] },
   })
 }
+
+it('scopes 本页 to the active source tab and retains the opening page for shared sources', async () => {
+  const project = fixture(), edit = vi.fn()
+  for (const p of project.deck.pages) {
+    p.title = '观察'
+    project.files[p.path] = '<p>东岸 <span>已记录</span></p><p>北岸 <span>已记录</span></p>'
+  }
+  project.files['shared.html'] = '<p>共用状态 <span>已记录</span></p>'
+  const search = (path: string, owner = 'A') => <GlxSearch open project={project} revision={1} pageId={owner} activeSource={path}
+    onClose={() => {}} onEdit={edit} onLocate={() => {}} />
+  const { rerender } = render(search('B.html'))
+  fireEvent.click(screen.getByRole('button', { name: '正文' }))
+  fireEvent.change(screen.getByLabelText('查找工程内容'), { target: { value: '已记录' } })
+  fireEvent.change(screen.getByLabelText('查找范围'), { target: { value: 'page' } })
+  expect(screen.getByText('第 2 页 · 观察')).toBeVisible()
+  expect(screen.queryByLabelText(/选择 A.html/)).toBeNull()
+  const north = screen.getAllByLabelText(/选择 B.html/)[1]
+  expect(north).toHaveAttribute('aria-description', '2 · 观察 · 北岸')
+  expect(north.closest('article')).toHaveTextContent('北岸 已记录')
+  fireEvent.click(north)
+  fireEvent.change(screen.getByLabelText('替换为'), { target: { value: '复核' } })
+  fireEvent.click(screen.getByRole('button', { name: '替换所选' }))
+  expect(edit.mock.calls[0][0]).toMatchObject([{ path: 'B.html',
+    after: '<p>东岸 <span>已记录</span></p><p>北岸 <span>复核</span></p>' }])
+  await screen.findByText(/已修改 1 份原件/)
+  fireEvent.click(north)
+  rerender(search('shared.html'))
+  expect(screen.getByText('第 1 页 · 观察')).toBeVisible()
+  expect(screen.getAllByLabelText(/选择 A.html/)).toHaveLength(2)
+  expect(screen.queryByLabelText(/选择 B.html/)).toBeNull()
+  rerender(search('shared.html', 'B'))
+  expect(screen.getByText('第 2 页 · 观察')).toBeVisible()
+  expect(screen.queryByLabelText(/选择 A.html/)).toBeNull()
+  const shared = screen.getByLabelText(/选择 shared.html/)
+  expect(shared).toBeDisabled()
+  expect(shared.closest('article')).toHaveTextContent('共用 2 处 · 另影响范围外 1 处')
+  rerender(search('B.html'))
+  expect(screen.getAllByLabelText(/选择 B.html/)[1]).not.toBeChecked()
+})
+
+it('keeps a checked occurrence on the same source range when a draft adds preceding fields', async () => {
+  const project = fixture(), edit = vi.fn()
+  project.files['A.html'] = '<p>原稿</p>'
+  project.files['B.html'] = '<p>东岸 <span>已记录</span></p><p>北岸 <span>已记录</span></p>'
+  const search = (open: boolean, drafts?: Record<string, string>) => <GlxSearch open={open} project={project}
+    revision={1} pageId="A" drafts={drafts} onClose={() => {}} onLocate={() => {}} onEdit={edit} />
+  const { rerender } = render(search(true))
+  fireEvent.click(screen.getByRole('button', { name: '正文' }))
+  fireEvent.change(screen.getByLabelText('查找工程内容'), { target: { value: '已记录' } })
+  fireEvent.click(screen.getAllByLabelText(/选择 B.html/)[1])
+  fireEvent.change(screen.getByLabelText('替换为'), { target: { value: '傍晚复核' } })
+  rerender(search(false))
+  rerender(search(true, { 'A.html': '<p>课堂</p><p>上午</p><p>原稿</p>' }))
+  const [east, north] = screen.getAllByLabelText(/选择 B.html/)
+  expect(east).not.toBeChecked()
+  expect(north).toBeChecked()
+  fireEvent.click(screen.getByRole('button', { name: '替换所选' }))
+  expect(edit.mock.calls[0][0]).toMatchObject([{ path: 'B.html',
+    after: '<p>东岸 <span>已记录</span></p><p>北岸 <span>傍晚复核</span></p>' }])
+  await screen.findByText(/已修改 1 份原件/)
+})
 
 it('lists page text without a query and distinguishes a single repeated label from a same-text batch', async () => {
   const project = fixture(), edit = vi.fn()

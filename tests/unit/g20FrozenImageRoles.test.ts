@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
-import { frozenImageRoles } from '../../src/main/workbench/images/frozenImageRoles'
+import { freezeImageSelections, frozenImageRoles } from '../../src/main/workbench/images/frozenImageRoles'
 import type { ExecutionSelectionSnapshot } from '../../src/shared/workbench/executionSettings'
 
 it('freezes each image role before tools run and never borrows a later profile for an unconfigured role', async () => {
@@ -8,12 +8,14 @@ it('freezes each image role before tools run and never borrows a later profile f
     auth: { kind: 'oauth', credentialRef: 'encrypted-reference' }, accountId: 'account',
     billing: { kind: 'unknown' }, capabilities: { stream: 'unknown', tools: 'unknown', vision: 'unknown', reasoning: 'unknown' } } as const
   let model = 'image-before', editReady = false
-  const roles = frozenImageRoles(async role => {
+  const snapshot = async (role: ExecutionSelectionSnapshot['role']) => {
     if (role === 'imageEdit' && !editReady) throw new Error('unconfigured')
     return { role, profileRevision: 1, profileUpdatedAt: '', connection, model, parameters: {} } as ExecutionSelectionSnapshot
-  })
-  await roles.beginRun('first')
+  }
+  const roles = frozenImageRoles(snapshot)
+  const accepted = await freezeImageSelections(snapshot)
   model = 'image-after'; editReady = true
+  await roles.beginRun('first', undefined, undefined, accepted)
   expect(roles.selection('first', 'generate').imageModel).toBe('image-before')
   expect(() => roles.selection('first', 'edit')).toThrow('开始时图片连接')
   const exposed = roles.selection('first', 'generate'); exposed.imageModel = 'tampered'

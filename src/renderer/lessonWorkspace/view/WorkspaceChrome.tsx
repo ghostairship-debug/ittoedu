@@ -2,7 +2,8 @@ import { useEffect, useImperativeHandle, useRef, useState, type RefObject } from
 import { ChevronDown, Folder, FolderOpen, FolderPlus, FolderTree, MessageSquare, MessagesSquare, Minimize2, PanelLeft, PanelsTopLeft, Save, SaveAll, Search } from 'lucide-react'
 import { AppearancePicker } from './AppearancePicker'
 import { WorkspaceCreateMenu } from './OfficeCreateMenu'
-import { TabIcon, WorkspaceDocumentTabs, distinguishTabNames } from './WorkspaceDocumentTabs'
+import { TabIcon, TabName, WorkspaceDocumentTabs, selectWorkspaceTab } from './WorkspaceDocumentTabs'
+import { distinguishTabNames, recentWorkspaceLabels } from './workspaceFileLabels'
 import { useWorkbenchSurface } from './WorkbenchSurface'
 import { sections } from '../../workbench/studio/studioSections'
 import { NutChimeMark } from '../../ui/NutChimeMark'
@@ -15,6 +16,7 @@ import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { RecentProjectEntry } from '../../../shared/ipcTypes'
 import { DismissibleError } from '../../ui/DismissibleError'
 import '../../ui/workbenchChrome.css'
+import './workspaceSwitcher.css'
 
 const basename = (path: string) => path.replace(/[\\/]$/, '').split(/[\\/]/).pop() || path
 const join = (directory: string, name: string) => `${directory.replace(/[\\/]$/, '')}/${name}`
@@ -26,39 +28,87 @@ function WorkspaceSwitcher({ props }: {
   const { state, actions } = props
   const surface = useWorkbenchSurface()
   const switcherMenu = useRef<HTMLDetailsElement>(null)
+  const projectOrigin = useRef<HTMLElement | null>(null)
+  const previousInput = useRef<HTMLElement | null>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [recentFiles, setRecentFiles] = useState<RecentProjectEntry[]>([])
   const [projects, showProjects] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const fileAccess = window.desktopAPI?.glx
-  const matches = (path: string) => path.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
-  const directories = state.recent.filter(matches)
-  const files = recentFiles.filter(file => matches(file.path))
+  const term = query.trim().replace(/\\/g, '/').toLocaleLowerCase()
+  const matches = (path: string) => path.replace(/\\/g, '/').toLocaleLowerCase().includes(term)
+  const directories = recentWorkspaceLabels(state.recent).filter(item => matches(item.path))
+  const labels = distinguishTabNames(recentFiles)
+  const files = recentFiles.flatMap((file, i) => matches(file.path) ? [{ file, label: labels[i]! }] : [])
+  const active = props.tabs?.tabs.find(tab => tab.glx && tab.id === props.tabs.activeTab)
   async function listProjects(forget?: string) {
     if (!fileAccess || loading) return
+    if (forget) input.current?.focus({ preventScroll: true })
     setLoading(true); setError('')
     try { setRecentFiles(await fileAccess({ type: 'recent-projects', forget })) }
     catch (e) { setError(e instanceof Error ? e.message : '未能读取最近工程。') }
     finally { setLoading(false) }
   }
   useDismissableDetails(switcherMenu)
-  const close = () => { if (switcherMenu.current) switcherMenu.current.open = false }
+  useImperativeHandle(surface?.recentProjectsRef, () => () => {
+    if (!fileAccess || !switcherMenu.current) return
+    projectOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    showProjects(true)
+    setQuery('')
+    switcherMenu.current.open = true
+    setOpen(true)
+  })
+  useEffect(() => {
+    if (!open) return
+    input.current?.focus()
+    input.current?.select()
+    if (projects) void listProjects()
+  }, [open, projects])
+  const close = () => {
+    const menu = switcherMenu.current
+    if (menu?.contains(document.activeElement)) menu.querySelector('summary')?.focus({ preventScroll: true })
+    if (menu) menu.open = false
+    setOpen(false)
+  }
+  const chooseFolder = (create: boolean) => {
+    const menu = switcherMenu.current, origin = previousInput.current
+    close()
+    void actions.run(async () => {
+      let opened = false
+      await actions.openWorkspace(undefined, create, () => { opened = true })
+      if (opened || !menu?.isConnected || menu.open || !origin?.isConnected) return
+      if (document.activeElement === document.body || menu.contains(document.activeElement)) origin.focus({ preventScroll: true })
+    })
+  }
   return <details ref={switcherMenu} name="workspace-window-menu" className="lesson-workspace-switcher lesson-workspace-more"
     onToggle={event => {
-      if (!event.currentTarget.open) return
-      if (projects) void listProjects()
-      const input = event.currentTarget.querySelector('input')
-      input?.focus()
-      input?.select()
+      setOpen(event.currentTarget.open)
+      if (!event.currentTarget.open) projectOrigin.current = null
+    }}
+    onFocus={event => {
+      const previous = event.relatedTarget
+      if (event.currentTarget.contains(previous)) return
+      previousInput.current = previous instanceof HTMLElement && previous.matches('textarea, input, [contenteditable=true]') ? previous : null
     }}
     onKeyDown={event => {
-      if (event.nativeEvent.isComposing) return
-      if (event.key === 'Escape') switcherMenu.current?.querySelector('summary')?.focus()
-      if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
+      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+      if (event.key === 'Escape' && event.defaultPrevented && !event.currentTarget.open) projectOrigin.current?.focus({ preventScroll: true })
+      if (!event.currentTarget.open) return
+      if (event.key === 'Enter' && event.target === input.current) {
         event.preventDefault()
-        switcherMenu.current?.querySelector<HTMLButtonElement>('.lesson-workspace-switcher-select')?.click()
+        event.currentTarget.querySelector<HTMLButtonElement>('.lesson-workspace-switcher-select')?.click()
+        return
       }
+      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+      const choices = [...event.currentTarget.querySelectorAll<HTMLElement>('input[type=search],.lesson-workspace-switcher-select')]
+      const index = choices.indexOf(event.target as HTMLElement)
+      if (index < 0) return
+      event.preventDefault()
+      const next = index + (event.key === 'ArrowDown' ? 1 : -1)
+      choices[(next + choices.length) % choices.length].focus()
     }}>
     <summary aria-label="切换工作空间" title={state.workspace ?? '选择工作空间'}>
       <Folder className="workspace-switcher-icon" size={16} aria-hidden="true" />
@@ -68,31 +118,34 @@ function WorkspaceSwitcher({ props }: {
     <div className="lesson-workspace-switcher-popover">
       {fileAccess && <div className="workspace-switcher-choices">
         <button type="button" aria-pressed={!projects} onClick={() => { showProjects(false); setQuery('') }}>工作空间</button>
-        <button type="button" aria-pressed={projects} onClick={() => {
-          showProjects(true); setQuery(''); void listProjects()
-        }}>最近工程</button>
+        <button type="button" aria-pressed={projects} onClick={() => { showProjects(true); setQuery('') }}>最近工程</button>
       </div>}
-      {(projects || state.recent.length > 0) && <input type="search" aria-label={projects ? '搜索最近工程' : '搜索最近工作空间'}
+      {(projects || state.recent.length > 0) && <input ref={input} type="search" aria-label={projects ? '搜索最近工程' : '搜索最近工作空间'}
         placeholder={projects ? '搜索文件名或路径' : '搜索最近工作空间'} value={query}
         onChange={event => setQuery(event.target.value)} />}
       {projects ? <div className="lesson-workspace-switcher-recent" role="group" aria-label="最近使用的工程">
         <DismissibleError message={error} onDismiss={() => setError('')} />
         {loading ? <p role="status">正在读取最近工程…</p> : !error && !files.length &&
           <p role="status">{query ? '没有匹配的工程' : '最近打开或保存的 GLX 工程会显示在这里。'}</p>}
-        {!loading && files.map(file => <div className="lesson-workspace-switcher-row" key={file.path}>
-          <button type="button" className="lesson-workspace-switcher-select" title={file.path}
+        {!loading && files.map(({ file, label }) => <div className="lesson-workspace-switcher-row" key={file.path}>
+          <button type="button" className="lesson-workspace-switcher-select" title={file.path} aria-label={file.name + ' ' + file.path}
+            aria-current={surface?.mode === 'document' && active && sameWorkspacePath(active.path, file.path) ? 'page' : undefined}
             onClick={() => {
               close()
-              void actions.openFile({ kind: 'file', path: file.path, name: file.name }).then(() => surface?.showDocument())
+              // A new active tab reveals itself. openFile also resolves on failure,
+              // so only reveal an already active tab that matches this exact file.
+              if (active && sameWorkspacePath(active.path, file.path)) surface?.showDocument()
+              void actions.openFile({ kind: 'file', path: file.path, name: file.name })
             }}>
-            <strong>{file.name}</strong><small className="recent-project-path">{file.path}</small>
+            <TabName name={file.name} label={label} />
+            <small dir="rtl"><bdi dir="ltr">{file.path}</bdi></small>
           </button>
           <button type="button" className="lesson-workspace-switcher-remove" title="从列表移除，保留本地文件"
             aria-label={'移除最近工程 ' + file.path} onClick={() => void listProjects(file.path)}>移除</button>
         </div>)}
       </div> : <div className="lesson-workspace-switcher-recent" role="group" aria-label="最近使用的工作空间">
         {!!state.recent.length && !directories.length && <p role="status">没有匹配的工作空间</p>}
-        {directories.map(directory => {
+        {directories.map(({ path: directory, name, label }) => {
           const selected = sameWorkspacePath(directory, state.workspace)
           return <div className="lesson-workspace-switcher-row" key={directory}>
             <button type="button" className="lesson-workspace-switcher-select" title={directory} aria-pressed={selected}
@@ -101,11 +154,11 @@ function WorkspaceSwitcher({ props }: {
                 if (selected) return
                 void actions.run(() => actions.openWorkspace(directory))
               }}>
-              <strong>{basename(directory)}</strong>
-              <small>{directory}</small>
+              {label !== name ? <TabName name={name} label={label} /> : <strong>{name}</strong>}
+              <small dir="rtl"><bdi dir="ltr">{directory}</bdi></small>
             </button>
             <button type="button" className="lesson-workspace-switcher-remove"
-              aria-label={`删除工作空间 ${basename(directory)}`} title="从列表删除，保留本地文件夹"
+              aria-label={`删除工作空间 ${label}`} title="从列表删除，保留本地文件夹"
               disabled={state.busy} onClick={() => {
                 switcherMenu.current?.querySelector('summary')?.focus()
                 void actions.run(() => actions.removeWorkspace(directory))
@@ -114,14 +167,8 @@ function WorkspaceSwitcher({ props }: {
         })}
       </div>}
       <div className="lesson-workspace-switcher-actions">
-        <button type="button" onClick={() => {
-          close()
-          void actions.run(() => actions.openWorkspace())
-        }}><FolderOpen size={15} aria-hidden="true" />选择其他工作空间文件夹…</button>
-        <button type="button" onClick={() => {
-          close()
-          void actions.run(() => actions.openWorkspace(undefined, true))
-        }}><FolderPlus size={15} aria-hidden="true" />新建工作空间</button>
+        <button type="button" onClick={() => chooseFolder(false)}><FolderOpen size={15} aria-hidden="true" />选择其他工作空间文件夹…</button>
+        <button type="button" onClick={() => chooseFolder(true)}><FolderPlus size={15} aria-hidden="true" />新建工作空间</button>
       </div>
     </div>
   </details>
@@ -133,6 +180,7 @@ function WorkspaceSearch({ props, layout, searchRef, reset }: ChromeProps & { re
   const surface = useWorkbenchSurface()
   const menu = useRef<HTMLDetailsElement>(null)
   const input = useRef<HTMLInputElement>(null)
+  const shortcutOrigin = useRef<HTMLElement | null>(null)
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   useDismissableDetails(menu)
@@ -140,11 +188,11 @@ function WorkspaceSearch({ props, layout, searchRef, reset }: ChromeProps & { re
   const term = query.trim().toLocaleLowerCase()
   const active = surface?.mode === 'document' ? tabs?.tabs.find(tab => tab.id === tabs.activeTab) : undefined
   const labels = (open || active?.glx) && tabs ? distinguishTabNames(tabs.tabs) : []
-  const selectTab = (id: string) => {
+  const selectTab = (id: string) => selectWorkspaceTab(menu.current, () => {
     tabs.setActiveTab(id)
     if (surface) surface.showDocument()
     else { layout.setContentClosed(false); actions.setMobilePane('workbench') }
-  }
+  })
   const fileSearch = props.workspaceFiles && props.state.workspace && surface?.fileSearch ? {
     label: '搜索工作空间文件', Icon: Search, run: (text?: string) => {
       layout.setExplorerOpen(true)
@@ -177,7 +225,7 @@ function WorkspaceSearch({ props, layout, searchRef, reset }: ChromeProps & { re
     editor.openGlxSearch([
       ...labels.map((name, index) => {
         const tab = tabs.tabs[index]!
-        return { label: '打开 ' + name + (tab.path ? ' · ' + tab.path : ''), run: () => selectTab(tab.id) }
+        return { label: '打开 ' + name + (tab.path ? ' · ' + tab.path : ''), file: { name, path: tab.path, current: tab.id === active.id }, run: () => selectTab(tab.id) }
       }),
       ...commands,
       ...(fileSearch ? [fileSearch] : []),
@@ -186,13 +234,14 @@ function WorkspaceSearch({ props, layout, searchRef, reset }: ChromeProps & { re
   }
   function showSearch() {
     if (openGlxSearch() || !menu.current) return
+    if (!menu.current.open) shortcutOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     menu.current.open = true
     input.current?.select()
   }
   useImperativeHandle(searchRef, () => showSearch)
   useEffect(() => {
     const search = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey ||
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey || event.shiftKey ||
         !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k' || !menu.current) return
       if (document.querySelector('[aria-modal=true]:not([hidden])')) return
       event.preventDefault()
@@ -202,22 +251,39 @@ function WorkspaceSearch({ props, layout, searchRef, reset }: ChromeProps & { re
     return () => window.removeEventListener('keydown', search)
   })
   const matches = commands.filter(command => command.label.toLocaleLowerCase().includes(term))
+  const pathTerm = term.replace(/\\/g, '/')
   const results = labels.flatMap((label, index) => {
     const tab = tabs.tabs[index]!
-    return [label, tab.path].some(value => value.toLocaleLowerCase().includes(term)) ? [{ label, tab }] : []
+    return label.toLocaleLowerCase().includes(term) || tab.path.replace(/\\/g, '/').toLocaleLowerCase().includes(pathTerm)
+      ? [{ label, tab }] : []
   })
-  const choose = (action: () => void) => {
+  const choose = (action: () => void, restoreFocus = false) => {
+    const previous = shortcutOrigin.current
     if (menu.current) menu.current.open = false
+    // Chromium can still report the hidden search input as focused until layout.
+    const control = document.activeElement
+    if (restoreFocus && control instanceof HTMLElement && menu.current?.contains(control)) control.blur()
     action()
+    // Commands such as Save can complete without moving to another control.
+    if (restoreFocus) requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return
+      previous?.focus({ preventScroll: true })
+      if (document.activeElement === document.body) menu.current?.querySelector('summary')?.focus({ preventScroll: true })
+    })
   }
+  const enterHint = <kbd aria-hidden="true">Enter</kbd>
   return <details ref={menu} name="workspace-window-menu" className="lesson-workspace-more workspace-quick-search"
     onToggle={event => {
       setOpen(event.currentTarget.open)
-      if (event.currentTarget.open) { input.current?.focus(); input.current?.select() }
+      if (event.currentTarget.open) {
+        if (input.current?.parentElement) input.current.parentElement.scrollTop = 0
+        input.current?.focus(); input.current?.select()
+      } else shortcutOrigin.current = null
     }}
     onKeyDown={event => {
-      if (event.nativeEvent.isComposing) return
-      if (event.key === 'Escape') menu.current?.querySelector('summary')?.focus()
+      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+      // useDismissableDetails closes on capture and restores the summary for pointer opens.
+      if (event.key === 'Escape' && event.defaultPrevented && !event.currentTarget.open) shortcutOrigin.current?.focus({ preventScroll: true })
       if (!event.currentTarget.open) return
       if (event.key === 'Enter' && event.target === input.current) {
         event.preventDefault()
@@ -232,22 +298,28 @@ function WorkspaceSearch({ props, layout, searchRef, reset }: ChromeProps & { re
     <summary aria-label={active?.glx ? '搜索与替换' : '搜索已打开的文件和命令'}
       title={active?.glx ? '搜索与替换 (Ctrl+K)' : '搜索已打开的文件和命令 (Ctrl+K)'} aria-keyshortcuts="Control+k Meta+k"
       onClick={event => { if (openGlxSearch()) event.preventDefault() }}>
-      <Search size={16} aria-hidden="true" />{active?.glx && <span>搜索与替换</span>}<kbd>Ctrl K</kbd>
+      <Search size={16} aria-hidden="true" /><span>{active?.glx ? '搜索与替换' : '搜索'}</span><kbd>Ctrl K</kbd>
     </summary>
     <div className="workspace-quick-search__panel">
       <input ref={input} type="search" placeholder="输入文件名、路径或命令" aria-label="搜索文件名、路径或命令"
         autoComplete="off" value={query} onChange={event => setQuery(event.target.value)} />
       {open && <>
-        {!results.length && !matches.length && !fileSearch && <p role="status">没有匹配的文件或命令</p>}
+        {!results.length && !matches.length && <p role="status">没有匹配的已打开文件或命令</p>}
         {results.length > 0 && <p>打开的文件</p>}
-        {results.map(({ label, tab }) => <button key={tab.id} type="button" title={tab.path || label}
-          onClick={() => choose(() => selectTab(tab.id))}><TabIcon tab={tab} /><span>{label}</span></button>)}
+        {results.map(({ label, tab }, index) => <button key={tab.id} type="button" title={tab.path || label} aria-label={label}
+          aria-current={tab.id === active?.id ? 'page' : undefined} onClick={() => choose(() => selectTab(tab.id))}>
+          <TabIcon tab={tab} /><TabName name={tab.name} label={label} />
+          {tab.id === active?.id && <span className="workspace-quick-search__current" aria-hidden="true">当前</span>}
+          {index === 0 && enterHint}
+        </button>)}
         {matches.length > 0 && <p>命令</p>}
-        {matches.map(({ label, Icon, run }) => <button key={label} type="button" onClick={() => choose(run)}>
+        {matches.map(({ label, Icon, run }, index) => <button key={label} type="button" onClick={() => choose(run, true)}>
           <Icon size={16} aria-hidden="true" /><span>{label}</span>
+          {!results.length && index === 0 && enterHint}
         </button>)}
         {fileSearch && <button type="button" onClick={() => choose(() => fileSearch.run(query))}>
           <Search size={16} aria-hidden="true" /><span>{fileSearch.label}{term && ' · ' + query}</span>
+          {!results.length && !matches.length && enterHint}
         </button>}
       </>}
     </div>
@@ -268,14 +340,21 @@ export function WorkspaceChrome({ props, layout, searchRef }: ChromeProps) {
  const toggleExplorer = () => layout.setExplorerOpen(!explorerVisible)
  const toggleConversations = () => layout.setConversationsOpen(!conversationsVisible)
  const toggleAssistant = () => layout.toggleChatClosed();
+ const closeLayout = () => {
+   const menu = layoutMenu.current
+   if (menu?.contains(document.activeElement)) menu.querySelector('summary')?.focus({ preventScroll: true })
+   setLayoutMenuOpen(false)
+ }
  const applyLayout = (preset: LayoutPreset | 'reset') => {
    if (preset === 'reset') layout.resetLayout()
    else layout.applyPreset(preset)
    if (surface?.mode === 'document' && preset !== 'content-ai') {
      props.tabs.activeDocumentTarget?.()?.getEditor()?.applyGlxLayout?.(preset === 'reset' ? 'standard' : preset)
    }
-   setLayoutMenuOpen(false)
+   closeLayout()
  }
+ const contentAi = layout.prefs.navCollapsed && !layout.prefs.contentClosed && !layout.prefs.chatClosed && layout.prefs.assistantDock === 'right'
+ const narrowDockHint = layout.sizes?.canDockRight === false ? '右侧对话暂放底部，拉宽窗口后恢复' : undefined
  const focused = layout.prefs.navCollapsed && !layout.prefs.contentClosed && layout.prefs.chatClosed
  const { setExplorerOpen } = layout;
  useEffect(() => {
@@ -295,7 +374,9 @@ export function WorkspaceChrome({ props, layout, searchRef }: ChromeProps) {
             <WorkspaceSwitcher props={props} />
             <button type="button" className="workspace-nav-toggle"
               aria-label="侧边栏" title={layout.navVisible ? '收起侧边栏' : '展开侧边栏'}
-              aria-pressed={layout.navVisible} onMouseDown={event => event.preventDefault()} onClick={layout.toggleNav}>
+              aria-pressed={layout.navVisible} onMouseDown={event => {
+                if (!layout.sizes.drawer || !layout.navVisible) event.preventDefault()
+              }} onClick={layout.toggleNav}>
               <PanelLeft size={17} aria-hidden="true" />
             </button>
           </div>
@@ -335,21 +416,24 @@ export function WorkspaceChrome({ props, layout, searchRef }: ChromeProps) {
                 <div className="lesson-layout-presets" role="group" aria-label="常用布局">
                   <button type="button" aria-pressed={!layout.prefs.navCollapsed && !layout.prefs.contentClosed && !layout.prefs.chatClosed && layout.prefs.assistantDock === 'bottom' && layout.prefs.explorerOpen && layout.prefs.conversationsOpen && !surface?.inspectorVisible} onClick={() => applyLayout('standard')}><LayoutPresetPreview preset="standard" /><span>标准工作台</span></button>
                   <button type="button" aria-pressed={focused} onClick={() => applyLayout('content')}><LayoutPresetPreview preset="content" /><span>专注内容</span></button>
-                  <button type="button" aria-pressed={!layout.prefs.navCollapsed && !layout.prefs.contentClosed && !layout.prefs.chatClosed && layout.prefs.assistantDock === 'right' && layout.prefs.explorerOpen && !layout.prefs.conversationsOpen} onClick={() => applyLayout('developer')}><LayoutPresetPreview preset="developer" /><span>开发布局</span></button>
-                  {layout.sizes?.canDockRight && <button type="button" aria-pressed={layout.prefs.navCollapsed && !layout.prefs.contentClosed && !layout.prefs.chatClosed && layout.prefs.assistantDock === 'right'} onClick={() => applyLayout('content-ai')}><LayoutPresetPreview preset="content-ai" /><span>内容＋果铃AI</span></button>}
+                  <button type="button" aria-pressed={!layout.prefs.navCollapsed && !layout.prefs.contentClosed && !layout.prefs.chatClosed && layout.prefs.assistantDock === 'right' && layout.prefs.explorerOpen && !layout.prefs.conversationsOpen}
+                    aria-description={narrowDockHint} onClick={() => applyLayout('developer')}><LayoutPresetPreview preset="developer" /><span>开发布局</span></button>
+                  {(layout.sizes?.canDockRight || contentAi) && <button type="button" aria-pressed={contentAi}
+                    aria-description={narrowDockHint} onClick={() => applyLayout('content-ai')}><LayoutPresetPreview preset="content-ai" /><span>内容＋果铃AI</span></button>}
+                  {narrowDockHint && <small className="lesson-layout-dock-note">{narrowDockHint}</small>}
                 </div>
-                <button type="button" onClick={() => { toggleExplorer(); setLayoutMenuOpen(false) }}>
+                <button type="button" onClick={() => { toggleExplorer(); closeLayout() }}>
                   {explorerVisible ? "收起" : "展开"}资源管理器
                 </button>
-                <button type="button" onClick={() => { toggleConversations(); setLayoutMenuOpen(false) }}>
+                <button type="button" onClick={() => { toggleConversations(); closeLayout() }}>
                   {conversationsVisible ? "收起" : "展开"}会话列表
                 </button>
-                {contentOpen && <button type="button" onClick={() => { toggleAssistant(); setLayoutMenuOpen(false) }}>
+                {contentOpen && <button type="button" onClick={() => { toggleAssistant(); closeLayout() }}>
                   {assistantVisible ? "收起" : "展开"}果铃AI
                 </button>}
                 {hasContent && <button
                   type="button"
-                  onClick={() => { if (surface && contentOpen) surface.showChat(); else layout.toggleContentClosed(); setLayoutMenuOpen(false) }}
+                  onClick={() => { if (surface && contentOpen) surface.showChat(); else layout.toggleContentClosed(); closeLayout() }}
                 >
                   {contentOpen ? "收起" : "展开"}内容区
                 </button>}

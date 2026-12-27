@@ -3,14 +3,14 @@ import { AlignHorizontalSpaceAround, Minus, Plus, Scan, Link2, GripVertical, Boo
 import { studioLabels, type StudioKind } from '../../../shared/workbench/studioPlan'
 import type { WorkflowState } from '../../../shared/workbench/workflow'
 import { placeQuickBar, unionBoxes } from '../../editing/quickbar/placeQuickBar'
-import { arrange, connect, type Board, type BoardSelection, type Point } from './board'
+import { arrange, connect, type Board, type BoardSelection, type Point, type studioNodeLabels } from './board'
 
 export const kindIcon = { worker: Bot, files: FolderSearch, webpage: BookOpen, search: Globe2, image: Image, html: Code2, docx: FileText, pptx: Presentation, xlsx: Table2 }
 const stateName = { pending: '等待中', running: '运行中', succeeded: '已返回', failed: '失败', skipped: '已跳过' }
 const width = 222, height = 126
 type Drag = { ids?: string[]; start: Point; at: Point; pointerId: number; ratio: number; box: boolean; append: boolean; moved?: boolean }
-export function StudioCanvas({ board, selection, hand, onSelection, onInspect, onChange, onError, onAdd, workflow, children }: {
-  board: Board; onChange(board: Board): void; onError(message: string): void; workflow?: WorkflowState
+export function StudioCanvas({ board, labels, selection, hand, onSelection, onInspect, onChange, onError, onAdd, workflow, children }: {
+  board: Board; labels: ReturnType<typeof studioNodeLabels>; onChange(board: Board): void; onError(message: string): void; workflow?: WorkflowState
   selection: BoardSelection; hand: boolean; onSelection(selection: BoardSelection): void
   onInspect?(): void; onAdd(): void; children: ReactNode
 }) {
@@ -206,7 +206,7 @@ export function StudioCanvas({ board, selection, hand, onSelection, onInspect, o
               const active = !Array.isArray(selection) && selection.from === source && selection.to === n.id
               const pick = () => { setLink(''); onSelection(edge) }
               return <g key={source + '/' + n.id} className="studio-wire" role="button" tabIndex={0}
-                aria-label={`连线：${nodes.find(node => node.id === source)?.label} → ${n.label}`} aria-pressed={active} data-selected={active}
+                aria-label={`连线：${labels.get(source)!.title} → ${labels.get(n.id)!.title}`} aria-pressed={active} data-selected={active}
                 onContextMenu={event => menu(event, edge)} onClick={event => { event.currentTarget.focus({ preventScroll: true }); pick() }}
                 onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pick() } }}>
                 <path d={d} className={selected.includes(source) || selected.includes(n.id) ? 'active' : ''}/>
@@ -215,12 +215,13 @@ export function StudioCanvas({ board, selection, hand, onSelection, onInspect, o
             }))}
           </svg>
           {box && <span className="studio-selection" style={box}/>}
-          {nodes.map((node, index) => {
+          {nodes.map(node => {
+            const { number, label, title } = labels.get(node.id)!
             const Icon = kindIcon[node.kind as StudioKind], point = positions[node.id], status = workflow?.nodes[node.id]?.status
             const save = workflow?.nodes[node.id + ':save']
             const badge = save && status === 'succeeded'
               ? ({ pending: '待保存', running: '保存中', succeeded: '已保存', failed: '保存失败', skipped: '未保存' })[save.status]
-              : status ? stateName[status] : String(index + 1).padStart(2, '0')
+              : status ? stateName[status] : undefined
             const active = selected.includes(node.id)
             return <div key={node.id} className="studio-node" style={{ left: point.x, top: point.y, width, height }}
               data-selected={active} data-link={link === node.id} data-kind={node.kind}
@@ -232,10 +233,10 @@ export function StudioCanvas({ board, selection, hand, onSelection, onInspect, o
                   onSelection(active ? selected.filter(id => id !== node.id) : [...selected, node.id])
                 } else select(node.id)
               }} aria-pressed={active}>
-                <span><Icon size={15}/>{studioLabels[node.kind]}<small>{badge}</small><GripVertical size={14}/></span>
-                <strong>{node.label || '未命名节点'}</strong><em>{node.task || '填写任务内容'}</em>
+                <span><Icon size={15}/>{studioLabels[node.kind]}<small>{number}{badge && ' · ' + badge}</small><GripVertical size={14}/></span>
+                <strong>{label}</strong><em>{node.task || '双击填写任务'}</em>
               </button>
-              <button type="button" className="studio-socket" aria-label={'从' + node.label + '连线'} aria-pressed={link === node.id}
+              <button type="button" className="studio-socket" aria-label={'从' + title + '连线'} aria-pressed={link === node.id}
                 onPointerDown={e => e.stopPropagation()} onClick={() => { setLink(link === node.id ? '' : node.id); onSelection([node.id]) }}><Link2 size={13}/></button>
             </div>
           })}

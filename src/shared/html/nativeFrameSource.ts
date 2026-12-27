@@ -2,8 +2,21 @@ import { z } from 'zod'
 import { scanHtmlSource, type HtmlSourceToken } from './htmlSourceScanner'
 import { restoreSerializedResourcePool, type SerializedResourcePool } from '../serializedResourcePool'
 
+// The original JSON spelling can differ from a title or a different field
+// containing the same HTML. Capture tokens by owner only for editable reads.
+type HtmlTokens = WeakMap<object, { value: string; literal: string }>
+
+function parseCourse(raw: string, tokens?: HtmlTokens) {
+  if (!tokens) return JSON.parse(raw)
+  return JSON.parse(raw, function (this: object, key, value, context?: { source?: string }) {
+    if (key === 'html' && typeof value === 'string' && context?.source)
+      tokens.set(this, { value, literal: context.source })
+    return value
+  })
+}
+
 /** Decode the container once, without executing the embedded player. */
-export function readCompiledCourse(source: string) {
+export function readCompiledCourse(source: string, htmlTokens?: HtmlTokens) {
   if (!source.includes('course-data') || !/compiled-course-v[12]/.test(source)) return
   const tokens = scanHtmlSource(source).tokens
   const entries = tokens.flatMap((token, index) => token.kind === 'start-tag' && token.name === 'script'
@@ -25,7 +38,7 @@ export function readCompiledCourse(source: string) {
       pool = JSON.parse(source.slice(poolBody.span.start, poolBody.span.end))
       poolSpan = { start: poolStart.span.start, end: poolEnd.span.end }
     }
-    data = restoreSerializedResourcePool(JSON.parse(source.slice(body.span.start, body.span.end)), pool) as typeof data
+    data = restoreSerializedResourcePool(parseCourse(source.slice(body.span.start, body.span.end), htmlTokens), pool) as typeof data
   }
   catch { return }
   if (!data || !['compiled-course-v1', 'compiled-course-v2'].includes(String(data.format)) || !data.course || !data.course.assets
@@ -92,8 +105,12 @@ function hasOuterContent(source: string, tokens: readonly HtmlSourceToken[]) {
   })
 }
 
-export function singleNativeSource(source: string) {
-  const decoded = readCompiledCourse(source)
+function isHtmlDocument(html: string) {
+  return /<html\b/i.test(html) && /<body\b/i.test(html)
+}
+
+export function singleNativeSource(source: string, htmlTokens?: HtmlTokens) {
+  const decoded = readCompiledCourse(source, htmlTokens)
   if (!decoded || hasOuterContent(source, decoded.tokens)) return
   const parsed = single.safeParse(decoded.data)
   if (!parsed.success) return
@@ -112,10 +129,13 @@ export function singleNativeSource(source: string) {
       || token.attributes.some(a => /^on/i.test(a.name))))) return
   if (web.program.html?.replace(/<\/?(?:html|head|body)\s*>/gi, '').trim()) return
   const native = web.program.nativeData
-  if (!/<html\b/i.test(native.html) || !/<body\b/i.test(native.html)) return
+  if (!isHtmlDocument(native.html)) return
   const references = native.resourceBindings ?? item.data.resourceBindings ?? {}
   if (Object.entries(item.data.resourceBindings ?? {}).some(([alias, id]) => references[alias] !== id)) return
-  return { html: native.html, body: decoded.body, poolSpan: decoded.poolSpan, key, native, course, references, designSize }
+  // Zod returns a clone. The validated path on the decoded object identifies
+  // the owner whose original token was captured before pool restoration.
+  const token = htmlTokens?.get((decoded.data as z.infer<typeof single>).webPrograms[key]![0].program.nativeData)
+  return { html: native.html, token, body: decoded.body, poolSpan: decoded.poolSpan, key, native, course, references, designSize }
 }
 
 // Keep the original player, resource pool and signature intact. Its only
@@ -132,24 +152,42 @@ export function nativeFrameSource(source: string) {
   return frame
 }
 
-function locateNativeFrame(source: string) {
-  const page = singleNativeSource(source)
-  if (!page) return
-  const { html, body } = page
-  const encode = (value: string) => JSON.stringify(value).replace(/</g, '\\u003c')
-  const raw = source.slice(body.span.start, body.span.end)
-  let literal = encode(html)
-  if (!raw.includes(literal)) {
-    // Accept alternative JSON escaping. Only the original field's actual
-    // serialized token is eligible, even when a caption occurs in a script.
-    JSON.parse(raw, (key, value, context?: { source?: string }) => {
-      if (key === 'html' && value === html && context?.source) literal = context.source
-      return value
-    })
-  }
+const encode = (value: string) => JSON.stringify(value).replace(/</g, '\\u003c')
+
+function uniqueLiteral(raw: string, literal: string) {
   const index = raw.indexOf(literal)
-  if (index < 0 || raw.indexOf(literal, index + 1) >= 0) return
-  const start = body.span.start + index, end = start + literal.length
-  return { html, key: page.key, start, end, encode,
-    replace: (next: string) => source.slice(0, start) + encode(next) + source.slice(end) }
+  return index >= 0 && raw.indexOf(literal, index + 1) < 0 ? index : -1
+}
+
+function nativeAt(source: string, html: string, key: string, start: number, end: number,
+  body?: { start: number; end: number }) {
+  return {
+    html, key, start, end, encode,
+    replace(next: string): string {
+      const literal = encode(next)
+      const updated = source.slice(0, start) + literal + source.slice(end)
+      // Only the native string changed. Keep its position when it remains the
+      // sole match in the unpooled container. Other revisions take the normal path.
+      if (body && isHtmlDocument(next)) {
+        const span = { start: body.start, end: body.end + updated.length - source.length }
+        if (uniqueLiteral(updated.slice(span.start, span.end), literal) === start - span.start) {
+          const frame = nativeAt(updated, next, key, start, start + literal.length, span)
+          recent = new WeakRef({ source: updated, frame })
+        }
+      }
+      return updated
+    },
+  }
+}
+
+function locateNativeFrame(source: string) {
+  const page = singleNativeSource(source, new WeakMap())
+  // When the pool contributes to the HTML itself there is no single
+  // replacement span. A copy elsewhere must never become the edit target.
+  if (!page?.token || page.token.value !== page.html) return
+  const { html, body, token: { literal } } = page
+  const index = uniqueLiteral(source.slice(body.span.start, body.span.end), literal)
+  if (index < 0) return
+  const start = body.span.start + index
+  return nativeAt(source, html, page.key, start, start + literal.length, page.poolSpan ? undefined : body.span)
 }

@@ -546,7 +546,7 @@ export async function writeBinaryExportFile(
   const labels = {
     pptx: 'PowerPoint 演示文稿',
     pdf: 'PDF 文档',
-    json: 'JSON 报告',
+    json: suggestedName.toLowerCase().endsWith('.design.json') ? '果铃可编辑设计' : 'JSON 报告',
     docx: 'Word 讲义',
     png: 'PNG 图片',
     jpg: 'JPEG 图片',

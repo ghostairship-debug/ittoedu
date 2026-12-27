@@ -100,11 +100,11 @@ export const LessonWorkspaceHost = forwardRef<LessonWorkspaceShellHandle, Lesson
         }
         return { target, selections: chosen }
       }}
-      onLocateDocument={async id => { await shell.current?.focusDocument(id) }}
+      onLocateDocument={async (id, replyTitle) => { await shell.current?.focusDocument(id, replyTitle) }}
       captureNavigationIdentity={() => shell.current?.captureNavigationIdentity() ?? ''}
       prepareSend={async (ids = [], officePaths = []) => {
         if (!await prepareSendDocuments(ids, {
-        read: id => api.documents!.read(id), drainDocuments,
+        read: id => api.documents!.readHead?.(id) ?? api.documents!.read(id), drainDocuments,
         reportFailure: (error, context) => api.reportDiagnostic({ source: 'renderer',
           message: error instanceof Error ? error.message : '界面操作未完成', stack: error instanceof Error ? error.stack : undefined,
           details: context }),

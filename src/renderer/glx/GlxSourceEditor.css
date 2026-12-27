@@ -24,7 +24,12 @@
 .glx-source-stack[data-split=true] .glx-source-issue { grid-column: 1/-1; max-height: 20vh }
 .glx-source-stack[data-split=true] .glx-source-scene { grid-column: 1; grid-row: 5 }
 .glx-source-stack[data-split=true] .glx-source-panel { grid-column: 2; grid-row: 5 }
-.glx-source-scene .glx-source-owner { width: fit-content; max-width: 100%; flex: none; font-size: 12px; overflow: hidden }
+.glx-source-scene .glx-source-owner {
+  order: -1; width: fit-content; max-width: 100%; flex: none; gap: 10px;
+  font-size: 12px; white-space: nowrap; color: var(--text-secondary); background: var(--panel-bg);
+}
+.glx-source-owner strong { color: var(--text-primary); overflow: hidden; text-overflow: ellipsis }
+.glx-source-owner span { color: var(--accent) }
 @container (max-width: 740px) {
   .glx-source-stack[data-split=true] {
     grid-template-columns: minmax(0,1fr);
@@ -201,12 +206,12 @@
   .glx-source-scene { flex: 1; padding: 8px 12px }
   .glx-source-panel { flex: 1.2; padding: 8px 12px }
   .glx-source-tools button:is([aria-pressed], [aria-expanded]) span { display: none }
+  .glx-source-strip > button span { display: none }
 }
 @container (max-width: 520px) {
   .glx-source-strip { padding: 2px 4px; gap: 2px }
   .glx-source-strip button { padding-inline: 4px }
   .glx-source-strip select { width: 35px; padding-left: 28px }
-  .glx-source-strip > button span { display: none }
   .glx-source-tools button:not(.glx-source-selected) span { display: none }
   .glx-source-tools strong:has(+ .glx-source-selected) { display: none }
   .glx-source-tools button.glx-source-selected { flex: 1; max-width: none }

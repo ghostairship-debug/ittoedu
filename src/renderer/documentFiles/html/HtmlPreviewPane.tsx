@@ -2,7 +2,7 @@ import { DismissibleError } from '../../ui/DismissibleError'
 import { HtmlPageStrip } from '../../editing/HtmlPageStrip'
 import { useHtmlInnerPages } from './useHtmlInnerPages'
 import { inspectDOMPages } from '../../../shared/html/htmlDOMPages'
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type PointerEvent as ReactPointerEvent, type ClipboardEvent as ReactClipboardEvent } from 'react'
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type PointerEvent as ReactPointerEvent, type ClipboardEvent as ReactClipboardEvent } from 'react'
 import { editorShortcut } from '../../../shared/editorShortcuts'
 import { entryStyleChanges } from '../../../shared/html/developmentEntryStyles'
 import { observedTextPatch } from '../../../shared/html/observedText'
@@ -19,7 +19,7 @@ import { HtmlLightEditOverlay } from './HtmlLightEditOverlay'
 import { HtmlChangesDialog } from './HtmlChangesDialog'
 import { hasHtmlChanges } from './htmlOriginalChanges'
 import { commitHtmlSource } from './commitHtmlSource'
-import { probeLabel, registerHtmlInspection, resolveHtmlProbe } from './htmlRegionTargets'
+import { htmlViewportPoints, probeLabel, registerHtmlInspection, resolveHtmlProbe } from './htmlRegionTargets'
 import { HtmlElementInspector, prepareHtmlSourceCard } from './HtmlElementInspector'
 import { openTextCard } from '../../workbench/elementCards/ElementTextCards'
 import type { HtmlSourceAddress } from '../../../shared/html/sourceEditCommands'
@@ -39,12 +39,13 @@ import { canAddressHtmlField, htmlFieldAddress } from './HtmlTargetAiButton'
 import { HtmlPinnedReferences } from './HtmlPinnedReferences'
 import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
 import { htmlNodePath, htmlTargetFromPreview, htmlTargetNode, sourceElementStyleChange, sourceTextChange, type HtmlEditingTarget } from './htmlEditingTarget'
-import { CanvasPlainTextEditor, type CanvasPlainTextEditorHandle, type PlainTextSelectionIntent } from '../../ui/CanvasPlainTextEditor'
+import { CanvasPlainTextEditor, type CanvasPlainTextEditorHandle, type InlineTextHistory, type PlainTextSelectionIntent } from '../../ui/CanvasPlainTextEditor'
 import { canFormatHtmlText, HtmlSelectionToolbar, type HtmlSelectionToolbarHandle } from './HtmlSelectionToolbar'
-import { Hand, MoreHorizontal, MousePointer2, PanelsTopLeft, Pencil, RotateCw, Smartphone } from 'lucide-react'
+import { Check, Hand, History, MoreHorizontal, MousePointer2, PanelsTopLeft, Pencil, RotateCw, Smartphone } from 'lucide-react'
 import { useDismissableDetails } from '../../ui/useDismissableDetails'
 import { useDocumentCanvas } from '../DocumentCanvas'
-import { useHtmlImageDrop, type ImageChange } from './useHtmlImageDrop'
+import { useHtmlImageDrop } from './useHtmlImageDrop'
+import { HtmlFrameHistory, framePosition } from './htmlFrameHistory'
 
 const HtmlStructureEditor = lazy(() => import('./HtmlStructureEditor').then(module => ({ default: module.HtmlStructureEditor })))
 
@@ -57,8 +58,6 @@ type InlineSubmission = {
   resume?: () => void
   result: Promise<string | null>
 }
-type ChangeRecord = { revision: number; beforeSource: string; afterSource?: string; beforeValue: string; patch: Patch }
-  | (ImageChange & { revision?: never })
 const targetStamp = (target: HtmlEditingTarget, loadId: string) => `${loadId}:${target.revision}:${target.source?.kind ?? ''}:${target.source?.from ?? ''}:${target.source?.to ?? ''}:${target.authorKey ?? ''}`
 
 function previewAssets({ assets, components }: DocumentSnapshot['model']['resources']) {
@@ -68,6 +67,12 @@ function previewAssets({ assets, components }: DocumentSnapshot['model']['resour
     for (const [path, bytes] of Object.entries(entries)) if (/\.html?$/i.test(path)) files[dir + '/' + path] = bytes
   }
   return files
+}
+
+// Moving a child-frame text box reports kind 'text', but a style-only
+// replay changes CSS without renewing the selection at its new position.
+function replaysText(patch: Patch) {
+  return patch.kind === 'text' && (!patch.liveStyle || Boolean(patch.live))
 }
 
 /** Patch a selected text node only when the canonical change is exactly that source span. */
@@ -98,8 +103,10 @@ export interface HtmlPreviewPaneProps {
   analysis?: HtmlSourceAnalysis
   tabId: string
   viewPosition?: { current: { index: number; scroll: number } }
+  insertedFigure?: { revision: number; from: number }
   textDrafts: HtmlTextDrafts
   onInlineDraftChange?(id: number | undefined): void
+  onInlineHistoryChange?(history: InlineTextHistory | null): void
   programInput?: { current: (() => Promise<boolean>) | null }
   onUndo(): void
   onRedo(): void
@@ -122,11 +129,12 @@ export interface HtmlPreviewPaneProps {
 }
 
 /** Keeps one sandbox frame mounted across canonical text revisions. */
-export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analysis: providedAnalysis, viewPosition, textDrafts, onInlineDraftChange, programInput, onUndo, onRedo, onSave, active = true, toolbarLeading,
+export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analysis: providedAnalysis, viewPosition, insertedFigure, textDrafts, onInlineDraftChange, onInlineHistoryChange, programInput, onUndo, onRedo, onSave, active = true, toolbarLeading,
   pendingSourceDraft = false, preserveTextDrafts, onReloadRequest, reloadIssue, entryUpdate, target, onTargetChange, onOpenDocument, onModuleEdit, onRevealSource, sourceOpen }: HtmlPreviewPaneProps) {
   const retainedDrafts = useSyncExternalStore(textDrafts.subscribe, textDrafts.read)
   const moreMenu = useRef<HTMLDetailsElement>(null)
   useDismissableDetails(moreMenu)
+  const reloadHint = useId()
   const frame = useRef<HTMLIFrameElement>(null)
   const container = useRef<HTMLDivElement>(null)
   const controller = useRef<HtmlPreviewController | null>(null)
@@ -145,11 +153,11 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   const assets = useMemo(() => previewAssets(committed.model.resources), [committed.model.resources])
   const latestAssets = useRef(assets)
   const latestAnalysis = useRef(analysis)
-  const history = useRef<ChangeRecord[]>([])
+  const [history] = useState(() => new HtmlFrameHistory())
+  const latestPosition = useRef(framePosition(committed))
   // An answer can arrive after the author clicks another field. Keep only
   // the resolved hits in this frame/revision, never search by visible text.
   const textHits = useRef(new Map<string, HtmlSelectedTarget>())
-  const pendingEdit = useRef<{ beforeSource: string; observedSource?: string; observedRevision?: number } | null>(null)
   const localView = useRef({ index: 0, scroll: 0 })
   const view = viewPosition ?? localView
   const restoreAfterLoad = useRef<{ index: number; scroll: number } | null>(view.current.index || view.current.scroll ? view.current : null)
@@ -280,7 +288,8 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     const clear = workbenchSelection.registerSelectionClearer(committed.documentId, () => controller.current?.clearSelection())
     const unregister = workbenchSelection.registerTargetView(committed.documentId, {
       root: () => frame.current,
-      rect: target => target.kind === 'html-author-field' ? controller.current?.cardRect(target.authorKey) ?? null : null,
+      rect: target => target.kind === 'html-author-field' ? controller.current?.cardRect(target.authorKey,
+        target.field === 'text' && target.source ? { ...target.source, record: target.record, source: latestSource.current } : undefined) ?? null : null,
       select: target => target.kind === 'html-author-field' ? controller.current?.selectAuthor(target.authorKey) ?? false : false,
     })
     return () => {
@@ -340,8 +349,10 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   const changesAvailable = useMemo(() => hasHtmlChanges(source, committed.undoDepth, analysis.scan.tokens),
     [source, committed.undoDepth, analysis])
   const pendingChanges = pendingSourceDraft || !!retainedDrafts.length || contentEditing || committed.humanEditingBlocked
+  const startWriting = !source && !pendingChanges && !lease.development?.running && onRevealSource
+    ? () => onRevealSource({ kind: 'text', from: 0, to: 0 }) : undefined
   const [structureMounted, setStructureMounted] = useState(false)
-  const [gestureFrame, setGestureFrame] = useState<HtmlFrame | null>(null)
+  const [gestureFrame, setGestureFrame] = useState<(HtmlFrame & { parentToInstance?: HtmlFrame['transform'] }) | null>(null)
   const transform = useRef<{ pointerId: number; authorKey: string; broker: HtmlPreviewController; gesture: LocalAuthorTransformGesture;
     keyboard?: { x: number; y: number }
     target: HtmlSelectedTarget; origin: { x: number; y: number }; started: boolean; frame: HtmlFrame | null; geometry: ComponentAuthorGeometry | null } | null>(null)
@@ -355,9 +366,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     // Undo belongs to the document after a drop, even from the file tree.
     focus: () => container.current?.focus({ preventScroll: true }),
     record(change) {
-      history.current.push(change)
-      if (history.current.length > 100) history.current.shift()
-      return () => { history.current = history.current.filter(entry => entry !== change) }
+      return history.place(framePosition(committed), change)
     },
     issue: setIssue,
   })
@@ -410,7 +419,13 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     current.geometry = result.geometry
     current.frame = result.frame
     setGestureFrame(result.frame)
-    current.broker.previewGeometry(current.authorKey, result.geometry)
+    // Changing a box size can reflow its grid/flex parent. Only use the
+    // measured frame for the overlay, never as the basis of the next delta.
+    const reflow = current.gesture.mode === 'resize' && (result.geometry.width || result.geometry.height)
+    current.broker.previewGeometry(current.authorKey, result.geometry, reflow ? measured => {
+      setGestureFrame(previous => previous === result.frame
+        ? { ...measured.frame, parentToInstance: measured.parentToInstance } : previous)
+    } : undefined)
   }
   const updateTransform = (event: ReactPointerEvent) => {
     if (!transform.current || event.pointerId !== transform.current.pointerId) return
@@ -432,18 +447,23 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     transform.current = null
     try {
       if (current.geometry && Object.keys(current.geometry).length) {
-        // Restore the exact pre-drag style before the source patch checks it.
-        current.broker.previewGeometry(current.authorKey, null)
         const result = await current.broker.editGeometry(current.geometry, current.target, current.frame ?? undefined)
         if (result?.status === 'rejected') setIssue('对象已变化，位置未应用；请重新选择。')
-      }
+      } else current.broker.previewGeometry(current.authorKey, null)
     } catch (reason) { setIssue(reason instanceof Error ? reason.message : String(reason)) }
-    finally { current.broker.previewGeometry(current.authorKey, null); setGestureFrame(null) }
+    finally { if (!transform.current) setGestureFrame(null) }
   }
   const finishTransform = async (event: ReactPointerEvent) => {
     if (!transform.current || event.pointerId !== transform.current.pointerId) return
     event.preventDefault(); event.stopPropagation()
     await finishTransformAt({ x: event.clientX, y: event.clientY, shift: event.shiftKey, alt: event.altKey }, event.pointerId)
+  }
+  function pickPreview(event: React.MouseEvent<HTMLIFrameElement>) {
+    if (!event.nativeEvent.isTrusted || event.button !== 0 || !active || !editMode || !inspectable || hand || contentEditing) return
+    const [point] = htmlViewportPoints(event.currentTarget, [{ x: event.clientX, y: event.clientY }])
+    if (!point) return
+    event.preventDefault()
+    controller.current?.pickAt(point, event.type === 'dblclick' ? 'edit' : 'select')
   }
   handleGestureRef.current = (gesture, target) => {
     const iframe = frame.current
@@ -465,7 +485,8 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       return { left: canvas.left + rect.x * canvas.scale, top: canvas.top + rect.y * canvas.scale,
         width: rect.width * canvas.scale, height: rect.height * canvas.scale, points: undefined }
     }
-    const local = gestureFrame ?? geometry.frame, matrix = frameToSpaceMatrix(local, geometry.parentToInstance)
+    const local = gestureFrame ?? geometry.frame
+    const matrix = frameToSpaceMatrix(local, gestureFrame?.parentToInstance ?? geometry.parentToInstance)
     const points = [{ x: 0, y: 0 }, { x: local.width, y: 0 }, { x: local.width, y: local.height }, { x: 0, y: local.height }].map(point => transformPoint(matrix, point))
     const xs = points.map(point => canvas.left + point.x * canvas.scale)
     const ys = points.map(point => canvas.top + point.y * canvas.scale)
@@ -491,9 +512,8 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     setModePending(editModeRef.current)
     setEditMode(false)
     restoreAfterLoad.current = { ...view.current }
-    history.current = []
+    history.clear()
     textHits.current.clear()
-    pendingEdit.current = null
     clipboardWrite.current = null
     clipboardScope.current = {}
     setSelected(null)
@@ -511,11 +531,11 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     setModePending(editModeRef.current)
     setEditMode(false)
     latestSource.current = source
+    latestPosition.current = framePosition(committed)
     latestAssets.current = assets
     latestAnalysis.current = analysis
     textHits.current.clear()
-    history.current = []
-    pendingEdit.current = null
+    history.clear()
     clipboardWrite.current = null
     clipboardScope.current = {}
     const resume = appliedJsx.current
@@ -595,28 +615,14 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
         }
         view.current = { index, scroll }; setPage(index)
       },
-      onEditing() { pendingEdit.current = { beforeSource: latestSource.current } },
-      onApplied(revision, patch, beforeValue) {
+      onEditing(operationId) { history.begin(operationId, latestPosition.current) },
+      onApplied(revision, patch, beforeValue, operationId) {
         if (patch.lineBreaks && frame.current)
           void applyStyles(frame.current, lease.loadId, [], [patch.lineBreaks.forward]).catch(() => setStale(true))
         if (patch.rewroteResponsive) setResponsiveNotice('已把旧备用图指向新图（可撤销）')
-        history.current.push({ revision, patch, beforeValue,
-          beforeSource: pendingEdit.current?.beforeSource ?? latestSource.current,
-          ...(pendingEdit.current?.observedRevision === revision && pendingEdit.current.observedSource
-            ? { afterSource: pendingEdit.current.observedSource } : {}) })
-        if (history.current.length > 100) history.current.shift()
+        history.applied(operationId, revision, { patch, beforeValue })
       },
-      onEditSettled() {
-        const pending = pendingEdit.current
-        pendingEdit.current = null
-        // A committed prop can arrive while the applied receipt is refreshing
-        // its handle. It still belongs to that exact revision, not an unrelated
-        // source change requiring a page reload and loss of the selected field.
-        const applied = pending?.observedRevision === undefined ? undefined : history.current.find(item =>
-          item.revision === pending.observedRevision && item.beforeSource === pending.beforeSource)
-        if (applied && pending?.observedSource && !applied.afterSource) applied.afterSource = pending.observedSource
-        if (pending?.observedSource && !history.current.some(item => item.beforeSource === pending.beforeSource && item.afterSource === pending.observedSource)) setStale(true)
-      },
+      onEditSettled(operationId) { if (history.needsRefreshOnSettle(operationId)) setStale(true) },
       onPatchMismatch() { setStale(true) },
       onSelection(handle, selection) { if (selectedTarget.current?.report.handle === handle) setInlineSelection(selection) },
       onContentEditing(editing) {
@@ -661,94 +667,90 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       }))) {
       fieldAfterLoad.current = locatingPartialText ? undefined : instance?.fieldForReload()
       latestSource.current = source
+      latestPosition.current = framePosition(committed)
       latestAnalysis.current = analysis
       instance?.updateCommitted(committed, analysis)
       setStale(true)
       return
     }
-    // A current-draft service owns a frozen entry. Reopening it cannot apply newer source.
-    if (!active) {
-      instance?.updateCommitted(committed, analysis)
-      if (!lease.development?.currentDraft && source !== latestSource.current) setStale(true)
-      return
-    }
-    if (!instance || source === latestSource.current) { instance?.updateCommitted(committed, analysis); return }
     const previous = latestSource.current
+    const before = latestPosition.current, after = framePosition(committed)
+    if (!instance || source === previous) {
+      latestPosition.current = after
+      instance?.updateCommitted(committed, analysis)
+      return
+    }
+    // Switching to source blurs the inline editor. Its patch reaches the frame
+    // even while hidden, so consume that snapshot on either side of the receipt.
+    // Leave subsequent source edits for reconciliation when the preview returns.
+    const submitted = history.observe(before, committed)
+    if (!active && !submitted) {
+      instance.updateCommitted(committed, analysis)
+      if ((!frameReady || lease.development?.running) && !lease.development?.currentDraft) setStale(true)
+      return
+    }
     const prior = latestAnalysis.current.source === previous ? latestAnalysis.current : new HtmlSourceAnalysis(previous)
-    if (prior.authoring.source === analysis.authoring.source) {
+    latestPosition.current = after
+    if (submitted || prior.authoring.source === analysis.authoring.source) {
       latestSource.current = source
       latestAnalysis.current = analysis
       instance.updateCommitted(committed, analysis)
       return
     }
-    if (pendingEdit.current) {
-      pendingEdit.current.observedSource = source
-      pendingEdit.current.observedRevision = committed.revision
-      latestSource.current = source
-      latestAnalysis.current = analysis
-      instance.updateCommitted(committed, analysis)
-      return
-    }
-    const pending = history.current.find(item => item.revision === committed.revision && item.beforeSource === previous && !item.afterSource)
     let patchedText = false
-    if (pending) pending.afterSource = source
-    else {
-      const reverse = [...history.current].reverse().find(item => item.afterSource === previous && item.beforeSource === source)
-      const forward = [...history.current].reverse().find(item => item.beforeSource === previous && item.afterSource === source)
-      if (reverse && 'image' in reverse) instance.placeImage(reverse.image.reverse)
-      else if (forward && 'image' in forward) instance.placeImage(forward.image.forward)
-      else if (reverse) {
-        patchedText = reverse.patch.kind === 'text'
-        if (reverse.patch.lineBreaks && frame.current)
-          void applyStyles(frame.current, lease.loadId, [], [reverse.patch.lineBreaks.reverse]).catch(() => setStale(true))
-        instance.patch({ ...reverse.patch, value: reverse.beforeValue, expected: reverse.patch.value, authoringRecords: analysis.authoring.authoringRecords,
-          ...(reverse.patch.liveStyle && { liveStyle: { frame: reverse.patch.liveStyle.frame,
-            css: reverse.patch.liveStyle.expected, expected: reverse.patch.liveStyle.css } }),
-          ...(reverse.patch.format && { format: { ...reverse.patch.format, reverse: true } }) })
-        setResponsiveNotice(null)
-      } else if (forward) {
-        patchedText = forward.patch.kind === 'text'
-        if (forward.patch.lineBreaks && frame.current)
-          void applyStyles(frame.current, lease.loadId, [], [forward.patch.lineBreaks.forward]).catch(() => setStale(true))
-        instance.patch({ ...forward.patch, expected: forward.beforeValue, authoringRecords: analysis.authoring.authoringRecords })
-      } else {
-        let exact = selectedTextChange(previous, source, selectedTarget.current, committed.revision, analysis)
-        for (const hit of textHits.current.values()) {
-          if (exact) break
-          exact = selectedTextChange(previous, source, hit, committed.revision, analysis)
+    const { reverse, forward } = history.replay(before, after, source)
+    if (reverse && 'image' in reverse) instance.placeImage(reverse.image.reverse)
+    else if (forward && 'image' in forward) instance.placeImage(forward.image.forward)
+    else if (reverse) {
+      patchedText = replaysText(reverse.patch)
+      if (reverse.patch.lineBreaks && frame.current)
+        void applyStyles(frame.current, lease.loadId, [], [reverse.patch.lineBreaks.reverse]).catch(() => setStale(true))
+      instance.patch({ ...reverse.patch, value: reverse.beforeValue, expected: reverse.patch.value, authoringRecords: analysis.authoring.authoringRecords,
+        ...(reverse.patch.liveStyle && { liveStyle: { frame: reverse.patch.liveStyle.frame,
+          css: reverse.patch.liveStyle.expected, expected: reverse.patch.liveStyle.css } }),
+        ...(reverse.patch.format && { format: { ...reverse.patch.format, reverse: true } }) })
+      setResponsiveNotice(null)
+    } else if (forward) {
+      patchedText = replaysText(forward.patch)
+      if (forward.patch.lineBreaks && frame.current)
+        void applyStyles(frame.current, lease.loadId, [], [forward.patch.lineBreaks.forward]).catch(() => setStale(true))
+      instance.patch({ ...forward.patch, expected: forward.beforeValue, authoringRecords: analysis.authoring.authoringRecords })
+    } else {
+      let exact = selectedTextChange(previous, source, selectedTarget.current, committed.revision, analysis)
+      for (const hit of textHits.current.values()) {
+        if (exact) break
+        exact = selectedTextChange(previous, source, hit, committed.revision, analysis)
+      }
+      const unselected = !exact && sourceTextChange(prior, analysis)
+      if (exact) {
+        patchedText = true
+        instance.patch({ ...exact.patch, expected: exact.beforeValue })
+        history.remember(before, after, exact)
+      } else if (unselected) {
+        instance.patch(unselected)
+        patchedText = true
+      } else if (!lease.development?.currentDraft) {
+        // Keep the program running across a local edit, undo or redo. The
+        // frame rechecks the live record or style before applying a change.
+        const canPatch = frameReady && !lease.development?.running
+        const element = canPatch && sourceElementStyleChange(prior, analysis)
+        const inline = element ? [element] : canPatch && (prior.scan.tokens.some(t => t.name === 'style') || source.includes('id="gl-live-style"'))
+          ? entryStyleChanges(previous, source, prior.scan, analysis.scan) : null
+        const field = locatingPartialText ? undefined : instance.fieldForReload(committed.undoHead?.operationId)
+        const reload = () => {
+          if (controller.current !== instance) return
+          fieldAfterLoad.current = field
+          setStale(true)
         }
-        const unselected = !exact && sourceTextChange(prior, analysis)
-        if (exact) {
-          patchedText = true
-          instance.patch({ ...exact.patch, expected: exact.beforeValue })
-          history.current.push({ revision: committed.revision, beforeSource: previous, afterSource: source,
-            beforeValue: exact.beforeValue, patch: exact.patch })
-          if (history.current.length > 100) history.current.shift()
-        } else if (unselected) {
-          instance.patch(unselected)
-          patchedText = true
-        } else if (!lease.development?.currentDraft) {
-          // Keep the program running across a local edit, undo or redo. The
-          // frame rechecks the live record or style before applying a change.
-          const canPatch = frameReady && !lease.development?.running
-          const element = canPatch && sourceElementStyleChange(prior, analysis)
-          const inline = element ? [element] : canPatch && (prior.scan.tokens.some(t => t.name === 'style') || source.includes('id="gl-live-style"'))
-            ? entryStyleChanges(previous, source, prior.scan, analysis.scan) : null
-          const field = locatingPartialText ? undefined : instance.fieldForReload(committed.undoHead?.operationId)
-          const reload = () => {
-            if (controller.current !== instance) return
-            fieldAfterLoad.current = field
-            setStale(true)
-          }
-          if (inline && frame.current) {
-            if (inline.length) void applyStyles(frame.current, lease.loadId, [], inline).catch(reload)
-          } else {
-            const patch = canPatch && observedTextPatch(prior.authoring.source, analysis.authoring.source)
-            if (patch) {
-              patchedText = true
-              void instance.patchWriter(patch).then(applied => { if (!applied) reload() }, reload)
-            } else reload()
-          }
+        if (inline && frame.current) {
+          if (inline.length) void applyStyles(frame.current, lease.loadId, [], inline,
+            instance.takeGeometryPreview(committed.undoHead?.operationId)).catch(reload)
+        } else {
+          const patch = canPatch && observedTextPatch(prior.authoring.source, analysis.authoring.source)
+          if (patch) {
+            patchedText = true
+            void instance.patchWriter(patch).then(applied => { if (!applied) reload() }, reload)
+          } else reload()
         }
       }
     }
@@ -769,6 +771,22 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   useEffect(() => {
     controller.current?.setVisibility(active)
   }, [active, frameReady, lease.leaseId, lease.loadId])
+  // Reveal this insertion in its own loaded revision once, without turning
+  // the generated figure into a source selection or overriding a later jump.
+  const shownFigure = useRef<typeof insertedFigure>(undefined)
+  useEffect(() => {
+    if (!insertedFigure || shownFigure.current === insertedFigure) return
+    const { revision, from } = insertedFigure
+    if (!active || committed.revision > revision || target?.revision === revision) {
+      shownFigure.current = insertedFigure
+      return
+    }
+    if (!frameReady || lease.revision !== revision || committed.revision !== revision) return
+    shownFigure.current = insertedFigure
+    const figure = analysis.nodes.find(node => node.name === 'figure' && node.address?.from === from)
+    const path = figure && htmlNodePath(analysis.structure.roots, figure.key)
+    if (path) controller.current?.selectSource(path, null)
+  }, [active, frameReady, lease.revision, committed.revision, analysis, insertedFigure, target])
   useEffect(() => {
     const instance = controller.current
     if (sameOrigin && target && keepInspector) {
@@ -1079,9 +1097,10 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       event.preventDefault(); event.stopPropagation()
       void finishTransformAt({ ...current.keyboard, shift: false, alt: false }, current.pointerId)
     }} onKeyDown={event => {
+      if (!active || event.defaultPrevented || inlineComposing || event.nativeEvent.isComposing || event.keyCode === 229) return
       if (event.key === 'Escape' && hand) { event.preventDefault(); event.stopPropagation(); setHand(false); return }
       if (event.key === 'Escape' && transform.current) cancelTransform()
-      if (!active || hand || event.defaultPrevented || inlineComposing || event.nativeEvent.isComposing || event.keyCode === 229 || isEditorTextInputEvent(event.nativeEvent)) return
+      if (hand || isEditorTextInputEvent(event.nativeEvent)) return
       if (editMode && canTransform && selected && !contentEditing && event.target === container.current
         && !event.altKey && !event.ctrlKey && !event.metaKey && event.key.startsWith('Arrow')) {
         event.preventDefault(); event.stopPropagation()
@@ -1122,11 +1141,15 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     <div className="html-preview-pane__bars" role="toolbar" aria-label="HTML 分页">
       {toolbarLeading && <div className="document-toolbar html-document-editor__toolbar">{toolbarLeading}</div>}
       <div className="document-toolbar html-preview-pane__toolbar">
-        <button type="button" title="平移画布 · 按 Esc 返回" aria-label="平移画布" aria-pressed={hand}
-          disabled={contentEditing || inspecting} onClick={() => setHand(!hand)}><Hand size={16} /></button>
+        <button type="button" title={hand ? '按 Esc 退出平移' : '拖动画布查看其他区域'} aria-label="平移画布" aria-pressed={hand}
+          disabled={contentEditing || inspecting} onClick={() => setHand(!hand)}><Hand size={16} />平移</button>
         <button type="button" className="html-preview-pane__edit" aria-pressed={editMode} disabled={!frameReady || modePending || inlineComposing || Boolean(modeIssue)}
-          title={editMode ? `完成编辑，恢复网页交互。${editHint}` : '双击普通文字可直接修改。要拖动对象或编辑控件，点此进入编辑模式。'}
-          onClick={() => { setHand(false); setInspecting(false); void setEditing(!editModeRef.current) }}>{modePending ? '切换中…' : editMode ? '完成编辑' : <><Pencil size={15} />编辑</>}</button>
+          title={editMode ? `完成编辑，恢复网页交互。${editHint}` : startWriting ? '切到源码输入文字或 HTML' : '双击普通文字可直接修改。要拖动对象或编辑控件，点此进入编辑模式。'}
+          onClick={() => {
+            setHand(false); setInspecting(false)
+            if (!editModeRef.current && startWriting) startWriting()
+            else void setEditing(!editModeRef.current)
+          }}>{modePending ? '切换中…' : editMode ? <><Check className="html-preview-pane__detail" size={16} />完成编辑</> : <><Pencil size={15} />编辑</>}</button>
         <button ref={inspectorButton} type="button" aria-label="拾取元素" aria-pressed={inspecting} disabled={!canInspect || contentEditing}
           title={contentEditing || pendingSourceDraft || retainedDrafts.length ? '请先完成当前输入' : '拾取元素 · 直接调整容器、图形等元素，定位相关源码'}
           onClick={() => {
@@ -1134,9 +1157,9 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
             setHand(false)
             setStructureOpen(false)
             setInspecting(value => !value)
-          }}><MousePointer2 size={16} /><span>拾取元素</span></button>
+          }}><MousePointer2 size={16} /><span>拾取<span className="html-preview-pane__detail">元素</span></span></button>
         <button type="button" aria-label="结构与样式" title="结构与样式" aria-pressed={structureOpen} onClick={() => { setHand(false); setInspecting(false); setStructureMounted(true); setStructureOpen(value => !value) }}>
-          <PanelsTopLeft size={16} /><span>结构与样式</span>
+          <PanelsTopLeft size={16} /><span>结构<span className="html-preview-pane__detail">与样式</span></span>
         </button>
         {pageCount > 1 && !entries.length && <div className="html-preview-pane__pages" role="group" aria-label="页面导航">
           <button type="button" disabled={page === 0} onClick={() => controller.current?.navigate(page - 1)}>上一页</button>
@@ -1144,7 +1167,9 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
           <button type="button" disabled={page >= pageCount - 1} onClick={() => controller.current?.navigate(page + 1)}>下一页</button>
         </div>}
         {historyApi && changesAvailable && <button type="button" disabled={pendingChanges}
-          title="查看本次修改，单独恢复网页文字或位置" onClick={() => setShowChanges(true)}>本次修改</button>}
+          title="查看本次修改，单独恢复网页文字或位置" onClick={() => setShowChanges(true)}>
+          <History className="html-preview-pane__detail" size={16} />本次修改
+        </button>}
         <div className="html-preview-pane__display">
           <button type="button" aria-label="手机尺寸预览" aria-pressed={phone} disabled={canvasBusy}
             title={phone ? '返回桌面尺寸' : '手机尺寸预览（390 × 844）'}
@@ -1152,12 +1177,22 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
               controller.current?.clearSelection()
               canvas.fitToWindow()
               setPhone(value => !value)
-            }}><Smartphone size={16} /></button>
+            }}><Smartphone size={16} /><span className="html-preview-pane__detail">手机</span></button>
           {canvas.controls}
-          <details ref={moreMenu} className="html-preview-pane__more">
+          <details ref={moreMenu} className="html-preview-pane__more" onBlur={event => {
+            if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
+          }}>
             <summary aria-label="预览更多操作" title="更多预览操作和编辑提示"><MoreHorizontal size={17} /></summary>
             <div>
-              <button type="button" title="重新加载当前源码；页面内运行状态将重置，文档和未发送输入保持不变" onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); refreshPreservingView() }}><RotateCw size={15} />重新加载预览</button>
+              <button type="button" aria-describedby={reloadHint} onClick={() => {
+                const menu = moreMenu.current
+                if (menu) {
+                  menu.open = false
+                  menu.querySelector('summary')?.focus({ preventScroll: true })
+                }
+                refreshPreservingView()
+              }}><RotateCw size={15} />重新加载预览</button>
+              <span id={reloadHint}>会重置网页运行进度，保留文档修改和未发送的输入。</span>
               <span role="status">{editHint}</span>
             </div>
           </details>
@@ -1219,18 +1254,28 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     <div className="html-preview-pane__workspace">
       <div className="html-preview-pane__body document-canvas" {...canvas.viewport}>
         <iframe ref={frame} title="HTML 预览" src={lease.url} sandbox={previewSandbox} referrerPolicy="no-referrer"
+          onPointerDown={pickPreview} onDoubleClick={pickPreview}
           data-authoring-active={editMode || modePending || contentEditing || inspecting || hand || undefined}
           style={{ pointerEvents: hand || modePending || modeIssue || gestureFrame && transform.current?.gesture.mode !== 'drag'
             ? 'none' : undefined, left: canvas.left, top: canvas.top,
             width: canvas.width, height: canvas.height, transform: `scale(${canvas.scale})` }}
           onLoad={() => controller.current?.frameLoaded()} onError={() => { setModePending(false); setModeIssue('预览未能加载。可重新连接或切换源码，文档和输入均保留。') }} />
+        {active && startWriting && !hand && !inspecting && !stale && <button type="button"
+          className="html-preview-empty" onClick={startWriting} aria-label="开始编写网页">
+          <span><Pencil size={17} aria-hidden="true" />开始编写网页</span>
+          <small>这页还是空白的。点此输入文字或粘贴 HTML。</small>
+        </button>}
         {active && editMode && frameReady && !stale && <HtmlPinnedReferences key={lease.loadId}
           committed={committed} frame={frame} controller={controller} view={canvas} />}
         {imageDrop.overlay}
         {(inspecting || picked && !selected && editMode) && keepInspector && <HtmlElementInspector key={lease.loadId + ':' + committed.revision + ':' + pickSerial}
           initial={picked} frame={frame} view={canvas} analysis={analysis} committed={committed} lease={lease}
           onTextTarget={setInspectedText}
-          close={() => { setInspecting(false); setPicked(undefined) }}
+          close={() => {
+            if (inspecting && container.current?.querySelector('.html-inspector:focus-within')) inspectorButton.current?.focus({ preventScroll: true })
+            setInspecting(false)
+            setPicked(undefined)
+          }}
           continueWithAi={(revision, probe) => {
             setInspecting(false); setPicked(undefined)
             setAppliedSelection({ documentId: committed.documentId, epoch: committed.epoch, revision, probe })
@@ -1298,6 +1343,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
           }}
           style={{ ...inlineBox, position: 'absolute', zIndex: 20, pointerEvents: departing ? 'none' : 'auto', opacity: departing ? 0 : undefined }}>
           <CanvasPlainTextEditor key={inlineTarget.report.handle} editorRef={inlineEditor} presentation="inline" bounds={{ x: 0, y: 0, width: inlineTarget.report.rect.width, height: inlineTarget.report.rect.height }}
+            onInlineHistoryChange={departing ? undefined : onInlineHistoryChange}
             onFormatShortcut={!departing && canFormatHtmlText(inlineTarget) ? format => selectionCommands.current?.toggleFormat(format) : undefined}
             multiline label="编辑此处文字" textStyle={inlineTarget.report.textStyle} selectionIntent={departing ? undefined : inlineSelection} initialCaret={inlineTarget.report.selection?.anchor}
             value={inlineSubmitting.current?.value ?? inlineDraft?.value ?? inlineTarget.report.rawText}

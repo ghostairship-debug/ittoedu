@@ -22,12 +22,14 @@ it('skips page options while typing with the reference popup closed and keeps th
     })),
   }
   const read = vi.fn(async () => snapshot)
-  const api = { snapshot: read } as unknown as AttachmentsDesktopAPI
+  const readRepresentation = vi.fn(async (_id: string, page: string) => ({ bytes: new TextEncoder().encode('Material ' + page) }))
+  const change = vi.fn()
+  const api = { snapshot: read, readRepresentation } as unknown as AttachmentsDesktopAPI
   const value = Array.from({ length: pages }, (_, index) => ({ attachmentId: snapshot.id, representationId: 'page-' + (pages - index) }))
   function Draft() {
     const [text, setText] = useState('')
     const [open, setOpen] = useState(false)
-    return <AttachmentComposer api={api} value={value} onChange={() => {}} renderReferences={(summary, details) => <>
+    return <AttachmentComposer api={api} value={value} onChange={change} renderReferences={(summary, details) => <>
       <button onClick={() => setOpen(!open)}>{summary.first} · {summary.count}</button>
       {open && details}
     </>}>
@@ -51,4 +53,16 @@ it('skips page options while typing with the reference popup closed and keeps th
   fireEvent.click(toggle)
   expect(select()).toHaveValue('page-7')
   expect(read).toHaveBeenCalledOnce()
+  expect(readRepresentation).not.toHaveBeenCalled()
+  fireEvent.click(select().closest('details')!.querySelector('summary')!)
+  fireEvent.click(screen.getByRole('button', { name: '预览材料内容' }))
+  await screen.findByText('Material page-7')
+  fireEvent.change(select(), { target: { value: 'page-8' } })
+  expect(screen.queryByText('Material page-7')).toBeNull()
+  await screen.findByText('Material page-8')
+  expect(screen.getByRole('dialog', { name: '附件预览：讲义.pdf' })).toHaveTextContent('第 8 页')
+  fireEvent.click(screen.getByRole('button', { name: '关闭预览' }))
+  fireEvent.change(select(), { target: { value: 'page-9' } })
+  expect(readRepresentation.mock.calls).toEqual([['handout', 'page-7'], ['handout', 'page-8']])
+  expect(change).not.toHaveBeenCalled()
 })

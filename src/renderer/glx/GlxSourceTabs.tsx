@@ -7,6 +7,7 @@ import { searchIndex } from './glxSearchIndex'
 
 type Props = {
   project: ProjectData; active: string; disabled: boolean
+  label(path: string): string
   entry?: string; onEntry(pageId: string): void
   tabs: { path: string; created?: boolean }[]
   dirty: Set<string>
@@ -16,7 +17,7 @@ type Props = {
   onExternal?(path: string): void
 }
 
-export function GlxSourceTabs({ project, active, disabled, entry, onEntry, tabs, dirty, drafts, open, close, onExternal }: Props) {
+export function GlxSourceTabs({ project, active, label, disabled, entry, onEntry, tabs, dirty, drafts, open, close, onExternal }: Props) {
   const [adding, add] = useState(false)
   const [filename, rename] = useState(active.slice(0, active.lastIndexOf('/') + 1))
   const [error, warn] = useState('')
@@ -56,7 +57,7 @@ export function GlxSourceTabs({ project, active, disabled, entry, onEntry, tabs,
       <label title="打开工程中的其他源文件"><FolderOpen />
         <select aria-label="工程文件" value="" disabled={disabled} onChange={e => open(e.currentTarget.value)}>
           <option value="" disabled>工程文件</option>
-          {paths.map(path => <option key={path} value={path}>{path}</option>)}
+          {paths.map(path => <option key={path} value={path} title={path}>{path.startsWith('web/') ? label(path) : path}</option>)}
         </select>
       </label>
       <button aria-label="新建文件" title="新建文件" disabled={disabled} aria-expanded={adding}
@@ -65,9 +66,9 @@ export function GlxSourceTabs({ project, active, disabled, entry, onEntry, tabs,
         {tabs.map(({ path }, i) => <div key={path}>
           <button role="tab" aria-selected={path === active} title={path} disabled={disabled}
             onClick={() => open(path)}>
-            {dirty.has(path) && <i aria-label="待应用" />}{path.slice(path.lastIndexOf('/') + 1)}
+            {dirty.has(path) && <i aria-label="待应用" />}{label(path)}
           </button>
-          {i > 0 && !dirty.has(path) && <button aria-label={'关闭 ' + path} title="关闭文件标签" disabled={disabled}
+          {i > 0 && !dirty.has(path) && <button aria-label={'关闭 ' + label(path)} title="关闭文件标签" disabled={disabled}
             onClick={() => close(path)}><X /></button>}
         </div>)}
       </div>

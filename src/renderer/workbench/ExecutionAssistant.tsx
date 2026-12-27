@@ -1,4 +1,5 @@
 import { focusPathKey, officeFocus } from './officeFocus'
+import { NutChimeMark } from '../ui/NutChimeMark'
 import { useXlsxChartSources } from '../documentFiles/html/useXlsxChartSources'
 import { HtmlImageResults } from '../documentFiles/html/HtmlImageResults'
 import { serializeTsv } from '../documentFiles/office/xlsxGridModel'
@@ -21,7 +22,7 @@ import { useDismissableDetails } from '../ui/useDismissableDetails'
 import { type ConversationRecord } from '../../shared/workbench/conversations'
 import { parseExecutionCommand, type ExecutionRunRecord, type ExecutionContentOutput } from '../../shared/workbench/execution'
 import { captureRendererTiming, disclosedExecutionSettings, executionSelectionTargetSchema, glxFocusLabel, glxPageSelections, type ExecutionDesktopAPI, type ExecutionDocumentReference, type ExecutionSendInput, type ExecutionSubmissionMode, type ExecutionSubmissionRecord } from '../../shared/workbench/executionDesktop'
-import { emptyExecutionProjection, foldExecutionEvents, type ExecutionEvent, type ExecutionProjection } from '../../shared/workbench/executionEvents'
+import { HTML_DRAFT_COMMIT_ITEM_ID, emptyExecutionProjection, foldExecutionEvents, type ExecutionEvent, type ExecutionProjection } from '../../shared/workbench/executionEvents'
 import type { ExecutionTimelineEntryPage, ExecutionTimelinePageRequest, ExecutionTimelineWindowControl } from '../../shared/workbench/executionTimelineWindow'
 import type { InputAttachmentReference } from '../../shared/workbench/attachments'
 import type { ExecutionConnectionView, ExecutionRoleSelection, ExecutionSettingsView } from '../../shared/workbench/executionSettings'
@@ -44,19 +45,20 @@ import { GlxTurnUndo } from './GlxTurnUndo'
 import { createExecutionDelegationInteraction, type ExecutionDelegationInteraction, type ExecutionDelegationTimeline } from './ExecutionDelegationChildren'
 import { ExecutionChangeReview, type ExecutionChangeReviewProps } from './ExecutionChangeReview'
 import type { UserCheckpointIndex } from '../../shared/workbench/executionReview'
-import { ExecutionQuestionCard } from './ExecutionQuestionCard'
+import { ExecutionQuestionCard, type QuestionDraft } from './ExecutionQuestionCard'
 import { ExecutionApprovalCard } from './ExecutionApprovalCard'
 import { htmlDraftDocumentId, pendingApproval, pendingQuestion } from './executionTimelineModel'
 import { DEFAULT_PERMISSION_MODE, recordedPermissionMode, executionPermissionModes, permissionDescriptions, permissionLabels, permissionShortLabels, type ExecutionPermissionMode } from '../../shared/workbench/executionPermission'
 import { RegionDraft, type RegionDraftHandle } from './attachments/RegionDraft'
 import { isDraftRegion, pendingRegionDraft, regionNumber } from './attachments/regionDraftModel'
 import { isRegionLocation } from '../../shared/workbench/visualRegion'
-import { modelAcceptsImages, needsVisionRole } from '../../shared/workbench/modelProvider'
+import { isIncompleteModelResponse, modelAcceptsImages, needsVisionRole } from '../../shared/workbench/modelProvider'
 import { DismissibleError } from '../ui/DismissibleError'
 import { AttachmentComposer } from './attachments/AttachmentComposer'
 import { attachmentDraftChange, canonicalJSON, sameAttachments } from './attachments/attachmentDraftChange'
 import { userMessageWindow } from './userMessageWindow'
-import { isExecutionInputError } from '../../shared/workbench/executionInputMessages'
+import { executionInputMessages, isExecutionInputError } from '../../shared/workbench/executionInputMessages'
+import { LocateDocumentButton } from './LocateDocumentButton'
 import './executionAssistant.css'
 import { bodyStreamingLabel, bodyStreamingRecord, configuredBodyStreamingAlternatives } from '../../shared/workbench/bodyStreaming'
 import { useWorkbenchSurface } from '../lessonWorkspace/view/WorkbenchSurface'
@@ -69,6 +71,7 @@ import type { LessonMaterialTarget } from '../../shared/materialExtraction'
 import type { LessonAuthoringMaterialSelection } from '../../shared/lessonAuthoring'
 import { savedFilePath } from '../../core/tools/modelToolResult'
 import { automaticComposerReferences, isGlxReference, isMediaReference, projectSaveStatus, wholeDocumentReference, documentReferenceLocation, documentScopeOptions, mergeAutomaticReferences, pinReferences, referenceIdentity, regionLocation, singleHtmlTextReference, splitComposerReferences } from './composerReferences'
+import { distinguishTabNames } from '../lessonWorkspace/view/workspaceFileLabels'
 import { ReferenceFilename, ReferenceScopePicker } from './ReferenceScopePicker'
 
 import { isStudioInstruction, studioInstruction, type StudioPlan } from '../../shared/workbench/studioPlan'
@@ -90,7 +93,7 @@ export interface ExecutionAssistantProps {
   api?: ExecutionDesktopAPI
   settingsAPI?: ExecutionSettingsAPI
   externalAPI?: ExternalMcpAPI
-  onLocateDocument?(documentId: string): void
+  onLocateDocument?(documentId: string, replyTitle?: string): void
   captureNavigationIdentity?(): string
 }
 
@@ -106,13 +109,34 @@ const knownModelGuidance: Record<string, string> = {
   'gpt-6-luna': '简单、快速的任务',
   'gpt-6-astra': '复杂任务与架构分析',
 }
+const shortAccount = (id: string) => {
+  const compact = id.replace(/[^a-zA-Z0-9]/g, '')
+  return !id.includes('@') && compact.length > 12 ? `尾号 ${compact.slice(-4)}` : id
+}
 const accountLabel = (entry: ExecutionSettingsView['connections'][number]) => {
   const id = entry.connection.accountId
   if (entry.connection.auth.kind !== 'oauth') return id
   if (!isOpenAIPlanConnection(entry.connection)) return chatGPTAccountLabel(entry)
-  if (id.includes('@')) return `ChatGPT 套餐直连 · ${id}`
-  const compact = id.replace(/[^a-zA-Z0-9]/g, '')
-  return `ChatGPT 套餐直连 · ${compact.length > 12 ? `尾号 ${compact.slice(-4)}` : id}`
+  return `ChatGPT 套餐直连 · ${shortAccount(id)}`
+}
+type ModelRoute = ExecutionSubmissionRecord['model'] & { authKind?: 'api-key' | 'oauth' }
+const modelRoute = (model: string, connection: ExecutionConnectionView['connection']): ModelRoute => ({
+  model, provider: connection.provider, accountId: connection.accountId, billing: connection.billing.kind, authKind: connection.auth.kind,
+})
+function modelRouteLabel(route: ModelRoute, alternatives: ModelRoute[], display: 'summary' | 'panel' | 'queue' = 'summary') {
+  const same = alternatives.filter(other => other.model === route.model && other.provider === route.provider)
+  const parts: string[] = []
+  if (display === 'queue' || alternatives.some(other => other.model === route.model && other.provider !== route.provider)) parts.push(route.provider)
+  if (same.some(other => other.accountId !== route.accountId)) {
+    // A queued receipt only carries its original account and billing. Keep unknown IDs masked.
+    const knownAlias = route.authKind === 'api-key' || (!route.authKind && same.some(other =>
+      other.accountId === route.accountId && other.billing === route.billing && other.authKind === 'api-key'))
+    parts.push(knownAlias ? route.accountId : shortAccount(route.accountId))
+  }
+  if (same.some(other => other.billing !== route.billing))
+    parts.push(billingLabels[route.billing as keyof typeof billingLabels] ?? billingLabels.unknown)
+  const detail = parts.filter(Boolean).join(' · ')
+  return detail ? detail + (display === 'panel' ? '\n' : ' · ') + route.model : route.model
 }
 const updateConversation = (list: ConversationRecord[], next: ConversationRecord) => list.map(value => value.conversationId === next.conversationId ? next : value)
 const pendingRegions = (record: ConversationRecord) => pendingRegionDraft(record.workspaceId, 'main:' + record.conversationId)
@@ -145,23 +169,95 @@ const draftPins = (references: readonly ExecutionDocumentReference[]) => canonic
 const sameExecutionReferences = (a: readonly ExecutionDocumentReference[], b: readonly ExecutionDocumentReference[]) => sameDocuments(
   a.map(({ referenceId: _id, pinned: _pin, displayLabel: _label, ...reference }) => reference),
   b.map(({ referenceId: _id, pinned: _pin, displayLabel: _label, ...reference }) => reference))
-const incompleteResponse = (run: ExecutionRunRecord) => {
-  const failure = run.requests.at(-1)?.failure
-  return failure?.kind === 'protocol' && failure.code === 'response-incomplete'
+const canRestoreDraft = (item: ExecutionSubmissionRecord) => item.state === 'failed' || item.state === 'starting' && !!item.failure
+function refusedSelectionDocument(item: ExecutionSubmissionRecord) {
+  if (item.failure?.code !== 'not-accepted' || !item.failure.message.includes(executionInputMessages['document-range-changed'][0])) return
+  const documentId = item.documents.find(ref => ref.selection?.length)?.documentId
+  if (documentId && item.documents.every(ref => ref.documentId === documentId)) return documentId
 }
-const connectionFailure = (run: ExecutionRunRecord | null): string | null => {
+const closedBeforeSend = (item: ExecutionSubmissionRecord) => item.state === 'cancelled' && !item.runId
+  && item.failure?.code === 'document-close-cancelled'
+function useRestoreAttachmentNames(submissions: ExecutionSubmissionRecord[], conversationId: string | undefined, showClosed: boolean) {
+  const [names, setNames] = useState(new Map<string, string>())
+  useEffect(() => {
+    const service = window.desktopAPI?.attachments
+    if (!service?.snapshot) return
+    const ids = new Set(submissions.flatMap(item => item.conversationId === conversationId
+      && (item.state === 'queued' || canRestoreDraft(item) || showClosed && closedBeforeSend(item))
+      ? item.attachments.map(ref => ref.attachmentId) : []))
+    if (names.size === ids.size && [...ids].every(id => names.has(id))) return
+    let current = true
+    // One metadata lookup per snapshot, shared by the card and its confirmation.
+    void Promise.all([...ids].map(async id => {
+      const name = names.get(id) ?? await service.snapshot(id).then(snapshot => snapshot.name, () => '')
+      return [id, name] as const
+    })).then(entries => { if (current) setNames(new Map(entries)) })
+    return () => { current = false }
+  }, [submissions, conversationId, names, showClosed])
+  return names
+}
+function queuedReferenceSummary(item: ExecutionSubmissionRecord, root: string | null) {
+  // Resolve pins from this submission. The editor can already be showing another file.
+  const prefix = root && focusPathKey(root).replace(/\/+$/, '') + '/'
+  const label = (path: string | undefined, scope: string) => {
+    const name = path && prefix && focusPathKey(path).startsWith(prefix)
+      ? path.slice(prefix.length).split(/[\\/]/).join(' / ') : path?.split(/[\\/]/).at(-1)
+    return [name, scope].filter(Boolean).join(' · ')
+  }
+  const references = item.documents.filter(doc => doc.pinned).map(doc => {
+    const file = item.fileContext?.openFiles.find(value => value.documentId === doc.documentId)
+    return label(file?.path, doc.displayLabel || (doc.selection?.length ? '所选内容' : '整个文档'))
+  })
+  for (const file of item.fileContext?.references ?? []) {
+    if (file.pinned) references.push(label(file.path, fileReferenceLabel(file)))
+  }
+  return references.length ? <p><small style={{ display: 'block', maxHeight: '5lh', overflow: 'auto' }}>
+    {references.map(name => '引用 ' + name).join('\n')}
+  </small></p> : null
+}
+function restoreAttachmentSummary(item: ExecutionSubmissionRecord, names: ReadonlyMap<string, string>) {
+  const refs = new Map(item.attachments.map(ref => [ref.attachmentId, ref]))
+  if (!refs.size) return null
+  return <small style={{ display: 'block', maxHeight: '5lh', overflow: 'auto', overflowWrap: 'anywhere' }}>
+    附件 {refs.size} 个
+    {[...refs.values()].map(ref => <span key={ref.attachmentId} style={{ display: 'block' }}>
+      {ref.role === 'target' ? '待处理附件' : '参考资料'}
+      {names.has(ref.attachmentId) && ' · ' + (names.get(ref.attachmentId) || '名称不可用')}
+    </span>)}
+  </small>
+}
+const missingConversationModel = (run: ExecutionRunRecord) => {
+  const request = run.requests.at(-1)
+  return !request?.kind && request?.failure?.code === 'model_not_found'
+}
+const connectionFailure = (run: ExecutionRunRecord | null) => {
   if (!run || !['failed', 'partial', 'interrupted'].includes(run.status)) return null
-  const failure = run.requests.at(-1)?.failure
+  const request = run.requests.at(-1), failure = request?.failure
   if (!failure) return null
-  const status = failure.httpStatus ? `（HTTP ${failure.httpStatus}）` : ''
-  if (failure.code === 'context_length_exceeded') return '本次输入超过模型实际上下文窗口。已有成果保留，请缩小当前输入或调整必要材料后继续。'
-  if (failure.kind === 'auth') return `模型连接认证失败${status}。请重新登录或检查密钥，连接恢复后可继续此任务。`
-  if (failure.kind === 'quota') return `模型服务拒绝本次额度或付款${status}。请检查额度与计费设置，恢复后可继续此任务。`
-  if (failure.kind === 'rate-limit') return `模型服务暂时限制请求${status}。请按连接提示稍后继续此任务。`
-  if (failure.kind === 'transport' || failure.kind === 'timeout') return '模型连接中断，生成重试未能恢复。已有成果和工具回执保留，请检查网络后继续此任务。'
-  if (failure.kind === 'server') return `模型服务异常${status}，本轮已中断。已有成果保留，服务恢复后可继续此任务。`
-  if (incompleteResponse(run)) return '模型响应不完整，本次结果和用量未知。已有成果和工具回执保留，请先核对当前内容。'
-  if (failure.kind === 'protocol') return `模型服务返回了无法继续处理的响应${status}。已有成果保留，请检查连接配置后继续此任务。`
+  const notice = (message: string, action = '连接恢复后继续此任务') => ({ message, action })
+  const status = failure.httpStatus && failure.httpStatus >= 400 ? `（HTTP ${failure.httpStatus}）` : ''
+  if (failure.code === 'context_length_exceeded') return notice('本次输入超过模型实际上下文窗口。已有成果保留，请缩小当前输入或调整必要材料后继续。')
+  if (missingConversationModel(run)) return notice(`上次请求的模型不存在或当前账号无权使用${status}。更换模型后可继续此任务，切换不会自动重发。`, '继续此任务')
+  if (failure.kind === 'auth') return notice(`模型连接认证失败${status}。请重新登录或检查密钥，连接恢复后可继续此任务。`)
+  if (failure.kind === 'quota') return notice(`模型服务拒绝本次额度或付款${status}。请检查额度与计费设置，恢复后可继续此任务。`)
+  if (failure.kind === 'rate-limit') return notice(`模型服务暂时限制请求${status}。请按连接提示稍后继续此任务。`)
+  if (failure.kind === 'transport' || failure.kind === 'timeout') return notice(failure.outcome === 'unknown'
+    ? '模型连接中断，本次请求结果未知，未自动重发。请先核对已有成果和工具回执，检查网络后再继续。'
+    : '模型连接中断。已有成果和工具回执保留，请检查网络后继续此任务。')
+  // A reply can need manual review even when its provider does not allow automatic retries.
+  const incomplete = failure.code === 'responses-provider-response-incomplete' || failure.code === 'chatgpt-provider-response-incomplete'
+  const reported = request?.usage && Object.values(request.usage).some(value => typeof value === 'number')
+  const usage = reported ? '服务方已报告用量，实际计费请以服务方记录为准。' : '本次结果和用量未知，可能已计费。'
+  if (incomplete && failure.providerCode === 'content_filter')
+    return notice(`模型服务因内容过滤中断回复。${usage}请核对已有成果，调整要求后可作为新消息发送。`, '按原要求继续此任务')
+  if (incomplete || isIncompleteModelResponse(failure) || failure.code === 'responses-stream-truncated')
+    return notice(`模型响应不完整。${usage}已有成果和工具回执保留，请先核对当前内容。`, '核对结果后继续此任务')
+  if (failure.code === 'provider-configuration-sse')
+    return notice('模型服务不接受当前请求参数。请调整所选模型或请求配置。', '调整配置后继续此任务')
+  if (['invalid-json-event', 'responses-protocol-mismatch', 'chatgpt-protocol-mismatch'].includes(failure.code))
+    return notice(`模型回复格式无法解析。${usage}请检查连接配置和所选协议。`, '检查配置后继续此任务')
+  if (failure.kind === 'server') return notice(`模型服务异常${status}，本轮已中断。已有成果保留，服务恢复后可继续此任务。`)
+  if (failure.kind === 'protocol') return notice(`模型服务返回了无法继续处理的响应${status}。已有成果保留，请检查连接配置后继续此任务。`)
   return null
 }
 function openedGlxDocumentId(output: string): string | null {
@@ -214,6 +310,10 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [workspaceId, setWorkspaceId] = useState('')
   useExternalUiStateProvider(externalAPI, workspaceId, captureDocuments)
   const [conversations, setConversations] = useState<ConversationRecord[]>([])
+  const [sessionActivity, setSessionActivity] = useState(new Map<string, { runId: string; label: string; pendingChildren?: Set<string> }>())
+  // Each run can have one unanswered question. Several runs can share the parent transcript.
+  const questionDrafts = useRef(new Map<string, { key: string; draft: QuestionDraft }>())
+  const activeTimelineEvent = useRef<((event: ExecutionEvent) => void) | null>(null)
   const [active, setActive] = useState<ConversationRecord | null>(null)
   const [acpState, setAcpState] = useState<AcpHostSnapshot | null>(null)
   // The subscription may already have delivered the end of a turn while IPC was returning its acknowledgement.
@@ -305,7 +405,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       })
     }).catch(() => { /* A background refresh must not interrupt the active conversation. */ })
   }
-  const [settingsEntry, setSettingsEntry] = useState<'default' | 'chatgpt-oauth'>('default')
+  const [settingsEntry, setSettingsEntry] = useState<'default' | 'chatgpt-oauth' | { connectionId: string }>('default')
   const [externalOpen, setExternalOpen] = useState(false)
   const [historySearchOpen, setHistorySearchOpen] = useState(false)
   const [reviewRunId, setReviewRunId] = useState<string | null>(null)
@@ -334,6 +434,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const effortButtonRef = useRef<HTMLButtonElement>(null), nativeModelRef = useRef<HTMLDivElement>(null)
   const toolbarRef = useRef<HTMLDivElement>(null)
   const [submissions, setSubmissions] = useState<ExecutionSubmissionRecord[]>([])
+  const closedMessages = useMemo(() => submissions.filter(item => item.conversationId === active?.conversationId
+    && closedBeforeSend(item)), [submissions, active?.conversationId])
+  const [expandedClosed, setExpandedClosed] = useState<string>()
+  const showClosed = !!active && expandedClosed === active.conversationId
+  const restoreAttachmentNames = useRestoreAttachmentNames(submissions, active?.conversationId, showClosed)
   const refreshQueue = useRef<(() => void) | null>(null)
   const builtinSelected = !api?.acp || (acpState?.selectedAgentId === 'builtin' && acpState.phase === 'idle')
   const mergeSubmissions = useCallback((updates: ExecutionSubmissionRecord | ExecutionSubmissionRecord[]) => {
@@ -349,8 +454,15 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       return [...byId.values()]
     })
   }, [])
-  const interrupted = run?.status === 'interrupted' && run.failure?.code === 'application-interrupted' && !run.requests.at(-1)?.failure
-  const continuationNotice = interrupted ? '应用中断时任务尚未结束，已有结果会先核对。' : connectionFailure(run)
+  const requestFailure = run?.requests.at(-1)?.failure
+  const authConnection = run && requestFailure?.kind === 'auth' && !missingConversationModel(run)
+    ? run.requests.at(-1)?.selection?.connectionId ?? run.input.selection.connection.id : undefined
+  const interrupted = run?.status === 'interrupted' && run.failure?.code === 'application-interrupted'
+    && (!requestFailure || requestFailure.code === 'interrupted-request')
+  const failureNotice = interrupted ? null : connectionFailure(run)
+  const continuationNotice = !interrupted ? failureNotice?.message ?? null
+    : requestFailure ? '应用中断，最后一次请求的结果未知，未自动重发。请先核对已有成果。'
+    : '应用中断时任务尚未结束，已有结果会先核对。'
   const continuationSource = continuationNotice && run && active && run.input.conversationId === active.conversationId
     ? submissions.find(item => item.runId === run.runId && !item.steeringRunId
       && item.conversationId === active.conversationId && item.workspaceId === active.workspaceId)
@@ -361,9 +473,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [latestRequest, setLatestRequest] = useState<ExecutionTimelineProps['latestRequest']>()
   const [sessionSearch, setSessionSearch] = useState('')
   const [pickerSearch, setPickerSearch] = useState('')
-  const [sessionMenuId, setSessionMenuId] = useState<string | null>(null)
-  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [sessionAction, setSessionAction] = useState<{ id: string; picker: boolean; kind: 'menu' | 'rename' } | null>(null)
+  const railSearchRef = useRef<HTMLInputElement>(null), pickerSearchRef = useRef<HTMLInputElement>(null)
   const [renameDraft, setRenameDraft] = useState('')
+  useEffect(() => {
+    if (sessionAction?.picker && popup !== 'sessions') setSessionAction(null)
+  }, [popup, sessionAction])
   const [documentNames, setDocumentNames] = useState<Record<string, string>>({})
   const [documentReferenceDetails, setDocumentReferenceDetails] = useState<Record<string, { path?: string; location?: string; status?: string }>>({})
   const [currentDocuments, setCurrentDocuments] = useState<ExecutionDocumentReference[]>([])
@@ -376,7 +491,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [browserPanelOpen, setBrowserPanelOpen] = useState(false)
   const [browserViewportReady, setBrowserViewportReady] = useState(false)
   const browserObservation = useRef(0)
-  const [busy, setBusy] = useState(false), [attachmentBusy, setAttachmentBusy] = useState(false), [error, setError] = useState('')
+  const [busy, setBusy] = useState(false), [attachmentBusy, setAttachmentBusy] = useState(false)
+  const [error, setError] = useState<string | { kind: 'assistant-not-ready' }>('')
   const generation = useRef(0), capturePromise = useRef<Promise<ExecutionDocumentReference[]> | null>(null)
   const fileOpenTicket = useRef(0)
   const locateDocumentRef = useRef(onLocateDocument); locateDocumentRef.current = onLocateDocument
@@ -395,10 +511,13 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const contextFrozenRef = useRef(false)
   const persistQueue = useRef<Promise<unknown>>(Promise.resolve())
   const submittingRef = useRef(false), composingRef = useRef(false)
+  const sendingDraft = useRef<ExecutionSendInput | null>(null)
   const referenceCapture = useRef(0), removedAutomatic = useRef(new Set<string>()), automaticFocus = useRef('')
 
-  const captureFiles = () => captureFileContext(officeFocus.capture(), filePinsRef.current, removedFileAutomatic.current)
-  const openFiles = officeFocus.capture()
+  // A withdrawn draft keeps its original automatic references only for this input.
+  const withdrawn = useRef<{ file?: ExecutionFileReference } | undefined>(undefined)
+  const captureFiles = () => captureFileContext(officeFocus.capture(), filePinsRef.current, removedFileAutomatic.current, withdrawn.current)
+  const openFiles = useMemo(() => officeFocus.capture(), [fileFocusVersion])
   const currentFile = openFiles.find(file => file.active)
   const excel = useXlsxChartSources()
   const selectedRange = excel.sources.find(item => item.active)
@@ -408,8 +527,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     catch { return [] }
   }, [excel, selectedRange, plusOpen, popup])
   const currentFileScopes = currentFile && !currentFile.documentId ? fileScopeOptions(currentFile.path, currentFile) : undefined
-  const fileReferences = captureFileContext(openFiles, filePins, removedFileAutomatic.current).references
+  const fileReferences = captureFileContext(openFiles, filePins, removedFileAutomatic.current, withdrawn.current).references
   const beginNextInput = (consumed = false) => {
+    withdrawn.current = undefined
     regionDraft.current?.close()
     setIgnoredTimeline(undefined)
     removedAutomatic.current.clear(); removedFileAutomatic.current.clear(); setReferenceTurn(value => value + 1)
@@ -446,7 +566,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   }, [active, attachments, root, attachmentBusyOwners])
   const closePopup = () => {
     setPopup(null)
-    popupAnchor.current?.focus()
+    // Removing the last reference also removes its button in a new conversation.
+    if (popupAnchor.current?.isConnected) popupAnchor.current.focus()
+    else if (popup === 'references') composerRef.current?.focus({ preventScroll: true })
   }
   const togglePopup = (kind: Popup, button: HTMLElement | null) => {
     const anchor = panelControls && kind !== 'plus' && kind !== 'references' && kind !== 'sessions' ? configButton.current : button
@@ -492,7 +614,33 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     if (popup) popupRef.current?.querySelector<HTMLElement>('input:not(:disabled), button:not(:disabled)')?.focus({ preventScroll: true })
   }, [popup])
 
-  const applyConversation = async (conversation: ConversationRecord) => {
+  // Each active conversation mounts its own textarea. Only a user-initiated
+  // switch should transfer focus, and only while the same editor is still active.
+  const composerSelections = useRef(new Map<string, {
+    value: string; start: number; end: number; direction: HTMLTextAreaElement['selectionDirection']
+  }>())
+  const captureSwitch = () => {
+    const origin = document.activeElement
+    return { origin, query: origin instanceof HTMLInputElement ? origin.value : undefined,
+      navigation: captureNavigationIdentity?.(), mode: surface?.mode, section: surface?.section }
+  }
+  const pendingFocus = useRef<ReturnType<typeof captureSwitch> | null>(null)
+  useLayoutEffect(() => {
+    const intent = pendingFocus.current
+    if (!intent || busy || !active) return
+    pendingFocus.current = null
+    const input = composerRef.current, selection = composerSelections.current.get(active.conversationId)
+    composerSelections.current.delete(active.conversationId)
+    if (!input || input.closest('[hidden], [inert]') || intent.navigation !== captureNavigationIdentity?.()
+      || intent.mode !== surface?.mode || intent.section !== surface?.section
+      || document.activeElement !== document.body && document.activeElement !== intent.origin
+      || intent.origin instanceof HTMLInputElement && intent.origin.value !== intent.query) return
+    input.focus({ preventScroll: true })
+    if (selection?.value === input.value) input.setSelectionRange(selection.start, selection.end, selection.direction)
+    else input.setSelectionRange(input.value.length, input.value.length)
+  }, [active?.conversationId, busy])
+
+  const applyConversation = async (conversation: ConversationRecord, intent?: ReturnType<typeof captureSwitch>) => {
     const remembered = documentsByConversation.current.get(conversation.conversationId)
     let restored = remembered ?? restoredDocuments(conversation)
     // Only the selected conversation needs its pinned sessions. Resolve them
@@ -508,6 +656,13 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     setPendingRestore(null)
     setPopup(null)
     if (moreRef.current) moreRef.current.open = false
+    const previous = activeRef.current, input = composerRef.current
+    if (intent && previous && input && input.selectionStart !== input.value.length) {
+      composerSelections.current.set(previous.conversationId, {
+        value: input.value, start: input.selectionStart, end: input.selectionEnd, direction: input.selectionDirection,
+      })
+    }
+    pendingFocus.current = intent ?? null
     setActive(conversation); activeRef.current = conversation
     updateFilePins(filePinsByConversation.current.get(conversation.conversationId) ?? [])
     beginNextInput()
@@ -538,6 +693,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   useEffect(() => {
     const ticket = ++generation.current
     documentsByConversation.current.clear(); frozenByConversation.current.clear()
+    composerSelections.current.clear(); pendingFocus.current = null
     activeRef.current = null; draftRef.current = ''; documentsRef.current = []; attachmentsRef.current = []; contextFrozenRef.current = false
     setWorkspaceId(''); setConversations([]); setActive(null); setDraft(''); setDocuments([]); setCurrentDocuments([]); setAttachments([]); setSubmissions([]); setUserHistoryOffsets({})
     setLatestRequest(undefined)
@@ -573,6 +729,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       const focus = splitComposerReferences(captured).filter(reference => !reference.selection || reference.selection[0]?.kind === 'course-surface').map(referenceIdentity).join('|')
       if (focus !== automaticFocus.current) { automaticFocus.current = focus; removedAutomatic.current.clear() }
       elementCards.setFocus(captured[0]?.documentId ?? null, captured[0] ? glxPageSelections(captured[0])[0]?.pageId ?? null : null, captured)
+      if (withdrawn.current) return documentsRef.current
       if ((draftRef.current.trim() || attachmentsRef.current.some(item => item.region)) &&
         documentsRef.current.some(isGlxReference)) return documentsRef.current
       const refs = mergeAutomaticReferences(documentsRef.current, automatic, removedAutomatic.current)
@@ -751,16 +908,18 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const latestMetadata = new Map<string, { id: string; name: string; issue: string; path?: string; status?: string }>()
     void Promise.all(documents.map(async reference => {
       try {
-        // A save updates the reference badge, not the selected HTML field.
-        // Only excerpts and named project placements need the full model.
-        const needsModel = reference.selection?.some(target =>
-          target.kind === 'markdown-range' || target.kind === 'course-instance' || target.kind === 'course-surface')
-        const snapshot = !needsModel && documentsAPI.readHead
-          ? await documentsAPI.readHead(reference.documentId) : await documentsAPI.read(reference.documentId)
+        // Name placements from the editor's matching projection. A page title
+        // should not require transferring the whole project on every edit.
+        const placement = reference.selection?.some(target => target.kind === 'course-instance' || target.kind === 'course-surface')
+        const view = placement ? elementCards.referenceView(reference.documentId) : undefined
+        const local = view && view.snapshot.epoch === reference.epoch && view.snapshot.revision === reference.revision ? view : undefined
+        const needsModel = placement || reference.selection?.some(target => target.kind === 'markdown-range')
+        const snapshot = local?.snapshot ?? (!needsModel && documentsAPI.readHead
+          ? await documentsAPI.readHead(reference.documentId) : await documentsAPI.read(reference.documentId))
         const name = snapshot.binding.kind === 'file' ? snapshot.binding.path.split(/[\\/]/).at(-1) || '已绑定文档' : snapshot.binding.suggestedName
         const path = snapshot.binding.kind === 'file' ? snapshot.binding.path : undefined
         return { id: reference.documentId, name, path, status: projectSaveStatus(snapshot), identity: referenceIdentity(reference),
-          details: { path, location: documentReferenceLocation(reference, 'model' in snapshot ? snapshot : undefined) },
+          details: { path, location: documentReferenceLocation(reference, 'model' in snapshot ? snapshot : undefined, local?.project) },
           issue: snapshot.epoch !== reference.epoch ? '原引用需要重新选择' : '' }
       } catch {
         const path = activeRef.current?.frozenContextRefs.find(item => item.documentId === reference.documentId)?.pinnedPath
@@ -806,6 +965,42 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     })
     return () => { disposed = true; unsubscribe?.() }
   }, [documents])
+
+  // Keep the one event subscription across tab and workspace changes. Only the
+  // active conversation owns timeline reads, but a background run can end or ask for input.
+  useEffect(() => {
+    setSessionActivity(previous => previous.size ? new Map() : previous)
+    return api?.subscribe(event => {
+      const { conversationId, runId, type, itemId, data } = event
+      if (event.source === 'builtin' && (type === 'run.end' || type === 'tool' && !data.delegationRef && data.question && data.status !== 'waiting')) {
+        questionDrafts.current.delete(runId)
+      }
+      if (event.source === 'builtin' && type === 'tool' && data.delegationRef) {
+        // Only projected interactions need the user's attention in the parent conversation.
+        const pending = data.status === 'waiting' && !!data.question || data.status === 'approval' && !!data.approval
+        setSessionActivity(previous => {
+          const current = previous.get(conversationId)
+          if (current?.runId !== runId || !!current.pendingChildren?.has(itemId) === pending) return previous
+          const pendingChildren = new Set(current.pendingChildren)
+          if (pending) pendingChildren.add(itemId)
+          else pendingChildren.delete(itemId)
+          return new Map(previous).set(conversationId, { ...current, pendingChildren })
+        })
+      } else if (event.source === 'builtin' && (type === 'run.end' || type === 'run.state' && itemId === 'run-state')) {
+        const label = type === 'run.end' ? '' : data.status === 'stopping' ? '正在停止'
+          : data.status === 'waiting' ? data.phase === 'user' ? '等你处理' : '等待中' : '进行中'
+        setSessionActivity(previous => {
+          const current = previous.get(conversationId)
+          if (label ? current?.runId === runId && current.label === label : current?.runId !== runId) return previous
+          const next = new Map(previous)
+          if (label) next.set(conversationId, current?.runId === runId ? { ...current, label } : { runId, label })
+          else next.delete(conversationId)
+          return next
+        })
+      }
+      activeTimelineEvent.current?.(event)
+    })
+  }, [api])
 
   useEffect(() => {
     const conversationId = active?.conversationId
@@ -966,7 +1161,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         if (draftId && (currentSurface.current && currentSurface.current.mode !== 'home'
           || destination && (destination.taskId !== event.taskId || destination.navigation !== captureNavigationIdentity?.()))) return
         openedDocumentSequence = event.sequence
-        await locateDocumentRef.current?.(documentId)
+        if (draftId && event.itemId !== HTML_DRAFT_COMMIT_ITEM_ID && event.data.targetLabel) await locateDocumentRef.current?.(documentId, event.data.targetLabel)
+        else await locateDocumentRef.current?.(documentId)
       } catch {
         if (!disposed && activeRef.current?.conversationId === conversationId) setError(draftId
           ? '网页草稿已创建，暂时无法显示。请在任务记录中点击“打开草稿”。' : '工程已打开，但暂时无法显示。请在项目文件中打开。')
@@ -992,7 +1188,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         if (!disposed && ticket === submissionsTicket) mergeSubmissions(value)
       }).catch(() => { if (!disposed) setError('排队消息暂不可读取，已保留输入。') })
     }
-    const unsubscribe = api.subscribe(event => {
+    activeTimelineEvent.current = event => {
       if (event.conversationId !== conversationId) return
       if (event.data.delegationChild || event.data.delegationPublishedFiles) { catchUp(false); return }
       // Only new results received by the selected conversation navigate.
@@ -1011,7 +1207,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         refreshRun(event.runId, checked || event.type === 'run.end' || event.type === 'run.state')
         if (event.type === 'run.end' || event.type === 'run.state' && event.itemId !== 'preview-live') refreshSubmissions()
       }
-    })
+    }
     refreshTimeline.current = catchUp
     refreshQueue.current = refreshSubmissions
     refreshSubmissions()
@@ -1019,7 +1215,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const latestRunId = active.runIndex.builtinRunIds.at(-1)
     if (latestRunId) refreshRun(latestRunId)
     return () => {
-      disposed = true; unsubscribe(); refreshTimeline.current = null; refreshQueue.current = null; timelineReaders.current = null
+      disposed = true; activeTimelineEvent.current = null; refreshTimeline.current = null; refreshQueue.current = null; timelineReaders.current = null
       void api.releaseTimeline?.(conversationId, consumerId).catch(() => undefined)
     }
   }, [api, active?.conversationId, timelineConsumerId, mergeSubmissions])
@@ -1038,6 +1234,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const timelineWindow = useMemo<ExecutionTimelineWindowControl | undefined>(() => selectedTimelinePage && timelineReaders.current
     ? { page: selectedTimelinePage, ...timelineReaders.current } : undefined, [selectedTimelinePage])
   const openQuestion = useMemo(() => selectedTimelinePage ? selectedTimelinePage.pendingQuestion : pendingQuestion(projection), [projection, selectedTimelinePage])
+  const questionOwner = openQuestion?.runId ?? ''
+  const questionKey = openQuestion ? JSON.stringify([selectedTimelinePage?.conversationId ?? projection.conversationId, questionOwner, openQuestion.callId]) : ''
+  const savedAnswer = questionDrafts.current.get(questionOwner)
   const openApproval = useMemo(() => selectedTimelinePage ? selectedTimelinePage.pendingApproval : pendingApproval(projection), [projection, selectedTimelinePage])
   const reviewAPI = api
   const reviewLoader = useMemo(() => reviewAPI?.changeReview && active
@@ -1086,6 +1285,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   // Element AI cards (M15) belong to this space and use the permission level shown here.
   useEffect(() => { elementCards.setWorkspace(workspaceId || null); return () => elementCards.setWorkspace(null) }, [workspaceId])
   useEffect(() => { elementCards.setPermission(permission) }, [permission])
+  useEffect(() => {
+    if (!settingsAPI) return
+    elementCards.openModelSettings = () => { setSettingsEntry('default'); setSettingsOpen(true) }
+    return () => { elementCards.openModelSettings = undefined }
+  }, [settingsAPI])
   const choosePermission = (value: ExecutionPermissionMode) => {
     if (bridge) {
       if (nativeReadOnly) return
@@ -1116,9 +1320,6 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     if (!connection) return `模型 ${conversationSelection.model} · 连接不可用`
     return `对话与规划 · ${connection.connection.provider} · ${conversationSelection.model} · ${accountLabel(connection)} · ${billingLabels[connection.connection.billing.kind]}`
   }, [connection, conversationSelection])
-  const modelSummary = conversationSelection
-    ? conversationSelection.model
-    : '未配置对话模型'
   const modelOptions = useMemo(() => {
     if (!settings) return []
     const options: { selection: ExecutionRoleSelection; connection?: ExecutionSettingsView['connections'][number]; catalogModel?: DiscoveredModel }[] = []
@@ -1151,6 +1352,32 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     }
     return options
   }, [settings, streamingAlternatives, modelCatalogs])
+  const { pendingMessages, earlierRefusals } = useMemo(() => {
+    // An unconfirmed receipt still needs attention even after a later message succeeds.
+    let latestSend = 0
+    for (const item of submissions) if (item.conversationId === active?.conversationId && item.state === 'accepted')
+      latestSend = Math.max(latestSend, item.createdAt)
+    const pendingMessages: ExecutionSubmissionRecord[] = [], earlierRefusals: ExecutionSubmissionRecord[] = []
+    for (const item of submissions) {
+      if (item.state === 'accepted' || item.state === 'cancelled' || item.conversationId !== active?.conversationId) continue
+      if (item.state === 'failed' && item.failure?.code === 'not-accepted' && item.updatedAt < latestSend) earlierRefusals.push(item)
+      else pendingMessages.push(item)
+    }
+    return { pendingMessages, earlierRefusals }
+  }, [submissions, active?.conversationId])
+  const runningRoute = run && ['queued', 'running', 'stopping'].includes(run.status)
+    ? modelRoute(run.input.selection.model, run.input.selection.connection) : undefined
+  const routes: ModelRoute[] = pendingMessages.map(item => item.model)
+  if (runningRoute) routes.push(runningRoute)
+  for (const option of modelOptions) {
+    if (option.connection?.hasCredential && !option.connection.revoked)
+      routes.push(modelRoute(option.selection.model, option.connection.connection))
+  }
+  const modelSummary = selectedModel
+    ? modelRouteLabel(modelRoute(selectedModel.model, selectedModel.connection), routes, panelControls ? 'panel' : 'summary')
+    : conversationSelection?.model ?? '未配置对话模型'
+  const showModelRoute = selectedModel && modelSummary !== selectedModel.model
+  const runningSummary = runningRoute && modelRouteLabel(runningRoute, routes)
   const favorites = settings?.modelFavorites ?? []
   const query = modelQuery.trim().toLocaleLowerCase()
   const connectionDescription = (entry: ExecutionSettingsView['connections'][number]) =>
@@ -1298,11 +1525,16 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     } finally { setBusy(false) }
   }
 
+  const matchesComposer = (sent: ExecutionSendInput | ExecutionSubmissionRecord) =>
+    activeRef.current?.workspaceId === sent.workspaceId && activeRef.current.conversationId === sent.conversationId &&
+    draftRef.current === sent.text && sameAttachments(attachmentsRef.current, sent.attachments ?? [])
   const persist = (documentOverride?: ExecutionDocumentReference[]) => {
     const ticket = generation.current
     const selected = activeRef.current
     const localDraft = draftRef.current
     const inputAttachments = [...attachmentsRef.current]
+    // Capture this at blur. Main may have consumed this draft by the time the queued read returns.
+    const alreadySending = sendingDraft.current && matchesComposer(sendingDraft.current)
     const fallbackReferences = [...documentsRef.current]
     const capture = capturePromise.current
     const task = persistQueue.current.then(async () => {
@@ -1310,6 +1542,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       const captured = await (capture ?? Promise.resolve(fallbackReferences))
       const refs = documentOverride ?? (ticket === generation.current && captured.length > 0 ? captured : fallbackReferences)
       const base = await api.conversation(selected.workspaceId, selected.conversationId) ?? selected
+      if (alreadySending) return base
       // A blur during an unknown ACP ACK must not put the accepted input back into the composer record.
       const pending = readPendingAcp(selected)
       if (pending?.text === localDraft && inputAttachments.length === 0) return base
@@ -1372,9 +1605,10 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const select = async (conversation: ConversationRecord) => {
     if (!active || conversation.workspaceId !== workspaceId || busy) return
     if (popup === 'sessions') closePopup()
-    setSessionMenuId(null)
+    setSessionAction(null)
     if (panelControls) surface.expand()
     if (conversation.conversationId === active.conversationId) return
+    const intent = captureSwitch()
     const ticket = generation.current
     setBusy(true); setError('')
     try {
@@ -1382,13 +1616,15 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (ticket !== generation.current) return
       const latest = await api?.conversation(conversation.workspaceId, conversation.conversationId)
       if (ticket !== generation.current) return
-      await applyConversation(latest ?? conversation)
+      await applyConversation(latest ?? conversation, intent)
     } catch { if (ticket === generation.current) setError('草稿未保存，已留在当前会话，请重试。') }
     finally { if (ticket === generation.current) setBusy(false) }
   }
 
   const create = async () => {
     if (!api || !workspaceId || busy) return
+    setSessionAction(null)
+    const intent = captureSwitch()
     if (panelControls) surface.expand()
     const ticket = generation.current
     setBusy(true); setError('')
@@ -1397,12 +1633,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (ticket !== generation.current) return
       const created = await api.createConversation(workspaceId)
       if (ticket !== generation.current) return
-      setConversations(value => [...value, created]); setSessionSearch(''); await applyConversation(created)
+      setConversations(value => [...value, created]); setSessionSearch(''); await applyConversation(created, intent)
     } catch { if (ticket === generation.current) setError('新会话暂未创建。') }
     finally { if (ticket === generation.current) setBusy(false) }
   }
 
-  const renameConversationItem = async (conversation: ConversationRecord, title: string) => {
+  const renameConversationItem = async (conversation: ConversationRecord, title: string, picker: boolean) => {
     if (!api || conversation.workspaceId !== workspaceId || !title.trim() || busy) return
     const ticket = generation.current
     setBusy(true); setError('')
@@ -1415,7 +1651,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (ticket !== generation.current) return
       setConversations(value => updateConversation(value, saved))
       if (activeRef.current?.conversationId === saved.conversationId) { setActive(saved); activeRef.current = saved }
-      setRenamingId(null); setSessionMenuId(null)
+      const search = picker ? pickerSearch : sessionSearch
+      if (search && !saved.title.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())) {
+        const setSearch = picker ? setPickerSearch : setSessionSearch
+        setSearch(current => current === search ? '' : current)
+      }
+      setSessionAction(null)
     } catch (failure) { if (ticket === generation.current) setError(failure instanceof Error ? failure.message : '会话名称未保存，请重试。') }
     finally { if (ticket === generation.current) setBusy(false) }
   }
@@ -1431,6 +1672,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (ticket !== generation.current) return
       documentsByConversation.current.delete(conversation.conversationId)
       frozenByConversation.current.delete(conversation.conversationId)
+      composerSelections.current.delete(conversation.conversationId)
       setAttachmentOwners(owners => owners.filter(owner => owner.conversation.conversationId !== conversation.conversationId))
       setUserHistoryOffsets(value => {
         const next = { ...value }
@@ -1442,7 +1684,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (ticket !== generation.current) return
       setConversations(remaining)
       if (activeRef.current?.conversationId === conversation.conversationId) await applyConversation(remaining[0]!)
-      setRenamingId(null); setSessionMenuId(null)
+      setSessionAction(null)
     } catch { if (ticket === generation.current) setError('会话未删除；关联文件没有改变。') }
     finally { if (ticket === generation.current) setBusy(false) }
   }
@@ -1452,16 +1694,20 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     setUserHistoryOffsets(value => ({ ...value, [submission.conversationId]: 0 }))
     setLatestRequest({ conversationId: submission.conversationId, submissionId: submission.submissionId })
   }
-  const applySendResult = (result: Awaited<ReturnType<ExecutionDesktopAPI['send']>>) => {
+  // A confirmation belongs to the earlier message. Its receipt may arrive before
+  // the user's next draft has been persisted, or after it is already on disk.
+  const applySendResult = (result: Awaited<ReturnType<ExecutionDesktopAPI['send']>>, retry?: ExecutionSubmissionRecord) => {
     mergeSubmissions(result.submission)
     setConversations(value => updateConversation(value, result.conversation)); setActive(result.conversation); activeRef.current = result.conversation
-    setDraft(result.conversation.inputDraft); draftRef.current = result.conversation.inputDraft
-    setAttachments(result.conversation.inputAttachments); attachmentsRef.current = result.conversation.inputAttachments
-    if (result.submission.state === 'queued' || result.submission.state === 'accepted') {
-      beginNextInput(true)
-      documentsByConversation.current.set(result.conversation.conversationId, documentsRef.current)
-      const frozen = documentsRef.current.some(reference => reference.pinned)
-      setContextFrozen(frozen); contextFrozenRef.current = frozen
+    if (!retry || matchesComposer(retry)) {
+      setDraft(result.conversation.inputDraft); draftRef.current = result.conversation.inputDraft
+      setAttachments(result.conversation.inputAttachments); attachmentsRef.current = result.conversation.inputAttachments
+      if (result.submission.state === 'queued' || result.submission.state === 'accepted') {
+        beginNextInput(true)
+        documentsByConversation.current.set(result.conversation.conversationId, documentsRef.current)
+        const frozen = documentsRef.current.some(reference => reference.pinned)
+        setContextFrozen(frozen); contextFrozenRef.current = frozen
+      }
     }
     if (result.run) setRun(result.run)
     revealSubmission(result.submission)
@@ -1563,10 +1809,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (mode === 'adjust' || retry || continueRun || contentOutput) { setError('请先切回果铃内置助手再进行此操作。'); return }
       await submitAcp(); return
     }
-    if (api.acp && !acpState) { setError('正在确认所选 Agent，请稍后再发送。'); return }
-    if (!configured && mode !== 'adjust') { setError('尚未配置可用的对话模型。请先在模型设置中选择连接、模型和账号。'); return }
+    if ((api.acp && !acpState) || (!configured && mode !== 'adjust')) {
+      setError({ kind: 'assistant-not-ready' })
+      return
+    }
     submittingRef.current = true; setBusy(true); setError('')
-    let request: ExecutionSendInput | undefined, sendInvoked = false
+    let request: ExecutionSendInput | undefined
     const fileCapture = captureFiles()
     const selectedText = options.replaceText && singleHtmlTextReference(documentsRef.current)
     const capturedReferences = structuredClone(selectedText ? [selectedText] : documentsRef.current)
@@ -1689,7 +1937,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       }
       const sent = request
       if (!retry && mode !== 'adjust') draftDestination.current = { taskId: sent.submissionId, navigation: captureNavigationIdentity?.() }
-      sendInvoked = true
+      sendingDraft.current = sent
       const result = await api.send(sent).catch(async failure => {
         // Refused before acceptance: Main wrote this conversation after this view last read it (a reply, the next queued run).
         // The same payload is sent once more on that revision only when the stored draft is exactly this payload; any other
@@ -1704,7 +1952,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const { clientTiming: _clientTiming, ...again } = sent
         return api.send({ ...again, expectedRevision: latest.revision })
       })
-      applySendResult(result)
+      applySendResult(result, retry)
       if (result.submission.state === 'failed') setError(result.submission.failure?.message ?? '消息未启动，输入和附件已恢复。')
     } catch (failure) {
       let known: ExecutionSubmissionRecord | null = null, lookedUp = false
@@ -1714,8 +1962,10 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const latest = await api.conversation(known.workspaceId, known.conversationId).catch(() => null)
         if (latest) { setConversations(value => updateConversation(value, latest)); setActive(latest); activeRef.current = latest }
         if (known.state === 'accepted' || known.state === 'queued') {
-          setDraft(''); draftRef.current = ''; setAttachments([]); attachmentsRef.current = []
-          beginNextInput(true)
+          if (!retry || matchesComposer(retry)) {
+            setDraft(''); draftRef.current = ''; setAttachments([]); attachmentsRef.current = []
+            beginNextInput(true)
+          }
           revealSubmission(known)
         }
         setError(known.state === 'starting' ? '提交状态尚在确认中；再次确认会复用同一提交，不会创建第二次运行。' : known.failure?.message ?? '')
@@ -1738,12 +1988,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           model: { provider: connection?.connection.provider ?? '当前连接', model: conversationSelection?.model ?? '当前模型', accountId: connection?.connection.accountId ?? '', billing: connection?.connection.billing.kind ?? 'unknown' },
           createdAt: Date.now(), updatedAt: Date.now(), failure: closedDocument
             ? { code: 'document-session-changed', message: '目标文档已关闭或重新打开；本次未发送。可移除文档引用，核对草稿后重新发送。' }
-            : !sendInvoked ? { code: 'not-sent', message: `未发送：${reason}` }
+            : !sendingDraft.current ? { code: 'not-sent', message: `未发送：${reason}` }
             : lookedUp ? { code: 'not-accepted', message: `已拒绝，未执行：${reason}` }
             : { code: 'ack-unconfirmed', message: '未确认执行器是否收到；输入和附件仍保留，可用同一提交再次确认。' } })
         setError(failure instanceof Error ? failure.message : '消息状态未确认；输入和附件仍保留。')
       } else setError(failure instanceof Error ? failure.message : '消息尚未发送；草稿已保留。')
-    } finally { submittingRef.current = false; setBusy(false) }
+    } finally { sendingDraft.current = null; submittingRef.current = false; setBusy(false) }
   }
   const pinDraftContext = (conversationId: string, refs: ExecutionDocumentReference[]) => {
     documentsRef.current = refs; setDocuments(refs); workbenchSelection.setPinned(refs)
@@ -1880,6 +2130,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const owner = activeRef.current
     if (busy || !owner) return
     removedAutomatic.current.clear()
+    withdrawn.current = undefined
     const next = mergeAutomaticReferences(clearPins ? [] : documentsRef.current, automaticComposerReferences(currentDocuments))
     const frozen = next.some(reference => reference.pinned)
     documentsRef.current = next; setDocuments(next)
@@ -1901,17 +2152,15 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       const removed = referenceId ? documentsRef.current.filter(value => referenceIdentity(value) === referenceId
         || clicked?.pinned === false && !glxFocusLabel(clicked) && value.pinned === false && value.documentId === clicked.documentId &&
           (!page || page.kind === 'course-surface' && value.selection?.some(item => item.kind === 'course-instance' && item.surfaceId === page.surfaceId))) : documentsRef.current
-      for (const reference of removed) {
-        removedAutomatic.current.add(referenceIdentity(reference))
-        // Removing a composer chip does not deselect the editor or disable later automatic focus.
-      }
       const removedIds = new Set(removed.map(referenceIdentity))
-      let remaining = documentsRef.current.filter(value => !removedIds.has(referenceIdentity(value)))
+      const remaining = documentsRef.current.filter(value => !removedIds.has(referenceIdentity(value)))
       if (!remaining.length && removed.some(isGlxReference)) {
-        removedAutomatic.current.clear()
-        remaining = automaticComposerReferences(currentDocuments)
+        // A GLX draft can still refer to A while B is open. Removing A must
+        // not attach B on the next refresh of that same editor focus.
+        for (const reference of currentContext) removedIds.add(referenceIdentity(reference))
       }
       await persist(remaining)
+      for (const id of removedIds) removedAutomatic.current.add(id)
       documentsByConversation.current.set(selected.conversationId, remaining)
       frozenByConversation.current.set(selected.conversationId, true)
       setDocuments(remaining); documentsRef.current = remaining
@@ -1925,24 +2174,38 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const removeQueued = async (submission: ExecutionSubmissionRecord) => {
     if (!api || busy) return
     setBusy(true); setError('')
-    try { mergeSubmissions(await api.deleteSubmission({ workspaceId: submission.workspaceId, conversationId: submission.conversationId, submissionId: submission.submissionId })) }
-    catch (failure) { setError(failure instanceof Error ? failure.message : '排队消息未删除。') }
+    try {
+      const result = await api.deleteSubmission({ workspaceId: submission.workspaceId, conversationId: submission.conversationId, submissionId: submission.submissionId })
+      if (activeRef.current?.conversationId !== submission.conversationId) return
+      mergeSubmissions(result)
+      // Cancellation returns just the removed item. Waiting positions change without a run event.
+      refreshQueue.current?.()
+      return result.state === 'cancelled'
+    } catch (failure) { setError(failure instanceof Error ? failure.message : '排队消息未删除。') }
     finally { setBusy(false) }
   }
-  const applyRestoredSubmission = (submission: ExecutionSubmissionRecord) => {
-    if (activeRef.current && pendingRegions(activeRef.current)) {
-      setPendingRestore(null); setError('选区还在加入消息，请稍后再恢复历史输入。'); return
+  const applyRestoredSubmission = async (submission: ExecutionSubmissionRecord) => {
+    if (busy || activeRef.current?.conversationId !== submission.conversationId) return
+    if (attachmentBusy || pendingRegions(activeRef.current)) {
+      setPendingRestore(null); setError('附件或选区还在加入消息，请稍后再恢复输入。'); return
+    }
+    if (submission.state === 'queued') {
+      // A turn can start while the user decides. Only a confirmed removal returns an editable draft.
+      setPendingRestore(null)
+      if (!(await removeQueued(submission))) return
     }
     setDraft(submission.text); draftRef.current = submission.text
     setAttachments(submission.attachments); attachmentsRef.current = submission.attachments
-    setDocuments(submission.documents); documentsRef.current = submission.documents
-    updateFilePins((submission.fileContext?.references ?? []).filter(reference => reference.pinned))
     beginNextInput()
-    setContextFrozen(true); contextFrozenRef.current = true
-    if (activeRef.current) {
-      documentsByConversation.current.set(activeRef.current.conversationId, submission.documents)
-      frozenByConversation.current.set(activeRef.current.conversationId, true)
+    const files = submission.fileContext?.references ?? []
+    if (submission.state === 'queued') withdrawn.current = { file: files.find(file => !file.pinned) }
+    // Restoring a cancelled request must not silently pick the editor's new target.
+    if (closedBeforeSend(submission)) {
+      withdrawn.current = {}
+      setExpandedClosed(undefined)
     }
+    pinDraftContext(submission.conversationId, submission.documents)
+    updateFilePins(files.filter(reference => reference.pinned))
     setPendingRestore(null)
     composerRef.current?.focus()
   }
@@ -1958,9 +2221,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     await capturePromise.current
     if (activeRef.current?.conversationId !== submission.conversationId) return
     const hasInput = draftRef.current.length > 0 || attachmentsRef.current.length > 0
-    if (hasInput && (draftRef.current !== submission.text || !sameAttachments(attachmentsRef.current, submission.attachments)
+    const replacedPins = documentsRef.current.some(doc => doc.pinned) && draftPins(documentsRef.current) !== draftPins(submission.documents)
+      || filePinsRef.current.length > 0 && canonicalJSON(filePinsRef.current) !== canonicalJSON(submission.fileContext?.references.filter(ref => ref.pinned) ?? [])
+    if (replacedPins || hasInput && (draftRef.current !== submission.text || !sameAttachments(attachmentsRef.current, submission.attachments)
       || !sameDocuments(documentsRef.current, submission.documents))) { setPendingRestore(submission); return }
-    applyRestoredSubmission(submission)
+    await applyRestoredSubmission(submission)
   }
   /** A queued message runs now: stop the current task and continue with it ("立即执行"). */
   const runQueuedNow = async (submission: ExecutionSubmissionRecord) => {
@@ -2011,6 +2276,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
 
   const stop = async (pauseFollowing = false) => {
     if (!api || !run || !['queued', 'running', 'stopping'].includes(run.status)) return
+    composerRef.current?.focus({ preventScroll: true })
     setBusy(true); setError('')
     try {
       if (pauseFollowing && active) await api.pauseQueue({ workspaceId, conversationId: active.conversationId, reason: 'user', onlyIfPending: true })
@@ -2027,12 +2293,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const searchTimelineEvents = useMemo<ExecutionTimelineProps['searchEvents']>(() => api && active
     ? input => api.searchEvents({ conversationId: active.conversationId, ...input }) : undefined, [api, active?.conversationId])
   const openHtmlReply = useMemo<ExecutionTimelineProps['onOpenHtmlReply']>(() =>
-    api?.openReplyHtml && active && onLocateDocument ? async (runId, source) => {
+    api?.openReplyHtml && active && onLocateDocument ? async (runId, source, replyTitle) => {
       const { workspaceId, conversationId } = active
       const ticket = ++fileOpenTicket.current
       const result = await api.openReplyHtml!({ workspaceId, conversationId, runId, source })
       if (ticket !== fileOpenTicket.current || activeRef.current?.conversationId !== conversationId) return
-      await locateDocumentRef.current?.(result.documentId)
+      await locateDocumentRef.current?.(result.documentId, replyTitle)
       if (result.missing.length) setError('网页已打开。缺少本地文件 ' + result.missing.join('、'))
       surface?.showDocument()
     } : undefined, [api, active?.conversationId, active?.workspaceId, !!onLocateDocument, surface?.showDocument])
@@ -2053,43 +2319,90 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     setUserHistoryOffsets(value => ({ ...value, [active.conversationId]: offsetFromLatest }))
   }
 
+  const sessionRows = conversations.map(conversation => {
+    const id = conversation.conversationId, current = id === active?.conversationId
+    const title = conversation.title || '新会话'
+    // Untitled conversations share the same stored name. Show only their first
+    // editable line so users can distinguish drafts without renaming either.
+    const text = current ? draft : conversation.inputDraft
+    const preview = title === '新会话' ? text.trimStart().slice(0, 60).split('\n', 1)[0].trim() : ''
+    const hasAttachments = (current ? attachments : conversation.inputAttachments).length > 0
+    const hint = preview || (title === '新会话' && hasAttachments ? '已添加附件' : '')
+    const session = sessionActivity.get(id)
+    const activity = session?.pendingChildren?.size && session.label !== '正在停止' ? '等你处理' : session?.label
+    const description = [activity, hint && '草稿 · ' + hint].filter(Boolean).join(' · ')
+    return { conversation, id, current, title, hint, activity, description }
+  })
   const renderSessions = (picker: boolean) => {
     // Searching the temporary picker must not filter the sidebar when it reopens.
     const search = picker ? pickerSearch : sessionSearch
     const setSearch = picker ? setPickerSearch : setSessionSearch
+    const searchRef = picker ? pickerSearchRef : railSearchRef
     const query = search.trim().toLocaleLowerCase()
-    const filteredConversations = conversations.filter(conversation => (conversation.title || '新会话').toLocaleLowerCase().includes(query))
+    const rows = query ? sessionRows.filter(({ title, hint }) => title.toLocaleLowerCase().includes(query)
+      || hint.toLocaleLowerCase().includes(query)) : sessionRows
+    const clear = () => { setSearch(''); searchRef.current?.focus({ preventScroll: true }) }
+    const restoreMenuFocus = (row: Element | null) => requestAnimationFrame(() => {
+      if (document.activeElement === document.body) row?.querySelector<HTMLButtonElement>('.execution-assistant__session-menu > button')?.focus()
+    })
+    const cancel = (row: Element | null) => { setSessionAction(null); restoreMenuFocus(row) }
     return <>
-    <input aria-label={picker ? '筛选会话' : '搜索会话'} value={search} onChange={event => { setSearch(event.target.value); setSessionMenuId(null) }}
-      onKeyDown={event => {
-        if (event.key === 'Enter' && !event.nativeEvent.isComposing && filteredConversations.length === 1) {
-          event.preventDefault()
-          void select(filteredConversations[0])
-        }
-      }} placeholder="搜索会话" />
-    <nav aria-label={picker ? '可切换会话' : '工作空间会话'}>
-      {filteredConversations.length === 0 && <div className="execution-assistant__session-empty">
-        <p>{query ? '没有匹配的会话。' : '还没有会话，点击“新建会话”开始。'}</p>
-        {query && <button type="button" onClick={() => setSearch('')}>清除搜索</button>}
-      </div>}
-      {filteredConversations.map(conversation => <div className="execution-assistant__session-row" key={conversation.conversationId}>
-      {!picker && renamingId === conversation.conversationId ? <form onSubmit={event => { event.preventDefault(); void renameConversationItem(conversation, renameDraft) }}
-        onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); setRenamingId(null) } }}>
-        <input aria-label={`重命名 ${conversation.title || '新会话'}`} autoFocus value={renameDraft} onChange={event => setRenameDraft(event.target.value)} />
-        <button type="submit" disabled={busy || !renameDraft.trim()}>保存</button>
-        <button type="button" onClick={() => setRenamingId(null)}>取消</button>
-      </form> : <button type="button" className={conversation.conversationId === active?.conversationId ? 'is-active' : ''}
-        aria-current={conversation.conversationId === active?.conversationId ? 'page' : undefined}
-        onClick={() => void select(conversation)} disabled={busy} aria-label={conversation.title || '新会话'} title={conversation.title || '新会话'}><MessageSquare size={14} aria-hidden="true"/><span className="execution-assistant__session-title">{conversation.title || '新会话'}</span></button>}
-      {!picker && <div className="execution-assistant__session-menu">
-        <button type="button" aria-label={`管理会话 ${conversation.title || '新会话'}`} aria-expanded={sessionMenuId === conversation.conversationId}
-          onClick={() => setSessionMenuId(value => value === conversation.conversationId ? null : conversation.conversationId)} disabled={busy}>⋯</button>
-        {sessionMenuId === conversation.conversationId && <div role="menu" aria-label={`会话操作 ${conversation.title || '新会话'}`}>
-          <button type="button" role="menuitem" onClick={() => { setRenameDraft(conversation.title || '新会话'); setRenamingId(conversation.conversationId); setSessionMenuId(null) }}>重命名</button>
-          <button type="button" role="menuitem" onClick={() => void removeConversationItem(conversation)}>删除会话</button>
+      <input ref={searchRef} aria-label={picker ? '筛选会话' : '搜索会话'} value={search}
+        onChange={event => { setSearch(event.target.value); setSessionAction(null) }}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return
+          if (event.key === 'Escape' && search) { event.preventDefault(); event.stopPropagation(); clear() }
+          if (event.key === 'Enter' && rows.length === 1) { event.preventDefault(); void select(rows[0].conversation) }
+        }} placeholder="搜索会话" />
+      <nav aria-label={picker ? '可切换会话' : '工作空间会话'}>
+        {rows.length === 0 && <div className="execution-assistant__session-empty">
+          <p role="status">{query ? '没有匹配的会话。' : '还没有会话，点击“新建会话”开始。'}</p>
+          {query && <button type="button" onClick={clear}>清除搜索</button>}
         </div>}
-      </div>}
-    </div>)}</nav>
+        {rows.map(({ conversation, id, title, hint, current, activity, description }) => {
+          const action = sessionAction?.picker === picker && sessionAction.id === id ? sessionAction.kind : null
+          const Icon = hint ? Pencil : MessageSquare
+          return <div className="execution-assistant__session-row" key={id} onKeyDown={event => {
+            if (!action || event.key !== 'Escape' || event.nativeEvent.isComposing || event.keyCode === 229) return
+            event.preventDefault(); event.stopPropagation()
+            cancel(event.currentTarget)
+          }}>
+            {action === 'rename' ? <form onSubmit={event => {
+              event.preventDefault()
+              const row = event.currentTarget.parentElement
+              void renameConversationItem(conversation, renameDraft, picker).then(() => restoreMenuFocus(row))
+            }}>
+              <input aria-label={`重命名 ${title}`} autoFocus value={renameDraft} onFocus={event => event.target.select()}
+                readOnly={busy} onChange={event => setRenameDraft(event.target.value)} />
+              <button type="submit" disabled={busy || !renameDraft.trim()}>保存</button>
+              <button type="button" disabled={busy} onClick={event => cancel(event.currentTarget.closest('.execution-assistant__session-row'))}>取消</button>
+            </form> : <>
+              <button type="button" className={current ? 'is-active' : ''} aria-current={current ? 'page' : undefined}
+                onClick={() => void select(conversation)} disabled={busy} aria-label={title} aria-description={description || undefined}
+                title={description ? title + ' · ' + description : title}>
+                <Icon size={14} aria-hidden="true" />
+                <span className="execution-assistant__session-label"><span className="execution-assistant__session-title">{title}</span>
+                  {(activity || hint) && <small>
+                    {activity && <b>{activity}</b>}{activity && hint && ' · '}{hint}
+                  </small>}
+                </span>
+              </button>
+              <div className="execution-assistant__session-menu" onBlur={event => {
+                if (action === 'menu' && !event.currentTarget.contains(event.relatedTarget)) setSessionAction(null)
+              }}>
+                <button type="button" aria-label={`管理会话 ${title}`} title="管理会话" aria-haspopup="menu" aria-expanded={action === 'menu'}
+                  onClick={() => setSessionAction(action === 'menu' ? null : { id, picker, kind: 'menu' })} disabled={busy}>
+                  <MoreHorizontal size={16} aria-hidden="true" />
+                </button>
+                {action === 'menu' && <div role="menu" aria-label={`会话操作 ${title}`}>
+                  <button type="button" role="menuitem" onClick={() => { setRenameDraft(title); setSessionAction({ id, picker, kind: 'rename' }) }}>重命名</button>
+                  <button type="button" role="menuitem" onClick={() => void removeConversationItem(conversation)}>删除会话</button>
+                </div>}
+              </div>
+            </>}
+          </div>
+        })}
+      </nav>
     </>
   }
   const sessionList = <aside className="execution-assistant__sessions" aria-label="会话列表">
@@ -2116,6 +2429,18 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const showWelcome = !panelControls && (isEmptySession || !active && surface?.mode === 'home')
     && (selectedTimelinePage?.total ?? projection.items.length) === 0 && submissions.length === 0 && !historySearchOpen
   const homeWelcome = showWelcome && surface?.mode === 'home'
+  // Let the first keystroke reach a blank start page without pulling focus
+  // back from a file, search or menu chosen while the workspace was loading.
+  const awaitingFirstSession = useRef(true)
+  useLayoutEffect(() => {
+    if (!awaitingFirstSession.current || busy || !active) return
+    awaitingFirstSession.current = false
+    if (!homeWelcome || document.activeElement !== document.body) return
+    const input = composerRef.current
+    if (!input || input.closest('[hidden],[inert]')) return
+    input.focus({ preventScroll: true })
+    input.setSelectionRange(input.value.length, input.value.length)
+  }, [active, busy, homeWelcome])
   const studio = studioOpen && workspaceId && api && <Suspense fallback={<span role="status">正在打开工作流…</span>}>
       <WorkflowStudio openSections={surface?.studioTabs} initialSection={studioOpen} key={workspaceId} workspaceId={workspaceId} route={[(conversationSelection?.model ?? '尚未连接模型'), permissionLabels[permission]].join(' · ')}
         disabledReason={!active ? '请先新建会话。' : acpExternal ? '请切回果铃内置助手后运行。' : !configured ? '请先连接对话模型。'
@@ -2132,7 +2457,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         library={<StudioLibrary workspaceId={workspaceId} onInsert={insertStudioDraft}/>}
         design={<StudioDesign workspaceId={workspaceId} onInsert={insertStudioDraft}/>}
         storyboard={<StudioStoryboard workspaceId={workspaceId} onInsert={insertStudioDraft}/>}
-        schedule={<StudioSchedule workspaceId={workspaceId} api={api} settingsAPI={settingsAPI} onCreated={refreshScheduledConversations}/>} />
+        schedule={<StudioSchedule workspaceId={workspaceId} api={api} settingsAPI={settingsAPI} settings={settings} onCreated={refreshScheduledConversations}/>} />
     </Suspense>
   const displayDraft = useMemo(() => studioDraftReferences(draft), [draft])
   const board = surface?.mode === 'studio' && surface.section === 'storyboard' && !acpExternal ? surface.timeline : undefined
@@ -2145,6 +2470,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const suggestion = board && permission !== 'read-only' && run?.input.conversationId === active?.conversationId
     ? proposedStoryboard(run) : undefined
   const queueExecutionDisabled = busy || !builtinSelected
+  // A first Enter can arrive before the desktop has read the active assistant.
+  // Reflect the current result without ever replaying the attempted submission.
+  const checkingAssistant = Boolean(api?.acp && !acpState)
+  const needsModel = typeof error !== 'string' && !checkingAssistant && !acpExternal && !configured
+  const notice = typeof error === 'string' ? error : checkingAssistant ? '正在确认助手，消息尚未发送。'
+    : needsModel ? '尚未配置可用的对话模型。消息未发送，草稿已保留。' : '刚才的消息未发送，请核对草稿后再发送。'
   const sendDisabled = !active || busy || Boolean(acpState && ['installing', 'switching', 'authenticating'].includes(acpState.phase))
     || Boolean(pendingAcp) || attachmentBusy || Boolean(api?.acp && !acpState) || bridgePending || acpExternal && acpState?.phase !== 'ready'
     || (!draft.trim() && attachments.length === 0)
@@ -2167,13 +2498,58 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   })), [active?.conversationId, submissions])
   const selectedTextReference = singleHtmlTextReference(documents)
   const firstDocument = selectedTextReference ?? documents[0]
+  const rangeCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const ref of documents) if (ref.selection?.length === 1 && ref.selection[0]?.kind === 'markdown-range')
+      counts.set(ref.documentId, (counts.get(ref.documentId) ?? 0) + 1)
+    return counts
+  }, [documents])
   const firstFile = fileReferences[0]
+  // Open tabs can outlive a workspace switch. Match the tab's folder hint by document ID.
+  const hasDocumentReference = Boolean(firstDocument)
+  const referenceNames = useMemo(() => {
+    if (!hasDocumentReference || openFiles.length < 2) return documentNames
+    const labels = { ...documentNames }
+    const files = openFiles.map(({ documentId, path, name }) => ({ documentId, path, name: name || path.split(/[\\/]/).at(-1) || path }))
+    const names = distinguishTabNames(files)
+    files.forEach((file, index) => {
+      if (file.documentId && names[index] !== file.name) labels[file.documentId] = names[index]!
+    })
+    return labels
+  }, [openFiles, documentNames, hasDocumentReference])
+  const firstRangeCount = firstDocument && rangeCounts.get(firstDocument.documentId)
+  const documentLabel = firstDocument && firstRangeCount && firstRangeCount > 1
+    ? `${referenceNames[firstDocument.documentId] ?? '当前文档'} · ${firstRangeCount} 条文字引用`
+    : firstDocument && (documentReferenceDetails[referenceIdentity(firstDocument)]?.location
+    || (firstDocument.displayLabel === '文档' ? undefined : firstDocument.displayLabel)
+    || referenceNames[firstDocument.documentId] || firstDocument.displayLabel)
   const firstReference = displayDraft.snapshots[0]?.name
     ?? (firstFile ? fileReferenceLabel(firstFile) + ' · ' + firstFile.path.split(/[\\/]/).at(-1)
-      : selectedTextReference?.displayLabel ?? (firstDocument && (documentReferenceDetails[referenceIdentity(firstDocument)]?.location || firstDocument.displayLabel || documentNames[firstDocument.documentId])))
+      : selectedTextReference?.displayLabel ?? documentLabel)
   const currentContext = useMemo(() => automaticComposerReferences(currentDocuments), [currentDocuments])
-  const glxDraft = documents.some(isGlxReference) && drafting
-  const changedFocus = glxDraft && currentContext.length > 0 && currentContext.some(reference =>
+  const singleDocument = firstDocument && documents.length === 1 && !fileReferences.length && !attachments.length
+    && !displayDraft.snapshots.length && !documentReferenceIssues[firstDocument.documentId]
+    ? referenceNames[firstDocument.documentId] : undefined
+  const panelStart = panelControls && isEmptySession && !historySearchOpen && !submissions.length && !busy && !error
+    && !checkingAssistant && !acpExternal && (!configured || singleDocument) ? (
+      <div className="execution-timeline__start">
+        <NutChimeMark size={36} />
+        {!configured ? <>
+          <strong>尚未连接对话模型</strong>
+          <span>可以先写下要求，连接后再发送。</span>
+          <button type="button" className="primary-button" onClick={() => { setSettingsEntry('default'); setSettingsOpen(true) }}>连接模型</button>
+        </> : <>
+          <strong>这条消息将引用</strong>
+          <button type="button" className="secondary-button" aria-label={`核对引用 · ${singleDocument}`}
+            title={singleDocument} aria-haspopup="dialog" aria-expanded={popup === 'references'}
+            onClick={event => togglePopup('references', event.currentTarget)}>
+            <FileText size={15} /><span>{singleDocument}</span><ChevronDown size={14} />
+          </button>
+        </>}
+      </div>
+    ) : undefined
+  const heldDraft = !!withdrawn.current || documents.some(isGlxReference) && drafting
+  const changedFocus = heldDraft && currentContext.length > 0 && currentContext.some(reference =>
     !documents.some(value => value.documentId === reference.documentId && value.epoch === reference.epoch && value.revision === reference.revision
       && (referenceIdentity(value) === referenceIdentity(reference) && canonicalJSON(value.canvasPoint) === canonicalJSON(reference.canvasPoint)
         || !value.selection && !glxFocusLabel(reference) && reference.glxSelection && canonicalJSON(value.glxSelection) === canonicalJSON(reference.glxSelection))))
@@ -2196,7 +2572,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const identity = fileReferenceIdentity(value), name = value.path.split(/[\\/]/).at(-1) ?? value.path
         const focused = currentFile && focusPathKey(currentFile.path) === focusPathKey(value.path) ? currentFile : undefined
         return <div className="execution-assistant__chip" key={identity}>
-          {panelControls && <small>{value.pinned ? '已固定' : '跟随当前选区'}</small>}
+          {panelControls && <small>{value.pinned ? '已固定' : withdrawn.current ? '原消息' : '跟随当前选区'}</small>}
           <ReferenceFilename name={name} path={value.path} />
           <ReferenceScopePicker name={name} path={value.path} label={fileReferenceLabel(value)} location={fileReferenceLocation(value)}
             options={fileScopeOptions(value.path, focused)} disabled={busy} onSelect={choice => switchFileScope(value, choice)} />
@@ -2213,18 +2589,20 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     </div>}
     {(documents.length > 0 || contextFrozen) && <div className="execution-assistant__references" aria-label="本条消息的引用">
       {documents.map(value => {
-        const identity = referenceIdentity(value), name = documentNames[value.documentId] ?? '已绑定文档'
+        const identity = referenceIdentity(value), name = referenceNames[value.documentId] ?? '已绑定文档'
         const file = openFiles.find(file => file.documentId === value.documentId)
         const details = documentReferenceDetails[identity]
         const path = file?.path ?? details?.path
         const location = details?.location ?? documentReferenceLocation(value)
-        const placement = value.selection?.length === 1 && value.selection[0]?.kind === 'course-instance' && !glxFocusLabel(value)
-          ? location : undefined
+        const sole = value.selection?.length === 1 ? value.selection[0] : undefined
+        const placement = sole?.kind === 'course-instance' && !glxFocusLabel(value) ? location
+          : sole?.kind === 'markdown-range' && (rangeCounts.get(value.documentId) ?? 0) > 1
+            ? `选中时 ${sole.from + 1}–${sole.to}` : undefined
         const controlName = placement ? `${name} ${placement}` : name
         const choices = documentScopeOptions(value, currentDocuments.find(current => current.documentId === value.documentId),
           file?.format === 'glx' || !!value.glxSelection || Boolean(value.selection?.some(target => 'surfaceId' in target)))
         return <div className="execution-assistant__chip" key={identity}>
-          {panelControls && <small>{value.pinned ? '已固定' : glxDraft ? '起草时' : '跟随当前选区'}</small>}
+          {panelControls && <small>{value.pinned ? '已固定' : withdrawn.current ? '原消息' : heldDraft ? '起草时' : '跟随当前选区'}</small>}
           <ReferenceFilename name={name} path={path} />
           <ReferenceScopePicker name={name} path={path} label={glxFocusLabel(value) ?? placement ?? (value.selection?.length ? value.displayLabel ?? '所选内容' : isGlxReference(value) ? '全作' : '整个文档')}
             location={location}
@@ -2235,7 +2613,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             const toggled = documentsRef.current.map(reference => referenceIdentity(reference) === referenceIdentity(value) ? { ...reference, pinned: !reference.pinned } : reference)
             if (value.pinned && isGlxReference(value)) removedAutomatic.current.clear()
             // Changing one pin cannot replace another chip's drafting context.
-            const refs = glxDraft ? toggled : mergeAutomaticReferences(toggled, currentContext, removedAutomatic.current)
+            const refs = heldDraft ? toggled : mergeAutomaticReferences(toggled, currentContext, removedAutomatic.current)
             documentsRef.current = refs; setDocuments(refs); const frozen = refs.some(reference => reference.pinned); contextFrozenRef.current = frozen; setContextFrozen(frozen)
             void persist(refs).catch(() => setError('引用草稿未保存，请重试。'))
           }} title={value.pinned ? '取消固定' : '固定引用'}>{value.pinned ? <Pin size={13} /> : <PinOff size={13} />}</button>
@@ -2264,6 +2642,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const lastFailure = run?.requests.at(-1)?.failure?.kind
   const chatGPTLimit = !acpExternal && run && (lastFailure === 'quota' || lastFailure === 'rate-limit')
     && supportsChatGPTOAuthImages(run.input.selection.connection) && chatGPTAccount?.hasCredential && !chatGPTAccount.revoked
+  const configAction = panelControls && <button ref={configButton} type="button" className="execution-assistant__config" aria-label="配置" title="配置助手、模型和权限"
+    aria-haspopup="dialog" aria-expanded={Boolean(popup && !plusOpen && popup !== 'images' && popup !== 'references')} onClick={event => togglePopup('config', event.currentTarget)}>
+    <SlidersHorizontal size={17}/><span>配置</span>
+  </button>
+  const queueMessage = !acpExternal && run && ['queued', 'running', 'stopping'].includes(run.status)
   const controls = <>
     {panelControls && (agentSwitch || <div className="execution-assistant__agent-switch"><Bot size={16}/>助手<span>果铃 AI</span></div>)}
     {acpExternal && acpState && <div className="execution-assistant__native-controls" ref={nativeModelRef}>
@@ -2275,8 +2658,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       {!acpExternal && <div className="execution-assistant__composer-model" aria-label="当前模型" title={modelDescription}>
         <span className={configured ? 'is-ready' : 'is-unavailable'} aria-hidden="true" />
 
-        <button ref={modelButtonRef} type="button" aria-label="切换模型" aria-describedby={modelSummaryId} aria-expanded={modelMenuOpen} aria-controls="assistant-model-choices" onClick={toggleModelMenu}>
-          {panelControls && <><Box size={16}/>模型</>}<span id={modelSummaryId}>{modelSummary}{!configured && conversationSelection ? ' · 不可用' : ''}</span>
+        <button ref={modelButtonRef} type="button" aria-label="切换模型" aria-describedby={modelSummaryId}
+          title={showModelRoute ? modelDescription : undefined} aria-expanded={modelMenuOpen} aria-controls="assistant-model-choices" onClick={toggleModelMenu}>
+          {panelControls && <><Box size={16}/>模型</>}
+          <span id={modelSummaryId} className={showModelRoute ? 'execution-assistant__model-route' : undefined}>
+            {modelSummary}{!configured && conversationSelection ? ' · 不可用' : ''}
+          </span>
           {panelControls ? <ChevronRight size={14}/> : <span aria-hidden="true">▾</span>}
         </button>
         {modelMenuOpen && createPortal(<div ref={popupRef} id="assistant-model-choices" className="execution-assistant__model-menu" role="group" aria-label="对话模型选择"
@@ -2402,12 +2789,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       <header className="execution-assistant__header">
         <div className="execution-assistant__heading">
           <div className="execution-assistant__title">
-            {panelControls ? <button type="button" className="execution-assistant__session-switch" disabled={!workspaceId || busy}
+            {surface ? <button type="button" className="execution-assistant__session-switch" disabled={!workspaceId || busy}
               aria-label={'切换会话 · ' + (active?.title || '新会话')} title={'切换会话 · ' + (active?.title || '新会话')}
               aria-haspopup="dialog" aria-expanded={popup === 'sessions'} onClick={event => togglePopup('sessions', event.currentTarget)}>
               <strong>{active?.title || '新会话'}</strong><ChevronDown size={15}/>
             </button> : <strong title={active?.title || '新会话'}>{active?.title || '新会话'}</strong>}
-            {panelControls && popup === 'sessions' && createPortal(<div ref={popupRef} role="dialog" aria-label="切换会话"
+            {surface && popup === 'sessions' && createPortal(<div ref={popupRef} role="dialog" aria-label="切换会话"
               className="execution-assistant__popup execution-assistant__sessions" style={popupPosition}>{renderSessions(true)}</div>, document.body)}
           </div>
           {!surface && <button type="button" className="execution-assistant__header-action" aria-label="打开工作流画布" disabled={!workspaceId} onClick={() => openStudio('board')}><Workflow size={16}/></button>}
@@ -2427,7 +2814,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             </div>
           </details>
         </div>
-        {run && ['queued', 'running', 'stopping'].includes(run.status) && <small className="execution-assistant__run-route" title="本次任务保持发送时的模型。">当前任务：{run.input.selection.model}</small>}
+        {runningSummary && <small className="execution-assistant__run-route"
+          title={`本次任务使用发送时的模型 ${runningSummary}`}>当前任务：{runningSummary}</small>}
         {!acpExternal && chatGPTAccount?.hasCredential && !chatGPTAccount.revoked && settingsAPI?.chatGPTUsage &&
           <ChatGPTQuota key={`${chatGPTAccount.connection.id}:${chatGPTAccount.connection.revision}`}
             account={chatGPTAccount} query={settingsAPI.chatGPTUsage} lastEndedRun={lastEndedRun} />}
@@ -2436,13 +2824,21 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         <p>已从检查点创建新会话。先检查并修改下方目标草稿；发送时会重新读取当前文件，原任务操作不会自动重做。</p>
         {forkAdvisory.remaining.length > 0 && <><strong>原计划提示（请核对）</strong><ul>{forkAdvisory.remaining.map((item, index) => <li key={index}>{item}</li>)}</ul></>}
       </section>}
-      <DismissibleError className="execution-assistant__error" message={error} onDismiss={() => setError('')} />
+      <DismissibleError className={needsModel ? 'execution-assistant__error execution-assistant__connect' : 'execution-assistant__error'}
+        message={notice} onDismiss={() => setError('')}>
+        {needsModel && <button type="button" onClick={() => {
+          composerRef.current?.focus({ preventScroll: true })
+          setError('')
+          setSettingsEntry('default')
+          setSettingsOpen(true)
+        }}>打开模型设置</button>}
+      </DismissibleError>
       <div className="execution-assistant__history">
         {showWelcome ? <section className="execution-assistant__welcome" aria-label="开始创作">
           {!homeWelcome && <span className="execution-assistant__welcome-mark" aria-hidden="true"><Sparkles size={32} /></span>}
-          <h2>今天想做点什么？</h2>
+          <h2>{homeWelcome && <NutChimeMark size={45} />}今天想做点什么？</h2>
           {!homeWelcome && <p>说说你的想法，或打开文件继续创作。</p>}
-          {!configured && !acpExternal && <div className="execution-assistant__welcome-connect"><p>连接模型后即可开始对话。</p>
+          {!configured && !acpExternal && !needsModel && <div className="execution-assistant__welcome-connect"><p>{homeWelcome ? '编辑文件无需连接模型' : '连接模型后即可开始对话。'}</p>
             <button type="button" className="primary-button" onClick={() => { setSettingsEntry('default'); setSettingsOpen(true) }}>连接模型</button></div>}
           {surface?.mode !== 'home' && <div className="execution-assistant__welcome-examples" aria-label="试试这些任务">
             {['帮我整理材料，提炼重点并给出清晰的结构。', '帮我制作一份演示，先和我确认主题与内容。'].map((text, index) => <button type="button" key={text} disabled={!active || busy}
@@ -2460,7 +2856,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           </header>
         </section>}
         <ExecutionTimeline {...(timelineWindow ? { window: timelineWindow } : { projection, userMessages: userHistory.messages })} readingStates={timelineReadings.current} latestRequest={latestRequest} imageResults={active?.conversationId === (selectedTimelinePage?.conversationId ?? projection.conversationId) ? window.desktopAPI?.imageResults : undefined} workspaceId={active?.workspaceId} onLocateDocument={onLocateDocument} onOpenSavedFile={openSavedFile} readBlob={readTimelineBlob} searchEvents={searchTimelineEvents} historySearchOpen={historySearchOpen} onHistorySearchClose={() => setHistorySearchOpen(false)}
-          messageReferences={id => {
+          emptyContent={panelStart} continuationNotice={continuationNotice} messageReferences={id => {
             const refs = historicalRegions.get(id)
             return refs && <div className="region-draft__history">{refs.map((item, index) => <button type="button" key={item.region!.id ?? index}
               disabled={busy} title="将原画面作为本条新引用" onClick={() => regionDraft.current?.reuse([item], id)}>
@@ -2483,18 +2879,23 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             catch (reason) { setError((reason as Error).message) }
           }}>{suggestion.version === board.version ? '预览分镜修改' : '分镜已更新，旧建议已失效'}</button>}
         {active && api && <GlxTurnUndo key={active.conversationId} api={api} conversation={active} busy={busy || acpState?.phase === 'prompting'} />}
-        {reviewRunId && active?.runIndex.builtinRunIds.includes(reviewRunId) && reviewLoader && reviewRollback && <section aria-label="会话变更审阅">
+        {reviewRunId && active?.runIndex.builtinRunIds.includes(reviewRunId) && reviewLoader && reviewRollback && <section className="execution-assistant__review" aria-label="会话变更审阅">
           <header><strong>审阅任务变更</strong>
-            <label>任务 <select value={reviewRunId} onChange={event => { setReviewRunId(event.currentTarget.value); setReviewCheckpoint(null) }}>
+            <select aria-label="任务" autoFocus value={reviewRunId} onChange={event => { setReviewRunId(event.currentTarget.value); setReviewCheckpoint(null) }}>
               {active.runIndex.builtinRunIds.map((id, index) => <option key={id} value={id}>第 {index + 1} 次任务</option>)}
-            </select></label>
+            </select>
+            <button type="button" title="关闭审阅" aria-label="关闭审阅" onClick={() => {
+              setReviewRunId(null)
+              moreRef.current?.querySelector('summary')?.focus({ preventScroll: true })
+            }}><X size={16} /></button>
+          </header>
+          <div className="execution-assistant__review-actions">
             {reviewAPI?.checkpoint && <button type="button" disabled={checkpointBusy || busy} onClick={() => void readCheckpoint()}>
               {checkpointBusy ? '正在读取…' : '查看检查点'}</button>}
             {reviewAPI?.forkCheckpoint && <button type="button" disabled={checkpointBusy || busy} onClick={() => void forkFromCheckpoint()}>从此新建会话</button>}
-            <button type="button" onClick={() => setReviewRunId(null)}>关闭审阅</button>
-          </header>
+          </div>
           {reviewCheckpoint?.runId === reviewRunId && <p role="status">当前检查点：任务{checkpointStatusLabels[reviewCheckpoint.runStatus]}，
-            关联内容 {reviewCheckpoint.contentVersions.length} 份。从此继续会创建新会话；文档内容需在变更审阅中另行选择回退。</p>}
+            关联内容 {reviewCheckpoint.contentVersions.length} 份。新会话只会带入草稿，需手动发送。文档保持现状，可在下方逐项回退。</p>}
           <ExecutionChangeReview key={`${active.conversationId}:${reviewRunId}`} runId={reviewRunId}
             loadPage={reviewLoader} rollback={reviewRollback} onLocateDocument={onLocateDocument} />
         </section>}
@@ -2504,31 +2905,75 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             <p>切换账号仅影响后续任务，不会自动重发。</p>
             {accountButtons.length ? accountButtons : <button type="button" disabled={busy} onClick={openChatGPTAccounts}>添加 ChatGPT 账号…</button>}
           </> : <p role="status">后续任务使用 {chatGPTAccountLabel(chatGPTAccount)}，本次任务未重发。</p>)}
+          {!acpExternal && authConnection && <button type="button" disabled={busy} onClick={() => {
+            setPopup(null); setSettingsEntry({ connectionId: authConnection }); setSettingsOpen(true)
+          }}>检查连接</button>}
+          {!acpExternal && missingConversationModel(run) && <button type="button" disabled={busy} onClick={toggleModelMenu}>更换模型</button>}
           <button type="button" disabled={busy || !continuationSource} onClick={() => void submit('queue', { continueRun: run })}>
-            {interrupted ? '继续中断的任务' : incompleteResponse(run) ? '核对结果后继续此任务' : '连接恢复后继续此任务'}
+            {interrupted ? '继续中断的任务' : failureNotice?.action}
           </button>
         </DismissibleError>}
 
-        {submissions.filter(item => item.state !== 'accepted' && item.state !== 'cancelled').map(item => <article className={`execution-assistant__submission execution-assistant__submission--${item.state}`} key={item.submissionId} aria-label="待处理消息">
-          <header><strong>{item.state === 'queued' ? `排队中${item.position ? ` · 第 ${item.position} 条` : ''}` : item.state === 'starting' ? '正在确认' : '未发送'}</strong>
-            <small>{item.model.provider} · {item.model.model}</small></header>
-          <p>{item.text || `附件 ${item.attachments.length} 个`}</p>
-          {acpExternal && item.state === 'queued' && <p className="execution-assistant__submission-note">切回果铃内置后可执行这条排队消息。</p>}
-          {item.queuePausedReason === 'user' && <p className="execution-assistant__submission-note">后续任务已暂停，消息和草稿仍保留。
-            <button type="button" disabled={queueExecutionDisabled} onClick={() => { void api?.resumeQueue({ workspaceId: item.workspaceId, conversationId: item.conversationId }).catch(cause => setError(String(cause))) }}>继续排队任务</button></p>}
-          <DismissibleError className="execution-assistant__submission-note" message={item.failure?.message} />
-          <div className="execution-assistant__submission-actions">
-            {item.state === 'queued' && <button type="button" onClick={() => void runQueuedNow(item)} disabled={queueExecutionDisabled}>立即执行（先停止当前任务）</button>}
-            {item.state === 'queued' && <button type="button" onClick={() => void removeQueued(item)} disabled={busy}>删除排队消息</button>}
-            {(item.state === 'starting' || item.failure?.code === 'ack-unconfirmed') && <button type="button" onClick={() => void submit(item.mode, { retry: item })} disabled={busy}>用同一提交确认</button>}
-            {(item.state === 'failed' || item.state === 'starting' && item.failure) && <button type="button" onClick={() => restoreSubmission(item)} disabled={busy}>恢复到输入框</button>}
-          </div>
-        </article>)}
+        {pendingMessages.map(item => {
+          const original = refusedSelectionDocument(item)
+          return <article className={`execution-assistant__submission execution-assistant__submission--${item.state}`} key={item.submissionId} aria-label="待处理消息">
+            <header><strong>{item.state === 'queued' ? `排队中${item.position ? ` · 第 ${item.position} 条` : ''}` : item.state === 'starting' ? '正在确认' : '未发送'}</strong>
+              <small>{modelRouteLabel(item.model, routes, 'queue')}</small></header>
+            <p>{item.state === 'queued' || canRestoreDraft(item) ? <>{item.text}{restoreAttachmentSummary(item, restoreAttachmentNames)}</> : item.text || `附件 ${item.attachments.length} 个`}</p>
+            {item.state === 'queued' && queuedReferenceSummary(item, root)}
+            {acpExternal && item.state === 'queued' && <p className="execution-assistant__submission-note">切回果铃内置后可执行这条排队消息。</p>}
+            {item.queuePausedReason === 'user' && <p className="execution-assistant__submission-note">后续任务已暂停，消息和草稿仍保留。
+              <button type="button" disabled={queueExecutionDisabled} onClick={() => { void api?.resumeQueue({ workspaceId: item.workspaceId, conversationId: item.conversationId }).catch(cause => setError(String(cause))) }}>继续排队任务</button></p>}
+            {item.failure?.code === 'not-accepted'
+              ? <details><summary>查看未发送原因</summary><p>{item.failure.message}</p></details>
+              : <DismissibleError className="execution-assistant__submission-note" message={item.failure?.message} />}
+            <div className="execution-assistant__submission-actions">
+              {item.state === 'queued' && <button type="button" onClick={() => void runQueuedNow(item)} disabled={queueExecutionDisabled}>立即执行（先停止当前任务）</button>}
+              {item.state === 'queued' && !item.studioPlan && <button type="button" onClick={() => void restoreSubmission(item)} disabled={queueExecutionDisabled || attachmentBusy}
+                title="移出队列，取回这条消息的文字、附件和引用。再次发送时使用当前模型和权限。">撤回编辑</button>}
+              {item.state === 'queued' && <button type="button" onClick={() => void removeQueued(item)} disabled={busy}>删除排队消息</button>}
+              {(item.state === 'starting' || item.failure?.code === 'ack-unconfirmed') && <button type="button" onClick={() => void submit(item.mode, { retry: item })} disabled={busy}>用同一提交确认</button>}
+              {original && onLocateDocument && <LocateDocumentButton documentId={original}
+                documentName={referenceNames[original]} onLocateDocument={onLocateDocument} />}
+              {canRestoreDraft(item) && <button type="button" onClick={() => void restoreSubmission(item)} disabled={busy || attachmentBusy}>恢复到输入框</button>}
+            </div>
+          </article>
+        })}
+        {earlierRefusals.length > 0 && <details className="execution-assistant__earlier" key={`earlier-${active?.conversationId}`}>
+          <summary>之前未发送的消息（{earlierRefusals.length}）</summary>
+          {earlierRefusals.map(item => <article className="execution-assistant__submission" key={item.submissionId} aria-label="之前未发送的消息">
+            <p>{item.text}{restoreAttachmentSummary(item, restoreAttachmentNames)}</p>
+            <p><small>{item.failure?.message}</small></p>
+            <div className="execution-assistant__submission-actions">
+              <button type="button" disabled={busy || attachmentBusy} onClick={() => void restoreSubmission(item)}>恢复到输入框</button>
+            </div>
+          </article>)}
+        </details>}
+        {closedMessages.length > 0 && <details className="execution-assistant__submission" key={active?.conversationId} open={showClosed}
+          onToggle={event => setExpandedClosed(event.currentTarget.open ? active?.conversationId : undefined)}>
+          <summary style={{ cursor: 'pointer' }}>文档关闭前未发送的消息（{closedMessages.length}）</summary>
+          {showClosed && <>
+            <p><small>原任务已取消。取回文字和附件后，请重新选择需要修改的文档或选区。</small></p>
+            {closedMessages.map(item => <article key={item.submissionId} aria-label="未发送的消息">
+              {item.studioPlan || isStudioInstruction(item.text) ? <p>请打开工作流画布，核对后重新运行。</p> : <>
+                <p>{item.text}{restoreAttachmentSummary(item, restoreAttachmentNames)}</p>
+                <div className="execution-assistant__submission-actions">
+                  <button type="button" disabled={queueExecutionDisabled || attachmentBusy}
+                    onClick={() => void restoreSubmission({ ...item, documents: [], fileContext: undefined,
+                      attachments: item.attachments.map(({ region: _region, ...ref }) => ref) })}>恢复到输入框</button>
+                </div>
+              </>}
+            </article>)}
+          </>}
+        </details>}
       </div>
-      {openQuestion && <ExecutionQuestionCard key={`${openQuestion.runId}:${openQuestion.callId}`} pending={openQuestion}
+      {openQuestion && <ExecutionQuestionCard key={questionKey} pending={openQuestion}
+        draft={savedAnswer?.key === questionKey ? savedAnswer.draft : undefined}
+        onDraft={draft => questionDrafts.current.set(questionOwner, { key: questionKey, draft })}
         onAnswer={api?.answer ? async answer => {
           const currentDraft = openQuestion.question.currentDraft ? await workbenchSelection.prepareQuestion(openQuestion.question) : undefined
           const record = await api.answer!({ runId: openQuestion.runId, callId: openQuestion.callId, answer, ...(currentDraft ? { currentDraft } : {}) })
+          if (questionDrafts.current.get(questionOwner)?.key === questionKey) questionDrafts.current.delete(questionOwner)
           if (runRef.current?.runId === record.runId) { setRun(record); runRef.current = record }
         } : undefined} />}
       {openApproval && <ExecutionApprovalCard key={`${openApproval.runId}:${openApproval.callId}`} pending={openApproval} readBlob={readTimelineBlob}
@@ -2578,7 +3023,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             return <>
               <button type="button" className="execution-assistant__reference-summary" aria-label={label} title={label}
                 data-error={summary.error} aria-haspopup="dialog" aria-expanded={opened} onClick={event => togglePopup('references', event.currentTarget)}>
-                <Paperclip size={14}/><span>{first}</span>{!(count === 1 && displayDraft.snapshots.length) && (first !== selectedTextReference?.displayLabel || !selectedTextReference) &&
+                <Paperclip size={14}/><span>{first}</span>{!(count === 1 && (displayDraft.snapshots.length || first === singleDocument)) && (first !== selectedTextReference?.displayLabel || !selectedTextReference) &&
                   <strong>{summary.error ? '!' : count || '…'}</strong>}
               </button>
               {opened && createPortal(<div ref={popupRef} className="execution-assistant__popup execution-assistant__reference-panel"
@@ -2677,7 +3122,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
               </div>, document.body)}
             </>} />
             <ConversationInput inputRef={composerRef} mentionRef={mentionButton} value={displayDraft.body} disabled={!active} readOnly={busy}
-              placeholder={homeWelcome ? '例如，做一份讲解候鸟迁徙的演示文稿，适合小学五年级' : undefined}
+              placeholder={homeWelcome ? '例如，给五年级学生做一份介绍候鸟迁徙的演示文稿' : undefined}
               workspaceDirectory={owner.directory} actions={actions} allowAttachments={!acpExternal} onStudioReference={insertStudioDraft}
               onFocus={() => setPopup(null)}
               onCompositionStart={() => { composingRef.current = true }} onCompositionEnd={() => { composingRef.current = false }} onKeyDown={onComposerKeyDown}
@@ -2716,7 +3161,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
               && selectedTextReference && !parseExecutionCommand(draft).orchestration &&
               <button type="button" className="execution-assistant__replace-text" title="发送并只替换所选文字，保留样式"
                 disabled={sendDisabled} onClick={() => void submit('queue', { replaceText: true })}>只改文字</button>}
-            {acpExternal && (acpState?.phase === 'prompting' || acpState?.phase === 'authenticating') && <button type="button" aria-label="停止原生 Agent" title="停止原生 Agent" onClick={() => { void operateAcp({ action: 'cancel' }).catch(failure => setError(failure instanceof Error ? failure.message : '停止未完成')) }}><Square size={15} /></button>}
+            {acpExternal && (acpState?.phase === 'prompting' || acpState?.phase === 'authenticating') && <button type="button" className="execution-assistant__stop" aria-label="停止原生 Agent" title="停止原生 Agent" onClick={() => { void operateAcp({ action: 'cancel' }).catch(failure => setError(failure instanceof Error ? failure.message : '停止未完成')) }}><Square size={15} /></button>}
             {run && run.status === 'running' && api?.browserControl && taskBrowser?.runId === run.runId
               && taskBrowser.state !== 'stopped' && (taskBrowser.pageUrl || taskBrowser.state === 'human' || taskBrowser.state === 'transition')
               && <>{api.browserViewport && <button type="button" disabled={busy || taskBrowser.state === 'human' || taskBrowser.state === 'transition'}
@@ -2725,20 +3170,22 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
                 aria-label={taskBrowser.state === 'human' ? '完成操作，继续任务' : taskBrowser.state === 'transition' ? '正在切换浏览器…' : '接管当前网页'}
                 onClick={() => void controlBrowser(taskBrowser.state === 'human' ? 'resume' : 'takeover')}>
                 {taskBrowser.state === 'human' ? <Play size={15} /> : <Hand size={15} />}</button></>}
-            {!acpExternal && run && ['queued', 'running', 'stopping'].includes(run.status) && <button type="button" aria-label={run.status === 'stopping' ? '正在停止…' : '停止当前'} title="停止当前" onClick={() => void stop()} disabled={busy || run.status === 'stopping'}><Square size={15} /></button>}
+            {queueMessage && <button type="button" className="execution-assistant__stop" aria-label={run.status === 'stopping' ? '正在停止…' : '停止当前'} title="停止当前" onClick={() => void stop()} disabled={busy || run.status === 'stopping'}><Square size={15} /></button>}
             {!acpExternal && run?.status === 'running' && submissions.some(item => item.state === 'queued') && <button type="button" aria-label="停止并暂停后续" title="停止并暂停后续" disabled={busy} onClick={() => void stop(true)}><Pause size={15} /></button>}
             {!acpExternal && run && !run.input.directOutput && ['queued', 'running'].includes(run.status) && <button type="button" onClick={() => { composerRef.current?.focus(); void submit('adjust') }}
               disabled={!active || busy || attachmentBusy || !draft.trim() || attachments.length > 0 || permission !== recordedPermissionMode(run.input.permission)}
               aria-label="调整当前任务" title="在原任务的范围内继续；新增材料或权限请加入队列。"><Pencil size={15} /></button>}
-            <button type="button" className="primary-button" aria-label={!acpExternal && run && ['queued', 'running', 'stopping'].includes(run.status) ? '加入队列' : '发送'} title={!acpExternal && run && ['queued', 'running', 'stopping'].includes(run.status) ? '加入队列' : '发送'} onClick={() => { composerRef.current?.focus(); void submit('queue') }} disabled={sendDisabled}>{!acpExternal && run && ['queued', 'running', 'stopping'].includes(run.status) ? <ListPlus size={16} /> : <Send size={17} />}</button>
+            {configAction}
+            <button type="button" className="primary-button" aria-label={queueMessage ? '加入队列' : '发送'}
+              title={attachmentBusy ? '正在处理附件…' : queueMessage ? '加入队列，等待当前任务完成' : 'Enter 发送，Shift + Enter 换行'}
+              onClick={() => { composerRef.current?.focus(); void submit('queue') }} disabled={sendDisabled}>
+              {queueMessage ? <ListPlus size={16} /> : <Send size={17} />}
+            </button>
           </div>}
           </div>}
         </AttachmentComposer></div>)}
         {panelControls ? <>
-          <button ref={configButton} type="button" className="execution-assistant__config" aria-label="配置" title="配置助手、模型和权限"
-            aria-haspopup="dialog" aria-expanded={Boolean(popup && !plusOpen && popup !== 'images' && popup !== 'references')} onClick={event => togglePopup('config', event.currentTarget)}>
-            <SlidersHorizontal size={17}/><span>配置</span>
-          </button>
+          {!active && configAction}
           {createPortal(<div ref={configOpen ? popupRef : null} className="execution-assistant__popup execution-assistant__config-panel"
             role="dialog" aria-label="助手配置" hidden={!configOpen} style={popupPosition}>{controls}</div>, document.body)}
         </> : <div className="execution-assistant__toolbar" ref={toolbarRef}>{controls}</div>}
@@ -2746,17 +3193,23 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       </footer>
       {homeWelcome && surface.welcomeActions}
     </div>
-    <ExecutionSettingsPanel open={settingsOpen} entry={settingsEntry} onClose={() => setSettingsOpen(false)} api={settingsAPI}
+    <ExecutionSettingsPanel open={settingsOpen} entry={typeof settingsEntry === 'string' ? settingsEntry : 'default'}
+      initialConnectionId={typeof settingsEntry === 'string' ? undefined : settingsEntry.connectionId} onClose={() => setSettingsOpen(false)} api={settingsAPI}
       readDiagnostics={api && (async () => {
         // Query after a complete pass. Taking the in-progress list at startup exposed partial counts.
         await window.desktopAPI?.documents?.recoverySummaries?.()
         return api.workspace(root)
       })} onSaved={setSettings} />
-    <ConfirmDialog open={pendingRestore !== null} title="输入框已有另一份草稿" message="恢复这条消息会替换当前文字、附件和引用。可以先保留当前输入，原消息仍在历史中。"
-      confirmLabel="替换为这条消息" cancelLabel="保留当前输入"
-      details={pendingRestore && <pre className="execution-assistant__restore-preview">{pendingRestore.text || `附件 ${pendingRestore.attachments.length} 个`}</pre>}
+    <ConfirmDialog open={pendingRestore !== null} title="输入框已有另一份草稿"
+      message={pendingRestore?.state === 'queued'
+        ? '撤回后，这条消息将移出队列，替换输入框中的文字、附件和引用。保留当前输入会让消息继续排队。'
+        : pendingRestore && closedBeforeSend(pendingRestore)
+          ? '取回的文字和附件会替换当前输入，原文档和选区不会恢复。也可以先保留当前输入，稍后再取回消息。'
+          : '恢复这条消息会替换当前文字、附件和引用。可以先保留当前输入，原消息仍在历史中。'}
+      confirmLabel={pendingRestore?.state === 'queued' ? '撤回并替换' : '替换为这条消息'} cancelLabel="保留当前输入"
+      details={pendingRestore && <pre className="execution-assistant__restore-preview">{restoreAttachmentSummary(pendingRestore, restoreAttachmentNames)}{pendingRestore.text}</pre>}
       onCancel={cancelRestore}
-      onConfirm={() => { if (pendingRestore) applyRestoredSubmission(pendingRestore) }} />
+      onConfirm={() => { if (pendingRestore) void applyRestoredSubmission(pendingRestore) }} />
     {externalAPI && <ExternalMcpPanel open={externalOpen} onClose={() => setExternalOpen(false)} api={externalAPI} />}
   </section>
 })

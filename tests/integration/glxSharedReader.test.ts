@@ -45,6 +45,55 @@ it('keeps the unmixed program standalone and embeds its document just once when 
 })
 
 type Reader = {go(id:string):Promise<boolean>;ready(): Promise<boolean>;back():boolean}
+it('saves the scene reopened by the authored program without replaying a turn', async () => {
+  const work = project(false)
+  work.files['play.html'] = html.replace('n=i', `
+    n=i; localStorage.scene=String(i)
+    document.body.dataset.turns=Number(document.body.dataset.turns||0)+1
+  `).replace('</script>', `
+    addEventListener('glx.pagehide', () => document.body.dataset.hidden='true')
+    document.querySelector('#answer').value='梨'
+    if (localStorage.scene==='1') show(1)
+  </script>`)
+  let reader = await compileDelivery(work, {readerProgress:true})
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({offline:true,serviceWorkers:'block'})
+    page.setDefaultTimeout(3000)
+    await page.route('https://reader.invalid/**', route => route.fulfill({contentType:'text/html', body:reader.html}))
+    await page.goto('https://reader.invalid/')
+    const frame = page.frameLocator('section[data-page]:visible > iframe')
+    const scene = frame.locator('section:visible')
+    await frame.locator('#next').click()
+    expect(await scene.innerText()).toBe('终点')
+    await page.reload()
+    expect(await page.evaluate(() => (window as unknown as {reader:Reader}).reader.ready())).toBe(true)
+    expect(await scene.innerText()).toBe('终点')
+    expect(await frame.locator('body').getAttribute('data-turns')).toBe('1')
+    expect(await frame.locator('body').getAttribute('data-hidden')).toBeNull()
+    expect(await page.evaluate(() => (window as unknown as {reader:Reader}).reader.back())).toBe(false)
+    await page.locator('#progress summary').click()
+    await page.getByRole('button',{name:'保存进度'}).click()
+    await page.getByText('已保存到本机。').waitFor()
+    await page.locator('#progress summary').click()
+    await frame.locator('#previous').click()
+    expect(await scene.innerText()).toBe('起点')
+    await page.locator('#progress summary').click()
+    await page.getByRole('button',{name:'恢复进度'}).click()
+    await page.getByText('已恢复本机进度。').waitFor({state:'attached'})
+    expect(await scene.innerText()).toBe('终点')
+    work.deck.entryPageId = 'first'
+    reader = await compileDelivery(work, {readerProgress:true})
+    await page.reload()
+    expect(await scene.innerText()).toBe('起点')
+    const redirect = project(true)
+    redirect.files['play.html'] = html.replace('</script>', 'reader.go("break")</script>')
+    reader = await compileDelivery(redirect)
+    await page.reload()
+    expect(await page.locator('section[data-page]:not([hidden])').getAttribute('data-page')).toBe('break')
+  } finally { await browser.close() }
+},20000)
+
 it('restores saved progress only after the original program accepts entry', async () => {
   const {html} = await compileDelivery(project(true), {readerProgress:true})
   const browser = await launchTestChromium()

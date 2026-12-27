@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { FitRow } from '../ui/FitRow'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { distinguishTabNames } from '../lessonWorkspace/view/workspaceFileLabels'
 import { DismissibleError } from '../ui/DismissibleError'
 import { unlockGlx } from '../glx/openGlx'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
@@ -10,6 +12,7 @@ import './workspaceRecoveryPanel.css'
 
 type RecoveryAPI = Pick<DocumentHostAPI, 'recoverable' | 'recoverySummaries' | 'restore' | 'discardRecovery' | 'subscribe'>
 type RecoveryItem = { snapshot: DocumentRecoverySummary; restored: boolean; error: string | null }
+type DiscardRequest = { origin: HTMLButtonElement; targets: { id: string; name: string }[] }
 
 export interface WorkspaceRecoveryPanelProps {
   api: RecoveryAPI
@@ -49,6 +52,11 @@ export function WorkspaceRecoveryPanel({ api, onRestored, captureNavigationIdent
   const [loadError, setLoadError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
+  const [confirmation, setConfirmation] = useState<DiscardRequest>()
+  const cancelDiscard = useCallback(() => {
+    setConfirmation(undefined)
+    confirmation?.origin.focus({ preventScroll: true })
+  }, [confirmation])
   const container = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLElement>(null)
   const unlocking = useRef(false)
@@ -85,9 +93,11 @@ export function WorkspaceRecoveryPanel({ api, onRestored, captureNavigationIdent
     return () => { request.current++; unsubscribe() }
   }, [api, refresh])
 
-  useEffect(() => { if (!items.length && !loadError) setOpen(false) }, [items.length, loadError])
   useEffect(() => {
-    if (!open) return
+    if (!items.length && !loadError) { setOpen(false); setConfirmation(undefined) }
+  }, [items.length, loadError])
+  useEffect(() => {
+    if (!open || confirmation) return
     const dismiss = (event: PointerEvent) => {
       if (unlocking.current) return
       if (event.target instanceof Node && !container.current?.contains(event.target) && !panel.current?.contains(event.target)) setOpen(false)
@@ -95,11 +105,11 @@ export function WorkspaceRecoveryPanel({ api, onRestored, captureNavigationIdent
     const escape = (event: KeyboardEvent) => {
       if (!unlocking.current && event.key === 'Escape') { setOpen(false); container.current?.querySelector('button')?.focus() }
     }
-    panel.current?.focus()
+    if (!panel.current?.contains(document.activeElement)) panel.current?.focus()
     window.addEventListener('pointerdown', dismiss)
     window.addEventListener('keydown', escape)
     return () => { window.removeEventListener('pointerdown', dismiss); window.removeEventListener('keydown', escape) }
-  }, [open])
+  }, [open, confirmation])
 
   const navigationIsCurrent = (identity: string | undefined) => identity === undefined || navigationReader.current?.() === identity
   const navigate = async (documentId: string, identity: string | undefined) => {
@@ -111,6 +121,7 @@ export function WorkspaceRecoveryPanel({ api, onRestored, captureNavigationIdent
       const requested = navigationReader.current?.()
       const focused = await navigation
       if (focused === false || !navigationIsCurrent(requested)) return
+      setOpen(false)
       setItems(current => current.filter(item => item.snapshot.documentId !== documentId))
     } catch (error) {
       setItems(current => current.map(item => item.snapshot.documentId === documentId
@@ -172,6 +183,11 @@ export function WorkspaceRecoveryPanel({ api, onRestored, captureNavigationIdent
   }
 
   if (!items.length && !loadError) return null
+  const names = distinguishTabNames(items.map(({ snapshot }) => ({
+    name: nameOf(snapshot), path: snapshot.binding.kind === 'file' ? snapshot.binding.path : '',
+  })))
+  const discardable = items.flatMap((item, index) => item.restored || item.snapshot.recoveryUnavailable
+    ? [] : [{ id: item.snapshot.documentId, name: names[index] }])
   return <div ref={container} className="workspace-recovery">
     <button type="button" aria-expanded={open} aria-controls="workspace-recovery-panel-details" onClick={() => setOpen(value => !value)}>
       {items.length ? `恢复稿（${items.length}）` : '恢复稿'}{loadError ? ' · 列表读取失败' : ''}
@@ -181,14 +197,15 @@ export function WorkspaceRecoveryPanel({ api, onRestored, captureNavigationIdent
       <div><h2>发现未保存的恢复稿</h2><p>恢复稿保存在本机；恢复后仍需保存到文件。原文件若已移动或删除，可将恢复内容另存。</p></div>
       <FitRow className="workspace-recovery-panel__header-actions">
         <button type="button" disabled={busy !== null} onClick={() => void refresh()}>刷新列表</button>
-        <button type="button" className="recovery-discard" disabled={busy !== null || !items.some(item => !item.restored && !item.snapshot.recoveryUnavailable)}
-          title="丢弃全部尚未恢复的恢复稿，保留用户文件" onClick={() => void discard(items.filter(item => !item.restored && !item.snapshot.recoveryUnavailable).map(item => item.snapshot.documentId))}>丢弃全部恢复稿</button>
+        <button type="button" className="recovery-discard" disabled={busy !== null || !discardable.length}
+          title="丢弃全部尚未恢复的恢复稿，保留用户文件"
+          onClick={event => setConfirmation({ origin: event.currentTarget, targets: discardable })}>丢弃全部恢复稿</button>
         <button type="button" onClick={() => { setOpen(false); container.current?.querySelector('button')?.focus() }}>关闭</button>
       </FitRow>
     </div>
     <DismissibleError message={loadError ? loadError + '。请重试读取。' : null} />
-    <ul>{items.map(item => {
-      const id = item.snapshot.documentId, name = nameOf(item.snapshot)
+    <ul>{items.map((item, index) => {
+      const id = item.snapshot.documentId, name = names[index]
       return <li key={id}>
         <div><strong>{name}</strong><span>{typeLabel(item.snapshot)} · {item.restored ? '已恢复，等待打开' : '尚未恢复'}</span>
           {item.snapshot.binding.kind === 'file' && <small title={item.snapshot.binding.path}>{item.snapshot.binding.path}</small>}</div>
@@ -199,11 +216,24 @@ export function WorkspaceRecoveryPanel({ api, onRestored, captureNavigationIdent
           <button type="button" disabled={busy !== null} onClick={() => void restore(id, item.restored)}>{item.restored ? '打开已恢复稿' : item.snapshot.rawInputOnly ? '打开文件并接续原始输入' : '恢复并打开'}</button>
           {!item.restored && !item.snapshot.rawInputOnly && item.snapshot.binding.kind === 'file' && <button type="button" disabled={busy !== null}
             title="保留内容与撤销历史，重新选择保存位置；不改动原文件" onClick={() => void restore(id, false, 'unbound')}>恢复为未命名稿</button>}
-          {!item.restored && <button type="button" className="recovery-discard" disabled={busy !== null} title="只丢弃这份恢复稿，保留用户文件" onClick={() => void discard([id])}>丢弃恢复稿</button>}
+          {!item.restored && <button type="button" className="recovery-discard" disabled={busy !== null} title="只丢弃这份恢复稿，保留用户文件"
+            onClick={event => setConfirmation({ origin: event.currentTarget, targets: [{ id, name }] })}>丢弃恢复稿</button>}
           </>}
         </FitRow>
       </li>
     })}</ul>
     </aside>, document.body)}
+    {open && confirmation && createPortal(<div className="workspace-recovery-confirm">
+      <ConfirmDialog open danger title={confirmation.targets.length === 1
+        ? '丢弃“' + confirmation.targets[0].name + '”的恢复稿？'
+        : '丢弃这 ' + confirmation.targets.length + ' 份恢复稿？'}
+        message="未保存的修改将永久删除，无法撤销。已保存的文件不受影响。"
+        details={confirmation.targets.length > 1 && <ul>{confirmation.targets.map(({ id, name }) => <li key={id}>{name}</li>)}</ul>}
+        cancelLabel="保留恢复稿" confirmLabel="确认丢弃" onCancel={cancelDiscard}
+        onConfirm={() => {
+          setConfirmation(undefined)
+          void discard(confirmation.targets.map(target => target.id))
+        }} />
+    </div>, document.body)}
   </div>
 }

@@ -20,7 +20,7 @@ export function documentTabCommands(tab: { index: number; count: number; saved: 
   const file = tab.saved ? null : UNSAVED
   return [
     ...(ports.save ? [
-      { id: 'tab.save', label: '保存', group: 'save', run: () => ports.save!(false) },
+      { id: 'tab.save', label: tab.saved ? '保存到原文件' : '保存', group: 'save', run: () => ports.save!(false) },
       { id: 'tab.save-as', label: '另存为…', group: 'save', run: () => ports.save!(true) },
     ] : []),
     ...(ports.rename ? [{ id: 'tab.rename', label: '重命名', group: 'file', run: ports.rename }] : []),

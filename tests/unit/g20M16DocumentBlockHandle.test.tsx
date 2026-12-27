@@ -1,25 +1,36 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { DocumentBlockHandle, DOCUMENT_BLOCK_DRAG_MIME, documentBlockDragId } from '@/renderer/document/DocumentBlockHandle'
 import type { MenuCommand } from '@/renderer/editing/commands/CommandMenu'
 
 afterEach(cleanup)
 const run = vi.fn()
-const commands: MenuCommand[] = [
+const commands = vi.fn((_blockId: string): MenuCommand[] => [
   { id: 'insert-paragraph', label: '下方插入正文', group: '插入', run },
   { id: 'delete', label: '删除段落', group: '段落', run },
-]
+])
 
-it('uses one handle for insertion and paragraph actions', () => {
+it('resolves actions for the current paragraph only when the handle opens its menu', async () => {
+  const user = userEvent.setup()
   const view = render(<DocumentBlockHandle blockId={null} rect={null} commands={commands} />)
   expect(screen.queryByRole('button', { name: '段落操作' })).toBeNull()
   view.rerender(<DocumentBlockHandle blockId="p" rect={{ left: 100, top: 80, height: 25 }} commands={commands} />)
   expect(screen.queryByRole('button', { name: '插入段落' })).toBeNull()
+  expect(commands).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: '段落操作' }))
+  expect(commands).toHaveBeenCalledWith('p')
   expect(within(screen.getByRole('menu', { name: '段落操作' })).getAllByRole('menuitem')).toHaveLength(2)
   fireEvent.click(screen.getByRole('menuitem', { name: '下方插入正文' }))
   expect(run).toHaveBeenCalledOnce()
-  fireEvent.click(screen.getByRole('button', { name: '段落操作' }))
+  commands.mockClear()
+  view.rerender(<DocumentBlockHandle blockId="next" rect={{ left: 120, top: 140, height: 25 }} commands={commands} />)
+  const handle = screen.getByRole('button', { name: '段落操作' })
+  expect(handle.parentElement?.style.top).toBe('140px')
+  expect(commands).not.toHaveBeenCalled()
+  handle.focus()
+  await user.keyboard('{Enter}')
+  expect(commands).toHaveBeenCalledWith('next')
   expect(within(screen.getByRole('menu', { name: '段落操作' })).getAllByRole('menuitem')).toHaveLength(2)
 })
 

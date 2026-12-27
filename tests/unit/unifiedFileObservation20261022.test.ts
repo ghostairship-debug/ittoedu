@@ -74,6 +74,47 @@ it('unchanged foreground observation does not reread source or dependencies and 
   expect(Array.from(changed.model!.resources.assets['image.png']!)).toEqual([3, 4, 5])
 })
 
+it('strongly rereads the source and attachment on tab return without sending an unchanged manuscript', async () => {
+  const f = await fixture('![image](image.png)')
+  const image = path.join(f.root, 'image.png'); await fs.writeFile(image, new Uint8Array([1, 2]))
+  const view = new DocumentFileSession({ kind: 'file', path: f.filename }, { ...f.files, documents: f.documents }); views.push(view)
+  await view.open(); view.setActive(false)
+  const { documentId, binding } = view.committedDocument!
+  if (binding.kind !== 'file') throw new Error('Expected file binding')
+  // Establish metadata for the cheap polling path before measuring reactivation.
+  await f.documents.observeFile(documentId, binding.version)
+  const read = vi.spyOn(fs, 'readFile'), observe = vi.spyOn(f.documents, 'observeFile')
+  view.setActive(true)
+  const result = await observe.mock.results[0]!.value
+  view.setActive(false)
+  expect(read.mock.calls.map(([filename]) => String(filename))).toEqual(expect.arrayContaining([f.filename, image]))
+  expect(result).toEqual({ bindingVersion: binding.bindingVersion, version: binding.version, model: null })
+  const stale = await f.documents.observeFile(documentId, binding.version, binding.bindingVersion + 1)
+  expect(stale.model).not.toBeNull()
+  expect(stale.baseSource).toBe('![image](image.png)')
+})
+
+it('retains the saved baseline and changed model on a strong check of linked CSS or page text', async () => {
+  const f = await fixture()
+  const page = path.join(f.root, 'lesson.html'), css = path.join(f.root, 'theme.css')
+  const original = '<link rel="stylesheet" href="theme.css"><p>original</p>'
+  await fs.writeFile(css, 'p{color:red}')
+  await fs.writeFile(page, original)
+  const { documentId, binding } = await f.documents.open(page)
+  if (binding.kind !== 'file') throw new Error('Expected file binding')
+  const refresh = () => f.documents.observeFile(documentId, binding.version, binding.bindingVersion)
+  await fs.writeFile(css, 'p{color:blue}')
+  const changed = await refresh()
+  expect(changed.dependenciesChanged).toBe(true)
+  expect(changed.baseSource).toBe(original)
+  expect(new TextDecoder().decode(changed.model!.resources.assets['theme.css'])).toBe('p{color:blue}')
+  expect((await refresh()).model).not.toBeNull()
+  await fs.writeFile(page, '<p>external</p>')
+  const external = await refresh()
+  expect(external.baseSource).toBe(original)
+  expect(external.model).toMatchObject({ source: '<p>external</p>' })
+})
+
 it('keeps the unadopted remote model through repeated observations during composition', async () => {
   const f = await fixture()
   const view = new DocumentFileSession({ kind: 'file', path: f.filename }, { ...f.files, documents: f.documents }); views.push(view)

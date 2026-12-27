@@ -173,6 +173,7 @@ export function GlxLayers({ pageId, blocks, all: canvasBlocks, chosen, forms, re
     </div>
   }
 
+  if (!blocks.length) return <p>{readOnly ? '本页暂无图层。' : '点“插入”添加文字，点“插图”选图。'}</p>
   return <>
     <div className="glx-layer-search"><Search size={13} />
       <input type="search" placeholder="图层或原件" aria-label="搜索图层" value={search} onChange={e => setSearch(e.currentTarget.value)} />
@@ -190,9 +191,9 @@ export function GlxLayers({ pageId, blocks, all: canvasBlocks, chosen, forms, re
           {treeNodes.filter(node => layer('id' in node ? node : node.members[0]) === scope).map(tree)}
         </div>
       })}
-      {!found.length && <p>{search || filter ? '没有匹配项。' : '从工程原件选择内容放到本页。'}</p>}
+      {!found.length && <p>没有匹配项。</p>}
     </div>
-    {blocks.length > 0 && <div className="glx-layer-tools">
+    <div className="glx-layer-tools">
       {arrows.map(([dir, name, Icon]) => <button type="button" key={dir} disabled={readOnly || !movable.length}
         title={name} onClick={() => commit(moveLayers(canvasBlocks, movable, dir, blocks))}><Icon size={14} /></button>)}
       <span />
@@ -202,7 +203,7 @@ export function GlxLayers({ pageId, blocks, all: canvasBlocks, chosen, forms, re
       <button type="button" disabled={readOnly || !chosen.length} title="只影响编辑时的画布"
         onClick={() => commit(chosen.map(b => ({ op: 'block.update', blockId: b.id, patch: { hidden: chosen.some(z => !z.hidden) } })))}>
         {chosen.length && chosen.every(z => z.hidden) ? '显示' : '隐藏'}</button>
-    </div>}
+    </div>
     {movable.some(b => b.groupId) && <button type="button" disabled={readOnly}
       onClick={() => commit(movable.flatMap(b => membership(b, groupPath(b).slice(0, -1))))}>
       所选成员移出组</button>}

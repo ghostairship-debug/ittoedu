@@ -24,10 +24,13 @@ export interface ExecutionSettingsPanelProps {
   readDiagnostics?(): Promise<{ recoveryIssues?: string[]; archivedDrafts?: number }>
   open: boolean
   entry?: 'default' | 'chatgpt-oauth'
+  initialConnectionId?: string
   onClose(): void
   api?: ExecutionSettingsAPI
   onSaved?(settings: ExecutionSettingsView): void
 }
+type CatalogOrigin = 'connection' | 'image' | ExecutionRole
+type CatalogRead = { key: string; origin: CatalogOrigin; result?: DiscoveredModels; error?: string }
 type ConnectionDraft = SaveExecutionConnectionDesktop['connection']
 type RoleDraft = { connectionId: string; model: string; parameters: string; capabilityModel: string; followOAuthDefault: boolean }
 const knowledgeKey = (entry: ModelKnowledgeEntry) => entry.provider ? `${entry.provider}/${entry.id}` : entry.id
@@ -52,6 +55,14 @@ const accountDisplay = (item: ExecutionConnectionView) => isOAuthImageConnection
 const isApiImageConnection = (entry: ExecutionConnectionView) => supportsOpenAIImages(entry.connection)
 const isImageConnection = (entry: ExecutionConnectionView) => isOAuthImageConnection(entry) || isApiImageConnection(entry)
 const catalogKey = (entry: ExecutionConnectionView) => `${entry.connection.id}:${entry.connection.revision}`
+const catalogMessage = (read: CatalogRead) => {
+  const { result } = read
+  if (read.error) return ''
+  if (!result) return '正在读取模型目录，可继续修改设置或关闭。'
+  if (result.source === 'cache') return `未能获取最新目录，显示缓存中的 ${result.models.length} 个模型。可重试读取，当前连接尚未确认。`
+  if (!result.models.length) return '目录没有返回模型。可重试读取，或在“模型角色”中手动指定准确的模型 ID。'
+  return `已读取 ${result.models.length} 个模型名称。工具、视觉和图片能力仍需实际验证。${read.origin === 'connection' ? '请到“模型角色”选择模型并保存。' : ''}`
+}
 const imageCatalogModel = (id: string) => /^gpt-image(?:-|$)/i.test(id)
 const oauthImageProjectCandidates = new Set<string>(CHATGPT_IMAGE_MODEL_PREFERENCES)
 const isOAuthImageProjectCandidate = (entry: ExecutionConnectionView | undefined, model: string) =>
@@ -91,6 +102,9 @@ function verifiedRoleCandidates(settings: ExecutionSettingsView, entry: Executio
 }
 const field: CSSProperties = { display: 'grid', gap: 5, minWidth: 0 }
 const grid: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(250px,100%),1fr))', gap: 12 }
+const concurrencyError = `子任务并发上限必须是 1–${MAX_NATIVE_CONCURRENCY_LIMIT} 的整数。`
+const concurrencySaved = '子任务并发上限已保存，新任务生效。正在运行的任务保持原配置。'
+const rolesSaved = '模型角色已保存。'
 const settingsSections = [
   ['account', '账号登录'], ['agents', '子任务'], ['models', '模型角色'],
   ['advanced', '高级模型'], ['connections', '连接管理'], ['services', '更多服务'], ['diagnostics', '诊断信息'],
@@ -120,7 +134,7 @@ function ChatGPTAccountRows({ accounts, primary, alternatives, query, disabled, 
   return <div className="settings-account-list">
     <div className="settings-account-heading">
       <strong>已登录账号</strong>
-      {query && <button type="button" className="secondary-button" disabled={loading} onClick={() => void refresh()}>
+      {query && <button type="button" className="secondary-button" aria-disabled={loading} onClick={() => void refresh()}>
         {loading ? '查询中…' : Object.keys(usage).length ? '刷新额度' : '查询额度'}
       </button>}
     </div>
@@ -174,9 +188,11 @@ function RecoveryDiagnostics({ read }: { read?: ExecutionSettingsPanelProps['rea
 }
 
 /** Only edits next-task settings. Saving a connection never claims that a model has been verified. */
-export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: suppliedAPI, onSaved, readDiagnostics }: ExecutionSettingsPanelProps) {
+export function ExecutionSettingsPanel({ open, entry = 'default', initialConnectionId, onClose, api: suppliedAPI, onSaved, readDiagnostics }: ExecutionSettingsPanelProps) {
   const api = suppliedAPI ?? window.desktopAPI?.executionSettings
   const dialog = useRef<HTMLElement>(null), generation = useRef(0)
+  const actionFocus = useRef<HTMLButtonElement | null>(null), concurrencyInput = useRef<HTMLInputElement>(null)
+  const saveConnectionButton = useRef<HTMLButtonElement>(null)
   const [currentSection, setCurrentSection] = useState('account')
   const [settings, setSettings] = useState<ExecutionSettingsView | null>(null)
   const [selectedId, setSelectedId] = useState('')
@@ -184,9 +200,10 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
   const [apiKey, setApiKey] = useState('')
   const [roles, setRoles] = useState(roleDrafts)
   const [profileRevision, setProfileRevision] = useState(0)
+  const savedConcurrency = settings?.profile.nativeConcurrencyLimit ?? DEFAULT_NATIVE_CONCURRENCY_LIMIT
   const [nativeConcurrency, setNativeConcurrency] = useState(String(DEFAULT_NATIVE_CONCURRENCY_LIMIT))
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [status, setStatus] = useState('')
-  const [models, setModels] = useState<string[]>([])
+  const [catalogRead, setCatalogRead] = useState<CatalogRead>()
   const [catalogs, setCatalogs] = useState<Record<string, DiscoveredModels>>({})
   const [catalogErrors, setCatalogErrors] = useState<Record<string, string>>({})
   const [modelKnowledge, setModelKnowledge] = useState<ModelKnowledgeEntry[]>([])
@@ -216,20 +233,22 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     || selected.connection.baseURL !== connection.baseURL || selected.connection.accountId !== connection.accountId
     || (selected.connection.imageProtocol ?? null) !== connection.imageProtocol
     || selected.connection.protocol !== connection.protocol || selected.connection.auth.kind !== connection.authKind || selected.connection.billing.kind !== connection.billing.kind))
+  const changedKeyTarget = selected?.hasCredential && connection.authKind === 'api-key'
+    && (selected.connection.auth.kind !== 'api-key' || selected.connection.provider !== connection.provider.trim()
+      || selected.connection.baseURL !== connection.baseURL)
   const choose = useCallback((entry?: ExecutionConnectionView) => {
-    setSelectedId(entry?.connection.id ?? ''); setApiKey(''); setModels([]); setStatus(''); setError('')
+    setSelectedId(entry?.connection.id ?? ''); setApiKey(''); setCatalogRead(undefined); setStatus(''); setError('')
     if (!entry) { setConnection(blankConnection()); return }
     const { provider, protocol, imageProtocol, baseURL, accountId, auth, billing } = entry.connection
     setConnection({ provider, protocol, imageProtocol: imageProtocol ?? null, baseURL, accountId, authKind: auth.kind, billing: { ...billing } })
   }, [])
   useEffect(() => {
     const ticket = ++generation.current
-    setApiKey(''); setError(''); setStatus(''); setModels([]); setCatalogs({}); setCatalogErrors({}); catalogRequested.current.clear()
+    setApiKey(''); setError(''); setStatus(''); setCatalogRead(undefined); setCatalogs({}); setCatalogErrors({}); catalogRequested.current.clear()
     setImageConnectionId(''); setImageModel(''); setConfirmImageUnification(false)
     if (!open) return
     const priorFocus = document.activeElement as HTMLElement | null
     setCurrentSection('account')
-    dialog.current?.querySelector<HTMLButtonElement>('button')?.focus()
     setSettings(null); setSelectedId(''); setConnection(entry === 'chatgpt-oauth' ? oauthConnection() : blankConnection()); setRoles(roleDrafts())
     if (!api) { setError('当前环境没有模型连接设置服务。'); return }
     setKnowledgeError('')
@@ -245,7 +264,11 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
       if (generate && edit && generate.connectionId === edit.connectionId && generate.model === edit.model) {
         setImageConnectionId(generate.connectionId); setImageModel(generate.model)
       }
-      if (entry === 'chatgpt-oauth') {
+      if (initialConnectionId) {
+        const existing = value.connections.find(item => item.connection.id === initialConnectionId && !item.revoked)
+        if (existing) choose(existing)
+        else setError('这次请求的连接已删除或撤销。请重新选择可用的连接。')
+      } else if (entry === 'chatgpt-oauth') {
         const accounts = value.connections.filter(item => isOAuthImageConnection(item) && !item.revoked)
         const existing = accounts.find(item => item.hasCredential && item.connection.id === value.profile.roles.conversation?.connectionId)
           ?? accounts.find(item => item.hasCredential) ?? accounts[0]
@@ -259,7 +282,16 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     }).catch(() => { if (generation.current === ticket) setError('连接设置暂不可读取，原配置未改变。') })
       .finally(() => { if (generation.current === ticket) setBusy(false) })
     return () => { ++generation.current; if (loginRef.current) void api.cancelOAuthLogin(loginRef.current).catch(() => undefined); loginRef.current = ''; switchFrom.current = undefined; setLoginId(''); priorFocus?.focus() }
-  }, [open, api, entry])
+  }, [open, api, entry, initialConnectionId])
+  // A disabled fieldset drops focus. Return to the action unless the user moved on.
+  useEffect(() => {
+    const panel = dialog.current, button = actionFocus.current
+    if (!busy || !open) actionFocus.current = null
+    if (!open || !panel) return
+    if (!busy && button && panel.contains(button) && !button.matches(':disabled')
+      && (document.activeElement === panel || document.activeElement === document.body)) button.focus()
+    if (!panel.contains(document.activeElement)) panel.focus({ preventScroll: true })
+  }, [open, busy, catalogRead])
   const finishLogin = useCallback(async (target: ExecutionConnectionView, directoryError?: string) => {
     const ticket = generation.current, from = switchFrom.current
     let value = await api!.read()
@@ -341,6 +373,14 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     return () => window.removeEventListener('focus', refresh)
   }, [open, api, settings, roles.conversation.connectionId, roles.vision.connectionId,
     roles.imageGenerate.connectionId, roles.imageEdit.connectionId, roles.compression.connectionId, imageConnectionId, acceptCatalog])
+  const inspectKey = !!initialConnectionId && open && selectedId === initialConnectionId && connection.authKind === 'api-key'
+  useEffect(() => {
+    if (!inspectKey) return
+    jumpTo('connections')
+    const input = dialog.current?.querySelector<HTMLInputElement>('input[aria-label="API Key"]')
+    input?.scrollIntoView?.({ block: 'center' })
+    input?.focus({ preventScroll: true })
+  }, [inspectKey])
   if (!open) return null
 
   const close = () => { if (!busy) { setApiKey(''); onClose() } }
@@ -370,13 +410,14 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
       return !owner?.closest('details:not([open])')
     })
     const first = available[0], last = available.at(-1)
-    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog.current)) { event.preventDefault(); last?.focus() }
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
   }
   const perform = async (work: () => Promise<void>) => {
     if (!api || busy) return
-    const ticket = generation.current
-    setBusy(true); setError(''); setStatus('')
+    const ticket = generation.current, origin = document.activeElement
+    actionFocus.current = origin instanceof HTMLButtonElement && dialog.current?.contains(origin) ? origin : null
+    setBusy(true); setCatalogRead(undefined); setError(''); setStatus('')
     try { await work() }
     catch (failure) { if (ticket === generation.current) setError(failure instanceof Error ? failure.message : '设置未保存，请检查后重试。') }
     finally { if (ticket === generation.current) setBusy(false) }
@@ -386,15 +427,28 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     setSettings(value); onSaved?.(value)
     return value
   }
-  const saveConnection = () => perform(async () => {
+  const saveConnection = () => {
     const input = executionSettingsConnectionSchema.safeParse({ ...(selected ? { id: selectedId, expectedRevision: selected.connection.revision } : {}),
       connection, ...(apiKey ? { apiKey } : {}) })
-    if (!input.success) throw new Error('请填写供应商、完整 API 地址和账号标识；API Key 不能包含换行。')
-    const saved = await api!.saveConnection(input.data)
-    setApiKey('')
-    await refresh(); choose(saved)
-    setStatus(saved.hasCredential ? '连接设置已保存。' : '连接设置已保存，尚未接通凭据。')
-  })
+    if (!input.success) {
+      const field = input.error.issues[0]?.path.at(-1)
+      const [label, message] = field === 'provider' ? ['供应商标识', '请填写供应商标识，可以用服务商的名称。']
+        : field === 'accountId' ? ['账号标识', '请填写账号标识，取一个便于区分的名称即可。']
+        : field === 'baseURL' ? ['API 地址', '请填写完整的 API 地址，包含 http:// 或 https://。']
+        : ['API Key', '请检查 API Key 是否完整且不含换行。']
+      setError(message); setStatus(''); setCatalogRead(undefined)
+      dialog.current?.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)?.focus()
+      return
+    }
+    return perform(async () => {
+      const saved = await api!.saveConnection(input.data)
+      setApiKey('')
+      await refresh(); choose(saved)
+      setStatus(saved.hasCredential ? '连接设置已保存。可读取模型目录，或到“模型角色”选择模型。'
+        : saved.connection.auth.kind === 'api-key' ? '连接设置已保存。填写 API Key 并再次保存后，可读取模型目录。'
+          : '连接设置已保存，尚未接通凭据。')
+    })
+  }
   const saveRoles = () => perform(async () => {
     const selections = Object.fromEntries(executionRoles.filter(role => role !== 'compression'
       || Boolean(roles.compression.connectionId || settings?.profile.roles.compression)).map(role => {
@@ -421,26 +475,36 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     catch { throw new Error('已选择连接的角色必须选择模型；参数必须是 JSON 对象。') }
     const saved = await api!.saveProfile({ roles: parsed, expectedRevision: profileRevision })
     setProfileRevision(saved.revision); setRoles(roleDrafts(saved)); await refresh()
-    setStatus('模型角色已保存，将用于下次任务。正在进行的任务保持原配置。')
+    setStatus(rolesSaved)
   })
-  const saveNativeConcurrency = () => perform(async () => {
+  const saveNativeConcurrency = () => {
     const parsed = executionNativeConcurrencySchema.safeParse(Number(nativeConcurrency))
-    if (!parsed.success) throw new Error(`子任务并发上限必须是 1–${MAX_NATIVE_CONCURRENCY_LIMIT} 的整数。`)
-    const saved = await api!.saveProfile({ expectedRevision: settings!.profile.revision,
-      roles: settings!.profile.roles, nativeConcurrencyLimit: parsed.data })
-    setProfileRevision(saved.revision); setNativeConcurrency(String(saved.nativeConcurrencyLimit ?? parsed.data)); await refresh()
-    setStatus('子任务并发上限已保存，新任务生效；正在运行的任务保持原配置。')
-  })
-  const readCatalog = async (target: ExecutionConnectionView, showList = false) => {
-    const ticket = generation.current
-    const result = await api!.discoverModels(target.connection.id, target.connection.revision)
-    await acceptCatalog(target, result, ticket)
-    if (generation.current !== ticket) return
-    if (showList) setModels(result.models.map(model => model.id))
-    setStatus(`已读取 ${result.models.length} 个模型名称；工具、视觉和图片能力仍需实际验证。`)
+    if (!parsed.success) {
+      setError(concurrencyError); setStatus(''); setCatalogRead(undefined)
+      concurrencyInput.current?.focus()
+      return
+    }
+    return perform(async () => {
+      const saved = await api!.saveProfile({ expectedRevision: settings!.profile.revision,
+        roles: settings!.profile.roles, nativeConcurrencyLimit: parsed.data })
+      setProfileRevision(saved.revision); setNativeConcurrency(String(saved.nativeConcurrencyLimit ?? parsed.data)); await refresh()
+      setStatus(concurrencySaved)
+    })
   }
-  const discover = () => perform(async () => { if (selected) await readCatalog(selected, true) })
-  const retryCatalog = (target: ExecutionConnectionView) => perform(() => readCatalog(target))
+  const readCatalog = async (target: ExecutionConnectionView, origin: CatalogOrigin) => {
+    if (!api || busy) return
+    const ticket = generation.current, request = { key: catalogKey(target), origin }
+    setCatalogRead(request); setError(''); setStatus('')
+    try {
+      const result = await api.discoverModels(target.connection.id, target.connection.revision)
+      await acceptCatalog(target, result, ticket)
+      if (generation.current === ticket) setCatalogRead(current => current === request ? { ...request, result } : current)
+    } catch (failure) {
+      if (generation.current !== ticket) return
+      const error = failure instanceof Error && failure.message || '模型目录暂不可用，请重试。'
+      setCatalogRead(current => current === request ? { ...request, error } : current)
+    }
+  }
   const saveImageService = () => perform(async () => {
     if (!settings) return
     const selectedImage = settings.connections.find(item => item.connection.id === imageConnectionId)
@@ -476,7 +540,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
   })
   const revoke = () => perform(async () => {
     if (!selected) return
-    await api!.revokeConnection(selectedId); setApiKey(''); setModels([]); await refresh()
+    await api!.revokeConnection(selectedId); setApiKey(''); await refresh()
     setStatus('已撤销该连接的全部历史凭据，后续请求不可再使用。已发出的请求及费用不受此操作保证。')
   })
   const switchAccount = (target: ExecutionConnectionView) => perform(async () => {
@@ -517,7 +581,10 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     }
     catch { setError('取消登录尚未完成，请重试。') }
   }
-  const patchRole = (role: ExecutionRole, patch: Partial<RoleDraft>) => setRoles(value => ({ ...value, [role]: { ...value[role], ...patch } }))
+  const patchRole = (role: ExecutionRole, patch: Partial<RoleDraft>) => {
+    if (status === rolesSaved) setStatus('')
+    setRoles(value => ({ ...value, [role]: { ...value[role], ...patch } }))
+  }
   const chooseRoleEffort = (role: ExecutionRole, effort: DiscoveredReasoningEffort | undefined, resolved: ResolvedModelReasoning) => {
     try {
       const current: unknown = JSON.parse(roles[role].parameters)
@@ -534,11 +601,9 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     } catch { patchRole(role, { capabilityModel, followOAuthDefault: false }) }
   }
   const chooseRoleConnection = (role: ExecutionRole, connectionId: string) => {
-    setRoles(value => ({ ...value, [role]: { ...value[role], connectionId,
-      followOAuthDefault: value[role].connectionId === connectionId && value[role].followOAuthDefault,
-      model: value[role].connectionId === connectionId ? value[role].model : '',
-      capabilityModel: value[role].connectionId === connectionId ? value[role].capabilityModel : '',
-      parameters: value[role].connectionId === connectionId ? value[role].parameters : clearManagedParameters(value[role].parameters, { connectionId, model: '', capabilityModel: '' }) } }))
+    if (roles[role].connectionId === connectionId) return
+    const target = { connectionId, model: '', capabilityModel: '' }
+    patchRole(role, { ...target, followOAuthDefault: false, parameters: clearManagedParameters(roles[role].parameters, target) })
   }
   const clearManagedParameters = (value: string, target: Pick<RoleDraft, 'connectionId' | 'model' | 'capabilityModel'>) => {
     try {
@@ -561,6 +626,39 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
     : settings?.connections.find(item => isPlan(item) && !item.revoked)
   const planInUse = planLogin?.hasCredential && settings?.profile.roles.conversation?.connectionId === planLogin.connection.id
   const chosenImageConnection = imageConnections.find(item => item.connection.id === imageConnectionId)
+  const origin = catalogRead?.origin
+  const readTarget = !origin ? undefined : origin === 'connection' ? !hasConnectionChanges && selected
+    : origin === 'image' ? chosenImageConnection
+    : settings?.connections.find(item => item.connection.id === roles[origin].connectionId)
+  const currentRead = readTarget && catalogRead?.key === catalogKey(readTarget) ? catalogRead : undefined
+  const pendingKey = currentRead && !currentRead.result && !currentRead.error ? currentRead.key : undefined
+  const directory = currentRead?.origin === 'connection' ? currentRead.result : undefined
+  const roleHelp = () => {
+    if (status !== rolesSaved || !settings) return
+    const primary = settings.profile.roles.conversation
+    const target = settings.connections.find(item => item.connection.id === primary?.connectionId)
+    if (target?.hasCredential && !target.revoked) return
+    const message = !primary ? '尚未设置主力模型，暂时无法对话。'
+      : !target || target.revoked ? '主力模型的连接已失效，请重新选择。'
+        : target.connection.auth.kind === 'api-key' ? '主力模型缺少 API Key，暂时无法对话。' : '主力模型需要先登录账号才能对话。'
+    if (!settings.connections.length || entry === 'chatgpt-oauth')
+      return { message, label: '去连接模型', open: () => jumpTo('account') }
+    if (!target || target.revoked) return { message, label: '选择主力模型', open: () => {
+      jumpTo('models')
+      dialog.current?.querySelector<HTMLSelectElement>('select[aria-label="主力模型连接"]')?.focus()
+    } }
+    // Keep unsaved connection fields intact when the user is editing another account.
+    const fillKey = target.connection.auth.kind === 'api-key' && selectedId === target.connection.id && connection.authKind === 'api-key'
+    return { message, label: fillKey ? '填写 API Key' : '查看连接', open: () => {
+      if (selected && selected !== target && !hasConnectionChanges) choose(target)
+      jumpTo('connections')
+      if (fillKey) saveConnectionButton.current?.scrollIntoView?.({ block: 'nearest' })
+      dialog.current?.querySelector<HTMLElement>(fillKey ? 'input[aria-label="API Key"]' : 'select[aria-label="选择连接"]')?.focus()
+    } }
+  }
+  const help = roleHelp()
+  const feedback = status === rolesSaved ? rolesSaved + (help?.message ?? '下次任务生效。正在进行的任务保持原配置。')
+    : status || (currentRead && catalogMessage(currentRead))
   const savedImageModels = [settings?.profile.roles.imageGenerate, settings?.profile.roles.imageEdit]
     .filter((role): role is NonNullable<typeof role> => Boolean(role && role.connectionId === imageConnectionId)).map(role => role.model)
   const imageCatalog = chosenImageConnection && catalogs[catalogKey(chosenImageConnection)]
@@ -627,7 +725,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
         </select></label>
         <label style={field}>{modelLabel}<select aria-label={modelLabel} value={roles[role].model} disabled={!roles[role].connectionId} onChange={event => chooseRoleModel(role, event.target.value)}>
           <option value="">{!chosen ? '先选择连接' : catalog ? '选择模型' : '正在读取目录或目录不可用'}</option>
-          {extraModels.map(model => <option key={model} value={model}>{model}（已保存）</option>)}
+          {extraModels.map(model => <option key={model} value={model}>{model}{model === savedModel ? '（已保存）' : '（未保存）'}</option>)}
           {choices.map(model => <option key={model.id} value={model.id}>{model.displayName && model.displayName !== model.id ? `${model.displayName} · ${model.id}` : model.id}{imageRole && isOAuthImageProjectCandidate(chosen, model.id) ? '' : ''}</option>)}
           {imageRole && chosen && isOAuthImageConnection(chosen) && [...oauthImageProjectCandidates]
             .filter(projectCandidate => !choices.some(model => model.id === projectCandidate))
@@ -645,7 +743,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
           ?? (catalog ? catalog.models.length ? `${chosen.connection.provider} · ${catalog.models.length} 个可选模型` : '模型目录返回 0 个模型，可重试目录或手动指定模型 ID。'
             : chosen.hasCredential && !chosen.revoked ? '正在读取模型目录…' : '连接凭据不可用，无法读取目录。')}</small>
         {chosen.hasCredential && !chosen.revoked && (catalogError || catalog && noChoices) && <button type="button" className="secondary-button"
-          aria-label={`重试${role === 'conversation' ? '主力' : roleLabels[role]}模型目录`} onClick={() => void retryCatalog(chosen)} style={{ justifySelf: 'start' }}>重试模型目录</button>}
+          aria-label={`重试${role === 'conversation' ? '主力' : roleLabels[role]}模型目录`} disabled={pendingKey === catalogKey(chosen)} onClick={() => void readCatalog(chosen, role)} style={{ justifySelf: 'start' }}>重试模型目录</button>}
       </div>}
       {role === 'compression' && <details style={{ marginTop: 8 }}><summary>压缩如何工作</summary><p style={{ margin: '8px 0 0', fontSize: 13 }}>未配置时使用当前任务的主模型。选定后，退出活跃上下文的内容会发送到这个连接整理；费用按所选连接计算。该模型不调用工具，也不能修改文档或授权。</p></details>}
       {roles[role].connectionId && !imageRole && <details><summary>手动指定准确模型 ID</summary>
@@ -701,7 +799,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
 
   }
   return createPortal(<div className="modal-backdrop execution-settings-layer" role="presentation">
-    <section ref={dialog} className="modal execution-settings-panel" role="dialog" aria-modal="true" aria-labelledby="execution-settings-title" onKeyDown={keys}>
+    <section ref={dialog} className="modal execution-settings-panel" role="dialog" tabIndex={-1} aria-modal="true" aria-labelledby="execution-settings-title" onKeyDown={keys}>
       <header className="execution-settings-panel__header">
         <h2 id="execution-settings-title" style={{ margin: 0 }}>模型与连接</h2>
         <button type="button" className="secondary-button execution-settings-panel__close" onClick={close} disabled={busy} aria-label="关闭模型连接设置" title="关闭模型连接设置">×</button>
@@ -726,6 +824,8 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
         <button type="button" className={loginConnection?.hasCredential || planInUse ? 'secondary-button' : 'primary-button'} disabled={busy || !settings?.secureStorageAvailable || Boolean(loginId)} onClick={() => void startLogin('codex')}>
           {loginConnection?.hasCredential ? '重新登录 ChatGPT' : '使用 ChatGPT 登录'}
         </button>
+        {entry === 'default' && settings?.connections.length === 0 && connection.authKind === 'api-key' &&
+          <button type="button" className="secondary-button" onClick={() => jumpTo('connections')}>配置 API Key</button>}
         {loggedInAccounts.length > 0 && <button type="button" className="secondary-button" disabled={busy || !settings?.secureStorageAvailable || Boolean(loginId)}
           onClick={() => void startLogin('add')}>{primaryAccount ? '添加并切换 ChatGPT 账号' : '添加 ChatGPT 账号'}</button>}
         {loginId && <button type="button" className="secondary-button" onClick={() => void cancelLogin()}>取消 ChatGPT 登录</button>}
@@ -746,8 +846,13 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
         <legend style={{ fontWeight: 600 }}>子任务协作</legend>
         <FitRow className="settings-actions">
         <label className="settings-count">子任务并发上限<input type="number" min={1} max={MAX_NATIVE_CONCURRENCY_LIMIT} step={1}
-          value={nativeConcurrency} onChange={event => setNativeConcurrency(event.target.value)} /></label>
+          ref={concurrencyInput} value={nativeConcurrency} onChange={event => {
+            setNativeConcurrency(event.target.value)
+            if (status === concurrencySaved) setStatus('')
+            if (error === concurrencyError) setError('')
+          }} /></label>
         <button type="button" className="secondary-button" onClick={() => void saveNativeConcurrency()}>保存子任务设置</button>
+        {settings && Number(nativeConcurrency) !== savedConcurrency && <small>尚未保存，当前上限为 {savedConcurrency}</small>}
         </FitRow>
         <small>默认 10，可设为 1–32；新任务生效。同一任务树共享上限，超出的子任务排队。</small>
       </fieldset>}
@@ -771,8 +876,8 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
           {imageChoices.map(model => <option key={model} value={model}>{model}{isOAuthImageProjectCandidate(chosenImageConnection, model) ? model === DEFAULT_CHATGPT_IMAGE_MODEL ? '（推荐：快速生图）' : model === DEFAULT_CHATGPT_IMAGE_EDIT_MODEL ? '（精确编辑）' : '' : imageCatalog?.models.some(item => item.id === model) ? '（目录列出，图片能力待验证）' : '（已存配置）'}</option>)}
         </select></label>
         {chosenImageConnection && isApiImageConnection(chosenImageConnection) && <label style={field}>自定义图片模型 ID<input aria-label="自定义图片模型 ID" value={imageModel} onChange={event => { setImageModel(event.target.value); setConfirmImageUnification(false) }} placeholder="供应商实际支持的 Images 模型 ID" /></label>}
-        {imageCatalogError && <div style={{ display: 'grid', gap: 6 }}><DismissibleError message={imageCatalogError} />
-          <button type="button" className="secondary-button" aria-label="重试图片模型目录" onClick={() => void retryCatalog(chosenImageConnection!)} style={{ justifySelf: 'start' }}>重试模型目录</button>
+        {chosenImageConnection && imageCatalogError && <div style={{ display: 'grid', gap: 6 }}><DismissibleError message={imageCatalogError} />
+          <button type="button" className="secondary-button" aria-label="重试图片模型目录" disabled={pendingKey === catalogKey(chosenImageConnection)} onClick={() => void readCatalog(chosenImageConnection, 'image')} style={{ justifySelf: 'start' }}>重试模型目录</button>
         </div>}
         {imageRolesDiffer && <label><input type="checkbox" checked={confirmImageUnification} onChange={event => setConfirmImageUnification(event.target.checked)} /> 确认将图片生成和编辑统一为上方选定的账号、模型及计费来源</label>}
         <button type="button" className="primary-button" onClick={() => void saveImageService()} disabled={!chosenImageConnection?.hasCredential || !imageModel || imageRolesDiffer && !confirmImageUnification} style={{ justifySelf: 'start' }}>保存图片服务</button>
@@ -792,7 +897,7 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
       <fieldset aria-label="连接" disabled={busy || !settings || Boolean(loginId)} style={{ border: 0, padding: 0, margin: 0, display: 'grid', gap: 12 }}>
         <FitRow role="group" aria-label="快速接入" className="settings-actions">
           {connectionPresets.map(preset => <button type="button" key={preset.label} className="secondary-button" onClick={() => {
-            setSelectedId(''); setApiKey(''); setConnection({ ...preset.connection }); setModels([]); setStatus(''); setError('')
+            setSelectedId(''); setApiKey(''); setConnection({ ...preset.connection }); setCatalogRead(undefined); setStatus(''); setError('')
           }}>{preset.label}</button>)}
         </FitRow>
         <label style={field}>选择连接<select aria-label="选择连接" value={selectedId} onChange={event => choose(settings?.connections.find(entry => entry.connection.id === event.target.value))}>
@@ -831,15 +936,18 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
         {connection.authKind === 'api-key' ? <label style={field}>API Key（仅写入，不回显）<input aria-label="API Key" type="password" autoComplete="new-password" value={apiKey} onChange={event => setApiKey(event.target.value)}
           placeholder={selected?.hasCredential ? '仅改账号名称可留空保留密钥；更换供应商、API 地址或协议需重新输入' : '可先保存配置，输入密钥后才可发起请求'} /></label>
           : <p style={{ margin: 0 }}>{selected?.hasCredential && !hasConnectionChanges ? 'ChatGPT 账号已登录。' : '尚未完成正式登录。先保存连接，再通过系统浏览器登录当前 ChatGPT 账号。'}</p>}
-        <small>{selected?.hasCredential ? '凭据已安全保存。' : '此连接尚未接通凭据。'}</small>
+        <small>{apiKey ? 'API Key 尚未保存。保存连接后可读取模型目录。'
+          : changedKeyTarget ? '旧凭据不会用于新连接。请重新输入 API Key，留空将只保存配置。'
+          : selected?.hasCredential ? '凭据已安全保存。' : '此连接尚未接通凭据。'}</small>
         <FitRow className="settings-actions">
-          <button type="button" className="primary-button" onClick={() => void saveConnection()} disabled={!settings?.secureStorageAvailable}>保存连接</button>
+          <button ref={saveConnectionButton} type="button" className="primary-button" onClick={() => void saveConnection()} disabled={!settings?.secureStorageAvailable}>保存连接</button>
           {connection.authKind === 'oauth' && <button type="button" className="primary-button" onClick={() => void startLogin()} disabled={!selected || hasConnectionChanges || !settings?.secureStorageAvailable}>登录当前 ChatGPT 账号</button>}
-          <button type="button" className="secondary-button" onClick={() => void discover()} disabled={!selected?.hasCredential || selected.revoked || !settings?.secureStorageAvailable || hasConnectionChanges}>读取模型目录</button>
+          <button type="button" className="secondary-button" onClick={() => selected && void readCatalog(selected, 'connection')}
+            disabled={!selected?.hasCredential || selected.revoked || !settings?.secureStorageAvailable || hasConnectionChanges || pendingKey === catalogKey(selected)}>读取模型目录</button>
           <button type="button" className="secondary-button" onClick={() => void revoke()} disabled={!selected?.hasCredential}>{connection.authKind === 'oauth' ? '退出 ChatGPT 连接' : '撤销凭据'}</button>
         </FitRow>
-        {hasConnectionChanges && <small>先保存当前连接修改，再读取该连接的模型目录。</small>}
-        {models.length > 0 && <details open><summary>模型目录</summary><div style={{ maxHeight: 140, overflow: 'auto' }}>{models.map(model => <div key={model}><code>{model}</code></div>)}</div></details>}
+        {hasConnectionChanges && !apiKey && !changedKeyTarget && <small>先保存当前连接修改，再读取该连接的模型目录。</small>}
+        {directory && directory.models.length > 0 && <details open><summary>模型目录{directory.source === 'cache' && '（缓存）'}</summary><div style={{ maxHeight: 140, overflow: 'auto' }}>{directory.models.map(({ id }) => <div key={id}><code>{id}</code></div>)}</div></details>}
       </fieldset>
       </details>}
       {entry === 'default' && <h3 data-settings-section="services" tabIndex={-1}>更多服务</h3>}
@@ -849,9 +957,12 @@ export function ExecutionSettingsPanel({ open, entry = 'default', onClose, api: 
       {entry === 'default' && <details><summary>可选：Pixabay 图库</summary><PixabaySettingsSection /></details>}
       {entry === 'default' && <RecoveryDiagnostics read={readDiagnostics} />}
       </div>
-      {(error || status) && <footer className="settings-feedback">
-        <DismissibleError message={error} onDismiss={() => setError('')} />
-        {status && <p role="status">{status}</p>}
+      {(error || currentRead?.error || feedback) && <footer className="settings-feedback">
+        <DismissibleError message={error || currentRead?.error} onDismiss={() => error ? setError('') : setCatalogRead(undefined)} />
+        {help ? <div className="settings-role-help">
+          <p role="status">{feedback}</p>
+          <button type="button" className="secondary-button" onClick={() => { setStatus(''); help.open() }}>{help.label}</button>
+        </div> : feedback && <p role="status">{feedback}</p>}
       </footer>}
     </section>
   </div>, document.body)

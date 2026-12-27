@@ -114,8 +114,9 @@ function Original({ files, path, width, height, target, page }: {
   }, [drawing])
   const url = drawing instanceof Blob ? objectUrl : drawing
   const [failed, fail] = useState<string>()
-  return url && failed !== url ? <img draggable={false} alt="" src={url} onError={() => fail(url)} />
-    : <span className="glx-rail-fallback">{path.split('.').at(-1)?.toUpperCase()}</span>
+  if (url && failed !== url) return <img draggable={false} alt="" src={url} onError={() => fail(url)} />
+  const kind = path.split('.').at(-1)?.toUpperCase()
+  return <span className="glx-rail-fallback" data-kind={kind}><span>{kind}</span></span>
 }
 
 export function GlxPageThumbnail({ page, project, thumbnail }: { page: Page; project: ProjectData; thumbnail?: string }) {

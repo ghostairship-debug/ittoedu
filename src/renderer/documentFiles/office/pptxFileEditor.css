@@ -107,6 +107,9 @@
 .pptx-editor__pages .pptx-page-label {
   flex: 1;
   min-width: 0;
+}
+.pptx-editor__pages .pptx-page-label__preview {
+  max-height: 140px;
   overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -115,7 +118,7 @@
   border-radius: 3px;
 }
 .pptx-editor__pages .pptx-page-label[data-hidden=true] { text-decoration: line-through; opacity: .6; }
-.pptx-editor__pages .pptx-page-label img { display: block; width: 100%; height: auto; max-height: 140px; object-fit: contain; }
+.pptx-editor__pages .pptx-page-label img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .pptx-editor__pages .pptx-page-label small { display: block; font-size: 11px; }
 .pptx-editor__viewport[data-zoomed=true] { overflow: auto; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
 .pptx-editor__surface {
