@@ -41,7 +41,7 @@ export function GlxLiveFrame(props: Props) {
   return <Instance key={run + ':' + (glxPreviewStorageOrigin(props.url) ?? '')} {...props} reload={reload} settings={settings} />
 }
 
-function Instance({ url, committed, requestFull, path, pageId, stateId, active, playing, livePage, shared, onError, reload, settings, ...compiled }:
+function Instance({ url, committed, requestFull, path, pageId, blockId, stateId, active, playing, livePage, shared, onError, reload, settings, ...compiled }:
   Props & { reload(): void; settings: RefObject<Settings | undefined> }) {
   const { source, project, revision } = committed ?? compiled
   const frame = useRef<HTMLIFrameElement>(null)
@@ -195,6 +195,7 @@ function Instance({ url, committed, requestFull, path, pageId, stateId, active, 
       data-edit-revision={editable ? applied.revision : undefined}
       inert={!play} data-stale={stale || undefined} data-syncing={syncing || !arrived || undefined}
       onLoad={() => setReady(true)} />
+    {active && !playing && !blockId && !ready && <div className="glx-preparing">正在载入原件…</div>}
     {editable && <GlxLocatorLayer frame={frame} />}
     {play && storageNotice && <div className="glx-frame-refresh" role="status">
       {temporaryStorageNotice}<button type="button" onClick={() => showStorageNotice(false)}>知道了</button>
