@@ -5,7 +5,7 @@
 <a id="active-frontier"></a>
 ## 现在先做什么
 
-**桌面体验专项执行中。** 在 `codex/ux-release-1227` 独立工作树按[十小时方案](UX_RELEASE_PLAN.md)接续，沿用原计时和检查点。下方交互创作与模型对照单独安排。
+**桌面体验专项已交付本机候选版 13。** [试用与发布建议](benchmarks/ux-release-1227.md) · [十小时方案](UX_RELEASE_PLAN.md)。打包代码 `29acc65691a3`，工作树 `codex/ux-release-1227`。建议 Windows x64 目录版进入发布准备。未发布、未合并主线，不自动重启专项。下方交互创作与模型对照单独安排。
 
 2026-12-26 [第六批](INTERACTIVE_CREATION_PLAN.md#batch6)完成[同题对照](benchmarks/interactive-comparison-batch6-1226.md)后暂停。试用入口为 `output/interactive-1226-batch6/启动果铃工作台.cmd`，前五批保留。第三批《南栀窑·釉色试片架》和第五批《拾味冰铺》的中断请求及依赖不重放，已停止的《萤火晚安》不续跑。不自动开发、实发或发布。
 
