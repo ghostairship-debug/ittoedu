@@ -1,25 +1,72 @@
 import path from 'node:path'
 import type { DocumentRegistry } from '../../../core/documents/DocumentRegistry'
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
-import { committedFact } from '../../../core/tools/modelToolResult'
+import { committedFact, savedFilePath } from '../../../core/tools/modelToolResult'
 import { sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ExecutionToolRecord } from '../../../shared/workbench/execution'
+import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import type { ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import type { SaveReceipt } from '../../../shared/workbench/toolPorts'
 import { readDocumentFileVersion } from '../documentJournal'
 import { sourceResourceDigest, sourceResourceFiles, sourceResourcesCurrent } from '../documentSourceResources'
+import { analyzeHtmlResources } from '../htmlImport/htmlResourceAnalysis'
+import { captureHtmlClosure } from '../htmlImport/readHtmlClosure'
 
 type Version = NonNullable<ExecutionToolRecord['hostExpectedDocument']>
 export type RevisionTarget = Version & {
   path: string; html: boolean; basis: DocumentSnapshot
+  createdMembers?: ReadonlyMap<string, string>
   savedMembers?: { versions: ReadonlyMap<string, string>; historyStart: number }
 }
 export type DeliveryRequest = { check?: unknown; destination?: string }
+
+/** A new work has no manuscript at dispatch. The same batch can still attach
+ * a script to its page. Only an actual create receipt supplies a candidate. */
+export function createdPageWrites(target: RevisionTarget, history: readonly ExecutionToolRecord[]) {
+  const base = path.dirname(target.path)
+  const written = new Map<string, string>()
+  for (const tool of history) {
+    if (tool.state !== 'returned' || tool.call.name !== 'file.write' || tool.result?.kind !== 'read'
+      || (tool.call.input as { mode?: string } | null)?.mode !== 'create') continue
+    const file = savedFilePath(tool)
+    const version = (tool.result.data as { afterVersion?: string } | null)?.afterVersion
+    if (file && path.relative(file, target.path) && isInsideRoot(base, file) && version?.startsWith('sha256:'))
+      written.set(file, target.savedMembers?.versions.get(file) ?? version)
+  }
+  return written
+}
+
+/** Resolve actual links after edits, without using the observed versions as
+ * edit or save authority. Unrelated writes never enter the delivery. */
+export async function createdPageMembers(target: RevisionTarget, history: readonly ExecutionToolRecord[],
+  registry: DocumentRegistry, read: (file: string) => Promise<string | undefined> | undefined) {
+  const written = createdPageWrites(target, history)
+  if (!written.size) return written
+  const base = path.dirname(target.path)
+  const entry = registry.findOpenFile(target.path)?.read()
+  if (!entry || entry.documentId !== target.documentId || entry.epoch !== target.epoch) return new Map<string, string>()
+  const { localReferences } = await captureHtmlClosure({
+    html: entry.model.source, portableData: true, extractResources: analyzeHtmlResources,
+    readRelative: async name => {
+      const file = path.resolve(base, name)
+      if (!isInsideRoot(base, file) || !/\.(?:css|[cm]?js|html?)$/i.test(name)) return
+      const source = await read(file)
+      return source === undefined ? undefined : new TextEncoder().encode(source)
+    },
+  })
+  const members = new Map<string, string>()
+  for (const name of localReferences) {
+    const file = path.resolve(base, name), version = written.get(file)
+    if (version) members.set(file, version)
+  }
+  return members
+}
 
 // Delivery belongs to the model's last patch, never to the text of a reply.
 // The operations themselves retain their ordinary per-file permission checks.
 export function revisionRequest(input: object, target: RevisionTarget, tools: ModelToolDefinition[],
   root: string, members: ReadonlyMap<string, string> | undefined, lastPatch: boolean, interactive: boolean) {
+  members = target.createdMembers ?? members
   const { deliver, destination, check, ...edit } = input as {
     deliver: unknown; destination?: string; check?: unknown; path?: string; target?: string; source?: string
   }
@@ -43,24 +90,24 @@ export function revisionRequest(input: object, target: RevisionTarget, tools: Mo
 // Prove each transition from document history, including intermediate frames:
 // matching the final text alone would also admit a manual edit followed by undo.
 function onlyDependencyRefreshes(target: RevisionTarget, session: DocumentSession,
-  writes: ReadonlyMap<string, readonly string[]>) {
+  writes: ReadonlyMap<string, readonly string[]>, through?: number) {
   const root = path.dirname(target.path)
   // Preflight and the final entry save must both prove the complete history.
   const remaining = new Map(writes)
   try {
-    const changes = session.committedChangesSince(target.revision)
+    const changes = session.committedChangesSince(target.revision).filter(change => through === undefined || change.result.revision <= through)
+    if (through !== undefined && changes.at(-1)?.result.revision !== through) return false
     for (const { actor, before, after } of changes) {
       if (actor !== 'external' || !before || !after || before.source !== target.basis.model.source
         || after.source !== before.source || before.kind !== 'text' || after.kind !== 'text') return false
       const prior = sourceResourceFiles(before.resources), next = sourceResourceFiles(after.resources)
-      if (prior.size !== next.size) return false
+      if ([...prior.keys()].some(name => !next.has(name))) return false
       let changed = false
-      for (const [name, bytes] of prior) {
-        const current = next.get(name)
-        if (!current) return false
-        if (Buffer.compare(bytes, current) === 0) continue
+      for (const [name, current] of next) {
+        const bytes = prior.get(name)
+        if (bytes && Buffer.compare(bytes, current) === 0) continue
         const file = path.resolve(root, name), chain = remaining.get(file)
-        if (!chain || chain[0] !== 'sha256:' + sourceResourceDigest(bytes)) return false
+        if (!chain || chain[0] !== (bytes ? 'sha256:' + sourceResourceDigest(bytes) : '')) return false
         const index = chain.indexOf('sha256:' + sourceResourceDigest(current), 1)
         if (index < 1) return false
         remaining.set(file, chain.slice(index))
@@ -79,8 +126,18 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
   calls: readonly ExecutionToolRecord[], registry: DocumentRegistry, history: readonly ExecutionToolRecord[]) {
   const entry = { documentId: target.documentId, epoch: target.epoch, revision: target.revision }
   const pending = new Map<string, { expected: Version; file: string; beforeDiskVersion: string }>()
-  const versions = new Map(target.savedMembers?.versions ?? members)
+  const versions = new Map(target.createdMembers ?? target.savedMembers?.versions ?? members)
   const writes = new Map<string, string[]>()
+  if (target.createdMembers?.size) {
+    // A page may have loaded before its first script existed. An external
+    // refresh can consume that exact creation, never a newly discovered file.
+    const base = path.dirname(target.path)
+    const held = sourceResourceFiles(target.basis.model.resources)
+    for (const [file, version] of versions) {
+      if (!held.has(path.relative(base, file).split(path.sep).join('/')) && version.startsWith('sha256:'))
+        writes.set(file, ['', version])
+    }
+  }
   // Document revisions identify editor drafts. Only persisted byte versions
   // can explain a refresh of the entry's on-disk dependencies.
   function diskWrite(file: string, prior: string, next: string) {
@@ -90,7 +147,14 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     writes.set(file, chain)
   }
   function advance(file: string, prior: string | undefined, next: string) {
-    if (!prior || versions.get(file) !== prior) return false
+    if (!prior) return false
+    if (versions.get(file) !== prior) {
+      // Opening a just-written script replaces its disk version with a
+      // document identity. A later hand edit must not become the new base.
+      const id = target.createdMembers && registry.findOpenFile(file)?.readIdentity()
+      if (!id || id.binding.kind !== 'file' || versions.get(file) !== 'sha256:' + id.binding.version
+        || prior !== sourceDocumentVersion(id, 0)) return false
+    }
     if (prior.startsWith('sha256:') && next.startsWith('sha256:')) diskWrite(file, prior, next)
     versions.set(file, next)
     return true
@@ -104,16 +168,36 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     pending.delete(fact.documentId)
     return true
   }
+  function editedMember(file: string, version: string, edit: NonNullable<ReturnType<typeof committedFact>>) {
+    const id = registry.findOpenFile(file)?.readIdentity()
+    if (!id || id.documentId !== edit.documentId || sourceDocumentVersion(id, edit.revision) !== version
+      || id.binding.kind !== 'file' || !id.binding.version) return false
+    if (id.dirty || !target.createdMembers) pending.set(id.documentId, { file, beforeDiskVersion: id.binding.version,
+      expected: { documentId: id.documentId, epoch: id.epoch, revision: edit.revision } })
+    return true
+  }
+  function editedEntry(edit: NonNullable<ReturnType<typeof committedFact>>) {
+    if (edit.beforeRevision !== entry.revision) {
+      // A late dependency may have refreshed the preview *before* the first
+      // author patch. Verify exactly that prefix, excluding the patch itself.
+      const session = target.createdMembers && entry.revision === target.revision && registry.findOpenFile(target.path)
+      if (!session || !onlyDependencyRefreshes(target, session, writes, edit.beforeRevision)) return false
+    }
+    entry.revision = edit.revision
+    return true
+  }
   // An earlier patch may already have advanced the frozen page. Follow only
   // receipted edits that connect to that exact basis, never adopt a newer read.
   for (let i = target.savedMembers?.historyStart ?? 0; i < history.length; i++) {
     const call = history[i]!
     if (call === calls[0]) break
-    if (call.call.name !== 'file.patch' || call.result?.kind !== 'read') continue
+    if (call.result?.kind !== 'read' || call.call.name !== 'file.patch'
+      && !(target.createdMembers && call.call.name === 'file.write')) continue
     const edit = committedFact(call.call.name, call.result)
-    if (edit?.documentId === entry.documentId && edit.beforeRevision === entry.revision) entry.revision = edit.revision
+    if (edit?.documentId === entry.documentId) editedEntry(edit)
     const data = call.result.data as { path?: string; beforeVersion?: string; afterVersion?: string }
-    if (data?.path && data.afterVersion) advance(data.path, data.beforeVersion, data.afterVersion)
+    if (data?.path && data.afterVersion && advance(data.path, data.beforeVersion, data.afterVersion)
+      && target.createdMembers && edit && !editedMember(data.path, data.afterVersion, edit)) return
   }
   let before = target.revision
   for (const call of calls) {
@@ -123,21 +207,14 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     if (edit?.documentId === entry.documentId) {
       // A patch may merge with a user's unrelated typing. Only the chain
       // from the supplied version is covered by this batch's save request.
-      if (edit.beforeRevision !== entry.revision) return
+      if (!editedEntry(edit)) return
       before = edit.beforeRevision
-      entry.revision = edit.revision
       continue
     }
-    if (!data?.path || !members?.has(data.path) || !data.afterVersion) return
+    if (!data?.path || !versions.has(data.path) || !data.afterVersion) return
     if (!edit && !data.saved) return
     if (!advance(data.path, data.beforeVersion, data.afterVersion)) return
-    if (edit) {
-      const id = registry.findOpenFile(data.path)?.readIdentity()
-      if (!id || id.documentId !== edit.documentId || sourceDocumentVersion(id, edit.revision) !== data.afterVersion
-        || id.binding.kind !== 'file' || !id.binding.version) return
-      pending.set(id.documentId, { file: data.path, beforeDiskVersion: id.binding.version,
-        expected: { documentId: id.documentId, epoch: id.epoch, revision: edit.revision } })
-    }
+    if (edit && !editedMember(data.path, data.afterVersion, edit)) return
   }
   const dependenciesOnly = target.html && entry.revision === target.revision && versions.size > 0
   const { basis } = target
@@ -146,14 +223,17 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     if (!current || sourceDocumentVersion(current) !== sourceDocumentVersion(entry)) return
   }
   // Never silently export an unsaved edit to a different source file.
-  // Only a member patched in this response is included in the save request.
+  // Open members need a patch receipt from this response or a continuous
+  // author-only chain from a creation in this run.
   async function membersCurrent(read: (file: string) => Promise<string | undefined>, refreshEntry?: () => Promise<string | undefined>) {
     for (const [file, version] of versions) {
-      if (await read(file) !== version) return false
+      const observed = await read(file)
       const id = registry.findOpenFile(file)?.readIdentity()
+      if (observed !== version && !(target.createdMembers && id && !id.dirty && id.binding.kind === 'file'
+        && version === 'sha256:' + id.binding.version && observed === sourceDocumentVersion(id))) return false
       if (!id) continue
       const member = pending.get(id.documentId)
-      if (id.dirty && !member || sourceDocumentVersion(id) !== version || id.binding.kind !== 'file'
+      if (id.dirty && !member || sourceDocumentVersion(id) !== observed || id.binding.kind !== 'file'
         || member && id.binding.version !== member.beforeDiskVersion
         || await readDocumentFileVersion(file, id.kind).catch(() => undefined) !== id.binding.version) return false
     }
