@@ -11,6 +11,11 @@ import 'react-data-grid/lib/styles.css'
 import './xlsxCellGrid.css'
 
 export interface XlsxCellPresentation { display: string; editor: string; formula: boolean; draft?: boolean; validation?: XlsxCellValidationFeedback; style?: Worksheet['cells'][number]['style']; dataBar?: string }
+function cellTitle({ display, editor, formula, validation }: XlsxCellPresentation) {
+  const details = [formula ? editor : '', validation?.message].filter(Boolean).join(' · ')
+  return formula && display !== editor && display.trim() ? display + '\n' + details : details || undefined
+}
+
 type CellField = HTMLInputElement | HTMLTextAreaElement
 const isCellField = (target: EventTarget | null): target is CellField => target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
 export interface XlsxCellGridHandle {
@@ -369,7 +374,7 @@ export const XlsxCellGrid = forwardRef<XlsxCellGridHandle, Props>(function XlsxC
         const Field = value.style?.wrapText ? 'textarea' : 'input'
         return <><Field data-cell={cell} aria-label={`${props.sheetName}!${cell}`} className="office-xlsx-cell-input" tabIndex={tabIndex}
           disabled={props.busy && cell !== props.nextInput} readOnly={subordinate || nonContiguous} aria-invalid={value.validation?.state === 'invalid' || undefined} data-validation-state={value.validation?.state}
-          title={nonContiguous ? '多区域可批量设置格式；单击恢复单区后编辑内容。' : subordinate ? `合并单元格，请编辑 ${cellName(merge!.first)}` : [value.formula ? value.editor : '', value.validation?.message ?? ''].filter(Boolean).join(' · ') || undefined}
+          title={nonContiguous ? '多区域可批量设置格式；单击恢复单区后编辑内容。' : subordinate ? `合并单元格，请编辑 ${cellName(merge!.first)}` : cellTitle(value)}
           placeholder={subordinate ? `合并：${cellName(merge!.first)}` : undefined}
           value={rawCell === cell ? value.editor : value.display}
           style={{ fontWeight: value.style?.bold ? 700 : undefined, fontStyle: value.style?.italic ? 'italic' : undefined, fontFamily: value.style?.fontFamily, fontSize: value.style?.fontSize ? `${value.style.fontSize}pt` : undefined,
