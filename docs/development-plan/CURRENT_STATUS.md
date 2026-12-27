@@ -4,7 +4,11 @@
 
 ## 接手现场
 
-**[普通创作预编排](INTERACTIVE_CREATION_PLAN.md#prearranged)产品源 `93414ba4a50d`。** [逐层实操、同档盲验和发布判断](benchmarks/default-prearranged-1227.md)。固定文本双料首轮三项。新稿、补丁、可选作者的正式发布原件都能接续已选交付。按名取用只返回已授权的操作，普通单页默认轻量试运行。真实作者仍可能展开目录和主动检查，实发记录须与固定回复分列。
+**[默认创作与实发对照](benchmarks/workflow-first-1227.md)产品源 `3774f6c62d40`。** 普通入口提供写、读、运行和一个按名取用的专业扩展入口。宿主按有效版本保存、装配、交付和执行已选操作。保留单件直交和作者明确交出的局部探索。未发布或替换日常安装。
+
+两题首创及续改最终同档。分件首版在手机仿真裁切，计入返修后，四项合计比原生 Codex 多用 37.44% 创作时间、10.91% 含缓存估算积分。仍有反复看目录、重读、跨委托重新取材和桌面预览漏验移动布局。[逐轮实发及实物](file:///D:/Guoling-Acceptance/workflow-first-1227/named/实发对照.md) · [早前中断请求](#已结请求不重发)。最终批次已结，不重发。
+
+[前版普通创作预编排](INTERACTIVE_CREATION_PLAN.md#prearranged)产品源 `93414ba4a50d`。[当时的逐层实操、同档盲验和发布判断](benchmarks/default-prearranged-1227.md)。
 
 [Windows x64 便携候选](file:///D:/果铃工作台/output/default-1227/rc/candidate-93414ba4a50d/guoling-workbench-portable-0.0.1.exe)与[本机验收范围](benchmarks/default-prearranged-1227.md#rc)。16 项制品检查通过。最终构建实发《把大海挂到天上》两端同档通过，首创仍有重复查读和初稿后缓存输入下降。《一船茶，一船灯》果铃第 19 发结果未知，缺独立页，见[对账边界](#已结请求不重发)。两题不足以证明稳定优势或全部发布条件满足。未签名、未发布、未替换日常安装。
 
@@ -58,6 +62,8 @@
 ## 已结请求不重发
 
 新请求先核意向、[账号与费用范围](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)、实际回执和本机恢复记录，不并发占用登录。下列未知请求及依赖保持暂停，其他独立工作可以继续。
+
+- **[《四日花房》第二发](file:///D:/Guoling-Acceptance/workflow-first-1227/final/runs/second/astra/A/initial/requests.jsonl)** `304c5e3a-c5f8-4394-9465-1a7a5f2054d9.attempt-1` 和 **[《雾岭末班车》中间版第十一发](file:///D:/Guoling-Acceptance/workflow-first-1227/three/runs/second/astra/A/initial/requests.jsonl)** `2f13fbd8-0265-4f96-a0e0-a19a80ca8f8b` 均在 HTTP 200 后接收中断。两次未知用量各自保留，仅在原服务提供对应终态时补账。不得续发其依赖、重放或用后来独立会话冲抵。两份原稿都没有交齐。
 
 - **《一船茶，一船灯》** 果铃第 19 发 `d72bc8bd-d3df-40fc-9e08-923b39342e01.attempt-1` 在接收函数参数时发生 `UND_ERR_SOCKET`。[原始响应记录](file:///D:/Guoling-Acceptance/default-1227/compare-next/runs/first/astra/A/initial/requests.jsonl)显示 HTTP 200、body-read、结果未知，前 18 发有用量。保留已确认的原件，不补写、不续跑、不重发。若有可核对的原服务终态和用量，先按原请求身份对账。旧题未交单文件成品，不得用冷开或其他题的结果替代。
 
