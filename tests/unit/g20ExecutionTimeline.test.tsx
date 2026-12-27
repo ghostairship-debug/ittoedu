@@ -28,6 +28,20 @@ it('reports a failed document lookup inside a saved receipt and retries by the o
   expect(openFile).not.toHaveBeenCalled()
 })
 
+it.each([
+  ['部分完成', '部分完成'],
+  ['文件未导出', '文件未导出 · 部分完成'],
+])('deduplicates identical run status without dropping the time or a different heading (%s)', (label, expected) => {
+  const time = new Date(2026, 11, 27, 9, 7).getTime()
+  const result = { ...item(0, 'run.end', { status: 'partial', label }), time }
+  render(<ExecutionTimeline projection={{ conversationId: 'partial', cursor: 1, items: [result] }} />)
+  expand(screen.getByRole('article', { name: '工具组' }))
+  const summary = screen.getByRole('article', { name: '任务结果' }).querySelector('summary')!
+  const stamp = summary.querySelector('time')
+  expect(stamp).toHaveAttribute('datetime', new Date(time).toISOString())
+  expect(summary.textContent).toBe(expected + stamp!.textContent)
+})
+
 it('labels a failed run once and keeps its reason available in the details', () => {
   const failure = { ...item(0, 'run.end', { label: '执行失败', status: 'failed' }),
     content: [{ kind: 'text' as const, text: '模型连接认证失败（HTTP 401）。' }] }
