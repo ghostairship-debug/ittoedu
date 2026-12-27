@@ -40,6 +40,10 @@ const reviewed: readonly [entry: string, rule: string, sha256: string, reason: s
     'cd6730be1bbcff00771a0fc1390f200306d28428ce68e305420ca623cb39cdeb', '浏览器测试工具的占位值'],
   ['dist-electron/main/diagnosticLog.js', 'trace.diagnostic-log-file',
     'cbe204ed4fe0f15f8a5b6b40e7012c160f4d3f53fc1e4cd18d6428b6f17f799a', '程序生成诊断日志路径时引用的文件名'],
+  ['dist-electron/main/workbench/execution/langGraphRuntime.js', 'credential.quoted-assignment',
+    '84aab6fe60d1f6bc079e6a22400783dea57213a975cbb4c61ebd8a00f0818e57', 'LangSmith 公开数据客户端占位值和两个网关环境变量名'],
+  ['dist-electron/main/workbench/execution/langGraphRuntime.js', 'credential.unquoted-assignment',
+    '84aab6fe60d1f6bc079e6a22400783dea57213a975cbb4c61ebd8a00f0818e57', 'LangSmith 读取配置时的 trimConfigValue 与 profileApiKey 函数调用'],
   ['dist-electron/main/workbench/external/ResidentMcpSettings.js', 'credential.bearer-header',
     'be6078a68c98f4c74ed2749ec0478926fc40f5f1059161f62107b310451c9670', '协议迁移注释中的 bearer transport'],
 ]
