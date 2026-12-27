@@ -6,7 +6,7 @@ import { captureMarkdownSelection, capturePlainTextSelection, usePinnedSelection
 import { ElementCardIndicator, documentCardNavigation } from '../workbench/elementCards/ElementCardIndicator'
 import { TextAiButton, textCardLabel } from '../workbench/elementCards/ElementTextCards'
 import { prepareDocumentTextEdit, requestDocumentSelection } from '../document/documentSelectionCommands'
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { SharedDocumentEditor, type SharedDocumentEditorHandle } from '../document/SharedDocumentEditor'
 import type { ContextualEditTarget, DocumentContextSelection } from '../../shared/document/ports'
 import { parseDocumentMarkdown, type MarkdownDocument, type MarkdownParseResult } from '../../shared/document/markdown'
@@ -121,11 +121,45 @@ function ConflictHunk({ hunk, index, session }: { hunk: DocumentConflictHunk; in
   </fieldset>
 }
 
+// Native scroll anchoring follows a visible page during a resize, but not a
+// hidden tab. Remember its middle block only for the duration of that switch.
+function useMarkdownReadingPosition(active: boolean) {
+  const viewport = useRef<HTMLDivElement>(null)
+  const reading = useRef<{ block: Element; offset: number; width: number; top: number } | null>(null)
+  useLayoutEffect(() => {
+    if (!active) return
+    const pane = viewport.current, saved = reading.current
+    reading.current = null
+    // Restore synchronously. A new selection, navigation or document takes priority.
+    if (pane && saved && pane.contains(saved.block) && pane.clientWidth !== saved.width &&
+      pane.scrollTop === saved.top && !pane.matches(':focus-within')) {
+      pane.scrollTop += saved.block.getBoundingClientRect().top - pane.getBoundingClientRect().top - saved.offset
+    }
+    return () => {
+      const pane = viewport.current
+      if (!pane?.scrollTop) return
+      const blocks = pane.querySelector('.ProseMirror')?.children
+      if (!blocks?.length) return
+      const bounds = pane.getBoundingClientRect(), middle = bounds.top + bounds.height / 2
+      let first = 0, last = blocks.length - 1
+      while (first < last) {
+        const mid = Math.floor((first + last) / 2)
+        if (blocks[mid].getBoundingClientRect().bottom < middle) first = mid + 1
+        else last = mid
+      }
+      const block = blocks[first]
+      reading.current = { block, offset: block.getBoundingClientRect().top - bounds.top, width: pane.clientWidth, top: pane.scrollTop }
+    }
+  }, [active])
+  return viewport
+}
+
 export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, LessonDocumentEditorProps>(function LessonDocumentEditor({ documentRef, documentId, sessionKey, active = true, port, onDirtyChange, onClosed, onOpenDocument, onOpenModel, onSelectionChange, onContextualCommand, onContextualDismiss }, ref) {
   const identity = sessionKey ?? JSON.stringify(documentRef)
   const session = useMemo(() => new DocumentFileSession(documentRef, port, documentId), [identity, port])
   const lifetime = useMemo(() => ({ leases: 0, opened: false }), [session])
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot)
+  const markdownViewport = useMarkdownReadingPosition(active)
   const editor = useRef<SharedDocumentEditorHandle>(null)
   const textEditor = useRef<PlainTextDocumentEditorHandle>(null)
   const htmlEditor = useRef<HtmlDocumentEditorHandle>(null)
@@ -466,7 +500,7 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
     {isHtml && committed && <div className="lesson-document-editor__html-body" inert={state.conflictHunks.length > 0}>
       <HtmlDocumentEditor ref={htmlEditor} active={active} tabId={htmlTabId} committed={committed} source={state.source} documents={port.documents} onOpenDocument={onOpenDocument} onOpenModel={onOpenModel} documentActions={documentActions} onPendingDraftChange={setHtmlPendingDraft} onInlineHistoryChange={setInlineHistory} onPendingScriptsChange={setPendingScripts} onDraft={source => { const ticket = ++draftTicket.current; queueMicrotask(() => { if (ticket === draftTicket.current) session.edit(source, operationGroup.current) }) }} onUndo={() => session.undo()} onRedo={() => session.redo()} onSave={() => { void primarySave() }} /></div>}
     {isText && !isHtml && !lightFormat && committed && <div className="lesson-document-editor__text-body" inert={state.conflictHunks.length > 0}><PlainTextDocumentEditor focusOnMount={focusNewDocument} snapshot={committed} documentEpoch={committed.epoch} documentId={session.documentId ?? undefined} active={active} ref={textEditor} source={state.source} revision={committed.revision} onDraft={source => { const ticket = ++draftTicket.current; queueMicrotask(() => { if (ticket === draftTicket.current) session.edit(source, operationGroup.current) }) }} onUndo={() => session.undo()} onRedo={() => session.redo()} /></div>}
-    {committed && isMarkdown && parsedSource && <div className="lesson-document-editor__markdown-body" inert={state.conflictHunks.length > 0}><SharedDocumentEditor ref={editor} focusOnMount={focusNewDocument} toolbarHost={markdownToolbar} compactDocumentToolbar lightTextFormatting={lightFormat} cardDocumentId={session.documentId ?? undefined} cardEpoch={committed.epoch} cardRevision={committed.model.source === state.source ? committed.revision : undefined} active={active} document={document} revision={state.source} sourceDraft={state.source} target="file" initialMode={parsedSource.status === 'valid' ? 'layout' : 'source'} resolveImage={resolveImage}
+    {committed && isMarkdown && parsedSource && <div ref={markdownViewport} className="lesson-document-editor__markdown-body" inert={state.conflictHunks.length > 0}><SharedDocumentEditor ref={editor} focusOnMount={focusNewDocument} toolbarHost={markdownToolbar} compactDocumentToolbar lightTextFormatting={lightFormat} cardDocumentId={session.documentId ?? undefined} cardEpoch={committed.epoch} cardRevision={committed.model.source === state.source ? committed.revision : undefined} active={active} document={document} revision={state.source} sourceDraft={state.source} target="file" initialMode={parsedSource.status === 'valid' ? 'layout' : 'source'} resolveImage={resolveImage}
       projectionDiagnostics={parsedSource.diagnostics}
       sourceMap={parsedSource.status === 'valid' ? parsedSource.sourceMap : undefined}
       editPreviews={editPreviews}

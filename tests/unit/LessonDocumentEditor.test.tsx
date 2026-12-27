@@ -93,6 +93,29 @@ describe('LessonDocumentEditor mounted shared core', () => {
     ui.rerender(view(false)); ui.rerender(view(true))
     expect(chat).toHaveFocus()
   })
+  it('follows the reading block after a hidden Markdown tab reflows without overriding a newer jump', async () => {
+    const ref = { kind: 'file' as const, path: '观察手册.md' }
+    const port: RecoverableDocumentFilePort = { openDocument: vi.fn(), watchDocument: () => () => {}, saveDocument: vi.fn() }
+    const { documents } = attachMarkdownRendererHost(port, ref)
+    const draft = await documents.create({ kind: 'markdown', source: '开头\n\n果实落点\n\n下一课', resources: { assets: {}, components: {} } }, ref.path)
+    const view = (active: boolean) => <div hidden={!active}><LessonDocumentEditor documentRef={ref} documentId={draft.documentId} port={port} active={active} /></div>
+    const ui = render(view(true))
+    const body = await screen.findByRole('textbox', { name: '正文编辑' })
+    const pane = body.closest<HTMLElement>('.lesson-document-editor__markdown-body')!
+    const [first, middle, last] = Array.from(body.children)
+    let width = 520
+    Object.defineProperty(pane, 'clientWidth', { get: () => width })
+    pane.getBoundingClientRect = () => new DOMRect(0, 100, width, 400)
+    first.getBoundingClientRect = () => new DOMRect(0, 160, width, 40)
+    middle.getBoundingClientRect = () => new DOMRect(0, (width === 520 ? 1280 : 680) - pane.scrollTop, width, 70)
+    last.getBoundingClientRect = () => new DOMRect(0, 420, width, 40)
+    pane.scrollTop = 1000
+    ui.rerender(view(false)); width = 750; ui.rerender(view(true))
+    expect(pane.scrollTop).toBe(400)
+    expect(middle.getBoundingClientRect().top).toBe(280)
+    ui.rerender(view(false)); width = 520; pane.scrollTop = 105; ui.rerender(view(true))
+    expect(pane.scrollTop).toBe(105)
+  })
   it('uses canonical Markdown resource keys for a lesson subdirectory image', async () => {
     const ref = { kind: 'lesson' as const, lessonId: 'lesson', lessonDirectory: '/lesson', relativePath: 'sub/plan.md' }
     const port: RecoverableDocumentFilePort = {
