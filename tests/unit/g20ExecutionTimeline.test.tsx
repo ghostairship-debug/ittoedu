@@ -257,6 +257,21 @@ it('keeps each history event readable while shortening only identical, adjacent 
   expect(screen.queryByText(/正文同事件/)).toBeNull()
 })
 
+it('names the actual written export in a closed group, separate from a generated preview and an editable save', () => {
+  const items = [
+    item(0, 'tool', { toolName: 'document.export', status: 'written', targetLabel: '家长/记录.html' }),
+    item(1, 'tool', { toolName: 'document.export', status: 'generated', targetLabel: '教师/记录.html' }),
+  ]
+  const projection = { conversationId: 'export', cursor: 2, items }
+  const { rerender } = render(<ExecutionTimeline projection={projection} onOpenSavedFile={vi.fn()} />)
+  const group = () => screen.getByRole('article', { name: '工具组' })
+  expect(group()).toHaveTextContent('已导出 家长/记录.html')
+  expect(group()).not.toHaveTextContent(/教师|打开文件|已保存/)
+  rerender(<ExecutionTimeline projection={{ ...projection, cursor: 3, items: [items[0],
+    item(1, 'tool', { toolName: 'document.export', status: 'written', targetLabel: '教师/记录.html' })] }} />)
+  expect(group()).toHaveTextContent('已导出 2 次')
+})
+
 it('shows the next step for a refused export without opening a tool and keeps previous successful receipts out of error details', () => {
   const message = '已保留原文件。请用新文件名导出。'
   const items = [

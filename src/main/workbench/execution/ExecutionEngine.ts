@@ -5748,8 +5748,11 @@ export class ExecutionEngine {
     const saved = !!formalSave || !!savedPath
     // Only a display label for the receipt. Opening still resolves the original tool result.
     const root = record.input.workspaceRoot
-    const targetLabel = savedPath && root && isInsideRoot(root, savedPath)
-      ? safeDetailString(path.relative(root, savedPath).replace(/\\/g, '/')) : undefined
+    const exportPath = currentExport(formalExport) ? formalExport?.path : undefined
+    const displayPath = savedPath ?? exportPath
+    const targetLabel = displayPath && root && isInsideRoot(root, displayPath)
+      ? safeDetailString(path.relative(root, displayPath).replace(/\\/g, '/'))
+      : exportPath ? safeDetailString(baseName(exportPath)) : undefined
     const refused = exportRefusal?.destination ?? rejectedSaveAs(tool)?.destination
     const label = refused ? (exportRefusal ? '导出 ' : '另存为 ') + safeDetailString(root && isInsideRoot(root, refused)
       ? path.relative(root, refused).replace(/\\/g, '/') : refused) : timelineToolLabel(visibleToolName)

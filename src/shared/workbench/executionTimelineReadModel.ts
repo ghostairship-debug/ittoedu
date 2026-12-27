@@ -310,7 +310,7 @@ type GroupState = { entry: Extract<TimelineEntry, { kind: 'tools' }>; summary: s
 type RunActivity = { members: number; terminal: number; waiting: Map<number, boolean> }
 function sameSummaryInput(left: ExecutionItem, right: ExecutionItem): boolean {
   return left.type === right.type && left.data.origin === right.data.origin && left.data.status === right.data.status && left.data.label === right.data.label
-    && left.data.phase === right.data.phase && left.data.transportDelivery === right.data.transportDelivery
+    && left.data.targetLabel === right.data.targetLabel && left.data.phase === right.data.phase && left.data.transportDelivery === right.data.transportDelivery
     && pendingJobReceipt(left) === pendingJobReceipt(right)
     && left.data.toolName === right.data.toolName && left.data.applicationStatus === right.data.applicationStatus && left.data.operationId === right.data.operationId
 }
@@ -318,6 +318,7 @@ function sameSummaryInput(left: ExecutionItem, right: ExecutionItem): boolean {
 class ToolGroupFacts {
   private items = new Map<string, ExecutionItem>()
   private modifications = new Map<string, number>()
+  private exports = new Map<string, string>()
   private contributed = new Map<string, string>()
   private callOperations = new Map<string, string>()
   private active = new Map<number, ExecutionItem>()
@@ -348,6 +349,10 @@ class ToolGroupFacts {
     for (const [value, direction] of [[previous, -1], [item, 1]] as const) {
       if (!value) continue
       if (value.type === 'tool') {
+        if (value.source === 'builtin' && value.data.toolName === 'document.export' && value.data.status === 'written' && value.data.targetLabel) {
+          if (direction < 0) this.exports.delete(key)
+          else this.exports.set(key, value.data.targetLabel)
+        }
         if (this.interrupted && value.source === 'builtin' && activeTool(value)) {
           // A cold restart can leave a preparation or dispatch without its final receipt.
           this.unconfirmed += direction
@@ -391,6 +396,7 @@ class ToolGroupFacts {
       this.hostActions ? `${this.hostActions} 次工作台操作` : '',
       !this.calls && !this.hostActions && !this.interruptedPreparations && !this.unstarted && !this.unconfirmed ? '执行记录' : '',
       this.modifications.size ? `${this.modifications.size} 项修改` : '',
+      this.exports.size === 1 ? '已导出 ' + this.exports.values().next().value : this.exports.size ? `已导出 ${this.exports.size} 次` : '',
       this.interruptedPreparations ? `准备中断 ${this.interruptedPreparations} 次，未执行` : '',
       this.unstarted ? `${this.unstarted} 项未执行` : '',
       this.unconfirmed ? `${this.unconfirmed} 项结果未确认` : '',
