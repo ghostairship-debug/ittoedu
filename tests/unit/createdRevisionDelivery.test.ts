@@ -50,13 +50,20 @@ async function fixture() {
     documents.set(file(name), page)
     return page
   }
-  function patch(page: DocumentSnapshot) {
+  function patch(page: DocumentSnapshot, handle = false) {
     const { documentId, revision: beforeRevision } = page
     page.revision++
     page.dirty = true
+    const documentResult = { documentId, beforeRevision, revision: page.revision, operationId: 'edit',
+      status: 'applied', persistence: 'recoverable' } as const
+    if (handle) {
+      const tool = receipt('file.patch', { target: 'handle' }, {})
+      tool.effectTargets = [{ documentId, epoch: page.epoch, target: { kind: 'document' } }]
+      tool.result = { kind: 'document-operation', result: documentResult, affected: [] }
+      return tool
+    }
     return receipt('file.patch', { path: documentId }, { path: file(documentId), saved: false, status: 'applied',
-      beforeVersion: sourceDocumentVersion(page, beforeRevision), afterVersion: sourceDocumentVersion(page),
-      documentResult: { documentId, beforeRevision, revision: page.revision, operationId: 'edit', status: 'applied', persistence: 'recoverable' } })
+      beforeVersion: sourceDocumentVersion(page, beforeRevision), afterVersion: sourceDocumentVersion(page), documentResult })
   }
   await create('index.html', html)
   const page = open('index.html')
@@ -148,4 +155,24 @@ it.each(['same batch', 'earlier patch', 'human edit'])('saves only author change
   if (mode === 'human edit') return expect(result).toBeUndefined()
   expect(result?.opened).toEqual([{ documentId: 'app.js', epoch: 'epoch', revision: 1 }])
   expect(await result?.membersCurrent(read)).toBe(true)
+})
+
+it('follows whole-document patch receipts from earlier turns through the last mixed batch', async () => {
+  const { page, patch, plan } = await fixture()
+  patch(page, true)
+  const delivery = plan(patch(page), patch(page, true))
+  expect(delivery).toMatchObject({ entry: { documentId: page.documentId, epoch: page.epoch, revision: 3 },
+    before: 2, opened: [] })
+})
+
+it.each(['selection', 'other document', 'reopened', 'manual edit', 'denied'])('does not widen a handle delivery (%s)', async mode => {
+  const { page, open, patch, plan } = await fixture()
+  if (mode === 'manual edit') page.revision++
+  const handle = patch(mode === 'other document' ? open('app.js') : page, true)
+  const scope = handle.effectTargets![0]!
+  if (mode === 'selection') scope.target = { kind: 'markdown-range', from: 0, to: 1 }
+  if (mode === 'reopened') scope.epoch = 'other'
+  if (mode === 'denied') handle.result = { kind: 'document-operation', affected: [], result: {
+    status: 'denied', documentId: page.documentId, operationId: 'edit', applied: false, code: 'denied', message: 'denied' } }
+  expect(plan(handle)).toBeUndefined()
 })

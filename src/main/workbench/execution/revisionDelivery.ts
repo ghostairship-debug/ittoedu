@@ -186,24 +186,33 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     entry.revision = edit.revision
     return true
   }
+  function editReceipt(tool: ExecutionToolRecord) {
+    if (tool.result?.kind === 'document-operation') {
+      // A handle patch has no file path. Use only the gateway's whole-entry
+      // binding, never infer a save target from a selection or another handle.
+      const [scope, other] = tool.effectTargets ?? []
+      if (tool.call.name !== 'file.patch' || tool.state !== 'returned' || other || scope?.target.kind !== 'document'
+        || scope.documentId !== entry.documentId || scope.epoch !== entry.epoch) return
+    }
+    return committedFact(tool.call.name, tool.result)
+  }
   // An earlier patch may already have advanced the frozen page. Follow only
   // receipted edits that connect to that exact basis, never adopt a newer read.
   for (let i = target.savedMembers?.historyStart ?? 0; i < history.length; i++) {
     const call = history[i]!
     if (call === calls[0]) break
-    if (call.result?.kind !== 'read' || call.call.name !== 'file.patch'
-      && !(target.createdMembers && call.call.name === 'file.write')) continue
-    const edit = committedFact(call.call.name, call.result)
+    if (call.call.name !== 'file.patch' && !(target.createdMembers && call.call.name === 'file.write')) continue
+    const edit = editReceipt(call)
     if (edit?.documentId === entry.documentId) editedEntry(edit)
+    if (call.result?.kind !== 'read') continue
     const data = call.result.data as { path?: string; beforeVersion?: string; afterVersion?: string }
     if (data?.path && data.afterVersion && advance(data.path, data.beforeVersion, data.afterVersion)
       && target.createdMembers && edit && !editedMember(data.path, data.afterVersion, edit)) return
   }
   let before = target.revision
   for (const call of calls) {
-    if (call.call.name !== 'file.patch' || call.result?.kind !== 'read') return
-    const data = call.result.data as { path?: string; beforeVersion?: string; afterVersion?: string; saved?: boolean }
-    const edit = committedFact(call.call.name, call.result)
+    if (call.call.name !== 'file.patch') return
+    const edit = editReceipt(call)
     if (edit?.documentId === entry.documentId) {
       // A patch may merge with a user's unrelated typing. Only the chain
       // from the supplied version is covered by this batch's save request.
@@ -211,6 +220,8 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
       before = edit.beforeRevision
       continue
     }
+    if (call.result?.kind !== 'read') return
+    const data = call.result.data as { path?: string; beforeVersion?: string; afterVersion?: string; saved?: boolean }
     if (!data?.path || !versions.has(data.path) || !data.afterVersion) return
     if (!edit && !data.saved) return
     if (!advance(data.path, data.beforeVersion, data.afterVersion)) return
