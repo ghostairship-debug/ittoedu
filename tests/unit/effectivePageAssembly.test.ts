@@ -2,7 +2,7 @@
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../src/shared/workbench/execution'
-import { assembledPage, EffectivePageDraftStore, resolveEffectivePageDraft } from '../../src/main/workbench/execution/effectivePageDraft'
+import { assembledPage, EffectivePageDraftStore, resolveEffectivePageDraft, unresolvedPageResources } from '../../src/main/workbench/execution/effectivePageDraft'
 
 const workspaceRoot = path.resolve('assembly-fixture')
 const file = (name: string) => path.resolve(workspaceRoot, name)
@@ -30,9 +30,44 @@ function fixture() {
       callId: tool.callId, path: target, source, receipt: tool.result })
     return tool
   }
-  return { action, write, sources, bindings, read,
+  return { action, write, sources, bindings, read, remaining: () => unresolvedPageResources(record, drafts),
     preview: (...batch: ExecutionToolRecord[]) => assembledPage(record, drafts, batch, read, id => bindings.get(id)) }
 }
+
+it.each([0, 1])('settles a late cover only in the reassembled viewport (revision %i)', async revision => {
+  const { write, preview, action, remaining } = fixture()
+  const path = file('page.html')
+  const page = write('page.html', '<img src="cover.svg" alt="封面">')
+  expect(await preview(page)).toBe(path)
+  const identity = { documentId: 'entry', epoch: 'session', revision: 0 }
+  const desktop = { width: 1200, height: 800 }, mobile = { width: 390, height: 844 }
+  function observe(issue?: string, extra = {}, assembled = true) {
+    const tool = action(assembled ? 'view.observe' : 'view.check', { path, detail: 'state' }, { kind: 'read', data: {
+      identity, readyState: 'complete', viewport: desktop, ...extra,
+      ...(issue && { observationIssues: [{ kind: 'image-load-failed', target: issue }] }),
+    } })
+    if (assembled) {
+      tool.origin = 'host'
+      tool.requestId = tool.callId
+      tool.callId += ':assembled'
+    }
+  }
+  observe('封面')
+  expect(await remaining()).toEqual(['page.html（封面）'])
+  const cover = write('cover.svg', '<svg xmlns="http://www.w3.org/2000/svg"><circle r="8"/></svg>')
+  expect(await preview(cover)).toBe(path)
+  observe(undefined, { identity: { ...identity, epoch: 'other' } })
+  observe(undefined, { identity: { ...identity, revision }, dirty: true })
+  observe(undefined, { readyState: 'loading' })
+  observe(undefined, { viewport: mobile })
+  expect(await remaining()).toEqual(['page.html（封面）'])
+  if (revision) {
+    observe('手动检查', {}, false)
+    observe('手机', { viewport: mobile })
+  }
+  observe(undefined, { identity: { ...identity, revision } })
+  expect(await remaining()).toEqual(revision ? ['page.html（手动检查、手机）'] : [])
+})
 
 it('previews the actual new page independently of sibling order, mixed calls and optional missing files', async () => {
   const { action, write, read, preview } = fixture()

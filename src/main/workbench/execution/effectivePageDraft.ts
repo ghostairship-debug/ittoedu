@@ -220,10 +220,14 @@ export function framesOf(observations: (ToolResult | undefined)[], checked?: Too
     ...(check?.steps?.map(s => readPageFrame(s.result)) ?? [])]
 }
 
-type PageResources = { file: string; missing: string[]; disk: boolean; version?: string; failedImages: Map<string, string[]> }
+type PageResources = {
+  file: string; missing: string[]; disk: boolean; version?: string
+  assembly?: PageIdentity; failedImages: Map<string, string[]>
+}
 
 /** A disk write can precede opening the page. Its first observation binds the
- * session revision until the next save. A different page or revision cannot clear it. */
+ * session revision. A dependency refresh may advance the assembled preview,
+ * but cannot settle a deliberate check of a different version or viewport. */
 function observeImages(latest: Map<string, PageResources>, key: (target: string) => string, tool: ExecutionToolRecord) {
   const frame = readPageFrame(tool.result)
   if (!frame) return
@@ -234,11 +238,17 @@ function observeImages(latest: Map<string, PageResources>, key: (target: string)
   const version = seen && sourceDocumentVersion(seen)
   const page = target ? latest.get(key(target)) : seen && [...latest.values()].find(p => p.version === version)
   if (!page?.disk) return
-  const expected = page.version ?? version
+  const assembly = tool.origin === 'host' && tool.call.name === 'view.observe'
+    && tool.callId === tool.requestId + ':assembled' && !!input.path && !!seen
+  const previous = page.assembly
+  const refreshed = assembly && previous && previous.documentId === seen.documentId
+    && previous.epoch === seen.epoch && previous.revision < seen.revision
+  const expected = refreshed ? version : page.version ?? version
   if (frames.some(f => f?.dirty || f?.path && key(f.path) !== key(page.file)
     || expected && f?.identity && sourceDocumentVersion(f.identity) !== expected
     || expected && f?.check?.steps?.some(step => step.before && sourceDocumentVersion(step.before) !== expected))) return
   page.version = expected
+  if (assembly) page.assembly = seen
   const fallbackViewport = frame.viewport ?? frame.observationScope?.viewport ?? input?.viewport
   const sizeOf = (f?: Observed, stepViewport?: { width: number; height: number }) => {
     const vp = f?.viewport ?? f?.observationScope?.viewport ?? stepViewport ?? fallbackViewport
@@ -254,14 +264,22 @@ function observeImages(latest: Map<string, PageResources>, key: (target: string)
     const failures = failedImages(entry.frame)
     return failures.length ? [{ size: sizeOf(entry.frame, entry.stepViewport), failures }] : []
   })
+  const scope = (size: string) => expected ? expected + '/' + size : size
   if (failing.length) {
-    for (const { size, failures } of failing) page.failedImages.set(size, [...page.failedImages.get(size) ?? [], ...failures])
-  } else if (tool.origin !== 'host' && (frame.readyState ?? frame.quickFacts?.readyState) === 'complete' && (!expected || pageIdentity(frame.identity))
+    for (const { size, failures } of failing) {
+      const bucket = assembly ? 'assembly/' + size : scope(size)
+      page.failedImages.set(bucket, [...page.failedImages.get(bucket) ?? [], ...failures])
+    }
+  } else if ((assembly || tool.origin !== 'host') && (frame.readyState ?? frame.quickFacts?.readyState) === 'complete' && (!expected || pageIdentity(frame.identity))
     && !frame.errors?.some(e => e.level !== 'warning')
     && (tool.call.name === 'view.observe' || frame.check?.status === 'passed')) {
     const size = sizeOf(frame)
-    page.failedImages.delete(size)
-    page.failedImages.delete('default')
+    page.failedImages.delete('assembly/' + size)
+    if (!assembly) {
+      page.failedImages.delete(scope(size))
+      page.failedImages.delete(scope('default'))
+      page.failedImages.delete('default')
+    }
   }
 }
 
