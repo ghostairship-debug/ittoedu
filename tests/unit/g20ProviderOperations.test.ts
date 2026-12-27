@@ -7,13 +7,16 @@ import type { ModelFailure } from '../../src/shared/workbench/modelProvider'
 afterEach(() => vi.useRealTimers())
 
 it('retries only pure generation within the current budget and honors Retry-After without an early retry', () => {
-  const ordinary = { retrySafety: 'pure-generation' as const }, failed: ModelFailure = { outcome: 'unknown', kind: 'transport', code: 'transport', message: 'unknown' }
+  const ordinary = { retrySafety: 'pure-generation' as const }, failed: ModelFailure = { outcome: 'rejected', kind: 'rate-limit', code: 'http-429', message: 'rejected' }
   for (const [index, delayMs] of GENERATION_RETRY_DELAYS_MS.entries()) {
     expect(modelGenerationRetry(ordinary, failed, index + 1)).toEqual({ kind: delayMs > 15_000 ? 'wait' : 'retry', delayMs })
   }
   expect(modelGenerationRetry(ordinary, failed, MAX_GENERATION_ATTEMPTS)).toEqual({ kind: 'stop' })
   expect(modelGenerationRetry({}, failed, 1)).toEqual({ kind: 'stop' })
   expect(modelGenerationRetry({ retrySafety: 'server-side-effects' }, failed, 1)).toEqual({ kind: 'stop' })
+  for (const kind of ['transport', 'timeout', 'server', 'rate-limit', 'protocol'] as const) {
+    expect(modelGenerationRetry(ordinary, { ...failed, outcome: 'unknown', kind, code: 'chatgpt-stream-truncated' }, 1)).toEqual({ kind: 'stop' })
+  }
   for (const kind of ['auth', 'configuration', 'quota', 'aborted'] as const) expect(modelGenerationRetry(ordinary, { ...failed, kind }, 1)).toEqual({ kind: 'stop' })
   expect(modelGenerationRetry(ordinary, { ...failed, kind: 'protocol', code: 'invalid-json-event' }, 1)).toEqual({ kind: 'stop' })
   expect(modelGenerationRetry(ordinary, { ...failed, kind: 'rate-limit', httpStatus: 429, retryAfterMs: 60_000 }, 1)).toEqual({ kind: 'wait', delayMs: 60_000 })

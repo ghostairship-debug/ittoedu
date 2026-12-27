@@ -67,7 +67,7 @@ it.each(protocols)('%s completes across multiple idle windows while real heartbe
   expect(events.at(-1)).toMatchObject({ type: 'response.completed', assistant: { content: '完成' }, usage: { inputTokens: 1, outputTokens: 2 } })
 })
 
-it.each(protocols)('%s reports a real stalled response as a retryable generation timeout', async protocol => {
+it.each(protocols)('%s stops after a real stalled response with an unknown outcome', async protocol => {
   let calls = 0
   const transport = await serve((_request, response) => {
     calls++; response.writeHead(200, { 'content-type': 'text/event-stream' }); response.write(': started\n\n')
@@ -77,7 +77,32 @@ it.each(protocols)('%s reports a real stalled response as a retryable generation
   const failed = events.at(-1)
   expect(failed).toMatchObject({ type: 'response.failed', failure: { outcome: 'unknown', kind: 'timeout', code: 'response-body-idle' } })
   if (failed?.type !== 'response.failed') throw new Error('missing failure')
-  expect(modelGenerationRetry(selected, failed.failure, 1)).toEqual({ kind: 'retry', delayMs: 1000 })
+  expect(modelGenerationRetry(selected, failed.failure, 1)).toEqual({ kind: 'stop' })
+  expect(calls).toBe(1)
+})
+
+it.each(protocols)('%s retains streamed text and does not retry a 200 response cut short', async protocol => {
+  let calls = 0
+  const transport = await serve((_request, response) => {
+    calls++
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    const prefix = protocol === 'openai-chat'
+      ? frame({ id: 'response', model: 'actual-model', choices: [{ index: 0, delta: { content: '已有正文' }, finish_reason: null }] })
+      : protocol === 'anthropic-messages'
+        ? frame({ type: 'message_start', message: { id: 'response', role: 'assistant', model: 'actual-model', content: [], usage: { input_tokens: 1, output_tokens: 0 } } })
+          + frame({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })
+          + frame({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '已有正文' } })
+        : frame({ type: 'response.created', response: { id: 'response' } })
+          + frame({ type: 'response.output_text.delta', delta: '已有正文' })
+    response.end(prefix)
+  }, 600)
+  const selected = provider(protocol, transport), events: ModelEvent[] = []
+  for await (const event of selected.stream(request(protocol))) events.push(event)
+  expect(events).toContainEqual(expect.objectContaining({ type: 'text.delta', text: '已有正文' }))
+  const failed = events.at(-1)
+  expect(failed).toMatchObject({ type: 'response.failed', failure: { outcome: 'unknown' } })
+  if (failed?.type !== 'response.failed') throw new Error('missing failure')
+  expect(modelGenerationRetry(selected, failed.failure, 1)).toEqual({ kind: 'stop' })
   expect(calls).toBe(1)
 })
 

@@ -768,7 +768,7 @@ it('reads an advertised exact historical operation and rejects its sibling and c
     const provider: ModelProvider = { retrySafety: 'pure-generation', async *stream(request) {
       attempts++
       if (attempts < 2) yield { requestId: request.requestId, sequence: 1, type: 'response.failed',
-        failure: { outcome: 'unknown', kind: 'transport', code: 'chatgpt-transport', message: '网络中断' } }
+        failure: { outcome: 'rejected', kind: 'rate-limit', code: 'http-429', httpStatus: 429, message: '速率限制' } }
       else yield { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: 'done', actualModel: 'fixture',
         finishReason: 'stop', nativeResponse: {}, assistant: { role: 'assistant', content: '完成' }, toolCalls: [] }
     } }
@@ -996,42 +996,39 @@ it('reads an advertised exact historical operation and rejects its sibling and c
 })
 
 
-it('M26 one ordinary generation retry retains unknown usage and fragments but never repeats old tools or joins half-arguments', async () => {
+it('keeps completed work and interrupted fragments without retrying an unknown response', async () => {
   let requests = 0
   const provider: ModelProvider = { retrySafety: 'pure-generation', async *stream(request) {
     requests++
     const target = refsOf(request)[0]!.writable[0]!.target
     if (requests === 1) { yield complete(request, [{ id: 'once-read', name: 'file.read', argumentsText: JSON.stringify({ target }) }]); return }
-    if (requests === 2) {
-      yield { requestId: request.requestId, sequence: 1, type: 'text.delta', text: '中断片段' }
-      yield { requestId: request.requestId, sequence: 2, type: 'tool.delta', index: 0, id: 'unfinished', name: 'file.write', argumentsDelta: `{"mode":"replace","target":${JSON.stringify(target)},"content":"BROKEN` }
-      yield { requestId: request.requestId, sequence: 3, type: 'usage.reported', usage: { inputTokens: 7, outputTokens: 3, raw: { prompt_tokens: 7, completion_tokens: 3 } } }
-      yield { requestId: request.requestId, sequence: 4, type: 'response.failed', failure: { outcome: 'unknown', kind: 'transport', code: 'socket-lost', message: '已发送但未完整返回' } }
-      return
-    }
-    expect(JSON.stringify(request.messages)).not.toContain('BROKEN')
-    expect(JSON.stringify(request.messages)).not.toContain('中断片段')
-    if (requests === 3) { yield complete(request, [{ id: 'once-write', name: 'file.write', argumentsText: JSON.stringify({ mode: 'replace', target, content: 'NEW' }) }]); return }
-    yield complete(request)
+    if (requests === 2) { yield complete(request, [{ id: 'once-write', name: 'file.write', argumentsText: JSON.stringify({ mode: 'replace', target, content: 'NEW' }) }]); return }
+    yield { requestId: request.requestId, sequence: 1, type: 'text.delta', text: '中断片段' }
+    yield { requestId: request.requestId, sequence: 2, type: 'tool.delta', index: 0, id: 'unfinished', name: 'file.write', argumentsDelta: `{"mode":"replace","target":${JSON.stringify(target)},"content":"BROKEN` }
+    yield { requestId: request.requestId, sequence: 3, type: 'usage.reported', usage: { inputTokens: 7, outputTokens: 3, raw: { prompt_tokens: 7, completion_tokens: 3 } } }
+    yield { requestId: request.requestId, sequence: 4, type: 'response.failed', failure: { outcome: 'unknown', kind: 'transport', code: 'socket-lost', message: '已发送但未完整返回' } }
   } }
   const h = await fixture(provider), abort = vi.spyOn(h.edits, 'abort')
   const started = await h.engine.start(h.input), final = await h.engine.wait(started.runId)
-  expect(final.status).toBe('completed')
-  expect(final.requests.map(request => request.state)).toEqual(['completed', 'failed', 'completed', 'completed'])
-  expect(final.requests[1]!.failure?.outcome).toBe('unknown')
-  expect(final.requests[1]!.argumentDrafts).toEqual([{ state: 'incomplete-prefix', providerCallId: 'unfinished',
+  expect(final.status).toBe('partial')
+  expect(requests).toBe(3)
+  expect(final.requests.map(request => request.state)).toEqual(['completed', 'completed', 'failed'])
+  expect(final.requests[2]!.failure?.outcome).toBe('unknown')
+  expect(final.requests[2]!.argumentDrafts).toEqual([{ state: 'incomplete-prefix', providerCallId: 'unfinished',
     toolName: 'file.write', argumentsText: expect.stringContaining('"content":"BROKEN') }])
-  expect(final.requests.filter(request => request.state === 'completed').every(request => !request.argumentDrafts)).toBe(true)
   const history = await h.events.snapshot(h.input.conversationId)
-  expect(history.items.find(item => item.itemId === final.requests[1]!.requestId + ':0')?.data.status).toBe('interrupted')
-  expect(new Set(final.requests.map(request => request.requestId)).size).toBe(4)
+  expect(history.items.find(item => item.itemId === final.requests[2]!.requestId + ':0')?.data.status).toBe('interrupted')
   expect(final.tools.map(tool => tool.call.name)).toEqual(['file.read', 'file.write'])
   expect(h.session.read()).toMatchObject({ revision: 1, undoDepth: 1, model: { source: '前文 NEW 后文' } })
   expect(abort).toHaveBeenCalled()
   const events = await h.events.readPage({ conversationId: h.input.conversationId, limit: 1000 })
-  expect(events.events).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'usage', itemId: `${final.requests[1]!.requestId}:usage`, data: expect.objectContaining({ usage: { inputTokens: 7, outputTokens: 3 } }) })]))
-  expect(final.requests[1]!.requestId.split('.attempt-')[0]).toBe(final.requests[2]!.requestId.split('.attempt-')[0])
-  expect(final.requests[2]!.requestId.endsWith('.attempt-2')).toBe(true)
+  expect(events.events).toEqual(expect.arrayContaining([
+    expect.objectContaining({ type: 'usage', itemId: `${final.requests[2]!.requestId}:usage`, data: expect.objectContaining({ usage: { inputTokens: 7, outputTokens: 3 } }) }),
+    expect.objectContaining({ type: 'text', itemId: `${final.requests[2]!.requestId}:text.delta`, data: expect.objectContaining({ text: '中断片段' }) }),
+    expect.objectContaining({ type: 'text', itemId: `${final.requests[2]!.requestId}:text.delta`, data: expect.objectContaining({ status: 'interrupted' }) }),
+  ]))
+  await h.engine.recover(started.runId)
+  expect(requests).toBe(3)
 }, 15_000)
 
 it('preserves incomplete project arguments locally without executing or replaying them', async () => {
@@ -1171,12 +1168,12 @@ it('stops both short and long same-task cooldowns without sending a replacement 
   expect((await h.events.snapshot(h.input.conversationId)).items.filter(item => item.type === 'document.commit')).toEqual([])
 })
 
-it('M26 ordinary transport retry waits on the real bounded schedule and records every unknown outcome', async () => {
+it('M26 rejected rate limits wait on the bounded schedule', async () => {
   let count = 0
   const arrivals = Array.from({ length: 6 }, () => deferred()), delays: number[] = []
   const provider: ModelProvider = { retrySafety: 'pure-generation', async *stream(request) {
     arrivals[count++]!.resolve()
-    yield { requestId: request.requestId, sequence: 1, type: 'response.failed', failure: { outcome: 'unknown', kind: 'server', httpStatus: 503, code: 'http-503', message: '临时不可用' } }
+    yield { requestId: request.requestId, sequence: 1, type: 'response.failed', failure: { outcome: 'rejected', kind: 'rate-limit', httpStatus: 429, code: 'http-429', message: '临时不可用' } }
   } }
   const h = await fixture(provider), realTimeout = globalThis.setTimeout
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -1200,7 +1197,7 @@ it('M26 ordinary transport retry waits on the real bounded schedule and records 
     expect(final.status).toBe('failed')
     expect(final.requests).toHaveLength(6)
     expect(new Set(final.requests.map(request => request.requestId)).size).toBe(6)
-    expect(final.requests.every(request => request.failure?.outcome === 'unknown')).toBe(true)
+    expect(final.requests.every(request => request.failure?.outcome === 'rejected')).toBe(true)
     expect(final.tools).toEqual([]); expect(h.session.read().revision).toBe(0)
   } finally { vi.useRealTimers() }
 }, 15000)

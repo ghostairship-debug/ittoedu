@@ -56,7 +56,7 @@ test('M12-T02 login, quota and network failures keep the input and continue exac
     { fault: 'quota' as const, reason: '模型服务拒绝本次额度或付款（HTTP 402）', text: '再给一个课堂提问', selection: false, attachment: false },
     { fault: 'quota429' as const, reason: '模型服务拒绝本次额度或付款（HTTP 429）', text: '准备下一段导入', selection: false, attachment: false },
     { fault: 'rate429' as const, reason: '模型服务暂时限制请求（HTTP 429）', text: '概括本页要点', selection: false, attachment: false },
-    { fault: 'disconnect' as const, reason: '模型连接中断，生成重试未能恢复。', text: '总结这段的教学目的', selection: false, attachment: false },
+    { fault: 'disconnect' as const, reason: '模型连接中断，本次请求结果未知，未自动重发。', text: '总结这段的教学目的', selection: false, attachment: false },
   ]
   const evidence: Record<string, unknown>[] = []
   try {
@@ -96,9 +96,9 @@ test('M12-T02 login, quota and network failures keep the input and continue exac
       await expectNoServiceNotice(page)
 
       // Exact reason, and the teacher's input (text and attachment) is back in the composer.
-      // Only transient generation faults run the bounded retry schedule. No
+      // Only an explicit rate limit runs the bounded retry schedule. No
       // completed tool or separate submission may be replayed in those attempts.
-      const transient = round.fault === 'rate429' || round.fault === 'disconnect'
+      const transient = round.fault === 'rate429'
       const attempts = transient ? MAX_GENERATION_ATTEMPTS : 1
       const failedEnd = before + attempts
       await expect(assistant.getByRole('alert').filter({ hasText: round.reason })).toBeVisible({

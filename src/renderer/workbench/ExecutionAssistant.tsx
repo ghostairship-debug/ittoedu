@@ -235,7 +235,9 @@ const connectionFailure = (run: ExecutionRunRecord | null) => {
   if (failure.kind === 'auth') return notice(`模型连接认证失败${status}。请重新登录或检查密钥，连接恢复后可继续此任务。`)
   if (failure.kind === 'quota') return notice(`模型服务拒绝本次额度或付款${status}。请检查额度与计费设置，恢复后可继续此任务。`)
   if (failure.kind === 'rate-limit') return notice(`模型服务暂时限制请求${status}。请按连接提示稍后继续此任务。`)
-  if (failure.kind === 'transport' || failure.kind === 'timeout') return notice('模型连接中断，生成重试未能恢复。已有成果和工具回执保留，请检查网络后继续此任务。')
+  if (failure.kind === 'transport' || failure.kind === 'timeout') return notice(failure.outcome === 'unknown'
+    ? '模型连接中断，本次请求结果未知，未自动重发。请先核对已有成果和工具回执，检查网络后再继续。'
+    : '模型连接中断。已有成果和工具回执保留，请检查网络后继续此任务。')
   // A reply can need manual review even when its provider does not allow automatic retries.
   const incomplete = failure.code === 'responses-provider-response-incomplete' || failure.code === 'chatgpt-provider-response-incomplete'
   const reported = request?.usage && Object.values(request.usage).some(value => typeof value === 'number')

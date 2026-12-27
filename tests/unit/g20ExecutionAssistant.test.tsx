@@ -1578,7 +1578,10 @@ it('distinguishes a request interrupted by app exit from an exhausted network re
 
 it('explains a transport interruption and offers a manual continuation', async () => {
   const { api } = selectionContinuationFixture('transport')
-  expect(await screen.findByRole('alert')).toHaveTextContent('模型连接中断')
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent(/模型连接中断.*结果未知.*未自动重发/)
+  expect(alert).not.toHaveTextContent('重试未能恢复')
+  expect(api.send).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: '连接恢复后继续此任务' }))
   await waitFor(() => expect(api.send).toHaveBeenCalledTimes(1))
 })
