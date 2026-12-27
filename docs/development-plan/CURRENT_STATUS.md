@@ -4,9 +4,11 @@
 
 ## 接手现场
 
-**[轻量创作与复杂工程预编排](INTERACTIVE_CREATION_PLAN.md#light-work)为待实施方案。** 本次仅更新开发原则与执行方案，未改变下列产品和实测结论。
+**[轻量创作与复杂工程预编排](INTERACTIVE_CREATION_PLAN.md#light-work)已实施，产品源 `3ab48b96a679`。** [逐层动作、真实单页与两组同档对照](benchmarks/lightweight-1227.md)。固定双料首轮 4 项，旁有工程文件也保留短入口。可一次交齐，也可先报路径再无工具交原文。多文件可按实际依赖随最后一批新建或改稿交独立页。真实复杂首创仍可能先展开工具和列目录，尚未证实稳定提速。
 
-**[联审任务包](INTERACTIVE_CREATION_PLAN.md#work)已实施，产品源 `61ce8a98a454`。** [Windows x64 本地便携版](file:///D:/果铃工作台/output/prearranged-1227/rc/candidate-61ce8a98a454/guoling-workbench-portable-0.0.1.exe) · [逐层实操与交付判断](benchmarks/prearranged-1227.md) · [同模型同档等质对照](benchmarks/prearranged-1227.md#pair)。仅供本地验收，未签名、未对外发布或替换日常安装。
+[本轮 Windows x64 便携候选](file:///D:/果铃工作台/output/light-1227/rc/candidate-3ab48b96a679/guoling-workbench-portable-0.0.1.exe) · [本机成品实操和边界](benchmarks/lightweight-1227.md#rc)。未签名、未对外发布或替换日常安装。
+
+**[上轮联审任务包](INTERACTIVE_CREATION_PLAN.md#work)产品源 `61ce8a98a454`。** [上一版 Windows x64 本地便携版](file:///D:/果铃工作台/output/prearranged-1227/rc/candidate-61ce8a98a454/guoling-workbench-portable-0.0.1.exe) · [逐层实操与交付判断](benchmarks/prearranged-1227.md) · [同模型同档等质对照](benchmarks/prearranged-1227.md#pair)。仅供本地验收，未签名、未对外发布或替换日常安装。
 
 普通写稿没有明确结束信号时允许继续。果铃按实际依赖接稿、自动观察更新、保留未存手改，按作者已有选择保存、导出与回看。拒写和换名看实际版本与绑定。工具、玩法、分工、检查和结束时点由作者决定。第一层实测与领域动作通过，未新增细分包。区分固定响应验证的机制、真实作者的选择和交付件能否操作。
 

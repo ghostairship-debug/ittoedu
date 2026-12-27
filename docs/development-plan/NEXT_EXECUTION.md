@@ -5,7 +5,7 @@
 <a id="active-frontier"></a>
 ## 现在先做什么
 
-**当前仅收敛方案，未启动开发。** 下次获准后按[轻量创作任务包](INTERACTIVE_CREATION_PLAN.md#light-work)推进。单件直交和[复杂工程连续制作](INTERACTIVE_CREATION_PLAN.md#complex)同属通用层，不能只做成前者。复用[上轮实操](benchmarks/prearranged-1227.md)和[现有候选](benchmarks/prearranged-1227.md#rc)，两者不证明新方案已经生效。
+**[轻量创作任务包](INTERACTIVE_CREATION_PLAN.md#light-work)已实施，产品源 `3ab48b96a679`。** 先看[入口、同版交件和同档对照](benchmarks/lightweight-1227.md)。保留短入口，目录有旧文件也由作者按用户指令决定是否读取和采用哪个入口。不得以真实模型主动展开为由强制走固定路线。固定回复的最短过程、真实作者选择及发行判断分开。
 
 用户已同意[普通写入的默认行为](INTERACTIVE_CREATION_PLAN.md#prearranged)。无结束信号时允许作者继续，未明确收尾的单页可能多一轮正常回复。保留显式结束和专用单件交稿。接稿后自动运行、观察和按选择交件，不能凭文字、文件顺序或计时推断创作意图。
 
