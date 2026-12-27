@@ -109,7 +109,26 @@
   width: 100%; max-height: 100%; background: white; border-radius: 3px; box-shadow: 0 0 0 1px var(--border);
 }
 .glx-rail-thumbnail img,.glx-rail-fallback { width: 100%; height: 100%; object-fit: contain; position: absolute; inset: 0; }
-.glx-rail-fallback { display: grid; place-items: center; font-size: 9px; color: var(--text-muted); background: var(--surface-muted); }
+.glx-rail-fallback {
+  container: glx-original / size; display: grid; place-items: center; overflow: hidden;
+  font-size: 9px; line-height: 1; color: var(--text-secondary); background: var(--surface-muted);
+}
+.glx-rail-thumbnail > .glx-rail-fallback:not(:only-child) { display: none; }
+.glx-rail-fallback > span { max-width: 100%; overflow: hidden; white-space: nowrap; }
+/* A small embedded file may only have 9 by 4 pixels in the page strip. */
+@container glx-original (width < 34px) or (height < 13px) {
+  .glx-rail-fallback > span {
+    width: 100%; height: 100%; font-size: 0; color: var(--text-muted);
+    background: color-mix(in srgb, currentColor 27%, var(--panel-bg));
+    box-shadow: inset 0 1px currentColor;
+  }
+  .glx-rail-fallback[data-kind^="XLS"] > span {
+    color: var(--accent);
+    background-image: linear-gradient(to right, transparent 45%, var(--panel-bg) 45% 53%, transparent 53%);
+  }
+  .glx-rail-fallback[data-kind^="DOC"] > span { color: light-dark(#426da6, #98bdf0); }
+  .glx-rail-fallback[data-kind^="PPT"] > span { color: light-dark(#ae552f, #f2aa79); }
+}
 .glx-rail-label { display: grid; gap: 6px; min-width: 0; }
 .glx-rail-number { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-muted); }
 .glx-rail-number svg { color: var(--accent); }
