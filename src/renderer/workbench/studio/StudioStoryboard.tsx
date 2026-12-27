@@ -470,8 +470,10 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
   const shotCount = ' · ' + rows.length + ' 个镜头'
   return <section className="storyboard" aria-label="视频分镜" ref={editor} tabIndex={-1} onBlur={() => { history.current.editing = undefined }}
     onKeyDown={e => {
-      if (busy || clipOpen || e.defaultPrevented || e.nativeEvent.isComposing || (e.target as Element).closest('input, textarea, select, [contenteditable], dialog.studio-object-ai')) return
+      if (busy || clipOpen || e.defaultPrevented || e.nativeEvent.isComposing || (e.target as Element).closest('input, textarea, [contenteditable], dialog.studio-object-ai')) return
       const key = e.key.toLowerCase(), command = e.ctrlKey || e.metaKey
+      // A closed property selector has no text history. Native undo can revert the previous caption.
+      if (e.target instanceof HTMLSelectElement && (!command || (key !== 'z' && key !== 'y') || e.target.matches(':open'))) return
       if (command && key === 'z') undo(e.shiftKey)
       else if (command && key === 'y') undo(true)
       else if (command && key === 'd' && shot) duplicate()

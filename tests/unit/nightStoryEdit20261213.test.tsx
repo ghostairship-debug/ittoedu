@@ -46,6 +46,25 @@ it('discards an unfinished still duration on Escape before moving to the caption
   expect(screen.getByLabelText('撤销分镜编辑')).toBeDisabled()
 })
 
+it('undoes a shot fit change from the selector without reverting the caption', async () => {
+  await openShot('image')
+  const caption = screen.getByLabelText('镜头字幕')
+  const fit = screen.getByRole('combobox', { name: '画面适配' })
+  caption.focus()
+  await act(async () => { fireEvent.change(caption, { target: { value: '候鸟飞回湖岸' } }) })
+  expect(fireEvent.keyDown(caption, { key: 'z', ctrlKey: true })).toBe(true)
+  fit.focus()
+  expect(fireEvent.keyDown(fit, { key: 'ArrowDown' })).toBe(true)
+  await act(async () => { fireEvent.change(fit, { target: { value: 'cover' } }) })
+  expect(fireEvent.keyDown(fit, { key: 'z', ctrlKey: true, isComposing: true })).toBe(true)
+  expect(fireEvent.keyDown(fit, { key: 'Delete' })).toBe(true)
+  const saved = () => vi.mocked(saveStoryDraft).mock.lastCall![2].story.shots[0]
+  await act(async () => { expect(fireEvent.keyDown(fit, { key: 'z', ctrlKey: true })).toBe(false) })
+  expect(saved()).toMatchObject({ caption: '候鸟飞回湖岸', fit: 'contain' })
+  await act(async () => { expect(fireEvent.keyDown(fit, { key: 'y', ctrlKey: true })).toBe(false) })
+  expect(saved()).toMatchObject({ caption: '候鸟飞回湖岸', fit: 'cover' })
+})
+
 it('leaves composition keys to the input method and applies timing on Enter and blur', async () => {
   await openShot()
   const field = screen.getByLabelText('出点（秒）')
