@@ -49,9 +49,14 @@ function expectStaticTools(packets: (Body | Wire)[], extra: readonly OrdinaryToo
   const first = packets[0]
   const names: OrdinaryToolName[] = ['file.list', 'file.read', 'file.grep', 'file.write']
   if (scoped !== 'empty') names.push('file.patch')
-  names.push(...extra, 'ask_user')
-  const definitions = ordinaryTools.filter(tool => names.includes(tool.name)).map(withPageDelivery).map(withInteractiveCreation)
-    .map(tool => offer === 'revision' ? withRevisionDelivery(tool, names.includes('view.check'), names.includes('document.export')) : tool)
+  // Blank workspaces have no document to save/export yet. The writer can
+  // still offer delivery of a new page if the service is already granted.
+  const canExport = extra.includes('document.export')
+  const revision = offer === 'revision' || offer === 'expanded' && scoped !== 'empty'
+  names.push(...extra.filter(name => scoped !== 'empty' || name !== 'file.save' && name !== 'document.export'), 'ask_user')
+  const definitions = ordinaryTools.filter(tool => names.includes(tool.name))
+    .map(tool => withPageDelivery(tool, canExport)).map(withInteractiveCreation)
+    .map(tool => revision ? withRevisionDelivery(tool, names.includes('view.check'), canExport) : tool)
     .map(tool => tool.name === 'document.export' && scoped !== 'glx' ? standaloneHtmlExport : tool).map(tool => ({
     name: wire(tool.name), description: tool.description, parameters: tool.inputSchema,
   }))
@@ -77,9 +82,8 @@ function expectStaticTools(packets: (Body | Wire)[], extra: readonly OrdinaryToo
 
 function expectToolsAfterCreation(packets: (Body | Wire)[], createAt = 0, extra: readonly OrdinaryToolName[] = [],
   mode?: 'expanded') {
-  const before = extra.filter(name => name !== 'file.save' && name !== 'document.export')
-  expectStaticTools(packets.slice(0, createAt + 1), before, 'empty', mode)
-  expectStaticTools(packets.slice(createAt + 1), extra)
+  expectStaticTools(packets.slice(0, createAt + 1), extra, 'empty', mode)
+  expectStaticTools(packets.slice(createAt + 1), extra, undefined, mode ?? (extra.includes('file.save') ? 'revision' : undefined))
 }
 
 const page = '<!doctype html><html><body><h1>开放日</h1><button onclick="this.disabled=true">报名 9 席</button></body></html>'
@@ -2382,7 +2386,7 @@ it('loads only the authorized ordinary tools before answering a workspace questi
   enableDelivery(h, { htmlActions: { execute: unused, readResource: unused } })
   const run = await h.send('当前目录里有哪些文件？')
   expect(h.bodies[0].tools?.map(tool => tool.function.name)).toEqual(['file.write', 'html.create', 'tools.load'].map(wire))
-  expectStaticTools(h.bodies.slice(1), ['view.observe', 'view.check'], 'empty', 'expanded')
+  expectStaticTools(h.bodies.slice(1), [...deliveryTools, 'view.observe', 'view.check'], 'empty', 'expanded')
   expect(run.tools).toMatchObject([
     { call: { name: 'tools.load' }, result: { kind: 'read', data: {
       loaded: ['file.list', 'file.read', 'file.grep', 'file.write', 'view.observe', 'view.check', 'ask_user', 'html.create'],
@@ -2408,7 +2412,10 @@ it('keeps the Luna prefix and resolves only the submitted observation after the 
   }, 'gpt-6-luna')
   const readResource = vi.fn(async () => ({ mimeType: 'image/png', bytes: png }))
   enableDelivery(h, { htmlActions: {
-    execute: async (_, { documentId, epoch, revision }) => {
+    execute: async (_, { documentId, epoch, revision }, action) => {
+      if ((action.input as { detail?: string }).detail === 'state') return {
+        identity: { documentId, epoch, revision }, detail: 'state', readyState: 'complete', errors: [], elements: [],
+      }
       const elements = [{ handle: 'current-' + ++captures, text: '最后一个控件' }]
       return { identity: { documentId, epoch, revision, loadId: 'preview', url: 'about:blank' },
         image: { resourceId: randomUUID(), width: 120, height: 90, mimeType: 'image/png', byteLength: png.length },
@@ -2418,7 +2425,10 @@ it('keeps the Luna prefix and resolves only the submitted observation after the 
   } })
   await writeFile(join(h.workspace.rootPath, '报名说明.txt'), scheduleText)
   const first = await h.send('创建报名网页，查看两次。')
-  expect(first.tools.map(t => t.call.name)).toEqual(['file.write', 'view.observe', 'view.observe'])
+  expect(first.tools.map(t => [t.origin ?? 'model', t.call.name])).toEqual([
+    ['model', 'file.write'], ['host', 'view.observe'], ['model', 'view.observe'], ['model', 'view.observe'],
+  ])
+  expect(first.tools[1].call.input).toMatchObject({ detail: 'state' })
   expect(sourceId).toBeTruthy()
   const images = (i: number) => JSON.stringify(requests[i].input).match(/"type":"input_image"/g)?.length
   expect(images(2)).toBe(1)
@@ -2458,7 +2468,9 @@ it('keeps the Luna prefix within each turn, carrying only the last automatic pre
   const captures = [a, b, c, a, c], resources = new Map<string, Buffer>()
   let generation = 0
   enableDelivery(h, { htmlActions: {
-    execute: async (_, identity) => {
+    execute: async (_, identity, action) => {
+      if ((action.input as { detail?: string }).detail === 'state')
+        return { identity, detail: 'state', readyState: 'complete', errors: [], elements: [] }
       const resourceId = randomUUID(), bytes = captures[generation++]
       resources.set(resourceId, bytes)
       return { identity: { ...identity, loadId: 'preview', url: 'about:blank' },
@@ -2773,7 +2785,10 @@ it('locates the second page edit from a live read after an unsaved byline shifts
   expect(await readFile(west, 'utf8')).toBe(source)
   const run = await h.send('只将 west.html 下午改为 6 席，保留我改的署名并保存。', { documents: bound() })
   expect(packets).toHaveLength(10)
-  expectToolsAfterCreation(packets, 0, deliveryTools)
+  // Only the creation turn can refer to its own writes for delivery. Later
+  // turns grant both pages together and therefore have no unique target.
+  expectToolsAfterCreation(packets.slice(0, 2), 0, deliveryTools)
+  expectStaticTools(packets.slice(2), deliveryTools)
   expect(latestDocuments(packets[6])).toMatchObject([
     { documentId: opened[0].documentId, path: east, dirty: false },
     { documentId, path: west, dirty: true, epoch, revision: revision + 1 },
@@ -2855,21 +2870,25 @@ it('keeps a native Responses prefix through observing the newly written page, ed
     ][i]
     return nativeReply(i, call ? [call] : '已保存 8 席。')
   }, 'gpt-6.3-astra')
-  let observed: string | undefined
+  const observed: string[] = []
   enableDelivery(h, { htmlActions: {
-    execute: async (_, { documentId }, action) => {
+    execute: async (_, { documentId, epoch, revision }, action) => {
       expect(action.name).toBe('html.observe')
       const snapshot = h.documents.registry.get(documentId).read()
       expect(snapshot.binding).toMatchObject({ kind: 'file', path: join(h.workspace.rootPath, path) })
-      if (snapshot.model.kind === 'text') observed = snapshot.model.source
-      return { elements: [{ role: 'button', label: '报名 9 席', handle: 'sign-up' }] }
+      if (snapshot.model.kind === 'text') observed.push(snapshot.model.source)
+      return { identity: { documentId, epoch, revision }, detail: 'state', readyState: 'complete', errors: [],
+        elements: [{ role: 'button', label: observed.at(-1) === updated ? '报名 8 席' : '报名 9 席', handle: 'sign-up' }] }
     },
     readResource: async () => { throw new Error('State only') },
   } })
   const run = await h.send('新建开放日网页，查看后把名额从 9 席改为 8 席并保存。')
-  expect(observed).toBe(page)
+  expect(observed).toEqual([page, page, updated])
   expect(JSON.stringify(requests[3].input.slice(requests[2].input.length))).toContain('报名 9 席')
-  expect(run.tools.map(tool => tool.call.name)).toEqual(['tools.load', 'file.write', 'view.observe', 'file.patch', 'file.save'])
+  expect(run.tools.map(t => [t.origin ?? 'model', t.call.name])).toEqual([
+    ['model', 'tools.load'], ['model', 'file.write'], ['host', 'view.observe'], ['model', 'view.observe'],
+    ['model', 'file.patch'], ['host', 'view.observe'], ['model', 'file.save'],
+  ])
   expect(run.tools.at(-1)?.result).toMatchObject({ kind: 'read', data: { status: 'saved' } })
   expect(await readFile(join(h.workspace.rootPath, path), 'utf8')).toBe(updated)
   expect(requests).toHaveLength(6)

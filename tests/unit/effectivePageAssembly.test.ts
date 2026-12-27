@@ -2,7 +2,7 @@
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../src/shared/workbench/execution'
-import { assembledPage, EffectivePageDraftStore, resolveEffectivePageDraft, unresolvedPageResources } from '../../src/main/workbench/execution/effectivePageDraft'
+import { assembledPage, EffectivePageDraftStore, referencedPageFiles, resolveEffectivePageDraft, unresolvedPageResources } from '../../src/main/workbench/execution/effectivePageDraft'
 
 const workspaceRoot = path.resolve('assembly-fixture')
 const file = (name: string) => path.resolve(workspaceRoot, name)
@@ -31,7 +31,8 @@ function fixture() {
     return tool
   }
   return { action, write, sources, bindings, read, remaining: () => unresolvedPageResources(record, drafts),
-    preview: (...batch: ExecutionToolRecord[]) => assembledPage(record, drafts, batch, read, id => bindings.get(id)) }
+    preview: (...batch: ExecutionToolRecord[]) => assembledPage(record, drafts, batch, read, (id, expected) =>
+      !expected || expected.epoch === 'original' && expected.bindingVersion === 1 ? bindings.get(id) : undefined) }
 }
 
 it.each([0, 1])('settles a late cover only in the reassembled viewport (revision %i)', async revision => {
@@ -121,4 +122,89 @@ it('does not reload after an unchanged or failed operation, nor pick a winner fo
   const edited = action('file.patch', { path: 'a.html' },
     { kind: 'read', data: { status: 'written', path: file('a.html'), saved: true } })
   expect(await preview(edited)).toBe(file('a.html'))
+})
+
+it('refreshes a typed module tree when a late data source matches the unsaved branch', async () => {
+  const { write, preview, sources } = fixture()
+  const app = write('src/app.tsx', 'import rows from "../old.csv"; export const App = () => <p>{rows.length}</p>')
+  expect(await preview(app)).toBeUndefined()
+  const page = write('deck.html', '<script type="module" src="./src/app.tsx"></script>')
+  expect(await preview(page)).toBe(file('deck.html'))
+  sources.set(file('src/app.tsx'), 'import rows from "../revised.csv"; export const App = () => <p>{rows.length}</p>')
+  expect(await preview(write('old.csv', 'name\nYesterday'))).toBeUndefined()
+  expect(await preview(write('revised.csv', 'name\nToday'))).toBe(file('deck.html'))
+})
+
+it('matches newly supplied images in an actual dynamic image directory without reading other files there', async () => {
+  const { write, preview, read } = fixture()
+  write('poster.html', '<script src="lib/paint.js"></script>')
+  write('lib/paint.js', 'function show(name){ const brush = new Image(); brush.src = "./paint/" + name + ".svg" }')
+  expect(await preview(write('paint/notes.txt', 'unrelated'))).toBeUndefined()
+  expect(await preview(write('paint/sub/other.svg', '<svg/>'))).toBeUndefined()
+  expect(await preview(write('paint/color.svg', '<svg/>'))).toBe(file('poster.html'))
+  expect(new Set(read.mock.calls.flat())).toEqual(new Set([file('poster.html'), file('lib/paint.js')]))
+})
+
+it('collects all linked writes for delivery, including indirect imports, without the independent note', async () => {
+  const { write, read } = fixture()
+  write('src/charts.ts', 'import { colors } from "./palette.ts"; export const ink: string = colors[0]')
+  write('src/palette.ts', 'export const colors = ["red"]')
+  const files = ['src/charts.ts', 'src/palette.ts', 'notes.txt'].map(file)
+  const { linked } = await referencedPageFiles('<script type="module" src="src/charts.ts"></script>',
+    workspaceRoot, read, files)
+  expect(linked).toEqual(new Set(files.slice(0, 2)))
+})
+
+it('keeps the author’s current view through unrelated writes, then refreshes once for a late dependency', async () => {
+  const { write, preview, action, bindings } = fixture()
+  const page = write('show.html', '<script src="later.js"></script>')
+  bindings.set('page', file('show.html'))
+  const view = action('view.check', { target: 'current' }, { kind: 'read', data: {
+    identity: { documentId: 'page', epoch: 'original', revision: 0 },
+  } })
+  const note = write('author.txt', 'Instructions')
+  expect(await preview(page, view, note)).toBeUndefined()
+  const script = write('later.js', 'window.ready=true')
+  expect(await preview(page, view, note, script)).toBe(file('show.html'))
+})
+
+it('can resume an existing project only at the HTML binding the author actually viewed', async () => {
+  const { write, preview, action, bindings, sources } = fixture()
+  bindings.set('page', file('show.html'))
+  sources.set(file('show.html'), '<script src="first.js"></script>')
+  expect(await preview(write('first.js', ''))).toBeUndefined()
+  const observe = (bindingVersion: number) => action('view.observe', { path: 'show.html' }, { kind: 'read', data: {
+    source: 'isolated-html-preview', identity: { documentId: 'page', epoch: 'original', revision: 0, bindingVersion },
+  } })
+  observe(0)
+  sources.set(file('show.html'), '<script src="second.js"></script>')
+  expect(await preview(write('second.js', ''))).toBeUndefined()
+  observe(1)
+  sources.set(file('show.html'), '<script src="current.js"></script>')
+  expect(await preview(write('current.js', ''))).toBe(file('show.html'))
+  bindings.set('page', file('redirected.html'))
+  sources.set(file('redirected.html'), '<script src="other.js"></script>')
+  expect(await preview(write('other.js', ''))).toBeUndefined()
+})
+
+it('reuses a completed preview on save only for the same edit and no intervening dependency change', async () => {
+  const { write, action, preview } = fixture()
+  const path = file('show.html')
+  write('show.html', '<script src="numbers.js"></script>')
+  const identity = { documentId: 'entry', epoch: 'first', revision: 2 }
+  const view = (readyState = 'complete') => action('view.observe', { path }, { kind: 'read', data: {
+    identity, readyState, dirty: true,
+  } })
+  const save = (revision = 2) => action('file.save', {}, { kind: 'read', data: {
+    path, documentId: 'entry', epoch: 'first', currentRevision: revision, savedRevision: revision, dirty: false, status: 'saved',
+  } })
+  expect(await preview(save())).toBe(path)
+  view('loading')
+  expect(await preview(save())).toBe(path)
+  view()
+  expect(await preview(save())).toBeUndefined()
+  view()
+  expect(await preview(write('numbers.js', 'const n=6'), save())).toBe(path)
+  view()
+  expect(await preview(save(3))).toBe(path)
 })

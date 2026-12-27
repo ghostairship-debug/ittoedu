@@ -1,15 +1,14 @@
 import { useEffect, useState } from 'react'
-import type { ExecutionRunRecord } from '../../shared/workbench/execution'
-import type { ExecutionDesktopAPI } from '../../shared/workbench/executionDesktop'
+import { readRunDisplay, type ExecutionDesktopAPI, type ExecutionRunDisplay } from '../../shared/workbench/executionDesktop'
 
 // Only read the settled run ledger. Job receipts shown to the model omit provider usage.
-export function StudioRunUsage({ run, api }: { run: ExecutionRunRecord; api: Pick<ExecutionDesktopAPI, 'run'> }) {
+export function StudioRunUsage({ run, api }: { run: ExecutionRunDisplay; api: Pick<ExecutionDesktopAPI, 'run' | 'runDisplay'> }) {
   const [summary, setSummary] = useState('')
   useEffect(() => {
     let live = true
     async function collect() {
       let requests = 0, tokens = 0, reported = 0, tools = 0, actions = 0, images = 0, missing = 0
-      function count(record: ExecutionRunRecord) {
+      function count(record: ExecutionRunDisplay) {
         for (const request of record.requests) {
           requests++
           const input = request.usage?.inputTokens ?? request.inputTokens
@@ -32,7 +31,7 @@ export function StudioRunUsage({ run, api }: { run: ExecutionRunRecord; api: Pic
         if (!node.childRunId) { missing++; continue }
         if (seen.has(node.childRunId)) continue
         seen.add(node.childRunId)
-        const child = await api.run(node.childRunId).catch(() => null)
+        const child = await readRunDisplay(api, node.childRunId).catch(() => null)
         if (!live) return
         if (child?.delegatedBy?.runId === run.runId && child.delegatedBy.jobId === node.jobId) count(child)
         else missing++

@@ -250,8 +250,7 @@ it('distinguishes a confirmed obstruction from missing and unknown actions', asy
   }
 })
 
-it.each([['未通过', '通过', 'status'], ['00:02', '00:02', 'timer'], ['00:02', '00:02', ''],
-  ['3/3', '载客航行', 'status'], ['3/3', '3/3', 'status']])(
+it.each([['未通过', '通过', 'status'], ['00:02', '播放结束', 'timer'], ['3/3', '载客航行', 'status']])(
   'does not certify the requested transition from %s alone', async (text, expected, role) => {
     const checked = await action([item('a'), item('t', 'span', '00:01', 'timer')], [item('t', 'span', text, role)], { text: expected }).result
     expect(checked).toMatchObject({ data: { check: { status: 'unverified', fault: 'dispatched_unverified' } } })
@@ -585,13 +584,13 @@ it.each([false, true])('B4 compares the live node across real consumed handles (
       expect(data.elements[0]!.handle).not.toBe(handle)
       expect(data.elements[0]!.label).toBe('0')
       expect(data.elements[0]).not.toHaveProperty('nodeId')
+      expect(service.sameControl('r', handle, data.elements[0]!.handle)).toBe(!replace)
       return { kind: 'read', data }
     }, () => null, undefined, (a, b) => service.sameControl('r', a, b))
     expect(service.viewActionElements('r', handle)).toBeUndefined()
     expect(() => service.click('r', { operationId: 'repeat', handle })).toThrow(/过期/)
-    expect(checked).toMatchObject({ data: { check: replace
-      ? { status: 'unverified', fault: 'dispatched_unverified' }
-      : { status: 'failed', fault: 'confirmed_defect', steps: [{ expectation: { actual: '0' } }] } } })
+    expect(checked).toMatchObject({ data: { check: { status: 'unverified', fault: 'dispatched_unverified',
+      steps: [{ expectation: { reason: 'label-not-observed' }, changes: { appeared: ['0'], disappeared: ['计数'] } }] } } })
   } finally { service.dispose(); window.close() }
 })
 
@@ -615,22 +614,18 @@ it('B5 does not prove an input transition with a preexisting unrelated assertion
   }
 })
 
-it.each([['进度 3/3', 'score-only'], ['已完成 3/3', 'score-only'], ['已到家 3 / 3', 'score-only'],
-  ['已用时 01:23', 'timer-only'], ['耗时 01:23:45', 'timer-only']])('B5 rejects the isolated reading %s', async (text, reason) => {
-  const checked = await action([item('a')], [item('result', 'output', text)], { text }).result
-  expect(checked).toMatchObject({ data: { check: { status: 'unverified', steps: [{ expectation: { reason } }] } } })
-})
-
-it('distinguishes a newly echoed choice from a timer or a preexisting reading', async () => {
-  const label = 'Gate B 16:30  £12', text = 'Gate B 16:30'
-  const choose = (prior: boolean, role: string) => executeViewCheck({
-    steps: [{ action: 'click', target: { label }, expect: { text } }],
-  }, async () => frame({ elements: [item('a', 'button', label), ...(prior ? [item('b', 'span', text)] : [])] }),
-  async () => frame({ elements: [item('b', 'span', text, role)], actionReceipt: receipt }), () => null)
-  expect(await choose(false, '')).toMatchObject({ data: { check: { status: 'passed' } } })
-  for (const result of [await choose(false, 'timer'), await choose(true, '')])
-    expect(result).toMatchObject({ data: { check: { status: 'unverified' } } })
-})
+it.each(['3 / 3', '3/3', '进度 3/3', 'Gate B 16:30', '耗时 01:23:45', '⭐ 3/3', '小兔已上船，01:23'])(
+  'compares the requested reading %s by its full text or label without deciding its meaning', async text => {
+    const output = item('out', 'output', text)
+    for (const expectReading of [{ text }, { label: text }]) {
+      const changed = await action([item('a')], [output], expectReading).result
+      expect(changed).toMatchObject({ data: { actionReceipt: { goal: 'unverified' },
+        check: { status: 'passed', matchedSteps: [0] } } })
+      const unchanged = await action([item('a'), output], [output], expectReading).result
+      expect(unchanged).toMatchObject({ data: { check: { status: 'unverified', matchedSteps: [],
+        steps: [{ expectation: { reason: 'already-matched' } }] } } })
+    }
+  })
 
 it('B5 accepts a full sentence that also reports a score', async () => {
   const text = '小船已经载着小兔过河，到家进度 3/3'
@@ -771,18 +766,18 @@ it.each([
   ['0', '1', '2', true, false],
   ['计数', '0', '1', true, true],
   ['播放提示音', '播放提示音', '提示已播放', false, false],
-] as const)('R3 B4-R2 attributes %s -> %s against %s (prose=%s, role=%s)', async (before, actual, expected, prose, role) => {
+] as const)('keeps a clicked caption %s -> %s distinct from an absent page label %s', async (before, actual, expected, prose, role) => {
   const extra = prose ? [item('help', 'p', '说明')] : []
   const checked = await executeViewCheck({ steps: [{ action: 'click', target: { label: before },
     expect: { label: expected, ...(role && { role: 'button' }) } }] },
   async () => frame({ elements: [item('old', 'button', before), ...extra] }),
   async () => frame({ elements: [...extra, item('new', 'button', actual)], actionReceipt: receipt }), () => null,
   undefined, (a, b) => a === 'old' && b === 'new')
-  const mismatch = before !== actual
-  expect(checked).toMatchObject({ data: { check: mismatch
-    ? { status: 'failed', fault: 'confirmed_defect', steps: [{ expectation: { status: 'mismatch', actual } }] }
-    : { status: 'unverified', fault: 'dispatched_unverified' } } })
-  expect(pageVerdict(inspect(checked)).status).toBe(mismatch ? 'failed' : 'partial')
+  expect(checked).toMatchObject({ data: { check: { status: 'unverified', fault: 'dispatched_unverified',
+    steps: [{ expectation: { reason: 'label-not-observed' }, changes: {
+      appeared: before === actual ? [] : [actual], disappeared: before === actual ? [] : [before],
+    } }] } } })
+  expect(pageVerdict(inspect(checked)).status).toBe('partial')
 })
 
 it.each([
@@ -804,13 +799,18 @@ it.each([
   } finally { window.close() }
 })
 
-it.each([['全部动物已到家进度 3/3', 'score-only'], ['3 / 3 分', 'score-only'], ['小兔已上船，3/3', ''],
-  ['小兔已上船，01:23', ''], ['本次游戏累计用时 01:23', 'timer-only']])(
-  'R3 B5-R2 separates readings from result clauses in %s', async (text, reason) => {
-    const checked = await action([item('a')], [item('status', 'output', text)], { text }).result
-    expect(checked).toMatchObject({ data: { check: reason
-      ? { status: 'unverified', steps: [{ expectation: { reason } }] } : { status: 'passed' } } })
-  })
+it('stops on an explicit control value mismatch even if another element shows the requested value', async () => {
+  const act = vi.fn(async () => frame({ actionReceipt: receipt, elements: [
+    item('a'), item('score', 'output', '3 / 3'), { ...item('count', 'input', '计数'), value: '2 / 3' },
+  ] }))
+  const checked = await executeViewCheck({ steps: [
+    { action: 'click', target: { label: '红布' }, expect: { label: '计数', value: '3 / 3' } },
+    { action: 'click', target: { label: '红布' } },
+  ] }, async () => frame({ elements: [item('a')] }), act, () => null)
+  expect(act).toHaveBeenCalledOnce()
+  expect(checked).toMatchObject({ data: { check: { status: 'failed', fault: 'confirmed_defect',
+    steps: [{ expectation: { status: 'mismatch', actual: '2 / 3' } }] } } })
+})
 
 it.each(['text', 'label'] as const)('R3 B5-R2 does not certify a remaining preexisting %s after input', async field => {
   const entry = { ...item('field', 'input', '答案'), editable: true, value: '' }
@@ -859,15 +859,6 @@ it('R3 N4 bounds missing and unmapped summaries while retaining CSS with twenty 
   expect(slice.unmapped).toContainEqual(expect.objectContaining({ reason: 'unavailable' }))
   expect(slice.missing.join('')).toMatch(/\d+/)
   expect(slice.styles).toContainEqual(span(source, '#art{inset:0}'))
-})
-
-it.each([
-  ['⏱ 01:23', 'timer-only'], ['本轮已用 01:23', 'timer-only'], ['⭐ 3/3', 'score-only'],
-  ['得分·3/3', 'score-only'], ['第1关进度 3/3', 'score-only'], ['全部动物已到家进度 3/3', 'score-only'],
-])('R4 B5-R3a rejects an isolated decorated reading %s', async (text, reason) => {
-  const checked = await action([item('go')], [item('result', 'output', text)], { text }).result
-  expect(checked).toMatchObject({ data: { check: { status: 'unverified', fault: 'dispatched_unverified',
-    steps: [{ expectation: { reason } }] } } })
 })
 
 it('R4 B5-R3b splits status text at a visible input with no text children', async () => {

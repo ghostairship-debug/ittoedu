@@ -1,8 +1,14 @@
 import { CsvParserStream, ParserOptions } from '@fast-csv/parse'
 
-export async function csvRecords(bytes: Uint8Array) {
+export function sheetRecords<T>({ columns, rows }: { columns: string[]; rows: T[][] }) {
+  return rows.map(row => Object.fromEntries(columns.map((name, index) => [name, row[index]])))
+}
+
+export async function csvRecords(source: Uint8Array | string) {
   let text: string
-  try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
+  try {
+    text = typeof source === 'string' ? source.replace(/^\uFEFF/, '') : new TextDecoder('utf-8', { fatal: true }).decode(source)
+  }
   catch { throw new Error('CSV 无法按 UTF-8 解码，请另存为 UTF-8 CSV。') }
   if (text.includes('\0')) throw new Error('CSV 含空字符，请检查编码并另存为 UTF-8 CSV。')
 

@@ -2,6 +2,7 @@
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
+import type { HostToolServices } from '../../src/core/tools/HostToolServices'
 import { executionFinalReply, hasConfirmedWork } from '../../src/main/workbench/execution/executionOutcome'
 import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
 import type { ModelRequest } from '../../src/shared/workbench/modelProvider'
@@ -11,6 +12,65 @@ const code = '  \n  export const ONLY_IN_THE_FILE = 47\n  '
 const create = { name: 'file.write', input: { mode: 'create', path: 'demo.js', content: code } }
 const plan = { name: 'workflow', input: { files: [{ path: 'demo.js', task: '导出数字' }], finish: true } }
 const direct = (turn: number) => turn === 1 ? create : '已收到回执。'
+
+const preview: HostToolServices['htmlActions'] = {
+  execute: async (_, { documentId, epoch, revision }) => ({
+    source: 'isolated-html-preview', identity: { documentId, epoch, revision }, detail: 'state',
+    readyState: 'complete', viewport: { width: 1280, height: 800 }, errors: [], elements: [],
+  }),
+  readResource: async () => { throw Error('State checks need no images') },
+}
+const page = '<!doctype html><meta charset=utf-8><title>讲座</title><p>ONLY_IN_PAGE</p>'
+const target = { name: 'html.create', input: { path: 'show.html' } }
+
+it.each(['inline', 'original'])('accepts a single HTML submission from complete pins without a planning turn (%s)', async mode => {
+  const { requests, runs, send, workspaceRoot } = await creationWorkspace(turn => {
+    if (turn === 1) return mode === 'original' ? target : { ...target, input: { ...target.input, content: page } }
+    return turn === 2 && mode === 'original' ? page : '到此为止。'
+  }, undefined, false, preview)
+  await writeFile(join(workspaceRoot, 'notes.txt'), '本周六公开活动')
+  await writeFile(join(workspaceRoot, 'schedule.csv'), '节目,时长\n讲座,47')
+  const end = await send('参考这两份材料交一份 show.html。', ['notes.txt', 'schedule.csv'])
+  expect(requests[0].tools?.map(tool => tool.name)).toEqual(['html.create', 'file.write', 'tools.load'])
+  expect(end.status, JSON.stringify(end.tools)).toBe('completed')
+  expect(requests).toHaveLength(mode === 'original' ? 2 : 1)
+  if (mode === 'original') {
+    expect(requests[1].tools ?? []).toHaveLength(0)
+    expect(requests[1].selection).toEqual(requests[0].selection)
+    expect(end.requests[1].kind).toBe('file-author')
+    checkSources(requests, '本周六公开活动', '讲座,47')
+    expect(JSON.stringify((await runs.read(end.runId))?.messages)).not.toContain('ONLY_IN_PAGE')
+  }
+  expect(end.requests.map(r => r.requestId)).toEqual(requests.map(r => r.requestId))
+  expect(end.tools.map(t => t.call.name)).toEqual(['html.create', 'file.write', 'view.observe'])
+  expect(end.tools.at(-1)?.call.input).toMatchObject({ detail: 'state' })
+  expect(executionFinalReply(end) ?? '').not.toContain('ONLY_IN_PAGE')
+  expect(await readFile(join(workspaceRoot, target.input.path), 'utf8')).toBe(page)
+})
+
+it('does not treat an empty page call or a chat sample as an original submission', async () => {
+  const { requests, send, workspaceRoot } = await creationWorkspace(turn => turn === 1
+    ? { name: 'html.create', input: {} } : page, undefined, false, preview)
+  const end = await send('只讨论网页代码示例。')
+  expect(end.tools[0].result).toMatchObject({ kind: 'error', code: 'invalid-tool-arguments' })
+  expect(requests[1].tools?.map(t => t.name)).toContain('file.write')
+  expect(await readdir(workspaceRoot)).toEqual([])
+})
+
+it.each(['changed', 'length'])('does not save a bound page from a stale or incomplete response (%s)', async mode => {
+  const { requests, send, workspaceRoot } = await creationWorkspace(async turn => {
+    if (turn === 1) return target
+    if (turn !== 2) return '未交付。'
+    if (mode === 'length') return { content: page, finishReason: 'length' } as const
+    await writeFile(join(workspaceRoot, 'note.txt'), '新时间')
+    return page
+  }, undefined, false, preview)
+  await writeFile(join(workspaceRoot, 'note.txt'), '旧时间')
+  const end = await send('用这份材料新建 show.html。', ['note.txt'])
+  expect(requests[1].tools ?? []).toHaveLength(0)
+  expect(hasConfirmedWork(end)).toBe(false)
+  expect(await readdir(workspaceRoot)).toEqual(['note.txt'])
+})
 
 function checkSources(requests: ModelRequest[], ...originals: string[]) {
   expect(requests).toHaveLength(2)

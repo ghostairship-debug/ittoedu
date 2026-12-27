@@ -1731,7 +1731,7 @@ export class ExecutionDesktopService {
         })
         case 'browser-viewport': {
           const owner = await this.required(input.workspaceId, input.conversationId)
-          const record = await this.engine.read(input.runId)
+          const record = await this.engine.readDisplay(input.runId)
           if (!owner.runIndex.builtinRunIds.includes(input.runId) || record?.input.conversationId !== owner.conversationId)
             throw refused('浏览器不属于当前会话')
           const { viewportWorkbenchBrowser } = await import('../workbenchToolServices.js')
@@ -1739,7 +1739,7 @@ export class ExecutionDesktopService {
         }
         case 'browser-control': {
           const owner = await this.required(input.workspaceId, input.conversationId)
-          const record = await this.engine.read(input.runId)
+          const record = await this.engine.readDisplay(input.runId)
           if (!owner.runIndex.builtinRunIds.includes(input.runId) || record?.input.conversationId !== owner.conversationId)
             throw refused('浏览器不属于当前会话')
           const { controlWorkbenchBrowser } = await import('../workbenchToolServices.js')
@@ -1762,7 +1762,7 @@ export class ExecutionDesktopService {
               '任务和输入已保留，可重试接管或继续任务，也可停止任务。', { cause })
           }
         }
-        case 'run': return await this.engine.read(input.runId)
+        case 'run': return input.display ? await this.engine.readDisplay(input.runId) : await this.engine.read(input.runId)
         case 'delegation-child': {
           const { owner, job, child } = await this.delegationSource(input)
           // Engine's terminal event precedes candidate sealing. Read the same owner settlement before showing controls.

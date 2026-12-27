@@ -621,6 +621,8 @@ function collectModule(reference: string, baseDir: string, sink: Sink, siblings:
   }
   const source = decodeText(bytes, false, sink, key)
   sink.modules.set(key, source)
+  // Data records are leaves, even when a cell happens to contain JS.
+  if (/\.(?:csv|json)$/i.test(key)) return
   sink.modules.set(key, extensionOf(key) === 'css' ? rewriteCss(source, directoryOf(key), sink, siblings)
     : rewriteJavaScript(source, 'module', directoryOf(key), sink, siblings, `模块 ${key}`, /\.(?:[cm]?ts|[jt]sx)$/i.test(key)))
 }

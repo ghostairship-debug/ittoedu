@@ -4,7 +4,7 @@ import { parse } from 'acorn'
 import { decodeHTMLAttribute } from 'entities'
 import { browserCompatibilityTarget } from '../../shared/browser/browserCompatibility'
 import { fileResourceMime } from '../../shared/document/fileResourceMime'
-import { loadRuntimeEsbuild, sourceLoader } from './esbuildRuntime'
+import { csvModule, loadRuntimeEsbuild, sourceLoader } from './esbuildRuntime'
 import type { WebModuleGraph } from '../../shared/html/modules/moduleGraph'
 import { portableModuleMap } from '../../shared/html/modules/portablePrograms'
 import { sourceImports } from '../../shared/html/modules/sourceSyntax'
@@ -320,6 +320,7 @@ export class ReaderSources {
         })
         api.onLoad({ filter: /.*/, namespace: 'project' }, args => {
           if (inlineAsset.test(args.path)) return { contents: this.asset(args.path), loader: 'text' }
+          if (/\.csv$/i.test(args.path)) return csvModule(this.text(args.path))
           const loader = sourceLoader(args.path)
           if (!loader) throw new Error('不支持的导入 ' + args.path)
           const original = this.text(args.path)

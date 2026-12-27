@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { disclosedExecutionSettings, type DisclosedExecutionSettings, type ExecutionDesktopAPI,
+import { disclosedExecutionSettings, readRunDisplay, type DisclosedExecutionSettings, type ExecutionDesktopAPI,
   type ExecutionSubmissionRecord } from '../../../shared/workbench/executionDesktop'
 import type { ExecutionSettingsAPI } from '../../../shared/workbench/executionSettingsDesktop'
 import type { ExecutionSettingsView } from '../../../shared/workbench/executionSettings'
@@ -24,7 +24,7 @@ export type StudioFrequency = StudioTask['frequency']
 type Receipt = z.infer<typeof receiptSchema>
 export type SchedulePorts = {
   workspaceId: string
-  api: Pick<ExecutionDesktopAPI, 'createConversation' | 'send' | 'submission' | 'run'>
+  api: Pick<ExecutionDesktopAPI, 'createConversation' | 'send' | 'submission' | 'run' | 'runDisplay'>
   settingsAPI: Pick<ExecutionSettingsAPI, 'read'> | undefined
   onCreated(): void
 }
@@ -106,7 +106,7 @@ export function pendingStudioReceipt(last: Receipt | undefined) {
   return last && ['preparing', 'submitting', 'queued', 'running', 'unknown'].includes(last.status)
 }
 
-function receiptState(submission: ExecutionSubmissionRecord, run?: ExecutionRunRecord | null): Pick<Receipt, 'status' | 'message'> {
+function receiptState(submission: ExecutionSubmissionRecord, run?: Pick<ExecutionRunRecord, 'status' | 'failure'> | null): Pick<Receipt, 'status' | 'message'> {
   if (submission.state === 'failed') return { status: 'failed', message: submission.failure?.message }
   if (submission.state === 'cancelled') return { status: 'stopped' }
   if (!run || run.status === 'queued') return { status: 'queued' }
@@ -139,7 +139,7 @@ export async function checkStudioReceipts({ workspaceId, api }: SchedulePorts, t
     }
     const submission = await api.submission({ workspaceId, conversationId: last.conversationId, submissionId: last.submissionId })
     if (submission) {
-      const run = submission.runId ? await api.run(submission.runId) : null
+      const run = submission.runId ? await readRunDisplay(api, submission.runId) : null
       await record(task, receiptState(submission, run))
     } else if (uncertain && last.status === 'submitting') {
       await record(task, { status: 'unknown', message: '没有可核对的回执，请查看会话。未补发。' })

@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ExecutionAssistant, type ExecutionAssistantHandle } from '../../src/renderer/workbench/ExecutionAssistant'
+import { executionDisplay } from '../../src/core/tools/executionDisplay'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import { RegionDraftModel } from '../../src/renderer/workbench/attachments/regionDraftModel'
 import type { VisualRegion } from '../../src/shared/workbench/visualRegion'
@@ -414,11 +415,13 @@ it('shows a late preview error with its own saved version, then keeps it only in
     { ...tool, callId: 's', call: { name: 'file.save', input: {} }, result: { kind: 'read', data: {
       documentId: 'doc', epoch: 'original', status: 'saved', savedRevision: 3, currentRevision: 3, dirty: false } } },
     { ...tool, callId: 'v', call: { name: 'view.check', input: {} }, result: { kind: 'read', data: { check: { steps: [
-      { target: { label: '继续' }, result: { kind: 'read', data: { actionReceipt: { operationId: 'click',
+      { target: { label: '继续' }, result: { kind: 'read', data: {
+        get imageDataUrl() { throw new Error('a preview refresh should never read retained pixels') },
+        actionReceipt: { operationId: 'click',
         dispatch: 'dispatched', application: 'applied', goal: 'unverified' } } } },
     ] } } } },
   ]
-  vi.mocked(api.run).mockImplementation(async () => structuredClone(current))
+  api.runDisplay = vi.fn(async () => structuredClone(executionDisplay(current)))
   const refresh = async () => {
     const sequence = ++current.version
     await act(async () => emit({ ...streamEvent(sequence, ''), itemId: 'preview-live', type: 'run.state', data: { label: '观察更新' } }))
@@ -448,6 +451,8 @@ it('shows a late preview error with its own saved version, then keeps it only in
   expect(within(panel).queryByRole('alert')).toBeNull()
   expect(panel.querySelector('details')).toHaveTextContent('读取数据失败')
   expect(api.submissions).toHaveBeenCalledTimes(reads)
+  expect(api.runDisplay).toHaveBeenCalledWith(current.runId)
+  expect(api.run).not.toHaveBeenCalled()
   expect(api.send).not.toHaveBeenCalled()
 })
 

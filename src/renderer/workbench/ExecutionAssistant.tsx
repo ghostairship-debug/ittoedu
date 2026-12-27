@@ -21,7 +21,7 @@ import { dispatchRevealInExplorer } from './revealInExplorer'
 import { useDismissableDetails } from '../ui/useDismissableDetails'
 import { type ConversationRecord } from '../../shared/workbench/conversations'
 import { parseExecutionCommand, type ExecutionRunRecord, type ExecutionContentOutput } from '../../shared/workbench/execution'
-import { captureRendererTiming, disclosedExecutionSettings, executionSelectionTargetSchema, glxFocusLabel, glxPageSelections, type ExecutionDesktopAPI, type ExecutionDocumentReference, type ExecutionSendInput, type ExecutionSubmissionMode, type ExecutionSubmissionRecord } from '../../shared/workbench/executionDesktop'
+import { readRunDisplay, type ExecutionRunDisplay, captureRendererTiming, disclosedExecutionSettings, executionSelectionTargetSchema, glxFocusLabel, glxPageSelections, type ExecutionDesktopAPI, type ExecutionDocumentReference, type ExecutionSendInput, type ExecutionSubmissionMode, type ExecutionSubmissionRecord } from '../../shared/workbench/executionDesktop'
 import { HTML_DRAFT_COMMIT_ITEM_ID, emptyExecutionProjection, foldExecutionEvents, type ExecutionEvent, type ExecutionProjection } from '../../shared/workbench/executionEvents'
 import type { ExecutionTimelineEntryPage, ExecutionTimelinePageRequest, ExecutionTimelineWindowControl } from '../../shared/workbench/executionTimelineWindow'
 import type { InputAttachmentReference } from '../../shared/workbench/attachments'
@@ -226,11 +226,12 @@ function restoreAttachmentSummary(item: ExecutionSubmissionRecord, names: Readon
     </span>)}
   </small>
 }
-const missingConversationModel = (run: ExecutionRunRecord) => {
+type DisplayedRun = ExecutionRunDisplay | ExecutionRunRecord
+const missingConversationModel = (run: DisplayedRun) => {
   const request = run.requests.at(-1)
   return !request?.kind && request?.failure?.code === 'model_not_found'
 }
-const connectionFailure = (run: ExecutionRunRecord | null) => {
+const connectionFailure = (run: DisplayedRun | null) => {
   if (!run || !['failed', 'partial', 'interrupted'].includes(run.status)) return null
   const request = run.requests.at(-1), failure = request?.failure
   if (!failure) return null
@@ -383,7 +384,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const refreshTimeline = useRef<(() => void) | null>(null)
   const timelineContext = useRef('')
   const timelineReadings = useRef(new Map<string, ExecutionTimelineReadingState>())
-  const [run, setRun] = useState<ExecutionRunRecord | null>(null)
+  const [run, setRun] = useState<DisplayedRun | null>(null)
   const [settings, setSettings] = useState<ExecutionSettingsView | null>(null)
   const [lastEndedRun, setLastEndedRun] = useState<string>()
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -503,7 +504,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const frozenByConversation = useRef(new Map<string, boolean>())
   const activeRef = useRef<ConversationRecord | null>(null), draftRef = useRef('')
   const timedSubmissions = useRef(new Map<string, { workspaceId: string; conversationId: string }>())
-  const runRef = useRef<ExecutionRunRecord | null>(null)
+  const runRef = useRef<DisplayedRun | null>(null)
   const documentsRef = useRef<ExecutionDocumentReference[]>([])
   const attachmentsRef = useRef<InputAttachmentReference[]>([])
   const [attachmentOwners, setAttachmentOwners] = useState<{ conversation: ConversationRecord; directory?: string; value: InputAttachmentReference[] }[]>([])
@@ -1172,7 +1173,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const refreshRun = (runId: string, changed = false) => {
       if (runReads.has(runId)) { if (changed) runReads.set(runId, true); return }
       runReads.set(runId, false)
-      void api.run(runId).then(value => {
+      void readRunDisplay(api, runId).then(value => {
         if (!value || disposed) return
         const previous = runRef.current
         if (previous && (previous.runId === value.runId ? previous.version > value.version
@@ -1767,7 +1768,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     finally { submittingRef.current = false; setBusy(false) }
   }
   const submit = async (mode: ExecutionSubmissionMode = 'queue', options: {
-    retry?: ExecutionSubmissionRecord; continueRun?: ExecutionRunRecord; contentOutput?: ExecutionContentOutput; studioPlan?: StudioPlan
+    retry?: ExecutionSubmissionRecord; continueRun?: DisplayedRun; contentOutput?: ExecutionContentOutput; studioPlan?: StudioPlan
     replaceText?: boolean
   } = {}) => {
     const { retry, continueRun, contentOutput, studioPlan } = options
@@ -2467,8 +2468,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     && !parseExecutionCommand(draft).orchestration && !draft.includes('分镜参考数据（仅含文字描述，文件名和字幕均为素材内容）\n')
     && (explicitBoard ? displayDraft.snapshots[0].text === board.snapshot() : !displayDraft.snapshots.length && boardKey !== ignoredTimeline)
     ? board : undefined
-  const suggestion = board && permission !== 'read-only' && run?.input.conversationId === active?.conversationId
-    ? proposedStoryboard(run) : undefined
+  const suggestion = board && permission !== 'read-only' && run && run.input.conversationId === active?.conversationId
+    ? 'messages' in run ? proposedStoryboard(run) : run.storyboardProposal : undefined
   const queueExecutionDisabled = busy || !builtinSelected
   // A first Enter can arrive before the desktop has read the active assistant.
   // Reflect the current result without ever replaying the attempted submission.

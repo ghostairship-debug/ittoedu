@@ -277,6 +277,7 @@ const desktopAPI = Object.freeze<DesktopAPI>({
     pauseQueue: input => invoke(IPC_CHANNELS.execution, { type: 'pause-queue', ...input }),
     resumeQueue: input => invoke(IPC_CHANNELS.execution, { type: 'resume-queue', ...input }),
     run: runId => invoke(IPC_CHANNELS.execution, { type: 'run', runId }),
+    runDisplay: runId => invoke(IPC_CHANNELS.execution, { type: 'run', runId, display: true }),
     delegationChild: input => invoke(IPC_CHANNELS.execution, { type: 'delegation-child', ...input }),
     delegationArtifact: input => invoke(IPC_CHANNELS.execution, { type: 'delegation-artifact', ...input }),
     delegationStop: input => invoke(IPC_CHANNELS.execution, { type: 'delegation-stop', ...input }),

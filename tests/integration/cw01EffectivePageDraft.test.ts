@@ -185,6 +185,7 @@ it('R2 B04 withholds a passing write receipt when a hand edit arrives before del
   const active = { record, pageDrafts: new EffectivePageDraftStore(), pageWaits: [], tools: [{ name: 'view.observe' }] }
   let dirty = false
   const engine = Object.assign(Object.create(ExecutionEngine.prototype), {
+    options: {},
     now: () => 25, executeHost: async () => preview, currentPage: async () => ({ ...original, dirty }),
     settlementRecord: async () => record, event: async () => {},
   })

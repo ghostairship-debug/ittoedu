@@ -37,29 +37,50 @@ export function projectCompiledHtmlPreviewAssets(source: string,
   const assets = new Map(projection.assets)
   const urls = new Map<string, string>()
   const edits: { start: number; end: number; url: string }[] = []
-  for (const tag of scanHtmlSource(projection.source).tokens) {
-    if (tag.kind !== 'start-tag' || tag.name !== 'script') continue
-    const type = tag.attributes?.find(a => a.name === 'type')?.decodedValue?.trim()
-    if (type && !/^(?:module|(?:text|application)\/(?:java|ecma)script)$/i.test(type)) continue
-    const src = tag.attributes?.find(a => a.name === 'src')
-    const ref = src?.decodedValue?.trim()
-    if (!src?.valueSpan || !ref || ref.search(scriptUrl) !== 0) continue
+  function projectScript(ref: string) {
+    if (ref.search(scriptUrl) !== 0) return
     let url = urls.get(ref)
     if (!url) {
       const comma = ref.indexOf(',')
-      if (comma < 0) continue
+      if (comma < 0) return
       let bytes: Uint8Array
       try {
         const payload = decodeURIComponent(ref.slice(comma + 1).split('#', 1)[0]!)
         bytes = /;base64$/i.test(ref.slice(0, comma)) ? Buffer.from(atob(payload), 'binary') : Buffer.from(payload)
-      } catch { continue }
-      let id = 'script-' + src.valueSpan.start
+      } catch { return }
+      let id = 'script-' + urls.size
       while (assets.has(id)) id += '-'
       assets.set(id, { contentType: 'text/javascript; charset=utf-8', bytes })
       url = assetUrl(id)
       urls.set(ref, url)
     }
-    edits.push({ ...src.valueSpan, url })
+    return url
+  }
+  const { tokens } = scanHtmlSource(projection.source)
+  for (const [index, tag] of tokens.entries()) {
+    if (tag.kind !== 'start-tag' || tag.name !== 'script') continue
+    const type = tag.attributes?.find(a => a.name === 'type')?.decodedValue?.trim().toLowerCase()
+    const src = tag.attributes?.find(a => a.name === 'src')
+    // Offline ES modules retain their import names, including cycles and
+    // shared modules. Project the map's script addresses just like src.
+    if (type === 'importmap' && !src) {
+      const body = tokens[index + 1]
+      if (body?.kind !== 'raw-text' || body.rawKind !== 'script') continue
+      let map
+      try { map = JSON.parse(projection.source.slice(body.span.start, body.span.end)) } catch { continue }
+      if (!map?.imports || typeof map.imports !== 'object' || Array.isArray(map.imports)) continue
+      let changed = false
+      for (const [name, ref] of Object.entries(map.imports)) {
+        const url = typeof ref === 'string' && projectScript(ref)
+        if (url) { map.imports[name] = url; changed = true }
+      }
+      if (changed) edits.push({ ...body.span, url: JSON.stringify(map).replaceAll('<', '\\u003c') })
+      continue
+    }
+    if (type && !/^(?:module|(?:text|application)\/(?:java|ecma)script)$/.test(type)) continue
+    const ref = src?.decodedValue?.trim()
+    const url = ref && projectScript(ref)
+    if (src?.valueSpan && url) edits.push({ ...src.valueSpan, url })
   }
   let body = projection.source
   for (const { start, end, url } of edits.reverse()) body = body.slice(0, start) + url + body.slice(end)

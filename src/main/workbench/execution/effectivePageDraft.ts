@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { imageDirectoryEntries } from '../../../core/htmlImport/resourceMedia'
 import type { ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
 import { committedFact, persistedFilePath, saveFact } from '../../../core/tools/modelToolResult'
 import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
@@ -128,26 +129,98 @@ function changedFile(tool: ExecutionToolRecord, currentPath?: (documentId: strin
   return persistedFilePath(tool)
 }
 
+/** Intersect the live import closure with actual writes. A late asset can
+ * complete the same directory reference as an offline export without
+ * enumerating that directory or opening arbitrary workspace files. */
+export async function referencedPageFiles(html: string, base: string,
+  read: (file: string) => Promise<string | undefined> | undefined, candidates: Iterable<string>, firstOnly = false,
+  siblingFiles?: ReadonlyMap<string, Uint8Array>) {
+  const available = new Map(Array.from(candidates, file => [normalizeWorkspacePath(file), file] as const))
+  const linked = new Set<string>()
+  const link = (key: string) => {
+    const file = available.get(key)
+    if (file) linked.add(file)
+  }
+  const closure = await captureHtmlClosure({ html, portableData: true, siblingFiles,
+    extractResources: async input => {
+      const result = await analyzeHtmlResources(input)
+      for (const name of result.localReferences) link(normalizeWorkspacePath(path.resolve(base, name)))
+      for (const { code, reference } of result.diagnostics) {
+        if (code !== 'missing-relative-directory' || !reference) continue
+        const directory = normalizeWorkspacePath(path.resolve(base, reference))
+        for (const image of imageDirectoryEntries(available.keys(), directory, reference)) link(image.path)
+      }
+      return result
+    },
+    readRelative: async name => {
+      if ((firstOnly && linked.size || linked.size === available.size)
+        || !/\.(?:css|[cm]?[jt]s|[jt]sx|html?)$/i.test(name)) return
+      const file = path.resolve(base, name)
+      if (!isInsideRoot(base, file)) return
+      const source = await read(file)
+      return source === undefined ? undefined : new TextEncoder().encode(source)
+    } })
+  return { linked, complete: !closure.diagnostics.some(d => d.level !== 'info') }
+}
+
 /** Select a preview, never a delivery target. Follow the same local references
  * as preview/export, including links introduced by an open, unsaved script.
  * Missing files remain observable; they don't gate a usable first draft. */
 export async function assembledPage(record: ExecutionRunRecord, drafts: EffectivePageDraftStore, batch: ExecutionToolRecord[],
-  readSource?: (file: string) => Promise<string | undefined>, currentPath?: (documentId: string) => string | undefined) {
+  readSource?: (file: string) => Promise<string | undefined>,
+  currentPath?: (documentId: string, expected?: { epoch: string; bindingVersion: number }) => string | undefined) {
   const root = record.input.workspaceRoot
   if (!root) return
   const key = (file: string) => normalizeWorkspacePath(path.resolve(root, file))
-  const changed = new Set(batch.flatMap(tool => {
+  const changed = new Map<string, number>()
+  const observed = new Map<string, number>()
+  for (const [index, tool] of batch.entries()) {
     const file = changedFile(tool, currentPath)
-    return file ? [key(file)] : []
-  }))
+    if (file) changed.set(key(file), index)
+    // Saving a just-observed edit changes its persistence, not its content.
+    // Keep the write for other pages that may depend on this one.
+    if (file && tool.call.name === 'file.save') {
+      const saved = saveFact(tool.call.name, tool.result)
+      const prior = record.tools[record.tools.indexOf(tool) - 1]
+      if (saved && prior?.call.name === 'view.observe' && prior.state === 'returned' && !prior.observationFailure) {
+        const frame = readPageFrame(prior.result)
+        const target = frame?.path ?? (prior.call.input as { path?: string })?.path
+        const id = frame?.identity
+        if (target && key(target) === key(file) && id && id.documentId === saved.documentId && id.epoch === saved.epoch
+          && id.revision === saved.savedRevision && !saved.dirty && frame?.readyState === 'complete'
+          && !frame.errors?.some(e => e.level !== 'warning') && !failedImages(frame).length)
+          observed.set(key(file), index)
+      }
+    }
+    // Only later changes to that same page or its dependencies invalidate
+    // the author's view. An unrelated write must not reset the running page.
+    if (tool.call.name.startsWith('view.') && tool.state === 'returned' && tool.result?.kind === 'read') {
+      const frame = readPageFrame(tool.result)
+      const target = frame?.path ?? (frame?.identity && currentPath?.(frame.identity.documentId))
+        ?? (tool.call.input as { path?: string })?.path
+      if (target) observed.set(key(target), index)
+    }
+  }
   if (!changed.size) return
-  const entries = new Map<string, EffectivePageDraft>()
+  const entries = new Map<string, { path: string; source?: string; status?: EffectivePageDraft['status'] }>()
   for (const tool of record.tools) {
     const draft = drafts.get(tool.callId)
-    if (!draft || !isInsideRoot(root, draft.path)) continue
-    const file = key(draft.path)
-    if (entries.has(file) || tool.call.name === 'file.write'
-      && (tool.call.input as { mode?: string })?.mode === 'create') entries.set(file, draft)
+    if (draft && isInsideRoot(root, draft.path)) {
+      const file = key(draft.path)
+      if (entries.has(file) || tool.call.name === 'file.write'
+        && (tool.call.input as { mode?: string })?.mode === 'create') entries.set(file, draft)
+      continue
+    }
+    // Existing projects have no create receipt. Reuse only an actual author
+    // preview whose document is still at that binding, never an open tab alone.
+    if (tool.origin || tool.state !== 'returned' || !tool.call.name.startsWith('view.')) continue
+    const frame = readPageFrame(tool.result)
+    if (frame?.source !== 'isolated-html-preview' && frame?.source !== 'live-html-preview') continue
+    const id = frame.identity
+    const target = id && currentPath?.(id.documentId, id)
+    const requested = frame.path ?? (tool.call.input as { path?: string })?.path
+    if (!target || !isInsideRoot(root, target) || requested && key(requested) !== key(target)) continue
+    if (!entries.has(key(target))) entries.set(key(target), { path: target })
   }
   const sources = new Map<string, Promise<string | undefined>>()
   const current = (file: string) => {
@@ -159,28 +232,14 @@ export async function assembledPage(record: ExecutionRunRecord, drafts: Effectiv
   let affected: string | undefined
   for (const [file, draft] of entries) {
     if (draft.status === 'stale') continue
-    if (!changed.has(file)) {
+    const since = observed.get(file) ?? -1
+    if ((changed.get(file) ?? -1) <= since) {
       const base = path.dirname(draft.path)
-      if (![...changed].some(name => isInsideRoot(base, name))) continue
+      const candidates = [...changed].flatMap(([name, index]) => index > since && isInsideRoot(base, name) ? [name] : [])
+      if (!candidates.length) continue
       const html = readSource ? await current(draft.path) : draft.source
       if (html === undefined) continue
-      // Once a direct reference matches, don't read other scripts or styles
-      // just to discover another path to the same page.
-      let linked = false
-      await captureHtmlClosure({ html, portableData: true,
-        extractResources: async input => {
-          const result = await analyzeHtmlResources(input)
-          linked = result.localReferences.some(name => changed.has(key(path.resolve(base, name))))
-          return result
-        },
-        readRelative: async name => {
-          if (linked || !readSource || !/\.(?:css|[cm]?js|html?)$/i.test(name)) return
-          const target = path.resolve(base, name)
-          if (!isInsideRoot(root, target)) return
-          const text = await current(target)
-          return text === undefined ? undefined : new TextEncoder().encode(text)
-        } })
-      if (!linked) continue
+      if (!(await referencedPageFiles(html, base, current, candidates, true)).linked.size) continue
     }
     if (affected) return
     affected = draft.path

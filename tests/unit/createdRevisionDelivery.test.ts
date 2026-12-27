@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import type { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
+import { ordinaryTools, withPageDelivery } from '../../src/core/tools/ordinaryTools'
+import { creationDestination } from '../../src/main/workbench/execution/creationEntry'
 import { sourceResourceDigest } from '../../src/main/workbench/documentSourceResources'
-import { createdPageMembers, createdPageWrites, revisionReceipts, revisionRequest, type RevisionTarget } from '../../src/main/workbench/execution/revisionDelivery'
+import { createdPageMembers, createdPageWrites, prepareRevisionDelivery, revisionReceipts, revisionRequest, type RevisionTarget } from '../../src/main/workbench/execution/revisionDelivery'
 import { sourceDocumentVersion, type DocumentSnapshot } from '../../src/shared/workbench/document'
 import type { ExecutionToolRecord } from '../../src/shared/workbench/execution'
 
@@ -17,6 +19,20 @@ const digest = (source: string) => sourceResourceDigest(Buffer.from(source))
 const disk = (source: string) => 'sha256:' + digest(source)
 const html = '<script src="app.js"></script>'
 const js = 'fetch("./data.json")'
+
+it('binds offline delivery only to an authorized explicit creation request', () => {
+  const write = ordinaryTools.find(tool => tool.name === 'file.write')!
+  const plain = withPageDelivery(write)
+  const allowed = withPageDelivery(write, true)
+  const input = { mode: 'create', path: 'index.html', content: html, destination: 'reader.html' }
+  const root = path.resolve('workspace')
+  expect(plain.inputSchema.properties).not.toHaveProperty('destination')
+  expect(() => creationDestination(input, plain, root)).toThrow('导出权限')
+  expect(creationDestination(input, allowed, root)).toBe('reader.html')
+  expect(() => creationDestination({ ...input, mode: 'replace' }, allowed, root)).toThrow()
+  expect(() => creationDestination({ ...input, original: true }, allowed, root)).toThrow()
+  expect(() => creationDestination({ ...input, destination: 'sub/../index.html' }, allowed, root)).toThrow()
+})
 
 async function fixture() {
   const root = await mkdtemp(path.join(tmpdir(), 'created-delivery-'))
@@ -76,7 +92,7 @@ async function fixture() {
   const plan = (...calls: ExecutionToolRecord[]) => revisionReceipts(target, undefined, calls, registry, history)
   const read = async (name: string) => documents.has(name) ? sourceDocumentVersion(documents.get(name)!)
     : texts.has(name) ? disk(texts.get(name)!) : undefined
-  return { root, target, create, patch, open, file, bind, plan, receipt, read, page, texts, changes, history }
+  return { root, target, create, patch, open, file, bind, plan, receipt, read, page, texts, changes, history, registry }
 }
 
 it('admits only newly written members reached through the actual page and its script', async () => {
@@ -86,6 +102,24 @@ it('admits only newly written members reached through the actual page and its sc
   await bind()
   expect(target.createdMembers).toEqual(new Map([[file('app.js'), disk(js)], [file('data.json'), disk('[12]')]]))
 })
+
+it.each(['entry', 'script-first', 'later-script', 'unrelated', 'binding-changed', 'disk-changed'] as const)(
+  'uses only a clean entry create receipt for a requested reader export (%s)', async mode => {
+    const { root, target, registry, history, texts, read, create } = await fixture()
+    const [entry, script] = history
+    if (mode === 'script-first') history.reverse()
+    if (mode === 'unrelated') await create('notes.js', 'document.title="旁注"')
+    const request = mode === 'unrelated' ? history.at(-1)! : mode === 'script-first' || mode === 'later-script' ? script! : entry!
+    request.revisionDelivery = { path: target.path, documentId: target.documentId, destination: 'reader.html' }
+    if (mode === 'binding-changed' && target.basis.binding.kind === 'file') target.basis.binding.version = 'changed'
+    target.createdMembers = createdPageWrites(target, history)
+    const result = await prepareRevisionDelivery(target, undefined, mode === 'later-script' ? [request] : history, registry,
+      history, root, async filename => texts.get(filename))
+    if (mode === 'unrelated' || mode === 'binding-changed') return expect(result).toBeUndefined()
+    expect(result).toMatchObject({ entryCreated: true, opened: [] })
+    if (mode === 'disk-changed') await writeFile(target.path, '手改正文')
+    expect(await result!.membersCurrent(read, () => read(target.path))).toBe(mode !== 'disk-changed')
+  })
 
 it.each([true, false])('checks links after the batch that may attach a sibling (attached=%s)', async attached => {
   const { root, target, create, bind, history, file, patch, page, receipt, plan } = await fixture()
@@ -100,6 +134,37 @@ it.each([true, false])('checks links after the batch that may attach a sibling (
   await bind()
   expect(!!plan(entry, script)).toBe(attached)
 })
+
+it('scopes a mixed delivery to the actual requesting patch and linked open members', async () => {
+  const { create, open, patch, page, target, bind, plan } = await fixture()
+  await create('notes.txt', '独立说明')
+  const script = open('app.js'), note = open('notes.txt')
+  const first = patch(page), second = patch(script), extra = patch(note)
+  await bind()
+  first.revisionDelivery = { documentId: target.documentId, path: target.path }
+  expect(plan(first, second, extra)?.opened).toEqual([{ documentId: script.documentId, epoch: script.epoch, revision: 1 }])
+  expect(first.revisionDelivery.members).toEqual([script.documentId])
+  // The note cannot request delivery of an unrelated page.
+  extra.revisionDelivery = first.revisionDelivery
+  delete first.revisionDelivery
+  expect(plan(first, second, extra)).toBeUndefined()
+})
+
+it.each(['independent', 'unknown', 'unscoped', 'destination', 'missing-before', 'missing-after'] as const)(
+  'only separates a refused create when the scopes are known (%s)', async mode => {
+    const { root, target, patch, page, receipt, history, file, texts, registry } = await fixture()
+    if (mode !== 'missing-before') target.basis.model.source = '<h1>标题</h1>'
+    if (mode !== 'missing-after') page.model.source = '<h1>改题</h1>'
+    const edit = patch(page)
+    edit.revisionDelivery = { documentId: page.documentId, path: target.path, destination: 'reader.html' }
+    const name = mode === 'destination' ? 'reader.html' : 'extra.js'
+    const denied = receipt('file.write', { path: name, mode: 'create' }, {})
+    if (mode !== 'unscoped') denied.effectPaths = [file(name)]
+    denied.result = { kind: 'error', code: mode === 'unknown' ? 'tool-outcome-unknown' : 'user-denied', message: '未创建' }
+    const result = await prepareRevisionDelivery(target, undefined, [edit, denied], registry, history, root,
+      async name => texts.get(name))
+    expect(!!result).toBe(mode === 'independent')
+  })
 
 it.each(['external', 'human', 'wrong script'])('checks the entry refresh before the first author patch (%s)', async mode => {
   const { target, bind, page, patch, changes, plan } = await fixture()
@@ -132,6 +197,38 @@ it('allows a later script to arrive and advance from its own disk receipt, witho
   texts.set(file('app.js'), 'unexpected')
   expect(await delivery.membersCurrent(read)).toBe(false)
 })
+
+it.each(['opened', 'disk', 'changed', 'other-bytes', 'unbound', 'replaced'] as const)(
+  'accepts only the supplied original pulled in by a late script (%s)', async mode => {
+    const { target, history, root, registry, page, open, texts, file, read, changes } = await fixture()
+    const data = file('data.json'), rows = '[11,7]'
+    await writeFile(data, rows)
+    texts.set(data, rows)
+    const original = mode === 'disk' ? undefined : open('data.json')
+    const version = original ? sourceDocumentVersion(original) : disk(rows)
+    const sources = new Map([[data, { version, sampled: false }]])
+    if (mode === 'unbound') sources.clear()
+    if (mode === 'changed') original!.revision++
+    if (mode === 'replaced') target.basis.model.resources.assets['data.json'] = Buffer.from('[99]')
+    const script = history.at(-1)!
+    script.revisionDelivery = { documentId: target.documentId, path: target.path, destination: 'reader.html' }
+    target.createdMembers = createdPageWrites(target, history)
+    const delivery = await prepareRevisionDelivery(target, undefined, [script], registry, history, root,
+      async name => texts.get(name), sources)
+    expect(delivery?.opened).toEqual([])
+    page.model.resources.assets['app.js'] = Buffer.from(js)
+    page.model.resources.assets['data.json'] = Buffer.from(mode === 'other-bytes' ? '[42]' : rows)
+    page.revision++
+    changes.push({ actor: 'external', before: target.basis.model, after: page.model, result: { revision: 1 } })
+    const accepted = mode === 'opened' || mode === 'disk'
+    expect(await delivery!.membersCurrent(read, () => read(target.path))).toBe(accepted)
+    if (!accepted) return
+    expect(delivery?.entry.revision).toBe(1)
+    expect(await delivery!.membersCurrent(read)).toBe(true)
+    if (original) original.revision++
+    else texts.set(data, '[42]')
+    expect(await delivery!.membersCurrent(read)).toBe(false)
+  })
 
 it('does not treat opening an unchanged member as a new version or a save grant', async () => {
   const { open, bind, plan, patch, page, read } = await fixture()

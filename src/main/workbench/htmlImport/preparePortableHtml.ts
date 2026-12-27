@@ -49,7 +49,7 @@ export async function preparePortableHtml(group: ArtifactGroupInput | OfflineDoc
       return bytes && hasMaterialFilePlaceholder(name, bytes, globals)
     }) || [closure.modules, ...Object.values(closure.moduleOverrides ?? {})].some(files =>
       files && Object.entries(files).some(([name, code]) =>
-        hasMaterialPlaceholder(code, /\.css$/i.test(name) ? 'css' : 'module', globals))))
+        !/\.(?:csv|json)$/i.test(name) && hasMaterialPlaceholder(code, /\.css$/i.test(name) ? 'css' : 'module', globals))))
     throw unavailable('图片占位符尚未装配。')
   const missing = closure.diagnostics.filter(issue => ['missing-relative-resource', 'missing-relative-directory',
     'unmanaged-relative-resource', 'unsupported-css-import', 'recursive-html-document', 'unresolved-project-resource',
@@ -119,7 +119,7 @@ export async function preparePortableHtml(group: ArtifactGroupInput | OfflineDoc
     page += embed(htmlSource.slice(cursor))
   }
   const embedModules = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).map(([key, code]) =>
-    [key, /\.css$/i.test(key) ? embed(code) : embedScript(code)]))
+    [key, /\.css$/i.test(key) ? embed(code) : /\.(?:csv|json)$/i.test(key) ? code : embedScript(code)]))
   const overrides = closure.moduleOverrides && Object.fromEntries(Object.entries(closure.moduleOverrides)
     .map(([documentPath, files]) => [documentPath, embedModules(files)]))
   return finish(await portablePrograms(page, closure.modules && embedModules(closure.modules),

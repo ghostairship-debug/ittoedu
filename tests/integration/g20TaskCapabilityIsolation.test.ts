@@ -201,7 +201,7 @@ it.each([undefined, 'general'] as const)('keeps the ordinary wire definition unc
   expect(run.tools[2]!.result).toMatchObject({ kind: 'read', data: { sourceId: 'research-and-report', path: 'SKILL.md' } })
   const initial = requests[0], serialized = serializeModelRequest(initial)
   const available = ['file.list', 'file.read', 'file.grep', 'file.write', 'file.patch', 'compute.run', 'local.run', 'ask_user']
-  const connected = connectedOrdinaryTools({ web: true }).filter(tool => available.includes(tool.name)).map(withPageDelivery)
+  const connected = connectedOrdinaryTools({ web: true }).filter(tool => available.includes(tool.name)).map(tool => withPageDelivery(tool))
   for (const request of requests) expect(request.tools).toEqual(connected)
   expect(JSON.stringify(initial.tools)).not.toContain('orchestrate-courseware')
   for (const hidden of ['build-courseware-project', 'workbench-usage', 'office-content', 'project.apply',

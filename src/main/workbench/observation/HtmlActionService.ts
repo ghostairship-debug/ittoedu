@@ -588,7 +588,7 @@ export class HtmlActionService {
     const matched = () => hasExpectedState(expect, sample.state.elements, sample.runtime)
     const pause = (ms: number) => deadline.wait('action-settle', () => delay(ms, undefined, { signal: deadline.signal }))
     // Do not wait for a whole page to become idle. Recheck only the requested
-    // outcome; the check owner still judges causality against the original state.
+    // reading; the check owner compares it with the original state.
     for (const interval of [60, 100, 160, 240, 340]) {
       if (matched()) break
       const remaining = until - performance.now()

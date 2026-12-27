@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { z } from 'zod'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { slicePageFault, type PageFaultSlice } from './pageFaultSlicer'
@@ -6,6 +7,7 @@ import { parseOrdinaryInput } from '../../../core/tools/ordinaryInput'
 import { previewIssueFacts, savedFilePath, viewCheckModelResult } from '../../../core/tools/modelToolResult'
 import type { ModelChatMessage, ModelJsonObject, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import type { ExecutionToolRecord } from '../../../shared/workbench/execution'
+import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import type { ModelToolCall, ToolResult } from '../../../shared/workbench/tools'
 import { assemblePageAssets, assetFacts, dropPageAssets, pageAssetsCurrent, pageAssetSlotSchema, type PageAssetOptions, type PageAssetState } from './pageAssetAssembly'
 import { htmlEditReceipt, type HtmlPagePatch } from './htmlEditEvidence'
@@ -21,6 +23,24 @@ export const generalEntry: ModelToolDefinition = {
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
 }
 
+const pagePath = z.string().regex(/\.html?$/i)
+const original = z.object({ path: pagePath }).strict()
+/** Only the explicit, path-only submission binds the next response as source. */
+export function pageOriginalPath(input: unknown, workspaceRoot?: string) {
+  const target = original.safeParse(input)
+  if (!target.success || !workspaceRoot) return
+  const file = target.data.path
+  if (!path.isAbsolute(file) && isInsideRoot(workspaceRoot, path.resolve(workspaceRoot, file))) return file
+}
+
+const pageDescription = '新建独立 HTML。直接交完整源码 content，默认 index.html。或单独只给相对路径 path，下一轮无工具直交网页原文。软件自动保存和试运行。'
+const pageBody = { finish, path: { type: 'string' }, content: { type: 'string' } }
+export const directPageEntry: ModelToolDefinition = {
+  name: pageCreation,
+  description: pageDescription + continueHint,
+  inputSchema: { type: 'object', properties: pageBody, additionalProperties: false },
+}
+
 export function pageEntry(_check: ModelToolDefinition, images: boolean): ModelToolDefinition[] {
   const text = { type: 'string' }
   const steps = pageCheckSteps
@@ -31,11 +51,11 @@ export function pageEntry(_check: ModelToolDefinition, images: boolean): ModelTo
       ...(images && { prompt: text, referenceSlots: { type: 'array', items: text } }) },
     required: ['id', 'role'], additionalProperties: false } }
   return [{ name: pageCreation,
-    description: '新建独立 HTML 作品，提供完整源码 content，默认 index.html。可选 steps 试操作，expect.text 匹配新出现的完整可见文字。'
+    description: pageDescription + '可随 content 提供 steps 试操作，expect.text 匹配新出现的完整可见文字。'
       + (images ? '多图用 assets。单图可填 illustration 描述，在网页图片地址用 cw-result:artwork，软件生图并内嵌。' : '')
-      + '软件自动保存、试运行并交付。' + continueHint,
-    inputSchema: { type: 'object', properties: { finish, path: text, ...(images && { illustration: text }), assets, content: text, steps },
-      required: ['content'], additionalProperties: false } }, generalEntry]
+      + continueHint,
+    inputSchema: { type: 'object', properties: { ...pageBody, ...(images && { illustration: text }), assets, steps },
+      additionalProperties: false } }, generalEntry]
 }
 
 export function pageFollowupTools(tools: readonly ModelToolDefinition[]): ModelToolDefinition[] {
@@ -47,7 +67,7 @@ export function pageFollowupTools(tools: readonly ModelToolDefinition[]): ModelT
   }), generalEntry]
 }
 
-export const pageSubmission = z.object({ path: z.string().regex(/\.html?$/i).default('index.html'),
+export const pageSubmission = z.object({ path: pagePath.default('index.html'),
   content: z.string().min(1), illustration: z.string().trim().optional(), assets: z.array(pageAssetSlotSchema).optional(),
   steps: z.unknown().optional() })
 
@@ -195,6 +215,7 @@ export async function createAndReviewPage<T extends ReviewTool>(
   let saved = 'saved' in options ? options.saved : undefined
   const requested = draft?.steps ?? saved?.steps
   const steps = Array.isArray(requested) && !requested.length ? undefined : requested
+  const initialPreview = !!draft && !steps && !draft.illustration && !draft.assets?.length
   let source = draft?.content ?? ('source' in options ? options.source : undefined)
   const facts: Record<string, unknown> = {}
   const frames: T[] = []
@@ -234,6 +255,7 @@ export async function createAndReviewPage<T extends ReviewTool>(
   }
   const { runHtmlCreationGraph } = await import('./htmlCreationGraph.js')
   await runHtmlCreationGraph({
+    initialPreview,
     artwork: draft && (draft.illustration || draft.assets?.length) && 'canGenerate' in options ? async () => {
       const assembled = await assemblePageAssets({ ...assetOptions, content: draft.content, slots: draft.assets ?? [],
         illustration: draft.illustration, canGenerate: options.canGenerate, signal, runTool: (id, call) => run('art', call, id) })
@@ -264,7 +286,8 @@ export async function createAndReviewPage<T extends ReviewTool>(
     observe: async size => {
       const viewport = size === 'desktop' ? { width: 1280, height: 800 } : { width: 390, height: 844 }
       if (effective?.status === 'stale') return false
-      const frame = await run(size, { name: 'view.observe', input: { path: saved!.path, viewport, detail: 'low' } })
+      const frame = await run(size, { name: 'view.observe',
+        input: { path: saved!.path, viewport, detail: initialPreview ? 'state' : 'low' } })
       const result = frame.result
       observations.push(result)
       if (result?.kind !== 'read') { facts[size] = result; return false }
@@ -300,7 +323,7 @@ export async function createAndReviewPage<T extends ReviewTool>(
     } : undefined,
   }, signal)
   await refresh(true)
-  const inspection = saved && effective ? inspectPage(saved, effective, observations, checked, 2) : undefined
+  const inspection = saved && effective ? inspectPage(saved, effective, observations, checked, initialPreview ? 1 : 2) : undefined
   const effectiveDraft = inspection?.effectiveDraft
   if (assets && draft && !saved && assets.some(slot => slot.applied) && !await pageAssetsCurrent(assetOptions, signal)) {
     assets = dropPageAssets(assets)

@@ -1,16 +1,17 @@
 import path from 'node:path'
 import type { DocumentRegistry } from '../../../core/documents/DocumentRegistry'
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
-import { committedFact, savedFilePath } from '../../../core/tools/modelToolResult'
+import { committedFact, savedFilePath, serviceToolOutcome, toolFailed } from '../../../core/tools/modelToolResult'
 import { sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ExecutionToolRecord } from '../../../shared/workbench/execution'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
+import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import type { SaveReceipt } from '../../../shared/workbench/toolPorts'
 import { readDocumentFileVersion } from '../documentJournal'
 import { sourceResourceDigest, sourceResourceFiles, sourceResourcesCurrent } from '../documentSourceResources'
-import { analyzeHtmlResources } from '../htmlImport/htmlResourceAnalysis'
-import { captureHtmlClosure } from '../htmlImport/readHtmlClosure'
+import { referencedPageFiles } from './effectivePageDraft'
+import type { SourcePreview } from './sourceContext'
 
 type Version = NonNullable<ExecutionToolRecord['hostExpectedDocument']>
 export type RevisionTarget = Version & {
@@ -39,34 +40,57 @@ export function createdPageWrites(target: RevisionTarget, history: readonly Exec
 /** Resolve actual links after edits, without using the observed versions as
  * edit or save authority. Unrelated writes never enter the delivery. */
 export async function createdPageMembers(target: RevisionTarget, history: readonly ExecutionToolRecord[],
-  registry: DocumentRegistry, read: (file: string) => Promise<string | undefined> | undefined) {
+  registry: DocumentRegistry, read: (file: string) => Promise<string | undefined> | undefined, refused: string[] = []) {
+  if (!target.html) return new Map<string, string>()
   const written = createdPageWrites(target, history)
-  if (!written.size) return written
+  if (!written.size && !refused.length) return written
   const base = path.dirname(target.path)
   const entry = registry.findOpenFile(target.path)?.read()
-  if (!entry || entry.documentId !== target.documentId || entry.epoch !== target.epoch) return new Map<string, string>()
-  const { localReferences } = await captureHtmlClosure({
-    html: entry.model.source, portableData: true, extractResources: analyzeHtmlResources,
-    readRelative: async name => {
-      const file = path.resolve(base, name)
-      if (!isInsideRoot(base, file) || !/\.(?:css|[cm]?js|html?)$/i.test(name)) return
-      const source = await read(file)
-      return source === undefined ? undefined : new TextEncoder().encode(source)
-    },
-  })
-  const members = new Map<string, string>()
-  for (const name of localReferences) {
-    const file = path.resolve(base, name), version = written.get(file)
-    if (version) members.set(file, version)
+  if (!entry || entry.documentId !== target.documentId || entry.epoch !== target.epoch) return
+  const { linked, complete } = await referencedPageFiles(entry.model.source, base, read, [...written.keys(), ...refused])
+  if (refused.length) {
+    // A missing link in the edited page alone cannot prove independence.
+    // Follow the author's original snapshot with its own retained resources.
+    if (!complete || refused.some(file => linked.has(file))) return
+    const before = await referencedPageFiles(target.basis.model.source, base, () => undefined, refused, false,
+      sourceResourceFiles(target.basis.model.resources))
+    if (!before.complete || before.linked.size) return
   }
-  return members
+  for (const file of written.keys()) if (!linked.has(file)) written.delete(file)
+  return written
 }
 
-// Delivery belongs to the model's last patch, never to the text of a reply.
+export async function prepareRevisionDelivery(target: RevisionTarget, members: ReadonlyMap<string, string> | undefined,
+  calls: readonly ExecutionToolRecord[], registry: DocumentRegistry, history: readonly ExecutionToolRecord[],
+  root: string, read: (file: string) => Promise<string | undefined> | undefined, sources?: ReadonlyMap<string, SourcePreview>) {
+  const refused = new Map<ExecutionToolRecord, string>()
+  const destination = calls.find(tool => tool.revisionDelivery)?.revisionDelivery?.destination
+  if (target.html) for (const tool of calls) {
+    if (tool.revisionDelivery || tool.call.name !== 'file.write' || (tool.call.input as { mode?: string })?.mode !== 'create'
+      || tool.state !== 'returned' || tool.notInvokedReason || tool.effectPaths?.length !== 1) continue
+    const refusedCreate = tool.result?.kind === 'error'
+      ? ['file-tool-failed', 'user-denied'].includes(tool.result.code)
+      : tool.result?.kind === 'read' && (tool.result.data as { saved?: boolean })?.saved === false
+        && serviceToolOutcome(tool.call.name, tool.result)?.status === 'failed'
+    if (!refusedCreate) continue
+    const file = tool.effectPaths[0]!
+    if (!path.isAbsolute(file) || sameWorkspacePath(file, target.path)
+      || destination && sameWorkspacePath(file, path.resolve(root, destination))
+      || [...members?.keys() ?? [], ...target.savedMembers?.versions.keys() ?? []].some(key => sameWorkspacePath(file, key))) return
+    refused.set(tool, file)
+  }
+  const linked = await createdPageMembers(target, history, registry, read, [...refused.values()])
+  if (!linked) return
+  if (destination && [target.path, ...linked.keys()].some(file => sameWorkspacePath(file, path.resolve(root, destination)))) return
+  if (target.createdMembers) target.createdMembers = linked
+  return revisionReceipts(target, members, refused.size ? calls.filter(tool => !refused.has(tool)) : calls, registry, history, linked, sources)
+}
+
+// Delivery belongs to the patch that requested it, never to its position.
 // The operations themselves retain their ordinary per-file permission checks.
 export function revisionRequest(input: object, target: RevisionTarget, tools: ModelToolDefinition[],
-  root: string, members: ReadonlyMap<string, string> | undefined, lastPatch: boolean, interactive: boolean) {
-  members = target.createdMembers ?? members
+  root: string, members: ReadonlyMap<string, string> | undefined, canDeliver: boolean, interactive: boolean) {
+  members = target.createdMembers ?? target.savedMembers?.versions ?? members
   const { deliver, destination, check, ...edit } = input as {
     deliver: unknown; destination?: string; check?: unknown; path?: string; target?: string; source?: string
   }
@@ -78,10 +102,10 @@ export function revisionRequest(input: object, target: RevisionTarget, tools: Mo
     && path.relative(target.path, path.resolve(root, destination)) && !members?.has(path.resolve(root, destination))))
     throw new Error('导出需有独立网页权限、deliver:true 和独立于源码的 HTML 目标。')
   if (!deliver) return { edit }
-  if (!lastPatch || 'project' in edit || edit.source && edit.source !== 'workspace'
+  if (!canDeliver || 'project' in edit || edit.source && edit.source !== 'workspace'
     || edit.path !== undefined && path.relative(target.path, path.resolve(root, edit.path))
       && !members?.has(path.resolve(root, edit.path)))
-    throw new Error('仅在同批当前稿及其关联文件的最后一个 file.patch 上请求交付。')
+    throw new Error('仅能在可交付的当前稿或关联文件的补丁上请求交付。')
   if (!edit.target && !edit.path) edit.path = target.path
   return { edit, delivery: { check, destination } }
 }
@@ -90,7 +114,7 @@ export function revisionRequest(input: object, target: RevisionTarget, tools: Mo
 // Prove each transition from document history, including intermediate frames:
 // matching the final text alone would also admit a manual edit followed by undo.
 function onlyDependencyRefreshes(target: RevisionTarget, session: DocumentSession,
-  writes: ReadonlyMap<string, readonly string[]>, through?: number) {
+  writes: ReadonlyMap<string, readonly string[]>, supplied: (file: string, bytes: Uint8Array) => boolean, through?: number) {
   const root = path.dirname(target.path)
   // Preflight and the final entry save must both prove the complete history.
   const remaining = new Map(writes)
@@ -107,6 +131,9 @@ function onlyDependencyRefreshes(target: RevisionTarget, session: DocumentSessio
         const bytes = prior.get(name)
         if (bytes && Buffer.compare(bytes, current) === 0) continue
         const file = path.resolve(root, name), chain = remaining.get(file)
+        // A newly added script can pull in an original the author was given.
+        // It is evidence for this refresh only, never a write or save grant.
+        if (!bytes && !chain && supplied(file, current)) continue
         if (!chain || chain[0] !== (bytes ? 'sha256:' + sourceResourceDigest(bytes) : '')) return false
         const index = chain.indexOf('sha256:' + sourceResourceDigest(current), 1)
         if (index < 1) return false
@@ -123,17 +150,32 @@ function onlyDependencyRefreshes(target: RevisionTarget, session: DocumentSessio
  * members only a successful operation on the supplied document grants a save.
  * An interrupted/failed batch never dispatches a dependent delivery. */
 export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<string, string> | undefined,
-  calls: readonly ExecutionToolRecord[], registry: DocumentRegistry, history: readonly ExecutionToolRecord[]) {
+  calls: readonly ExecutionToolRecord[], registry: DocumentRegistry, history: readonly ExecutionToolRecord[],
+  linked = target.createdMembers, sources?: ReadonlyMap<string, SourcePreview>) {
   const entry = { documentId: target.documentId, epoch: target.epoch, revision: target.revision }
   const pending = new Map<string, { expected: Version; file: string; beforeDiskVersion: string }>()
   const versions = new Map(target.createdMembers ?? target.savedMembers?.versions ?? members)
   const writes = new Map<string, string[]>()
-  if (target.createdMembers?.size) {
+  const attached = new Map<string, string>()
+  function supplied(file: string, bytes: Uint8Array) {
+    const source = sources?.get(file)
+    if (!source || source.sampled) return false
+    const version = source.referenceVersion ?? source.version
+    const snapshot = registry.findOpenFile(file)?.read()
+    if (snapshot) {
+      if (sourceDocumentVersion(snapshot) !== version || snapshot.binding.kind !== 'file'
+        || !sameWorkspacePath(snapshot.binding.path, file) || !Buffer.from(snapshot.model.source).equals(bytes)) return false
+    } else if (version !== 'sha256:' + sourceResourceDigest(bytes)) return false
+    attached.set(file, version)
+    return true
+  }
+  if (linked?.size) {
     // A page may have loaded before its first script existed. An external
     // refresh can consume that exact creation, never a newly discovered file.
     const base = path.dirname(target.path)
     const held = sourceResourceFiles(target.basis.model.resources)
-    for (const [file, version] of versions) {
+    for (const [file, version] of linked) {
+      if (!versions.has(file)) versions.set(file, version)
       if (!held.has(path.relative(base, file).split(path.sep).join('/')) && version.startsWith('sha256:'))
         writes.set(file, ['', version])
     }
@@ -151,7 +193,7 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     if (versions.get(file) !== prior) {
       // Opening a just-written script replaces its disk version with a
       // document identity. A later hand edit must not become the new base.
-      const id = target.createdMembers && registry.findOpenFile(file)?.readIdentity()
+      const id = linked?.has(file) && registry.findOpenFile(file)?.readIdentity()
       if (!id || id.binding.kind !== 'file' || versions.get(file) !== 'sha256:' + id.binding.version
         || prior !== sourceDocumentVersion(id, 0)) return false
     }
@@ -172,7 +214,7 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     const id = registry.findOpenFile(file)?.readIdentity()
     if (!id || id.documentId !== edit.documentId || sourceDocumentVersion(id, edit.revision) !== version
       || id.binding.kind !== 'file' || !id.binding.version) return false
-    if (id.dirty || !target.createdMembers) pending.set(id.documentId, { file, beforeDiskVersion: id.binding.version,
+    if (id.dirty || !linked?.has(file)) pending.set(id.documentId, { file, beforeDiskVersion: id.binding.version,
       expected: { documentId: id.documentId, epoch: id.epoch, revision: edit.revision } })
     return true
   }
@@ -180,8 +222,8 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     if (edit.beforeRevision !== entry.revision) {
       // A late dependency may have refreshed the preview *before* the first
       // author patch. Verify exactly that prefix, excluding the patch itself.
-      const session = target.createdMembers && entry.revision === target.revision && registry.findOpenFile(target.path)
-      if (!session || !onlyDependencyRefreshes(target, session, writes, edit.beforeRevision)) return false
+      const session = writes.size && entry.revision === target.revision && registry.findOpenFile(target.path)
+      if (!session || !onlyDependencyRefreshes(target, session, writes, supplied, edit.beforeRevision)) return false
     }
     entry.revision = edit.revision
     return true
@@ -191,7 +233,7 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
       // A handle patch has no file path. Use only the gateway's whole-entry
       // binding, never infer a save target from a selection or another handle.
       const [scope, other] = tool.effectTargets ?? []
-      if (tool.call.name !== 'file.patch' || tool.state !== 'returned' || other || scope?.target.kind !== 'document'
+      if (tool.state !== 'returned' || other || scope?.target.kind !== 'document'
         || scope.documentId !== entry.documentId || scope.epoch !== entry.epoch) return
     }
     return committedFact(tool.call.name, tool.result)
@@ -201,17 +243,32 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
   for (let i = target.savedMembers?.historyStart ?? 0; i < history.length; i++) {
     const call = history[i]!
     if (call === calls[0]) break
-    if (call.call.name !== 'file.patch' && !(target.createdMembers && call.call.name === 'file.write')) continue
+    if (call.call.name !== 'file.patch' && call.call.name !== 'file.write') continue
     const edit = editReceipt(call)
     if (edit?.documentId === entry.documentId) editedEntry(edit)
     if (call.result?.kind !== 'read') continue
     const data = call.result.data as { path?: string; beforeVersion?: string; afterVersion?: string }
     if (data?.path && data.afterVersion && advance(data.path, data.beforeVersion, data.afterVersion)
-      && target.createdMembers && edit && !editedMember(data.path, data.afterVersion, edit)) return
+      && linked?.has(data.path) && edit && !editedMember(data.path, data.afterVersion, edit)) return
+  }
+  const requested = calls.find(tool => tool.revisionDelivery)
+  const entryCreated = requested?.call.name === 'file.write'
+  let creation: ExecutionToolRecord | undefined
+  if (entryCreated) {
+    // The entry may precede the request (a later script) or follow it. Only
+    // the author's actual create receipt can settle the clean entry save.
+    if (!target.html || target.basis.dirty || target.basis.binding.kind !== 'file'
+      || !requested.revisionDelivery?.destination || (requested.call.input as { mode?: string })?.mode !== 'create') return
+    creation = history.findLast(tool => !tool.origin && tool.state === 'returned' && tool.call.name === 'file.write'
+      && (tool.call.input as { mode?: string })?.mode === 'create' && sameWorkspacePath(savedFilePath(tool), target.path))
+    if (creation?.result?.kind !== 'read'
+      || (creation.result.data as { afterVersion?: string })?.afterVersion !== 'sha256:' + target.basis.binding.version) return
   }
   let before = target.revision
   for (const call of calls) {
-    if (call.call.name !== 'file.patch') return
+    if (call.call.name !== 'file.patch' && call.call.name !== 'file.write') continue
+    if (call.state !== 'returned' || call.notInvokedReason || !call.result || toolFailed(call.call.name, call.result)) return
+    if (call === creation) continue
     const edit = editReceipt(call)
     if (edit?.documentId === entry.documentId) {
       // A patch may merge with a user's unrelated typing. Only the chain
@@ -222,12 +279,23 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     }
     if (call.result?.kind !== 'read') return
     const data = call.result.data as { path?: string; beforeVersion?: string; afterVersion?: string; saved?: boolean }
-    if (!data?.path || !versions.has(data.path) || !data.afterVersion) return
+    if (!data?.path || !data.afterVersion) return
     if (!edit && !data.saved) return
+    if (!versions.has(data.path)) {
+      // A successful sibling outside the linked files keeps its own receipt.
+      // The requesting patch itself must still be linked after all edits.
+      if (!requested || call.revisionDelivery || !path.relative(target.path, data.path)) return
+      continue
+    }
+    if (call.call.name === 'file.write' && (call.call.input as { mode?: string })?.mode === 'create') {
+      if (!data.saved || linked?.get(data.path) !== data.afterVersion || versions.get(data.path) !== data.afterVersion) return
+      continue
+    }
     if (!advance(data.path, data.beforeVersion, data.afterVersion)) return
     if (edit && !editedMember(data.path, data.afterVersion, edit)) return
   }
-  const dependenciesOnly = target.html && entry.revision === target.revision && versions.size > 0
+  if (entryCreated && entry.revision !== target.revision) return
+  const dependenciesOnly = target.html && entry.revision === target.revision && (entryCreated || versions.size > 0)
   const { basis } = target
   if (!dependenciesOnly) {
     const current = registry.findOpenFile(target.path)?.readIdentity()
@@ -237,10 +305,11 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
   // Open members need a patch receipt from this response or a continuous
   // author-only chain from a creation in this run.
   async function membersCurrent(read: (file: string) => Promise<string | undefined>, refreshEntry?: () => Promise<string | undefined>) {
+    for (const [file, version] of attached) if (await read(file) !== version) return false
     for (const [file, version] of versions) {
       const observed = await read(file)
       const id = registry.findOpenFile(file)?.readIdentity()
-      if (observed !== version && !(target.createdMembers && id && !id.dirty && id.binding.kind === 'file'
+      if (observed !== version && !(linked?.has(file) && id && !id.dirty && id.binding.kind === 'file'
         && version === 'sha256:' + id.binding.version && observed === sourceDocumentVersion(id))) return false
       if (!id) continue
       const member = pending.get(id.documentId)
@@ -266,7 +335,7 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     // Only advance once, after the whole set has been confirmed. The save,
     // export and review all use that exact revision from here on.
     if (current.revision !== entry.revision) {
-      if (current.dirty || !onlyDependencyRefreshes(target, session, writes)) return false
+      if (current.dirty || !onlyDependencyRefreshes(target, session, writes, supplied)) return false
       if (!pending.size) entry.revision = current.revision
     }
     return true
@@ -284,5 +353,6 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     target.revision = saved.revision
     target.savedMembers = { versions, historyStart: history.length }
   }
-  return { entry, before, opened: [...pending.values()].map(member => member.expected), memberSaved, membersCurrent, savedEntry }
+  if (requested?.revisionDelivery) requested.revisionDelivery.members = [...pending.keys()]
+  return { entry, entryCreated, before, opened: [...pending.values()].map(member => member.expected), memberSaved, membersCurrent, savedEntry }
 }

@@ -6,7 +6,7 @@ import { cssImportReferences } from '../../../shared/composition/projectReferenc
 import { wrapCssImport } from '../../../core/htmlImport/extractHtmlResources'
 import { browserCompatibilityTarget } from '../../../shared/browser/browserCompatibility'
 import { moduleImportReferences } from '../../../shared/runtime/moduleImportReferences'
-import { loadRuntimeEsbuild, sourceLoader } from '../../../core/delivery/esbuildRuntime'
+import { csvModule, loadRuntimeEsbuild, sourceLoader } from '../../../core/delivery/esbuildRuntime'
 
 type AstNode = { type: string; start: number; end: number; [name: string]: unknown }
 const pathname = (value: string) => value.split(/[?#]/, 1)[0]!
@@ -86,8 +86,9 @@ export async function compileHtmlModules(input: ModuleCompilationInput): Promise
         diagnostics.push(...output.warnings.map(warning => ({ stage: 'compile' as const, severity: 'warning' as const, file: name, message: warning.text })))
         continue
       }
-      const loader = sourceLoader(name) ?? 'js'
-      const output = await transform(source, { loader, charset: 'utf8', format: 'esm', target: browserCompatibilityTarget, supported: { 'import-attributes': true },
+      const csv = /\.csv$/i.test(pathname(name)) ? await csvModule(source) : undefined
+      const loader = csv?.loader ?? sourceLoader(name) ?? 'js'
+      const output = await transform(csv?.contents ?? source, { loader, charset: 'utf8', format: 'esm', target: browserCompatibilityTarget, supported: { 'import-attributes': true },
         sourcefile: pathname(name), sourcemap: input.options?.sourceMap ? 'inline' : false,
         minify: input.options?.minify ?? false })
       let code = output.code

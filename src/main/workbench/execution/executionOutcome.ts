@@ -748,12 +748,20 @@ function directHtmlReplacement(record: SettledExecutionRun, tool: SettledExecuti
 // specific output refused because its reference changed during generation.
 function pendingSourceWrites(record: ExecutionRunRecord): ExecutionCompletionIssue[] {
   const pending = new Map<string, ExecutionCompletionIssue>()
+  const mixed = new Set(record.tools.filter(tool => tool.revisionDelivery?.members).map(tool => tool.requestId))
   for (const tool of record.tools) {
     if (tool.result?.kind === 'error' && tool.result.code === 'pinned-source-changed') {
       const file = (tool.call.input as { path?: string }).path
       if (file) pending.set(deliveryPath(record, file), { name: 'file.write', status: 'unsaved',
         code: 'source-write-pending', callId: tool.callId, requestId: tool.requestId,
         message: file + ' 未创建，固定材料已变化或不可读取。' })
+    } else if (mixed.has(tool.requestId) && tool.call.name === 'file.write' && toolFailed(tool.call.name, tool.result)
+      && (tool.call.input as { mode?: string })?.mode === 'create' && tool.effectPaths?.length === 1) {
+      const file = tool.effectPaths[0]!
+      const reason = tool.result?.kind === 'error' ? tool.result.message : serviceToolOutcome(tool.call.name, tool.result)?.message
+      pending.set(deliveryPath(record, file), { name: 'file.write', status: 'unsaved',
+        code: 'source-write-pending', callId: tool.callId, requestId: tool.requestId,
+        message: file + ' 未创建。' + (reason ?? '') })
     } else if (pending.size) {
       const file = persistedFilePath(tool)
       if (file) pending.delete(deliveryPath(record, file))
@@ -782,19 +790,32 @@ function coversRevisionCheck(request: unknown, action: ViewCheckInput, receipt: 
   })
 }
 
-// A patch may have been applied even when its requested follow-up was never
+// A write may have been applied even when its requested follow-up was never
 // dispatched. Only later receipts can settle that intent, never a chat reply.
 function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCompletionIssue[] {
   const pending = new Map<string, ExecutionCompletionIssue>()
   for (const [index, patch] of record.tools.entries()) {
     const intent = patch.revisionDelivery
     if (!intent || patch.notInvokedReason) continue
-    const documentId = deliveryDocumentId(record, intent.documentId)
     const target = deliveryPath(record, intent.destination ?? intent.path)
+    if (!intent.documentId) {
+      pending.set(JSON.stringify([null, target]), {
+        name: patch.call.name, status: 'unverified', code: 'revision-delivery-pending',
+        callId: patch.callId, requestId: patch.requestId, receiptCallId: patch.callId,
+        message: '尚未确认交付入口，未确认导出 ' + (intent.destination ?? intent.path) + '。',
+      })
+      continue
+    }
+    const documentId = deliveryDocumentId(record, intent.documentId)
+    const creating = patch.call.name === 'file.write'
     const later = record.tools.slice(index + 1)
     const missing: string[] = []
-    const required = new Set([documentId])
-    for (const sibling of record.tools) {
+    const required = new Set(creating ? [] : [documentId])
+    // After assembly the exact open members are known. Independent edits in
+    // the same response are not save requests. Keep old journals readable.
+    if (intent.members) {
+      for (const id of intent.members) required.add(deliveryDocumentId(record, id))
+    } else for (const sibling of record.tools) {
       if (sibling.requestId !== patch.requestId || sibling.call.name !== 'file.patch') continue
       const edit = committedFact(sibling.call.name, sibling.result)
       if (edit) required.add(deliveryDocumentId(record, edit.documentId))
@@ -830,9 +851,9 @@ function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCompletion
     if (!exported) missing.push('导出 ' + intent.destination)
     if (!checked) missing.push('实测 ' + (intent.destination ?? intent.path))
     if (missing.length) pending.set(JSON.stringify([documentId, target, missing]), {
-      name: 'file.patch', status: 'unverified', code: 'revision-delivery-pending', documentId,
+      name: patch.call.name, status: 'unverified', code: 'revision-delivery-pending', documentId,
       callId: patch.callId, requestId: patch.requestId, receiptCallId: patch.callId,
-      message: '局改后尚未确认完成' + missing.join('、') + '。',
+      message: (creating ? '新建后' : '局改后') + '尚未确认完成' + missing.join('、') + '。',
     })
   }
   return [...pending.values()]

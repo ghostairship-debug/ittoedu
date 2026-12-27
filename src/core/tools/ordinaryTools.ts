@@ -35,7 +35,7 @@ const definitions = [
       ticket: text, keys: array({ type: ['integer', 'string'] }), job: text, after: number, waitMs: number, detail: text }) },
   { name: 'file.grep', description: '搜索正文，返回同一视图内的匹配位置和上下文。', inputSchema:
     fields({ ...read, source: choice(...searchable), query: { anyOf: [text, strings] } }, 'query') },
-  { name: 'file.write', description: 'create 仅新建。文本必传 content，省略 path 和 name 建未命名稿。网页副本可另传原网页整稿 target 作为 from。' + singleHtmlImageHint + '空白 GLX 或 Office 给 kind 或后缀，省略正文。GLX 内用 source=project 和相对路径，Office 可用 from 导入文件或计算成果。replace 替换当前稿。', inputSchema:
+  { name: 'file.write', description: 'create 仅新建。文本正文用 content，省略 path 和 name 建未命名稿。网页副本可另传原网页整稿 target 作为 from。' + singleHtmlImageHint + '空白 GLX 或 Office 给 kind 或后缀，省略正文。GLX 内用 source=project 和相对路径，Office 可用 from 导入文件或计算成果。replace 替换当前稿。', inputSchema:
     fields({ ...location, source: choice('project', 'workspace'), mode: choice('create', 'replace'), kind: writeKinds,
       name: text, content: text, from: text, expectedVersion: text, prepareParent: bool, inlineImages: bool }, 'mode') },
   { name: 'file.patch', description: '在同一版按 oldText 和 newText 精确修改，或用 edits 原子修改多处。重名时给原稿 UTF-16 范围。', inputSchema:
@@ -81,7 +81,7 @@ export function withInteractiveCreation(tool: ModelToolDefinition): ModelToolDef
 }
 
 /** Only the built-in conversation can hand its final reply to the host. */
-export function withPageDelivery(tool: ModelToolDefinition): ModelToolDefinition {
+export function withPageDelivery(tool: ModelToolDefinition, canExport = false): ModelToolDefinition {
   // Only managed connections issue operation tickets and handoff sections.
   if (tool.name === 'file.read') {
     const { ticket, ...properties } = tool.inputSchema.properties as ModelJsonObject
@@ -90,8 +90,11 @@ export function withPageDelivery(tool: ModelToolDefinition): ModelToolDefinition
         section: choice('deck', 'canvas', 'bindings') }) }
   }
   if (tool.name !== 'file.write') return tool
-  return { ...tool, description: '复制单文件当前稿用 create，传工作区相对源路径 from 和目标 path，省略 content，不覆盖。新网页保存后自动预览，可继续创作。同批可用 view.check 实操。独立网页交稿后无需再操作时可设 finish=true。' + tool.description,
-    inputSchema: fields({ ...tool.inputSchema.properties as ModelJsonObject, finish: bool }, 'mode') }
+  return { ...tool, description: '新建文本也可只给 mode=create、path 和 original:true，下一轮无工具交原文。' +
+    (canExport ? '要另交离线单页，在最后一批新建的 HTML 入口或唯一新入口的关联文件上给一次 destination（另一 .html 路径），宿主随稿内嵌依赖。' : '') +
+    '原文或网页交稿后无需继续可设 finish:true。复制当前稿传 from 相对路径与目标 path，省略 content。新网页保存后自动预览，可继续创作。' + tool.description,
+    inputSchema: fields({ ...tool.inputSchema.properties as ModelJsonObject, original: bool, finish: bool,
+      ...(canExport && { destination: text }) }, 'mode') }
 }
 // Fixed connection variants. Managed agents use their native network and image services.
 const webSource = choice(...origin.source.enum, 'web')

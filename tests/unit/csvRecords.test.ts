@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
-import { csvRecords } from '../../src/main/workbench/office/csvRecords'
+import { csvRecords } from '../../src/core/office/csvRecords'
 import { selectRecords } from '../../src/main/workbench/office/workflowData'
 import { prepareWorkflowTable } from '../../src/main/workbench/office/workflowTable'
 

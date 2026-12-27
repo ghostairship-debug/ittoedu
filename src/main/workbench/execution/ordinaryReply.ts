@@ -327,11 +327,16 @@ export async function htmlSourceInputs(input: ExecutionStart, snapshot: Document
 
 /** Only durable effects can deliver a work. A message has no destination. */
 export function writtenPages(record: ExecutionRunRecord): string[] {
-  if (record.input.directOutput || record.input.permission === 'read-only' || record.workflow
+  if (record.input.directOutput || record.input.permission === 'read-only' || record.workflow && record.workflow.status !== 'completed'
     || record.delegatedBy || record.frozenReview) return []
   const paths = new Set<string>()
+  const pageWrites = record.workflow && new Set(record.tools.filter(t => !t.origin && t.call.name === 'html.create')
+    .map(t => t.callId + ':write'))
   for (const tool of record.tools) {
     if (tool.state !== 'returned' || tool.result?.kind !== 'read') continue
+    // The graph settles its own outputs. A later ordinary write is still a
+    // normal page, even when the completed graph is retained for provenance.
+    if (pageWrites && tool.origin === 'host' && !pageWrites.has(tool.callId)) continue
     for (const file of copiedPages(tool)) paths.add(file)
     const data = tool.result.data as { path?: string; saved?: boolean } | null
     if (data?.saved && typeof data.path === 'string' && /\.html?$/i.test(data.path)

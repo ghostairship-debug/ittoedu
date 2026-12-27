@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { onTestFinished } from 'vitest'
 import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 import { artifactDeliverySource } from '../../src/core/tools/HostArtifactTools'
+import type { HostToolServices } from '../../src/core/tools/HostToolServices'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
 import type { InputAttachmentReference, InputContext } from '../../src/shared/workbench/attachments'
@@ -50,6 +51,7 @@ export async function creationWorkspace(
   answer: (turn: number, request: ModelRequest) => Reply | Promise<Reply>,
   onSaved?: (engine: ExecutionEngine, runId: string, path: string) => Promise<void>,
   creationCoordination?: boolean,
+  htmlActions?: HostToolServices['htmlActions'],
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'general-creation-'))
   const workspaceRoot = join(dir, 'workspace')
@@ -70,6 +72,7 @@ export async function creationWorkspace(
     return { runId, workspaceRoot: access.workspaceRoot!, permission: access.permission }
   }
   host.tools.configureHostServices({
+    htmlActions,
     jobs: new HostJobService({ delegation, images: {} as ImageGenerationService }),
     materials: {
       admit: async (_, ids) => {

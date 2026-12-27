@@ -8,6 +8,21 @@ import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import type { ModelJsonObject, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import type { WorkflowPlan } from '../../../core/tools/WorkflowIntent'
 
+/** The author chooses an output here. The entry itself must come from the
+ * subsequent successful write receipts, never a path inferred from the brief. */
+export function creationDestination(input: object, tool: ModelToolDefinition, root?: string | null): string {
+  const fields = tool.inputSchema.properties as ModelJsonObject
+  const { mode, path: file, content, destination, source } = input as Record<string, unknown>
+  if (!fields?.destination || !root || mode !== 'create' || typeof file !== 'string' || !file
+    || typeof content !== 'string' || 'from' in input || 'project' in input || source !== undefined && source !== 'workspace'
+    || 'original' in input && input.original === true)
+    throw new Error('随稿导出需要有导出权限，并用 path 和 content 新建工作区文件。')
+  if (typeof destination !== 'string' || !/\.html?$/i.test(destination)
+    || normalizeWorkspacePath(path.resolve(root, destination)) === normalizeWorkspacePath(path.resolve(root, file)))
+    throw new Error('离线网页需要独立于原件的 .html 输出路径。')
+  return destination
+}
+
 // Refer to the existing action vocabulary on this same menu. No second copy
 // of the click, input and gesture schemas is sent with every patch.
 export function withRevisionDelivery(tool: ModelToolDefinition, interactive: boolean, canExport = false): ModelToolDefinition {
@@ -18,7 +33,7 @@ export function withRevisionDelivery(tool: ModelToolDefinition, interactive: boo
     viewport: { type: 'object' }, frames: { type: 'object' } }, required: ['steps'], additionalProperties: false }
   return { ...tool, description: tool.description +
     (fields?.deliver ? '' :
-      ' 可同轮分文件修改。已有当前稿或新建网页且要求保存时，可在最后一项设 deliver:true，保存本批修改与入口并回看。省略沿用普通编辑。') +
+      ' 可同轮写多个文件。需保存时，在入口或其关联文件的任一补丁设一次 deliver:true，整批执行后保存关联修改与入口并回看。省略沿用普通编辑。') +
     (canExport && !fields?.destination ? ' 要求独立网页时可同时给 destination（输出 .html 路径），导出同版后检查交付页。' : '') +
     (interactive && !fields?.check ? ' 可随 deliver:true 附 check，沿用 view.check 的 steps 和可选 viewport、frames，按 label 在保存版实测。' : ''),
     inputSchema: { ...tool.inputSchema, properties: { ...fields,

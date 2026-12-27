@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { documentOperationDigest } from '../../../core/documents/documentDigest'
+import { csvModule } from '../../../core/delivery/esbuildRuntime'
 import type { HtmlSourceEditOutcome } from '../../../shared/html/sourceEditCommands'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { observeInlineText, observedTextSetup } from '../../../shared/html/observedText'
@@ -170,6 +171,23 @@ function ownerMatchesFrame(owner: PreviewNetworkDocumentOwner | null, frame: Htm
 }
 
 function notFound(method: string): Response { return htmlPreviewResponse('Not found', { status: 404, method }) }
+
+// Electron's protocol handler does not retain Request.destination. An import
+// map allows a module and fetch() to use the same file without changing the
+// author's source, raw CSV response or a project's own development loader.
+function projectCsvImports(html: string, lease: ActiveLease) {
+  const files = lease.public.localData?.filter(item => /\.csv$/i.test(item.name))
+  if (!files?.length) return html
+  const first = scanHtmlSource(html).tokens.find(token => token.kind === 'start-tag' && token.name === 'script'
+    && token.attributes?.some(a => a.name === 'type' && a.decodedValue?.trim().toLowerCase() === 'module'))
+  if (!first) return html
+  const imports = Object.fromEntries(files.map(({ name }) => {
+    const url = htmlPreviewFileUrl(lease.token, name)
+    return [url, url + '?csv=' + lease.token]
+  }))
+  const map = '<script type="importmap">' + JSON.stringify({ imports }) + '</script>'
+  return html.slice(0, first.span.start) + map + html.slice(first.span.start)
+}
 
 export function injectEarlyPreviewAgent(source: string, script: string, observe: boolean): string {
   // Author scripts must retain the same ordinals as in the document. Install
@@ -688,8 +706,9 @@ export class HtmlPreviewService implements HtmlPreviewHost {
           `${htmlPreviewOrigin(lease.token)}/${lease.token}/_embedded/asset-${encodeURIComponent(id)}`)
         const entry = development ? await developmentEntry(development, assets.source) : assets.source
         const normalized = normalizeHtmlPreviewMediaReferences(entry, resourceUrls)
+        const body = script ? injectEarlyPreviewAgent(normalized, script, !development) : normalized
         projected = { source, resourceUrls, assets: assets.assets,
-          body: script ? injectEarlyPreviewAgent(normalized, script, !development) : normalized }
+          body: development ? body : projectCsvImports(body, lease) }
         lease.entryProjection = projected
       }
       lease.embeddedAssets = projected.assets
@@ -701,12 +720,19 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       return developmentResource(development, url.pathname.slice(`/${lease.token}/file`.length) + url.search, request, lease.resourceSources, lease.developmentModels, lease.jsxMaps, lease.styles)
     }
     const filename = lease.readDraftResource ? target.relativePath : await resolveHtmlPreviewResource(lease.rootRealPath, target.relativePath)
-    const contentType = filename && htmlPreviewContentType(filename)
+    let contentType = filename && htmlPreviewContentType(filename)
     if (!filename || !contentType) return notFound(method)
     try {
       const held = lease.readDraftResource?.(snapshot, target.relativePath) ?? lease.openedSources?.get(filename)
       if (lease.readDraftResource && !held) { lease.missingDraftResource = true; return notFound(method) }
       let bytes: Uint8Array | null = method === 'HEAD' ? null : held ?? new Uint8Array(await fs.readFile(filename))
+      if (contentType.startsWith('text/csv') && target.hasQuery && new URL(request.url).search === '?csv=' + lease.token) {
+        contentType = 'text/javascript; charset=utf-8'
+        if (bytes) {
+          const { contents } = await csvModule(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+          bytes = new TextEncoder().encode('export default JSON.parse(' + JSON.stringify(contents) + ')')
+        }
+      }
       if (bytes && contentType.startsWith('text/css')) {
         try {
           const original = new TextDecoder('utf-8', { fatal: true }).decode(bytes)

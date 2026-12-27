@@ -3,6 +3,7 @@ import { Annotation, END, START, StateGraph } from './langGraphRuntime'
 type Step = () => Promise<boolean>
 
 export async function runHtmlCreationGraph(ports: {
+  initialPreview?: boolean
   artwork?: Step
   write?: Step
   observe: (size: 'desktop' | 'mobile') => Promise<boolean>
@@ -22,7 +23,7 @@ export async function runHtmlCreationGraph(ports: {
     .addEdge(START, 'artwork')
     .addConditionalEdges('artwork', ({ ok }) => ok ? 'write' : END)
     .addConditionalEdges('write', ({ ok }) => ok ? 'desktop' : END)
-    .addEdge('desktop', 'mobile')
+    .addEdge('desktop', ports.initialPreview ? 'check' : 'mobile')
     .addEdge('mobile', 'check')
     .addEdge('check', END)
     .compile({ checkpointer: false })

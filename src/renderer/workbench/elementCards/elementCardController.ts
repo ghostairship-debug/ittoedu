@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 import type { ConversationRecord } from '../../../shared/workbench/conversations'
 import type { DocumentHostAPI } from '../../../shared/workbench/desktop'
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
-import { disclosedExecutionSettings, type ElementChangeView, type ElementRevertResult, type ExecutionDesktopAPI, type ExecutionDocumentReference, type ExecutionSelectionTarget, type ExecutionSendInput, type ExecutionSendResult, type ExecutionSubmissionRecord } from '../../../shared/workbench/executionDesktop'
+import { readRunDisplay, disclosedExecutionSettings, type ElementChangeView, type ElementRevertResult, type ExecutionDesktopAPI, type ExecutionDocumentReference, type ExecutionSelectionTarget, type ExecutionSendInput, type ExecutionSendResult, type ExecutionSubmissionRecord } from '../../../shared/workbench/executionDesktop'
 import { emptyExecutionProjection, foldExecutionEvents, type ExecutionEvent, type ExecutionProjection } from '../../../shared/workbench/executionEvents'
 import { DEFAULT_PERMISSION_MODE, type ApprovalDecision, type ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
 import type { ExecutionSettingsAPI } from '../../../shared/workbench/executionSettingsDesktop'
@@ -683,7 +683,7 @@ export class ElementCardController {
       const known = pending.invoked && pending.request && api.submission
         ? await api.submission(submissionIdentity(pending.request)).catch(() => null) : null
       if (known) {
-        this.applySubmission(card, known, known.runId ? await api.run(known.runId).catch(() => null) : undefined)
+        this.applySubmission(card, known, known.runId ? await readRunDisplay(api, known.runId).catch(() => null) : undefined)
         if (pending.cancelled && !card.closing) {
           if (known.runId) await api.stop(known.runId)
           else if (known.state === 'queued') this.applySubmission(card, await api.deleteSubmission(submissionIdentity(known)))
@@ -715,7 +715,7 @@ export class ElementCardController {
     card.error = ''; this.notify()
     try {
       const known = await api.submission(submissionIdentity(request))
-      if (known) this.applySubmission(card, known, known.runId ? await api.run(known.runId) : undefined)
+      if (known) this.applySubmission(card, known, known.runId ? await readRunDisplay(api, known.runId) : undefined)
       else {
         // Main either finds the existing acceptance or accepts the original payload once.
         const result = await api.send(request)
@@ -886,7 +886,7 @@ export class ElementCardController {
       for (const submission of submissions) {
         const previous = card.entries.find(entry => entry.submissionId === submission.submissionId)
         if (changedRunId && !card.refreshError && submission.runId !== changedRunId && previous) continue
-        const run = submission.runId ? await api.run(submission.runId) : null
+        const run = submission.runId ? await readRunDisplay(api, submission.runId) : null
         if (this.cards.get(key) !== card || card.refreshTicket !== ticket) return
         this.applySubmission(card, submission, run ?? undefined, false)
       }
@@ -926,7 +926,7 @@ export class ElementCardController {
       this.notify()
     }
   }
-  private applySubmission(card: CardRecord, submission: ExecutionSubmissionRecord, run?: ExecutionRunRecord | null, notify = true) {
+  private applySubmission(card: CardRecord, submission: ExecutionSubmissionRecord, run?: Pick<ExecutionRunRecord, 'runId' | 'status' | 'failure'> | null, notify = true) {
     const confirmed = card.unconfirmed?.submissionId === submission.submissionId
     const pending = card.sends.get(submission.submissionId)
     if (submission.state === 'starting' && pending?.request) card.unconfirmed = pending.request

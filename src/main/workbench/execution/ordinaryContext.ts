@@ -1,4 +1,5 @@
-import { readdir } from 'node:fs/promises'
+import { opendir } from 'node:fs/promises'
+import path from 'node:path'
 import { documentDigest } from '../../../core/documents/documentDigest'
 import { isGlxV2Model } from '../../../core/drivers/GlxV2Driver'
 import { officeFileFormat, type AgentFileContext, type AgentFileService } from '../../../core/tools/AgentFileTools'
@@ -15,7 +16,6 @@ import type { ModelChatMessage, ModelToolDefinition } from '../../../shared/work
 import { USER_QUESTION_TOOL } from '../../../shared/workbench/userQuestion'
 import { modelToProjectData } from '../glx/GlxV2ProjectAdapter'
 import { withRevisionDelivery } from './creationEntry'
-import { pageCreation } from './htmlCreation'
 import { EDITABLE_SOURCE_GUIDANCE, suggestEditableSource } from './editableSourceGuidance'
 import type { createRunToolContext } from './ExecutionContextProjection'
 import { htmlPageChanges } from './htmlPageChanges'
@@ -84,7 +84,6 @@ export function workspaceFileMenu(core: ModelToolDefinition[] | undefined, acces
   writable: boolean; project: boolean; office?: 'read' | 'write'; format?: 'glx' | 'html'; blank?: boolean; createOffice?: boolean
 }, tools: ModelToolDefinition[] = []) {
   if (core) {
-    if (!access.blank && tools.some(t => t.name === pageCreation)) tools = tools.filter(t => t.name !== pageCreation)
     const previous = tools.find(t => t.name === 'document.export')
     const format = access.format ?? (previous === standaloneHtmlExport ? 'html' : access.project || previous ? 'glx' : undefined)
     const files = core.flatMap(tool => {
@@ -105,6 +104,19 @@ export function workspaceFileMenu(core: ModelToolDefinition[] | undefined, acces
 
 export function hasOfficeOriginal(model: DocumentSnapshot['model']) {
   return isGlxV2Model(model) && Object.keys(model.resources.assets).some(path => /\.(xlsx|docx|pptx)$/i.test(path))
+}
+
+// Only state a fact about the root. Stop at the first unexpected entry,
+// without opening it, choosing an entry point or walking the project.
+export async function rootContainsOnly(root: string, sources?: ReadonlyMap<string, unknown>) {
+  let count = 0
+  try {
+    for await (const entry of await opendir(root)) {
+      if (!entry.isFile() || !sources?.has(path.join(root, entry.name))) return false
+      count++
+    }
+    return count === (sources?.size ?? 0)
+  } catch { return false }
 }
 
 async function officeAccess(files: AgentFileService | undefined, { input, documents, grant }: Turn): Promise<'read' | 'write' | undefined> {
@@ -145,7 +157,7 @@ async function capabilities(host: Host, turn: Turn, glx: DocumentSnapshot[]) {
   const newWorkspace = !!(ordinary && input.workspaceRoot && host.files && !office
     && !input.documents.length && !input.fileContext?.references.length)
   const blank = newWorkspace && !input.inputContext?.attachments.length && !grant.boundPaths?.length
-    && await readdir(input.workspaceRoot!).then(entries => !entries.length, () => false)
+    && await rootContainsOnly(input.workspaceRoot!)
   const workspaceTools: ModelToolDefinition[] = []
   // Whole-file pins remain independent references. A focused page must
   // already be in the submitted grant. A tab alone never supplies a target.
@@ -160,8 +172,10 @@ async function capabilities(host: Host, turn: Turn, glx: DocumentSnapshot[]) {
     ? await currentHtmlManuscript(input, focusedPage, grant.runId, host)
     : current.manuscript
   if (ordinary) {
-    for (const tool of host.gateway.ordinaryTools({ external: true, runId: grant.runId })) {
-      const entry = withPageDelivery(tool)
+    const granted = host.gateway.ordinaryTools({ external: true, runId: grant.runId })
+    const canExport = granted.some(tool => tool.name === 'document.export')
+    for (const tool of granted) {
+      const entry = withPageDelivery(tool, canExport)
       workspaceTools.push(host.interactiveCreation === false ? entry : withInteractiveCreation(entry))
     }
     workspaceTools.push(...ordinaryTools.filter(tool => tool.name === USER_QUESTION_TOOL))

@@ -13,7 +13,7 @@ import type { ImageResultsDesktopAPI } from '../../shared/workbench/imageResults
 import { ImageResultCard } from './ImageResultCard'
 import { WorkspaceImageThumbnail } from '../documentFiles/html/HtmlImageResults'
 import type { ConversationMessage } from '../../shared/workbench/conversations'
-import { captureRendererTiming, type RendererTimingStamp } from '../../shared/workbench/executionDesktop'
+import { type ExecutionRunDisplay, captureRendererTiming, type RendererTimingStamp } from '../../shared/workbench/executionDesktop'
 import { ExecutionReplyContent, ReplyLink } from './ExecutionReplyContent'
 import { ExecutionHtmlReplyAction, type HtmlReplyTarget } from './ExecutionHtmlReplyAction'
 import { ExecutionDelegationCard, type ExecutionDelegationTimeline } from './ExecutionDelegationChildren'
@@ -24,7 +24,7 @@ import { useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSource
 
 export interface ExecutionTimelineProps {
   projection: ExecutionProjection
-  previewRun?: ExecutionRunRecord
+  previewRun?: ExecutionRunRecord | ExecutionRunDisplay
   readBlob?(ref: ExecutionBlobRef): Promise<string>
   onLocateDocument?(documentId: string, replyTitle?: string): void
   onOpenSavedFile?(runId: string, itemId: string): void

@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { csvRecords } from '../office/csvRecords'
+import { csvRecords } from '../../../core/office/csvRecords'
 import { tableMethod as method, documentMethod, tableWithPlan, tableWithPage, recordOfficeInstructions } from './recordOffice'
 import { z } from 'zod'
 import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'

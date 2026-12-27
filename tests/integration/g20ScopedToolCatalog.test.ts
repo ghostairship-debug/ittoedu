@@ -88,7 +88,9 @@ it('keeps the ordinary HTTP tools fixed and commits two authorized Markdown rang
   const run = await engine.wait(start.runId)
   expect(run.status, JSON.stringify({ failure: run.failure, tools: run.tools.map(({ call, result }) => ({ call, result })) })).toBe('completed')
   expect(bodies).toHaveLength(3)
-  const definitions = [...host.tools.ordinaryTools({ external: true }).map(withPageDelivery), ordinaryTools.find(tool => tool.name === 'ask_user')!]
+  const granted = host.tools.ordinaryTools({ external: true })
+  const definitions = [...granted.map(tool => withPageDelivery(tool, granted.some(item => item.name === 'document.export'))),
+    ordinaryTools.find(tool => tool.name === 'ask_user')!]
   const expected = definitions.map(({ name, description, inputSchema }) => ({
     type: 'function', function: { name: modelToolWireName(name), description, parameters: inputSchema },
   }))

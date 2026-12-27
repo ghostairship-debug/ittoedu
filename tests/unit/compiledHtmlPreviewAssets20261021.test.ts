@@ -13,6 +13,22 @@ function courseData(html: string) {
   return JSON.parse(html.slice(body.span.start, body.span.end))
 }
 
+it('serves the standalone import map and module entry through the same lease without rewriting unrelated data', () => {
+  const code = 'export default "首项#1"'
+  const url = 'data:text/javascript;charset=utf-8,' + encodeURIComponent(code)
+  const map = { imports: { a: url + '#m1', b: url + '#m1', c: url + '#m2', plain: './other.js' } }
+  const source = '<script type="importmap">' + JSON.stringify(map) + '</script>'
+    + '<script type="module" src="' + url + '#m1"></script><script type="application/json">' + JSON.stringify(map) + '</script>'
+  const projected = projectCompiledHtmlPreviewAssets(source, id => '/lease/' + id)
+  const [first, next] = projected.assets.keys()
+  expect(projected.assets.size).toBe(2)
+  expect(new TextDecoder().decode(projected.assets.get(first)!.bytes)).toBe(code)
+  expect(projected.source).toBe('<script type="importmap">' + JSON.stringify({
+    imports: { a: '/lease/' + first, b: '/lease/' + first, c: '/lease/' + next, plain: './other.js' },
+  }) + '</script><script type="module" src="/lease/' + first + '"></script><script type="application/json">'
+    + JSON.stringify(map) + '</script>')
+})
+
 it('projects embedded script sources without changing parser order or promoting inert and remote sources', () => {
   const one = 'window.message = "第一盏灯 #1"'
   const two = 'document.title = window.message'

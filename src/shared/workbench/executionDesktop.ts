@@ -146,7 +146,7 @@ export const executionDesktopRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('delete-submission'), ...identity, submissionId: z.uuid() }).strict(),
   z.object({ type: z.literal('pause-queue'), ...identity, reason: z.literal('user').optional(), onlyIfPending: z.boolean().optional() }).strict(),
   z.object({ type: z.literal('resume-queue'), ...identity }).strict(),
-  z.object({ type: z.literal('run'), runId: id }).strict(),
+  z.object({ type: z.literal('run'), runId: id, display: z.literal(true).optional() }).strict(),
   z.object({ type: z.literal('delegation-child'), ...identity, parentRunId: id, jobId: id }).strict(),
   z.object({ type: z.literal('delegation-artifact'), ...identity, parentRunId: id, jobId: id, name: id }).strict(),
   z.object({ type: z.literal('delegation-stop'), ...identity, parentRunId: id, jobId: id }).strict(),
@@ -237,6 +237,20 @@ export interface ExecutionSubmissionRecord {
   permission?: ExecutionPermissionMode
 }
 export interface ExecutionSendResult { submission: ExecutionSubmissionRecord; conversation: ConversationRecord; run?: ExecutionRunRecord }
+
+/** Status refreshes carry the preview card and usage facts only. The journal
+ * remains authoritative for full receipts, media, and continuations. */
+export type ExecutionRunDisplay = Pick<ExecutionRunRecord, 'runId' | 'version' | 'status' | 'createdAt' |
+  'workflow' | 'delegatedBy' | 'failure' | 'documentPaths' | 'previewDeltas'> & {
+  input: Pick<ExecutionRunRecord['input'], 'conversationId' | 'directOutput' | 'selection' | 'permission'>
+  requests: Pick<ExecutionRunRecord['requests'][number], 'kind' | 'selection' | 'failure' | 'usage' | 'inputTokens' | 'outputTokens'>[]
+  tools: (Pick<ExecutionRunRecord['tools'][number], 'origin' | 'notInvokedReason' | 'state'> & { call: { name: string } })[]
+  storyboardProposal?: { version: string; reply: string }
+  preview?: { saved: boolean; written?: string; action?: {
+    receipt?: Pick<import('./toolPorts').ActionReceiptFacts, 'operationId' | 'dispatch' | 'application' | 'goal'>
+    target?: string; at?: number
+  } }
+}
 /**
  * M15: one element card request's effect on its object. `pending` until the request ends; `none` when it changed
  * nothing of the object; then `applied` or `undone`. `fields` names what it changed; `unavailable` says why the card
@@ -266,6 +280,10 @@ export type ElementRevertResult =
 export interface ExecutionTimelineViewInput {
   workspaceId: string; conversationId: string; consumerId: string; userHistoryRevision: number; userHistoryOffset?: number
 }
+export function readRunDisplay(api: Pick<ExecutionDesktopAPI, 'run' | 'runDisplay'>, runId: string) {
+  return api.runDisplay?.(runId) ?? api.run(runId)
+}
+
 export interface ExecutionDesktopAPI {
   openReplyHtml?(input: { workspaceId: string; conversationId: string; runId: string; source: string }):
     Promise<{ documentId: string; missing: string[] }>
@@ -294,6 +312,7 @@ export interface ExecutionDesktopAPI {
   pauseQueue(input: { workspaceId: string; conversationId: string; reason?: 'user'; onlyIfPending?: boolean }): Promise<void>
   resumeQueue(input: { workspaceId: string; conversationId: string }): Promise<void>
   run(runId: string): Promise<ExecutionRunRecord | null>
+  runDisplay?(runId: string): Promise<ExecutionRunDisplay | null>
   delegationChild?(input: import('./delegation').ExecutionDelegationChildIdentity): Promise<import('./delegation').ExecutionDelegationChildDetail>
   delegationArtifact?(input: import('./delegation').ExecutionDelegationChildIdentity & { name: string }): Promise<{ name: string; byteLength: number; text: string | null }>
   delegationStop?(input: import('./delegation').ExecutionDelegationChildIdentity): Promise<import('./delegation').ExecutionDelegationChildView>

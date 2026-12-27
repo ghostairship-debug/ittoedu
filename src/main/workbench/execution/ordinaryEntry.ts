@@ -1,5 +1,3 @@
-import { opendir } from 'node:fs/promises'
-import path from 'node:path'
 import type { DocumentToolGateway } from '../../../core/tools/DocumentToolGateway'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
 import { planStartTool } from '../../../core/tools/WorkflowTools'
@@ -8,21 +6,21 @@ import type { ModelChatMessage, ModelToolDefinition } from '../../../shared/work
 import { workflowHints } from '../../../shared/workbench/workflowComposition'
 import type { WorkflowLibraryStore } from '../WorkflowLibraryStore'
 import { creationEntry, withCreationEntry } from './creationEntry'
-import { generalEntry, pageEntry } from './htmlCreation'
+import { directPageEntry, generalEntry, pageEntry } from './htmlCreation'
 import { imageReference } from './imageExportWorkflow'
-import { offerRevisionDelivery, workspaceFileMenu, type prepareOrdinaryContext } from './ordinaryContext'
+import { offerRevisionDelivery, rootContainsOnly, workspaceFileMenu, type prepareOrdinaryContext } from './ordinaryContext'
 import { unfinishedPageAssetTools } from './pageAssetAssembly'
 import { pdfReferences, pdfTool } from './pdfWorkflow'
 import { presetEntry, presetMenu } from './presetEntry'
 import type { PresetRead } from './presetMaterial'
-import { completePinnedSourceMessage, pinnedSourceFiles, prepareSourceContext } from './sourceContext'
+import { completePinnedSourceMessage, inlineSourceAttachments, pinnedSourceFiles, prepareSourceContext } from './sourceContext'
 import { storyboardEntry, storyboardGuide } from './storyboardChat'
 import { libraryTool } from './studioExecution'
 import { tableTool, tableWorkflowHint } from './tableWorkflow'
 import { workbookReference } from './workbookBrief'
 
 type Entry = Pick<Awaited<ReturnType<typeof prepareOrdinaryContext>>,
-  'tools' | 'workspaceTools' | 'canPlan' | 'scoped' | 'tableSource' | 'newWorkspace' | 'blank' | 'localEdits' | 'editingProgram'> & {
+  'tools' | 'workspaceTools' | 'canPlan' | 'scoped' | 'tableSource' | 'newWorkspace' | 'blank' | 'localEdits' | 'editingProgram' | 'revisionTarget'> & {
   run: PresetRead
   services: {
     files?: AgentFileService
@@ -76,19 +74,6 @@ export function loadOrdinaryTools(active: {
   return (active.entryMenu ?? active.tools).map(t => t.name)
 }
 
-// Answer the common "what else is here?" without listing or reading any
-// unpinned item. Stop at the first additional entry, even in a large project.
-async function onlyPinnedFiles(root: string, sources: ReadonlyMap<string, unknown>) {
-  let count = 0
-  try {
-    for await (const entry of await opendir(root)) {
-      if (!entry.isFile() || !sources.has(path.join(root, entry.name))) return false
-      count++
-    }
-    return count > 0 && count === sources.size
-  } catch { return false }
-}
-
 async function materialEntry({ run, services, canPlan, tableSource, fileMessage, automatic, board, continuation }: Entry) {
   const { input } = run.record
   const store = canPlan && services.workflowLibrary
@@ -132,10 +117,6 @@ export async function prepareOrdinaryEntry(context: Entry) {
     : undefined
   const has = (name: string) => base.some(t => t.name === name)
   const check = base.find(t => t.name === 'view.check')
-  const canCreatePage = (context.blank && desktop || pageAssetReceipts?.length) && input.inputContext && !history.length
-    && !input.skills?.length && run.permission !== 'read-only' && check && has('view.observe') && has('file.write')
-  const images = !!canCreatePage && services.gateway.runImageRoles(runId)?.generate.status === 'configured'
-  const page = canCreatePage && check ? pageEntry(check, images)[0] : undefined
   if (board) {
     const guide = { role: 'system' as const, content: storyboardGuide(textOnly) }
     if (textOnly) automatic.push(guide)
@@ -144,24 +125,34 @@ export async function prepareOrdinaryEntry(context: Entry) {
   if (context.coldDelivery && !textOnly) automatic.push({ role: 'user', content: context.coldDelivery })
   const sourceVersions = new Map<string, { version: string; sampled: boolean }>()
   let wholeSources: ModelChatMessage | undefined
-  if (desktop && !context.continuation && !textOnly && !pageAtSend && !board && !entry && !page && !context.scoped.length
+  if (desktop && !context.continuation && !textOnly && !pageAtSend && !board && !entry && !context.blank && !context.scoped.length
     && services.files?.readCurrentMaterial && has('file.read')) {
     const sources = await prepareSourceContext(run, services.files, sourceVersions)
     if (sources) automatic.push(sources)
     wholeSources = completePinnedSourceMessage(input, documentPaths, sourceVersions, sources)
   }
   const plans = context.canPlan && !board && services.gateway.supportsPlanAuthors()
-  const creation = context.canPlan && !board && services.creationCoordination !== false && !entry && !pageAtSend
+  const writing = context.canPlan && !board && !entry && !pageAtSend
     && attachments.every(a => a.representationId === 'original-text' && a.role !== 'target' && !a.region)
     && !context.localEdits && !context.editingProgram && !input.skills?.length
     && !input.documents.some(doc => doc.selection?.length || doc.glxSelection || doc.glxReferences?.length)
-    ? { pinned: [...pinnedSourceFiles(input, documentPaths), ...attachments.map(ref => ref.attachmentId)] } : undefined
+  const pinned = writing ? pinnedSourceFiles(input, documentPaths) : []
+  const creation = writing && services.creationCoordination !== false
+    ? { pinned: [...pinned, ...attachments.map(ref => ref.attachmentId)] } : undefined
   // Project the first turn from the same catalog used after discovery.
   const workflow = creation && plans ? withCreationEntry(creationEntry, method) : method
   const expand = plans ? planDiscovery : generalEntry
-  const supplied = creation && wholeSources && has('file.write') && !input.context?.length
+  const supplied = writing && !context.continuation && has('file.write') && !input.context?.length
+    && (wholeSources || newWorkspace && attachments.length && !input.materials && !run.boundPaths?.length && inlineSourceAttachments(attachments))
     && (!history.length || context.suppliedHistory && !context.previousPage)
-  if (supplied && wholeSources && has('file.list') && input.workspaceRoot && await onlyPinnedFiles(input.workspaceRoot, sourceVersions))
+  const unbound = writing && newWorkspace && !attachments.length && !run.boundPaths?.length
+    && !context.continuation && !input.context?.length && !input.materials
+  const canCreatePage = (context.blank && desktop || unbound || supplied || pageAssetReceipts?.length) && input.inputContext
+    && (!history.length || supplied) && !input.skills?.length && run.permission !== 'read-only'
+    && check && has('view.observe') && has('file.write')
+  const images = !!canCreatePage && services.gateway.runImageRoles(runId)?.generate.status === 'configured'
+  const page = canCreatePage && check ? pageEntry(check, images)[0] : undefined
+  if (supplied && wholeSources && has('file.list') && input.workspaceRoot && await rootContainsOnly(input.workspaceRoot, sourceVersions))
     wholeSources.content = '提交时工作区根目录仅有以下固定文件，已提供全文。\n' + wholeSources.content
   // Use the already granted offline exporter throughout material-based
   // creation. Inserting it after a long series of writes changes the tool
@@ -171,7 +162,7 @@ export async function prepareOrdinaryEntry(context: Entry) {
     : base
   // Keep the optional patch fields stable across a long series of writes,
   // just like the exporter. Only the actual receipt can bind a new page.
-  if (supplied && has('file.save') && available.some(t => t.name === 'document.export'))
+  if (supplied && has('file.save'))
     offerRevisionDelivery(context.workspaceTools, true, services.interactiveCreation !== false, available)
   const tools = [...available]
   if (workflow) {
@@ -184,18 +175,28 @@ export async function prepareOrdinaryEntry(context: Entry) {
   if (board) entryMenu = storyboardEntry
   else if (entry) entryMenu = [...presetMenu(entry.tool, context.tableSource ? base.find(t => t.name === 'file.read') : undefined,
     library ? libraryTool : undefined), expand]
-  else if (page || supplied) {
-    const direct = page ? base.filter(t => t.name === 'file.write')
+  else if (page && (supplied || unbound && !context.blank && !pageAssetReceipts?.length)) {
+    // The author's brief, not the presence of siblings, determines whether
+    // the project needs reading. A known path can be read directly.
+    const discover = { ...expand, description: (supplied ? '固定材料已提供全文。' : '')
+      + '按用户要求选入口，需要原工程时再读。新建可直接交稿，仅缺所需操作时用 {} 展开。'
+      + (plans ? '完整编排可用 names:["workflow"]。' : '') }
+    entryMenu = [directPageEntry, ...available.filter(t => t.name === 'file.write'
+      || context.revisionTarget && (t.name === 'file.patch' || t.name === 'file.save')),
+      ...workflow ? [workflow] : [],
+      ...supplied ? [] : available.filter(t => ['file.read', 'file.list', 'file.grep', 'view.check'].includes(t.name)),
+      discover]
+  } else if (page || supplied) {
+    const direct = !supplied ? base.filter(t => t.name === 'file.write')
       : available.filter(t => t.name.startsWith('file.') || t.name === 'document.export'
         || t.name === 'view.check' || check && t.name === 'view.observe')
-    entryMenu = [...direct, ...workflow ? [workflow] : [],
-      ...page && (images || pageAssetReceipts?.length || !plans) ? [page] : [], expand]
+    const single = page && (images || pageAssetReceipts?.length || !plans ? page : directPageEntry)
+    entryMenu = [...direct, ...single ? [single] : [], ...workflow ? [workflow] : [], expand]
   }
-  const menu = entryMenu ?? tools
   const guidance = automatic[0]
-  if (creation && plans && workflow && menu.includes(workflow) && menu.some(t => t.name === 'file.write')
+  if (pinned.some(file => /\.csv$/i.test(file)) && context.workspaceTools.some(t => t.name === 'document.export')
     && !textOnly && guidance?.role === 'system' && typeof guidance.content === 'string') {
-    guidance.content += '\n多文件可直接写，也可同轮先 file.write 自己的部分，再用 workflow 分工。各作者完成后交回你检查和修改。'
+    guidance.content += "\n工程 ES 模块可直接 import rows from './文件.csv'，首行为列名，值均为文本。导出独立网页会带整表。只写一个 HTML 时请自带数据。"
   }
   return { tools, entryMenu, entry, pageAssetReceipts, sourceVersions, creation }
 }

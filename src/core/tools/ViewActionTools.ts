@@ -107,7 +107,7 @@ export interface ViewCheckStepResult {
   changes?: { appeared: string[]; disappeared: string[] }
   expectation?: { status: 'matched' | 'mismatch' | 'unverified'; actual?: string | null
     relatedVisibleText?: string[]
-    reason?: 'already-matched' | 'missing-before' | 'text-not-observed' | 'label-not-observed' | 'timer-only' | 'score-only' | 'version-changed' }
+    reason?: 'already-matched' | 'missing-before' | 'text-not-observed' | 'label-not-observed' | 'version-changed' }
 }
 export type PageFault = 'not_dispatched' | 'dispatched_unverified' | 'confirmed_defect'
 export interface ViewCheckReceipt {
@@ -194,18 +194,6 @@ export function viewCheckTargets(elements: readonly ObservedElement[]) {
 const incompleteFrameCoverage = (observation: CheckObservation) =>
   observation.observationScope?.frames?.some(frame => frame.status === 'unavailable' || frame.truncatedElements > 0) ?? false
 
-// An elapsed time or a final tally describes a frame. Neither identifies
-// the action that caused it or establishes what happened between frames.
-function incidentalReading(element: ObservedElement, content: string) {
-  if (element.role === 'timer') return 'timer-only'
-  // A field caption may be long. A separate result clause (including one
-  // followed by a comma and a tally) is more than a field and its value.
-  const text = normalized(content)
-  const reading = /(?<!\d)(?:([1-9]\d*) *\/ *\1(?: *分)?|\d{1,2}:\d{2}(?::\d{2})?)$/u.exec(text)
-  if (!reading || /\p{L}.*[,，。;；!?！？]/u.test(text)) return
-  return reading[1] ? 'score-only' : 'timer-only'
-}
-
 type ElementExpectation = Exclude<Expectation, { locationId: string }>
 function assertionMatches(expect: ElementExpectation, observation: CheckObservation) {
   const elements = visibleElements(observation)
@@ -259,7 +247,7 @@ export function hasExpectedState(expect: Expectation, elements: readonly Omit<Ob
 }
 
 export function checkExpected(expect: Expectation, observation: CheckObservation, before?: CheckObservation,
-  writtenControl?: (element: ObservedElement) => boolean, clickedLabel?: string): NonNullable<ViewCheckStepResult['expectation']> {
+  writtenControl?: (element: ObservedElement) => boolean): NonNullable<ViewCheckStepResult['expectation']> {
   if ('locationId' in expect) {
     const identity = observation.identity
     if (!identity?.locationId || expect.stateId !== undefined && identity.stateId === undefined) return { status: 'unverified' }
@@ -277,13 +265,9 @@ export function checkExpected(expect: Expectation, observation: CheckObservation
       return { status: 'unverified', reason: 'already-matched' }
   }
   if ('text' in expect) {
-    if (matches.some(e => !incidentalReading(e, expect.text))) return { status: 'matched' }
-    // A newly displayed, exact choice echoed from the clicked control is
-    // additional evidence. Its punctuation alone cannot identify a clock.
-    if (before && clickedLabel && matches.some(e => e.role !== 'timer')
-      && (' ' + normalized(clickedLabel) + ' ').includes(' ' + normalized(expect.text) + ' '))
-      return { status: 'matched', actual: expect.text }
-    if (matches.length) return { status: 'unverified', reason: incidentalReading(matches[0]!, expect.text), actual: expect.text }
+    // An exact reading answers this assertion only. The action receipt keeps
+    // its own application and goal, regardless of the reading's format.
+    if (matches.length) return { status: 'matched' }
     // A fragment can belong to the opposite claim. Surface the whole new
     // reading for the author, never promote a substring to a successful action.
     if (before) {
@@ -301,8 +285,6 @@ export function checkExpected(expect: Expectation, observation: CheckObservation
   if (matches.length > 1 || !matches.length && incompleteFrameCoverage(observation)) return { status: 'unverified' }
   const element = matches[0]
   if (!element) return { status: 'unverified', reason: 'label-not-observed' }
-  const incidental = incidentalReading(element, element.label)
-  if (incidental && expect.value === undefined) return { status: 'unverified', reason: incidental, actual: element.label }
   if (expect.value === undefined) return { status: 'matched' }
   return element.value === undefined ? { status: 'unverified' }
     : { status: element.value === expect.value ? 'matched' : 'mismatch', actual: element.value }
@@ -445,20 +427,9 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
     }
     const writtenControl = step.action === 'input' && step.expect && 'value' in step.expect && step.expect.value === step.value
       && selected?.value !== undefined && selected.value !== step.value ? sameTarget : undefined
-    let checked = step.expect ? checkExpected(step.expect, outcome, observed, writtenControl,
-      step.action === 'click' ? selected?.label : undefined)
+    let checked = step.expect ? checkExpected(step.expect, outcome, observed, writtenControl)
       : step.action === 'input' && receipt.goal === 'achieved'
         ? implicitInputResult(step.value, visibleElements(outcome).find(sameTarget)) : undefined
-    // Only a changed numeric readout on the clicked control can contradict a missing count.
-    if (checked?.reason === 'label-not-observed' && step.action === 'click' && selected && interactive(selected)
-      && step.expect && 'label' in step.expect && step.expect.value === undefined) {
-      const after = visibleElements(outcome).find(sameTarget)
-      const numeric = /^\d+(?:\.\d+)?$/u
-      if (after && !after.editable && interactive(after) && (!step.expect.role || step.expect.role === (after.role || after.tag))
-        && normalized(selected.label) !== normalized(after.label)
-        && numeric.test(normalized(after.label)) && numeric.test(normalized(step.expect.label)))
-        checked = { status: 'mismatch', actual: after.label }
-    }
     if (step.expect && checked?.status === 'matched') {
       const beforeObservation = observed ?? ('locationId' in step.expect && before ? { identity: before } : undefined)
       if (!beforeObservation) checked = { ...checked, status: 'unverified', reason: 'missing-before' }
@@ -466,7 +437,10 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
         checked = { ...checked, status: 'unverified', reason: 'already-matched' }
     }
     if (checked) facts.expectation = checked
-    if (checked?.reason === 'already-matched' && observed) facts.changes = capturedChanges(observed, outcome, step.expect)
+    // A missing page label need not refer to the clicked control. Keep the
+    // visible changes without claiming that its new caption is a wrong value.
+    if ((checked?.reason === 'already-matched' || checked?.reason === 'label-not-observed') && observed)
+      facts.changes = capturedChanges(observed, outcome, step.expect)
     if (checked?.status === 'mismatch' || receipt.goal === 'mismatch') {
       check.status = 'failed'
       return finish()

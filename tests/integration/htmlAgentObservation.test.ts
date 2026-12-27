@@ -10,7 +10,7 @@ import { pageEntry } from '../../src/main/workbench/execution/htmlCreation'
 import { retireSupersededObservationMessages } from '../../src/main/workbench/execution/observationModelInput'
 import { managedHtmlOverview, managedObservationResult } from '../../src/main/workbench/external/managedToolDelivery'
 import { HtmlActionService } from '../../src/main/workbench/observation/HtmlActionService'
-import { htmlActionScript, type HtmlPageState } from '../../src/main/workbench/observation/HtmlActionPageScript'
+import { htmlActionScript, type HtmlPageActionResult, type HtmlPageState } from '../../src/main/workbench/observation/HtmlActionPageScript'
 import { ObservationImageStore } from '../../src/main/workbench/observation/ObservationImageStore'
 import type { ModelChatMessage } from '../../src/shared/workbench/modelProvider'
 
@@ -52,6 +52,49 @@ it('reports a real wrong center hit in a state-only observation even after many 
       const back = await page.locator('#back').boundingBox()
       await page.mouse.click(back!.x + back!.width / 2, back!.y + back!.height / 2)
       expect(await page.title()).toBe('front')
+    } finally { service.dispose() }
+  } finally { await browser.close() }
+})
+
+it('continues after an exact new reading on the same page and stops before repeating an unchanged one', async () => {
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage()
+    await page.setContent(`<button onclick="total.textContent='3 / 3'">推进</button><output id="total">2 / 3</output>
+      <button onclick="clock.textContent='12:30'">查看</button><span id="clock" role="timer">12:29</span>
+      <script>document.onclick = e => { if (e.isTrusted) document.title += e.target.textContent }</script>`)
+    const context = { lease, tabId: 'tab', webContentsId: 1, bindingPath: 'index.html' }
+    let samples = 0
+    const service = new HtmlActionService({ images: new ObservationImageStore(),
+      preview: { automationContext: async () => context, automationContextForDocument: async () => context },
+      frames: { frameToken: async () => 'frame',
+        observe: async () => {
+          samples++
+          return await page.evaluate(htmlActionScript({ type: 'observe' })) as HtmlPageState
+        },
+        capture: async () => { throw new Error('unexpected screenshot') },
+        act: async (_, __, input) => {
+          const hit = await page.evaluate(htmlActionScript(input)) as HtmlPageActionResult
+          if (!hit.applied || !hit.point) throw new Error('missing hit point')
+          await page.mouse.click(hit.point.x, hit.point.y)
+          return { ...hit, trustedInputDispatched: true }
+        },
+        navigate: async () => {}, onDiagnostic: () => () => {} } })
+    try {
+      const advance = { action: 'click' as const, target: { label: '推进' }, expect: { text: '3 / 3' } }
+      const read = { action: 'click' as const, target: { label: '查看' }, expect: { text: '12:30' } }
+      const check = (run: string) => executeViewCheck({ detail: 'state', steps: [advance, read] },
+        async () => ({ kind: 'read', data: await service.executeDocumentAction('r', doc, { name: 'html.observe', input: { detail: 'state' } }) }),
+        async (i, _, input) => ({ kind: 'read', data: await service.executeDocumentAction('r', doc,
+          { name: 'html.click', input, operationId: run + i }) }), () => null)
+      expect(await check('first')).toMatchObject({ data: { identity: doc,
+        actionReceipt: { application: 'applied', trustedInputDispatched: true, goal: 'unverified' },
+        check: { status: 'passed', appliedSteps: [0, 1], matchedSteps: [0, 1] } } })
+      expect(samples).toBe(3)
+      expect(await check('second')).toMatchObject({ data: { identity: doc,
+        check: { status: 'unverified', appliedSteps: [0], matchedSteps: [],
+          steps: [{ expectation: { reason: 'already-matched' } }] } } })
+      expect(await page.title()).toBe('推进查看推进')
     } finally { service.dispose() }
   } finally { await browser.close() }
 })

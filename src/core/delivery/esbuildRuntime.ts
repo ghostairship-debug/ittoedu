@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs'
 import { createRequire } from 'node:module'
+import { csvRecords, sheetRecords } from '../office/csvRecords'
 
 const localRequire = createRequire(__filename)
 let loaded: Promise<typeof import('esbuild')> | undefined
@@ -23,4 +24,10 @@ export function sourceLoader(path: string) {
   if (ext === 'mjs' || ext === 'cjs') return 'js'
   if (ext === 'mts' || ext === 'cts') return 'ts'
   if (ext === 'js' || ext === 'ts' || ext === 'jsx' || ext === 'tsx' || ext === 'json' || ext === 'css') return ext
+}
+
+/** Only a real module import asks for records. Plain file reads and fetch
+ * retain the original CSV. Compilation and reader bundling share this path. */
+export async function csvModule(source: string) {
+  return { loader: 'json' as const, contents: JSON.stringify(sheetRecords(await csvRecords(source))) }
 }
