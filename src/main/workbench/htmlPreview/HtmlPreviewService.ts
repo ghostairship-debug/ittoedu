@@ -643,9 +643,8 @@ export class HtmlPreviewService implements HtmlPreviewHost {
         if (!await this.snapshotFor(lease)) return notFound(method)
         return developmentResource(lease.development, target.path, request, lease.resourceSources, lease.developmentModels, lease.jsxMaps, lease.styles)
       }
-      // Site-root URLs use the same file resolver and supported types as relative URLs.
-      target = parseHtmlPreviewProtocolUrl(`${htmlPreviewOrigin(lease.token)}/${lease.token}/file${target.path}`)
-      if (!target || target.kind !== 'file') return notFound(method)
+      target = target.file
+      if (!target) return notFound(method)
     }
     const snapshot = await this.snapshotFor(lease)
     if (!snapshot) { this.removeLease(lease); return notFound(method) }

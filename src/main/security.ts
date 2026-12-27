@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { parseHtmlPreviewProtocolUrl } from './workbench/htmlPreview/htmlPreviewProtocol'
+import { parseHtmlPreviewProtocolUrl, siteRootTarget } from './workbench/htmlPreview/htmlPreviewProtocol'
 import { fileURLToPath } from 'node:url'
 import type {
   IpcMainInvokeEvent,
@@ -113,7 +113,7 @@ export function isAllowedHtmlPreviewFrameUrl(candidate: string, ownerWebContents
 /** Descendants reuse their active lease's confined HTML resources and local documents. */
 export function isAllowedHtmlPreviewChildFrameUrl(candidate: string, ownerWebContentsId: number, frame?: WebFrameMain | null): boolean {
   const local = candidate === 'about:srcdoc' || candidate === 'about:blank'
-  const resource = parseHtmlPreviewProtocolUrl(candidate)
+  const resource = parseHtmlPreviewProtocolUrl(candidate) ?? siteRootTarget(candidate)?.file
   let blob: URL | null = null
   let opaqueBlob = false
   if (!local && !resource) {
