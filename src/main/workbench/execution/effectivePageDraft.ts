@@ -1,9 +1,13 @@
 import path from 'node:path'
 import type { ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
-import { saveFact, savedFilePath } from '../../../core/tools/modelToolResult'
+import { committedFact, persistedFilePath, saveFact } from '../../../core/tools/modelToolResult'
+import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
 import { sourceDocumentVersion } from '../../../shared/workbench/document'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
+import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import type { ToolResult } from '../../../shared/workbench/tools'
+import { analyzeHtmlResources } from '../htmlImport/htmlResourceAnalysis'
+import { captureHtmlClosure } from '../htmlImport/readHtmlClosure'
 import { imageResultReference, imageResultSpans } from '../images/imageResultSources'
 import type { HtmlActionObservation } from '../observation/HtmlActionService'
 import { collectPageFiles, missingDiskReferences } from './directHtml'
@@ -111,23 +115,77 @@ export async function savedPageMissing(root: string, file: string, source: strin
   return missingPageResources(source, await missingFiles(root, file, source))
 }
 
-/** A first write may have preceded its scripts. The old receipt describes
- * that instant. A new observation belongs to the batch that supplied them. */
-export async function assembledPage(record: ExecutionRunRecord, drafts: EffectivePageDraftStore, batch: ExecutionToolRecord[]) {
+/** An edit in an open editor has an applied document receipt, not a disk save.
+ * Only a confirmed effect can prompt a refresh. The requested path alone can't. */
+function changedFile(tool: ExecutionToolRecord, currentPath?: (documentId: string) => string | undefined) {
+  const { call, result } = tool
+  if (tool.state !== 'returned' || !['file.write', 'file.patch', 'file.save'].includes(call.name)) return
+  const data = result?.kind === 'read' ? result.data as { path?: string; status?: string } : undefined
+  if (data?.status === 'unchanged') return
+  const applied = committedFact(call.name, result)
+  if (applied?.status === 'unchanged') return
+  if (applied) return data?.path ?? currentPath?.(applied.documentId)
+  return persistedFilePath(tool)
+}
+
+/** Select a preview, never a delivery target. Follow the same local references
+ * as preview/export, including links introduced by an open, unsaved script.
+ * Missing files remain observable; they don't gate a usable first draft. */
+export async function assembledPage(record: ExecutionRunRecord, drafts: EffectivePageDraftStore, batch: ExecutionToolRecord[],
+  readSource?: (file: string) => Promise<string | undefined>, currentPath?: (documentId: string) => string | undefined) {
   const root = record.input.workspaceRoot
-  if (!root || batch.some(t => t.call.name !== 'file.write')) return
-  const saved = batch.flatMap(t => savedFilePath(t) ?? [])
-  if (!saved.length) return
-  for (let index = record.tools.length - 1; index >= 0; index--) {
-    const page = record.tools[index]
-    const draft = drafts.get(page.callId)
-    if (!draft || draft.status === 'stale' || page.call.name !== 'file.write'
-      || (page.call.input as { mode?: string })?.mode !== 'create') continue
-    const local = (name: string) => saved.some(file => !path.relative(file, path.resolve(path.dirname(draft.path), name)))
-    if (!draft.missing.some(local) && !(batch.includes(page) && saved.length > 1
-      && (await collectPageFiles(draft.source, [], undefined, false)).missing.some(local))) continue
-    if (!(await missingDiskReferences(root, draft.path, draft.missing)).length) return draft.path
+  if (!root) return
+  const key = (file: string) => normalizeWorkspacePath(path.resolve(root, file))
+  const changed = new Set(batch.flatMap(tool => {
+    const file = changedFile(tool, currentPath)
+    return file ? [key(file)] : []
+  }))
+  if (!changed.size) return
+  const entries = new Map<string, EffectivePageDraft>()
+  for (const tool of record.tools) {
+    const draft = drafts.get(tool.callId)
+    if (!draft || !isInsideRoot(root, draft.path)) continue
+    const file = key(draft.path)
+    if (entries.has(file) || tool.call.name === 'file.write'
+      && (tool.call.input as { mode?: string })?.mode === 'create') entries.set(file, draft)
   }
+  const sources = new Map<string, Promise<string | undefined>>()
+  const current = (file: string) => {
+    if (!readSource) return
+    const id = key(file)
+    if (!sources.has(id)) sources.set(id, readSource(file))
+    return sources.get(id)
+  }
+  let affected: string | undefined
+  for (const [file, draft] of entries) {
+    if (draft.status === 'stale') continue
+    if (!changed.has(file)) {
+      const base = path.dirname(draft.path)
+      if (![...changed].some(name => isInsideRoot(base, name))) continue
+      const html = readSource ? await current(draft.path) : draft.source
+      if (html === undefined) continue
+      // Once a direct reference matches, don't read other scripts or styles
+      // just to discover another path to the same page.
+      let linked = false
+      await captureHtmlClosure({ html, portableData: true,
+        extractResources: async input => {
+          const result = await analyzeHtmlResources(input)
+          linked = result.localReferences.some(name => changed.has(key(path.resolve(base, name))))
+          return result
+        },
+        readRelative: async name => {
+          if (linked || !readSource || !/\.(?:css|[cm]?js|html?)$/i.test(name)) return
+          const target = path.resolve(base, name)
+          if (!isInsideRoot(root, target)) return
+          const text = await current(target)
+          return text === undefined ? undefined : new TextEncoder().encode(text)
+        } })
+      if (!linked) continue
+    }
+    if (affected) return
+    affected = draft.path
+  }
+  return affected
 }
 
 /** Inspect the writer's final source, including any merged edits and inline images. */
