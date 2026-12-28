@@ -159,10 +159,12 @@ async function capabilities(host: Host, turn: Turn, glx: DocumentSnapshot[]) {
   const blank = newWorkspace && !input.inputContext?.attachments.length && !grant.boundPaths?.length
     && await rootContainsOnly(input.workspaceRoot!)
   const workspaceTools: ModelToolDefinition[] = []
-  // Whole-file pins remain independent references. A focused page must
-  // already be in the submitted grant. A tab alone never supplies a target.
+  // A pinned companion may be a file reference rather than a second open
+  // document. An active tab alone never grants a page or an edit target.
   const unpinned = input.documents.filter(doc => !doc.pinned)
-  const focus = !single && unpinned.length === 1 && !input.documents.some(doc => doc.selection?.length
+  const hasPins = input.documents.some(doc => doc.pinned)
+    || input.fileContext?.references.some(ref => ref.pinned && ref.scope === 'file' && !ref.focus)
+  const focus = hasPins && unpinned.length === 1 && !input.documents.some(doc => doc.selection?.length
     || doc.glxSelection || doc.glxReferences?.length) ? unpinned[0] : undefined
   const focusedPage = focus && focus.writable.some(scope => scope.kind === 'document')
     && input.fileContext?.openFiles.some(file => file.active && file.documentId === focus.documentId)

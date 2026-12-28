@@ -4,6 +4,7 @@ import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { EmbeddedWorkbookResult } from '../../../shared/workbench/embeddedWorkbook'
 import type { ExecutionFileContext } from '../../../shared/workbench/fileContext'
 import { visiblePoint } from '../../../shared/workbench/officeCellValue'
+import type { WorkflowComposition } from '../../../shared/workbench/workflowComposition'
 import type { WorkflowLibraryItem } from '../../../shared/workbench/workflowLibrary'
 import { workflowDigest, type WorkflowFields, type WorkflowMaterialLookup } from '../../../shared/workbench/workflowDiscovery'
 import { projectEmbeddedWorkbookOffThread } from '../office/officeContentWorker'
@@ -11,6 +12,40 @@ import type { AgentFileService } from './AgentFileService'
 
 export type WorkspaceWorkflowContext = AgentFileContext & {
   workspaceId: string; signal: AbortSignal; fileContext?: ExecutionFileContext; items: WorkflowLibraryItem[]
+}
+
+/** The catalog is for discovery. Only an actual choice or an exact workflow
+ * label supplied by the coordinator can request material preparation.
+ * Keep the original catalog intact for composition and version checks. */
+export function selectedWorkflowItems(items: readonly WorkflowLibraryItem[], goals: WorkflowComposition['goals'],
+  choices?: readonly { use: string }[], matched?: readonly { use: string }[]) {
+  const catalog = items.filter(item => item.enabled)
+  const selected = new Set<WorkflowLibraryItem>()
+  const byVersion = (use: string) => catalog.find(item => item.id + '@' + item.revision === use)
+  if (choices) {
+    for (const { use } of [...(matched ?? []), ...choices]) {
+      const item = byVersion(use)
+      if (item) selected.add(item)
+    }
+  } else for (const { use, recipe, goal, kind } of goals) {
+    if (use) {
+      const item = byVersion(use)
+      if (item) selected.add(item)
+      continue
+    }
+    const label = recipe ?? goal
+    const exact = catalog.filter(item => {
+      const outputs = item.plan.nodes.filter(n => item.outputs.includes(n.id) && (!kind || n.kind === kind))
+      return outputs.length && (item.plan.name === label || item.aliases.includes(label) || outputs.some(n => n.label === label))
+    })
+    if (exact.length === 1) selected.add(exact[0]!)
+  }
+  for (const item of selected) for (const { source } of item.inputs) {
+    if (!source) continue
+    const parent = byVersion(source.id + '@' + source.revision)
+    if (parent) selected.add(parent)
+  }
+  return [...selected]
 }
 
 // A library recipe can narrow this set. It cannot declare a workbook column public.

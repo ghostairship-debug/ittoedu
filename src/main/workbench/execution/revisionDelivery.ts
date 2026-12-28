@@ -265,33 +265,36 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     chain.push(next)
     writes.set(file, chain)
   }
-  function advance(file: string, prior: string | undefined, next: string) {
+  function advance(file: string, prior: string | undefined, next: string, beforeDiskVersion?: string) {
     if (!prior) return false
     if (versions.get(file) !== prior) {
       // Opening a just-written script replaces its disk version with a
       // document identity. A later hand edit must not become the new base.
       const id = linked?.has(file) && registry.findOpenFile(file)?.readIdentity()
-      if (!id || id.binding.kind !== 'file' || versions.get(file) !== 'sha256:' + id.binding.version
+      if (!id || id.binding.kind !== 'file' || versions.get(file) !== 'sha256:' + (beforeDiskVersion ?? id.binding.version)
         || prior !== sourceDocumentVersion(id, 0)) return false
     }
     if (prior.startsWith('sha256:') && next.startsWith('sha256:')) diskWrite(file, prior, next)
     versions.set(file, next)
     return true
   }
-  function memberSaved(fact: SaveReceipt) {
+  function memberSaved(fact: SaveReceipt, historical = false) {
     const member = pending.get(fact.documentId)
-    if (!member || fact.path !== member.file || !fact.fileVersion) return false
-    const binding = registry.findOpenFile(member.file)?.readIdentity().binding
-    if (binding?.kind !== 'file' || binding.version !== fact.fileVersion) return false
+    if (!member || fact.path !== member.file || !fact.fileVersion || !currentSave(fact)
+      || fact.epoch !== member.expected.epoch || fact.savedRevision !== member.expected.revision) return false
+    if (!historical) {
+      const binding = registry.findOpenFile(member.file)?.readIdentity().binding
+      if (binding?.kind !== 'file' || binding.version !== fact.fileVersion) return false
+    }
     diskWrite(member.file, 'sha256:' + member.beforeDiskVersion, 'sha256:' + fact.fileVersion)
     pending.delete(fact.documentId)
     return true
   }
-  function editedMember(file: string, version: string, edit: NonNullable<ReturnType<typeof committedFact>>) {
+  function editedMember(file: string, version: string, edit: NonNullable<ReturnType<typeof committedFact>>, beforeDiskVersion?: string) {
     const id = registry.findOpenFile(file)?.readIdentity()
     if (!id || id.documentId !== edit.documentId || sourceDocumentVersion(id, edit.revision) !== version
       || id.binding.kind !== 'file' || !id.binding.version) return false
-    if (id.dirty || !linked?.has(file)) pending.set(id.documentId, { file, beforeDiskVersion: id.binding.version,
+    if (beforeDiskVersion || id.dirty || !linked?.has(file)) pending.set(id.documentId, { file, beforeDiskVersion: beforeDiskVersion ?? id.binding.version,
       expected: { documentId: id.documentId, epoch: id.epoch, revision: edit.revision } })
     return true
   }
@@ -320,13 +323,20 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
   for (let i = target.savedMembers?.historyStart ?? 0; i < history.length; i++) {
     const call = history[i]!
     if (call === calls[0]) break
+    if (call.call.name === 'file.save' && call.state === 'returned') {
+      // The editor may have saved an open member since it was patched. Its
+      // current binding no longer describes the bytes before that edit.
+      const fact = saveFact(call.call.name, call.result)
+      if (fact && pending.has(fact.documentId)) memberSaved(fact, true)
+      continue
+    }
     if (call.call.name !== 'file.patch' && call.call.name !== 'file.write') continue
     const edit = editReceipt(call)
     if (edit?.documentId === entry.documentId) editedEntry(edit)
     if (call.result?.kind !== 'read') continue
-    const data = call.result.data as { path?: string; beforeVersion?: string; afterVersion?: string }
-    if (data?.path && data.afterVersion && advance(data.path, data.beforeVersion, data.afterVersion)
-      && linked?.has(data.path) && edit && !editedMember(data.path, data.afterVersion, edit)) return
+    const data = call.result.data as { path?: string; beforeVersion?: string; afterVersion?: string; beforeDiskVersion?: string }
+    if (data?.path && data.afterVersion && advance(data.path, data.beforeVersion, data.afterVersion, data.beforeDiskVersion)
+      && linked?.has(data.path) && edit && !editedMember(data.path, data.afterVersion, edit, data.beforeDiskVersion)) return
   }
   const requested = calls.find(tool => tool.revisionDelivery)
   let creation: ExecutionToolRecord | undefined
@@ -431,7 +441,9 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
   // delivery basis and its history cursor together, leaving the author's read
   // basis intact. Never absorb an edit that raced the save receipt.
   function savedEntry(fact: SaveReceipt) {
-    if (!target.html || !versions.size || fact.path !== target.path || !fact.fileVersion) return
+    if (!target.html || fact.path !== target.path || !fact.fileVersion || pending.size
+      || !currentSave(fact) || fact.documentId !== entry.documentId || fact.epoch !== entry.epoch
+      || fact.savedRevision !== entry.revision) return
     const saved = registry.findOpenFile(target.path)?.read()
     if (!saved || saved.dirty || sourceDocumentVersion(saved) !== sourceDocumentVersion(entry)
       || saved.binding.kind !== 'file' || saved.binding.version !== fact.fileVersion

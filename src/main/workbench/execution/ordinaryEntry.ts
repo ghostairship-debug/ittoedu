@@ -5,6 +5,8 @@ import { explorationTool } from './authorExploration'
 import { authorRead } from './authorRead'
 import { authorWrite } from './authorWrite'
 import { authorRun } from './authorRun'
+import { productionGuide, productionTool } from './productionWorkflow'
+import { DELIVERY_GUIDANCE } from './ordinaryContext'
 import { planStartTool } from '../../../core/tools/WorkflowTools'
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
 import type { ModelChatMessage, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
@@ -262,8 +264,26 @@ export async function prepareOrdinaryEntry(context: Entry) {
     entryMenu.splice(entryMenu.length - 1, 0, ...direct.filter(t => !entryMenu!.some(item => item.name === t.name)),
       ...canExplore ? [explorationTool] : [])
   }
+  // Only grants for ordinary, whole text sources can be delegated. Keep
+  // selections, explicit domain entries and in-flight runs on their own contracts.
+  const production = context.canPlan && !context.continuation && !board && !entry && !context.tableSource
+    && !context.editingProgram && !input.skills?.length && !input.fileContext?.officeCard
+    && !attachments.length && !input.materials && !input.documents.some(d => d.selection?.length || d.htmlReferences?.length || d.glxSelection || d.glxReferences?.length)
+    && (compactAuthor || context.revisionTarget?.html || newWorkspace)
+    && services.creationCoordination !== false && services.files?.readCurrentMaterial && has('file.read') && has('file.write')
   const guidance = automatic[0]
-  if (compactAuthor && guidance?.role === 'system' && typeof guidance.content === 'string')
+  if (production) {
+    const write = authorWrite(tools)
+    const run = authorRun(tools)
+    if (run) tools.push(run)
+    const extensions = namedExtensions(tools)
+    extensions.description += '需要特定实操用 run，开放探索用 agent.explore。'
+    entryMenu = [productionTool, authorRead(tools), write && { ...write, description: '直接写入已知的小改动或多件原件。to 为相对路径，body 给原文或 old、text 局改数组。明确交齐可给 finish。普通单件委托用 produce。' },
+      ...tools.filter(t => t.name === 'local.run'), ...method ? [method] : [], extensions]
+      .filter((t): t is ModelToolDefinition => !!t)
+    if (guidance?.role === 'system' && typeof guidance.content === 'string')
+      guidance.content = guidance.content.replace(DELIVERY_GUIDANCE, '') + '\n' + productionGuide
+  } else if (compactAuthor && guidance?.role === 'system' && typeof guidance.content === 'string')
     guidance.content += '\n讨论直接答。资料齐就用 write 交原件，可分批。按委托需要才读旧稿。保存、装配、试运行和所选离线交付由宿主办理。'
   else if (page && supplied && guidance?.role === 'system' && typeof guidance.content === 'string')
     guidance.content += '\n原件可直接交稿。单页用 html.create，分件用 file.write，可同批或分批交。宿主按实际引用装配、试运行，交稿可附另存、检查和说明。当前材料已全文在场，按委托需要再查其他内容。'
@@ -271,5 +291,5 @@ export async function prepareOrdinaryEntry(context: Entry) {
     && !textOnly && guidance?.role === 'system' && typeof guidance.content === 'string') {
     guidance.content += "\n工程 ES 模块可用 import rows from './文件.csv'，普通脚本可用 import('./文件.csv').then(({default: rows}) => …)。首行为列名，值为文本，导出内嵌整表。直接交单个 HTML 请自带数据。"
   }
-  return { tools, entryMenu, entry, pageAssetReceipts, sourceVersions, creation, compactAuthor }
+  return { tools, entryMenu, entry, pageAssetReceipts, sourceVersions, creation, compactAuthor, production: !!production }
 }

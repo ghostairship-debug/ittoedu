@@ -77,12 +77,18 @@ export function authorSourceAfterEdits(session: DocumentSession, runId: string, 
 
 // Saving an opened file replaces its disk basis. Follow the original source
 // only across this run's own commits, stopping before any unseen source edit.
-function ownSavedRevision(session: DocumentSession, runId: string, revision: number, through: number, known: string, saved: string) {
+function ownSavedRevision(session: DocumentSession, runId: string, revision: number, through: number,
+  saved: string, diskVersion: string, known?: string) {
   for (const change of session.committedChangesSince(revision)) {
     if (change.result.revision > through) break
     const edit = change.sourceChange
     if (edit?.kind === 'unchanged') continue
-    if (change.runId !== runId || edit?.kind !== 'changed' || edit.before !== known) break
+    if (change.runId !== runId || edit?.kind !== 'changed') break
+    // A partial read names a disk version but has no retained full text.
+    // Join that version to the *preimage* of the first editor commit, then
+    // follow only contiguous changes by this author. Never search later
+    // revisions for matching text or promote an excerpt to a whole read.
+    if (known === undefined ? hash(Buffer.from(edit.before, 'utf8')) !== diskVersion : edit.before !== known) break
     known = edit.after
     if (known === saved) return change.result.revision
   }
@@ -266,22 +272,23 @@ export class AgentFileText {
       if ('diskVersion' in basis) {
         base = session.readSavedSource()
         if (base === undefined || hash(Buffer.from(base, 'utf8')) !== basis.diskVersion) {
-          const read = this.diskReads.get(context.runId)?.get(filename)
+          const retained = this.diskReads.get(context.runId)?.get(filename)
+          const read = retained?.version === basis.diskVersion ? retained : undefined
           const changed = '原文件在读取后已改变，请重新读取当前稿。'
-          if (!read || read.version !== basis.diskVersion || base === undefined) throw new Error(changed)
+          if (base === undefined || !read && !patch) throw new Error(changed)
           // Save As moves the original document to another path. A reopened
           // original has a new identity and cannot prove those earlier edits.
-          const origin = read.opened
+          const origin = read?.opened
           const owner = origin && origin.documentId !== snapshot.documentId
             ? this.host.registry.has(origin.documentId) && this.host.registry.get(origin.documentId) : session
           const from = origin?.revision ?? revision
           if (!owner || from === undefined) throw new Error(changed)
           const head = owner.readIdentity()
           if (origin && origin.epoch !== head.epoch) throw new Error(changed)
-          const saved = ownSavedRevision(owner, context.runId, from, head.revision, origin?.source ?? read.text, base)
+          const saved = ownSavedRevision(owner, context.runId, from, head.revision, base, basis.diskVersion, origin?.source ?? read?.text)
           if (saved === undefined) throw new Error(changed)
           if (owner === session) revision = saved
-          else if (base === current.source) read.opened = openedBasis(snapshot, base)
+          else if (read && base === current.source) read.opened = openedBasis(snapshot, base)
         }
       } else base = basis.source
     }
@@ -291,7 +298,12 @@ export class AgentFileText {
 
   private async matchesVersion(current: Source, expected: string): Promise<boolean> {
     if (current.version === expected) return true
-    return !!current.snapshot && matchesOpenedDiskVersion(current.snapshot, expected)
+    // file.save returns the same disk version without file.read's prefix.
+    const disk = 'sha256:' + expected
+    if (!current.snapshot) return current.version === disk
+    const { binding } = current.snapshot
+    return matchesOpenedDiskVersion(current.snapshot,
+      binding.kind === 'file' && binding.version === expected ? disk : expected)
   }
 
   async patch(context: AgentFileContext, filename: string, patch: FilePatch, operationId: string): Promise<AgentFileOutcome> {
@@ -312,12 +324,13 @@ export class AgentFileText {
       if (/\.html?$/i.test(filename)) await this.host.tools.inlinePageEdits(context.runId, current.source, edits)
       const next = applyTextPatches(current.source, edits)
       this.assertText(filename, next)
-      return this.commit(context, filename, current, next, operationId, edits)
+      return this.commit(context, filename, current, next, operationId, edits, base !== undefined && base !== current.source)
     })
   }
 
   private async commit(context: AgentFileContext, filename: string, current: Source, next: string, operationId: string,
     edits?: LocatedEdit[], rebased = false): Promise<AgentFileOutcome> {
+    const planned = next
     if (context.inlineHtmlImages) {
       const packed = await context.inlineHtmlImages(filename, next)
       if (packed !== next) {
@@ -347,6 +360,8 @@ export class AgentFileText {
       if (result.status === 'applied' && read?.text === current.source && !read.opened)
         read.opened = openedBasis(snapshot, current.source)
       return { data: { path: filename, operationId, status: result.status, documentResult: result,
+        ...(rebased && { rebased: true }),
+        ...(snapshot.binding.kind === 'file' && snapshot.binding.version && { beforeDiskVersion: snapshot.binding.version }),
         beforeVersion: current.version, ...(result.status === 'applied' || result.status === 'unchanged'
           ? { afterVersion: sourceDocumentVersion(snapshot, result.revision) } : {}),
         ...(receipt.advisories?.length ? { advisories: receipt.advisories } : {}), saved: false, dirty: true } }
@@ -407,8 +422,14 @@ export class AgentFileText {
     // unseen human change does not turn that change into a new read.
     if (!rebased && !notices.size && (!edits || this.diskReads.get(context.runId)?.get(filename)?.version === current.version))
       this.rememberDiskSource(context.runId, filename, afterVersion, next)
+    // Only the exact committed plan can carry earlier quotations forward.
+    // Right-to-left keeps every splice in the coordinates of its predecessor.
+    const sourceSplices = context.operationCall?.name === 'file.patch' && edits && !rebased && planned === next
+      ? edits.map(({ from, to, text }) => ({ from, to, inserted: text.length })).sort((a, b) => b.from - a.from)
+      : undefined
     return { savedHtml: html ? next : undefined, reviewPreview: textChangePreview(current.source, next),
       data: { path: filename, operationId, status: 'written', beforeVersion: current.version,
+      ...(sourceSplices && { sourceSplices }),
       ...(notices.size ? { advisories: [...notices].map(message => ({ code: 'authoring-preserved', message })) } : {}),
       afterVersion, saved: true, dirty: false } }
   }

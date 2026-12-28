@@ -611,6 +611,13 @@ function singleFileOperation(data: Record<string, unknown>) {
 /** Compact only the copy for an agent. Keep the transaction, exact notices
  * and public MCP contract intact for other consumers. */
 export function agentFileReceipt(name: string, result: ToolResult, input?: unknown): ToolResult {
+  // The prior disk version links a saved editor transaction to a later export.
+  // Only the document version is useful for the author's next edit.
+  if ((name === 'file.patch' || name === 'file.write') && result.kind === 'read'
+    && record(result.data) && 'beforeDiskVersion' in result.data) {
+    const { beforeDiskVersion: _disk, ...data } = result.data
+    result = { ...result, data }
+  }
   if (result.kind !== 'read' || !record(result.data)) return result
   if (name === 'file.write' && record(input) && input.mode === 'create' && typeof input.content === 'string') {
     const field = record(result.data.text) ? 'text' : 'markdown'
@@ -640,7 +647,7 @@ export function agentFileReceipt(name: string, result: ToolResult, input?: unkno
     if (facts.beforeVersion && facts.afterVersion && (documentResult?.status === 'applied'
       && facts.status === documentResult.status && facts.operationId === documentResult.operationId
       || !documentResult && facts.status === 'written' && facts.saved === true)) {
-      const { operationId: _operation, beforeVersion: _base, ...current } = facts
+      const { operationId: _operation, beforeVersion: _base, sourceSplices: _splices, ...current } = facts
       return { ...result, data: current }
     }
   }

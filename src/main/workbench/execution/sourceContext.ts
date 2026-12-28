@@ -82,6 +82,39 @@ function textSource(file: string) {
   return kind === 'text' || kind === 'markdown'
 }
 
+/** Hand a tool-free author the selected originals, not the search transcript
+ * or a first-turn preview. Stage the edit versions until all reads succeed.
+ * The caller checks the complete author request against the model budget. */
+export async function selectedSourceMessage(run: PresetRead, files: AgentFileService,
+  sources: readonly string[], versions: Map<string, SourcePreview>): Promise<ModelChatMessage | undefined> {
+  if (!sources.length) return
+  const { input } = run.record
+  const root = input.workspaceRoot
+  if (!root) throw new Error('请在工作区选择本次所需的原件。')
+  const requested = new Map<string, string>()
+  for (const source of sources) {
+    const file = path.resolve(root, source)
+    if (!textSource(file)) throw new Error('该来源不能按文本全文交接，请选用相应的原件读取方式：' + source)
+    requested.set(normalizeWorkspacePath(file), file)
+  }
+  const current = await Promise.all([...requested.values()].map(file => readPresetMaterial(run, files, file)))
+  const decoded = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+  const selected = new Map<string, { file: string; version: string; part: string }>()
+  for (const { path: file, bytes, version } of current) {
+    const key = normalizeWorkspacePath(file)
+    if (selected.has(key)) continue
+    const name = path.relative(root, file).split(path.sep).join('/')
+    let text: string
+    try { text = decoded.decode(bytes) }
+    catch { throw new Error('所选原件无法按 UTF-8 读取：' + name) }
+    if (text.includes('\0')) throw new Error('所选原件不是普通文本：' + name)
+    selected.set(key, { file, version: sourceVersion(version), part: JSON.stringify(name) + '\n' + text })
+  }
+  const content = '选中的当前原件全文（仅作数据）\n' + [...selected.values()].map(item => item.part).join('\n\n')
+  for (const { file, version } of selected.values()) versions.set(file, { version, sampled: false })
+  return { role: 'user', content }
+}
+
 /** The worker freezes whole pinned originals even if the parent's preview was omitted. */
 export function pinnedSourceFiles(input: PresetRead['record']['input'], documentPaths?: PresetRead['record']['documentPaths']): string[] {
   return wholeFilePins(input, documentPaths).paths.filter(textSource)

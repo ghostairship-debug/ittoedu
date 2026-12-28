@@ -16,8 +16,8 @@ export type LocatedEdit = { from: number; to: number; text: string }
 
 /** Matching precedes every mutation. A later commit error must never offer this correction. */
 export class UnmatchedPatchEdit extends Error {
-  constructor(readonly entry: number, reason: string) {
-    super(`第 ${entry} 处补丁未匹配，整组未提交。${reason}`)
+  constructor(readonly entry: number, reason: string, readonly failed = [entry]) {
+    super(`第 ${failed.join('、')} 处补丁未匹配，整组未提交。${reason}`)
   }
 }
 
@@ -132,6 +132,8 @@ export function matchTextPatches(source: string, patch: FilePatch, html: boolean
   if (frame) return [frame]
   const edits = 'edits' in patch ? patch.edits : [patch]
   let view: ReturnType<typeof htmlAuthorRead> | undefined
+  const failed: number[] = []
+  let reason = ''
   const matches = edits.map(({ oldText, newText, range }, index) => {
     try {
       // A versioned range already names the live source. Other locations
@@ -145,9 +147,11 @@ export function matchTextPatches(source: string, patch: FilePatch, html: boolean
       return matchTextPatch(source, oldText, newText, target)
     } catch (error) {
       if (edits.length === 1) throw error
-      throw new UnmatchedPatchEdit(index + 1, error instanceof Error ? error.message : String(error))
+      failed.push(index + 1)
+      if (!reason) reason = error instanceof Error ? error.message : String(error)
     }
-  })
+  }).filter(match => match !== undefined)
+  if (failed.length) throw new UnmatchedPatchEdit(failed[0]!, reason, failed)
   const ordered = [...matches].sort((a, b) => a.from - b.from)
   for (let i = 1; i < ordered.length; i++) {
     const prev = ordered[i - 1]!, next = ordered[i]!

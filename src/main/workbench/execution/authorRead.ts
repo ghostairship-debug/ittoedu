@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { officeFileFormat } from '../../../core/tools/AgentFileTools'
 import type { ExecutionToolRecord } from '../../../shared/workbench/execution'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
-import type { ModelJsonObject, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
+import type { ModelChatMessage, ModelJsonObject, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import type { ModelToolCall, ToolResult } from '../../../shared/workbench/tools'
 
 function options(tools: readonly ModelToolDefinition[]) {
@@ -27,7 +27,7 @@ export function authorRead(tools: readonly ModelToolDefinition[]): ModelToolDefi
   const { $schema, ...inputSchema } = z.toJSONSchema(schema)
   return { name: 'read', inputSchema: inputSchema as ModelJsonObject,
     description: '读当前有效稿。from 给路径、已提供的引用' + (directory ? '或目录（. 为根）' : '')
-      + '，已绑定稿可省。续读给 nextCursor。' + (search ? 'find 取字面命中附近。' : '') + 'range 为 UTF-16 起止位置，从 0 起，不含终点，终点可省。HTML 路径按原文计。' }
+      + '，已绑定稿可省。续读只传 from=nextCursor。' + (search ? 'find 取字面命中附近。' : '') + 'range 为 UTF-16 起止位置，从 0 起，不含终点，终点可省。HTML 路径按原文计。' }
 }
 
 type ReadContext = {
@@ -39,6 +39,38 @@ type ReadContext = {
 }
 
 export type AuthorExcerpt = { path: string; version: string; text: string; offset: number }
+
+// A tool journal can hold the entire source even when its message contained
+// only an index. Only text actually received can establish an edit basis.
+export function receivedFileText(tool: ExecutionToolRecord, messages: readonly ModelChatMessage[]) {
+  if (tool.call.name !== 'file.read' || tool.result?.kind !== 'read' || !tool.providerCallId) return
+  const part = tool.result.data as Partial<AuthorExcerpt> & {
+    truncated?: boolean; total?: number; view?: string; authoring?: unknown
+  } | undefined
+  if (typeof part?.version !== 'string' || typeof part.text !== 'string') return
+  const content = messages.findLast(m => m.role === 'tool' && m.tool_call_id === tool.providerCallId)?.content
+  if (typeof content !== 'string') return
+  try {
+    const sent = JSON.parse(content)?.data
+    if (sent?.version === part.version && sent.text === part.text) return { ...part, text: part.text, version: part.version }
+  } catch { /* A summary is not a read receipt. */ }
+}
+
+export function readPassages(file: string, tools: readonly ExecutionToolRecord[], messages: readonly ModelChatMessage[]) {
+  const passages: AuthorExcerpt[] = []
+  let version: string | undefined
+  for (let i = tools.length - 1; i >= 0; i--) {
+    const part = receivedFileText(tools[i]!, messages)
+    if (typeof part?.path !== 'string' || path.relative(file, part.path)) continue
+    version ??= part.version
+    if (part.version !== version) break
+    // Author views can omit playback records, changing raw coordinates.
+    if (part.view === 'author' && (part.authoring || part.offset !== 0)) continue
+    if (part.offset !== undefined && Number.isSafeInteger(part.offset))
+      passages.push({ path: part.path, version, text: part.text, offset: part.offset })
+  }
+  return passages
+}
 
 // Only a raw range sent in full can replace the old literal in a later patch.
 export function offerExcerpt(tool: ExecutionToolRecord, projected?: ToolResult) {
