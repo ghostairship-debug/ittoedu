@@ -42,7 +42,7 @@ export function productionChoice(input: unknown, root: string, tools: readonly M
 // A worker receives only the brief, actual selected originals and its return format.
 // Its output never enters the parent conversation as a second copy of the file.
 export async function productionInput(run: PresetRun, files: AgentFileService, job: Production,
-  tools: readonly ModelToolDefinition[] = [], supply: 'full' | 'outline' = 'full') {
+  tools: readonly ModelToolDefinition[] = [], supply: 'full' | 'outline' = 'outline') {
   const { record, record: { input } } = run
   const editing = job.action !== 'create'
   const versions = new Map<string, SourcePreview>()
