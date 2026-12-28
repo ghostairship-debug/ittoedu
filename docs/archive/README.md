@@ -2,6 +2,14 @@
 
 本页收录已退场资料的原路径和 Git 版本。当前开发从[接手现场](../development-plan/CURRENT_STATUS.md#接手现场)进入。需要新开会话时用[启动提示词](../development-plan/NEXT_EXECUTION.md#launch)。这里的旧指令、分工、实验排期与当时授权只供查证。
 
+## 2026-12-28 工作树整理
+
+[12 月 25 日的 25 条验收记录](workflow-checkpoints-1225.jsonl)保留了原任务、测试结论和证据路径。前 4 条来自 `wf-presets-1225`，后 21 条来自 `wf-dispatch-1225`。其中的 `verified` 只适用于当时的版本。实算成文和多件交付已在主线提交 `71c951f56` 中整合。[单页画布实验](workflow-game-1225.md)在普通对话中未显示稳定收益，保留原始对照，未启用实验框架。其他研究线的取舍见[创作工作流收口](../development-plan/benchmarks/harness-closeout-1228.md)。
+
+本机可用 `git for-each-ref refs/archive/20261228` 找回原分支和工作树。两棵工作树的未提交内容随 `worktrees/wf-dispatch-1225` 和 `worktrees/wf-presets-1225` 保存。10 月的编辑、导出和文档补丁见同目录下的 `authoring-tool-mechanics`、`authoring-tool-mechanics-before` 和 `creation-patches`。普通克隆不包含这些本机引用。
+
+本机 `docs/archive/local/evidence/worktrees-20261228/` 保存验收脚本仍加载的两份构建、分镜源码和改路径前的脚本。原 `D:/guoling-wt/_runs` 下的四轮 GLX 验收资料移至其中的 `glx-v2-runs/`。旧回执中的路径保留原样。
+
 <a id="docs-1226"></a>
 ## 2026-12-26 文档归档
 
