@@ -3,6 +3,9 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { JSDOM } from 'jsdom'
+import { EventEmitter } from 'node:events'
+import type { WebContents } from 'electron'
+import { listenHtmlDiagnostics } from '../../src/main/workbench/observation/HtmlActionDesktopPort'
 import { HtmlActionService, type PublishedActionPreviewPort, type PublishedActionTarget } from '../../src/main/workbench/observation/HtmlActionService'
 import { htmlActionModelMessage } from '../../src/main/workbench/observation/HtmlActionModelInput'
 import { htmlActionScript, htmlCourseNavigateScript, sameHtmlPreviewDocumentUrl,
@@ -87,6 +90,20 @@ function fixture(options: { images?: ObservationImageStore; observationTimeoutMs
 }
 
 describe('M28 HTML action sessions', () => {
+  it('keeps blocked preview autofocus as a warning without hiding script failures', () => {
+    const contents = Object.assign(new EventEmitter(), { isDestroyed: () => false })
+    const receive = vi.fn()
+    const stop = listenHtmlDiagnostics(contents as WebContents, undefined, receive)
+    const event = { level: 'error', sourceId: 'courseware-preview://example.app/file/page.html', lineNumber: 347,
+      message: 'Blocked autofocusing on a <button> element in a cross-origin subframe.' }
+    contents.emit('console-message', event)
+    contents.emit('console-message', { ...event, message: 'Uncaught TypeError: dialog.showModal is not a function' })
+    contents.emit('console-message', { ...event, sourceId: 'https://example.org/' })
+    stop()
+    expect(receive.mock.calls[0]![0]).toEqual({ level: 'warning', message: event.message, source: event.sourceId, line: 347 })
+    expect(receive.mock.calls.map(([entry]) => entry.level)).toEqual(['warning', 'error', 'error'])
+  })
+
   it('reports late changes once without a second input or fresh handles and discards stale events', async () => {
     const f = fixture({ isolated: true }), run = 'late', events: PreviewDelta[] = []
     let change!: (text: string | null) => void, error!: Parameters<HtmlActionFramePort['onDiagnostic']>[2]

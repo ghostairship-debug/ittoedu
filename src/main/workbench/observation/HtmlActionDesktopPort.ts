@@ -843,7 +843,11 @@ export function listenHtmlDiagnostics(contents: WebContents, frameToken: string 
       while (source && source.frameToken !== frameToken) source = source.parent
       if (!source) return
     }
-    receive({ level: event.level as 'warning' | 'error', message: event.message.slice(0, 1000),
+    // Chromium can refuse initial focus in the preview iframe even when the
+    // dialog focuses its button normally on open. Keep the diagnostic visible.
+    const blockedAutofocus = event.sourceId.startsWith('courseware-preview://')
+      && /^Blocked autofocusing on a <[a-z][a-z0-9-]*> element in a cross-origin subframe\.$/.test(event.message)
+    receive({ level: event.level === 'error' && !blockedAutofocus ? 'error' : 'warning', message: event.message.slice(0, 1000),
       source: event.sourceId.slice(0, 400), line: event.lineNumber })
   }
   contents.on('console-message', listener)
