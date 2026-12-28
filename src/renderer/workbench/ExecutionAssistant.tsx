@@ -19,7 +19,7 @@ import { studioDraftReferences, studioReferenceChoices } from './studioDraftRefe
 import { proposedStoryboard } from '../../shared/workbench/storyboardChat'
 import { dispatchRevealInExplorer } from './revealInExplorer'
 import { useDismissableDetails } from '../ui/useDismissableDetails'
-import { type ConversationRecord } from '../../shared/workbench/conversations'
+import { type ConversationRecord, type WorkspaceRecord } from '../../shared/workbench/conversations'
 import { parseExecutionCommand, type ExecutionRunRecord, type ExecutionContentOutput } from '../../shared/workbench/execution'
 import { readRunDisplay, type ExecutionRunDisplay, captureRendererTiming, disclosedExecutionSettings, executionSelectionTargetSchema, glxFocusLabel, glxPageSelections, type ExecutionDesktopAPI, type ExecutionDocumentReference, type ExecutionSendInput, type ExecutionSubmissionMode, type ExecutionSubmissionRecord } from '../../shared/workbench/executionDesktop'
 import { HTML_DRAFT_COMMIT_ITEM_ID, emptyExecutionProjection, foldExecutionEvents, type ExecutionEvent, type ExecutionProjection } from '../../shared/workbench/executionEvents'
@@ -70,7 +70,7 @@ import { TaskBrowserViewport } from './browserEmbedded/TaskBrowserViewport'
 import type { LessonMaterialTarget } from '../../shared/materialExtraction'
 import type { LessonAuthoringMaterialSelection } from '../../shared/lessonAuthoring'
 import { savedFilePath } from '../../core/tools/modelToolResult'
-import { automaticComposerReferences, isGlxReference, isMediaReference, projectSaveStatus, wholeDocumentReference, documentReferenceLocation, documentScopeOptions, mergeAutomaticReferences, pinReferences, referenceIdentity, regionLocation, singleHtmlTextReference, splitComposerReferences } from './composerReferences'
+import { automaticComposerReferences, isGlxReference, isMediaReference, projectSaveStatus, wholeDocumentReference, documentReferenceLocation, documentScopeOptions, mergeAutomaticReferences, pinReferences, referenceIdentity, regionLocation, selectedHtmlPageId, singleHtmlTextReference, splitComposerReferences } from './composerReferences'
 import { distinguishTabNames } from '../lessonWorkspace/view/workspaceFileLabels'
 import { ReferenceFilename, ReferenceScopePicker, shortReferenceName } from './ReferenceScopePicker'
 
@@ -309,7 +309,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const timelineConsumerId = useId(), timelineGeneration = useRef(0)
   const settingsAPI = suppliedSettingsAPI ?? window.desktopAPI?.executionSettings
   const externalAPI = suppliedExternalAPI ?? window.desktopAPI?.externalMcp
-  const [workspaceId, setWorkspaceId] = useState('')
+  const [workspace, setWorkspace] = useState<WorkspaceRecord>()
+  const workspaceId = workspace?.workspaceId ?? ''
   useExternalUiStateProvider(externalAPI, workspaceId, captureDocuments)
   const [conversations, setConversations] = useState<ConversationRecord[]>([])
   const [sessionActivity, setSessionActivity] = useState(new Map<string, { runId: string; label: string; pendingChildren?: Set<string> }>())
@@ -697,14 +698,14 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     documentsByConversation.current.clear(); frozenByConversation.current.clear()
     composerSelections.current.clear(); pendingFocus.current = null
     activeRef.current = null; draftRef.current = ''; documentsRef.current = []; attachmentsRef.current = []; contextFrozenRef.current = false
-    setWorkspaceId(''); setConversations([]); setActive(null); setDraft(''); setDocuments([]); setCurrentDocuments([]); setAttachments([]); setSubmissions([]); setUserHistoryOffsets({})
+    setWorkspace(undefined); setConversations([]); setActive(null); setDraft(''); setDocuments([]); setCurrentDocuments([]); setAttachments([]); setSubmissions([]); setUserHistoryOffsets({})
     setLatestRequest(undefined)
     setContextFrozen(false); setRun(null); setError('')
     if (!api) { setError('当前环境没有统一执行服务。'); return }
     setBusy(true)
     void api.workspace(root).then(async value => {
       if (ticket !== generation.current) return
-      setWorkspaceId(value.workspace.workspaceId); setConversations(value.conversations)
+      setWorkspace(value.workspace); setConversations(value.conversations)
       let selected = value.conversations[0]
       if (!selected) selected = await api.createConversation(value.workspace.workspaceId)
       if (ticket !== generation.current) return
@@ -1770,9 +1771,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   }
   const submit = async (mode: ExecutionSubmissionMode = 'queue', options: {
     retry?: ExecutionSubmissionRecord; continueRun?: DisplayedRun; contentOutput?: ExecutionContentOutput; studioPlan?: StudioPlan
-    replaceText?: boolean
+    replaceText?: boolean; editPageId?: string
   } = {}) => {
-    const { retry, continueRun, contentOutput, studioPlan } = options
+    const { retry, continueRun, contentOutput, studioPlan, editPageId } = options
     const clicked = !retry ? captureRendererTiming() : undefined
     const selected = activeRef.current
     if (!api || !selected || submittingRef.current || attachmentBusy || !retry && !continueRun && !studioPlan && !draftRef.current.trim() && attachmentsRef.current.length === 0) return
@@ -1808,7 +1809,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     }
     if (readPendingAcp(selected)) { setError('上一条原生消息尚未确认，请先核对原提交；新输入已保留。'); return }
     if (acpExternal) {
-      if (mode === 'adjust' || retry || continueRun || contentOutput) { setError('请先切回果铃内置助手再进行此操作。'); return }
+      if (mode === 'adjust' || retry || continueRun || contentOutput || editPageId) { setError('请先切回果铃内置助手再进行此操作。'); return }
       await submitAcp(); return
     }
     if ((api.acp && !acpState) || (!configured && mode !== 'adjust')) {
@@ -1825,6 +1826,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         expectedRevision: selected.revision, text: retry.text, documents: structuredClone(retry.documents), attachments: structuredClone(retry.attachments),
         mode: retry.mode, ...(retry.retryOfRunId ? { retryOfRunId: retry.retryOfRunId } : {}), ...(retry.permission ? { permission: retry.permission } : {}), ...(retry.contentOutput ? { contentOutput: retry.contentOutput } : {}),
         ...(retry.directOutput ? { directOutput: retry.directOutput } : {}),
+        ...(retry.editPageId ? { editPageId: retry.editPageId } : {}),
         ...(retry.advancementMode ? { advancementMode: retry.advancementMode } : {}),
         ...(retry.studioPlan ? { studioPlan: retry.studioPlan } : {}),
         ...(retry.orchestration ? { orchestration: retry.orchestration } : {}),
@@ -1893,8 +1895,14 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           || fileCapture.references.length || fileCapture.officeCard || materials || attachmentsRef.current.length || command?.orchestration
           || studioDraftReferences(beforeSend).snapshots.length))
           throw new Error('只改文字需要一处可写的文字和本次要求。请核对选区或使用发送。')
+        if (editPageId && (editPageId !== selectedHtmlPageId(captured, fileCapture.openFiles, workspace?.rootPath)
+          || draftRef.current !== beforeSend || permission === 'read-only' || command?.orchestration
+          || fileCapture.references.length || fileCapture.officeCard || materials || attachmentsRef.current.length
+          || studioDraftReferences(beforeSend).snapshots.length))
+          throw new Error('请在当前可写的网页中选取内容，核对本次修改要求。涉及其他材料或任务时请使用“发送”。')
         request = { workspaceId: current.workspaceId, conversationId: current.conversationId, submissionId: crypto.randomUUID(),
           expectedRevision: current.revision, text: draftRef.current, documents: documentsForPermission(captured, permission), attachments: structuredClone(attachmentsRef.current), mode, permission, ...(contentOutput ? { contentOutput } : {}),
+          ...(editPageId ? { editPageId } : {}),
           ...(studioPlan ? { studioPlan } : {}),
           ...(parseExecutionCommand(draftRef.current).orchestration ? { orchestration: 'workflow' as const } : {}),
           ...(materials ? { materials: structuredClone(materials) } : {}),
@@ -1922,6 +1930,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const now = Date.now()
         mergeSubmissions({ submissionId: request.submissionId, workspaceId: request.workspaceId, conversationId: request.conversationId,
           state: 'starting', mode, text: request.text, documents: request.documents, attachments: request.attachments ?? [],
+          ...(request.editPageId ? { editPageId: request.editPageId } : {}),
           ...(request.studioPlan ? { studioPlan: request.studioPlan } : {}),
           ...(request.orchestration ? { orchestration: request.orchestration } : {}),
           ...(request.contentOutput ? { contentOutput: request.contentOutput } : {}),
@@ -1978,6 +1987,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const reason = failure instanceof Error ? failure.message : '消息没有发送。'
         mergeSubmissions({ submissionId: request.submissionId, workspaceId: request.workspaceId, conversationId: request.conversationId,
           state: 'failed', mode: request.mode ?? 'queue', text: request.text, documents: request.documents, attachments: request.attachments ?? [],
+          ...(request.editPageId ? { editPageId: request.editPageId } : {}),
           ...(request.permission ? { permission: request.permission } : {}),
           ...(request.studioPlan ? { studioPlan: request.studioPlan } : {}),
           ...(request.orchestration ? { orchestration: request.orchestration } : {}),
@@ -2630,6 +2640,10 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     <SlidersHorizontal size={17}/><span>配置</span>
   </button>
   const queueMessage = !acpExternal && run && ['queued', 'running', 'stopping'].includes(run.status)
+  const directEdit = !acpExternal && permission !== 'read-only' && !attachments.length && !fileReferences.length
+    && !displayDraft.snapshots.length && !parseExecutionCommand(draft).orchestration
+  const editPageId = directEdit && !queueMessage && !submissions.some(item => item.state === 'queued' || item.state === 'starting')
+    && selectedHtmlPageId(documents, openFiles, workspace?.rootPath)
   const controls = <>
     {panelControls && (agentSwitch || <div className="execution-assistant__agent-switch"><Bot size={16}/>助手<span>果铃 AI</span></div>)}
     {acpExternal && acpState && <div className="execution-assistant__native-controls" ref={nativeModelRef}>
@@ -3145,10 +3159,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
                   }
                   catch (error) { surface.expand(); setError(error instanceof Error ? error.message : '无法打开选区修改。') }
                 }}><Pencil size={16}/></button>}
-            {!acpExternal && permission !== 'read-only' && !attachments.length && !fileReferences.length && !displayDraft.snapshots.length
-              && selectedTextReference && !parseExecutionCommand(draft).orchestration &&
+            {directEdit && selectedTextReference &&
               <button type="button" className="execution-assistant__replace-text" title="发送并只替换所选文字，保留样式"
                 disabled={sendDisabled} onClick={() => void submit('queue', { replaceText: true })}>只改文字</button>}
+            {editPageId && <button type="button" className="execution-assistant__replace-text"
+              title="按本次要求直接修改并保存当前网页。需要结合前文或讨论时请用“发送”。"
+              disabled={sendDisabled} onClick={() => void submit('queue', { editPageId })}>修改本页</button>}
             {acpExternal && (acpState?.phase === 'prompting' || acpState?.phase === 'authenticating') && <button type="button" className="execution-assistant__stop" aria-label="停止原生 Agent" title="停止原生 Agent" onClick={() => { void operateAcp({ action: 'cancel' }).catch(failure => setError(failure instanceof Error ? failure.message : '停止未完成')) }}><Square size={15} /></button>}
             {run && run.status === 'running' && api?.browserControl && taskBrowser?.runId === run.runId
               && taskBrowser.state !== 'stopped' && (taskBrowser.pageUrl || taskBrowser.state === 'human' || taskBrowser.state === 'transition')

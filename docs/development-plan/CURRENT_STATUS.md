@@ -1,8 +1,10 @@
 # 开发状态
 
-2026-12-28 · [创作工作流](HARNESS_REFACTOR.md) · [下一动作](NEXT_EXECUTION.md#active-frontier) · [交接说明](NEXT_EXECUTION.md#launch)
+2026-12-29 · [创作工作流](HARNESS_REFACTOR.md) · [下一动作](NEXT_EXECUTION.md#active-frontier) · [交接说明](NEXT_EXECUTION.md#launch)
 
 ## 接手现场
+
+**[修订方案第一阶段](benchmarks/harness-revised-stage1-1228.md)已完成，等用户确认。** 固定可写材料不再挡住当前单页的制作入口。明确“修改本页”可直达作者，确认保存后由宿主交回。海风两改 6 → 2 发。渡灯普通三改 14 发，另加桌面布局返修 3 发，含返修 145.203 秒、54,981.90 AU，保存后 0 发。旧版撤销轮有一次传输中断，用量未知，后续通过独立消息完成。保留原账，不重放。未进入下一阶段或更新体验包。
 
 **创作 Harness 已合入 `main`，后续在 `D:/果铃工作台` 开发。** [收口与复现](benchmarks/harness-closeout-1228.md)列出提取内容和取舍。合入点 `5b3969d9a` 已在主线构建，触摸试用和未发送草稿通过离线实测。两条研究线、中间整合版及前两批开发工作树已经撤除。[历史基线](file:///D:/Guoling-Acceptance/harness-baselines-1228/README.md)可独立于这四棵工作树使用。
 

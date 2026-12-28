@@ -4,7 +4,7 @@ import type { InputContext } from '../../../shared/workbench/attachments'
 import { isStudioInstruction, studioModelInstruction, studioModelNote } from '../../../shared/workbench/studioPlan'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
 import { contextMessageId } from './ExecutionContextProjection'
-import { executionFinalReply } from './executionOutcome'
+import { deliveryReply, executionFinalReply } from './executionOutcome'
 import { committedFact, exportFact, knownApplication, persistedFilePath, saveFact, serviceToolOutcome } from '../../../core/tools/modelToolResult'
 import { primaryHtmlReply } from '../../../shared/html/htmlReplyCandidates'
 import { replyResources } from './directHtml'
@@ -126,8 +126,10 @@ export async function conversationHistoryIndex(conversation: ConversationRecord,
         index = adjustment ? adjustment.messageIndex ?? -1 : run.initialUserMessageIndex ?? run.initialPayload?.userText?.messageIndex ?? run.initialPayload?.explicitAttachments[0]?.messageIndex ?? -1
       }
       else {
+        const receipt = deliveryReply(run)
         const request = (run.requests ?? []).filter(request => request.kind === undefined).at(-1)
-        if (request?.assistantMessageIndex !== undefined) {
+        if (receipt?.text === message.text) index = receipt.index
+        else if (request?.assistantMessageIndex !== undefined) {
           if (executionFinalReply(run) === message.text) index = request.assistantMessageIndex
         } else for (let i = (lastAssistantIndex.get(run.runId) ?? (run.initialMessageCount - 1)) + 1; i < run.messages.length; i++) {
           if (run.messages[i]!.role === 'assistant' && run.messages[i]!.content === message.text) {

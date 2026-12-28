@@ -161,11 +161,13 @@ async function capabilities(host: Host, turn: Turn, glx: DocumentSnapshot[]) {
   const workspaceTools: ModelToolDefinition[] = []
   // A pinned companion may be a file reference rather than a second open
   // document. An active tab alone never grants a page or an edit target.
-  const unpinned = input.documents.filter(doc => !doc.pinned)
+  // A page selection can itself be pinned. It still belongs to the page,
+  // whereas whole companion pins are materials, even if editable.
+  const candidates = input.documents.filter(doc => !doc.pinned || doc.selection?.length || doc.htmlReferences?.length)
   const hasPins = input.documents.some(doc => doc.pinned)
     || input.fileContext?.references.some(ref => ref.pinned && ref.scope === 'file' && !ref.focus)
-  const focus = hasPins && unpinned.length === 1 && !input.documents.some(doc => doc.selection?.length
-    || doc.glxSelection || doc.glxReferences?.length) ? unpinned[0] : undefined
+  const focus = hasPins && candidates.length === 1 && !input.documents.some(doc =>
+    doc.glxSelection || doc.glxReferences?.length) ? candidates[0] : undefined
   const focusedPage = focus && focus.writable.some(scope => scope.kind === 'document')
     && input.fileContext?.openFiles.some(file => file.active && file.documentId === focus.documentId)
     ? documents.find(doc => doc.documentId === focus.documentId && isHtmlDocument(doc)) : undefined
@@ -191,6 +193,15 @@ async function capabilities(host: Host, turn: Turn, glx: DocumentSnapshot[]) {
         path: currentFile.binding.path, html: isHtmlDocument(currentFile), basis: manuscript?.snapshot ?? currentFile }
     : undefined
   if (revisionTarget) offerRevisionDelivery(workspaceTools, revisionTarget.html, host.interactiveCreation !== false)
+  // Independent writable pages and projects keep their multi-target surface.
+  // produce accepts workspace-relative outputs. External documents continue
+  // through their existing bound document tools and approval flow.
+  const singlePage = revisionTarget?.html && !!input.workspaceRoot
+    && isInsideRoot(input.workspaceRoot, revisionTarget.path) && input.documents.every(ref => {
+    if (ref.documentId === revisionTarget.documentId || !ref.writable.length) return true
+    const doc = documents.find(d => d.documentId === ref.documentId)
+    return ref.pinned && doc?.binding.kind === 'file' && !isHtmlDocument(doc) && !isGlxV2Model(doc.model)
+  })
   const tableSource = composer && host.files?.readCurrentMaterial && tableReference(input, turn.documentPaths)
   const pinned = tableSource && (tableSource.documentId ? input.documents[0]?.pinned : input.fileContext?.references[0]?.pinned)
   const createOffice = !!(composer && input.workspaceRoot && (pinned && writable || office === 'write'
@@ -208,7 +219,7 @@ async function capabilities(host: Host, turn: Turn, glx: DocumentSnapshot[]) {
   const editSelection = ordinary && !current.contentOutput && writable && selection?.length === 1
     && (hit?.kind === 'html-author-field' && hit.field === 'text' || hit?.kind === 'markdown-range') ? selection[0]?.writableTarget : undefined
   const canPlan = !!(composer && desktop && input.workspaceId && input.workspaceRoot && writable && !scoped.length)
-  return { tools, workspaceTools, canPlan, revisionTarget, tableSource, scoped, newWorkspace, blank, editSelection, whole, manuscript }
+  return { tools, workspaceTools, canPlan, revisionTarget, singlePage, tableSource, scoped, newWorkspace, blank, editSelection, whole, manuscript }
 }
 
 /** Separate frozen manuscript facts from reusable instructions. */

@@ -49,8 +49,7 @@ import { executionInputError } from './executionInputErrors'
 import { ExecutionChangeReviewService } from '../review/ExecutionChangeReviewService'
 import type { HostArtifactDeliveryService } from './HostArtifactDeliveryService'
 import { forkDraftFromCheckpoint, indexUserCheckpoint } from './CheckpointForkService'
-import { executionFinalReply } from './executionOutcome'
-import { terminalModelFailure } from './executionOutcome'
+import { deliveryReply, executionFinalReply, terminalModelFailure } from './executionOutcome'
 import { continueDocumentTargets } from './continuationTargets'
 import { ElementChangeTracker } from './ElementChangeTracker'
 import { diagnosticLog } from '../../diagnosticLog'
@@ -708,6 +707,7 @@ export class ExecutionDesktopService {
       ...(input.studioPlan ? { studioPlan: input.studioPlan } : {}),
       ...(input.orchestration ? { orchestration: input.orchestration } : {}),
       ...(input.directOutput ? { directOutput: input.directOutput } : {}),
+      ...(input.editPageId ? { editPageId: input.editPageId } : {}),
       ...(input.contentOutput ? { contentOutput: input.contentOutput } : {}),
       ...(input.materials ? { materials: input.materials } : {}),
       ...(input.fileContext ? { fileContext: input.fileContext } : {}),
@@ -1006,6 +1006,7 @@ export class ExecutionDesktopService {
       state: 'queued', mode: input.mode ?? 'queue', text: input.text, advancementMode: input.advancementMode, documents: structuredClone(input.documents), attachments: structuredClone(attachments), permission,
       ...(input.orchestration ? { orchestration: input.orchestration } : {}),
       ...(input.directOutput ? { directOutput: input.directOutput } : {}),
+      ...(input.editPageId ? { editPageId: input.editPageId } : {}),
       ...(input.studioPlan ? { studioPlan: structuredClone(input.studioPlan) } : {}),
       ...(input.contentOutput ? { contentOutput: structuredClone(input.contentOutput) } : {}),
       ...(input.materials ? { materials: structuredClone(input.materials) } : {}),
@@ -1017,6 +1018,7 @@ export class ExecutionDesktopService {
         ...(pinned ? { capabilityProfile: 'general' as const } : {}),
         ...(input.orchestration ? { orchestration: input.orchestration, originalInstruction: input.text } : {}),
         ...(input.directOutput ? { directOutput: input.directOutput } : {}),
+        ...(input.editPageId ? { editPageId: input.editPageId } : {}),
         ...studio,
         nativeConcurrencyLimit, speechSelection, toolSelections,
         ...(compressionSelection ? { compressionSelection } : {}), ...(compressionUnavailableReason ? { compressionUnavailableReason } : {}),
@@ -1082,7 +1084,7 @@ export class ExecutionDesktopService {
     }
   }
   private async startQueued(record: StoredExecutionSubmission, current: ConversationRecord, previous?: ExecutionRunRecord) {
-    if (record.directOutput || record.continuation?.sameTask) return this.startSubmission(record)
+    if (record.directOutput || record.editPageId || record.continuation?.sameTask) return this.startSubmission(record)
     let predecessor = record.continuation?.runId
     if (!predecessor) predecessor = previous?.runId
     else {
@@ -1260,6 +1262,11 @@ export class ExecutionDesktopService {
       throw refused('只读模式下画布只能执行网页检索和查找文件。请调整节点或权限后再运行。')
     const issue = directOutputIssue(input)
     if (issue) throw refused(issue)
+    if (input.editPageId && (input.permission === 'read-only' || input.mode === 'adjust' || previous
+      || input.directOutput || input.contentOutput || input.orchestration || input.studioPlan
+      || !input.documents.some(d => d.documentId === input.editPageId && d.writable.some(w => w.kind === 'document')
+        && (d.htmlFocus || d.selection?.length))))
+      throw refused('请重新点选要修改的可写网页，或使用普通发送。')
     const current = await this.required(input.workspaceId, input.conversationId)
     if (current.revision !== input.expectedRevision) throw executionInputError('conversation-draft-changed')
     if (input.directOutput && current.element && (current.element.documentId.startsWith('studio:')
@@ -1316,7 +1323,7 @@ export class ExecutionDesktopService {
     }
     // A paused queue can resume after the original run.end or a restart.
     // Keep only the run that this ordinary submission actually queued behind.
-    if (queuedBehindRun && !record.directOutput) record.continuation = this.continuation(queuedBehindRun)
+    if (queuedBehindRun && !record.directOutput && !record.editPageId) record.continuation = this.continuation(queuedBehindRun)
     record = (await this.submissions.create(record)).record
     try { record = await this.acceptSubmission(record, current) }
     catch (error) {
@@ -1356,7 +1363,7 @@ export class ExecutionDesktopService {
       ...(original.input.contentOutput ? { contentOutput: structuredClone(original.input.contentOutput) } : {}),
       ...(original.input.fileContext ? { fileContext: structuredClone(original.input.fileContext) } : {}),
       start: { ...structuredClone(original.input), taskId: input.submissionId, instruction: input.text,
-        orchestration: undefined, originalInstruction: undefined, workflow: undefined } }
+        orchestration: undefined, originalInstruction: undefined, workflow: undefined, editPageId: undefined } }
     record = (await this.submissions.create(record)).record
     try {
       record = await this.acceptSubmission(record, current)
@@ -1375,7 +1382,7 @@ export class ExecutionDesktopService {
     return this.submissionResult((await this.submissions.read(record.submissionId))!)
   }
   private async collectReply(run: ExecutionRunRecord) {
-    const runId = run.runId, reply = executionFinalReply(run)
+    const runId = run.runId, reply = deliveryReply(run)?.text ?? executionFinalReply(run)
     if (reply === null) return
     for (const workspace of await this.conversations.listWorkspaces()) {
       const current = await this.conversations.readConversation({ workspaceId: workspace.workspaceId, conversationId: run.input.conversationId })

@@ -27,7 +27,7 @@ import { tableTool, tableWorkflowHint } from './tableWorkflow'
 import { workbookReference } from './workbookBrief'
 
 type Entry = Pick<Awaited<ReturnType<typeof prepareOrdinaryContext>>,
-  'tools' | 'workspaceTools' | 'canPlan' | 'scoped' | 'tableSource' | 'newWorkspace' | 'blank' | 'localEdits' | 'editingProgram' | 'revisionTarget' | 'submittedPage'> & {
+  'tools' | 'workspaceTools' | 'canPlan' | 'scoped' | 'tableSource' | 'newWorkspace' | 'blank' | 'localEdits' | 'editingProgram' | 'revisionTarget' | 'singlePage' | 'submittedPage'> & {
   run: PresetRead
   services: {
     files?: AgentFileService
@@ -264,17 +264,13 @@ export async function prepareOrdinaryEntry(context: Entry) {
     entryMenu.splice(entryMenu.length - 1, 0, ...direct.filter(t => !entryMenu!.some(item => item.name === t.name)),
       ...canExplore ? [explorationTool] : [])
   }
-  // One entry can own multiple linked project originals. Independent
-  // writable documents keep their existing multi-target delivery service.
   const target = context.revisionTarget
-  const singlePage = target?.html
-    && !input.documents.some(doc => doc.documentId !== target.documentId && doc.writable.length)
   const production = context.canPlan && !context.continuation && !board && !entry && !context.tableSource
     && !context.editingProgram && !pageAssetReceipts?.length && !input.skills?.length && !input.fileContext?.officeCard
     && inlineSourceAttachments(attachments) && !input.materials && !context.scoped.length
     && !input.documents.some(d => d.glxSelection || d.glxReferences?.length
       || (d.selection?.length || d.htmlReferences?.length) && (d.documentId !== target?.documentId || !d.writable.some(w => w.kind === 'document')))
-    && (compactAuthor || singlePage || newWorkspace)
+    && (compactAuthor || context.singlePage || newWorkspace)
     && services.creationCoordination !== false && services.files?.readCurrentMaterial && has('file.read') && has('file.write')
   const guidance = automatic[0]
   if (production) {

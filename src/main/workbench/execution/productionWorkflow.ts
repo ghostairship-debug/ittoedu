@@ -17,13 +17,14 @@ const name = z.string().trim().min(1)
 const choice = z.strictObject({
   action: z.enum(['create', 'edit', 'repair']), to: name,
   sources: z.array(name).optional(), issue: name.optional(), project: z.boolean().optional(), offline: name.optional(),
+  reply: z.boolean().optional(),
 })
 export type Production = z.infer<typeof choice>
 
 const { $schema, ...inputSchema } = z.toJSONSchema(choice)
 export const productionTool: ModelToolDefinition = {
   name: 'produce', inputSchema: inputSchema as ModelJsonObject,
-  description: '委托创作工作流。create 新作，edit 修改，repair 定点返修。to 为成果或工程入口相对路径。分件工程给 project:true，另交独立页时 offline 给该页路径。自动传原委托、固定材料和当前目标，无需先读。sources 可指定采用的材料路径。仅在引用前文或新发现缺陷时用 issue 补充，勿复述要求。单独调用。',
+  description: '委托创作工作流。create 新作，edit 修改，repair 定点返修。to 为成果或工程入口相对路径。分件工程给 project:true，另交独立页时 offline 给该页路径。自动传原委托、固定材料和当前目标，无需先读。sources 可指定采用的材料路径。仅在引用前文或新发现缺陷时用 issue 补充，勿复述要求。修改当前单页保存成功即交付，另需解释、实测或继续操作时给 reply:true。单独调用。',
 }
 export const exportCopyTool: ModelToolDefinition = {
   name: 'exportCopy', inputSchema: { type: 'object', properties: {}, additionalProperties: false },

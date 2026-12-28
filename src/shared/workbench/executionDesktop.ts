@@ -143,6 +143,7 @@ export const executionDesktopRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('delete-conversation'), ...identity, expectedRevision: index }).strict(),
   z.object({ type: z.literal('send'), ...identity, submissionId: z.uuid(), expectedRevision: index, text: z.string(), documents: z.array(executionDocumentReferenceSchema), attachments: z.array(inputAttachmentReferenceSchema).default([]), mode: executionSubmissionModeSchema.default('queue'), retryOfRunId: id.optional(), disclosedSettings: disclosedSettingsSchema.optional(), permission: executionPermissionModeSchema.optional(),
     orchestration: z.literal('workflow').optional(), studioPlan: studioPlanSchema.optional(), directOutput: z.enum(executionDirectOutputs).optional(),
+    editPageId: id.optional(),
     advancementMode: executionAdvancementModeSchema.optional(), contentOutput: executionContentOutputSchema.optional(),
     materials: executionMaterialsSchema.optional(), webAuthorization: webTaskAuthorizationSchema.optional(), fileContext: executionFileContextSchema.optional(),
     clientTiming: z.object({ click: rendererTimingStampSchema, invoke: rendererTimingStampSchema }).strict().optional() }).strict(),
@@ -189,6 +190,7 @@ export const executionDesktopRequestSchema = z.discriminatedUnion('type', [
 export interface ExecutionWorkspace { workspace: WorkspaceRecord; conversations: ConversationRecord[]; recoveryIssues?: string[]; archivedDrafts?: number }
 export interface ExecutionSendInput {
   directOutput?: ExecutionDirectOutput
+  editPageId?: string
   studioPlan?: StudioPlan
   workspaceId: string
   conversationId: string
@@ -215,6 +217,7 @@ export interface ExecutionSendInput {
 }
 export interface ExecutionSubmissionRecord {
   directOutput?: ExecutionDirectOutput
+  editPageId?: string
   studioPlan?: StudioPlan
   /** Accepted steering remains attached to the existing run and its journal. */
   steeringRunId?: string

@@ -5,6 +5,8 @@
 <a id="active-frontier"></a>
 ## 现在先做什么
 
+**[修订方案第一阶段已完成](benchmarks/harness-revised-stage1-1228.md)，汇报后等待用户确认。** 保留普通发送、明确修改本页、确认交件和失败回主会话。两案实发 55 次，旧版渡灯撤销轮有一笔传输中断用量未知，已独立续作，勿重发。下一阶段的单值直返、首尾定位等尚未启动，不自动更换体验包。
+
 **[第三批五阶段已结束](benchmarks/harness-third-stage5-1228.md)，等用户反馈和新决定。** 保留单作者按需读取。港口 44 次请求均已结，勿重发。多作者和预读脚本只用于隔离试验。保留[第四阶段体验版](benchmarks/harness-third-stage4-1228.md)及 [D:/果铃体验版-1228](file:///D:/果铃体验版-1228/) 内的用户改稿、设置和进度。收到反馈先核对入口、定位和等待，区分内置果铃 AI 与外部 Codex。不自动加跑、整合、覆盖安装或发行。旧缓存试验两笔中断的末次请求结果未知，勿重放。
 
 ### 历史起点
@@ -47,7 +49,7 @@
 <a id="launch"></a>
 ## 新窗口启动提示词
 
-第三批已收口。先核[五阶段取舍与实物](benchmarks/harness-third-stage5-1228.md)，后续只按用户新委托推进。
+第三批及其后[修订方案第一阶段](benchmarks/harness-revised-stage1-1228.md)已收口。按需核[五阶段取舍与实物](benchmarks/harness-third-stage5-1228.md)，后续只按用户新委托推进。
 
 [原长程开发启动词](INTERACTIVE_CREATION_LONG_RUN.md#start)仅留档。已结委托不重发，未知结果不重放。
 

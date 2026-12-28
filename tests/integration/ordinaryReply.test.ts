@@ -3062,10 +3062,89 @@ it('adds a new linked file during delivery of an existing hand-edited manuscript
   expect(out).not.toContain('独立说明')
 })
 
-it.each(['path', 'handle', 'other', 'ambiguous', 'no-focus'] as const)('keeps a current page separate from writable pins during delivery (%s)', async mode => {
+it.each(['ordinary', 'direct', 'reply', 'repair'] as const)('offers produce on the selected live page while keeping a writable pin as source material (%s)', async mode => {
+  const repair = mode === 'repair', direct = mode === 'direct' || repair, explain = mode === 'reply'
+  const answer = '已改为累计，更能体现总量。'
+  const { send, workspace, documents, requests, service, conversationId } = await fixture([
+    ...mode === 'ordinary' ? ['可以修改。'] : [],
+    ...direct ? [] : [{ name: 'produce' as const, input: { action: 'edit', to: 'card.html', ...explain && { reply: true } } }],
+    ...repair ? [JSON.stringify([{ old: '并不存在的标题', text: '累计' }]),
+      { name: 'produce' as const, input: { action: 'repair', to: 'card.html', issue: '重新定位标题' } }] : [],
+    JSON.stringify([{ old: '计数', text: '累计' }]), answer,
+  ])
+  const path = join(workspace.rootPath, 'card.html'), note = join(workspace.rootPath, 'note.txt')
+  const initial = '<!doctype html><body><h1>计数</h1><p>原署名</p></body>'
+  const draft = initial.replace('原署名', '手改署名')
+  await writeFile(path, initial)
+  await writeFile(note, '固定材料 计数')
+  const pin = await documents.open(note)
+  const { documentId, epoch, revision } = await documents.open(path)
+  await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, actor: 'human',
+    operationId: randomUUID(), mutation: { type: 'command', command: { type: 'markdown.replace', source: draft } } })
+  previewPage(documents, 'ok', workspace.rootPath)
+  const target: HtmlAuthorFieldTarget = { kind: 'html-author-field', authorKey: 'title', field: 'text',
+    record: { kind: 'text', binding: { kind: 'dom', baseline: '计数', textIndex: 0,
+      path: [{ tag: 'body', index: 0 }, { tag: 'h1', index: 0 }] }, overrides: {} } }
+  const page = { documentId, epoch, revision: revision + 1, writable: [{ kind: 'document' as const }, target],
+    selection: [target], htmlFocus: { element: { label: '标题', location: 'h1' } } }
+  const input: Partial<ExecutionSendInput> = {
+    documents: [{ documentId: pin.documentId, epoch: pin.epoch, revision: pin.revision, pinned: true,
+      writable: [{ kind: 'document' }] }, page],
+    fileContext: { references: [], openFiles: [{ path, documentId, active: true, format: 'html' }] },
+  }
+  if (mode === 'ordinary') {
+    const chat = await send('这个标题可以修改吗？', input)
+    expect(chat.tools).toHaveLength(0)
+    expect(await readFile(path, 'utf8')).toBe(initial)
+  }
+  if (direct) {
+    await expect(send('改为累计', { ...input, editPageId: pin.documentId })).rejects.toThrow('重新点选')
+    expect(requests).toHaveLength(0)
+    input.editPageId = documentId
+  }
+  const start = requests.length
+  const run = await send('只把网页标题改为累计，保存原件。' + (explain ? '请解释原因。' : ''), input)
+  const turns = requests.slice(start)
+  expect(turns).toHaveLength(repair ? 4 : direct ? 1 : explain ? 3 : 2)
+  if (!direct) expect(toolsIn(turns[0])).toContain(modelToolWireName('produce'))
+  const author = JSON.stringify(turns[direct ? 0 : 1].messages)
+  expect(author).toContain('固定材料 计数')
+  expect(author).toContain('手改署名')
+  expect(author).toContain('html-author-field')
+  const receipts = (await service.events.readPage({ conversationId })).events.filter(e => e.itemId.endsWith(':delivered'))
+  if (explain || repair) {
+    expect(receipts).toHaveLength(0)
+    expect(JSON.stringify(turns[repair ? 1 : 2].messages)).toContain('工作流回执')
+    if (repair) {
+      expect(JSON.stringify(turns[1].messages)).toContain('未确认保存')
+      expect(run.tools.filter(t => t.call.name === 'file.save')).toHaveLength(1)
+    }
+    expect(executionFinalReply(run)).toBe(answer)
+  } else {
+    expect(receipts).toHaveLength(1)
+    expect(receipts[0].data.text).toContain('已保存')
+    expect(receipts[0].data.text).toContain('局改 1 处')
+    const history = await service.operate({ type: 'conversation', workspaceId: workspace.workspaceId, conversationId }) as ConversationRecord
+    expect(history.messages.filter(m => m.runId === run.runId && m.role === 'assistant').map(m => m.text))
+      .toEqual([receipts[0].data.text])
+    expect(executionFinalReply(run, 'text')).toBeNull()
+    await send('上一条回执里说了什么？')
+    const replayed = requests.at(-1)!.messages.filter(m => m.role === 'assistant' && String(m.content).includes('局改 1 处'))
+    expect(replayed).toHaveLength(1)
+    expect(String(replayed[0].content)).toContain('已保存')
+  }
+  expect(await readFile(path, 'utf8')).toBe(draft.replace('计数', '累计'))
+  expect(documents.registry.get(documentId).read().dirty).toBe(false)
+  expect(await readFile(note, 'utf8')).toBe('固定材料 计数')
+  expect(documents.registry.get(pin.documentId).read().revision).toBe(pin.revision)
+})
+
+it.each(['path', 'handle', 'other', 'ambiguous', 'no-focus', 'two-pages'] as const)('keeps a current page separate from writable pins during delivery (%s)', async mode => {
   const input = { oldText: '计数', newText: '累计', deliver: true, destination: 'out.html',
-    ...(mode === 'path' ? { path: 'card.html' } : mode === 'ambiguous' ? {} : { target: '' }) }
-  const { send, workspace, documents, requests } = await fixture([{ name: 'file.patch', input }, '已核对回执。'],
+    ...(mode === 'path' ? { path: 'card.html' } : mode === 'ambiguous' || mode === 'two-pages' ? {} : { target: '' }) }
+  const expand = mode !== 'no-focus' && mode !== 'two-pages'
+  const { send, workspace, documents, requests } = await fixture([...(expand ? [load('file.patch')] : []),
+    { name: 'file.patch', input }, '已核对回执。'],
     'supported', async turn => {
       if (turn !== 1 || !('target' in input)) return
       const id = mode === 'other' ? pins[0].documentId : page.documentId
@@ -3080,6 +3159,7 @@ it.each(['path', 'handle', 'other', 'ambiguous', 'no-focus'] as const)('keeps a 
     return { documentId, epoch, revision, writable: [{ kind: 'document' as const }] }
   }
   const pins = await Promise.all([bind('note.txt', '固定材料甲 计数'), bind('list.csv', '数量\n22')])
+  if (mode === 'two-pages') pins.push(await bind('other.html', finishPage.input.content))
   const html = mode === 'path' ? finishPage.input.content.replace('</body>', '<script src="large.js"></script></body>') : finishPage.input.content
   if (mode === 'path') await writeFile(join(workspace.rootPath, 'large.js'), 'function paint(){/*' + 'canvas'.repeat(5000) + '*/}')
   const page = await bind('card.html', html)
@@ -3093,7 +3173,8 @@ it.each(['path', 'handle', 'other', 'ambiguous', 'no-focus'] as const)('keeps a 
     documents: [...pins.map(p => ({ ...p, pinned: true })), page],
     fileContext: { references: [], openFiles: [{ documentId: page.documentId, active: mode !== 'no-focus', path: file, format: 'html' }] },
   }, mode === 'path' || mode === 'handle' ? 'completed' : 'partial')
-  const menu = JSON.stringify(requests[0].tools?.find(t => t.function.name === modelToolWireName('file.patch')))
+  expect(toolsIn(requests[0]).includes(modelToolWireName('produce'))).toBe(expand)
+  const menu = JSON.stringify(requests[expand ? 1 : 0].tools?.find(t => t.function.name === modelToolWireName('file.patch')))
   expect(menu.includes('"deliver"')).toBe(mode !== 'no-focus')
   if (mode !== 'no-focus') {
     const first = JSON.stringify(requests[0].messages)
@@ -3106,11 +3187,11 @@ it.each(['path', 'handle', 'other', 'ambiguous', 'no-focus'] as const)('keeps a 
   }
   expect(documents.registry.get(pins[0].documentId).read().model.source).toBe('固定材料甲 计数')
   if (mode === 'path' || mode === 'handle') {
-    expect(run.tools.map(t => t.call.name), JSON.stringify(run.tools[0].result)).toEqual(['file.patch', 'file.save', 'document.export', 'view.observe'])
+    expect(run.tools.map(t => t.call.name), JSON.stringify(run.tools[1].result)).toEqual(['tools.load', 'file.patch', 'file.save', 'document.export', 'view.observe'])
     expect(await readFile(file, 'utf8')).toBe(updated.replace('计数', '累计'))
     expect(await readFile(join(workspace.rootPath, 'out.html'), 'utf8')).toContain('手改留在这里')
   } else {
-    expect(run.tools[0].result).toMatchObject({ kind: 'error' })
+    expect(run.tools[expand ? 1 : 0].result).toMatchObject({ kind: 'error' })
     expect(await readFile(file, 'utf8')).toBe(finishPage.input.content)
   }
 })

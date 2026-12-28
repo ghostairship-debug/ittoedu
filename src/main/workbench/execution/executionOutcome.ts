@@ -74,6 +74,15 @@ export function textDeliveryBody(message: ModelChatMessage): string | null {
   return typeof message.content === 'string' && message.content.trim() ? message.content : null
 }
 
+/** A confirmed host receipt belongs to the conversation, never to a text
+ * deliverable or a model request. Keep the original journal position. */
+export function deliveryReply(record: ExecutionRunRecord) {
+  const index = record.deliveryReplyIndex
+  if (index === undefined || record.status !== 'completed') return
+  const message = record.messages[index]
+  if (message?.role === 'assistant' && typeof message.content === 'string') return { index, text: message.content }
+}
+
 /** The last conversation request must have naturally ended this run. Process text,
  * previous-run context and interrupted/truncated attempts remain timeline facts. */
 export function executionFinalReply(record: ExecutionRunRecord, delivery?: 'text'): string | null {

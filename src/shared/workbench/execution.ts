@@ -48,6 +48,8 @@ export interface ExecutionStart extends TaskCapabilitySelection {
   /** Initial disclosure chosen by the native worker host, independent of grants. */
   initialToolProfile?: 'workflow-html'
   directOutput?: ExecutionDirectOutput
+  /** Explicit one-shot page edit. This identifies a document, never grants access to it. */
+  editPageId?: string
   /** Local Studio drafts accept a proposal through the owning editor, without tools. */
   studioProposal?: true
   /** Explicit user intent frozen for this task, independent of an already compiled workflow. */
@@ -267,6 +269,8 @@ export interface ExecutionRunRecord {
   messages: ModelChatMessage[]
   /** Provenance of host-created data messages; originals remain at these journal positions. */
   hostDataMessageIndexes?: number[]
+  /** Index of the saved-file receipt shown in place of a final model response. */
+  deliveryReplyIndex?: number
   initialMessageCount: number
   /** Stable original-message position. The initial payload manifest describes the actual sent projection. */
   initialUserMessageIndex?: number
