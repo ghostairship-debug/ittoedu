@@ -130,7 +130,8 @@ import { explorationTool, explorationInput, acceptExploration, beginExploration,
   authorMessages, explorationFact, type Exploration } from './authorExploration'
 import { authorReadReceipts, offerExcerpt, readPassages, resolveAuthorRead } from './authorRead'
 import { authorCorrection, resolveAuthorWrite } from './authorWrite'
-import { productionChanges, productionChoice, productionInput, productionTool, unpackProduction, type Production } from './productionWorkflow'
+import { splitProjectBatch, type ProjectPart } from './productionProject'
+import { productionOperations, productionParts, productionChoice, productionInput, productionTool, unpackProduction, type Production } from './productionWorkflow'
 import { selectedWorkflowItems } from './workspaceWorkflowMaterials'
 import { resolveAuthorRun } from './authorRun'
 import { checkDiscovery, loadOrdinaryTools, planDiscovery, prepareOrdinaryEntry } from './ordinaryEntry'
@@ -4465,7 +4466,10 @@ export class ExecutionEngine {
   }
 
   private async requestText(active: ActiveRun, selection: ModelSelection, context: PreparedExecutionContext,
-    kind: 'context-summary' | 'file-author'): Promise<string | undefined> {
+    kind: 'context-summary' | 'file-author', node?: {
+      tools: ModelToolDefinition[]
+      completed?: Extract<ModelEvent, { type: 'response.completed' }>
+    }): Promise<string | undefined> {
     const { record } = active
     this.assertFrozenReviewRequestBudget(active)
     const requestId = this.id(), preparationStartedAt = this.now()
@@ -4481,7 +4485,7 @@ export class ExecutionEngine {
       const dispatchedAt = timing.adapterEnteredAt = this.now()
       const streamOptions: ModelStreamOptions = { signal: active.controller.signal, onTiming: t => { timing.provider = { ...t } } }
       const stream = context.prepared ? context.prepared.stream(requestId, streamOptions)
-        : this.options.provider.stream({ requestId, selection, messages: context.messages, tools: [],
+        : this.options.provider.stream({ requestId, selection, messages: context.messages, tools: node?.tools ?? [],
           sessionAffinity: { key: `conversation:${active.affinityConversationId}:${kind === 'file-author' ? 'main' : kind}` } }, streamOptions)
       for await (const event of stream) {
         if (active.stopped) break
@@ -4499,6 +4503,7 @@ export class ExecutionEngine {
           if (event.usage) { request.usage = structuredClone(event.usage); request.inputTokens = event.usage.inputTokens; request.outputTokens = event.usage.outputTokens }
           if (event.usage) { const { raw: _raw, ...usage } = event.usage; await this.event(record, requestId + ':usage', 'usage', { usage }) }
           await this.checkpoint(record)
+          if (node) node.completed = event
           if (event.toolCalls.length || event.finishReason !== 'stop') return undefined
           if (kind === 'file-author') return textDeliveryBody(event.assistant) ?? undefined
           return event.assistant.content?.trim().slice(0, 6000) || undefined
@@ -4514,6 +4519,52 @@ export class ExecutionEngine {
       throw new Error(request.failure.message)
     }
     return undefined
+  }
+
+  /** A node keeps its own small provider transcript. The caller receives only
+   * committed operations and a receipt, never read results or file bodies. */
+  private async authorProduction(active: ActiveRun, selection: ModelSelection, job: Production, steering: number) {
+    const { record } = active
+    const root = record.input.workspaceRoot!
+    const { messages, reader, versions } = await productionInput(active, this.options.files!, job, active.tools)
+    const tools = reader ? [reader.tool] : []
+    const parts: ProjectPart[] = []
+    let note: string | undefined
+    const current = async () => {
+      await active.steeringAcceptance?.catch(() => undefined)
+      return !active.stopped && !active.controller.signal.aborted && userSteeringCount(record) === steering
+    }
+    while (await current()) {
+      const context = this.preparePayload(selection, messages, tools, { key: 'conversation:' + active.affinityConversationId + ':author' })
+      if (context.tokens > modelContextBudget(selection).inputTokens)
+        throw new Error('原件超出作者输入范围，请缩小选材或定向读取后局改。')
+      const node: { tools: ModelToolDefinition[]; completed?: Extract<ModelEvent, { type: 'response.completed' }> } = { tools }
+      const response = await this.requestText(active, selection, context, 'file-author', node)
+      if (!await current()) return
+      const event = node.completed
+      if (event?.toolCalls.length) {
+        if (!reader || event.toolCalls.some(t => t.name !== reader.tool.name))
+          throw new Error('本次作者仅能使用已提供的读取能力。')
+        const results = await Promise.all(event.toolCalls.map(async t => {
+          let content: string
+          try { content = await reader.read(JSON.parse(t.argumentsText)) }
+          catch (error) {
+            active.controller.signal.throwIfAborted()
+            content = error instanceof Error ? error.message : '本次未读取。'
+          }
+          return { role: 'tool' as const, tool_call_id: t.id, content }
+        }))
+        messages.push(event.assistant, ...results)
+        continue
+      }
+      const draft = unpackProduction(response ?? '')
+      if (!draft.body.trim()) throw new Error('未收到完整作品，未写入。')
+      note ??= draft.note
+      const batch = job.project ? splitProjectBatch(draft.body) : { body: draft.body, more: false }
+      parts.push(...productionParts(batch.body, job, root))
+      if (!batch.more) return { operations: productionOperations(parts, job, root, active.tools, versions), versions, note }
+      messages.push(event!.assistant, { role: 'user', content: '已收到前批原件。只续交其余文件，勿重复前批。' })
+    }
   }
 
   private async prepareContext(active: ActiveRun, tools: ModelToolDefinition[],
@@ -7623,7 +7674,12 @@ export class ExecutionEngine {
               if (call.name === productionTool.name) {
                 if (!author || limited || completed.toolCalls.length !== 1 || !ordinaryCreation()
                   || !this.options.files || active.permission === 'read-only') throw new Error('请单独启动一次已授权的制作工作流。')
-                production = productionChoice(input, root, active.tools)
+                const chosen = productionChoice(input, root, active.tools)
+                if (chosen.offline && chosen.action !== 'create') {
+                  deliveryTarget = await this.createdDeliveryTarget(active, {}, chosen.to)
+                  if (!deliveryTarget?.html) throw new Error('未确认工程网页入口，请核对路径。')
+                }
+                production = chosen
                 // Journal the delegation before the worker starts. Resolve the actual
                 // file operation only after receiving a complete, bounded manuscript.
                 authorWrites.add(callId)
@@ -7857,6 +7913,7 @@ export class ExecutionEngine {
       const executeBatch = async (batch: Batch) => {
         const { calls, requestId, createsFile, workflowSignature, workflowAtDispatch, steeringAtDispatch } = batch
         let inspection: PageInspection | undefined
+        const authorVersions = new Map<string, string>()
         const parallelReads = new Set(calls.filter(tool => tool.state === 'pending'
           && !record.input.fileContext?.officeCard
           && ['read', 'inspect', 'listChildren', 'skills.list', 'skills.read'].includes(tool.call.name)))
@@ -7901,46 +7958,34 @@ export class ExecutionEngine {
               await this.skipUnstarted(active, tool, 'kept-current', notice, { applied: false, notice })
               return
             }
-            let authorVersion: string | undefined
-            if (batch.production) {
+            if (batch.production && tool.call.name === productionTool.name) {
               const job = batch.production
               try {
-                const { messages, versions } = await productionInput(active, this.options.files!, job)
-                const context = this.preparePayload(batch.selection, messages, [], { key: 'conversation:' + active.affinityConversationId + ':author' })
-                if (context.tokens > modelContextBudget(batch.selection).inputTokens)
-                  throw new Error('原件超出作者输入范围，请缩小选材或定向读取后局改。')
-                await active.steeringAcceptance?.catch(() => undefined)
-                if (active.stopped || userSteeringCount(record) !== steeringAtDispatch) {
+                const result = await this.authorProduction(active, batch.selection, job, steeringAtDispatch)
+                if (!result) {
                   await this.cancelUnstartedForSteering(active, tool)
                   return
                 }
-                const response = await this.requestText(active, batch.selection, context, 'file-author')
-                await active.steeringAcceptance?.catch(() => undefined)
-                if (active.stopped || userSteeringCount(record) !== steeringAtDispatch) {
-                  await this.cancelUnstartedForSteering(active, tool)
-                  return
+                batch.deliveryNote = result.note
+                active.sourceVersions = result.versions
+                // Resolve all files before the first operation. The existing ordered
+                // scheduler owns every write, including the host's sibling records.
+                for (const [i, operation] of result.operations.entries()) {
+                  const callId = i ? tool.callId + ':part:' + i : tool.callId
+                  const part: ExecutionToolRecord = i ? { callId, providerCallId: callId,
+                    requestId, origin: 'host', call: operation.call, state: 'pending' } : tool
+                  part.call = operation.call
+                  if (i) { calls.push(part); record.tools.push(part); batch.authorWrites.add(callId) }
+                  if (operation.authorVersion) authorVersions.set(callId, operation.authorVersion)
                 }
-                const { body, note } = unpackProduction(response ?? '')
-                if (!body.trim()) throw new Error('未收到完整作品，未写入。')
-                batch.deliveryNote = note
-                if (job.action === 'create') {
-                  tool.call = { name: 'file.write', input: parseOrdinaryInput('file.write', { mode: 'create', path: job.to, content: body }) }
-                } else {
-                  const target = path.resolve(record.input.workspaceRoot!, job.to)
-                  const selected = [...versions].find(([file]) => !path.relative(file, target))
-                  const version = selected?.[1].version
-                  if (!version) throw new Error('未收到当前稿版本，未修改。')
-                  const submission = resolveAuthorWrite({ to: job.to, body: productionChanges(body) }, active.tools,
-                    { targets: new Set(), root: record.input.workspaceRoot! })
-                  // Open documents have a real revision history. Let the same
-                  // merger preserve concurrent, disjoint changes. A disk target
-                  // without that history must still match the author's read.
-                  if (version.startsWith('document:')) authorVersion = version
-                  tool.call = { name: 'file.patch', input: parseOrdinaryInput('file.patch',
-                    { ...submission.call.input as object, ...(!authorVersion && { expectedVersion: version }) }) }
-                  versions.delete(selected![0])
+                if (job.offline) {
+                  batch.deliveryEntry = job.to
+                  batch.deliveryRequest = { destination: job.offline }
+                  const index = result.operations.findIndex(item => item.main)
+                  const source = calls[index < 0 ? 0 : index]!
+                  source.revisionDelivery = { documentId: batch.deliveryTarget?.documentId,
+                    path: batch.deliveryTarget?.path ?? job.to, destination: job.offline }
                 }
-                active.sourceVersions = versions
                 await this.checkpoint(record)
               } catch (error) {
                 if (active.stopped || record.failure) throw error
@@ -7949,6 +7994,7 @@ export class ExecutionEngine {
                 return
               }
             }
+            const authorVersion = authorVersions.get(tool.callId)
             let input = tool.call.input
             const original = batch.originalFile ?? (tool.call.name === pageCreation
               ? pageOriginalPath(input, record.input.workspaceRoot ?? undefined) : undefined)
@@ -8149,7 +8195,8 @@ export class ExecutionEngine {
               }
             }
           }
-          deliveryMessage = target
+          deliveryMessage = batch.production && calls.some(t => t.result?.kind === 'error')
+            ? '部分原件未写入，未导出独立页。' : target
             ? await this.deliverRevision(active, calls, steeringAtDispatch, batch.deliveryRequest, target, batch.preview, !!batch.deferred.length)
             : '没有确认唯一的新建网页入口，未导出。原件按各自回执保留。'
         }
@@ -8298,6 +8345,13 @@ export class ExecutionEngine {
             : t.observationFailure ? [t.observationFailure.message] : [])
           issues.push(...await remainingPageProblems(record, active.pageDrafts))
           const job = batch.production
+          if (job.offline) {
+            const output = receipts.find(t => t.call.name === 'document.export')
+            const fact = output && exportFact(output.call.name, output.result)
+            if (fact?.path && currentExport(fact) && !path.relative(fact.path, path.resolve(record.input.workspaceRoot!, job.offline)))
+              issues.push('已导出 ' + fact.path)
+            else issues.push('独立页未确认导出 ' + job.offline)
+          }
           const patch = receipts.find(t => t.call.name === 'file.patch' && t.result?.kind === 'read')
           const change = patch?.result?.kind === 'read' ? patch.result.data as { status?: string; rebased?: boolean } : undefined
           const count = (patch?.call.input as { edits?: unknown[] } | undefined)?.edits?.length ?? 1

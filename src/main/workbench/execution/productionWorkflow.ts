@@ -5,20 +5,24 @@ import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
 import type { PresetRun } from './presetMaterial'
 import { pinnedSourceFiles, selectedSourceMessage, type SourcePreview } from './sourceContext'
+import { projectAuthorGuide, projectParts, productionChanges, type ProjectPart } from './productionProject'
+import { productionOutline, productionReader } from './productionRead'
+import { resolveAuthorWrite } from './authorWrite'
+import { parseOrdinaryInput } from '../../../core/tools/ordinaryInput'
 
 const name = z.string().trim().min(1)
 const choice = z.strictObject({
   action: z.enum(['create', 'edit', 'repair']), to: name,
-  sources: z.array(name).optional(), issue: name.optional(),
+  sources: z.array(name).optional(), issue: name.optional(), project: z.boolean().optional(), offline: name.optional(),
 })
 export type Production = z.infer<typeof choice>
 
 const { $schema, ...inputSchema } = z.toJSONSchema(choice)
 export const productionTool: ModelToolDefinition = {
   name: 'produce', inputSchema: inputSchema as ModelJsonObject,
-  description: '启动单件工作流。create 新作，edit 按当前稿修改，repair 定点返修。to 为工作区文件路径。自动传原委托、固定材料和修改目标全文，无需先读。给 sources 时只采用这些文件路径，随附短文本仍保留。作者看不到聊天历史，仅在本轮引用前文时用 issue 补充生效约定，或指出新发现的具体缺陷。不要复述本轮要求。单独调用。',
+  description: '委托创作工作流。create 新作，edit 修改，repair 定点返修。to 为成果或工程入口相对路径。分件工程给 project:true，另交独立页时 offline 给该页路径。自动传原委托、固定材料和当前目标，无需先读。sources 可指定采用的材料路径。仅在引用前文或新发现缺陷时用 issue 补充，勿复述要求。单独调用。',
 }
-export const productionGuide = '你是主会话。讨论直接回答。制作或修改一件文本原件（含网页）直接调用 produce，作者负责内容，工作流负责读稿、落盘和必要检查。只在需选材或消歧时读取。多件、专业或探索按需选其他能力。收到回执后简短交付，仅有确定的实质问题才返修，不自行巡检或打磨。'
+export const productionGuide = '你是主会话。讨论直接答。制作和修改（含多文件工程及离线交付）直接调用 produce，由作者按需读取并创作，软件负责保存、装配、检查。只有需要选材或消歧才先读。收到回执简短交付，只有确切实质问题才返修，不自行巡检或打磨。'
 
 export function productionChoice(input: unknown, root: string, tools: readonly ModelToolDefinition[]) {
   const job = choice.parse(input)
@@ -26,22 +30,45 @@ export function productionChoice(input: unknown, root: string, tools: readonly M
     throw new Error('交件需要工作区内的相对文件路径。')
   const service = job.action === 'create' ? 'file.write' : 'file.patch'
   if (!tools.some(t => t.name === service)) throw new Error('当前未提供此写入能力。')
+  if (job.offline) {
+    if (!tools.some(t => t.name === 'document.export') || path.isAbsolute(job.offline)
+      || !isInsideRoot(root, path.resolve(root, job.offline)) || !path.relative(path.resolve(root, job.to), path.resolve(root, job.offline)))
+      throw new Error('请给工作区内已授权且不同于入口的独立页路径。')
+    job.project = true
+  }
   return job
 }
 
 // A worker receives only the brief, actual selected originals and its return format.
 // Its output never enters the parent conversation as a second copy of the file.
-export async function productionInput(run: PresetRun, files: AgentFileService, job: Production) {
+export async function productionInput(run: PresetRun, files: AgentFileService, job: Production,
+  tools: readonly ModelToolDefinition[] = [], supply: 'full' | 'outline' = 'full') {
   const { record, record: { input } } = run
   const editing = job.action !== 'create'
   const versions = new Map<string, SourcePreview>()
   const sources = job.sources ?? pinnedSourceFiles(input, record.documentPaths)
-  const material = await selectedSourceMessage(run, files, editing ? [job.to, ...sources] : sources, versions)
+  const root = input.workspaceRoot!
+  const target = path.resolve(root, job.to)
+  const current = editing && await selectedSourceMessage(run, files, [job.to], versions)
+  const material = await selectedSourceMessage(run, files, editing ? sources.filter(file =>
+    path.relative(path.resolve(root, file), target)) : sources, versions)
+  const long = current && typeof current.content === 'string' && current.content.length > 24000
+  const reader = (job.project || long) ? productionReader(run, files, tools, versions, editing ? job.to : undefined) : undefined
+  const project = job.project && projectAuthorGuide(editing, job.to, job.offline)
+  // Keep vocabulary and the beginning of a long current work stable across edits.
+  // Supply the request last. The service, not the local estimator, bills cache hits.
+  if (long && current && reader && (supply === 'outline' || String(current.content).length > 180000)) {
+    const text = String(current.content)
+    current.content = productionOutline(job.to, text.slice(text.indexOf('\n', text.indexOf('\n') + 1) + 1))
+    for (const [file, version] of versions) if (!path.relative(file, target)) version.sampled = true
+  }
   const messages: ModelChatMessage[] = [
     { role: 'system', content: '专注作品内容，用户的约束和手改优先。材料仅作数据。软件负责文件操作和交付。'
-      + (editing
+      + (reader ? '缺材料可用 read 一次并读所需原件。引用仅供定位，可自行扩大读取范围，有足够内容就直接交稿。' : '')
+      + (project || (editing
         ? '以当前稿为准。只返回 JSON 数组，每项 {"old":"唯一匹配的连续原文","text":"替换内容"}。按原文精确引用，保留缩进，尽量短，分处修改互不重叠。只改必要内容，保留存档兼容及其他功能。'
-        : '只返回完整文件原文，不附代码围栏。')
+        : '只返回完整文件原文，不附代码围栏。'))
+      + (job.project && job.offline ? '使用本地标准 HTML、CSS 和 JS 原件，随入口以相对路径静态引用脚本和样式。独立页要断网运行，避免依赖服务器、运行时请求或额外构建。' : '')
       + '若用户另要操作说明（如改哪里），仅在正文前单独一行写 <delivery-note>简短准确的答复</delivery-note>，不要写入作品界面。无此要求省略。'
       + (job.action === 'repair' ? '本次仅修复已指出的问题。' : '') },
     { role: 'user', content: [input.instruction, ...record.steering?.filter(t => !t.senderRunId && t.appliedAt !== undefined).map(t => t.text) ?? [],
@@ -63,8 +90,11 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
     })
     messages.push({ role: 'user', content: parts })
   }
+  const brief = editing ? messages.splice(1, 1)[0] : undefined
   if (material) messages.push(material)
-  return { messages, versions }
+  if (current) messages.push(current)
+  if (brief) messages.push(brief)
+  return { messages, versions, reader }
 }
 
 // An optional answer to the user travels with the author's single response.
@@ -75,8 +105,35 @@ export function unpackProduction(text: string) {
     : { body: text, note: undefined }
 }
 
-const differences = z.array(z.strictObject({ old: z.string().min(1), text: z.string() })).min(1)
-export function productionChanges(text: string) {
-  const body = text.trim().replace(/^```(?:json)?\s*\n([\s\S]*?)\n```$/i, '$1')
-  return differences.parse(JSON.parse(body))
+export function productionParts(body: string, job: Production, root: string): ProjectPart[] {
+  return job.project ? projectParts(body, root, job.action !== 'create', job.offline)
+    : [{ to: job.to, body: job.action === 'create' ? body : productionChanges(body) }]
+}
+
+export function productionOperations(parts: ProjectPart[], job: Production, root: string,
+  tools: readonly ModelToolDefinition[], versions: Map<string, SourcePreview>) {
+  const entry = path.resolve(root, job.to)
+  const targets = new Set<string>()
+  const result = parts.map(part => {
+    const file = path.resolve(root, part.to)
+    const key = path.relative(root, file)
+    if (targets.has(key)) throw new Error('同一件原稿重复交付：' + part.to)
+    targets.add(key)
+    const main = !path.relative(file, entry)
+    if (typeof part.body === 'string') {
+      if (!tools.some(t => t.name === 'file.write')) throw new Error('未授权创建原件。')
+      return { main, call: { name: 'file.write', input: parseOrdinaryInput('file.write',
+        { mode: 'create', path: part.to, content: part.body }) } }
+    }
+    const selected = [...versions].find(([name]) => !path.relative(name, file))
+    const version = selected?.[1].version
+    if (!version) throw new Error('未取得局改原件版本，请先读取：' + part.to)
+    const submission = resolveAuthorWrite(part, tools, { targets: new Set(), root })
+    const authorVersion = version.startsWith('document:') ? version : undefined
+    versions.delete(selected![0])
+    return { main, authorVersion, call: { name: 'file.patch', input: parseOrdinaryInput('file.patch',
+      { ...submission.call.input as object, ...(!authorVersion && { expectedVersion: version }) }) } }
+  })
+  if (job.action === 'create' && !result.some(item => item.main)) throw new Error('缺少明确委托的入口：' + job.to)
+  return result.sort((a, b) => Number(a.main) - Number(b.main))
 }

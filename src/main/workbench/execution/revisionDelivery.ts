@@ -14,6 +14,7 @@ import type { SaveReceipt } from '../../../shared/workbench/toolPorts'
 import { readDocumentFileVersion } from '../documentJournal'
 import { sourceResourceDigest, sourceResourceFiles, sourceResourcesCurrent } from '../documentSourceResources'
 import { referencedPageFiles, workflowFileSaves, type PageRun } from './effectivePageDraft'
+import { isProductionWrite } from './executionOutcome'
 import { deliveryConclusion, deliveryReuse } from './creationEntry'
 import { htmlSourceInputs } from './ordinaryReply'
 import type { SourcePreview } from './sourceContext'
@@ -74,7 +75,7 @@ function pageCreations(record: PageRun, entryOnly = false) {
   for (const tool of record.tools) {
     if (tool.state !== 'returned' || tool.result?.kind !== 'read') continue
     const direct = tool.call.name === 'file.write' && (tool.call.input as { mode?: string } | null)?.mode === 'create'
-      && (!tool.origin || tool.origin === 'host' && pageWrites.get(tool.callId) === tool.requestId)
+      && (!tool.origin || tool.origin === 'host' && pageWrites.get(tool.callId) === tool.requestId || isProductionWrite(record, tool))
     if (!direct && !published.has(tool)) continue
     const file = savedFilePath(tool)
     const data = tool.result.data as { afterVersion?: string; version?: string } | null

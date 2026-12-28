@@ -1,0 +1,94 @@
+// @vitest-environment node
+import { readFile, readdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { expect, it } from 'vitest'
+import type { HostToolServices } from '../../src/core/tools/HostToolServices'
+import type { ModelRequest } from '../../src/shared/workbench/modelProvider'
+import { creationWorkspace } from '../fixtures/ordinaryCreation'
+
+// Only model responses and preview state are scripted. The workspace, file
+// services, offline HTML builder and export destination checks are real.
+const preview: HostToolServices['htmlActions'] = {
+  execute: async (_, { documentId, epoch, revision }) => ({
+    source: 'isolated-html-preview', identity: { documentId, epoch, revision }, detail: 'state',
+    readyState: 'complete', viewport: { width: 1280, height: 800 }, errors: [], elements: [],
+  }),
+  readResource: async () => { throw Error('No images requested') },
+}
+const project = (action: 'create' | 'edit') => ({
+  name: 'produce', input: { action, project: true, to: 'index.html', offline: 'show.html' },
+})
+const entry = '<!doctype html><meta charset=utf-8><h1>展板初稿</h1><script src="app.js"></script>'
+const script = 'document.title = "晚场六点"'
+const source = '<<<file app.js>>>\n' + script + '\n<<<file index.html>>>\n' + entry
+const brief = '交展板分件原稿，入口 index.html，另交独立页 show.html。'
+
+function handoff(request: ModelRequest, exported: string) {
+  const messages = request.messages.map(m => m.content).join('\n')
+  expect(messages).toContain('工作流回执')
+  expect(messages).toContain(exported)
+  expect(messages).not.toMatch(/<h1>|document\.title|<<<file|<<<patch/)
+}
+
+it('creates originals, exports once, then reads and revises a linked script in the same conversation', async () => {
+  const { host, requests, send, workspaceRoot } = await creationWorkspace(turn => {
+    if (turn === 1) return project('create')
+    if (turn === 2) return source
+    if (turn === 4) return project('edit')
+    if (turn === 5) return { name: 'read', input: { from: 'app.js' } }
+    if (turn === 6) return '<<<patch app.js>>>\n[{"old":"晚场六点","text":"晚场七点"}]'
+    return '已更新。'
+  }, undefined, true, preview, true)
+  const page = join(workspaceRoot, 'index.html'), app = join(workspaceRoot, 'app.js'), output = join(workspaceRoot, 'show.html')
+  const initial = await send(brief)
+  expect(initial.status, JSON.stringify([initial.failure, initial.remainingGoal, initial.tools])).toBe('completed')
+  expect(requests).toHaveLength(3)
+  expect(requests[0].tools?.map(t => t.name)).toContain('produce')
+  expect(requests[1].tools?.map(t => t.name)).toEqual(['read'])
+  expect(initial.tools.some(t => t.call.name === 'file.read')).toBe(false)
+  handoff(requests[2], output)
+  expect(initial.tools.filter(t => t.call.name === 'document.export').map(t => t.result))
+    .toMatchObject([{ data: { status: 'written', path: output } }])
+  expect(await readFile(page, 'utf8')).toBe(entry)
+  expect(await readFile(app, 'utf8')).toBe(script)
+  const first = await readFile(output, 'utf8')
+  expect(first).toContain('展板初稿')
+  expect(first).toContain('晚场六点')
+
+  for (const { documentId } of host.registry.list())
+    await host.operate({ type: 'close', documentId, discardDirty: false })
+  const hand = entry.replace('展板初稿', '手改横幅')
+  const manuallyEdited = script + '\ndocument.body.dataset.owner = "手改标记"'
+  await writeFile(page, hand)
+  await writeFile(app, manuallyEdited)
+  const updated = await send('保留手改，晚场改到七点，更新原稿和独立页。')
+  expect(updated.status, JSON.stringify([updated.failure, updated.remainingGoal, updated.tools])).toBe('completed')
+  expect(requests).toHaveLength(7)
+  expect(requests[3].tools?.map(t => t.name)).toContain('produce')
+  expect(requests[4].tools?.map(t => t.name)).toEqual(['read'])
+  expect(JSON.stringify(requests[5].messages.filter(m => m.role === 'tool'))).toContain('手改标记')
+  handoff(requests[6], output)
+  expect(updated.tools.filter(t => t.call.name === 'document.export').map(t => t.result))
+    .toMatchObject([{ data: { status: 'written', path: output } }])
+  expect(await readFile(page, 'utf8')).toBe(hand)
+  expect(await readFile(app, 'utf8')).toBe(manuallyEdited.replace('晚场六点', '晚场七点'))
+  const final = await readFile(output, 'utf8')
+  expect(final).toContain('手改横幅')
+  expect(final).toContain('手改标记')
+  expect(final).toContain('晚场七点')
+  expect(final).not.toContain('晚场六点')
+})
+
+it.each(['missing entry', 'existing script'])('never delivers a stale or incomplete project (%s)', async mode => {
+  const { send, workspaceRoot } = await creationWorkspace(turn => {
+    if (turn === 1) return project('create')
+    if (turn === 2) return mode === 'missing entry' ? '<<<file app.js>>>\n' + script : source
+    return '未交齐。'
+  }, undefined, true, preview, true)
+  const app = join(workspaceRoot, 'app.js')
+  if (mode === 'existing script') await writeFile(app, 'document.title = "已有手稿"')
+  const run = await send(brief)
+  expect(run.status, JSON.stringify([run.failure, run.remainingGoal, run.tools])).toBe('partial')
+  expect(await readdir(workspaceRoot)).not.toContain('show.html')
+  if (mode === 'existing script') expect(await readFile(app, 'utf8')).toBe('document.title = "已有手稿"')
+})

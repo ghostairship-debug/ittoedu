@@ -748,19 +748,33 @@ function directHtmlReplacement(record: SettledExecutionRun, tool: SettledExecuti
   if (replaced) return exported
 }
 
-// Before the author returns we have the admitted produce action. After
-// dispatch it has become a native write or patch, with the same call ID.
+// One produce call can deliver several originals. Only its first file owns
+// the provider call. Host siblings must trace back to that exact delegation.
+export function isProductionWrite(record: Partial<Pick<ExecutionRunRecord, 'requests' | 'messages'>> & {
+  tools: readonly ExecutionToolRecord[]
+}, tool: ExecutionToolRecord): boolean {
+  if (tool.call.name !== 'file.write' && tool.call.name !== 'file.patch') return false
+  let owner: ExecutionToolRecord | undefined = tool
+  if (tool.origin === 'host') {
+    const parentId = /^(.+):part:\d+$/.exec(tool.callId)?.[1]
+    if (!parentId) return false
+    owner = record.tools.find(t => !t.origin && t.requestId === tool.requestId
+      && t.callId === parentId && (t.call.name === 'file.write' || t.call.name === 'file.patch'))
+  }
+  if (!owner?.providerCallId) return false
+  const index = record.requests?.find(r => r.requestId === tool.requestId)?.assistantMessageIndex
+  const actions = index === undefined ? undefined : record.messages?.[index]?.tool_calls
+  return Array.isArray(actions) && actions.some(action => jobArtifactRecord(action) && action.id === owner.providerCallId
+    && jobArtifactRecord(action.function) && action.function.name === 'produce')
+}
+
 // Count only a rejected delivery, never a superseded or unknown operation.
 function rejectedProductionPath(record: ExecutionRunRecord, tool: ExecutionToolRecord) {
-  if (tool.origin || tool.notInvokedReason || tool.result?.kind !== 'error' || unknownToolOutcome(tool)) return
+  if (tool.notInvokedReason || tool.result?.kind !== 'error' || unknownToolOutcome(tool)) return
   const { name, input } = tool.call
   if (!jobArtifactRecord(input)) return
-  if (name === 'produce' && tool.result.code === 'production-incomplete' && typeof input.to === 'string') return input.to
-  if ((name !== 'file.write' && name !== 'file.patch') || typeof input.path !== 'string') return
-  const index = record.requests.find(r => r.requestId === tool.requestId)?.assistantMessageIndex
-  const actions = index === undefined ? undefined : record.messages[index]?.tool_calls
-  if (Array.isArray(actions) && actions.some(action => jobArtifactRecord(action) && action.id === tool.providerCallId
-    && jobArtifactRecord(action.function) && action.function.name === 'produce')) return input.path
+  if (!tool.origin && name === 'produce' && tool.result.code === 'production-incomplete' && typeof input.to === 'string') return input.to
+  if (typeof input.path === 'string' && isProductionWrite(record, tool)) return input.path
 }
 
 // A previous successful sibling (e.g. a stylesheet) says nothing about a

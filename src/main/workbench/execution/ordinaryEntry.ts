@@ -264,11 +264,10 @@ export async function prepareOrdinaryEntry(context: Entry) {
     entryMenu.splice(entryMenu.length - 1, 0, ...direct.filter(t => !entryMenu!.some(item => item.name === t.name)),
       ...canExplore ? [explorationTool] : [])
   }
-  // Revising a page with linked originals or other editable grants needs
-  // the existing multi-target delivery service. Multiple source pins alone
-  // do not prevent delegating a new work or revising a single target.
+  // One entry can own multiple linked project originals. Independent
+  // writable documents keep their existing multi-target delivery service.
   const target = context.revisionTarget
-  const singlePage = target?.html && !context.submittedPage?.files?.length
+  const singlePage = target?.html
     && !input.documents.some(doc => doc.documentId !== target.documentId && doc.writable.length)
   const production = context.canPlan && !context.continuation && !board && !entry && !context.tableSource
     && !context.editingProgram && !pageAssetReceipts?.length && !input.skills?.length && !input.fileContext?.officeCard
@@ -282,7 +281,7 @@ export async function prepareOrdinaryEntry(context: Entry) {
     if (run) tools.push(run)
     const extensions = namedExtensions(tools)
     extensions.description += '需要特定实操用 run，开放探索用 agent.explore。'
-    entryMenu = [productionTool, authorRead(tools), write && { ...write, description: '直接写入已知的小改动或多件原件。to 为相对路径，body 给原文或 old、text 局改数组。明确交齐可给 finish。普通单件委托用 produce。' },
+    entryMenu = [productionTool, authorRead(tools), write && { ...write, description: '直接写入已知的小改动。to 为相对路径，body 给原文或 old、text 局改数组。明确交齐可给 finish。普通制作和工程用 produce。' },
       ...tools.filter(t => t.name === 'local.run'), ...method ? [method] : [], extensions]
       .filter((t): t is ModelToolDefinition => !!t)
     if (guidance?.role === 'system' && typeof guidance.content === 'string')
