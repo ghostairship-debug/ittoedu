@@ -92,3 +92,24 @@ it.each(['missing entry', 'existing script'])('never delivers a stale or incompl
   expect(await readdir(workspaceRoot)).not.toContain('show.html')
   if (mode === 'existing script') expect(await readFile(app, 'utf8')).toBe('document.title = "已有手稿"')
 })
+
+it('continues a project in the same author and writes only after the last batch', async () => {
+  let staged: string[] | undefined
+  const { send, requests, workspaceRoot } = await creationWorkspace(async turn => {
+    if (turn === 1) return project('create')
+    if (turn === 2) return '<<<file app.js>>>\n' + script + '\n<<<more>>>'
+    if (turn === 3) {
+      staged = await readdir(workspaceRoot)
+      return '<<<file index.html>>>\n' + entry
+    }
+    return '已交付。'
+  }, undefined, true, preview, true)
+  const run = await send(brief)
+  expect(staged).toEqual([])
+  expect(run.status).toBe('completed')
+  expect(requests).toHaveLength(4)
+  expect(requests[2].tools?.map(t => t.name)).toEqual(['read'])
+  expect(JSON.stringify(requests[2].messages)).toContain('晚场六点')
+  handoff(requests[3], join(workspaceRoot, 'show.html'))
+  expect(await readFile(join(workspaceRoot, 'show.html'), 'utf8')).toContain('晚场六点')
+})

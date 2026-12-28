@@ -31,7 +31,7 @@ export function productionReader(run: PresetRead, files: AgentFileService, tools
   properties.from = { anyOf: [properties.from!, { type: 'array', minItems: 1, items: properties.from! }] }
   tool.description = '缺上下文时读当前原文。from 给路径或路径数组' + (bound ? '，省略读当前稿' : '')
     + (tools.some(t => t.name === 'file.list') ? '，目录用路径或 .' : '') + '。'
-    + (properties.find ? 'find 给字面词数组，取命中附近。' : '')
+    + (properties.find ? 'find 给字面词数组，取命中附近，与 range 分开用。' : '')
     + 'range 给 UTF-16 起止位置，0 起，终点不含。续读只传 from=nextCursor。'
   const context: AgentFileContext = { runId, workspaceRoot: root, permission: run.permission, signal,
     boundPaths: run.boundPaths, readOnlyRoots: run.readOnlyRoots, assertActive: () => signal.throwIfAborted(),

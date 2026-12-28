@@ -29,12 +29,14 @@ it('can read beyond an unrelated reference and patch the authorized document', a
 })
 
 it('only reuses the location of a persisted edit at the same path and version', async () => {
-  const f = await creationWorkspace(n => n === 1 ? job : n === 2 ? { name: 'read', input: { range: [28000, page.length] } }
-    : n === 3 ? change : '已修改。', undefined, true)
+  const f = await creationWorkspace(n => n === 1 ? job : n === 2 ? change : '已修改。', undefined, true)
   const target = join(f.workspaceRoot, file)
   await writeFile(target, page)
   const run = await f.send('把费用从22改成23。')
   expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
+  expect(f.requests).toHaveLength(3)
+  expect(f.requests[1].tools?.map(t => t.name)).toEqual(['read'])
+  expect(JSON.stringify(f.requests[1].messages)).toContain('return 22')
   const receipt = lastSourceEdit(run)!
   const current = await readFile(target, 'utf8')
   expect(sameVersionContext(target, receipt.version, current, receipt)).toContain('return 23')
