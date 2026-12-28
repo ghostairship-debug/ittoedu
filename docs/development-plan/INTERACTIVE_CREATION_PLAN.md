@@ -1,5 +1,7 @@
 # 果铃轻量创作与复杂工程预编排执行方案
 
+> 2026-12-28 起，节点工具选择和普通执行分工以 [Harness 重构方案](HARNESS_REFACTOR.md) 与 [第二批任务包](HARNESS_BATCH2.md) 为准。
+
 2026-12-27 · **[默认接稿、实发与验收](benchmarks/default-prearranged-1227.md)** · 产品源 `93414ba4a50d` · [此前轻量版](benchmarks/lightweight-1227.md) · [开发方法论](../../DEVELOPMENT.md) · [接手现场](NEXT_EXECUTION.md#active-frontier)
 
 [取舍](#choices) · [默认过程](#prearranged) · [复杂工程](#complex) · [任务包](#light-work) · [独立验收](#independent) · [交付判断](#accept) · [上轮实施](benchmarks/prearranged-1227.md)
