@@ -979,8 +979,61 @@ it('resumes whole pinned sources before reading badges and sending the next mess
   expect(vi.mocked(api.send).mock.calls[0]![0].documents).toEqual(pins)
 })
 
+it('restores only explicit pins and follows the live HTML selection when a previous document is closed', async () => {
+  const previous = { contextRefId: 'old', documentId: 'old', epoch: 'old', revision: 1, writeScope: [] }
+  const { api } = executionFixture([{ ...conversation('a', '跟随', '改成蓝色'), frozenContextRefs: [
+    previous, { ...previous, documentId: 'other', contextRefId: 'other', pinned: false },
+  ] }])
+  const readHead = vi.fn(async (id: string) => {
+    if (id !== 'lesson') throw Error('closed')
+    return { documentId: id, epoch: 'live', revision: 2, binding: { kind: 'file', path: 'C:/workspace/动词.html' } }
+  })
+  vi.stubGlobal('desktopAPI', { documents: { readHead } })
+  const captureDocuments = async () => [{ documentId: 'lesson', epoch: 'live', revision: 2, writable: [{ kind: 'document' as const }],
+    htmlFocus: { element: { label: 'Types of Verbs', location: 'h1' } } }]
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)}
+    captureDocuments={captureDocuments} prepareSend={async () => true} />)
+  await screen.findByRole('button', { name: /^固定 动词.html/ })
+  expect(readHead.mock.calls.every(([id]) => id === 'lesson')).toBe(true)
+  expect(screen.queryByText(/原文档尚未打开/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
+  expect(vi.mocked(api.send).mock.calls[0]![0].documents).toMatchObject([{
+    documentId: 'lesson', pinned: false, htmlFocus: { element: { label: 'Types of Verbs' } },
+  }])
+})
+
+it('replaces a closed pin across document IDs without pinning the new selection or losing another pin', async () => {
+  const { api } = executionFixture([{ ...conversation('a', '引用', '继续修改'), frozenContextRefs: ['closed', 'note'].map(id => ({
+    contextRefId: id, documentId: id, epoch: 'e', revision: 1, writeScope: [], pinned: true,
+  })) }])
+  vi.stubGlobal('desktopAPI', { documents: { readHead: async (id: string) => {
+    if (id === 'closed') throw Error('closed')
+    return { documentId: id, epoch: 'e', revision: 1, binding: { kind: 'file', path: 'C:/workspace/' + id } }
+  } } })
+  let label = 'Types of Verbs'
+  const captureDocuments = async () => [{ documentId: 'lesson', epoch: 'e', revision: 1, writable: [{ kind: 'document' as const }],
+    htmlFocus: { page: { index: 0, count: 5, title: '课程导入' }, element: { label, location: label } } }]
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)}
+    captureDocuments={captureDocuments} prepareSend={async () => true} />)
+  fireEvent.click(await screen.findByRole('button', { name: '重新引用当前选区' }))
+  await waitFor(() => expect(screen.queryByText(/原文档尚未打开/)).toBeNull())
+  expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('继续修改')
+  expect(screen.getByRole('button', { name: /^取消固定 note/ })).toBeVisible()
+  expect(screen.getByRole('button', { name: /^固定 lesson/ })).toBeVisible()
+  label = '下一个标题'
+  await act(async () => workbenchSelection.glxFocusChanged())
+  await screen.findByLabelText(/切换引用范围：.*下一个标题/)
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
+  expect(vi.mocked(api.send).mock.calls[0]![0].documents).toMatchObject([
+    { documentId: 'note', pinned: true },
+    { documentId: 'lesson', pinned: false, htmlFocus: { element: { label } } },
+  ])
+})
+
 it('labels a recovered stale document reference and only refreshes it after explicit reselection', async () => {
-  const recovered: ConversationRecord = { ...conversation('a', '恢复的草稿', '继续改这段文字'), frozenContextRefs: [{ contextRefId: 'old', documentId: 'doc', epoch: 'old-epoch', revision: 1, writeScope: [{ kind: 'document' }] }] }
+  const recovered: ConversationRecord = { ...conversation('a', '恢复的草稿', '继续改这段文字'), frozenContextRefs: [{ contextRefId: 'old', pinned: true, documentId: 'doc', epoch: 'old-epoch', revision: 1, writeScope: [{ kind: 'document' }] }] }
   const { api } = executionFixture([recovered])
   vi.stubGlobal('desktopAPI', { documents: { read: vi.fn(async () => ({
     documentId: 'doc', epoch: 'new-epoch', revision: 2, binding: { kind: 'file', path: 'C:/workspace/reopened.html' },
@@ -993,13 +1046,13 @@ it('labels a recovered stale document reference and only refreshes it after expl
   expect(api.draft).not.toHaveBeenCalled()
   expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('继续改这段文字')
   fireEvent.click(screen.getByRole('button', { name: '重新引用当前文档' }))
-  await waitFor(() => expect(api.draft).toHaveBeenCalledWith(expect.objectContaining({ text: '继续改这段文字', documents: [expect.objectContaining({ epoch: 'new-epoch' })] })))
+  await waitFor(() => expect(api.draft).toHaveBeenCalledWith(expect.objectContaining({ text: '继续改这段文字', documents: [expect.objectContaining({ epoch: 'new-epoch', pinned: false })] })))
   await waitFor(() => expect(screen.queryByText(/原引用需要重新选择/)).toBeNull())
 })
 
 it('keeps a visible reference name current after save-as without rebinding the frozen reference', async () => {
   const { api } = executionFixture([{ ...conversation('renamed', '引用另存为'), frozenContextRefs: [
-    { contextRefId: 'doc-rename:file', documentId: 'doc-rename', epoch: 'same-epoch', revision: 1, writeScope: [{ kind: 'document' }] },
+    { contextRefId: 'doc-rename:file', pinned: true, documentId: 'doc-rename', epoch: 'same-epoch', revision: 1, writeScope: [{ kind: 'document' }] },
   ] }])
   let notify!: (event: any) => void
   const snapshot = { documentId: 'doc-rename', epoch: 'same-epoch', revision: 1, binding: { kind: 'file', path: 'C:/workspace/原文件.glx' },
@@ -2861,6 +2914,7 @@ it('uses GLX whole-work reference, independently appends pages and resumes follo
   await waitFor(() => expect(vi.mocked(api.draft).mock.calls.at(-1)?.[0].documents).toMatchObject([{
     displayLabel: '全作', glxSelection: { pageId: 'A', blockIds: [] }, writable: [{ kind: 'document' }],
   }]))
+  fireEvent.click(screen.getByRole('button', { name: /^固定 .*全作/ }))
   fireEvent.change(screen.getByRole('textbox', { name: '给果铃AI发消息' }), { target: { value: '看这两页' } })
   for (const pageId of ['A', 'B', 'B']) {
     focus.pageId = pageId

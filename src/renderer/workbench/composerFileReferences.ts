@@ -24,7 +24,7 @@ export function fileFocusReference(file: FocusedWorkbenchFile | undefined, choic
 }
 
 export function captureFileContext(files: readonly FocusedWorkbenchFile[], pinned: readonly ExecutionFileReference[], removed: ReadonlySet<string>,
-  withdrawn?: { file?: ExecutionFileReference }): ExecutionFileContext {
+  withdrawn?: { file?: ExecutionFileReference }, scope?: FileReferenceChoice): ExecutionFileContext {
   // Image indices are version-local: a fixed or withdrawn image keeps its selection-time
   // version until explicitly reselected. Other pins retain their existing rules.
   const pins = pinned.map(reference => {
@@ -34,7 +34,7 @@ export function captureFileContext(files: readonly FocusedWorkbenchFile[], pinne
       ...(file?.bindingVersion ? { bindingVersion: file.bindingVersion } : {}) }
   })
   const active = files.find(file => file.active && !file.documentId)
-  const automatic = withdrawn ? withdrawn.file : fileFocusReference(active)
+  const automatic = withdrawn ? withdrawn.file : fileFocusReference(active, scope)
   if (automatic) {
     const identity = fileReferenceIdentity(automatic)
     if (!removed.has(identity) && !pins.some(pin => fileReferenceIdentity(pin) === identity)) pins.push(automatic)

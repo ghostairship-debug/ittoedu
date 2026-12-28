@@ -23,7 +23,11 @@ async function harness(name: string, holdFirst = false) {
   const directory = mkdtempSync(join(output, `${name}-`)), workspace = join(directory, 'workspace'); mkdirSync(workspace)
   writeFileSync(join(workspace, '教案.md'), '# 保持原文\n\n先预测，再观察。')
   writeFileSync(join(workspace, '参考资料.md'), 'M07 附件唯一正文：水沸腾后温度保持不变。')
-  await writeGlxFixture(join(workspace, '演示.glx'))
+  if (name === 'follow') {
+    for (const [filename, heading] of [['旧页.html', 'Old heading'], ['动词.html', 'Types of Verbs']]) {
+      writeFileSync(join(workspace, filename!), '<!doctype html><meta charset="utf-8"><h1>' + heading + '</h1><p>说明文字</p>')
+    }
+  } else await writeGlxFixture(join(workspace, '演示.glx'))
   const requests: any[] = [], errors: string[] = []
   let releaseFirst!: () => void
   const firstGate = new Promise<void>(resolve => { releaseFirst = resolve })
@@ -69,6 +73,43 @@ async function failure(h: Awaited<ReturnType<typeof harness>>) {
   await h.page.screenshot({ path: join(h.directory, 'failure.png') }).catch(() => {})
   writeFileSync(join(h.directory, 'failure.json'), JSON.stringify({ requests: h.requests, errors: h.errors, conversations: await conversations(h.page, h.workspace).catch(() => []) }, null, 2))
 }
+
+test('follows a new HTML selection after changing scope and closing the old document', async () => {
+  const h = await harness('follow'), { page } = h
+  try {
+    const editor = page.locator('section.lesson-document-editor--html:visible')
+    const preview = editor.frameLocator('iframe[title="HTML 预览"]')
+    const refs = page.getByLabel('本条消息的引用', { exact: true })
+    const composer = page.getByLabel('给果铃AI发消息')
+    const selectTitle = async (name: string, title: string) => {
+      await page.locator('.lesson-directory-tree').getByRole('button', { name, exact: true }).dblclick()
+      await expect(preview.locator('h1')).toHaveText(title)
+      const edit = editor.getByRole('button', { name: '编辑', exact: true })
+      if (await edit.isVisible()) await edit.click()
+      await preview.locator('h1').click({ position: { x: 32, y: 18 } })
+      await expect(refs.locator('summary')).toContainText(title)
+    }
+    await selectTitle('旧页.html', 'Old heading')
+    await refs.locator('summary').click()
+    await refs.getByRole('button', { name: '整个文档', exact: true }).click()
+    await composer.fill('请说明当前选中的标题')
+    await expect(refs).toContainText('跟随')
+    await expect(refs.locator('summary')).toHaveText('整个文档')
+    await page.getByRole('button', { name: '关闭 旧页.html', exact: true }).click()
+    await selectTitle('动词.html', 'Types of Verbs')
+    await expect(composer).toHaveValue('请说明当前选中的标题')
+    await expect(refs.locator('.execution-assistant__chip')).toHaveCount(1)
+    await expect(refs).toContainText('跟随')
+    await expect(page.getByText(/原文档尚未打开/)).toHaveCount(0)
+    await composer.press('Enter')
+    await expect(page.getByText('本地请求 1 已完成', { exact: true })).toBeVisible()
+    expect(h.requests).toHaveLength(1)
+    const message = JSON.stringify(h.requests[0].messages)
+    expect(message).toContain('Types of Verbs')
+    expect(message).not.toContain('Old heading')
+    expect(h.errors).toEqual([])
+  } catch (error) { await failure(h); throw error } finally { await h.close() }
+})
 
 test('M07-T03/T04 complete Composer keeps attachments, queues two messages, deletes one and explicitly stops before adjustment', async ({}, info) => {
   test.setTimeout(120_000)

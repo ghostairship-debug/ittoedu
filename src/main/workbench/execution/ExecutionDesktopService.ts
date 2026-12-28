@@ -691,7 +691,7 @@ export class ExecutionDesktopService {
   private samePinnedDraftReferences(current: ConversationRecord, documents: ExecutionDocumentReference[]): boolean {
     // Automatic references follow the current view; continuing still uses the original task's freeze.
     // Only changed explicit references represent another draft, as in the composer's continuation check.
-    const pinned = (refs: ConversationRecord['frozenContextRefs']) => refs.filter(ref => ref.pinned !== false).map(ref => ({
+    const pinned = (refs: ConversationRecord['frozenContextRefs']) => refs.filter(ref => ref.pinned === true).map(ref => ({
       documentId: ref.documentId, epoch: ref.epoch, revision: ref.revision, writable: ref.writeScope ?? [],
       ...(ref.htmlFocus && { htmlFocus: ref.htmlFocus }),
       ...(ref.selection?.length ? { selection: ref.selection } : {}),

@@ -9,6 +9,7 @@ import { emptyExecutionProjection, foldExecutionEvents, type ExecutionEvent } fr
 import type { ExecutionSettingsAPI } from '../../src/shared/workbench/executionSettingsDesktop'
 import type { ExecutionSettingsView } from '../../src/shared/workbench/executionSettings'
 import { officeFocus } from '../../src/renderer/workbench/officeFocus'
+import { workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
 import { timelineSnapshot } from '../../src/shared/workbench/storyboardChat'
 
 // S10-T07 / M07-T07 (Owner 2026-09-24): approval card for "修改前询问", "+" menu and "立即执行" on a queued message.
@@ -327,11 +328,12 @@ it('identifies the referenced document when two workspaces have the same filenam
 it('shows the HTML target, scope and pin above the input before opening attachment details', async () => {
   const name = '定语从句·初中英语互动课件.html', path = 'C:/workspace/' + name
   officeFocus.setOpenFiles([{ documentId: 'lesson', name, path, format: 'html' }], path)
+  let title = '标题：先行词'
   const captureDocuments = vi.fn(async () => [{
     documentId: 'lesson', epoch: 'e', revision: 1, writable: [{ kind: 'document' as const }],
     htmlFocus: {
       page: { index: 1, count: 10, title: '知识讲解' },
-      element: { label: '标题：先行词', location: '{"selector":"#private-target"}' },
+      element: { label: title, location: title + '{"selector":"#private-target"}' },
     },
   }])
   const surface: WorkbenchSurface = {
@@ -355,9 +357,18 @@ it('shows the HTML target, scope and pin above the input before opening attachme
   fireEvent.click(within(strip).getByRole('button', { name: '当前页' }))
   expect(await within(strip).findByLabelText(/切换引用范围：.*第 2 页 · 知识讲解/)).toBeVisible()
   expect(screen.queryByRole('button', { name: '修改本页' })).toBeNull()
+  fireEvent.change(input, { target: { value: '改一下' } })
+  await act(async () => workbenchSelection.glxFocusChanged())
+  expect(within(strip).getByLabelText(/切换引用范围：.*第 2 页 · 知识讲解/)).toBeVisible()
+  expect(strip).toHaveTextContent('跟随')
+  title = '标题：下一处'
+  await act(async () => workbenchSelection.glxFocusChanged())
+  fireEvent.click(await within(strip).findByLabelText(/切换引用范围：.*下一处/))
+  fireEvent.click(within(strip).getByRole('button', { name: '当前页' }))
+  fireEvent.click(within(strip).getByRole('button', { name: /^固定 / }))
   expect(within(strip).getByRole('button', { name: /^取消固定 / })).toHaveTextContent('已固定')
   fireEvent.click(within(strip).getByRole('button', { name: /^取消固定 / }))
-  expect(await within(strip).findByLabelText(/切换引用范围：.*第 2 页 · 标题：先行词/)).toBeVisible()
+  expect(await within(strip).findByLabelText(/切换引用范围：.*第 2 页 · 标题：下一处/)).toBeVisible()
   expect(surface.expand).not.toHaveBeenCalled()
 })
 
@@ -413,6 +424,8 @@ it('switches the scope of a long PPT filename and pins the chosen page across na
   expect(picker).toHaveTextContent(path)
   expect(picker).toHaveTextContent('对象 ID 7')
   fireEvent.click(within(picker).getByRole('button', { name: /^当前页$/ }))
+  expect(references).toHaveTextContent('跟随')
+  fireEvent.click(within(references).getByRole('button', { name: /^固定 / }))
   act(() => officeFocus.updateLocation(path, { page: 8, shapeIds: [] }))
   expect(within(references).getByLabelText(`切换引用范围：${name}，第 9 页`)).toBeInTheDocument()
   const pinned = within(references).getByLabelText(`切换引用范围：${name}，第 6 页`)

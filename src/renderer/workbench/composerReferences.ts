@@ -118,8 +118,13 @@ export function regionLocation(documents: readonly ExecutionDocumentReference[],
     referenceId: base.documentId + ':glx-focus:region:' + region.id }
 }
 /** A canvas focus already locates its parent page. Keep page/file choices available without adding duplicate context. */
-export function automaticComposerReferences(captured: readonly ExecutionDocumentReference[]) {
+export function automaticComposerReferences(captured: readonly ExecutionDocumentReference[], scope?: { documentId: string; choice: string }) {
   return captured.flatMap(reference => {
+    // Resolve the chosen scope against the live document, never a previous revision.
+    if (scope?.documentId === reference.documentId) {
+      const target = documentScopeOptions(reference, reference, isGlxReference(reference)).find(option => option.id === scope.choice)?.target
+      if (target) return [{ ...target, pinned: false, ...(!target.selection && reference.glxSelection && { glxSelection: reference.glxSelection }) }]
+    }
     if (reference.htmlFocus) return htmlChoices(reference).slice(-1)
     if (glxFocusLabel(reference)) return [{ ...reference, pinned: false }]
     const split = splitComposerReferences([reference])
