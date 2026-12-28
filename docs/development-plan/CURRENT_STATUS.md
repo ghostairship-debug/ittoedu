@@ -1,8 +1,14 @@
 # 开发状态
 
-2026-12-27 · [长程计划](INTERACTIVE_CREATION_LONG_RUN.md) · [下一动作](NEXT_EXECUTION.md#active-frontier) · [交接说明](NEXT_EXECUTION.md#launch)
+2026-12-28 · [创作工作流](HARNESS_REFACTOR.md) · [下一动作](NEXT_EXECUTION.md#active-frontier) · [交接说明](NEXT_EXECUTION.md#launch)
 
 ## 接手现场
+
+**创作 Harness 已合入 `main`，后续在 `D:/果铃工作台` 开发。** [收口与复现](benchmarks/harness-closeout-1228.md)列出提取内容和取舍。合入点 `5b3969d9a` 已在主线构建，触摸试用和未发送草稿通过离线实测。两条研究线、中间整合版及前两批开发工作树已经撤除。[历史基线](file:///D:/Guoling-Acceptance/harness-baselines-1228/README.md)可独立于这四棵工作树使用。
+
+[第三批](HARNESS_BATCH3.md)第一阶段待用户启动。没有新的模型对照结论，未发行或替换日常安装。下方历史结果按各自当时的版本理解。
+
+### 12 月 27 日及更早的现场
 
 **[默认创作与实发对照](benchmarks/workflow-first-1227.md)产品源 `3774f6c62d40`。** 普通入口提供写、读、运行和一个按名取用的专业扩展入口。宿主按有效版本保存、装配、交付和执行已选操作。保留单件直交和作者明确交出的局部探索。未发布或替换日常安装。
 

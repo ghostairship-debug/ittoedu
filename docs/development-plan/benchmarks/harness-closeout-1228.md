@@ -23,6 +23,10 @@
 
 ## 本次验收到哪里
 
+主线 `5b3969d9a` 已快进合入并推送。四棵工作树[撤除](file:///D:/Guoling-Acceptance/closeout-1228/retired-trees.jsonl)后，从主线[构建桌面端](file:///D:/Guoling-Acceptance/closeout-1228/main-desktop.log)并[实测未保存稿与触摸试用](file:///D:/Guoling-Acceptance/closeout-1228/touch/main/actions.json)。试用样件入口 45 个本地链接均可打开。三套驱动的离线计划分别载入 [H](file:///D:/Guoling-Acceptance/closeout-1228/harness-first-1228-dry.json)、[word](file:///D:/Guoling-Acceptance/closeout-1228/harness-second-1228-dry.json) 和 [DAG 对照基线](file:///D:/Guoling-Acceptance/closeout-1228/harness-dag-1228-dry.json)。这只验证了构建选择与依赖路径。
+
+清理清单包括 [9 份旧分发件](file:///D:/Guoling-Acceptance/closeout-1228/retired-distributions.jsonl)、[43 个旧构建目录](file:///D:/Guoling-Acceptance/harness-baselines-1228/retired.jsonl)以及[第一轮 5,596 件](file:///D:/Guoling-Acceptance/closeout-1228/pruned-trials.json)和[第二轮 2,796 件](file:///D:/Guoling-Acceptance/closeout-1228/prune-remaining.json)试验文件。保留原始计量、输入和对照所需的封存样件。
+
 两套 TypeScript 检查通过。[核心回归](file:///D:/Guoling-Acceptance/closeout-1228/harness-final.log)覆盖 8 组 77 项，另有[读稿与操作](file:///D:/Guoling-Acceptance/closeout-1228/extra-regressions.log)、[离线阅读](file:///D:/Guoling-Acceptance/closeout-1228/reader-offline.log)、[色板和表格](file:///D:/Guoling-Acceptance/closeout-1228/palette-csv.log)及 Office、触摸专项。各组有交叉，不累计为独立题数。
 
 本轮没有新增付费模型实测，旧报告描述各自冻结版。合入后的质量、含修时间和折算 AU 仍需同档对照。下一步等用户启动[第一阶段](../HARNESS_BATCH3.md#stage-1)，先复盘连续短改的入口、供料、收尾和跨轮缓存。每阶段汇报结果、分析和下一阶段思路后停止，等确认再继续。
