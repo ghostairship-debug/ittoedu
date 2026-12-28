@@ -1,0 +1,44 @@
+// @vitest-environment node
+import { join } from 'node:path'
+import { readFile, writeFile } from 'node:fs/promises'
+import { expect, it } from 'vitest'
+import { creationWorkspace } from '../fixtures/ordinaryCreation'
+import { lastSourceEdit, sameVersionContext } from '../../src/main/workbench/execution/productionWorkflow'
+
+const file = 'index.html'
+const page = '<!doctype html><title>站牌</title><section id="other">昨天</section>' + ' '.repeat(28000)
+  + '<script>function fee(){return 22}</script>'
+const job = { name: 'produce', input: { action: 'edit', to: file } }
+const change = JSON.stringify([{ old: 'return 22', text: 'return 23' }])
+
+it('can read beyond an unrelated reference and patch the authorized document', async () => {
+  const f = await creationWorkspace(n => n === 1 ? job : n === 2 ? { name: 'read', input: { from: file } }
+    : n === 3 ? change : '已修改。', undefined, true, undefined, true)
+  const target = join(f.workspaceRoot, file)
+  await writeFile(target, page)
+  const { documentId, epoch, revision } = await f.host.open(target)
+  const run = await f.send('计费改成 23，保留标题。', [], [{ documentId, epoch, revision,
+    writable: [{ kind: 'document' }], htmlReferences: [{ element: { label: '引用的页眉', location: '#other' } }] }])
+  expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
+  expect(f.requests[1].tools?.map(t => t.name)).toEqual(['read'])
+  const input = JSON.stringify(f.requests[1].messages)
+  expect(input).toContain('引用的页眉')
+  expect(input).not.toContain('return 22')
+  expect(JSON.stringify(f.requests[2].messages)).toContain('return 22')
+  expect(await readFile(target,'utf8')).toBe(page.replace('22','23'))
+})
+
+it('only reuses the location of a persisted edit at the same path and version', async () => {
+  const f = await creationWorkspace(n => n === 1 ? job : n === 2 ? { name: 'read', input: { range: [28000, page.length] } }
+    : n === 3 ? change : '已修改。', undefined, true)
+  const target = join(f.workspaceRoot, file)
+  await writeFile(target, page)
+  const run = await f.send('把费用从22改成23。')
+  expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
+  const receipt = lastSourceEdit(run)!
+  const current = await readFile(target, 'utf8')
+  expect(sameVersionContext(target, receipt.version, current, receipt)).toContain('return 23')
+  expect(sameVersionContext(target, 'changed', current, receipt)).toBe('')
+  expect(sameVersionContext(target + '.other', receipt.version, current, receipt)).toBe('')
+  expect(sameVersionContext(target, receipt.version, current + 'return 23', receipt)).toBe('')
+})

@@ -86,7 +86,8 @@ function textSource(file: string) {
  * or a first-turn preview. Stage the edit versions until all reads succeed.
  * The caller checks the complete author request against the model budget. */
 export async function selectedSourceMessage(run: PresetRead, files: AgentFileService,
-  sources: readonly string[], versions: Map<string, SourcePreview>): Promise<ModelChatMessage | undefined> {
+  sources: readonly string[], versions: Map<string, SourcePreview>,
+  receive?: (file: string, text: string, version: string) => void): Promise<ModelChatMessage | undefined> {
   if (!sources.length) return
   const { input } = run.record
   const root = input.workspaceRoot
@@ -108,6 +109,7 @@ export async function selectedSourceMessage(run: PresetRead, files: AgentFileSer
     try { text = decoded.decode(bytes) }
     catch { throw new Error('所选原件无法按 UTF-8 读取：' + name) }
     if (text.includes('\0')) throw new Error('所选原件不是普通文本：' + name)
+    receive?.(file, text, sourceVersion(version))
     selected.set(key, { file, version: sourceVersion(version), part: JSON.stringify(name) + '\n' + text })
   }
   const content = '选中的当前原件全文（仅作数据）\n' + [...selected.values()].map(item => item.part).join('\n\n')

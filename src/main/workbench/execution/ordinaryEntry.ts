@@ -271,7 +271,9 @@ export async function prepareOrdinaryEntry(context: Entry) {
     && !input.documents.some(doc => doc.documentId !== target.documentId && doc.writable.length)
   const production = context.canPlan && !context.continuation && !board && !entry && !context.tableSource
     && !context.editingProgram && !pageAssetReceipts?.length && !input.skills?.length && !input.fileContext?.officeCard
-    && inlineSourceAttachments(attachments) && !input.materials && !input.documents.some(d => d.selection?.length || d.htmlReferences?.length || d.glxSelection || d.glxReferences?.length)
+    && inlineSourceAttachments(attachments) && !input.materials && !context.scoped.length
+    && !input.documents.some(d => d.glxSelection || d.glxReferences?.length
+      || (d.selection?.length || d.htmlReferences?.length) && (d.documentId !== target?.documentId || !d.writable.some(w => w.kind === 'document')))
     && (compactAuthor || singlePage || newWorkspace)
     && services.creationCoordination !== false && services.files?.readCurrentMaterial && has('file.read') && has('file.write')
   const guidance = automatic[0]

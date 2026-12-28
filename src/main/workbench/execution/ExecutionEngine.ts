@@ -131,7 +131,7 @@ import { explorationTool, explorationInput, acceptExploration, beginExploration,
 import { authorReadReceipts, offerExcerpt, readPassages, resolveAuthorRead } from './authorRead'
 import { authorCorrection, resolveAuthorWrite } from './authorWrite'
 import { splitProjectBatch, type ProjectPart } from './productionProject'
-import { productionOperations, productionParts, productionChoice, productionInput, productionTool, unpackProduction, type Production } from './productionWorkflow'
+import { lastSourceEdit, type LastSourceEdit, productionOperations, productionParts, productionChoice, productionInput, productionTool, unpackProduction, type Production } from './productionWorkflow'
 import { selectedWorkflowItems } from './workspaceWorkflowMaterials'
 import { resolveAuthorRun } from './authorRun'
 import { checkDiscovery, loadOrdinaryTools, planDiscovery, prepareOrdinaryEntry } from './ordinaryEntry'
@@ -253,6 +253,7 @@ interface ActiveRun {
   affinityConversationId: string
   responsesScope?: string
   priorTurn?: ResponsesTurn
+  lastSourceEdit?: LastSourceEdit
   priorSources?: ReadonlySet<string>
   contentOutput?: { targetHandle: string; originalText?: string }
   acknowledgedTaskStatus?: 'completed' | 'partial'
@@ -2750,6 +2751,7 @@ export class ExecutionEngine {
     const page = !!pageHistory
     const ordinary = desktop && ordinaryInput(frozen)
     let previousPage: { source?: string } | undefined
+    let lastEdit: LastSourceEdit | undefined
     let coldDelivery: string | undefined
     const deliveredReplies = new Map<string, string>()
     let suppliedHistory = pageHistory
@@ -2758,6 +2760,7 @@ export class ExecutionEngine {
       // request to start a new workflow or re-grant the previous writer.
       const { prior, delivery } = await this.priorOrdinaryTurn(frozen) ?? {}
       if (prior) {
+        if (prior.input.workspaceRoot === frozen.workspaceRoot) lastEdit = lastSourceEdit(prior)
         const documentId = delivery?.data.applicationStatus === 'applied' && delivery.data.documentId
         if (documentId) {
           const binding = this.options.registry.has(documentId) && this.options.registry.get(documentId).readIdentity().binding
@@ -3409,7 +3412,7 @@ export class ExecutionEngine {
         }) : frozen.conversationId
       preparationSignal.throwIfAborted()
       if (this.closing) throw new Error('应用正在关闭；已保留准备记录，未发送模型请求')
-      const active: ActiveRun = { record, affinityConversationId, responsesScope, priorTurn, contextScale: 1, forceCompaction: false, contextMessages: [], deliveredFileReads: new Set(), contextImageSources: new Map(),
+      const active: ActiveRun = { record, affinityConversationId, responsesScope, priorTurn, lastSourceEdit: lastEdit, contextScale: 1, forceCompaction: false, contextMessages: [], deliveredFileReads: new Set(), contextImageSources: new Map(),
         textOnly, workspaceInput, deliveredReplies, htmlBinding, copySource, submittedPage, htmlTarget: htmlBinding ? reference?.target : undefined, editingProgram, ordinary: ordinaryRequest, currentDocumentFacts: initialDocumentFacts,
         studioBindings, fixedStudio, pageDrafts: new EffectivePageDraftStore(), inlinedHtmlFiles: new Set(), pageWaits: [],
         modelImages: new ExecutionModelImageProjection(), assemblyRoot, previousAssemblyInputs, readOnlyRoots,
@@ -4526,7 +4529,7 @@ export class ExecutionEngine {
   private async authorProduction(active: ActiveRun, selection: ModelSelection, job: Production, steering: number) {
     const { record } = active
     const root = record.input.workspaceRoot!
-    const { messages, reader, versions } = await productionInput(active, this.options.files!, job, active.tools)
+    const { messages, reader, versions } = await productionInput(active, this.options.files!, job, active.tools, active.lastSourceEdit)
     const tools = reader ? [reader.tool] : []
     const parts: ProjectPart[] = []
     let note: string | undefined
