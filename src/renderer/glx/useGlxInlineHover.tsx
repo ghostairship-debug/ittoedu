@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import type { OpenPoint } from './GlxSurface'
 import { blankHit, canWriteFrame, inlinePlacement, requestInlineHit, scrollOriginal } from './glxInlineTarget'
+import { programInterior } from './glxProgramPoint'
 
 export function useGlxInlineHover(active: boolean, project?: ProjectData, revision?: number) {
   const [hover, setHover] = useState<ReturnType<typeof createPortal>>()
@@ -28,6 +29,14 @@ export function useGlxInlineHover(active: boolean, project?: ProjectData, revisi
         // The drag box may be a full-width paragraph or a button surrounding
         // several labels. Highlight the exact text run only over its ink.
         const { inline } = hit, x = p.x * p.frame.clientWidth, y = p.y * p.frame.clientHeight
+        const shape = hit.canvasRow
+        if (shape && programInterior(hit, x, y, p.sx, p.sy)) {
+          setHover(createPortal(<div aria-hidden className="glx-inline-outline glx-inline-hover" style={{
+            left:p.left, top:p.top, width:shape.w, height:shape.h, transformOrigin:'0 0',
+            transform:'matrix(' + shape.matrix.join(',') + ')',
+          }} />, p.host))
+          return
+        }
         const rect = inline && x >= inline.x && y >= inline.y &&
           x < inline.x + inline.width && y < inline.y + inline.height ? inline : hit.rect
         setHover(createPortal(<div aria-hidden className="glx-inline-outline glx-inline-hover"

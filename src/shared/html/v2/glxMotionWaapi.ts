@@ -1,4 +1,4 @@
-import type { AnyNode } from 'acorn'
+import { tokenizer, type AnyNode, type ArrayExpression } from 'acorn'
 import { selectOne } from 'css-select'
 import type { Htmlparser2TreeAdapterMap as DOM } from 'parse5-htmlparser2-tree-adapter'
 import { escapeHtmlAttribute } from '../htmlSourceEscaping'
@@ -62,18 +62,51 @@ function literalFrames(frames: AnyNode) {
       if (literal === undefined) return []
       values[name] = String(literal)
     }
-    stops.push({ percent: offsets[index] * 100, values, fields })
+    stops.push({ percent: offsets[index] * 100, offset: offsets[index], values, fields })
   }
   return stops
 }
 
-function frameValue(name: string, input: string, field: AnyNode) {
+function frameValue(name: string, input: string, field?: AnyNode) {
   const text = input.trim()
   const key = name === 'easing' ? 'animation-timing-function' : name.replace(/[A-Z]/g, c => '-' + c.toLowerCase())
   if (!text || (name === 'composite' ? !/^(auto|replace|add|accumulate)$/.test(text)
     : globalThis.CSS?.supports && !CSS.supports(key, text))) throw new Error('请填写有效的关键帧属性值。')
   if (number(field) !== undefined && Number.isFinite(Number(text))) return String(Number(text))
   return JSON.stringify(text).replaceAll('<', '\\u003c')
+}
+
+function addProperty(array: ArrayExpression, index: number, property: string): Replacement {
+  const from = array.elements[index]!.start + 1
+  return { from, to: from, value: property + ', ' }
+}
+
+function insertTranslation(code: string, array: ArrayExpression, stops: ReturnType<typeof literalFrames>, percent: number, value: string) {
+  const next = stops.findIndex(s => s.percent > percent)
+  const index = next < 0 ? stops.length : next
+  const edits: Replacement[] = []
+  // Pin only the two neighbours. The other implicit offsets still interpolate
+  // over the same interval, even when one neighbour used an explicit null.
+  for (const i of [index - 1, index]) {
+    if (i <= 0 || i >= stops.length - 1) continue
+    const field = stops[i].fields.get('offset')
+    const offset = String(stops[i].offset)
+    if (!field) edits.push(addProperty(array, i, 'offset: ' + offset))
+    else if (field.type === 'Literal' && field.value === null) edits.push({ from: field.start, to: field.end, value: offset })
+  }
+  // Acorn omits surrounding parentheses. Insert after the actual separator,
+  // never inside the previous or next expression or its comments.
+  let from = array.start + 1, append = false
+  if (index) {
+    const left = array.elements[index - 1]!.end
+    const gap = code.slice(left, array.elements[index]?.start ?? array.end - 1)
+    const comma = [...tokenizer(gap, { ecmaVersion: 'latest' })].find(token => token.type.label === ',')
+    if (comma) from = left + comma.end
+    else { from = array.end - 1; append = true }
+  }
+  const row = '{offset: ' + percent / 100 + ', translate: ' + frameValue('translate', value) + '}'
+  edits.push({ from, to: from, value: append ? ', ' + row : row + ', ' })
+  return edits
 }
 
 export function apiMotions(source: string, doc: DOM['document'], all: Element[],
@@ -136,7 +169,8 @@ export function apiMotions(source: string, doc: DOM['document'], all: Element[],
     if (!selected) continue
     const [frames, options] = node.arguments
     const fields = numeric(options) !== undefined ? new Map([['duration', options]]) : object(argument(options))
-    const stops = literalFrames(argument(frames))
+    const literal = argument(frames)
+    const stops = literalFrames(literal)
     const timing: MotionTiming = {}
     const p = (name: string) => fields?.get(name)
     for (const k of ['duration', 'delay', 'iterations'] as const) {
@@ -164,11 +198,22 @@ export function apiMotions(source: string, doc: DOM['document'], all: Element[],
       frames: stops.map(({ percent, values }) => ({ percent, values })), editableFrames,
       previewDelay: fields && !fields.has('delay') ? 0 : timing.delay,
       editFrame(change) {
-        const stop = stops.find(s => s.percent === change.at)
-        if (!stop || change.remove || (change.percent ?? change.at) !== change.at || !change.values)
+        const percent = change.percent ?? change.at
+        if (!editableFrames || change.remove || !change.values || percent === undefined || !Number.isFinite(percent) ||
+          percent < 0 || percent > 100 || (change.at !== undefined && change.at !== percent))
           throw new Error('此动画只能调整已有关键帧的属性值。')
+        const index = stops.findIndex(s => Math.abs(s.percent - percent) < 1e-9)
+        const stop = stops[index]
+        if (!stop) {
+          if (literal.type === 'ArrayExpression' && change.at === undefined && Object.keys(change.values).length === 1 &&
+              typeof change.values.translate === 'string')
+            return update(insertTranslation(script.code, literal, stops, percent, change.values.translate))
+          throw new Error('请选择关键帧已有的属性。')
+        }
         return update(Object.entries(change.values).map(([name, next]) => {
           const field = stop.fields.get(name)
+          if (literal.type === 'ArrayExpression' && !field && name === 'translate' && next !== null)
+            return addProperty(literal, index, 'translate: ' + frameValue(name, next))
           if (!field || name === 'offset' || next === null) throw new Error('请选择关键帧已有的属性。')
           return { from: field.start, to: field.end, value: frameValue(name, next, field) }
         }))

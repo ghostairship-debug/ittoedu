@@ -3,6 +3,7 @@ import { build } from 'esbuild'
 import { expect, it } from 'vitest'
 import { launchTestChromium } from '../../helpers/launchTestChromium'
 import { installGlxBehaviorPreview } from '../../../src/shared/html/v2/glxBehaviorPreview'
+import { glxEditorBridgeScript } from '../../../src/shared/html/v2/glxEditorBridge'
 import { glxMotionTracks } from '../../../src/shared/html/v2/glxMotion'
 import { glxBehaviorAt } from '../../../src/renderer/glx/glxBehavior'
 import type { EditorHit } from '../../../src/renderer/glx/glxSourceEditing'
@@ -46,6 +47,77 @@ function Editor() {
 }
 createRoot(document.querySelector('main')).render(<Editor/>)
 `
+
+it('drags a second actor on a paused frame, keeps the sampled pose after writing and resumes from that time', async () => {
+  const bundle = await build({ stdin: { contents: host, loader: 'tsx', resolveDir: process.cwd() }, outdir: 'memory',
+    write: false, bundle: true, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' } })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ viewport: { width: 900, height: 650 } })
+    page.setDefaultTimeout(3000)
+    const source = `<!doctype html><style>
+      #red, #blue, #green { position:absolute; left:60px; width:64px; height:40px; background:blue }
+      #red { top:40px; animation:slide 4s linear both }
+      #blue { top:110px; animation:slide 4s linear reverse both }
+      #green { top:180px }
+      @keyframes slide { from{translate:0px} to{translate:240px} }
+    </style><div id="red">甲</div><div id="blue">乙</div><div id="green">丙</div>
+      <script>document.getElementById("green").animate([{opacity:0.5},{opacity:1}],{duration:4000,id:"pulse"})</script>`
+    const preview = source + '<script>' + glxEditorBridgeScript(source) + '</script>'
+    const { path } = glxMotionTracks(source)[0]
+    const hit = { path, box: path, translate: 'none', inverse: [1, 0, 0, 1], rect: { x: 60, y: 40, width: 64, height: 40 } }
+    await page.setContent('<style>main{height:100vh;display:flex}body{margin:0}iframe{width:100%;height:100%;border:0}</style><main></main>')
+    await page.evaluate(init => { Object.assign(window, init) }, { source, hit, preview, writes: 0 })
+    await page.addStyleTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.css'))!.text })
+    await page.addScriptTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.js'))!.text })
+    const doc = page.frameLocator('iframe')
+    const point = (id: string) => doc.locator(id).evaluate(node => {
+      const r = node.getBoundingClientRect()
+      return [Math.round(r.x), Math.round(r.y)]
+    })
+    await doc.locator('#blue').waitFor()
+    await page.getByRole('button', { name: '动画时间轴' }).click()
+    const scrub = async () => {
+      await page.getByLabel('播放头').evaluate(slider => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, '1')
+        slider.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await page.getByLabel('拖动预演对象调整当前帧').waitFor()
+    }
+    const drag = async (selector: string) => {
+      const box = (await doc.locator(selector).boundingBox())!
+      await page.mouse.move(box.x + 9, box.y + 15)
+      await page.mouse.down()
+      await page.mouse.move(box.x + 39, box.y + 35)
+      if (selector === '#blue') {
+        await expect.poll(() => point(selector)).toEqual([270, 130])
+        expect(await page.evaluate(() => Reflect.get(window, 'writes'))).toBe(0)
+      }
+      await page.mouse.up()
+    }
+    await scrub()
+    expect(await point('#blue')).toEqual([240, 110])
+    await drag('#blue')
+    const tracks = async () => glxMotionTracks(await page.evaluate(() => Reflect.get(window, 'source')))
+    await expect.poll(async () => (await tracks())[1]?.frames.find(f => f.percent === 75)?.values.translate).toBe('210px 20px')
+    await expect.poll(() => point('#blue')).toEqual([270, 130])
+    expect(await point('#red')).toEqual([120, 40])
+    expect((await tracks())[0].frames).toHaveLength(2)
+    await page.locator('.glx-time-diamond[aria-label$="75%"]').click()
+    await expect.poll(() => page.locator('output').innerText()).toBe('1.00 s')
+    expect(await point('#blue')).toEqual([270, 130])
+    await page.getByRole('button', { name: '预演动画' }).click()
+    await expect.poll(async () => (await point('#blue'))[0]).toBeLessThan(268)
+    await page.getByRole('button', { name: '暂停预演' }).click()
+    expect(parseFloat(await page.locator('output').innerText())).toBeGreaterThan(1)
+    await page.locator('.glx-time-name').filter({ hasText: 'pulse' }).click()
+    await scrub()
+    await drag('#green')
+    await expect.poll(async () => (await tracks()).find(t => t.kind === 'waapi')?.frames[1].values.translate).toBe('30px 20px')
+    await expect.poll(() => point('#green')).toEqual([90, 200])
+    expect(await page.evaluate(() => Reflect.get(window, 'writes'))).toBe(2)
+  } finally { await browser.close() }
+}, 20_000)
 
 it('finishes a retimed click once under reduced motion and replays once after cancelling a normal run', async () => {
   const hit = { path: [{ name: 'img', index: 0, className: '', id: '' }], imageIndex: 0 } as EditorHit

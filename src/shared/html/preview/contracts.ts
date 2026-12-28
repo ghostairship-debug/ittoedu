@@ -219,6 +219,7 @@ export const htmlPreviewTargetReportSchema = z.object({
   readingState: z.enum(['hidden', 'selected', 'current']).optional(),
   layerPath: componentAuthorRecordSchema.shape.binding.shape.path.optional(),
   attributeName: z.string().nullable(),
+  artwork: z.enum(['图片', '背景图片', 'CSS 图形']).optional(),
   rect,
   /** The rendered paragraph floats this image, including via a stylesheet. */
   paragraphFloat: z.literal(true).optional(),

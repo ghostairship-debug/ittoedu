@@ -1,8 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { GlxMotionTrack } from '../../shared/html/v2/glxMotionTypes'
+import { canWriteFrame } from './glxInlineTarget'
 
 let sequence = 0
-type Sample = { host: Window; session: number }
+type Sample = { frame: HTMLIFrameElement; host: Window; session: number; measuring?: number }
+type Pose = { x: number; y: number; width: number; height: number; percent: number }
+export type TimelineStill = { frame: HTMLIFrameElement; poses: (Pose | null)[] }
 export type TimelineSample = { name?: string } & Pick<GlxMotionTrack, 'path' | 'imageIndex' | 'frames' | 'kind' | 'duration' | 'delay' |
   'direction' | 'easing' | 'fill' | 'iterations' | 'previewDelay'>
 
@@ -14,6 +17,8 @@ export function useTimelinePreview(tracks: TimelineSample[], getFrame: (() => HT
   const raf = useRef(0)
   const [position, move] = useState(0)
   const [running, run] = useState(false)
+  const [still, show] = useState<TimelineStill>()
+  const held = useRef<number | undefined>(undefined)
   function pause() {
     cancelAnimationFrame(raf.current)
     raf.current = 0
@@ -25,29 +30,35 @@ export function useTimelinePreview(tracks: TimelineSample[], getFrame: (() => HT
     session.current = undefined
     cancelAnimationFrame(raf.current)
   }
-  useLayoutEffect(() => {
-    run(false)
-    return clear
-  }, [tracks])
   useEffect(() => {
-    function failed(event: MessageEvent) {
+    function receive(event: MessageEvent) {
       const active = session.current
-      if (active && event.source === active.host && event.data?.type === 'glx.edit.timelineError' && event.data.session === active.session) {
+      if (!active || event.source !== active.host || event.data?.session !== active.session) return
+      if (event.data.type === 'glx.edit.timelinePose' && active.measuring !== undefined && event.data.time === active.measuring) {
+        const poses = event.data.poses
+        if (Array.isArray(poses) && poses.length === tracks.length && poses.every(p => !p ||
+          [p.x, p.y, p.width, p.height, p.percent].every(Number.isFinite))) show({ frame: active.frame, poses })
+      }
+      if (event.data.type === 'glx.edit.timelineError') {
         pause()
         clear()
+        held.current = undefined
+        show(undefined)
         report('这组画面或属性无法单独预演。请选单轨或在作品中试运行。')
       }
     }
-    window.addEventListener('message', failed)
-    return () => window.removeEventListener('message', failed)
-  }, [report])
+    window.addEventListener('message', receive)
+    return () => window.removeEventListener('message', receive)
+  }, [report, tracks])
   const available = !!getFrame && tracks.length > 0 && tracks.every(track => track.duration !== undefined && (track.delay ?? track.previewDelay) !== undefined &&
     track.frames.length > 0 && track.path.length > 0)
-  function sample(time: number) {
+  function sample(time: number, measure = false) {
     move(time)
+    held.current = measure && available ? time : undefined
+    show(undefined)
     if (!available) return false
     const frame = getFrame?.(), host = frame?.contentWindow
-    if (!host || !frame.isConnected || frame.closest('[hidden],[data-awaiting=true]') || frame.dataset.stale || frame.dataset.syncing) {
+    if (!host || !canWriteFrame(frame)) {
       clear()
       report('画面正在同步或已经改变，请等待更新或重新选择。')
       return false
@@ -55,13 +66,33 @@ export function useTimelinePreview(tracks: TimelineSample[], getFrame: (() => HT
     const init = session.current?.host !== host
     if (init) {
       clear()
-      session.current = { host, session: ++sequence }
+      session.current = { frame, host, session: ++sequence }
     }
-    host.postMessage({ type: 'glx.edit.timeline', session: session.current!.session, time,
+    session.current!.measuring = held.current
+    host.postMessage({ type: 'glx.edit.timeline', session: session.current!.session, time, measure,
       tracks: init ? tracks.map(({ name, path, imageIndex, frames, kind, duration, delay, previewDelay, direction, easing, fill, iterations }) =>
         ({ name, path, imageIndex, frames, kind, duration, delay: delay ?? previewDelay, direction, easing, fill, iterations })) : undefined }, '*')
     return true
   }
+  // A source edit can patch CSS in place or replace the entire script frame.
+  // Keep the playhead and resample only after the new projection is writable.
+  useLayoutEffect(() => {
+    run(false)
+    show(undefined)
+    if (!available || held.current === undefined) return clear
+    const host = getFrame?.()?.parentElement
+    const observer = new MutationObserver(restore)
+    function restore() {
+      const frame = getFrame?.()
+      if (!frame || !canWriteFrame(frame) || held.current === undefined) return
+      observer.disconnect()
+      sample(held.current, true)
+    }
+    if (host) observer.observe(host, { childList: true, subtree: true, attributes: true,
+      attributeFilter: ['data-awaiting', 'data-syncing', 'data-stale'] })
+    restore()
+    return () => { observer.disconnect(); clear() }
+  }, [tracks])
   function play() {
     pause()
     const start = performance.now(), offset = position >= end ? 0 : position
@@ -69,12 +100,19 @@ export function useTimelinePreview(tracks: TimelineSample[], getFrame: (() => HT
     run(true)
     const tick = (now: number) => {
       const time = Math.min(end, offset + Math.max(0, now - start) / 1000)
-      if (sample(time) && time < end) raf.current = requestAnimationFrame(tick)
+      if (sample(time, time === end) && time < end) raf.current = requestAnimationFrame(tick)
       else pause()
     }
     raf.current = requestAnimationFrame(tick)
   }
-  return { available, running, position, play, pause, place: move,
-    seek(time: number) { pause(); sample(time) },
-    stop(reset = true) { pause(); clear(); if (reset) move(0) } }
+  function seek(time: number) { pause(); sample(time, true) }
+  function place(time: number) {
+    if (held.current === undefined) return move(time)
+    held.current = time
+    const frame = getFrame?.()
+    if (frame && canWriteFrame(frame)) seek(time)
+    else move(time)
+  }
+  return { available, running, position, play, still, pause() { seek(position) }, place, seek,
+    stop(reset = true) { pause(); clear(); held.current = undefined; show(undefined); if (reset) move(0) } }
 }

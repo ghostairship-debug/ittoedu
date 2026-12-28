@@ -25,6 +25,31 @@ it('maps property-indexed columns and explicit offsets to their own literals', (
   expect(() => track.editFrame({ at: 40, values: { offset: '0.9' } })).toThrow('已有')
 })
 
+it('adds a translation on a paused frame without retiming neighbouring implicit stops', () => {
+  const source = page('const k = [{opacity:0},{opacity:.2},({offset:null, opacity:.4}) /* , */, ({opacity:.7}),{opacity:1}];' +
+    'lamp.animate(k, 1000).finished.then(done)')
+  const changed = read(source)[0].editFrame({ percent: 60, values: { translate: '12px -8px' } })
+  const [track] = read(changed)
+  expect(track.frames.map(s => s.percent)).toEqual([0, 25, 50, 60, 75, 100])
+  expect(track.frames[3].values).toEqual({ translate: '12px -8px' })
+  expect(track.frames.filter(s => s.percent !== 60)).toEqual(read(source)[0].frames)
+  expect(changed).toContain('/* , */')
+  expect(changed).toContain('lamp.animate(k, 1000).finished.then(done)')
+  const again = track.editFrame({ at: 60, values: { translate: '30px 20px' } })
+  expect(again).toBe(changed.replace('12px -8px', '30px 20px'))
+})
+
+it('edits the selected row or column, including inline handlers and arrays with a trailing comma', () => {
+  const source = '<button onclick="this.animate([{offset:.2,opacity:0},{offset:.8,opacity:1},], 500)">点亮</button>'
+  const drag = (html: string, percent: number) => read(html)[0].editFrame({ percent, values: { translate: '5px 6px' } })
+  const [track] = read(drag(drag(drag(source, 20), 100), 0))
+  expect(track.frames.map(s => s.percent)).toEqual([0, 20, 80, 100])
+  expect(track.frames[1].values).toEqual({ opacity: '0', translate: '5px 6px' })
+  const columns = page('lamp.animate({translate:["none","10px 20px"],opacity:[0,1]},500)')
+  expect(drag(columns, 100)).toBe(columns.replace('10px 20px', '5px 6px'))
+  expect(() => drag(columns, 50)).toThrow('已有')
+})
+
 it('locates a literal between explicit stops without adding or moving offsets', () => {
   const source = page('lamp.animate([{opacity:0},{opacity:0.1},{offset:0.6,opacity:0.4},{opacity:1}], 1000)')
   const [track] = read(source)
@@ -72,6 +97,7 @@ it('follows a sole literal argument but leaves a shared or modified frame array 
     const changed = source.replace('lamp.animate', other + 'lamp.animate')
     const animation = read(changed).at(-1)!
     expect(animation).toMatchObject({ duration: 3.5, frames: [], editableFrames: false })
+    expect(() => animation.editFrame({ percent: 50, values: { translate: '10px 5px' } })).toThrow('已有')
     expect(animation.write({ duration: 5 })).toBe(changed.replace('3500', '5000'))
   }
 })

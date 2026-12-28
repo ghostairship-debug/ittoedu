@@ -7,6 +7,7 @@ import type { FrameEdit, ProjectMotionTrack as GlxMotionTrack, MotionTiming, Mot
 import type { EditorHit } from './glxSourceEditing'
 import { useGlxAiFocus } from './useGlxAiFocus'
 import { GlxDrawPath, GlxMotionCurve, GlxMotionPath, motionGeometry } from './GlxMotionPath'
+import { GlxMotionPose } from './GlxMotionPose'
 import { pathEffect } from '../../shared/html/v2/glxMotionCurve'
 import { applyMotion, commitMotion, type MotionStart, type MotionWorkspace } from './glxMotionApply'
 import { useTimelinePreview } from './glxTimelinePreview'
@@ -37,6 +38,14 @@ const match = (t: GlxMotionTrack, path: EditorHit['path']) => t.path.length === 
   t.path.every((part, i) => part.index === path[i].index && part.name === path[i].name && part.id === path[i].id)
 const endOf = (track: GlxMotionTrack) => (track.delay ?? 0) + (track.duration ?? 0) *
   (track.iterations === Infinity ? 1 : track.iterations ?? 1)
+function stopTime(track: GlxMotionTrack, percent: number, time: number) {
+  const duration = track.duration ?? 0, delay = track.delay ?? track.previewDelay ?? 0
+  const count = track.iterations === Infinity ? 1 : track.iterations ?? 1
+  const lap = duration ? clamp(Math.floor((time - delay) / duration), 0, Math.ceil(count) - 1) : 0
+  const reverse = track.direction === 'reverse' || track.direction === 'alternate' && lap % 2 === 1 ||
+    track.direction === 'alternate-reverse' && lap % 2 === 0
+  return delay + (lap + (reverse ? 100 - percent : percent) / 100) * duration
+}
 const properties = { translate: '位移', opacity: '透明度', rotate: '旋转', scale: '缩放', transform: '变换',
   color: '文字颜色', 'background-color': '背景色', filter: '滤镜', 'offset-distance': '路径进度',
   'offset-path': '运动路径', 'offset-anchor': '定位锚点', 'offset-rotate': '路径旋转' }
@@ -146,7 +155,11 @@ export function GlxMotionTimeline({ source, motionFiles, hit, pageId, getFrame, 
   const locked = busy || !!disabled
   const blocked = locked || !!draft
   const duration = selected?.duration ?? 0
-  const percent = selectedStop ?? (duration ? clamp(round((player.position - (selected?.delay ?? 0)) * 100 / duration), 0, 100) : 0)
+  const posePercent = (track: GlxMotionTrack, value: number) =>
+    track.frames.find(f => Math.abs(f.percent - value) < .0005)?.percent ?? round(value)
+  const held = selected && player.still?.poses[group.indexOf(selected)]
+  const percent = selectedStop ?? (held && selected ? posePercent(selected, held.percent)
+    : duration ? clamp(round((player.position - (selected?.delay ?? 0)) * 100 / duration), 0, 100) : 0)
   const frame = selected?.frames.find(row => row.percent === percent)
   const keys = Object.keys(frame?.values ?? {})
   const literal = selected?.kind === 'waapi'
@@ -195,7 +208,7 @@ export function GlxMotionTimeline({ source, motionFiles, hit, pageId, getFrame, 
     report('')
     wait(true)
     onDirtyChange?.(true)
-    player.stop(false)
+    if (player.running) player.pause()
     pending.current = Promise.resolve().then(async () => {
       const result = write()
       if (typeof result === 'string' || Array.isArray(result)) await commitMotion(result, source, onSource, motionFiles)
@@ -263,16 +276,28 @@ export function GlxMotionTimeline({ source, motionFiles, hit, pageId, getFrame, 
     choose('')
     report('')
     if (track !== selected) {
-      setDraw(at === undefined && !!track.curve?.canvas && !!track.curve.d)
+      const stay = at === undefined && player.still && group.includes(track)
+      setDraw(!stay && at === undefined && !!track.curve?.canvas && !!track.curve.d)
       applyTo('one')
-      player.stop()
-      if (at !== undefined) pendingSeek.current = (track.delay ?? 0) + at * (track.duration ?? 0) / 100
+      if (!stay) player.stop()
+      if (at !== undefined) pendingSeek.current = stopTime(track, at, group.includes(track) ? player.position : 0)
     }
-    else if (at !== undefined && !draw) player.seek((track.delay ?? 0) + at * (track.duration ?? 0) / 100)
+    else if (at !== undefined && !draw) player.seek(stopTime(track, at, player.position))
+  }
+  function positionActor(track: GlxMotionTrack, value: number, translate?: string) {
+    if (blocked) return
+    const at = posePercent(track, value)
+    changeTrack(track)
+    if (translate === undefined) return
+    if (!track.editableFrames) return report('此轨的关键帧由程序控制，请在原件中调整。')
+    const existing = track.frames.find(row => row.percent === at)
+    choose('translate')
+    void commit(() => track.editFrame({ at: existing?.percent, percent: at, values: { translate } },
+      track === selected ? scope : 'one'))
   }
   function focusStop(n?: number) {
     selectStop(n)
-    if (n !== undefined) player.place((selected?.delay ?? 0) + n * duration / 100)
+    if (n !== undefined && selected) player.place(stopTime(selected, n, player.position))
   }
   function updateFrame(change: FrameEdit) {
     if (!selected) return
@@ -472,7 +497,9 @@ export function GlxMotionTimeline({ source, motionFiles, hit, pageId, getFrame, 
         <output>{player.position.toFixed(2)} s</output>
         <button type="button" title="只预演选中的对象轨" aria-pressed={solo}
           onClick={() => { player.stop(false); isolate(!solo) }}>{solo ? '仅此轨' : '触发组'}</button>
-        <span className="glx-time-trigger" title={activeGroup}>{activeGroup} · 相对触发时间</span>
+        <span className="glx-time-trigger" title={activeGroup}>
+          {player.still && !draw ? '拖动画面中的对象，调整当前帧位置' : activeGroup + ' · 相对触发时间'}
+        </span>
         <button type="button" disabled={zoom <= 1} aria-label="缩小时间轴" onClick={() => magnify(zoom / 2)}><Minus /></button>
         <button type="button" disabled={zoom >= 16} aria-label="放大时间轴" onClick={() => magnify(zoom * 2)}><Plus /></button>
       </>}
@@ -514,6 +541,8 @@ export function GlxMotionTimeline({ source, motionFiles, hit, pageId, getFrame, 
       </div>
       {timing}
       {frameControls}
+      {player.still && !draw && <GlxMotionPose still={player.still} tracks={group} selected={selected}
+        disabled={blocked} pick={positionActor} report={report}/>}
       {!player.available && <small>预演需可定位的关键帧和时长。可切到单轨或试运行查看真实效果。</small>}
       {draw && !creating && curve?.d && (!curve.canvas || !getFrame || view && geometry) &&
         <GlxMotionCurve key={selected.id} frame={view} d={curve.d}

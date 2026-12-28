@@ -17,6 +17,7 @@ export function GlxProgramInstruction({ placement: p, hit, dx, dy, ready, files,
   const box = hit.canvasRow
   const record = useMemo(() => box && files && canvasRecord(p.path, files, box), [box, files, p.path])
   const delta = box && record && canvasDelta(box, dx, dy)
+  const selected = !dx && !dy
   const area = record?.area
   const x = p.x * p.frame.clientWidth, y = p.y * p.frame.clientHeight
   useLayoutEffect(() => {
@@ -43,23 +44,23 @@ export function GlxProgramInstruction({ placement: p, hit, dx, dy, ready, files,
           {area && <rect aria-label="点击范围" x={area.x + (together ? delta.dx : 0)} y={area.y + (together ? delta.dy : 0)}
             width={area.w} height={area.h} fill="none" stroke="#e67d19" strokeDasharray="5 3" vectorEffect="non-scaling-stroke" />}
         </g>}
-        <g transform={'translate(' + Math.max(-dx, 0) + ',' + Math.max(-dy, 0) + ') rotate(' + Math.atan2(dy, dx) * 180 / Math.PI + ')'}>
+        {!selected && <g transform={'translate(' + Math.max(-dx, 0) + ',' + Math.max(-dy, 0) + ') rotate(' + Math.atan2(dy, dx) * 180 / Math.PI + ')'}>
           <line x2={Math.hypot(dx, dy)} stroke="white" strokeWidth="6" />
           <line x2={Math.hypot(dx, dy)} stroke="currentColor" strokeDasharray="7 4" strokeWidth="3" />
           <circle r="6" fill="white" stroke="currentColor" strokeWidth="3" />
           <path transform={'translate(' + Math.hypot(dx, dy) + ')'} fill="currentColor" stroke="white" strokeWidth="1.5" d="M2 0 -17 -10 -13 0 -17 10Z" />
-        </g>
+        </g>}
       </svg>
     </div>
     {ready && <GlxInlineBar anchor={anchor} hit={hit} label="程序移动示意">
       {record && delta ? <>
-        <QuickBarLabel>{record.title} · Δ {delta.dx}, {delta.dy}</QuickBarLabel>
-        {area && <QuickBarButton icon={<MousePointerClick size={14} />} text="同移点击范围" label="同移点击范围"
+        <QuickBarLabel>{record.title} · {selected ? '拖动图形以移动' : 'Δ ' + delta.dx + ', ' + delta.dy}</QuickBarLabel>
+        {!selected && area && <QuickBarButton icon={<MousePointerClick size={14} />} text="同移点击范围" label="同移点击范围"
           pressed={together} onClick={() => setTogether(!together)} />}
-        <QuickBarButton icon={<Check size={14} />} text="应用移动" label="应用移动"
-          disabled={!delta.dx && !delta.dy} onClick={() => onApply(!!area && together)} />
+        {!selected && <QuickBarButton icon={<Check size={14} />} text="应用移动" label="应用移动"
+          disabled={!delta.dx && !delta.dy} onClick={() => onApply(!!area && together)} />}
       </> : <QuickBarLabel>示意 · 未改稿</QuickBarLabel>}
-      <QuickBarButton icon={<Sparkles size={14} />} text="让 AI 移到这里" label="让 AI 移到这里" onClick={onAsk} />
+      <QuickBarButton icon={<Sparkles size={14} />} text={selected ? 'AI 修改' : '让 AI 移到这里'} label={selected ? 'AI 修改' : '让 AI 移到这里'} onClick={onAsk} />
       <QuickBarButton icon={<X size={14} />} text="取消" label="取消移动示意" onClick={onCancel} />
     </GlxInlineBar>}
   </>

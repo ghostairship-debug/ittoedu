@@ -15,6 +15,7 @@
  *    and its real commit action.
  */
 import { z } from 'zod'
+import { canvasBoxSchema } from '../html/v2/canvasBox'
 import { htmlSourceEditCommandSchema, type HtmlSourceEditOutcome } from '../html/sourceEditCommands'
 import { HTML_PREVIEW_TARGET_MAX, htmlElementProbeSchema, htmlPreviewTargetKindSchema, htmlPreviewTargetReportSchema,
   componentAuthorRecordSchema, componentAuthorRecordsSchema, jsxCallSite, type ComponentAuthorRecord, type HtmlJsxText, type HtmlPreviewStylePatch,
@@ -239,6 +240,7 @@ export const htmlPreviewPageMessageSchema = z.discriminatedUnion('event', [
     seq: z.number().int().nonnegative(), handle: id,
     phase: z.enum(['start', 'update', 'end', 'cancel']),
     pointerId: z.number().int().nonnegative(), x: coordinate, y: coordinate,
+    canvasRow: canvasBoxSchema.optional(),
     shift: z.boolean(), alt: z.boolean(),
   }).strict(),
   z.object({

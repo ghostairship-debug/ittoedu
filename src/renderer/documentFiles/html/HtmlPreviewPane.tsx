@@ -46,6 +46,7 @@ import { Check, Hand, History, MoreHorizontal, MousePointer2, PanelsTopLeft, Pen
 import { useDismissableDetails } from '../../ui/useDismissableDetails'
 import { useDocumentCanvas } from '../DocumentCanvas'
 import { useHtmlImageDrop } from './useHtmlImageDrop'
+import { useHtmlCanvasDrag } from './useHtmlCanvasDrag'
 import { HtmlFrameHistory, framePosition } from './htmlFrameHistory'
 
 const HtmlStructureEditor = lazy(() => import('./HtmlStructureEditor').then(module => ({ default: module.HtmlStructureEditor })))
@@ -467,10 +468,12 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     event.preventDefault()
     controller.current?.pickAt(point, event.type === 'dblclick' ? 'edit' : 'select')
   }
+  const canvasDrag = useHtmlCanvasDrag(canInspect && editMode && !hand && !inspecting && !contentEditing,
+    selected, committed, documents, setIssue)
   handleGestureRef.current = (gesture, target) => {
     const iframe = frame.current
     if (!iframe) return
-    if (imageDrop.gesture(gesture, target)) return
+    if (canvasDrag.gesture(gesture, target) || imageDrop.gesture(gesture, target)) return
     const box = iframe.getBoundingClientRect(), sx = box.width / iframe.offsetWidth, sy = box.height / iframe.offsetHeight
     const point = { x: box.left + (gesture.x + iframe.clientLeft) * sx, y: box.top + (gesture.y + iframe.clientTop) * sy,
       shift: gesture.shift, alt: gesture.alt }
@@ -487,8 +490,8 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       return { left: canvas.left + rect.x * canvas.scale, top: canvas.top + rect.y * canvas.scale,
         width: rect.width * canvas.scale, height: rect.height * canvas.scale, points: undefined }
     }
-    const local = gestureFrame ?? geometry.frame
-    const matrix = frameToSpaceMatrix(local, gestureFrame?.parentToInstance ?? geometry.parentToInstance)
+    const local = canvasDrag.frame ?? gestureFrame ?? geometry.frame
+    const matrix = canvasDrag.frame?.transform ?? frameToSpaceMatrix(local, gestureFrame?.parentToInstance ?? geometry.parentToInstance)
     const points = [{ x: 0, y: 0 }, { x: local.width, y: 0 }, { x: local.width, y: local.height }, { x: 0, y: local.height }].map(point => transformPoint(matrix, point))
     const xs = points.map(point => canvas.left + point.x * canvas.scale)
     const ys = points.map(point => canvas.top + point.y * canvas.scale)
@@ -1017,7 +1020,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   const inlineBox = inlineTarget && { left: canvas.left + inlineTarget.report.rect.x * canvas.scale,
     top: canvas.top + inlineTarget.report.rect.y * canvas.scale, transform: `scale(${canvas.scale})`, transformOrigin: 'top left' }
   const dynamicBox = selected?.report.scriptCreated && selected.report.live
-  const canTransform = Boolean(selected?.report.geometry && selectedBox && selected.resolved.status === 'editable'
+  const canTransform = Boolean(!canvasDrag.frame && selected?.report.geometry && selectedBox && selected.resolved.status === 'editable'
     && selected.report.authoring?.authorKey && (!dynamicBox || selected.report.liveBox?.movable))
   const canRotate = canTransform && (!dynamicBox || selected?.report.liveBox?.rotatable)
   const handlePosition = (handle: FreeResizeHandle) => {
@@ -1330,7 +1333,8 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
               background: 'var(--accent)', border: '1px solid var(--panel-bg)', padding: 0, pointerEvents: 'auto',
               cursor: 'grab', touchAction: 'none' }}><RotateCw size={13} /></button>}
         </div>}
-        {selected && quickBar && active && (editMode || contentEditing) && !hand && !(contentEditing && selected.report.kind === 'image') && <HtmlSelectionToolbar
+        {quickBar && canvasDrag.toolbar?.(quickBar)}
+        {!canvasDrag.frame && selected && quickBar && active && (editMode || contentEditing) && !hand && !(contentEditing && selected.report.kind === 'image') && <HtmlSelectionToolbar
           partialSource={locatingPartialText} displayOnly={displayOnly && !programField} programField={programField?.key}
           programChoices={program?.choices} onChooseField={choice => { setChosenField(choice); setIssue(null) }}
           key={selected.report.handle} onOpenDocument={onOpenDocument && ((path, value) => {
@@ -1339,6 +1343,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
             return onOpenDocument(path)
           })} commands={selectionCommands} target={selected} committed={committed} lease={lease} {...quickBar} editing={contentEditing} composing={inlineComposing}
           onInspect={picked && canInspect ? () => { controller.current?.clearSelection(); setPicked(picked) } : undefined}
+          selectDrawing={path => controller.current?.selectSource(path, 'image')}
           style={{ ...selected.report.textStyle, ...selected.report.authoring?.record.overrides.style, ...selectedOverrides?.style }}
           draft={contentEditing && !departing ? inlineDraft?.value : undefined}
           range={contentEditing && (!displayOnly || !!liveText) && selectedWord?.handle === selected.report.handle ? selectedWord.range : undefined}

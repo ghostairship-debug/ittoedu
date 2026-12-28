@@ -7,7 +7,7 @@ import { renderGlxSource } from '../../../src/main/workbench/glx/GlxPreview'
 import { modelToProjectData } from '../../../src/main/workbench/glx/GlxV2ProjectAdapter'
 import { editorHit } from '../../../src/renderer/glx/glxSourceEditing'
 import { editProgramStructure, inspectProgramStructure } from '../../../src/shared/html/programStructure'
-import { canvasRecord } from '../../../src/shared/html/v2/glxCanvasRows'
+import { canvasDelta, canvasRecord } from '../../../src/shared/html/v2/glxCanvasRows'
 import { launchTestChromium } from '../../helpers/launchTestChromium'
 
 vi.mock('electron', () => ({ app: {} }))
@@ -115,6 +115,12 @@ it('从画面拖动实际绘制记录，明确选择同移后一次改回外链�
     await together.click()
     expect(before - await left()).toBeCloseTo(.3*b.width, -1)
     expect(await saved()).toHaveLength(0)
+    // The next frame moves out from under the initial press. Apply must
+    // still translate the original row using the axes seen when dragging.
+    await canvas.evaluate(el => new Promise<void>(done => requestAnimationFrame(() => {
+      el.style.transform = 'translateY(200px)'
+      done()
+    })))
     await page.getByRole('button', { name:'应用移动' }).click()
     await expect.poll(saved).toHaveLength(1)
     const [[path, next, revision, owner]] = await saved()
@@ -180,11 +186,11 @@ it('独立 HTML 在数据列表里改第二条的 x 并勾选同移，重开后�
   } finally { await browser.close() }
 }, 15000)
 
-it('内联同名记录按实际绘制对象定位，未勾选时保留独立点击范围，遮挡处不提供移动', async () => {
+it('内联同名记录按实际绘制对象定位，保留独立点击范围，遮挡处只移动能定位的前景', async () => {
   const inline = html.replace('<script type="module" src="./map.js"></script>', '<script>' +
     map.replaceAll('西门','东门')
       .replace('for(const pin of pins)', 'pins.reverse();for(const pin of pins)')
-      .replace('ctx.restore();', 'ctx.restore();ctx.fillRect(790,180,40,40);') + '</script>')
+      .replace('ctx.restore();', 'ctx.restore();ctx.fillRect(790,180,40,40);ctx.fillRect(canvas.width*.87,180,36,40);') + '</script>')
   const data = project(inline)
   const browser = await launchTestChromium()
   try {
@@ -195,12 +201,109 @@ it('内联同名记录按实际绘制对象定位，未勾选时保留独立点�
       addEventListener('message', event => { if (event.data.type === 'glx.edit.hit' || event.data.type === 'glx.edit.miss') resolve(event.data) })
       window.postMessage({ type:'glx.edit.activate', request:1, x:(rect.x+rect.width*u)/innerWidth, y:(rect.y+rect.height*.63)/innerHeight }, '*')
     }), u))
-    expect((await hit(.81)).canvasRow).toBeUndefined()
+    expect((await hit(.88)).canvasRow).toBeUndefined()
+    const cover = (await hit(.81)).canvasRow!
+    const moved = canvasRecord(entry, data.files, cover)!.move(12, 6, false)!
+    expect(moved.source).toContain('fillRect(802,186,40,40)')
+    expect(moved.source).toContain('eastCenterX()-70},y:171')
+    expect(moved.source).toContain('eastCenterX()-80},y:161')
     const box = (await hit(.84)).canvasRow!
     const changed = canvasRecord(entry, data.files, box)!.move(-100, 10, false)!
     expect(changed.path).toBe(entry)
     expect(changed.source).toContain('eastCenterX()-170},y:181')
     expect(changed.source).toContain('eastCenterX()-80},y:161')
     expect(changed.source).toContain('name:"东门",x:90,y:120')
+  } finally { await browser.close() }
+}, 12000)
+
+it('混绘的圆、裁切贴图和矩形各自移动，重绘保留其他图形和半径表达式', async () => {
+  // Only the right half of the cropped tile is painted. Its left half and
+  // the corners of the circle's bounding box must not select the shape.
+  const image = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">' +
+    '<rect width="20" height="20"/><rect x="30" width="10" height="20"/></svg>'
+  let source = `<!doctype html><img hidden src="data:image/svg+xml,${encodeURIComponent(image)}">
+    <canvas width="340" height="370"></canvas><script>
+    window.onload=()=>{
+      const pins=[{id:"ball",x:36,y:32},{id:"tile",x:112,y:12},{id:"box",x:202,y:12}];
+      const canvas=document.querySelector("canvas"), c=canvas.getContext("2d"), img=document.querySelector("img");
+      c.setTransform(1.25,0,0,1.25,10,8);
+      for(const p of pins){
+        if(p.id==="ball"){ c.beginPath(); c.arc(p.x,p.y,20,0,Math.PI*2); c.fill(); }
+        else if(p.id==="tile") c.drawImage(img,20,0,20,20,p.x,p.y,40,40);
+        else c.fillRect(p.x,p.y,40,40);
+      }
+      const ms=480;
+      c.beginPath(); c.arc(55,150,35+3*Math.sin(ms/480),0,Math.PI*2); c.fill();
+      c.fillRect(132,113,74,74);
+    }
+    </script>`
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline:true })
+    const draw = async () => {
+      await page.goto('about:blank')
+      await page.setContent(await renderGlxSource(project(source), entry, options))
+    }
+    const sample = (x: number, y: number) => page.evaluate(([x,y]) => {
+      const canvas = document.querySelector('canvas')!, bounds = canvas.getBoundingClientRect()
+      const u = 10 + 1.25*x, v = 8 + 1.25*y
+      const box = Reflect.get(window,'__glxCanvas').lookup(canvas, bounds.x + u, bounds.y + v)
+      return { box, alpha:canvas.getContext('2d')!.getImageData(u,v,1,1).data[3] }
+    }, [x,y])
+    await draw()
+    expect((await sample(18,14)).box).toBeUndefined()
+    expect((await sample(118,32)).box).toBeUndefined()
+    const points = [[36,32],[144,32],[222,32],[55,150],[160,150]]
+    for (const point of points) {
+      const [x,y] = point, dy = y === 32 ? 48 : 88
+      const { box } = await sample(x,y)
+      expect(box, `应命中画布坐标 (${x}, ${y})`).toBeDefined()
+      const delta = canvasDelta(box, 0, dy * 1.25)!
+      expect(delta).toEqual({ dx:0, dy })
+      const next = canvasRecord(entry, { [entry]:source }, box)!.move(delta.dx, delta.dy, false)!
+      expect(next.path).toBe(entry)
+      source = next.source
+      point[1] += dy
+      await draw()
+      expect((await sample(x,y)).alpha).toBe(0)
+      for (const [px,py] of points) expect((await sample(px,py)).alpha).toBe(255)
+    }
+    expect(source).toContain('35+3*Math.sin(ms/480)')
+    expect(source).not.toContain('__glxCanvas')
+  } finally { await browser.close() }
+}, 12000)
+
+it('动画用不透明底色清屏后命中当前帧，整条路径平移且保留相邻表达式', async () => {
+  const source = `<canvas width="400" height="300"></canvas><script>
+    const pen = document.querySelector("canvas").getContext("2d");
+    pen.scale(2,2);
+    function draw(t) {
+      pen.fillStyle="white"; pen.fillRect(0,0,200,150);
+      pen.fillStyle="black"; pen.beginPath();
+      pen.moveTo(10,10); pen.lineTo(80,10);
+      pen.quadraticCurveTo(80,70,45,80); pen.lineTo(10,10); pen.fill();
+      pen.beginPath(); pen.arc(t*0.1+120,65-t,20+t,0,2*Math.PI); pen.fill();
+      pen.fillRect(t*0.1-5,110,10,10);
+    }
+    draw(0)
+  </script>`
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline:true })
+    await page.setContent(await renderGlxSource(project(source), entry, options))
+    const [path, first, second, box] = await page.evaluate(() => {
+      const canvas = document.querySelector('canvas')!, bounds = canvas.getBoundingClientRect()
+      const pick = (x:number, y:number) => Reflect.get(window,'__glxCanvas').lookup(canvas, bounds.x+2*x, bounds.y+2*y)
+      const path = pick(47,30), first = pick(120,65)
+      Reflect.get(window,'draw')(80)
+      return [path, first, pick(128,15), pick(7,115)]
+    })
+    expect(second.row).toBe(first.row)
+    const shape = canvasRecord(entry,{[entry]:source},path)!.move(8, -12, false)!
+    expect(shape.source).toContain('moveTo(18,-2); pen.lineTo(88,-2)')
+    expect(shape.source).toContain('quadraticCurveTo(88,58,53,68); pen.lineTo(18,-2)')
+    expect(shape.source).toContain('arc(t*0.1+120,65-t,20+t')
+    expect(canvasRecord(entry,{[entry]:source},second)!.move(-10,4,false)!.source).toContain('arc(t*0.1+110,69-t,20+t')
+    expect(canvasRecord(entry,{[entry]:source},box)!.move(10,0,false)!.source).toContain('fillRect(t*0.1-(-5),110,10,10)')
   } finally { await browser.close() }
 }, 12000)

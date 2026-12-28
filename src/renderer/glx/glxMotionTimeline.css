@@ -166,6 +166,9 @@
   cursor: crosshair;
 }
 .glx-time-path polyline { stroke: #087e71; stroke-dasharray: 6 4; stroke-width: 2px; fill: none; vector-effect: non-scaling-stroke }
+.glx-time-path.glx-time-pose { cursor: move }
+.glx-time-pose rect { stroke: #087e71; stroke-width: 1.5px; fill: #087e710d; vector-effect: non-scaling-stroke }
+.glx-live-host:has(.glx-time-pose) :is(.glx-inline-outline, .glx-locators) { display: none }
 .glx-timeline .glx-curve-panel { width: 200px; height: 96px; flex: none; touch-action: none; background: #087e7109; border-radius: 6px }
 .glx-timeline:has(.glx-curve-panel) { max-height: min(45%, 300px) }
 :is(.glx-time-path, .glx-curve-panel) path { fill: none; stroke: #087e71; stroke-width: 2px; vector-effect: non-scaling-stroke }

@@ -16,6 +16,7 @@ import { flattenHtmlSourceNodes, inspectHtmlSource, type HtmlSourceNode, type Ht
 import { mapCssEdit, applyCssEdit, type CssEditTarget } from '../../shared/html/v2/cssThemeAndMotionEdit'
 import { programTextField, replaceProgramText } from '../../shared/html/programTextBindings'
 import { observedTextField, observedTextSchema } from '../../shared/html/observedText'
+import { canvasBoxSchema } from '../../shared/html/v2/canvasBox'
 import { referencedSources } from '../../shared/html/pageSources'
 import { componentSourceAt } from './glxComponentSource'
 import { writeProgramValue } from '../../shared/html/programDataRows'
@@ -43,8 +44,8 @@ export const editorHit = z.object({
   origin: z.string().optional(), latex: z.string().optional(), pageIndex: z.number().int().optional(),
   jsxSite: z.object({ token: z.string(), depth: z.int().positive(), key: z.string().optional() }).optional(),
   observedText: observedTextSchema.optional(), staticRun: z.boolean().optional(), replacedRun: z.boolean().optional(),
-  canvasRow: z.object({ file: z.int().nonnegative(), group: z.int().nonnegative(), row: z.int().nonnegative(),
-    x: n, y: n, w: n.positive(), h: n.positive(), matrix: z.tuple([n,n,n,n,n,n]) }).optional(),
+  canvasRow: canvasBoxSchema.optional(),
+  artwork: z.enum(['图片', '背景图片', 'CSS 图形', 'SVG 图形', '图组', '整图']).optional(),
   programWrite: z.object({ file: z.int().nonnegative(), writer: z.int().nonnegative(), row: z.int().nonnegative(),
     invalid: z.boolean().optional() }).optional(),
   display: z.string(), translate: z.string(), inverse: z.tuple([n, n, n, n]),

@@ -1,86 +1,16 @@
 import type { ProjectData } from '../../../core/v2/guolingProject'
+import type { AnyNode } from 'acorn'
 import { linkedEditorScripts } from '../pageSources'
-import { canvasDrawing, canvasDrawingRow } from '../programCanvasAreas'
+import { canvasContext, canvasDrawingRow, canvasOrigin } from '../programCanvasAreas'
 import { applyProgramDataEdit, programDataDeclarations } from '../programDataRows'
-import { property, scripts, syntax } from '../programRouteSyntax'
+import { number, property, scripts, syntax } from '../programRouteSyntax'
+import type { CanvasBox } from './canvasBox'
+
+export type { CanvasBox } from './canvasBox'
+export { canvasRowObserver } from './canvasRowObserver'
 
 type Files = ProjectData['files']
-type Address = { file: number; group: number; row: number }
-type Rect = { x: number; y: number; w: number; h: number }
-type Box = Address & Rect & { matrix: number[] }
-
-// Runs only in the outer editing frame. Track the actual objects painted
-// (including after a reorder), without evaluating any handler or getter.
-export function canvasRowObserver() {
-  const rows = new WeakMap<object, Address>()
-  const surfaces = new WeakMap<HTMLCanvasElement, (Rect & { inverse: DOMMatrix; row?: Address; direct: boolean })[] | null>()
-  return {
-    mark(items: object[], file: number, group: number) {
-      for (let row = 0; row < items.length; row++) rows.set(items[row], { file, group, row })
-    },
-    paint(ctx: CanvasRenderingContext2D, item: object, method: 'fillRect' | 'clearRect' | 'fillText', ...args: unknown[]) {
-      const result = Reflect.apply(ctx[method], ctx, args)
-      const canvas = ctx.canvas
-      try {
-        let [x, y, w, h] = args as number[]
-        const matrix = ctx.getTransform()
-        if (method === 'clearRect' && matrix.isIdentity && x === 0 && y === 0 && w === canvas.width && h === canvas.height) {
-          surfaces.delete(canvas)
-          return result
-        }
-        const stack = surfaces.get(canvas)
-        if (stack === null) return result
-        if (method !== 'clearRect' && (!ctx.globalAlpha ||
-          typeof ctx.fillStyle === 'string' && /^rgba\(.*?, 0\)$/.test(ctx.fillStyle))) return result
-        if (method === 'fillText') {
-          if (typeof args[0] !== 'string') { surfaces.set(canvas, null); return result }
-          const metrics = ctx.measureText(args[0])
-          x = y - metrics.actualBoundingBoxLeft
-          y = w - metrics.actualBoundingBoxAscent
-          w = metrics.actualBoundingBoxLeft + metrics.actualBoundingBoxRight
-          h = metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent
-        }
-        if (ctx.globalCompositeOperation !== 'source-over' || ctx.filter !== 'none' || ctx.shadowColor !== 'rgba(0, 0, 0, 0)' ||
-          (stack?.length ?? 0) >= 512 || ![x,y,w,h].every(Number.isFinite)) { surfaces.set(canvas, null); return result }
-        const row = ctx.globalAlpha === 1 && typeof ctx.fillStyle === 'string' && ctx.fillStyle.startsWith('#') ? rows.get(item) : undefined
-        const paints = stack ?? []
-        paints.push({ inverse: matrix.inverse(), x: Math.min(x, x+w), y: Math.min(y, y+h), w: Math.abs(w), h: Math.abs(h),
-          direct: method === 'fillRect' && w > 0 && h > 0, row })
-        if (!stack) surfaces.set(canvas, paints)
-      } catch { surfaces.set(canvas, null) }
-      return result
-    },
-    lookup(canvas: HTMLCanvasElement, clientX: number, clientY: number) {
-      const stack = surfaces.get(canvas)
-      if (!stack?.length || !canvas.offsetWidth || !canvas.offsetHeight) return
-      const css = getComputedStyle(canvas), bounds = canvas.getBoundingClientRect()
-      if (css.objectFit !== 'fill') return
-      for (let el: HTMLElement | null = canvas; el; el = el.parentElement) {
-        const style = getComputedStyle(el), m = new DOMMatrix(style.transform === 'none' ? undefined : style.transform)
-        if (!m.is2D || m.b || m.c || m.a <= 0 || m.d <= 0 || style.rotate !== 'none' || style.scale.includes('-')) return
-      }
-      const zoomX = bounds.width / canvas.offsetWidth, zoomY = bounds.height / canvas.offsetHeight
-      const left = bounds.left + (canvas.clientLeft + parseFloat(css.paddingLeft)) * zoomX
-      const top = bounds.top + (canvas.clientTop + parseFloat(css.paddingTop)) * zoomY
-      const sx = (canvas.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)) * zoomX / canvas.width
-      const sy = (canvas.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom)) * zoomY / canvas.height
-      const point = new DOMPoint((clientX-left)/sx, (clientY-top)/sy)
-      if (!(point.x >= 0 && point.x < canvas.width && point.y >= 0 && point.y < canvas.height)) return
-      const contains = ({ x, y, w, h, inverse }: typeof stack[number]) => {
-        const p = point.matrixTransform(inverse)
-        return p.x >= x && p.x < x+w && p.y >= y && p.y < y+h
-      }
-      // A label may cover its own box. Other foreground paint blocks it.
-      const row = stack.findLast(contains)?.row
-      if (!row) return
-      const boxes = stack.filter(paint => paint.direct && paint.row === row)
-      if (boxes.length !== 1 || !contains(boxes[0])) return
-      const { x, y, w, h, inverse } = boxes[0]
-      const m = new DOMMatrix().translate(left, top).scale(sx, sy).multiply(inverse.inverse()).translate(x, y)
-      return { ...row, x, y, w, h, matrix: [m.a, m.b, m.c, m.d, m.e, m.f] }
-    },
-  }
-}
+type Coordinate = { start: number; end: number; value: number; subtract: boolean }
 
 function sources(entry: string, files: Files) {
   const html = files[entry]
@@ -92,45 +22,93 @@ function sources(entry: string, files: Files) {
 // Only instrument a complete, directly observed paint stack. A context
 // escaping to other code or an unknown drawing operation loses that proof.
 function plan({ text, kind }: ReturnType<typeof sources>[number], file: number) {
-  if (!text.includes('fillRect') || !text.includes('getContext') || text.includes('__glxCanvas')) return
+  if (!text.includes('getContext') || text.includes('__glxCanvas')) return
   const { inputs, opaque } = scripts(text, kind, undefined, 'writers')
   if (opaque.length) return
-  const ast = syntax(inputs), drawing = canvasDrawing(ast)
+  const ast = syntax(inputs), drawing = canvasContext(ast)
   if (!drawing) return
   const lists = programDataDeclarations(ast)
   const groups = new Set<number>()
+  const calls: { method: string; points: Coordinate[] }[] = []
+  let polyline: { next?: AnyNode; row: number } | undefined
   const edits: { start: number; end: number; text: string }[] = []
   const api = 'globalThis.__glxCanvas'
-  const allowed = ['save','restore','translate','rotate','scale','transform','setTransform','resetTransform','getTransform','measureText']
+  const allowed = ['save','restore','translate','rotate','scale','transform','setTransform','resetTransform','getTransform','measureText',
+    'createLinearGradient','createRadialGradient','createConicGradient','createPattern','getImageData','isPointInPath','isPointInStroke']
+  const paints = ['fillRect','strokeRect','clearRect','fillText','strokeText','drawImage','beginPath','closePath','arc','ellipse',
+    'rect','roundRect','moveTo','lineTo','bezierCurveTo','quadraticCurveTo','arcTo','fill','stroke']
   for (const node of ast.nodes) {
     if (node.type !== 'Identifier' || node === drawing.declaration.id || ast.ref(node) !== drawing.context) continue
     const member = ast.parent(node)
     if (member?.type !== 'MemberExpression' || member.object !== node || member.optional) return
     const method = property(member.property, member.computed), call = ast.parent(member)
     if (!method) return
-    if (call?.type === 'AssignmentExpression' && call.left === member && ['fillStyle','font','textAlign','textBaseline','globalAlpha'].includes(method)) continue
+    if (['fillStyle','strokeStyle','lineWidth','lineJoin','lineCap','miterLimit','font','textAlign','textBaseline',
+      'globalAlpha','globalCompositeOperation','filter','shadowBlur','shadowColor','shadowOffsetX','shadowOffsetY','imageSmoothingEnabled'].includes(method)) continue
+    if (method === 'canvas' && call?.type === 'MemberExpression' && ['width','height'].includes(property(call.property,call.computed) ?? '')) continue
     if (call?.type !== 'CallExpression' || call.callee !== member || call.optional) return
     if (allowed.includes(method)) continue
-    if (!['fillRect','fillText','clearRect'].includes(method) || !call.arguments.length || ast.parent(call)?.type !== 'ExpressionStatement' ||
+    if (!paints.includes(method) || call.arguments.some(arg => arg.type === 'SpreadElement') ||
       ast.script(call).attribute || ast.bindingAt(call,'globalThis') !== undefined) return
-    let item = 'void 0'
-    const row = method === 'fillRect' && canvasDrawingRow(ast, call)
+    let item = 'void 0', direct = 'void 0'
+    const row = canvasDrawingRow(ast, call)
+    const { offset, code } = ast.script(call)
+    const label = call.arguments[0]
     if (row && row.item.type === 'Identifier') {
       const group = lists.findIndex(list => list.binding === row.binding)
       if (group >= 0) { groups.add(group); item = row.item.name }
-    }
-    const label = call.arguments[0]
-    if (method === 'fillText' && label.type === 'MemberExpression' && label.object.type === 'Identifier' && ast.ref(label.object))
+    } else if (method.endsWith('Text') && label?.type === 'MemberExpression' && label.object.type === 'Identifier' &&
+      ast.ref(label.object) && call.arguments.slice(1,3).some(arg => arg.type === 'BinaryExpression' &&
+        arg.left.type === 'MemberExpression' && ast.ref(arg.left.object) === ast.ref(label.object))) {
+      // pin.x + 70 here is the label's inset, not a second movable origin.
       item = label.object.name
-    const offset = ast.script(call).offset
-    const open = /^\s*\(/.exec(ast.script(call).code.slice(member.end, call.arguments[0].start))
+    } else {
+      // An immediate coordinate belongs to this call site, not a data
+      // declaration. Keep the original animation, radius and image crop.
+      const segment = ['moveTo','lineTo','quadraticCurveTo','bezierCurveTo'].includes(method)
+      const index = segment ? 0 : canvasOrigin(call)
+      const coordinate = (i: number) => {
+        const arg = call.arguments[i]
+        // Only shift an additive constant. A factor in time * speed must
+        // continue to describe velocity, not the new screen position.
+        const sum = arg?.type === 'BinaryExpression' && (arg.operator === '+' || arg.operator === '-') ? arg : undefined
+        const base = sum ? number(sum.left) !== undefined ? sum.left : sum.right : arg
+        const value = number(base)
+        if (value !== undefined && Number.isFinite(value)) return {
+          start:offset+base.start, end:offset+base.end, value, subtract:sum?.operator === '-' && base === sum.right,
+        }
+      }
+      if (index !== undefined) {
+        const size = method === 'bezierCurveTo' ? 6 : method === 'quadraticCurveTo' ? 4 : 2
+        const points = Array.from({ length:size }, (_,i) => coordinate(index+i))
+        if (points.every(p => p !== undefined)) {
+          let row = calls.length
+          if (segment) {
+            // Join only adjacent commands in a single block. A branch or
+            // loop can contribute different vertices on each execution.
+            const statement = ast.parent(call), block = statement && ast.parent(statement)
+            if (statement?.type === 'ExpressionStatement' && (block?.type === 'BlockStatement' || block?.type === 'Program') &&
+              (method === 'moveTo' || polyline?.next === statement)) {
+              if (method !== 'moveTo') row = polyline!.row
+              polyline = { next:block.body[block.body.indexOf(statement)+1], row }
+            } else row = -1
+          }
+          if (row >= 0) {
+            direct = JSON.stringify({ file, group:lists.length, row })
+            if (row === calls.length) calls.push({ method, points })
+            else calls[row].points.push(...points)
+          }
+        }
+      }
+    }
+    const open = /^\s*\(/.exec(code.slice(member.end, call.end))
     if (!open) return
     // Preserve the original arguments exactly once for the other source
     // observers. A nested reader may use this file without the outer bridge.
     edits.push({ start: offset + call.start, end: offset + member.end + open[0].length,
-      text: 'void (' + api + '?.paint??((c,r,k,...a)=>c[k](...a)))(' + node.name + ',' + item + ',"' + method + '",' })
+      text: 'void (' + api + '?.paint??((c,r,k,d,...a)=>c[k](...a)))(' + node.name + ',' + item + ',"' + method + '",' + direct + ',' })
   }
-  if (!groups.size) return
+  if (!groups.size && !calls.length) return
   for (const group of groups) {
     const { nodes, binding } = lists[group]
     const array = ast.parent(nodes[0]), owner = array && ast.parent(array), statement = owner && ast.parent(owner)
@@ -145,7 +123,7 @@ function plan({ text, kind }: ReturnType<typeof sources>[number], file: number) 
     const end = script.offset + statement.end
     edits.push({ start: end, end, text: ';' + api + '?.mark(' + owner.id.name + ',' + file + ',' + group + ');' })
   }
-  return { edits, groups, lists }
+  return { edits, groups, lists, calls }
 }
 
 export function observeCanvasRows(entry: string, files: Files) {
@@ -164,17 +142,38 @@ export function observeCanvasRows(entry: string, files: Files) {
 
 // The frame supplies only ordinals, never a path or a source range. Rebuild
 // the same row mapping from the exact author revision before each edit.
-export function canvasRecord(entry: string, files: Files, box: Box) {
+export function canvasRecord(entry: string, files: Files, box: CanvasBox) {
   const source = sources(entry, files)[box.file]
   const observed = source && plan(source, box.file)
-  if (!observed?.groups.has(box.group)) return
+  if (!observed) return
+  if (box.group === observed.lists.length) {
+    const call = observed.calls[box.row]
+    if (!call) return
+    const { points, method } = call
+    const title = method === 'drawImage' ? '图片' : method === 'arc' ? '圆弧' : method === 'ellipse' ? '椭圆'
+      : method === 'moveTo' ? '路径' : method.endsWith('Text') ? '画布文字' : '矩形'
+    return { title, area:undefined, move(dx: number, dy: number, _together: boolean) {
+      let text = source.text
+      for (let i = points.length-1; i >= 0; i--) {
+        const arg = points[i], delta = i % 2 ? dy : dx
+        const value = arg.value + (arg.subtract ? -delta : delta)
+        if (!Number.isFinite(value)) return
+        // Never turn "t-10" into "t--5" when crossing the origin.
+        const numberText = value < 0 && text[arg.start-1] === '-' ? '(' + value + ')' : String(value)
+        if (delta) text = text.slice(0,arg.start) + numberText + text.slice(arg.end)
+      }
+      return { path:source.path, source:text }
+    } }
+  }
+  if (!observed.groups.has(box.group)) return
   const { model } = observed.lists[box.group], row = model.rows[box.row]
   if (!row) return
-  const axis = (key: 'x' | 'y') => row.offsets?.[key] ?? row.fields.find(f => f.key === key && !f.source && !f.reading && f.value === box[key])
+  const [ox, oy] = box.origin ?? [box.x, box.y]
+  const axis = (key: 'x' | 'y') => row.offsets?.[key] ?? row.fields.find(f => f.key === key && !f.source && !f.reading && f.value === (key === 'x' ? ox : oy))
   const x = axis('x'), y = axis('y')
   if (typeof x?.value !== 'number' || typeof y?.value !== 'number') return
   const area = x.area && y.area && x.area.group === y.area.group ? { group: x.area.group,
-    x: x.area.origin - x.value, y: y.area.origin - y.value, w: x.area.size, h: y.area.size } : undefined
+    x: x.area.origin - x.value + ox - box.x, y: y.area.origin - y.value + oy - box.y, w: x.area.size, h: y.area.size } : undefined
   return { title: row.title, area, move(dx: number, dy: number, together: boolean) {
     const next = applyProgramDataEdit(source.text, { kind: 'move', group: model.key, id: row.id,
       dx, dy, moveArea: together ? area?.group : undefined }, source.kind)
@@ -182,7 +181,7 @@ export function canvasRecord(entry: string, files: Files, box: Box) {
   } }
 }
 
-export function canvasDelta(box: Box, dx: number, dy: number) {
+export function canvasDelta(box: CanvasBox, dx: number, dy: number) {
   const [a,b,c,d] = box.matrix, det = a*d-b*c
   if (det) return { dx: Math.round((d*dx-c*dy)/det), dy: Math.round((a*dy-b*dx)/det) }
 }

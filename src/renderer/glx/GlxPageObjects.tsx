@@ -23,7 +23,8 @@ const types: Record<string, string> = {
 function describe(hit: EditorHit) {
   const box = hit.box.at(-1)!
   const label = hit.text?.trim() || hit.candidates?.find(item => item.index === (hit.candidate ?? 0))?.label
-  return { type: types[box.name] ?? (hit.text ? '文字' : box.name), label: label || box.id || box.name }
+  return { type: hit.artwork ?? types[box.name] ?? (hit.text ? '文字' : box.name),
+    label: label || box.id || (hit.artwork && box.className) || box.name }
 }
 
 // A view of the same live hits used by marquee selection. No persisted DOM

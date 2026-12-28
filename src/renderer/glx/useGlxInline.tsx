@@ -356,7 +356,8 @@ export function useGlxInline(options: Options) {
           return
         }
       }
-      if (moved && (hit.canvasRow || event.altKey) && programInterior(hit, p.x * p.frame.clientWidth, p.y * p.frame.clientHeight, p.sx, p.sy)) {
+      if ((hit.canvasRow && !group && !additive || moved && event.altKey) &&
+        programInterior(hit, p.x * p.frame.clientWidth, p.y * p.frame.clientHeight, p.sx, p.sy)) {
         setOutline({ placement: p, hit, dx, dy, selected: finished, instruction: true })
         if (finished) {
           action.abort()
@@ -486,11 +487,11 @@ export function useGlxInline(options: Options) {
     if (outline.instruction) return createPortal(<GlxProgramInstruction key={hit.request} placement={placement} hit={hit}
       dx={dx} dy={dy} ready={outline.selected && !busy} files={project?.files} onCancel={clearSelection}
       onApply={together => void submit(async () => {
-        if (!writable(placement, latest.current)) throw new Error(outdated)
-        const verified = await requestInlineHit(placement, new AbortController().signal)
-        const files = latest.current.project?.files, box = verified?.canvasRow
-        if (!files || !writable(placement, latest.current) || !box ||
-          JSON.stringify(box) !== JSON.stringify(hit.canvasRow)) throw new Error(outdated)
+        // The next animation frame may put a different object under the
+        // pointer. Resolve the painted source and axes captured on press
+        // against that same project revision, never against the next frame.
+        const files = latest.current.project?.files, box = hit.canvasRow
+        if (!files || !box || !writable(placement, latest.current)) throw new Error(outdated)
         const delta = canvasDelta(box, dx, dy)
         const next = delta && canvasRecord(path, files, box)?.move(delta.dx, delta.dy, together)
         if (!next) throw new Error(outdated)

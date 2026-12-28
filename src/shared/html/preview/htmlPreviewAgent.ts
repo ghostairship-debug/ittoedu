@@ -12,6 +12,7 @@ import {
   type HtmlAnimationCommand, type HtmlPreviewStylePatch, type HtmlPointProbeRequest, type PlacedImagePatch, type HtmlWriterRequest,
 } from './contracts'
 import { patchPlacedImage } from './patchPlacedImage'
+import { imageFrame } from './imageFrame'
 import { paragraphTextRun } from '../htmlInlineImageStyle'
 import { replaceSrcsetUrls, imageMimeFromUrl } from '../responsiveImage'
 import { createElementPreview, inlineMarkupWrites, probeHtmlElements, readHtmlElementProbe } from './probeHtmlElements'
@@ -26,6 +27,7 @@ import type { previewPageRoutes } from '../v2/previewPageRoutes'
 import { revealSlides } from '../v2/glxRevealSlides'
 import { innerPageControls, programPageControl, type InnerAction } from './htmlInnerPages'
 import { htmlPageContext } from './htmlPageContext'
+import type { canvasRowObserver } from '../v2/glxCanvasRows'
 
 /** React 19 dev builds retain the JSX call stack on host fibers. Only report
  * the caller within this frame; no local file or write instruction comes from the page. */
@@ -347,10 +349,11 @@ const isImage = (node: unknown): node is HTMLImageElement => Boolean(node && typ
 const isText = (node: unknown): node is Text => Boolean(node && typeof node === 'object' && (node as Node).nodeType === 3)
 const isNode = (node: unknown): node is Node => Boolean(node && typeof node === 'object' && 'nodeType' in node)
 
-type PreviewNode = Text | HTMLImageElement | SVGSVGElement | HTMLCanvasElement
-const isDrawing = (node: unknown): node is SVGSVGElement | HTMLCanvasElement => isNode(node)
-  && node.nodeType === 1 && ((node as Element).localName === 'canvas'
-    || (node as Element).localName === 'svg' && !(node as SVGSVGElement).ownerSVGElement)
+type PreviewNode = import('./authoringDom').DomAuthorObservation['node']
+// The DOM adapter decides which painted nodes are editable. A CSS crop or
+// vector shape reaching this point has geometry but no image URL.
+const isDrawing = (node: unknown): node is Exclude<PreviewNode, Text> =>
+  isNode(node) && node.nodeType === 1 && !isImage(node)
 const isPreviewNode = (node: unknown): node is PreviewNode => isText(node) || isImage(node) || isDrawing(node)
 
 function editableText(node: Text): boolean {
@@ -460,7 +463,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   if (previousConsumer && previousConsumer !== inheritedConsumer) previousConsumer.dispose()
   let syncDocuments = () => {}
   const authoring = inheritedConsumer ?? tracking.previewRead(() => createNestedDomAuthoring(doc.documentElement, createDomAuthoring, {
-    records: () => authorWindow.__cwHtmlAuthoringRecords ?? {}, inlineGraphics: 'frame',
+    records: () => authorWindow.__cwHtmlAuthoringRecords ?? {}, inlineGraphics: true,
     shadowRoot: host => frameBridge.shadowRoot(host),
     resourceReference: value => frameBridge.resourceReference(value),
     resolveResource: value => frameBridge.resolveResource(value),
@@ -578,6 +581,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       domPath: pathFor(element, sourceChildren, tracking.sourceClasses), sectionOrder: sectionOrder(element, sourceChildren),
       rawText: isText(node) ? node.data : isImage(node) ? node.getAttribute('src') ?? '' : '',
       attributeName: isImage(node) ? 'src' : null,
+      ...(selectedText && isDrawing(node) && { artwork: imageFrame(node)?.kind }),
       ...(isImage(node) && paragraphFloat(node) && { paragraphFloat: true as const }),
       // A child DOM path must never resolve against an accidentally similar
       // element in the outer source. Nested edits use the bound author record.
@@ -615,6 +619,9 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   }
   const rememberDiscovered = (node: PreviewNode) => {
     if (!node.isConnected || isText(node) && !editableText(node)) return
+    // Dense SVGs get one persistent outline. A hovered part is measured
+    // on demand, without observing or outlining every path on every scroll.
+    if (isDrawing(node) && 'ownerSVGElement' in node && node.ownerSVGElement) return
     // display:contents has no own intersection box; observe its layout ancestor.
     let element: Element | null = isText(node) ? node.parentElement : node
     while (element?.parentElement && element.ownerDocument.defaultView?.getComputedStyle(element).display === 'contents') element = element.parentElement
@@ -642,6 +649,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   }
   let hovered: string | null = null
   let selected: string | null = null
+  let wholeDrawing: SVGSVGElement | undefined
   let editingHandle: string | null = null
   const cursorSheets = new Map<Document, { sheet: CSSStyleSheet; cursor: string }>()
   const setCursor = (document: Document, cursor: string) => {
@@ -675,12 +683,13 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         if (measured) resizing.postMessage({ frame: measured.frame, parentToInstance: measured.parentToInstance })
       }
       const documents = authoring.documents()
-      return [...candidates].flatMap(handle => {
+      const visibleHandles = hovered && !candidates.has(hovered) ? [...candidates, hovered] : [...candidates]
+      return visibleHandles.flatMap(handle => {
         if (handle === selected) return [] // The host draws the selection and its handles.
         const node = nodes.get(handle)
         if (!node?.isConnected || !documents.includes(node.ownerDocument!)) return []
         const element = visibilityElement.get(node)
-        if (intersection && (!element || !intersecting.has(element))) return []
+        if (handle !== hovered && intersection && (!element || !intersecting.has(element))) return []
         const rect = (isText(node) && paragraphTextRun(node)?.range.getBoundingClientRect()) || authoring.rect(node)
         if (!rect.width || !rect.height || rect.x + rect.width <= 0 || rect.y + rect.height <= 0
           || rect.x >= win.innerWidth || rect.y >= win.innerHeight) return []
@@ -934,6 +943,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     const observed = rootPoint && tracking.previewRead(() => authoring.hit(rootPoint.x, rootPoint.y)?.node)
     // Hover, first press and capture-retargeted double clicks all consume the
     // same painted target, including decorations with pointer-events:none.
+    if (wholeDrawing && selected && nodes.get(selected) === wholeDrawing && observed && wholeDrawing.contains(observed))
+      return wholeDrawing
     return isPreviewNode(observed) ? observed : null
   }
   type PickLocation = PointerLocation & { type: string }
@@ -1081,7 +1092,12 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     const current = pointerTarget
     if (!current) return
     const rootPoint = pointInRoot(current.document, point)
+    const canvas = phase === 'start' && current.document === doc && nodes.get(current.handle)
+    const rows = canvas instanceof win.HTMLCanvasElement
+      ? (win as Window & { __glxCanvas?: ReturnType<typeof canvasRowObserver> }).__glxCanvas : undefined
+    const canvasRow = rows && canvas instanceof win.HTMLCanvasElement && rows.lookup(canvas, point.x, point.y)
     if (rootPoint) send({ event: 'gesture', phase, handle: current.handle, pointerId: current.pointerId,
+      ...(canvasRow && { canvasRow }),
       x: rootPoint.x, y: rootPoint.y, shift: (event as MouseEvent).shiftKey === true, alt: (event as MouseEvent).altKey === true })
     if (phase === 'end' || phase === 'cancel') pointerTarget = undefined
   }
@@ -1148,11 +1164,12 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     // shared lookup before touching the page or handling another move.
     const { handle, movable } = readAuthoring(() => {
       const target = pickTarget(event)
-      const handle = target ? handles.get(isText(target) ? paragraphTextRun(target)?.fragments[0] ?? target : target) ?? null : null
+      const handle = target ? isDrawing(target) ? handleOf(target)
+        : handles.get(isText(target) ? paragraphTextRun(target)?.fragments[0] ?? target : target) ?? null : null
       return { handle, movable: document && target && handle !== editingHandle && !!authoring.geometry(target) }
     })
     if (document) setCursor(document, movable ? 'move' : handle === editingHandle ? 'text' : 'default')
-    const next = handle && candidates.has(handle) ? handle : null
+    const next = handle && (candidates.has(handle) || isDrawing(nodes.get(handle))) ? handle : null
     if (hovered !== next) { hovered = next; drawMarkers() }
   }
   inputOptions.hover = point => {
@@ -1472,7 +1489,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       element.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
       if (!editMode) return
       let node: PreviewNode | undefined
-      if (message.kind === 'image' && (isImage(element) || isDrawing(element))) node = element
+      if (message.kind === 'image' && (isImage(element) || isDrawing(element) && authoring.describe(element))) node = element
       else if (message.kind === null && element.localName === 'button') {
         // Use the caption that already owns the button frame. Do not fire its action.
         const walker = doc.createTreeWalker(element, 4 /* SHOW_TEXT */)
@@ -1491,6 +1508,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         if (matching.length === 1) node = matching[0]
       }
       const value = node && report(node, true)
+      wholeDrawing = value && element.localName === 'svg' ? element as SVGSVGElement : undefined
       if (value) { selected = value.handle; drawMarkers(); send({ event: 'targets', targets: [value] }) }
       return
     }
@@ -1571,6 +1589,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (message.type === 'html-preview.selection' && (editMode || editingHandle || message.editing)) {
       frameBridge.select(message.handle, message.editable, message.editing === true)
       selected = typeof message.handle === 'string' && nodes.has(message.handle) ? message.handle : null
+      if (!selected || nodes.get(selected) !== wholeDrawing) wholeDrawing = undefined
       if (!selected) hovered = null
       editingHandle = message.editing === true ? message.handle : null
       if (selected && !message.editable) confirmed.delete(selected)

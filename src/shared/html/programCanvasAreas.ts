@@ -6,7 +6,7 @@ type Groups = ReturnType<typeof programDataDeclarations>
 type Axis = 'x' | 'y'
 export type ClickArea = { group: string; name: string; key: Axis; origin: number; size: number }
 
-function canvasContext(ast: Syntax) {
+export function canvasContext(ast: Syntax) {
   const calls = ast.nodes.filter(node => node.type === 'CallExpression')
   const contexts = calls.filter(call => call.callee.type === 'MemberExpression' &&
     property(call.callee.property, call.callee.computed) === 'getContext' && string(call.arguments[0]) === '2d')
@@ -101,24 +101,49 @@ function rectangle(ast: Syntax, predicate?: AnyNode) {
   if (inspect(predicate.body) && bounds.size === 4) return bounds
 }
 
+type DrawCall = Extract<AnyNode, { type: 'CallExpression' }>
+
+/** drawImage can have a source crop before the destination. Never move
+ * that crop when the author drags the painted object. */
+export function canvasOrigin(call: DrawCall) {
+  if (call.callee.type !== 'MemberExpression') return
+  switch (property(call.callee.property, call.callee.computed)) {
+    case 'drawImage': return call.arguments.length === 9 ? 5 : 1
+    case 'fillText': case 'strokeText': return 1
+    case 'fillRect': case 'strokeRect': case 'arc': case 'ellipse':
+    case 'roundRect': case 'rect': return 0
+  }
+}
+
 /** The data editor and the visible-record observer must agree on which
- * lexical row supplies the rectangle's two origins. */
+ * lexical row supplies the two destination coordinates. */
 export function canvasDrawingRow(ast: Syntax, call: Extract<AnyNode, { type: 'CallExpression' }>) {
+  const index = canvasOrigin(call)
+  if (index === undefined) return
   let loop = ast.parent(call)
   while (loop && loop.type !== 'ForOfStatement' && !isFunction(loop)) loop = ast.parent(loop)
-  if (loop?.type !== 'ForOfStatement' || loop.left.type !== 'VariableDeclaration') return
-  const item = loop.left.declarations[0].id
-  const binding = ast.ref(loop.right), row = ast.ref(item)
+  let item: AnyNode, source: AnyNode
+  if (loop?.type === 'ForOfStatement' && loop.left.type === 'VariableDeclaration') {
+    item = loop.left.declarations[0].id
+    source = loop.right
+  } else if (isFunction(loop) && loop.params[0]) {
+    const host = ast.parent(loop)
+    if (host?.type !== 'CallExpression' || host.arguments[0] !== loop || host.callee.type !== 'MemberExpression' ||
+      property(host.callee.property, host.callee.computed) !== 'forEach') return
+    item = loop.params[0]
+    source = host.callee.object
+  } else return
+  const binding = ast.ref(source), row = ast.ref(item)
   if (binding && row && ['x', 'y'].every((axis, i) => {
-    const arg = call.arguments[i]
+    const arg = call.arguments[index + i]
     return arg?.type === 'MemberExpression' && ast.ref(arg.object) === row && property(arg.property, arg.computed) === axis
-  })) return { binding, source: loop.right, item }
+  })) return { binding, source, item }
 }
 
 /** Identify the two consumers before assigning row identities. Keep the
  * lexical row of the drawing loop and the result of the rectangle lookup. */
 export function canvasLists(ast: Syntax) {
-  if (!ast.nodes.some(node => node.type === 'Program' && ast.script(node).code.includes('fillRect'))) return
+  if (!ast.nodes.some(node => node.type === 'Program' && ast.script(node).code.includes('getContext'))) return
   const canvas = canvasContext(ast)
   if (!canvas?.surface) return
   const { surface, context, calls } = canvas
@@ -129,7 +154,7 @@ export function canvasLists(ast: Syntax) {
     const member = call.callee
     if (member.type !== 'MemberExpression') continue
     const method = property(member.property, member.computed)
-    if (method === 'fillRect' && ast.ref(member.object) === context) {
+    if (ast.ref(member.object) === context) {
       const row = canvasDrawingRow(ast, call)
       if (row) {
         drawn.add(row.binding)

@@ -116,7 +116,21 @@ export function installGlxBehaviorPreview(editable: () => boolean) {
             sampled.push(item)
           }
         }
-        if (session === m.session) for (const item of sampled) item.currentTime = m.time * 1000
+        if (session !== m.session) return
+        for (const item of sampled) item.currentTime = m.time * 1000
+        if (m.measure) {
+          // The browser resolves reverse/alternate, repeats and WAAPI easing.
+          // Only read layout on a held frame, never for each playback tick.
+          const poses = sampled.map(item => {
+            const effect = item.effect as KeyframeEffect
+            const progress = effect.getComputedTiming().progress
+            const target = effect.target
+            if (!target?.isConnected || progress == null || progress < 0 || progress > 1) return null
+            const { x, y, width, height } = target.getBoundingClientRect()
+            return { x, y, width, height, percent: progress * 100 }
+          })
+          parent.postMessage({ type: 'glx.edit.timelinePose', session, time: m.time, poses }, '*')
+        }
       } catch {
         clear()
         parent.postMessage({ type: 'glx.edit.timelineError', session: m.session }, '*')

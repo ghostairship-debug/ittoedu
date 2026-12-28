@@ -527,6 +527,88 @@ it('组中第二枚按钮有独立定位热区时说明对象，第一枚也不�
   } finally { await browser.close() }
 }, 30000)
 
+it('在图文按钮上拖裁切插画和图片只移动各自的画面，文字仍可带动按钮，重开保留', async () => {
+  const url = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22120%22 height=%2260%22%3E%3Crect width=%22120%22 height=%2260%22 fill=%22teal%22/%3E%3C/svg%3E'
+  const html = `<!doctype html><style>
+    button{display:flex;gap:24px;align-items:center;margin:20px;padding:20px}
+    .clip{position:relative;width:60px;height:60px;overflow:hidden;border-radius:50%}
+    .paint{position:absolute;width:200%;height:100%;left:-100%;background:url('${url}');pointer-events:none}
+    </style><main></main><script>
+    document.querySelector('main').innerHTML = ['a','b'].map(id=>'<button data-key="'+id+'"><div class="clip"><div class="paint" aria-hidden="true"></div></div><span>详情</span></button>').join('')
+    </script><button id="start"><img alt="" width="60" height="30" src="${url}"><span>开始</span></button>`
+  const {page,browser,click,saved,errors} = await inlineHost(html)
+  try {
+    const frame = page.frameLocator('iframe')
+    const left = (selector:string) => frame.locator(selector).evaluate(el=>el.getBoundingClientRect().x)
+    const art = '[data-key=b] .clip', label = '[data-key=b] span'
+    const first = await left('[data-key=a] .clip'), original = await left(art), name = await left(label)
+    const top = await frame.locator(art).evaluate(el=>el.getBoundingClientRect().y)
+    await expect.poll(() => page.locator('.glx-locators path').evaluate((path, [x,y]) =>
+      (path as SVGPathElement).isPointInStroke(new DOMPoint(x,y+30)), [original,top])).toBe(true)
+    const drag = async (selector:string, n:number) => {
+      await click(selector,false,true)
+      const rect = (await page.locator('iframe').boundingBox())!
+      const center = await frame.locator(selector).evaluate(el => {
+        const r = el.getBoundingClientRect()
+        return [(r.x+r.width/2)/innerWidth, (r.y+r.height/2)/innerHeight]
+      })
+      await page.mouse.down()
+      await page.mouse.move(rect.x + rect.width*(center[0]+24/900), rect.y+rect.height*center[1])
+      await page.mouse.up()
+      await expect.poll(async () => (await saved()).length).toBe(n)
+    }
+    await click(art)
+    const bar = page.getByRole('toolbar',{name:'网页对象工具'})
+    await bar.getByText('背景图片').waitFor()
+    expect(await page.locator('.glx-inline-outline[data-selected=true]').evaluate(el=>parseFloat(getComputedStyle(el).width))).toBe(60)
+    await drag(art,1)
+    await expect.poll(async () => await left(art) - original).toBeCloseTo(24,0)
+    expect(await left(label)).toBe(name)
+    expect(await left('[data-key=a] .clip')).toBe(first)
+    const photo = await left('#start img'), caption = await left('#start span')
+    await drag('#start img',2)
+    await expect.poll(async () => await left('#start img') - photo).toBeCloseTo(24,0)
+    expect(await left('#start span')).toBe(caption)
+    await drag(label,3)
+    await expect.poll(async () => await left(label) - name).toBeCloseTo(24,0)
+    const cold = await browser.newPage({viewport:{width:900,height:580}})
+    await cold.setContent((await saved())[2])
+    const positions = await cold.locator('.clip,#start img').evaluateAll(list => list.map(el=>el.getBoundingClientRect().x))
+    expect(positions[0]).toBe(first)
+    expect(positions[1]-original).toBeCloseTo(48,0)
+    expect(positions[2]-photo).toBeCloseTo(24,0)
+    expect(errors).toEqual([])
+  } finally {await browser.close()}
+}, 25000)
+
+it('选中 SVG 图形后可以选回图组，拖动保持组外图形原位', async () => {
+  const html = `<!doctype html><svg width="480" height="260" viewBox="0 0 240 130">
+    <g id="pair"><circle cx="35" cy="70" r="24"/><rect x="80" y="45" width="50" height="50"/></g>
+    <rect id="other" x="170" y="45" width="50" height="50"/></svg>`
+  const {page,browser,click,saved,errors} = await inlineHost(html)
+  try {
+    const positions = () => page.frameLocator('iframe').locator('circle,rect').evaluateAll(els=>els.map(e=>e.getBoundingClientRect().x))
+    await click('circle')
+    const before = await positions()
+    await page.getByText('SVG 图形',{exact:true}).waitFor()
+    await page.getByRole('button',{name:'选择重叠对象'}).click()
+    await page.getByRole('button',{name:/图组/}).click()
+    await page.locator('.selection-quick-bar__label').filter({hasText:'图组'}).waitFor()
+    await click('circle',false,true)
+    const r = (await page.locator('iframe').boundingBox())!
+    await page.mouse.down()
+    const point = await page.frameLocator('iframe').locator('circle').evaluate(el=>{
+      const b=el.getBoundingClientRect()
+      return [(b.x+b.width/2+24)/innerWidth,(b.y+b.height/2)/innerHeight]
+    })
+    await page.mouse.move(r.x+r.width*point[0],r.y+r.height*point[1])
+    await page.mouse.up()
+    await expect.poll(async () => (await saved()).length).toBe(1)
+    await expect.poll(async () => (await positions()).map((x,i)=>Math.round(x-before[i]))).toEqual([24,24,0])
+    expect(errors).toEqual([])
+  } finally {await browser.close()}
+}, 25000)
+
 it('图钉外的穿透标签按可见文字双击，遮挡处只改前景，拖动仍移动整个按钮', async () => {
   const html = `<!doctype html><style>
     body{margin:0}.hotspot{position:absolute;left:50%;top:30%;transform:translate(-50%,-50%);width:48px;height:48px;transition:.2s}

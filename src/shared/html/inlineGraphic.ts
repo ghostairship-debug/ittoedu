@@ -16,7 +16,9 @@ export function svgShapeKeys(tag: string): string[] | undefined {
 /** Inline drawings share the image frame gestures, but have no file to replace. */
 export function authorInlineGraphic(field?: Pick<HtmlAuthorField, 'kind' | 'binding'> | null) {
   const tag = field?.kind === 'image' && field.binding?.path.at(-1)?.tag
-  return tag === 'svg' || tag === 'use' || tag && svgShapeKeys(tag) ? 'SVG' : tag === 'canvas' ? 'Canvas' : undefined
+  if (!tag || tag === 'img') return
+  if (tag === 'svg' || svgShapeKeys(tag)) return 'SVG'
+  return tag === 'canvas' ? 'Canvas' : 'CSS 图形'
 }
 
 export function authorSpotIsSvgText(spot: Pick<HtmlAuthorField, 'binding'>): boolean {

@@ -21,6 +21,45 @@ async function html(source: string) {
   await page.addScriptTag({ content: script })
 }
 
+it('picks the cropped illustration, photo, control label and vector part separately, then restores the right crop', async () => {
+  await html(`<style>button{display:inline-flex;align-items:center;gap:10px}
+    .clip{display:block;overflow:hidden;border-radius:50%;width:60px;height:60px}
+    .sheet{display:block;width:180px;height:180px;background:linear-gradient(teal,gold)}
+    .dot{width:40px;height:40px;background:coral;border-radius:50%}</style>
+    <button id="a"><span class="clip"><i class="sheet" aria-hidden="true"></i></span><b>第一组</b></button>
+    <button id="b"><span class="clip"><i class="sheet"></i></span><b>第二组</b></button>
+    <button id="c"><img alt="" width="60" height="60" src="icon.png"><b>开始</b></button>
+    <div class="dot"></div><svg width="120" height="80"><circle cx="38" cy="40" r="24" fill="teal"/></svg>
+    <button><svg id="badge" width="60" height="60" aria-hidden="true"><path d="M0,0 H60 V60 H0 Z"/></svg><b>继续</b></button>`)
+  const result = await page.evaluate(() => {
+    const lab = (window as any).HitLab
+    const factory = new Function('return ' + lab.domAuthoringFactorySource())()
+    const saved: Record<string, unknown> = {}
+    const author = factory(document.documentElement, { records: () => saved, inlineGraphics: true })
+    const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()
+    const pick = (selector: string) => {
+      const b = box(selector)
+      return author.hit(b.x + b.width / 2, b.y + b.height / 2)
+    }
+    const crop = pick('#b .clip'), photo = pick('#c img')
+    const text = pick('#c b')
+    const targets = [crop?.node.className, photo?.node.localName, text?.initialValue,
+      !!author.geometry(text.node)?.control, pick('.dot')?.node.className, pick('circle')?.node.localName, pick('#badge path')?.node.id]
+    const left = () => ['#a .clip','#b .clip','#b .sheet','#b b','#b'].map(s => box(s).left)
+    const before = left()
+    saved[crop.authorKey] = { ...crop.record, overrides: { geometry: { translateX: 13 } } }
+    author.dispose()
+    const playback = new Function('return ' + lab.domAuthoringFactorySource(true, 'playback'))()(
+      document.documentElement, { records: () => saved })
+    playback.refresh()
+    const delta = left().map((x, i) => x - before[i]!)
+    playback.dispose()
+    return { targets, delta }
+  })
+  expect(result.targets).toEqual(['clip', 'img', '开始', true, 'dot', 'circle', 'badge'])
+  expect(result.delta).toEqual([0,13,13,0,0])
+})
+
 it('reads foreground paint rather than pointer-event eligibility and reveals the field when the cover leaves', async () => {
   await html(`<p class="box" style="margin:0;font:30px sans-serif">Visible later</p><div id="cover" class="box" style="background:white;pointer-events:none!important"></div>`)
   const result = await page.evaluate(() => {

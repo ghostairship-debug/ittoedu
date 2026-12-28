@@ -91,7 +91,7 @@ export function watchGlxLocators(port: MessagePort, control: string, paint: type
       }
       const box: GlxLocator = [l, t, l + w, t + h]
       if (exposed(.5, .5) || exposed(.15, .15) || exposed(.85, .85)) boxes.push(box)
-      else if (text && (imageAbove || getComputedStyle(el).pointerEvents === 'none')) passive.push({ el, box })
+      else if (text && imageAbove || getComputedStyle(el).pointerEvents === 'none') passive.push({ el, box })
     }
     for (const el of visible) {
       if (!el.isConnected) continue
@@ -116,9 +116,10 @@ export function watchGlxLocators(port: MessagePort, control: string, paint: type
         if (style.backgroundImage === 'none' && style.backgroundColor === 'rgba(0, 0, 0, 0)' &&
           style.boxShadow === 'none' && !parseFloat(style.borderTopWidth) && !parseFloat(style.borderLeftWidth)) continue
       }
-      if (getComputedStyle(el).pointerEvents !== 'none') mark(el, el.getBoundingClientRect())
+      mark(el, el.getBoundingClientRect())
     }
-    // A label can pass input through, or be visible through a hole in an image.
+    // A label or a sprite can pass input through. A label may also be visible
+    // through a hole in an image.
     // Use the click resolver's paint order only for these exceptional runs,
     // batching the read without touching inline styles or re-triggering discovery.
     if (passive.length) {

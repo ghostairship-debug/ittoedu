@@ -2,7 +2,7 @@ import { useImperativeHandle, useState, type Ref } from 'react'
 import type { TextFormatShortcut } from '../../../shared/editorShortcuts'
 import { authorInlineGraphic, authorSpotIsSvgText } from '../../../shared/html/inlineGraphic'
 import { isTextRunStyle } from '../../../shared/html/htmlTextRunStyle'
-import { CodeXml, MoreHorizontal, PanelsTopLeft, Pencil, Check, X } from 'lucide-react'
+import { CodeXml, MoreHorizontal, PanelsTopLeft, Pencil, Check, Frame, X } from 'lucide-react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { HtmlPreviewEditOutcome, HtmlPreviewLease, HtmlTextStyleRange } from '../../../shared/workbench/htmlPreview'
 import { SelectionQuickBar, QuickBarButton, QuickBarLabel, QuickBarPopoverButton, QuickBarSeparator } from '../../editing/quickbar/SelectionQuickBar'
@@ -23,7 +23,7 @@ export function canFormatHtmlText(target: HtmlSelectedTarget | null) {
       target.report.scriptCreated && target.report.live?.isolated && target.resolved.locator.authoring)
 }
 
-export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds, editing, composing, partialSource, displayOnly, programField, programChoices, onChooseField, style, range, draft, onEdit, onStyle, onOpenDocument, onInspect, prepareTarget, commands }: {
+export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds, editing, composing, partialSource, displayOnly, programField, programChoices, onChooseField, style, range, draft, onEdit, onStyle, onOpenDocument, onInspect, selectDrawing, prepareTarget, commands }: {
   target: HtmlSelectedTarget
   committed: DocumentSnapshot
   lease: HtmlPreviewLease
@@ -41,6 +41,7 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
   draft?: string
   onEdit(): void
   onInspect?(): void
+  selectDrawing?(path: HtmlSelectedTarget['report']['domPath']): void
   onOpenDocument?(path: string, appliedText?: string): Promise<void>
   onStyle(patch: Record<string, string | null>, range?: HtmlTextStyleRange): Promise<HtmlPreviewEditOutcome>
   prepareTarget(): Promise<HtmlSelectedTarget>
@@ -50,7 +51,9 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
   const [lineHeight, setLineHeight] = useState(''), [width, setWidth] = useState('')
   const authoring = target.report.authoring ?? (target.resolved.status === 'editable' ? target.resolved.locator.authoring : undefined)
   const svg = authorSpotIsSvgText({ binding: authoring?.record.binding })
-  const drawing = authorInlineGraphic(authoring?.record)
+  const drawing = target.report.artwork ?? authorInlineGraphic(authoring?.record)
+  const outer = drawing === 'SVG' && !authoring?.record.scope?.['html:frame']
+    ? target.report.domPath.findIndex(step => step.name === 'svg') : -1
   const liveText = target.resolved.status === 'editable' && target.resolved.locator.liveText
   const liveLabel = liveText === 'display' ? '仅此处' : liveText === 'source' ? '源文字' : liveText === 'none' ? '动态文字' : null
   const view = domTextFormatView(target.report.rawText, style, svg)
@@ -93,6 +96,8 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
       {!drawing && liveText !== 'none' && target.resolved.status === 'editable' && target.resolved.locator.liveImage !== false && <QuickBarButton
         label={editing ? '完成编辑' : target.report.kind === 'text' ? '编辑文字' : '编辑图片'}
         text={editing ? '完成' : '编辑'} icon={editing ? <Check size={14} /> : <Pencil size={14} />} onClick={onEdit} />}
+      {selectDrawing && outer >= 0 && outer < target.report.domPath.length - 1 && <QuickBarButton label="选回整图" text="选回整图"
+        icon={<Frame size={14} />} onClick={() => selectDrawing(target.report.domPath.slice(0, outer + 1))} />}
       {!editing && onInspect && <QuickBarButton label="查看元素来源" text="来源" icon={<CodeXml size={14} />} onClick={onInspect} />}
       {!editing && tag && call && onOpenDocument && lease.development?.running && target.report.kind === 'text' &&
         <QuickBarPopoverButton label="改源文字" text="改源文字" icon={<CodeXml size={14} />}>

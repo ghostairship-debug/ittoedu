@@ -92,11 +92,12 @@ export function GlxInlineActions({ anchor, hit, placement, sharedCount, onText, 
   }, [image, placement.path, placement.source, project?.files, hit])
   const reading = useMemo(() => project && connectedReading(project, placement.path, hit), [project, placement.path, hit])
   return <GlxInlineBar anchor={anchor} hit={hit} label="网页对象工具">
+    {hit.artwork && <QuickBarLabel>{hit.artwork}</QuickBarLabel>}
     {hit.candidates && hit.candidates.length > 1 ? <QuickBarPopoverButton label="选择重叠对象"
-      text={hit.coverage === 'transparent' ? '透明区域' : '重叠 ' + hit.candidates.length} icon={<Layers size={14} />}>
+      text={hit.coverage === 'transparent' ? '透明区域' : hit.coverage === 'overlap' ? '重叠 ' + hit.candidates.length : '选择层级'} icon={<Layers size={14} />}>
       {close => <div className="glx-inline-list">{hit.candidates?.map(item =>
         <button type="button" key={item.index} onClick={() => { close(); onCandidate(item.index) }}>
-          <span>{item.name}</span>{item.label}</button>)}</div>}
+          <span>{item.name === 'g' ? '图组' : item.name === 'svg' ? '整图' : item.name === 'button' ? '按钮' : item.name}</span>{item.label}</button>)}</div>}
     </QuickBarPopoverButton> : hit.coverage === 'transparent' && <QuickBarLabel>透明区域</QuickBarLabel>}
     {sharedCount > 1 && <QuickBarLabel>共用 {sharedCount} 处</QuickBarLabel>}
     {programArea(hit) && <QuickBarLabel>{hit.canvasRow ? '拖边框移动整体，拖图形预览移动' : '拖动移动，按住 Alt 拖动指给 AI'}</QuickBarLabel>}

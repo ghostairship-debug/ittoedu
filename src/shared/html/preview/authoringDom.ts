@@ -1,6 +1,7 @@
 import type { ComponentAuthorBinding, ComponentAuthorRecord, ComponentAuthorScope, ComponentAuthorGeometryObservation, ComponentAuthorGeometry, ComponentAuthorSpotInput } from './contracts'
 import { captionFormat } from './workbookCaption'
 import { componentPaintStack } from './paintHit'
+import { imageFrame } from './imageFrame'
 import { observeDragBasis } from './dragBasis'
 import { htmlAuthorClasses } from '../htmlAuthorClasses'
 import { htmlImageLayout, htmlImageLayoutSource, htmlInlineImageStyle, type HtmlParagraphLayout } from '../htmlInlineImageStyle'
@@ -56,7 +57,7 @@ export function splitCssAxes(value: string) {
 }
 
 export interface DomAuthorObservation {
-  node: Text | HTMLImageElement | HTMLCanvasElement | SVGSVGElement | SVGUseElement | SVGGeometryElement
+  node: Text | HTMLElement | SVGSVGElement | SVGUseElement | SVGGeometryElement
   authorKey: string
   record: ComponentAuthorRecord
   initialValue: string
@@ -218,12 +219,15 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
     return result
   }
   const contentRoots = (): Array<HTMLElement | ShadowRoot> => [root, ...nodesWithin(root).filter(node => node.nodeType === 11 && 'host' in node) as ShadowRoot[]]
-  type Drawing = HTMLCanvasElement | SVGSVGElement | SVGUseElement | SVGGeometryElement
+  // A CSS drawing is discovered from the paint at the pointer, never by
+  // requesting computed styles for every element in the document.
+  const artwork = new WeakSet<Node>()
+  type Drawing = HTMLElement | SVGSVGElement | SVGUseElement | SVGGeometryElement
   const symbolInstance = (node: Node): node is SVGUseElement => node instanceof win.SVGElement && node.localName === 'use'
   const shape = (node: Node): node is SVGGeometryElement =>
     !!win.SVGGeometryElement && node instanceof win.SVGGeometryElement && node.localName !== 'line'
   const graphic = (node: Node): node is Drawing =>
-    node instanceof win.HTMLCanvasElement || node instanceof win.SVGSVGElement && !node.ownerSVGElement || symbolInstance(node) || shape(node)
+    artwork.has(node) || node instanceof win.HTMLCanvasElement || node instanceof win.SVGSVGElement && !node.ownerSVGElement || symbolInstance(node) || shape(node)
   const pathOf = (use: SVGUseElement) => {
     const ref = use.href.baseVal
     if (!ref.startsWith('#')) return
@@ -231,6 +235,7 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
     if (source instanceof win.SVGPathElement && source.ownerSVGElement === use.ownerSVGElement) return source
   }
   const movableDrawing = (node: Node): node is Drawing => {
+    if (artwork.has(node)) return true
     if (!options.inlineGraphics || !graphic(node) || node.closest('button,a[href],[contenteditable]')
       || node.parentElement?.closest('[role="button"],[role="link"]')) return false
     // The page editor moves a drawing by its outer frame. Its element
@@ -244,7 +249,8 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
     return style.pointerEvents !== 'none' && (style.fill.startsWith('rgb(') && Number(style.fillOpacity) > 0
       || (node.localName === 'path' || symbolInstance(node)) && style.stroke !== 'none' && Number(style.strokeOpacity) > 0 && parseFloat(style.strokeWidth) > 0)
   }
-  const valueOf = (node: Target) => node.nodeType === 3 ? imageLayout?.textRun(node as Text)?.text ?? node.nodeValue ?? '' : graphic(node) ? '' : (node as HTMLImageElement).getAttribute('src') ?? ''
+  const valueOf = (node: Target) => node.nodeType === 3 ? imageLayout?.textRun(node as Text)?.text ?? node.nodeValue ?? ''
+    : node instanceof win.HTMLImageElement ? node.getAttribute('src') ?? '' : ''
   // A marker identifies only the text it arrived with. It cannot be
   // inherited by a replacement node or by a later external text write.
   const marked = new WeakMap<Node, Node>()
@@ -286,8 +292,7 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
   const eligible = (node: Node): node is Target => node.nodeType === 1 && !illustrations.has(node) && ((node as Element).localName === 'img' || movableDrawing(node))
     || node.nodeType === 3 && Boolean(node.nodeValue?.trim()) && Boolean(node.parentElement ?? hostOf(node.parentNode))
       && !elementOf(node as Text).closest('script,style,noscript,template,textarea,title,option,[contenteditable],[data-html-preview-edit-markers]')
-  // A control's unique label remains the content address. Its ring, ornament
-  // and click area share the actual control's frame, never a copied DOM tree.
+  // The unique caption can still move its control after a separate icon edit.
   const controlSelector = 'button,a[href],[role="button"],[role="link"]'
   const blockAddress = (binding: ComponentAuthorBinding, scope?: ComponentAuthorScope) => address(binding, scope, inlineType)
   // A positioned block of typography can itself be a button. Keep each run
@@ -701,7 +706,11 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
       revision || record.binding.textOrigin ? record.binding.path.map(step => step.index) : undefined])
     let values = scan.values.get(group)
     if (!values) {
-      const identity = fieldIdentity(record.binding.path, record.scope)
+      // CSS artwork has no src. Resolve its own path and scope, including
+      // the crop container, without searching for a text/image descendant.
+      const tag = path.at(-1)?.tag
+      const cssFrame = record.kind === 'image' && tag && !['img','svg','canvas'].includes(tag) && !shapeKeys(tag)
+      const identity = cssFrame ? undefined : fieldIdentity(record.binding.path, record.scope)
       let fields = identity && keyedFields(scan, path.at(-1)?.attributes?.id).get(identity.address)
       const drawing = record.binding.path.at(-1)
       // Old use records only knew the surrounding scope. Narrow by drawing
@@ -740,6 +749,7 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
       if (!candidates.length) return { status: 'unmounted' }
       values = new Map()
       for (const element of candidates) {
+        if (cssFrame && element instanceof win.HTMLElement) artwork.add(element)
         const node = record.kind === 'image' ? graphic(element) ? element : (element as Element).localName === 'img' ? element as HTMLImageElement : undefined
           : textAt(element, record.binding.textIndex ?? 0)
         if (!node || origin && originOf(node) !== origin) continue
@@ -1089,7 +1099,7 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
         // normal flow. Keep the space occupied by a downward move in that
         // flow, including the larger of two collapsing margins.
         const below = element.nextElementSibling
-        if (dy > 0 && options.inlineGraphics === 'frame' && graphic(element) && below?.matches('p,figcaption')
+        if (dy > 0 && options.inlineGraphics && (element.localName === 'svg' || element.localName === 'canvas') && below?.matches('p,figcaption')
           && baseStyle('display') === 'block' && /^(static|relative)$/.test(baseStyle('position')) && baseStyle('float') === 'none'
           && element.parentElement && /^(block|flow-root)$/.test(win.getComputedStyle(element.parentElement).display)) {
           const caption = win.getComputedStyle(below)
@@ -1284,13 +1294,14 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
   return { playback, input, get disposed() { return disposed },
     doc, win, withLookup, descriptions, observedNodes, active, previews, parentOf, shadowOf, within, elementOf,
     sourceNodes, nodesWithin, displayOnly, containerOf, ordered, scopeOf, pathFor, eligible, authorValueOf, resolve,
-    graphic, shape, symbolInstance, pathOf, movableDrawing, controlOf, controlSelector, textBlockOf, figureOf, figureLabel,
+    artwork, graphic, shape, symbolInstance, pathOf, movableDrawing, controlOf, controlSelector, textBlockOf, figureOf, figureLabel,
     svgLabelOf, flowSpace, currentImageStep, blockAddress, cssAxes, imageLayout, observedRecord, originOf }
 }
 
 /** Only the editor needs paint reads, selection, gestures and input overlays. */
 export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
-  paintStack: typeof componentPaintStack = componentPaintStack, session = mountDomRecords(root, options), readBasis = observeDragBasis) {
+  paintStack: typeof componentPaintStack = componentPaintStack, session = mountDomRecords(root, options), readBasis = observeDragBasis,
+  frameOf = imageFrame) {
   const { playback, input,
     doc, win, withLookup, descriptions, observedNodes, active, previews, parentOf, shadowOf, within, elementOf,
     sourceNodes, nodesWithin, displayOnly, containerOf, ordered, scopeOf, pathFor, eligible, authorValueOf, resolve,
@@ -1530,16 +1541,16 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
   const labelOf = (owner: HTMLElement) => {
     if (owner.dataset.cwMoveAnchor) return figureLabel(owner)
     if (owner.querySelector(controlSelector + ',input,select,textarea,[contenteditable]')) return
-    const fields = nodesWithin(owner).filter(eligible)
+    const fields = nodesWithin(owner).filter((node): node is Text => node.nodeType === 3 && eligible(node))
     const content = fields.filter(node => {
       const element = elementOf(node)
-      return !element.closest('[aria-hidden="true"]') && !(element.localName === 'img' && element.getAttribute('alt') === '')
+      return !element.closest('[aria-hidden="true"]')
     })
     // An icon can be the control's only painted text. aria-hidden excludes
     // it from the accessible name, but it still anchors the shared frame.
     const labels = !content.length && fields.length === 1 ? fields
-      : content.length > 1 ? content.filter(node => node.nodeType !== 3 || !/^[\s\p{S}\uFE0F]+$/u.test(node.nodeValue ?? '')) : content
-    if (labels.length !== 1 || labels[0]!.nodeType !== 3) return
+      : content.length > 1 ? content.filter(node => !/^[\s\p{S}\uFE0F]+$/u.test(node.data)) : content
+    if (labels.length !== 1) return
     // Do not reinterpret an old saved leaf translation as a button move.
     for (const field of fields) {
       const key = descriptions.get(field)?.observation.authorKey
@@ -1946,6 +1957,18 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
       if (element && shape(element) && element.closest('[aria-hidden="true"]') && direct && direct !== element
         && !direct.contains(element)) element = direct
       const control = element && controlOf(element) || direct && (!element || element.contains(direct)) && controlOf(direct)
+      if (element && options.inlineGraphics && !element.closest('[contenteditable],[data-html-preview-edit-markers]')) {
+        // The artwork inside a control is a separate target from the
+        // caption. Keep all the strokes of a button icon together.
+        const icon = control && element instanceof win.SVGElement && !element.closest('text')
+          ? element.closest('svg') : undefined
+        const frame = icon ?? frameOf(element)?.frame
+        if (frame && within(frame) && !frame.matches('html,body') && visible(frame)) {
+          if (frame.localName !== 'img') session.artwork.add(frame)
+          const picture = describe(frame)
+          if (picture) return picture
+        }
+      }
       if (control) {
         const label = labelOf(control)
         if (label && visible(label)) {
@@ -2046,5 +2069,5 @@ export function domAuthoringFactorySource(includeImageLayout = true, mode: 'edit
   const layout = includeImageLayout ? htmlImageLayoutSource() : 'options.imageLayout??null'
   const session = `(${mountDomRecords.toString()})(root,options,(${authoringMutationRoots.toString()}),(${splitCssAxes.toString()}),(${webReadoutTail.toString()}),(${captionFormat.toString()}),(${textBlockAddress.toString()}),(${htmlAuthorClasses.toString()}),(${htmlInlineImageStyle.toString()}),(${svgShapeKeys.toString()}),(${atTextRevision.toString()}),${layout},${textRunTags})`
   if (mode === 'playback') return `((root,options)=>${session}.playback)`
-  return `((root,options)=>(${createDomAuthoring.toString()})(root,options,(${componentPaintStack.toString()}),${session},(${observeDragBasis.toString()})))`
+  return `((root,options)=>(${createDomAuthoring.toString()})(root,options,(${componentPaintStack.toString()}),${session},(${observeDragBasis.toString()}),(${imageFrame.toString()})))`
 }

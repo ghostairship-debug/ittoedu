@@ -4,6 +4,7 @@ import { csvModule } from '../../../core/delivery/esbuildRuntime'
 import type { HtmlSourceEditOutcome } from '../../../shared/html/sourceEditCommands'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { observeInlineText, observedTextSetup } from '../../../shared/html/observedText'
+import { canvasRowObserver, observeCanvasRows } from '../../../shared/html/v2/glxCanvasRows'
 import { refreshHtmlAuthoringConsumer } from '../../../shared/html/htmlAuthoringRecords'
 import { htmlSaveAnalysis } from '../htmlImport/htmlSaveAnalysis'
 import { LocalDevelopment, readViteDevScript, type ConfirmDevelopment } from './localDevelopment'
@@ -198,9 +199,14 @@ export function injectEarlyPreviewAgent(source: string, script: string, observe:
   // The writer instrumentation wraps assignments such as title.textContent,
   // obscuring the program's original page table and guard.
   const pages = previewPageProjection(author)
-  const observed = observe && !pages.native ? observeInlineText(pages.html) : pages.html
+  const instrument = observe && !pages.native
+  const canvas = instrument && pages.html.includes('getContext')
+    ? observeCanvasRows('index.html', { 'index.html': pages.html })?.['index.html'] : undefined
+  const program = typeof canvas === 'string' ? canvas : pages.html
+  const observed = instrument ? observeInlineText(program) : program
   const page = decorateHtmlFrameAuthoring(observed)
-  const setup = observed === pages.html ? '' : `<script>${observedTextSetup}</script>`
+  const setup = (canvas ? `<script>globalThis.__glxCanvas=((__name)=>(${canvasRowObserver.toString()})())(fn=>fn)</script>` : '')
+    + (observed === program ? '' : `<script>${observedTextSetup}</script>`)
   // Run before authored scripts so the agent can distinguish static DOM nodes
   // from nodes later created or replaced by page code. Doctype must stay first.
   let offset = page.charCodeAt(0) === 0xfeff ? 1 : 0

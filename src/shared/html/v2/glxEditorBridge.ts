@@ -3,6 +3,7 @@ import { programPageControl } from '../preview/htmlInnerPages'
 import { liveTarget, liveReactRecord } from '../liveTarget'
 import { scopeLiveStyles } from '../liveStyleScope'
 import { componentPaintStack } from '../preview/paintHit'
+import { imageFrame } from '../preview/imageFrame'
 import { mapSrcsetUrls } from '../responsiveImage'
 import { createHtmlProjection } from '../htmlFrameAuthoring'
 import { installGlxFrameControl } from './glxFrameControl'
@@ -44,6 +45,7 @@ export function glxEditorBridgeScript(html = '', canvasRows = false, localScript
       noteFault(typeof event.reason === 'string' ? event.reason : event.reason?.message || '异步操作失败'));
     const canvasRows = ${canvasRows ? '(globalThis.__glxCanvas = (' + canvasRowObserver.toString() + ')())' : 'undefined'};
     const componentPaintStack = ${componentPaintStack.toString()};
+    const artworkAt = ${imageFrame.toString()};
     const readRecord = ${liveReactRecord.toString()};
     const liveTarget = (el, node) => (${liveTarget.toString()})(el, node, readRecord);
     const turns = (${panelTurns.toString()})(document);
@@ -323,6 +325,9 @@ export function glxEditorBridgeScript(html = '', canvasRows = false, localScript
       const r = owner.getBoundingClientRect();
       return r.width && r.height ? owner : null;
     }
+    function ownerOf(el) {
+      return artworkAt(el)?.frame || controlBox(el) || el;
+    }
     function nonVisual(node) {
       const r = node.getBoundingClientRect();
       if (!r.width || !r.height || node.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false) return true;
@@ -348,7 +353,7 @@ export function glxEditorBridgeScript(html = '', canvasRows = false, localScript
           const x = r.left + r.width * u, y = r.top + r.height * v;
           const painted = componentPaintStack(document.body,x,y,'',undefined,scope);
           const visible = painted[0];
-          if (!visible || (controlBox(visible) || visible) !== el || run && visible !== run.parentElement) continue;
+          if (!visible || ownerOf(visible) !== el || run && visible !== run.parentElement) continue;
           points.push({ x:x/innerWidth, y:y/innerHeight, painted, el, run });
           break;
         }
@@ -356,9 +361,9 @@ export function glxEditorBridgeScript(html = '', canvasRows = false, localScript
       const range = document.createRange();
       function collect(el) {
         const runs = Array.from(el.childNodes).filter(n => n.nodeType === 3 && n.data.trim());
-        if (!runs.length && !el.matches(control + ',img,canvas,video,svg,input,textarea,select,iframe,object,embed')) return;
+        if (!runs.length && !el.matches(control + ',img,canvas,video,svg,input,textarea,select,iframe,object,embed') && !artworkAt(el)) return;
         if (el.closest(':disabled,[aria-disabled=true]')) return;
-        const owner = controlBox(el) || el, r = owner.getBoundingClientRect();
+        const owner = ownerOf(el), r = owner.getBoundingClientRect();
         if (nonVisual(owner)) return;
         if (inside(r)) {
           if (el === owner) probe(owner, r);
@@ -410,7 +415,7 @@ export function glxEditorBridgeScript(html = '', canvasRows = false, localScript
           const front = painted[0];
           const hole = elements[0] instanceof HTMLImageElement && !painted.includes(elements[0]);
           if (hole) elements = elements.filter(el => !(el instanceof HTMLImageElement) || painted.includes(el));
-          if (front && (hole || !elements.includes(front) && (front instanceof HTMLImageElement ||
+          if (front && (hole || !elements.includes(front) && (artworkAt(front) ||
             Array.from(front.childNodes).some(n => n.nodeType === 3 && n.data.trim() && textAt(n, x, y)))))
             elements = [front, ...elements.filter(node => node !== front)];
         }
@@ -436,6 +441,20 @@ export function glxEditorBridgeScript(html = '', canvasRows = false, localScript
           && css.backgroundImage === 'none' && css.backgroundColor === 'rgba(0, 0, 0, 0)'
           && [css.borderLeftWidth, css.borderTopWidth, css.borderBottomWidth, css.borderRightWidth].every(w => w === '0px')
           && ['::before','::after'].every(p => getComputedStyle(top, p).content === 'none');
+      }
+      // Keep the same point for a second pick of an enclosing control or SVG
+      // group. A nested owner is a choice, not an occluding layer.
+      if (!m.region && !m.address && !m.enclosed) {
+        const front = layers[decoration ? 1 : 0];
+        if (front instanceof SVGElement && !front.closest('text')) {
+          for (let parent = front.parentElement; parent instanceof SVGElement; parent = parent.parentElement) {
+            if (parent.matches('g,svg') && !nonVisual(parent)) layers.push(parent);
+          }
+        }
+        if (front && (artworkAt(front) || front instanceof SVGElement)) {
+          const owner = controlBox(front);
+          if (owner && !layers.includes(owner)) layers.push(owner);
+        }
       }
       const candidate = m.verify !== undefined ? previous?.candidate : m.candidate ?? (decoration ? 1 : 0);
       let el = layers[candidate];
@@ -536,7 +555,10 @@ export function glxEditorBridgeScript(html = '', canvasRows = false, localScript
       const image = el.localName === 'img' && el.getAttribute('data-guoling-source-image');
       const imageIndex = image && /^\d+$/.test(image) &&
         document.querySelectorAll('img[data-guoling-source-image="' + image + '"]').length === 1 ? Number(image) : undefined;
-      const box = controlBox(el) || el;
+      const art = !run && !m.region && artworkAt(el);
+      const svg = !run && el instanceof SVGElement && !el.closest('text');
+      const box = art?.frame || (svg && !el.closest('g[onclick],g[data-jump]') ? el : controlBox(el) || el);
+      const artwork = art?.kind || (svg ? box.localName === 'g' ? '图组' : box.localName === 'svg' ? '整图' : 'SVG 图形' : undefined);
       const rect = box.getBoundingClientRect(), style = getComputedStyle(box);
       const textOnly = inline && inline.width && inline.height && (!rect.width || !rect.height);
       let matrix = new DOMMatrix();
@@ -593,7 +615,7 @@ export function glxEditorBridgeScript(html = '', canvasRows = false, localScript
         live: !m.hover || m.enclosed ? liveTarget(el, run) : undefined,
         liveSrc: !m.hover && el.localName === 'img' && imageIndex === undefined && !el.srcset && !el.closest('picture') ? el.getAttribute('src') || undefined : undefined,
         liveBox: !m.hover || m.enclosed ? liveTarget(box) : undefined,
-        canvasRow: !m.hover && box.localName === 'canvas' ? canvasRows?.lookup(box, x, y) : undefined,
+        artwork, canvasRow: box.localName === 'canvas' ? canvasRows?.lookup(box, x, y) : undefined,
         readingIds: readingIds || undefined, nonVisual: !textOnly && nonVisual(el),
         rendition: imageIndex !== undefined && !m.hover ? rendition(el) : undefined,
         style: paint ? { color: el instanceof SVGElement && paint.fill !== 'none' ? paint.fill : paint.color,
