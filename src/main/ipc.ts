@@ -442,6 +442,7 @@ export function registerIpcHandlers(context: IpcContext): void {
   htmlPreviewClosedCleanup?.()
   htmlPreview?.dispose()
   const preview = new HtmlPreviewService({
+    draftOriginsDirectory: path.join(app.getPath('userData'), 'workbench-v2', 'html-draft-origins'),
     captureProjectSources: root => captureProjectSources(documents, root),
     confirmDevelopment: async ({ root, script, command, drafts }) => {
       const { response } = await dialog.showMessageBox(requireWindow(context), {

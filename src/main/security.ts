@@ -113,7 +113,8 @@ export function isAllowedHtmlPreviewFrameUrl(candidate: string, ownerWebContents
 /** Descendants reuse their active lease's confined HTML resources and local documents. */
 export function isAllowedHtmlPreviewChildFrameUrl(candidate: string, ownerWebContentsId: number, frame?: WebFrameMain | null): boolean {
   const local = candidate === 'about:srcdoc' || candidate === 'about:blank'
-  const resource = parseHtmlPreviewProtocolUrl(candidate) ?? siteRootTarget(candidate)?.file
+  const scoped = parseHtmlPreviewProtocolUrl(candidate)
+  const resource = scoped ?? siteRootTarget(candidate)?.file
   let blob: URL | null = null
   let opaqueBlob = false
   if (!local && !resource) {
@@ -129,7 +130,10 @@ export function isAllowedHtmlPreviewChildFrameUrl(candidate: string, ownerWebCon
   for (let parent = frame?.parent; parent; parent = parent.parent) {
     if (!isAllowedHtmlPreviewFrameUrl(parent.url, ownerWebContentsId)) continue
     if (local) return true
-    if (resource) return resource.token === parseHtmlPreviewProtocolUrl(parent.url)?.token
+    if (scoped) return scoped.token === parseHtmlPreviewProtocolUrl(parent.url)?.token
+    // Root-relative children have no lease path. Only the active site's
+    // origin can serve them, including after a source reload.
+    if (resource) return new URL(candidate).host === new URL(parent.url).host
     // Opaque sandbox documents create blob:null URLs. The active ancestor lease
     // authorizes this confined child consumption, not the Blob's creator.
     if (opaqueBlob) return true

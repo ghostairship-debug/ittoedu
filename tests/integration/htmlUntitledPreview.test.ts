@@ -9,7 +9,7 @@ import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 
 const bytes = (value: string) => new TextEncoder().encode(value)
 
-function fixture() {
+function fixture(draftOriginsDirectory?: string) {
   const owner = { processId: 4, frameToken: 'main', documentToken: 'active' }
   const policy = new PreviewNetworkPolicy()
   policy.activateDocument(owner)
@@ -23,6 +23,7 @@ function fixture() {
   }
   const captured = vi.fn(async () => undefined)
   const service = new HtmlPreviewService({
+    draftOriginsDirectory,
     readDocument: async () => structuredClone(snapshot),
     readDocumentIdentity: async () => ({ documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
       binding: snapshot.binding, kind: snapshot.model.kind }),
@@ -96,11 +97,15 @@ it.each(['current', 'stale', 'other-frame'])('hands off the patched frame on fir
 })
 
 it.each([false, true])('first save resolves files beside the entry, renewing a frame with missing resources: %s', async missing => {
-  const { snapshot, service, open } = fixture()
   const folder = await fs.mkdtemp(path.join(tmpdir(), 'html-first-save-'))
+  const directory = path.join(folder, 'profile')
+  const { snapshot, service, open } = fixture(directory)
   try {
     snapshot.model = { kind: 'text', source: missing ? '<img src="pin.svg">' : '<button>Book</button>', resources: { assets: {}, components: {} } }
+    const origin = new URL((await open()).url).host
+    snapshot.revision++
     const draft = await open()
+    expect(new URL(draft.url).host).toBe(origin)
     if (missing) expect((await service.handleProtocolRequest(new Request(new URL('pin.svg', draft.url)))).status).toBe(404)
     const entry = path.join(folder, 'index.html')
     await fs.writeFile(entry, snapshot.model.source)
@@ -119,9 +124,42 @@ it.each([false, true])('first save resolves files beside the entry, renewing a f
       expect(await (await resource()).text()).toBe('[6,9]')
     }
     expect((await service.automationContext(saved.leaseId, saved.loadId, snapshot.revision)).bindingPath).toBe(entry)
-    expect((await open(1)).loadId).not.toBe(saved.loadId)
+    const reload = await open(1)
+    expect(reload.loadId).not.toBe(saved.loadId)
+    expect(new URL(reload.url).host).toBe(origin)
     expect((await resource()).status).toBe(404)
+    service.dispose()
+    const restarted = fixture(directory)
+    restarted.snapshot.binding = snapshot.binding
+    restarted.snapshot.model = snapshot.model
+    try { expect(new URL((await restarted.open(1)).url).host).toBe(origin) }
+    finally { restarted.service.dispose() }
   } finally { service.dispose(); await fs.rm(folder, { recursive: true, force: true }) }
+})
+
+it('binds the draft on save-and-close even if no new frame opens, without sharing it with Save As', async () => {
+  const folder = await fs.mkdtemp(path.join(tmpdir(), 'html-save-close-'))
+  const directory = path.join(folder, 'profile')
+  const { snapshot, service, open } = fixture(directory)
+  const reopened = fixture(directory)
+  try {
+    const draft = await open()
+    const file = { kind: 'file' as const, path: path.join(folder, 'first.html'), version: null, bindingVersion: 1 }
+    const copy = { ...file, path: path.join(folder, 'other.html'), bindingVersion: 2 }
+    for (const binding of [file, copy]) {
+      await fs.writeFile(binding.path, snapshot.model.source)
+      service.releaseChangedBinding({ ...snapshot, binding })
+    }
+    service.releaseDocument(snapshot.documentId)
+    reopened.snapshot.binding = file
+    expect(new URL((await reopened.open(1)).url).host).toBe(new URL(draft.url).host)
+    reopened.snapshot.binding = copy
+    expect(new URL((await reopened.open(2)).url).host).not.toBe(new URL(draft.url).host)
+  } finally {
+    service.dispose()
+    reopened.service.dispose()
+    await fs.rm(folder, { recursive: true, force: true })
+  }
 })
 
 it('rejects non-HTML drafts and retires an untitled lease on replacement and first save', async () => {

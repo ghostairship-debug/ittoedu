@@ -1,9 +1,13 @@
 import path from 'node:path'
 
-/** A fresh lease has its own origin. Same-origin permission is never shared with the editor or another tab. */
+// HTML keeps a storage key across revisions and rotates the lease suffix.
+// GLX uses the bare key and puts its nonce in the entry filename.
+const previewToken = /^([a-f0-9]{64})(?:\.[a-f0-9]{64})?$/
+
 export function htmlPreviewOrigin(token: string): string {
-  if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('Invalid HTML preview token')
-  return `courseware-preview://${token.slice(0, 32)}.${token.slice(32)}.app`
+  const key = previewToken.exec(token)?.[1]
+  if (!key) throw new Error('Invalid HTML preview token')
+  return `courseware-preview://${key.slice(0, 32)}.${key.slice(32)}.app`
 }
 export const HTML_PREVIEW_AGENT_PATH = 'html-preview-agent.iife.js'
 
@@ -13,7 +17,7 @@ const previewUrl = /^courseware-preview:\/\/([a-f0-9]{32})\.([a-f0-9]{32})\.app(
  * and child navigation use the same decoded file under the private origin. */
 export function siteRootTarget(url: string) {
   const match = previewUrl.exec(url)
-  if (!match || /^\/[a-f0-9]{64}\//i.test(match[3])) return null
+  if (!match || /^\/[a-f0-9]{64}(?:\.[a-f0-9]{64})?\//i.test(match[3])) return null
   const token = match[1] + match[2]
   return { kind: 'site' as const, token, path: match[3] + (match[4] ?? ''),
     file: fileTarget(token, match[3].split('/').slice(1), Boolean(match[4])) }
@@ -45,7 +49,7 @@ export function parseHtmlPreviewProtocolUrl(rawUrl: string): HtmlPreviewProtocol
   if (!match) return null
   const parts = match[3].split('/').slice(1)
   const token = parts.shift()
-  if (!token || token !== `${match[1]}${match[2]}`) return null
+  if (!token || previewToken.exec(token)?.[1] !== match[1] + match[2]) return null
   const kind = parts.shift()
   if (kind === '_agent' && parts.length === 1 && parts[0] === HTML_PREVIEW_AGENT_PATH && !match[4]) return { kind: 'agent', token }
   if (kind === '_embedded' && parts.length === 1 && parts[0]?.startsWith('asset-') && !match[4]) {

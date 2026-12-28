@@ -189,7 +189,7 @@ describe('M23 preview lease lifecycle', () => {
   it('serves the canonical unsaved source and sibling files with GET/HEAD, then revokes the token', async () => {
     const { service, policy, entries, open } = await fixture()
     const lease = await open('tab-1')
-    expect(lease.url).toMatch(/^courseware-preview:\/\/[a-f0-9]{32}\.[a-f0-9]{32}\.app\/[a-f0-9]{64}\/file\/lesson\.html$/)
+    expect(lease.url).toMatch(/^courseware-preview:\/\/([a-f0-9]{32})\.([a-f0-9]{32})\.app\/\1\2\.[a-f0-9]{64}\/file\/lesson\.html$/)
     expect(lease.url).not.toContain('g20-preview-life')
     expect(entries.has(lease.url)).toBe(true)
     expect(policy.allowsRequest('https://media.example/a.png')).toBe(true)
@@ -207,6 +207,27 @@ describe('M23 preview lease lifecycle', () => {
     expect((await service.handleProtocolRequest(new Request(lease.url))).status).toBe(404)
   })
 
+  it('keeps storage on a script reload without reviving old entry, resource or agent addresses', async () => {
+    const { service, snapshot, entries, open } = await fixture(true)
+    const before = await open('tab-a')
+    snapshot.revision++
+    snapshot.model = { kind: 'text', source: '<script>window.newEdition = true</script>', resources: { assets: {}, components: {} } }
+    const after = await open('tab-a')
+    const get = (url: string | URL) => service.handleProtocolRequest(new Request(url))
+    expect(new URL(after.url).host).toBe(new URL(before.url).host)
+    expect(after.loadId).not.toBe(before.loadId)
+    expect(entries.has(before.url)).toBe(false)
+    expect(await (await get(after.url)).text()).toContain('window.newEdition')
+    for (const retired of [before.url, new URL('photo.png', before.url),
+      before.url.replace('/file/lesson.html', '/_agent/html-preview-agent.iife.js')]) {
+      expect((await get(retired)).status).toBe(404)
+    }
+    const rootPhoto = new URL('/photo.png', after.url)
+    expect(await (await get(rootPhoto)).text()).toBe('image bytes')
+    service.releaseTab('tab-a')
+    expect((await get(rootPhoto)).status).toBe(404)
+  })
+
   it('separates tabs and replaces only the matching tab lease', async () => {
     const { service, open } = await fixture()
     const a = await open('tab-a')
@@ -215,6 +236,7 @@ describe('M23 preview lease lifecycle', () => {
     expect((await service.handleProtocolRequest(new Request(a.url))).status).toBe(200)
     expect((await service.handleProtocolRequest(new Request(b.url))).status).toBe(200)
     const replacement = await open('tab-a')
+    expect(new URL(replacement.url).host).toBe(new URL(a.url).host)
     expect((await service.handleProtocolRequest(new Request(a.url))).status).toBe(404)
     expect((await service.handleProtocolRequest(new Request(replacement.url))).status).toBe(200)
     expect((await service.handleProtocolRequest(new Request(b.url))).status).toBe(200)
@@ -288,8 +310,12 @@ describe('M23 preview lease lifecycle', () => {
     state.snapshot.binding = { kind: 'file', path: path.join(state.root, 'other.html'), version: null, bindingVersion: 2 }
     state.service.releaseChangedBinding(state.snapshot)
     expect((await state.service.handleProtocolRequest(new Request(first.url))).status).toBe(404)
+    await writeFile(state.snapshot.binding.path, '<p>new draft</p>')
+    const copy = await state.service.open({ type: 'html-preview.open', documentId: 'document', epoch: 'epoch', tabId: 'tab-a', expectedBindingVersion: 2 })
+    expect(new URL(copy.url).host).not.toBe(new URL(first.url).host)
     state.snapshot.binding = { kind: 'file', path: state.filename, version: null, bindingVersion: 1 }
     const second = await state.open('tab-a')
+    expect(new URL(second.url).host).toBe(new URL(first.url).host)
     state.service.releaseDocument('document')
     expect((await state.service.handleProtocolRequest(new Request(second.url))).status).toBe(404)
     const third = await state.open('tab-a')

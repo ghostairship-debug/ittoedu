@@ -19,14 +19,17 @@ it('loads a nested HTML resource only through its active owner lease', () => {
   expect(isAllowedHtmlPreviewChildFrameUrl(htmlPreviewFileUrl(token, 'lesson.html'), 71, frame)).toBe(false)
 })
 
-it('loads a site-root HTML child like its relative sibling without granting a new preview entry', () => {
-  const entry = htmlPreviewFileUrl('a'.repeat(64), 'index.html')
+it.each(['', '.' + 'c'.repeat(64)])('loads only the current lease and site-root HTML children (%s)', suffix => {
+  const entry = htmlPreviewFileUrl('a'.repeat(64) + suffix, 'index.html')
   const frame = { parent: { url: entry, parent: null } } as unknown as WebFrameMain
   const north = new URL('/cards/north/count.html', entry).href
   const south = new URL('./cards/south/count.html', entry).href
   const unregister = registerHtmlPreviewFrameEntry(entry, 71)
   try {
     expect(isAllowedHtmlPreviewChildFrameUrl(south, 71, frame)).toBe(true)
+    const stale = htmlPreviewFileUrl('a'.repeat(64) + '.' + 'd'.repeat(64), 'cards/south/count.html')
+    expect(isAllowedHtmlPreviewChildFrameUrl(stale, 71, frame)).toBe(false)
+    expect(isAllowedHtmlPreviewChildFrameUrl(new URL('/' + 'e'.repeat(64) + '.html', entry).href, 71, frame)).toBe(true)
     expect(isAllowedHtmlPreviewChildFrameUrl(north, 71, frame)).toBe(true)
     expect(isAllowedHtmlPreviewChildFrameUrl(north + '?day=1#count', 71, frame)).toBe(true)
     expect(isAllowedHtmlPreviewFrameUrl(north, 71)).toBe(false)

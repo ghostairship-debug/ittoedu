@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { documentOperationDigest } from '../../../core/documents/documentDigest'
 import { csvModule } from '../../../core/delivery/esbuildRuntime'
 import type { HtmlSourceEditOutcome } from '../../../shared/html/sourceEditCommands'
@@ -12,7 +12,7 @@ import type { ProjectSource } from '../viteProjectCopy'
 import { developmentEntry, developmentResource, refreshDevelopmentStyles } from './developmentPreview'
 import { locateJsxText, type ViteJsxMaps } from './viteJsxText'
 import { decorateHtmlFrameAuthoring, type HtmlFrameSources } from '../../../shared/html/htmlFrameAuthoring'
-import { promises as fs } from 'node:fs'
+import { mkdirSync, promises as fs, renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { DocumentBinding, DocumentSnapshot } from '../../../shared/workbench/document'
 import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
@@ -109,6 +109,8 @@ export interface HtmlPreviewEditPort {
 }
 
 export interface HtmlPreviewServiceOptions {
+  /** Desktop profile only. Isolated task previews never bind a user's draft. */
+  draftOriginsDirectory?: string
   confirmDevelopment?: ConfirmDevelopment
   captureProjectSources?(root: string): Promise<ProjectSource[]>
   readDocument(documentId: string): Promise<DocumentSnapshot>
@@ -132,6 +134,7 @@ interface ActiveLease {
   developmentModels?: Map<string, string>
   jsxMaps?: ViteJsxMaps
   public: HtmlPreviewLease
+  storageKey: string
   token: string
   tabId: string
   webContentsId: number
@@ -173,6 +176,37 @@ function ownerMatchesFrame(owner: PreviewNetworkDocumentOwner | null, frame: Htm
 }
 
 function notFound(method: string): Response { return htmlPreviewResponse('Not found', { status: 404, method }) }
+
+// Chromium owns the records. Source revisions and file versions are not
+// part of the site's identity.
+function storageKeyFor({ binding, documentId, epoch }: Pick<DocumentSnapshot, 'documentId' | 'epoch' | 'binding'>) {
+  const owner = binding.kind === 'file' ? normalizeWorkspacePath(binding.path) : [documentId, epoch]
+  return createHash('sha256').update(JSON.stringify(['html-preview', owner])).digest('hex')
+}
+
+async function previewStorageKey(snapshot: DocumentSnapshot, directory?: string) {
+  const key = storageKeyFor(snapshot)
+  if (!directory || snapshot.binding.kind !== 'file') return key
+  try {
+    const saved = await fs.readFile(path.join(directory, key), 'utf8')
+    if (/^[a-f0-9]{64}$/.test(saved)) return saved
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('无法读取网页预览记录的关联', error)
+  }
+  return key
+}
+
+// Save-and-close can release the tab immediately after the binding event.
+// Finish this one local 64-byte association before returning from that event.
+function bindDraftOrigin(directory: string, fileKey: string, draftKey: string) {
+  const alias = path.join(directory, fileKey)
+  const temporary = alias + '.' + randomUUID()
+  try {
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(temporary, draftKey)
+    renameSync(temporary, alias)
+  } catch (error) { console.warn('无法关联首次保存的网页预览记录', error) }
+}
 
 // Electron's protocol handler does not retain Request.destination. An import
 // map allows a module and fetch() to use the same file without changing the
@@ -226,7 +260,7 @@ export function injectEarlyPreviewAgent(source: string, script: string, observe:
 
 export class HtmlPreviewService implements HtmlPreviewHost {
   private readonly leases = new Map<string, ActiveLease>()
-  private readonly byToken = new Map<string, ActiveLease>()
+  private readonly byOrigin = new Map<string, ActiveLease>()
   private readonly policy: PreviewNetworkPolicy
   private readonly registerFrame: typeof registerHtmlPreviewFrameEntry
   private editPort: HtmlPreviewEditPort | null
@@ -300,7 +334,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     if (this.leases.get(lease.public.leaseId) !== lease) return
     void lease.development?.stop().catch(error => console.warn('关闭网页时未能停止项目服务', error))
     this.leases.delete(lease.public.leaseId)
-    this.byToken.delete(lease.token)
+    if (this.byOrigin.get(lease.storageKey) === lease) this.byOrigin.delete(lease.storageKey)
     this.editPort?.releaseLease?.(lease.public.leaseId, lease.public.loadId)
     delete lease.entryProjection
     lease.embeddedAssets = new Map()
@@ -385,21 +419,27 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       return [{ name, documentId, epoch, revision, dirty, undoDepth, redoDepth, source: opened.model.source }]
     })
     const resourceUrls = [...new Set(resourceSources.map(source => source.url))]
+    const firstSave = binding.kind === 'file' && binding.bindingVersion === 1 ? Array.from(this.leases.values()).find(old =>
+      old.binding.kind === 'untitled' && old.tabId === request.tabId
+      && old.webContentsId === current.frame.webContentsId && sameOwner(old.owner, current.owner)
+      && old.public.documentId === snapshot.documentId && old.public.epoch === snapshot.epoch) : undefined
+    const preferred = previous?.storageKey ?? firstSave?.storageKey ?? await previewStorageKey(snapshot, this.options.draftOriginsDirectory)
     const ownerNow = this.currentOwner()
     const snapshotNow = await this.options.readDocument(request.documentId)
     if (!ownerNow || !sameOwner(current.owner, ownerNow.owner) || current.frame.webContentsId !== ownerNow.frame.webContentsId
       || snapshotNow.documentId !== snapshot.documentId || snapshotNow.epoch !== snapshot.epoch || snapshotNow.revision !== snapshot.revision
       || snapshotNow.model.kind !== 'text' || !sameBinding(snapshotNow.binding, binding)) throw new Error('HTML preview changed while opening')
-    // A first save moves a live draft to disk. Keep the frame and its script state,
-    // but replace the resource resolver with the validated directory above.
+    // A second live tab must have its own site for root-relative requests.
+    const occupying = this.byOrigin.get(preferred)
+    const storageKey = occupying && (occupying.tabId !== request.tabId || occupying.webContentsId !== current.frame.webContentsId)
+      ? randomBytes(32).toString('hex') : preferred
+    // Storage survives first save even when missing resources force a new frame.
     const source = snapshot.model.source
-    const draft = binding.kind === 'file' && Array.from(this.leases.values()).find(old =>
-      old.binding.kind === 'untitled' && old.tabId === request.tabId && !old.missingDraftResource
-      && old.webContentsId === current.frame.webContentsId && sameOwner(old.owner, current.owner)
-      && old.public.documentId === snapshot.documentId && old.public.epoch === snapshot.epoch
-      && (old.public.revision === snapshot.revision && old.snapshot.model.kind === 'text' && old.snapshot.model.source === source
-        || request.liveDraft?.loadId === old.public.loadId && request.liveDraft.revision === snapshot.revision))
-    const token = draft ? draft.token : randomBytes(32).toString('hex')
+    const draft = firstSave && firstSave.storageKey === storageKey && this.leases.get(firstSave.public.leaseId) === firstSave
+      && !firstSave.missingDraftResource
+      && (firstSave.public.revision === snapshot.revision && firstSave.snapshot.model.kind === 'text' && firstSave.snapshot.model.source === source
+        || request.liveDraft?.loadId === firstSave.public.loadId && request.liveDraft.revision === snapshot.revision) ? firstSave : undefined
+    const token = draft ? draft.token : storageKey + '.' + randomBytes(32).toString('hex')
     const lease: HtmlPreviewLease = {
       leaseId: draft ? draft.public.leaseId : randomUUID(), documentId: snapshot.documentId, epoch: snapshot.epoch,
       // The script was loaded at the original revision. A live text patch
@@ -424,7 +464,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       draft.openedSources = openedSources
       draft.development = development
       delete draft.readDraftResource
-      this.byToken.set(token, draft)
+      this.byOrigin.set(storageKey, draft)
       return lease
     }
     let unregisterFrame: () => void
@@ -440,7 +480,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       try { this.policy.releasePreviewLease(lease.leaseId, current.owner) } catch { /* Navigation cleared the owner. */ }
       throw new Error('HTML preview main document changed while opening')
     }
-    const active: ActiveLease = { public: lease, development, token, tabId: request.tabId, webContentsId: current.frame.webContentsId,
+    const active: ActiveLease = { public: lease, development, storageKey, token, tabId: request.tabId, webContentsId: current.frame.webContentsId,
       developmentModels: lease.development?.running ? new Map() : undefined,
       jsxMaps: lease.development?.running ? new Map() : undefined,
       styles: lease.development?.currentDraft ? new Set() : undefined,
@@ -453,7 +493,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       }
     }
     this.leases.set(lease.leaseId, active)
-    this.byToken.set(token, active)
+    this.byOrigin.set(storageKey, active)
     return lease
   }
 
@@ -536,10 +576,15 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     const kind = 'model' in snapshot ? snapshot.model.kind : snapshot.kind
     for (const lease of this.leases.values()) {
       if (lease.public.documentId !== snapshot.documentId) continue
-      if (snapshot.epoch === lease.public.epoch && kind === 'text' && lease.binding.kind === 'untitled' && snapshot.binding.kind === 'file') {
+      if (snapshot.epoch === lease.public.epoch && kind === 'text' && lease.binding.kind === 'untitled'
+        && snapshot.binding.kind === 'file' && snapshot.binding.bindingVersion === 1) {
         // No file access until open() validates the new binding and directory.
-        this.byToken.delete(lease.token)
+        if (this.byOrigin.get(lease.storageKey) !== lease) continue
+        this.byOrigin.delete(lease.storageKey)
         this.policy.releasePreviewLease(lease.public.leaseId, lease.owner)
+        const directory = this.options.draftOriginsDirectory
+        if (directory && lease.storageKey === storageKeyFor({ ...lease.public, binding: lease.binding }))
+          bindDraftOrigin(directory, storageKeyFor(snapshot), lease.storageKey)
       } else if (snapshot.epoch !== lease.public.epoch || kind !== 'text' || !sameBinding(snapshot.binding, lease.binding)) this.removeLease(lease)
     }
   }
@@ -664,8 +709,8 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     if (method !== 'GET' && method !== 'HEAD') return htmlPreviewResponse('Method not allowed', { status: 405, method })
     let target = parseHtmlPreviewProtocolUrl(request.url) ?? siteRootTarget(request.url)
     if (!target) return notFound(method)
-    const lease = this.byToken.get(target.token)
-    if (!lease) return notFound(method)
+    const lease = this.byOrigin.get(target.token.split('.', 1)[0]!)
+    if (!lease || (target.kind !== 'site' && target.token !== lease.token)) return notFound(method)
     if (lease.public.development?.running
       && lease.public.development.origin !== lease.development?.status.origin) return notFound(method)
     if (target.kind === 'site') {

@@ -5,7 +5,7 @@
 <a id="active-frontier"></a>
 ## 现在先做什么
 
-**[第三批第一阶段](benchmarks/harness-third-stage1-1228.md)已报告，等用户确认。** 在 `D:/果铃工作台` 的 `main` 接手。尚未启动[第二阶段](HARNESS_BATCH3.md#stage-2)。保留现有普通入口和“只改文字”，显式局改与短回执限隔离对照。缓存试验中两笔中断的末次请求结果未知，勿重放。预览换版后的运行记录归属仍待决定。
+**[第三批第一阶段](benchmarks/harness-third-stage1-1228.md)已报告，[预览存档问题](benchmarks/preview-progress-1228.md)已修复，等用户确认。** 在 `D:/果铃工作台` 的 `main` 接手。尚未启动[第二阶段](HARNESS_BATCH3.md#stage-2)。保留现有普通入口和“只改文字”，显式局改与短回执限隔离对照。缓存试验中两笔中断的末次请求结果未知，勿重放。
 
 ### 历史起点
 
