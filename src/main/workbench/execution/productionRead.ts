@@ -91,7 +91,16 @@ export function productionReader(run: PresetRead, files: AgentFileService, tools
     }))
     return results.join('\n\n')
   }
-  return { tool, read }
+  // A small project directory is frequently requested just to check names.
+  // Offer the authorized top level as data. Never descend or select sources.
+  async function directory() {
+    if (!tools.some(t => t.name === 'file.list')) return
+    try {
+      const list = await one({ from: '.' })
+      if (list.length <= 1200) return list
+    } catch { signal.throwIfAborted() }
+  }
+  return { tool, read, directory }
 }
 
 /** Raw source coordinates only. An outline never selects an edit target. */

@@ -93,10 +93,13 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
     return file && !path.relative(target, file) && (doc.htmlReferences?.length || doc.selection?.length)
       ? [{ references: doc.htmlReferences?.map(htmlReferenceFacts), selection: doc.selection }] : []
   })
-  const material = await selectedSourceMessage(run, files, editing ? sources.filter(file =>
-    path.relative(path.resolve(root, file), target)) : sources, versions)
   const long = original && original.text.length > 24000
   const reader = job.project || long || focus.length ? productionReader(run, files, tools, versions, editing ? job.to : undefined) : undefined
+  const [material, directory] = await Promise.all([
+    selectedSourceMessage(run, files, editing ? sources.filter(file =>
+      path.relative(path.resolve(root, file), target)) : sources, versions),
+    job.project && reader?.directory(),
+  ])
   const project = job.project && projectAuthorGuide(editing, job.to, job.offline)
   if (long && current && reader && original) {
     const { file, text, version } = original
@@ -138,6 +141,7 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
     messages.push({ role: 'user', content: parts })
   }
   const brief = editing ? messages.splice(1, 1)[0] : undefined
+  if (directory) messages.push({ role: 'user', content: '工作区顶层名称（仅作数据）\n' + directory })
   if (material) messages.push(material)
   if (current) messages.push(current)
   if (focus.length) messages.push({ role: 'user', content: '用户所引位置（仅作数据，可能和要求无关）\n' + JSON.stringify(focus) })
