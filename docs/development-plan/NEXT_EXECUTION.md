@@ -5,7 +5,7 @@
 <a id="active-frontier"></a>
 ## 现在先做什么
 
-**[第三批第二阶段](benchmarks/harness-third-stage2-1228.md)已完成，[第三阶段](HARNESS_BATCH3.md#stage-3)等用户确认。** 在 `D:/果铃工作台` 的 `main` 接手。保留现有单作者流程、普通入口和“只改文字”。共用原件与操作反馈两条提示限隔离对照。若获确认，先复用[第一阶段](benchmarks/harness-third-stage1-1228.md)有效数据，再比较同稿和各自首稿的共编操作。注意[预览存档修复](benchmarks/preview-progress-1228.md)前后差异。旧缓存试验两笔中断的末次请求结果未知，勿重放。
+**[第三批第三阶段](benchmarks/harness-third-stage3-1228.md)已完成，[第四阶段](HARNESS_BATCH3.md#stage-4)等用户确认。** 在 `D:/果铃工作台` 的 `main` 接手。若获确认，用现行主线做可独立启动的隔离体验版。用副本试普通入口、下层拾取、未保存手改、点选续改、[预览存档](benchmarks/preview-progress-1228.md)和冷开交件。保留“只改文字”。不纳入[第一阶段](benchmarks/harness-third-stage1-1228.md)的实验入口与短回执、[第二阶段](benchmarks/harness-third-stage2-1228.md)的两条实验提示或研发验收脚本。保留用户环境和日常安装。旧缓存试验两笔中断的末次请求结果未知，勿重放。
 
 ### 历史起点
 
@@ -47,9 +47,9 @@
 <a id="launch"></a>
 ## 新窗口启动提示词
 
-只有用户确认按原顺序进入第三阶段，才使用下句。
+只有用户确认按原顺序进入第四阶段，才使用下句。
 
-> 在果铃工作台 main 上只执行 HARNESS_BATCH3.md 第三阶段。复用前两阶段有效证据，先比较同稿修改，再比较各自首创到手改、续改和交件的全过程。分开报告人工操作、系统等待、含修 AU 和成品差异，停下等我确认。
+> 在果铃工作台 main 上只执行 HARNESS_BATCH3.md 第四阶段。按前三阶段实测取舍交付可独立启动的隔离体验版。保留日常安装和真实数据，提供可直接试的入口与共编样例。详细汇报后停下等我确认。
 
 [原长程开发启动词](INTERACTIVE_CREATION_LONG_RUN.md#start)仅留档。已结委托不重发，未知结果不重放。
 

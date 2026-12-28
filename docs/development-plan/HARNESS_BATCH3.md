@@ -1,6 +1,6 @@
 # 果铃 Harness 第三批 · 五阶段实施与验收方案
 
-2026-12-28 · [第一阶段](benchmarks/harness-third-stage1-1228.md) · [第二阶段实测与裁决](benchmarks/harness-third-stage2-1228.md)已完成，第三阶段待确认 · 后续开发在 `main` · [收口与基线交接](benchmarks/harness-closeout-1228.md)
+2026-12-28 · [第一阶段](benchmarks/harness-third-stage1-1228.md) · [第二阶段](benchmarks/harness-third-stage2-1228.md) · [第三阶段实测与裁决](benchmarks/harness-third-stage3-1228.md)已完成，第四阶段待确认 · 后续开发在 `main` · [收口与基线交接](benchmarks/harness-closeout-1228.md)
 
 [开发约束](../../DEVELOPMENT.md) · [预编排重构方案](HARNESS_REFACTOR.md) · [第二批报告](benchmarks/harness-second-1228.md) · [分段账](file:///D:/Guoling-Acceptance/harness-second-1228/metrics/stages.md) · [积分、缓存和实物](file:///D:/Guoling-Acceptance/harness-second-1228/metrics/积分与缓存复盘.md)
 
@@ -204,4 +204,4 @@ F 比 G 节省 20,604.90 AU。未缓存输入少花 17,447 AU，缓存输入多�
 
 ## 交接现场
 
-旧[松林三组首创](file:///D:/Guoling-Acceptance/harness-dag-1228/runs/post/initial-ABC-0/launch.json)已由操作者中止，未得完整可比交件。保留已发记录和可核用量，不重放原批次。港口尚未实发。[第二阶段](benchmarks/harness-third-stage2-1228.md)使用独立的新对照，松林与货站均已交回验收，保留现行默认流程。第三阶段待用户确认。获确认后先核同稿修改时点与[预览存档](benchmarks/preview-progress-1228.md)，再比各自首稿共编路径。
+旧[松林三组首创](file:///D:/Guoling-Acceptance/harness-dag-1228/runs/post/initial-ABC-0/launch.json)已由操作者中止，未得完整可比交件。保留已发记录和可核用量，不重放原批次。港口尚未实发。[第二阶段](benchmarks/harness-third-stage2-1228.md)使用独立的新对照，松林与货站均已交回验收。[第三阶段](benchmarks/harness-third-stage3-1228.md)已核同稿及各自首稿的连续共编，保留主线默认流程和[预览存档修复](benchmarks/preview-progress-1228.md)。第四阶段待用户确认。获确认后只在独立目录和隔离配置中提供体验入口，不覆盖日常安装。
