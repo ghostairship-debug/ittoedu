@@ -10,7 +10,7 @@ import { creationWorkspace } from '../fixtures/ordinaryCreation'
 
 const load = (...names: string[]) => ({ name: 'tools.load', input: { names } })
 const loadWorkflow = load('workflow')
-const authoring = ['write', 'read', 'run', 'tools.load']
+const authoring = ['produce', 'write', 'read', 'tools.load']
 const preview: NonNullable<Parameters<typeof creationWorkspace>[3]> = {
   execute: async (_, { documentId, epoch, revision }) => ({
     source: 'isolated-html-preview', identity: { documentId, epoch, revision }, detail: 'state',

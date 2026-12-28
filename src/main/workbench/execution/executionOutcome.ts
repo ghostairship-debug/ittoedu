@@ -748,13 +748,33 @@ function directHtmlReplacement(record: SettledExecutionRun, tool: SettledExecuti
   if (replaced) return exported
 }
 
+// Before the author returns we have the admitted produce action. After
+// dispatch it has become a native write or patch, with the same call ID.
+// Count only a rejected delivery, never a superseded or unknown operation.
+function rejectedProductionPath(record: ExecutionRunRecord, tool: ExecutionToolRecord) {
+  if (tool.origin || tool.notInvokedReason || tool.result?.kind !== 'error' || unknownToolOutcome(tool)) return
+  const { name, input } = tool.call
+  if (!jobArtifactRecord(input)) return
+  if (name === 'produce' && tool.result.code === 'production-incomplete' && typeof input.to === 'string') return input.to
+  if ((name !== 'file.write' && name !== 'file.patch') || typeof input.path !== 'string') return
+  const index = record.requests.find(r => r.requestId === tool.requestId)?.assistantMessageIndex
+  const actions = index === undefined ? undefined : record.messages[index]?.tool_calls
+  if (Array.isArray(actions) && actions.some(action => jobArtifactRecord(action) && action.id === tool.providerCallId
+    && jobArtifactRecord(action.function) && action.function.name === 'produce')) return input.path
+}
+
 // A previous successful sibling (e.g. a stylesheet) says nothing about a
 // specific output refused because its reference changed during generation.
 function pendingSourceWrites(record: ExecutionRunRecord): ExecutionCompletionIssue[] {
   const pending = new Map<string, ExecutionCompletionIssue>()
   const mixed = new Set(record.tools.filter(tool => tool.revisionDelivery?.members).map(tool => tool.requestId))
   for (const tool of record.tools) {
-    if (tool.result?.kind === 'error' && tool.result.code === 'pinned-source-changed') {
+    const rejected = rejectedProductionPath(record, tool)
+    if (rejected && tool.result?.kind === 'error') {
+      pending.set(deliveryPath(record, rejected), { name: tool.call.name, status: 'unsaved',
+        code: 'source-write-pending', callId: tool.callId, requestId: tool.requestId,
+        message: rejected + ' 本次交付未完成。' + tool.result.message })
+    } else if (tool.result?.kind === 'error' && tool.result.code === 'pinned-source-changed') {
       const file = (tool.call.input as { path?: string }).path
       if (file) pending.set(deliveryPath(record, file), { name: 'file.write', status: 'unsaved',
         code: 'source-write-pending', callId: tool.callId, requestId: tool.requestId,

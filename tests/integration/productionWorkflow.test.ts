@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { randomUUID } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
@@ -35,4 +36,71 @@ it.each(['create', 'edit', 'repair'])('hands %s to one author, then returns just
   expect(returned).toContain('已保存')
   expect(returned).not.toContain('WORKER_ONLY')
   expect(await readFile(join(workspaceRoot, 'index.html'), 'utf8')).toBe(action === 'create' ? html : html.replace('3', '4'))
+})
+
+it('merges a disjoint edit made during production and leaves the new human draft unsaved', async () => {
+  const f = await creationWorkspace(async turn => {
+    if (turn === 1) return { name: 'produce', input: { action: 'edit', to: 'index.html' } }
+    if (turn !== 2) return '已修改，保留在未存稿。'
+    await f.host.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+      mutation: { type: 'command', command: { type: 'markdown.replace', source: hand } } })
+    return JSON.stringify([{ old: 'WORKER_ONLY 3', text: 'WORKER_ONLY 4' }])
+  }, undefined, true, preview, true)
+  const file = join(f.workspaceRoot, 'index.html'), hand = html.replace('已手改', '又改过')
+  await writeFile(file, html)
+  const { documentId, epoch, revision } = await f.host.open(file)
+  const end = await f.send('把 3 改为 4。')
+  expect(await f.host.internalAPI.read(documentId)).toMatchObject({ dirty: true, model: { source: hand.replace('3', '4') } })
+  expect(await readFile(file, 'utf8')).toBe(html)
+  expect(end.tools.some(t => t.call.name === 'file.save')).toBe(false)
+  expect(JSON.stringify(f.requests[2].messages)).toContain('合入了新的手改')
+})
+
+it('keeps a requested handoff lookup separate from the earlier folder search', async () => {
+  const f = await creationWorkspace(n => n === 1 ? { name: 'read', input: { from: '.' } }
+    : n === 2 ? { name: 'produce', input: { action: 'create', to: 'index.html', sources: ['notes.txt'] } }
+    : n === 3 ? html : n === 4 ? { name: 'read', input: { from: 'index.html', find: ['WORKER_ONLY'] } } : '说明在页面正文。',
+    undefined, true, preview)
+  await writeFile(join(f.workspaceRoot, 'notes.txt'), 'CURRENT_SOURCE')
+  await writeFile(join(f.workspaceRoot, 'old.notes.txt'), 'UNRELATED_ARCHIVE')
+  const end = await f.send('用目录内本届说明做网页，告诉我在哪改文字。')
+  expect(end.status).toBe('completed')
+  expect(JSON.stringify(f.requests[1].messages)).toContain('old.notes.txt')
+  expect(JSON.stringify(f.requests[2].messages)).not.toContain('old.notes.txt')
+  const last = JSON.stringify(f.requests[4].messages)
+  expect(last).not.toContain('old.notes.txt')
+  expect(last).toContain('工作流回执')
+  expect(last).toContain('WORKER_ONLY')
+})
+
+it('passes a fixed inline attachment and a prior choice once, without the discussion', async () => {
+  const f = await creationWorkspace(n => n === 1 ? { name: 'produce', input: {
+    action: 'create', to: 'index.html', issue: '用已选北极星，消息八字',
+  } } : n === 2 ? html : '完成。', undefined, true, preview)
+  const attachment = await f.materials.receiveBytes({ name: '细则.txt', source: { kind: 'file' }, bytes: Buffer.from('当晚开放四场') })
+  const end = await f.send('用刚才定的方案做一个网页。', [], [], [
+    { attachmentId: attachment.id, representationId: 'original-text', delivery: 'inline', role: 'reference' },
+  ], [{ message: { role: 'user', content: '讨论过日出和北极星，选北极星八字。' }, provenance: { kind: 'history', id: 'turn' } }])
+  expect(end.status).toBe('completed')
+  expect(f.requests).toHaveLength(3)
+  const worker = JSON.stringify(f.requests[1].messages)
+  expect(worker.split('当晚开放四场')).toHaveLength(2)
+  expect(worker).toContain('已选北极星')
+  expect(worker).not.toContain('日出')
+})
+
+it.each(['create', 'edit'])('keeps the optional %s explanation in the receipt, outside the work', async action => {
+  const f = await creationWorkspace(n => n === 1 ? { name: 'produce', input: { action, to: 'index.html' } }
+    : n === 2 ? '<delivery-note>在 CATALOG 修改标题。</delivery-note>\r\n' + (action === 'create' ? html
+      : JSON.stringify([{ old: 'WORKER_ONLY 3', text: 'WORKER_ONLY 4' }])) : '在 CATALOG 修改标题。', undefined, true, preview)
+  const file = join(f.workspaceRoot, 'index.html')
+  if (action === 'edit') await writeFile(file, html)
+  const run = await f.send('完成网页，告诉我改哪里。')
+  expect(run.status).toBe('completed')
+  expect(await readFile(file, 'utf8')).toBe(action === 'create' ? html : html.replace('3','4'))
+  expect(f.requests).toHaveLength(3)
+  const receipt = JSON.stringify(f.requests[2].messages)
+  expect(receipt).toContain('在 CATALOG 修改标题。')
+  expect(receipt).not.toContain('WORKER_ONLY')
+  expect(receipt).toContain('加载状态 complete')
 })

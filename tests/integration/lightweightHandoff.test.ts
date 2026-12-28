@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
+import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
+import { resolveSaveDestination, workbenchExportWriter } from '../../src/main/workbench/workbenchDeliveryAdapters'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
 import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
@@ -50,11 +53,11 @@ it.each([true, false])('only an explicit original submission binds a new non-HTM
   expect(await readFile(join(workspaceRoot, path), 'utf8')).toBe(source)
 })
 
-type Wire = { input: unknown[]; tools?: { name: string; parameters: { properties: Record<string, unknown> } }[]; prompt_cache_key?: string }
+type Wire = { model: string; input: unknown[]; tools?: { name: string; parameters: { properties: Record<string, unknown> } }[]; prompt_cache_key?: string }
 
 // Capture exactly what the Responses adapter would send. No provider usage
 // or cache hits are simulated. The workspace, edit and original write paths are real.
-async function desktop(answer: (index: number) => string | { name: string; input: object }) {
+async function desktop(answer: (index: number) => string | { name: string; input: object }, enableSave = false) {
   const root = await mkdtemp(join(tmpdir(), 'light-handoff-'))
   const documents = new DocumentHostService(join(root, 'docs'))
   const settings = new ExecutionSettingsStore({ directory: join(root, 'settings'), encryption: {
@@ -84,14 +87,24 @@ async function desktop(answer: (index: number) => string | { name: string; input
     await service.shutdown()
     await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
   })
-  documents.tools.configureHostServices({ htmlActions: {
+  const { workspace } = await service.operate({ type: 'workspace', root: null }) as ExecutionWorkspace
+  const deliveries = enableSave ? new DocumentDeliveryService({
+    documents: { read: documents.internalAPI.read, saveWithFact: documents.saveWithFact.bind(documents),
+      lookupSave: documents.lookupSave.bind(documents),
+      withFileLease: (id, work) => documents.registry.get(id).withFileLease(lease => work(() => lease.read())) },
+    operations: new DocumentDeliveryOperationStore(join(root, 'delivery')), authorize: async () => {},
+    workspaceRoot: () => workspace.rootPath,
+    resolveSaveDestination: ({ runId, snapshot, requested }) => resolveSaveDestination(runId, snapshot, requested,
+      () => ({ permission: 'workspace', workspaceRoot: workspace.rootPath })),
+    resolveExportDestination: async () => null, writer: workbenchExportWriter,
+  }) : undefined
+  documents.tools.configureHostServices({ deliveries, htmlActions: {
     execute: async (_, { documentId, epoch, revision }) => ({
       source: 'isolated-html-preview', identity: { documentId, epoch, revision }, detail: 'state',
       readyState: 'complete', viewport: { width: 1280, height: 800 }, errors: [], elements: [],
     }),
     readResource: async () => { throw Error('No frame requested') },
   } })
-  const { workspace } = await service.operate({ type: 'workspace', root: null }) as ExecutionWorkspace
   const { workspaceId, conversationId } = await service.operate({ type: 'create-conversation', workspaceId: workspace.workspaceId }) as ConversationRecord
   const send = async (text: string, extra: Partial<ExecutionSendInput>) => {
     const current = await service.operate({ type: 'conversation', workspaceId, conversationId }) as ConversationRecord
@@ -119,7 +132,7 @@ it.each(['original', 'inline'])('hands the saved page and human edit to the next
     references: [{ pinned: true, path: 'brief.txt', scope: 'file' }] } })
   expect(packets).toHaveLength(firstEdit)
   const menu = packets[0].tools!
-  expect(menu.map(tool => tool.name)).toEqual(expect.arrayContaining(['write', 'read', 'run'].map(modelToolWireName)))
+  expect(menu.map(tool => tool.name)).toEqual(expect.arrayContaining(['produce', 'write', 'read', 'tools.load'].map(modelToolWireName)))
   expect(first.tools.filter(tool => !tool.origin).map(tool => tool.call.name)).toEqual([mode === 'inline' ? 'file.write' : 'html.create'])
   const write = menu.find(tool => tool.name === modelToolWireName('write'))!.parameters.properties
   expect(write).toMatchObject({ to: { type: 'string' }, body: expect.any(Object), finish: { type: 'boolean' }, note: { type: 'string' } })
@@ -134,7 +147,8 @@ it.each(['original', 'inline'])('hands the saved page and human edit to the next
   await documents.internalAPI.dispatch({ actor: 'human', documentId, epoch, baseRevision: revision,
     operationId: randomUUID(), mutation: { type: 'command', command: { type: 'markdown.replace', source: hand } } })
   const input = () => ({ documents: [{ documentId, epoch, revision: session.read().revision, writable: [{ kind: 'document' as const }] }] })
-  await send('增加一个名额。', input())
+  await send('增加一个名额。仅改当前稿，暂不保存。', input())
+  expect(packets[firstEdit].tools?.map(t => t.name)).toContain(modelToolWireName('file.patch'))
   await send('确认现有名额，不改。', input())
   const evidence = packets.map((packet, index) => {
     const prior = packets[index - 1]
@@ -165,6 +179,64 @@ it.each(['original', 'inline'])('hands the saved page and human edit to the next
   expect(evidence[firstEdit + 1]).toMatchObject({ keyMatch: true, inputPrefix: true })
   expect(evidence[firstEdit + 2]).toMatchObject({ keyMatch: true, inputPrefix: true })
   if (mode === 'original') expect(JSON.stringify(first.messages)).not.toContain('intact artwork')
+})
+
+it('delegates creation then edits the unsaved current page in the same desktop conversation', async () => {
+  const path = 'meeting.html', brief = '南厅四十七席，留出校订署名。'
+  const source = '<!doctype html><title>原署名</title><p>南厅 47 席</p><script>\n'
+    + '/* author-only artwork */\n'.repeat(1400) + 'function greet(){return "hello"}</script>'
+  const hand = source.replace('原署名', '保留手改署名')
+  const patch = { old: '南厅 47 席', text: '南厅 48 席' }
+  const replies = [
+    { name: 'produce', input: { action: 'create', to: path } }, source, '已保存原件。',
+    { name: 'produce', input: { action: 'edit', to: path } }, JSON.stringify([patch]), '已更新名额并保存。',
+  ]
+  const { workspace, documents, send, packets, raw } = await desktop(i => replies[i] ?? '收到。', true)
+  await writeFile(join(workspace.rootPath, 'brief.txt'), brief)
+  const filename = join(workspace.rootPath, path)
+  const first = await send('按附件新建独立网页 meeting.html。', { fileContext: { openFiles: [],
+    references: [{ pinned: true, path: 'brief.txt', scope: 'file' }] } })
+  expect(packets).toHaveLength(3)
+  expect(raw[1]).toContain(brief)
+  expect(await readFile(filename, 'utf8')).toBe(source)
+  const session = documents.registry.findOpenFile(filename)!
+  const { documentId, epoch, revision } = session.read()
+  await documents.internalAPI.dispatch({ actor: 'human', documentId, epoch, baseRevision: revision,
+    operationId: randomUUID(), mutation: { type: 'command', command: { type: 'markdown.replace', source: hand } } })
+  expect(session.read()).toMatchObject({ dirty: true })
+  expect(await readFile(filename, 'utf8')).toBe(source)
+  const second = await send('南厅增加一个名额，保留刚改的署名，保存 meeting.html。', {
+    documents: [{ documentId, epoch, revision: session.read().revision, writable: [{ kind: 'document' }] }],
+    fileContext: { references: [], openFiles: [{ documentId, path: filename, active: true, format: 'html' }] },
+  })
+  const names = (i: number) => packets[i].tools?.map(t => t.name) ?? []
+  expect(packets, JSON.stringify(second.tools.map(t => t.result?.kind === 'error' ? t.result.message : t.call.name))).toHaveLength(6)
+  expect(new Set(packets.map(p => p.model))).toEqual(new Set(['gpt-6.3-astra']))
+  for (const i of [0, 3]) {
+    expect(names(i)).toEqual(expect.arrayContaining(['produce', 'read', 'write', 'tools.load'].map(modelToolWireName)))
+    expect(names(i)).not.toContain(modelToolWireName('run'))
+    expect(packets[i].tools!.find(t => t.name === modelToolWireName('produce'))!.parameters.properties).toMatchObject({
+      action: { enum: ['create', 'edit', 'repair'] }, to: { type: 'string' },
+    })
+    expect(names(i + 1)).toHaveLength(0)
+    expect(names(i + 2)).toContain(modelToolWireName('produce'))
+    expect(names(i + 2)).not.toContain(modelToolWireName('write'))
+    expect(raw[i + 2]).toContain('工作流回执')
+    expect(raw[i + 2]).toContain('已保存')
+    expect(raw[i + 2]).toContain(path)
+    expect(raw[i + 2]).not.toMatch(/author-only artwork|保留手改署名|南厅 4[78] 席|原署名/)
+  }
+  expect(raw[3]).not.toContain('author-only artwork')
+  expect(raw[4]).toContain('保留手改署名')
+  expect(raw[4]).toContain(patch.old)
+  expect(raw[4]).not.toContain('原署名')
+  expect(raw[4].split('author-only artwork')).toHaveLength(1401)
+  expect(first.tools.filter(t => !t.origin).map(t => t.call.name)).toEqual(['file.write'])
+  expect(second.tools.filter(t => !t.origin).map(t => t.call.name)).toEqual(['file.patch'])
+  expect(second.tools.filter(t => t.call.name === 'file.save')).toHaveLength(1)
+  const updated = hand.replace(patch.old, patch.text)
+  expect(session.read()).toMatchObject({ dirty: false, model: { source: updated } })
+  expect(await readFile(filename, 'utf8')).toBe(updated)
 })
 
 it.each(['new', 'mixed', 'specified'])('keeps two live pins and a stable author environment through assembly (%s)', async mode => {

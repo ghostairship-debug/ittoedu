@@ -264,12 +264,16 @@ export async function prepareOrdinaryEntry(context: Entry) {
     entryMenu.splice(entryMenu.length - 1, 0, ...direct.filter(t => !entryMenu!.some(item => item.name === t.name)),
       ...canExplore ? [explorationTool] : [])
   }
-  // Only grants for ordinary, whole text sources can be delegated. Keep
-  // selections, explicit domain entries and in-flight runs on their own contracts.
+  // Revising a page with linked originals or other editable grants needs
+  // the existing multi-target delivery service. Multiple source pins alone
+  // do not prevent delegating a new work or revising a single target.
+  const target = context.revisionTarget
+  const singlePage = target?.html && !context.submittedPage?.files?.length
+    && !input.documents.some(doc => doc.documentId !== target.documentId && doc.writable.length)
   const production = context.canPlan && !context.continuation && !board && !entry && !context.tableSource
-    && !context.editingProgram && !input.skills?.length && !input.fileContext?.officeCard
-    && !attachments.length && !input.materials && !input.documents.some(d => d.selection?.length || d.htmlReferences?.length || d.glxSelection || d.glxReferences?.length)
-    && (compactAuthor || context.revisionTarget?.html || newWorkspace)
+    && !context.editingProgram && !pageAssetReceipts?.length && !input.skills?.length && !input.fileContext?.officeCard
+    && inlineSourceAttachments(attachments) && !input.materials && !input.documents.some(d => d.selection?.length || d.htmlReferences?.length || d.glxSelection || d.glxReferences?.length)
+    && (compactAuthor || singlePage || newWorkspace)
     && services.creationCoordination !== false && services.files?.readCurrentMaterial && has('file.read') && has('file.write')
   const guidance = automatic[0]
   if (production) {

@@ -31,7 +31,7 @@ export default function App() { return <Greeting guest={guest}/> }`,
 }
 const source = `import type { GreetingProps } from './schema'
 export function Greeting({ guest }: GreetingProps) { return <p className="welcome">欢迎，{guest}</p> }`
-const create = { name: 'file.write', input: { mode: 'create', path: 'Greeting.tsx', content: source } }
+const create = { name: 'produce', input: { action: 'create', to: 'Greeting.tsx' } }
 const instruction = '补上页面里缺的欢迎组件，原样显示来宾姓名。'
 const manual = 'export const Greeting = () => <p>我自己写的欢迎语</p>'
 const changed = 'export const guest = "新来宾"\nexport const previous = "青禾"'
@@ -119,14 +119,16 @@ async function chat(text: string, replies: (string | { name: string; input: obje
   return { run, requests, visible: visible.join(''), workspaceRoot, target, host }
 }
 
-it.each([undefined, 'tabs'] as const)('includes selected live sources on the first ordinary tool request (%s)', async change => {
-  const { run, requests, visible, target, workspaceRoot } = await chat(instruction, [create, '已保存。'], change)
+it.each([undefined, 'tabs'] as const)('hands multiple pinned originals to the single-file author (%s)', async change => {
+  const { run, requests, visible, target, workspaceRoot } = await chat(instruction, [create, source, '已保存。'], change)
   expect(run.status, JSON.stringify(run.failure ?? run.remainingGoal)).toBe('completed')
-  const first = requests[0]
-  expect(first.tools?.map(tool => tool.name)).toContain('file.write')
-  const context = JSON.stringify(first.messages)
-  expect(context).toContain('GreetingProps')
-  expect(context).toContain(change === 'tabs' ? '青禾的新名字' : '青禾')
+  expect(requests[0].tools?.map(tool => tool.name)).toContain('produce')
+  expect(requests[1].tools ?? []).toHaveLength(0)
+  for (const request of requests.slice(0, 2)) {
+    const context = JSON.stringify(request.messages)
+    expect(context).toContain('GreetingProps')
+    expect(context).toContain(change === 'tabs' ? '青禾的新名字' : '青禾')
+  }
   expect(run.tools).toMatchObject([{ call: { name: 'file.write', input: { mode: 'create' } },
     result: { kind: 'read', data: { saved: true } } }])
   expect(visible).not.toContain('export function Greeting')
@@ -150,7 +152,7 @@ it('sends multiple pinned text and data files once in the first request, retaini
   const { requests, run, workspaceRoot } = await chat('结合我固定的资料说明观测条件。', ['收到。'], 'texts')
   expect(requests).toHaveLength(1)
   expect(run.tools).toEqual([])
-  expect(requests[0].tools?.some(tool => tool.name === 'file.read')).toBe(true)
+  expect(requests[0].tools?.find(tool => tool.name === 'read')?.inputSchema.properties).toHaveProperty('from')
   const first = requests[0].messages.map(message => message.content).join('\n')
   for (const text of ['低潮时可涉水', materials['标题.txt'], materials['潮位.csv'], materials['风向.tsv'], materials['标注.json']])
     expect(first.split(text), text).toHaveLength(2)
@@ -163,7 +165,9 @@ it('sends multiple pinned text and data files once in the first request, retaini
 })
 
 it('reports another hand edit to a fully prefetched source once, without requiring file.read', async () => {
-  const { requests, workspaceRoot } = await chat(instruction, [create, { name: 'file.list', input: {} }, '完成。'], 'editedTabs')
+  const { requests, workspaceRoot } = await chat(instruction, [
+    { name: 'write', input: { to: 'Greeting.tsx', body: source } }, { name: 'read', input: { from: '.' } }, '完成。',
+  ], 'editedTabs')
   expect(requests).toHaveLength(3)
   expect(JSON.stringify(requests[0].messages)).toContain('青禾的新名字')
   expect(JSON.stringify(requests[0].messages)).not.toContain('新来宾')
@@ -256,22 +260,23 @@ it('does not interpret a former component header in a chat response as a command
 })
 
 it('does not overwrite a component created during the request', async () => {
-  const { run, target, workspaceRoot } = await chat(instruction, [create], 'late')
+  const { run, target, workspaceRoot } = await chat(instruction, [create, source], 'late')
   expect(await readFile(target, 'utf8')).toBe(manual)
   expect(run.tools[0].result).toMatchObject({ kind: 'read', data: { saved: false } })
   expect(await readdir(workspaceRoot)).toHaveLength(Object.keys(files).length + 1)
 })
 
 it.each([undefined, 'changed'] as const)('keeps file.patch bound to the displayed disk source (%s)', async change => {
-  const patch = { name: 'file.patch', input: { path: 'data.ts', oldText: '"青禾"', newText: '"小禾"' } }
+  const patch = { name: 'write', input: { to: 'data.ts', body: [{ old: '"青禾"', text: '"小禾"' }] } }
   const { workspaceRoot } = await chat('把来宾青禾改为小禾。', [patch], change)
   expect(await readFile(join(workspaceRoot, 'data.ts'), 'utf8')).toBe(change ? changed : files['data.ts'].replace('青禾', '小禾'))
 })
 
 it.each([false, true])('distinguishes a sample from a whole-file read before replacement (read=%s)', async full => {
-  const read = { name: 'file.read', input: { path: 'data.ts' } }
+  const load = { name: 'tools.load', input: { names: ['file.write'] } }
+  const read = { name: 'read', input: { from: 'data.ts' } }
   const replace = { name: 'file.write', input: { path: 'data.ts', mode: 'replace', content: rows.replace('visitor-71', '新来宾') } }
-  const { requests, workspaceRoot } = await chat('更新来宾名单。', full ? [read, replace] : [replace], 'sampled')
+  const { requests, workspaceRoot } = await chat('更新来宾名单。', full ? [load, read, replace] : [load, replace], 'sampled')
   expect(JSON.stringify(requests[0].messages)).toContain('以下是抽样')
   expect(await readFile(join(workspaceRoot, 'data.ts'), 'utf8')).toBe(full ? replace.input.content : rows)
 })

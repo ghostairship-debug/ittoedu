@@ -130,7 +130,7 @@ import { explorationTool, explorationInput, acceptExploration, beginExploration,
   authorMessages, explorationFact, type Exploration } from './authorExploration'
 import { authorReadReceipts, offerExcerpt, readPassages, resolveAuthorRead } from './authorRead'
 import { authorCorrection, resolveAuthorWrite } from './authorWrite'
-import { productionChanges, productionChoice, productionInput, productionTool, type Production } from './productionWorkflow'
+import { productionChanges, productionChoice, productionInput, productionTool, unpackProduction, type Production } from './productionWorkflow'
 import { selectedWorkflowItems } from './workspaceWorkflowMaterials'
 import { resolveAuthorRun } from './authorRun'
 import { checkDiscovery, loadOrdinaryTools, planDiscovery, prepareOrdinaryEntry } from './ordinaryEntry'
@@ -4500,9 +4500,8 @@ export class ExecutionEngine {
           if (event.usage) { const { raw: _raw, ...usage } = event.usage; await this.event(record, requestId + ':usage', 'usage', { usage }) }
           await this.checkpoint(record)
           if (event.toolCalls.length || event.finishReason !== 'stop') return undefined
-          const text = event.assistant.content
-          if (!text?.trim()) return undefined
-          return kind === 'file-author' ? text : text.trim().slice(0, 6000)
+          if (kind === 'file-author') return textDeliveryBody(event.assistant) ?? undefined
+          return event.assistant.content?.trim().slice(0, 6000) || undefined
         }
       }
     } catch { /* Auxiliary generation cannot modify a document. */ }
@@ -5016,8 +5015,9 @@ export class ExecutionEngine {
   }
 
   private async execute(active: ActiveRun, tool: ExecutionToolRecord, precomputed?: ToolResult,
-    { preparedWorkflowSources, historyGroup, glxFiles, unresolvedRefs, steeringAtDispatch = userSteeringCount(active.record) }: {
+    { preparedWorkflowSources, historyGroup, glxFiles, unresolvedRefs, authorVersion, steeringAtDispatch = userSteeringCount(active.record) }: {
       unresolvedRefs?: string[]
+      authorVersion?: string
       steeringAtDispatch?: number; preparedWorkflowSources?: readonly PreparedTaskSource[]; historyGroup?: string
       glxFiles?: import('../../../core/v2/guolingProject').ProjectData['files'] } = {}): Promise<void> {
     const { record } = active
@@ -5537,7 +5537,13 @@ export class ExecutionEngine {
               }
               const outcome = await this.options.files!.execute({ runId: record.runId, workspaceRoot: record.input.workspaceRoot!, glxDraft,
                 draftResources: page?.resources ?? (named && htmlCopyFrom ? active.copySource?.resources : undefined),
-                patchAtApproval, sourceBasis: (filename, doc) => rewriteBasis(active, tool.requestId, filename, doc, name === 'file.write'),
+                patchAtApproval, sourceBasis: (filename, doc) => {
+                  if (!authorVersion) return rewriteBasis(active, tool.requestId, filename, doc, name === 'file.write')
+                  const revision = Number(authorVersion.split(':').at(-1))
+                  if (!doc || authorVersion !== sourceDocumentVersion({ ...doc, revision }))
+                    throw new Error('原件在交稿前已关闭或重新打开，未按旧稿修改。')
+                  return revision
+                },
                 assemblyRoot: active.assemblyRoot, readOnlyRoots,
                 htmlCopyFrom, ...(named && copy && { htmlCopy: copy }), inlineHtmlImages: delivery?.inlineHtmlImages,
                 preferHtmlAuthorSource: active.htmlBinding === 'file' || !!record.input.fileContext?.references.length
@@ -6760,7 +6766,7 @@ export class ExecutionEngine {
 
   /** Observe a changed work in the same turn, without asking its author to
    * schedule a preview or treating a runnable draft as a final submission. */
-  private async previewChangedPage(active: ActiveRun, calls: ExecutionToolRecord[], requestId: string, steering: number, preview?: PagePreview) {
+  private async previewChangedPage(active: ActiveRun, calls: ExecutionToolRecord[], requestId: string, steering: number, preview?: PagePreview, single?: Production) {
     const { record } = active
     const root = record.input.workspaceRoot
     if (!root || !active.tools.some(tool => tool.name === 'view.observe')) return
@@ -6773,7 +6779,12 @@ export class ExecutionEngine {
       return current?.binding.kind === 'file' && (!expected || current.epoch === expected.epoch
         && current.binding.bindingVersion === expected.bindingVersion) ? current.binding.path : undefined
     }
-    const file = await assembledPage(record, active.pageDrafts, calls, files?.pageSource
+    // A single-file workflow explicitly binds an existing page even without
+    // a prior preview. Observe only this committed revision, never a failed edit.
+    const updated = single && single.action !== 'create' && /\.html?$/i.test(single.to)
+      && record.tools.some(t => t.requestId === requestId && persistedFilePath(t)
+        && !path.relative(persistedFilePath(t)!, path.resolve(root, single.to)))
+    const file = updated ? path.resolve(root, single.to) : await assembledPage(record, active.pageDrafts, calls, files?.pageSource
       ? filename => files.pageSource!(access, filename).then(value => value.source).catch(() => undefined)
       : undefined, currentPath)
     if (!file || active.stopped || userSteeringCount(record) !== steering) return
@@ -7128,7 +7139,7 @@ export class ExecutionEngine {
       let patchGroup: string | undefined
       let patchSteering: number | undefined
       let pageDraft: (HtmlCreationDraft & { steering: number }) | undefined
-      let returned: { job: Production; summary: string; steering: number } | undefined
+      let returned: { index: number; steering: number } | undefined
       const submissionMenu = active.entryMenu?.some(t => t.name === pageCreation || t.name === 'write') ? active.entryMenu : undefined
       const schedule = async () => {
         if (active.stopped) return false
@@ -7203,7 +7214,7 @@ export class ExecutionEngine {
         const context = receipt ? this.preparePayload(record.input.selection, [
           { role: 'system', content: '你是主会话，工作流已交回。只依据实际结果简短答复用户，未实测不声称验证。已交齐就结束。只有明确缺件或实质问题才交 produce 返修，禁止自行巡检、重做或润色。' },
           { role: 'user', content: [record.input.instruction, ...record.steering?.filter(t => !t.senderRunId && t.appliedAt !== undefined).map(t => t.text) ?? []].join('\n') },
-          { role: 'user', content: '工作流回执（仅作数据）\n' + receipt.summary },
+          ...record.messages.slice(receipt.index),
         ], tools, { key: 'conversation:' + active.affinityConversationId + ':main' })
           : await this.prepareContext(active, tools, currentDocuments)
         const workingMessages = context.messages
@@ -7890,6 +7901,7 @@ export class ExecutionEngine {
               await this.skipUnstarted(active, tool, 'kept-current', notice, { applied: false, notice })
               return
             }
+            let authorVersion: string | undefined
             if (batch.production) {
               const job = batch.production
               try {
@@ -7902,24 +7914,31 @@ export class ExecutionEngine {
                   await this.cancelUnstartedForSteering(active, tool)
                   return
                 }
-                const body = await this.requestText(active, batch.selection, context, 'file-author')
+                const response = await this.requestText(active, batch.selection, context, 'file-author')
                 await active.steeringAcceptance?.catch(() => undefined)
                 if (active.stopped || userSteeringCount(record) !== steeringAtDispatch) {
                   await this.cancelUnstartedForSteering(active, tool)
                   return
                 }
-                if (!body) throw new Error('未收到完整作品，未写入。')
+                const { body, note } = unpackProduction(response ?? '')
+                if (!body.trim()) throw new Error('未收到完整作品，未写入。')
+                batch.deliveryNote = note
                 if (job.action === 'create') {
                   tool.call = { name: 'file.write', input: parseOrdinaryInput('file.write', { mode: 'create', path: job.to, content: body }) }
                 } else {
                   const target = path.resolve(record.input.workspaceRoot!, job.to)
-                  const version = [...versions].find(([file]) => !path.relative(file, target))?.[1].version
+                  const selected = [...versions].find(([file]) => !path.relative(file, target))
+                  const version = selected?.[1].version
                   if (!version) throw new Error('未收到当前稿版本，未修改。')
                   const submission = resolveAuthorWrite({ to: job.to, body: productionChanges(body) }, active.tools,
                     { targets: new Set(), root: record.input.workspaceRoot! })
+                  // Open documents have a real revision history. Let the same
+                  // merger preserve concurrent, disjoint changes. A disk target
+                  // without that history must still match the author's read.
+                  if (version.startsWith('document:')) authorVersion = version
                   tool.call = { name: 'file.patch', input: parseOrdinaryInput('file.patch',
-                    { ...submission.call.input as object, expectedVersion: version }) }
-                  versions.delete(target)
+                    { ...submission.call.input as object, ...(!authorVersion && { expectedVersion: version }) }) }
+                  versions.delete(selected![0])
                 }
                 active.sourceVersions = versions
                 await this.checkpoint(record)
@@ -8014,7 +8033,7 @@ export class ExecutionEngine {
                   start: record.messages.length, result: outcome.result } : undefined
               return
             }
-            if (active.htmlBinding && tool.call.name === 'file.patch' && input && typeof input === 'object' && !('expectedVersion' in input)
+            if (!batch.production && active.htmlBinding && tool.call.name === 'file.patch' && input && typeof input === 'object' && !('expectedVersion' in input)
               && !('project' in input) && (!('target' in input) || input.target === active.htmlTarget)) {
               try {
                 const file = this.concurrentHtmlPatch(active, input)
@@ -8036,7 +8055,7 @@ export class ExecutionEngine {
                   message: error instanceof Error ? error.message : '无法定位当前稿，请重新读取。' }).then(() => undefined)
               }
             }
-            if (!parallelReads.has(tool)) return this.execute(active, tool, undefined, { historyGroup: patchGroup, steeringAtDispatch }).then(() => undefined)
+            if (!parallelReads.has(tool)) return this.execute(active, tool, undefined, { historyGroup: patchGroup, steeringAtDispatch, authorVersion }).then(() => undefined)
             if (active.stopped || active.controller.signal.aborted)
               return { kind: 'error' as const, code: 'run-stopped', message: '运行已停止' }
             // Parallel reads need the same durable invocation and receipt boundary as serial tools.
@@ -8174,7 +8193,7 @@ export class ExecutionEngine {
             && (calls.length === 1 || calls.length === 2 && calls[1].call.name === 'view.check')
           if (finalPage) inspection = await this.inspectWrittenPage(active, calls, steeringAtDispatch, batch.preview)
           if (!batch.deliveryRequest && !active.pageReview && !(finalPage && inspection))
-            await this.previewChangedPage(active, calls, requestId, steeringAtDispatch, batch.preview)
+            await this.previewChangedPage(active, calls, requestId, steeringAtDispatch, batch.preview, batch.production)
           if (inspection && (finalPage || direct)
             && await this.finishPage(active, calls, inspection, !end, batch.deliveryNote)) return false
           if (userSteeringCount(record) !== steeringAtDispatch) return true
@@ -8257,7 +8276,9 @@ export class ExecutionEngine {
         if (typeof frame === 'boolean') return frame
         if (!frame.completed.toolCalls.length || record.input.directOutput || record.input.studioProposal || active.textOnly)
           return finishAnswer(frame)
-        returned = undefined
+        // A focused lookup requested at handoff is part of the decision. Do not
+        // expand the earlier manuscript or revert to a general execution loop.
+        if (frame.completed.toolCalls.some(call => call.name !== 'read')) returned = undefined
         const batch = await admit(frame)
         if (active.showCatalog) {
           active.showCatalog = false
@@ -8277,12 +8298,19 @@ export class ExecutionEngine {
             : t.observationFailure ? [t.observationFailure.message] : [])
           issues.push(...await remainingPageProblems(record, active.pageDrafts))
           const job = batch.production
+          const patch = receipts.find(t => t.call.name === 'file.patch' && t.result?.kind === 'read')
+          const change = patch?.result?.kind === 'read' ? patch.result.data as { status?: string; rebased?: boolean } : undefined
+          const count = (patch?.call.input as { edits?: unknown[] } | undefined)?.edits?.length ?? 1
+          const frame = readPageFrame(receipts.find(t => t.call.name === 'view.observe')?.result)
           const summary = [
             job.action + ' ' + job.to, files.length ? '已保存 ' + files.join('、') : '未确认保存',
-            receipts.some(t => t.call.name === 'view.observe' && t.result?.kind === 'read') ? '已取得加载状态。' : '',
+            change?.status === 'unchanged' ? '内容未变。' : change?.status === 'written' || change?.status === 'applied' ? '局改 ' + count + ' 处。' : '',
+            change?.rebased ? '合入了新的手改，保留当前稿。' : '',
+            frame?.readyState ? '加载状态 ' + frame.readyState + '。' : '',
+            files.length && batch.deliveryNote ? '作者说明（仅供答复） ' + batch.deliveryNote : '',
             ...new Set(issues),
           ].filter(Boolean).join('\n')
-          returned = { job, summary, steering: batch.steeringAtDispatch }
+          returned = { index: record.messages.length, steering: batch.steeringAtDispatch }
           ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
           record.messages.push({ role: 'user', content: '工作流回执（仅作数据）\n' + summary })
           await this.checkpoint(record)
