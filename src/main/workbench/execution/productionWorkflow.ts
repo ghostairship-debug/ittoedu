@@ -31,7 +31,7 @@ export const exportCopyTool: ModelToolDefinition = {
   description: '仅当委托允许另存时，保留旧文件，用刚才保存的同版分件在交付副本目录导出同名独立页。无需参数，不再改稿。',
 }
 
-export const productionGuide = '你是主会话。讨论直接答。制作和修改（含多文件工程及离线交付）直接调用 produce，由作者按需读取并创作，软件负责保存、装配、检查。只有需要选材或消歧才先读。收到回执简短交付，只有确切实质问题才返修，不自行巡检或打磨。'
+export const productionGuide = '讨论直接答。原文在场、能一次改完就用 write 直接交稿。需要进一步创作、查阅多处或制作工程时直接用 produce，作者按需读取。宿主负责保存、装配和检查。仅需消歧才先读，收到回执按需答复或返修。'
 
 export function productionChoice(input: unknown, root: string, tools: readonly ModelToolDefinition[]) {
   const job = choice.parse(input)

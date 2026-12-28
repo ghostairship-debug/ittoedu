@@ -10,7 +10,7 @@ export async function sendLive(app: ElectronApplication, page: Page, dir: string
   const persist = () => writeFileSync(join(dir,'run.json'), JSON.stringify(result,null,2))
   const assistant = result.card ? page.getByRole('dialog', {name:/^AI 修改：/}).filter({visible:true}).last() : page.getByRole('region', {name:'创作助手',exact:true})
   const message = assistant.getByRole('textbox',{name:result.card?'AI 修改要求':'给果铃AI发消息',exact:true})
-  const send = assistant.getByRole('button',{name:result.directText?'只改文字':'发送',exact:true})
+  const send = assistant.getByRole('button',{name:'发送',exact:true})
   result.model = await page.evaluate(async planBase => {
     const settings = await window.desktopAPI.executionSettings!.read()
     const role = settings.profile.roles.conversation!, owner=settings.connections.find(i=>i.connection.id===role.connectionId)!

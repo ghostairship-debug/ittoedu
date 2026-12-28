@@ -69,7 +69,6 @@ interface ElementCardViewFields {
   refreshError: string
   draft: string
   restrictToSelection: boolean
-  canDirectText: boolean
   closing: boolean
   unconfirmed: boolean
   undo: ElementCardStep | null
@@ -111,8 +110,6 @@ export interface TextCardStart {
   contentOutput?: ExecutionSendInput['contentOutput']
   label: string
   content: string | null
-  /** A picked HTML element may also have one independently addressable text node. */
-  pickedText?: Omit<TextCardStart, 'pickedText'>
 }
 type OpenText = TextCardStart & { documentId: string; anchor: { left: number; top: number } }
 interface CardRecord {
@@ -127,7 +124,6 @@ interface CardRecord {
   anchor: { left: number; top: number } | null
   /** A text card: what its range held after the last request (undefined before the first check, null once lost). */
   content?: string | null
-  pickedText?: TextCardStart['pickedText']
   capture?: SelectionCapture
   contentOutput?: ExecutionSendInput['contentOutput']
   dismissed?: boolean
@@ -265,13 +261,6 @@ export class ElementCardController {
     if (this.canReceiveImage === supported) return
     this.canReceiveImage = supported; this.notify()
   }
-  private canDirectText(card: CardRecord) {
-    if (this.permission === 'read-only') return false
-    if (card.kind === 'element') return card.target?.kind === 'html-author-field' && card.target.field === 'text' && card.target.record.kind === 'text'
-    const field = card.pickedText ?? card
-    return card.kind === 'text' && field.target?.kind === 'html-author-field'
-      && field.target.field === 'text' && Boolean(field.contentOutput)
-  }
   setSelectionRestriction(key: string, restricted: boolean) {
     const card = this.cards.get(key)
     if (card) { card.restrictToSelection = restricted; this.notify() }
@@ -286,7 +275,7 @@ export class ElementCardController {
       regionOwner: card.regionOwner, regionBusy: !!card.regionBusy, attachments: card.attachments, references: card.references ?? [], canReceiveImage: this.canReceiveImage,
       ...(card.kind === 'element' || card.kind === 'text' ? { kind: card.kind, target: card.target! } : { kind: card.kind, target: null } as const),
       key, group: card.group, dismissed: Boolean(card.dismissed), anchor: card.anchor, textLost: card.kind === 'text' && card.content === null ? TEXT_LOST : null, documentId: card.documentId, workspaceId: card.workspaceId, epoch: card.capture?.epoch, revision: card.capture?.revision, label: card.label,
-      entries: card.entries, textStart: card.textStart, projection: card.projection, restrictToSelection: card.restrictToSelection === true, canDirectText: this.canDirectText(card),
+      entries: card.entries, textStart: card.textStart, projection: card.projection, restrictToSelection: card.restrictToSelection === true,
       busy: Boolean(card.sends.size || card.closing || card.unconfirmed || card.entries.some(entry => entry.state === 'sending' || entry.state === 'queued' || entry.state === 'running')),
       question: pendingQuestion(card.projection), approval: pendingApproval(card.projection), error: card.error, refreshError: card.refreshError ?? '', draft: card.draft, closing: card.closing, unconfirmed: Boolean(card.unconfirmed), ...steps(card.entries),
     }
@@ -407,7 +396,7 @@ export class ElementCardController {
     const key = `${input.documentId}:text:${crypto.randomUUID()}`
     this.cards.set(key, { key, kind: 'text', anchor: input.anchor, content: input.content ?? undefined, documentId: input.documentId, label: input.label,
       regionOwner: 'card:' + crypto.randomUUID(), attachments: [],
-      restrictToSelection: input.capture.restrictToSelection, pickedText: structuredClone(input.pickedText),
+      restrictToSelection: input.capture.restrictToSelection,
       target: structuredClone(input.target), capture: structuredClone(input.capture), contentOutput: structuredClone(input.contentOutput), workspaceId: this.workspace?.workspaceId ?? null, conversation: null, entries: [], textStart: 0, projection: emptyExecutionProjection(''), error: '', draft: '', closing: false, sends: new Map(), sending: Promise.resolve(), catchUp: Promise.resolve() })
     this.observeDocuments()
     this.notify()
@@ -425,7 +414,6 @@ export class ElementCardController {
     card.capture = structuredClone(input.capture)
     card.contentOutput = structuredClone(input.contentOutput)
     if (input.capture.restrictToSelection) card.restrictToSelection = true
-    card.pickedText = structuredClone(input.pickedText)
     card.dismissed = false
     card.content = input.content
     card.label = input.label
@@ -614,7 +602,7 @@ export class ElementCardController {
   }
 
   /** All asynchronous preparation stays inside the card's cancellation lifetime. */
-  async send(key: string, instruction: string, selected?: SelectionCapture | (() => Promise<SelectionCapture>), directOutput?: 'text'): Promise<void> {
+  async send(key: string, instruction: string, selected?: SelectionCapture | (() => Promise<SelectionCapture>)): Promise<void> {
     const card = this.cards.get(key), text = instruction.trim(), api = this.ports.execution()
     const workspaceId = card?.workspaceId ?? this.workspace?.workspaceId
     if (!card || !text) return
@@ -625,16 +613,12 @@ export class ElementCardController {
     if (!api || !workspaceId) throw new Error('AI 执行服务或工作空间尚未就绪。')
     card.workspaceId = workspaceId
     if (card.kind !== 'element' && this.view(key)?.busy) throw new Error('请等 AI 改完这一次再继续追问。')
-    // Only the explicit text action narrows this card. Ordinary send keeps
-    // the original HTML element and its style, attributes and source tools.
-    if (directOutput === 'text' && card.pickedText && card.anchor)
-      this.rebindText(key, { ...card.pickedText, documentId: card.documentId, anchor: card.anchor })
     const submissionId = crypto.randomUUID(), previous = card.sending
     // Studio drafts are owned by the renderer. The model can propose a change,
     // never write files or run a node on the user's behalf from this card.
     const permission = card.kind === 'studio' ? 'read-only' as const : this.permission
     const studioContext = card.studioContext?.(submissionId, text)
-    const restrictToSelection = directOutput === 'text' || card.restrictToSelection === true
+    const restrictToSelection = card.restrictToSelection === true
     let settle!: () => void
     const done = new Promise<void>(resolve => { settle = resolve })
     const pending: PendingSend = { cancelled: false, invoked: false, done, settle }
@@ -668,7 +652,6 @@ export class ElementCardController {
         || document.targets.length !== (card.group?.length ?? 1)
         || card.kind === 'element' && elementCardKey(document.documentId, document.targets[0]!, document.targets) !== key)
         throw new Error('选中的对象已改变，请重新选择后发送。')
-      if (directOutput && !this.canDirectText(card)) throw new Error('只改文字需要选中一处可编辑的文字。')
       const settings = await this.ports.settings()?.read(); alive()
       const role = settings?.profile.roles.conversation
       const connection = settings?.connections.find(value => value.connection.id === role?.connectionId)
@@ -683,10 +666,7 @@ export class ElementCardController {
         card.conversation = current
         card.projection = emptyExecutionProjection(current.conversationId); this.listen(api); alive()
       }
-      const contentOutput = card.kind === 'text' ? document?.contentOutput
-        : directOutput === 'text' && document?.targets[0]?.kind === 'html-author-field'
-          ? { kind: 'content' as const, documentId: document.documentId, target: document.targets[0],
-            ...(document.visibleContext ? { visibleContext: document.visibleContext } : {}) } : undefined
+      const contentOutput = card.kind === 'text' ? document?.contentOutput : undefined
       const request = { workspaceId, conversationId: current.conversationId, submissionId,
         text: studioContext ?? [text, office?.selectionInstruction, document?.visibleContext && card.target?.kind.startsWith('course-')
           ? '选中位置（画面数据）' + JSON.stringify(document.visibleContext) : undefined].filter(Boolean).join('\n\n'),
@@ -695,7 +675,6 @@ export class ElementCardController {
         attachments: structuredClone(attachments), mode: 'queue' as const,
         ...(office ? { fileContext: office.fileContext } : {}),
         ...(contentOutput ? { contentOutput } : {}),
-        ...(directOutput ? { directOutput } : {}),
         permission, disclosedSettings: disclosedExecutionSettings(settings) }
       let result: ExecutionSendResult
       for (let attempt = 0; ; attempt++) {
@@ -788,7 +767,6 @@ export class ElementCardController {
   /** A text card follows its text: each ended request, undo or redo says where it is now. */
   private followText(card: CardRecord, change: ElementChangeView) {
     if (card.kind !== 'text' || change.state === 'pending') return
-    if (change.state !== 'none') card.pickedText = undefined
     if (!change.unavailable && change.target && change.content !== undefined && change.epoch !== undefined && change.revision !== undefined) {
       // Follow a quoted selection through edits and undo. Named objects keep their own labels.
       if (card.content != null && card.content !== change.content && card.label === textCardLabel(card.content)) {

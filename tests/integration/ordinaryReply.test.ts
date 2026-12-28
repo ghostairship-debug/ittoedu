@@ -3062,10 +3062,14 @@ it('adds a new linked file during delivery of an existing hand-edited manuscript
   expect(out).not.toContain('独立说明')
 })
 
-it.each(['ordinary', 'direct', 'reply', 'repair'] as const)('offers produce on the selected live page while keeping a writable pin as source material (%s)', async mode => {
+it.each(['ordinary', 'direct', 'reply', 'repair', 'write', 'retry-write'] as const)('offers produce on the selected live page while keeping a writable pin as source material (%s)', async mode => {
   const repair = mode === 'repair', direct = mode === 'direct' || repair, explain = mode === 'reply'
+  const write = mode === 'write' || mode === 'retry-write'
+  const patch = (old: string) => ({ name: 'write' as const, input: { body: [{ old, text: '累计' }], finish: true } })
   const answer = '已改为累计，更能体现总量。'
-  const { send, workspace, documents, requests, service, conversationId } = await fixture([
+  const { send, workspace, documents, requests, service, conversationId } = await fixture(write ? [
+    ...mode === 'retry-write' ? [patch('不存在的标题')] : [], patch('计数'), answer,
+  ] : [
     ...mode === 'ordinary' ? ['可以修改。'] : [],
     ...direct ? [] : [{ name: 'produce' as const, input: { action: 'edit', to: 'card.html', ...explain && { reply: true } } }],
     ...repair ? [JSON.stringify([{ old: '并不存在的标题', text: '累计' }]),
@@ -3105,9 +3109,15 @@ it.each(['ordinary', 'direct', 'reply', 'repair'] as const)('offers produce on t
   const start = requests.length
   const run = await send('只把网页标题改为累计，保存原件。' + (explain ? '请解释原因。' : ''), input)
   const turns = requests.slice(start)
-  expect(turns).toHaveLength(repair ? 4 : direct ? 1 : explain ? 3 : 2)
+  expect(turns).toHaveLength(repair ? 4 : direct || mode === 'write' ? 1 : explain ? 3 : 2)
+  if (write) {
+    expect(toolsIn(turns[0])).toContain(modelToolWireName('write'))
+    expect(run.tools.filter(t => t.call.name === 'file.save')).toHaveLength(1)
+    expect(run.tools[0].call.name).toBe('file.patch')
+    if (mode === 'retry-write') expect(run.tools[0].result?.kind).toBe('error')
+  }
   if (!direct) expect(toolsIn(turns[0])).toContain(modelToolWireName('produce'))
-  const author = JSON.stringify(turns[direct ? 0 : 1].messages)
+  const author = JSON.stringify(turns[direct || write ? 0 : 1].messages)
   expect(author).toContain('固定材料 计数')
   expect(author).toContain('手改署名')
   expect(author).toContain('html-author-field')
@@ -3123,13 +3133,13 @@ it.each(['ordinary', 'direct', 'reply', 'repair'] as const)('offers produce on t
   } else {
     expect(receipts).toHaveLength(1)
     expect(receipts[0].data.text).toContain('已保存')
-    expect(receipts[0].data.text).toContain('局改 1 处')
+    if (!write) expect(receipts[0].data.text).toContain('局改 1 处')
     const history = await service.operate({ type: 'conversation', workspaceId: workspace.workspaceId, conversationId }) as ConversationRecord
     expect(history.messages.filter(m => m.runId === run.runId && m.role === 'assistant').map(m => m.text))
       .toEqual([receipts[0].data.text])
     expect(executionFinalReply(run, 'text')).toBeNull()
     await send('上一条回执里说了什么？')
-    const replayed = requests.at(-1)!.messages.filter(m => m.role === 'assistant' && String(m.content).includes('局改 1 处'))
+    const replayed = requests.at(-1)!.messages.filter(m => m.role === 'assistant' && String(m.content).includes(write ? 'card.html' : '局改 1 处'))
     expect(replayed).toHaveLength(1)
     expect(String(replayed[0].content)).toContain('已保存')
   }
@@ -3137,6 +3147,34 @@ it.each(['ordinary', 'direct', 'reply', 'repair'] as const)('offers produce on t
   expect(documents.registry.get(documentId).read().dirty).toBe(false)
   expect(await readFile(note, 'utf8')).toBe('固定材料 计数')
   expect(documents.registry.get(pin.documentId).read().revision).toBe(pin.revision)
+})
+
+it('keeps the nested page path and selection when omitting redundant write handles', async () => {
+  const { send, workspace, documents, requests } = await fixture([
+    { name: 'write' as const, input: { body: [{ old: '计数', text: '累计' }], finish: true } },
+  ])
+  const root = workspace.rootPath, path = join(root, 'sub', 'card.html'), sibling = join(root, 'card.html')
+  const initial = '<!doctype html><body><h1>计数</h1><p>原署名</p></body>'
+  await mkdir(join(root, 'sub'))
+  await writeFile(path, initial)
+  await writeFile(sibling, initial)
+  const { documentId, epoch, revision } = await documents.open(path)
+  previewPage(documents, 'ok', root)
+  const target: HtmlAuthorFieldTarget = { kind: 'html-author-field', authorKey: 'title', field: 'text',
+    record: { kind: 'text', binding: { kind: 'dom', baseline: '计数', textIndex: 0,
+      path: [{ tag: 'body', index: 0 }, { tag: 'h1', index: 0 }] }, overrides: {} } }
+  await send('修改选中的标题为累计，保存原件。', {
+    documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }, target], selection: [target],
+      htmlFocus: { element: { label: '标题', location: 'h1' } } }],
+    fileContext: { references: [], openFiles: [{ path, documentId, active: true, format: 'html' }] },
+  })
+  expect(requests).toHaveLength(1)
+  const context = JSON.stringify(requests[0].messages)
+  expect(context).toContain('sub/card.html')
+  expect(context).toContain('计数')
+  expect(context).not.toContain('writableTarget')
+  expect(await readFile(path, 'utf8')).toBe(initial.replace('计数', '累计'))
+  expect(await readFile(sibling, 'utf8')).toBe(initial)
 })
 
 it.each(['path', 'handle', 'other', 'ambiguous', 'no-focus', 'two-pages'] as const)('keeps a current page separate from writable pins during delivery (%s)', async mode => {

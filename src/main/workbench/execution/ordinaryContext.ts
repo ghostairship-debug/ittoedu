@@ -273,19 +273,19 @@ function appendDocumentFacts(turn: Turn, glx: DocumentSnapshot[], automatic: Mod
 
 type Capabilities = Awaited<ReturnType<typeof capabilities>>
 
-function pageContext(turn: Turn, { tools, newWorkspace, whole, scoped, manuscript }: Capabilities, automatic: ModelChatMessage[]) {
+function pageContext(turn: Turn, { tools, newWorkspace, whole, scoped, manuscript, singlePage }: Capabilities, automatic: ModelChatMessage[]) {
   const { input, history, current } = turn
   const { htmlBinding, contentOutput } = current
   const page = manuscript?.snapshot
   const file = page?.binding.kind === 'file' ? page.binding.path : undefined
-  const path = htmlBinding === 'file' ? file : undefined
+  const boundPath = htmlBinding === 'file' ? file : undefined
   const searchable = !!(file && (history.workspaceInput || input.documents.length > 1)
     && input.workspaceRoot && isInsideRoot(input.workspaceRoot, file)
     && ['file.grep', 'file.read'].every(name => tools.some(tool => tool.name === name)) && manuscript?.pageFacts)
-  const responsesScope = turn.mode === 'ordinary' && turn.desktop && history.workspaceInput && (newWorkspace || path)
+  const responsesScope = turn.mode === 'ordinary' && turn.desktop && history.workspaceInput && (newWorkspace || boundPath)
     && (!input.inputContext?.context.length || history.priorMessages)
-    && (!path || isInsideRoot(input.workspaceRoot!, path)) ? responsesTurnScope(input) : undefined
-  const priorTurn = previousResponsesTurn(history.recentTurn, responsesScope, input, path)
+    && (!boundPath || isInsideRoot(input.workspaceRoot!, boundPath)) ? responsesTurnScope(input) : undefined
+  const priorTurn = previousResponsesTurn(history.recentTurn, responsesScope, input, boundPath)
   const field = turn.mode === 'ordinary' && input.contentOutput?.target.kind === 'html-author-field'
   if (htmlBinding || field || turn.mode === 'ordinary' && contentOutput?.htmlElement) {
     if (htmlBinding && contentOutput) automatic[1] = { role: 'system', content: '本次固定文档与权限（数据）：\n' + JSON.stringify([{
@@ -296,7 +296,7 @@ function pageContext(turn: Turn, { tools, newWorkspace, whole, scoped, manuscrip
     const content = contentOutput?.htmlElement ? '用 html.update 修改元素的样式、属性或直接文字。改结构时用 read 读取源码并用 text.replace 替换选区。'
       : field || scoped.includes('text.replace') ? '用 text.replace 修改已授权的网页文字字段，保留原有格式和手改。'
       : contentOutput && !whole ? '仅修改此选区，外部脚本不在范围内。'
-      : !searchable ? '以所附当前稿和选区为准。'
+      : !searchable || singlePage && !turn.continuation ? '以所附当前稿为准，选区仅供定位。'
       : ['沿用已给出的当前稿。缺少内容时可用 file.grep 定位或 file.read 补读。',
         whole && turn.grant.permission !== 'read-only' ? (manuscript?.versions?.size
           ? '按各文件的 path 修改原有定义，宿主分别沿用所附版本。同轮可分文件提交 file.patch。'
@@ -305,7 +305,14 @@ function pageContext(turn: Turn, { tools, newWorkspace, whole, scoped, manuscrip
     automatic[0] = { role: 'system', content }
   }
   if (turn.mode !== 'ordinary' || !page || !manuscript) return { responsesScope, priorTurn, submittedPage: undefined }
-  const header = String(automatic[1]!.content)
+  // The manuscript already contains the selected text, its source location
+  // and the current page. Keep the live grant in the host.
+  const header = singlePage && whole && file && input.workspaceRoot && !turn.continuation
+    && current.reference && !('related' in current.reference)
+    && input.documents[0]?.selection?.every(t => t.kind === 'html-author-field' && t.field === 'text')
+    ? '可写网页 ' + JSON.stringify(path.relative(input.workspaceRoot, file).split(path.sep).join('/'))
+      + '，修订 ' + page.revision + (page.dirty ? '，含未保存手改。' : '。')
+    : String(automatic[1]!.content)
   const standalone = searchable && manuscript.indexedMaterial?.(priorTurn?.page?.files)
   const files = standalone ? standalone.files : manuscript.files
   automatic[1] = { role: 'user', content: header + '\n' + (standalone ? standalone.material : manuscript.material) }

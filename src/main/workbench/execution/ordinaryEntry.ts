@@ -81,6 +81,7 @@ function namedExtensions(tools: ModelToolDefinition[]): ModelToolDefinition {
   if (external('file.grep')) add('file.grep', '联网搜索')
   add('html.create', '插图装配')
   add('view.observe', '精细取景')
+  add('local.run', '本机命令')
   add('compute.run', 'Python')
   add('workflow', '协作')
   add('ask_user', '用户选择')
@@ -279,8 +280,9 @@ export async function prepareOrdinaryEntry(context: Entry) {
     if (run) tools.push(run)
     const extensions = namedExtensions(tools)
     extensions.description += '需要特定实操用 run，开放探索用 agent.explore。'
-    entryMenu = [productionTool, authorRead(tools), write && { ...write, description: '直接写入已知的小改动。to 为相对路径，body 给原文或 old、text 局改数组。明确交齐可给 finish。普通制作和工程用 produce。' },
-      ...tools.filter(t => t.name === 'local.run'), ...method ? [method] : [], extensions]
+    entryMenu = [productionTool, authorRead(tools), write && { ...write, description:
+      (target?.html ? '修改当前网页省略 to。' : '') + '局改 body 给 [{old,text}]，可多处。新文件给相对路径 to 和原文 body。交齐给 finish:true，需继续操作则不给。' },
+      ...method ? [method] : [], extensions]
       .filter((t): t is ModelToolDefinition => !!t)
     if (guidance?.role === 'system' && typeof guidance.content === 'string')
       guidance.content = guidance.content.replace(DELIVERY_GUIDANCE, '') + '\n' + productionGuide

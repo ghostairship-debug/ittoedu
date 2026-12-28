@@ -328,9 +328,6 @@
 .execution-assistant__actions > .primary-button, .execution-assistant__actions > .primary-button:hover:not(:disabled) { border-radius: 50%; color: var(--on-accent); background: var(--accent); }
 .execution-assistant__actions > .primary-button:hover:not(:disabled) { background: var(--accent-hover); }
 .execution-assistant__actions > .primary-button:disabled { opacity: .65; }
-.execution-assistant__actions > button.execution-assistant__replace-text {
-  width: auto; padding: 0 8px; white-space: nowrap; color: var(--accent); background: var(--accent-soft); font-size: 12px;
-}
 .execution-assistant__actions > .execution-assistant__stop { color: var(--danger); background: var(--danger-soft); border-radius: 50%; }
 .execution-assistant__actions > .execution-assistant__stop svg { fill: currentColor; }
 .execution-assistant__actions > .execution-assistant__stop:hover:not(:disabled) { color: var(--danger); background: var(--danger-soft); box-shadow: inset 0 0 0 1px var(--danger); }
@@ -650,7 +647,7 @@
   .execution-assistant__notice, .execution-assistant__main > :not(.execution-assistant__composer),
   .execution-assistant__composer > :not(:has(> .attachment-composer), .execution-assistant__config),
   .attachment-composer > :not(.execution-assistant__input-row, .execution-assistant__reference-summary, .execution-assistant__reference-strip),
-  .execution-assistant__actions > :not(.primary-button, .studio-selection-edit, .execution-assistant__replace-text, .execution-assistant__stop, .execution-assistant__config) { display: none; }
+  .execution-assistant__actions > :not(.primary-button, .studio-selection-edit, .execution-assistant__stop, .execution-assistant__config) { display: none; }
   .execution-assistant__main { justify-content: center; }
   &:has(.execution-assistant__composer > :not([hidden]) :is(.execution-assistant__reference-strip, .region-draft__bar, .attachment-composer > .execution-assistant__reference-summary)) {
     height: auto; border-radius: 15px; padding-block: 6px;

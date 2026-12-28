@@ -7960,8 +7960,8 @@ export class ExecutionEngine {
 
       type ModelBatch = Awaited<ReturnType<typeof admit>>
       type Batch = ModelBatch | (Omit<ModelBatch, 'request' | 'limited'> & { request?: never; limited: false })
-      // A click on 修改本页 selects the same edit workflow as produce. The
-      // target is frozen by the desktop, never taken from a prompt or tab.
+      // Earlier submissions may carry a page ID fixed by the desktop.
+      // Reuse produce for these without inferring a target from the prompt.
       const pageEdit = async (id: string): Promise<Batch> => {
         const target = active.revisionTarget, root = record.input.workspaceRoot
         if (!root || !target?.html || target.documentId !== id || !ordinaryCreation()
@@ -8351,7 +8351,11 @@ export class ExecutionEngine {
               : rejected && rejected.result?.kind === 'error' ? rejected.result.message : '未确认改稿已保存并通过复验。']
             return false
           }
-          if (end && await this.finishFiles(active, calls, batch.deliveryNote)) return false
+          // A direct author edit has the same receipt and recovery rules as
+          // a delegated edit. A rejected edit still needs the conversation.
+          const pageEdit = !!active.revisionTarget?.html && writes.length === 1
+            && writes[0]!.call.name === 'file.patch' && batch.authorWrites.has(writes[0]!.callId)
+          if (end && await this.finishFiles(active, calls, batch.deliveryNote, pageEdit)) return false
         }
         if (await this.applySteering(active)) return true
         if (active.stopped) return false

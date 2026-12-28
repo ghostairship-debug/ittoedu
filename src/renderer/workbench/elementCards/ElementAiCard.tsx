@@ -37,11 +37,11 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
   const current = glx && elementCards.focusedDocuments.find(item => item.documentId === card.documentId)
   const view = glx ? elementCards.referenceView(card.documentId) : undefined
   const options = current ? documentScopeOptions(current, current, true) : []
-  const send = async (directOutput?: 'text') => {
+  const send = async () => {
     const text = draft.trim()
     if (!text || sending) return
     setSending(true); setError('')
-    try { await elementCards.send(cardKey, text, capture, directOutput) }
+    try { await elementCards.send(cardKey, text, capture) }
     catch (reason) { setError(reason instanceof CardModelRequired ? reason : reason instanceof Error ? reason.message : String(reason)) }
     finally { setSending(false) }
   }
@@ -54,8 +54,9 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
   }
   const question = card.question, approval = card.approval, text = card.kind === 'text', office = card.kind === 'office', studio = card.kind === 'studio', temporary = card.kind !== 'element'
-  const baseline = card.target?.kind === 'html-author-field' ? card.target.record.overrides.text ?? card.target.record.binding?.baseline : undefined
-  const selectionText = office ? officeSelectionText : card.canDirectText && typeof baseline === 'string' ? baseline.trim() : undefined
+  const baseline = card.target?.kind === 'html-author-field' && card.target.field === 'text' && card.target.record.kind === 'text'
+    ? card.target.record.overrides.text ?? card.target.record.binding?.baseline : undefined
+  const selectionText = office ? officeSelectionText : baseline?.trim()
   const showRegions = !studio && Boolean(window.desktopAPI?.captureAuthoringObservation || card.attachments.length || card.regionBusy || card.entries.some(entry => entry.attachments?.length))
   const cannotSendImages = card.attachments.length > 0 && !card.canReceiveImage
   const setup = error instanceof CardModelRequired && !studio && elementCards.openModelSettings
@@ -108,8 +109,7 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
       </div>
     </div>}
     {count === 0 && initialProposal ? <div className="element-ai-card__log"><div className="element-ai-card__reply">{initialProposal}</div></div> : count === 0
-      ? <p className="element-ai-card__hint">{card.canDirectText ? '点“只改文字”替换选中文字，保留样式。要改样式或其他内容，点“发送”或按回车。'
-        : card.target?.kind === 'html-author-field' && card.target.field === 'src' ? '告诉 AI 怎么修改这张图片。'
+      ? <p className="element-ai-card__hint">{card.target?.kind === 'html-author-field' && card.target.field === 'src' ? '告诉 AI 怎么修改这张图片。'
         : card.kind === 'html-location' ? '已固定所选元素。AI 会参考这个位置修改当前网页，可能涉及其他内容。'
         : studio ? 'AI 会根据选中对象的属性提出修改。核对后可应用到原处，再继续编辑。' : office ? 'AI 会参考打开卡片时的选区，按你的要求修改文档。修改可在文档中撤销或重做。' : text ? '告诉 AI 怎么改这段文字，可以连续追问；选择仅修改选区可限定范围。关闭卡片后修改保留。'
         : glx && card.group ? `AI 会优先处理打开卡片时选定的 ${card.group.length} 个对象。改选画布上的对象不会改变这张卡的目标。`
@@ -206,7 +206,7 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
         {card.target?.kind === 'course-surface' ? '写入范围为所在页原件。' : card.group?.length
           ? `只修改打开卡片时选定的 ${card.group.length} 个对象。` : '写入范围为所在对象。'}可读取已授权的相关材料。
       </small>}
-      {card.canDirectText && card.target?.kind === 'html-author-field' && card.restrictToSelection &&
+      {baseline !== undefined && card.restrictToSelection &&
         <small className="element-ai-card__hint">等待时可继续编辑。改到同一句时保留你的文字。</small>}
       {office && !canRestrict && <small className="element-ai-card__hint">此选区可以作为参考，暂无法限定为精确修改范围。</small>}
       <div className="element-ai-card__actions">
@@ -218,8 +218,6 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
           onClick={() => { void elementCards.stop(cardKey, true).catch(reason => setError(String(reason))) }}>停止并暂停后续</button>}
         {card.entries.some(entry => entry.queuePausedReason === 'user') && <button type="button"
           onClick={() => { void elementCards.resumeQueue(cardKey).catch(reason => setError(String(reason))) }}>继续排队任务</button>}
-        {card.canDirectText && <button type="button" disabled={sendDisabled} title="本次只替换选中文字，保留样式"
-          onClick={() => void send('text')}>只改文字</button>}
         <button type="submit" disabled={sendDisabled}>{sending ? '发送中…' : '发送'}</button>
       </div>
     </form>

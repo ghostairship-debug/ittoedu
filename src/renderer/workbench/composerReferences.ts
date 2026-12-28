@@ -1,8 +1,6 @@
 import { glxFocusLabel, type ExecutionDocumentReference, type ExecutionSelectionTarget } from '../../shared/workbench/executionDesktop'
 import { candidateSummary, isRegionLocation, type VisualRegion } from '../../shared/workbench/visualRegion'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
-import { isInsideRoot } from '../../shared/workbench/executionPermission'
-import type { FocusedWorkbenchFile } from './officeFocus'
 import { modelToProjectData } from '../../core/v2/glxDocumentModel'
 import { blocksForPage, type ProjectData } from '../../core/v2/guolingProject'
 import { containsTarget } from '../../core/tools/ToolTargets'
@@ -34,17 +32,6 @@ export function singleHtmlTextReference(references: readonly ExecutionDocumentRe
   return { ...reference, writable: [target], selection: [target] }
 }
 
-/** Only an actual quote/selection can offer the page-edit action. The active
- * tab confirms its file binding, never supplies an implicit target or grant. */
-export function selectedHtmlPageId(references: readonly ExecutionDocumentReference[], files: readonly FocusedWorkbenchFile[], root: string | undefined) {
-  const target = references.find(ref => ref.htmlFocus?.element || ref.selection?.length)
-  if (!root || !target?.writable.some(scope => scope.kind === 'document')
-    || !files.some(file => file.active && file.documentId === target.documentId && /\.html?$/i.test(file.path) && isInsideRoot(root, file.path))) return
-  if (references.some(ref => isGlxReference(ref) || ref.documentId !== target.documentId &&
-    (!ref.pinned || ref.htmlFocus || ref.selection?.length
-      || ref.writable.length && files.some(file => file.documentId === ref.documentId && /\.html?$/i.test(file.path))))) return
-  return target.documentId
-}
 function htmlLabel(reference: ExecutionDocumentReference) {
   const page = reference.htmlFocus?.page, element = reference.htmlFocus?.element
   const position = page && page.count > 1 ? `第 ${page.index + 1} 页` : '当前页'

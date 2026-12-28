@@ -65,7 +65,7 @@ function SourceAction({ committed, analysis, reveal, address, label, applyFirst,
           const source = await prepareHtmlSourceCard(committed, analysis, address, label)
           if (!textTarget) return source
           const pickedText = htmlFieldCard(committed, htmlFieldAddress(committed, textTarget))
-          return { ...source, pickedText, label: pickedText.label + ' · ' + label }
+          return { ...source, label: pickedText.label + ' · ' + label }
         }} />}
   </div>
 }

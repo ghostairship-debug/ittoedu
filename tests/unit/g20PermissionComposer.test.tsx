@@ -349,7 +349,7 @@ it('shows the HTML target, scope and pin above the input before opening attachme
   expect(strip).not.toHaveTextContent(/\.html|#private-target/)
   expect(input).toHaveValue('')
   const scope = await within(strip).findByLabelText(/切换引用范围：.*第 2 页 · 标题：先行词/)
-  expect(screen.getByRole('button', { name: '修改本页' })).toBeDisabled()
+  expect(screen.queryByRole('button', { name: /修改本页|只改文字/ })).toBeNull()
   expect(within(strip).getByRole('button', { name: /^固定 / })).toHaveTextContent('固定')
   fireEvent.click(scope)
   fireEvent.click(within(strip).getByRole('button', { name: '当前页' }))
@@ -362,13 +362,16 @@ it('shows the HTML target, scope and pin above the input before opening attachme
 })
 
 it.each([
-  { action: '发送', path: 'C:/workspace/index.html', inside: true },
-  { action: '修改本页', path: 'C:/workspace/index.html', inside: true },
-  { action: '发送', path: 'C:/workspace-other/index.html', inside: false },
-])('binds a page edit only for its explicit action · $action · $path', async ({ action, path, inside }) => {
+  { action: 'click', path: 'C:/workspace/index.html', text: '把标题换成一张图片' },
+  { action: 'enter', path: 'C:/workspace/index.html', text: '这个标题怎么样？' },
+  { action: 'click', path: 'C:/workspace-other/index.html', text: '把标题改为蓝色' },
+])('keeps one normal send with the selected text and page scope · $action · $path', async ({ action, path, text }) => {
   officeFocus.setOpenFiles([{ documentId: 'lesson', path, format: 'html' }], path)
+  const target = { kind: 'html-author-field' as const, authorKey: 'title', field: 'text' as const,
+    record: { kind: 'text' as const, binding: { kind: 'dom' as const, baseline: '海风小站', textIndex: 0,
+      path: [{ tag: 'body', index: 0 }, { tag: 'h1', index: 0 }] }, overrides: {} } }
   const captureDocuments = vi.fn(async () => [{
-    documentId: 'lesson', epoch: 'e', revision: 1, writable: [{ kind: 'document' as const }],
+    documentId: 'lesson', epoch: 'e', revision: 1, writable: [{ kind: 'document' as const }], selection: [target],
     htmlFocus: { element: { label: '标题', location: 'h1' } },
   }])
   const send = vi.fn<ExecutionDesktopAPI['send']>(async input => ({ conversation: structuredClone(conversation), submission: {
@@ -379,15 +382,20 @@ it.each([
   render(<ExecutionAssistant root="C:/workspace" api={api([], { send })} settingsAPI={settingsAPI()}
     captureDocuments={captureDocuments} prepareSend={vi.fn(async () => true)} />)
   const input = await screen.findByRole('textbox', { name: '给果铃AI发消息' })
-  if (inside) await screen.findByRole('button', { name: '修改本页' })
-  fireEvent.change(input, { target: { value: '/workflow 调整标题' } })
-  expect(screen.queryByRole('button', { name: '修改本页' })).toBeNull()
-  fireEvent.change(input, { target: { value: '把标题改为蓝色' } })
-  await waitFor(() => expect(screen.getByRole('button', { name: action })).toBeEnabled())
-  if (!inside) expect(screen.queryByRole('button', { name: '修改本页' })).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: action }))
+  await screen.findByLabelText(/切换引用范围：.*标题/)
+  fireEvent.change(input, { target: { value: text } })
+  const submit = screen.getByRole('button', { name: '发送' })
+  await waitFor(() => expect(submit).toBeEnabled())
+  expect(screen.queryByRole('button', { name: /修改本页|只改文字/ })).toBeNull()
+  if (action === 'enter') fireEvent.keyDown(input, { key: 'Enter' })
+  else fireEvent.click(submit)
   await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
-  expect(send.mock.calls[0]![0].editPageId).toBe(action === '修改本页' ? 'lesson' : undefined)
+  const request = send.mock.calls[0]![0]
+  expect(request.text).toBe(text)
+  expect(request.documents).toMatchObject([{ documentId: 'lesson', selection: [target], writable: [{ kind: 'document' }, target] }])
+  expect(request.editPageId).toBeUndefined()
+  expect(request.directOutput).toBeUndefined()
+  expect(request.contentOutput).toBeUndefined()
 })
 
 it('switches the scope of a long PPT filename and pins the chosen page across navigation', async () => {
