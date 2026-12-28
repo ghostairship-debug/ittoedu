@@ -1,6 +1,6 @@
 # 果铃 Harness 第三批 · 五阶段实施与验收方案
 
-2026-12-28 · 第一阶段待启动 · 后续开发在 `main` · [收口与基线交接](benchmarks/harness-closeout-1228.md)
+2026-12-28 · [第一阶段实测与裁决](benchmarks/harness-third-stage1-1228.md)已报告，等待用户确认 · 后续开发在 `main` · [收口与基线交接](benchmarks/harness-closeout-1228.md)
 
 [开发约束](../../DEVELOPMENT.md) · [预编排重构方案](HARNESS_REFACTOR.md) · [第二批报告](benchmarks/harness-second-1228.md) · [分段账](file:///D:/Guoling-Acceptance/harness-second-1228/metrics/stages.md) · [积分、缓存和实物](file:///D:/Guoling-Acceptance/harness-second-1228/metrics/积分与缓存复盘.md)
 
