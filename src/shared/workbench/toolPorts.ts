@@ -437,6 +437,8 @@ export type SaveReceipt = {
 }
 
 export type ExportReceipt = {
+  /** The existing destination was explicitly preserved before publication. */
+  destinationConflict?: true
   /** `generated` means bytes exist but nothing was written yet. */
   status: 'written' | 'generated' | 'rejected' | 'failed'
   path?: string

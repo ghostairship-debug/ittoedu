@@ -117,3 +117,27 @@ it('continues a project in the same author and writes only after the last batch'
   handoff(requests[3], join(workspaceRoot, 'show.html'))
   expect(await readFile(join(workspaceRoot, 'show.html'), 'utf8')).toContain('晚场六点')
 })
+
+it('offers only a same-revision export copy when a transferred standalone page has no ownership receipt', async () => {
+  const { send, requests, workspaceRoot } = await creationWorkspace(turn => {
+    if (turn === 1) return project('edit')
+    if (turn === 2) return '<<<patch index.html>>>\n[{"old":"展板初稿","text":"展板新稿"}]'
+    if (turn === 3) return { name: 'exportCopy', input: {} }
+    return '原件已保留，新版已另存。'
+  }, undefined, true, preview, true)
+  const page = join(workspaceRoot, 'index.html')
+  const old = join(workspaceRoot, 'show.html')
+  await writeFile(page, entry)
+  await writeFile(join(workspaceRoot, 'app.js'), script)
+  await writeFile(old, '<p>从其他工作台带来的旧版</p>')
+  const run = await send('原稿标题换成展板新稿，同时更新 show.html，冲突可另存。')
+  expect(requests[2].tools?.map(t => t.name)).toEqual(['exportCopy'])
+  expect(requests[3].tools ?? []).toHaveLength(0)
+  expect(requests).toHaveLength(4)
+  expect(run.tools.filter(t => t.call.name === 'file.patch')).toHaveLength(1)
+  expect(await readFile(old, 'utf8')).toContain('带来的旧版')
+  expect(await readFile(page, 'utf8')).toContain('展板新稿')
+  const copy = join(workspaceRoot, '交付副本', 'show.html')
+  expect(JSON.stringify(requests[3].messages)).toContain('交付副本')
+  expect(await readFile(copy, 'utf8')).toContain('展板新稿')
+})

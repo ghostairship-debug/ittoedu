@@ -174,7 +174,7 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
     if (known) return (await this.lookup(input)) as ExportReceipt
     this.options.signalForRun?.(input.runId)?.throwIfAborted()
     await this.started({ runId: input.runId, operationId: input.operationId, requestDigest: input.requestDigest, kind: 'export', status: 'started' })
-    let writing = false
+    let writing = false, destinationConflict = false
     try {
       const signal = this.options.signalForRun?.(input.runId)
       signal?.throwIfAborted()
@@ -257,7 +257,10 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
           explicitDestination: !input.reuseDestination && input.destination !== undefined,
           reuseDestination: input.reuseDestination,
           exportSource, publicationIdentity: existing.publicationIdentity,
-        }))) throw new Error('无法确认目标是本原件导出且未被改动的文件，已保留原文件。请用新文件名导出。')
+        }))) {
+          destinationConflict = true
+          throw new Error('无法确认目标是本原件导出且未被改动的文件，已保留原文件。请用新文件名导出。')
+        }
         const sha256 = reader && archive ? undefined : createHash('sha256').update(bytes).digest('hex')
         const prepared = async (publicationIdentity: string | null, contentSha256 = sha256) => {
           await this.options.operations.patch(input.runId, input.operationId,
@@ -296,6 +299,7 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
       if (error instanceof DocumentDeliveryOutcomeUnknown || writing && !(error instanceof DocumentSaveFailure && error.publication === 'not-published'))
         throw error instanceof DocumentDeliveryOutcomeUnknown ? error : new DocumentDeliveryOutcomeUnknown(error)
       const receipt = failedExport(input, error instanceof Error ? error.message : String(error))
+      if (destinationConflict) receipt.destinationConflict = true
       await this.options.operations.patch(input.runId, input.operationId, { status: 'failed', receipt })
       return receipt
     }

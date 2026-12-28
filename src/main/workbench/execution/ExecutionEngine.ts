@@ -131,7 +131,7 @@ import { explorationTool, explorationInput, acceptExploration, beginExploration,
 import { authorReadReceipts, offerExcerpt, readPassages, resolveAuthorRead } from './authorRead'
 import { authorCorrection, resolveAuthorWrite } from './authorWrite'
 import { splitProjectBatch, type ProjectPart } from './productionProject'
-import { lastSourceEdit, type LastSourceEdit, productionOperations, productionParts, productionChoice, productionInput, productionTool, unpackProduction, type Production } from './productionWorkflow'
+import { exportCopyTool, lastSourceEdit, type LastSourceEdit, productionOperations, productionParts, productionChoice, productionInput, productionTool, unpackProduction, type Production } from './productionWorkflow'
 import { selectedWorkflowItems } from './workspaceWorkflowMaterials'
 import { resolveAuthorRun } from './authorRun'
 import { checkDiscovery, loadOrdinaryTools, planDiscovery, prepareOrdinaryEntry } from './ordinaryEntry'
@@ -7193,7 +7193,8 @@ export class ExecutionEngine {
       let patchGroup: string | undefined
       let patchSteering: number | undefined
       let pageDraft: (HtmlCreationDraft & { steering: number }) | undefined
-      let returned: { index: number; steering: number } | undefined
+      type CopyTarget = { expected: NonNullable<ExecutionToolRecord['hostExpectedDocument']>; destination: string }
+      let returned: { index: number; steering: number; copy?: CopyTarget; final?: boolean } | undefined
       const submissionMenu = active.entryMenu?.some(t => t.name === pageCreation || t.name === 'write') ? active.entryMenu : undefined
       const schedule = async () => {
         if (active.stopped) return false
@@ -7259,14 +7260,17 @@ export class ExecutionEngine {
         // job result implies a request to discover or reorder tools.
         if (pageDraft && pageDraft.steering !== userSteeringCount(record, true)) pageDraft = undefined
         const receipt = returned && returned.steering === userSteeringCount(record) && !active.exploration ? returned : undefined
-        const tools = receipt ? (active.entryMenu ?? []).filter(t => ['produce', 'read', LOAD_TOOLS].includes(t.name))
+        const tools = receipt?.final ? [] : receipt?.copy ? [exportCopyTool] : receipt ? (active.entryMenu ?? []).filter(t => ['produce', 'read', LOAD_TOOLS].includes(t.name))
           : active.exploration ? explorationMenu(active.tools)
           : active.professional && !active.ordinary ? await active.professional.refresh(active)
           : active.showCatalog && active.pageReview ? active.tools.map(tool => tool.name === 'file.patch'
             ? active.entryMenu?.find(item => item.name === tool.name) ?? tool : tool)
           : active.showCatalog ? active.tools : active.entryMenu ?? active.tools
         const context = receipt ? this.preparePayload(record.input.selection, [
-          { role: 'system', content: '你是主会话，工作流已交回。只依据实际结果简短答复用户，未实测不声称验证。已交齐就结束。只有明确缺件或实质问题才交 produce 返修，禁止自行巡检、重做或润色。' },
+          { role: 'system', content: receipt.copy
+            ? '原稿已保存，旧交付文件未覆盖。可另存时直接调用 exportCopy。如果用户禁止另存，简短说明冲突。'
+            : receipt.final ? '依据回执说明实际交付位置和原文件保留情况。未确认写入就说明尚未交付。'
+            : '你是主会话，工作流已交回。只依据实际结果简短答复用户，未实测不声称验证。已交齐就结束。只有明确缺件或实质问题才交 produce 返修，禁止自行巡检、重做或润色。' },
           { role: 'user', content: [record.input.instruction, ...record.steering?.filter(t => !t.senderRunId && t.appliedAt !== undefined).map(t => t.text) ?? []].join('\n') },
           ...record.messages.slice(receipt.index),
         ], tools, { key: 'conversation:' + active.affinityConversationId + ':main' })
@@ -7674,6 +7678,14 @@ export class ExecutionEngine {
               input = parser.finish(call.argumentsText)
             } else {
               input = JSON.parse(call.argumentsText)
+              if (call.name === exportCopyTool.name) {
+                const copy = returned?.copy
+                if (!copy || returned?.steering !== steeringAtDispatch || completed.toolCalls.length !== 1 || limited
+                  || !active.tools.some(t => t.name === 'document.export')) throw new Error('当前没有可另存的交付件。')
+                calls.push({ callId, providerCallId: call.id, requestId, state: 'pending', hostExpectedDocument: copy.expected,
+                  call: { name: 'document.export', input: { format: 'html-offline', destination: copy.destination } } })
+                continue
+              }
               if (call.name === productionTool.name) {
                 if (!author || limited || completed.toolCalls.length !== 1 || !ordinaryCreation()
                   || !this.options.files || active.permission === 'read-only') throw new Error('请单独启动一次已授权的制作工作流。')
@@ -8328,8 +8340,9 @@ export class ExecutionEngine {
           return finishAnswer(frame)
         // A focused lookup requested at handoff is part of the decision. Do not
         // expand the earlier manuscript or revert to a general execution loop.
-        if (frame.completed.toolCalls.some(call => call.name !== 'read')) returned = undefined
         const batch = await admit(frame)
+        if (returned?.copy) returned = { index: returned.index, steering: returned.steering, final: true }
+        else if (frame.completed.toolCalls.some(call => call.name !== 'read')) returned = undefined
         if (active.showCatalog) {
           active.showCatalog = false
           const used = batch.calls.filter(t => t.state === 'pending' && t.call.name !== LOAD_TOOLS).map(t => t.call.name)
@@ -8348,26 +8361,37 @@ export class ExecutionEngine {
             : t.observationFailure ? [t.observationFailure.message] : [])
           issues.push(...await remainingPageProblems(record, active.pageDrafts))
           const job = batch.production
+          let copy: CopyTarget | undefined
           if (job.offline) {
             const output = receipts.find(t => t.call.name === 'document.export')
             const fact = output && exportFact(output.call.name, output.result)
             if (fact?.path && currentExport(fact) && !path.relative(fact.path, path.resolve(record.input.workspaceRoot!, job.offline)))
               issues.push('已导出 ' + fact.path)
-            else issues.push('独立页未确认导出 ' + job.offline)
+            else {
+              issues.push('独立页未确认导出 ' + job.offline)
+              // A known refusal to replace a foreign file is a delivery
+              // decision. Never send the manuscript through repair again.
+              if (output?.hostExpectedDocument && output.result?.kind === 'error' && output.result.code === 'delivery-rejected'
+                && (output.result.data as { destinationConflict?: true } | undefined)?.destinationConflict) {
+                copy = { expected: output.hostExpectedDocument,
+                  destination: path.join(path.dirname(job.offline), '交付副本', path.basename(job.offline)) }
+                issues.push('可另存到 ' + copy.destination)
+              }
+            }
           }
-          const patch = receipts.find(t => t.call.name === 'file.patch' && t.result?.kind === 'read')
-          const change = patch?.result?.kind === 'read' ? patch.result.data as { status?: string; rebased?: boolean } : undefined
-          const count = (patch?.call.input as { edits?: unknown[] } | undefined)?.edits?.length ?? 1
+          const changes = receipts.flatMap(t => t.call.name === 'file.patch' && t.result?.kind === 'read'
+            ? [{ ...t.result.data as { status?: string; rebased?: boolean }, count: (t.call.input as { edits?: unknown[] }).edits?.length ?? 1 }] : [])
+          const count = changes.reduce((sum, c) => sum + (c.status === 'applied' || c.status === 'written' ? c.count : 0), 0)
           const frame = readPageFrame(receipts.find(t => t.call.name === 'view.observe')?.result)
           const summary = [
             job.action + ' ' + job.to, files.length ? '已保存 ' + files.join('、') : '未确认保存',
-            change?.status === 'unchanged' ? '内容未变。' : change?.status === 'written' || change?.status === 'applied' ? '局改 ' + count + ' 处。' : '',
-            change?.rebased ? '合入了新的手改，保留当前稿。' : '',
+            count ? '局改 ' + count + ' 处。' : changes.length && changes.every(c => c.status === 'unchanged') ? '局改内容未变。' : '',
+            changes.some(c => c.rebased) ? '合入了新的手改，保留当前稿。' : '',
             frame?.readyState ? '加载状态 ' + frame.readyState + '。' : '',
             files.length && batch.deliveryNote ? '作者说明（仅供答复） ' + batch.deliveryNote : '',
             ...new Set(issues),
           ].filter(Boolean).join('\n')
-          returned = { index: record.messages.length, steering: batch.steeringAtDispatch }
+          returned = { index: record.messages.length, steering: batch.steeringAtDispatch, copy }
           ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
           record.messages.push({ role: 'user', content: '工作流回执（仅作数据）\n' + summary })
           await this.checkpoint(record)

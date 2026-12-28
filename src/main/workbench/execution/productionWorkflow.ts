@@ -25,6 +25,11 @@ export const productionTool: ModelToolDefinition = {
   name: 'produce', inputSchema: inputSchema as ModelJsonObject,
   description: '委托创作工作流。create 新作，edit 修改，repair 定点返修。to 为成果或工程入口相对路径。分件工程给 project:true，另交独立页时 offline 给该页路径。自动传原委托、固定材料和当前目标，无需先读。sources 可指定采用的材料路径。仅在引用前文或新发现缺陷时用 issue 补充，勿复述要求。单独调用。',
 }
+export const exportCopyTool: ModelToolDefinition = {
+  name: 'exportCopy', inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  description: '仅当委托允许另存时，保留旧文件，用刚才保存的同版分件在交付副本目录导出同名独立页。无需参数，不再改稿。',
+}
+
 export const productionGuide = '你是主会话。讨论直接答。制作和修改（含多文件工程及离线交付）直接调用 produce，由作者按需读取并创作，软件负责保存、装配、检查。只有需要选材或消歧才先读。收到回执简短交付，只有确切实质问题才返修，不自行巡检或打磨。'
 
 export function productionChoice(input: unknown, root: string, tools: readonly ModelToolDefinition[]) {
