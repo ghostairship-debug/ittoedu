@@ -3,6 +3,7 @@ productName: 果铃工作台
 asar: true
 asarUnpack:
   - "**/*.node"
+  - "**/node_modules/@seankit/ffmpeg-*/**"
   # sharp's Win64 native module loads these adjacent libvips DLLs through the OS loader.
   - "**/node_modules/@img/sharp-win32-x64/lib/*.dll"
 directories:

@@ -1,4 +1,5 @@
 import { DismissibleError } from '../../ui/DismissibleError'
+import { VideoExportButton, VideoExportDialog } from '../../ui/VideoExportDialog'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { htmlPreviewBindingVersion, type HtmlDevelopmentStatus, type HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
@@ -300,6 +301,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     finally { setChangingBar(false) }
   }
   const portable = useHtmlPortableExport(committed)
+  const [videoOpen, setVideoOpen] = useState(false)
   const [selectedModel, setSelectedModel] = useState('')
   const models = (lease?.development?.running ? service?.models : lease?.localModels) ?? []
   const model = models.find(item => item.path === selectedModel) ?? models[0]
@@ -334,7 +336,10 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
           <ListVideo size={16} /><span>{playback ? '移除播放条' : '添加播放条'}</span>
         </button>}
       </div>
-      <div className="html-document-editor__export" role="group" aria-label="网页导出">{portable.button}</div>
+      <div className="html-document-editor__export" role="group" aria-label="网页导出">
+        {portable.button}
+        <VideoExportButton onClick={() => setVideoOpen(true)} />
+      </div>
     </div>
   </>
   return <div className="html-document-editor" onCompositionStartCapture={() => { composing.current = true }}
@@ -345,6 +350,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
     }}>
     {(mode === 'source' || !lease) && <div role="toolbar" aria-label="HTML 文档工具" className="document-toolbar html-document-editor__toolbar">{viewControls}</div>}
     {portable.notice}
+    {videoOpen && <VideoExportDialog snapshot={committed} onClose={() => setVideoOpen(false)} />}
     <DismissibleError message={viewIssue} onDismiss={() => setViewIssue(null)} />
     <DismissibleError className="html-preview-pane__notice" message={service?.issue} />
     <DismissibleError message={recoveryIssue}><button type="button" onClick={() => { void recovery.persist().catch(() => {}) }}>重试保全原稿</button></DismissibleError>

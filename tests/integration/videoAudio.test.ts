@@ -1,0 +1,120 @@
+// @vitest-environment node
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { WebFrameMain } from 'electron'
+import type { Page } from 'playwright'
+import { expect, it, onTestFinished } from 'vitest'
+import { videoAudioSource, writeVideoAudio } from '../../src/main/workbench/video/videoAudio'
+import { videoClockFrame, videoClockSource } from '../../src/main/workbench/video/videoClock'
+import { launchTestChromium } from '../helpers/launchTestChromium'
+
+// A one-second mono WAV with two different DC levels. The change at half
+// a second distinguishes a resumed/seeked sample from a restarted source.
+function wav() {
+  const bytes = Buffer.alloc(44 + 96000)
+  bytes.write('RIFF')
+  bytes.writeUInt32LE(bytes.length - 8, 4)
+  bytes.write('WAVEfmt ', 8)
+  bytes.writeUInt32LE(16, 16)
+  bytes.writeUInt16LE(1, 20)
+  bytes.writeUInt16LE(1, 22)
+  bytes.writeUInt32LE(48000, 24)
+  bytes.writeUInt32LE(96000, 28)
+  bytes.writeUInt16LE(2, 32)
+  bytes.writeUInt16LE(16, 34)
+  bytes.write('data', 36)
+  bytes.writeUInt32LE(96000, 40)
+  for (let i = 0; i < 48000; i++) bytes.writeInt16LE(i < 24000 ? 8192 : 16384, 44 + 2 * i)
+  return 'data:audio/wav;base64,' + bytes.toString('base64')
+}
+
+async function render(pages: Page[], duration: number, start?: number) {
+  const dir = await mkdtemp(join(tmpdir(), 'video-audio-'))
+  onTestFinished(() => rm(dir, { recursive: true }))
+  const path = join(dir, 'sound.f32le')
+  const frames = pages.map(page => ({ executeJavaScript: (script: string) => page.evaluate(script) } as WebFrameMain))
+  expect(await writeVideoAudio(frames, path, duration, undefined, start)).toEqual({ audio: true, warnings: [] })
+  const pcm = await readFile(path)
+  expect(pcm.length).toBe(Math.round(48000 * duration) * 8)
+  return (second: number, volume: number) => {
+    const index = Math.round(48000 * second) * 8
+    for (const channel of [0, 4]) expect(pcm.readFloatLE(index + channel), 't=' + second).toBeCloseTo(volume, 4)
+  }
+}
+
+it('mixes autoplay and a later frame with programmatic seek, mute, pause, loop and volume across PCM chunks', async () => {
+  const browser = await launchTestChromium()
+  onTestFinished(() => browser.close())
+  const pages = await Promise.all([browser.newPage(), browser.newPage()])
+  for (const page of pages) {
+    await page.evaluate(videoClockSource())
+    await page.evaluate(videoAudioSource(1.3))
+  }
+  await pages[0].evaluate(async url => {
+    const objectUrl = URL.createObjectURL(await (await fetch(url)).blob())
+    const audio = document.body.appendChild(new Audio(objectUrl))
+    audio.volume = .25
+    audio.autoplay = true
+    setTimeout(() => { audio.pause(); URL.revokeObjectURL(objectUrl) }, 250)
+  }, wav())
+  await pages[1].evaluate(url => {
+    const audio = new Audio(url)
+    audio.loop = true
+    audio.volume = .5
+    setTimeout(() => audio.play(), 100)
+    setTimeout(() => { audio.muted = true }, 300)
+    setTimeout(() => { audio.muted = false }, 400)
+    setTimeout(() => { audio.currentTime = .6 }, 500)
+    setTimeout(() => audio.pause(), 600)
+    setTimeout(() => {
+      const context = new AudioContext()
+      const pulse = context.createConstantSource()
+      pulse.offset.value = .125
+      pulse.connect(context.destination)
+      pulse.start()
+      pulse.stop(.05)
+    }, 700)
+    setTimeout(() => audio.play(), 850)
+    setTimeout(() => { audio.volume = 1 }, 950)
+    setTimeout(() => audio.pause(), 1200)
+  }, wav())
+  for (const [i, page] of pages.entries()) {
+    await page.evaluate(videoClockFrame(i * .05))
+    await page.evaluate(videoClockFrame(1.3))
+  }
+  const level = await render(pages, 1.3)
+  level(.07, .0625)
+  level(.19, .1875)
+  level(.29, .125)
+  level(.39, 0)
+  level(.49, .125)
+  level(.59, .25)
+  level(.70, 0)
+  level(.78, .125)
+  level(.84, 0)
+  level(.95, .25)
+  level(1.04, .5)
+  level(1.23, .25)
+  level(1.28, 0)
+}, 15_000)
+
+it('aligns real-time playback of detached Audio with recording start and pause', async () => {
+  const browser = await launchTestChromium({ args: ['--autoplay-policy=no-user-gesture-required'] })
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage()
+  await page.evaluate(videoAudioSource(.5))
+  const { start, elapsed } = await page.evaluate(async url => {
+    const audio = new Audio(url)
+    await audio.play()
+    const start = Date.now()
+    await new Promise(resolve => setTimeout(resolve, 100))
+    const paused = new Promise(resolve => audio.onpause = resolve)
+    audio.pause()
+    await paused
+    return { start, elapsed: (Date.now() - start) / 1000 }
+  }, wav())
+  const level = await render([page], .5, start)
+  level(.04, .25)
+  level(elapsed + .02, 0)
+}, 15_000)

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>海上初晴</title>
+<style>
+  body { margin: 0; min-height: 100vh; overflow: hidden; background: linear-gradient(#142d4d, #855d74 33%, #ed986b 56%); color: #fff9f0 }
+  h1, p { position: absolute; left: 8vw; margin: 0; font-family: "Microsoft YaHei", sans-serif }
+  h1 { top: 19vh; font-size: 7vw; letter-spacing: .5vw; line-height: 1.25 }
+  p { top: 14vh; font-size: 1.3vw; letter-spacing: .36vw; color: #fadcb1 }
+  .sun { position: absolute; left: 69vw; top: 50vh; width: 12vw; height: 12vw; border-radius: 50%; background: #ffce72;
+    box-shadow: 0 0 8vw 2vw #ffad4455; animation: rise 2s linear forwards }
+  @keyframes rise { from { transform: translateY(-50%) } to { transform: translateY(calc(-50% - 28vh)) } }
+  canvas { position: absolute; bottom: 0; width: 100vw; height: 45vh }
+</style>
+<body>
+<div class="sun"></div>
+<p>05:42　/　FIRST LIGHT</p>
+<h1>海上初晴</h1>
+<canvas width="1280" height="324"></canvas>
+<script>
+  const pen = document.querySelector('canvas').getContext('2d')
+  const sea = pen.createLinearGradient(0, 0, 0, 324)
+  sea.addColorStop(0, '#406378')
+  sea.addColorStop(1, '#10233c')
+  function shape(fill, points) {
+    pen.fillStyle = fill
+    pen.beginPath()
+    for (const [x, y] of points) pen.lineTo(x, y)
+    pen.fill()
+  }
+  let start
+  function paint(now) {
+    start ??= now
+    const t = Math.min(1, (now - start) / 2000)
+    pen.fillStyle = sea
+    pen.fillRect(0, 0, 1280, 324)
+    for (let i = 0; i < 80; i++) {
+      const y = i * 4, shift = Math.sin(i * 7 + t * 10)
+      pen.fillStyle = '#ffc57a99'
+      pen.fillRect(905 + shift * 34, y, 103 + Math.cos(i * 5 + t * 8) * 63, 2)
+      pen.fillStyle = '#bdd9ee35'
+      pen.fillRect((i * 359 + shift * 20) % 1280, y, 94, 2)
+    }
+    pen.save()
+    pen.translate(256 + 544 * t, 219 + 4 * Math.sin(t * 10))
+    shape('#fffdf0', [[-6, -140], [-6, -21], [-78, -21]])
+    shape('#bce2eb', [[3, -109], [68, -21], [3, -21]])
+    shape('#e98059', [[-100, -11], [89, -11], [56, 14], [-66, 14]])
+    pen.restore()
+    if (t < 1) requestAnimationFrame(paint)
+  }
+  requestAnimationFrame(paint)
+
+  // A short, quiet test signal checks the sound track and its timing.
+  const audio = new AudioContext(), oscillator = audio.createOscillator(), gain = audio.createGain()
+  oscillator.connect(gain).connect(audio.destination)
+  oscillator.frequency.value = 660
+  gain.gain.setValueAtTime(0, 0.45)
+  gain.gain.linearRampToValueAtTime(0.08, 0.47)
+  gain.gain.linearRampToValueAtTime(0, 0.65)
+  oscillator.start(0.45)
+  oscillator.stop(0.65)
+</script>
+</body>
+</html>

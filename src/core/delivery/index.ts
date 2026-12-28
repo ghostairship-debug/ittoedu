@@ -21,6 +21,8 @@ export interface DeliveryOptions {
   profile?: Profile
   /** Print prepares its selected sheets after layout, even for a single HTML page. */
   forceShell?: boolean
+  /** Fit the authored canvas to the video viewport without reader chrome. */
+  video?: boolean
   /** For authored programs that coordinate with other pages before they are visited. */
   preloadPages?: boolean
   readerProgress?: boolean
@@ -107,7 +109,7 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
   const textOriginal = (path: string) => /\.(?:md|markdown|txt)$/i.test(path)
     ? renderTextOriginal(sources.text(path), path) : sources.text(path)
   const first = backgroundForPage(project, pages[0])
-  if (!options.forceShell && !options.readerProgress && !options.presentation && !deck.teacher && !first.color && !first.image && !blocks.length && !states.length && !cameras.length &&
+  if (!options.forceShell && !options.video && !options.readerProgress && !options.presentation && !deck.teacher && !first.color && !first.image && !blocks.length && !states.length && !cameras.length &&
     !pages[0].demo && !pages[0].nextPageId && !pages[0].outlets?.length && !usesToc(deck) && singleReader(project)) {
     const source = await textOriginal(pages[0].path)
     // Disconnecting the last exit leaves the reusable original intact. Its
@@ -214,7 +216,8 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
   }
   for (const [path, { name, selectors }] of backgrounds)
     backgroundStyles += ['.' + name, ...selectors].join(',') + `{background:url("${sources.asset(path)}") center/cover no-repeat}`
-  const navigation = (compact: boolean) => readerNavigation(project, documents, compact, sharedMedia.size > 0,
+  const readerProject = options.video && deck.teacher ? { ...project, deck: { ...deck, teacher: undefined } } : project
+  const navigation = (compact: boolean) => readerNavigation(readerProject, documents, compact, sharedMedia.size > 0,
     options.forceShell ? 'print' : options.preloadPages ? 'all' : 'visit', !!options.readerProgress && !options.forceShell,
     !!options.presentation && !options.forceShell)
   const { controls, styles, runtime } = navigation(false)
@@ -229,7 +232,7 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
     'section[hidden] iframe,[data-block][hidden] iframe{content-visibility:hidden}' +
     [...elements].join(',') + '{display:block;border:0;width:100%;height:100%;object-fit:contain}' +
     (blocks.some(block => /\.xlsx$/i.test(block.path)) ? tableStyles : '') +
-    backgroundStyles + styles +
+    backgroundStyles + styles + (options.video ? 'body>nav{display:none}' : '') +
     '</style></head><body>' + sections.join('') + controls
   // Each original was already compiled once. Pass the documents as the
   // navigation's views argument so esbuild only processes the reader code.

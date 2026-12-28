@@ -7,6 +7,8 @@ import { installWorkbenchToolServices, workbenchImageService, workbenchImageSele
 import { pptxImportBuildSchema, pptxImportCancelSchema } from '../shared/workbench/pptxImport'
 import { ImageResultsDesktopService } from './workbench/images/ImageResultsDesktopService'
 import { exportHtmlDocument } from './workbench/htmlImport/exportHtmlDocument'
+import { exportVideo } from './workbench/video/exportVideo'
+import { videoExportSchema } from '../shared/workbench/videoExport'
 import { htmlDocumentExportSchema } from '../shared/workbench/htmlDocumentExport'
 import { closeDocumentWithDialog } from './workbench/documentCloseDialog'
 import { trashWorkspaceWithDialog } from './workbench/workspaceTrashDialog'
@@ -242,6 +244,7 @@ export async function shutdownDocxPreviews(): Promise<void> {
 }
 const pdfExportJobs = new Map<string, AbortController>()
 const htmlBuildJobs = new Map<string, AbortController>()
+const videoJobs = new Map<string, AbortController>()
 let htmlPreview: HtmlPreviewService | undefined
 let htmlPreviewClosedCleanup: (() => void) | undefined
 export function releaseAllHtmlPreviewLeases(): void { htmlPreview?.releaseAll() }
@@ -776,6 +779,36 @@ export function registerIpcHandlers(context: IpcContext): void {
       return selectVideoFiles(requireWindow(context))
     },
   )
+
+  registerSafeHandler(IPC_CHANNELS.exportVideo, context, {
+    code: 'VIDEO_EXPORT_FAILED', title: '视频导出失败', message: '无法写出视频。', suggestion: '请检查作品和保存位置。',
+  }, async (event, args) => {
+    const input = videoExportSchema.parse(requireSingleArgument(args))
+    const key = `${event.sender.id}:${input.requestId}`
+    if (videoJobs.has(key)) throw new Error('该视频正在导出。')
+    const window = requireWindow(context)
+    const controller = new AbortController(), abort = () => controller.abort()
+    const unsubscribe = documents.subscribeClosed(id => { if (id === input.documentId) abort() })
+    window.once('closed', abort)
+    event.sender.once('destroyed', abort)
+    videoJobs.set(key, controller)
+    try {
+      return await exportVideo(window, documents, input, controller, update => {
+        if (!event.sender.isDestroyed()) event.sender.send(IPC_CHANNELS.videoExportProgress, update)
+      })
+    } finally {
+      videoJobs.delete(key)
+      unsubscribe()
+      window.removeListener('closed', abort)
+      event.sender.removeListener('destroyed', abort)
+    }
+  })
+  registerSafeHandler(IPC_CHANNELS.cancelVideoExport, context, {
+    code: 'VIDEO_CANCEL_FAILED', title: '未能取消导出', message: '无法停止视频导出。', suggestion: '请检查导出进度。',
+  }, (event, args) => {
+    const id = z.string().min(1).max(128).parse(requireSingleArgument(args))
+    videoJobs.get(`${event.sender.id}:${id}`)?.abort()
+  })
 
   registerSafeHandler(
     IPC_CHANNELS.exportHtml,

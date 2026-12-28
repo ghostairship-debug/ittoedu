@@ -3,6 +3,7 @@ import { directPlacementCount } from '../../core/v2/glxSourceUsage'
 import { ArrowLeft, ArrowRight, Check, Ellipsis, FilePlus2, FileUp, FolderSync, GitFork, History, ImagePlus, Link2, Paintbrush, PanelBottom, PanelRight, Play, Redo2, RotateCcw, Save, Search, Send, SquarePen, StepForward, Undo2 } from 'lucide-react'
 import { FitRow } from '../ui/FitRow'
 import { DismissibleError } from '../ui/DismissibleError'
+import { VideoExportButton, VideoExportDialog } from '../ui/VideoExportDialog'
 import { modelToProjectData } from '../../core/v2/glxDocumentModel'
 import { applyDocumentModelUpdate } from '../../core/documents/documentStateEffects'
 import { documentSourceReplacement } from '../../shared/document/sourceMerge'
@@ -216,7 +217,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const [rail, setRail] = useState(true)
   const [innerView, updateInnerView] = useState(0)
   const [panelWidth, resizePanel] = useState(268)
-  const [dialog, setDialog] = useState<'deliver' | 'retry-project' | 'offline' | 'bindings' | 'materials' | 'external' | 'transfer' | GlxSourcePlacement>()
+  const [dialog, setDialog] = useState<'deliver' | 'retry-project' | 'offline' | 'video' | 'bindings' | 'materials' | 'external' | 'transfer' | GlxSourcePlacement>()
   const [initialTransfer, setInitialTransfer] = useState<GlxClipboardSource>()
   const flowEditor = useRef<{flush(): Promise<boolean>}>(null)
   const svgEditor = useRef<{flush(): Promise<boolean>}>(null)
@@ -1094,6 +1095,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
           <button title={pausedPage ? '继续 · ' + pausedPage.title : '试运行'} onClick={() => startRun()}><Play />{pausedPage ? '继续运行' : '试运行'}</button>
           {!compact && otherRuns}
         </>}
+        <VideoExportButton onClick={() => afterInputs(() => setDialog('video'))} />
         <button className="glx-primary" title="交付作品、提取原件与嵌入 Office 外链" onClick={() => afterInputs(() => void glx({ type: 'protection', ...scopeOf(latest.current!.snapshot) })
           .then(value => { setLocked(value); setDialog('deliver') }).catch(report))}><Send />交付</button>
         {!map && <button title="原件与镜头" aria-pressed={inspector}
@@ -1360,6 +1362,8 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         if (latest.current?.snapshot.revision !== scope.baseRevision) throw new Error('工程已更新，请从历史中核对要撤销的修改。')
         await history('undo', true)
       }} />}
+    {dialog === 'video' && <VideoExportDialog snapshot={snapshot} onClose={() => setDialog(undefined)}
+      page={(map && pages.find(item => item.id === map.pageId)) || page} firstPage={entryPage(project)} />}
     {dialog === 'offline' && <GlxDeliveryDialog offlineOnly project={project} files={[]} protectedByPassword={false}
       dirty={snapshot.dirty} revision={snapshot.revision} onReaderNavigation={onReaderNavigation} onClose={() => setDialog(undefined)}
       deliver={request => glx({ type: 'deliver', ...scope, request })} />}

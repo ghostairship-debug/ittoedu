@@ -1,4 +1,5 @@
 import type { MaterialRequest, MaterialRecordV1 } from './materialContract'
+import type { VideoExportProgress, VideoExportRequest } from './workbench/videoExport'
 import type { originalImageExtensions } from './document/fileResourceMime'
 import type { SaveDirectoryContext } from './workbench/desktop'
 import type { OfficeDocumentSnapshot } from './workbench/officeDocument'
@@ -121,6 +122,9 @@ export interface DesktopAPI {
   selectVideos(): Promise<SelectedFileBatch<SelectedMediaBatchFile> | null>
   onHtmlBuildStarted?(handler: (input: { documentId: string; requestId: string }) => void): () => void
   cancelHtmlBuild?(requestId: string): Promise<void>
+  exportVideo?(input: VideoExportRequest): Promise<{ path: string; warning?: string } | null>
+  cancelVideoExport?(requestId: string): Promise<void>
+  onVideoExportProgress?(handler: (update: VideoExportProgress) => void): () => void
   exportHtml(input: {
     suggestedName: string
     html: string
@@ -214,6 +218,9 @@ export const IPC_CHANNELS = {
   selectVideo: 'asset:select-video',
   selectVideos: 'asset:select-videos',
   exportHtml: 'export:write-html',
+  exportVideo: 'export:video',
+  cancelVideoExport: 'export:cancel-video',
+  videoExportProgress: 'export:video-progress',
   htmlBuildStarted: 'export:html-build-started',
   cancelHtmlBuild: 'export:cancel-html-build',
   exportWebPackage: 'export:write-web-package',

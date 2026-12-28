@@ -104,7 +104,7 @@ async function* webPackage(session: DocumentSession, bytes: Uint8Array, media: M
   yield* pending
 }
 
-async function compileReader(session: DocumentSession, snapshot: DocumentSnapshot, options: ReaderOptions, print?: GlxPrintRequest) {
+async function compileReader(session: DocumentSession, snapshot: DocumentSnapshot, options: ReaderOptions & Pick<DeliveryOptions, 'video'>, print?: GlxPrintRequest) {
   if (!isGlxV2Model(snapshot.model)) throw new Error('当前文档不是 GLX v2 工程')
   const { signal, scope, ...delivery } = options
   signal?.throwIfAborted()
@@ -155,6 +155,17 @@ async function compileReader(session: DocumentSession, snapshot: DocumentSnapsho
   signal?.throwIfAborted()
   if (!result.html.trim()) throw new Error('读者网页为空，未导出')
   return { result, project, handles, selected, sidecars }
+}
+
+/** Start from the selected page without dropping the rest of the deck.
+ * Author scripts and the normal reader can still navigate during recording. */
+export async function prepareGlxVideo(session: DocumentSession, snapshot: DocumentSnapshot,
+  renderOffice: ReaderOptions['renderOffice'], signal: AbortSignal, pageId?: string) {
+  const { result, selected } = await compileReader(session, snapshot, {
+    profile: 'safe', video: true, renderOffice, signal, scope: pageId ? { entryPageId: pageId } : undefined,
+  })
+  assertCurrent(session.read(), snapshot)
+  return { html: result.html, warnings: result.diagnostics, source: { document: session, media: selected } }
 }
 
 /** The tool service and desktop picker supply authorized destinations and hold the

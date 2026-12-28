@@ -34,7 +34,7 @@ export function portableHtmlWarnings(closure: ExtractHtmlResourcesResult): strin
 
 /** Consume a sealed worker group or Main's already resolved document. Never read disk or network here. */
 export async function preparePortableHtml(group: ArtifactGroupInput | OfflineDocument, warnings: string[] = [],
-  options: Pick<HtmlDocumentExportRequest, 'readerProfile'> & { signal?: AbortSignal } = {}): Promise<Uint8Array> {
+  options: Pick<HtmlDocumentExportRequest, 'readerProfile'> & { signal?: AbortSignal; video?: boolean } = {}): Promise<Uint8Array> {
   const offline = 'closure' in group
   const unavailable = (reason: string) => offline
     ? new UserFacingError('未能导出离线网页', '下列内容无法打包到单个 HTML 文件中。' + reason, '请补齐缺少的文件，或将外部资源和数据内嵌到网页中。')
@@ -60,7 +60,12 @@ export async function preparePortableHtml(group: ArtifactGroupInput | OfflineDoc
   const problems = new Set(missing.map(issue => issue.code === 'unsupported-network-sink'
     ? '脚本需要在运行时请求数据或加载外部程序' : issue.reference ?? issue.message))
   if (offline) for (const resource of closure.remoteReferences) problems.add(resource.url)
-  if (problems.size) throw unavailable([...problems].join('、'))
+  if (problems.size) {
+    // The video window is offline too, but optional resources can be missing
+    // without preventing the author program from rendering the scene.
+    if (!options.video) throw unavailable([...problems].join('、'))
+    warnings.push('视频可能缺少以下资源：' + [...problems].slice(0, 5).map(item => item.slice(0, 120)).join('、'))
+  }
   // Only reader copies are compiled. Sealed workflow groups retain their original identity.
   const profile = options.readerProfile
   const reader = offline && profile !== 'uncompressed'

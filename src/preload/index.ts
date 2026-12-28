@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { DesktopAPI, OfficeProjectionRequest } from '../shared/ipcTypes'
+import type { VideoExportProgress } from '../shared/workbench/videoExport'
 import type { LessonMaterialImportProgress } from '../shared/lessonMaterialDesktop'
 import type { AttachmentReadProgress } from '../shared/workbench/attachmentsDesktop'
 
@@ -59,6 +60,9 @@ const IPC_CHANNELS = {
   selectVideo: 'asset:select-video',
   selectVideos: 'asset:select-videos',
   exportHtml: 'export:write-html',
+  exportVideo: 'export:video',
+  cancelVideoExport: 'export:cancel-video',
+  videoExportProgress: 'export:video-progress',
   htmlBuildStarted: 'export:html-build-started',
   cancelHtmlBuild: 'export:cancel-html-build',
   exportWebPackage: 'export:write-web-package',
@@ -433,6 +437,13 @@ const desktopAPI = Object.freeze<DesktopAPI>({
   selectVideo: () => invoke(IPC_CHANNELS.selectVideo),
   selectVideos: () => invoke(IPC_CHANNELS.selectVideos),
   exportHtml: (input) => invoke(IPC_CHANNELS.exportHtml, input),
+  exportVideo: input => invoke(IPC_CHANNELS.exportVideo, input),
+  cancelVideoExport: requestId => invoke(IPC_CHANNELS.cancelVideoExport, requestId),
+  onVideoExportProgress: handler => {
+    const receive = (_event: Electron.IpcRendererEvent, value: VideoExportProgress) => handler(value)
+    ipcRenderer.on(IPC_CHANNELS.videoExportProgress, receive)
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.videoExportProgress, receive)
+  },
   onHtmlBuildStarted: handler => {
     const receive = (_event: Electron.IpcRendererEvent, value: { documentId: string; requestId: string }) => handler(value)
     ipcRenderer.on(IPC_CHANNELS.htmlBuildStarted, receive)

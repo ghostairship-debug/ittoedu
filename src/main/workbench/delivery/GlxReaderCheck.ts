@@ -51,10 +51,15 @@ export async function checkGlxReader(html: string, options: ReaderWindowOptions 
   }))
 }
 
-/** Print and reader checks use the same isolated, offline session. No
- * workbench protocol, preload, cookies or filesystem access is granted. */
-export async function withGlxReaderWindow<T>(html: string, { source, signal, parent, prepareAllSheets }: ReaderWindowOptions,
+export async function withGlxReaderWindow<T>(html: string, options: ReaderWindowOptions,
   prepare: string, use: (contents: WebContents, ready: unknown, errors: string[]) => Promise<T>): Promise<T> {
+  return withIsolatedReaderWindow(html, options, async (win, load, errors) => use(win.webContents, await load(prepare), errors))
+}
+
+/** Print, reader checks and video use the same offline session boundary. Video
+ * needs the hidden window before navigation to set the viewport and clock. */
+export async function withIsolatedReaderWindow<T>(html: string, { source, signal, parent, prepareAllSheets, video }: ReaderWindowOptions & { video?: boolean },
+  use: (win: BrowserWindow, load: (prepare: string) => Promise<unknown>, errors: string[]) => Promise<T>): Promise<T> {
   const electron = await import('electron')
   if (!electron.app?.isReady()) throw new Error('尚未连接桌面浏览器，无法进行加载自检。')
   const { BrowserWindow, session } = electron
@@ -68,7 +73,10 @@ export async function withGlxReaderWindow<T>(html: string, { source, signal, par
   partition.setPermissionCheckHandler(() => false)
   partition.on('will-download', event => event.preventDefault())
   partition.webRequest.onBeforeRequest(({ url }, callback) => {
-    callback({ cancel: url !== entry && !granted.has(url) && !/^(?:data|blob|about):/.test(url) })
+    const cancel = url !== entry && !granted.has(url) && !/^(?:data|blob|about):/.test(url)
+    if (video && cancel && errors.length < 5 && !url.endsWith('/favicon.ico'))
+      errors.push('视频导出无法访问外部资源：' + url.split(/[?#]/, 1)[0].slice(0, 180))
+    callback({ cancel })
   })
   partition.protocol.handle('https', request => {
     if (request.url === entry) return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })
@@ -83,6 +91,7 @@ export async function withGlxReaderWindow<T>(html: string, { source, signal, par
     if (source) for (const [url, id] of source.media) granted.set(new URL(url, entry).href, ranges.authorize(source.document, id).url)
     win = new BrowserWindow({ parent, show: false, skipTaskbar: true, width: 1280, height: 720,
       webPreferences: { session: partition, sandbox: true, contextIsolation: true, nodeIntegration: false,
+        ...(video && { autoplayPolicy: 'no-user-gesture-required' as const }),
         backgroundThrottling: false, disableDialogs: true, webSecurity: true } })
     const contents = win.webContents
     contents.setAudioMuted(true)
@@ -91,24 +100,27 @@ export async function withGlxReaderWindow<T>(html: string, { source, signal, par
     contents.on('console-message', event => {
       if (event.level === 'error' && errors.length < 5) errors.push(event.message.slice(0, 240))
     })
-    const ready = await Promise.race([
-      (async () => {
-        await contents.loadURL(entry)
-        return contents.executeJavaScript(prepare)
-      })(),
-      new Promise<never>((_resolve, reject) => {
-        // Printing waits for every embedded program, font and decoded image,
-        // while a reader self-check only needs the first interactive view.
-        timeout = setTimeout(() => reject(new Error(prepareAllSheets
-          ? '分页准备超时。请确认网页可以离线打开，或分批导出。' : '读者网页加载自检超时')), prepareAllSheets ? 60000 : 15000)
-        abort = () => reject(signal!.reason)
-        signal?.addEventListener('abort', abort, { once: true })
-      }),
-    ])
-    // Do not time out the user's native printer dialog.
-    clearTimeout(timeout)
-    signal?.throwIfAborted()
-    return await use(contents, ready, errors)
+    async function load(prepare: string) {
+      signal?.throwIfAborted()
+      const ready = await Promise.race([
+        (async () => {
+          await contents.loadURL(entry)
+          return contents.executeJavaScript(prepare)
+        })(),
+        new Promise<never>((_resolve, reject) => {
+          const message = video ? '视频画面加载超时，请检查网页脚本和本地资源。' : prepareAllSheets
+            ? '分页准备超时。请确认网页可以离线打开，或分批导出。' : '读者网页加载自检超时'
+          timeout = setTimeout(() => reject(new Error(message)), prepareAllSheets || video ? 60000 : 15000)
+          abort = () => reject(signal!.reason)
+          signal?.addEventListener('abort', abort, { once: true })
+        }),
+      ])
+      // The timeout covers loading only, never printing or recording.
+      clearTimeout(timeout)
+      signal?.throwIfAborted()
+      return ready
+    }
+    return await use(win, load, errors)
   } finally {
     if (timeout) clearTimeout(timeout)
     if (abort) signal?.removeEventListener('abort', abort)
