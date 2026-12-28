@@ -66,6 +66,20 @@ it('preserves full visual checks, state-only checks and explicitly timed end fra
   expect(end.calls.at(-1)).toEqual({ handle: 'board-2', expect: { label: '记录 3' }, frames })
 })
 
+it('samples a timed last action without generating ordinary intermediate screenshots', async () => {
+  const frames = { durationMs: 300 }
+  const clicks = steps.map(({ target, expect }) => ({ target, expect, action: 'click' }))
+  const timed = (input: object) => run(ordinaryCheckInput({ steps: clicks, frames, ...input }) as object)
+  for (const input of [{}, { detail: 'state' }]) {
+    const { captures, calls, result } = await timed(input)
+    expect(captures).toEqual([3])
+    expect(calls.at(-1)).toMatchObject({ frames })
+    expect(result).toMatchObject({ data: { check: { status: 'passed', appliedSteps: [0, 1, 2], matchedSteps: [1, 2] } } })
+  }
+  expect((await timed({ steps })).captures).toEqual([1, 3])
+  expect((await timed({ detail: 'all' })).captures).toEqual([0, 1, 2, 3])
+})
+
 it('keeps the interrupted step without replaying input or substituting another picture', async () => {
   const { result, captures, calls } = await run({ detail: 'final' }, true)
   expect(captures).toEqual([])

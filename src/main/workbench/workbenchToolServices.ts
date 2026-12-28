@@ -101,6 +101,12 @@ export function workbenchHtmlActions() {
   if (!htmlActionServices) throw new Error('HTML 页面操作服务尚未安装')
   return htmlActionServices.actions
 }
+export function showTouchPreview(input: import('../../shared/workbench/htmlPreview').TouchPreviewRequest
+  | import('../../shared/workbench/htmlPreview').TouchCaptureRequest, parent: BrowserWindow) {
+  if (!htmlActionServices) throw new Error('HTML 页面操作服务尚未安装')
+  if (input.type === 'html-preview.touch-capture') return htmlActionServices.preview.captureTouch(input.documentId, parent)
+  return htmlActionServices.preview.showTouch(input, parent)
+}
 export async function checkProgramLayout(input: ProgramLayoutInput): Promise<ProgramLayoutReport> {
   if (!layoutObserver) return { status: 'unavailable', viewports: [], issues: [], note: '页面观察服务未安装' }
   return layoutObserver(input)

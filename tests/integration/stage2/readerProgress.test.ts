@@ -26,6 +26,36 @@ function readerProject() {
   })
 }
 
+it('展开单张网页时保留输入，换到有叠层的画布时不拆开投影', async () => {
+  const project = readerProject()
+  project.deck.navigation = 'linear'
+  project.deck.showControls = false
+  project.files['home.html'] = '<style>@media(max-width:480px){input{display:block}}</style><input value="等候">'
+  project.files['tag.html'] = '<p>图例</p>'
+  project.canvas.blocks.push({ id: 'label', path: 'tag.html', pageId: 'quiz', shared: true, frame: { x: 30, y: 40, w: 120, h: 80, z: 1 } })
+  const { html } = await compileDelivery(project)
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true, hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
+    await page.setContent(html)
+    const original = page.frameLocator('section[data-page=home] iframe').locator('input')
+    const width = () => original.evaluate(() => innerWidth)
+    expect(await width()).toBe(960)
+    await page.getByText('展开网页').tap()
+    expect(await width()).toBe(390)
+    expect(await original.evaluate(node => getComputedStyle(node).display)).toBe('block')
+    await original.fill('纸鸢')
+    await page.locator('#next').tap()
+    expect(await page.locator('#reflow').isVisible()).toBe(false)
+    expect(await page.locator('[data-page=quiz][data-reflow]').count()).toBe(0)
+    await page.locator('#back').tap()
+    expect(await width()).toBe(390)
+    await page.getByText('还原画幅').tap()
+    expect(await width()).toBe(960)
+    expect(await original.inputValue()).toBe('纸鸢')
+  } finally { await browser.close() }
+})
+
 it('触屏横向翻页后为换行的工具栏保留空间，进度菜单仍能点按', async () => {
   const project = readerProject()
   project.deck.showToc = true

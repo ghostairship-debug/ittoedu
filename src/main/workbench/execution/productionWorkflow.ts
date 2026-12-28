@@ -124,6 +124,8 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
         ? '以当前稿为准。只返回 JSON 数组，每项 {"old":"唯一匹配的连续原文","text":"替换内容"}。按原文精确引用，保留缩进，尽量短，分处修改互不重叠。只改必要内容，保留存档兼容及其他功能。'
         : '只返回完整文件原文，不附代码围栏。'))
       + (job.project && job.offline ? '使用本地标准 HTML、CSS 和 JS 原件，随入口以相对路径静态引用脚本和样式。独立页要断网运行，避免依赖服务器、运行时请求或额外构建。' : '')
+      + (!editing && !job.project && /\.html?$/i.test(job.to) && sources.some(file => /\.(csv|txt)$/i.test(file))
+        ? '仅需整份公开时，单页内联模块可用 import text from "./表.csv?raw" 静态导入本地 CSV 或 TXT，软件会内嵌当前全文。' : '')
       + '若用户另要操作说明（如改哪里），仅在正文前单独一行写 <delivery-note>简短准确的答复</delivery-note>，不要写入作品界面。无此要求省略。'
       + (job.action === 'repair' ? '本次仅修复已指出的问题。' : '') },
     { role: 'user', content: [input.instruction, ...record.steering?.filter(t => !t.senderRunId && t.appliedAt !== undefined).map(t => t.text) ?? [],

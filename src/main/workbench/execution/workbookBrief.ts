@@ -121,7 +121,7 @@ function workbookTool(brief: boolean, office: boolean): ModelToolDefinition {
   const native = office ? z.toJSONSchema(tableWithPage.omit({ shared: true })).properties : undefined
   return { name: 'workflow',
     description: '从当前 Excel 可见数据制作离线互动单页，填 method="' + dataPageMethod + '"、targetFile、embed。按原要求编写交互，自动嵌入全部选中行，无需抄表。多表填 sheet。embed:"all" 发布整张表，限制范围用 {where:{列名:原值},fields:["发布列"]}，筛选和选列均可单用。'
-      + (office ? '新建 Excel、Word 时不填 sheet，仅同时交网页时填 embed。原表公式取当前实算值，输出从 A 列连续排列可见列，保留原表名。' + recordOfficeInstructions : '')
+      + (office ? '新建 Excel、Word 时不填 sheet，仅同时交网页时填 embed。可见列从 A 列排起，保留原表名。新表原列公式取当前实算值，成为固定值。需保留公式联动或分工作表时用 office.create。' + recordOfficeInstructions : '')
       + (brief ? '新建 PPTX 时只填 targetFile 和 slides。' + briefInstructions : '其他任务用 tools.load。'),
     inputSchema: { type: 'object', additionalProperties: false,
       properties: { ...native, ...(brief ? briefTool.inputSchema.properties as object : {}),

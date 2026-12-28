@@ -38,6 +38,36 @@ it.each(['create', 'edit', 'repair'])('hands %s to one author, then returns just
   expect(await readFile(join(workspaceRoot, 'index.html'), 'utf8')).toBe(action === 'create' ? html : html.replace('3', '4'))
 })
 
+it('packages the live CSV and text notice selected by the single-page author without saving or echoing them', async () => {
+  const body = '<!doctype html><meta charset="utf-8"><p></p><script type="module">'
+    + 'import rows from "./场次.csv?raw";import notice from "./许可.txt?raw";'
+    + 'document.querySelector("p").textContent=rows+notice</script>'
+  const { host, workspaceRoot, send, requests } = await creationWorkspace(turn => {
+    if (turn === 1) return { name: 'produce', input: { action: 'create', to: 'index.html', sources: ['场次.csv', '许可.txt'] } }
+    if (turn === 2) return body
+    return '已交付。'
+  }, undefined, true, preview, true)
+  await host.files.registerRoot(workspaceRoot)
+  const source = join(workspaceRoot, '许可.txt')
+  await writeFile(join(workspaceRoot, '场次.csv'), '日期,剧名\n初六,春台')
+  await writeFile(source, '旧公告')
+  const { documentId, epoch, revision } = await host.internalAPI.open(source)
+  await host.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: '保留手改许可' } } })
+  const run = await send('交一份单页，同时公开全部场次和许可。')
+  expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
+  expect(requests[1].tools ?? []).toHaveLength(0)
+  expect(JSON.stringify(requests[1].messages)).toContain('?raw')
+  const saved = await readFile(join(workspaceRoot, 'index.html'), 'utf8')
+  expect(saved).toContain('初六,春台')
+  expect(saved).toContain('保留手改许可')
+  expect(saved).not.toContain('旧公告')
+  expect(saved).toContain('type="importmap"')
+  expect(JSON.stringify(requests[2].messages)).not.toContain('保留手改许可')
+  expect(await host.internalAPI.read(documentId)).toMatchObject({ dirty: true })
+  expect(await readFile(source, 'utf8')).toBe('旧公告')
+})
+
 it('merges a disjoint edit made during production and leaves the new human draft unsaved', async () => {
   const f = await creationWorkspace(async turn => {
     if (turn === 1) return { name: 'produce', input: { action: 'edit', to: 'index.html' } }

@@ -1,5 +1,6 @@
 import { parseExpressionAt, type AnyNode } from 'acorn'
-import { inspectHtmlSource, flattenHtmlSourceNodes, sameHtmlSourceAddress, type HtmlSourceNode } from './htmlSourceStructure'
+import { csvCellEdit, replaceCsvTable } from './csvCellSource'
+import { htmlColorDeclarations, inspectHtmlSource, flattenHtmlSourceNodes, sameHtmlSourceAddress, type HtmlSourceNode } from './htmlSourceStructure'
 import { scanHtmlSource } from './htmlSourceScanner'
 import type { HtmlSourceEditCommand } from './sourceEditCommands'
 import { patchCompositionInlineStyle } from '../composition/inlineStyle'
@@ -106,7 +107,11 @@ export function applyHtmlSourceEdit(source: string, command: HtmlSourceEditComma
   const fail = (message: string, reason: 'source-changed' | 'not-editable' = 'not-editable'): HtmlSourceEditResult => ({ ok: false, reason, message })
   let edits: Splice[] = []
   try {
-    if (command.type === 'stylesheet') {
+    if (command.type === 'swatch') {
+      const variable = htmlColorDeclarations(structure.rules).find(item => sameHtmlSourceAddress(item.address, command.target))
+      if (!variable) return fail('该颜色声明已变化，请重新选择。', 'source-changed')
+      edits = [{ from: variable.address.from, to: variable.address.to, text: command.color }]
+    } else if (command.type === 'stylesheet') {
       const rule = structure.rules.find(rule => sameHtmlSourceAddress(rule.address, command.target))
       if (!rule) return fail('样式规则已变化', 'source-changed')
       edits = [{ from: rule.address.from, to: rule.address.to, text: patchCompositionInlineStyle(rule.declarations, command.patch) }]
@@ -114,14 +119,22 @@ export function applyHtmlSourceEdit(source: string, command: HtmlSourceEditComma
       const data = structure.data.find(data => sameHtmlSourceAddress(data.address, command.target))
       if (!data) return fail('该数据不能可靠定位，请使用源码编辑')
       const raw = source.slice(data.address.from, data.address.to)
-      const newline = raw.includes('\r\n') ? '\r\n' : '\n'
-      const indent = raw.match(/\n([\t ]+)\S/)?.[1]
-      const { start, end } = jsonRange(raw, command.path)
-      let updated = JSON.stringify(command.value, null, indent)
-      // Do not turn JSON strings into an executable closing script tag.
-      updated = updated.replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
-      if (newline === '\r\n') updated = updated.replace(/\n/g, newline)
-      edits = [{ from: data.address.from + start, to: data.address.from + end, text: updated }]
+      const table = data.csv ?? (data.plain ? { escaped: false } : undefined)
+      if (table && !command.path.length) {
+        edits = [{ from: data.address.from, to: data.address.to, text: replaceCsvTable(command.value, table) }]
+      } else if (table) {
+        const cell = csvCellEdit(raw, table.escaped, command.path, command.value)
+        edits = [{ from: data.address.from + cell.from, to: data.address.from + cell.to, text: cell.text }]
+      } else {
+        const newline = raw.includes('\r\n') ? '\r\n' : '\n'
+        const indent = raw.match(/\n([\t ]+)\S/)?.[1]
+        const { start, end } = jsonRange(raw, command.path)
+        let updated = JSON.stringify(command.value, null, indent)
+        // Do not turn JSON strings into an executable closing script tag.
+        updated = updated.replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
+        if (newline === '\r\n') updated = updated.replace(/\n/g, newline)
+        edits = [{ from: data.address.from + start, to: data.address.from + end, text: updated }]
+      }
     } else {
       if (!target?.address) return fail('源码目标已变化，请重新选择', 'source-changed')
       if (command.type === 'text') {

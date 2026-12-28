@@ -1,8 +1,9 @@
 import { DismissibleError } from '../../ui/DismissibleError'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
-import { type HtmlSourceNode } from '../../../shared/html/htmlSourceStructure'
+import { htmlColorDeclarations, type HtmlSourceNode, type HtmlSourceStyleRule } from '../../../shared/html/htmlSourceStructure'
+import { ColorInput } from '../../ui/ColorInput'
 import { htmlSourceEditCommandSchema, type HtmlSourceEditCommand } from '../../../shared/html/sourceEditCommands'
 import { createHtmlGrapesProjection } from './htmlGrapesProjection'
 import 'grapesjs/dist/css/grapes.min.css'
@@ -14,6 +15,7 @@ import { inspectProgramStructure, type ProgramStructureEdit } from '../../../sha
 import { currentScript, type OpenScript } from './commitHtmlSource'
 import { commitProgramEdit, programModules } from './htmlProgramSources'
 import { HtmlJsonDataEditor } from './HtmlJsonDataEditor'
+import { HtmlCsvDataEditor } from './HtmlCsvDataEditor'
 
 export interface HtmlStructureEditorProps {
   committed: DocumentSnapshot
@@ -27,6 +29,31 @@ export interface HtmlStructureEditorProps {
   active?: boolean
   target?: HtmlEditingTarget | null
   onTargetChange?(target: HtmlEditingTarget, node: HtmlSourceNode, path: HtmlTargetReport['domPath'] | undefined): void
+}
+
+function SourcePalette({ rules, editable, apply }: {
+  rules: HtmlSourceStyleRule[]; editable: boolean; apply(command: HtmlSourceEditCommand): Promise<void>
+}) {
+  const id = useId()
+  const choices = useMemo(() => htmlColorDeclarations(rules), [rules])
+  const [index, setIndex] = useState(0)
+  const selected = choices[index] ?? choices[0]
+  if (!selected) return null
+  return <fieldset disabled={!editable}>
+    <legend>原稿色板</legend>
+    <div className="html-structure-editor__colors">
+      {choices.map((item, i) => <button key={item.address.from} className="color-preset-swatch" type="button"
+        aria-pressed={item === selected} style={{ backgroundColor: item.color }}
+        title={item.scope + ' · ' + item.name + ' ' + item.color}
+        aria-label={item.scope + ' · ' + item.name + ' ' + item.color}
+        onClick={() => setIndex(i)} />)}
+    </div>
+    <p>{selected.scope}</p>
+    <ColorInput key={selected.address.from} id={id + selected.address.from}
+      label={selected.name} value={selected.color}
+      onChange={color => apply({ type: 'swatch', target: selected.address, color })} />
+    <small>修改此处声明会重载预览。使用该变量的样式随之更新。</small>
+  </fieldset>
 }
 
 function nodeLabel(node: HtmlSourceNode): string {
@@ -85,6 +112,7 @@ export function HtmlStructureEditor({ committed, lease, analysis, pendingDraft =
   const selected = nodes.find(node => node.key === selectedKey)
   const parent = nodes.find(node => node.children.some(child => child.key === selectedKey))
   const rule = structure.rules[ruleIndex], data = structure.data[dataIndex]
+  const hasCsv = structure.data.some(item => item.csv || item.plain)
   const editable = active && !pendingDraft && !busy && !loading && !committed.humanEditingBlocked
   useEffect(() => { setIssue(null) }, [committed.documentId, committed.epoch, committed.revision])
   useEffect(() => {
@@ -257,6 +285,7 @@ export function HtmlStructureEditor({ committed, lease, analysis, pendingDraft =
       </div>}
     </>}
     {tab === 'styles' && <>
+      <SourcePalette rules={structure.rules} editable={editable} apply={apply} />
       <label>内联样式规则<select aria-label="共享样式规则" value={ruleIndex} onChange={event => setRuleIndex(Number(event.target.value))}>
         {structure.rules.map((rule, index) => <option key={rule.address.from} value={index}>{[...rule.context, rule.selector].join(' › ')}</option>)}
       </select></label>
@@ -280,13 +309,14 @@ export function HtmlStructureEditor({ committed, lease, analysis, pendingDraft =
       <ProgramStructureEditors sources={programs} blocked={!editable} onIssue={setIssue} />
     </div>
     {tab === 'data' && <>
-      {structure.data.length > 0 && <label>JSON 数据源<select aria-label="程序 JSON 数据源" value={dataIndex} onChange={event => setDataIndex(Number(event.target.value))}>
+      {structure.data.length > 0 && <label>{hasCsv ? '内嵌数据' : 'JSON 数据源'}<select aria-label={hasCsv ? '内嵌数据' : '程序 JSON 数据源'} value={dataIndex} onChange={event => setDataIndex(Number(event.target.value))}>
         {structure.data.map((data, index) => <option key={data.address.from} value={index}>{data.name}</option>)}
       </select></label>}
-      {data ? <><p>修改原始 JSON 后重新运行预览。程序代码和互动仍由原源码负责。</p>
+      {data?.csv || data?.plain ? <HtmlCsvDataEditor key={dataIndex} data={data}
+        editable={editable} apply={apply} onIssue={setIssue} /> : data ? <><p>修改原始 JSON 后重新运行预览。程序代码和互动仍由原源码负责。</p>
         <HtmlJsonDataEditor key={committed.revision + '/' + dataIndex} data={data}
           editable={editable} apply={apply} onIssue={setIssue} /></>
-        : !programs.length && <p>此页未找到可直接编辑的程序页序、列表或 JSON 数据。</p>}
+        : !programs.length && <p>此页未找到可直接编辑的程序页序、列表或内嵌数据。</p>}
     </>}
     <DismissibleError message={issue} onDismiss={() => setIssue(null)} />
   </aside>

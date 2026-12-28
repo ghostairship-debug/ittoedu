@@ -1,6 +1,8 @@
 import type { DefaultTreeAdapterTypes } from 'parse5'
 import type { HtmlSourceAddress } from './sourceEditCommands'
 import { readHtmlSourceDocument } from './htmlSourceParser'
+import { rawTextImport } from './csvDataModule'
+import { cssDeclarations } from '../composition/inlineStyle'
 import { analyzeHtmlAuthoringRecords, HTML_AUTHORING_DATA_ID, isHtmlJsonType } from './htmlAuthoringRecords'
 
 export interface HtmlSourceNode {
@@ -25,11 +27,39 @@ export interface HtmlSourceData {
   address: HtmlSourceAddress
   name: string
   value: unknown
+  csv?: { escaped: boolean; crlf?: boolean }
+  plain?: true
 }
 export interface HtmlSourceStructure {
   roots: HtmlSourceNode[]
   rules: HtmlSourceStyleRule[]
   data: HtmlSourceData[]
+}
+
+/** Project declarations, not computed colours. Two scopes with the same name,
+ * fallback declarations and !important all keep their original cascade. */
+export function htmlColorDeclarations(rules: readonly HtmlSourceStyleRule[]) {
+  const colors: { address: HtmlSourceAddress; scope: string; name: string; color: string }[] = []
+  for (const rule of rules) {
+    if (!rule.declarations.includes('--') || !rule.declarations.includes('#')) continue
+    let list
+    try { list = cssDeclarations(rule.declarations) }
+    catch { continue } // An incomplete rule stays available in the source editor.
+    let offset = rule.address.from
+    for (const { source, property, valueFrom } of list) {
+      const start = offset + valueFrom
+      offset += source.length
+      if (!property.startsWith('--') || property.length < 3) continue
+      const value = source.slice(valueFrom).replace(/\/\*[\s\S]*?\*\//g, comment => ' '.repeat(comment.length))
+      const match = /^\s*(#[0-9a-f]{3}(?:[0-9a-f]{3})?)\s*(?:!\s*important\s*)?;?$/i.exec(value)
+      if (!match) continue
+      const color = match[1]!
+      const from = start + value.indexOf(color)
+      colors.push({ address: { kind: 'stylesheet', from, to: from + color.length },
+        scope: [...rule.context, rule.selector].join(' › '), name: property, color })
+    }
+  }
+  return colors
 }
 
 /** Locate actual inline CSS rule bodies, including nested media/container rules, without changing selector scope. */
@@ -69,6 +99,7 @@ export function styleRules(css: string, offset = 0, context: string[] = []): (Ht
 export function inspectHtmlSource(source: string): HtmlSourceStructure {
   const document = readHtmlSourceDocument(source)
   const rules: HtmlSourceStyleRule[] = [], data: HtmlSourceData[] = []
+  const maps: string[] = []
   let managed: ReturnType<typeof analyzeHtmlAuthoringRecords> | undefined
   let implicit = 0
   const visit = (node: DefaultTreeAdapterTypes.ChildNode): HtmlSourceNode | null => {
@@ -89,13 +120,24 @@ export function inspectHtmlSource(source: string): HtmlSourceStructure {
       ? { from: location.startTag.endOffset, to: location.endTag.startOffset } : undefined
     const isScript = node.tagName === 'script'
     // Both the data panel and the write command use these original source spans.
-    const isData = isScript && isHtmlJsonType(attributes.type) && (attributes.id !== HTML_AUTHORING_DATA_ID ||
+    const type = isScript && attributes.type?.trim().toLowerCase()
+    const isCsv = type === 'text/csv'
+    const isData = isCsv || isScript && isHtmlJsonType(attributes.type) && (attributes.id !== HTML_AUTHORING_DATA_ID ||
       !(managed ??= analyzeHtmlAuthoringRecords(source)).omitted.some(span => span.start === address?.from))
     const isSource = isScript || node.tagName === 'style'
     if (contentSpan && node.tagName === 'style') {
       rules.push(...styleRules(source.slice(contentSpan.from, contentSpan.to), contentSpan.from))
     }
-    if (contentSpan && isData) {
+    if (contentSpan && type === 'importmap') maps.push(source.slice(contentSpan.from, contentSpan.to))
+    if (contentSpan && isCsv) {
+      data.push({ address: { kind: 'data', ...contentSpan }, name: attributes.id || 'CSV 数据',
+        csv: { escaped: false }, value: source.slice(contentSpan.from, contentSpan.to) })
+    } else if (contentSpan && type === 'text/plain') {
+      // An inert text block can hold anything. Only the reader of this
+      // particular manuscript can choose to interpret it as a CSV table.
+      data.push({ address: { kind: 'data', ...contentSpan }, name: attributes.id || '纯文本',
+        plain: true, value: source.slice(contentSpan.from, contentSpan.to) })
+    } else if (contentSpan && isData) {
       try {
         data.push({ address: { kind: 'data', ...contentSpan }, name: attributes.id || 'JSON 数据',
           value: JSON.parse(source.slice(contentSpan.from, contentSpan.to)) })
@@ -108,7 +150,13 @@ export function inspectHtmlSource(source: string): HtmlSourceStructure {
       ...(contentSpan ? { contentSpan } : {}), sourceOnly: isScript && !isData,
       children: isSource ? [] : children.map(visit).filter((child): child is HtmlSourceNode => child !== null) }
   }
-  return { roots: document.childNodes.map(visit).filter((node): node is HtmlSourceNode => node !== null), rules, data }
+  const roots = document.childNodes.map(visit).filter((node): node is HtmlSourceNode => node !== null)
+  for (const table of data) {
+    if (!table.csv && !table.plain) continue
+    const binding = rawTextImport(table.name, maps, table.plain)
+    if (binding) { table.name = binding.name; table.csv = { escaped: true, crlf: binding.crlf } }
+  }
+  return { roots, rules, data }
 }
 
 export function flattenHtmlSourceNodes(roots: readonly HtmlSourceNode[]): HtmlSourceNode[] {

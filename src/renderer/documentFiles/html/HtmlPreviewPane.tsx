@@ -15,6 +15,7 @@ import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { DocumentHostAPI } from '../../../shared/workbench/desktop'
 import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { HtmlElementProbe, HtmlPreviewEditOutcome, HtmlPreviewLease, HtmlTextStyleRange } from '../../../shared/workbench/htmlPreview'
+import { htmlPreviewBindingVersion } from '../../../shared/workbench/htmlPreview'
 import { HtmlLightEditOverlay } from './HtmlLightEditOverlay'
 import { HtmlChangesDialog } from './HtmlChangesDialog'
 import { hasHtmlChanges } from './htmlOriginalChanges'
@@ -361,6 +362,17 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     target: HtmlSelectedTarget; origin: { x: number; y: number }; started: boolean; frame: HtmlFrame | null; geometry: ComponentAuthorGeometry | null } | null>(null)
   const transformFrame = useRef(0)
   const [phone, setPhone] = useState(false)
+  const [openingTouch, setOpeningTouch] = useState(false)
+  const showTouch = async () => {
+    if (moreMenu.current) moreMenu.current.open = false
+    setOpeningTouch(true)
+    try {
+      const { documentId, epoch, revision, binding } = await workbenchSelection.prepare(committed.documentId)
+      await window.desktopAPI.workspaceFiles!({ type: 'html-preview.touch', documentId, epoch, revision,
+        bindingVersion: htmlPreviewBindingVersion(binding) })
+    } catch (error) { setIssue(error instanceof Error ? error.message : String(error)) }
+    finally { setOpeningTouch(false) }
+  }
   const canvasBusy = contentEditing || inspecting || !!transform.current
   const canvas = useDocumentCanvas(phone ? { width: 390, height: 844 } : undefined, hand, canvasBusy)
   const imageDrop = useHtmlImageDrop({
@@ -1219,6 +1231,9 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
                 refreshPreservingView()
               }}><RotateCw size={15} />重新加载预览</button>
               <span id={reloadHint}>会重置网页运行进度，保留文档修改和未发送的输入。</span>
+              <button type="button" disabled={canvasBusy || openingTouch} onClick={() => void showTouch()}>
+                <Smartphone size={15} />触摸试用</button>
+              <span>在独立窗口用鼠标模拟手机触摸。保留最近一次触摸位置，可用助手的“选区”附图。关窗清空试用进度。</span>
               <span role="status">{editHint}</span>
             </div>
           </details>

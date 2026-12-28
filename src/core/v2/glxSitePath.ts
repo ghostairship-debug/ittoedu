@@ -18,7 +18,9 @@ export function glxSitePath(owner: string, ref: string): string | undefined {
 
 /** Preserve the distinction between /label.js and ./label.js until the owner is known. */
 export function glxImportMapBindings(html: string) {
-  return htmlModuleImportMapBindings(html, target => localModulePath(target, '', true) ? target : undefined)
+  // Embedded modules own their URL. Looking up the alias in the project
+  // would either lose it or substitute a different file with the same name.
+  return htmlModuleImportMapBindings(html, target => /^data:/i.test(target) || localModulePath(target, '', true) ? target : undefined)
 }
 
 export function hasWorkbookSnapshot(tokens: readonly HtmlSourceToken[]) {

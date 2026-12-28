@@ -25,7 +25,8 @@ it('exposes only column layout, writes an editable workbook and preserves relati
   }))
   expect(table.schema).toContain('A "编号"，B "数量"，C "存档"，D "备注"')
   expect(table.schema).not.toMatch(/0072|次行才有的字段/)
-  const plan = { 清单: { add: { 换算: '=B2*目录!$A$2', 累计: '=SUM(E$2:E2)' }, format: { 换算: '0.00' } } }
+  const plan = { 清单: { add: { 换算: '=B2*目录!$A$2', 累计: '=SUM(E$2:E2)' }, format: { 换算: '0.00' }, filter: true } }
+  expect(() => table.create(JSON.stringify({ 清单: { filter: { 存档: true } } }))).toThrow(/filter/)
   const request = table.create('```json\n' + JSON.stringify(plan) + '\n```')
   const created = await applyOfficeContent(undefined, request)
   expect(created.diagnostics).toEqual([])

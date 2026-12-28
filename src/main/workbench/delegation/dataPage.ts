@@ -39,12 +39,65 @@ export const dataPageBaseStyle = `@layer base {
   img,svg,video { max-width:100% }
 }`
 
+// Keep the runtime data untouched. A repeated spelling pattern in the first
+// rows says nothing about later separators, signs or missing-value notations.
+function spelling(value: WorkflowFields[string]) {
+  return typeof value === 'string'
+    ? JSON.stringify(value).replace(/\p{L}[\p{L}\p{M}]*/gu, 'A').replace(/\p{Nd}+/gu, '0')
+    : value === null ? 'null' : typeof value
+}
+
+export function dataPageExamples(rows: WorkflowFields[]) {
+  const prefix = rows.slice(0, 2)
+  if (rows.length <= prefix.length) return '全部记录' + JSON.stringify(rows)
+
+  // Small sets of labels can keep their row associations. For longer text,
+  // preserve the original examples without pulling whole documents into chat.
+  const short = (v: WorkflowFields[string]) => typeof v !== 'string' || v.length <= 32
+  const budget = 512
+  if (rows.length <= budget && rows.every(row => Object.values(row).every(short))) {
+    const full = JSON.stringify(rows)
+    if (full.length <= budget) return '全部记录' + full
+    // Share keys only for display. Keep the stored objects and typed values,
+    // including the difference between missing fields and explicit nulls.
+    const keys = Object.keys(rows[0])
+    if (rows.every(row => Object.keys(row).length === keys.length && keys.every(key => Object.hasOwn(row, key)))) {
+      const table = JSON.stringify([keys, ...rows.map(row => keys.map(key => row[key]))])
+      if (table.length <= 2 * budget)
+        return '全部记录（仅此处首行列出字段，window.DATA 仍为对象数组）' + table
+    }
+  }
+
+  const columnBudget = 64
+  const columns: Record<string, WorkflowFields[string][]> = Object.create(null)
+  for (const key of Object.keys(rows[0])) {
+    const values = new Set(rows.map(row => row[key]))
+    for (const row of prefix) values.delete(row[key])
+    if (!values.size) continue
+    const examples: WorkflowFields[string][] = []
+    const known = new Set(prefix.map(row => spelling(row[key])))
+    const vocabulary = values.size <= columnBudget && JSON.stringify([...values]).length <= columnBudget
+    for (const value of values) {
+      if (!short(value)) continue
+      const shape = spelling(value)
+      if (!vocabulary && known.has(shape)) continue
+      known.add(shape)
+      if (JSON.stringify([...examples, value]).length <= columnBudget) examples.push(value)
+    }
+    if (!examples.length) continue
+    columns[key] = examples
+    if (JSON.stringify(columns).length > budget) delete columns[key]
+  }
+  return '前两条' + JSON.stringify(prefix) + (Object.keys(columns).length
+    ? '\n各列其他取值举例（互不对齐，不代表全部）' + JSON.stringify(columns) : '')
+}
+
 export function dataPageAuthor(task: string, records: WorkflowFields[]) {
   const instruction = [
     '你为用户创作离线互动网页。只交原生 HTML 片段，含 title、所需 style、页面内容和末尾 script，直接装进正文。宿主已提供手机适配、居中限宽、字号间距、表单按钮与配色。header 是页眉，article 是白底卡片，nav 弹性换行，.grid 是自适应多栏，button[aria-pressed=true] 反色突出。这些只是可覆盖的基础样式。按委托决定画面与信息层次。用户强调视觉主题时，用原创构图和内联图形表现具体场景，让标题、数据和操作融入画面，手机首屏也能开始操作。用简明直接的 JS，复用相同结构，不加额外功能。长列表的实时合计或全局提示放在列表前的独立 .sticky 顶栏（窄屏也要矮，别放进短父容器），拒绝原因在当前屏内可见。用 textContent 显示数据，避免拼进 HTML。不用外部资源，不写解释或围栏。',
     task,
-    '宿主已按交付范围准备好 window.DATA 数组，无需加载或抄写。共 ' + records.length
-      + ' 条，字段示例（仅作数据）' + JSON.stringify(records.slice(0, 2)),
+    '宿主已按指定的发布范围筛好记录、选好列。window.DATA 就是交付的全部 ' + records.length
+      + ' 条，不必加载、抄写或再筛发布范围。页面内的查询和交互直接用这些数据。以下仅作数据，' + dataPageExamples(records),
   ].join('\n')
   return {
     instruction,

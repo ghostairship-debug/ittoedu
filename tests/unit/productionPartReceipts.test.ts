@@ -15,11 +15,14 @@ const create = (name: string, part?: number): ExecutionToolRecord => {
     call: { name: 'file.write', input: { mode: 'create', path: name, content: 'source' } },
     result: { kind: 'read', data: { saved: true, path: file(name), afterVersion: 'sha256:' + name } } }
 }
-function run(...tools: ExecutionToolRecord[]) {
-  return { input: { workspaceRoot: root, documents: [] }, tools,
-    requests: [{ requestId: 'request', assistantMessageIndex: 0 }],
-    messages: [{ role: 'assistant', tool_calls: [{ id: 'delegation', function: { name: 'produce' } }] }],
-  } as ExecutionRunRecord
+function run(...tools: ExecutionToolRecord[]): ExecutionRunRecord {
+  return { schemaVersion: 1, runId: 'run', version: 1, status: 'running', createdAt: 0, updatedAt: 1,
+    input: { conversationId: 'conversation', taskId: 'task', instruction: '交付网页', workspaceRoot: root, documents: [],
+      selection: { model: 'fixture' } as ExecutionRunRecord['input']['selection'] },
+    tools, initialMessageCount: 0,
+    requests: [{ requestId: 'request', state: 'completed', assistantMessageIndex: 0 }],
+    messages: [{ role: 'assistant', content: null, tool_calls: [{ id: 'delegation', type: 'function', function: { name: 'produce', arguments: '{}' } }] }],
+  }
 }
 const target = { documentId: 'entry', epoch: 'open', revision: 0, html: true, path: file('index.html'),
   basis: { binding: { kind: 'file', version: 'index.html' }, dirty: false, model: { resources: { assets: {}, components: {} } } },

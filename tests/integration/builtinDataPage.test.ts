@@ -24,6 +24,7 @@ import { libraryDraft } from '../../src/shared/workbench/workflowComposition'
 import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { mediaDeliveries } from '../helpers/glxMediaResources'
 import { launchTestChromium } from '../helpers/launchTestChromium'
+import { dataPageAuthor } from '../../src/main/workbench/delegation/dataPage'
 
 const selection: ModelSelection = { model: 'fixture', connection: { id: 'fixture', revision: 1,
   provider: 'fixture', protocol: 'openai-chat', baseURL: 'http://127.0.0.1:1/v1', accountId: 'fixture',
@@ -164,7 +165,22 @@ async function run(spec: (Omit<typeof svgTask, 'call'> & { call: typeof svgTask.
   return { ended, requests, workspaceRoot, draft: opened && await host.internalAPI.read(opened.documentId) }
 }
 
-it('embeds all records safely after one tool-free author sees only two samples', async () => {
+it('keeps the row associations of short records and shows later spellings in a long column', () => {
+  const cards = ['x + 1', '−x²', '|x − 2|', '−|x + 2|'].map((式, i) => ({ 号: i + 1, 式 }))
+  expect(dataPageAuthor('', cards).instruction).toContain(JSON.stringify(cards))
+  const stops = Array.from({ length: 16 }, (_, i) => ({ time: '8:30', station: '渡口', order: i, code: '001' }))
+  const { instruction: table } = dataPageAuthor('', stops)
+  expect(table).toContain('["time","station","order","code"]')
+  expect(table).toContain('["8:30","渡口",15,"001"]')
+  expect(dataPageAuthor('', [...stops, { time: '8:50' }]).instruction).not.toContain('全部记录')
+  const observations = Array.from({ length: 300 }, (_, i) => ({ 读数: String(i), 种类: '春' }))
+  observations.push({ 读数: 'Trace', 种类: '秋' }, { 读数: '−2.1', 种类: '秋' })
+  const { instruction } = dataPageAuthor('', observations)
+  for (const value of ['Trace', '−2.1', '秋']) expect(instruction).toContain(value)
+  expect(instruction).not.toContain('"299"')
+})
+
+it('embeds long text safely without sending the whole column to the author', async () => {
   const { ended, requests, workspaceRoot } = await run()
   expect(requests).toHaveLength(2)
   expect(ended.workflow?.definition.nodes.find(n => n.kind === 'worker')).toMatchObject({ singlePass: true })
@@ -217,6 +233,7 @@ it('publishes selected fields from a pinned CSV draft offline without saving the
   expect(draft).toMatchObject({ dirty: true, model: { source: changed } })
   expect(requests).toHaveLength(2)
   const target = join(workspaceRoot, call.targetFile)
+  expect(JSON.stringify(requests[1].messages)).toContain('window.DATA 就是交付的全部 1 条')
   for (const text of [JSON.stringify(requests[1].messages), await readFile(target, 'utf8')])
     expect(text).not.toMatch(/磁盘旧站|未发布站|内部电话|publish|memo/)
   const browser = await launchTestChromium()
@@ -239,8 +256,10 @@ it('publishes only selected, recalculated rows from a large pinned XLSX draft', 
   expect(first).not.toMatch(/SECRET_|未公开站点|江湾|松影|末站|另一张表|内部备注|99999/)
   const author = JSON.stringify(requests[1].messages)
   const records = [{ name: '江湾', count: 17 }, { name: '松影', count: 0 }, { name: '末站', count: 23 }]
-  for (const row of records.slice(0, 2)) expect(author).toContain(row.name)
-  expect(author).not.toContain('末站')
+  // The 253-row workbook stays private. The selected three-row table fits in
+  // the short example, including the association between the final name and count.
+  for (const row of records) expect(author).toContain(row.name)
+  expect(author).toContain('window.DATA 就是交付的全部 3 条')
   const target = join(workspaceRoot, call.targetFile)
   for (const text of [author, await readFile(target, 'utf8')])
     expect(text).not.toMatch(/SECRET_|未公开站点|另一张表|内部备注|publish|memo|SUM\(|99999/)

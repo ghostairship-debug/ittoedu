@@ -650,7 +650,7 @@ export class HtmlActionService {
       await this.assertCurrent(session, deadline)
       const frame = await deadline.wait('feedback-capture', () =>
         this.options.frames.capture(session.context, session.frameToken, deadline.signal, after.frames))
-      motion.frames.push({ atMs: Math.round(performance.now() - motion.startedAt), capture: frame })
+      motion.frames.push({ atMs: Math.round((frame.capturedAt ?? performance.now()) - motion.startedAt), capture: frame })
       await waitUntil(after.frames.durationMs)
     }
     const during = motion?.during
@@ -661,7 +661,9 @@ export class HtmlActionService {
     const related = requested && newlyVisible?.find(value => value.includes(requested))
     const { state, capture, runtime } = await this.samplePage(session, deadline, input?.detail !== 'state',
       related ? undefined : after?.expect, after?.clicked, input?.clip, inspect)
-    const observedAt = performance.now()
+    // The bitmap already depicts this instant. PNG encoding and publication
+    // may finish much later, especially on high-density screens.
+    const observedAt = capture?.capturedAt ?? performance.now()
     const store = async (frame: NonNullable<typeof capture>) => {
       const image = await deadline.wait('image-store', () => this.options.images.put(session.runId, frame.png, frame.width, frame.height),
         late => this.options.images.discard(session.runId, late.resourceId))

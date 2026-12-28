@@ -145,17 +145,18 @@ describe('M28 HTML action sessions', () => {
     const capture = { png: PNG, width: 100, height: 32, coverage: { width: 100, height: 32, clip } }
     const { act, observe } = f.frames
     const inputFrames: unknown[] = []
-    let mid = 0, reads = 0
+    let mid = 0, reads = 0, startedAt = 0
     f.frames.act = async (...args) => {
       inputFrames.push(args[4]?.frames)
       const result = await act(...args)
-      return !args[4]?.frames ? result : { ...result, motion: { durationMs: 0, startedAt: performance.now(),
+      startedAt = performance.now()
+      return !args[4]?.frames ? result : { ...result, motion: { durationMs: 0, startedAt,
         frames: [{ atMs: 0, capture }] } }
     }
     f.frames.capture = async (_, __, ___, sample) => {
       expect(sample).toEqual(frames)
       mid++
-      return capture
+      return { ...capture, capturedAt: startedAt + 5 }
     }
     f.frames.observe = async (...args) => {
       const state = await observe(...args)
@@ -164,7 +165,7 @@ describe('M28 HTML action sessions', () => {
     }
     f.frames.observeAndCapture = async (context, token, signal, requested) => {
       expect(requested).toEqual(clip)
-      return { state: await f.frames.observe(context, token, signal), capture }
+      return { state: await f.frames.observe(context, token, signal), capture: { ...capture, capturedAt: startedAt + 70 } }
     }
     try {
       const result = await executeViewCheck({ detail: 'state', frames, steps: [
@@ -175,7 +176,7 @@ describe('M28 HTML action sessions', () => {
         { name: 'html.click', operationId: String(index), input }) }), () => null)
       expect(inputFrames).toEqual([undefined, frames])
       expect(result).toMatchObject({ data: { generation: 3, coverage: { clip },
-        actionReceipt: { motion: { frames: [{ atMs: 0 }, {}, {}] } },
+        actionReceipt: { motion: { frames: [{ atMs: 0 }, { atMs: 5 }, { atMs: 70 }] } },
         check: { steps: [{}, { expectation: { status: 'matched' } }] } } })
       expect(mid).toBe(1)
       expect(f.clicks()).toBe(2)

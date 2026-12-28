@@ -3028,6 +3028,39 @@ it('keeps a native Responses prefix through observing the newly written page, ed
   }
 })
 
+it.each([false, true])('continues a partial read through a disk edit and a saved editor revision, later human edit %s', async human => {
+  const path = 'ferry.html'
+  const original = '<!doctype html><title>开航</title><p>渡口</p><i>上船</i>' + '<!-- 岛屿 -->'.repeat(920)
+  const h = await desktop(async (_, i) => {
+    if (!i) return read(path, [0, 52])
+    if (i === 1) return patch(path, '开航', '首班')
+    if (i === 2) {
+      await h.documents.internalAPI.open(file)
+      return patch(path, '渡口', '东岸')
+    }
+    if (i === 3) {
+      const { documentId, epoch, revision } = h.documents.registry.list()[0]
+      await h.documents.internalAPI.save(documentId)
+      if (human) {
+        await h.documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+          mutation: { type: 'command', command: { type: 'markdown.replace', source: saved.replace('上船', '等候') + '<aside>上船</aside>' } } })
+        await h.documents.internalAPI.save(documentId)
+      }
+      return read(path, [0, 12])
+    }
+    if (i === 4) return patch(path, '上船', '登船')
+    return '请查看当前稿。'
+  })
+  const file = join(h.workspace.rootPath, path)
+  const saved = original.replace('开航', '首班').replace('渡口', '东岸')
+  await writeFile(file, original)
+  const run = await h.send('改渡船的三处标题。')
+  expect(run.tools.filter(t => t.call.name === 'file.patch').map(t => t.result?.kind)).toEqual(['read', 'read', human ? 'error' : 'read'])
+  expect(h.documents.registry.list()[0].model).toMatchObject({
+    source: human ? saved.replace('上船', '等候') + '<aside>上船</aside>' : saved.replace('上船', '登船'),
+  })
+})
+
 it.each(['own', 'human', 'reopened', 'external'])('continues a path patch after saving the opened page only across its own changes (%s)', async scenario => {
   const path = 'lesson/index.html', saved = page.replace('9 席', '8 席')
   const changed = saved.replace('开放日', '家庭日')

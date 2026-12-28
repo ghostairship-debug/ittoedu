@@ -66,6 +66,8 @@ export const htmlPreviewRequestSchema = z.discriminatedUnion('type', [
     entryRevision: revision.optional(),
   }).strict(),
   z.object({ type: z.literal('html-preview.edit-source'), operationId: id, documentId: id, epoch: id, baseRevision: revision, bindingVersion, leaseId: id, loadId: id, command: htmlSourceEditCommandSchema }).strict(),
+  z.object({ type: z.literal('html-preview.touch'), documentId: id, epoch: id, revision, bindingVersion }).strict(),
+  z.object({ type: z.literal('html-preview.touch-capture'), documentId: id }).strict(),
   /** Open a preview lease for an already-open HTML document in a given tab. */
   z.object({
     type: z.literal('html-preview.open'),
@@ -117,6 +119,20 @@ export const htmlPreviewRequestSchema = z.discriminatedUnion('type', [
 ])
 
 export type HtmlPreviewRequest = z.infer<typeof htmlPreviewRequestSchema>
+export interface PreviewPointerTrace {
+  down: { on: string; at: [number, number] }
+  moves: number
+  up?: { on: string; at: [number, number] }
+  clickOnOtherTarget?: string
+  cancelled?: true
+}
+
+export type TouchPreviewRequest = Extract<HtmlPreviewRequest, { type: 'html-preview.touch' }>
+export type TouchCaptureRequest = Extract<HtmlPreviewRequest, { type: 'html-preview.touch-capture' }>
+export type TouchCapture = {
+  dataUrl: string; capturedAt: number; revision: number; width: number; height: number
+  contact?: PreviewPointerTrace
+}
 export type HtmlTableRequest = Extract<HtmlPreviewRequest, { type: 'html-preview.table-plan' }>
 
 /** Source locator Main derived for one resolved target. */
@@ -186,6 +202,8 @@ export type HtmlPreviewEditOutcome =
 
 export type HtmlPreviewResponse<T extends HtmlPreviewRequest> =
   T extends { type: 'html-preview.open' } ? HtmlPreviewLease
+  : T extends TouchPreviewRequest ? void
+  : T extends TouchCaptureRequest ? TouchCapture
   : T extends HtmlTableRequest ? HtmlTablePlan
   : T extends { type: 'html-preview.jsx-text' } ? HtmlJsxText | null
   : T extends { type: 'html-preview.development' } ? HtmlDevelopmentStatus

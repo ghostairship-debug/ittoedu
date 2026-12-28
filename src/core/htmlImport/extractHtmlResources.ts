@@ -60,7 +60,7 @@ type Sink = {
   cssStack: Set<string>
   htmlStack: Set<string>
   domElements: Map<string, Usage>
-  moduleAliases: Map<string, string>
+  moduleAliases: Map<string, string | { embedded: string; portable?: boolean }>
   localReferences: Set<string>
   csvImports?: Set<string>
   classicImports?: Map<string, Map<string, string>>
@@ -600,6 +600,36 @@ const modulepreloadShapes = new Set([
   '(function(){let e=document.createElement(`link`).relList;if(e&&e.supports&&e.supports(`modulepreload`))return;for(let e of document.querySelectorAll(`link[rel="modulepreload"]`))n(e);function n(e){if(e.ep)return;e.ep=!0;let n={credentials:`same-origin`};fetch(e.href,n)}})();',
 ].map(code => modulepreloadShape(((parse(code, { ecmaVersion: 'latest' }) as unknown as JavaScriptNode).body as JavaScriptNode[])[0].expression as JavaScriptNode)))
 
+// An import map may already carry the complete browser module. Verify its
+// closure without resolving from the page's directory: a data URL has no
+// relative base. Keep the original URL and any accompanying license intact.
+function embeddedModuleIsPortable(url: string, sink: Sink) {
+  const match = /^data:(?:text|application)\/(?:java|ecma)script(?:;charset=utf-8)?(;base64)?,/i.exec(url)
+  if (!match) return false
+  const payload = url.slice(match[0].length)
+  let code: string
+  if (match[1]) {
+    if (/[^a-zA-Z0-9+/=]/.test(payload)) return false
+    const bytes = decodeBase64(payload, false)
+    if (!bytes) return false
+    code = new TextDecoder().decode(bytes)
+  } else {
+    // URL-safe coordinate deltas already use a restricted alphabet. Do not
+    // base64-encode them a second time merely to carry the short JS wrapper.
+    const source = new URL(url)
+    source.hash = ''
+    try { code = decodeURIComponent(source.href.slice(match[0].length)) } catch { return false }
+  }
+  const isolated = createSink()
+  isolated.javascriptAnalysisCache = sink.javascriptAnalysisCache
+  const unchanged = rewriteJavaScript(code, 'module', '', isolated, new Map()) === code
+  // A computed property assignment in a math library is subject to the
+  // same warning as one in an inline module. It is not a missing file.
+  const warnings = isolated.diagnostics.filter(d => d.code === 'unsupported-dynamic-url-sink')
+  sink.diagnostics.push(...warnings)
+  return unchanged && warnings.length === isolated.diagnostics.length && !isolated.remoteReferences.length && !isolated.localReferences.size
+}
+
 /** Mark before descending so cyclic imports keep one editable source file. */
 function collectModule(reference: string, baseDir: string, sink: Sink, siblings: Map<string, Uint8Array>): void {
   const key = resolveResourcePath(baseDir, reference)
@@ -970,6 +1000,12 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       const source = node.source as Node | undefined
       const reference = source && staticString(source)
       const alias = reference && sink.moduleAliases.get(reference)
+      if (alias && typeof alias === 'object') {
+        if (!(alias.portable ??= embeddedModuleIsPortable(alias.embedded, sink)))
+          addDiagnostic(outputSink, 'warning', 'unresolved-module-reference',
+            `未确认内嵌模块 ${clip(reference!, 100)} 能独立运行，保留原映射`, reference!)
+        return
+      }
       if (alias || reference && /^(?:\.{1,2}\/|\/(?!\/))/.test(reference)) {
         const specifier = alias || reference!, base = alias ? '' : baseDir
         collectModule(specifier, base, outputSink, siblings)
@@ -1337,6 +1373,7 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
   sink.workbookResponse = false
   sink.domElements = new Map(); sink.moduleAliases = new Map()
   const framePaths = new Map<number, string>()
+  const importMaps = new Set<number>(), bound = new Set<string>()
   const metadata = (node: DefaultTreeAdapterTypes.Node): void => {
     if ('tagName' in node) {
       if (node.tagName === 'iframe' && documentPath !== undefined && node.sourceCodeLocation)
@@ -1345,15 +1382,9 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
         sink.workbookResponse = true
       const id = node.attrs.find(attribute => attribute.name === 'id')?.value
       if (id) sink.domElements.set(id, sink.domElements.has(id) ? 'unknown' : ['img', 'image', 'feimage'].includes(node.tagName.toLowerCase()) ? 'image' : ['audio', 'video'].includes(node.tagName.toLowerCase()) ? 'media' : 'unknown')
-      if (node.tagName === 'script' && node.attrs.find(attribute => attribute.name === 'type')?.value.trim().toLowerCase() === 'importmap') {
-        try {
-          const map = JSON.parse(node.childNodes.map(child => child.nodeName === '#text' ? (child as DefaultTreeAdapterTypes.TextNode).value : '').join(''))
-          for (const [alias, target] of Object.entries(map.imports ?? {})) {
-            const key = typeof target === 'string' ? resolveResourcePath(baseDir, target) : null
-            if (key) sink.moduleAliases.set(alias, key)
-          }
-        } catch { addDiagnostic(sink, 'warning', 'importmap-parse', '本地模块别名表无法解析，原文已保留') }
-      }
+      if (node.tagName === 'script' && node.sourceCodeLocation && node.namespaceURI === 'http://www.w3.org/1999/xhtml'
+        && node.attrs.find(attribute => attribute.name === 'type')?.value.trim().toLowerCase() === 'importmap')
+        importMaps.add(node.sourceCodeLocation.startOffset)
     }
     if ('childNodes' in node) node.childNodes.forEach(metadata)
   }
@@ -1515,6 +1546,21 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
       if (!raw.closed) addDiagnostic(sink, 'warning', 'unclosed-element', '未闭合的 <script>')
       let body = raw.body
       let inlined = false
+      // Only a preceding, parser-active map can supply an embedded module.
+      // Later maps cannot replace a binding that the browser already has.
+      if (!src && importMaps.has(tagStart)) {
+        try {
+          const map = JSON.parse(body)
+          for (const [alias, target] of Object.entries(map.imports ?? {})) {
+            if (bound.has(alias)) continue
+            bound.add(alias)
+            if (typeof target !== 'string') continue
+            const key = resolveResourcePath(baseDir, target)
+            if (key) sink.moduleAliases.set(alias, key)
+            else if (/^data:/i.test(target)) sink.moduleAliases.set(alias, { embedded: target })
+          }
+        } catch { addDiagnostic(sink, 'warning', 'importmap-parse', '本地模块别名表无法解析，原文已保留') }
+      }
       if (javascriptKind(attributeBy(tag.attrs, 'type')?.rawValue ?? null) === 'module' && baseDir) {
         const existing = attributeBy(tag.attrs, MODULE_BASE_ATTRIBUTE)
         if (existing) { existing.value = baseDir; existing.changed = true }

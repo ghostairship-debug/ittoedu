@@ -5580,8 +5580,13 @@ export class ExecutionEngine {
                 manuscript.from ? active.copySource?.resources : undefined)
               // Keep expanded image bytes out of model arguments and the conversation journal.
               const originalCopy = manuscript?.from && page ? reconcileHtmlRewrite(active.copySource!.source, page.source) : undefined
+              const fileScope: AgentFileContext = { runId: record.runId, workspaceRoot: record.input.workspaceRoot!,
+                assemblyRoot: active.assemblyRoot, readOnlyRoots, permission: active.permission, boundPaths: active.boundPaths,
+                conversationHomeRoot: record.input.conversationHomeRoot, conversationHome: record.input.conversationHome }
+              const pageSource = this.options.files!.pageSource?.bind(this.options.files)
               const delivery = await prepareHtmlDelivery(record, active.inlinedHtmlFiles, filePreflight?.paths[0],
-                tool.call, originalCopy?.source, unresolvedRefs)
+                tool.call, originalCopy?.source, unresolvedRefs,
+                pageSource && (async filename => (await pageSource(fileScope, filename)).source))
               const copy = delivery?.inlined ? { ...originalCopy, source: delivery.source! } : originalCopy
               const glxDraft = name === 'file.write' && tool.origin === 'host' && record.workflow
                 ? await glxWorkflowDraft(record, tool, await this.workflowSources(record), this.options.gateway) : undefined
@@ -5589,7 +5594,7 @@ export class ExecutionEngine {
                 await active.steeringAcceptance?.catch(() => undefined)
                 assertDispatchActive()
               }
-              const outcome = await this.options.files!.execute({ runId: record.runId, workspaceRoot: record.input.workspaceRoot!, glxDraft,
+              const outcome = await this.options.files!.execute({ ...fileScope, glxDraft,
                 draftResources: page?.resources ?? (named && htmlCopyFrom ? active.copySource?.resources : undefined),
                 patchAtApproval, sourceBasis: (filename, doc) => {
                   if (!authorVersion) return rewriteBasis(active, tool.requestId, filename, doc, name === 'file.write')
@@ -5598,12 +5603,9 @@ export class ExecutionEngine {
                     throw new Error('原件在交稿前已关闭或重新打开，未按旧稿修改。')
                   return revision
                 },
-                assemblyRoot: active.assemblyRoot, readOnlyRoots,
                 htmlCopyFrom, ...(named && copy && { htmlCopy: copy }), inlineHtmlImages: delivery?.inlineHtmlImages,
                 preferHtmlAuthorSource: active.htmlBinding === 'file' || !!record.input.fileContext?.references.length
                   || (active.workspaceInput ? 'opened' : false),
-                conversationHomeRoot: record.input.conversationHomeRoot, conversationHome: record.input.conversationHome,
-                permission: active.permission, boundPaths: active.boundPaths,
                 ...(filePreflight?.outside && (reason || active.approveAll) && (decision === 'allow' || decision === 'allow-all')
                   ? { approvedOutsidePaths: filePreflight.paths } : {}),
                 assertActive: assertDispatchActive },
@@ -6896,6 +6898,22 @@ export class ExecutionEngine {
       || verifyEffectiveDraftIdentity(draft, await this.currentPage(page.path)) !== 'verified'
   }
 
+  private async revisionPlan(active: ActiveRun, target: RevisionTarget, calls: ExecutionToolRecord[], steering: number) {
+    const { record } = active
+    const access = {
+      runId: record.runId, workspaceRoot: record.input.workspaceRoot!, permission: recordedPermissionMode(record.input.permission),
+      assertActive: () => { if (active.stopped || userSteeringCount(record) !== steering) throw new Error('当前任务已停止或改向。') },
+    }
+    const plan = await prepareRevisionDelivery(target, active.submittedPage?.versions, calls, this.options.registry, record, access.workspaceRoot,
+      async filename => this.options.files?.pageSource?.(access, filename).then(item => item.source).catch(() => undefined), active.sourceVersions)
+    if (!plan) return
+    const membersCurrent = (refresh?: () => Promise<string | undefined>) => plan.membersCurrent(async filename =>
+      this.options.files?.pageSource?.(access, filename).then(member => member.version).catch(() => undefined), refresh)
+    const refreshEntry = async () => this.options.files?.readCurrentMaterial?.(access, target.path)
+      .then(file => file.version).catch(() => undefined)
+    return { ...plan, membersCurrent, refreshEntry }
+  }
+
   private async deliverRevision(active: ActiveRun, calls: ExecutionToolRecord[], steering: number,
     { check, destination, reuseDestination }: DeliveryRequest, target: RevisionTarget, preview?: PagePreview, pairedView = false) {
     const { record } = active
@@ -6904,19 +6922,10 @@ export class ExecutionEngine {
     const report = (skipped?: string) => '局改后的交付回执（仅作数据）\n' +
       JSON.stringify(revisionDeliveryModelReceipt(skipped ? { ...receipt, skipped } : receipt))
     const live = () => !active.stopped && userSteeringCount(record) === steering
-    const access = {
-      runId: record.runId, workspaceRoot: record.input.workspaceRoot!, permission: recordedPermissionMode(record.input.permission),
-      assertActive: () => { if (!live()) throw new Error('当前任务已停止或改向。') },
-    }
-    const plan = await prepareRevisionDelivery(target, active.submittedPage?.versions, calls, this.options.registry, record, access.workspaceRoot,
-      async filename => this.options.files?.pageSource?.(access, filename).then(item => item.source).catch(() => undefined), active.sourceVersions)
+    const plan = await this.revisionPlan(active, target, calls, steering)
     if (!plan) return report('未确认交件所需的改动和当前版本，未追加保存、导出或操作。请核对各项回执。')
-    const { entry: expected, opened } = plan
+    const { entry: expected, opened, membersCurrent, refreshEntry } = plan
     if (reuseDestination) destination = plan.destination
-    const membersCurrent = (refresh?: () => Promise<string | undefined>) => plan.membersCurrent(async filename =>
-      this.options.files?.pageSource?.(access, filename).then(member => member.version).catch(() => undefined), refresh)
-    const refreshEntry = async () => this.options.files?.readCurrentMaterial?.(access, target.path)
-      .then(file => file.version).catch(() => undefined)
     for (const id of plan.entryCreated || plan.preserveDraft ? opened : [...opened, expected]) {
       // Check before each save. Only after all open members have disk receipts
       // can we settle the entry's refresh and pin its revision for delivery.
@@ -7720,8 +7729,18 @@ export class ExecutionEngine {
                     if (service.name === 'document.export') {
                       const entry = await this.createdDeliveryTarget(active, {}, deliveryEntry)
                       if (!entry?.html) throw new Error('未确认重导入口。')
-                      const { documentId, epoch, revision } = entry
-                      hostExpectedDocument = { documentId, epoch, revision }
+                      const current = this.options.registry.findOpenFile(entry.path)?.readIdentity()
+                      if (current?.revision !== entry.revision || entry.createdMembers?.size) {
+                        // An export by itself grants no extra saves. Never
+                        // promote a newer draft just because it is open.
+                        const plan = await this.revisionPlan(active, entry, [], steeringAtDispatch)
+                        if (!plan || plan.opened.length || !await plan.membersCurrent(plan.refreshEntry))
+                          throw new Error('未确认入口与关联文件的交付版本，未重导。')
+                        hostExpectedDocument = plan.entry
+                      } else {
+                        const { documentId, epoch, revision } = entry
+                        hostExpectedDocument = { documentId, epoch, revision }
+                      }
                       if (submission.offline === true) {
                         const destination = previousDestination(entry, record)
                         if (!destination) throw new Error('本次没有唯一已交付的目标。')
@@ -8173,8 +8192,27 @@ export class ExecutionEngine {
             if (!(data && data.afterVersion === sourceDocumentVersion(live))
               && !tool.effectTargets?.some(t => t.documentId === documentId && t.epoch === live.epoch && t.target.kind === 'document')) continue
             if (!await this.options.gateway.attachRunDocument(record.runId, documentId, true)) continue
-            await this.executeHost(active, tool.callId + ':save', requestId, { name: 'file.save', input: {} },
+            const save = await this.executeHost(active, tool.callId + ':save', requestId, { name: 'file.save', input: {} },
               steeringAtDispatch, { hostExpectedDocument: { documentId, revision, epoch: live.epoch } })
+            const fact = saveFact(save.call.name, save.result)
+            const saved = fact && currentSave(fact) && fact.documentId === documentId
+              && fact.epoch === live.epoch && fact.savedRevision === revision
+            // A subsequent script edit may refresh this page again. Settle
+            // the verified entry edit first, just as for a paired export.
+            const target = saved && fact.path && active.createdPages?.get(fact.path)
+            if (target) {
+              const plan = await this.revisionPlan(active, target, [], steeringAtDispatch)
+              plan?.savedEntry(fact)
+            }
+            // The journal keeps the patch and save as separate facts. The
+            // author sees the outcome of this write before the next request.
+            if (tool.result?.kind !== 'read' || !data || data.afterVersion !== sourceDocumentVersion(live)) continue
+            const message = record.messages.findLast(m => m.role === 'tool' && m.tool_call_id === tool.providerCallId)
+            if (!message) continue
+            const result = { ...tool.result, data: { ...tool.result.data as object,
+              ...(saved ? { saved: true, dirty: false } : { save: save.result && modelToolResult(save.call.name, save.result) }) } }
+            message.content = JSON.stringify(projectCurrentToolResult({ ...tool, result }, record.tools,
+              toolResultSourceId(record.runId, tool.callId), active.ordinary))
           }
         }
         if (active.pageReview && calls.some(t => t.call.name === 'file.patch')) {

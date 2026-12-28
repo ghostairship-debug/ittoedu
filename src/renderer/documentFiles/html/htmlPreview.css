@@ -289,6 +289,12 @@
 .html-structure-editor textarea { min-height: 100px; resize: vertical; }
 .html-structure-editor pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px; background: var(--surface-muted); }
 .html-structure-editor .dismissible-error { margin-block: 8px; }
+.html-structure-editor__colors {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(28px, 1fr)); gap: 6px;
+  padding: 4px; max-height: 144px; overflow: auto;
+}
+.html-structure-editor__colors .color-preset-swatch { height: 27px; }
+.html-structure-editor__colors [aria-pressed=true] { outline: 2px solid var(--accent); outline-offset: 1px; }
 :is(.html-structure-editor, .html-preview-pane__notice, .html-preview-light-edit, .html-document-editor > details) button:not([class]) {
   color: var(--text-primary); background: var(--surface-muted); border: 1px solid transparent; border-radius: var(--radius-sm);
   min-height: 28px; padding: 4px 7px; font-size: 13px;

@@ -4,12 +4,13 @@ function propertyName(value: string): string {
 }
 
 /** Split declaration boundaries only; quoted strings, data URLs and custom-property blocks stay intact. */
-function cssDeclarations(css: string): { source: string; property: string }[] {
-  const result: { source: string; property: string }[] = []
+export function cssDeclarations(css: string) {
+  const result: { source: string; property: string; valueFrom: number }[] = []
   const closing: string[] = []
   let start = 0, colon = -1, quote = '', comment = false
   const emit = (end: number) => {
-    result.push({ source: css.slice(start, end), property: colon < 0 ? '' : propertyName(css.slice(start, colon)) })
+    result.push({ source: css.slice(start, end), property: colon < 0 ? '' : propertyName(css.slice(start, colon)),
+      valueFrom: colon < 0 ? -1 : colon + 1 - start })
     start = end; colon = -1
   }
   for (let i = 0; i < css.length; i++) {

@@ -303,8 +303,11 @@ export class ReaderSources {
             return entry.inline === undefined ? { path: entry.path, namespace: 'project', suffix: entry.suffix }
               : { path: args.path, namespace: 'inline' }
           }
-          if (map && ['import-statement', 'dynamic-import'].includes(args.kind) && Object.hasOwn(map.bindings, args.path))
-            return { path: this.path(map.document, map.bindings[args.path]), namespace: 'project' }
+          if (map && ['import-statement', 'dynamic-import'].includes(args.kind) && Object.hasOwn(map.bindings, args.path)) {
+            const target = map.bindings[args.path]
+            if (/^data:/i.test(target)) return { path: target, external: true }
+            return { path: this.path(map.document, target), namespace: 'project' }
+          }
           if (!local(args.path)) {
             this.noteExternal(args.path)
             return { path: args.path, external: true }

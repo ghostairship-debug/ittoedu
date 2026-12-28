@@ -375,6 +375,13 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
   const transitions = pages.some(p => p.transition?.seconds) || canvas.cameras.some(c => c.seconds)
   // An omitted preference preserves the reader of older projects.
   const showControls = deck.showControls !== false
+  // Give a whole-page HTML original its own viewport on request. A placed
+  // layer shares the authored coordinate system and must stay registered.
+  // The page bar belongs to linear navigation. showControls independently
+  // controls the camera and named-state menus, including in linear decks.
+  const canReflow = loading !== 'print' && deck.navigation !== 'authored' && relative && pages.map(page =>
+    /\.html?$/i.test(page.path) && !blocksForPage(project, page.id).length)
+  const reflow = canReflow && canReflow.some(Boolean) && canReflow
   const cameraMenu = cameras && showControls, stateMenu = states && showControls
   const { code, selectors, scoped } = authoredActions(project)
   const present = presentation && loading !== 'print' ? readerPresentation(project) : undefined
@@ -395,6 +402,7 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
     present?.controls,
     demo?.control,
     linear && fixed && '<button id="jump"></button>',
+    reflow && '<button id="reflow" title="按屏幕大小查看网页，再点可恢复原画幅">展开网页</button>',
     linear && relative && '<button id="back">上一页</button><button id="next">下一页</button>',
   ].filter(Boolean).join('')
   const gated = loading !== 'print' && pages.some(p => p.requires)
@@ -407,6 +415,8 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
     'nav button:disabled{cursor:default;color:#778}' : '') +
     (menus ? 'details>:nth-child(2){position:absolute;bottom:100%;right:0;margin:0 0 6px;max-height:70vh;overflow:auto;background:white;color:#132037;padding:12px;border-radius:8px;box-shadow:0 2px 12px #0003}' +
       'details button:not([hidden]){display:block;margin:4px 0}details button[aria-pressed=true]{background:#132037;color:white}' : '') +
+    (reflow ? '@media screen and (orientation:landscape) and (pointer:fine){#reflow:not([aria-pressed=true]){display:none}}' +
+      '@media screen{section[data-reflow]{width:100%!important;height:var(--reader-height)!important;transform:none!important}}' : '') +
     (cameras ? 'section[data-camera]{overflow:visible}' : '') + (present?.styles ?? '') +
     // Before fit() scales a new page it can inflate the fixed bar's containing
     // block. Keep its line wrapping tied to the viewport when measuring it.
@@ -494,6 +504,16 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
         for (const menu of document.querySelectorAll('details[open]')) if (menu !== except) menu.open = false
       }` : ''}
       const projection = (${glxViewProjection.toString()})
+      ${reflow ? `
+      const expandable = ${JSON.stringify(reflow)}
+      const expand = byId('reflow')
+      let expanded = false
+      expand.onclick = () => {
+        expanded = !expanded
+        expand.textContent = expanded ? '还原画幅' : '展开网页'
+        expand.setAttribute('aria-pressed', expanded)
+        fit()
+      }` : ''}
       function fit() {
         ${shared ? 'if (!active) return' : ''}
         const {x,y,w,h} = ${cameras ? `focus?.measured ?? focus?.viewport ?? (focus ? {
@@ -504,8 +524,13 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
         // On mobile the unscaled page can inflate innerWidth and innerHeight.
         const width = document.documentElement.clientWidth || innerWidth
         let height = document.documentElement.clientHeight || innerHeight
+        ${reflow ? `expand.hidden = !expandable[index]${cameras ? ' || !!focus' : ''}` : ''}
         ${buttons ? `const bar = document.querySelector('nav').offsetHeight
         if (bar) height = Math.max(1, height - bar - 16)` : ''}
+        ${reflow ? `// Keep the same frame mounted. Restoring the canvas reveals its
+        // original inline dimensions and projection, without loading a new page.
+        if (active.toggleAttribute('data-reflow', expanded && !expand.hidden))
+          active.style.setProperty('--reader-height',height+'px')` : ''}
         const view = projection({x,y,w,h}, {w:width,h:height}${cameras ? ',focus?.rotation' : ''})
         active.style.transform = view.transform
         ${zoomLayers ? `

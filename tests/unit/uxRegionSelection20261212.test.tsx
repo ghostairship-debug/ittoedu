@@ -3,6 +3,8 @@ import { useRef, useState } from 'react'
 import { createCanvas } from '@napi-rs/canvas'
 import { afterEach, expect, it, vi } from 'vitest'
 import { RegionPicker, VisualRegionButton, regionCapability, type RegionCapture } from '../../src/renderer/workbench/regions/VisualRegionButton'
+import { officeFocus } from '../../src/renderer/workbench/officeFocus'
+import * as trial from '../../src/renderer/workbench/regions/captureTouchTrial'
 import * as geometry from '../../src/renderer/workbench/regions/regionGeometry'
 import * as frameSource from '../../src/renderer/workbench/regions/captureRegionFrame'
 import { RegionDraft } from '../../src/renderer/workbench/attachments/RegionDraft'
@@ -157,6 +159,28 @@ it('keeps the preview focus on shortcut capture and explains non-visual capabili
   expect(ui.queryByRole('button', { name: '引用截图' })).toBeNull()
   fireEvent.keyDown(input, { key: 'Escape' })
   expect(release).toHaveBeenCalledOnce()
+})
+
+it('only attaches a touch trial on request for the focused HTML document in an image-capable draft', async () => {
+  const current = { documentId: 'html1', format: 'html', path: 'lesson.html', active: true, revision: 3 }
+  vi.spyOn(officeFocus, 'current').mockReturnValue(current)
+  const region = { documentId: current.documentId, mode: 'rectangle' as const, revision: 2, capturedAt: 1,
+    viewport: { width: 390, height: 844 }, crop: { x: 0, y: 0, width: 390, height: 844 }, candidates: [] }
+  const capture = vi.spyOn(trial, 'captureTouchTrial').mockResolvedValue({ bytes: new Uint8Array([1]), region })
+  const pending: RegionCapture[] = []
+  const button = (images: boolean) => <VisualRegionButton documents={[]} disabled={false} canCapture canLocate
+    canReceiveImage={images} onCapture={r => pending.push(r)} report={vi.fn()} />
+  const ui = render(button(false))
+  fireEvent.click(ui.getByRole('button', { name: '选择选区工具' }))
+  expect(ui.queryByText('截取触摸试用')).toBeNull()
+  ui.rerender(button(true))
+  fireEvent.click(ui.getByRole('button', { name: '选择选区工具' }))
+  expect(capture).not.toHaveBeenCalled()
+  fireEvent.click(ui.getByRole('menuitem', { name: '截取触摸试用' }))
+  expect(pending).toHaveLength(1)
+  expect(pending[0]!.delivery).toBe('image')
+  await expect(pending[0]!.result).resolves.toMatchObject({ region })
+  expect(capture).toHaveBeenCalledWith(current)
 })
 
 it('cancels a slow capture with Escape and releases the late frame without opening the picker', async () => {

@@ -409,7 +409,7 @@ export function createWebModuleResolver(native: WebModuleResolutionIntrinsics): 
   const NativeURL = native.URL, nativeDecodeURI = native.decodeURI
   return (reference, importer = '', scriptSource = false, context) => {
     const binding = context?.bindings[reference]
-    if (binding !== undefined) return (context?.namespace ?? '') + binding
+    if (binding !== undefined) return /^data:/i.test(binding) ? undefined : (context?.namespace ?? '') + binding
     if (!scriptSource && !/^(?:\.{1,2}\/|\/)/.test(reference)) return undefined
     if (/^(?:[a-z][a-z\d+.-]*:|\/\/|\\)/i.test(reference)) return undefined
     const base = new NativeURL(importer || 'document.html', 'https://guoling.local/')
@@ -441,7 +441,7 @@ export function htmlModuleImportMapBindings(document: string | DefaultTreeAdapte
         const value = JSON.parse(node.childNodes.map(child => child.nodeName === '#text' ? (child as DefaultTreeAdapterTypes.TextNode).value : '').join(''))
         for (const [alias, target] of Object.entries(value.imports ?? {})) {
           const path = typeof target === 'string' ? resolveTarget(target) : undefined
-          if (path) bindings[alias] = path
+          if (path && !Object.hasOwn(bindings, alias)) bindings[alias] = path
         }
       } catch { /* The source importer keeps the actual malformed-map diagnostic. */ }
     }
@@ -531,7 +531,7 @@ export function webModuleCompilationInput(data: HtmlModuleDocument, classicImpor
     if ('childNodes' in node) node.childNodes.forEach(visit)
   }
   visit(parsed)
-  current.bindings = htmlModuleImportMapBindings(parsed, target => localModulePath(target, mapImporter, true))
+  current.bindings = htmlModuleImportMapBindings(parsed, target => /^data:/i.test(target) ? target : localModulePath(target, mapImporter, true))
   }
   documentEntries(data.html, '')
   if (!Object.keys(entries).length) return undefined

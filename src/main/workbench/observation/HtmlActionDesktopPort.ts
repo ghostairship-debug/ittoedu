@@ -12,8 +12,33 @@ import { ObservationDeadline, OBSERVATION_TIMEOUT_MS } from './observationDeadli
 import { observeRenderedContent, type RenderedContentObservation } from '../../../shared/workbench/renderedContent'
 import { runPreviewGesture, type GestureEvidence } from './previewGesture'
 import { previewChangeScript } from './previewChange'
+import { getImageDecoder } from '../imageDecoder'
 
-export interface HtmlActionCapture { png: Uint8Array; width: number; height: number; coverage?: ObservationResult['coverage'] }
+export interface HtmlActionCapture { png: Uint8Array; width: number; height: number; capturedAt?: number; coverage?: ObservationResult['coverage'] }
+
+// Encoding a full, textured HiDPI screenshot synchronously can block trusted
+// input for seconds. Windows returns a private BGRA copy. Only the opaque,
+// unscaled layout can be passed directly to our existing lossless encoder.
+async function encodeCapture(bitmap: Electron.NativeImage) {
+  if (process.platform !== 'win32') return bitmap.toPNG()
+  const { width, height } = bitmap.getSize()
+  const pixels = bitmap.toBitmap?.()
+  if (pixels?.length !== width * height * 4) return bitmap.toPNG()
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (pixels[i + 3] !== 255) return bitmap.toPNG()
+    const blue = pixels[i]!
+    pixels[i] = pixels[i + 2]!
+    pixels[i + 2] = blue
+  }
+  try {
+    return await getImageDecoder()(pixels, { raw: { width, height, channels: 4 } })
+      .removeAlpha().png({ compressionLevel: 4, adaptiveFiltering: true }).toBuffer()
+  } catch {
+    // Preserve capture even if this installation cannot load native image tools.
+    return bitmap.toPNG()
+  }
+}
+
 export type HtmlActionDiagnostic = HtmlPreviewDiagnostic
 /** Main-owned Published runtime target; no file binding or HTML preview lease is invented. */
 export interface PublishedActionAutomationContext {
@@ -516,7 +541,9 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
       if (input.type !== 'input') throw new Error('HTML 输入类型不匹配')
       if (!isCurrent()) throw new Error('HTML 观察已停止')
       const focused = contents.focusedFrame
-      const target = await entry.frame.executeJavaScript(htmlActionScript({ ...input, point: localPoint, requireFocus,
+      // Tab can scroll to the next field. Verify the value on the original
+      // control at its current position, keeping the hit point for dispatch.
+      const target = await entry.frame.executeJavaScript(htmlActionScript({ ...input, point: requireFocus ? localPoint : undefined, requireFocus,
         expectedIdentity: prepared.identityFingerprint })) as HtmlPageActionResult
       if (checked.selectIndex !== undefined && !target.applied && target.reason === 'input-focus-changed') throw selectFocusLost
       if ((requireFocus && (focused?.processId !== entry.frame.processId || focused.frameToken !== entry.frame.frameToken)) || !target.applied)
@@ -720,30 +747,34 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
     const x = Math.floor(rect.x * zoom), y = Math.floor(rect.y * zoom)
     const width = Math.ceil((rect.x + rect.width) * zoom) - x, height = Math.ceil((rect.y + rect.height) * zoom) - y
     const bitmap = await deadline.wait('capture', () => contents.capturePage({ x, y, width, height }))
-    frameFor(context, frameToken)
+    const capturedAt = performance.now()
     if (bitmap.isEmpty()) throw new Error('预览没有生成真实截图')
     // NativeImage.getSize() reports DIP. The PNG header gives the actual
     // pixel dimensions including the monitor's scale factor.
-    const png = bitmap.toPNG(), pixels = { width: png.readUInt32BE(16), height: png.readUInt32BE(20) }
+    const png = await deadline.wait('encode', () => encodeCapture(bitmap))
+    frameFor(context, frameToken)
+    const pixels = { width: png.readUInt32BE(16), height: png.readUInt32BE(20) }
     const clip = { x: (x / zoom - geometry.x) / geometry.scaleX, y: (y / zoom - geometry.y) / geometry.scaleY,
       width: width / zoom / geometry.scaleX, height: height / zoom / geometry.scaleY }
-    return { png, ...pixels, coverage: { ...pixels, viewport, clip, coordinateSpace: 'preview-viewport-css-pixels',
+    return { png, capturedAt, ...pixels, coverage: { ...pixels, viewport, clip, coordinateSpace: 'preview-viewport-css-pixels',
       scale: { x: pixels.width / clip.width, y: pixels.height / clip.height } } }
   }
 
   private async captureReady(context: PageActionAutomationContext, frameToken: string, deadline: ObservationDeadline,
     maxEdge?: number): Promise<HtmlActionCapture> {
     const { contents } = frameFor(context, frameToken)
-    const capture = (bitmap: Electron.NativeImage, minimum: number) => {
+    const capture = async (bitmap: Electron.NativeImage, minimum: number) => {
+      const capturedAt = performance.now()
       const { width, height } = bitmap.getSize()
       if (bitmap.isEmpty() || width < minimum || height < minimum) throw new Error('预览没有生成真实截图')
       const frame = maxEdge && Math.max(width, height) > maxEdge
         ? bitmap.resize(width > height ? { width: maxEdge } : { height: maxEdge }) : bitmap
-      return { png: new Uint8Array(frame.toPNG()), ...frame.getSize() }
+      const png = await deadline.wait('encode', () => encodeCapture(frame))
+      frameFor(context, frameToken)
+      return { png, capturedAt, ...frame.getSize() }
     }
     if (isPublishedActionContext(context)) {
       const bitmap = await deadline.wait('capture', () => contents.capturePage())
-      frameFor(context, frameToken)
       return capture(bitmap, 1)
     }
     const rect = await deadline.wait('capture-geometry', () => contents.mainFrame.executeJavaScript(iframeScript(context.lease.url, 'rect'))) as {
@@ -756,7 +787,6 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
     const minimum = 8, width = Math.min(2048, fullWidth), height = Math.min(2048, fullHeight)
     if (width < minimum || height < minimum) throw new Error('HTML 预览没有可见画面')
     const bitmap = await deadline.wait('capture', () => contents.capturePage({ x, y, width, height }))
-    frameFor(context, frameToken)
     return capture(bitmap, minimum)
   }
 

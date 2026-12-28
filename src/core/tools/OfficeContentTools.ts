@@ -24,11 +24,11 @@ const project = path.optional().describe('指定 GLX 工程的文档句柄、doc
 const printPreview = z.union([z.boolean(), z.object({ pages: z.array(z.number().int().positive()).min(1) })])
 const writePreview = printPreview.describe('随写入回执查看同版印样，省去单独读取。true 看前两页及末页，或 {pages:[1,3]} 指定纸页（从 1 开始）。省略则写入时不出图。').optional()
 const readPreview = printPreview.describe('使用 page、regions、design、sketch、svg、labels 或 highlights 新建且未随写入取图时，首次整稿读取附印样，false 跳过。true 看前两页及末页，或 {pages:[1,3]} 指定纸页（从 1 开始）。编辑位置仍以 inspection 为准。').optional()
-const trialCell = z.string().regex(/^[a-zA-Z]{1,3}[1-9][0-9]*$/)
+const trialCell = z.string().regex(/^[a-zA-Z]{1,3}[1-9][0-9]*$/, '试算只收同一工作表的单格地址，如 A1。要实测跨表联动，可在独立副本上改数并检查结果。')
 const xlsxTrial = z.object({
   sheet: z.string().min(1), inputs: z.record(trialCell, z.union([z.number().finite(), z.string(), z.boolean()])),
   read: z.array(trialCell).min(1),
-}).describe('Excel 只读试算。如 {sheet:"用量",inputs:{C3:10},read:["D3","E3"]}。返回变更前后的结果和公式，不写入原件。')
+}).describe('Excel 同表试算。如 {sheet:"用量",inputs:{C3:10},read:["D3","E3"]}。返回前后结果和公式，不写入原件。')
 const source = z.strictObject({ path, workbook: path.optional(), sheet: path.optional() })
 const links = z.union([z.literal(true), source, source.extend({
   sheet: path, range: path, target: officeTableTargetSchema, mode: z.enum(['manual', 'live']),

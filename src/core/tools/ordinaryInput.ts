@@ -48,16 +48,18 @@ export const targetRead = agentFileSchemas['file.read'].pick({ offset: true, cur
 export const targetGrep = agentFileSchemas['file.grep'].pick({ query: true, limit: true, view: true })
   .extend({ target, offset: z.number().int().nonnegative().optional() })
 
-/** Keep the last picture and every continuous gesture. Explicit playback
- * and callers outside ordinary conversation keep the full frame sequence. */
+export function ordinaryStepDetail(steps: readonly { action?: string }[]) {
+  return steps.some(step => step?.action === 'drag' || step?.action === 'holdKey') ? 'auto' : 'final'
+}
+
+/** Timed frames sample the last action, including its own baseline. Explicit
+ * all retains full-size pictures throughout the sequence. */
 export function ordinaryCheckInput(input: unknown) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return input
   const { detail, ...rest } = input as Record<string, unknown>
   if (detail === 'all') return rest
-  if (detail === undefined && !rest.frames && Array.isArray(rest.steps) && rest.steps.length > 1) {
-    const motion = rest.steps.some(step => step?.action === 'drag' || step?.action === 'holdKey')
-    return { ...rest, detail: motion ? 'auto' : 'final' }
-  }
+  if (detail === undefined && Array.isArray(rest.steps) && (rest.steps.length > 1 || rest.frames))
+    return { ...rest, detail: ordinaryStepDetail(rest.steps) }
   return input
 }
 

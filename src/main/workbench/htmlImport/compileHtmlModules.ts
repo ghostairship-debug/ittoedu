@@ -137,6 +137,9 @@ export async function compileHtmlModules(input: ModuleCompilationInput): Promise
       }
       const imports: CompiledJavaScriptModule['imports'] = []
       for (const value of moduleImportReferences(code)) {
+        // The browser consumes this document's embedded import map alongside
+        // our projected local files. It has no sibling path to compile.
+        if (value.reference && /^data:/i.test(input.htmlModuleBindings?.[value.reference] ?? '')) continue
         const target = value.reference === undefined ? undefined : resolveModuleReference(value.reference, name, false,
           { namespace: '', bindings: input.htmlModuleBindings ?? {} })
         if (target) { imports.push({ start: value.start, end: value.end, path: target }); pending.push(target) }

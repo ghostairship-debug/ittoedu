@@ -19,6 +19,30 @@ const preview: NonNullable<Parameters<typeof creationWorkspace>[3]> = {
   readResource: async () => { throw Error('Unexpected screenshot') },
 }
 
+it.each(['adjacent', 'overlap', 'human'])('tracks an observed quote across committed disk edits (%s)', async mode => {
+  const to = 'trip.html', heading = '<h1>旧</h1>', title = '<h1>本月出游</h1>'
+  const block = '<ol>第一站</ol>', text = '<ol>双月比较</ol>', final = '<footer>望亭</footer>'
+  const previous = heading + block + final
+  const f = await creationWorkspace(async turn => {
+    if (turn === 1) return { name: 'read', input: { from: to } }
+    if (turn === 2) return { name: 'write', input: { to, body: [
+      { old: heading, text: title }, { old: final, text: '署名' },
+      ...(mode === 'overlap' ? [{ old: '第一站', text: '第三站' }] : []),
+    ] } }
+    if (turn === 3) {
+      if (mode === 'human') await writeFile(file, title + block + '手改署名')
+      return { name: 'write', input: { to, body: [{ old: { start: '<ol>', end: '</ol>' }, text }] } }
+    }
+    return '已结束。'
+  }, undefined, true, preview)
+  const file = join(f.workspaceRoot, to)
+  await writeFile(file, previous)
+  const end = await f.send('先改标题和署名，再把列表换成双月比较。')
+  expect(JSON.stringify(f.requests.map(r => r.messages))).not.toContain('sourceSplices')
+  const expected = mode === 'adjacent' ? text + '署名' : mode === 'human' ? block + '手改署名' : '<ol>第三站</ol>署名'
+  expect(await readFile(file, 'utf8'), JSON.stringify(end.tools.map(t => t.result?.kind))).toBe(title + expected)
+})
+
 it.each(['standalone', 'project'])('keeps the author in control of an unpinned, nonempty workspace (%s)', async mode => {
   const standalone = mode === 'standalone'
   const page = '<!doctype html><title>出发</title><p>潮汐记录</p>'

@@ -243,6 +243,29 @@ describe('Office agent file authority and observed versions', () => {
     await expect(f.files.execute(f.context, 'file.open', { path: 'lesson.docx' }, 'binary-text-denied')).rejects.toThrow()
   })
 
+  it('accepts a sha256 prefix only on a matching Office disk version', async () => {
+    const { files, context, workspace, host } = await fixture()
+    const file = '借展.xlsx', filename = path.join(workspace, file), target = { sheet: '底账', cell: 'A1' }
+    const workbook = await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx', sheets: [{ name: '底账', rows: [[12]] }] })
+    await fs.writeFile(filename, workbook.bytes)
+    const { data } = await files.executeOffice(context, 'office.inspect', { path: file, object: { format: 'xlsx', target } }, 'inspect')
+    const version = (data as { binding: { fileVersion: string } }).binding.fileVersion
+    const edit = (expectedVersion: string, value: number) => files.executeOffice(context, 'office.edit', {
+      path: file, expectedVersion, content: { format: 'xlsx', edits: [{ ...target, value }] },
+    }, 'edit-' + value)
+    expect(version).toMatch(/^[a-f0-9]{64}$/)
+    await expect(edit('sha256:' + '0'.repeat(64), 35)).rejects.toThrow('Office 文件版本已改变')
+    expect((await edit('sha256:' + version, 17)).data).toMatchObject({ saved: true })
+    await expect(edit('sha256:' + version, 36)).rejects.toThrow(/文件绑定已失效|版本已改变/)
+    const office = new OfficeFileService(host)
+    const { binding } = await office.edit(await office.bindWorking(filename, true),
+      { operation: 'edit', format: 'xlsx', edits: [{ ...target, value: 22 }] }, { actor: 'human' })
+    await expect(edit('sha256:' + binding.fileVersion, 37)).rejects.toThrow('Office 文件版本已改变')
+    const sheet = (value: number) => ({ sheets: [{ cells: [{ cell: 'A1', value }] }] })
+    expect(inspectOfficeContent(await office.readWorking(binding), 'xlsx')).toMatchObject(sheet(22))
+    expect(inspectOfficeContent(await fs.readFile(filename), 'xlsx')).toMatchObject(sheet(17))
+  }, 15_000)
+
   it('uses the per-run inspected binding for edits and never silently binds a later external draft', async () => {
     const f = await fixture(), filename = path.join(f.workspace, 'lesson.docx')
     await expect(f.files.executeOffice(f.context, 'office.edit', { path: 'lesson.docx', content: editedContent }, 'no-inspection')).rejects.toThrow('请先使用 office.inspect')

@@ -33,6 +33,13 @@ it('retains the selected site root and the spelling of nested imports, without p
   }
 })
 
+it('uses an embedded CSV reader without publishing a neighbouring file named like its alias', () => {
+  const html = '<script type="importmap">{"imports":{"./stars.csv?raw":"data:text/javascript,export%20default%201"}}</script>'
+    + '<script type="module">import value from "./stars.csv?raw"; document.title=value</script>'
+  const p = site({ [east]: html, 'web/port/east/stars.csv': 'private' })
+  expect(projectDelivery(p, { pageIds: ['east'] }).files).toEqual({ [east]: html })
+})
+
 it('resolves fetch relative to each document and module assets relative to the shared module', () => {
   const entry = '<script type="module" src="/js/shared.js"></script>'
   const needed = {

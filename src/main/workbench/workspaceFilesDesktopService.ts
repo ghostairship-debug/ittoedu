@@ -11,7 +11,7 @@ import type { ProgramDraftReader } from './htmlImport/workspaceProgramFiles'
 import { isSourceDocumentModel } from '../../shared/workbench/document'
 import { operateWorkspaceOfficeLinks } from './office/workspaceOfficeLinks'
 import { createBlankGlxBytes } from '../../core/drivers/GlxV2Driver'
-import { isHtmlPreviewRequest, type HtmlPreviewHost } from '../../shared/workbench/htmlPreview'
+import { isHtmlPreviewRequest, type HtmlPreviewHost, type TouchPreviewRequest, type TouchCaptureRequest, type TouchCapture } from '../../shared/workbench/htmlPreview'
 import { savedWorkspaceProject } from './workspaceEmbeddedReferences'
 import { readWorkspaceMediaSelection } from '../fileDialogs'
 
@@ -19,6 +19,7 @@ const pathKey = (value: string) => process.platform === 'win32' ? path.resolve(v
 type HomeRelocation = { from: string; to: string | null; targetWorkspaceId?: string }
 type RelocateConversationHomes = (input: { workspaceId: string; sourceRoot: string; targetRoot?: string; changes: HomeRelocation[] }) => Promise<void>
 
+type ShowTouch = (request: TouchPreviewRequest | TouchCaptureRequest) => Promise<void | TouchCapture>
 export class OutsideAuthorizedWorkspaceError extends Error {
   constructor() { super('文件不在已授权的工作空间中') }
 }
@@ -39,10 +40,14 @@ export class WorkspaceFilesDesktopService {
   private readonly watchers = new Map<string, { leases: Set<string>; close(): void }>()
   private readonly preparedCourses = new Map<string, { input: string; bytes?: Promise<Uint8Array>; result?: WorkspaceOperationResult }>()
   private previewHost: HtmlPreviewHost | null = null
+  private showTouch?: ShowTouch
   constructor(private readonly files: WorkspaceFiles, private readonly relocateConversationHomes?: RelocateConversationHomes,
     private readonly readDraft?: ProgramDraftReader) { this.operate.subscribe = this.subscribe }
   /** Inject the HTML preview service (B2). Until then preview requests fail closed. */
-  attachHtmlPreview(host: HtmlPreviewHost) { this.previewHost = host }
+  attachHtmlPreview(host: HtmlPreviewHost, showTouch?: ShowTouch) {
+    this.previewHost = host
+    this.showTouch = showTouch
+  }
   async assertAuthorizedPath(filename: string): Promise<string> {
     const resolved = await fs.realpath(filename)
     if (this.selectedFiles.has(pathKey(resolved))) return resolved
@@ -169,6 +174,10 @@ export class WorkspaceFilesDesktopService {
       if (!host) throw new UserFacingError('HTML 预览未就绪', '预览服务尚未连接。', '请稍后重试；若持续失败请反馈。')
       switch (input.type) {
         case 'html-preview.open': return await host.open(input)
+        case 'html-preview.touch':
+        case 'html-preview.touch-capture':
+          if (!this.showTouch) throw new Error('当前窗口无法启动触摸试用。')
+          return await this.showTouch(input)
         case 'html-preview.jsx-text': return await host.jsxText(input)
         case 'html-preview.development': return await host.development(input)
         case 'html-preview.release': return await host.release(input)
@@ -291,7 +300,9 @@ async function service() {
 export async function authorizeWorkspaceFilesRoot(directory: string) { return (await service()).authorizeRoot(directory) }
 export async function authorizeSelectedFile(filename: string) { return (await service()).authorizeSelectedFile(filename) }
 export async function assertAuthorizedWorkspacePath(filename: string) { return (await service()).assertAuthorizedPath(filename) }
-export async function attachHtmlPreviewHost(host: HtmlPreviewHost): Promise<void> { (await service()).attachHtmlPreview(host) }
+export async function attachHtmlPreviewHost(host: HtmlPreviewHost, showTouch?: ShowTouch): Promise<void> {
+  (await service()).attachHtmlPreview(host, showTouch)
+}
 export const operateWorkspaceFiles: WorkspaceFilesAPI = async request => (await service()).operate(request)
 
 export async function subscribeWorkspaceFilesChanges(listener: (event: WorkspaceFilesChange) => void) { return (await service()).subscribe(listener) }

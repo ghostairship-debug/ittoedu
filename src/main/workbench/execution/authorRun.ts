@@ -45,10 +45,10 @@ export function authorRun(tools: readonly ModelToolDefinition[]): ModelToolDefin
   if (!observe && !check && !local && !explore) return
   const { $schema, ...inputSchema } = z.toJSONSchema(schema, { io: 'input' })
   const description = [
-    (observe || check) && 'page 给路径，size 宽高，detail=state 不截图。',
+    (observe || check) && 'page 给路径，size 指桌面视口宽高，不模拟手机。detail=state 省略常规截图。',
     observe && check && '省略 input 只看。',
     check && '按名点击或填 text，首步可用当前 handle。drag 给坐标序列，触屏加 touch。keys 给键码，第二键后半程叠按。拖动和按键需 ms。expect 字符串匹配新出现的完整可见文字。',
-    frames && 'frames 为末步松开后采样毫秒。',
+    frames && 'frames 为末步松开后采样毫秒，state 下也采帧。',
     local && '执行一条 argv，sources 列当前稿路径，按原审批。',
     explore && '仅显式 question 进入探索，可单给或随实操。整项非创作移交才单给问题加 wholeTask。',
   ].filter(Boolean).join('')
@@ -91,7 +91,7 @@ export function resolveAuthorRun(input: unknown, tools: readonly ModelToolDefini
     const [command, ...args] = argv
     call = { name: 'local.run', input: localRunSchema.parse({ command, args, ...(sources && { sources }) }) }
   } else if (viewing) {
-    if (frames !== undefined && (!actions || detail === 'state')) throw new Error('frames 需要末步输入且不能只看状态。')
+    if (frames !== undefined && !actions) throw new Error('frames 需要 input 指定末步动作。')
     const view = { ...(page !== undefined && { path: page }), ...(size && { viewport: { width: size[0], height: size[1] } }),
       ...(detail && { detail }) }
     if (actions) call = { name: 'view.check', input: viewCheckInputSchema.parse(ordinaryCheckInput({

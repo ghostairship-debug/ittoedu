@@ -14,6 +14,7 @@ export const htmlSourceEditLeafCommandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('attributes'), target: htmlSourceAddressSchema, patch: htmlPropertyPatchSchema }).strict(),
   z.object({ type: z.literal('style'), target: htmlSourceAddressSchema, patch: htmlPropertyPatchSchema }).strict(),
   z.object({ type: z.literal('stylesheet'), target: htmlSourceAddressSchema, patch: htmlPropertyPatchSchema }).strict(),
+  z.object({ type: z.literal('swatch'), target: htmlSourceAddressSchema, color: z.string().regex(/^#[0-9a-f]{6}$/i) }).strict(),
   z.object({ type: z.literal('move'), target: htmlSourceAddressSchema, parent: htmlSourceAddressSchema,
     index: z.number().int().nonnegative() }).strict(),
   z.object({ type: z.literal('remove'), target: htmlSourceAddressSchema }).strict(),

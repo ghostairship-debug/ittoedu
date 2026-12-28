@@ -11,6 +11,7 @@ import { withGlxReaderWindow } from '../delivery/GlxReaderCheck'
 import { resourcePath } from '../documentSourceResources'
 import { inspectPosterPage, type PageRenderIssue, type PageRenderReport } from '../glx/posterAssembly'
 import { preparePortableHtml } from '../htmlImport/preparePortableHtml'
+import { packageHtmlModules, type RawTextReader } from '../htmlImport/packagedModules'
 import { captureHtmlClosure, isHtmlDirectoryImage } from '../htmlImport/readHtmlClosure'
 import { imageResultReference, inlinePageImages } from '../images/imageResultSources'
 import { pageImageReader } from './directHtml'
@@ -48,7 +49,7 @@ async function standaloneHtmlSource(root: string, file: string, html: string) {
 /** Preflight supplies an absolute destination. The original call remains the
  * operation identity, including for an open document or a multi-edit patch. */
 export async function prepareHtmlDelivery(record: ExecutionRunRecord, inlinedHtmlFiles: Set<string>,
-  file: string | undefined, call: ModelToolCall, copy?: string, unresolvedRefs?: string[]) {
+  file: string | undefined, call: ModelToolCall, copy?: string, unresolvedRefs?: string[], readText?: RawTextReader) {
   if (!file || !/\.html?$/i.test(file) || call.name !== 'file.write' && call.name !== 'file.patch') return
   const input = call.input as { mode?: string; content?: string; inlineImages?: boolean }
   const create = input.mode === 'create'
@@ -66,6 +67,8 @@ export async function prepareHtmlDelivery(record: ExecutionRunRecord, inlinedHtm
   if (create && input.content !== undefined) {
     source ??= await inlinePageImages(input.content, pageImageReader(record.input), undefined, !!unresolvedRefs,
       unresolvedRefs && new Set(unresolvedRefs.map(ref => imageResultReference(ref)!)))
+    if (copy === undefined) source = await packageHtmlModules(source, readText && root && isInsideRoot(root, file)
+      ? relative => readText(path.resolve(path.dirname(file), relative)) : undefined)
     inlined = source !== (copy ?? input.content)
     if (inlineHtmlImages) source = await inlineHtmlImages(file, source)
   }

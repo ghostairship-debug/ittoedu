@@ -400,6 +400,7 @@ it('links a pinned workbook draft to a new calculated workbook and a Word handov
   expect(ended.status, JSON.stringify(ended.failure ?? ended.workflow?.nodes)).toBe('completed')
   expect(requests).toHaveLength(2)
   expect(JSON.stringify(requests[0].tools)).toContain('builtin.table@1')
+  expect(requests[0].tools?.find(tool => tool.name === 'workflow')?.description).toMatch(/原列公式.*固定值.*联动.*office\.create/)
   const task = promptText(requests[1])
   expect(task).toContain('["月","人次","比例","2025","开始","日期","合计","差额","时刻数"]')
   expect(task).toContain('["一月",17,0.125,22,')

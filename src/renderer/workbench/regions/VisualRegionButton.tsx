@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Brush, ChevronDown, SquareDashed } from 'lucide-react'
+import { Brush, ChevronDown, Smartphone, SquareDashed } from 'lucide-react'
+import { officeFocus } from '../officeFocus'
 import type { ExecutionDocumentReference } from '../../../shared/workbench/executionDesktop'
 import type { RegionFrame } from './captureRegionFrame'
 import { RegionPicker, type RegionCallbacks, type RegionCapture, type RegionTool } from './RegionPicker'
@@ -125,6 +126,7 @@ export const VisualRegionButton = forwardRef<VisualRegionHandle, Props>(function
     }
   })
   const Tool = mode === 'brush' ? Brush : SquareDashed
+  const trial = menu && capability.delivery === 'image' && callbacks.onCapture ? officeFocus.current() : undefined
   const description = (mode === 'brush' ? '自由涂抹' : '自由框选') + (shortcut ? ' · Ctrl+Shift+X' : '') + ' · ' + capability.message
   return <div className="visual-region-entry" ref={holder}>
     <button type="button" className="visual-region-trigger" disabled={callbacks.disabled || loading}
@@ -141,6 +143,14 @@ export const VisualRegionButton = forwardRef<VisualRegionHandle, Props>(function
         aria-checked={mode === tool} onClick={() => { setMode(tool); setMenu(undefined); if (!session) void open() }}>
         {tool === 'rectangle' ? <><SquareDashed size={16} />自由框选</> : <><Brush size={16} />自由涂抹</>}
       </button>)}
+      {trial?.documentId && /^html?$/.test(trial.format) && <button type="button" role="menuitem"
+        title="加入试用窗当前画面与最近一次触摸位置" onClick={() => {
+          const id = crypto.randomUUID()
+          close()
+          callbacks.onCapture?.({ id, delivery: 'image', result: import('./captureTouchTrial')
+            .then(({ captureTouchTrial }) => captureTouchTrial({ ...trial, documentId: trial.documentId! })) })
+          callbacks.onFinish?.()
+        }}><Smartphone size={16} />截取触摸试用</button>}
       <small>{capability.message}</small>
     </div>, document.body)}
     {session && createPortal(<RegionPicker {...callbacks} {...session} close={close} tool={mode} onTool={setMode}

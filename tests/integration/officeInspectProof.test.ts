@@ -112,6 +112,8 @@ describe('Office visual inspection', () => {
       const update = await execute('office.edit', { path: name, content: { format: 'xlsx',
         edits: [{ sheet: '单价', cell: 'A1', value: 9 }] } }, 'correct-proof')
       expect(update.data).toMatchObject({ formulaText: { cells: [{ sheet: '单价', cell: 'C1' }] } })
+      await expect(execute('office.inspect', { path: name,
+        trial: { sheet: '单价', inputs: { A1: 12 }, read: ["'合计'!B1"] } }, 'trial-other-sheet')).rejects.toThrow('同一工作表')
       const trial = await execute('office.inspect', { path: name,
         trial: { sheet: '单价', inputs: { A1: 12 }, read: ['B1'] } }, 'trial-proof')
       expect(trial.data).toMatchObject({ trial: { read: [{ cell: 'B1', before: 18, after: 24 }] } })

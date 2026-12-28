@@ -91,6 +91,36 @@ it.each(['named', 'after export'])('saves the existing entry patch before export
   expect(output).toContain('晚场六点')
 })
 
+it('returns a rejected finish patch to the author for a separate export without replaying writes', async () => {
+  const page = '<button>查看</button><script src="board.js"></script>'
+  const { send, workspaceRoot, requests } = await creationWorkspace(turn => {
+    if (turn === 1) return [
+      { name: 'write', input: { to: 'board.js', body: 'document.title="晚场六点"' } },
+      { name: 'write', input: { to: 'index.html', body: page, offline: 'show.html' } },
+    ]
+    if (turn === 2) return { name: 'tools.load', input: { names: ['file.patch'] } }
+    if (turn === 3) return { name: 'file.patch', input: { path: 'board.js', oldText: '六点', newText: '七点' } }
+    if (turn === 4) return { name: 'file.patch', input: { path: 'index.html', source: 'workspace',
+      deliver: true, reuseDestination: true, finish: true, check: { steps: [{ action: 'click', target: { label: '查看' } }] } } }
+    if (turn === 5) return { name: 'write', input: { to: 'index.html', offline: true, finish: true } }
+    return '未能交付'
+  }, undefined, false, preview, true)
+  const run = await send('先交六点版，再把时间改到七点并更新原来的独立页。')
+  const report = JSON.stringify([run.remainingGoal, run.tools.map(t => [t.call.name, t.result?.kind === 'error' && t.result.message])])
+  expect(run.tools.filter(t => t.call.name === 'file.patch').map(t => t.result), report).toMatchObject([
+    { kind: 'read' }, { kind: 'error', code: 'invalid-tool-arguments', message: expect.stringContaining('edits') },
+  ])
+  expect(requests, report).toHaveLength(5)
+  expect(String(requests[4].messages.findLast(m => m.role === 'tool')?.content)).toContain('edits')
+  expect(run.status, report).toBe('completed')
+  expect(run.tools.filter(t => t.call.name === 'file.write')).toHaveLength(2)
+  expect(run.tools.filter(t => t.call.name === 'document.export').map(t => t.requestId))
+    .toEqual([requests[0].requestId, requests[4].requestId])
+  expect(run.tools.some(t => t.call.name === 'view.check')).toBe(false)
+  expect(await readFile(join(workspaceRoot, 'index.html'), 'utf8')).toBe(page)
+  expect(await readFile(join(workspaceRoot, 'show.html'), 'utf8')).toContain('晚场七点')
+})
+
 it('reuses the explicit cold entry on a second script-only submission and checks the updated output', async () => {
   const { review, clicked } = observeReader(() => join(workspaceRoot, 'show.html'))
   const { send, workspaceRoot } = await creationWorkspace(turn => {

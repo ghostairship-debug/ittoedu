@@ -3,7 +3,7 @@ import { rememberSavedProject } from './projectPersistence'
 import { originalImageExtensions } from '../shared/document/fileResourceMime'
 import { saveDocumentWithDialog } from './workbench/documentSaveDialog'
 import { saveIndependentCourseCopy, previewOfficeCopy } from './workbench/independentCourseCopy'
-import { installWorkbenchToolServices, workbenchImageService, workbenchImageSelection, setWorkbenchHtmlPreview, releaseWorkbenchHtmlDocument, buildWorkbenchPptxImport } from './workbench/workbenchToolServices'
+import { installWorkbenchToolServices, workbenchImageService, workbenchImageSelection, setWorkbenchHtmlPreview, releaseWorkbenchHtmlDocument, buildWorkbenchPptxImport, showTouchPreview } from './workbench/workbenchToolServices'
 import { pptxImportBuildSchema, pptxImportCancelSchema } from '../shared/workbench/pptxImport'
 import { ImageResultsDesktopService } from './workbench/images/ImageResultsDesktopService'
 import { exportHtmlDocument } from './workbench/htmlImport/exportHtmlDocument'
@@ -480,7 +480,8 @@ export function registerIpcHandlers(context: IpcContext): void {
   setHtmlPreviewProtocolHandler(preview.handleProtocolRequest)
   const stopPreviewClosed = documents.subscribeClosed(documentId => { preview.releaseDocument(documentId); releaseWorkbenchHtmlDocument(documentId) })
   htmlPreviewClosedCleanup = () => { stopPreviewClosed() }
-  void attachHtmlPreviewHost(preview).catch(error => diagnosticLog.append({ source: 'main', message: 'HTML 预览服务未能启动', details: { reason: error instanceof Error ? error.message : String(error) } }))
+  void attachHtmlPreviewHost(preview, input => showTouchPreview(input, requireWindow(context)))
+    .catch(error => diagnosticLog.append({ source: 'main', message: 'HTML 预览服务未能启动', details: { reason: error instanceof Error ? error.message : String(error) } }))
   documents.setEventSink(event => {
     if (event.type === 'state') preview.releaseChangedBinding(event.head)
     else if (event.type === 'changed') preview.releaseChangedBinding(event.head ?? event.snapshot)

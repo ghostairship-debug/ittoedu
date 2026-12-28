@@ -294,7 +294,7 @@ export async function prepareOrdinaryEntry(context: Entry) {
     guidance.content += '\n原件可直接交稿。单页用 html.create，分件用 file.write，可同批或分批交。宿主按实际引用装配、试运行，交稿可附另存、检查和说明。当前材料已全文在场，按委托需要再查其他内容。'
   if (pinned.some(file => /\.csv$/i.test(file)) && context.workspaceTools.some(t => t.name === 'document.export')
     && !textOnly && guidance?.role === 'system' && typeof guidance.content === 'string') {
-    guidance.content += "\n工程 ES 模块可用 import rows from './文件.csv'，普通脚本可用 import('./文件.csv').then(({default: rows}) => …)。首行为列名，值为文本，导出内嵌整表。直接交单个 HTML 请自带数据。"
+    guidance.content += "\n工程 ES 模块可用 import rows from './文件.csv'，普通脚本可用 import('./文件.csv').then(({default: rows}) => …)。首行为列名，值为文本，导出内嵌整表。新单页内联模块可显式导入 CSV 或 TXT 全文，如 import text from './文件.csv?raw'。"
   }
   return { tools, entryMenu, entry, pageAssetReceipts, sourceVersions, creation, compactAuthor, production: !!production }
 }

@@ -870,12 +870,14 @@ export class AgentFileService implements AgentFilePort {
           actor: 'ai', operationId, historyGroup: context.runId, ...(restricted ? { selection: card!.selection } : {}) })
       return writeOutcome(result, false, false, binding)
     }
-    if (!input.expectedVersion && !known) throw new Error('请先使用 office.inspect 读取当前 Office 内容和可编辑位置，再执行局部修改')
-    const observed = known?.observed.get(input.expectedVersion ?? known.latest.fileVersion)
-    const current = input.expectedVersion || this.capturedOfficeSession(context.runId, filename)
+    // Workspace copies label the same disk digest that Office bindings store bare.
+    const expectedVersion = input.expectedVersion?.replace(/^sha256:([a-f0-9]{64})$/, '$1')
+    if (!expectedVersion && !known) throw new Error('请先使用 office.inspect 读取当前 Office 内容和可编辑位置，再执行局部修改')
+    const observed = known?.observed.get(expectedVersion ?? known.latest.fileVersion)
+    const current = expectedVersion || this.capturedOfficeSession(context.runId, filename)
       ? await this.bindOfficeForRun(context.runId, service, filename) : undefined
-    const binding = observed?.binding ?? (input.expectedVersion ? current! : known!.latest)
-    const editContext = { assertActive: context.assertActive, expectedVersion: input.expectedVersion, observedBytes: observed?.bytes,
+    const binding = observed?.binding ?? (expectedVersion ? current! : known!.latest)
+    const editContext = { assertActive: context.assertActive, expectedVersion, observedBytes: observed?.bytes,
       actor: 'ai' as const, operationId, historyGroup: context.runId }
     const card = this.officeCards.get(context.runId)
     let result

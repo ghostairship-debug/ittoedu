@@ -93,7 +93,7 @@ export async function runPreviewGesture(gesture: ViewGesture, signal: AbortSigna
           if (!releasedAt && text.length) during = { atMs, text }
         }).catch(() => undefined)
         void port.capture?.().then(capture => {
-          const atMs = elapsed()
+          const atMs = Math.round((capture.capturedAt ?? performance.now()) - startedAt)
           if (!releasedAt) frames.push({ atMs, capture })
         }).catch(() => undefined)
       }

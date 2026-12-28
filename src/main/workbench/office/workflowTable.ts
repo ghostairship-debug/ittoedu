@@ -82,8 +82,12 @@ function strings(value: unknown, label: string): Map<string, string> {
 }
 function createSheet({ name, columns, records }: Table, spec: unknown = {}): XlsxCreationSheet {
   const plan = object(spec, name)
-  for (const key of Object.keys(plan)) if (key !== 'add' && key !== 'format')
-    throw new Error(`「${name}」中无法识别「${key}」，请使用 add 或 format。`)
+  for (const key of Object.keys(plan)) {
+    if (key === 'add' || key === 'format') continue
+    // The generated table already supplies this exact header filter.
+    if ((key === 'filter' || key === 'autoFilter') && plan[key] === true) continue
+    throw new Error(`「${name}」中无法识别「${key}」，请使用 add 或 format。表头已自动开启筛选。`)
+  }
   const add = strings(plan.add, name + ' 新增公式'), format = strings(plan.format, name + ' 数字格式')
   for (const [key, formula] of add) {
     if (columns.includes(key)) throw new Error(`「${name}」已有列「${key}」，不能覆盖原数据。`)

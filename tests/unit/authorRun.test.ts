@@ -35,7 +35,7 @@ it('uses one native preview sequence, with separate evidence for visible text an
   ] }
   const accepts = new Ajv({ strict: false }).compile(authorRun(tools)!.inputSchema)
   expect(accepts(request)).toBe(true)
-  expect(parse(request)).toEqual({ call: { name: 'view.check', input: { path: page, viewport, frames: { durationMs: 300 },
+  expect(parse(request)).toEqual({ call: { name: 'view.check', input: { path: page, viewport, detail: 'auto', frames: { durationMs: 300 },
     steps: [
       { action: 'click', target: { label: '开始', within: '第二区', role: 'button' }, expect: { text: '准备就绪' } },
       { action: 'input', target: { label: '名称' }, value: '', expect: { label: '名称', value: '' } },
@@ -48,6 +48,16 @@ it('uses one native preview sequence, with separate evidence for visible text an
     detail: 'final', steps: [{ action: 'click', target }, { action: 'click', target: { label: '继续' } }],
   } } })
   expect(() => parse({ input: [{ target: '继续' }, { target }] })).toThrow()
+})
+
+it('keeps state checks and explicitly timed final frames in the same action sequence', () => {
+  const request = { page, size, detail: 'state', frames: 1000, input: [{ target: '开始' }, { target: '寄出', expect: '双星' }] }
+  expect(parse(request)).toEqual({ call: { name: 'view.check', input: {
+    path: page, viewport, detail: 'state', frames: { durationMs: 1000 }, steps: [
+      { action: 'click', target: { label: '开始' } },
+      { action: 'click', target: { label: '寄出' }, expect: { text: '双星' } },
+    ],
+  } } })
 })
 
 it('keeps argv boundaries, the selected source list and the explicit handoff without a second command', () => {
@@ -68,7 +78,7 @@ it('rejects ambiguous input, unsupported options or invalid native gestures befo
   const target = '画板', ms = 300, keys = ['Space'], drag = [[0, 0], [80, 45]]
   for (const request of [
     {}, { page, argv: ['node'] }, { page, sources: ['file'] }, { page, frames: 300 },
-    { page, input: [{ target }], frames: 200, detail: 'state' }, { page, size: [390, 1] },
+    { page, frames: 200, detail: 'state' }, { page, size: [390, 1] },
     { question: ' ' }, { question: '调查', wholeTask: true, page }, { wholeTask: true }, { argv: ['node'], args: [] },
     { page, op: 'export' }, { page, input: [{ target, action: 'click' }] },
     ...[{ drag }, { ms }, { keys, ms, drag }, { text: '', ms, keys }, { touch: true }, { drag, ms, touch: false, secondTouch: [0, 0] },
