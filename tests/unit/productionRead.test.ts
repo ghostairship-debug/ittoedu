@@ -53,6 +53,18 @@ it('expands past the reference to a current hand edit and long unpinned source, 
   expect(await readFile(data, 'utf8')).toBe('旧稿')
 })
 
+it('shares only overlapping search text, retaining every hit and the current version', async () => {
+  const { host, run, dir, versions } = await fixture()
+  const file = join(dir, 'notes.md')
+  await writeFile(file, '起点 needle & needle 终点')
+  const reader = productionReader(run, host.agentFiles, ordinaryTools, versions)!
+  const result = await reader.read({ from: 'notes.md', find: ['needle'] })
+  expect(result).toContain('3,12')
+  expect(result).toContain('[0,21)')
+  expect(result.match(/起点 needle & needle 终点/g)).toHaveLength(1)
+  expect(versions.get(file)?.sampled).toBe(true)
+})
+
 it('does not widen the run grants or menu, and forwards cancellation', async () => {
   const { host, run, dir, versions } = await fixture()
   const reader = productionReader(run, host.agentFiles, ordinaryTools.filter(t => t.name === 'file.read'), versions)!
@@ -68,6 +80,22 @@ it('does not widen the run grants or menu, and forwards cancellation', async () 
   expect(versions.size).toBe(1)
   run.controller.abort(new Error('中断任务'))
   await expect(reader.read({ from: 'index.html' })).rejects.toThrow('中断任务')
+})
+
+it('keeps raw style ranges local and leaves element and script addresses first', () => {
+  const block = '.one:hover{color:red}\r\n.two{padding:1px}\n'
+  const css = block.repeat(110) + '@media (width < 400px){.two{padding:0}}\n@media print{.two{padding:1px}}'
+  const source = '<title>🌌</title><style>.small{}</style><style>' + css + '</style><script>function go(){}</script>'
+  const outline = productionOutline('index.html', source)
+  const [elements, sections] = outline.split('样式分段')
+  expect(elements).toContain('] go')
+  expect(sections).toContain('.one .two')
+  expect(sections).not.toContain('.small')
+  const ranges = [...sections!.matchAll(/\[(\d+),(\d+)\] /g)].map(m => source.slice(+m[1]!, +m[2]!))
+  expect(ranges.join('')).toBe(css)
+  expect(ranges.at(-2)?.trim()).toBe('@media (width < 400px){.two{padding:0}}')
+  expect(ranges.at(-1)?.trim()).toBe('@media print{.two{padding:1px}}')
+  expect(productionOutline('index.html', '<style>' + block + '</style>')).not.toContain('样式分段')
 })
 
 it('indexes actual raw locations for declarations and reports omitted structure', () => {

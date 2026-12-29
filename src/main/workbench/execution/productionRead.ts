@@ -3,8 +3,9 @@ import path from 'node:path'
 import { parse } from '@babel/parser'
 import type { Statement } from '@babel/types'
 import type { AgentFileContext, AgentFileService } from '../../../core/tools/AgentFileTools'
-import { flattenHtmlSourceNodes, inspectHtmlSource, styleRules } from '../../../shared/html/htmlSourceStructure'
+import { flattenHtmlSourceNodes, inspectHtmlSource, styleRules, type HtmlSourceStyleRule } from '../../../shared/html/htmlSourceStructure'
 import type { ModelJsonObject, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
+import { grepOverview } from '../../../core/tools/modelToolResult'
 import { fileCapabilities } from '../../../shared/workbench/sourceFileKind'
 import type { ModelToolCall } from '../../../shared/workbench/tools'
 import { authorRead, resolveAuthorRead } from './authorRead'
@@ -65,10 +66,12 @@ export function productionReader(run: PresetRead, files: AgentFileService, tools
     const title = relative(page.path)
     if (page.entries) return title + '\n' + page.entries.map(e => e.name + (e.kind === 'folder' ? '/' : '')).join('\n') + more
     if (page.matches) {
-      const matches = page.matches.map(m => {
-        remember(m.path, m.version, true)
-        return relative(m.path) + ' @' + m.offset + '\n' + m.excerpt
-      })
+      for (const m of page.matches) remember(m.path, m.version, true)
+      const overview = grepOverview(page)
+      const matches = overview && overview.excerpts.length < page.matches.length
+        ? [title + ' 命中位置 ' + page.matches.map(m => m.offset).join(','),
+          ...overview.excerpts.map(e => '[' + e.offset + ',' + (e.offset + e.text.length) + ')\n' + e.text)]
+        : page.matches.map(m => relative(m.path) + ' @' + m.offset + '\n' + m.excerpt)
       const skipped = (page.failedCount ?? 0) + (page.excludedCount ?? 0)
       if (skipped) matches.push('未检索 ' + skipped + ' 项。')
       return (matches.join('\n') || '未命中') + more
@@ -103,9 +106,34 @@ export function productionReader(run: PresetRead, files: AgentFileService, tools
   return { tool, read, directory }
 }
 
+// Keep the original element and script outline first. A single long
+// stylesheet otherwise has only one address, even for a small local edit.
+function styleSections(source: string, rules: HtmlSourceStyleRule[], from: number, to: number) {
+  const groups: string[] = []
+  const names = new Set<string>()
+  let start = from, end = from, scope = ''
+  function flush(until: number) {
+    if (names.size) groups.push('[' + start + ',' + until + '] ' + [...names].join(' '))
+    names.clear()
+    start = until
+  }
+  for (const rule of rules) {
+    if (rule.address.from < from || rule.address.to >= to) continue
+    const context = rule.context[0] ?? ''
+    // Rule addresses stop inside a surrounding group such as @media.
+    if (scope && context !== scope) end += source.slice(end, rule.address.from).match(/^(?:\s*})+/)?.[0].length ?? 0
+    if (context !== scope || (!scope && end - start >= 1200)) flush(end)
+    scope = context
+    names.add(scope || rule.selector.match(/^[.#]?[\w-]+/)?.[0] || rule.selector.split(/[\s,]/, 1)[0]!)
+    end = rule.address.to + 1
+  }
+  flush(to)
+  return groups
+}
+
 /** Raw source coordinates only. An outline never selects an edit target. */
 export function productionOutline(file: string, source: string): string {
-  const items: string[] = []
+  const items: string[] = [], styles: string[] = []
   function add(start: number, end: number, label: string) {
     items.push('[' + start + ',' + end + '] ' + label.replace(/\s+/g, ' ').slice(0, 72))
   }
@@ -128,9 +156,14 @@ export function productionOutline(file: string, source: string): string {
   let incomplete = false
   try {
     if (/\.html?$/i.test(file)) {
-      for (const node of flattenHtmlSourceNodes(inspectHtmlSource(source).roots)) {
+      const { roots, rules } = inspectHtmlSource(source)
+      for (const node of flattenHtmlSourceNodes(roots)) {
         if (!node.address || !/^(?:style|script|header|main|section|article|nav|aside|footer|dialog|form)$/i.test(node.name)) continue
         add(node.address.from, node.address.to, node.name + (node.attributes.id ? '#' + node.attributes.id : ''))
+        if (node.name === 'style' && node.contentSpan) {
+          const { from, to } = node.contentSpan
+          if (to - from > 4000) styles.push(...styleSections(source, rules, from, to))
+        }
         if (node.name === 'script' && node.sourceOnly && node.contentSpan) {
           const { from, to } = node.contentSpan
           try { script(source.slice(from, to), from) } catch { incomplete = true }
@@ -139,6 +172,7 @@ export function productionOutline(file: string, source: string): string {
     } else if (/\.[cm]?[jt]sx?$/i.test(file)) script(source)
     else if (/\.css$/i.test(file)) for (const rule of styleRules(source)) add(rule.selectorFrom, rule.address.to, rule.selector)
   } catch { incomplete = true }
+  if (styles.length) items.push('样式分段（选择器节选，可并读相关范围）', ...styles)
   const outline = items.join('\n')
   return file + ' 仅结构索引，原文共 ' + source.length + ' UTF-16，按需 read 全文、查词或读范围（0 起，终点不含）。'
     + (incomplete ? '部分结构未解析。' : '') + '\n' + outline.slice(0, 4000) + (outline.length > 4000 ? '\n索引已截断。' : '')

@@ -571,7 +571,7 @@ function compactResourceNotices(diagnostics: ContentApplyDiagnostic[]) {
 
 /** File search returns source-ordered hits. Share only coordinates from the
  * same revision and view. The individual raw patch ranges stay on each hit. */
-function grepOverview(data: Record<string, unknown>) {
+export function grepOverview(data: Record<string, unknown>) {
   const { matches } = data
   if (!Array.isArray(matches) || matches.length < 2 || !record(matches[0])) return
   const { version, view, offsetUnit } = matches[0]
