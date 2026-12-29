@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, useSyncExternalStore, type RefObject } from 'react'
+import { useLayoutEffect, useMemo, useState, useSyncExternalStore, type RefObject } from 'react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { workbenchSelection } from '../../workbench/SelectionContextController'
 import type { HtmlPreviewController } from './htmlPreviewController'
@@ -11,10 +11,17 @@ export function HtmlPinnedReferences({ committed, frame, controller, view }: {
 }) {
   const pin = useSyncExternalStore(workbenchSelection.subscribe, () => workbenchSelection.getPinned(committed.documentId))
   const [boxes, show] = useState<{ key: string; left: number; top: number; width: number; height: number }[]>([])
+  const targets = useMemo(() => pin?.revision === committed.revision && pin.epoch === committed.epoch
+    ? pin.targets.filter(target => target.kind === 'html-author-field') : [], [pin, committed.epoch, committed.revision])
   useLayoutEffect(() => {
-    const targets = pin?.targets.filter(target => target.kind === 'html-author-field')
+    const preview = controller.current
+    if (!preview) return
+    const releases = targets.map(target => preview.retainCard(target.authorKey))
+    return () => releases.forEach(release => release())
+  }, [controller, targets])
+  useLayoutEffect(() => {
     const canvas = frame.current?.parentElement
-    if (!canvas || !targets?.length || pin?.revision !== committed.revision || pin.epoch !== committed.epoch) {
+    if (!canvas || !targets.length) {
       show(old => old.length ? [] : old)
       return
     }
@@ -34,7 +41,7 @@ export function HtmlPinnedReferences({ committed, frame, controller, view }: {
       window.removeEventListener('guoling:text-card-anchor-changed', update)
       window.removeEventListener('resize', update)
     }
-  }, [pin, committed.epoch, committed.revision, controller, frame, view.left, view.top, view.scale])
+  }, [targets, controller, frame, view.left, view.top, view.scale])
   return <>{boxes.map(({ key, ...style }) => <div key={key} aria-hidden="true"
     className="native-selection-context__pinned" style={{ ...style, position: 'absolute', zIndex: 2 }} />)}</>
 }

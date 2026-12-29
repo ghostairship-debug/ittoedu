@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { pane, report } from '../helpers/htmlSelectionPane'
 import { readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import { mountHtmlPreviewAgent } from '../../src/shared/html/preview/htmlPreviewAgent'
@@ -10,8 +10,37 @@ import { createNestedDomAuthoring } from '../../src/shared/html/preview/nestedAu
 import { createAuthoringFrameGeometry } from '../../src/shared/html/preview/authoringFrame'
 import { workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
 import { elementCards } from '../../src/renderer/workbench/elementCards/elementCardController'
+import { ElementTextCardLayer } from '../../src/renderer/workbench/elementCards/ElementTextCards'
+import { htmlFieldCard } from '../../src/renderer/documentFiles/html/HtmlTargetAiButton'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.replaceChildren() })
+
+it('shares an HTML pin and text card without requesting another measurement on each reply', async () => {
+  const source = '<html><body><p id="title">Hello</p></body></html>'
+  const test = await pane(false, source)
+  const from = source.indexOf('Hello')
+  const target = { ...report.authoring, kind: 'html-author-field' as const, field: 'text' as const, source: { from, to: from + 5 } }
+  const requests = () => test.posted.mock.calls.map(([message]) => message).filter(message => message.type === 'html-preview.card-targets')
+  const layer = render(<ElementTextCardLayer />)
+  try {
+    act(() => workbenchSelection.setPinned([{ documentId: 'doc', epoch: 'epoch', revision: 0, selection: [target], writable: [] }]))
+    expect(requests()).toMatchObject([{ authorKeys: ['title-key'] }])
+    act(() => { elementCards.openText({ documentId: 'doc', anchor: { left: 0, top: 0 }, ...htmlFieldCard(test.session.read(), target) }) })
+    expect(requests()).toHaveLength(2)
+    expect(requests()[1].sourceText).toMatchObject({ key: 'title-key', record: { binding: { baseline: 'Hello' } } })
+    for (let i = 0; i < 4; i++) await test.receive({ event: 'card-targets', targets: [report] })
+    expect(test.view.container.querySelector('.native-selection-context__pinned')).toBeTruthy()
+    expect(test.view.getByRole('dialog', { name: /AI 修改/ })).toBeVisible()
+    expect(requests()).toHaveLength(2)
+    layer.unmount()
+    expect(requests()).toHaveLength(2)
+    act(() => workbenchSelection.setPinned([]))
+    expect(requests().at(-1).authorKeys).toEqual([])
+  } finally {
+    act(() => { elementCards.forgetDocument('doc'); workbenchSelection.setPinned([]) })
+    test.restore()
+  }
+})
 
 it('publishes the selected HTML image field, including its exact source among duplicate URLs', async () => {
   const source = '<html><body><img src="old.png"><img src="old.png"></body></html>'

@@ -4,6 +4,32 @@ import type { HtmlPreviewLease } from '../../src/shared/workbench/htmlPreview'
 import { createDomAuthoring } from '../../src/shared/html/preview/authoringDom'
 import { createNestedDomAuthoring } from '../../src/shared/html/preview/nestedAuthoringDom'
 
+it('releases old fields and admits waiting live cards within the 64-key frame protocol', () => {
+  const iframe = document.createElement('iframe'); document.body.append(iframe)
+  const post = vi.spyOn(iframe.contentWindow!, 'postMessage').mockImplementation(() => {})
+  const lease = { leaseId: 'lease', loadId: 'load', documentId: 'html', epoch: 'epoch', revision: 0, bindingVersion: 1, url: 'about:blank' }
+  const controller = new HtmlPreviewController(iframe, lease, { onTarget: vi.fn(), onReady: vi.fn(), onEditModeReady: vi.fn(),
+    onPage: vi.fn(), onEditing: vi.fn(), onApplied: vi.fn(), onEditSettled: vi.fn(), onPatchMismatch: vi.fn() })
+  const keys = () => post.mock.calls.at(-1)![0].authorKeys
+  try {
+    for (let i = 0; i < 70; i++) {
+      const release = controller.retainCard('field-' + i)
+      expect(keys()).toEqual(['field-' + i])
+      release()
+    }
+    const releases = Array.from({ length: 65 }, (_, i) => controller.retainCard('live-' + i))
+    expect(keys()).toHaveLength(64)
+    expect(keys()).not.toContain('live-64')
+    releases[0]!()
+    expect(keys()).toHaveLength(64)
+    expect(keys()).toContain('live-64')
+    expect(keys()).not.toContain('live-0')
+    releases.slice(1).forEach(release => release())
+    expect(keys()).toEqual([])
+    expect(post.mock.calls.every(([message]) => message.authorKeys.length <= 64)).toBe(true)
+  } finally { controller.dispose(); post.mockRestore(); iframe.remove() }
+})
+
 it('resumes only the original source text after reload even when two labels match', () => {
   const frame = document.createElement('iframe'); document.body.append(frame)
   const doc = frame.contentDocument!
@@ -39,6 +65,7 @@ it('tracks original HTML author target geometry after deselection, rejects stale
   const report = (seq: number, targets = [target], loadId = 'load') => window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow,
     data: { event: 'card-targets', protocol: 1, leaseId: 'lease', loadId, seq, targets } }))
   try {
+    controller.retainCard('title-key')
     controller.setEditMode(true); expect(controller.cardRect('title-key')).toBeNull()
     expect(post).toHaveBeenCalledWith({ type: 'html-preview.card-targets', loadId: 'load', authorKeys: ['title-key'] }, '*')
     report(2)

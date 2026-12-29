@@ -659,6 +659,59 @@ it.each(['submissions', 'conversation', 'run'] as const)('preserves a task after
   cards.forgetDocument('doc')
 })
 
+it.each(['running', 'failed'] as const)('merges the previous run end and a queued turn becoming %s in one refresh', async state => {
+  const f = executionFixture(), cards = new ElementCardController({ execution: () => f.execution, settings })
+  cards.setWorkspace('workspace')
+  const key = cards.ensure({ documentId: 'doc', target: target('a'), label: '标题' })
+  await cards.send(key, 'first', capture('a'))
+  f.control.next = 'queued'
+  await cards.send(key, 'second', capture('a'))
+  const second = f.submissions[1]!
+  if (state === 'failed') {
+    second.state = 'failed'
+    second.failure = { code: 'start', message: '启动失败' }
+    f.changes.set(second.submissionId, { submissionId: second.submissionId, state: 'none', fields: [] })
+  }
+  const firstId = f.finish('c1', 'run-1', { state: 'applied', fields: ['文字'] }, 'completed', '已修改')
+  if (state === 'running') {
+    // The second event supersedes the first read before its promise resolves.
+    Object.assign(second, { state: 'accepted', runId: 'run-2' })
+    f.api.subscribe.mock.calls[0]![0]({ conversationId: 'c1', taskId: 'task', runId: 'run-2', time: 2, source: 'builtin',
+      eventId: 'start', itemId: 'run-state', sequence: 2, type: 'run.state', update: 'snapshot', data: { status: 'running' } })
+  }
+  await waitFor(() => expect(cards.view(key)).toMatchObject({
+    busy: state === 'running', undo: { submissionId: firstId },
+    entries: [{ state: 'completed', reply: '已修改' }, state === 'running' ? { state, runId: 'run-2' } : { state, failure: '启动失败' }],
+  }))
+  if (state === 'running') {
+    await cards.stop(key)
+    expect(f.api.stop).toHaveBeenCalledWith('run-2')
+  }
+  cards.forgetDocument('doc')
+})
+
+it('ignores a rejected event page and pending catch-up after the original card is removed', async () => {
+  const f = executionFixture(), cards = new ElementCardController({ execution: () => f.execution, settings })
+  cards.setWorkspace('workspace')
+  const open = () => cards.ensure({ documentId: 'doc', target: target('a'), label: '标题' })
+  const key = open()
+  await cards.send(key, '修改标题', capture('a'))
+  let reject!: (error: Error) => void
+  f.api.events.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail }))
+  f.say('c1', 'run-1', 'one')
+  f.say('c1', 'run-1', 'two')
+  cards.forgetDocument('doc')
+  expect(open()).toBe(key)
+  const notify = vi.fn()
+  const unsubscribe = cards.subscribe(notify)
+  await act(async () => reject(new Error('closed')))
+  expect(notify).not.toHaveBeenCalled()
+  expect(f.api.events).toHaveBeenCalledTimes(1)
+  expect(cards.view(key)?.error).toBe('')
+  unsubscribe()
+  cards.forgetDocument('doc')
+})
+
 it('does not replace a successful refresh with an older read failure', async () => {
   const f = executionFixture(), cards = new ElementCardController({ execution: () => f.execution, settings: () => settings() })
   cards.setWorkspace('workspace')

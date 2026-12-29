@@ -1,6 +1,6 @@
 import { distinguishFileFolders } from '../../lessonWorkspace/view/workspaceFileLabels'
 import { DismissibleError } from '../../ui/DismissibleError'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { originalMedia, type AttachmentSnapshot, type InputAttachmentReference } from '../../../shared/workbench/attachments'
 import { isOfficeReference, officeAttachmentPreview } from '../../../shared/workbench/officeAttachmentPreview'
 import { candidateSummary, regionSummary, type VisualRegion } from '../../../shared/workbench/visualRegion'
@@ -159,7 +159,10 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     if (url) return () => URL.revokeObjectURL(url)
   }, [preview?.url])
   const preparing = jobs.some(job => job.state === 'queued' || job.state === 'reading' || job.state === 'preparing')
-  useEffect(() => { onBusyChange?.(busy || preparing) }, [busy, preparing, onBusyChange])
+  // Let the conversation owner retain this composer before a switch can unmount it.
+  const reportBusy = useRef(onBusyChange)
+  reportBusy.current = onBusyChange
+  useLayoutEffect(() => { reportBusy.current?.(busy || preparing) }, [busy, preparing])
   const readSnapshot = (id: string) => {
     let read = snapshotReads.get(id)
     if (!read) {

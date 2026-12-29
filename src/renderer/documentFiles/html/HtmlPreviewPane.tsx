@@ -25,7 +25,7 @@ import { hasHtmlChanges } from './htmlOriginalChanges'
 import { commitHtmlSource } from './commitHtmlSource'
 import { htmlViewportPoints, probeLabel, registerHtmlInspection, resolveHtmlProbe } from './htmlRegionTargets'
 import { HtmlElementInspector, prepareHtmlSourceCard } from './HtmlElementInspector'
-import { openTextCard } from '../../workbench/elementCards/ElementTextCards'
+import { openTextCard, type CardTargetView } from '../../workbench/elementCards/ElementTextCards'
 import type { HtmlSourceAddress } from '../../../shared/html/sourceEditCommands'
 import { HtmlPreviewController, type HtmlPreviewGesture, type HtmlSelectedTarget, type HtmlReloadField } from './htmlPreviewController'
 import type { HtmlTextDrafts } from './htmlTextDrafts'
@@ -295,18 +295,23 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   useEffect(() => {
     if (!active) return
     const clear = workbenchSelection.registerSelectionClearer(committed.documentId, () => controller.current?.clearSelection())
-    const unregister = workbenchSelection.registerTargetView(committed.documentId, {
-      root: () => frame.current,
-      rect: target => target.kind === 'html-author-field' ? controller.current?.cardRect(target.authorKey,
-        target.field === 'text' && target.source ? { ...target.source, record: target.record, source: latestSource.current } : undefined) ?? null : null,
-      select: target => target.kind === 'html-author-field' ? controller.current?.selectAuthor(target.authorKey) ?? false : false,
-    })
     return () => {
-      clear(); unregister()
+      clear()
       if (workbenchSelection.getManual(committed.documentId)?.targets[0]?.kind === 'html-author-field')
         workbenchSelection.setManual(committed.documentId, null)
     }
   }, [committed.documentId, active])
+  useEffect(() => {
+    if (!active) return
+    const view: CardTargetView = {
+      root: () => frame.current,
+      retainCard: target => frameReady && target.kind === 'html-author-field' ? controller.current?.retainCard(target.authorKey,
+        target.field === 'text' && target.source ? { ...target.source, record: target.record, source: latestSource.current } : undefined) : undefined,
+      rect: target => target.kind === 'html-author-field' ? controller.current?.cardRect(target.authorKey) ?? null : null,
+      select: target => target.kind === 'html-author-field' ? controller.current?.selectAuthor(target.authorKey) ?? false : false,
+    }
+    return workbenchSelection.registerTargetView(committed.documentId, view)
+  }, [committed.documentId, active, frameReady, lease.leaseId, lease.loadId])
   const [inspecting, setInspecting] = useState(false)
   const [picked, setPicked] = useState<HtmlElementProbe[]>()
   const [pickSerial, setPickSerial] = useState(0)

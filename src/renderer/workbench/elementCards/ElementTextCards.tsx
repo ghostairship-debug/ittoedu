@@ -14,6 +14,10 @@ import { canvasCardLayout } from './canvasCardLayout'
 /** What a text card starts from: the selected range, a name for it, and what the range holds now. */
 export type { TextCardStart }
 
+export type CardTargetView = NonNullable<ReturnType<typeof workbenchSelection.targetView>> & {
+  retainCard?(target: ExecutionSelectionTarget): (() => void) | undefined
+}
+
 export { textCardLabel } from './elementCardController'
 
 const textAnchors = new Map<string, { documentId: string; node: HTMLElement; target: string; selectionIdentity: string; stable?: boolean; focusFrom?: Element }>()
@@ -157,7 +161,11 @@ function TextCardPanel({ card, canvas }: { card: ElementCardView; canvas?: Canva
   const holder = useRef<HTMLDivElement>(null)
   const pendingRebind = useSyncExternalStore(subscribeRebind, requestedRebind, () => null) === card.key
   const [position, setPosition] = useState<ReturnType<typeof cardPosition>>(null)
-  const targetView = useSyncExternalStore(workbenchSelection.subscribe, () => workbenchSelection.targetView(card.documentId))
+  const targetView: CardTargetView | undefined = useSyncExternalStore(workbenchSelection.subscribe, () => workbenchSelection.targetView(card.documentId))
+  const field = card.target.kind === 'html-author-field' ? card.target : undefined
+  useEffect(() => {
+    if (field) return targetView?.retainCard?.(field)
+  }, [targetView, field?.authorKey, field?.field, field?.source?.from, field?.source?.to])
   const [detached, setDetached] = useState(false)
   const [selectionError, setSelectionError] = useState('')
   useEffect(() => {

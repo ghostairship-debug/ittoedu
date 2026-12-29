@@ -140,6 +140,13 @@ function modelRouteLabel(route: ModelRoute, alternatives: ModelRoute[], display:
   return detail ? detail + (display === 'panel' ? '\n' : ' · ') + route.model : route.model
 }
 const updateConversation = (list: ConversationRecord[], next: ConversationRecord) => list.map(value => value.conversationId === next.conversationId ? next : value)
+type AttachmentOwner = {
+  conversation: ConversationRecord
+  directory?: string
+  value: InputAttachmentReference[]
+  preparing?: boolean
+  saving?: Promise<void>
+}
 const pendingRegions = (record: ConversationRecord) => pendingRegionDraft(record.workspaceId, 'main:' + record.conversationId)
 // Main may restore a failed turn after the next screenshot was numbered but before it arrived.
 // Keep the new draft separate. The previous turn remains available in conversation history.
@@ -495,7 +502,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [browserPanelOpen, setBrowserPanelOpen] = useState(false)
   const [browserViewportReady, setBrowserViewportReady] = useState(false)
   const browserObservation = useRef(0)
-  const [busy, setBusy] = useState(false), [attachmentBusy, setAttachmentBusy] = useState(false)
+  const [busy, setBusy] = useState(false), [regionBusy, setRegionBusy] = useState(false)
   const [error, setError] = useState<string | { kind: 'assistant-not-ready' }>('')
   const generation = useRef(0), capturePromise = useRef<Promise<ExecutionDocumentReference[]> | null>(null)
   const fileOpenTicket = useRef(0)
@@ -509,8 +516,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const runRef = useRef<DisplayedRun | null>(null)
   const documentsRef = useRef<ExecutionDocumentReference[]>([])
   const attachmentsRef = useRef<InputAttachmentReference[]>([])
-  const [attachmentOwners, setAttachmentOwners] = useState<{ conversation: ConversationRecord; directory?: string; value: InputAttachmentReference[] }[]>([])
-  const [attachmentBusyOwners, setAttachmentBusyOwners] = useState<ReadonlySet<string>>(new Set())
+  const [attachmentOwners, setAttachmentOwners] = useState<AttachmentOwner[]>([])
+  const attachmentBusy = regionBusy || attachmentOwners.some(owner => owner.preparing && owner.conversation.conversationId === active?.conversationId)
+  const pendingAttachments = useRef(new Set<{ owner: ConversationRecord; previous: readonly InputAttachmentReference[]; next: InputAttachmentReference[] }>())
   const contextFrozenRef = useRef(false)
   const persistQueue = useRef<Promise<unknown>>(Promise.resolve())
   const submittingRef = useRef(false), composingRef = useRef(false)
@@ -568,13 +576,16 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   useEffect(() => { documentsRef.current = documents; workbenchSelection.setPinned(documents) }, [documents])
   useEffect(() => () => workbenchSelection.setPinned([]), [])
   useEffect(() => { attachmentsRef.current = attachments }, [attachments])
-  useEffect(() => {
-    if (!active) return
-    setAttachmentOwners(owners => owners.some(owner => owner.conversation.conversationId === active.conversationId)
-      ? owners.map(owner => owner.conversation.conversationId === active.conversationId ? { conversation: active, directory: root ?? undefined, value: attachments } : owner)
-      : [...owners, { conversation: active, directory: root ?? undefined, value: attachments }])
-    setAttachmentBusy(attachmentBusyOwners.has(active.conversationId) || attachmentBusyOwners.has('region:' + active.conversationId))
-  }, [active, attachments, root, attachmentBusyOwners])
+  // Only in-flight composers need a snapshot while another conversation is visible.
+  const updateAttachmentOwner = (id: string, update: (current: AttachmentOwner | undefined) => AttachmentOwner | undefined) => {
+    setAttachmentOwners(owners => {
+      const current = owners.find(item => item.conversation.conversationId === id)
+      const next = update(current)
+      if (current === next) return owners
+      if (!next?.preparing && !next?.saving) return owners.filter(item => item !== current)
+      return current ? owners.map(item => item === current ? next : item) : [...owners, next]
+    })
+  }
   const closePopup = () => {
     setPopup(null)
     // Removing the last reference also removes its button in a new conversation.
@@ -681,7 +692,14 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const pending = pendingRegions(conversation)
     const keepCapture = pending && restoredOverCapture(conversation, pending.pending)
     const text = keepCapture ? pending.props.text : conversation.inputDraft
-    const pictures = keepCapture ? [...pending.props.attachments] : conversation.inputAttachments
+    let pictures = keepCapture ? [...pending.props.attachments] : conversation.inputAttachments
+    // Intake may finish while the target or its pinned documents are being read.
+    // Publish those changes before the first blur can capture the new composer.
+    for (const change of pendingAttachments.current) {
+      if (change.owner.workspaceId !== conversation.workspaceId || change.owner.conversationId !== conversation.conversationId) continue
+      pictures = attachmentDraftChange(pictures, change.previous, change.next)
+      pendingAttachments.current.delete(change)
+    }
     setDraft(text); draftRef.current = text
     setAttachments(pictures); attachmentsRef.current = pictures
     setRun(null); setSubmissions([]); setProjection(emptyExecutionProjection(conversation.conversationId)); setTimelinePage(null); timelinePageRef.current = null; setError('')
@@ -1584,8 +1602,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       attachmentsRef.current = value; setAttachments(value)
     }
     const ownerDraft = isActive() ? { text: draftRef.current, documents: [...documentsRef.current], attachments: [...attachmentsRef.current] } : null
-    setAttachmentOwners(owners => owners.map(item => item.conversation.conversationId === owner.conversationId
-      ? { ...item, value: attachmentDraftChange(item.value, previous, next) } : item))
+    const change = { owner, previous, next }
+    if (!ownerDraft) pendingAttachments.current.add(change)
     // Use the same draft queue and Main CAS as ordinary text saves; the completion carries its original owner.
     const task = persistQueue.current.then(async () => {
       if (!api) return
@@ -1606,9 +1624,22 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       })
       if (!saved) return
       setConversations(value => updateConversation(value, saved))
-      if (isActive()) { setActive(saved); activeRef.current = saved }
+      if (isActive()) {
+        // A change already displayed on activation must not undo a subsequent removal.
+        if (pendingAttachments.current.delete(change)) {
+          const value = attachmentDraftChange(attachmentsRef.current, previous, next)
+          attachmentsRef.current = value; setAttachments(value)
+        }
+        setActive(saved); activeRef.current = saved
+      }
     })
-    persistQueue.current = task.catch(() => { setError('原会话的附件草稿未保存，请返回该会话重试。') })
+    updateAttachmentOwner(owner.conversationId, item => item && {
+      ...item, saving: task, value: attachmentDraftChange(item.value, previous, next),
+    })
+    persistQueue.current = task.catch(() => { setError('原会话的附件草稿未保存，请返回该会话重试。') }).finally(() => {
+      pendingAttachments.current.delete(change)
+      updateAttachmentOwner(owner.conversationId, item => item?.saving === task ? { ...item, saving: undefined } : item)
+    })
   }
 
   const select = async (conversation: ConversationRecord) => {
@@ -1623,9 +1654,13 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     try {
       await persist()
       if (ticket !== generation.current) return
-      const latest = await api?.conversation(conversation.workspaceId, conversation.conversationId)
-      if (ticket !== generation.current) return
-      await applyConversation(latest ?? conversation, intent)
+      const opening = persistQueue.current.then(async () => {
+        if (ticket !== generation.current) return
+        const latest = await api?.conversation(conversation.workspaceId, conversation.conversationId)
+        if (ticket === generation.current) await applyConversation(latest ?? conversation, intent)
+      })
+      persistQueue.current = opening.catch(() => undefined)
+      await opening
     } catch { if (ticket === generation.current) setError('草稿未保存，已留在当前会话，请重试。') }
     finally { if (ticket === generation.current) setBusy(false) }
   }
@@ -3008,9 +3043,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             <button type="button" disabled={busy} onClick={() => void changeSelection(true, true)}>重新引用当前选区</button></div>
         </div>}
         {!panelControls && <>{referenceDetails}{referenceChips}</>}
-        {(active && !attachmentOwners.some(owner => owner.conversation.conversationId === active.conversationId)
-          ? [...attachmentOwners, { conversation: active, directory: root ?? undefined, value: attachments }] : attachmentOwners).map(owner => <div key={owner.conversation.conversationId} hidden={owner.conversation.conversationId !== active?.conversationId}>
-        <AttachmentComposer workspaceDirectory={owner.directory} value={(owner.conversation.conversationId === active?.conversationId ? attachments : owner.value).filter(ref => !isDraftRegion(ref))}
+        {(active ? [...attachmentOwners.filter(owner => owner.conversation.conversationId !== active.conversationId),
+          { conversation: active, directory: root ?? undefined, value: attachments }] : attachmentOwners).map(owner => <div key={owner.conversation.conversationId} hidden={owner.conversation.conversationId !== active?.conversationId}>
+        <AttachmentComposer workspaceDirectory={owner.directory} value={owner.value.filter(ref => !isDraftRegion(ref))}
           renderReferences={!panelControls || owner.conversation.conversationId !== active?.conversationId ? undefined : (summary, details) => {
             if (draftBoard && !explicitBoard && !summary.count && !summary.error && !summary.preparing)
               return <button type="button" className="execution-assistant__reference-summary" disabled={busy}
@@ -3042,10 +3077,13 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             </>
           }}
           disabled={owner.conversation.conversationId !== active?.conversationId || busy}
-          onBusyChange={value => setAttachmentBusyOwners(current => {
-            if (current.has(owner.conversation.conversationId) === value) return current
-            const next = new Set(current); if (value) next.add(owner.conversation.conversationId); else next.delete(owner.conversation.conversationId); return next
-          })} onChange={(value, previous) => changeOwnedAttachments(owner.conversation, previous, value)}>
+          onBusyChange={preparing => updateAttachmentOwner(owner.conversation.conversationId, current =>
+            preparing
+              ? current && owner.conversation.conversationId !== activeRef.current?.conversationId
+                ? { ...current, preparing }
+                : { ...current, ...owner, preparing }
+              : current && { ...current, preparing })}
+          onChange={(value, previous) => changeOwnedAttachments(owner.conversation, previous, value)}>
           {actions => owner.conversation.conversationId !== active?.conversationId ? null :
             <RegionDraft ref={regionDraft} shortcut owner={'main:' + owner.conversation.conversationId} label="主输入"
               reference={documents.length === 1 ? documents[0] : undefined}
@@ -3055,13 +3093,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
               canCapture={canCapture} canReceiveImage={canReceiveImage}
               canLocate={currentDocuments.some(doc => isGlxReference(doc) && !!doc.glxSelection?.pageId)}
               onFocusInput={() => composerRef.current?.focus({ preventScroll: true })}
-              onBusyChange={value => setAttachmentBusyOwners(current => {
-                const key = 'region:' + owner.conversation.conversationId
-                if (current.has(key) === value) return current
-                const next = new Set(current)
-                if (value) next.add(key); else next.delete(key)
-                return next
-              })}
+              onBusyChange={setRegionBusy}
               onInsert={insertRegionNumber} report={setError}
               onChange={(next, previous) => changeOwnedAttachments(owner.conversation, previous, next)}
               onLocation={(id, region) => {

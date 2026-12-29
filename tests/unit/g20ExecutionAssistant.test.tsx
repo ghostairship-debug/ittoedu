@@ -371,6 +371,96 @@ it.each(['active', 'away', 'returned'])('keeps a new capture separate from the o
   } finally { capture.mockRestore() }
 })
 
+async function switchDuringIntake() {
+  const { api, state } = executionFixture([conversation('a', '原会话', '原稿'), conversation('b', '另一会话', '另一稿'), conversation('c', '第三会话', '第三稿')])
+  const snapshot = { id: 'snap', name: '材料.txt', gaps: [], source: { kind: 'drop' }, representations: [{ id: 'text', kind: 'text' }] }
+  const incoming = deferred<typeof snapshot>()
+  const listeners = new Set<unknown>()
+  const attachments = {
+    receive: vi.fn(() => incoming.promise), snapshot: vi.fn(async () => snapshot), cancel: vi.fn(async () => {}),
+    subscribeProgress: (listener: unknown) => { listeners.add(listener); return () => listeners.delete(listener) },
+  }
+  vi.stubGlobal('desktopAPI', { attachments })
+  const view = render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} captureDocuments={async () => []} prepareSend={async () => true} />)
+  const input = () => screen.getByRole('textbox', { name: '给果铃AI发消息' })
+  const select = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+  await waitFor(() => expect(input()).toHaveValue('原稿'))
+  fireEvent.drop(input(), { dataTransfer: { files: [new File(['材料'], '材料.txt')], getData: () => '' } })
+  await waitFor(() => expect(attachments.receive).toHaveBeenCalled())
+  select('另一会话')
+  await waitFor(() => expect(input()).toHaveValue('另一稿'))
+  const finish = () => act(async () => incoming.resolve(snapshot))
+  return { api, state, view, input, select, finish, listeners, attachments }
+}
+
+it('opens the target after intake queued during the departing draft save and keeps the attachment on blur', async () => {
+  const { api, state, input, select, finish } = await switchDuringIntake()
+  const leaving = deferred<void>()
+  const write = vi.mocked(api.draft).getMockImplementation()!
+  vi.mocked(api.draft).mockImplementationOnce(async request => { await leaving.promise; return write(request) })
+  fireEvent.change(input(), { target: { value: '另一稿改字' } })
+  select('原会话')
+  await waitFor(() => expect(api.draft).toHaveBeenCalledWith(expect.objectContaining({ conversationId: 'b' })))
+  await finish()
+  await act(async () => leaving.resolve())
+  await waitFor(() => expect(input()).toHaveValue('原稿'))
+  expect(await screen.findByLabelText('移除附件 材料.txt')).toBeVisible()
+  fireEvent.change(input(), { target: { value: '原稿改字' } })
+  fireEvent.blur(input())
+  await waitFor(() => expect(state.get('a')).toMatchObject({ inputDraft: '原稿改字', inputAttachments: [{ attachmentId: 'snap' }] }))
+  expect(state.get('b')).toMatchObject({ inputDraft: '另一稿改字', inputAttachments: [] })
+})
+
+it('merges intake during the target read before blur and preserves edits made before the attachment ACK', async () => {
+  const { api, state, input, select, finish } = await switchDuringIntake()
+  const reading = deferred<void>(), saving = deferred<void>()
+  const read = vi.mocked(api.conversation).getMockImplementation()!, write = vi.mocked(api.draft).getMockImplementation()!
+  const started = vi.fn()
+  vi.mocked(api.conversation).mockImplementation(async (space, id) => {
+    const snapshot = await read(space, id)
+    if (id === 'a' && !started.mock.calls.length) { started(); await reading.promise }
+    return snapshot
+  })
+  vi.mocked(api.draft).mockImplementationOnce(async request => { await saving.promise; return write(request) })
+  select('原会话')
+  await waitFor(() => expect(started).toHaveBeenCalled())
+  await finish()
+  await act(async () => reading.resolve())
+  await waitFor(() => expect(input()).toHaveValue('原稿'))
+  fireEvent.change(screen.getByLabelText('材料.txt用途'), { target: { value: 'target' } })
+  fireEvent.change(input(), { target: { value: '正在修改' } })
+  fireEvent.blur(input())
+  await act(async () => saving.resolve())
+  await waitFor(() => expect(state.get('a')).toMatchObject({ inputDraft: '正在修改', inputAttachments: [{ attachmentId: 'snap', role: 'target' }] }))
+  expect(screen.getByLabelText('材料.txt用途')).toHaveValue('target')
+  expect(state.get('b')!.inputAttachments).toEqual([])
+})
+
+it('retains only busy background composers through the last draft write, then reopens from the saved record', async () => {
+  const { api, view, input, select, finish, listeners, attachments } = await switchDuringIntake()
+  const composers = () => view.container.querySelectorAll('.attachment-composer')
+  expect(listeners.size).toBe(2)
+  select('第三会话')
+  await waitFor(() => expect(input()).toHaveValue('第三稿'))
+  expect(listeners.size).toBe(2)
+  expect(composers()).toHaveLength(2)
+  const saving = deferred<void>(), write = vi.mocked(api.draft).getMockImplementation()!
+  vi.mocked(api.draft).mockImplementationOnce(async request => { await saving.promise; return write(request) })
+  await finish()
+  expect(api.draft).toHaveBeenCalledWith(expect.objectContaining({ conversationId: 'a', attachments: [expect.objectContaining({ attachmentId: 'snap' })] }))
+  expect(listeners.size).toBe(2)
+  await act(async () => saving.resolve())
+  await waitFor(() => expect(listeners.size).toBe(1))
+  expect(composers()).toHaveLength(1)
+  select('原会话')
+  expect(await screen.findByLabelText('移除附件 材料.txt')).toBeVisible()
+  expect(attachments.snapshot).toHaveBeenCalledWith('snap')
+  expect(attachments.cancel).not.toHaveBeenCalled()
+  expect(listeners.size).toBe(1)
+  view.unmount()
+  expect(listeners.size).toBe(0)
+})
+
 it('finishes attachment intake in the original conversation after switching, keeping both text drafts', async () => {
   const { api, state } = executionFixture([conversation('a', '原会话', '原稿'), conversation('b', '新会话', '另一稿')])
   const incoming = deferred<any>()

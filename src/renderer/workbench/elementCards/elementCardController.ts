@@ -885,22 +885,31 @@ export class ElementCardController {
   /** Folds the conversation's new events into the card, one page after another. */
   private catchUp(card: CardRecord) {
     const api = this.ports.execution(), conversationId = card.conversation?.conversationId
-    if (!api || !conversationId) return
+    const current = () => this.cards.get(card.key) === card && card.conversation?.conversationId === conversationId
+    if (!api || !conversationId || !current()) return
     card.catchUpPending = true
     if (card.catchingUp) return
     card.catchingUp = true
     card.catchUp = (async () => {
-      while (card.catchUpPending && this.cards.get(card.key) === card) {
+      while (card.catchUpPending) {
         card.catchUpPending = false
         for (;;) {
-        const page = await api.events(conversationId, card.projection.cursor, 5000)
-        if (this.cards.get(card.key) !== card || card.conversation?.conversationId !== conversationId) return
-        card.projection = foldExecutionEvents(card.projection, page.events)
-        if (!page.hasMore) break
+          const page = await api.events(conversationId, card.projection.cursor, 5000)
+          if (!current()) return
+          card.projection = foldExecutionEvents(card.projection, page.events)
+          if (!page.hasMore) break
         }
       }
       this.notify()
-    })().catch(() => { card.error = '任务过程暂不可读取，已有内容保留。'; this.notify() }).finally(() => { card.catchingUp = false; if (card.catchUpPending) this.catchUp(card) })
+    })().catch(() => {
+      if (!current()) return
+      card.error = '任务过程暂不可读取，已有内容保留。'
+      this.notify()
+    }).finally(() => {
+      if (!current()) return
+      card.catchingUp = false
+      if (card.catchUpPending) this.catchUp(card)
+    })
   }
   /** Re-reads the card's submissions, runs and replies after a run changed. */
   retryRefresh(key: string) { this.refresh(key) }
@@ -918,7 +927,14 @@ export class ElementCardController {
       if (latest && latest.revision >= card.conversation.revision) card.conversation = latest
       for (const submission of submissions) {
         const previous = card.entries.find(entry => entry.submissionId === submission.submissionId)
-        if (changedRunId && !card.refreshError && submission.runId !== changedRunId && previous) continue
+        // This ticket supersedes earlier run events. The same queue transition can
+        // finish one run and fail the next submission before it has a run ID.
+        if (changedRunId && !card.refreshError && previous && TERMINAL.has(previous.state)
+          && submission.runId !== changedRunId && previous.runId === submission.runId
+          && previous.queuePausedReason === submission.queuePausedReason
+          && (submission.state === 'accepted' && submission.runId
+            ? !submission.failure && previous.reply === this.reply(card, submission.runId)
+            : previous.state === submission.state && previous.failure === submission.failure?.message)) continue
         const run = submission.runId ? await readRunDisplay(api, submission.runId) : null
         if (this.cards.get(key) !== card || card.refreshTicket !== ticket) return
         this.applySubmission(card, submission, run ?? undefined, false)
@@ -959,6 +975,9 @@ export class ElementCardController {
       this.notify()
     }
   }
+  private reply(card: CardRecord, runId: string) {
+    return card.conversation?.messages.find(message => message.role === 'assistant' && message.runId === runId)?.text
+  }
   private applySubmission(card: CardRecord, submission: ExecutionSubmissionRecord, run?: Pick<ExecutionRunRecord, 'runId' | 'status' | 'failure'> | null, notify = true) {
     const confirmed = card.unconfirmed?.submissionId === submission.submissionId
     const pending = card.sends.get(submission.submissionId)
@@ -981,7 +1000,7 @@ export class ElementCardController {
     const state: ElementCardEntryState = submission.state === 'failed' ? 'failed' : submission.state === 'cancelled' ? 'cancelled'
       : submission.state === 'queued' || submission.state === 'starting' ? 'queued'
         : run ? RUN_STATE[run.status] ?? 'running' : 'running'
-    const reply = run && card.conversation?.messages.find(message => message.role === 'assistant' && message.runId === run.runId)?.text
+    const reply = run && this.reply(card, run.runId)
     this.patchEntry(card, submission.submissionId, {
       state, queuePausedReason: submission.queuePausedReason, ...(submission.runId ? { runId: submission.runId } : {}), ...(reply ? { reply } : {}),
       ...(submission.failure ? { failure: submission.failure.message } : run?.failure ? { failure: run.failure.message } : confirmed ? { failure: undefined } : {}),
