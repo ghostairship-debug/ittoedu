@@ -176,9 +176,11 @@ function joinSchedule(project: ProjectData, path: string, key: ScheduleKey, targ
 }
 
 /** First delivery verifies the actual values already placed by the author. Never adopt a hand edit as baseline. */
-export function bindSchedule(project: ProjectData, path: string, book: EmbeddedWorkbookResult, key: ScheduleKey,
+export function bindSchedule(project: ProjectData, requestedPath: string, book: EmbeddedWorkbookResult, key: ScheduleKey,
   targets: ScheduleBinding[], options?: { reuseOriginal: true; joint?: JointMember }) {
-  const adopted = project.files[path]
+  const canonical = existingPath(project, requestedPath)
+  const path = canonical ?? requestedPath
+  const adopted = canonical ? project.files[canonical] : undefined
   if (!targets.length || !/\.xlsx$/i.test(path) || adopted !== undefined && !options?.reuseOriginal)
     throw new LinkageConflictError('请指定首次装配的工作簿及目标字段，已有原件请换表。')
   // A second original can join the same edition. Only the replacement transaction may change it.

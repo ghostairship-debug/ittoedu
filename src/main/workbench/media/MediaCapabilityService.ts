@@ -162,6 +162,9 @@ export class MediaCapabilityService {
       run.prepareLocalSpeech = () => pending ??= load().then(({ capability, reason }) => {
         if (capability) capabilities.set('speech:local', structuredClone(capability))
         else if (reason) (run.unavailableReasons ??= {})['speech:local'] = reason
+      }).catch(error => {
+        pending = undefined
+        throw error
       })
     }
     this.runs.set(runId, run)

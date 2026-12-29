@@ -306,7 +306,8 @@ export class ExternalMcpService implements ResidentMcpHandler {
   async stopForDocument(documentId: string): Promise<void> {
     const affected = new Set(this.options.gateway.runIdsForDocument(documentId))
     await Promise.all([...this.sessions.values()].filter(session => !session.stopped && affected.has(session.runId)).map(async session => {
-      const release = this.workingCopy?.documentId === documentId ? this.releaseWorkingCopy(session.runId) : undefined
+      const release = this.workingCopy?.runId === session.runId && this.workingCopy.documentId === documentId
+        ? this.releaseWorkingCopy(session.runId) : undefined
       await Promise.all([this.options.gateway.stopRunDocument(session.runId, documentId), release])
       session.listChanged = !this.managedAgent
       session.notices.push('用户在果铃中关闭或移走了你已打开的一份文档；该文档的句柄已失效，其他文档可继续使用。')
@@ -639,7 +640,12 @@ export class ExternalMcpService implements ResidentMcpHandler {
     if (prepared) { session.awaitingClient = false; session.clientName = client.title ?? client.name; session.connectedAt = this.now() }
     else {
       await this.bind(session, await this.currentWorkspace())
-      if (this.options.managedConversation && this.managedActive && this.managedTask) await this.options.gateway.prepareTaskSkills(session.runId)
+      try {
+        if (this.options.managedConversation && this.managedActive && this.managedTask) await this.options.gateway.prepareTaskSkills(session.runId)
+      } catch (error) {
+        await this.stopRun(session.runId)
+        throw error
+      }
     }
     // Revocation while initialization awaits disk/workspace facts must not leave a late, live run behind.
     if (generation !== this.sessionGeneration || this.state !== 'running'

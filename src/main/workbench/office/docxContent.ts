@@ -449,6 +449,7 @@ export function editDocx(pkg: OfficePackage, request: OfficeRequest<'docx', 'edi
       if (!cell) throw new Error(`Word 表格单元格不存在：${edit.table}/${edit.row}/${edit.column}`)
       const paragraphs = descendants(cell, NS.word, 'p')
       if (paragraphs.length !== 1) throw new Error('该单元格含多个段落；请按 inspect 返回的段落位置局部修改')
+      if (editNotice(paragraphs[0])) throw new Error(editNotice(paragraphs[0]))
       replaceParagraph(paragraphs[0], edit.text)
     } else {
       const matches = descendants(body, NS.word, 'p').flatMap(paragraph => {

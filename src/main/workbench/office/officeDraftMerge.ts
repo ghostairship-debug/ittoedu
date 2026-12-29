@@ -55,14 +55,15 @@ function relationshipUses(xml: Document) {
   return counts
 }
 
-function assertNewRelationshipInputs(base: OfficePackage, proposed: OfficePackage, latest: OfficePackage, owner: string) {
+function assertNewRelationshipInputs(base: OfficePackage, proposed: OfficePackage, latest: OfficePackage,
+  owner: string, latestOwner = owner, baseOwner = owner) {
   if (!/\.xml$/i.test(owner) || !proposed.parts[owner]) return
-  const before = base.parts[owner] ? relationshipUses(base.xml(owner)) : new Map<string, number>()
+  const before = base.parts[baseOwner] ? relationshipUses(base.xml(baseOwner)) : new Map<string, number>()
   const added = [...relationshipUses(proposed.xml(owner))].filter(([id, count]) => count > (before.get(id) ?? 0))
   if (!added.length) return
-  const expectedLinks = new Map(inspectPartRelationships(base, owner).map(relation => [relation.id, relation]))
+  const expectedLinks = new Map(inspectPartRelationships(base, baseOwner).map(relation => [relation.id, relation]))
   const proposedLinks = new Map(inspectPartRelationships(proposed, owner).map(relation => [relation.id, relation]))
-  const currentLinks = new Map(inspectPartRelationships(latest, owner).map(relation => [relation.id, relation]))
+  const currentLinks = new Map(inspectPartRelationships(latest, latestOwner).map(relation => [relation.id, relation]))
   const seen = new Set<string>()
   const contentDependency = (type: string) => !/\/(hyperlink|slide)$/i.test(type)
   const verifyDependency = (part: string, origin: string): void => {
@@ -611,17 +612,20 @@ function mergeParts(base: OfficePackage, proposed: OfficePackage, latest: Office
   destination: (part: string) => string = part => part, resolve?: OfficeValueResolver) {
   const changed = [...new Set([...Object.keys(base.parts), ...Object.keys(proposed.parts)])]
     .filter(part => !equalBytes(base.parts[part], proposed.parts[part]))
+  const mapped = new Map(changed.map(source => [source, destination(source)]))
   // Use the current graph before introducing any proposed part.
-  for (const part of changed) if (!equalBytes(proposed.parts[part], latest.parts[part]))
-    assertNewRelationshipInputs(base, proposed, latest, part)
+  for (const [source, target] of mapped) if (!equalBytes(proposed.parts[source], latest.parts[target]))
+    assertNewRelationshipInputs(base, proposed, latest, source, target)
+  const reverse = new Map([...mapped].map(([source, target]) => [target, source]))
   // Conversely, a dependency edit must not silently affect a concurrently
   // introduced user reference to that dependency.
   for (const part of Object.keys(latest.parts)) {
-    if (!equalBytes(base.parts[part], latest.parts[part]) && !equalBytes(proposed.parts[part], latest.parts[part]))
-      assertNewRelationshipInputs(base, latest, proposed, part)
+    const source = reverse.get(part) ?? part
+    if (!equalBytes(base.parts[source], latest.parts[part]) && !equalBytes(proposed.parts[source], latest.parts[part]))
+      assertNewRelationshipInputs(base, latest, proposed, part, source, source)
   }
   for (const source of changed) {
-    const part = destination(source)
+    const part = mapped.get(source)!
     const before = base.parts[source], edited = proposed.parts[source], current = latest.parts[part]
     if (equalBytes(edited, current)) continue
     if (equalBytes(before, current)) {

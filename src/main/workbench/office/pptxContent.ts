@@ -205,6 +205,7 @@ function effectiveTransform(pkg: OfficePackage, part: string, object: PptxObject
     const inherited = transformOf(candidates[0])
     if (inherited) return inherited
     placeholder = descendants(candidates[0].node, NS.slide, 'ph')[0]
+    if (!placeholder) break
     source = next
   }
   return undefined
