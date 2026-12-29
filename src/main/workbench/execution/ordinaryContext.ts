@@ -328,12 +328,15 @@ function pageContext(turn: Turn, { tools, newWorkspace, whole, scoped, manuscrip
     files, versions: manuscript.versions, update, rewriteSource } }
 }
 
-export async function prepareOrdinaryContext(host: Host, turn: Turn, automatic: ModelChatMessage[]) {
+export async function prepareOrdinaryContext(host: Host, turn: Turn, automatic: ModelChatMessage[], fileMessage?: ModelChatMessage) {
   const { input, grant, professional, history, current, mode } = turn
   const glx = mode === 'text' ? [] : turn.documents.filter(doc => isGlxV2Model(doc.model))
   const allowed = await capabilities(host, turn, glx)
   const localEdits = appendDocumentFacts(turn, glx, automatic)
   const page = pageContext(turn, allowed, automatic)
+  // Match sourceContext.ts: host file metadata belongs in the trailing user suffix
+  // so Responses API does not hoist it into instructions or break prefix reuse.
+  if (page.responsesScope && fileMessage?.role === 'system') fileMessage.role = 'user'
   const editingProgram = mode !== 'text' && current.editingProgram
   if (editingProgram) automatic[0] = { role: 'system', content: grant.permission === 'read-only'
     ? '本轮只读，以当前 GLX 的页面和原件为准。'

@@ -350,6 +350,7 @@ interface ActiveRun {
   currentWorkFacts?: Record<string, string>
   workflowMessageIndexes?: number[]
   currentDocumentFacts?: Map<string, string>
+  directEditedSources?: Map<string, { version?: string; untrusted?: true }>
   previousRequest?: { requestId: string; serialized: string }
   workflowController?: AbortController
   workflowCancellation?: Promise<void>
@@ -3336,7 +3337,7 @@ export class ExecutionEngine {
         delegated: !!options?.delegatedBy, review: !!options?.frozenReview, continuation: continuing,
         current: { reference, contentOutput, htmlBinding, editingProgram: ordinaryProgram, manuscript: pageAtSend && manuscript },
         history: { workspaceInput, previousPage, priorMessages: suppliedHistory?.messages, deliveredReplies, recentTurn: this.recentTurn },
-      }, automatic)
+      }, automatic, fileMessage)
       const { newWorkspace, editingProgram, workspaceTools, revisionTarget, responsesScope, priorTurn, submittedPage, editSelection } = context
       if (submittedPage && documents.length > 1) {
         const focus = documents.find(doc => doc.documentId === submittedPage.documentId && doc.revision === submittedPage.revision)
@@ -7196,6 +7197,8 @@ export class ExecutionEngine {
       // A lookup may change the available tools, never the last submission's verdict.
       let unconfirmed: { steering: number; problems: string[] } | undefined
       let returned: (Handoff & { index: number; steering: number; final?: boolean }) | undefined
+      let fullTurn: { context: PreparedExecutionContext; tools: ModelToolDefinition[]; assistant: ModelChatMessage
+        assistantMessageIndex: number; callIds: string[] } | undefined
       const submissionMenu = active.entryMenu?.some(t => t.name === pageCreation || t.name === 'write') ? active.entryMenu : undefined
       const schedule = async () => {
         if (active.stopped) return false
@@ -7316,14 +7319,14 @@ export class ExecutionEngine {
         this.timing(record, `${record.runId}:${requestId}:prepared`, 'request.prepared', { requestId,
           detail: { serializedBytes: Buffer.byteLength(serialized, 'utf8') } })
         return { context, workingMessages, liveMessages, selection, initial,
-          finalPayload, sentTools, payloadDigest, requestId, request }
+          finalPayload, sentTools, payloadDigest, requestId, request, receiptIndex: receipt?.index }
       }
 
       const workflowSignature = () => JSON.stringify(record.workflow ? [record.workflow.revision,
         record.workflow.status, record.workflow.activeNodeId, record.workflow.reviewedInput] : null)
       const model = async (packet: Exclude<Awaited<ReturnType<typeof prepare>>, boolean>) => {
         const { context, workingMessages, liveMessages, selection, initial, finalPayload,
-          sentTools, payloadDigest, requestId, request } = packet
+          sentTools, payloadDigest, requestId, request, receiptIndex } = packet
         attempts += 1
         this.assertFrozenReviewRequestBudget(active)
         await this.clearStreams(active)
@@ -7523,8 +7526,43 @@ export class ExecutionEngine {
           request.assistantMessageIndex = record.messages.length
           record.messages.push(structuredClone(completed.assistant)) // Native fields and signatures are carried unchanged.
         }
-        accepted = !request.kind && !active.exploration && active.responsesScope && completed.finishReason === 'stop' && !completed.toolCalls.length
-          ? rememberResponsesTurn(active.responsesScope, record, context, sentTools, completed.assistant, active.priorTurn) : undefined
+        accepted = undefined
+        if (!request.kind && !active.exploration && active.responsesScope && completed.assistant.nativeResponses) {
+          if (receiptIndex !== undefined) {
+            // An extra tool call inside the short review round diverges from the anchored manuscript prefix.
+            if (completed.toolCalls.length) fullTurn = undefined
+            if (completed.finishReason === 'stop' && !completed.toolCalls.length && fullTurn
+              && !record.compacted && !record.steering?.length && !record.workflow && fullTurn.callIds.length) {
+              const wanted = new Set(fullTurn.callIds)
+              const paired = record.messages.slice(fullTurn.assistantMessageIndex + 1).filter(m =>
+                m.role === 'tool' && typeof m.tool_call_id === 'string' && wanted.has(m.tool_call_id))
+              const seen = new Set(paired.map(m => m.tool_call_id))
+              if (paired.length === fullTurn.callIds.length && seen.size === fullTurn.callIds.length) {
+                const receiptMessages = record.messages.slice(receiptIndex).filter(m => m.role === 'user')
+                const anchored = {
+                  messages: [...fullTurn.context.messages, fullTurn.assistant, ...paired, ...receiptMessages],
+                  history: fullTurn.context.history,
+                  liveStart: fullTurn.context.liveStart,
+                }
+                accepted = rememberResponsesTurn(active.responsesScope, record, anchored, fullTurn.tools, completed.assistant, active.priorTurn)
+              }
+            }
+          } else if (completed.toolCalls.length && ['stop', 'tool_calls'].includes(completed.finishReason)
+            && request.assistantMessageIndex !== undefined) {
+            const callIds = Array.isArray(completed.assistant.nativeResponses.output)
+              ? completed.assistant.nativeResponses.output.flatMap(item =>
+                item && typeof item === 'object' && !Array.isArray(item) && (item as { type?: unknown }).type === 'function_call'
+                  && typeof (item as { call_id?: unknown }).call_id === 'string'
+                  ? [(item as { call_id: string }).call_id] : [])
+              : []
+            fullTurn = callIds.length === completed.toolCalls.length
+              ? { context, tools: sentTools, assistant: structuredClone(completed.assistant),
+                assistantMessageIndex: request.assistantMessageIndex, callIds }
+              : undefined
+          } else if (completed.finishReason === 'stop' && !completed.toolCalls.length) {
+            accepted = rememberResponsesTurn(active.responsesScope, record, context, sentTools, completed.assistant, active.priorTurn)
+          }
+        }
         const boardAction = active.entryMenu === storyboardEntry && completed.finishReason === 'stop' && !completed.toolCalls.length
           ? storyboardDecision(completed.assistant.content) : undefined
         if (!request.kind && !boardAction && completed.assistant.content && (record.input.directOutput !== 'html' || completed.finishReason !== 'stop'))
@@ -8467,6 +8505,26 @@ export class ExecutionEngine {
         const handoff = await observe(await executeBatch(batch))
         if (typeof handoff === 'boolean') return handoff
         const proceed = await settle(batch)
+        if (active.responsesScope && !active.exploration && record.input.workspaceRoot) {
+          const edited = active.directEditedSources ??= new Map()
+          const root = record.input.workspaceRoot
+          for (const t of record.tools.filter(item => item.requestId === batch.requestId)) {
+            if (t.call.name !== 'file.write' && t.call.name !== 'file.patch') continue
+            const targetPath = (t.result?.kind === 'read' && typeof (t.result.data as { path?: unknown })?.path === 'string'
+              ? (t.result.data as { path: string }).path
+              : typeof (t.call.input as { path?: unknown })?.path === 'string' ? (t.call.input as { path: string }).path : undefined)
+            if (!targetPath) continue
+            const key = normalizeWorkspacePath(path.resolve(root, targetPath))
+            const data = t.result?.kind === 'read' ? t.result.data as { status?: string; rebased?: boolean; advisories?: unknown; afterVersion?: string; version?: string } : undefined
+            const ok = t.origin !== 'host' && !batch.production && data && (data.status === 'applied' || data.status === 'written')
+              && !data.rebased && !data.advisories
+            if (ok && !edited.get(key)?.untrusted) {
+              edited.set(key, { version: data.afterVersion ?? data.version })
+            } else {
+              edited.set(key, { untrusted: true })
+            }
+          }
+        }
         if (proceed && (batch.production || handoff) && !active.stopped && userSteeringCount(record) === batch.steeringAtDispatch) {
           const { copy, detail } = handoff ?? {}
           const receipts = record.tools.filter(t => t.requestId === batch.requestId)
@@ -8612,12 +8670,12 @@ export class ExecutionEngine {
         && workflowUnfinished(record.workflow).length) record.workflow.status = 'paused'
       await this.checkpoint(record)
       if (!this.closing && record.status === 'completed' && accepted)
-        this.recentTurn = { ...accepted, page: this.responsesPage(active) }
+        this.recentTurn = { ...accepted, page: await this.responsesPage(active) }
       await this.publishEnd(record)
       this.timing(record, `${record.runId}:end`, 'run.ended', { detail: { outcome: record.status } })
     }
   }
-  private responsesPage(active: ActiveRun): ResponsesTurn['page'] {
+  private async responsesPage(active: ActiveRun): Promise<ResponsesTurn['page']> {
     // Compare with the last submitted revision, never a human edit made
     // while the final response or its settlement was in flight.
     const { record } = active, root = record.input.workspaceRoot!
@@ -8632,10 +8690,26 @@ export class ExecutionEngine {
         const basis = rewriteBasis(active, record.requests.at(-1)!.requestId, fact.path, page, true)
         const revision = typeof basis === 'number' ? basis : basis?.revision
         const prior = typeof basis === 'object' && 'source' in basis ? basis.source : undefined
-        const source = page.model.source
-        const rewriteSource = revision === undefined ? undefined
+        let source = page.model.source
+        let rewriteSource = revision === undefined ? undefined
           : pendingRewriteSource(this.options.registry.get(id), record.runId, revision, fact.revision, prior)
-        return { path: fact.path, source, files: active.submittedPage?.files,
+        // Advance the entry baseline only when this main-session run directly edited it
+        // without rebase or delegation and the current saved/session source matches that edit.
+        const entryKey = normalizeWorkspacePath(path.resolve(root, fact.path))
+        const entryEdit = active.directEditedSources?.get(entryKey)
+        if (entryEdit && !entryEdit.untrusted && entryEdit.version) {
+          const session = this.options.registry.get(id)
+          const latest = session.read()
+          const diskMatch = entryEdit.version.startsWith('sha256:')
+            && !latest.dirty && latest.binding.kind === 'file' && 'sha256:' + latest.binding.version === entryEdit.version
+          const docMatch = sourceDocumentVersion(latest) === entryEdit.version
+          if ((diskMatch || docMatch) && isHtmlDocument(latest) && latest.model.kind === 'text') {
+            source = latest.model.source
+            rewriteSource = undefined
+          }
+        }
+        const files = await this.responsesLinkedFiles(active, fact.path, active.submittedPage?.files)
+        return { path: fact.path, source, files,
           ...(rewriteSource !== undefined && rewriteSource !== source && { rewriteSource }) }
       }
     }
@@ -8651,6 +8725,30 @@ export class ExecutionEngine {
       const source = session.readSavedSource()
       if (source !== undefined) return { path: binding.path, source }
     }
+  }
+  private async responsesLinkedFiles(active: ActiveRun, entryPath: string,
+    submitted?: PresentedSource[]): Promise<PresentedSource[] | undefined> {
+    if (!submitted?.length || !active.directEditedSources?.size || !this.options.files?.pageSource) return submitted
+    const root = active.record.input.workspaceRoot
+    if (!root) return submitted
+    const base = path.dirname(entryPath)
+    const context = { runId: active.record.runId, workspaceRoot: root, permission: active.permission }
+    const next: PresentedSource[] = []
+    for (const file of submitted) {
+      const abs = path.resolve(base, file.path)
+      const edit = active.directEditedSources.get(normalizeWorkspacePath(abs))
+      // Advance a linked file only when this main-session run directly edited it
+      // without rebase or delegation, it was sent in full (not excerpt-folded),
+      // and the settled version still matches that exact edit.
+      if (!edit || edit.untrusted || file.excerpt || !edit.version) { next.push(file); continue }
+      try {
+        const current = await this.options.files.pageSource(context, abs)
+        next.push(current.version === edit.version ? { ...file, text: current.source } : file)
+      } catch {
+        next.push(file)
+      }
+    }
+    return next
   }
   /** Called once after DocumentHost restores its journals. Never sends a model request or repeats a tool. */
   readonly recoveryIssues = new Map<string, string>()
