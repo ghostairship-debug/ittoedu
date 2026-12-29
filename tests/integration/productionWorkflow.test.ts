@@ -64,6 +64,27 @@ it.each(['scroll', 'broken', 'stale', 'unavailable'])('checks a directly edited 
   }
 })
 
+it('keeps later direct edits visible in the bounded handoff without resending the page', async () => {
+  const body = ['layout', 'padding', 'markup', 'binding', 'disabled', 'onclick'].map((name, i) =>
+    ({ old: 'slot' + i, text: name + ' ' + 'x'.repeat(110) }))
+  const f = await creationWorkspace(n => n === 1 ? { name: 'write', input: { body, finish: true } } : '已保存。',
+    undefined, true, preview, true)
+  const file = join(f.workspaceRoot, 'index.html')
+  await writeFile(file, html + body.map(e => '<p>' + e.old + '</p>').join(''))
+  const { documentId, epoch, revision } = await f.host.open(file)
+  const end = await f.send('更新六处。', [], [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }])
+  expect(end.status).toBe('completed')
+  expect(f.requests).toHaveLength(2)
+  const receipt = f.requests[1].messages.map(m => m.content).join('\n')
+  expect(receipt).toContain('局改 6 处')
+  expect(receipt).toContain('layout')
+  expect(receipt).toContain('disabled')
+  expect(receipt).toContain('onclick')
+  expect(receipt).not.toContain('WORKER_ONLY')
+  expect(receipt).not.toContain('markup')
+  expect(await readFile(file, 'utf8')).toContain(body[2].text)
+})
+
 it.each(['create', 'edit', 'repair'])('hands %s to one author, then returns just delivery facts', async action => {
   const { requests, send, workspaceRoot } = await creationWorkspace(turn => {
     if (turn === 1) return { name: 'produce', input: { action, to: 'index.html', ...action === 'create' ? {} : { sources: ['notes.txt'] } } }
@@ -136,18 +157,31 @@ it('merges a disjoint edit made during production and leaves the new human draft
   expect(JSON.stringify(f.requests[2].messages)).toContain('合入了新的手改')
 })
 
-it('keeps a requested handoff lookup separate from the earlier folder search', async () => {
-  const f = await creationWorkspace(n => n === 1 ? { name: 'read', input: { from: '.' } }
-    : n === 2 ? { name: 'produce', input: { action: 'create', to: 'index.html', sources: ['notes.txt'] } }
-    : n === 3 ? html : n === 4 ? { name: 'read', input: { from: 'index.html', find: ['WORKER_ONLY'] } } : '说明在页面正文。',
-    undefined, true, preview)
+it.each(['read', 'file.read'])('keeps a requested handoff lookup separate from the earlier folder search (%s)', async lookup => {
+  const f = await creationWorkspace(n => {
+    if (n === 1) return { name: 'read', input: { from: '.' } }
+    if (n === 2) return { name: 'produce', input: { action: 'create', to: 'index.html', sources: ['notes.txt'] } }
+    if (n === 3) return html
+    if (n === 4) return lookup === 'read' ? { name: 'read', input: { from: 'index.html', find: ['WORKER_ONLY'] } }
+      : { name: 'tools.load', input: { names: ['file.read'] } }
+    if (n === 5 && lookup === 'file.read') return { name: 'file.read', input: { path: 'index.html' } }
+    return '说明在页面正文。'
+  }, undefined, true, preview)
   await writeFile(join(f.workspaceRoot, 'notes.txt'), 'CURRENT_SOURCE')
   await writeFile(join(f.workspaceRoot, 'old.notes.txt'), 'UNRELATED_ARCHIVE')
   const end = await f.send('用目录内本届说明做网页，告诉我在哪改文字。')
   expect(end.status).toBe('completed')
   expect(JSON.stringify(f.requests[1].messages)).toContain('old.notes.txt')
   expect(JSON.stringify(f.requests[2].messages)).not.toContain('old.notes.txt')
-  const last = JSON.stringify(f.requests[4].messages)
+  expect(f.requests).toHaveLength(lookup === 'read' ? 5 : 6)
+  if (lookup === 'file.read') {
+    expect(f.requests[4].tools?.map(t => t.name)).toContain('file.read')
+    const loaded = JSON.stringify(f.requests[4].messages)
+    expect(loaded).toContain('工作流回执')
+    expect(loaded).not.toContain('old.notes.txt')
+    expect(loaded).not.toContain('WORKER_ONLY')
+  }
+  const last = JSON.stringify(f.requests.at(-1)!.messages)
   expect(last).not.toContain('old.notes.txt')
   expect(last).toContain('工作流回执')
   expect(last).toContain('WORKER_ONLY')

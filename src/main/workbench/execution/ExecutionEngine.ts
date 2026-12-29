@@ -136,7 +136,7 @@ import { splitProjectBatch, type ProjectPart } from './productionProject'
 import { exportCopyTool, lastSourceEdit, type LastSourceEdit, productionOperations, productionParts, productionChoice, productionInput, productionTool, unpackProduction, type Production } from './productionWorkflow'
 import { selectedWorkflowItems } from './workspaceWorkflowMaterials'
 import { resolveAuthorRun } from './authorRun'
-import { checkDiscovery, loadOrdinaryTools, planDiscovery, prepareOrdinaryEntry } from './ordinaryEntry'
+import { checkDiscovery, isHandoffLookup, loadOrdinaryTools, planDiscovery, prepareOrdinaryEntry } from './ordinaryEntry'
 import { inspectPage, observationChanged, pageObservationSummary, pageVerdict, remainingPageProblems, reviewedPageOnly, settleInspection, usablePreview, type PageInspection } from './pageDelivery'
 import { assembledPage, EffectivePageDraftStore, pageTimingEvents, readPageFrame, receiptStage, registerSavedPage, workflowPageSaves, writtenPageTiming,
   resolveEffectivePageDraft, verifyEffectiveDraftIdentity, type CurrentPage, type PageInterval } from './effectivePageDraft'
@@ -8509,7 +8509,7 @@ export class ExecutionEngine {
         // expand the earlier manuscript or revert to a general execution loop.
         const batch = await admit(frame)
         if (returned?.copy) returned = { index: returned.index, steering: returned.steering, final: true }
-        else if (frame.completed.toolCalls.some(call => call.name !== 'read')) returned = undefined
+        else if (returned && !batch.calls.every(t => isHandoffLookup(t.call))) returned = undefined
         if (active.showCatalog) {
           active.showCatalog = false
           const used = batch.calls.filter(t => t.state === 'pending' && t.call.name !== LOAD_TOOLS).map(t => t.call.name)
@@ -8579,9 +8579,6 @@ export class ExecutionEngine {
           })
           const checked = check && viewCheckReceipt(check)
           const excerpts: string[] = []
-          const excerptBudget = 2400
-          let excerptChars = 0, omittedExcerpts = 0
-          const omittedFiles = new Set<string>()
           const locations: string[] = []
           const syntaxFindings: string[] = []
           const rootDir = record.input.workspaceRoot
@@ -8604,31 +8601,21 @@ export class ExecutionEngine {
             const edits = patch.edits ?? [patch]
             const applied = change.status === 'applied' || change.status === 'written'
             const label = relLabel(change.path ?? patch.path)
-            if (applied) {
-              if (!job) {
-                for (const { newText } of edits) {
-                  if (newText === undefined) continue
-                  const snippet = newText.length > 180 ? newText.slice(0, 180) + '…' : newText
-                  const entry = multiFilePatch && label ? `${label}: ${snippet}` : snippet
-                  const cost = JSON.stringify(entry).length + 1
-                  if (excerptChars + cost <= excerptBudget) {
-                    excerpts.push(entry)
-                    excerptChars += cost
-                  } else {
-                    omittedExcerpts++
-                    if (label) omittedFiles.add(label)
-                  }
-                }
-              } else {
-                // Keep raw worker body out of the main conversation receipt; report effective post-edit locations only.
-                const meta = active.committedToolMeta?.get(t.callId)
-                const ranges = meta?.appliedRanges?.length && (!meta.version || !change.afterVersion || meta.version === change.afterVersion)
-                  ? meta.appliedRanges : undefined
-                const shown = ranges?.slice(0, 8).map(r =>
-                  `${r.startLine === r.endLine ? `第${r.startLine}行` : `第${r.startLine}–${r.endLine}行`}(${r.from}–${r.to})`).join(', ')
-                const loc = shown ? `，生效位置 ${shown}${ranges!.length > 8 ? ` 等 ${ranges!.length} 处` : ''}` : ''
-                locations.push(`${label || job.to}（${edits.length} 处${loc}）`)
+            if (applied && !job) {
+              for (const { newText } of edits) {
+                if (newText === undefined) continue
+                const snippet = newText.length > 120 ? newText.slice(0, 120) + '…' : newText
+                excerpts.push(multiFilePatch && label ? `${label}: ${snippet}` : snippet)
               }
+            } else if (applied && job) {
+              // Keep raw worker body out of the main conversation receipt; report effective post-edit locations only.
+              const meta = active.committedToolMeta?.get(t.callId)
+              const ranges = meta?.appliedRanges?.length && (!meta.version || !change.afterVersion || meta.version === change.afterVersion)
+                ? meta.appliedRanges : undefined
+              const shown = ranges?.slice(0, 8).map(r =>
+                `${r.startLine === r.endLine ? `第${r.startLine}行` : `第${r.startLine}–${r.endLine}行`}(${r.from}–${r.to})`).join(', ')
+              const loc = shown ? `，生效位置 ${shown}${ranges!.length > 8 ? ` 等 ${ranges!.length} 处` : ''}` : ''
+              locations.push(`${label || job.to}（${edits.length} 处${loc}）`)
             }
             return [{ ...change, count: applied ? edits.length : 0 }]
           })
@@ -8714,11 +8701,14 @@ export class ExecutionEngine {
             }
           }
           const count = changes.reduce((sum, c) => sum + c.count, 0)
+          // Keep the short receipt budget without dropping every later edit.
+          const excerpt = JSON.stringify(excerpts)
+          const sample = excerpts.length <= 4 || excerpt.length <= 500 ? excerpt
+            : JSON.stringify([...excerpts.slice(0, 2), `…（另省略 ${excerpts.length - 4} 处）`, ...excerpts.slice(-2)])
           const summary = [
             job ? job.action + ' ' + job.to : '', files.length ? '已保存 ' + files.join('、') : batch.reexport ? '' : '未确认保存',
             count ? '局改 ' + count + ' 处。' : changes.length && changes.every(c => c.status === 'unchanged') ? '局改内容未变。' : '',
-            excerpts.length ? '已应用的替换内容节选 ' + JSON.stringify(excerpts)
-              + (omittedExcerpts ? `（另省略 ${omittedExcerpts} 处${omittedFiles.size ? '：' + [...omittedFiles].join('、') : ''}）` : '') : '',
+            excerpts.length ? '已应用的替换内容节选 ' + sample : '',
             locations.length ? '已修改位置 ' + locations.join('；') : '',
             changes.some(c => c.rebased) ? '合入了新的手改，保留当前稿。' : '',
             saved ? '已保存修订 ' + saved.savedRevision : '',
