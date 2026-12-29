@@ -49,8 +49,9 @@ export async function developmentResource(session: LocalDevelopment, pathname: s
       const url = new URL(response.url)
       if (url.pathname.startsWith(session.basePath) && /\.css$/i.test(url.pathname)
         && !/\.module\.css$/i.test(url.pathname) && !['raw', 'inline', 'url'].some(key => url.searchParams.has(key))) {
-        const name = decodeURIComponent(url.pathname.slice(session.basePath.length))
-        if (!name.includes('\\') && !name.split('/').some(part => !part || part === '..' || part === 'node_modules')) styles.add(name)
+        let name: string
+        try { name = decodeURIComponent(url.pathname.slice(session.basePath.length)) } catch { name = '' }
+        if (name && !name.includes('\\') && !name.split('/').some(part => !part || part === '..' || part === 'node_modules')) styles.add(name)
       }
     }
     if (jsxMaps && body && response.status === 200) {
@@ -88,7 +89,9 @@ export async function refreshDevelopmentStyles(session: LocalDevelopment, names:
     const imports: string[] = []
     for (const { reference } of cssImportReferences(source)) {
       if (/^(?:[a-z][\w+.-]*:|\/\/)/i.test(reference)) continue
-      const target = decodeURIComponent(reference.split(/[?#]/)[0]!)
+      let target: string
+      try { target = decodeURIComponent(reference.split(/[?#]/)[0]!) }
+      catch { throw new Error('样式引用编码无效：' + reference) }
       const child = path.posix.join(target.startsWith('/') ? '.' : path.posix.dirname(name), target)
       if (!/\.css$/i.test(child) || child.includes('\\') || child.split('/').some(p => p === '..' || p === 'node_modules')) continue
       imports.push(child)
@@ -118,7 +121,7 @@ export async function refreshDevelopmentStyles(session: LocalDevelopment, names:
     }
   } catch (error) {
     if (root === session.previewRoot)
-      await Promise.all(changes.map(([, { file, previous }]) => fs.writeFile(file, previous)))
+      await Promise.allSettled(changes.map(([, { file, previous }]) => fs.writeFile(file, previous)))
     throw error
   }
   const styleInputs = sources.filter(item => sheets.has(item.name.split(path.sep).join('/')))

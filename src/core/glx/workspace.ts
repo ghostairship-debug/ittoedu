@@ -40,7 +40,7 @@ export class GlxWorkspace {
     for (const entry of await fs.readdir(this.root, { withFileTypes: true })) {
       const owner = /^session-([1-9]\d*)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.exec(entry.name)
       if (entry.isDirectory() && owner && isGone(Number(owner[1])))
-        await fs.rm(path.join(this.root, entry.name), { recursive: true, force: true })
+        await fs.rm(path.join(this.root, entry.name), { recursive: true, force: true }).catch(() => undefined)
     }
   }
 

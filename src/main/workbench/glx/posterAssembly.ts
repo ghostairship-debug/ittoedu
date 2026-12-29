@@ -189,7 +189,10 @@ async function privateScheduleValues(snapshot: DocumentSnapshot, receipt: Poster
 function checkStandalone(html: string, privateValues: Set<string>) {
   const doc = parse(html, { treeAdapter: adapter })
   const ids = new Set(selectAll<DOM['node'], DOM['element']>('[id]', doc).map(n => n.attribs.id))
-  const fragment = (url: string) => url.startsWith('#') && ids.has(decodeURIComponent(url.slice(1)))
+  const fragment = (url: string) => {
+    if (!url.startsWith('#')) return false
+    try { return ids.has(decodeURIComponent(url.slice(1))) } catch { return false }
+  }
   function checkContent(value: string) {
     if (/(?:\b[a-z]:[\\/]|\bfile:\/|\.xlsx\b|\.guoling[\\/]|\b(?:keyColumn|keyValue|valueColumn|sourceId|scheduleSourceId|sourceVersion)\b|联系人电话|内部备注)/i.test(value))
       throw new Error('独立网页包含私有路径、工作簿或绑定信息。')

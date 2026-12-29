@@ -50,7 +50,9 @@ export function htmlSourceLocation(owner: string, tokens: readonly HtmlSourceTok
   const base = baseAttribute(tokens)
   const ref = base?.decodedValue?.trim().split(/[?#]/)[0]
   if (!ref || /^(?:[a-z][\w+.-]*:|\/)/i.test(ref)) return { owner }
-  const relative = decodeURIComponent(ref)
+  let relative: string
+  try { relative = decodeURIComponent(ref) }
+  catch { return { owner } }
   const name = /(?:^|\/)(?:\.{1,2})?$/.test(relative) ? posix.basename(owner) : ''
   return { owner: posix.join(posix.dirname(owner), relative, name), base }
 }

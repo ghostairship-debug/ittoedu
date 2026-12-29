@@ -39,21 +39,29 @@ export async function startLocalDevProcess(root: string, signal: AbortSignal, po
   signal.throwIfAborted()
   const { child, closed, stop } = startProjectProcess(root, 'npm', devArgs(port))
   let timer: NodeJS.Timeout | undefined
+  let cleanupListeners: (() => void) | undefined
   try {
     const address = await new Promise<URL>((resolve, reject) => {
       const abort = () => {
         reject(signal.reason)
         void stop().catch(() => { /* The caller also awaits stop on cancellation. */ })
       }
+      const onError = () => reject(new Error('无法启动 npm，请检查 Node.js 和项目目录'))
+      const onClose = () => reject(new Error(hint || 'Vite 已退出，请检查本机 npm 和项目依赖'))
       signal.addEventListener('abort', abort, { once: true })
       timer = setTimeout(() => reject(new Error('Vite 启动超时，未收到本机预览地址')), 30_000)
       let hint = ''
-      child.once('error', () => reject(new Error('无法启动 npm，请检查 Node.js 和项目目录')))
-      child.once('close', () => {
-        signal.removeEventListener('abort', abort)
-        reject(new Error(hint || 'Vite 已退出，请检查本机 npm 和项目依赖'))
-      })
+      child.once('error', onError)
+      child.once('close', onClose)
       const output = createInterface({ input: child.stdout })
+      const stderr = createInterface({ input: child.stderr })
+      cleanupListeners = () => {
+        signal.removeEventListener('abort', abort)
+        child.removeListener('error', onError)
+        child.removeListener('close', onClose)
+        output.close()
+        stderr.close()
+      }
       output.on('line', (line: string) => {
         const address = /\bLocal:\s+(https?:\/\/\S+)/.exec(stripVTControlCharacters(line))?.[1]
         if (!address) return
@@ -62,7 +70,7 @@ export async function startLocalDevProcess(root: string, signal: AbortSignal, po
           reject(new Error('Vite 返回的地址与已确认的本机地址不一致'))
         } else resolve(url)
       })
-      createInterface({ input: child.stderr }).on('line', (line: string) => {
+      stderr.on('line', (line: string) => {
         const text = stripVTControlCharacters(line).trim()
         if (/EADDRINUSE|Port \d+ is already in use/i.test(text)) hint = '本机预览端口已被占用，请重新启动预览'
         else if (!hint && /^Error: /i.test(text)) hint = 'Vite 启动失败，' + text.slice(7, 180)
@@ -73,5 +81,8 @@ export async function startLocalDevProcess(root: string, signal: AbortSignal, po
   } catch (error) {
     await stop()
     throw error
-  } finally { clearTimeout(timer) }
+  } finally {
+    clearTimeout(timer)
+    cleanupListeners?.()
+  }
 }

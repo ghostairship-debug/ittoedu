@@ -194,7 +194,7 @@ export class DocumentRegistry {
     const current = this.retiring.get(documentId)
     if (current) return current
     const operation = (async () => {
-      await this.documentSaves.get(documentId)
+      await this.documentSaves.get(documentId)?.catch(() => undefined)
       const session = this.get(documentId)
       if (!await session.close(options)) return false
       this.sessions.delete(documentId)

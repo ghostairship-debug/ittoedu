@@ -160,7 +160,9 @@ export class ReaderSources {
       if (!address) throw new SourcePathError('missing-source', ref)
       name = address
     } else {
-      const address = decodeURIComponent(ref.split(/[?#]/, 1)[0]!)
+      let address: string
+      try { address = decodeURIComponent(ref.split(/[?#]/, 1)[0]!) }
+      catch { throw new SourcePathError('missing-source', ref) }
       if (address.startsWith('/')) throw new SourcePathError('missing-source', ref)
       name = posix.join(posix.dirname(owner), address)
     }

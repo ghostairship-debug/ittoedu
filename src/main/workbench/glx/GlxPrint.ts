@@ -74,7 +74,12 @@ async function layOutSheets(plan: ReturnType<typeof glxPrintPlan>) {
         if (frame.loading === 'lazy') {
           frame.loading = 'eager'
           if (frame.contentDocument && (frame.contentDocument.URL === 'about:blank' || frame.contentDocument.readyState !== 'complete'))
-            await new Promise<void>(resolve => frame.addEventListener('load', () => resolve(), { once: true }))
+            await new Promise<void>(resolve => {
+              const done = () => { clearTimeout(timer); frame.removeEventListener('load', done); frame.removeEventListener('error', done); resolve() }
+              const timer = setTimeout(done, 10000)
+              frame.addEventListener('load', done, { once: true })
+              frame.addEventListener('error', done, { once: true })
+            })
         }
         const child = frame.contentDocument
         if (child) await prepareDocument(child, index)
@@ -163,7 +168,7 @@ export async function printGlxReader(parent: BrowserWindow, html: string, projec
             })
           } finally {
             clearTimeout(timer)
-            contents.endFrameSubscription()
+            if (!contents.isDestroyed()) contents.endFrameSubscription()
           }
           return (await contents.capturePage({ x: 0, y: 0, width, height })).toPNG()
         },

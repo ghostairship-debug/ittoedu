@@ -85,8 +85,7 @@ export async function withIsolatedReaderWindow<T>(html: string, { source, signal
     return ranges.handle(new Request(url, { headers: request.headers, method: request.method, signal: request.signal }))
   })
   let win: Electron.BrowserWindow | undefined
-  let timeout: ReturnType<typeof setTimeout> | undefined
-  let abort: (() => void) | undefined
+  const activeLoads = new Set<() => void>()
   try {
     if (source) for (const [url, id] of source.media) granted.set(new URL(url, entry).href, ranges.authorize(source.document, id).url)
     win = new BrowserWindow({ parent, show: false, skipTaskbar: true, width: 1280, height: 720,
@@ -102,28 +101,35 @@ export async function withIsolatedReaderWindow<T>(html: string, { source, signal
     })
     async function load(prepare: string) {
       signal?.throwIfAborted()
-      const ready = await Promise.race([
-        (async () => {
-          await contents.loadURL(entry)
-          return contents.executeJavaScript(prepare)
-        })(),
-        new Promise<never>((_resolve, reject) => {
-          const message = video ? '视频画面加载超时，请检查网页脚本和本地资源。' : prepareAllSheets
-            ? '分页准备超时。请确认网页可以离线打开，或分批导出。' : '读者网页加载自检超时'
-          timeout = setTimeout(() => reject(new Error(message)), prepareAllSheets || video ? 60000 : 15000)
-          abort = () => reject(signal!.reason)
-          signal?.addEventListener('abort', abort, { once: true })
-        }),
-      ])
-      // The timeout covers loading only, never printing or recording.
-      clearTimeout(timeout)
-      signal?.throwIfAborted()
-      return ready
+      let loadTimeout: ReturnType<typeof setTimeout> | undefined
+      let loadAbort: (() => void) | undefined
+      const cleanup = () => {
+        if (loadTimeout) { clearTimeout(loadTimeout); loadTimeout = undefined }
+        if (loadAbort) { signal?.removeEventListener('abort', loadAbort); loadAbort = undefined }
+        activeLoads.delete(cleanup)
+      }
+      activeLoads.add(cleanup)
+      try {
+        const ready = await Promise.race([
+          (async () => {
+            await contents.loadURL(entry)
+            return contents.executeJavaScript(prepare)
+          })(),
+          new Promise<never>((_resolve, reject) => {
+            const message = video ? '视频画面加载超时，请检查网页脚本和本地资源。' : prepareAllSheets
+              ? '分页准备超时。请确认网页可以离线打开，或分批导出。' : '读者网页加载自检超时'
+            loadTimeout = setTimeout(() => reject(new Error(message)), prepareAllSheets || video ? 60000 : 15000)
+            loadAbort = () => reject(signal!.reason)
+            signal?.addEventListener('abort', loadAbort, { once: true })
+          }),
+        ])
+        signal?.throwIfAborted()
+        return ready
+      } finally { cleanup() }
     }
     return await use(win, load, errors)
   } finally {
-    if (timeout) clearTimeout(timeout)
-    if (abort) signal?.removeEventListener('abort', abort)
+    for (const cleanup of [...activeLoads]) cleanup()
     if (win && !win.isDestroyed()) win.destroy()
     partition.protocol.unhandle('https')
     partition.webRequest.onBeforeRequest(null)

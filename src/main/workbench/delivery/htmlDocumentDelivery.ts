@@ -34,7 +34,9 @@ export async function buildHtmlDocumentDelivery(host: DocumentHostService, snaps
   const files = captured.closure.siblingFiles
   const sample = [...files.keys()].slice(0, 6).map(name => name.length > 48 ? '…' + name.slice(-47) : name)
   const names = sample.length ? '（' + sample.join('、') + (files.size > sample.length ? '等' : '') + '）' : ''
-  const offlineHtml = `已内嵌 ${files.size} 个本地依赖${names}。静态分析未发现需联网的资源，运行效果须另行验证。`
+  const offlineHtml = warnings.length
+    ? `已内嵌 ${files.size} 个本地依赖${names}。静态分析发现 ${warnings.length} 项提示，请查看 warnings 并核对运行效果。`
+    : `已内嵌 ${files.size} 个本地依赖${names}。静态分析未发现需联网的资源，运行效果须另行验证。`
   // A normal export can use open drafts. A host delivery pinned to a saved
   // revision must also check the bytes actually captured from those drafts.
   function matchesSavedSources() {

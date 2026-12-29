@@ -72,7 +72,8 @@ async function webSource(filename: string, kind: 'page' | 'block', draft: Origin
     const dependency = await host.readOpenedSource(target)
     if (!dependency || !('source' in dependency.model)) return
     const relative = path.relative(path.dirname(filename), target).split(path.sep).join('/')
-    assets.delete(relative)
+    const relativeKey = pathKey(relative)
+    for (const key of [...assets.keys()]) if (pathKey(key) === relativeKey) assets.delete(key)
     return dependency.model.source
   })
   const bytes = current ?? await readFile(filename)
@@ -237,7 +238,7 @@ async function insert(session: DocumentSession, originals: Source | Source[], in
         for (const path of added) {
           const { ref, previous } = staged.get(path)!
           staged.delete(path)
-          await driver.discardMediaImport(ref, previous)
+          await driver.discardMediaImport(ref, previous).catch(() => undefined)
         }
         skipped.push(source.name + ' · ' + (error instanceof Error ? error.message : String(error)))
       }
@@ -273,7 +274,7 @@ async function insert(session: DocumentSession, originals: Source | Source[], in
     return session.read()
   } finally {
     // If the durable write's outcome is unknown, leave its sources available for recovery.
-    if (!submitted) for (const { ref, previous } of staged.values()) await driver.discardMediaImport(ref, previous)
+    if (!submitted) for (const { ref, previous } of staged.values()) await driver.discardMediaImport(ref, previous).catch(() => undefined)
   }
 }
 

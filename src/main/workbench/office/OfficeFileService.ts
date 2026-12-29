@@ -142,7 +142,7 @@ export class OfficeFileService {
           draft.recoveryBinding = base
           if (Buffer.from(original!).equals(recovery.bytes)) {
             draft.original = original; draft.bytes = original
-            await this.clearRecovery(draft)
+            await this.clearRecovery(draft).catch(() => {})
           } else {
             Object.assign(draft, recovery)
             advanceOfficeDraft(this.host.artifacts, draft, recovery.bytes, true)
@@ -155,7 +155,7 @@ export class OfficeFileService {
       assertOfficeDraft(this.host.artifacts, draft, binding)
       if (Buffer.from(bytes).equals(draft.bytes!)) {
         this.finishSave(draft, base, bytes)
-        await this.clearRecovery(draft)
+        await this.clearRecovery(draft).catch(() => {})
       }
     }
     if (draft && !draft.saving && base.bindingVersion !== draft.base.bindingVersion) {

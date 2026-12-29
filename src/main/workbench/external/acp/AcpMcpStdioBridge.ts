@@ -69,12 +69,12 @@ export async function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): P
       }
       await write(value);
     };
-    if (response.headers.get('content-type')?.startsWith('application/json')) {
+    if (response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() === 'application/json') {
       await forwardMessage(await response.json());
       if (message.id !== undefined && !answered) throw new Error('ACP MCP transport closed without a request receipt');
       return;
     }
-    if (!response.headers.get('content-type')?.startsWith('text/event-stream') || !response.body) throw new Error('ACP MCP transport returned an unsupported response');
+    if (response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'text/event-stream' || !response.body) throw new Error('ACP MCP transport returned an unsupported response');
     const reader = response.body.getReader(), decoder = new TextDecoder();
     let buffered = '', data: string[] = [];
     const consume = async (line: string) => {

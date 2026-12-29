@@ -77,6 +77,7 @@ async function change(session: ProjectSessionPort, project: ProjectData, beforeR
   } catch (error) { return failure('patch-conflict', error instanceof Error ? error.message : String(error)) }
   if (content === undefined) return failure('invalid-source', '文本原件需要 content。')
   if (/[\0\ud800-\udfff]/u.test(content)) return failure('invalid-source', '正文不能包含空字节或被截断的 Unicode 字符。')
+  let overrideNotice: string | undefined
   try {
     if (!mergedFrame && prior && original !== undefined && prior.source !== original && content !== original) {
       // The reader may be absent from author input or newer in the live file.
@@ -89,11 +90,14 @@ async function change(session: ProjectSessionPort, project: ProjectData, beforeR
     }
     // The durable receipt must identify the merged source, including the
     // hand edits in the actual head, even if they arrived after file.read.
-    if (html && original !== undefined) content = mergeTextOverrides(original, content)?.source ?? content
+    if (html && original !== undefined) {
+      const merged = mergeTextOverrides(original, content)
+      if (merged) { content = merged.source; overrideNotice = merged.notice }
+    }
   } catch (error) { return failure('patch-conflict', error instanceof Error ? error.message : String(error)) }
   const version = fileVersion(project, path, content)
   const revision = await session.commit({ ...project, files: { ...project.files, [path]: content } }, beforeRevision, { path, version })
-  return read({ path, beforeRevision, revision, version,
+  return read({ path, beforeRevision, revision, version, ...(overrideNotice && { notice: overrideNotice }),
     status: content === original ? 'unchanged' : 'applied' })
 }
 
@@ -180,7 +184,7 @@ export async function executeGlxSourceTool(session: ProjectSessionPort, call: Mo
   const localText = !offset && /\.html?$/i.test(path) ? htmlLocalText(source) : undefined
   const available = localText ? budget - modelJsonBytes({ localText }) : budget
   let end = modelTextEnd(source, offset, Math.min(source.length, offset + (limit ?? source.length)), available)
-  if (end === offset && offset < source.length) end = Math.min(offset + 2, source.length)
+  if (end === offset && offset < source.length) end = Math.min(offset + (source.codePointAt(offset)! > 0xffff ? 2 : 1), source.length)
   const hasMore = end < source.length
   return read({ path, revision, version: current, content: source.slice(offset, end), total: source.length, ...(localText && { localText }),
     offset, offsetUnit: 'utf-16-code-unit', complete: !offset && !hasMore, hasMore, ...(hasMore && { nextOffset: end }) })

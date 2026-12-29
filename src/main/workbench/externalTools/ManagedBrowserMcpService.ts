@@ -9,6 +9,17 @@ import type { EmbeddedBrowserBackend, EmbeddedBrowserBackendFactory, ObservedBro
 import type { BrowserTaskAction } from './BrowserActionApprovals'
 import type { EmbeddedBrowserViewport, EmbeddedBrowserViewportState } from '../../../shared/workbench/embeddedBrowser'
 
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return '[' + value.map(item => canonicalJson(item)).join(',') + ']'
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, entry]) => entry !== undefined)
+      .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+    return '{' + entries.map(([key, entry]) => JSON.stringify(key) + ':' + canonicalJson(entry)).join(',') + '}'
+  }
+  return JSON.stringify(value)
+}
+
 const browserTools = [
   { name: 'browser_navigate', effect: 'read' },
   { name: 'browser_snapshot', effect: 'read' },
@@ -138,16 +149,18 @@ export class ManagedBrowserMcpService {
     try { proxyUrl = await proxy.start() }
     catch (error) { await fs.rm(scratch, { recursive: true, force: true }); throw error }
     if (this.options.embeddedBackend) {
-      run.scratch = scratch
-      run.proxy = proxy
+      let embedded: BrowserRun['embedded']
       try {
-        run.embedded = await this.options.embeddedBackend({ runId, scratch, proxyUrl,
+        embedded = await this.options.embeddedBackend({ runId, scratch, proxyUrl,
           allowedUrl: url => this.allowedUrl(grant, url),
           onPageChanged: url => {
             run.pageUrl = url === 'about:blank' ? undefined : url
             run.snapshotId = undefined; run.fileChooserSnapshotId = undefined; run.pendingApproval = undefined
           } })
-      } catch (error) { await proxy.stop(); await fs.rm(scratch, { recursive: true, force: true }); throw error }
+      } catch (error) { await proxy.stop().catch(() => undefined); await fs.rm(scratch, { recursive: true, force: true }).catch(() => undefined); throw error }
+      run.scratch = scratch
+      run.proxy = proxy
+      run.embedded = embedded
       return
     }
     const { McpClientService } = await import('./McpClientService.js')
@@ -174,7 +187,7 @@ export class ManagedBrowserMcpService {
       authorizeCall: async ({ tool, arguments: args }) => tool !== 'browser_navigate' || this.allowedUrl(grant, args.url, allowedOrigins),
       authorizeWrite: async ({ runId: currentRunId, tool, arguments: args }) => {
         const pending = this.runs.get(currentRunId)?.pendingApproval
-        return pending?.tool === tool && pending.digest === createHash('sha256').update(JSON.stringify(args)).digest('hex')
+        return pending?.tool === tool && pending.digest === createHash('sha256').update(canonicalJson(args)).digest('hex')
       },
     })
     const visible = browserTools.filter(tool => tool.effect === 'read'
@@ -355,7 +368,7 @@ export class ManagedBrowserMcpService {
       ?? (run.snapshotId ?? (remoteName(input.name) === 'browser_file_upload' ? run.fileChooserSnapshotId : undefined))
     delete args.snapshotId
     const normalized = { ...input, arguments: args, snapshotId }
-    const digest = createHash('sha256').update(JSON.stringify([input.name, args, snapshotId])).digest('hex')
+    const digest = createHash('sha256').update(canonicalJson([input.name, args, snapshotId])).digest('hex')
     const prior = run.results.get(input.operationId)
     if (prior) return prior.digest === digest ? prior.result : Promise.resolve(reject('同一操作身份不能改变参数'))
     const tool = remoteName(input.name)
@@ -484,21 +497,29 @@ export class ManagedBrowserMcpService {
     for (const name of pending) issues.push({ name, reason: '下载尚未确认完成，请稍后读取浏览器快照，不要重复点击。' })
     for (const name of announced) {
       if (name === 'uploads' || before.has(name) || run.downloads.has(name)) continue
-      const path = join(run.scratch!, name)
-      const stat = await fs.lstat(path)
-      if (!stat.isFile() || stat.isSymbolicLink()) {
-        run.preserveScratch = true
-        issues.push({ name, reason: `下载保留于 ${run.scratch}；不是普通文件，未登记为完整成果` }); continue
+      try {
+        const path = join(run.scratch!, name)
+        const stat = await fs.lstat(path)
+        if (!stat.isFile() || stat.isSymbolicLink()) {
+          run.preserveScratch = true
+          issues.push({ name, reason: `下载保留于 ${run.scratch}；不是普通文件，未登记为完整成果` }); continue
+        }
+        const actual = await fs.realpath(path)
+        if (!within(run.scratch!, actual)) continue
+        const resourceId = randomUUID(), sealed = join(run.scratch!, `.resource-${resourceId}`)
+        await fs.copyFile(actual, sealed)
+        const after = await fs.stat(actual)
+        if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || (await fs.stat(sealed)).size !== stat.size) {
+          await fs.rm(sealed, { force: true }).catch(() => undefined)
+          issues.push({ name, reason: '下载文件在封存期间改变，未登记错误成果' })
+          continue
+        }
+        run.resources.set(resourceId, { mimeType: mime(name), name, filename: sealed, byteLength: stat.size })
+        run.downloads.add(name)
+        out.push({ resourceId, name, mimeType: mime(name), byteLength: stat.size })
+      } catch (error) {
+        issues.push({ name, reason: `未能封存下载文件：${error instanceof Error ? error.message : String(error)}` })
       }
-      const actual = await fs.realpath(path)
-      if (!within(run.scratch!, actual)) continue
-      const resourceId = randomUUID(), sealed = join(run.scratch!, `.resource-${resourceId}`)
-      await fs.copyFile(actual, sealed)
-      const after = await fs.stat(actual)
-      if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || (await fs.stat(sealed)).size !== stat.size) { await fs.rm(sealed, { force: true }); throw new Error('下载文件在封存期间改变，未登记错误成果') }
-      run.resources.set(resourceId, { mimeType: mime(name), name, filename: sealed, byteLength: stat.size })
-      run.downloads.add(name)
-      out.push({ resourceId, name, mimeType: mime(name), byteLength: stat.size })
     }
     return { downloads: out, issues }
   }
@@ -618,18 +639,20 @@ export class ManagedBrowserMcpService {
     if (run.embedded) await run.embedded.stop()
     if (run.proxy) await run.proxy.stop()
     // Ask the exact task browser to exit before stopping its transport, so its Edge children release their profile.
-    if (run.used && run.client) await run.client.invoke({ runId, operationId: `host-close-${randomUUID()}`, name: 'mcp.browser.browser_close', arguments: {} }).catch(() => undefined)
+    if (run.used && run.client) await run.client.invoke({ runId, operationId: `host-close-${randomUUID()}`, name: 'mcp.browser.browser_close', arguments: {}, signal: AbortSignal.timeout(3_000) }).catch(() => undefined)
     if (run.client) await run.client.stopRun(runId)
     const root = run.scratch ? await fs.realpath(this.options.scratchRoot).catch(() => undefined) : undefined
     const target = run.scratch ? await fs.realpath(run.scratch).catch(() => undefined) : undefined
-    if (root && target && within(root, target) && target !== root && !run.preserveScratch) await fs.rm(target, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 })
+    if (root && target && within(root, target) && target !== root && !run.preserveScratch) await fs.rm(target, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }).catch(() => undefined)
   }
 
   async endRun(runId: string): Promise<void> {
     const run = this.runs.get(runId)
     if (!run) return
-    await this.stopRun(runId)
-    if (run.client) await run.client.endRun(runId)
-    this.runs.delete(runId)
+    try { await this.stopRun(runId) }
+    finally {
+      try { if (run.client) await run.client.endRun(runId) }
+      finally { this.runs.delete(runId) }
+    }
   }
 }

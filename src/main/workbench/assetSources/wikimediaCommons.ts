@@ -73,7 +73,9 @@ export async function readCommonsSourcePage(http: AssetHttpPort, pageUrl: string
 } | null> {
   const url = new URL(pageUrl)
   if (url.hostname !== 'commons.wikimedia.org') return null
-  const title = url.pathname.startsWith('/wiki/') ? decodeURIComponent(url.pathname.slice('/wiki/'.length)) : url.searchParams.get('title')
+  let title: string | null
+  try { title = url.pathname.startsWith('/wiki/') ? decodeURIComponent(url.pathname.slice('/wiki/'.length)) : url.searchParams.get('title') }
+  catch { return null }
   const pageId = url.searchParams.get('curid')
   const identity: Record<string, string> | null = title?.startsWith('File:') ? { titles: title } : pageId && /^\d+$/.test(pageId) ? { pageids: pageId } : null
   if (!identity) return null

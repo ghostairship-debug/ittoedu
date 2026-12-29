@@ -250,6 +250,7 @@ let htmlPreviewClosedCleanup: (() => void) | undefined
 export function releaseAllHtmlPreviewLeases(): void { htmlPreview?.releaseAll() }
 let detachExternalMcpWindow: (() => void) | undefined
 let stopMediaBindingEvents: (() => void) | undefined
+let stopDocumentInputOwners: (() => void) | undefined
 
 /** Input capture uses the existing renderer owner, without saving or changing the foreground. */
 function requestRendererInput<T>(window: BrowserWindow, requestChannel: string, resultChannel: string,
@@ -265,7 +266,7 @@ function requestRendererInput<T>(window: BrowserWindow, requestChannel: string, 
       window.webContents.removeListener('did-start-navigation', navigating)
     }
     const unavailable = () => { cleanup(); reject(new Error('文档界面已断开，当前输入未确认')) }
-    const navigating = (_event: unknown, _url: string, _inPlace: boolean, mainFrame: boolean) => { if (mainFrame) unavailable() }
+    const navigating = (details: { isMainFrame: boolean; isSameDocument: boolean }) => { if (details.isMainFrame && !details.isSameDocument) unavailable() }
     const receive = (event: IpcMainEvent, id: unknown, ready: unknown, value: unknown) => {
       if (event.sender !== window.webContents || id !== requestId) return
       cleanup()
@@ -424,6 +425,8 @@ export function registerIpcHandlers(context: IpcContext): void {
     job.abort(new Error('PPTX 导入已取消')); return true
   })
   const documentInputOwners = new Map<string, { ownerId: string; frameToken: string }>()
+  stopDocumentInputOwners?.()
+  stopDocumentInputOwners = documents.subscribeClosed(documentId => { documentInputOwners.delete(documentId) })
   documents.setDocumentInputPreparer(documentId => {
     const owner = documentInputOwners.get(documentId)
     const window = context.getMainWindow()
@@ -835,7 +838,7 @@ export function registerIpcHandlers(context: IpcContext): void {
           signal: controller.signal,
           started() {
             htmlBuildJobs.set(key, controller)
-            event.sender.send(IPC_CHANNELS.htmlBuildStarted, { documentId: input.documentId, requestId })
+            if (!event.sender.isDestroyed()) event.sender.send(IPC_CHANNELS.htmlBuildStarted, { documentId: input.documentId, requestId })
           },
         })
       } finally {
@@ -912,12 +915,17 @@ export function registerIpcHandlers(context: IpcContext): void {
       const controller = new AbortController(), abort = () => controller.abort(new Error('PDF 导出已取消'))
       pdfExportJobs.set(key, controller)
       window.once('closed', abort)
+      event.sender.once('destroyed', abort)
       try {
         return await exportPdfFromHtml(window, input.suggestedName, input.html, input.projectPath, {
           signal: controller.signal,
           onPrepared: () => { if (input.requestId && !event.sender.isDestroyed()) event.sender.send(IPC_CHANNELS.pdfExportPrepared, { requestId }) },
         })
-      } finally { window.removeListener('closed', abort); pdfExportJobs.delete(key) }
+      } finally {
+        window.removeListener('closed', abort)
+        event.sender.removeListener('destroyed', abort)
+        pdfExportJobs.delete(key)
+      }
     },
   )
 
@@ -1049,6 +1057,9 @@ export function unregisterIpcHandlers(): void {
   pdfExportJobs.clear()
   for (const controller of htmlBuildJobs.values()) controller.abort()
   htmlBuildJobs.clear()
+  for (const controller of videoJobs.values()) controller.abort(new Error('视频导出服务已关闭'))
+  videoJobs.clear()
+  stopDocumentInputOwners?.(); stopDocumentInputOwners = undefined
   htmlPreviewClosedCleanup?.(); htmlPreviewClosedCleanup = undefined
   htmlPreview?.dispose(); htmlPreview = undefined
   setHtmlPreviewProtocolHandler(null)

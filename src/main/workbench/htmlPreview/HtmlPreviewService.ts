@@ -12,7 +12,7 @@ import type { ProjectSource } from '../viteProjectCopy'
 import { developmentEntry, developmentResource, refreshDevelopmentStyles } from './developmentPreview'
 import { locateJsxText, type ViteJsxMaps } from './viteJsxText'
 import { decorateHtmlFrameAuthoring, type HtmlFrameSources } from '../../../shared/html/htmlFrameAuthoring'
-import { mkdirSync, promises as fs, renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync, promises as fs, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { DocumentBinding, DocumentSnapshot } from '../../../shared/workbench/document'
 import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
@@ -207,7 +207,10 @@ function bindDraftOrigin(directory: string, fileKey: string, draftKey: string) {
     mkdirSync(directory, { recursive: true })
     writeFileSync(temporary, draftKey)
     renameSync(temporary, alias)
-  } catch (error) { console.warn('无法关联首次保存的网页预览记录', error) }
+  } catch (error) {
+    try { unlinkSync(temporary) } catch { /* Ignore cleanup failure */ }
+    console.warn('无法关联首次保存的网页预览记录', error)
+  }
 }
 
 // Electron's protocol handler does not retain Request.destination. An import
@@ -549,7 +552,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       }
       return session.start(async () => Boolean(await this.snapshotFor(lease)), sources)
     }
-    const status = session.status
+    const status = { ...session.status }
     if (status.running && lease.developmentModels?.size)
       status.localModels = Array.from(lease.developmentModels, ([path, name]) => ({ name, path }))
     return { ...status, recognized: true }
@@ -754,7 +757,9 @@ export class HtmlPreviewService implements HtmlPreviewHost {
           resourceSources: lease.resourceSources })
       } catch { return notFound(method) }
     }
-    const isEntry = target.relativePath === lease.entryName
+    const isEntry = process.platform === 'win32'
+      ? target.relativePath.toLowerCase() === lease.entryName.toLowerCase()
+      : target.relativePath === lease.entryName
     const development = lease.public.development?.running ? lease.development : undefined
     if (isEntry && target.hasQuery) return notFound(method)
     if (isEntry) {

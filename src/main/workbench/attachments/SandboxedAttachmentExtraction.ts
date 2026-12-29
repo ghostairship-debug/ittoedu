@@ -38,7 +38,7 @@ export function createSandboxedAttachmentExtractor(options: SandboxedAttachmentE
         if (url.protocol === 'blob:' || url.protocol === 'data:') allowed = true
         else if (rendererRoot && url.protocol === 'file:') {
           const filename = path.resolve(fileURLToPath(url)), relative = path.relative(rendererRoot, filename)
-          allowed = !relative.startsWith('..') && !path.isAbsolute(relative) && (filename === path.resolve(options.rendererFile!) || relative.startsWith(`assets${path.sep}`))
+          allowed = relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative) && (filename === path.resolve(options.rendererFile!) || relative.startsWith(`assets${path.sep}`))
         } else if (!rendererRoot && url.origin === entry.origin && url.protocol === 'http:') allowed = true
       } catch { /* Unknown URLs are blocked. */ }
       callback({ cancel: !allowed })

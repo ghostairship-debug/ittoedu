@@ -322,8 +322,8 @@ export async function createMainWindow(
     beginPreviewNetworkDocumentNavigation()
   })
 
-  window.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
-    if (isMainFrame && !isInPlace) {
+  window.webContents.on('did-start-navigation', (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
+    if (details.isMainFrame && !details.isSameDocument) {
       clearHtmlPreviewFrameEntries(windowWebContentsId)
       beginPreviewNetworkDocumentNavigation()
     }

@@ -102,11 +102,18 @@ export class ResidentMcpServer {
       return this.respond(response, 204)
     }
     if (request.method !== 'POST') return this.respond(response, 405)
-    if (!request.headers['content-type']?.startsWith('application/json')) return this.respond(response, 415)
+    if (request.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') return this.respond(response, 415)
     const accept = request.headers.accept ?? ''
     if (!accept.includes('application/json') || !accept.includes('text/event-stream')) return this.respond(response, 406)
+    const MAX_BODY_BYTES = 16 * 1024 * 1024
     const chunks: Buffer[] = []
-    for await (const bytes of request) chunks.push(Buffer.from(bytes))
+    let totalBytes = 0
+    for await (const bytes of request) {
+      const chunk = Buffer.from(bytes)
+      totalBytes += chunk.byteLength
+      if (totalBytes > MAX_BODY_BYTES) return this.respond(response, 413, rpcError(null, -32600, '请求体过大'))
+      chunks.push(chunk)
+    }
     let message: Record<string, unknown>
     try { const parsed: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))); if (!record(parsed)) throw new Error(); message = parsed }
     catch { return this.respond(response, 400, rpcError(null, -32700, 'JSON 请求无效')) }

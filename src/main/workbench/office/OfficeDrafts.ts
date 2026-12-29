@@ -131,7 +131,7 @@ export function relocateOfficeDraft(owner: object, previous: FileArtifactBinding
   officeDrafts(owner).delete(key(previous.path))
   const before = draft.binding
   draft.base = base
-  draft.binding = { ...base, fileVersion: before.fileVersion }
+  draft.binding = { ...base, fileVersion: before.fileVersion, bindingVersion: Math.max(base.bindingVersion, before.bindingVersion + 1) }
   if (draft.recoveryBinding && key(draft.recoveryBinding.path) === key(previous.path))
     draft.recoveryBinding = { ...base }
   officeDrafts(owner).set(key(base.path), draft)

@@ -87,7 +87,9 @@ export function validateLessonMarkdownSource(
     createId: () => randomUUID(),
     resolveImage: href => {
       if (/^(?:[a-z][a-z\d+.-]*:|\/|\\)/i.test(href)) throw new Error('图片须引用课例内的真实相对文件')
-      const resourcePath = decodeURIComponent(href.split(/[?#]/)[0]!).replace(/^\.\//, '')
+      let resourcePath: string
+      try { resourcePath = decodeURIComponent(href.split(/[?#]/)[0]!).replace(/^\.\//, '') }
+      catch { throw new Error(`图片引用编码无效：${href}`) }
       try {
         requireResource(resourcePath)
       } catch (error) {

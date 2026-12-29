@@ -47,6 +47,17 @@ export interface McpClientOptions {
   connect?: (connection: McpClientConnection) => Promise<McpClientLike>
 }
 
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return '[' + value.map(item => canonicalJson(item)).join(',') + ']'
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, entry]) => entry !== undefined)
+      .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+    return '{' + entries.map(([key, entry]) => JSON.stringify(key) + ':' + canonicalJson(entry)).join(',') + '}'
+  }
+  return JSON.stringify(value)
+}
+
 interface RunState {
   stopped: boolean
   grant: McpRunGrant
@@ -155,12 +166,26 @@ export class McpClientService {
   async discover(runId: string, signal?: AbortSignal): Promise<McpDiscovery> {
     const run = this.requireRun(runId)
     if (run.stopped) return { status: 'stopped', reason: '任务已停止' }
+    if (signal?.aborted) return { status: 'stopped', reason: '任务已停止' }
     if (!this.connection) return { status: 'not-configured', reason: '未配置已授权的外部 MCP 服务' }
     if (run.tools) return { status: 'available', tools: [...run.tools.values()] }
-    if (run.discovering) return run.discovering
-    const work = this.loadTools(run, signal)
-    run.discovering = work
-    try { return await work } finally { if (run.discovering === work) run.discovering = undefined }
+    if (!run.discovering) {
+      const work = this.loadTools(run)
+      run.discovering = work
+      void work.finally(() => { if (run.discovering === work) run.discovering = undefined })
+    }
+    if (!signal) return run.discovering
+    let onAbort: (() => void) | undefined
+    try {
+      return await Promise.race([
+        run.discovering,
+        new Promise<McpDiscovery>(resolve => {
+          onAbort = () => resolve({ status: 'stopped', reason: '任务已停止' })
+          if (signal.aborted) onAbort()
+          else signal.addEventListener('abort', onAbort, { once: true })
+        }),
+      ])
+    } finally { if (onAbort) signal.removeEventListener('abort', onAbort) }
   }
 
   private async loadTools(run: RunState, signal?: AbortSignal): Promise<McpDiscovery> {
@@ -202,7 +227,7 @@ export class McpClientService {
     const reject = (reason: string): McpCallResult => ({ status: 'rejected', service, tool: input.name, operationId: input.operationId, reason })
     if (!input.operationId || !input.arguments || typeof input.arguments !== 'object' || Array.isArray(input.arguments)) return reject('外部工具参数或操作身份无效')
     if (run.stopped || input.signal?.aborted) return reject('任务已停止')
-    const digest = createHash('sha256').update(JSON.stringify([input.name, input.arguments])).digest('hex')
+    const digest = createHash('sha256').update(canonicalJson([input.name, input.arguments])).digest('hex')
     const prior = run.results.get(input.operationId)
     if (prior) return prior.digest === digest ? prior.result : reject('同一操作身份不能更换工具或参数')
     const work = this.call(run, input)

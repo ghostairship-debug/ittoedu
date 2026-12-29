@@ -72,7 +72,7 @@ export async function transferGlx(source: TransferSource, destination: DocumentS
         stream: () => source instanceof GlxContainer ? source.stream(ref.storageRef) : streamGlxMedia(source, ref) })
       try {
         staged.set(name, { ref: { ...ref, storageRef }, previous: await openGlx(filename, key) })
-      } catch (error) { await unlink(filename); throw error }
+      } catch (error) { await unlink(filename).catch(() => undefined); throw error }
     }
     const result = await destination.executeGlx({ documentId: scope.documentId, epoch: scope.epoch, operationId,
       actor: 'human', requestDigest: documentDigest({ scope, request, operationId }) }, ({ model, revision }) => {
@@ -96,6 +96,6 @@ export async function transferGlx(source: TransferSource, destination: DocumentS
     }
     return destination.read()
   } finally {
-    if (!submitted) for (const { ref, previous } of staged.values()) await driver.discardMediaImport(ref, previous)
+    if (!submitted) for (const { ref, previous } of staged.values()) await driver.discardMediaImport(ref, previous).catch(() => undefined)
   }
 }

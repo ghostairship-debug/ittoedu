@@ -86,7 +86,7 @@ export async function preparePortableHtml(group: ArtifactGroupInput | OfflineDoc
   const media = new Map(closure.resources.map(resource =>
     [resource.key, 'data:' + resource.mediaType + ';base64,' + Buffer.from(resource.bytes).toString('base64')]))
   const embed = (text: string) => text.replace(/cw-resource(:|%3A)([a-f0-9]{64})/gi, (raw, colon: string, key: string) => {
-    const url = media.get(key)
+    const url = media.get(key.toLowerCase())
     return url ? colon === ':' ? url : encodeURIComponent(url) : raw
   })
   let htmlSource = closure.html

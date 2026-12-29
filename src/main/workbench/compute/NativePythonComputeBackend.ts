@@ -36,7 +36,7 @@ export class NativePythonComputeBackend implements ComputeBackend {
           ? `from matplotlib import font_manager\nfont_manager.fontManager.addfont(${JSON.stringify(this.options.fontFile)})\nmatplotlib.rcParams['font.family']=['Noto Sans SC']\n` : ''
         const usesChart = !request.dependencies || request.dependencies.some(name => /^matplotlib\b/i.test(name))
         const chart = usesChart ? `import matplotlib\nmatplotlib.use('Agg')\nfrom matplotlib import font_manager\navailable={f.name for f in font_manager.fontManager.ttflist}\nchinese=[n for n in ['Microsoft YaHei','SimHei','Noto Sans CJK SC','Noto Sans SC','PingFang SC'] if n in available]\nif chinese:\n    matplotlib.rcParams['font.family']=chinese+['DejaVu Sans']\n${font}matplotlib.rcParams['axes.unicode_minus']=False\n` : ''
-        await fs.writeFile(driver, `${setup}${chart}with open(${JSON.stringify(script)},encoding='utf-8') as f:\n    source=f.read()\ncode=compile(source,${JSON.stringify(script)},'exec',flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)\nresult=eval(code,{'__name__':'__main__','__file__':${JSON.stringify(script)}})\nif result is not None:\n    asyncio.run(result)\n`)
+        await fs.writeFile(driver, `${setup}${chart}with open(${JSON.stringify(script)},encoding='utf-8') as f:\n    source=f.read()\ncode=compile(source,${JSON.stringify(script)},'exec',flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)\nresult=eval(code,{'__name__':'__main__','__file__':${JSON.stringify(script)}})\nif asyncio.iscoroutine(result):\n    asyncio.run(result)\n`)
         const env = pythonEnvironment({ GUOLING_INPUT_DIR: input, GUOLING_OUTPUT_DIR: output,
           MPLBACKEND: 'Agg', MPLCONFIGDIR: path.join(request.directory, 'matplotlib') })
         if (request.dependencies?.length) {
@@ -51,7 +51,7 @@ export class NativePythonComputeBackend implements ComputeBackend {
           cwd: output, signal: controller.signal, env, onStop,
         })
         return { exitCode: result.code, stdout: result.stdout, stderr: [...preparation, result.stderr].filter(Boolean).join('\n'),
-          truncated: false, cancelled: false }
+          truncated: !!result.truncated, cancelled: false }
       } catch (error) {
         return { exitCode: controller.signal.aborted ? null : 1, stdout: '',
           stderr: [...preparation, error instanceof Error ? error.message : String(error)].join('\n'), truncated: false, cancelled: controller.signal.aborted && stopConfirmed }

@@ -98,7 +98,7 @@ export function requestRendererBeforeClose(window: BrowserWindow, mode: 'save' |
       finish(saved === true, parsed.data, dirty === true)
     }
     const onClosed = () => finish(false)
-    const onNavigation = (_event: unknown, _url: string, inPlace: boolean, isMainFrame: boolean) => { if (isMainFrame && !inPlace) finish(false) }
+    const onNavigation = (details: { isMainFrame: boolean; isSameDocument: boolean }) => { if (details.isMainFrame && !details.isSameDocument) finish(false) }
     signal.addEventListener('abort', onClosed, { once: true })
     if (signal.aborted) { finish(false); return }
     ipcMain.on(resultChannel, onResult)

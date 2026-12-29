@@ -182,7 +182,15 @@ export class AcpExecutionController {
     try { await this.emit(turn, 'state', 'run.state', { status: 'running', label: '原生 Agent 处理中', phase: 'waiting-response' }); }
     catch (error) { if (this.turn === turn) this.turn = undefined; throw error; }
     const htmlDocuments = input.permission !== 'read-only' ? this.options.htmlDocuments : undefined;
-    if (htmlDocuments) turn.html = await AcpHtmlEntry.begin(this.options.cwd, !documents.length && !input.fileContext?.references.length);
+    if (htmlDocuments) {
+      try { turn.html = await AcpHtmlEntry.begin(this.options.cwd, !documents.length && !input.fileContext?.references.length); }
+      catch (error) {
+        if (this.turn === turn) this.turn = undefined;
+        await this.emit(turn, 'end', 'run.end', { status: 'failed', phase: 'ended',
+          label: '准备原生网页监听失败，未交给原生 Agent', error: error instanceof Error ? error.message : String(error) }).catch(() => undefined);
+        throw error;
+      }
+    }
     if (!this.currentAuthority(authority)) { turn.html?.close(); return this.stopAcceptedBeforePrompt(turn); }
     const documentPrompt = currentPage ? input.text + '\n\n' + currentPage.text
       : documents.length ? input.text + '\n\n果铃文档引用（当前版本与范围，调用领域工具前重新读取）：\n'

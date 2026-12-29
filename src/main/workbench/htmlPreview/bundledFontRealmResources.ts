@@ -6,7 +6,7 @@ import { resolveBundledFontDescriptors } from '../../../shared/fonts/bundledFont
 import { bundledFontDocumentCss, type BundledFontOutputManifest } from '../../../shared/fonts/bundledFontOutputManifest'
 
 export interface BundledFontRealmFile { root: string; path: string }
-const contained = (root: string, file: string) => { const relative = path.relative(root, file); return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative) }
+const contained = (root: string, file: string) => { const relative = path.relative(root, file); return relative !== '' && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative) }
 
 /** Map the bundled font manifest into passive design measurement documents. */
 export class BundledFontRealmResources {

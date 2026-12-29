@@ -42,7 +42,9 @@ export class NativePythonRuntime {
       const invalid = project?.dependencies.find(item => !requirement.test(item))
       if (invalid !== undefined) throw new Error('请使用 PyPI 包名及可选版本要求，例如 openpyxl==3.1.5。无法安装：' + invalid)
       const key = JSON.stringify([project?.dependencies.length ? project.scope : undefined, project?.dependencies])
-      const executable = this.ready.get(key) ?? await this.prepare({ signal, onStop }, log, project)
+      const cached = this.ready.get(key)
+      const exists = cached ? await fs.stat(cached).then(s => s.isFile(), () => false) : false
+      const executable = exists ? cached! : await this.prepare({ signal, onStop }, log, project)
       this.ready.set(key, executable)
       return executable
     })

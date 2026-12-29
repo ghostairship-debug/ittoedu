@@ -441,6 +441,7 @@ export class AcpAgentHost {
       ...(Object.keys(choices).length ? { configurationChoices: structuredClone(choices) } : {}) };
     this.state.segment = segment; this.state.segments.push(segment);
     await this.options.onSegment?.(structuredClone(segment));
+    this.assertGeneration(generation);
     this.state.configuration = acpConfigurationControls(session.configuration);
     this.state.phase = 'ready'; this.state.error = undefined;
     const detail = recoveryFailure !== undefined ? `空会话恢复失败（${recoveryFailure}），已建立新会话并保留显式配置`
@@ -452,20 +453,23 @@ export class AcpAgentHost {
   private async stopCurrent(reason: string): Promise<void> {
     const binding = this.binding, session = this.session;
     let failure: unknown;
-    try { await binding?.revoke(reason); } catch (error) { failure = error; }
     try {
-      if (session?.snapshot.phase === 'prompting') { try { await session.cancel(); } catch (error) { failure ??= error; } }
+      try { await binding?.revoke(reason); } catch (error) { failure = error; }
+      try {
+        if (session?.snapshot.phase === 'prompting') { try { await session.cancel(); } catch (error) { failure ??= error; } }
+      } finally {
+        try { await session?.close(); } catch (error) { failure ??= error; }
+        try { await this.prompting; } catch { /* The prompt caller receives its failure; settlement below still gates activation. */ }
+        try { await binding?.settle(); } catch (error) { failure ??= error; }
+        try { await binding?.dispose(); } catch (error) { failure ??= error; }
+      }
+      if (this.state.segment) { this.state.segment.endedAt = new Date().toISOString(); await this.options.onSegment?.(structuredClone(this.state.segment)); }
+      if (this.state.selectedAgentId !== 'builtin') this.setReadiness('unverified', '原生会话已关闭，可重新连接');
     } finally {
-      try { await session?.close(); } catch (error) { failure ??= error; }
-      try { await this.prompting; } catch { /* The prompt caller receives its failure; settlement below still gates activation. */ }
-      try { await binding?.settle(); } catch (error) { failure ??= error; }
-      try { await binding?.dispose(); } catch (error) { failure ??= error; }
+      this.session = undefined; this.connection = undefined; this.binding = undefined; this.handoff = undefined; this.nextSegmentId = undefined; this.recoverySegment = undefined; this.sessionMcpServers = undefined;
+      this.state.segment = undefined; this.state.configuration = []; this.state.authenticationMethods = []; this.state.nativeDiskAccess = false;
     }
     if (failure) throw failure;
-    if (this.state.segment) { this.state.segment.endedAt = new Date().toISOString(); await this.options.onSegment?.(structuredClone(this.state.segment)); }
-    if (this.state.selectedAgentId !== 'builtin') this.setReadiness('unverified', '原生会话已关闭，可重新连接');
-    this.session = undefined; this.connection = undefined; this.binding = undefined; this.handoff = undefined; this.nextSegmentId = undefined; this.recoverySegment = undefined; this.sessionMcpServers = undefined;
-    this.state.segment = undefined; this.state.configuration = []; this.state.authenticationMethods = []; this.state.nativeDiskAccess = false;
   }
 
   private requestPermission(request: AcpPermissionRequest, signal: AbortSignal): Promise<string | undefined> {

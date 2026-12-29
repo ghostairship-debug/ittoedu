@@ -11,17 +11,37 @@ export function pythonEnvironment(extra: NodeJS.ProcessEnv = {}): NodeJS.Process
   return { ...env, ...extra }
 }
 
+const MAX_CAPTURE_BYTES = 8 * 1024 * 1024
+
 export async function runPythonProcess(executable: string, args: readonly string[], options: {
   cwd?: string; env?: NodeJS.ProcessEnv; signal?: AbortSignal; timeoutMs?: number; log?(line: string): void
   onStop?(confirmed: boolean): void
-} = {}): Promise<{ code: number | null; stdout: string; stderr: string }> {
+} = {}): Promise<{ code: number | null; stdout: string; stderr: string; truncated?: boolean }> {
   options.signal?.throwIfAborted()
   const child = spawn(executable, [...args], { cwd: options.cwd, env: options.env ?? pythonEnvironment(),
     shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] })
-  let stdout = '', stderr = '', failure: Error | undefined
+  let stdout = '', stderr = '', failure: Error | undefined, truncated = false
+  let stdoutBytes = 0, stderrBytes = 0
+  const append = (chunk: string, isErr: boolean) => {
+    const used = isErr ? stderrBytes : stdoutBytes
+    const remaining = MAX_CAPTURE_BYTES - used
+    if (remaining <= 0) { truncated = true; return }
+    const bytes = Buffer.from(chunk, 'utf8')
+    let accepted = chunk
+    if (bytes.byteLength > remaining) {
+      truncated = true
+      let end = remaining
+      while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end--
+      accepted = bytes.subarray(0, end).toString('utf8')
+      if (isErr) stderrBytes += end; else stdoutBytes += end
+    } else {
+      if (isErr) stderrBytes += bytes.byteLength; else stdoutBytes += bytes.byteLength
+    }
+    if (isErr) stderr += accepted; else stdout += accepted
+  }
   child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8')
-  child.stdout.on('data', (chunk: string) => { stdout += chunk; options.log?.(chunk) })
-  child.stderr.on('data', (chunk: string) => { stderr += chunk; options.log?.(chunk) })
+  child.stdout.on('data', (chunk: string) => { append(chunk, false); options.log?.(chunk) })
+  child.stderr.on('data', (chunk: string) => { append(chunk, true); options.log?.(chunk) })
   let didClose = false
   const closed = new Promise<number | null>(resolve => {
     child.once('error', error => { failure = error })
@@ -57,7 +77,7 @@ export async function runPythonProcess(executable: string, args: readonly string
     if (stopping) await stopping
     options.signal?.throwIfAborted()
     if (failure) throw failure
-    return { code, stdout, stderr }
+    return { code, stdout, stderr, ...(truncated ? { truncated: true } : {}) }
   } finally {
     if (timer) clearTimeout(timer)
     options.signal?.removeEventListener('abort', abort)

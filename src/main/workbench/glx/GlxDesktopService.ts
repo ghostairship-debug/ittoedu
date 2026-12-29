@@ -17,6 +17,7 @@ import { readSelectedPresentation } from '../../pptImportService'
 import { binding, bindingsSchema, parseProject, sourcePath } from '../../../core/v2/guolingProject'
 import { scheduleKeySchema } from '../../../shared/workbench/embeddedWorkbook'
 import { prepareProjectEdit, projectEditInputSchema } from '../../../core/v2/projectEdit'
+import { pathKey } from '../../../core/v2/projectPaths'
 import { glxDeliveryRequestSchema } from '../../../shared/workbench/glxDelivery'
 import { glxImageExtensions, glxImportExtensions, posterAssemblySchema } from '../../../shared/workbench/glxDesktop'
 import { embeddedWorkbookOriginSchema } from '../../../shared/workbench/workbookStructureSchema'
@@ -322,8 +323,9 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
       for (const { path, before, after, copy, trial } of input.changes) {
         if (/\.glx$/i.test(path) || isBinaryAsset(path, Buffer.from(after))) throw new Error('不能以文本形式写入：' + path)
         if (copy) continue
-        if (changed.has(path)) throw new Error('同一原件不能重复提交：' + path)
-        changed.add(path)
+        const key = pathKey(path)
+        if (changed.has(key)) throw new Error('同一原件不能重复提交：' + path)
+        changed.add(key)
         if (before === undefined) {
           if (Object.hasOwn(data.files, path) || data.manifest.media?.includes(path)) throw new Error('已有同名原件：' + path)
         } else if (!Object.hasOwn(data.files, path) || data.files[path] !== before) throw new Error('原件已变化，请重新读取：' + path)

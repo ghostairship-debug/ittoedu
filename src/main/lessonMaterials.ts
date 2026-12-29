@@ -35,7 +35,7 @@ export class LessonMaterials {
     relative.parse(relativePath)
     const resolved = await fs.realpath(path.join(directory, relativePath))
     const rel = path.relative(directory, resolved)
-    if (rel.startsWith('..') || path.isAbsolute(rel)) throw new Error('材料文件超出课例目录')
+    if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) throw new Error('材料文件超出课例目录')
     return resolved
   }
   import(target: LessonMaterialTarget, input: { title: string; original: Uint8Array; extraction: MaterialExtraction }): Promise<LessonMaterialRecord> {
