@@ -57,6 +57,11 @@ const blockedV4: readonly [number, number][] = [
 /** 2001:2::/48 is the IPv6 benchmarking range; like 198.18.0.0/15 it is handed out by fake-IP proxies. */
 const benchmarkV6 = new BlockList()
 benchmarkV6.addSubnet('2001:2::', 48, 'ipv6')
+const blockedV6 = new BlockList()
+// 6to4/Teredo can tunnel to an otherwise forbidden IPv4 destination; 2001:db8::/32 is documentation-only.
+blockedV6.addSubnet('2002::', 16, 'ipv6')
+blockedV6.addSubnet('2001:0::', 32, 'ipv6')
+blockedV6.addSubnet('2001:db8::', 32, 'ipv6')
 
 /** This intentionally rejects special-use and documentation ranges too. */
 export function isPublicAddress(address: string): boolean {
@@ -73,9 +78,7 @@ export function isPublicAddress(address: string): boolean {
   const mapped = address.match(/^(?:::ffff:)(\d{1,3}(?:\.\d{1,3}){3})$/i)
   if (mapped) return isPublicAddress(mapped[1]!)
   const normalized = address.replace(/^\[|\]$/g, '').toLowerCase()
-  // 6to4/Teredo can tunnel to an otherwise forbidden IPv4 destination.
-  if (normalized.startsWith('2002:') || normalized.startsWith('2001:0:') || normalized.startsWith('2001:db8:')) return false
-  if (benchmarkV6.check(normalized, 'ipv6')) return false
+  if (blockedV6.check(normalized, 'ipv6') || benchmarkV6.check(normalized, 'ipv6')) return false
   const first = Number.parseInt(normalized.slice(0, 4), 16)
   return Number.isFinite(first) && first >= 0x2000 && first <= 0x3fff
 }

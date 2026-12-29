@@ -86,9 +86,9 @@ export async function httpFailure(response: Response): Promise<Pick<ModelFailure
   const signature = classifyProviderSignature([body?.code, body?.type, body?.message].filter(Boolean).join(' '))
   const kind = failureKind(status, body)
   const code = signature && kind === 'protocol' ? signature : `http-${status}`
-  const message = code === 'native-web-search-unsupported' ? '所选连接或模型明确不支持原生 web_search；不会重复探测该连接修订。' : signature === 'context_length_exceeded'
+  const message = code === 'native-web-search-unsupported' ? '所选连接或模型明确不支持原生 web_search；不会重复探测该连接修订。' : code === 'context_length_exceeded'
     ? '模型或传输超出上下文长度；请缩小上下文后重试。'
-    : signature === 'invalid-tool-schema'
+    : code === 'invalid-tool-schema'
       ? '工具参数 schema 不被提供方接受；请检查 tool 声明后重试。'
       : httpFailureMessage(kind, status)
   return { code, message, httpStatus: status, kind }
