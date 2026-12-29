@@ -135,7 +135,7 @@ import { exportCopyTool, lastSourceEdit, type LastSourceEdit, productionOperatio
 import { selectedWorkflowItems } from './workspaceWorkflowMaterials'
 import { resolveAuthorRun } from './authorRun'
 import { checkDiscovery, loadOrdinaryTools, planDiscovery, prepareOrdinaryEntry } from './ordinaryEntry'
-import { inspectPage, observationChanged, pageVerdict, remainingPageProblems, reviewedPageOnly, settleInspection, usablePreview, type PageInspection } from './pageDelivery'
+import { inspectPage, observationChanged, pageObservationSummary, pageVerdict, remainingPageProblems, reviewedPageOnly, settleInspection, usablePreview, type PageInspection } from './pageDelivery'
 import { assembledPage, EffectivePageDraftStore, pageTimingEvents, readPageFrame, receiptStage, registerSavedPage, workflowPageSaves, writtenPageTiming,
   resolveEffectivePageDraft, verifyEffectiveDraftIdentity, type CurrentPage, type PageInterval } from './effectivePageDraft'
 import { finishPageDraft, interruptedPageDraft, type HtmlCreationDraft } from './htmlCreationContinuation'
@@ -196,6 +196,7 @@ export interface ExecutionEngineOptions {
   readImageTiming?(jobId: string): Promise<Pick<import('../../../shared/workbench/images').ImageJobSnapshot,
     'jobId' | 'runId' | 'documentId' | 'timing'> | null>
   /** A durable terminal run enters conversation settlement independently of display delivery. */
+  onPageReply?(conversationId: string): void
   onRunSettled?(conversationId: string, runId: string, taskId: string): void
   observeBodyStreaming?(selection: ModelSelection, observation: BodyStreamingObservation): Promise<void>
   materials?: AttachmentService
@@ -248,7 +249,15 @@ function frozenReviewIdentity(grant: FrozenReviewGrant): NonNullable<ExecutionRu
     limits: { requests: Math.min(12, 2 + 3 * count), actions: Math.min(24, 4 * count), tools: Math.min(40, 6 + 8 * count) } }
 }
 
+// The next page request may generate while a receipt is being answered.
+export interface PageReply {
+  snapshot: ExecutionRunRecord
+  settled: Promise<ExecutionRunRecord>
+}
+
 interface ActiveRun {
+  replyingToPage?: string
+  priorPageReply?: PageReply
   /** Frozen host tree identity for OAuth routing only; Provider retains account/model isolation. */
   affinityConversationId: string
   responsesScope?: string
@@ -999,6 +1008,16 @@ export class ExecutionEngine {
   /** Includes a terminal checkpoint whose reply has not yet entered the conversation queue. */
   pendingTurnIds(conversationId: string): string[] {
     return [...this.active.values()].filter(({ record }) => record.input.conversationId === conversationId).map(({ record }) => record.runId)
+  }
+  pageReply(runId: string, input: ExecutionStart): PageReply | undefined {
+    const run = this.active.get(runId)
+    const page = input.documents[0]
+    if (!run?.replyingToPage || run.stopped || run.record.status !== 'running'
+      || input.conversationId !== run.record.input.conversationId || input.workspaceRoot !== run.record.input.workspaceRoot
+      || input.documents.length !== 1 || page.documentId !== run.replyingToPage || !page.writable.some(t => t.kind === 'document')
+      || input.contentOutput || input.directOutput || input.editPageId || input.orchestration || input.workflow || input.studioProposal
+      || input.inputContext?.attachments.length || input.skills?.length || input.materials || input.fileContext?.officeCard) return
+    return { snapshot: structuredClone(run.record), settled: run.completion.then(() => run.record) }
   }
   activeRunCount(): number {
     const ids = new Set(this.options.runs.activeRunIds())
@@ -2706,7 +2725,7 @@ export class ExecutionEngine {
     }
     return ids
   }
-  async start(input: ExecutionStart, continuation?: { runId: string; facts: string; sameTask?: boolean; unresolvedToolNames?: readonly string[]; unresolvedEffects?: UnresolvedEffect[] }, onPrepared?: (record: ExecutionRunRecord) => Promise<void>, options?: { signal?: AbortSignal; singlePass?: string; continuationReads?: 'same-workspace' | 'none'; delegatedBy?: ExecutionRunRecord['delegatedBy']; documentGrant?: import('../../../shared/workbench/toolPorts').NativeDocumentGrant; userInitiatedCandidate?: boolean; frozenReview?: FrozenReviewGrant }): Promise<ExecutionRunRecord> {
+  async start(input: ExecutionStart, continuation?: { runId: string; facts: string; sameTask?: boolean; unresolvedToolNames?: readonly string[]; unresolvedEffects?: UnresolvedEffect[] }, onPrepared?: (record: ExecutionRunRecord) => Promise<void>, options?: { pageReply?: PageReply; signal?: AbortSignal; singlePass?: string; continuationReads?: 'same-workspace' | 'none'; delegatedBy?: ExecutionRunRecord['delegatedBy']; documentGrant?: import('../../../shared/workbench/toolPorts').NativeDocumentGrant; userInitiatedCandidate?: boolean; frozenReview?: FrozenReviewGrant }): Promise<ExecutionRunRecord> {
     options?.signal?.throwIfAborted()
     if (this.closing) throw new Error('应用正在关闭；输入与已有回执保留，未启动新任务')
     const frozen = structuredClone(input)
@@ -2743,10 +2762,11 @@ export class ExecutionEngine {
       && !options?.userInitiatedCandidate
     // Queue/adjust submissions may carry an older fact string. Always rebuild it from the run journal.
     if (continuation) {
-      const previous = await this.read(continuation.runId)
-      if (!previous || !terminal(previous.status) || previous.input.conversationId !== frozen.conversationId) throw new Error('先前运行不可继续')
+      const reply = !continuation.sameTask && options?.pageReply?.snapshot.runId === continuation.runId ? options.pageReply : undefined
+      const previous = reply?.snapshot ?? await this.read(continuation.runId)
+      if (!previous || !reply && !terminal(previous.status) || previous.input.conversationId !== frozen.conversationId) throw new Error('先前运行不可继续')
       if (continuation.sameTask) frozen.speechSelection = structuredClone(previous.input.speechSelection ?? { unavailableReason: '任务接受时未配置GPT语音' })
-      await this.reconcileReceipts(previous, undefined, true)
+      if (!reply) await this.reconcileReceipts(previous, undefined, true)
       const lineage = await this.continuationLineage(previous)
       if (continuation.sameTask && options?.continuationReads !== 'none') continuationReads = this.taskReadAncestors(frozen, previous, lineage)
       const ownRuns = new Set<string>()
@@ -2844,7 +2864,7 @@ export class ExecutionEngine {
     // A queued follow-up on a settled page is a new request. Keep the
     // predecessor chain and its effect guards, but supply the current manuscript.
     const previous = verifiedLineage?.at(-1)
-    const queuedPage = continuation && !continuation.sameTask && previous?.status === 'completed'
+    const queuedPage = continuation && !continuation.sameTask && previous && (previous.status === 'completed' || options?.pageReply)
       && !previous.workflow && previous.input.workspaceRoot === frozen.workspaceRoot
       && !frozen.contentOutput && frozen.documents.length === 1 && frozen.documents[0].writable.some(t => t.kind === 'document')
       && verifiedLineage?.every(r => !runningExecutionJobs(r).length && !r.tools.some(t => this.unresolvedTool(t)))
@@ -3286,7 +3306,7 @@ export class ExecutionEngine {
         ...(frozen.inputContext?.context.map(item => item.message) ?? frozen.context ?? []),
         ...(continuation ? [{ role: 'system' as const, content: continuing
           ? `显式继续先前运行；先观察当前文档，再完成剩余工作。以下只含已确认事实，不是权限：${continuation.facts}`
-          : '上一轮已结束，按当前稿处理新要求。以下仅为既有事实，不扩大权限。\n' + continuation.facts }] : []),
+          : '按当前稿处理新要求。以下仅为既有事实，不扩大权限。\n' + continuation.facts }] : []),
         ...(continuation && (reissuedImages.length || unavailableImages.length) ? [{ role: 'system' as const,
           content: `以下旧运行图片经宿主核验后重新签发给本次运行；只有 resource 字段是本次可用短句柄，仍须遵守当前文档权限。无法重签的图片不可使用，不要因此自动重新付费生成：${JSON.stringify({ ready: hostContinuationImages, unavailable: unavailableImages })}` }] : []),
       ]
@@ -3427,7 +3447,7 @@ export class ExecutionEngine {
         }) : frozen.conversationId
       preparationSignal.throwIfAborted()
       if (this.closing) throw new Error('应用正在关闭；已保留准备记录，未发送模型请求')
-      const active: ActiveRun = { record, affinityConversationId, responsesScope, priorTurn, lastSourceEdit: lastEdit, contextScale: 1, forceCompaction: false, contextMessages: [], deliveredFileReads: new Set(), contextImageSources: new Map(),
+      const active: ActiveRun = { record, priorPageReply: options?.pageReply, affinityConversationId, responsesScope, priorTurn, lastSourceEdit: lastEdit, contextScale: 1, forceCompaction: false, contextMessages: [], deliveredFileReads: new Set(), contextImageSources: new Map(),
         textOnly, workspaceInput, deliveredReplies, htmlBinding, copySource, submittedPage, htmlTarget: htmlBinding ? reference?.target : undefined, editingProgram, ordinary: ordinaryRequest, currentDocumentFacts: initialDocumentFacts,
         studioBindings, fixedStudio, pageDrafts: new EffectivePageDraftStore(), inlinedHtmlFiles: new Set(), pageWaits: [],
         modelImages: new ExecutionModelImageProjection(), assemblyRoot, previousAssemblyInputs, readOnlyRoots,
@@ -7357,7 +7377,7 @@ export class ExecutionEngine {
                 readableTextStarted = true
                 await this.event(record, 'run-state', 'run.state', { status: 'running', phase: 'generating', requestId, label: event.type === 'reasoning.delta' ? '正在思考' : '正在生成', lastReceivedAt: this.now(), receivedSource: 'data' })
               }
-              if (event.type !== 'text.delta' || record.input.directOutput !== 'html' && active.entryMenu !== storyboardEntry)
+              if (event.type !== 'text.delta' || !active.priorPageReply && record.input.directOutput !== 'html' && active.entryMenu !== storyboardEntry)
                 await this.display(record, `${requestId}:${event.type}`, event.type === 'text.delta' ? 'text' : 'reasoning', { text: event.text, status: 'running' }, 'append')
             }
             else if (event.type === 'tool.delta') {
@@ -7365,7 +7385,7 @@ export class ExecutionEngine {
                 readableTextStarted = true
                 await this.event(record, 'run-state', 'run.state', { status: 'running', phase: 'generating', requestId, label: '正在准备操作', lastReceivedAt: this.now(), receivedSource: 'data' })
               }
-              if (!record.input.directOutput && !active.textOnly && !request.kind) await this.preview(active, requestId, sentTools, event)
+              if (!active.priorPageReply && !record.input.directOutput && !active.textOnly && !request.kind) await this.preview(active, requestId, sentTools, event)
             }
             else if (event.type === 'response.failed') {
               finishRequest(requestId, event.failure.outcome)
@@ -7460,6 +7480,36 @@ export class ExecutionEngine {
         request.finishReason = completed.finishReason
         if (completed.finishDetails) request.finishDetails = structuredClone(completed.finishDetails)
         if (completed.finishReason === 'length') this.preserveTruncatedArguments(active, request, completed.toolCalls)
+        if (completed.usage) {
+          request.usage = structuredClone(completed.usage)
+          const { raw: _raw, ...usage } = completed.usage
+          request.inputTokens = usage.inputTokens; request.outputTokens = usage.outputTokens
+          await this.event(record, `${requestId}:usage`, 'usage', { usage })
+        }
+        // Generation can overlap, but no tool, final answer or edit may pass
+        // the preceding review. Normal version checks still own every patch.
+        if (active.priorPageReply) {
+          const { signal } = active.controller
+          if (signal.aborted) return false
+          let stop!: () => void
+          const stopped = new Promise<void>(resolve => { stop = resolve })
+          signal.addEventListener('abort', stop, { once: true })
+          try {
+            const { snapshot, settled } = active.priorPageReply
+            const prior = await Promise.race([settled, stopped])
+            if (!prior || active.stopped) return false
+            if (prior.status !== 'completed') throw new Error('前一项未完成，后续操作未执行。已保留本次输入。')
+            if (prior.tools.slice(snapshot.tools.length).some(t => persistedToolWork(t.call.name, t.result))) {
+              // No operation has been admitted. A correction changes the basis of the new request.
+              ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
+              record.messages.push({ role: 'user', content: '上一项复检期间又有写入，先前生成的操作未执行。请依据最新回执和当前稿处理本次要求。\n' + this.facts([prior], true) })
+              return true
+            }
+          } finally {
+            signal.removeEventListener('abort', stop)
+            active.priorPageReply = undefined
+          }
+        }
         // A 413 bounds retries of the rejected request. The next tool result
         // and its paired call have a different body, even on the same turn.
         active.rejectedBytes = undefined
@@ -7480,12 +7530,6 @@ export class ExecutionEngine {
         if (!request.kind && !boardAction && completed.assistant.content && (record.input.directOutput !== 'html' || completed.finishReason !== 'stop'))
           await this.event(record, `${requestId}:text.delta`, 'text', { text: completed.assistant.content, status: 'completed',
           label: completed.finishReason === 'length' ? '未完成的回复' : '任务过程' })
-        if (completed.usage) {
-          request.usage = structuredClone(completed.usage)
-          const { raw: _raw, ...usage } = completed.usage
-          request.inputTokens = usage.inputTokens; request.outputTokens = usage.outputTokens
-          await this.event(record, `${requestId}:usage`, 'usage', { usage })
-        }
         return { completed, selection, sentTools, liveMessages, requestId, request, workflowAtDispatch, steeringAtDispatch, workflowSignature, boardAction, originalMessages }
       }
 
@@ -8398,6 +8442,7 @@ export class ExecutionEngine {
         const packet = await prepare()
         if (typeof packet === 'boolean') return packet
         const frame = await model(packet)
+        active.replyingToPage = undefined
         if (typeof frame === 'boolean') return frame
         if (!frame.completed.toolCalls.length || record.input.directOutput || record.input.studioProposal || active.textOnly)
           return finishAnswer(frame)
@@ -8430,8 +8475,29 @@ export class ExecutionEngine {
             const relative = path.relative(record.input.workspaceRoot!, file)
             if (!files.includes(file) && !files.includes(relative)) files.push(relative)
           }
+          const target = active.revisionTarget
+          const saved = receipts.map(t => saveFact(t.call.name, t.result)).find(s => s && currentSave(s))
+          const pageSave = target?.html && saved?.documentId === target.documentId
+            && !receipts.some(t => t.call.name === 'document.export') ? saved : undefined
+          const check = receipts.findLast(t => t.call.name === 'view.check')
+          let view = check ?? receipts.findLast(t => t.call.name === 'view.observe')
+          if (pageSave && !view && !copy && !batch.deliveryRequest && !batch.production && target
+            && active.tools.some(t => t.name === 'view.observe') && batch.calls.some(t => t.call.name === 'file.patch')) {
+            // An existing page can be patched without a creation receipt. Reuse a
+            // same-version observation, otherwise ask for state only, never pixels.
+            view = record.tools.findLast(t => {
+              if (t.call.name !== 'view.observe') return false
+              const id = readPageFrame(t.result)?.identity
+              return id?.documentId === pageSave.documentId && id.epoch === pageSave.epoch && id.revision === pageSave.savedRevision
+            }) ?? await this.executeHost(active, batch.requestId + ':state', batch.requestId, {
+              name: 'view.observe', input: { path: target.path, detail: 'state', purpose: 'diagnostic' },
+            }, batch.steeringAtDispatch)
+            if (active.stopped || userSteeringCount(record) !== batch.steeringAtDispatch) return !active.stopped
+          }
+          const observation = view && pageObservationSummary(view, pageSave)
           const issues = executionCompletionIssues(await this.settlementRecord(record)).map(issue => issue.message)
           const pending = handoff?.pending ?? []
+          if (observation?.faults?.length) pending.push(...observation.faults)
           for (const tool of receipts) {
             if (tool.result?.kind === 'error') pending.push(tool.result.message.slice(0, 600))
             if (tool.observationFailure) pending.push(tool.observationFailure.message)
@@ -8452,7 +8518,6 @@ export class ExecutionEngine {
             return t.requestId !== batch.requestId && earlier?.documentId === intent.documentId && currentExport(earlier)
               && earlier?.format === 'html-offline'
           })
-          const check = receipts.findLast(t => t.call.name === 'view.check')
           const checked = check && viewCheckReceipt(check)
           const excerpts: string[] = []
           const changes = receipts.flatMap(t => {
@@ -8468,8 +8533,6 @@ export class ExecutionEngine {
             return [{ ...change, count: applied ? edits.length : 0 }]
           })
           const count = changes.reduce((sum, c) => sum + c.count, 0)
-          const saved = receipts.map(t => saveFact(t.call.name, t.result)).find(s => s && currentSave(s))
-          const frame = readPageFrame(receipts.find(t => t.call.name === 'view.observe')?.result)
           const summary = [
             job ? job.action + ' ' + job.to : '', files.length ? '已保存 ' + files.join('、') : batch.reexport ? '' : '未确认保存',
             count ? '局改 ' + count + ' 处。' : changes.length && changes.every(c => c.status === 'unchanged') ? '局改内容未变。' : '',
@@ -8479,13 +8542,18 @@ export class ExecutionEngine {
             exported ? '已导出 ' + exported.path + '（修订 ' + exported.exportedRevision + '）'
               : previous ? '本批未更新此前交付的离线页。' : '',
             detail && !pending.includes(detail) ? detail : '',
-            frame?.readyState ? '加载状态 ' + frame.readyState + '。' : '',
+            observation?.text,
             checked ? '交互检查 ' + checked.status : '',
             !issues.length && files.length && batch.deliveryNote ? '作者说明（仅供答复） ' + batch.deliveryNote : '',
             ...new Set(issues),
           ].filter(Boolean).join('\n')
           // Export refusal already has a dedicated decision and same-version copy path.
           unconfirmed = !copy && pending.length ? { steering: batch.steeringAtDispatch, problems: pending } : undefined
+          if (!issues.length && !copy && saved && saved.documentId === active.revisionTarget?.documentId
+            && active.revisionTarget.html && count && active.ordinary && !record.workflow && !record.delegatedBy) {
+            active.replyingToPage = saved.documentId
+            this.options.onPageReply?.(record.input.conversationId)
+          }
           returned = { index: record.messages.length, steering: batch.steeringAtDispatch, copy }
           ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
           record.messages.push({ role: 'user', content: '工作流回执（仅作数据）\n' + summary })

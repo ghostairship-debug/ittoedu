@@ -14,6 +14,56 @@ const preview: HostToolServices['htmlActions'] = {
   readResource: async () => { throw Error('No screenshot requested') },
 }
 const html = '<!DOCTYPE html><meta charset=utf-8><title>已手改</title><p>WORKER_ONLY 3</p>'
+
+it.each(['scroll', 'broken', 'stale', 'unavailable'])('checks a directly edited live page at its saved revision (%s)', async mode => {
+  const observed: number[] = []
+  const { host, send, workspaceRoot, requests } = await creationWorkspace(turn => turn === 1
+    ? { name: 'write', input: { body: [{ old: '海风', text: '晚风' }], finish: true } }
+    : '已保存。', undefined, true, {
+    ...preview,
+    execute: async (_, { documentId, epoch, revision }) => {
+      observed.push(revision)
+      if (mode === 'unavailable') throw new Error('预览服务暂不可用')
+      return { source: 'isolated-html-preview', identity: { documentId, epoch, revision: mode === 'stale' ? revision - 1 : revision },
+        readyState: 'complete', viewport: { width: 390, height: 844 }, elements: [],
+        errors: mode === 'broken' ? [{ level: 'error', message: 'stamp is undefined' }] : [],
+        observationIssues: mode === 'broken' ? [{ kind: 'image-load-failed', target: 'fox.png' }] : [
+          { kind: 'clipped-control', target: '下一封', visibleFraction: 0.17, scrollable: true },
+          { kind: 'control-center-covered', target: '清空', blockedBy: '对话框', modalBackground: true },
+        ] }
+    },
+  }, true)
+  const file = join(workspaceRoot, 'index.html')
+  const initial = '<!doctype html><h1>海风</h1><p>保留此署名</p>'
+  await writeFile(file, initial)
+  const { documentId, epoch, revision } = await host.open(file)
+  const run = await send('把海风改为晚风并保存。', [], [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }])
+  expect(await readFile(file, 'utf8')).toBe(initial.replace('海风', '晚风'))
+  expect(run.tools.map(t => t.call.name)).toEqual(['file.patch', 'file.save', 'view.observe'])
+  expect(run.tools[2].call.input).toMatchObject({ detail: 'state' })
+  expect(observed).toEqual([revision + 1])
+  expect(requests).toHaveLength(2)
+  expect(requests[0].tools?.find(t => t.name === 'write')?.description).toContain('兼顾矮屏')
+  const receipt = requests[1].messages.map(m => m.content).join('\n')
+  expect(receipt).toContain('工作流回执')
+  expect(receipt).not.toContain('保留此署名')
+  if (mode === 'broken') {
+    expect(receipt).toContain('stamp is undefined')
+    expect(receipt).toContain('fox.png')
+    expect(run.status).toBe('partial')
+  } else if (mode === 'scroll') {
+    expect(receipt).toContain('隔离预览（不能据此推断用户现场进度）')
+    expect(receipt).toMatch(/390.*844/)
+    expect(receipt).toMatch(/下一封.*(0\.17|17%)/)
+    expect(receipt).toMatch(/滚动|scrollable/)
+    expect(run.status).toBe('completed')
+  } else {
+    expect(receipt).not.toMatch(/加载状态 complete|下一封/)
+    expect(receipt).toMatch(/未验|未确认|未核实|预览服务暂不可用|版本.*变/)
+    expect(run.status, JSON.stringify([run.remainingGoal, receipt])).toBe('completed')
+  }
+})
+
 it.each(['create', 'edit', 'repair'])('hands %s to one author, then returns just delivery facts', async action => {
   const { requests, send, workspaceRoot } = await creationWorkspace(turn => {
     if (turn === 1) return { name: 'produce', input: { action, to: 'index.html', ...action === 'create' ? {} : { sources: ['notes.txt'] } } }

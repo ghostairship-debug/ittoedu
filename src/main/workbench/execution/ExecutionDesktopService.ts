@@ -31,7 +31,7 @@ import { AttachmentError, AttachmentService, type AttachmentLiveConversation } f
 import { ExecutionSettingsError, type ExecutionSettingsStore } from '../providers/ExecutionSettingsStore'
 import type { DocumentHostService } from '../DocumentHostService'
 import { ConversationStore, ConversationStoreError } from '../conversations/ConversationStore'
-import { ExecutionEngine, trustedRunDocumentIds } from './ExecutionEngine'
+import { ExecutionEngine, type PageReply, trustedRunDocumentIds } from './ExecutionEngine'
 import { VisualAnalysisService } from './VisualAnalysisService'
 import { ExecutionRunStore } from './ExecutionRunStore'
 import { captureMainTiming, ExecutionEventStore, type ExecutionTimingMark, type ExecutionTimingStage } from './ExecutionEventStore'
@@ -251,6 +251,10 @@ export class ExecutionDesktopService {
       authorizeBrowserActionFromTask: async input => (await import('../workbenchToolServices.js')).authorizeWorkbenchBrowserActionFromTask(input),
       browserApprovalContext: async runId => (await import('../workbenchToolServices.js')).workbenchBrowserApprovalContext(runId),
       observeBodyStreaming: (selection, observation) => options.settings.recordBodyStreaming(selection, observation),
+      onPageReply: conversationId => {
+        if (this.submissions.hasPendingInput(conversationId))
+          void this.serial(conversationId, () => this.startNext(conversationId)).catch(() => undefined)
+      },
       onRunSettled: (conversationId, runId, taskId) => {
         // Enqueue synchronously before a view can read the conversation. Never
         // block Engine.stop on the serial owner that requested the stop.
@@ -500,9 +504,9 @@ export class ExecutionDesktopService {
           await this.serial(input.conversationId, async () => {
             if (this.submissions.hasPendingInput(input.conversationId)) await this.submissions.pause(input.conversationId)
           })
-          const current = await this.required(input.workspaceId, input.conversationId), active = await this.activeRun(current)
-          if (active) {
-            const stopped = await this.engine.stop(active.runId)
+          const current = await this.required(input.workspaceId, input.conversationId)
+          for (const id of this.engine.pendingTurnIds(current.conversationId).reverse()) {
+            const stopped = await this.engine.stop(id)
             if (!stopped || ['queued', 'running', 'stopping'].includes(stopped.status)) throw refused('内置任务尚未停止，Agent 尚未切换')
           }
           await this.options.documents.settleSaveObservations(); await this.engine.settleDocumentBindings()
@@ -1061,13 +1065,13 @@ export class ExecutionDesktopService {
     await this.conversations.updateConversation({ workspaceId: record.workspaceId, conversationId: record.conversationId, expectedRevision: current.revision,
       patch: { inputDraft: record.text, inputAttachments: record.attachments, frozenContextRefs: this.refs(record.documents) } })
   }
-  private async startSubmission(record: StoredExecutionSubmission, continuation = record.continuation): Promise<StoredExecutionSubmission> {
+  private async startSubmission(record: StoredExecutionSubmission, continuation = record.continuation, pageReply?: PageReply): Promise<StoredExecutionSubmission> {
     if (!await this.builtinAgentSelected(record.conversationId)) throw refused('当前已选择原生 Agent；内置排队消息保留，切回后可继续')
     if (this.closing) throw refused('应用正在关闭；排队输入已保留，未启动新任务')
     record = await this.submissions.update(record.submissionId, { state: 'starting', continuation, updatedAt: Date.now(), failure: undefined })
     try {
       await this.recordElementBaseline(record)
-      const run = await this.engine.start({ ...record.start, permission: recordedPermissionMode(record.start.permission) }, continuation, prepared => this.bindRun(record, prepared).then(() => undefined))
+      const run = await this.engine.start({ ...record.start, permission: recordedPermissionMode(record.start.permission) }, continuation, prepared => this.bindRun(record, prepared).then(() => undefined), { pageReply })
       return (await this.submissions.read(record.submissionId)) ?? { ...record, state: 'accepted', runId: run.runId }
     } catch (error) {
       const checkpoint = (await this.runs.list()).find(run => run.input.taskId === record.submissionId)
@@ -1109,7 +1113,14 @@ export class ExecutionDesktopService {
       for (const record of records.filter(item => item.state === 'queued')) await this.retireOrphanedSubmission(record)
       return
     }
-    if (await this.activeRun(current)) return
+    const active = await this.activeRun(current)
+    if (active) {
+      const next = records.find(record => record.state === 'queued')
+      if (!next || next.continuation?.sameTask || next.continuation?.runId !== active.runId) return
+      const reply = this.engine.pageReply(active.runId, next.start)
+      if (reply) await this.startSubmission(next, next.continuation, reply)
+      return
+    }
     if (!explicit) {
       const latestRunId = current.runIndex.builtinRunIds.at(-1)
       const latest = latestRunId ? await this.engine.read(latestRunId) : null
@@ -1335,7 +1346,10 @@ export class ExecutionDesktopService {
       record = await this.startSubmission(record, record.continuation)
       return this.submissionResult(record)
     }
-    if (queuedBehindRun) return this.submissionResult(record)
+    if (queuedBehindRun) {
+      await this.startNext(record.conversationId)
+      return this.submissionResult((await this.submissions.read(record.submissionId))!)
+    }
     if (record.mode === 'adjust' && await this.activeRun(await this.required(input.workspaceId, input.conversationId))) {
       // The conversation serial owner admitted a new live run during preparation.
       // Keep this input for an explicit next task; never stop that run to pretend steering.
@@ -1387,8 +1401,12 @@ export class ExecutionDesktopService {
     for (const workspace of await this.conversations.listWorkspaces()) {
       const current = await this.conversations.readConversation({ workspaceId: workspace.workspaceId, conversationId: run.input.conversationId })
       if (!current || current.messages.some(message => message.role === 'assistant' && message.runId === runId)) continue
+      const messages = [...current.messages]
+      const owner = messages.findLastIndex(m => m.runId === runId)
+      messages.splice(owner < 0 ? messages.length : owner + 1, 0,
+        { messageId: randomUUID(), role: 'assistant', text: reply, createdAt: Date.now(), attachmentIds: [], runId })
       await this.conversations.updateConversation({ workspaceId: workspace.workspaceId, conversationId: current.conversationId, expectedRevision: current.revision,
-        patch: { messages: [...current.messages, { messageId: randomUUID(), role: 'assistant', text: reply, createdAt: Date.now(), attachmentIds: [], runId }] } })
+        patch: { messages } })
     }
   }
   private async ownedConversationAttachments(current: ConversationRecord): Promise<string[]> {
@@ -1721,6 +1739,7 @@ export class ExecutionDesktopService {
           if (record.state !== 'queued') return this.submissionResult(record)
           const current = await this.required(input.workspaceId, input.conversationId), active = await this.activeRun(current)
           const stopped = active ? await this.engine.stop(active.runId) : undefined
+          for (const id of this.engine.pendingTurnIds(current.conversationId).reverse()) await this.engine.stop(id)
           if (active && (!stopped || ['queued', 'running', 'stopping'].includes(stopped.status))) throw refused('当前任务尚未停止，排队消息仍保留')
           // The accepted payload and identity are reused. The user's newer composer draft is not touched.
           const started = await this.startQueued(record, current, stopped ?? undefined)

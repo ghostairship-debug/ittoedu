@@ -5,7 +5,7 @@ import { explorationTool } from './authorExploration'
 import { authorRead } from './authorRead'
 import { authorWrite } from './authorWrite'
 import { authorRun } from './authorRun'
-import { productionGuide, productionTool } from './productionWorkflow'
+import { pageEditLayout, productionGuide, productionTool } from './productionWorkflow'
 import { DELIVERY_GUIDANCE } from './ordinaryContext'
 import { planStartTool } from '../../../core/tools/WorkflowTools'
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
@@ -281,7 +281,7 @@ export async function prepareOrdinaryEntry(context: Entry) {
     const extensions = namedExtensions(tools)
     extensions.description += '需要特定实操用 run，开放探索用 agent.explore。'
     entryMenu = [productionTool, authorRead(tools), write && { ...write, description:
-      (target?.html ? '修改当前网页省略 to。' : '') + '局改 body 给 [{old,text}]，可多处。新文件给相对路径 to 和原文 body。交齐给 finish:true，另有说明随稿给 note，需继续操作则不结束。' },
+      (target?.html ? '修改当前网页省略 to。' + pageEditLayout : '') + '局改 body 给 [{old,text}]，可多处。新文件给相对路径 to 和原文 body。交齐给 finish:true，另有说明随稿给 note，需继续操作则不结束。' },
       ...method ? [method] : [], extensions]
       .filter((t): t is ModelToolDefinition => !!t)
     if (guidance?.role === 'system' && typeof guidance.content === 'string')

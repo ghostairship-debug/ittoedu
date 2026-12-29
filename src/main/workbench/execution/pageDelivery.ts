@@ -142,6 +142,41 @@ export function usablePreview(result: ToolResult | undefined, draft: EffectivePa
     && frameStatus(draft, frame) === 'verified'
 }
 
+/** A passive frame reports geometry, not the result of an interaction. */
+export function pageObservationSummary(view: ExecutionToolRecord, saved?: ReturnType<typeof saveFact>) {
+  const frame = read(view.result)
+  const id = frame?.identity
+  if (!frame || !id) return { text: '未取得页面状态。' + (view.result?.kind === 'error' ? view.result.message.slice(0, 180) : '') }
+  if (saved && (id.documentId !== saved.documentId || id.epoch !== saved.epoch || id.revision !== saved.savedRevision))
+    return { text: '观察与本次保存版本不一致，未核实本版页面。' }
+  const size = frame.viewport ?? frame.observationScope?.viewport ?? frame.coverage?.viewport
+  const issues = previewIssueFacts(frame)
+  const faults = new Set(frame.errors?.filter(e => e.level !== 'warning').map(e => '运行错误：' + e.message))
+  const notes = new Set<string>()
+  for (const src of failedImages(frame)) faults.add('图片加载失败：' + src.slice(0, 140))
+  for (const issue of [...issues.observationIssues ?? [], ...issues.quickFacts?.issues ?? []]) {
+    switch (issue.kind) {
+      case 'image-load-failed': break
+      case 'runtime-error': faults.add('运行错误：' + issue.message); break
+      case 'control-center-covered':
+      case 'control-center-hit-other':
+        if (!issue.modalBackground) notes.add(blockingIssue(issue)!)
+        break
+      case 'clipped-control':
+        notes.add(issue.target + ' 可见 ' + Math.round(issue.visibleFraction * 100) + '%' + (issue.scrollable ? '（可滚动）' : ''))
+        break
+      case 'clipped-text': notes.add(issue.target + ' 文字裁切'); break
+      case 'component-runtime': notes.add(issue.target + ' ' + issue.status + ' ' + (issue.message ?? '')); break
+      case 'font-fallback': notes.add(issue.target + ' 使用后备字体'); break
+    }
+  }
+  const source = frame.source === 'isolated-html-preview' ? '隔离预览（不能据此推断用户现场进度）'
+    : frame.source === 'live-html-preview' ? '编辑器预览' : undefined
+  const text = [source, size && '视口 ' + size.width + '×' + size.height, frame.readyState && '加载状态 ' + frame.readyState + '。',
+    notes.size && '当前画面（仅供定位） ' + [...notes].join('、')].filter(Boolean).join(' ')
+  return { text, faults: [...faults] }
+}
+
 function blockingIssue(issue: PreviewObservationIssue) {
   switch (issue.kind) {
     case 'control-center-covered': return issue.target + ' 中心被 ' + issue.blockedBy + ' 遮挡'

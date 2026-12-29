@@ -37,12 +37,12 @@ import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 
 type RequestBody = { messages: ModelChatMessage[]; tools?: { function: { name: string } }[] }
 type ToolReply = { name: 'produce' | 'write' | 'read' | 'run' | 'agent.explore' | 'tools.load' | 'html.create' | 'text.replace' | 'file.read' | 'file.write' | 'file.list' | 'file.grep' | 'file.patch' | 'file.save' | 'office.inspect' | 'view.check'; input: object; reply?: string }
-function respond(reply: string | ToolReply | ToolReply[] | Response) {
+function respond(reply: string | ToolReply | ToolReply[] | Response, usage?: { prompt_tokens: number; completion_tokens: number }) {
   if (reply instanceof Response) return reply
   const content = typeof reply === 'string' ? { content: reply } : { ...('reply' in reply && { content: reply.reply }),
     tool_calls: (Array.isArray(reply) ? reply : [reply]).map(({ name, input }, index) => ({ index, id: index ? 'call-' + index : 'read', type: 'function',
       function: { name: modelToolWireName(name), arguments: JSON.stringify(input) } })) }
-  const chunk = { id: randomUUID(), model: 'fixture', choices: [{ index: 0, delta: { role: 'assistant', ...content },
+  const chunk = { id: randomUUID(), model: 'fixture', usage, choices: [{ index: 0, delta: { role: 'assistant', ...content },
     finish_reason: typeof reply === 'string' ? 'stop' : 'tool_calls' }] }
   return new Response('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } })
 }
@@ -65,9 +65,9 @@ async function fixture(replies: Parameters<typeof respond>[0][], tools: 'support
     delegation: new DelegationJobService({ directory: join(root, 'jobs'), copyRootBase: join(root, 'copies') }),
     authorizeWorkspaceRoot: async resolvedPath => ({ resolvedPath }),
     fetch: async (_, init) => {
-      requests.push(JSON.parse(String(init?.body)))
-      await beforeReply?.(requests.length)
-      return respond(replies[requests.length - 1] ?? '意外的额外请求')
+      const turn = requests.push(JSON.parse(String(init?.body)))
+      await beforeReply?.(turn)
+      return respond(replies[turn - 1] ?? '意外的额外请求')
     } })
   onTestFinished(async () => {
     await service.shutdown()
@@ -75,17 +75,20 @@ async function fixture(replies: Parameters<typeof respond>[0][], tools: 'support
   })
   const { workspace } = await service.operate({ type: 'workspace', root: null }) as ExecutionWorkspace
   const { workspaceId, conversationId } = await service.operate({ type: 'create-conversation', workspaceId: workspace.workspaceId }) as ConversationRecord
-  const send = async (text: string, extra: Partial<ExecutionSendInput> = {}, status: 'completed' | 'partial' | 'failed' = 'completed') => {
+  const submit = async (text: string, extra: Partial<ExecutionSendInput>) => {
     const current = await service.operate({ type: 'conversation', workspaceId, conversationId }) as ConversationRecord
     const result = await service.operate({ type: 'send', workspaceId, conversationId, submissionId: randomUUID(), text,
       expectedRevision: current.revision, mode: 'queue', permission: 'workspace', documents: [], attachments: [],
       fileContext: { references: [], openFiles: [] }, ...extra }) as ExecutionSendResult
     expect(result.run?.runId, result.submission.failure?.message).toBeTruthy()
-    const run = await service.engine.wait(result.run!.runId)
+    return result.run!.runId
+  }
+  const send = async (text: string, extra: Partial<ExecutionSendInput> = {}, status: 'completed' | 'partial' | 'failed' = 'completed') => {
+    const run = await service.engine.wait(await submit(text, extra))
     expect(run.status, run.failure?.message ?? JSON.stringify([run.remainingGoal, run.tools.map(t => [t.call.name,t.result?.kind === 'error' ? t.result : t.result?.kind])])).toBe(status)
     return run
   }
-  return { requests, service, workspace, send, documents, settings, conversationId }
+  return { requests, service, workspace, send, submit, documents, settings, conversationId }
 }
 
 function configureTextMaterials(documents: DocumentHostService, service: ExecutionDesktopService) {
@@ -3191,6 +3194,69 @@ it.each(['ordinary', 'direct', 'reply', 'repair', 'write', 'retry-write', 'revie
   expect(documents.registry.get(documentId).read().dirty).toBe(false)
   expect(await readFile(note, 'utf8')).toBe('固定材料 计数')
   expect(documents.registry.get(pin.documentId).read().revision).toBe(pin.revision)
+})
+
+it.each(['save', 'stop', 'conflict'])('generates a queued page edit during review without writing ahead of it (%s)', async mode => {
+  const stop = mode === 'stop', conflict = mode === 'conflict'
+  let release!: () => void
+  const reviewing = new Promise<void>(resolve => { release = resolve })
+  const edit = (old: string, text: string) => ({ name: 'write' as const, input: { body: [{ old, text }], finish: true } })
+  const { submit, workspace, documents, requests, service, conversationId } = await fixture([
+    edit('海风', '晚风'), conflict ? edit('color:blue', 'color:green') : '标题已保存。',
+    respond(edit('color:blue', 'color:red'), { prompt_tokens: 200, completion_tokens: 30 }),
+    ...conflict ? ['已补上绿色。', '底稿颜色已变，未按旧稿执行。'] : ['颜色已保存。'],
+  ], 'supported', async turn => { if (turn === 2) await reviewing })
+  const path = join(workspace.rootPath, 'card.html')
+  const initial = '<!doctype html><h1 style="color:blue">海风</h1><p>手改署名</p>'
+  await writeFile(path, initial)
+  const { documentId, epoch } = await documents.open(path)
+  previewPage(documents, 'ok', workspace.rootPath)
+  const send = (text: string) => submit(text, {
+    documents: [{ documentId, epoch, revision: documents.registry.get(documentId).read().revision, writable: [{ kind: 'document' }] }],
+    fileContext: { references: [], openFiles: [{ path, documentId, active: true, format: 'html' }] },
+  })
+  const title = conflict ? '标题改为绿色的晚风，保存。' : '标题改为晚风，保存。'
+  const first = await send(title)
+  const updated = initial.replace('海风', '晚风')
+  let next: string
+  try {
+    await vi.waitFor(() => expect(requests).toHaveLength(2))
+    expect(JSON.stringify(requests[1].messages)).toContain('工作流回执')
+    expect(await readFile(path, 'utf8')).toBe(updated)
+    next = await send(conflict ? '标题若仍是蓝色，改成红色。' : '把标题改成红色，保存。')
+    await vi.waitFor(async () => expect((await service.engine.read(next))?.requests[0]?.timing?.completedAt).toBeDefined())
+    expect(toolsIn(requests[2])).toContain(modelToolWireName('write'))
+    expect(JSON.stringify(requests[2].messages)).toContain('晚风')
+    expect((await service.engine.read(first))?.status).toBe('running')
+    expect(await readFile(path, 'utf8')).toBe(updated)
+    expect(documents.registry.get(documentId).read().model).toMatchObject({ source: updated })
+    if (stop) {
+      const stopped = service.operate({ type: 'stop', runId: next })
+      await vi.waitFor(async () => expect((await service.engine.read(next))?.status).toBe('stopped'))
+      await stopped
+    }
+  } finally { release() }
+  const [a, b] = await Promise.all([service.engine.wait(first), service.engine.wait(next)])
+  expect(a.status).toBe('completed')
+  expect(b.continuedFrom).toBe(first)
+  expect(b.taskContinuedFrom).toBeUndefined()
+  expect(b.requests[0]).toMatchObject({ state: 'completed', inputTokens: 200, outputTokens: 30 })
+  if (conflict) {
+    expect(await readFile(path, 'utf8')).toBe(updated.replace('color:blue', 'color:green'))
+    expect(documents.registry.get(documentId).read().dirty).toBe(false)
+    expect(b.tools).toHaveLength(0)
+    expect(JSON.stringify(requests[4].messages)).toContain('先前生成的操作未执行')
+    expect(executionFinalReply(b)).toBe('底稿颜色已变，未按旧稿执行。')
+    return
+  }
+  expect(b.status).toBe(stop ? 'stopped' : 'completed')
+  expect(requests).toHaveLength(stop ? 3 : 4)
+  if (!stop) expect(JSON.stringify(requests[3].messages)).toContain('工作流回执')
+  expect(await readFile(path, 'utf8')).toBe(stop ? updated : updated.replace('color:blue', 'color:red'))
+  const history = await service.operate({ type: 'conversation', workspaceId: workspace.workspaceId, conversationId }) as ConversationRecord
+  expect(history.messages.map(m => [m.runId, m.text])).toEqual([
+    [first, title], [first, '标题已保存。'], [next, '把标题改成红色，保存。'], ...stop ? [] : [[next, '颜色已保存。']],
+  ])
 })
 
 it('keeps the nested page path and selection when omitting redundant write handles', async () => {
