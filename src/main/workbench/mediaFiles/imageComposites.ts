@@ -1,3 +1,4 @@
+import { imageDerivativeTraits } from '../../../shared/imageDerivative'
 import { getImageDecoder } from '../imageDecoder'
 import type { MediaFileOperation } from '../../../shared/workbench/mediaFiles'
 
@@ -15,8 +16,10 @@ export async function placeImage(op: Placement, box: { width: number; height: nu
   const sharp = getImageDecoder()
   const image = sharp(op.bytes, { limitInputPixels: 40_000_000 })
   const info = await image.metadata()
+  const mime = info.format === 'png' ? 'image/png' : info.format === 'webp' ? 'image/webp' : 'application/octet-stream'
   if (!['png', 'jpeg', 'webp'].includes(info.format ?? '') && !(info.format === 'heif' && info.compression === 'av1')
-    || (info.pages ?? 1) !== 1) throw new Error('叠加图片需为单帧 PNG、JPEG、WebP 或 AVIF。')
+    || (info.pages ?? 1) !== 1
+    || (info.format === 'png' || info.format === 'webp') && imageDerivativeTraits(op.bytes, mime).animated) throw new Error('叠加图片需为单帧 PNG、JPEG、WebP 或 AVIF。')
   const rendered = image.autoOrient().resize(width, height, { fit: op.fit, background: '#00000000' }).ensureAlpha()
   if (op.opacity < 1) rendered.composite([{ input: { create: { width, height, channels: 4,
     background: { r: 0, g: 0, b: 0, alpha: op.opacity } } }, blend: 'dest-in' }])
@@ -54,5 +57,7 @@ export async function mosaicPatch(working: Buffer, width: number, height: number
   const mask = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">${shape}</svg>`)
   const input = await sharp(mini).resize(w, h, { fit: 'fill', kernel: 'nearest' }).ensureAlpha()
     .composite([{ input: mask, blend: 'dest-in' }]).png().toBuffer()
-  return { input, left, top }
+  // Cut out the masked area before placing the mosaic so semi-transparent
+  // pixels replace the original alpha instead of compounding with source-over.
+  return [{ input: mask, left, top, blend: 'dest-out' as const }, { input, left, top, blend: 'over' as const }]
 }

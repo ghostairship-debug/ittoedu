@@ -1,10 +1,70 @@
-import { PDFDocument, PDFHexString, degrees, type PDFPage } from 'pdf-lib'
+import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRef, degrees, type PDFPage } from 'pdf-lib'
 import type { MediaFileContent, MediaFileOperation, MediaPoint } from '../../../shared/workbench/mediaFiles'
 
 function rotation(page: PDFPage): number { return (page.getRotation().angle % 360 + 360) % 360 }
+export function visiblePdfBox(page: PDFPage): { x: number; y: number; width: number; height: number } {
+  const media = page.getMediaBox()
+  const crop = page.getCropBox()
+  const left = Math.max(media.x, crop.x)
+  const bottom = Math.max(media.y, crop.y)
+  const right = Math.min(media.x + media.width, crop.x + crop.width)
+  const top = Math.min(media.y + media.height, crop.y + crop.height)
+  return right > left && top > bottom
+    ? { x: left, y: bottom, width: right - left, height: top - bottom }
+    : media
+}
+export function movePdfPageInPlace(document: PDFDocument, from: number, to: number, page: PDFPage = document.getPage(from)): void {
+  if (from === to) return
+  // Materialize inherited page-tree attributes before reparenting so moving out
+  // of a nested /Pages node preserves Resources, boxes, and rotation.
+  for (const key of ['Resources', 'MediaBox', 'CropBox', 'Rotate'] as const) {
+    const name = PDFName.of(key)
+    if (!page.node.has(name)) {
+      const inherited = page.node.getInheritableAttribute(name)
+      if (inherited) page.node.set(name, inherited instanceof PDFRef ? inherited : inherited.clone(document.context))
+    }
+  }
+  document.removePage(from)
+  document.insertPage(to, page)
+}
+function removePageWidgets(document: PDFDocument, page: PDFPage): void {
+  const annots = page.node.Annots()
+  const pageWidgets = new Set<string>()
+  if (annots) {
+    for (let i = 0; i < annots.size(); i++) {
+      const ref = annots.get(i)
+      if (ref instanceof PDFRef) {
+        const dict = document.context.lookupMaybe(ref, PDFDict)
+        if (dict?.get(PDFName.of('Subtype'))?.toString() === '/Widget') pageWidgets.add(ref.toString())
+      }
+    }
+  }
+  const acroForm = document.catalog.lookupMaybe(PDFName.of('AcroForm'), PDFDict)
+  const fields = acroForm?.lookupMaybe(PDFName.of('Fields'), PDFArray)
+  if (!fields) return
+  const pageRef = page.ref?.toString()
+  const prune = (array: PDFArray): void => {
+    for (let i = array.size() - 1; i >= 0; i--) {
+      const entry = array.get(i)
+      if (!(entry instanceof PDFRef)) continue
+      const field = document.context.lookupMaybe(entry, PDFDict)
+      if (!field) continue
+      const parentPage = field.get(PDFName.of('P'))
+      const isPageWidget = pageWidgets.has(entry.toString()) || (parentPage instanceof PDFRef && !!pageRef && parentPage.toString() === pageRef)
+      const kids = field.lookupMaybe(PDFName.of('Kids'), PDFArray)
+      if (kids) {
+        prune(kids)
+        if (kids.size() === 0) array.remove(i)
+      } else if (isPageWidget) {
+        array.remove(i)
+      }
+    }
+  }
+  prune(fields)
+}
 function describe(pages: readonly PDFPage[], bytes: Uint8Array): Extract<MediaFileContent, { kind: 'pdf' }> {
   return { kind: 'pdf', mimeType: 'application/pdf', bytes, editable: true, pages: pages.map(page => {
-    const box = page.getCropBox(), angle = rotation(page)
+    const box = visiblePdfBox(page), angle = rotation(page)
     return { width: angle % 180 ? box.height : box.width, height: angle % 180 ? box.width : box.height, rotation: angle }
   }) }
 }
@@ -14,7 +74,7 @@ export async function inspectPdfFile(bytes: Uint8Array): Promise<MediaFileConten
 }
 /** Convert a visible, top-left point to PDF coordinates, including crop and page rotation. */
 export function pdfPagePoint(page: PDFPage, point: MediaPoint): [number, number] {
-  const box = page.getCropBox(), angle = rotation(page), { x, y } = point
+  const box = visiblePdfBox(page), angle = rotation(page), { x, y } = point
   if (angle === 90) return [box.x + y * box.width, box.y + x * box.height]
   if (angle === 180) return [box.x + (1 - x) * box.width, box.y + y * box.height]
   if (angle === 270) return [box.x + (1 - y) * box.width, box.y + (1 - x) * box.height]
@@ -27,7 +87,7 @@ function pageAt(pages: readonly PDFPage[], index: number): PDFPage {
 }
 function annotate(document: PDFDocument, page: PDFPage, operation: Extract<MediaFileOperation, { type: 'pdf.highlight' | 'pdf.highlight-region' | 'pdf.ink' }>) {
   const color = [1, 3, 5].map(index => parseInt(operation.color.slice(index, index + 2), 16) / 255)
-  const box = page.getCropBox()
+  const box = visiblePdfBox(page)
   const strokeWidth = operation.type === 'pdf.ink' ? operation.strokeWidth * Math.min(box.width, box.height) : 0
   const coordinates: number[] = []
   let left = Infinity, bottom = Infinity, right = -Infinity, top = -Infinity
@@ -68,14 +128,14 @@ export async function editPdfFile(bytes: Uint8Array, operations: readonly MediaF
       const page = pageAt(pages, operation.from)
       pageAt(pages, operation.to)
       if (operation.from !== operation.to) {
-        document.removePage(operation.from)
-        document.insertPage(operation.to, page)
+        movePdfPageInPlace(document, operation.from, operation.to, page)
         pages.splice(operation.from, 1)
         pages.splice(operation.to, 0, page)
       }
     } else if (operation.type === 'pdf.delete-page') {
-      pageAt(pages, operation.page)
+      const page = pageAt(pages, operation.page)
       if (pages.length <= 1) throw new Error('PDF 至少需要保留一页')
+      removePageWidgets(document, page)
       document.removePage(operation.page)
       pages.splice(operation.page, 1)
     } else if (operation.type === 'pdf.rotate-page') {

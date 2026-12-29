@@ -88,10 +88,12 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
           column += col.span
         }
       }
+      const explicitCollapsed = new Set(collapsed)
       const source = [...table.rows], visibleBefore = [0]
       for (const row of source) visibleBefore.push(visibleBefore.at(-1)! + (row.getClientRects().length && !hidden(row) ? 1 : 0))
       const rows: (OfficeCell & { column: number; shown: boolean })[][] = []
       const occupiedUntil: number[] = []
+      const visibleOccupiedUntil: number[] = []
       const hiddenCells = new Set<number>(), shownCells = new Set<number>()
       let groupEnd = 0
       for (const [index, row] of source.entries()) {
@@ -100,29 +102,40 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
         if (index === groupEnd) {
           while (groupEnd < source.length && source[groupEnd].parentElement === row.parentElement) groupEnd++
         }
-        if (visibleBefore[index] === visibleBefore[index + 1]) continue
+        const rowVisible = visibleBefore[index] !== visibleBefore[index + 1]
         const cells: (OfficeCell & { column: number; shown: boolean })[] = []
         column = 0
         for (const cell of row.cells) {
-          while (occupiedUntil[column] > index) column++
+          while (occupiedUntil[column] > index) {
+            if (rowVisible && (visibleOccupiedUntil[column] ?? 0) <= index) {
+              const occupiedEnd = occupiedUntil[column]
+              cells.push({ column, columnSpan: 1, rowSpan: visibleBefore[occupiedEnd] - visibleBefore[index], text: '', shown: false })
+              visibleOccupiedUntil[column] = occupiedEnd
+            }
+            column++
+          }
           const end = cell.rowSpan ? Math.min(groupEnd, index + cell.rowSpan) : groupEnd
           const layout = cell.getClientRects().length > 0
-          const shown = layout && !hidden(cell)
+          const shown = rowVisible && layout && !hidden(cell)
           let span = 0
           while (span < cell.colSpan && (occupiedUntil[column + span] ?? 0) <= index) {
             occupiedUntil[column + span] = end
+            if (rowVisible) visibleOccupiedUntil[column + span] = end
             span++
           }
           // visibility:hidden and opacity:0 still occupy browser layout slots;
           // only display:none (no client rects) can collapse a column.
-          if (!layout) {
-            for (let i = 0; i < span; i++) hiddenCells.add(column + i)
-          } else if (!shown || span === 1) {
-            for (let i = 0; i < span; i++) shownCells.add(column + i)
+          if (rowVisible) {
+            if (!layout) {
+              for (let i = 0; i < span; i++) hiddenCells.add(column + i)
+            } else if (!shown || span === 1) {
+              for (let i = 0; i < span; i++) shownCells.add(column + i)
+            }
+            cells.push({ column, columnSpan: span, rowSpan: visibleBefore[end] - visibleBefore[index], text: shown ? cell.innerText : '', shown })
           }
-          cells.push({ column, columnSpan: span, rowSpan: visibleBefore[end] - visibleBefore[index], text: shown ? cell.innerText : '', shown })
           column += span
         }
+        if (!rowVisible) continue
         // A short row can end before a later vertical merge. Word needs the
         // empty slots preceding that continuation to keep it in its column.
         const last = occupiedUntil.findLastIndex(end => end > index)
@@ -133,13 +146,18 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
       }
       // A hidden cell opposite a visible one leaves a blank slot. A whole
       // hidden column also shortens any group heading that spans across it,
-      // without ever erasing a visible merged cell whose entire span was hidden.
+      // without ever erasing a visible merged cell whose entire span was hidden
+      // implicitly (explicit <colgroup>/<col> collapse stays honored).
       for (const i of hiddenCells) if (!shownCells.has(i)) collapsed.add(i)
       for (const row of rows) for (const cell of row) {
         if (!cell.shown || !cell.columnSpan) continue
         let visible = false
         for (let i = 0; i < cell.columnSpan; i++) if (!collapsed.has(cell.column + i)) { visible = true; break }
-        if (!visible) collapsed.delete(cell.column)
+        if (!visible) {
+          for (let i = 0; i < cell.columnSpan; i++) {
+            if (!explicitCollapsed.has(cell.column + i)) { collapsed.delete(cell.column + i); break }
+          }
+        }
       }
       const result = rows.map(row => row.flatMap(({ column, columnSpan, rowSpan, text }) => {
         let width = 0

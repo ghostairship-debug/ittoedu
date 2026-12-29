@@ -9,7 +9,20 @@ export interface MediaFileOwner {
   read(binding: FileArtifactBinding, signal?: AbortSignal): Promise<Uint8Array>
   replace(binding: FileArtifactBinding, bytes: Uint8Array, signal?: AbortSignal): Promise<FileArtifactBinding>
 }
-function isPdf(bytes: Uint8Array): boolean { return Buffer.from(bytes.subarray(0, 1024)).includes(Buffer.from('%PDF-')) }
+function isRecognizedImage(bytes: Uint8Array): boolean {
+  const head = Buffer.from(bytes.buffer, bytes.byteOffset, Math.min(bytes.byteLength, 12))
+  if (head.length >= 3 && head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return true
+  if (head.length >= 8 && head.toString('hex', 0, 8) === '89504e470d0a1a0a') return true
+  if (head.length >= 6 && ['GIF87a', 'GIF89a'].includes(head.toString('ascii', 0, 6))) return true
+  if (head.length >= 12 && head.toString('ascii', 0, 4) === 'RIFF' && head.toString('ascii', 8, 12) === 'WEBP') return true
+  if (head.length >= 8 && head.toString('ascii', 4, 8) === 'ftyp') return true
+  if (head.length >= 2 && head.toString('ascii', 0, 2) === 'BM') return true
+  if (head.length >= 4 && ['49492a00', '4d4d002a'].includes(head.toString('hex', 0, 4))) return true
+  return false
+}
+function isPdf(bytes: Uint8Array): boolean {
+  return !isRecognizedImage(bytes) && Buffer.from(bytes.subarray(0, 1024)).includes(Buffer.from('%PDF-'))
+}
 export async function prepareMediaFileContent(bytes: Uint8Array, operations: readonly MediaFileOperation[], signal?: AbortSignal,
   imageSession?: () => ImageFileEditSession): Promise<MediaFileContent> {
   signal?.throwIfAborted()
@@ -27,6 +40,7 @@ export async function prepareMediaFileContent(bytes: Uint8Array, operations: rea
 /** Format mechanics have no filesystem writer and do not own another document history. */
 export class MediaFilesService {
   private readonly images = new Map<string, ImageFileEditSession>()
+  private readonly versions = new Map<string, number>()
   constructor(private readonly owner: MediaFileOwner) {}
   private key(binding: FileArtifactBinding) {
     const resolved = path.resolve(binding.path)
@@ -34,6 +48,7 @@ export class MediaFilesService {
   }
   release(binding: FileArtifactBinding): void {
     const key = this.key(binding)
+    this.versions.set(key, (this.versions.get(key) ?? 0) + 1)
     this.images.get(key)?.dispose()
     this.images.delete(key)
   }
@@ -42,15 +57,26 @@ export class MediaFilesService {
   }
   async preview(binding: FileArtifactBinding, operations: readonly MediaFileOperation[], signal?: AbortSignal): Promise<MediaFileSnapshot> {
     signal?.throwIfAborted()
+    const key = this.key(binding)
+    const version = this.versions.get(key) ?? 0
     const bytes = await this.owner.read(binding, signal)
-    const content = await prepareMediaFileContent(bytes, operations, signal, () => {
-      const key = this.key(binding)
-      let editor = this.images.get(key)
-      if (!editor) { editor = new ImageFileEditSession(bytes); this.images.set(key, editor) }
-      return editor
-    })
-    signal?.throwIfAborted()
-    return { binding, content }
+    let transient: ImageFileEditSession | undefined
+    try {
+      const content = await prepareMediaFileContent(bytes, operations, signal, () => {
+        // Never install a cached editor if this binding was released while reading.
+        if (signal?.aborted || (this.versions.get(key) ?? 0) !== version) {
+          transient ??= new ImageFileEditSession(bytes)
+          return transient
+        }
+        let editor = this.images.get(key)
+        if (!editor) { editor = new ImageFileEditSession(bytes); this.images.set(key, editor) }
+        return editor
+      })
+      signal?.throwIfAborted()
+      return { binding, content }
+    } finally {
+      transient?.dispose()
+    }
   }
   async save(binding: FileArtifactBinding, operations: readonly MediaFileOperation[], signal?: AbortSignal): Promise<MediaFileSnapshot> {
     const prepared = await this.preview(binding, operations, signal)

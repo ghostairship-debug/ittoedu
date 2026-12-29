@@ -1,6 +1,6 @@
 import { degrees, PDFCheckBox, PDFDocument, PDFTextField, StandardFonts } from 'pdf-lib'
 import { z } from 'zod'
-import { pdfPagePoint } from './pdfFileEditing'
+import { movePdfPageInPlace, pdfPagePoint, visiblePdfBox } from './pdfFileEditing'
 import { inspectWorkflowPdf } from './workflowPdfSource'
 
 export const workflowPdfInstruction = [
@@ -71,7 +71,7 @@ async function applyChanges(doc: PDFDocument, { fill, title, footer }: Plan) {
     const page = doc.getPage(footer.from + n - 2)
     const text = footer.text.replaceAll('{n}', String(n)).replaceAll('{total}', String(total))
     const angle = page.getRotation().angle
-    const box = page.getCropBox()
+    const box = visiblePdfBox(page)
     const width = angle % 180 ? box.height : box.width
     const height = angle % 180 ? box.width : box.height
     const units = measure(text, footerFont)
@@ -87,7 +87,7 @@ function reorder(doc: PDFDocument, pages: Plan['append']) {
   const original = doc.getPages()
   for (const [to, [, n]] of pages.entries()) {
     const page = original[n - 1], from = doc.getPages().indexOf(page)
-    if (from !== to) { doc.removePage(from); doc.insertPage(to, page) }
+    if (from !== to) movePdfPageInPlace(doc, from, to, page)
   }
 }
 

@@ -539,6 +539,14 @@ it('clears a dismissed pin preview on unpin so automatic upstream following stay
   expect(externalSessions(h.owner).get(sessionId)?.pin).toBeUndefined()
   await edit(63)
   expect(h.snapshot().files[page]).toContain('>63<')
+
+  // CR-02a: upstream save while a pin preview is open is replayed when unpin cancels the preview.
+  const pinPreview2 = await operateGlxExternal(null!, h.host, h.owner, h.owner.read(), { action: 'pin', sessionId })
+  expect(pinPreview2.review?.pin).toBe(true)
+  await edit(77)
+  expect(h.snapshot().files[page]).toContain('>63<')
+  await operateGlxExternal(null!, h.host, h.owner, h.owner.read(), { action: 'unpin', sessionId, reviewId: pinPreview2.review!.reviewId })
+  expect(h.snapshot().files[page]).toContain('>77<')
 }, 20000)
 
 it('remaps renamed schedule group members without keeping obsolete paths across workbook refresh', async () => {

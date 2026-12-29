@@ -125,8 +125,8 @@ function remap(data: ProjectData, before: string, after: string) {
   for (const block of data.canvas.blocks) if (block.captions === before) block.captions = after
   for (const link of data.bindings.links) for (const end of [link.from, link.to]) if (end.path === before) end.path = after
   for (const group of data.bindings.scheduleGroups ?? []) {
-    if (group.path === before) group.path = after
-    for (const member of group.members) if ('path' in member && member.path === before) member.path = after
+    if (pathKey(group.path) === pathKey(before)) group.path = after
+    for (const member of group.members) if ('path' in member && pathKey(member.path) === pathKey(before)) member.path = after
   }
   for (const move of data.bindings.workbookMoves ?? []) if (move.path === before) move.path = after
   for (const view of [...data.bindings.publicCells ?? [], ...data.bindings.trials ?? []]) {

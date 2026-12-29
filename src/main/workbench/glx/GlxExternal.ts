@@ -28,6 +28,7 @@ export function decodeExternalFile(path: string, bytes: Uint8Array) {
 
 export function compareExternal(state: ExternalState, snapshot: DocumentSnapshot, incoming: Originals, automatic = false) {
   state.pin = undefined
+  state.deferredFollow = undefined
   const { sourcePath, sessionId } = state.info
   const plan = prepareExternalMerge({ sessionId, sourcePath, project: modelToProjectData(snapshot.model),
     revision: snapshot.revision, base: state.base, incoming, automatic })
@@ -96,6 +97,7 @@ async function projectLinkedFiles(previous: ProjectData, next: ProjectData, merg
 
 function pinBaseline(state: ExternalState, source: Originals, versionId?: string) {
   state.pin = undefined
+  state.deferredFollow = undefined
   const path = state.info.sourcePath!
   if (!sameOriginal(state.base?.[path], source[path])) adoptSource(state, source, true)
   state.info.paused = true
@@ -169,7 +171,8 @@ export async function followSource(owner: DocumentSession, state: ExternalState,
   const operation = (async () => {
     try {
       await prior
-      if (!info.linked || info.paused || state.pending || state.pin || externalSessions(owner).get(info.sessionId) !== state) return
+      if (!info.linked || info.paused || state.pending || externalSessions(owner).get(info.sessionId) !== state) return
+      if (state.pin) { state.deferredFollow = { saved }; return }
       let value: Originals[string] | undefined
       if (upstream) {
         if (!saved || !matchesUpstream(upstream, saved)) return
@@ -183,7 +186,8 @@ export async function followSource(owner: DocumentSession, state: ExternalState,
       } else value = decodeExternalFile(info.sourcePath!, await readFile(info.origin))
       if (value === undefined) throw new Error('来源原件已移除，请重新选择。')
       const snapshot = await owner.drain()
-      if (info.paused || state.pending || state.pin || externalSessions(owner).get(info.sessionId) !== state) return
+      if (info.paused || state.pending || externalSessions(owner).get(info.sessionId) !== state) return
+      if (state.pin) { state.deferredFollow = { saved }; return }
       const previous = state.base
       const review = compareExternal(state, snapshot, { [info.sourcePath!]: value }, true)
       if (review.items.length && review.items.every(row => row.suggested !== 'defer'))
@@ -258,19 +262,27 @@ export async function operateGlxExternal(window: BrowserWindow, host: DocumentHo
   const state = 'sessionId' in command && command.sessionId ? sessions.get(command.sessionId) : undefined
   if ('sessionId' in command && command.sessionId && !state) throw new Error('本次外改会话已结束。')
   if (state && command.action === 'unlink') {
+    state.deferredFollow = undefined
     state.stop?.()
     sessions.delete(state.info.sessionId)
     return result({ message: await persistExternal(owner, state, true) ?? '已断开，工程内容保持不变。' })
   }
   if (state && (command.action === 'pause' || command.action === 'resume')) {
     state.pin = undefined
+    if (command.action === 'pause') state.deferredFollow = undefined
     state.info.paused = command.action === 'pause'
     const message = state.info.paused ? '已暂停跟随，保留当前稿。' : '已恢复跟随后续保存。'
     if (!state.pending) state.info.message = message
     return result({ message: await persistExternal(owner, state) ?? message })
   }
   if (state && command.action === 'unpin') {
-    if (state.pin?.review.reviewId === command.reviewId) state.pin = undefined
+    if (state.pin?.review.reviewId === command.reviewId) {
+      state.pin = undefined
+      const deferred = state.deferredFollow
+      state.deferredFollow = undefined
+      if (deferred && state.info.linked && !state.info.paused && !state.pending)
+        await followSource(owner, state, deferred.saved)
+    }
     return result()
   }
   if (state && command.action === 'pin') {

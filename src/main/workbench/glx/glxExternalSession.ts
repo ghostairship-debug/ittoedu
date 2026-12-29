@@ -4,7 +4,7 @@ import { isAbsolute } from 'node:path'
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
 import { modelToProjectData } from '../../../core/v2/glxDocumentModel'
 import type { GlxTransferRequest } from '../../../core/v2/glxTransfer'
-import type { MediaBlobRef } from '../../../shared/workbench/document'
+import type { DocumentSnapshot, MediaBlobRef } from '../../../shared/workbench/document'
 import type { GlxExternalSession } from '../../../shared/workbench/glxExternal'
 import { originals, type Originals, type prepareExternalMerge } from './glxExternalMerge'
 
@@ -19,6 +19,7 @@ export interface ExternalState {
   upstream?: { documentId: string; epoch: string; sourcePath: string; projectId: string; filename?: string }
   pending?: { incoming: Originals; plan?: ReturnType<typeof prepareExternalMerge> }
   pin?: ReturnType<typeof prepareExternalMerge> & { incoming: Originals; versionId?: string }
+  deferredFollow?: { saved?: DocumentSnapshot }
   stop?: () => void
   following?: Promise<void>
 }

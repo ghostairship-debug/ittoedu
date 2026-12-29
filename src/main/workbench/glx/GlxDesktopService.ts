@@ -208,6 +208,10 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
   const snapshot = await session.drain()
   if (!session.glx || snapshot.epoch !== epoch) throw new Error('工程已关闭或重新打开。')
   if (input.type === 'protection') return session.glx.encryption === 'passphrase'
+  // Dismissing a pin preview must clear state.pin even if the document revision
+  // advanced before unpin arrived; epoch identity was already verified above.
+  if (input.type === 'external' && input.command.action === 'unpin')
+    return operateGlxExternal(window, host, session, snapshot, input.command)
   if (snapshot.revision !== baseRevision) throw new Error('工程已更新，请在当前稿上重试。')
   if (input.type === 'bind-schedule')
     return bindScheduleToProject(session, { ...input, expectedRevision: baseRevision }, { actor: 'human' })

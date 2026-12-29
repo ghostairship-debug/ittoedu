@@ -12,6 +12,7 @@ import { createTextDriver } from '../../../core/drivers/TextDriver'
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { prepareGlxRollback, rollbackDetails } from '../execution/GlxChangeTracker'
+import { findOfficeDraft } from '../office/OfficeDrafts'
 import { glxConflictExcerpt } from '../../../shared/html/v2/mergeGlxSource'
 import { modelToProjectData } from '../../../core/v2/glxDocumentModel'
 import { parseOrdinaryProjectInput } from '../../../core/tools/ordinaryProject'
@@ -66,6 +67,9 @@ export class ExecutionChangeReviewService {
   private live(filename: string) {
     return this.host.registry.list().find(snapshot => snapshot.binding.kind === 'file' && samePath(snapshot.binding.path, filename))
   }
+  private isOpen(filename: string) {
+    return !!this.live(filename) || !!findOfficeDraft(this.host.artifacts, filename)
+  }
 
   private async ordinaryFile(filename: string) {
     return readUtf8File(filename, { limit: 4000 })
@@ -118,7 +122,7 @@ export class ExecutionChangeReviewService {
           documentId: live.documentId, epoch: live.epoch, revision: live.revision }
       } else if (data.status === 'written' || data.saved === true || (data.operation && typeof data.operation === 'object'
         && (data.operation as { items?: Array<{ status?: unknown; targetPath?: unknown }> }).items?.some(item =>
-          item.status === 'success' && item.targetPath === capture.path))) {
+          item.status === 'success' && typeof item.targetPath === 'string' && samePath(item.targetPath, capture.path)))) {
         const binding = data.binding as { path?: string; fileVersion?: string } | undefined
         const expected = typeof data.afterVersion === 'string' ? data.afterVersion
           : OFFICE_WRITES.has(capture.name) && binding?.path && samePath(binding.path, capture.path)
@@ -166,7 +170,10 @@ export class ExecutionChangeReviewService {
     const operation = data?.operation as { items?: Array<{ status?: string; sourcePath?: string; targetPath?: string }> } | undefined
     const operationApplied = operationItem ? operationItem.status === 'success' || operationItem.status === 'partial'
       : operation?.items?.some(item => item.status === 'success' || item.status === 'partial') ?? false
-    const changed = documentResult?.status === 'applied' || data?.status === 'written' || data?.status === 'saved' && data.saved === true || operationApplied
+    const officeDraftApplied = OFFICE_WRITES.has(call.name) && data?.status === 'draft' && data?.applied === true && data?.saved === false
+    const officeNoOp = OFFICE_WRITES.has(call.name) && data?.applied === false
+    const changed = documentResult?.status === 'applied' || officeDraftApplied
+      || (!officeNoOp && (data?.status === 'written' || data?.status === 'saved' && data.saved === true)) || operationApplied
     const isFile = FILE_MUTATIONS.has(call.name) || call.name === 'project.edit'
     const isDocument = !!documentResult?.documentId
     if (!isFile && !isDocument && !OUTSIDE_EFFECTS.has(call.name)) return null
@@ -182,12 +189,13 @@ export class ExecutionChangeReviewService {
       : result.kind === 'error' || documentResult && !['applied', 'unchanged'].includes(documentResult.status ?? '')
       || operationItem?.status === 'failed' || operationItem?.status === 'cancelled'
       ? 'failed' : operationItem?.status === 'partial' || !operationItem && (operation as { status?: string } | undefined)?.status === 'partial'
-        ? 'partial' : changed ? 'applied' : documentResult?.status === 'unchanged' || data?.status === 'unchanged' ? 'unchanged'
+        ? 'partial' : changed ? 'applied' : officeNoOp || documentResult?.status === 'unchanged' || data?.status === 'unchanged' ? 'unchanged'
           : source === 'external' ? data?.status === 'unknown' ? 'unknown' : 'reported'
             : result.kind === 'read' && isFile ? 'failed' : 'unknown'
     let availability: ChangeReviewAvailability = 'unsupported', reason = '此操作没有可验证的自动回退方法'
     if (source === 'external') { availability = 'external'; reason = '外部作用需到原系统核对，不能自动撤销' }
     else if (status === 'unknown') { availability = 'unverified'; reason = '原操作结果未知，不能自动撤销' }
+    else if (officeDraftApplied) { availability = 'conflict'; reason = '已写入未保存的 Office 草稿，请在编辑器中撤销或核对' }
     else if (status === 'applied' && isDocument && documentResult?.operationId) {
       availability = 'ready'; reason = ''
     } else if (status === 'applied' && capture) {
@@ -221,7 +229,7 @@ export class ExecutionChangeReviewService {
           if (entry.preview && (current.total > current.text.length || (before.blob?.characters ?? before.text.length) > prefix.length))
             entry.preview.truncated = true
         }
-        if (!this.matchesAfter(current, capture.after) || this.live(capture.path)) {
+        if (!this.matchesAfter(current, capture.after) || this.isOpen(capture.path)) {
           entry.availability = 'conflict'; entry.reason = '当前文件已改变或已由编辑器打开'
         }
       } catch { entry.availability = 'conflict'; entry.reason = '当前文件已不存在或不可读取' }
@@ -279,7 +287,7 @@ export class ExecutionChangeReviewService {
     if (!capture.after) return { entryId, status: 'unavailable', message: '缺少提交后版本证据' }
     return this.host.fileCoordinator.withFileOperation(async () => {
       await this.host.assertFileAvailable(filename)
-      if (this.live(filename)) return { entryId, status: 'conflict', message: '文件已在编辑器中打开，请使用文档历史回退' }
+      if (this.isOpen(filename)) return { entryId, status: 'conflict', message: '文件已在编辑器中打开，请使用文档历史回退' }
       let current: Awaited<ReturnType<typeof this.currentFile>>
       try { current = await this.currentFile(capture) }
       catch { return { entryId, status: 'conflict', message: '文件已不存在或类型已改变' } }
@@ -292,7 +300,7 @@ export class ExecutionChangeReviewService {
           const handle = await fs.open(preserved, 'r+')
           try { await handle.sync() } finally { await handle.close() }
           if ((await this.currentFile({ ...capture, path: preserved })).version !== capture.after!.version ||
-            !this.matchesAfter(await this.currentFile(capture), capture.after!) || this.live(filename)) {
+            !this.matchesAfter(await this.currentFile(capture), capture.after!) || this.isOpen(filename)) {
             await fs.rm(preserved, { force: true })
             return { entryId, status: 'conflict', message: '新建文件在回收前再次改变，未移走' }
           }
@@ -308,7 +316,7 @@ export class ExecutionChangeReviewService {
       try {
         await this.store.writeBefore(capture.before, temporary)
         await fs.chmod(temporary, capture.before.mode)
-        if (!this.matchesAfter(await this.currentFile(capture), capture.after!) || this.live(filename))
+        if (!this.matchesAfter(await this.currentFile(capture), capture.after!) || this.isOpen(filename))
           return { entryId, status: 'conflict', message: '提交前文件再次改变，未覆盖' }
         authority.assertActive?.()
         await fs.rename(temporary, filename)

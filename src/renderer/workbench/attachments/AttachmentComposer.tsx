@@ -247,9 +247,10 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
               return issue.invalid && issue.invalid > 1 ? { ...issue, invalid: issue.invalid - 1 } : undefined
             })
           }
+          const completed = jobsRef.current.find(item => item.id === job.id) ?? job
           updateJobs(jobs => jobs.filter(item => item.id !== job.id))
           job.draft?.resolve()
-          if (job.authorizationId) void api.release([job.authorizationId]).catch(() => undefined)
+          if (completed.authorizationId) void api.release([completed.authorizationId]).catch(() => undefined)
         })
         .catch(failure => {
           if (!currentJob()) return
@@ -324,13 +325,27 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     if (embedded.files.length) receive(embedded.files, source)
     return Boolean(embedded.files.length || embedded.invalid)
   }
-  const granted = (files: AttachmentIntakeFile[]) => enqueue(files.map(file => ({ id: crypto.randomUUID(), pasteIssueId: pasteIssue?.id, name: file.name, authorizationId: file.authorizationId, state: 'queued', run: async (signal, _progress, requestId) => {
-    signal.throwIfAborted()
-    let source = file
-    if (!source.authorizationId && source.workspace) source = (await api!.workspaceFiles({ workspaceId: source.workspace.workspaceId, entryIds: [source.workspace.entryId] }))[0]
-    if (!source.authorizationId) throw new Error(source.error ?? '附件文件尚未获得读取授权')
-    return api!.receiveGranted({ authorizationId: source.authorizationId, requestId })
-  } })))
+  const granted = (files: AttachmentIntakeFile[]) => enqueue(files.map(file => {
+    const id = crypto.randomUUID()
+    return { id, pasteIssueId: pasteIssue?.id, name: file.name, authorizationId: file.authorizationId, state: 'queued', run: async (signal, _progress, requestId) => {
+      signal.throwIfAborted()
+      let source = file
+      if (!source.authorizationId && source.workspace) {
+        source = (await api!.workspaceFiles({ workspaceId: source.workspace.workspaceId, entryIds: [source.workspace.entryId] }))[0]
+        if (source.authorizationId) {
+          if (!live.current || pending.current.get(id)?.requestId !== requestId || signal.aborted || !jobsRef.current.some(item => item.id === id)) {
+            void api!.release([source.authorizationId]).catch(() => undefined)
+            signal.throwIfAborted()
+            throw new Error('附件处理已取消')
+          }
+          // Record the newly acquired grant on the job so completion, removal and unmount release it.
+          updateJobs(jobs => jobs.map(item => item.id === id ? { ...item, authorizationId: source.authorizationId } : item))
+        }
+      }
+      if (!source.authorizationId) throw new Error(source.error ?? '附件文件尚未获得读取授权')
+      return api!.receiveGranted({ authorizationId: source.authorizationId, requestId })
+    } }
+  }))
   const stopJob = (job: ComposerJob, remove = false) => {
     job.draft?.reject(new Error('附件处理已取消'))
     const active = pending.current.get(job.id)

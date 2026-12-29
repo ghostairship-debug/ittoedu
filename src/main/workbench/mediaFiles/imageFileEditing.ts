@@ -138,7 +138,7 @@ export class ImageFileEditSession {
           rectangle: { x: 0, y: 0, width: 1, height: 1 }, fit: 'cover', opacity: 1 }, { left: 0, top: 0, width, height })
         pipeline = sharp(input)
       } else if (operation.type === 'image.mosaic' || operation.type === 'image.mosaic-region') {
-        pipeline = pipeline.composite([await mosaicPatch(working, width, height, operation)])
+        pipeline = pipeline.composite(await mosaicPatch(working, width, height, operation))
       } else if (operation.type === 'image.rectangle' || operation.type === 'image.ink') {
         const stroke = operation.strokeWidth * Math.min(width, height)
         const shape = operation.type === 'image.rectangle'

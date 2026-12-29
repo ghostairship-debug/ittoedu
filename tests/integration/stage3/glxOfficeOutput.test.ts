@@ -86,6 +86,36 @@ it('preserves a visible merged heading whose spanned body cells use visibility:h
   } finally { await browser.close() }
 }, 15000)
 
+it('preserves occupancy from a hidden row and honors explicit colgroup collapse', async () => {
+  const { project } = glxObservationFixture('隐藏行跨行与显式隐藏列')
+  const plan = glxPrintPlan(project, { type: 'print', output: 'docx', paper: 'A4', landscape: false, fit: 'contain' })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true })
+    await page.setContent(`<article>
+      <table>
+        <tbody>
+          <tr hidden><td rowspan="2">Span</td><td>H</td></tr>
+          <tr><td>Visible</td></tr>
+        </tbody>
+      </table>
+      <table>
+        <colgroup><col style="display:none"><col></colgroup>
+        <tbody><tr><td>Hidden</td><td>Shown</td></tr></tbody>
+      </table>
+    </article>`)
+    const result = await glxOfficeOutput(plan, 'docx', {
+      read: script => page.evaluate(script), capture: async () => { throw new Error('Unexpected slide capture') },
+    })
+    const xml = new OfficePackage(result.bytes).xml('word/document.xml')
+    const tables = descendants(xml, NS.word, 'tbl')
+    const firstCells = descendants(descendants(tables[0]!, NS.word, 'tr')[0]!, NS.word, 'tc').map(c => textOf(c, NS.word))
+    expect(firstCells).toEqual(['', 'Visible'])
+    const secondCells = descendants(descendants(tables[1]!, NS.word, 'tr')[0]!, NS.word, 'tc').map(c => textOf(c, NS.word))
+    expect(secondCells).toEqual(['Shown'])
+  } finally { await browser.close() }
+}, 15000)
+
 it('exports the chosen live view as editable slides and reflows the full article into a Word handout', async () => {
   const image = await sharp({ create: { width: 24, height: 24, channels: 3, background: '#00ff00' } }).png().toBuffer()
   const { project } = glxObservationFixture('读者稿', ['first', 'second'], ({ deck, files, canvas }) => {

@@ -197,6 +197,10 @@ export async function prepareGlxTransfer(source: ProjectData, destination: Proje
     next.canvas.states.find(s => s.pageId === current.id && (request.stateId ? s.id === request.stateId : s.initial))
       ?.visibleBlockIds?.push(...blocks.map(b => b.id))
   } else {
+    const sourceGroupCounts = new Map<string, number>()
+    for (const p of source.deck.pages) if (p.view) sourceGroupCounts.set(p.view.group, (sourceGroupCounts.get(p.view.group) ?? 0) + 1)
+    const copiedGroupCounts = new Map<string, number>()
+    for (const p of pages) if (p.view) copiedGroupCounts.set(p.view.group, (copiedGroupCounts.get(p.view.group) ?? 0) + 1)
     for (const page of pages) {
       const old = source.deck.pages.find(p => p.id === page.id)!
       outlets(page, old)
@@ -210,10 +214,8 @@ export async function prepareGlxTransfer(source: ProjectData, destination: Proje
       // the selected placements, with their original indices into this copy.
       if (page.view) {
         const groupId = page.view.group
-        const partial = source.deck.pages.filter(p => p.view?.group === groupId).length
-          > pages.filter(p => p.view?.group === groupId).length
+        if ((sourceGroupCounts.get(groupId) ?? 0) > (copiedGroupCounts.get(groupId) ?? 0)) page.view.partial = true
         page.view.group = newId(groupId)
-        if (partial) page.view.partial = true
       }
       page.id = newId(page.id)
       page.path = rename(page.path)

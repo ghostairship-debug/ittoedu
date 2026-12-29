@@ -140,6 +140,15 @@ export class AttachmentService implements AttachmentReader {
         intents.push({ filename, value, ownerLive: activeOwners.has(`${value.workspaceId}\u0000${value.conversationId}`) })
       }
       const candidates = new Set(intents.filter(item => !item.ownerLive).flatMap(item => item.value.attachmentIds))
+      const progressDirectory = path.join(this.directory, 'extraction-progress')
+      const progressFiles = await fs.readdir(progressDirectory).catch(() => [] as string[])
+      for (const name of progressFiles.filter(value => /^[a-f0-9]{64}\.json$/.test(value))) {
+        const progress = await fs.readFile(path.join(progressDirectory, name), 'utf8')
+          .then(value => JSON.parse(value) as { result?: string; batches?: string[] }).catch(() => null)
+        if (progress?.result && candidates.has(progress.result) && Array.isArray(progress.batches)) {
+          for (const batchId of progress.batches) candidates.add(batchId)
+        }
+      }
       const snapshotsDirectory = path.join(this.directory, 'snapshots')
       const snapshots = [] as Awaited<ReturnType<AttachmentService['readSnapshot']>>[]
       for (const name of (await fs.readdir(snapshotsDirectory)).filter(value => /^[a-f0-9-]{36}\.json$/.test(value)))
