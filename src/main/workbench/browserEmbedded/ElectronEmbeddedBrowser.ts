@@ -375,6 +375,9 @@ class ElectronEmbeddedBrowser implements EmbeddedBrowserBackend {
 
   viewport(input: EmbeddedBrowserViewport): EmbeddedBrowserViewportState {
     this.assertActive()
+    const bounds = input.bounds
+    if (input.visible && bounds && (![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite) || bounds.width < 1 || bounds.height < 1))
+      throw new Error('任务网页显示范围无效')
     const nextWindow = this.getWindow()
     if (input.visible && (!nextWindow || nextWindow.isDestroyed())) throw new Error('当前没有可用工作台窗口')
     this.bindWindow(nextWindow && !nextWindow.isDestroyed() ? nextWindow : undefined)
@@ -385,9 +388,7 @@ class ElectronEmbeddedBrowser implements EmbeddedBrowserBackend {
       this.carrier = carrier
     }
     const factor = input.visible ? this.window?.webContents.getZoomFactor() ?? 1 : 1
-    const bounds = input.bounds
     if (input.visible && bounds) {
-      if (![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite) || bounds.width < 1 || bounds.height < 1) throw new Error('任务网页显示范围无效')
       const [width, height] = this.window?.getContentSize() ?? [0, 0]
       const x = Math.max(0, Math.round(bounds.x * factor)), y = Math.max(0, Math.round(bounds.y * factor))
       this.view.setBounds({ x, y, width: Math.max(1, Math.min(Math.round(bounds.width * factor), width - x)),

@@ -167,8 +167,9 @@ export class ComputeJobService {
       throw new ComputeJobError('invalid-input', '计算任务缺少运行身份、Python 源码或程序')
     const frozen = (input.inputs ?? []).map(file => ({ name: safeName(file.name), bytes: Uint8Array.from(file.bytes), resourceOf: file.resourceOf }))
     const outputNames = (input.outputNames ?? []).map(safeName)
-    if (new Set(frozen.map(file => file.name)).size !== frozen.length
-      || new Set(outputNames).size !== outputNames.length || frozen.some(file => file.name === '__main__.py'))
+    const nameKey = (name: string) => process.platform === 'win32' ? name.toLowerCase() : name
+    if (new Set(frozen.map(file => nameKey(file.name))).size !== frozen.length
+      || new Set(outputNames.map(nameKey)).size !== outputNames.length || frozen.some(file => nameKey(file.name) === '__main__.py'))
       throw new ComputeJobError('invalid-input', '计算输入或输出声明重名')
     const files = input.inputArgs ? commandInputs(frozen) : frozen
     const inputs = files.map(({ name, bytes }) => ({ name, bytes }))
