@@ -2,6 +2,10 @@
 
 本页收录已退场资料的原路径和 Git 版本。当前开发从[接手现场](../development-plan/CURRENT_STATUS.md#接手现场)进入。需要新开会话时用[启动提示词](../development-plan/NEXT_EXECUTION.md#launch)。这里的旧指令、分工、实验排期与当时授权只供查证。
 
+## 2026-12-29 Antigravity 探索与集成
+
+[两项后续建议、原始实验和恢复方法](antigravity-1229.md)记录了如何避免验收驱动持续抓帧干扰计时，以及如何区分原稿已有的滚动和改后新增的遮挡或触控退化。[三条历史验收记录](antigravity-checkpoints-1229.jsonl)保留原始证据路径。缓存与交稿回执已随 `9a1662277` 合入主线，探索包只供查证。
+
 ## 2026-12-28 工作树整理
 
 [12 月 25 日的 25 条验收记录](workflow-checkpoints-1225.jsonl)保留了原任务、测试结论和证据路径。前 4 条来自 `wf-presets-1225`，后 21 条来自 `wf-dispatch-1225`。其中的 `verified` 只适用于当时的版本。实算成文和多件交付已在主线提交 `71c951f56` 中整合。[单页画布实验](workflow-game-1225.md)在普通对话中未显示稳定收益，保留原始对照，未启用实验框架。其他研究线的取舍见[创作工作流收口](../development-plan/benchmarks/harness-closeout-1228.md)。
