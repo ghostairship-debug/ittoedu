@@ -164,6 +164,7 @@ export async function persistExternal(owner: DocumentSession, state: ExternalSta
     }
     for (const ref of Object.values(media ?? {})) await archiveMedia(owner, root, key, ref, previous)
     await save(name, record)
+    history.warning = undefined
   }).catch(() => {
     history.warning = '未能更新本机外改记录，重开后请核对基稿和关联。'
     info.message = history.warning

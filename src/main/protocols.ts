@@ -67,7 +67,7 @@ function safeRendererPath(pathname: string): string | null {
   const target = path.resolve(root, relative)
   const difference = path.relative(root, target)
   if (!difference || difference === 'index.html') return target
-  if (difference.startsWith('..') || path.isAbsolute(difference)) return null
+  if (difference === '..' || difference.startsWith(`..${path.sep}`) || path.isAbsolute(difference)) return null
   return target
 }
 

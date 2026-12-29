@@ -101,6 +101,8 @@ export class DocumentSession {
    * never History navigation or a different input owner. */
   private historyGroupHead?: string
 
+  private cachedProjectIdSource?: string
+  private cachedProjectId?: string
   private constructor(
     private state: DurableDocumentState,
     private readonly driver: DocumentDriver,
@@ -285,10 +287,20 @@ export class DocumentSession {
     return () => { this.versionListeners.delete(listener) }
   }
 
+  private projectIdOf(model: DocumentModel): string | undefined {
+    if (!model.resources.glx) return undefined
+    if (this.cachedProjectIdSource !== model.source) {
+      this.cachedProjectIdSource = model.source
+      this.cachedProjectId = JSON.parse(model.source).projectId as string
+    }
+    return this.cachedProjectId
+  }
+
   private readHead(): DocumentSnapshotHead {
+    const projectId = this.projectIdOf(this.state.model)
     return { documentId: this.documentId, epoch: this.state.epoch, revision: this.state.revision, sequence: this.state.sequence,
       binding: structuredClone(this.state.binding), kind: this.state.model.kind,
-      ...(this.state.model.resources.glx ? { projectId: JSON.parse(this.state.model.source).projectId as string } : {}),
+      ...(projectId !== undefined ? { projectId } : {}),
       dirty: documentHasUnsavedChanges(this.state), saving: this.saving, saveError: this.saveError, recovered: this.recovered,
       humanEditingBlocked: this.humanEditingGuard?.() === true,
       ...(this.state.recoveryDiagnostics ? { recoveryDiagnostics: [...this.state.recoveryDiagnostics] } : {}),
@@ -836,6 +848,7 @@ export class DocumentSession {
         })
       } catch (error) {
         error = error instanceof DocumentSaveFailure ? error : new DocumentSaveFailure(persistenceCalled ? 'unknown' : 'not-published', error)
+        this.saving = false
         this.reportSaveFailure(error)
         observe({ status: 'failed', revision: captured.revision, binding: structuredClone(captured.binding), error })
         throw error

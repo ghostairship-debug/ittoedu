@@ -777,7 +777,7 @@ export class DocumentHostService {
     }
     const baseSource = session.readSavedSource()
     const previous = this.htmlDiskObservations.get(session)
-    if (previous && previous.path === snapshot.binding.path
+    if (previous && canonicalKey(previous.path) === canonicalKey(snapshot.binding.path)
       && await this.unchangedDiskObservation(previous, strong)) {
       if (!previous.dependenciesChanged && reusableVersion === previous.version && previous.version === snapshot.binding.version)
         return { bindingVersion: snapshot.binding.bindingVersion, version: previous.version, model: null }
@@ -828,7 +828,8 @@ export class DocumentHostService {
           const base = session.readSavedModel()?.resources
           const merge = <T>(local: Record<string, T>, remote: Record<string, T>, before: Record<string, T> = {}) => Object.fromEntries(
             [...new Set([...Object.keys(local), ...Object.keys(remote)])].flatMap(key => {
-              const localChanged = !isDeepStrictEqual(local[key], before[key]), remoteChanged = !isDeepStrictEqual(remote[key], before[key])
+              const previous = Object.hasOwn(before, key) ? before[key] : undefined
+              const localChanged = !isDeepStrictEqual(local[key], previous), remoteChanged = !isDeepStrictEqual(remote[key], previous)
               if (localChanged && remoteChanged && !isDeepStrictEqual(local[key], remote[key])) throw new Error(`素材 ${key} 在当前稿和磁盘稿均有改变，请保留原稿后处理素材冲突`)
               const value = localChanged ? local[key] : remote[key]
               return value === undefined ? [] : [[key, value]]
@@ -941,7 +942,15 @@ export class DocumentHostService {
             binding: saved.binding, warnings: [...(receipt.warnings ?? [])] })
         } catch { throw error }
       }
-      if (saved.binding.kind === 'file') await this.files.acknowledgeDocumentSave(saved.binding.path, saved.model.kind, saved.binding.version, verifiedStamp)
+      if (saved.binding.kind === 'file') {
+        try {
+          await this.files.acknowledgeDocumentSave(saved.binding.path, saved.model.kind, saved.binding.version, verifiedStamp)
+        } catch (error) {
+          void diagnosticLog.append({ source: 'main', message: '保存状态记录未能更新',
+            stack: error instanceof Error ? error.stack : undefined,
+            details: { documentId, operation: 'SAVE_ACKNOWLEDGE_FAILED' } }).catch(() => undefined)
+        }
+      }
       await this.refreshInputBinding(saved)
       return saved
     }).catch(error => {
@@ -1077,7 +1086,10 @@ export class DocumentHostService {
           if (this.registry.has(documentId)) continue
           const state = await this.journal.recover(documentId).catch(error => {
             if (error instanceof GlxLockedError) return null
-            throw error
+            void diagnosticLog.append({ source: 'main', message: '部分恢复记录无法读取，已跳过并保留原文件。',
+              stack: error instanceof Error ? error.stack : undefined,
+              details: { documentId, operation: 'RECOVERY_LIST_FAILED' } }).catch(() => undefined)
+            return null
           })
           let bindingUnresolved = false
           try { this.fileCoordinator.assertResolved([], [documentId]) } catch { bindingUnresolved = true }

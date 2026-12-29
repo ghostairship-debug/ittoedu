@@ -12,7 +12,7 @@ const chatToolCodes = new Set(['invalid-tool-index', 'unsupported-tool-type', 't
   'tool-name-changed', 'invalid-text-delta', 'unsupported-native-delta'])
 const chatTransportPhases = new Set(['fetch-before-headers', 'body-read'])
 const chatTransportClasses = new Set(['TypeError', 'Error', 'AbortError', 'AggregateError', 'SocketError', 'ConnectTimeoutError', 'HeadersTimeoutError', 'BodyTimeoutError', 'other'])
-const fixedMessages = new Set(['图片结果状态未能更新', '图片结果服务未能启动', '保存状态记录未能更新', '保存状态订阅未能启动', '文件变更订阅未能启动'])
+const fixedMessages = new Set(['图片结果状态未能更新', '图片结果服务未能启动', '保存状态记录未能更新', '保存状态订阅未能启动', '文件变更订阅未能启动', '部分恢复记录无法读取，已跳过并保留原文件。'])
 // Application lifecycle reasons are software constants, not arbitrary Error/Provider/Component prose.
 for (const reason of ['保全输入时文档已关闭', '引用文档已关闭或重开，输入与附件已保留，请重新确认引用后发送。',
   '发送准备期间文档已关闭或重开，输入与附件已保留，请重新确认引用后发送。', '输入所属文档已关闭或重开，原稿保留在本机',
@@ -133,12 +133,13 @@ export function privateDiagnostic(entry: DiagnosticInput) {
     safeDetails.chatTransportClass = details.chatTransportClass
     safeDetails.chatHttpResponseReceived = details.chatHttpResponseReceived
   }
-  if (code) safeDetails.code = code
+  if (code && (!safeDetails.code || details.code === code)) safeDetails.code = code
   // Source locations are application-relative; user files remain [external].
   const positions = stack.split('\n').slice(1, 41).flatMap(line => {
     const match = /^\s+at .+:(\d+):(\d+)\)?\s*$/.exec(line)
     return match ? [{ line: Number(match[1]), column: Number(match[2]) }] : []
   })
+  const frames = applicationFrames(stack)
   return {
     timestamp: typeof entry.timestamp === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(entry.timestamp) ? entry.timestamp : new Date().toISOString(),
     source: ['main', 'renderer', 'preview', 'component'].includes(String(entry.source)) ? entry.source : 'unknown',
@@ -146,7 +147,7 @@ export function privateDiagnostic(entry: DiagnosticInput) {
     category: category && categories.has(category) ? category : 'unclassified',
     fingerprint: hash(`${message}\n${stack}`),
     ...(positions.length ? { positions } : {}),
-    ...(applicationFrames(stack).length ? { frames: applicationFrames(stack) } : {}),
+    ...(frames.length ? { frames } : {}),
     ...(Object.keys(safeDetails).length ? { details: safeDetails } : {}),
   }
 }

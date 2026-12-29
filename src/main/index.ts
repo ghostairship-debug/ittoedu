@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { app, BrowserWindow, dialog, session } from 'electron'
 import { configureApplicationStorage } from './applicationIdentity'
 import { launchFileArguments } from './launchFileArguments'
@@ -79,8 +80,10 @@ async function reportMcpReady(request: HeadlessMcpLaunch, ownership: 'owned' | '
   await hostReady
   if (stopping || stopped) throw new Error('果铃宿主正在退出，请在退出完成后重新连接')
   const service = await externalMcpService(), info = await service.connectionInfo()
-  const samePath = (left: string, right: string) => process.platform === 'win32'
-    ? left.toLowerCase() === right.toLowerCase() : left === right
+  const samePath = (left: string, right: string) => {
+    const a = path.resolve(left), b = path.resolve(right)
+    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+  }
   const reply = { status: 'ready', ...info, pid: process.pid,
     profile: app.getPath('userData'), mode: guiEnabled ? 'gui' : 'headless', ownership,
     requestedWorkspace: request.workspace, workspaceMismatch: !samePath(info.workspace, request.workspace) }
@@ -267,7 +270,9 @@ app
     const externalReady = startExternalMcpService().catch(error => diagnosticLog.append({ source: 'main', message: '外部连接服务未能启动',
       details: { reason: error instanceof Error ? error.message : String(error) } }))
     appState.enqueueOpenFiles(await launchFileArguments(process.argv, process.cwd(), app.isPackaged))
+    if (stopping || stopped) return
     await openMainWindow()
+    if (stopping || stopped) return
     await externalReady
     resolveHostReady()
 

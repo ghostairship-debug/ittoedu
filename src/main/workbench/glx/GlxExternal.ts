@@ -60,7 +60,10 @@ async function projectLinkedFiles(previous: ProjectData, next: ProjectData, merg
   if (!paths.length) return next
   const { projectEmbeddedWorkbookOffThread: workbook, projectEmbeddedOfficeOffThread: office } = await import('../office/officeContentWorker.js')
   const staging: ProjectSessionPort = { revision: 0, snapshot: () => next, commit(data) { next = data; return 0 } }
-  for (const path of paths.sort((a, b) => Number(/\.xlsx$/i.test(b)) - Number(/\.xlsx$/i.test(a)))) {
+  for (const path of paths.sort((a, b) => {
+    const rank = (name: string) => /\.xlsx$/i.test(name) ? 2 : /\.docx$/i.test(name) ? 1 : 0
+    return rank(b) - rank(a)
+  })) {
     const bytes = next.files[path]
     if (!(bytes instanceof Uint8Array)) throw new Error('关联原件已不存在：' + path)
     const source = { id: path, bytes, name: path.split('/').at(-1) }
@@ -166,7 +169,7 @@ export async function followSource(owner: DocumentSession, state: ExternalState,
   const operation = (async () => {
     try {
       await prior
-      if (!info.linked || info.paused || state.pending || externalSessions(owner).get(info.sessionId) !== state) return
+      if (!info.linked || info.paused || state.pending || state.pin || externalSessions(owner).get(info.sessionId) !== state) return
       let value: Originals[string] | undefined
       if (upstream) {
         if (!saved || !matchesUpstream(upstream, saved)) return
@@ -180,7 +183,7 @@ export async function followSource(owner: DocumentSession, state: ExternalState,
       } else value = decodeExternalFile(info.sourcePath!, await readFile(info.origin))
       if (value === undefined) throw new Error('来源原件已移除，请重新选择。')
       const snapshot = await owner.drain()
-      if (info.paused || state.pending || externalSessions(owner).get(info.sessionId) !== state) return
+      if (info.paused || state.pending || state.pin || externalSessions(owner).get(info.sessionId) !== state) return
       const previous = state.base
       const review = compareExternal(state, snapshot, { [info.sourcePath!]: value }, true)
       if (review.items.length && review.items.every(row => row.suggested !== 'defer'))
@@ -214,11 +217,11 @@ export async function afterExternalSave(host: DocumentHostService, snapshot: Doc
         if (state.upstream && matchesUpstream(state.upstream, snapshot)) {
           if (!saved) {
             const model = host.registry.get(snapshot.documentId).readSavedModel()
-            if (!model) return
+            if (!model) continue
             saved = { ...snapshot, model }
           }
           await followSource(owner, state, saved)
-        } else if (!state.upstream && snapshot.binding.kind === 'file' && state.info.origin === snapshot.binding.path)
+        } else if (!state.upstream && snapshot.binding.kind === 'file' && externalFilename(state.info.origin) === externalFilename(snapshot.binding.path))
           await followSource(owner, state)
       }
     }
