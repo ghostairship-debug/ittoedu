@@ -5,9 +5,10 @@ import { persistedFilePath } from '../../../core/tools/modelToolResult'
 import { hasPageQuote, htmlReferenceFacts } from './ordinaryReply'
 import type { ModelChatMessage, ModelJsonObject, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
+import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
 import type { PresetRun } from './presetMaterial'
-import { inlineSourceImport, pinnedSourceFiles, selectedSourceMessage, type SourcePreview } from './sourceContext'
+import { inlineSourceImport, pinnedSourceFiles, selectedSourceMessage, sourceVersionKey, type SourcePreview } from './sourceContext'
 import { editFormat, projectAuthorGuide, projectParts, productionChanges, type ProjectPart } from './productionProject'
 import { productionOutline, productionReader } from './productionRead'
 import { resolveAuthorWrite } from './authorWrite'
@@ -123,7 +124,7 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
     const located = focus.some(doc => doc.selection?.length || doc.htmlReferences?.some(ref => ref.element || hasPageQuote(ref)))
     if (located || recent || text.length > 64_000) {
       current.content = productionOutline(job.to, text) + recent
-      versions.get(file)!.sampled = true
+      versions.get(sourceVersionKey(versions, file))!.sampled = true
     }
   }
   const messages: ModelChatMessage[] = [
@@ -214,23 +215,25 @@ export function productionOperations(parts: ProjectPart[], job: Production, root
   tools: readonly ModelToolDefinition[], versions: Map<string, SourcePreview>) {
   const entry = path.resolve(root, job.to)
   const targets = new Set<string>()
-  const result = parts.map(part => {
-    const file = path.resolve(root, part.to)
-    const key = path.relative(root, file)
+  for (const part of parts) {
+    const key = normalizeWorkspacePath(path.resolve(root, part.to))
     if (targets.has(key)) throw new Error('同一件原稿重复交付：' + part.to)
     targets.add(key)
+  }
+  const result = parts.map(part => {
+    const file = path.resolve(root, part.to)
     const main = !path.relative(file, entry)
     if (typeof part.body === 'string') {
       if (!tools.some(t => t.name === 'file.write')) throw new Error('未授权创建原件。')
       return { main, call: { name: 'file.write', input: parseOrdinaryInput('file.write',
         { mode: 'create', path: part.to, content: part.body }) } }
     }
-    const selected = [...versions].find(([name]) => !path.relative(name, file))
-    const version = selected?.[1].version
+    const selected = sourceVersionKey(versions, file)
+    const version = versions.get(selected)?.version
     if (!version) throw new Error('未取得局改原件版本，请先读取：' + part.to)
     const submission = resolveAuthorWrite(part, tools, { targets: new Set(), root })
     const authorVersion = version.startsWith('document:') ? version : undefined
-    versions.delete(selected![0])
+    versions.delete(selected)
     return { main, authorVersion, call: { name: 'file.patch', input: parseOrdinaryInput('file.patch',
       { ...submission.call.input as object, ...(!authorVersion && { expectedVersion: version }) }) } }
   })

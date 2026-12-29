@@ -1,6 +1,6 @@
 import { executionFileContextSchema, formatExecutionFileContext, isExecutionFileContext } from '../../../shared/workbench/fileContext'
 import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
-import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
+import { normalizeWorkspacePath, sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import { documentSourceReplacement } from '../../../shared/document/sourceMerge'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { programWritingContext } from './programWritingContext'
@@ -144,7 +144,7 @@ import { assembledPage, EffectivePageDraftStore, pageTimingEvents, readPageFrame
 import { finishPageDraft, interruptedPageDraft, type HtmlCreationDraft } from './htmlCreationContinuation'
 import { boardEditingPrompt, storyboardMessage, timelineSnapshot } from '../../../shared/workbench/storyboardChat'
 import { storyboardDecision, storyboardEntry } from './storyboardChat'
-import { changedCreationSource, changedPinnedSource, hasChangedSourcePreview, type SourcePreview } from './sourceContext'
+import { changedCreationSource, changedPinnedSource, hasChangedSourcePreview, sourceVersionAt, type SourcePreview } from './sourceContext'
 import { createdPageWrites, reviewedPageTarget, prepareRevisionDelivery, previousDestination, priorPageSaves,
   workspaceRevisionTarget, revisionRequest, type RevisionTarget, type DeliveryRequest } from './revisionDelivery'
 import { creationWriteRequest, creationPlan, deliveryConclusion, revisionCheck } from './creationEntry'
@@ -295,7 +295,7 @@ interface ActiveRun {
    * deliberately omitted from the model's author view. */
   sourceVersions?: Map<string, SourcePreview>
   writtenPageSources?: Map<string, Map<string, SourcePreview>>
-  submittedPage?: { documentId: string; revision: number; searchable: boolean; update?: ModelChatMessage
+  submittedPage?: { documentId: string; revision: number; searchable: boolean; entryComplete: boolean; update?: ModelChatMessage
     rewriteSource?: string; changeNoticeIncomplete?: boolean; files?: PresentedSource[]; versions?: Map<string, string> }
   htmlTarget?: string
   copySource?: { source: string; resources: DocumentResources }
@@ -525,7 +525,7 @@ function rememberFileReads(active: ActiveRun, messages: readonly ModelChatMessag
       const sent = JSON.parse(content)?.data
       if (sent?.version === data.version && sent.text === data.text) {
         active.deliveredFileReads.add(tool.callId)
-        const preview = data.path && active.sourceVersions?.get(data.path)
+        const preview = data.path && sourceVersionAt(active.sourceVersions, data.path)
         if (preview) preview.referenceVersion = data.version
       }
     } catch { /* A summary cannot advance the version. */ }
@@ -534,7 +534,7 @@ function rememberFileReads(active: ActiveRun, messages: readonly ModelChatMessag
 
 // A tool result in the same model response has not reached the author yet.
 function rewriteBasis(active: ActiveRun, requestId: string, filename: string, doc?: Pick<DocumentSnapshot, 'documentId' | 'epoch'>,
-  replacement = false) {
+  purpose?: 'replace' | 'cache') {
   const { record, submittedPage } = active
   const prefix = doc && 'document:' + doc.documentId + ':' + doc.epoch + ':'
   const sent = doc && record.input.documents.find(item => item.documentId === doc.documentId)
@@ -558,7 +558,7 @@ function rewriteBasis(active: ActiveRun, requestId: string, filename: string, do
       const patch = prior.result.data as { beforeVersion?: string; afterVersion?: string; path?: string; status?: string }
       if (prefix && patch?.status === 'applied' && patch.beforeVersion?.startsWith(prefix))
         firstPatch = Number(patch.beforeVersion.slice(prefix.length))
-      else if (patch?.status === 'written' && prior.requestId !== requestId && patch.path && !path.relative(filename, patch.path)
+      else if (patch?.status === 'written' && prior.requestId !== requestId && sameWorkspacePath(filename, patch.path)
         && patch.beforeVersion && patch.afterVersion)
         diskPatches.push({ before: patch.beforeVersion, after: patch.afterVersion })
       continue
@@ -572,7 +572,7 @@ function rewriteBasis(active: ActiveRun, requestId: string, filename: string, do
       return { revision: Number(version.slice(prefix.length)), source: (prior.call.input as { content: string }).content }
     if (prior.requestId === requestId) continue
     if ((name === 'file.read' || name === 'file.write') && version.startsWith('sha256:')
-      && data.path && !path.relative(filename, data.path)) {
+      && sameWorkspacePath(filename, data.path)) {
       // Advance only from the author's known disk source. A later successful
       // patch can otherwise absorb an unseen external edit into the basis.
       const diskVersion = afterPatches(version)
@@ -590,21 +590,29 @@ function rewriteBasis(active: ActiveRun, requestId: string, filename: string, do
     // Reopening or reading part of the file must not advance an earlier basis.
     firstPreview = revision
   }
-  const preview = active.sourceVersions?.get(filename)
-  if (replacement && submittedPage?.files?.some(file => file.excerpt && !path.relative(file.excerpt.path, filename)))
+  const preview = sourceVersionAt(active.sourceVersions, filename)
+  const replacement = purpose === 'replace'
+  const indexedEntry = submittedPage && !submittedPage.entryComplete && (submittedPage.documentId === doc?.documentId
+    || sameWorkspacePath(record.documentPaths?.[submittedPage.documentId], filename))
+  // A change notice can locate an edit, but it is not a whole-file read.
+  // Keep the last complete author source until a delivered read or write supersedes it.
+  if (purpose && submittedPage?.rewriteSource !== undefined && sent && sent.epoch === doc?.epoch
+    && submittedPage.documentId === doc?.documentId && initial !== undefined)
+    return { revision: initial, source: submittedPage.rewriteSource }
+  // A cache may retain the index for the next delta without granting a rewrite.
+  if (purpose && indexedEntry) {
+    if (replacement) throw new Error('入口网页只提供了索引或画面位置。局改可用 file.patch，整稿替换前用 file.read 读取全文。')
+    return
+  }
+  if (replacement && submittedPage?.files?.some(file => sameWorkspacePath(file.excerpt?.path, filename)))
     throw new Error('关联源码只提供了节选或索引。局改可用 file.patch，整稿替换前用 file.read 按全长读取。')
   if (replacement && preview?.sampled)
     throw new Error('仅预读了数据样本。整稿替换前请先读取完整原件，局部修改可直接用 file.patch。')
-  const dependency = submittedPage?.versions?.get(filename) ?? preview?.version
+  const dependency = sourceVersionAt(submittedPage?.versions, filename) ?? preview?.version
   if (dependency?.startsWith('sha256:')) return { diskVersion: afterPatches(dependency), revision: firstPatch }
   if (prefix && dependency?.startsWith(prefix)) return Number(dependency.slice(prefix.length))
+  if (replacement && dependency) throw new Error('原件已关闭或重新打开，请重新读取当前稿。')
   if (initial === undefined && partialDiskVersion) return { diskVersion: partialDiskVersion, revision: firstPatch }
-  // A change notice can locate an edit, but it is not a whole-file read.
-  // Merge a rewrite from the previous page until a full current read or
-  // an earlier write above supplies a newer basis. Never grant a stale target.
-  if (replacement && submittedPage?.rewriteSource !== undefined && sent && sent.epoch === doc?.epoch
-    && submittedPage.documentId === doc?.documentId && initial !== undefined)
-    return { revision: initial, source: submittedPage.rewriteSource }
   return initial ?? firstPreview
 }
 
@@ -3355,6 +3363,10 @@ export class ExecutionEngine {
             permission, boundPaths: fileReadPaths, readOnlyRoots },
           board: !!board, textOnly, desktop, continuation: continuing, continuationReads, verifiedLineage,
           pageAtSend: !!pageAtSend, coldDelivery, suppliedHistory: !!suppliedHistory, previousPage: !!previousPage })
+      if (submittedPage && !submittedPage.entryComplete) {
+        const page = documents.find(doc => doc.documentId === submittedPage.documentId)
+        if (page?.binding.kind === 'file') sourceVersions.set(page.binding.path, { version: sourceDocumentVersion(page), sampled: true })
+      }
       if (frozen.editPageId && (!production || !revisionTarget?.html || revisionTarget.documentId !== frozen.editPageId
         || !frozen.documents.some(doc => doc.documentId === frozen.editPageId && doc.writable.some(w => w.kind === 'document')
           && (doc.htmlReferences?.length || doc.selection?.length)))) {
@@ -4598,6 +4610,7 @@ export class ExecutionEngine {
       return !active.stopped && !active.controller.signal.aborted && userSteeringCount(record) === steering
     }
     let continuation: ReturnType<typeof continueManuscript>
+    let continuationUsed = false
     while (await current()) {
       const node: AuthorTurn = { tools: continuation ? [] : tools }
       const context = this.preparePayload(selection, messages, node.tools, { key: 'conversation:' + active.affinityConversationId + ':author' })
@@ -4607,11 +4620,12 @@ export class ExecutionEngine {
       if (!await current()) return
       if (node.interrupted) {
         // The failed request stays failed. Ask once for text only, never replay a tool or a write.
-        const next = !continuation && continueManuscript(node.interrupted.authorDraft ?? '')
+        const next = !continuationUsed && continueManuscript(node.interrupted.authorDraft ?? '')
         if (!next) {
           record.failure = node.interrupted.failure
           throw new Error(record.failure?.message ?? '续稿再次中断，未写入。')
         }
+        continuationUsed = true
         continuation = next
         messages.push(...next.messages)
         await this.event(record, 'run-state', 'run.state', { status: 'running', phase: 'generating',
@@ -4803,7 +4817,7 @@ export class ExecutionEngine {
         })
       if (!revised) return doc
       const currentSource = revisedPageSource(session, doc, record, previous,
-        changedPreview && 'path' in doc ? active.sourceVersions?.get(doc.path) : undefined)
+        changedPreview && 'path' in doc ? sourceVersionAt(active.sourceVersions, doc.path) : undefined)
       return { ...doc, currentSource }
     })
     const removedDocuments = [...active.currentDocumentFacts?.keys() ?? []].filter(id => !currentDocuments.some(document => document.documentId === id))
@@ -5722,7 +5736,7 @@ export class ExecutionEngine {
               const outcome = await this.options.files!.execute({ ...fileScope, glxDraft,
                 draftResources: page?.resources ?? (named && htmlCopyFrom ? active.copySource?.resources : undefined),
                 patchAtApproval, sourceBasis: (filename, doc) => {
-                  if (!authorVersion) return rewriteBasis(active, tool.requestId, filename, doc, name === 'file.write')
+                  if (!authorVersion) return rewriteBasis(active, tool.requestId, filename, doc, name === 'file.write' ? 'replace' : undefined)
                   const revision = Number(authorVersion.split(':').at(-1))
                   if (!doc || authorVersion !== sourceDocumentVersion({ ...doc, revision }))
                     throw new Error('原件在交稿前已关闭或重新打开，未按旧稿修改。')
@@ -7118,7 +7132,7 @@ export class ExecutionEngine {
         plan.savedEntry(fact)
         // Refreshing linked files can advance the entry without editing its text.
         // Use the version already verified by the delivery plan for the final check.
-        const source = active.sourceVersions?.get(target.path)
+        const source = sourceVersionAt(active.sourceVersions, target.path)
         if (source) source.referenceVersion = sourceDocumentVersion(expected)
       }
     }
@@ -8999,7 +9013,7 @@ export class ExecutionEngine {
             effectiveRev = fact.revision
           }
         }
-        const basis = rewriteBasis(active, record.requests.at(-1)!.requestId, fact.path, page, true)
+        const basis = rewriteBasis(active, record.requests.at(-1)!.requestId, fact.path, page, 'cache')
         const revision = typeof basis === 'number' ? basis : basis?.revision
         const prior = typeof basis === 'object' && 'source' in basis ? basis.source : undefined
         const rewriteSource = revision === undefined ? undefined
@@ -9009,7 +9023,7 @@ export class ExecutionEngine {
           source = rewriteSource
         }
         const files = this.responsesLinkedFiles(active, fact.path, active.submittedPage?.files)
-        return { path: fact.path, source, files,
+        return { path: fact.path, source, files, entryComplete: basis !== undefined,
           ...(rewriteSource !== undefined && rewriteSource !== source && { rewriteSource }) }
       }
     }
@@ -9023,7 +9037,7 @@ export class ExecutionEngine {
     const basis = rewriteBasis(active, record.requests.at(-1)!.requestId, file)
     if (basis && typeof basis !== 'number' && 'diskVersion' in basis && basis.diskVersion === 'sha256:' + binding.version) {
       const source = session.readSavedSource()
-      if (source !== undefined) return { path: binding.path, source }
+      if (source !== undefined) return { path: binding.path, source, entryComplete: true }
     }
   }
   private responsesLinkedFiles(active: ActiveRun, entryPath: string,
@@ -9041,7 +9055,7 @@ export class ExecutionEngine {
       // Never advance excerpted files; only full delivered sources can be deterministically reconstructed.
       if (file.excerpt) { next.push(file); continue }
       const abs = path.resolve(base, file.path)
-      let knownVersion = active.submittedPage.versions.get(abs)
+      let knownVersion = sourceVersionAt(active.submittedPage.versions, abs)
       let knownText = file.text
       if (!knownVersion) { next.push(file); continue }
       const key = normalizeWorkspacePath(abs)

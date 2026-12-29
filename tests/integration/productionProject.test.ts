@@ -3,6 +3,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
+import { productionOperations } from '../../src/main/workbench/execution/productionWorkflow'
 import type { ModelEvent, ModelRequest } from '../../src/shared/workbench/modelProvider'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
 
@@ -61,6 +62,27 @@ it('continues only the interrupted author text, keeps the first batch and export
   expect(await readFile(join(workspaceRoot, 'index.html'), 'utf8')).toBe(entry)
   expect(await readFile(join(workspaceRoot, 'show.html'), 'utf8')).toContain('晚场六点')
   expect(run.tools.filter(t => t.call.name === 'document.export')).toHaveLength(1)
+})
+
+it('uses only one continuation across batches even after a successful seam and more', async () => {
+  const first = '<<<file app.js>>>\ndocument.title = '
+  const { provider, send, requests, workspaceRoot } = await creationWorkspace((turn, request) => {
+    if (turn === 1) return project('create')
+    if (turn === 2) return broken(request, first)
+    if (turn === 3) return first + '"晚场六点"\n<<<more>>>'
+    if (turn === 4) return broken(request)
+    return '不应再次续写'
+  }, undefined, true, preview, true)
+  Object.assign(provider, { retrySafety: 'pure-generation' })
+  const run = await send(brief)
+  expect(requests).toHaveLength(4)
+  expect(requests.slice(1).filter(request => !request.tools?.length)).toHaveLength(1)
+  expect(requests[2].messages.at(-2)?.content).toBe(first)
+  expect(requests[3].messages.at(-1)?.content).toContain('已收到前批原件')
+  expect(run.requests[3]).toMatchObject({ state: 'failed', authorDraft: cut })
+  expect(run.failure?.code).toBe('chatgpt-transport')
+  expect(run.tools.some(t => t.call.name === 'file.write')).toBe(false)
+  expect(await readdir(workspaceRoot)).toEqual([])
 })
 
 it.each(['mismatch', 'second cut', 'refusal', 'tool', 'ended'] as const)('does not write an unsafe continuation (%s)', async reason => {
@@ -150,6 +172,32 @@ it.each(['missing entry', 'existing script'])('never delivers a stale or incompl
   expect(run.status, JSON.stringify([run.failure, run.remainingGoal, run.tools])).toBe('partial')
   expect(await readdir(workspaceRoot)).not.toContain('show.html')
   if (mode === 'existing script') expect(await readFile(app, 'utf8')).toBe('document.title = "已有手稿"')
+})
+
+it.runIf(process.platform === 'win32')('checks all batch paths before resolving the first patch version', () => {
+  const first = { to: 'src/App.js', body: [{ old: 'before', text: 'after' }] }
+  expect(() => productionOperations([first, { ...first, to: 'src/app.js' }],
+    { action: 'edit', project: true, to: 'index.html' }, process.cwd(), [], new Map())).toThrow('同一件原稿重复交付：src/app.js')
+})
+
+it.runIf(process.platform === 'win32').each([
+  ['a.js', 'A.JS', false], ['a.js', 'A.JS', true],
+  ['src/App.js', 'src/app.js', false], ['src/App.js', 'src/app.js', true],
+] as const)('rejects duplicate deliveries %s and %s before any write (split=%s)', async (first, second, split) => {
+  const start = '<<<file ' + first + '>>>\nconst a = 1'
+  const end = '<<<file ' + second + '>>>\nconst a = 2\n<<<file index.html>>>\n' + entry
+  const { send, workspaceRoot } = await creationWorkspace(turn => {
+    if (turn === 1) return project('create')
+    if (turn === 2) return start + '\n' + (split ? '<<<more>>>' : end)
+    if (split && turn === 3) return end
+    return '已检查'
+  }, undefined, true, preview, true)
+  const run = await send(brief)
+  expect(run.requests.filter(r => r.kind === 'file-author')).toHaveLength(split ? 2 : 1)
+  expect(run.tools[0]).toMatchObject({ call: { name: 'produce' }, result: { kind: 'error', code: 'production-incomplete',
+    message: (split ? '同一件原稿重复交付：' : '本批重复交件，请合并同一文件的修改：') + second } })
+  expect(run.tools.some(t => t.call.name === 'file.write')).toBe(false)
+  expect(await readdir(workspaceRoot)).toEqual([])
 })
 
 it('continues a project in the same author and writes only after the last batch', async () => {

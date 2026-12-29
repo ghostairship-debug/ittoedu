@@ -2,7 +2,7 @@
 export async function* serverSentEvents(body: ReadableStream<Uint8Array>, options: { onBytes?: () => void; yieldActivity?: boolean } = {}): AsyncGenerator<string> {
   const reader = body.getReader()
   const decoder = new TextDecoder('utf-8', { fatal: true })
-  let pending: string[] = [], pendingCR = false
+  let pending: string[] = [], skipLF = false
   let data: string[] = [], first = true
   const line = (value: string): string | undefined => {
     if (first) { value = value.replace(/^\uFEFF/, ''); first = false }
@@ -27,17 +27,16 @@ export async function* serverSentEvents(body: ReadableStream<Uint8Array>, option
   try {
     for (;;) {
       const chunk = await reader.read()
-      if (chunk.done) { append(decoder.decode()); break }
+      // Validate trailing UTF-8 without dispatching an unterminated event.
+      if (chunk.done) { decoder.decode(); break }
       options.onBytes?.()
       // Opt-in empty event wakes a transport consumer even for SSE comments/heartbeats.
       if (options.yieldActivity) yield ''
       const text = decoder.decode(chunk.value, { stream: true })
       let start = 0
-      if (pendingCR && text.length) {
-        pendingCR = false
+      if (skipLF && text.length) {
+        skipLF = false
         start = text[0] === '\n' ? 1 : 0
-        const event = finishLine()
-        if (event !== undefined) yield event
       }
       // Scan only newly decoded text. An unfinished line is joined once at its
       // delimiter, rather than copied and rescanned for every network fragment.
@@ -46,18 +45,13 @@ export async function* serverSentEvents(body: ReadableStream<Uint8Array>, option
       for (let match = endings.exec(text); match; match = endings.exec(text)) {
         const index = match.index
         append(text.slice(start, index))
-        if (text[index] === '\r' && index === text.length - 1) { pendingCR = true; start = text.length; break }
+        skipLF = text[index] === '\r' && index === text.length - 1
         start = index + (text[index] === '\r' && text[index + 1] === '\n' ? 2 : 1)
         endings.lastIndex = start
         const event = finishLine()
         if (event !== undefined) yield event
       }
       append(text.slice(start))
-    }
-    // EOF does not dispatch an unterminated event. Provider requires a framed [DONE].
-    if (pendingCR) {
-      const event = finishLine()
-      if (event !== undefined) yield event
     }
   } finally {
     await reader.cancel().catch(() => undefined)

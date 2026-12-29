@@ -7,6 +7,7 @@ import { savedPdf } from './pdfWorkflow'
 import { imageReference, savedImageExport } from './imageExportWorkflow'
 import { siteSave } from './dataSiteWorkflow'
 import { workflowMaterialPin } from './workspaceWorkflowMaterials'
+import { sourceVersionAt } from './sourceContext'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { extractHtmlResources } from '../../../core/htmlImport/extractHtmlResources'
@@ -499,7 +500,7 @@ export function studioMaterialsSettled(record: ExecutionRunRecord, output: (id: 
           continue
         }
         const absolute = path.resolve(record.input.workspaceRoot!, item.source)
-        const seen = previews.get(absolute)
+        const seen = sourceVersionAt(previews, absolute)
         if (seen && seen.version !== item.version && seen.version !== 'sha256:' + item.version) return false
         const pin = workflowMaterialPin(record.input.workspaceRoot, record.input.fileContext, item.source)
         if (pin) verified.set(pin.path, pin.fileVersion === item.version ? item.version : seen?.version ?? item.version)

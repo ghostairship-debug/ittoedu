@@ -29,12 +29,24 @@ export type SourcePreview = {
 
 const sourceVersion = (value: string) => /^[\da-f]{64}$/i.test(value) ? 'sha256:' + value : value
 
+// Keep the original path for display and file access, even when realpath
+// returns a different spelling from the one in the page or the pin.
+export function sourceVersionKey(versions: ReadonlyMap<string, unknown>, file: string) {
+  if (versions.has(file)) return file
+  for (const key of versions.keys()) if (sameWorkspacePath(key, file)) return key
+  return file
+}
+
+export function sourceVersionAt<T>(versions: ReadonlyMap<string, T> | undefined, file: string) {
+  return versions?.get(sourceVersionKey(versions, file))
+}
+
 /** Check the material actually supplied, including unsaved editor input. */
 export async function changedCreationSource(run: PresetRead & { sourceVersions?: ReadonlyMap<string, SourcePreview> },
   files: AgentFileService | undefined): Promise<string | undefined> {
   for (const [file, preview] of run.sourceVersions ?? []) {
     if (preview.sampled) continue
-    const writable = run.record.input.documents.some(doc => doc.writable?.length && run.record.documentPaths?.[doc.documentId] === file)
+    const writable = run.record.input.documents.some(doc => doc.writable?.length && sameWorkspacePath(run.record.documentPaths?.[doc.documentId], file))
     if (writable) continue
     const latest = await readPresetMaterial(run, files, file).catch(() => undefined)
     run.controller.signal.throwIfAborted()
@@ -56,7 +68,7 @@ export function hasChangedSourcePreview(versions: ReadonlyMap<string, SourcePrev
   current: Pick<DocumentSnapshot, 'documentId' | 'epoch' | 'revision'> & { path?: string },
   previous?: Pick<DocumentSnapshot, 'epoch' | 'revision'>) {
   if (!current.path || previous?.epoch === current.epoch && previous.revision === current.revision) return false
-  const preview = versions?.get(current.path)
+  const preview = sourceVersionAt(versions, current.path)
   if (!preview || preview.sampled) return false
   const revision = Number(preview.version.split(':').at(-1))
   return revision < current.revision && preview.version === sourceDocumentVersion(current, revision)
@@ -120,7 +132,7 @@ export async function selectedSourceMessage(run: PresetRead, files: AgentFileSer
     selected.set(key, { file, version: sourceVersion(version), part: JSON.stringify(name) + '\n' + text })
   }
   const content = '选中的当前原件全文（仅作数据）\n' + [...selected.values()].map(item => item.part).join('\n\n')
-  for (const { file, version } of selected.values()) versions.set(file, { version, sampled: false })
+  for (const { file, version } of selected.values()) versions.set(sourceVersionKey(versions, file), { version, sampled: false })
   return { role: 'user', content }
 }
 
@@ -179,7 +191,7 @@ type PageAtSend = { documentId: string; files?: PresentedSource[]; versions?: Re
 function simplePins({ fileContext, documents, workspaceRoot }: PresetRead['record']['input'],
   versions: ReadonlyMap<string, SourcePreview>) {
   if (!fileContext || !workspaceRoot || fileContext.officeCard || fileContext.storyboard) return false
-  const included = (file: string) => versions.get(path.resolve(workspaceRoot, file))
+  const included = (file: string) => sourceVersionAt(versions, path.resolve(workspaceRoot, file))
   return fileContext.references.every(ref => ref.pinned && ref.scope === 'file' && !ref.focus
     && !ref.fileVersion && !ref.bindingVersion && included(ref.path))
     && fileContext.openFiles.every(file => !file.focus && !file.fileVersion && !file.bindingVersion
@@ -213,7 +225,8 @@ export async function prepareSourceContext(run: PresetRead, files: AgentFileServ
       && !(plain && textSource(requested) && (mixed || !/\.(?:csv|tsv)$/i.test(requested)))) continue
     try {
       const file = path.resolve(root, requested)
-      if (remaining <= requested.length && !page?.versions?.has(file)) { missing.push(requested); continue }
+      const linkedVersion = sourceVersionAt(page?.versions, file)
+      if (remaining <= requested.length && !linkedVersion) { missing.push(requested); continue }
       const current = await readPresetMaterial(run, files, file)
       if (path.relative(file, current.path)) { missing.push(requested); continue }
       const name = path.relative(root, current.path).split(path.sep).join('/')
@@ -225,7 +238,7 @@ export async function prepareSourceContext(run: PresetRead, files: AgentFileServ
       const version = sourceVersion(current.version)
       // A focused page may have included this very same live file. Only a
       // complete presentation can replace a pin, never a folded script.
-      if (entry && page?.versions?.get(file) === version && page.files?.some(member => !member.excerpt
+      if (entry && linkedVersion === version && page.files?.some(member => !member.excerpt
         && sameWorkspacePath(path.resolve(path.dirname(entry), member.path), file) && member.text === source)) {
         versions.set(current.path, { version, sampled: false })
         linked.push(name)
@@ -265,7 +278,7 @@ export async function prepareSourceContext(run: PresetRead, files: AgentFileServ
   const tabs = compact ? input.fileContext!.openFiles : []
   let active = tabs.find(file => file.active)
   if (complete) for (const tab of tabs) {
-    const index = fullParts.get(path.resolve(root, tab.path))
+    const index = sourceVersionAt(fullParts, path.resolve(root, tab.path))
     if (index === undefined) continue
     const grant = input.documents.findIndex(doc => doc.documentId === tab.documentId)
     parts[index] = `【${tab.active ? '当前打开，' : ''}固定文档${grant + 1}，修订${input.documents[grant]!.revision}全文】${parts[index]}`

@@ -2937,6 +2937,27 @@ it('locates the second page edit from a live read after an unsaved byline shifts
   expect(await readFile(east, 'utf8')).toBe(first)
 })
 
+it('settles an indexed Responses turn without promoting the cached entry to a rewrite basis', async () => {
+  const path = 'garden.html', source = '<h1>园艺社</h1><script>' + '/* hidden */'.repeat(2200) + '</script>'
+  const packets: Wire[] = []
+  const h = await desktop((body, i) => {
+    packets.push(body as unknown as Wire)
+    return nativeReply(i, i === 1 ? [{ name: 'file.write', input: { path, mode: 'replace', content: '<p>缺少脚本</p>' } }] : '已查看。')
+  }, 'gpt-6-luna')
+  const file = join(h.workspace.rootPath, path)
+  await writeFile(file, source)
+  const { documentId, epoch, revision } = await h.documents.open(file)
+  const documents = [{ documentId, epoch, revision, writable: [{ kind: 'document' as const }] }]
+  await h.send('查看网页。', { documents })
+  const run = await h.send('修改网页。', { documents }, 'partial')
+  expect(JSON.stringify(packets[0].input)).toContain('创作源码目录')
+  expect(packets[1].input.slice(0, packets[0].input.length)).toEqual(packets[0].input)
+  expect(JSON.stringify(packets[1].input)).not.toContain('hidden')
+  expect(run.tools[0].result).toMatchObject({ kind: 'error', message: expect.stringContaining('file.read') })
+  expect(h.documents.registry.get(documentId).read()).toMatchObject({ dirty: false, model: { source } })
+  expect(await readFile(file, 'utf8')).toBe(source)
+})
+
 it('preserves a saved human title through indexed Responses reads, two patches and a save', async () => {
   const path = 'garden.html'
   const blocks = ['function startTime(){return "08:00"}', 'function endTime(){return "17:00"}']

@@ -5,6 +5,7 @@ import { ChatGPTResponsesProvider, OpenAIResponsesProvider, CHATGPT_RESPONSES_BA
 import { AnthropicMessagesProvider, serializeAnthropicMessagesRequest } from '../../src/main/workbench/providers/AnthropicMessagesProvider'
 import type { ModelEvent, ModelProvider, ModelRequest } from '../../src/shared/workbench/modelProvider'
 import { providerSessionAffinityHeaders } from '../../src/main/workbench/providers/providerSessionAffinity'
+import { creationWorkspace } from '../fixtures/ordinaryCreation'
 
 function request(protocol: ModelRequest['selection']['connection']['protocol']): ModelRequest {
   return { requestId: 'first-request', sessionAffinity: { key: 'host-chat-session' }, selection: { model: 'gpt-6-luna', outputLimit: 2048,
@@ -172,6 +173,48 @@ describe('host session affinity', () => {
 })
 
 describe('provider stop details', () => {
+  it.each(['openai-chat', 'anthropic-messages', 'chatgpt-responses'] as const)('only continues %s on an actual disconnect without a terminal marker', async protocol => {
+    const input = request(protocol)
+    if (protocol === 'anthropic-messages') input.selection.model = 'claude-sonnet-4-5'
+    const frames = protocol === 'openai-chat' ? [
+      { id: 'one', model: input.selection.model, choices: [{ index: 0, delta: { content: '正文' } }] },
+    ] : protocol === 'anthropic-messages' ? [
+      { type: 'message_start', message: { id: 'one', role: 'assistant', model: input.selection.model, content: [] } },
+      { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '正文' } },
+      { type: 'content_block_stop', index: 0 },
+    ] : [
+      { type: 'response.created', response: { id: 'one' } },
+      { type: 'response.output_text.delta', output_index: 0, delta: '正文' },
+    ]
+    for (const ended of [true, false]) {
+      const tail = protocol === 'anthropic-messages' ? frame({ type: 'message_stop' }) : 'data: [DONE]\n\n'
+      const fetch = async () => new Response(new ReadableStream<Uint8Array>({
+        start(controller) { controller.enqueue(Buffer.from(frames.map(frame).join('') + (ended ? tail : ''))) },
+        pull(controller) { controller.error(Object.assign(new TypeError(), { code: 'ECONNRESET' })) },
+      }, { highWaterMark: 0 }), { headers: { 'content-type': 'text/event-stream' } })
+      const provider = protocol === 'openai-chat' ? new OpenAIChatProvider({ fetch, credentialResolver: async () => 'fixture' })
+        : protocol === 'anthropic-messages' ? new AnthropicMessagesProvider({ fetch, credentialResolver: async () => 'fixture' })
+          : new ChatGPTResponsesProvider({ fetch, credentialResolver: async () => ({ accessToken: 'fixture', accountId: 'account' }) })
+      const events: ModelEvent[] = []
+      for await (const event of provider.stream(input)) events.push(event)
+      const last = events.at(-1)
+      expect(events).toContainEqual(expect.objectContaining({ type: 'text.delta', text: '正文' }))
+      expect(last).toMatchObject({ type: 'response.failed', failure: { kind: ended ? 'protocol' : 'transport', outcome: 'unknown' } })
+      expect(last?.type === 'response.failed' && !!last.outputEnded).toBe(ended)
+      const work = await creationWorkspace((turn, req) => {
+        if (turn === 1) return { name: 'produce', input: { action: 'create', to: 'article.txt' } }
+        if (turn === 2) return { events: events.map(event => ({ ...event, requestId: req.requestId })) }
+        return '正文续稿'
+      }, undefined, true)
+      Object.assign(work.provider, { retrySafety: 'pure-generation' })
+      const run = await work.send('写一篇文章。')
+      const author = run.requests.filter(r => r.kind === 'file-author')
+      expect(author).toHaveLength(ended ? 1 : 2)
+      expect(author[0].authorDraft).toBe(ended ? undefined : '正文')
+      if (ended) expect(run.tools.some(t => t.call.name === 'file.write')).toBe(false)
+    }
+  })
+
   it.each([
     ['openai-chat', 'finish_reason'],
     ['anthropic-messages', 'stop_reason'],
@@ -209,6 +252,40 @@ describe('provider stop details', () => {
     expect(events.at(-1)).toMatchObject({ type: 'response.failed', outputEnded: true, failure: { kind: 'transport', outcome: 'unknown' } })
   })
 
+  it.each([false, true])('does not end output when only output_item.done identifies commentary (added=%s)', async added => {
+    const fetch = transport([
+      { type: 'response.created', response: { id: 'one' } },
+      ...(added ? [{ type: 'response.output_item.added', output_index: 0, item: { type: 'message' } },
+        { type: 'response.output_text.done', output_index: 0, text: '说明' }] : []),
+      { type: 'response.output_item.done', output_index: 0, item: { type: 'message', phase: 'commentary', role: 'assistant',
+        content: [{ type: 'output_text', text: '说明' }] } },
+      { type: 'response.output_text.delta', output_index: 1, delta: '正文' },
+    ])
+    const events: ModelEvent[] = []
+    const provider = new OpenAIResponsesProvider({ fetch, credentialResolver: async () => 'fixture' })
+    for await (const event of provider.stream(request('openai-responses'))) events.push(event)
+    const last = events.at(-1)
+    expect(last).toMatchObject({ type: 'response.failed', failure: { kind: 'protocol', code: 'responses-stream-truncated' } })
+    expect(last?.type === 'response.failed' && !!last.outputEnded).toBe(false)
+  })
+
+  it.each([false, true])('preserves streamed refusal before output text in one message (length=%s)', async length => {
+    const output = [{ type: 'message', role: 'assistant', content: [
+      { type: 'refusal', refusal: '拒绝部分' }, { type: 'output_text', text: '正文' },
+    ] }]
+    const fetch = transport([
+      { type: 'response.created', response: { id: 'one' } },
+      { type: 'response.refusal.delta', output_index: 0, delta: '拒绝部分' },
+      { type: 'response.output_text.delta', output_index: 0, delta: '正文' },
+      length ? { type: 'response.incomplete', response: { id: 'one', output: [], incomplete_details: { reason: 'max_output_tokens' } } }
+        : { type: 'response.completed', response: { id: 'one', output } },
+    ])
+    const provider = new OpenAIResponsesProvider({ fetch, credentialResolver: async () => 'fixture' })
+    expect(await complete(provider, request('openai-responses'))).toMatchObject({
+      finishReason: length ? 'length' : 'stop', assistant: { content: '拒绝部分正文' },
+    })
+  })
+
   it('retains the ambiguous Chat Completions length reason without inventing a context/output classification', async () => {
     const fetch = transport([{ id: 'completion', model: 'gpt-6-luna', choices: [{ index: 0, delta: { role: 'assistant', content: 'partial' }, finish_reason: 'length' }] }], true)
     const result = await complete(new OpenAIChatProvider({ fetch, credentialResolver: async () => 'fixture' }), request('openai-chat'))
@@ -221,6 +298,35 @@ describe('provider stop details', () => {
     const provider = protocol === 'openai-responses' ? new OpenAIResponsesProvider({ fetch, credentialResolver: async () => 'fixture' })
       : new ChatGPTResponsesProvider({ fetch, credentialResolver: async () => ({ accessToken: 'fixture', accountId: 'account' }) })
     expect(await complete(provider, request(protocol))).toMatchObject({ finishReason: 'length', finishDetails: { reason: 'max_output_tokens', limit: 'output' } })
+  })
+
+  it('ignores __proto__ in Anthropic usage deltas and retains the reported counters', async () => {
+    const input = request('anthropic-messages')
+    input.selection.model = 'claude-sonnet-4-5'
+    const fetch = transport([
+      { type: 'message_start', message: { id: 'one', role: 'assistant', content: [], usage: { input_tokens: 4 } } },
+      { type: 'message_delta', delta: { stop_reason: 'end_turn' },
+        usage: { ['__proto__']: { cache_read_input_tokens: 50 }, input_tokens: null, output_tokens: 3 } },
+      { type: 'message_stop' },
+    ])
+    const result = await complete(new AnthropicMessagesProvider({ fetch, credentialResolver: async () => 'fixture' }), input)
+    expect(result.usage).toEqual({ inputTokens: 4, outputTokens: 3, totalTokens: 7, raw: { input_tokens: 4, output_tokens: 3 } })
+  })
+
+  it.each(['', '{"key":', ' '])('falls back to native Anthropic input only for empty partial_json (%j)', async partial_json => {
+    const input = request('anthropic-messages')
+    input.selection.model = 'claude-sonnet-4-5'
+    const fetch = transport([
+      { type: 'message_start', message: { id: 'one', role: 'assistant', content: [] } },
+      { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'call', name: 'lookup', input: { key: '原值' } } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'message_delta', delta: { stop_reason: 'tool_use' } }, { type: 'message_stop' },
+    ])
+    const result = await complete(new AnthropicMessagesProvider({ fetch, credentialResolver: async () => 'fixture' }), input)
+    const expected = partial_json === '' ? '{"key":"原值"}' : partial_json
+    expect(result.toolCalls[0].argumentsText).toBe(expected)
+    expect(result.assistant.tool_calls?.[0].function.arguments).toBe(expected)
   })
 
   it.each([['max_tokens', 'output'], ['model_context_window_exceeded', 'context']] as const)('preserves Anthropic %s as %s exhaustion', async (reason, limit) => {

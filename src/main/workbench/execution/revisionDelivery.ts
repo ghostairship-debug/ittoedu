@@ -17,7 +17,7 @@ import { referencedPageFiles, workflowFileSaves, type PageRun } from './effectiv
 import { isProductionWrite } from './executionOutcome'
 import { deliveryConclusion, deliveryReuse } from './creationEntry'
 import { htmlSourceInputs } from './ordinaryReply'
-import type { SourcePreview } from './sourceContext'
+import { sourceVersionAt, sourceVersionKey, type SourcePreview } from './sourceContext'
 
 type Version = NonNullable<ExecutionToolRecord['hostExpectedDocument']>
 export type RevisionTarget = Version & {
@@ -90,7 +90,7 @@ export function createdPageWrites(target: RevisionTarget, record: PageRun) {
   const written = new Map<string, string>()
   for (const { file, version } of pageCreations(record)) {
     if (path.relative(file, target.path) && isInsideRoot(base, file))
-      written.set(file, target.savedMembers?.versions.get(file) ?? version)
+      written.set(file, sourceVersionAt(target.savedMembers?.versions, file) ?? version)
   }
   return written
 }
@@ -149,7 +149,7 @@ export function priorPageSaves(record: PageRun, target: RevisionTarget, entry: V
     if (sameWorkspacePath(file, target.path)) {
       if (version === sourceDocumentVersion(entry) || target.basis.binding.kind === 'file' && !target.basis.dirty
         && target.basis.revision === entry.revision && version === 'sha256:' + target.basis.binding.version) files.add(file)
-    } else if (members?.get(file) === version) files.add(file)
+    } else if (sourceVersionAt(members, file) === version) files.add(file)
   }
   return [...files]
 }
@@ -198,12 +198,12 @@ export function revisionRequest(input: object, target: RevisionTarget, tools: Mo
   const reuse = deliveryReuse(reuseDestination, destination)
   if ((reuse || destination !== undefined) && !(deliver && target.html && tools.some(t => t.name === 'document.export')
     && (reuse || typeof destination === 'string' && /\.html?$/i.test(destination)
-    && path.relative(target.path, path.resolve(root, destination)) && !members?.has(path.resolve(root, destination)))))
+    && path.relative(target.path, path.resolve(root, destination)) && !sourceVersionAt(members, path.resolve(root, destination)))))
     throw new Error('导出需有独立网页权限、deliver:true 和独立于源码的 HTML 目标。')
   if (!deliver) return { edit }
   if (!canDeliver || 'project' in edit || edit.source && edit.source !== 'workspace'
     || edit.path !== undefined && path.relative(target.path, path.resolve(root, edit.path))
-      && !members?.has(path.resolve(root, edit.path)))
+      && !sourceVersionAt(members, path.resolve(root, edit.path)))
     throw new Error('仅能在可交付的当前稿或关联文件的补丁上请求交付。')
   if (!edit.target && !edit.path) edit.path = target.path
   return { edit, delivery: { check, destination, ...(reuse && { reuseDestination: true }), ...conclusion } }
@@ -229,7 +229,7 @@ function onlyDependencyRefreshes(target: RevisionTarget, session: DocumentSessio
       for (const [name, current] of next) {
         const bytes = prior.get(name)
         if (bytes && Buffer.compare(bytes, current) === 0) continue
-        const file = path.resolve(root, name), chain = remaining.get(file)
+        const file = sourceVersionKey(remaining, path.resolve(root, name)), chain = remaining.get(file)
         // A newly added script can pull in an original the author was given.
         // It is evidence for this refresh only, never a write or save grant.
         if (!bytes && !chain && supplied(file, current)) continue
@@ -258,7 +258,7 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
   const writes = new Map<string, string[]>()
   const attached = new Map<string, string>()
   function supplied(file: string, bytes: Uint8Array) {
-    const source = sources?.get(file)
+    const source = sourceVersionAt(sources, file)
     if (!source || source.sampled) return false
     const version = source.referenceVersion ?? source.version
     const snapshot = registry.findOpenFile(file)?.read()
@@ -275,7 +275,7 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     const base = path.dirname(target.path)
     const held = sourceResourceFiles(target.basis.model.resources)
     for (const [file, version] of linked) {
-      if (!versions.has(file)) versions.set(file, version)
+      if (!sourceVersionAt(versions, file)) versions.set(file, version)
       if (!held.has(path.relative(base, file).split(path.sep).join('/')) && version.startsWith('sha256:'))
         writes.set(file, ['', version])
     }
@@ -284,16 +284,18 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
   // can explain a refresh of the entry's on-disk dependencies.
   function diskWrite(file: string, prior: string, next: string) {
     if (prior === next) return
+    file = sourceVersionKey(writes, file)
     const chain = writes.get(file) ?? [prior]
     chain.push(next)
     writes.set(file, chain)
   }
   function advance(file: string, prior: string | undefined, next: string, beforeDiskVersion?: string) {
     if (!prior) return false
+    file = sourceVersionKey(versions, file)
     if (versions.get(file) !== prior) {
       // Opening a just-written script replaces its disk version with a
       // document identity. A later hand edit must not become the new base.
-      const id = linked?.has(file) && registry.findOpenFile(file)?.readIdentity()
+      const id = sourceVersionAt(linked, file) && registry.findOpenFile(file)?.readIdentity()
       if (!id || id.binding.kind !== 'file' || versions.get(file) !== 'sha256:' + (beforeDiskVersion ?? id.binding.version)
         || prior !== sourceDocumentVersion(id, 0)) return false
     }
@@ -303,7 +305,7 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
   }
   function memberSaved(fact: SaveReceipt, historical = false) {
     const member = pending.get(fact.documentId)
-    if (!member || fact.path !== member.file || !fact.fileVersion || !currentSave(fact)
+    if (!member || !sameWorkspacePath(fact.path, member.file) || !fact.fileVersion || !currentSave(fact)
       || fact.epoch !== member.expected.epoch || fact.savedRevision !== member.expected.revision) return false
     if (!historical) {
       const binding = registry.findOpenFile(member.file)?.readIdentity().binding
@@ -317,7 +319,7 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     const id = registry.findOpenFile(file)?.readIdentity()
     if (!id || id.documentId !== edit.documentId || sourceDocumentVersion(id, edit.revision) !== version
       || id.binding.kind !== 'file' || !id.binding.version) return false
-    if (beforeDiskVersion || id.dirty || !linked?.has(file)) pending.set(id.documentId, { file, beforeDiskVersion: beforeDiskVersion ?? id.binding.version,
+    if (beforeDiskVersion || id.dirty || !sourceVersionAt(linked, file)) pending.set(id.documentId, { file, beforeDiskVersion: beforeDiskVersion ?? id.binding.version,
       expected: { documentId: id.documentId, epoch: id.epoch, revision: edit.revision } })
     return true
   }
@@ -359,7 +361,7 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     if (call.result?.kind !== 'read') continue
     const data = call.result.data as { path?: string; beforeVersion?: string; afterVersion?: string; beforeDiskVersion?: string }
     if (data?.path && data.afterVersion && advance(data.path, data.beforeVersion, data.afterVersion, data.beforeDiskVersion)
-      && linked?.has(data.path) && edit && !editedMember(data.path, data.afterVersion, edit, data.beforeDiskVersion)) return
+      && sourceVersionAt(linked, data.path) && edit && !editedMember(data.path, data.afterVersion, edit, data.beforeDiskVersion)) return
   }
   const requested = calls.find(tool => tool.revisionDelivery)
   let creation: ExecutionToolRecord | undefined
@@ -396,14 +398,15 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     const data = call.result.data as { path?: string; beforeVersion?: string; afterVersion?: string; saved?: boolean }
     if (!data?.path || !data.afterVersion) return
     if (!edit && !data.saved) return
-    if (!versions.has(data.path)) {
+    const suppliedVersion = sourceVersionAt(versions, data.path)
+    if (!suppliedVersion) {
       // A successful sibling outside the linked files keeps its own receipt.
       // The requesting patch itself must still be linked after all edits.
       if (!requested || call.revisionDelivery || !path.relative(target.path, data.path)) return
       continue
     }
     if (call.call.name === 'file.write' && (call.call.input as { mode?: string })?.mode === 'create') {
-      if (!data.saved || linked?.get(data.path) !== data.afterVersion || versions.get(data.path) !== data.afterVersion) return
+      if (!data.saved || sourceVersionAt(linked, data.path) !== data.afterVersion || suppliedVersion !== data.afterVersion) return
       continue
     }
     if (!advance(data.path, data.beforeVersion, data.afterVersion)) return
@@ -429,7 +432,7 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     for (const [file, version] of versions) {
       const observed = await read(file)
       const id = registry.findOpenFile(file)?.readIdentity()
-      if (observed !== version && !(linked?.has(file) && id && !id.dirty && id.binding.kind === 'file'
+      if (observed !== version && !(sourceVersionAt(linked, file) && id && !id.dirty && id.binding.kind === 'file'
         && version === 'sha256:' + id.binding.version && observed === sourceDocumentVersion(id))) return false
       if (!id) continue
       const member = pending.get(id.documentId)

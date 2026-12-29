@@ -17,6 +17,7 @@ import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
 import { pageSources, referencedSources, type PageSource } from '../../../shared/html/pageSources'
 import { modelToProjectData } from '../../../core/v2/glxDocumentModel'
 import { programSelections, selectedProgramOriginals } from './programSelectionContext'
+import { sourceVersionAt, sourceVersionKey } from './sourceContext'
 import type { DocumentRegistry } from '../../../core/documents/DocumentRegistry'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
 
@@ -83,7 +84,7 @@ export type PresentedSource = PageSource & { excerpt?: { path: string; text: str
 export type SubmittedPage = {
   snapshot: DocumentSnapshot
   material: string
-  indexedMaterial?: (previous?: PresentedSource[]) => { material: string; files: PresentedSource[] } | undefined
+  indexedMaterial?: (previous?: PresentedSource[]) => { material: string; files: PresentedSource[]; entryComplete: boolean } | undefined
   pageFacts?: (previous?: PresentedSource[], presented?: PresentedSource[]) => string
   versions?: Map<string, string>
   files: PageSource[]
@@ -237,7 +238,7 @@ function htmlMaterial(input: ExecutionStart, snapshot: DocumentSnapshot, view: R
   const member = (file?: PageSource) => {
     if (!entry || !root) return JSON.stringify(file?.path ?? pageName(snapshot))
     const absolute = file ? path.resolve(path.dirname(entry), file.path) : entry
-    const version = file ? versions!.get(absolute) : sourceDocumentVersion(snapshot)
+    const version = file ? sourceVersionAt(versions, absolute) : sourceDocumentVersion(snapshot)
     // A separately pinned document has its own grant, even when also linked by this page.
     const grant = file && input.documents.find(({ documentId, epoch, revision }) => epoch && revision !== undefined
       && sourceDocumentVersion({ documentId, epoch, revision }) === version) || page
@@ -273,7 +274,7 @@ function htmlMaterial(input: ExecutionStart, snapshot: DocumentSnapshot, view: R
     const presented: PresentedSource[] = files.map(file => {
       if (!entry || picked.some(item => 'source' in item && item.source?.file === file.path)) return file
       const absolute = path.resolve(path.dirname(entry), file.path)
-      if (!versions?.get(absolute)?.startsWith('sha256:')) return file
+      if (!sourceVersionAt(versions, absolute)?.startsWith('sha256:')) return file
       const prior = known.get(file.path)
       if (prior?.text === file.text) return prior
       if (modelJsonFits(file.text, MODEL_DELIVERY_BYTES)) return file
@@ -284,7 +285,7 @@ function htmlMaterial(input: ExecutionStart, snapshot: DocumentSnapshot, view: R
       return { ...file, excerpt: { path: absolute, text } }
     })
     if (body === source && !presented.some(file => file.excerpt)) return
-    return { material: render(body, presented), files: presented }
+    return { material: render(body, presented), files: presented, entryComplete: body === source }
   } }
 }
 
@@ -341,14 +342,15 @@ export async function htmlSourceInputs(input: ExecutionStart, snapshot: Document
   const versions = new Map<string, string>()
   for (const { path: name, text } of files) {
     try {
-      const member = await service.pageSource(context, path.resolve(base, name))
-      versions.set(path.resolve(base, name), member.version)
+      const file = path.resolve(base, name)
+      const member = await service.pageSource(context, file)
+      versions.set(sourceVersionKey(versions, file), member.version)
       if (member.source !== text) assets[name] = new TextEncoder().encode(member.source)
     } catch { continue }
   }
   const updated = { ...resources, assets }
   const graph = pageSources(source, updated)
-  return { resources: updated, versions, files: graph.complete && graph.files.every(file => versions.has(path.resolve(base, file.path))) ? graph.files : undefined }
+  return { resources: updated, versions, files: graph.complete && graph.files.every(file => sourceVersionAt(versions, path.resolve(base, file.path))) ? graph.files : undefined }
 }
 
 /** Only durable effects can deliver a work. A message has no destination. */

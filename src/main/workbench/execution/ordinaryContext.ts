@@ -22,6 +22,7 @@ import { htmlPageChanges } from './htmlPageChanges'
 import { currentHtmlManuscript, htmlReferenceFacts, type SubmittedPage } from './ordinaryReply'
 import { programSelections, selectedProgramOriginals } from './programSelectionContext'
 import { previousResponsesTurn, responsesTurnScope, type ResponsesTurn } from './ResponsesTurn'
+import { sourceVersionKey } from './sourceContext'
 import { tableReference } from './tableWorkflow'
 
 export const DELIVERY_GUIDANCE = '复用已有回执，按需实测变化、排查和修复问题。完成要求的保存、导出和验用，达到当前要求后及时交付。简明指出成品位置、关键变化和未完成项，不必复述操作过程。'
@@ -112,7 +113,7 @@ export async function rootContainsOnly(root: string, sources?: ReadonlyMap<strin
   let count = 0
   try {
     for await (const entry of await opendir(root)) {
-      if (!entry.isFile() || !sources?.has(path.join(root, entry.name))) return false
+      if (!entry.isFile() || !sources?.has(sourceVersionKey(sources, path.join(root, entry.name)))) return false
       count++
     }
     return count === (sources?.size ?? 0)
@@ -314,19 +315,20 @@ function pageContext(turn: Turn, { tools, newWorkspace, whole, scoped, manuscrip
       + '，修订 ' + page.revision + (page.dirty ? '，含未保存手改。' : '。')
     : String(automatic[1]!.content)
   const standalone = searchable && manuscript.indexedMaterial?.(priorTurn?.page?.files)
+  const entryComplete = !standalone || standalone.entryComplete
   const files = standalone ? standalone.files : manuscript.files
   automatic[1] = { role: 'user', content: header + '\n' + (standalone ? standalone.material : manuscript.material) }
   // Only a successful cache join may replace the complete cold request with a delta.
   let update: ModelChatMessage | undefined, rewriteSource: string | undefined, changeNoticeIncomplete = false
-  if (searchable && priorTurn?.page && page.model.kind === 'text') {
+  if (searchable && priorTurn?.page && page.model.kind === 'text' && (!entryComplete || priorTurn.page.entryComplete)) {
     const changes = htmlPageChanges(priorTurn.page.source, page.model.source)
     changeNoticeIncomplete = !!changes?.incomplete
     const previous = priorTurn.page.rewriteSource ?? priorTurn.page.source
-    if (previous !== page.model.source) rewriteSource = previous
+    if (priorTurn.page.entryComplete && (!entryComplete || previous !== page.model.source)) rewriteSource = previous
     update = { role: 'user', content: [header, manuscript.pageFacts!(priorTurn.page.files, files), changes?.text].filter(Boolean).join('\n') }
   }
   return { responsesScope, priorTurn, submittedPage: { documentId: page.documentId, revision: page.revision, searchable,
-    files, versions: manuscript.versions, update, rewriteSource, ...(changeNoticeIncomplete && { changeNoticeIncomplete }) } }
+    files, entryComplete, versions: manuscript.versions, update, rewriteSource, ...(changeNoticeIncomplete && { changeNoticeIncomplete }) } }
 }
 
 export async function prepareOrdinaryContext(host: Host, turn: Turn, automatic: ModelChatMessage[], fileMessage?: ModelChatMessage) {

@@ -10,7 +10,7 @@ import { fileCapabilities } from '../../../shared/workbench/sourceFileKind'
 import type { ModelToolCall } from '../../../shared/workbench/tools'
 import { authorRead, resolveAuthorRead } from './authorRead'
 import type { PresetRead } from './presetMaterial'
-import type { SourcePreview } from './sourceContext'
+import { sourceVersionKey, type SourcePreview } from './sourceContext'
 
 type Page = {
   path: string; nextCursor?: string
@@ -39,6 +39,7 @@ export function productionReader(run: PresetRead, files: AgentFileService, tools
   const cursors = new Map<string, ModelToolCall>()
   const relative = (file: string) => path.relative(root, file).split(path.sep).join('/') || '.'
   function remember(file: string, version: string, sampled: boolean) {
+    file = sourceVersionKey(versions, file)
     const last = versions.get(file)
     // A new search excerpt must not acknowledge a concurrent hand edit
     // on behalf of an author who only received the older full version.

@@ -80,6 +80,18 @@ async function readFrames(parts: Uint8Array[]) {
   return values
 }
 
+it('dispatches an SSE event ending in bare CR before another read, even if that read fails', async () => {
+  const pull = vi.fn((controller: ReadableStreamDefaultController<Uint8Array>) => controller.error(new Error('stream lost')))
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(Buffer.from('data: [DONE]\r\r')) }, pull,
+  }, { highWaterMark: 0 })
+  const iterator = serverSentEvents(stream)
+  expect(await iterator.next()).toEqual({ value: '[DONE]', done: false })
+  expect(pull).not.toHaveBeenCalled()
+  await expect(iterator.next()).rejects.toThrow('stream lost')
+  expect(stream.locked).toBe(false)
+})
+
 it('preserves SSE UTF-8, BOM, split CRLF, bare CR and incomplete EOF framing across byte boundaries', async () => {
   const packet = Buffer.from('\uFEFF: ping\r\ndata: 甲😀\r\ndata: second\r\n\rdata: tail\n\ndata: unfinished\n')
   const expected = ['甲😀\nsecond', 'tail']

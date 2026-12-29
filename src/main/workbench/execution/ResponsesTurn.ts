@@ -10,7 +10,7 @@ import { contextMessageId, toolResultSourceId } from './ExecutionContextProjecti
  * and frozen history. Never a source of executable calls or document grants. */
 export interface ResponsesTurn {
   scope: string
-  page?: { path: string; source: string; rewriteSource?: string; files?: PageSource[] }
+  page?: { path: string; source: string; entryComplete: boolean; rewriteSource?: string; files?: PageSource[] }
   messages: ModelChatMessage[]
   history: Map<ModelChatMessage, string>
   toolNames: string[]

@@ -153,7 +153,7 @@ export class AnthropicMessagesProvider implements ModelProvider {
   }
   private async *streamPrepared(input: ModelRequest, prepared: ReturnType<typeof prepare>, serialized: string,
     options: { signal?: AbortSignal } = {}): AsyncGenerator<ModelEvent> {
-    let sequence = 0, attempted = false, finish: string | undefined
+    let sequence = 0, attempted = false, done = false, finish: string | undefined
     const event = (value: object) => ({ ...value, requestId: input.requestId, sequence: ++sequence }) as ModelEvent
     const controller = new AbortController()
     const abort = () => controller.abort()
@@ -189,7 +189,7 @@ export class AnthropicMessagesProvider implements ModelProvider {
       if (!response.body || !response.headers.get('content-type')?.toLowerCase().includes('text/event-stream')) throw new ProtocolError('expected-event-stream')
       const blocks = new Map<number, StreamBlock>()
       let native: ModelJsonObject | undefined, responseId: string | undefined, actualModel: string | undefined
-      let done = false, usageRaw: ModelJsonObject = {}, usage: ModelUsage | undefined
+      let usageRaw: ModelJsonObject = {}, usage: ModelUsage | undefined
       let output = '', reasoning = ''
       for await (const data of serverSentEvents(response.body)) {
         controller.signal.throwIfAborted()
@@ -236,7 +236,7 @@ export class AnthropicMessagesProvider implements ModelProvider {
           } else if (delta.type === 'signature_delta' && block.value.type === 'thinking' && typeof delta.signature === 'string') {
             block.value.signature = String(block.value.signature ?? '') + delta.signature
           } else if (delta.type === 'input_json_delta' && block.value.type === 'tool_use' && typeof delta.partial_json === 'string') {
-            block.argumentsText = (block.argumentsText ?? '') + delta.partial_json
+            if (delta.partial_json) block.argumentsText = (block.argumentsText ?? '') + delta.partial_json
             yield event({ type: 'tool.delta', index: block.toolIndex!, id: block.value.id, name: prepared.names.get(String(block.value.name)) ?? String(block.value.name), argumentsDelta: delta.partial_json })
           } else if (delta.type === 'citations_delta' && block.value.type === 'text' && object(delta.citation)) {
             const citations = Array.isArray(block.value.citations) ? block.value.citations : []
@@ -258,7 +258,7 @@ export class AnthropicMessagesProvider implements ModelProvider {
           if (object(item.usage)) {
             // Native deltas can report null for unchanged cumulative counters.
             // Keep already reported input/cache counts while output advances.
-            for (const [key, value] of Object.entries(item.usage)) if (value !== null) usageRaw[key] = structuredClone(value)
+            for (const [key, value] of Object.entries(item.usage)) if (key !== '__proto__' && value !== null) usageRaw[key] = structuredClone(value)
             usage = usageOf(usageRaw); yield event({ type: 'usage.reported', usage })
           }
         } else if (item.type === 'message_stop') { done = true; break }
@@ -286,7 +286,7 @@ export class AnthropicMessagesProvider implements ModelProvider {
     } catch (error) {
       const idleCode = controller.signal.aborted ? undefined : responseIdleTimeoutCode(error)
       const kind: ModelFailure['kind'] = controller.signal.aborted ? 'aborted' : idleCode ? 'timeout' : error instanceof ProtocolError ? 'protocol' : 'transport'
-      yield event({ type: 'response.failed', ...(finish && { outputEnded: true as const }),
+      yield event({ type: 'response.failed', ...((done || finish) && { outputEnded: true as const }),
         failure: { outcome: attempted ? 'unknown' : 'not-sent', kind,
         code: idleCode ?? (error instanceof ProtocolError ? error.message : kind),
         message: idleCode ? '模型响应长时间未收到网络数据，连接已结束；是否重试由执行器决定，已提交工具不会重放。'

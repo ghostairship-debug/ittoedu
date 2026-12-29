@@ -15,6 +15,7 @@ import { htmlLocalText } from '../../../core/tools/htmlLocalText'
 import { TextDriver } from '../../../core/drivers/TextDriver'
 import { isSourceDocumentModel, sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
 import { sourceFileKind } from '../../../shared/workbench/sourceFileKind'
+import { normalizeWorkspacePath, sameWorkspacePath as samePath } from '../../../shared/workspaceIdentity'
 import { planProgramScriptMerge } from '../../../shared/html/programScriptMerge'
 import { documentSourceEdits, mergedDocumentSource, planDocumentSourceMerge } from '../../../shared/document/sourceMerge'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
@@ -29,7 +30,6 @@ type Source = { source: string; version: string; dirty: boolean; snapshot?: Docu
 type DiskRead = { version: string; text: string; opened?: ReturnType<typeof openedBasis> }
 const openedBasis = ({ documentId, epoch, revision }: DocumentSnapshot, source: string) => ({ documentId, epoch, revision, source })
 const hash = (bytes: Uint8Array) => `sha256:${createHash('sha256').update(bytes).digest('hex')}`
-const samePath = (a: string, b: string) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
 const textDriver = new TextDriver()
 
 function defaultView(context: AgentFileContext, opened: boolean) {
@@ -157,7 +157,7 @@ export class AgentFileText {
   private readonly diskReads = new Map<string, Map<string, DiskRead>>()
   private rememberDiskSource(runId: string, filename: string, version: string, text: string) {
     const reads = this.diskReads.get(runId) ?? new Map()
-    reads.set(filename, { version, text })
+    reads.set(normalizeWorkspacePath(filename), { version, text })
     this.diskReads.set(runId, reads)
   }
   releaseRun(runId: string): void {
@@ -302,7 +302,7 @@ export class AgentFileText {
     if (basis === undefined) return
     if (!snapshot) {
       if (typeof basis !== 'number' && 'diskVersion' in basis && current.version !== basis.diskVersion) {
-        const read = patch && this.diskReads.get(context.runId)?.get(filename)
+        const read = patch && this.diskReads.get(context.runId)?.get(normalizeWorkspacePath(filename))
         if (read && read.version === basis.diskVersion) return read.text
         throw new Error('原文件在读取后已改变，请重新读取当前稿。')
       }
@@ -315,7 +315,7 @@ export class AgentFileText {
       if ('diskVersion' in basis) {
         base = session.readSavedSource()
         if (base === undefined || hash(Buffer.from(base, 'utf8')) !== basis.diskVersion) {
-          const retained = this.diskReads.get(context.runId)?.get(filename)
+          const retained = this.diskReads.get(context.runId)?.get(normalizeWorkspacePath(filename))
           const read = retained?.version === basis.diskVersion ? retained : undefined
           const changed = '原文件在读取后已改变，请重新读取当前稿。'
           if (base === undefined || !read && !patch) throw new Error(changed)
@@ -399,7 +399,7 @@ export class AgentFileText {
       const result = receipt.result
       if (result.status !== 'applied' && result.status !== 'unchanged')
         throw new Error(result.status === 'conflict' ? '文档在批准后又被修改，请重新读取并核对后再提交' : '正式文档事务未提交，本次内容没有改变')
-      const read = this.diskReads.get(context.runId)?.get(filename)
+      const read = this.diskReads.get(context.runId)?.get(normalizeWorkspacePath(filename))
       if (result.status === 'applied' && read?.text === current.source && !read.opened)
         read.opened = openedBasis(snapshot, current.source)
       const committed = result.status === 'applied'
@@ -469,7 +469,7 @@ export class AgentFileText {
     const afterVersion = hash(bytes)
     // Advance only a complete author-known source. A patch rebased onto an
     // unseen human change does not turn that change into a new read.
-    if (!rebased && !notices.size && (!edits || this.diskReads.get(context.runId)?.get(filename)?.version === current.version))
+    if (!rebased && !notices.size && (!edits || this.diskReads.get(context.runId)?.get(normalizeWorkspacePath(filename))?.version === current.version))
       this.rememberDiskSource(context.runId, filename, afterVersion, next)
     // Only the exact committed plan can carry earlier quotations forward.
     // Right-to-left keeps every splice in the coordinates of its predecessor.
