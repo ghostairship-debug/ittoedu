@@ -1,4 +1,5 @@
 import type { ModelConnectionSnapshot, ModelJsonObject, ModelSelection } from './modelProvider'
+import { effectiveModelProtocol } from './modelRouting'
 import type { BodyStreamingRecord } from './bodyStreaming'
 import type { ModelCapabilityRecord } from './modelCapabilities'
 import type { SpeechGenerationSelection } from './speechSettings'
@@ -50,12 +51,20 @@ export interface ExecutionConnectionView {
   revoked: boolean
 }
 export interface ExecutionSettingsView {
+  /** Main-owned preview for the two submission routes. Rechecked against the frozen selection. */
+  audioInput?: { conversation: boolean; withImages: boolean }
   modelFavorites?: ExecutionModelFavorite[]
   bodyStreamingObservations?: BodyStreamingRecord[]
   capabilityRecords?: ModelCapabilityRecord[]
   connections: ExecutionConnectionView[]
   profile: ExecutionProfile
   secureStorageAvailable: boolean
+}
+export function settingsAcceptAudio(settings: ExecutionSettingsView, explicitImages: boolean): boolean {
+  return settings.audioInput?.[explicitImages ? 'withImages' : 'conversation'] === true
+}
+export function supportsWavInput(selection: ModelSelection): boolean {
+  return selection.audioInput === true && effectiveModelProtocol(selection) === 'openai-chat'
 }
 export interface SaveExecutionProfile {
   expectedRevision?: number

@@ -1,3 +1,9 @@
+.glx-clip-workspace { display: grid; width: 100%; height: 100%; grid-template-columns: minmax(0,1fr) 302px; grid-template-rows: minmax(0,1fr); overflow: auto }
+.glx-clip-workspace > .media-assistant { border-left: 1px solid var(--border, #d8e1e3) }
+.glx-clip-workspace[data-assistant=false] { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.glx-clip-workspace[data-assistant=false] > .media-assistant { display: none; }
+.glx-clip-evidence { display: grid; gap: 5px; margin: 2px 12px 10px; font-size: 12px; color: var(--text-secondary, #4f646c) }
+.glx-clip-evidence label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer }
 .glx-clip {
   display: flex; flex-direction: column; width: 100%; height: 100%; background: var(--panel-bg, white);
   color: var(--text-primary, #192e35); font-size: 13px; outline: 0; container-type: inline-size;
@@ -28,6 +34,9 @@
 .glx-clip-screen iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none }
 .glx-clip-screen[data-audio=true] iframe { opacity: 0 }
 .glx-clip-screen > div { display: grid; gap: 8px; justify-items: center; font-size: 16px }
+.glx-clip-screen > .glx-clip-preview { position: absolute; inset: 0; display: block; background: #111; font-size: 13px }
+.glx-clip-preview video { display: block; width: 100%; height: 100%; object-fit: contain }
+.glx-clip-preview button { position: absolute; top: 10px; right: 10px; background: #192e35d9; color: white }
 .glx-clip-screen output { position: absolute; bottom: 5%; font-size: clamp(14px,1.6cqw,24px); background: #000b;
   border-radius: 4px; padding: 5px 12px; max-width: 90%; text-align: center; white-space: pre-wrap; overflow-wrap: anywhere }
 .glx-clip-screen output:empty { display: none }
@@ -43,6 +52,14 @@
 .glx-clip-import input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100% }
 .glx-clip aside select { width: 100% }
 .glx-clip aside details { overflow-wrap: anywhere }
+.glx-clip fieldset.glx-clip-playback { margin-top: 8px }
+.glx-clip .glx-clip-sequence { border-bottom: 1px solid var(--clip-line); padding-bottom: 10px }
+.glx-clip-sequence .glx-clip-bar { gap: 5px }
+.glx-clip-sequence .glx-clip-bar button { padding: 5px 6px }
+.glx-clip-sequence img { object-fit: contain; width: 50px; height: 34px; background: #152027; border-radius: 4px }
+.glx-clip-parts { display: grid; max-height: 112px; overflow-y: auto; gap: 4px }
+.glx-clip-parts button { justify-content: space-between; font-size: 12px; font-variant-numeric: tabular-nums; padding: 5px }
+.glx-clip-parts button[aria-pressed=true] { background: color-mix(in srgb, var(--clip-accent) 9%, transparent); border-color: var(--clip-accent); color: var(--clip-accent) }
 .glx-clip-cues { flex: 1; overflow-y: auto; min-height: 90px }
 .glx-clip-cues > div { display: grid; gap: 4px; padding: 6px; border-radius: 6px }
 .glx-clip-cues [data-active=true] { background: color-mix(in srgb, var(--clip-accent) 10%, transparent) }
@@ -50,8 +67,17 @@
 .glx-clip-cues [aria-pressed=true] { color: var(--clip-accent); font-weight: 600 }
 .glx-clip-cues textarea { width: 100%; resize: vertical }
 .glx-clip aside > button { justify-content: center }
+@container (max-width: 800px) {
+  .glx-clip fieldset.glx-clip-transport { padding: 8px 10px; gap: 6px }
+  .glx-clip .glx-clip-bar, .glx-clip .studio-row { font-size: 12px; gap: 5px }
+  .glx-clip .glx-clip-track { min-width: 82px }
+  .glx-clip .studio-row input[type=number] { width: 5.8em }
+}
 @container (max-width: 630px) {
   .glx-clip-body { grid-template-columns: 1fr; display: block; overflow-y: auto }
   .glx-clip-main { min-height: 90%; overflow: visible }
   .glx-clip aside { border: 0; border-top: 1px solid var(--clip-line) }
+}
+@media (max-width: 760px) {
+  .glx-clip-workspace { grid-template-columns: 1fr; grid-template-rows: 100% minmax(400px, 65%) }
 }

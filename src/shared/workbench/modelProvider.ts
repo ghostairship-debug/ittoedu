@@ -43,6 +43,8 @@ export interface ModelSelection {
   contextWindow?: number
   /** Documented model output window, not a task or request quota. */
   outputLimit?: number
+  /** The selected model declares audio input. The transport must support it too. */
+  audioInput?: true
   /** Provider-native options, e.g. thinking/reasoning_effort. Cannot replace routing/messages/tools/stream. */
   parameters?: ModelJsonObject
 }

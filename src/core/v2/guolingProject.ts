@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { fileResourceMime } from '../../shared/document/fileResourceMime'
+import { videoTimelineSchema } from '../../shared/html/videoTimeline'
 import { glxImageDisplaySchema, isGlxImage } from '../../shared/workbench/glxImageDisplay'
 import { canClickPlacement } from '../../shared/workbench/glxPlacementAction'
 import { wordTargetSchema } from '../../shared/workbench/officeFields'
@@ -75,6 +76,8 @@ const mediaSettings = object({
   autoplay: z.boolean(), loop: z.boolean(), muted: z.boolean(), controls: z.boolean(),
   togglePlayback: z.boolean(), track: z.enum(['normal', 'voice', 'background']),
   volume: z.number().min(0).max(1), playbackRate: z.number().min(.25).max(4), fit: z.enum(['cover', 'contain', 'fill']),
+  poster: z.string().regex(/^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i),
+  timeline: videoTimelineSchema,
 }).partial()
 const sheetRange = z.string().trim().toUpperCase().refine(value => {
   const [start, end = start, extra] = value.split(':')
@@ -593,9 +596,26 @@ export function parseProjectDocuments(documents: Record<string, string>, files: 
   return parseProject({ ...Object.fromEntries(entries), files })
 }
 
+/** A clip can keep a JPEG or a local narration on its placement. They
+ * remain available to the player without entering a text tool response. */
+function describeBlock(block: Block) {
+  const media = block.media
+  if (!media?.poster && !media?.timeline?.audio?.dub && !media?.timeline?.sources) return block
+  const { poster, timeline, ...settings } = media
+  const dub = timeline?.audio?.dub
+  const tracks = timeline && {
+    ...timeline,
+    ...(timeline.sources && { sources: Object.fromEntries(Object.entries(timeline.sources)
+      .map(([id, { name, duration }]) => [id, { name, duration }])) }),
+    ...(dub && { audio: { ...timeline.audio, dub: { name: dub.name, start: dub.start, volume: dub.volume } } }),
+  }
+  return { ...block, media: { ...settings, ...(poster && { hasPoster: true }), ...(tracks && { timeline: tracks }) } }
+}
+
 /** Pass only the requested relationships through file.read, never contents or media bytes. */
-export function readProjectSection<K extends Exclude<DocumentName, 'manifest'>>(data: ProjectData, section: K): ProjectData[K] {
+export function readProjectSection<K extends Exclude<DocumentName, 'manifest'>>(data: ProjectData, section: K) {
   if (section !== 'deck' && section !== 'canvas' && section !== 'bindings') throw new Error('invalid-section')
+  if (section === 'canvas') return structuredClone({ ...data.canvas, blocks: data.canvas.blocks.map(describeBlock) })
   return structuredClone(data[section])
 }
 
@@ -606,7 +626,7 @@ export function projectSummary(data: ProjectData, revision: number, pageId = dat
   const blocks = blocksForPage(data, pageId)
   return structuredClone({
     revision, pages: deck.pages.map(({ id, title, path }) => ({ id, title, path })),
-    pageId, width: current.width, height: current.height, blocks,
+    pageId, width: current.width, height: current.height, blocks: blocks.map(describeBlock),
     selection: selection.filter(key => blocks.some(b => b.id === key)),
     cameras: canvas.cameras.filter(c => c.pageId === pageId),
     ...(canvas.routes && { routes: canvas.routes }),

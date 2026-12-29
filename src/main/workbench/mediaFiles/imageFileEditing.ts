@@ -28,9 +28,23 @@ function crop(rectangle: MediaRectangle, width: number, height: number) {
     height: Math.min(height, Math.ceil((rectangle.y + rectangle.height) * height)) - top }
 }
 
+/** Select by pixel centres, including masks projected from a rotated frame. */
+function rgbaRuns(width: number, height: number, rectangles: MediaRectangle[] | undefined,
+  edit: (start: number, end: number) => void) {
+  if (!rectangles) return edit(0, width * height * 4)
+  for (const r of rectangles) {
+    const left = Math.max(0, Math.ceil(r.x * width - .5))
+    const right = Math.min(width, Math.ceil((r.x + r.width) * width - .5))
+    const top = Math.max(0, Math.ceil(r.y * height - .5))
+    const bottom = Math.min(height, Math.ceil((r.y + r.height) * height - .5))
+    for (let y = top; y < bottom; y++) edit(4 * (y * width + left), 4 * (y * width + right))
+  }
+}
+
 /** Lossless intermediates avoid accumulating JPEG/WebP loss for each gesture. */
-export async function editImageFile(bytes: Uint8Array, operations: readonly MediaFileOperation[], signal?: AbortSignal): Promise<MediaFileContent> {
-  const editor = new ImageFileEditSession(bytes)
+export async function editImageFile(bytes: Uint8Array, operations: readonly MediaFileOperation[], signal?: AbortSignal,
+  output: 'original' | 'allow-png' = 'original'): Promise<MediaFileContent> {
+  const editor = new ImageFileEditSession(bytes, output)
   try { return await editor.prepare(operations, signal) }
   finally { editor.dispose() }
 }
@@ -41,7 +55,7 @@ export class ImageFileEditSession {
   private prefix?: { operations: readonly MediaFileOperation[]; working: Buffer; width: number; height: number; content: MediaFileContent }
   private generation = 0
   private disposed = false
-  constructor(private bytes: Uint8Array | undefined) {}
+  constructor(private bytes: Uint8Array | undefined, private output: 'original' | 'allow-png' = 'original') {}
   async prepare(operations: readonly MediaFileOperation[], signal?: AbortSignal): Promise<MediaFileContent> {
     if (this.disposed || !this.bytes) throw new Error('图片编辑已结束')
     const generation = ++this.generation
@@ -72,15 +86,17 @@ export class ImageFileEditSession {
         const data = await pipeline.toColourspace('srgb').ensureAlpha().raw().toBuffer()
         const limit = operation.tolerance
         let changed = false
-        for (let i = 0; i < data.length; i += 4) {
-          if (!data[i + 3] || Math.abs(data[i] - r) > limit || Math.abs(data[i + 1] - g) > limit ||
-            Math.abs(data[i + 2] - b) > limit) continue
-          if (data[i] === red && data[i + 1] === green && data[i + 2] === blue) continue
-          data[i] = red
-          data[i + 1] = green
-          data[i + 2] = blue
-          changed = true
-        }
+        rgbaRuns(width, height, operation.rectangles, (start, end) => {
+          for (let i = start; i < end; i += 4) {
+            if (!data[i + 3] || Math.abs(data[i] - r) > limit || Math.abs(data[i + 1] - g) > limit ||
+              Math.abs(data[i + 2] - b) > limit) continue
+            if (data[i] === red && data[i + 1] === green && data[i + 2] === blue) continue
+            data[i] = red
+            data[i + 1] = green
+            data[i + 2] = blue
+            changed = true
+          }
+        })
         if (!changed) throw new Error('没有可替换的像素，请在图上取色或增大容差。')
         pipeline = sharp(data, { raw: { width, height, channels: 4 } })
       } else if (operation.type === 'image.rotate') pipeline = pipeline.rotate(operation.degrees)
@@ -94,19 +110,13 @@ export class ImageFileEditSession {
           const [base, adjusted] = await Promise.all([
             sharp(working).ensureAlpha().raw().toBuffer(), pipeline.ensureAlpha().raw().toBuffer(),
           ])
-          for (const rectangle of operation.rectangles) {
-            const left = Math.max(0, Math.ceil(rectangle.x * width - .5))
-            const right = Math.min(width, Math.ceil((rectangle.x + rectangle.width) * width - .5))
-            const top = Math.max(0, Math.ceil(rectangle.y * height - .5))
-            const bottom = Math.min(height, Math.ceil((rectangle.y + rectangle.height) * height - .5))
-            for (let y = top; y < bottom; y++) {
-              for (let i = 4 * (y * width + left); i < 4 * (y * width + right); i += 4) {
-                base[i] = adjusted[i]!
-                base[i + 1] = adjusted[i + 1]!
-                base[i + 2] = adjusted[i + 2]!
-              }
+          rgbaRuns(width, height, operation.rectangles, (start, end) => {
+            for (let i = start; i < end; i += 4) {
+              base[i] = adjusted[i]!
+              base[i + 1] = adjusted[i + 1]!
+              base[i + 2] = adjusted[i + 2]!
             }
-          }
+          })
           pipeline = sharp(base, { raw: { width, height, channels: 4 } })
         }
       } else if (operation.type === 'image.expand') {
@@ -115,6 +125,18 @@ export class ImageFileEditSession {
         pipeline = pipeline.extend({ top, bottom, left, right, extendWith: fill, background: color })
       } else if (operation.type === 'image.place') {
         pipeline = pipeline.composite([await placeImage(operation, crop(operation.rectangle, width, height))])
+      } else if (operation.type === 'image.replace-pixels') {
+        // Preserve the frame and the new alpha channel. A normal overlay would
+        // let the old picture show through every transparent pixel.
+        const edge = operation.expansion
+        if (edge) {
+          width += edge.left + edge.right
+          height += edge.top + edge.bottom
+          if (width * height > maxEditedImagePixels) throw new Error('扩图后图片超过 6400 万像素，请缩小扩展范围。')
+        }
+        const { input } = await placeImage({ type: 'image.place', bytes: operation.bytes,
+          rectangle: { x: 0, y: 0, width: 1, height: 1 }, fit: 'cover', opacity: 1 }, { left: 0, top: 0, width, height })
+        pipeline = sharp(input)
       } else if (operation.type === 'image.mosaic' || operation.type === 'image.mosaic-region') {
         pipeline = pipeline.composite([await mosaicPatch(working, width, height, operation)])
       } else if (operation.type === 'image.rectangle' || operation.type === 'image.ink') {
@@ -130,7 +152,10 @@ export class ImageFileEditSession {
     }
     signal?.throwIfAborted()
     const output = sharp(working).keepMetadata()
-    const result = initial.mimeType === 'image/jpeg' ? await output.jpeg({ quality: 95 }).toBuffer()
+    // A GLX placement can rebind to PNG. A standalone JPEG must keep its format.
+    const transparentReplacement = this.output === 'allow-png' && initial.mimeType === 'image/jpeg'
+      && operations.some(op => op.type === 'image.replace-pixels') && !(await sharp(working).stats()).isOpaque
+    const result = initial.mimeType === 'image/jpeg' && !transparentReplacement ? await output.jpeg({ quality: 95 }).toBuffer()
       : initial.mimeType === 'image/webp' ? await output.webp({ lossless: true }).toBuffer()
         : initial.mimeType === 'image/avif' ? await output.avif({ lossless: true }).toBuffer() : await output.png().toBuffer()
     const content = await inspectImageFile(result)

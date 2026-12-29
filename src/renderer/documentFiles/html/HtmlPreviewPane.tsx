@@ -6,7 +6,7 @@ import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, use
 import { editorShortcut } from '../../../shared/editorShortcuts'
 import { entryStyleChanges } from '../../../shared/html/developmentEntryStyles'
 import { HtmlMultiSelection } from './HtmlMultiSelection'
-import { multiStyleEdits, pictureStyleEdits, svgStyleEdits } from './htmlVisualEdits'
+import { hotspotStyleEdits, multiStyleEdits, pictureStyleEdits, svgStyleEdits } from './htmlVisualEdits'
 import { observedTextPatch } from '../../../shared/html/observedText'
 import { hasHtmlTextOverrides, liveField } from '../../../shared/html/liveEdit'
 import { applyStyles } from './HtmlDevelopmentService'
@@ -152,7 +152,6 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   const synchronizingTarget = useRef(false)
   const locatedTarget = useRef<string | null>(null)
   const currentRevision = useRef(committed.revision); currentRevision.current = committed.revision
-  void onSave
   const source = committed.model.kind === 'text' ? committed.model.source : ''
   const analysis = useMemo(() => providedAnalysis?.source === source ? providedAnalysis : new HtmlSourceAnalysis(source), [providedAnalysis, source])
   const latestSource = useRef(source)
@@ -770,6 +769,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       if (reverse.patch.lineBreaks && frame.current)
         void applyStyles(frame.current, lease.loadId, [], [reverse.patch.lineBreaks.reverse]).catch(() => setStale(true))
       instance.patch({ ...reverse.patch, value: reverse.beforeValue, expected: reverse.patch.value, authoringRecords: analysis.authoring.authoringRecords,
+        ...(reverse.patch.videoBefore && { video: reverse.patch.videoBefore }),
         ...(reverse.patch.liveStyle && { liveStyle: { frame: reverse.patch.liveStyle.frame,
           css: reverse.patch.liveStyle.expected, expected: reverse.patch.liveStyle.css } }),
         ...(reverse.patch.format && { format: { ...reverse.patch.format, reverse: true } }) })
@@ -870,7 +870,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     if (target.source) {
       const node = htmlTargetNode(target, analysis.nodes, committed.revision)
       const path = node && htmlNodePath(analysis.structure.roots, node.key)
-      if (node && path) instance.selectSource(path, ['img', 'svg', 'canvas'].includes(node.name) ? 'image' : node.kind === 'text' ? 'text' : null, node.value)
+      if (node && path) instance.selectSource(path, ['img', 'svg', 'canvas', 'video'].includes(node.name) ? 'image' : node.kind === 'text' ? 'text' : null, node.value)
     } else if (target.authorKey) instance.selectAuthor(target.authorKey)
   }, [active, frameReady, target, analysis, committed.revision, lease.loadId, sameOrigin, keepInspector])
   useEffect(() => {
@@ -1485,6 +1485,11 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
             onCancel={finishContentEditing} />
         </div>}
         {selected && selectedBox && selected.report.kind !== 'text' && editMode && contentEditing && <HtmlLightEditOverlay target={selected} committed={committed} lease={lease} imageBox={selectedBox}
+          key={selected.report.handle} active={active} onUndo={onUndo} onRedo={onRedo} onSave={onSave}
+          pageLabel={entries.find(item => item.active)?.title ?? ('第 ' + (page + 1) + ' 页')}
+          pageText={inner.page?.text?.slice(0, 3800)}
+          onLayers={layers => controller.current!.editPictureLayers(layers, selected)}
+          onHotspots={moves => controller.current!.editVisual(hotspotStyleEdits(selected.report, moves), selected)}
           position={{ left: selectedBox.left, top: selectedBox.top + selectedBox.height + 4 }}
           value={textDrafts.find(selected, source)?.value ?? selected.report.rawText}
           onValue={value => textDrafts.change(selected, source, value)}
@@ -1493,12 +1498,16 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
             if (result.status === 'applied' || result.status === 'unchanged') textDrafts.applied(selected, source, value)
             return result
           }} onImage={image => controller.current!.editImage(image, selected)}
+          onVideo={change => controller.current!.editVideo(change, selected)}
           onPreview={patch => controller.current?.previewVisual(patch && pictureStyleEdits(selected.report, patch))}
           onSvg={patch => controller.current!.editVisual(svgStyleEdits({ target: selected.report.live, svgPaint: selected.report.svgPaint }, patch), selected)}
           onStyle={patch => selected.report.live && !selected.report.authoring?.record.scope?.['html:frame']
             ? controller.current!.editVisual(pictureStyleEdits(selected.report, patch), selected)
             : controller.current!.editStyle(patch, selected)}
-          onClose={() => controller.current?.setContentEditing(false)} />}
+          onClose={() => {
+            container.current?.focus({ preventScroll: true })
+            controller.current?.setContentEditing(false)
+          }} />}
       </div>
       {structureMounted && <Suspense fallback={structureOpen && active ? <p role="status">正在加载结构与样式…</p> : null}>
         <HtmlStructureEditor committed={committed} lease={lease} analysis={analysis} active={active && structureOpen} target={target ?? null}
@@ -1506,7 +1515,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
           onTargetChange={(value, node, path) => {
             controller.current?.clearSelection()
             targetPublisher.current?.(value)
-            if (path) controller.current?.selectSource(path, ['img', 'svg', 'canvas'].includes(node.name) ? 'image' : node.kind === 'text' ? 'text' : null, node.value)
+            if (path) controller.current?.selectSource(path, ['img', 'svg', 'canvas', 'video'].includes(node.name) ? 'image' : node.kind === 'text' ? 'text' : null, node.value)
           }}
           pendingDraft={pendingSourceDraft} beforeSourceEdit={async () => !retainedDrafts.length || await preserveTextDrafts?.() === true} loading={!frameReady} />
       </Suspense>}

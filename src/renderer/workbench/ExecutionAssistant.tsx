@@ -1,4 +1,5 @@
 import { focusPathKey, officeFocus } from './officeFocus'
+import { captureGlxOfficeConversation, mergeGlxOfficeContext, officeQuoteCaption } from '../documentFiles/office/glxOfficeConversation'
 import { NutChimeMark } from '../ui/NutChimeMark'
 import { useXlsxChartSources } from '../documentFiles/html/useXlsxChartSources'
 import { HtmlImageResults } from '../documentFiles/html/HtmlImageResults'
@@ -1875,7 +1876,10 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           expectedRevision: current.revision, text: draftRef.current, documents: [], attachments: [], mode: 'adjust', permission }
       }
       else {
+        const office = !studioPlan && !contentOutput && !command?.orchestration
+          ? captureGlxOfficeConversation(capturedReferences, permission === 'read-only') : undefined
         const materials = await captureMaterials?.()
+        const embeddedOffice = await office?.()
         const ready = await prepareSend(capturedReferences, fileCapture.references.map(file => file.path))
         if (!ready) { setError('引用文档的输入尚未同步；请处理对应文档后重试。'); return }
         const preparedDocuments = api.prepareDocuments ? await api.prepareDocuments({ workspaceId: selected.workspaceId,
@@ -1896,7 +1900,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           ...(studioPlan ? { studioPlan } : {}),
           ...(parseExecutionCommand(draftRef.current).orchestration ? { orchestration: 'workflow' as const } : {}),
           ...(materials ? { materials: structuredClone(materials) } : {}),
-          fileContext: refreshFileContextVersions(fileCapture, officeFocus.capture()) }
+          fileContext: mergeGlxOfficeContext(refreshFileContextVersions(fileCapture, officeFocus.capture()), embeddedOffice) }
         if (draftBoard && request.fileContext && !request.fileContext.references.length && !request.fileContext.officeCard
           && !captured.length && !materials && !attachmentsRef.current.length && !contentOutput && !studioPlan
           && !request.orchestration && beforeSend === draftRef.current && draft === beforeSend) {
@@ -2586,15 +2590,16 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const placement = sole?.kind === 'course-instance' && !glxFocusLabel(value) ? location
           : sole?.kind === 'markdown-range' && (rangeCounts.get(value.documentId) ?? 0) > 1
             ? `选中时 ${sole.from + 1}–${sole.to}` : undefined
+        const office = officeQuoteCaption(value)
         const controlName = placement ? `${name} ${placement}` : name
         const choices = documentScopeOptions(value, currentDocuments.find(current => current.documentId === value.documentId),
           file?.format === 'glx' || !!value.glxSelection || Boolean(value.selection?.some(target => 'surfaceId' in target)))
         return <div className="execution-assistant__chip" key={identity} data-pinned={value.pinned}>
           {!value.pinned && <small>{withdrawn.current ? '原消息' : heldDraft ? '起草时' : '跟随'}</small>}
-          <ReferenceFilename name={name} path={path} />
+          <ReferenceFilename name={office?.name ?? name} path={office ? name + ' · ' + office.path : path} />
           <ReferenceScopePicker name={name} path={path} label={value.htmlFocus ? location ?? value.displayLabel ?? '当前页'
             : glxFocusLabel(value) ?? placement ?? (value.selection?.length ? value.displayLabel ?? '所选内容' : isGlxReference(value) ? '全作' : '整个文档')}
-            caption={page && !value.htmlFocus?.element && !value.selection?.length ? page.count > 1 ? `第 ${page.index + 1} 页` : '当前页' : undefined}
+            caption={office?.caption ?? (page && !value.htmlFocus?.element && !value.selection?.length ? page.count > 1 ? `第 ${page.index + 1} 页` : '当前页' : undefined)}
             location={location}
             liveStatus={isMediaReference(value) ? details?.status : undefined}
             options={choices.map(option => ({ ...option, available: Boolean(option.target) }))} disabled={busy}

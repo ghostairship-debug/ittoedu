@@ -7,7 +7,7 @@ export async function operateMediaFiles(request: MediaFilesRequest): Promise<Med
   const input = mediaFilesRequestSchema.parse(request)
   // In-memory original only. Its GLX path is never a file-system binding.
   if (input.type === 'media-file.preview-image') return {
-    binding: input.binding, content: await editImageFile(input.bytes, input.operations),
+    binding: input.binding, content: await editImageFile(input.bytes, input.operations, undefined, 'allow-png'),
   }
   const host = documentHost()
   const service = host.artifacts.media

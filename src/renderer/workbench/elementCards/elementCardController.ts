@@ -14,8 +14,11 @@ import type { ProjectData } from '../../../core/v2/guolingProject'
 import { executionInputMessages, isExecutionInputError, type ExecutionInputErrorCode } from '../../../shared/workbench/executionInputMessages'
 import type { ExecutionFileContext } from '../../../shared/workbench/fileContext'
 import type { InputAttachmentReference } from '../../../shared/workbench/attachments'
+import type { AttachmentsDesktopAPI } from '../../../shared/workbench/attachmentsDesktop'
+import type { MediaEditContext, MediaEvidence } from '../../editing/media/MediaEditContext'
 import { attachmentDraftChange, sameAttachments } from '../attachments/attachmentDraftChange'
 import { pinReferences, referenceIdentity } from '../composerReferences'
+import { prepareStudioEvidence } from './studioEvidence'
 
 /**
  * Element AI cards (M15): every element has its own card with its requests and replies. A card is backed by an
@@ -27,6 +30,7 @@ export interface ElementCardEntry {
   submissionId: string
   text: string
   attachments?: InputAttachmentReference[]
+  mediaNotice?: string
   state: ElementCardEntryState
   runId?: string
   reply?: string
@@ -90,6 +94,7 @@ export interface OfficeCardCapture { fileContext: ExecutionFileContext; selectio
 export interface ElementCardPorts {
   execution(): ExecutionDesktopAPI | undefined
   settings(): ExecutionSettingsAPI | undefined
+  attachments?(): Pick<AttachmentsDesktopAPI, 'receive'> | undefined
   documents?(): Pick<DocumentHostAPI, 'subscribe'> & Partial<Pick<DocumentHostAPI, 'read'>> | undefined
   /** The document as it is now, for a text card's next request. */
   snapshot?(documentId: string): Promise<DocumentSnapshot>
@@ -133,6 +138,7 @@ interface CardRecord {
   target: ExecutionSelectionTarget | null
   prepareOffice?(restrictToSelection: boolean): Promise<OfficeCardCapture>
   studioContext?(submissionId: string, instruction: string): string
+  evidence?: MediaEditContext['capture']
   confirmOffice?(): Promise<void> | void
   workspaceId: string | null
   conversation: ConversationRecord | null
@@ -345,8 +351,8 @@ export class ElementCardController {
   openOffice(label: string, prepareOffice: (restrictToSelection: boolean) => Promise<OfficeCardCapture>, confirmOffice: () => Promise<void> | void): string {
     return this.openLocalCard(label, { kind: 'office', prepareOffice, confirmOffice })
   }
-  openStudio(label: string, studioContext: NonNullable<CardRecord['studioContext']>): string {
-    return this.openLocalCard(label, { kind: 'studio', studioContext })
+  openStudio(label: string, studioContext: NonNullable<CardRecord['studioContext']>, evidence?: MediaEditContext['capture']): string {
+    return this.openLocalCard(label, { kind: 'studio', studioContext, evidence })
   }
   /** A live DOM hit identifies a place in a document, not a writable field. */
   openHtmlLocation(label: string, reference: HtmlCardReference, anchor: { left: number; top: number }) {
@@ -368,7 +374,7 @@ export class ElementCardController {
   }
   private openLocalCard(label: string, input: { kind: 'office'; prepareOffice: CardRecord['prepareOffice']; confirmOffice: CardRecord['confirmOffice'] }
     | { kind: 'html-location'; htmlReference: HtmlCardReference; anchor: { left: number; top: number } }
-    | { kind: 'studio'; studioContext: NonNullable<CardRecord['studioContext']> }) {
+    | { kind: 'studio'; studioContext: NonNullable<CardRecord['studioContext']>; evidence?: MediaEditContext['capture'] }) {
     const key = `${input.kind}:${crypto.randomUUID()}`
     this.cards.set(key, { key, anchor: null, ...input,
       documentId: input.kind === 'html-location' ? input.htmlReference.documentId : key, label, target: null,
@@ -627,10 +633,12 @@ export class ElementCardController {
     card.entries = [...card.entries, { submissionId, text, attachments, state: 'sending' }]; card.error = ''; this.notify()
     const alive = () => {
       if (this.cards.get(key) !== card || card.closing || pending.cancelled) throw new Error('发送已取消；未发送的输入保留。')
+      if (card.evidence && this.workspace?.workspaceId !== workspaceId) throw new Error('工作空间已切换，请回到原工作空间后再发送。')
     }
     // Capture now, before another send finishes. Queuing and subsequent browsing never retarget this request.
-    const prepared = (async (): Promise<(SelectionCapture & { contentOutput?: ExecutionSendInput['contentOutput'] }) | OfficeCardCapture | undefined> =>
+    const prepared = (async (): Promise<(SelectionCapture & { contentOutput?: ExecutionSendInput['contentOutput'] }) | OfficeCardCapture | MediaEvidence | undefined> =>
       card.kind === 'office' ? card.prepareOffice?.(restrictToSelection) : card.kind === 'text' ? this.textCapture(card)
+        : card.evidence ? card.evidence()
         : typeof selected === 'function' ? selected() : selected)()
       .then(capture => ({ capture }), error => ({ error }))
     try {
@@ -656,6 +664,16 @@ export class ElementCardController {
       const role = settings?.profile.roles.conversation
       const connection = settings?.connections.find(value => value.connection.id === role?.connectionId)
       if (!settings || !role || !connection?.hasCredential || connection.revoked) throw new CardModelRequired()
+      // Automatic media belong only to this request. Keep the composer's reference
+      // array and displayed instruction intact for edits made before the receipt.
+      const media = capture && 'instruction' in capture ? await prepareStudioEvidence(capture, {
+        api: this.ports.attachments?.(), settings, canReceiveImage: this.canReceiveImage,
+        manualImages: attachments.some(item => item.delivery !== 'source'), alive,
+      }) : undefined
+      if (media) {
+        alive()
+        if (media.notice) this.patchEntry(card, submissionId, { mediaNotice: media.notice })
+      }
       if (document) {
         card.target = structuredClone(document.targets[0]!)
         card.capture = structuredClone(document)
@@ -668,11 +686,12 @@ export class ElementCardController {
       }
       const contentOutput = card.kind === 'text' ? document?.contentOutput : undefined
       const request = { workspaceId, conversationId: current.conversationId, submissionId,
-        text: studioContext ?? [text, office?.selectionInstruction, document?.visibleContext && card.target?.kind.startsWith('course-')
+        text: studioContext ? [studioContext, media?.instruction].filter(Boolean).join('\n\n')
+          : [text, office?.selectionInstruction, document?.visibleContext && card.target?.kind.startsWith('course-')
           ? '选中位置（画面数据）' + JSON.stringify(document.visibleContext) : undefined].filter(Boolean).join('\n\n'),
         documents: html ? [this.htmlDocument(html, permission)] : document ? [selectionReference(document, permission !== 'read-only', restrictToSelection), ...references]
           : project ? [{ ...project, writable: permission === 'read-only' ? [] : [{ kind: 'document' as const }] }] : [],
-        attachments: structuredClone(attachments), mode: 'queue' as const,
+        attachments: structuredClone(media ? [...attachments, ...media.attachments] : attachments), mode: 'queue' as const,
         ...(office ? { fileContext: office.fileContext } : {}),
         ...(contentOutput ? { contentOutput } : {}),
         permission, disclosedSettings: disclosedExecutionSettings(settings) }
@@ -979,6 +998,7 @@ export class ElementCardController {
 export const elementCards = new ElementCardController({
   execution: () => window.desktopAPI?.execution,
   settings: () => window.desktopAPI?.executionSettings,
+  attachments: () => window.desktopAPI?.attachments,
   documents: () => window.desktopAPI?.documents,
   snapshot: documentId => workbenchSelection.prepare(documentId),
 })

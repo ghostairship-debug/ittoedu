@@ -31,7 +31,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true })
 })
 const selection: ImageModelSelection = { imageModel: 'fixture-image', connection: { id: 'connection', revision: 1, provider: 'openai', protocol: 'chatgpt-responses', baseURL: 'https://chatgpt.com/backend-api/codex', accountId: 'fixture', auth: { kind: 'oauth', credentialRef: 'fixture' }, billing: { kind: 'subscription' }, capabilities: { tools: 'unknown', vision: 'unknown', stream: 'unknown', reasoning: 'unknown' } } }
-async function fixture() {
+async function fixture(waitForEditorStop = false) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-image-results-')); roots.push(root)
   const documents = host(path.join(root, 'documents'))
   const snapshot = await documents.createGlx(createGlxModel({ title: 'Image results' }))
@@ -46,8 +46,13 @@ async function fixture() {
   const edited = await sharp({ create: { width: 32, height: 24, channels: 4, background: '#cc8800' } }).png().toBuffer()
   const requests: ImageGenerationRequest[] = [], references: Uint8Array[][] = []
   let release: (() => void) | undefined, entered: (() => void) | undefined
-  const images = new ImageGenerationService({ directory: path.join(root, 'images'), resolveReference: (runId, documentId, resource) => documents.tools.readImageResource(runId, documentId, resource), provider: { async generate(request, refs) {
+  const images = new ImageGenerationService({ directory: path.join(root, 'images'), resolveReference: (runId, documentId, resource) => documents.tools.readImageResource(runId, documentId, resource), provider: { async generate(request, refs, options) {
     requests.push(request); references.push(refs.map(ref => ref.bytes))
+    if (waitForEditorStop && request.operation === 'edit') {
+      entered?.()
+      await new Promise<void>(resolve => options!.signal!.addEventListener('abort', () => resolve(), { once: true }))
+      return { status: 'failed', failure: { outcome: 'unknown', kind: 'aborted', code: 'stopped', message: '已停止' }, provenance: imageProvenance(request, refs) }
+    }
     if (request.jobId === 'late') { entered?.(); await new Promise<void>(resolve => { release = resolve }) }
     return { status: 'completed', images: [{ bytes: request.operation === 'edit' ? edited : original, mimeType: 'image/png', filename: 'image.png' }], provenance: imageProvenance(request, refs) }
   } } })
@@ -59,6 +64,70 @@ async function fixture() {
   return { root, options, service, conversations, documents, snapshot, page, images, events, original, edited, requests, references, owner, request, resourceId: generated.resources[0]!.resourceId,
     waitForLate: () => new Promise<void>(resolve => { entered = resolve }), release: () => release!() }
 }
+
+it('composes the painted area of an editor snapshot before preview, reuses the receipt and never commits the document', async () => {
+  const h = await fixture()
+  const { documentId, revision } = h.snapshot, workspaceId = h.owner.workspaceId
+  const { conversationId } = await h.conversations.createConversation({ workspaceId, element: { kind: 'element', documentId, label: '插图' } })
+  const mask = await sharp({ create: { width: 16, height: 24, channels: 4, background: '#fff' } })
+    .extend({ left: 16, background: '#000' }).png().toBuffer()
+  const input = { type: 'from-editor', workspaceId, conversationId, actionId: crypto.randomUUID(), documentId,
+    route: { connectionId: 'connection', connectionRevision: 1, model: 'current-edit-model' },
+    mode: 'remove', image: h.original, mask, prompt: '擦掉选区里的字', quality: 'medium' }
+  const result = await h.service.operate(input) as ImageResultView
+  expect(result.job.status).toBe('ready')
+  expect(h.requests.at(-1)).toMatchObject({ operation: 'edit', selection: { imageModel: 'current-edit-model' }, output: { quality: 'medium' } })
+  expect(h.references.at(-1)).toHaveLength(2)
+  const owner = { workspaceId, conversationId, jobId: result.job.jobId, runId: result.runId, resourceId: result.job.resources[0]!.resourceId }
+  const output = await h.service.preview(owner)
+  const pixels = await sharp(output.bytes).removeAlpha().raw().toBuffer()
+  expect([...pixels.subarray(0, 3)]).toEqual([171, 205, 255])
+  expect([...pixels.subarray(-3)]).toEqual([204, 136, 0])
+  await expect(h.service.preview({ ...owner, conversationId: 'other' })).rejects.toThrow()
+  await expect(h.service.operate(input)).resolves.toMatchObject({ job: { jobId: result.job.jobId } })
+  await expect(h.service.operate({ ...input, image: h.edited })).rejects.toThrow('同一操作编号')
+  await expect(h.service.operate({ ...input, actionId: crypto.randomUUID(), mask: h.edited, route: { ...input.route, model: 'outdated' } })).rejects.toThrow('设置已变化')
+  expect((await h.documents.registry.get(documentId).drain()).revision).toBe(revision)
+  expect(h.requests).toHaveLength(2)
+})
+
+it('stops an in-flight editor job when its document-scoped conversation closes', async () => {
+  const h = await fixture(true), workspaceId = h.owner.workspaceId, documentId = h.snapshot.documentId
+  const { conversationId } = await h.conversations.createConversation({ workspaceId, element: { kind: 'element', documentId, label: '插图' } })
+  const entered = h.waitForLate()
+  const result = h.service.operate({ type: 'from-editor', workspaceId, conversationId, documentId, actionId: crypto.randomUUID(),
+    route: { connectionId: 'connection', connectionRevision: 1, model: 'current-edit-model' },
+    mode: 'style', image: h.original, quality: 'medium', prompt: '水彩' })
+  await entered
+  await h.service.prepareConversationDeletion({ workspaceId, conversationId, runIds: [] })
+  await expect(result).resolves.toMatchObject({ job: { stopped: true, resources: [] } })
+  expect(h.requests).toHaveLength(2)
+})
+
+it('extends the canvas around the original, derives transparency from a matte and generates from context without sending pixels', async () => {
+  const h = await fixture(), workspaceId = h.owner.workspaceId, documentId = h.snapshot.documentId
+  const { conversationId } = await h.conversations.createConversation({ workspaceId, element: { kind: 'element', documentId, label: '插图' } })
+  async function render(mode: 'generate' | 'expand' | 'cutout') {
+    const result = await h.service.operate({ type: 'from-editor', workspaceId, conversationId, documentId, actionId: crypto.randomUUID(),
+      route: { connectionId: 'connection', connectionRevision: 1, model: 'current-edit-model' },
+      mode, image: mode === 'generate' ? undefined : h.original, expandPercent: 25, quality: 'auto', prompt: '海报' }) as ImageResultView
+    expect(result.job.status).toBe('ready')
+    return h.service.preview({ workspaceId, conversationId, runId: result.runId, jobId: result.job.jobId, resourceId: result.job.resources[0]!.resourceId })
+  }
+  const expanded = await render('expand')
+  expect(expanded).toMatchObject({ width: 48, height: 36 })
+  const pixels = await sharp(expanded.bytes).removeAlpha().raw().toBuffer()
+  expect([...pixels.subarray(0, 3)]).toEqual([204, 136, 0])
+  const center = (48 * 18 + 24) * 3
+  expect([...pixels.subarray(center, center + 3)]).toEqual([171, 205, 255])
+  const matte = await sharp((await render('cutout')).bytes).raw().toBuffer()
+  expect([...matte.subarray(0, 3)]).toEqual([171, 205, 255])
+  expect(matte[3]).toBeGreaterThan(0)
+  expect(matte[3]).toBeLessThan(255)
+  await render('generate')
+  expect(h.references.at(-1)).toEqual([])
+  expect(h.requests.at(-1)).toMatchObject({ operation: 'generate', prompt: expect.stringContaining('海报') })
+})
 
 it('takes an Agent picture from reply bytes or an explicit local file and reuses the verified original without another image job', async () => {
   const h = await fixture()

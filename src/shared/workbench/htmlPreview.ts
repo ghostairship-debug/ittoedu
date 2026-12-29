@@ -15,6 +15,8 @@
  *    and its real commit action.
  */
 import { z } from 'zod'
+import { videoTimelineSchema } from '../html/videoTimeline'
+import { pictureLayersSchema, type PictureLayers } from '../html/pictureLayers'
 import { canvasBoxSchema } from '../html/v2/canvasBox'
 import { htmlSourceEditCommandSchema, type HtmlSourceEditOutcome } from '../html/sourceEditCommands'
 import { HTML_PREVIEW_TARGET_MAX, htmlElementProbeSchema, htmlPreviewTargetKindSchema, htmlPreviewTargetReportSchema, htmlSelectedObjectSchema, visualStyleEditSchema,
@@ -83,6 +85,7 @@ export const htmlPreviewRequestSchema = z.discriminatedUnion('type', [
   /** Resolve a page-reported target against the current canonical source. */
   z.object({
     type: z.literal('html-preview.resolve-target'),
+    media: z.boolean().optional(),
     leaseId: id,
     loadId: id,
     revision,
@@ -108,16 +111,27 @@ export const htmlPreviewRequestSchema = z.discriminatedUnion('type', [
         range: textStyleRange.optional() }).strict(),
       z.object({ kind: z.literal('geometry'), geometry: componentAuthorRecordSchema.shape.overrides.shape.geometry.unwrap() }).strict(),
       componentAuthorRecordSchema.shape.overrides.shape.inlineImage.unwrap().extend({ kind: z.literal('inline-image') }),
+      z.object({ kind: z.literal('picture-layers'), layers: pictureLayersSchema }).strict(),
+      z.object({
+        kind: z.literal('video'), name: z.string().optional(), mimeType: z.string().optional(), bytes: z.instanceof(Uint8Array).optional(),
+        restore: z.boolean().optional(),
+        timeline: videoTimelineSchema.nullable().optional(),
+        poster: z.object({ name: id, mimeType: id, bytes: z.instanceof(Uint8Array) }).strict().nullable().optional(),
+        controls: z.boolean().optional(), autoplay: z.boolean().optional(), muted: z.boolean().optional(),
+        loop: z.boolean().optional(), playsinline: z.boolean().optional(), preload: z.enum(['auto', 'metadata', 'none']).optional(),
+      }).strict(),
       z.object({
         kind: z.literal('image'),
         name: z.string(), mimeType: z.string(), bytes: z.instanceof(Uint8Array),
         all: z.boolean().optional(), restore: z.boolean().optional(),
+        layers: pictureLayersSchema.optional(),
       }).strict().refine(v => v.restore || (v.name && v.mimeType && v.bytes.byteLength > 0), '请选择一张图片'),
     ]),
   }).strict(),
 ])
 
 export type HtmlPreviewRequest = z.infer<typeof htmlPreviewRequestSchema>
+export type HtmlVideoChange = Extract<Extract<HtmlPreviewRequest, { type: 'html-preview.edit' }>['change'], { kind: 'video' }>
 export interface PreviewPointerTrace {
   down: { on: string; at: [number, number] }
   moves: number
@@ -154,6 +168,13 @@ export interface HtmlPreviewSourceLocator {
   styleImage?: boolean
   imageCopies?: number
   originalImage?: boolean
+  videoEditable?: boolean
+  originalVideo?: boolean
+  videoSource?: string
+  videoPoster?: string
+  pictureSource?: string
+  originalPictureSource?: string
+  pictureLayers?: PictureLayers
   authoring?: { authorKey: string; record: ComponentAuthorRecord }
 }
 
@@ -196,6 +217,8 @@ export interface HtmlPreviewLease {
 export type HtmlPreviewEditOutcome =
   | { status: 'applied'; revision: number; savedRevision: number | null; dirty: true; patch: { handle: string; kind: 'text' | 'image'; value: string; rewroteResponsive?: boolean; authoringRecords?: z.infer<typeof componentAuthorRecordsSchema>; authoringAnchor?: string
       lineBreaks?: { forward: HtmlPreviewStylePatch; reverse: HtmlPreviewStylePatch }
+      video?: Record<string, string | null>
+      videoBefore?: Record<string, string | null>
       liveStyle?: import('../html/liveStyleScope').FrameStyleChange
       recompute?: boolean
       format?: import('../html/generatedTextFormat').GeneratedFormat

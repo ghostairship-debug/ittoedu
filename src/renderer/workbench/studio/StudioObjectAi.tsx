@@ -1,4 +1,5 @@
 import { Sparkles } from 'lucide-react'
+import type { MediaEditContext } from '../../editing/media/MediaEditContext'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { ElementAiCard } from '../elementCards/ElementAiCard'
@@ -17,6 +18,7 @@ export function studioSelectionSnapshot({ label, scope, items }: Selection & { l
     (name.replace(/[\r\n]+/g, ' ').trim() || label) + ' ' + JSON.stringify({ scope, id, values, context }))].join('\n')
 }
 type Props = ProposalTarget & {
+  evidence?(): ReturnType<MediaEditContext['capture']>
   timeline?: Pick<TimelineBinding, 'version' | 'data' | 'compact' | 'single'>
   request?(instruction: string): string
   tool: StudioSection; label: string; hint?: string; disabled?: boolean; buttonLabel?: string; selectionReference?: boolean
@@ -98,7 +100,7 @@ export function StudioObjectAi(props: Props) {
         '只返回 JSON {"changes":[{"id":1,"patch":{"属性名":"新值"}}]}。id 用本次 items 编号，每个对象至多一次，patch 只含需修改的 values 字段并保持原类型。'
           + (resolve ? '可按 hint 在顶层提供 intent，只有操作时可省略 changes。' : ''),
         JSON.stringify({ instruction, label, hint, items: items.map((item, i) => ({ ...item, id: i + 1 })) })].join('\n')
-    })
+    }, latest.current.evidence ? () => latest.current.evidence!() : undefined)
     opened.current = next
     setKey(next)
     if (request?.trim()) {

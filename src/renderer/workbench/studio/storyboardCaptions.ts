@@ -56,19 +56,20 @@ export function readVtt(text: string) {
     }
   }
   if (!cues.length) throw new Error((skipped[0] ?? '未找到可用的 WebVTT 字幕') + '，原字幕未变。')
-  function edit(replacements: Record<number, string>, offset = 0) {
+  function edit(replacements: Record<number, string>, offset = 0, timings: Record<number, {start: number; end: number}> = {}) {
     if (!Number.isFinite(offset)) throw new Error('字幕偏移量无效。')
     const output = [...blocks]
     parts.forEach(({ index, raw }, i) => {
       const next = replacements[i]?.replace(/\r\n?/g, '\n') ?? raw
-      if (next === raw && !offset) return
+      if (next === raw && !offset && !timings[i]) return
       if (next !== raw && (!cueText(next).trim() || next.includes('-->') || next.split('\n').some(line => !line.trim())))
         throw new Error('请检查第 ' + (i + 1) + ' 条字幕的正文，不能包含空行或时间分隔符。')
-      const { start, end } = cues[i]
+      const { start, end } = timings[i] ?? cues[i]
+      if (ms(end) <= ms(start)) throw new Error('字幕结束时间须晚于开始时间。')
       if (offset + start < 0) throw new Error('第 ' + (i + 1) + ' 条字幕偏移后早于原片开始。')
       const lines = blocks[index].split(/(\r\n?|\n)/)
       const at = lines[0].includes('-->') ? 0 : 2
-      if (offset) lines[at] = lines[at].replace(/^(\s*)\S+(\s+-->\s+)\S+/, (_, lead, sep) =>
+      if (offset || timings[i]) lines[at] = lines[at].replace(/^(\s*)\S+(\s+-->\s+)\S+/, (_, lead, sep) =>
         lead + stamp(start + offset) + sep + stamp(end + offset))
       if (next !== raw) lines.splice(at + 2, raw.split('\n').length * 2 - 1, next.replaceAll('\n', lines[at + 1]))
       output[index] = lines.join('')
@@ -87,6 +88,26 @@ export function readVtt(text: string) {
     return { vtt: output.join(''), edits: remaining }
   }
   return { cues, simplified, skipped, parts, edit, removeCue }
+}
+
+/** Insert new cues in playback order without regenerating the source VTT. */
+export function insertVtt(text: string | undefined, additions: StoryCue[]) {
+  const blocks = text?.split(/((?:\r\n|\n|\r(?!\n))[ \t]*(?:\r\n|\n|\r(?!\n))+)/) ?? ['WEBVTT']
+  const track = text ? readVtt(text) : undefined
+  const newline = text?.match(/\r\n?|\n/)?.[0] ?? '\n'
+  const separator = newline + newline
+  const tail = blocks.length
+  for (const cue of [...additions].sort((a,b) => b.start - a.start)) {
+    if (!cueText(cue.text).trim() || cue.text.includes('-->') || cue.text.split(/\r\n?|\n/).some(line => !line.trim()))
+      throw new Error('请检查字幕正文，不能包含空行或时间分隔符。')
+    if (!(cue.start >= 0 && ms(cue.end) > ms(cue.start))) throw new Error('请检查字幕起止时间。')
+    const next = track?.cues.findIndex(c => c.start > cue.start) ?? -1
+    const at = next < 0 ? tail : track!.parts[next].index
+    const line = stamp(cue.start) + ' --> ' + stamp(cue.end) + newline + cue.text.replace(/\r\n?|\n/g, newline)
+    if (next < 0) blocks.splice(at, 0, separator, line)
+    else blocks.splice(at, 0, line, separator)
+  }
+  return blocks.join('')
 }
 
 // Split intersections at edit boundaries without cutting or duplicating media.

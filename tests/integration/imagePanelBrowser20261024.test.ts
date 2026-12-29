@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { build } from 'esbuild'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import type { Browser } from 'playwright'
@@ -32,6 +32,9 @@ beforeAll(async () => {
   const bundle = await build({ stdin: { contents: 'import "./src/renderer/styles/variables.css";import "./src/renderer/styles/globals.css";export * from "./tests/helpers/imagePanelBrowserHarness"', resolveDir: process.cwd() },
     bundle: true, platform: 'browser', format: 'iife', globalName: 'ImagePanelBrowser', write: false, outfile: 'editor.js',
     jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
+    plugins: [{ name: 'worker-url', setup(builder) {
+      builder.onLoad({ filter: /pdf\.worker\.min\.mjs$/ }, async args => ({ contents: await readFile(args.path), loader: 'dataurl' }))
+    } }],
     loader: { '.css': 'css', '.woff2': 'dataurl', '.woff': 'dataurl', '.ttf': 'dataurl', '.png': 'dataurl' }, logLevel: 'silent' })
   styles = bundle.outputFiles.filter(file => file.path.endsWith('.css')).map(file => file.text).join('\n')
   scripts = bundle.outputFiles.find(file => file.path.endsWith('.js'))!.text

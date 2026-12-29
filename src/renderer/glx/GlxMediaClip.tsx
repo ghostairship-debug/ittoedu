@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { AudioLines, Pause, Play, Redo2, Undo2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, AudioLines, Copy, Pause, Play, Redo2, Scissors, Trash2, Undo2 } from 'lucide-react'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import { glxMaterialUses } from '../../core/v2/glxMaterialIndex'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
@@ -8,10 +8,20 @@ import type { GlxDocumentScope } from '../../shared/workbench/glxDesktop'
 import { ClipRange } from '../workbench/studio/StudioClip'
 import { ClipActions, useClipHistory } from '../workbench/studio/ClipActions'
 import { DismissibleError } from '../ui/DismissibleError'
-import { trimClip } from '../workbench/studio/storyboardStorage'
 import { cueText, readVtt } from '../workbench/studio/storyboardCaptions'
+import { clipContext } from '../workbench/studio/clipContext'
+import { clipEvidence } from '../workbench/studio/clipEvidence'
+import { MediaAssistant } from '../editing/media/MediaAssistant'
+import type { MediaEditContext } from '../editing/media/MediaEditContext'
+import { VideoAudioTools } from '../editing/media/VideoAudioTools'
+import { videoAudioContext } from '../../shared/html/videoAudio'
+import { videoRows, editSegments, minClip, type VideoSegmentEdit } from '../documentFiles/html/HtmlVideoEdits'
+import { glxClipSource } from './glxClipSource'
+import { checkTimeline, clipInstructions, clipTimeline, editGlxClip, timelinePatch, videoInstructions, type ClipDraft as Draft } from './glxClipEdit'
+import { GlxClipPreview } from './GlxClipPreview'
 import { copyPath } from './glxCopyPath'
 import { Volume } from './GlxMediaEditor'
+import { glxVideoTimeline } from './GlxMediaShelf'
 import { useGlxSharedEdit } from './GlxSharedEdit'
 import { useGlxAiFocus } from './useGlxAiFocus'
 import './glxMediaClip.css'
@@ -22,12 +32,9 @@ type Operations = ProjectEditInput['operations']
 type Props = {
   scope: GlxDocumentScope; project: ProjectData; blockId: string; pageId: string; active: boolean
   onWrite(changes: Change[], baseRevision: number, operations?: Operations): Promise<void>
+  onReplace?(): Promise<void>
   onDirtyChange(value: boolean): void; onClose(): void; onSave(): Promise<boolean>
   canUndo: boolean; canRedo: boolean; onUndo(): Promise<void>; onRedo(): Promise<void>
-}
-type Draft = {
-  revision: number; start: number; end?: number; rate: number; volume: number; muted: boolean
-  captions?: string; offset: number; edits: Record<number, string>; imported?: string; captionBase?: string
 }
 type Meter = { duration: number; currentTime: number; playing: boolean; failed: boolean }
 const explain = (error: unknown) => error instanceof Error ? error.message : String(error)
@@ -39,6 +46,8 @@ const clock = (n: number) => {
 const initial = (block: Block, revision: number): Draft => ({
   revision, start: block.clip?.start ?? 0, end: block.clip?.end, rate: block.media?.playbackRate ?? 1,
   volume: block.media?.volume ?? 1, muted: block.media?.muted ?? false, captions: block.captions, offset: 0, edits: {},
+  controls: block.media?.controls ?? true, loop: block.media?.loop ?? false, autoplay: block.media?.autoplay ?? false,
+  fit: block.media?.fit ?? 'contain', poster: block.media?.poster, timeline: glxVideoTimeline(block),
 })
 
 function parseTrack(text: string | Uint8Array | undefined) {
@@ -58,6 +67,12 @@ function updates(block: Block, edit: Draft, captions?: string) {
     ...(previous.volume !== edit.volume && { volume: edit.volume }),
     ...(previous.rate !== edit.rate && { playbackRate: edit.rate }),
     ...(previous.muted !== edit.muted && { muted: edit.muted }),
+    ...(previous.poster !== edit.poster && { poster: edit.poster }),
+    ...(previous.controls !== edit.controls && { controls: edit.controls }),
+    ...(previous.loop !== edit.loop && { loop: edit.loop }),
+    ...(previous.autoplay !== edit.autoplay && { autoplay: edit.autoplay }),
+    ...(previous.fit !== edit.fit && { fit: edit.fit }),
+    ...(previous.timeline !== edit.timeline && { timeline: edit.timeline }),
   }
   const patch = {
     ...(Object.keys(settings).length && { media: { ...block.media, ...settings } }),
@@ -78,21 +93,47 @@ const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Bl
   const steps = useClipHistory<Draft>()
   const { draft } = steps
   const edit = draft ?? initial(block, scope.baseRevision)
-  const { start, end, rate, volume, muted, offset, edits, captions } = edit
+  const { offset, edits, captions } = edit
   const [source, setSource] = useState<{ url: string; path: string; resume?: number }>()
   const playhead = useRef<number | undefined>(undefined)
   const [meter, setMeter] = useState<Meter>()
   const [selected, setSelected] = useState<number>()
+  const [segment, setSegment] = useState(0)
+  const [showAssistant, setShowAssistant] = useState(true)
+  const [includeAudio, setIncludeAudio] = useState(false)
+  const [preview, setPreview] = useState<{ url: string; vtt?: string; timeline: ReturnType<typeof clipTimeline> }>()
   const [writing, setWriting] = useState(false), [error, setError] = useState('')
   const composing = useRef(false), pending = useRef<Promise<boolean> | undefined>(undefined)
   const player = useRef<HTMLIFrameElement>(null), root = useRef<HTMLElement>(null)
   const audio = fileResourceMime(block.path).startsWith('audio/')
   const duration = meter && Number.isFinite(meter.duration) ? meter.duration : undefined
+  const timeline = clipTimeline(edit, duration ?? 0)
+  const rows = videoRows(timeline)
+  const current = Math.min(segment, rows.length - 1)
+  const { start, end, rate, volume, muted } = edit.timeline?.segments[current] ?? edit
+  const total = rows.at(-1)!.end
   const now = meter?.currentTime ?? 0
   const stop = end ?? duration
   const elapsed = Math.max(0, Math.min(now, stop ?? now) - start) / rate
+  const at = rows[current].start + elapsed
   const moved = draft && draft.revision !== scope.baseRevision
   const blocked = !!(moved || writing || block.locked)
+  const sourceFile = useMemo(() => {
+    let cached: ReturnType<typeof glxClipSource> | undefined
+    return {
+      open: () => cached ??= glxClipSource(scope, project, block.path).catch(error => { cached = undefined; throw error }),
+      close: () => { void cached?.then(f => f.release(), () => {}) },
+    }
+  }, [scope.documentId, scope.epoch, scope.baseRevision, block.path])
+  useEffect(() => () => sourceFile.close(), [sourceFile])
+  useEffect(() => {
+    setPreview(undefined)
+    setSelected(undefined)
+    setSegment(0)
+    setMeter(undefined)
+    playhead.current = undefined
+  }, [block.path])
+  const beyond = !!duration && timeline.segments.some(s => !s.source && (s.start >= duration || s.end > duration))
   const before = captions ? project.files[captions] : undefined
   // A concurrent change may remove or reorder cues. Keep the author's exact
   // source and cue indices together until this draft is applied or discarded.
@@ -118,7 +159,7 @@ const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Bl
 
   const send = (data: object) => player.current?.contentWindow?.postMessage({ type: 'glx.media.audition', ...data }, '*')
   const settings = { clip: { start, end }, settings: { muted, volume, playbackRate: rate } }
-  const seek = (time: number) => { playhead.current = time; send({ playing: false, seek: time }) }
+  const seek = (time: number) => { setPreview(undefined); playhead.current = time; send({ playing: false, seek: time }) }
   const fail = (err: unknown) => setError(explain(err))
   useLayoutEffect(() => { root.current?.focus({ preventScroll: true }) }, [])
   useEffect(() => {
@@ -144,7 +185,7 @@ const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Bl
       }
       if (event.data?.type === 'glx.edit.mediaBlocked') setError('请再次点击播放。')
     }
-    const pause = () => { if (!active || document.hidden) send({ playing: false }) }
+    const pause = () => { if (!active || document.hidden) { setPreview(undefined); send({ playing: false }) } }
     pause()
     document.addEventListener('visibilitychange', pause)
     window.addEventListener('message', receive)
@@ -156,6 +197,7 @@ const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Bl
   useEffect(() => { send(settings) }, [volume, muted, rate, start, end])
 
   function change(patch?: Partial<Draft>, field?: string) {
+    setPreview(undefined)
     const next = patch && { ...edit, ...patch }
     if (next && next.captions !== edit.captions) setSelected(undefined)
     if (next && (!draft || next.captions !== edit.captions)) {
@@ -167,6 +209,15 @@ const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Bl
     props.onDirtyChange(!!next)
     setError('')
   }
+  // Keep incomplete numeric fields in the same draft until the author has
+  // finished typing. Validation runs before playback, AI and project writes.
+  function modifySegment(patch: Partial<Pick<Draft,'start'|'end'|'muted'|'volume'|'rate'>>, field?: string) {
+    if (!edit.timeline) { change(patch, field); return }
+    const segments = [...timeline.segments]
+    const next = { ...segments[current], ...patch }
+    segments[current] = { ...next, end: next.end ?? duration ?? 0 }
+    change(timelinePatch({ ...timeline, segments }), field)
+  }
   function removeCaption(i: number) {
     if (!track || blocked) return
     const next = track.removeCue(i, edits)
@@ -174,12 +225,12 @@ const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Bl
     setSelected(undefined)
   }
   function check() {
-    if (!duration) throw new Error('无法读取原片时长，请先检查媒体。')
-    trimClip({ duration, trimStart: start, trimEnd: stop ?? duration })
+    checkTimeline(timeline, duration ?? 0)
   }
   function play(restart = false) {
     try {
       check()
+      setPreview(undefined)
       send({ ...settings, playing: true, seek: restart || now < start || now >= stop! ? start : undefined })
       setError('')
     } catch (err) { fail(err) }
@@ -189,7 +240,7 @@ const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Bl
     if (!draft) return true
     setWriting(true)
     try {
-      if (draft.start !== (block.clip?.start ?? 0) || draft.end !== block.clip?.end) check()
+      if (draft.timeline !== glxVideoTimeline(block) || draft.start !== (block.clip?.start ?? 0) || draft.end !== block.clip?.end) check()
       let target = captions, chosen: 'one' | 'all' | undefined
       const changes: Change[] = []
       if (captions && track && (changedText || edit.imported)) {
@@ -215,6 +266,7 @@ const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Bl
   useImperativeHandle(ref, () => ({ flush }))
   function history(redo: boolean) {
     if (writing || moved) return
+    setPreview(undefined)
     if (redo ? steps.canRedo : steps.canUndo) {
       props.onDirtyChange(!!steps.undo(redo))
       setError(''); setSelected(undefined)
@@ -234,9 +286,118 @@ const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Bl
     } catch (err) { fail(err) }
     finally { setWriting(false) }
   }
+  const revision = useRef(0)
+  const version = useMemo(() => String(++revision.current), [draft, scope.documentId, scope.epoch, scope.baseRevision,
+    block.id, current, focusCue, duration, includeAudio, blocked, active])
+  const latest = useRef(version)
+  useLayoutEffect(() => {
+    latest.current = version
+    return () => { latest.current = '' }
+  }, [version])
+  function checkVersion() {
+    if (version !== latest.current || blocked || !active || composing.current)
+      throw new Error('当前稿或选区已变化，请重试。')
+  }
+  async function previewAll() {
+    try {
+      check()
+      send({ playing: false })
+      const { url } = await sourceFile.open()
+      checkVersion()
+      setPreview({ url, timeline, vtt: track?.edit(edits, offset) })
+    } catch (reason) { fail(reason) }
+  }
+  function selectSegment(i: number, time: number) {
+    setSegment(i)
+    setSelected(undefined)
+    seek(time)
+  }
+  function cut(action: VideoSegmentEdit) {
+    try {
+      check()
+      const next = editSegments(timeline, action)
+      if (next === timeline) throw new Error('请在片段内选择分割位置，两端至少保留 0.1 秒。')
+      const i = action.type === 'move' ? action.to : action.type === 'split' || action.type === 'duplicate'
+        ? current + 1 : Math.min(current, next.segments.length - 1)
+      change(timelinePatch(next))
+      selectSegment(i, next.segments[i].start)
+    } catch (reason) { fail(reason) }
+  }
+  async function applyCommand(command: unknown) {
+    checkVersion()
+    if (!duration) throw new Error('请等待原片载入。')
+    const path = 'files/' + block.path.split('/').at(-1)!.replace(/\.[^.]+$/, '') + '.vtt'
+    const patch = await editGlxClip({ draft: edit, duration, index: current, isVideo: !audio, track,
+      captionPath: Object.hasOwn(project.files, path) ? copyPath(project, path) : path,
+      async cover(time) {
+        const { source, mimeType } = await sourceFile.open()
+        const result = await clipEvidence({ source, mimeType, start: 0, end: duration, currentTime: time, frames: 'current' })
+        if (!result.frames.length) throw new Error(result.issues.join(' ') || '无法读取当前帧。')
+        return result.frames[0].dataUrl
+      },
+    }, command)
+    checkVersion()
+    change(patch)
+    if ('timeline' in patch) {
+      const i = Math.min(current, (patch.timeline?.segments.length ?? 1) - 1)
+      selectSegment(i, patch.timeline?.segments[i].start ?? patch.start ?? 0)
+    }
+    if (patch.imported) setSelected(undefined)
+    return patch
+  }
+  async function addCaption() {
+    if (!duration) return
+    const position = Math.max(0, Math.min(round(now), duration - .1))
+    const until = stop && position >= start && position + .001 < stop ? stop : duration
+    try {
+      const patch = await applyCommand({ addCaptions: [
+        { start: position, end: Math.min(until, position + 2), text: '新字幕' },
+      ] })
+      const i = readVtt(patch.imported!).cues.findLastIndex(c => c.start === round(position))
+      if (i < 0) return
+      setSelected(i)
+      requestAnimationFrame(() => {
+        const field = root.current?.querySelectorAll<HTMLTextAreaElement>('.glx-clip-cues textarea')[i]
+        field?.focus(); field?.select()
+      })
+    } catch (reason) { fail(reason) }
+  }
+  const context: MediaEditContext = {
+    id: ['glx-clip', scope.documentId, scope.epoch, block.id].join(':'), version,
+    label: (focusCue !== undefined ? '字幕 ' + (focusCue + 1) : '片段 ' + (current + 1)) + ' · ' +
+      clock(summaryStart) + '–' + (summaryEnd == null ? '结尾' : clock(summaryEnd)),
+    async capture() {
+      checkVersion()
+      check()
+      const left = Math.max(0, summaryStart), right = Math.min(duration!, summaryEnd ?? duration!)
+      if (!(right > left)) throw new Error('选段超出原片时长，请重新选择。')
+      const material = {
+        name: block.name ?? block.path.split('/').at(-1), duration, selectedSegment: current, selectedCaption: focusCue,
+        playhead: now, segments: timeline.segments, controls: edit.controls, autoplay: edit.autoplay, loop: edit.loop,
+        ...(!audio && { fit: edit.fit, hasPoster: !!edit.poster, audio: videoAudioContext(timeline.audio) }),
+        offset, captions: track?.cues.flatMap((c, i) => c.start + offset < (stop ?? duration!) && c.end + offset > start || i === focusCue
+          ? [{ index: i, start: c.start + offset, end: c.end + offset, text: edits[i] ?? track.parts[i].raw }] : []),
+      }
+      const evidence = await (async () => {
+        if (audio && !includeAudio) return { instruction: '未附原声。' }
+        try {
+          const { source, mimeType } = await sourceFile.open()
+          return await clipContext({ source, mimeType, start: left, end: right, currentTime: now, audio: includeAudio },
+            audio ? undefined : rows[current], timeline.audio)
+        } catch { return { instruction: '无法读取原片，仅依据已有文字和时间信息操作。' } }
+      })()
+      checkVersion()
+      const instruction = [...clipInstructions, ...(!audio ? videoInstructions : []), JSON.stringify(material),
+        '如附画面或声音，均来自原片，未叠加配音和倍速变化。选段内第 t 秒对应原片第 ' + left + ' + t 秒。',
+        evidence.instruction].join('\n')
+      return { ...evidence, instruction }
+    },
+    async apply(command) { await applyCommand(command) },
+  }
   const here = Math.max(0, Math.min(100, (duration ? start / duration : 0) * 100))
   const there = Math.max(here, Math.min(100, (duration ? (stop ?? duration) / duration : 1) * 100))
-  return <section className="glx-clip" ref={root} tabIndex={-1} aria-label={audio ? '音频片段编辑' : '视频片段编辑'}
+  return <div className="glx-clip-workspace" data-assistant={showAssistant}>
+  <section className="glx-clip" ref={root} tabIndex={-1} aria-label={audio ? '音频片段编辑' : '视频片段编辑'}
     onBlur={steps.endField}
     onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
     onKeyDown={event => {
@@ -258,6 +419,13 @@ const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Bl
       <button type="button" title="撤销" aria-label="撤销" disabled={!!moved || writing || !steps.canUndo && !props.canUndo} onClick={() => history(false)}><Undo2 size={15} /></button>
       <button type="button" title="重做" aria-label="重做" disabled={!!moved || writing || !steps.canRedo && (!!draft || !props.canRedo)} onClick={() => history(true)}><Redo2 size={15} /></button>
       <span role="status">{writing ? '正在更新工程…' : draft ? '尚未应用' : '使用原片 · 仅修改当前放置'}</span>
+      <button type="button" aria-expanded={showAssistant} onClick={() => setShowAssistant(!showAssistant)}>果铃 AI</button>
+      {props.onReplace && <button type="button" disabled={blocked || !active}
+        title="先应用当前修改，再替换这处素材，保留原有交互和剪辑设置" onClick={() => {
+          setPreview(undefined)
+          send({ playing: false })
+          void props.onReplace!().catch(fail)
+        }}>{audio ? '替换音频' : '替换视频'}</button>}
       {draft && <button type="button" disabled={writing} onClick={() => change()}>放弃修改</button>}
       <button type="button" disabled={!draft || blocked} onClick={() => void flush()}>应用到工程</button>
       <button type="button" className="glx-primary" disabled={writing}
@@ -265,7 +433,13 @@ const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Bl
     </header>
     <DismissibleError message={error} onDismiss={() => setError('')} />
     <DismissibleError message={moved ? '工程已更新，保留了本次输入。请核对后再修改。' : meter?.failed ? '无法播放此媒体，请检查文件格式。' : ''} />
-    <ClipActions scope={'glx-clip:' + scope.documentId + ':' + block.id + ':' + scope.baseRevision}
+    {beyond && <DismissibleError message="剪辑区间超出当前原片，请调整入点和出点。">
+      <button type="button" disabled={blocked} onClick={() => {
+        change(timelinePatch({ ...timeline, segments: [{ start: 0, end: duration!, volume, rate, muted }] }))
+        selectSegment(0, 0)
+      }}>恢复整段</button>
+    </DismissibleError>}
+    <ClipActions assistant scope={'glx-clip:' + scope.documentId + ':' + block.id + ':' + scope.baseRevision}
       name={block.name || block.path.split('/').at(-1)!} duration={duration}
       clip={{ start, end, volume, muted, rate, offset: track ? offset : undefined }} track={track} edits={edits}
       selected={focusCue} deselect={() => setSelected(undefined)} disabled={blocked || !active}
@@ -283,6 +457,7 @@ const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Bl
           {audio && <div><AudioLines size={42} /><strong>{block.name ?? block.path.split('/').at(-1)}</strong>
             <time>{clock(now)}</time></div>}
           <output>{track?.cues.flatMap((c, i) => c.start + offset <= now && now < c.end + offset ? [activeText(i)] : []).join('\n')}</output>
+          {preview && <GlxClipPreview {...preview} close={() => setPreview(undefined)} fail={fail} />}
         </div>
         <fieldset disabled={blocked} className="glx-clip-transport">
           <div className="glx-clip-bar">
@@ -295,27 +470,71 @@ const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Bl
               <input aria-label="原片播放头" type="range" min={0} max={duration ?? 0} step=".001"
                 value={now} disabled={!duration} onChange={e => { setSelected(undefined); seek(e.currentTarget.valueAsNumber) }} />
             </div>
-            <button type="button" disabled={!duration} onClick={() => change({ start: round(now) })}>设为入点</button>
-            <button type="button" disabled={!duration} onClick={() => change({ end: Math.min(duration!, round(now)) })}>设为出点</button>
+            <button type="button" disabled={!duration} onClick={() => modifySegment({ start: round(now) })}>设为入点</button>
+            <button type="button" disabled={!duration} onClick={() => modifySegment({ end: Math.min(duration!, round(now)) })}>设为出点</button>
           </div>
-          <ClipRange start={start} end={end} update={(start, end) => { setSelected(undefined); change({ start, end }, 'range') }}
+          <ClipRange start={start} end={end} update={(start, end) => { setSelected(undefined); modifySegment({ start, end }, 'range') }}
             cancel={() => {
               const restored = steps.cancelField('range')
               if (restored) props.onDirtyChange(!!restored.draft)
             }} preview={() => play(true)} />
           <div className="glx-clip-bar">
-            <label>播放倍速<select value={rate} onChange={e => change({ rate: Number(e.target.value) })}>
+            <label>播放倍速<select value={rate} onChange={e => modifySegment({ rate: Number(e.target.value) })}>
               {[...new Set([.25, .5, .75, 1, 1.25, 1.5, 2, 3, 4, rate])].sort((a,b) => a - b).map(v => <option key={v} value={v}>{v}×</option>)}
             </select></label>
-            <Volume value={volume} onPreview={value => send({ volume: value })} onCommit={volume => change({ volume })} />
-            <label><input type="checkbox" checked={muted} onChange={e => change({ muted: e.target.checked })} />静音</label>
+            <Volume value={volume} onPreview={value => send({ volume: value })} onCommit={volume => modifySegment({ volume })} />
+            <label><input type="checkbox" checked={muted} onChange={e => modifySegment({ muted: e.target.checked })} />静音</label>
             <small>片段 {clock(elapsed)} / {stop == null || start >= stop ? '—' : clock((stop - start) / rate)}</small>
           </div>
         </fieldset>
       </div>
       <aside>
+        {!audio && <fieldset disabled={blocked || !duration} className="glx-clip-sequence">
+          <div className="glx-clip-caption">
+            <strong>成片 · {clock(total)}</strong>
+            <button type="button" onClick={() => void previewAll()}>预览成片</button>
+          </div>
+          <div role="group" aria-label="剪辑顺序" className="glx-clip-parts">
+            {rows.map(({ segment: part, index: i }) => <button type="button" key={i} aria-pressed={i === current}
+              aria-label={'片段 ' + (i + 1)} onClick={() => selectSegment(i, part.start)}>
+              <b>{i + 1}</b> {clock(part.start)} – {clock(part.end)} <small>{part.rate}×</small>
+            </button>)}
+          </div>
+          <div className="glx-clip-bar">
+            <button type="button" disabled={now - start < minClip || (stop ?? 0) - now < minClip}
+              title="在播放头分割" onClick={() => cut({ type: 'split', at })}><Scissors size={15}/>分割</button>
+            <button type="button" aria-label="前移片段" title="前移片段" disabled={!current}
+              onClick={() => cut({ type: 'move', index: current, to: current - 1 })}><ArrowLeft size={15}/></button>
+            <button type="button" aria-label="后移片段" title="后移片段" disabled={current === rows.length - 1}
+              onClick={() => cut({ type: 'move', index: current, to: current + 1 })}><ArrowRight size={15}/></button>
+            <button type="button" aria-label="复制片段" title="复制片段"
+              onClick={() => cut({ type: 'duplicate', index: current })}><Copy size={15}/></button>
+            <button type="button" aria-label="删除片段" title="删除片段" disabled={rows.length === 1}
+              onClick={() => cut({ type: 'delete', index: current })}><Trash2 size={15}/></button>
+          </div>
+          <div className="glx-clip-bar">
+            {edit.poster && <img alt="当前封面" src={edit.poster} />}
+            <button type="button" onClick={() => void applyCommand({ posterTime: now }).catch(fail)}>当前帧设为封面</button>
+            {edit.poster && <button type="button" aria-label="移除封面" title="移除封面"
+              onClick={() => change({ poster: undefined })}><Trash2 size={15}/></button>}
+          </div>
+          <VideoAudioTools value={timeline.audio} disabled={blocked} time={at} duration={total} revision={version}
+            onChange={audio => change(timelinePatch({ ...timeline, audio }))} />
+        </fieldset>}
+        <details>
+          <summary>播放设置</summary>
+          <fieldset className="glx-clip-playback" disabled={blocked}>
+            {!audio && <label>画面适配<select value={edit.fit} onChange={event => change({ fit: event.target.value as Draft['fit'] })}>
+              <option value="contain">完整显示</option><option value="cover">铺满并裁切</option><option value="fill">拉伸填满</option>
+            </select></label>}
+            <label><input type="checkbox" checked={edit.controls} onChange={event => change({ controls: event.target.checked })}/>显示播放控件</label>
+            <label><input type="checkbox" checked={edit.autoplay} onChange={event => change({ autoplay: event.target.checked })}/>自动播放</label>
+            <label><input type="checkbox" checked={edit.loop} onChange={event => change({ loop: event.target.checked })}/>循环播放</label>
+          </fieldset>
+        </details>
         <div className="glx-clip-caption">
           <strong>字幕</strong>
+          <button type="button" disabled={blocked || !duration} onClick={() => void addCaption()}>添加字幕</button>
           <label className="glx-clip-import">导入 VTT<input type="file" accept=".vtt,text/vtt" aria-label="导入 VTT"
             disabled={blocked || !!changedText} onChange={event => {
               const file = event.target.files?.[0]
@@ -347,12 +566,28 @@ const ClipEditor = forwardRef<{ flush(): Promise<boolean> }, Props & { block: Bl
             <textarea rows={2} aria-label={'第 ' + (i + 1) + ' 条字幕'} value={edits[i] ?? track.parts[i].raw}
               readOnly={blocked} onFocus={() => setSelected(i)}
               onChange={e => change({ edits: { ...edits, [i]: e.currentTarget.value } }, 'cue:' + i)} />
+            {focusCue === i && <div className="glx-clip-bar">
+              <button type="button" disabled={blocked || now >= c.end + offset}
+                onClick={() => void applyCommand({ updateCaptions: [{ index: i, start: round(now) }] }).catch(fail)}>本句从此开始</button>
+              <button type="button" disabled={blocked || now <= c.start + offset}
+                onClick={() => void applyCommand({ updateCaptions: [{ index: i, end: round(now) }] }).catch(fail)}>本句到此结束</button>
+            </div>}
           </div>)}
         </div>
         {captions && <button type="button" disabled={blocked} onClick={() => change({ captions: undefined, imported: undefined, edits: {}, offset: 0 })}>移除字幕</button>}
-        {!audio && <small>需要画面时暂停，用底部框选工具引用当前帧。</small>}
       </aside>
     </div>
     {shared.prompt}
   </section>
+  <MediaAssistant context={context} suggestions={[
+    includeAudio ? '把选段原声转写为带时间码的字幕' : '帮我润色选段字幕，保留时间码',
+    audio ? '把当前片段调成 1.25 倍速' : '推荐一帧作为封面并说明理由',
+    '保留前半段原速，后半段加快到 1.5 倍速',
+  ].filter((_, i) => !audio || i !== 2)}>
+    <div className="glx-clip-evidence">
+      {!audio && <span>发送时附选段画面和字幕</span>}
+      <label><input type="checkbox" checked={includeAudio} onChange={e => setIncludeAudio(e.target.checked)}/>附选段原声（最多前 60 秒）</label>
+    </div>
+  </MediaAssistant>
+  </div>
 })

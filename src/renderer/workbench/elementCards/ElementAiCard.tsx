@@ -20,7 +20,7 @@ const STATE_LABEL: Record<ElementCardEntryState, string> = {
 }
 
 /** The element's own AI card (M15): its requests and replies, questions and approvals, and an input for the next one. */
-export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict = true, renderProposal, initialProposal, officeSelectionText }: { cardKey: string; capture?(): Promise<SelectionCapture>; onClose(): void; onRebind?(): void; canRestrict?: boolean; renderProposal?(entry: ElementCardEntry): React.ReactNode; initialProposal?: React.ReactNode; officeSelectionText?: string }) {
+export function ElementAiCard({ embedded, cardKey, capture, onClose, onRebind, canRestrict = true, renderProposal, initialProposal, officeSelectionText }: { embedded?: boolean; cardKey: string; capture?(): Promise<SelectionCapture>; onClose(): void; onRebind?(): void; canRestrict?: boolean; renderProposal?(entry: ElementCardEntry): React.ReactNode; initialProposal?: React.ReactNode; officeSelectionText?: string }) {
   const card = useElementCard(cardKey)
   const [sending, setSending] = useState(false), [error, setError] = useState<string | CardModelRequired>('')
   const draft = card?.draft ?? ''
@@ -31,7 +31,7 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
   const count = card?.entries.length ?? 0
   const follow = useRef(true)
   useEffect(() => { if (body.current && follow.current) body.current.scrollTop = body.current.scrollHeight }, [count, card?.projection.cursor, card?.entries])
-  useEffect(() => { if (card?.target === null) input.current?.focus() }, [cardKey, card?.kind])
+  useEffect(() => { if (!embedded && card?.target === null) input.current?.focus() }, [cardKey, card?.kind, embedded])
   if (!card) return null
   const glx = card.target?.kind === 'course-instance' || card.target?.kind === 'course-surface'
   const current = glx && elementCards.focusedDocuments.find(item => item.documentId === card.documentId)
@@ -59,10 +59,10 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
   const selectionText = office ? officeSelectionText : baseline?.trim()
   const showRegions = !studio && Boolean(window.desktopAPI?.captureAuthoringObservation || card.attachments.length || card.regionBusy || card.entries.some(entry => entry.attachments?.length))
   const cannotSendImages = card.attachments.length > 0 && !card.canReceiveImage
-  const setup = error instanceof CardModelRequired && !studio && elementCards.openModelSettings
+  const setup = error instanceof CardModelRequired && (embedded || !studio) && elementCards.openModelSettings
   const cardError = error instanceof CardModelRequired
     ? error.message + (setup ? '' : '请在对话栏的模型设置中选择连接和模型。')
-    : error || card.error || card.textLost
+    : error && error === card.entries.at(-1)?.failure ? '' : error || card.error || card.textLost
   const sendDisabled = !draft.trim() || sending || card.closing || card.unconfirmed || card.regionBusy || cannotSendImages ||
     temporary && (card.busy || Boolean(card.textLost))
   const insertNumber = (value: string) => {
@@ -81,6 +81,19 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
     return item.type !== 'text'
       || !card.entries.some(entry => entry.runId === item.runId && entry.reply === item.content.map(part => part.kind === 'text' ? part.text : '').join(''))
   }) }
+  const perMessage = new Map<string, typeof process.items>()
+  if (embedded) {
+    const runs = new Set(card.entries.map(entry => entry.runId))
+    process.items = process.items.filter(item => {
+      if (!item.runId || !runs.has(item.runId)) return true
+      const items = perMessage.get(item.runId) ?? []
+      items.push(item)
+      perMessage.set(item.runId, items)
+      return false
+    })
+  }
+  const timeline = (items?: typeof process.items) => items?.length ? <ExecutionTimeline projection={{ ...process, items }}
+    readBlob={ref => window.desktopAPI!.execution!.blob(card.projection.conversationId, ref)} workspaceId={card.workspaceId ?? undefined} /> : null
   return <section className="element-ai-card" aria-label={`AI 修改：${card.label}`} onKeyDown={event => event.stopPropagation()}>
     <header className="element-ai-card__header">
       <Sparkles size={14} aria-hidden="true" />
@@ -90,17 +103,16 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
       <button type="button" aria-label="重做这张卡的 AI 修改" title={redoTitle} disabled={!card.redo}
         onClick={() => { if (card.redo) void revert('redo', card.redo.submissionId) }}><Redo2 size={13} aria-hidden="true" /></button></>}
       {text && onRebind && <button type="button" aria-label="重新选择文字并保留输入" title="重新选择文字并保留输入" onClick={onRebind}>重选</button>}
-      <button type="button" className="element-ai-card__close" aria-label={temporary ? '关闭 AI 卡' : '收起 AI 卡'}
+      {!embedded && <button type="button" className="element-ai-card__close" aria-label={temporary ? '关闭 AI 卡' : '收起 AI 卡'}
         disabled={card.closing || !glx && (card.busy || Boolean(card.question || card.approval))}
-        title={glx ? '收起卡片，保留草稿和任务' : card.busy ? '任务结束后可关闭；可先停止任务' : '关闭（修改保留）'} onClick={onClose}>×</button>
+        title={glx ? '收起卡片，保留草稿和任务' : card.busy ? '任务结束后可关闭；可先停止任务' : '关闭（修改保留）'} onClick={onClose}>×</button>}
     </header>
     <div ref={body} className="element-ai-card__body" onScroll={event => { const node = event.currentTarget; follow.current = node.scrollHeight - node.clientHeight - node.scrollTop < 32 }}>
     {count === 0 && selectionText !== undefined &&
       <p className="element-ai-card__request" title={office ? officeSelectionText : baseline} style={office ? { whiteSpace: 'pre-wrap' } : undefined}>
         选中的文字「{selectionText.slice(0, 100).replace(/[\ud800-\udbff]$/, '')}{selectionText.length > 100 ? '…' : ''}」
       </p>}
-    {process.items.length > 0 && <ExecutionTimeline projection={process}
-      readBlob={ref => window.desktopAPI!.execution!.blob(card.projection.conversationId, ref)} workspaceId={card.workspaceId ?? undefined} />}
+    {timeline(process.items)}
     {conflict && <div className="element-ai-card__confirm" role="alertdialog" aria-label={conflict.direction === 'undo' ? '确认撤销' : '确认重做'}>
       <p>{conflict.fields.join('、')}在 AI 修改后又改过。仍要{conflict.direction === 'undo' ? '撤销' : '重做'}吗？这会覆盖后来的修改。</p>
       <div className="element-ai-card__actions">
@@ -117,6 +129,8 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
       : <ol className="element-ai-card__log" aria-label="修改记录">
         {card.entries.map(entry => <li key={entry.submissionId} className="element-ai-card__entry" data-state={entry.state}>
           <p className="element-ai-card__request">{entry.text}</p>
+          {entry.mediaNotice && <small className="element-ai-card__hint">{entry.mediaNotice}</small>}
+          {entry.runId && timeline(perMessage.get(entry.runId))}
           {showRegions && entry.attachments?.map(ref => ref.region && <button key={ref.region.id ?? ref.attachmentId} type="button"
             className="element-ai-card__region" title={regionSummary(ref.region)}
             onClick={() => regionDraft.current?.reuse([ref], entry.submissionId)}>

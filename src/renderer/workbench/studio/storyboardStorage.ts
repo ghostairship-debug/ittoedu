@@ -237,25 +237,32 @@ export async function publishStudio(files: StudioWorkspace, file: StudioManifest
   }
 }
 
-export type ClipTrim = { duration: number; trimStart: number; trimEnd: number }
+export type ClipTrim = {
+  duration: number; trimStart: number; trimEnd: number
+  rate?: number; volume?: number; muted?: boolean
+}
 
 export function trimClip<T extends ClipTrim>(clip: T): T {
   const { duration, trimStart, trimEnd } = clip
   if (![duration, trimStart, trimEnd].every(Number.isFinite) || trimStart < 0 || trimStart >= trimEnd || trimEnd > duration)
     throw new Error('裁剪区间须在原片时长内，且结束时间晚于开始时间。')
+  if (clip.rate !== undefined && (!Number.isFinite(clip.rate) || clip.rate < .25 || clip.rate > 4))
+    throw new Error('播放倍速须在 0.25 至 4 之间。')
+  if (clip.volume !== undefined && (!Number.isFinite(clip.volume) || clip.volume < 0 || clip.volume > 1) ||
+    clip.muted !== undefined && typeof clip.muted !== 'boolean') throw new Error('片段音量或静音设置无效。')
   return { ...clip }
 }
 
 /** Offset on the source clock, clip the intersections, then rebase to the cut. */
 export function alignVtt(text: string, clip: ClipTrim, offsetSeconds = 0): string {
-  const { trimStart, trimEnd } = trimClip(clip)
+  const { trimStart, trimEnd, rate = 1 } = trimClip(clip)
   if (!Number.isFinite(offsetSeconds)) throw new Error('字幕偏移量无效。')
   const { cues } = readVtt(text)
   const stamp = (ms: number) => String(Math.floor(ms / 3600000)).padStart(2, '0') + ':' +
     new Date(ms % 3600000).toISOString().slice(14, 23)
   const lines = cues.flatMap(cue => {
-    const start = Math.round(1000 * (Math.max(trimStart, cue.start + offsetSeconds) - trimStart))
-    const end = Math.round(1000 * (Math.min(trimEnd, cue.end + offsetSeconds) - trimStart))
+    const start = Math.round(1000 * (Math.max(trimStart, cue.start + offsetSeconds) - trimStart) / rate)
+    const end = Math.round(1000 * (Math.min(trimEnd, cue.end + offsetSeconds) - trimStart) / rate)
     return start < end ? [{ start, end, text: cue.text }] : []
   })
   return 'WEBVTT\n\n' + lines.sort((a, b) => a.start - b.start).map(cue =>
@@ -271,13 +278,13 @@ export async function writeStudioClip(workspace: string, files: StudioWorkspace,
   const previous = draft && await files.read('clip.json')
   const prior = previous && JSON.parse(await previous.text())
   if (draft && (prior?.revision ?? null) !== draft.revision) throw new Error('另一窗口已更新片段，未覆盖。请重新打开。')
-  const { duration, trimStart, trimEnd } = trimClip(clip)
+  const { duration, trimStart, trimEnd, rate, volume, muted } = trimClip(clip)
   const vtt = captions && alignVtt(captions.vtt, clip, captions.offsetSeconds)
   const original = await storeStudioMedia(workspace, files, media)
   const subtitles = vtt && await writeStudioText(files, vtt, 'vtt')
   const sourceTrack = captions && { file: await writeStudioText(files, captions.vtt, 'vtt'),
     offsetSeconds: captions.offsetSeconds ?? 0 }
-  const data = { original, duration, trimStart, trimEnd, subtitles, sourceTrack }
+  const data = { original, duration, trimStart, trimEnd, rate, volume, muted, subtitles, sourceTrack }
   if (draft) {
     const manifest = { ...data, revision: crypto.randomUUID(), name: draft.name }
     await publishStudio(files, 'clip.json', manifest, prior)
@@ -294,7 +301,8 @@ export async function readStudioClip(workspace: string, files: StudioWorkspace, 
 
 async function openClip(workspace: string, files: StudioWorkspace, file: Blob) {
   const data = JSON.parse(await file.text())
-  const clip = trimClip({ duration: data.duration, trimStart: data.trimStart, trimEnd: data.trimEnd })
+  const { duration, trimStart, trimEnd, rate, volume, muted } = data as ClipTrim
+  const clip = trimClip({ duration, trimStart, trimEnd, rate, volume, muted })
   const media = await loadStudioMedia(workspace, files, data.original)
   if (!/^(audio|video)\//.test(media.type)) throw new Error('片段未指向音频或视频原件。')
   const vtt = data.subtitles === undefined ? undefined : await (await readStudioFile(files, data.subtitles, 'vtt')).text()

@@ -6,6 +6,7 @@ import { StudioStoryboard } from '../../src/renderer/workbench/studio/StudioStor
 import { ClipActions } from '../../src/renderer/workbench/studio/ClipActions'
 import { emptyStory, type StoryShot } from '../../src/renderer/workbench/studio/storyboard'
 import { playStory, webmSupported } from '../../src/renderer/workbench/studio/storyboardMedia'
+import { storyboardEvidence } from '../../src/renderer/workbench/studio/storyboardEvidence'
 import { readStoryDraft, saveStoryDraft } from '../../src/renderer/workbench/studio/storyboardStorage'
 import type { ExecutionSendInput } from '../../src/shared/workbench/executionDesktop'
 
@@ -15,6 +16,9 @@ vi.mock('../../src/renderer/workbench/studio/storyboardStorage', async importOri
 }))
 vi.mock('../../src/renderer/workbench/studio/storyboardMedia', () => ({
   inspectShot: async () => ({ poster: '' }), preparePreview: async () => () => {}, webmSupported: vi.fn(() => false), playStory: vi.fn(),
+}))
+vi.mock('../../src/renderer/workbench/studio/storyboardEvidence', () => ({
+  storyboardEvidence: vi.fn(async () => ({ instruction: '选段画面和字幕' })),
 }))
 
 const originalApi = window.desktopAPI
@@ -138,7 +142,9 @@ it('routes the assistant to the current clip only, previews the whole timeline s
   expect(screen.queryByRole('alert')).toBeNull()
   const request = send.mock.calls[0][0]
   expect(request).toMatchObject({ permission: 'read-only', documents: [], attachments: [] })
-  expect(JSON.parse(request.text.split('\n').at(-1)!)).toMatchObject({ instruction: '保留两秒', items: [{ id: 1 }] })
+  expect(JSON.parse(request.text.split('\n\n')[0].split('\n').at(-1)!)).toMatchObject({ instruction: '保留两秒', items: [{ id: 1 }] })
+  expect(request.text).toContain('选段画面和字幕')
+  expect(storyboardEvidence).toHaveBeenLastCalledWith(expect.anything(), [video], video, 0, false)
   expect(request.text).not.toContain(video.id)
   expect(request.text).not.toContain('近景')
   expect(screen.getByText(/终点.*5 → 3/)).toBeVisible()
@@ -146,11 +152,13 @@ it('routes the assistant to the current clip only, previews the whole timeline s
   await act(async () => { fireEvent.click(screen.getByLabelText('关闭 AI 卡')) })
 
   reply = { changes: [{ id: 2, patch: { caption: '新片头', seconds: 4 } }], intent: { totalSeconds: 6, order: [2, 1], ratio: '9:16' } }
+  fireEvent.click(screen.getByLabelText('AI 附本镜原音'))
   fireEvent.click(screen.getByLabelText('AI 编排分镜'))
   fireEvent.change(screen.getByLabelText('AI 修改要求'), { target: { value: '整条改为 9:16 竖屏，近景开场，近景仍为四秒，合计六秒' } })
   await act(async () => { fireEvent.click(screen.getByText('发送')) })
   const timelineRequest = JSON.stringify(send.mock.lastCall![0], (_, value) =>
     value instanceof Blob ? 'MEDIA_BLOB' : value instanceof Map ? [...value] : value)
+  expect(storyboardEvidence).toHaveBeenLastCalledWith(expect.anything(), [video, still], video, 0, true)
   expect(timelineRequest).not.toMatch(new RegExp([video.id, video.asset, still.id, still.asset, 'MEDIA_BLOB'].join('|')))
   expect(screen.getByText(/画幅.*16:9 → 9:16/)).toBeVisible()
   expect(screen.getByText(/总时长.*00:08.00 → 00:06.00/)).toBeVisible()
@@ -194,7 +202,7 @@ it('routes the assistant to the current clip only, previews the whole timeline s
   await click('AI 修改')
   fireEvent.change(screen.getByLabelText('AI 修改要求'), { target: { value: '两镜互换，近景字幕改为更新近景' } })
   await act(async () => { fireEvent.click(screen.getByText('发送')) })
-  const group = JSON.parse(send.mock.lastCall![0].text.split('\n').at(-1)!)
+  const group = JSON.parse(send.mock.lastCall![0].text.split('\n\n')[0].split('\n').at(-1)!)
   expect(group.items.map((item: { values: { caption: string } }) => item.values.caption)).toEqual(['新片头', '远景'])
   expect(latest()).toBe(before)
   await act(async () => { fireEvent.click(screen.getByText('应用修改')) })

@@ -24,7 +24,7 @@ export function authoringMutationRoots(records: readonly MutationRecord[], moves
   }
   const hint = (node: Node): boolean => {
     for (let current: Node | null = node.nodeType === 3 ? node.parentNode : node; current;) {
-      if (current.nodeType === 1 && (current as Element).closest('[data-html-preview-edit-markers]')) return true
+      if (current.nodeType === 1 && (current as Element).closest('[data-html-preview-edit-markers],[data-html-preview-placeholder]')) return true
       const tree = current.getRootNode()
       current = tree.nodeType === 11 && 'host' in tree ? (tree as ShadowRoot).host : null
     }
@@ -213,7 +213,7 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
       const node = stack.pop()!
       // Hint chrome can have an open shadow root; closest() inside that root
       // does not cross its host. It is never author content or an observed root.
-      if (node.nodeType === 1 && (illustrations.has(node) || (node as Element).hasAttribute('data-html-preview-edit-markers'))) continue
+      if (node.nodeType === 1 && (illustrations.has(node) || (node as Element).matches('[data-html-preview-edit-markers],[data-html-preview-placeholder]'))) continue
       result.push(node)
       stack.push(...[...node.childNodes].reverse())
       if (node.nodeType === 1) { const shadow = shadowOf(node as Element); if (shadow) stack.push(shadow) }
@@ -228,8 +228,12 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
   const symbolInstance = (node: Node): node is SVGUseElement => node instanceof win.SVGElement && node.localName === 'use'
   const shape = (node: Node): node is SVGGeometryElement =>
     !!win.SVGGeometryElement && node instanceof win.SVGGeometryElement && node.localName !== 'line'
+  // A video keeps its own geometry even when its src, sources or poster
+  // change. Only the HTML editor exposes this frame, not the player.
+  const videoFrame = (node: Node): node is HTMLVideoElement =>
+    options.inlineGraphics === 'frame' && node instanceof win.HTMLElement && node.localName === 'video'
   const graphic = (node: Node): node is Drawing =>
-    artwork.has(node) || node instanceof win.HTMLCanvasElement || node instanceof win.SVGSVGElement && !node.ownerSVGElement || symbolInstance(node) || shape(node)
+    artwork.has(node) || videoFrame(node) || node instanceof win.HTMLCanvasElement || node instanceof win.SVGSVGElement && !node.ownerSVGElement || symbolInstance(node) || shape(node)
   const pathOf = (use: SVGUseElement) => {
     const ref = use.href.baseVal
     if (!ref.startsWith('#')) return
@@ -238,6 +242,7 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
   }
   const movableDrawing = (node: Node): node is Drawing => {
     if (artwork.has(node)) return true
+    if (videoFrame(node)) return !node.closest('[contenteditable]')
     // aria-hidden and a surrounding control affect playback, not whether
     // a visible illustration has its own authoring frame.
     if (options.inlineGraphics === 'frame' && node instanceof win.SVGSVGElement)
@@ -297,7 +302,7 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
   }
   const eligible = (node: Node): node is Target => node.nodeType === 1 && !illustrations.has(node) && ((node as Element).localName === 'img' || movableDrawing(node))
     || node.nodeType === 3 && Boolean(node.nodeValue?.trim()) && Boolean(node.parentElement ?? hostOf(node.parentNode))
-      && !elementOf(node as Text).closest('script,style,noscript,template,textarea,title,option,[contenteditable],[data-html-preview-edit-markers]')
+      && !elementOf(node as Text).closest('script,style,noscript,template,textarea,title,option,video,[contenteditable],[data-html-preview-edit-markers],[data-html-preview-placeholder]')
   // The unique caption can still move its control after a separate icon edit.
   const controlSelector = 'button,a[href],[role="button"],[role="link"]'
   const blockAddress = (binding: ComponentAuthorBinding, scope?: ComponentAuthorScope) => address(binding, scope, inlineType)
@@ -1479,7 +1484,9 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
     return { x: left, y: top, width: right - left, height: bottom - top, tilted }
   }
   const visible = (node: Node, measured?: DOMRect) => Boolean(visibleBounds(node, measured))
-  const paintIgnore = '[data-html-preview-edit-markers]'
+  // Paint inspection enables pointer events on authored decorations. Keep
+  // preview captions transparent so empty media retain their own targets.
+  const paintIgnore = '[data-html-preview-edit-markers],[data-html-preview-placeholder]'
   const paintedElementAt = (x: number, y: number) => paintStack(root, x, y, paintIgnore, shadowOf, paintScope).find(element => {
     const bounds = visibleBounds(element, undefined, true)
     return bounds && x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height
@@ -2008,6 +2015,8 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
       const direct = doc.elementFromPoint?.(x, y)
       if (direct && effectControl(direct)) return describe(direct) ?? undefined
       let element = paintedElementAt(x, y)
+      if (options.inlineGraphics === 'frame' && element?.localName === 'video' && within(element) && visible(element))
+        return describe(element) ?? undefined
       const drawingOwner = element && drawingFrame(element)
       if (drawingOwner && within(drawingOwner) && visible(drawingOwner)) return describe(drawingOwner) ?? undefined
       // The paint reader temporarily makes pointer-transparent ornaments hittable.
@@ -2015,7 +2024,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
       if (element && shape(element) && element.closest('[aria-hidden="true"]') && direct && direct !== element
         && !direct.contains(element)) element = direct
       const control = element && controlOf(element) || direct && (!element || element.contains(direct)) && controlOf(direct)
-      if (element && options.inlineGraphics && !element.closest('[contenteditable],[data-html-preview-edit-markers]')) {
+      if (element && options.inlineGraphics && !element.closest('[contenteditable],' + paintIgnore)) {
         // The artwork inside a control is a separate target from the
         // caption. Keep all the strokes of a button icon together.
         const icon = control && element instanceof win.SVGElement && !element.closest('text')

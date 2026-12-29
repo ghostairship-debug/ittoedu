@@ -94,7 +94,7 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
         </div>}
       </QuickBarPopoverButton>}
       {(target.report.kind === 'image' || liveText !== 'none' && target.resolved.status === 'editable') && <QuickBarButton
-        label={editing ? '完成编辑' : target.report.kind === 'text' ? '编辑文字' : '编辑图片'}
+        label={editing ? '完成编辑' : target.report.kind === 'text' ? '编辑文字' : target.report.video ? '编辑视频' : '编辑图片'}
         text={editing ? '完成' : '编辑'} icon={editing ? <Check size={14} /> : <Pencil size={14} />} onClick={onEdit} />}
       {selectDrawing && outer >= 0 && outer < target.report.domPath.length - 1 && <QuickBarButton label="选回整图" text="选回整图"
         icon={<Frame size={14} />} onClick={() => selectDrawing(target.report.domPath.slice(0, outer + 1))} />}

@@ -7,8 +7,9 @@ function csvFile(name: string) {
 }
 
 export function writeEditList(shots: StoryShot[]) {
-  return '\uFEFF文件,入点（秒）,出点（秒）,倍速,静音,镜头\r\n' + shots.map(shot =>
-    [csvFile(shot.name), shot.start, shot.end, shot.rate ?? 1, shot.muted ? '是' : '否', shot.id].join(',')
+  return '\uFEFF文件,入点（秒）,出点（秒）,倍速,静音,音量,镜头\r\n' + shots.map(shot =>
+    [csvFile(shot.name), shot.start, shot.end, shot.rate ?? 1, shot.muted ? '是' : '否',
+      shot.duration === null ? '' : shot.volume ?? 1, shot.id].join(',')
   ).join('\r\n') + '\r\n'
 }
 
@@ -43,7 +44,7 @@ function seconds(value: string) {
   throw new Error('入点和出点请用秒数或时分秒。')
 }
 
-type Cut = { row: number; name: string; id: string; start: number; end: number; rate?: number; muted?: boolean }
+type Cut = { row: number; name: string; id: string; start: number; end: number; rate?: number; muted?: boolean; volume?: number }
 
 export function readEditList(text: string) {
   const [headers, ...rows] = table(text.replace(/^\uFEFF/, ''))
@@ -56,7 +57,8 @@ export function readEditList(text: string) {
   const file = column('文件', '文件名', '素材', 'file', 'filename'), id = column('镜头', '镜头编号')
   const start = column('入点', 'in', 'start'), end = column('出点', 'out', 'end')
   const rate = column('倍速', '速率', 'rate', 'speed'), muted = column('静音', 'muted', 'mute')
-  if ([file, start, end].includes(-1)) throw new Error('剪辑表需要文件、入点、出点三列。可选倍速和静音。')
+  const volume = column('音量', 'volume')
+  if ([file, start, end].includes(-1)) throw new Error('剪辑表需要文件、入点、出点三列。可选倍速、静音和音量。')
   if (!rows.length) throw new Error('剪辑表没有镜头。')
   if (rows.length > maxShots) throw new Error('剪辑表超过 ' + maxShots + ' 个镜头，当前稿未变。')
   const cuts: Cut[] = [], issues: string[] = []
@@ -71,6 +73,11 @@ export function readEditList(text: string) {
       if (speed) {
         if (!/^(?:\d+|\d*\.\d+)$/.test(speed)) throw new Error('倍速请用数字。')
         cut.rate = Number(speed)
+      }
+      const level = cells[volume]?.trim()
+      if (level) {
+        if (!/^(?:\d+|\d*\.\d+)$/.test(level) || Number(level) > 1) throw new Error('音量请填 0 至 1。')
+        cut.volume = Number(level)
       }
       if (mute) {
         if (['是', '1', 'true', 'yes'].includes(mute)) cut.muted = true
@@ -89,9 +96,11 @@ function timed(shot: StoryShot, cut: Cut, base?: StoryShot) {
   const end = cut.end === base?.end ? shot.end : cut.end
   const rate = base && cut.rate === (base.rate ?? 1) ? shot.rate ?? 1 : cut.rate ?? shot.rate ?? 1
   const muted = cut.muted === base?.muted ? shot.muted : cut.muted ?? shot.muted
-  if (shot.start === start && shot.end === end && (shot.rate ?? 1) === rate && shot.muted === muted) return shot
+  const volume = base && cut.volume === (base.volume ?? 1) ? shot.volume ?? 1 : cut.volume ?? shot.volume ?? 1
+  if (shot.start === start && shot.end === end && (shot.rate ?? 1) === rate && shot.muted === muted && (shot.volume ?? 1) === volume) return shot
   const next = { ...shot, start, end, muted }
   if (rate !== (shot.rate ?? 1)) next.rate = rate
+  if (volume !== (shot.volume ?? 1)) next.volume = volume
   if (!shotSchema.safeParse(next).success) throw new Error(shot.duration === null
     ? '静帧入点应为 0，出点为停留秒数，倍速为 1。'
     : '请检查原片出入点和倍速（原片 ' + shot.duration + ' 秒，倍速 0.5 至 2，成片至少 0.1 秒）。')
@@ -127,7 +136,7 @@ export function arrangeEditList(input: ReturnType<typeof readEditList>, current:
       }
       const base = match && exported?.find(s => s.id === match.id)
       const next = timed(original, cut, base)
-      const conflict = match && (['start', 'end', 'rate', 'muted'] as const)
+      const conflict = match && (['start', 'end', 'rate', 'muted', 'volume'] as const)
         .some(key => next[key] !== match[key] && (!base || match[key] !== base[key]))
       if (conflict) conflicts.push('第 ' + cut.row + ' 行')
       if (match) touched.add(match.id)

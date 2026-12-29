@@ -878,8 +878,8 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
         if (placement !== 'inline') return placement
         if (!embedded && formulaRow.current) return { inlineHost: formulaRow.current }
       } : undefined}
-      suspended={busy} selection={sheet && selectedRanges?.length ? { scope: 'range', focus: { sheet: sheet.name, part: sheet.part, ...(multipleRanges ? { ranges: [...selectedRanges] } : { range: selectedRanges[0] }) },
-        label: `${sheet.name}!${selectedRanges.join('、')}`, editScope: { format: 'xlsx', sheet: sheet.name, ...(multipleRanges ? { ranges: [...selectedRanges] } : { range: selectedRanges[0] }) },
+      suspended={busy} selection={sheet && (embedded || selectedRanges?.length) ? { scope: 'range', focus: { sheet: sheet.name, part: sheet.part, ...(multipleRanges ? { ranges: [...actionRanges] } : { range: actionRanges[0] }) },
+        label: `${sheet.name}!${actionRanges.join('、')}`, editScope: { format: 'xlsx', sheet: sheet.name, ...(multipleRanges ? { ranges: [...actionRanges] } : { range: actionRanges[0] }) },
         readEditVersion: () => editVersion.current } : null}>
       {singleCellSelected && <QuickBarButton label="编辑单元格" text="编辑单元格" icon={<FilePenLine className="office-xlsx-edit-icon" size={14} />} disabled={selectedSubordinate} onClick={() => grid.current?.editCell()} />}
       {sheet && embedded?.onRangeAction && <>

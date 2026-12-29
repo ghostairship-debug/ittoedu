@@ -1,5 +1,7 @@
 import { open } from 'node:fs/promises'
 import type { WebFrameMain } from 'electron'
+import type { VideoAudio } from '../../../shared/html/videoAudio'
+import { connectVideoAudio } from '../../../shared/html/videoAudioRuntime'
 import { captureContexts } from './audioContextCapture'
 
 const sampleRate = 48_000
@@ -8,14 +10,16 @@ const exporter = "window[Symbol.for('guoling.export.audio')]"
 type Playback = { playing: boolean; position: number; rate: number }
 type Clip = {
   start: number; end: number; position: number; rate: number; loop: boolean; volume: number
-  buffer: AudioBuffer
+  buffer: AudioBuffer; mix?: VideoAudio
 }
-type MediaClip = Omit<Clip, 'buffer'> & { element: HTMLMediaElement; src: string }
+type MediaClip = Omit<Clip, 'buffer'> & { element: HTMLMediaElement; src: string; narration?: boolean }
+type VideoMix = () => { audio: VideoAudio; time: number; rate: number }
 type AudioPlan = { audio: boolean; warnings: string[] }
 
 // Installed before the authored scripts, only in the isolated export window.
 // All times are relative to this frame until the recording's origin is known.
-function installAudio(capture: typeof captureContexts, duration: number, sampleRate: number) {
+function installAudio(capture: typeof captureContexts, duration: number, sampleRate: number,
+  connect: typeof connectVideoAudio) {
   const globals = window as unknown as Record<symbol, unknown>
   const clock = globals[Symbol.for('guoling.export.clock')] as { time: number; offset: number } | undefined
   const now = () => clock ? clock.time : performance.now() / 1000
@@ -23,7 +27,8 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
   const { warnings } = contexts
   const clips: Clip[] = []
   const events: MediaClip[] = []
-  const active = new Map<HTMLMediaElement, MediaClip>()
+  const active = new Map<HTMLMediaElement, MediaClip[]>()
+  const videoMixes = new WeakMap<HTMLMediaElement, VideoMix>()
   const playing = new Set<HTMLMediaElement>()
   const sources = new Map<string, Promise<AudioBuffer | undefined>>()
   const unreadable = '部分媒体无法读取或解码，请检查素材格式和页面的资源访问限制。'
@@ -58,7 +63,7 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
     const start = now()
     const previous = active.get(element)
     if (previous) {
-      previous.end = start
+      for (const clip of previous) clip.end = start
       active.delete(element)
     }
     if (!state.playing) {
@@ -74,15 +79,37 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
     }
     // Read the source while its object URL still exists. No paths or URLs
     // are forwarded to the main process or to FFmpeg.
-    if (!sources.has(src)) sources.set(src, decode(src))
-    const clip = { start, end: Infinity, position: state.position, rate: state.rate, loop: element.loop,
-      volume: element.volume, element, src }
-    events.push(clip)
-    active.set(element, clip)
+    const group: MediaClip[] = []
+    const add = (clip: MediaClip) => {
+      if (!sources.has(clip.src)) sources.set(clip.src, decode(clip.src))
+      events.push(clip)
+      group.push(clip)
+    }
+    const edit = videoMixes.get(element)?.()
+    if (edit?.audio.original !== 0) add({ start, end: Infinity, position: state.position, rate: state.rate,
+      loop: element.loop, volume: element.volume, element, src, mix: edit?.audio })
+    const dub = edit?.audio.dub
+    if (edit && dub?.volume && edit.rate > 0 && /^data:audio\//i.test(dub.src)) {
+      // Anchor narration to the edited timeline across cuts, seeks and
+      // source-rate changes, including silent original videos.
+      add({ start: start + Math.max(0, dub.start - edit.time) / edit.rate, end: Infinity,
+        position: Math.max(0, edit.time - dub.start), rate: edit.rate, loop: false,
+        volume: element.volume * dub.volume, element, src: dub.src, narration: true })
+    }
+    active.set(element, group)
   }
 
   function observe(element: HTMLMediaElement, on: boolean) {
     media(element, { playing: on, position: element.currentTime, rate: element.playbackRate })
+  }
+
+  function bindVideoMix(element: HTMLMediaElement, mix: VideoMix) {
+    videoMixes.set(element, mix)
+    if (playing.has(element)) observe(element, true)
+    return () => {
+      videoMixes.delete(element)
+      if (playing.has(element)) observe(element, true)
+    }
   }
 
   if (clock) {
@@ -130,12 +157,12 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
       clips.push({ start: time - origin, end: time - origin + buffer.duration,
         rate: 1, volume: 1, position: 0, loop: false, buffer })
     }
-    for (const { src, element, ...clip } of events) {
+    for (const { src, element, narration, ...clip } of events) {
       if (clip.start >= end || clip.end <= Math.max(clip.start, origin) || contexts.routed.has(element)) continue
       const buffer = await sources.get(src)
       if (!buffer) {
         // A silent video has no audio stream and decodeAudioData rejects it.
-        if (element instanceof HTMLAudioElement || Reflect.get(element, 'webkitAudioDecodedByteCount'))
+        if (narration || element instanceof HTMLAudioElement || Reflect.get(element, 'webkitAudioDecodedByteCount'))
           warnings.add(unreadable)
         continue
       }
@@ -149,21 +176,23 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
   // Render just the requested interval, so a long recording or a short
   // looping soundtrack does not require an export-length copy per frame.
   async function read(offset: number, count: number) {
-    const start = offset / sampleRate, end = (offset + count) / sampleRate
+    // Warm up the speech envelope and compressor across one-second chunks.
+    const lead = clips.some(c => c.mix?.denoise || c.mix?.normalize) ? Math.min(offset, sampleRate / 4) : 0
+    const start = (offset - lead) / sampleRate, end = (offset + count) / sampleRate
     let mix: OfflineAudioContext | undefined
     for (const clip of clips) {
       if (clip.start >= end || clip.end <= start) continue
       const from = Math.max(start, clip.start)
       const pos = clip.position + (from - clip.start) * clip.rate
       if (!clip.loop && pos >= clip.buffer.duration) continue
-      mix ??= new OfflineAudioContext(2, count, sampleRate)
+      mix ??= new OfflineAudioContext(2, count + lead, sampleRate)
       const source = mix.createBufferSource()
       source.buffer = clip.buffer
       source.playbackRate.value = clip.rate
       source.loop = clip.loop
       const gain = mix.createGain()
       gain.gain.value = clip.volume
-      source.connect(gain).connect(mix.destination)
+      connect(source, clip.mix).connect(gain).connect(mix.destination)
       source.start(from - start, Math.max(0, pos) % clip.buffer.duration)
       source.stop(Math.min(end, clip.end) - start)
     }
@@ -172,8 +201,8 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
     const left = chunk.getChannelData(0), right = chunk.getChannelData(1)
     const pcm = new Float32Array(count * 2)
     for (let i = 0; i < count; i++) {
-      pcm[2 * i] = left[i]
-      pcm[2 * i + 1] = right[i]
+      pcm[2 * i] = left[lead + i]
+      pcm[2 * i + 1] = right[lead + i]
     }
     const bytes = new Uint8Array(pcm.buffer)
     let binary = ''
@@ -181,11 +210,12 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
     return btoa(binary)
   }
 
-  globals[Symbol.for('guoling.export.audio')] = { media, step: contexts.step, finish, read }
+  globals[Symbol.for('guoling.export.audio')] = { media, step: contexts.step, finish, read,
+    bindVideoMix: clock ? bindVideoMix : undefined }
 }
 
 export function videoAudioSource(duration: number) {
-  return `((__name) => (${installAudio})(${captureContexts}, ${duration}, ${sampleRate}))(fn => fn)`
+  return `((__name) => (${installAudio})(${captureContexts}, ${duration}, ${sampleRate}, ${connectVideoAudio}))(fn => fn)`
 }
 
 /** Interleaved stereo f32le for FFmpeg. Only the export's own frames contribute. */

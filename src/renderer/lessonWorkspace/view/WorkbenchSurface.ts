@@ -41,6 +41,9 @@ export interface WorkbenchSurface {
   showInspector?(): void
   toggleInspector?(): void
   assistantDock?: 'bottom' | 'right'
+  chatClosed?: boolean
+  setEditorChat?(placement?: { chatClosed: boolean; assistantDock: 'bottom' | 'right' }): void
+  setChatClosed?(closed: boolean): void
   setAssistantDock?(dock: 'bottom' | 'right'): void
   studioHost: HTMLElement | null
   mountStudio(element: HTMLDivElement | null): void

@@ -8,6 +8,22 @@ import { WorkspaceGrid } from '../../src/renderer/lessonWorkspace/view/Workspace
 
 afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 describe('2.0 stable workspace layout', () => {
+ it('borrows the right dock for Office and hides duplicate chat for media without changing the saved layout', () => {
+   let current!: WorkbenchLayoutController
+   function Harness() { current = useWorkbenchLayoutPrefs(); return null }
+   render(<Harness />)
+   act(() => { current.setAvailableWidth(1350); current.setEditorChat({ assistantDock: 'right', chatClosed: false }) })
+   expect(current.sizes).toMatchObject({ dock: 'right', chat: DEFAULT_PREFS.chatWidth })
+   act(() => current.toggleChatClosed())
+   expect(current.sizes.chat).toBe(0)
+   act(() => current.setChatClosed(false))
+   expect(current.sizes.chat).toBe(DEFAULT_PREFS.chatWidth)
+   act(() => current.setEditorChat({ assistantDock: 'right', chatClosed: true }))
+   expect(current.sizes.chat).toBe(0)
+   expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toEqual(DEFAULT_PREFS)
+   act(() => current.setEditorChat(undefined))
+   expect(current.prefs).toEqual(DEFAULT_PREFS)
+ })
  it('uses v2 defaults and validates each damaged preference without affecting files', () => {
    expect(parseLayoutPrefs('{')).toEqual(DEFAULT_PREFS)
    expect(parseLayoutPrefs(JSON.stringify({ navWidth: 99999, chatWidth: -20, navCollapsed: 'false', chatClosed: true, contentClosed: 'yes' }))).toEqual({ ...DEFAULT_PREFS, navWidth: 440, chatWidth: 280, chatClosed: true })

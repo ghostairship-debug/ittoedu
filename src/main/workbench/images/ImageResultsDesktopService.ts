@@ -6,7 +6,8 @@ import type { ExecutionDesktopService } from '../execution/ExecutionDesktopServi
 import { trustedRunDocumentIds } from '../execution/executionOutcome'
 import type { ImageGenerationService } from './ImageGenerationService'
 import type { ImageJobSnapshot, ImageModelSelection } from '../../../shared/workbench/images'
-import { imageResultsRequestSchema, type ImageResultEvent, type ImageResultOwner, type ImageResultView, type WorkspaceImageChoice } from '../../../shared/workbench/imageResultsDesktop'
+import { imageEditorReceiptSchema, imageResultsRequestSchema, type ImageEditorRequest, type ImageResultEvent, type ImageResultOwner, type ImageResultView, type WorkspaceImageChoice } from '../../../shared/workbench/imageResultsDesktop'
+import { editorReceipt, prepareImageEditorJob } from './imageEditorJob'
 import { imageThumbnail } from '../imageThumbnail'
 import type { DocumentOperationResult } from '../../../shared/workbench/document'
 import type { ToolResult } from '../../../shared/workbench/tools'
@@ -19,7 +20,7 @@ import { prepareGlxImage } from '../../../core/v2/glxImage'
 
 type Request = ReturnType<typeof imageResultsRequestSchema.parse>
 type ActionRequest = Extract<Request, { type: 'apply' | 'edit' }>
-interface Action { version: 1; input: ActionRequest; digest: string; runId: string; source: ImageResultEvent['source']; result?: DocumentOperationResult; childJobId?: string }
+interface Action { version: 1; input: ActionRequest | ReturnType<typeof imageEditorReceiptSchema.parse>; digest: string; runId: string; source: ImageResultEvent['source']; result?: DocumentOperationResult; childJobId?: string }
 interface ReleaseIntent { version: 1; workspaceId: string; conversationId: string; runIds: string[] }
 export interface ImageResultsDesktopOptions {
   directory: string
@@ -43,7 +44,7 @@ const labels = { preparing: '正在准备图片', running: '正在生成图片',
 /** UI authority is checked against durable conversation ownership, never against a caller-provided path. */
 export class ImageResultsDesktopService {
   private sink?: (event: ImageResultEvent) => void
-  private readonly pending = new Map<string, { digest: string; promise: Promise<unknown>; workspaceId: string; conversationId: string }>()
+  private readonly pending = new Map<string, { digest: string; promise: Promise<unknown>; workspaceId: string; conversationId: string; controller?: AbortController }>()
   private readonly ownerCache = new Map<string, ImageResultOwner>()
   private readonly deleting = new Set<string>()
   private tail = Promise.resolve()
@@ -82,7 +83,9 @@ export class ImageResultsDesktopService {
     const key = this.deletionKey(input), filename = this.releaseFile(input)
     this.deleting.add(key)
     try {
-      await Promise.allSettled([...this.pending.values()].filter(item => this.deletionKey(item) === key).map(item => item.promise))
+      const pending = [...this.pending.values()].filter(item => this.deletionKey(item) === key)
+      for (const item of pending) item.controller?.abort()
+      await Promise.allSettled(pending.map(item => item.promise))
       const prior = await this.releaseIntent(filename)
       const intent: ReleaseIntent = { version: 1, workspaceId: input.workspaceId, conversationId: input.conversationId,
         runIds: [...new Set([...(prior?.runIds ?? []), ...input.runIds])] }
@@ -119,8 +122,8 @@ export class ImageResultsDesktopService {
       // Receipt history only needs a document identity. Older addresses must
       // never execute, but must not block reading independent jobs either.
       const parsed = value.input.type === 'apply' && typeof value.input.target?.documentId === 'string'
-        ? value.input : imageResultsRequestSchema.parse(value.input)
-      if (value.version !== 1 || !['apply', 'edit'].includes(parsed.type) || !('actionId' in parsed) || parsed.actionId !== actionId || value.digest !== digest(parsed) || value.runId !== `image-result:${actionId}`) throw new Error('图片操作票据无效，未重新执行')
+        ? value.input : value.input.type === 'from-editor' ? imageEditorReceiptSchema.parse(value.input) : imageResultsRequestSchema.parse(value.input)
+      if (value.version !== 1 || !('actionId' in parsed) || parsed.actionId !== actionId || value.digest !== digest(parsed) || value.runId !== `image-result:${actionId}`) throw new Error('图片操作票据无效，未重新执行')
       return value
     } catch (error) { if (missing(error)) return; throw error }
   }
@@ -152,6 +155,8 @@ export class ImageResultsDesktopService {
     if (conversation.runIndex.externalRunIds.includes(job.runId)) return 'external-mcp'
     if (job.runId.startsWith('image-result:')) {
       const action = await this.action(job.runId.slice('image-result:'.length))
+      if (action?.input.type === 'from-editor' && action.childJobId === job.jobId && action.input.documentId === job.documentId
+        && action.input.workspaceId === owner.workspaceId && action.input.conversationId === owner.conversationId) return 'builtin'
       if (action?.input.type === 'edit' && action.childJobId === job.jobId && action.input.workspaceId === owner.workspaceId && action.input.conversationId === owner.conversationId) {
         const parent = await this.options.images.read(action.input.jobId)
         return this.ownership(action.input, parent)
@@ -286,9 +291,39 @@ export class ImageResultsDesktopService {
     if (input.type === 'preview') return this.preview(input)
     if (this.deleting.has(this.deletionKey(input))) throw new Error('会话正在删除，图片操作已停止')
     const existing = this.pending.get(input.actionId)
-    if (existing) { if (existing.digest !== digest(input)) throw new Error('同一操作编号不能用于不同图片请求'); return existing.promise }
-    const work = this.perform(input); this.pending.set(input.actionId, { digest: digest(input), promise: work, workspaceId: input.workspaceId, conversationId: input.conversationId })
+    const stored = input.type === 'from-editor' ? editorReceipt(input) : input
+    const fingerprint = digest(stored)
+    if (existing) { if (existing.digest !== fingerprint) throw new Error('同一操作编号不能用于不同图片请求'); return existing.promise }
+    const controller = input.type === 'from-editor' ? new AbortController() : undefined
+    const work = input.type === 'from-editor'
+      ? this.fromEditor(input, { version: 1, input: stored, digest: fingerprint, runId: `image-result:${input.actionId}`, source: 'builtin' }, controller!.signal)
+      : this.perform(input)
+    this.pending.set(input.actionId, { digest: fingerprint, promise: work, workspaceId: input.workspaceId, conversationId: input.conversationId, controller })
     try { return await work } finally { this.pending.delete(input.actionId) }
+  }
+  private async fromEditor(input: ImageEditorRequest, action: Action, signal: AbortSignal) {
+    const { workspaceId, conversationId, documentId, actionId } = input
+    const conversation = await this.options.execution.conversations.readConversation({ workspaceId, conversationId })
+    if (!conversation || conversation.element?.documentId !== documentId) throw new Error('图片所属编辑会话已失效，请重新打开图片。')
+    const prior = await this.action(actionId)
+    const runId = action.runId, jobId = `image-editor:${actionId}`
+    const owner = { workspaceId, conversationId, runId, jobId }
+    if (prior) {
+      if (prior.digest !== action.digest) throw new Error('同一操作编号不能用于不同图片请求')
+      return this.read(owner)
+    }
+    const { tools, registry } = this.options.documents
+    const session = registry.get(documentId)
+    await tools.beginRun({ runId, actor: 'human', documents: [] })
+    try {
+      const selection = await this.options.selection(runId, input.mode === 'generate' ? 'generate' : 'edit')
+      const { request, admittedReferences, prepareResult } = await prepareImageEditorJob(input, selection, runId, jobId)
+      await this.store({ ...action, childJobId: jobId })
+      await this.options.images.run(request, { admittedReferences, prepareResult, signal, beforeDispatch: () => {
+        if (registry.get(documentId) !== session) throw new Error('图片所属文档已关闭，已取消请求。')
+      } })
+      return this.read(owner)
+    } finally { await tools.stop(runId).catch(error => this.report(error)) }
   }
   private async perform(input: ActionRequest): Promise<unknown> {
     const view = await this.read(input)

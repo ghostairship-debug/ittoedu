@@ -5,12 +5,12 @@ import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { searchSettingsSchema, defaultSearchSettings } from '../../../shared/workbench/searchSettings'
 import { speechGenerationSelectionSchema } from '../../../shared/workbench/speechSettings'
-import type { ModelConnectionSnapshot, ModelJson, ModelSelection } from '../../../shared/workbench/modelProvider'
+import { needsVisionRole, type ModelConnectionSnapshot, type ModelJson, type ModelSelection } from '../../../shared/workbench/modelProvider'
 import { bodyStreamingIdentity, bodyStreamingRecord, type BodyStreamingObservation } from '../../../shared/workbench/bodyStreaming'
 import { modelCapabilityIdentity, modelCapabilityRecord, modelCapabilitySelection, probedModelCapabilities,
   type ModelCapabilityProbeResult, type ModelCapabilityRecord } from '../../../shared/workbench/modelCapabilities'
 import {
-  DEFAULT_NATIVE_CONCURRENCY_LIMIT, executionRoles, type AvailableDelegationModel, type ExecutionConnectionView, type ExecutionModelFavorite, type ExecutionProfile, type ExecutionRole, type ExecutionRoleSelection,
+  DEFAULT_NATIVE_CONCURRENCY_LIMIT, executionRoles, supportsWavInput, type AvailableDelegationModel, type ExecutionConnectionView, type ExecutionModelFavorite, type ExecutionProfile, type ExecutionRole, type ExecutionRoleSelection,
   type ExecutionSelectionSnapshot, type ExecutionSettingsView, type SaveExecutionConnection, type SaveExecutionProfile,
 } from '../../../shared/workbench/executionSettings'
 import type { CredentialEncryptionPort } from './providerCredentials'
@@ -230,7 +230,16 @@ export class ExecutionSettingsStore {
         }
         return view
       }))
-      return { connections, profile: { ...structuredClone(state.profile), nativeConcurrencyLimit: state.profile.nativeConcurrencyLimit ?? DEFAULT_NATIVE_CONCURRENCY_LIMIT, search: (structuredClone(state.profile.search) ?? defaultSearchSettings()) as import('../../../shared/workbench/searchSettings').SearchSettings }, bodyStreamingObservations: structuredClone(state.bodyStreamingObservations),
+      const { conversation, vision } = state.profile.roles
+      const preview = async (role: ExecutionRoleSelection | null) => {
+        const entry = role && latest.get(role.connectionId)
+        if (role && entry && hasCredential(state, entry)) return this.describeSelection(state, entry, role, true)
+      }
+      const chat = await preview(conversation)
+      const withImages = chat && needsVisionRole(chat.connection.capabilities.vision) && vision ? await preview(vision) : chat
+      const audioInput = { conversation: !!chat && supportsWavInput(chat), withImages: !!withImages && supportsWavInput(withImages) }
+      return { connections, ...(audioInput.conversation || audioInput.withImages ? { audioInput } : {}),
+        profile: { ...structuredClone(state.profile), nativeConcurrencyLimit: state.profile.nativeConcurrencyLimit ?? DEFAULT_NATIVE_CONCURRENCY_LIMIT, search: (structuredClone(state.profile.search) ?? defaultSearchSettings()) as import('../../../shared/workbench/searchSettings').SearchSettings }, bodyStreamingObservations: structuredClone(state.bodyStreamingObservations),
         capabilityRecords: structuredClone(state.capabilityRecords), modelFavorites: structuredClone(state.modelFavorites), secureStorageAvailable }
     })
   }
@@ -582,15 +591,19 @@ export class ExecutionSettingsStore {
       const entry = this.current(state, selected.connectionId)
       if (!entry || !hasCredential(state, entry)) throw new ExecutionSettingsError('credential-unavailable', '此角色的连接尚未接通或已撤销。')
       await this.requireEncryption()
+      return this.describeSelection(state, entry, selected)
+  }
+  private async describeSelection(state: StoredState, entry: StoredRevision, selected: ExecutionRoleSelection, cachedOnly = false): Promise<ModelSelection> {
       const catalogModel = state.modelCatalogs.find(catalog => catalog.connectionId === entry.connection.id
         && catalog.connectionRevision === entry.connection.revision)?.models.find(model => model.id === selected.model)
-      const metadata = selected.capabilityModel ? await this.modelKnowledge.find(entry.connection, selected.capabilityModel, true)
-        : (await this.modelKnowledge.enrich(entry.connection, [catalogModel ?? { id: selected.model }]))[0]?.metadata
+      const metadata = selected.capabilityModel ? await this.modelKnowledge.find(entry.connection, selected.capabilityModel, true, cachedOnly)
+        : (await this.modelKnowledge.enrich(entry.connection, [catalogModel ?? { id: selected.model }], cachedOnly))[0]?.metadata
       const selection: ModelSelection = { connection: structuredClone(entry.connection), model: selected.model,
         apiProtocol: resolveModelProtocol(entry.connection, metadata?.id ?? selected.capabilityModel ?? selected.model),
         ...(selected.capabilityModel ? { capabilityModel: selected.capabilityModel } : {}),
         ...(metadata?.contextWindow ? { contextWindow: metadata.contextWindow } : {}),
         ...(metadata?.outputLimit ? { outputLimit: metadata.outputLimit } : {}),
+        ...(metadata?.inputModalities?.includes('audio') && { audioInput: true as const }),
         ...(selected.parameters ? { parameters: normalizeModelOutputParameters(resolveModelProtocol(entry.connection, metadata?.id ?? selected.capabilityModel ?? selected.model), selected.parameters) } : {}) }
       const verified = modelCapabilityRecord(state.capabilityRecords, selection)
       for (const [name, fact] of Object.entries(verified?.facts ?? {})) if (Object.hasOwn(selection.connection.capabilities, name)) selection.connection.capabilities[name as keyof ModelConnectionSnapshot['capabilities']] = fact.status

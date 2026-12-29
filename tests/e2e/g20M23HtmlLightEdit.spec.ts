@@ -92,7 +92,7 @@ test('M23-T03 preview text and image edits use document history, explicit save a
     const finishEditing = toolbar.getByRole('button', { name: '完成编辑', exact: true })
     await expect(finishEditing).toBeEnabled()
     await viewA.locator('#responsive').dblclick()
-    const imageDialog = page.getByRole('dialog', { name: '图片简易编辑', exact: true })
+    const imageDialog = page.getByRole('dialog', { name: '图片编辑', exact: true })
     await expect(imageDialog).toBeVisible()
     await imageDialog.getByRole('button', { name: '替换图片', exact: true }).click()
     const imageUrl = `data:image/png;base64,${m23ReplacementPng.toString('base64')}`

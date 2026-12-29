@@ -1,7 +1,7 @@
 import { parseExpressionAt, type AnyNode } from 'acorn'
 import { csvCellEdit, replaceCsvTable } from './csvCellSource'
-import { htmlColorDeclarations, inspectHtmlSource, flattenHtmlSourceNodes, sameHtmlSourceAddress, type HtmlSourceNode } from './htmlSourceStructure'
-import { scanHtmlSource } from './htmlSourceScanner'
+import { htmlColorDeclarations, inspectHtmlSource, flattenHtmlSourceNodes, sameHtmlSourceAddress } from './htmlSourceStructure'
+import { parseHtmlStartTag } from './htmlSourceScanner'
 import type { HtmlSourceEditCommand } from './sourceEditCommands'
 import { patchCompositionInlineStyle } from '../composition/inlineStyle'
 import { createHtmlSourceLocator, escapeHtmlAttribute, escapeHtmlText } from './htmlSourceLocator'
@@ -26,8 +26,9 @@ function applySplices(source: string, edits: Splice[]): string {
   return source
 }
 
-function attributeSplices(source: string, target: HtmlSourceNode, patch: Record<string, string | null>): Splice[] {
-  const tag = scanHtmlSource(source).tokens.find(token => token.kind === 'start-tag' && token.span.start === target.address?.from)
+/** Callers have already resolved the element's opening tag in this source revision. */
+export function attributeSplices(source: string, start: number, patch: Record<string, string | null>): Splice[] {
+  const tag = parseHtmlStartTag(source, start)
   if (!tag) throw new Error('元素源码已变化')
   const edits: Splice[] = [], additions: string[] = []
   for (const [name, value] of Object.entries(patch)) {
@@ -40,7 +41,7 @@ function attributeSplices(source: string, target: HtmlSourceNode, patch: Record<
       if (attribute.quote) end++
       if (value === null) {
         let from = attribute.span.start
-        while (from > tag.span.start && /\s/.test(source[from - 1]!)) from--
+        while (from > start && /\s/.test(source[from - 1]!)) from--
         edits.push({ from, to: end, text: '' })
       } else if (attribute.valueSpan) {
         edits.push({ from: attribute.valueSpan.start, to: attribute.valueSpan.end,
@@ -51,7 +52,7 @@ function attributeSplices(source: string, target: HtmlSourceNode, patch: Record<
     } else if (value !== null) additions.push(`${name}="${escapeHtmlAttribute(value, '"')}"`)
   }
   if (additions.length) {
-    const insertion = source[tag.span.end - 2] === '/' ? tag.span.end - 2 : tag.span.end - 1
+    const insertion = tag.end - (tag.selfClosing ? 2 : 1)
     edits.push({ from: insertion, to: insertion, text: ` ${additions.join(' ')}` })
   }
   return edits
@@ -147,7 +148,7 @@ export function applyHtmlSourceEdit(source: string, command: HtmlSourceEditComma
         if (target.address.kind !== 'element') return fail('该节点没有 HTML 属性')
         const patch = command.type === 'style' ? { style: patchCompositionInlineStyle(target.attributes.style ?? '', command.patch) } : command.patch
         if (command.type !== 'style' || Object.hasOwn(target.attributes, 'style') || patch.style)
-          edits = attributeSplices(source, target, patch)
+          edits = attributeSplices(source, target.address.from, patch)
       } else if (command.type === 'remove') {
         if (['html', 'head', 'body'].includes(target.name)) return fail('文档根结构须保留，请使用源码编辑')
         edits = [{ from: target.address.from, to: target.address.to, text: '' }]

@@ -16,6 +16,7 @@ import { GlxRouteManager, type GlxRouteProps } from './GlxRouteManager'
 import { glxBindingLabel } from './GlxBindingsObservation'
 import { GlxLayers } from './GlxLayers'
 import { GlxMediaEditor, isGlxMedia } from './GlxMediaEditor'
+import { glxVideoTimeline } from './GlxMediaShelf'
 import { GlxObjectProperties } from './GlxObjectProperties'
 import { GlxPageAppearance } from './GlxPageAppearance'
 import { inScene, pageScene } from './useGlxScene'
@@ -76,6 +77,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
   const visible = (id: string) => !!props.showAllLayers || blocks.some(b => b.id === id && inScene(state, b))
   const chosen = blocks.filter(b => selected.includes(b.id) && visible(b.id))
   const single = chosen.length === 1 ? chosen[0] : undefined
+  const sequence = glxVideoTimeline(single)
   const sources = useMemo(() => [...Object.keys(files), ...manifest.media ?? []], [files, manifest.media])
   const sourceLabel = useMemo(() => originalLabels(sources, 'path', deck.pages), [sources, deck.pages])
   const inlineCount = props.inlineSelectionCount ?? 0
@@ -366,6 +368,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
         {isGlxMedia(project, single.path) && <>
         <button type="button" disabled={readOnly} onClick={() => onOpen(single.path, undefined, single.id)}>
           <FilePenLine size={14} />编辑片段与字幕</button>
+        {sequence ? <p>共 {sequence.segments.length} 段。请在片段编辑器中分别调整裁剪、倍速、音量和静音。</p> :
         <form key={reset + single.id + JSON.stringify(single.clip) + !!drafts.get('clip:' + single.id)?.input?.restored} inert={readOnly}
           {...bindBlock(single, 'clip')} aria-label="播放片段">
           <div className="glx-inspector__actions">
@@ -377,7 +380,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
           </div>
           {drafts.has('clip:' + single.id) ? <button type="button" onClick={() => resetDraft('clip:' + single.id)}>放弃片段输入</button>
             : <p>仅影响此对象，字幕按原片时间播放。</p>}
-        </form>
+        </form>}
         <GlxMediaEditor key={single.id} project={project} block={single} scope={props.scope} pageId={pageId}
           onPick={props.onMediaPick} onSelect={onSelect} onEdit={commit} onError={onError} readOnly={readOnly} />
         </>}

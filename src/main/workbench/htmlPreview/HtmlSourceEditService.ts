@@ -9,7 +9,8 @@ type HtmlPreviewTargetReport = z.infer<typeof htmlPreviewTargetReportSchema>
 import type { HtmlPreviewEditContext, HtmlPreviewEditPort } from './HtmlPreviewService'
 import { escapeHtmlText, createHtmlSourceLocator, locateHtmlSourceTarget } from './htmlSourceLocator'
 import { prepareHtmlImage } from './htmlImagePreparation'
-import { pictureSource, pictureTagEdits, preservedPictureFrame, writeLivePicture } from './htmlPictureSource'
+import { pictureSource, pictureTagEdits, preservedPictureFrame, writeLivePicture, writePictureLayers } from './htmlPictureSource'
+import { updateVideoReader, videoSource, videoTagEdits } from './htmlVideoSource'
 import type { HtmlSourceEditOutcome } from '../../../shared/html/sourceEditCommands'
 import type { DragBasis } from '../../../shared/html/preview/contracts'
 import { applyHtmlSourceEdit, exitGeometryStyleProperty, prepareHtmlSourceEdit } from '../../../shared/html/htmlSourceEdits'
@@ -61,7 +62,8 @@ export async function prepareHtmlTableUpdate(snapshot: DocumentSnapshot, request
 type ResolveRequest = Extract<HtmlPreviewRequest, { type: 'html-preview.resolve-target' }>
 type EditRequest = Extract<HtmlPreviewRequest, { type: 'html-preview.edit' }>
 type SourceEditRequest = Extract<HtmlPreviewRequest, { type: 'html-preview.edit-source' }>
-type EditRecord = { revision: number; report: HtmlPreviewTargetReport; resolved: HtmlPreviewResolvedTarget; picture?: ReturnType<typeof pictureSource> }
+type EditRecord = { revision: number; report: HtmlPreviewTargetReport; resolved: HtmlPreviewResolvedTarget
+  picture?: ReturnType<typeof pictureSource>; videoStart?: number }
 type Splice = { from: number; to: number; text: string }
 
 // The command is bound to a checked revision. Send the actual replacement
@@ -226,13 +228,30 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
           expectedRaw: report.rawText, authoring: report.authoring } }
       }
       let picture: ReturnType<typeof pictureSource>
+      let videoStart: number | undefined
       if (report.kind === 'image' && report.live && resolved.status === 'editable' && (!chain || chain === '[]')
         && (!framePath || child) && !context.lease.development?.running) {
-        picture = pictureSource(html, report, resolved.locator)
+        if (report.video) {
+          videoStart = videoSource(html, report, resolved.locator, !!child)
+          resolved.locator.videoEditable = videoStart !== undefined
+          resolved.locator.authoring = report.authoring
+        } else picture = pictureSource(html, report, resolved.locator, request.media)
         resolved.locator.liveImage = !!picture
         if (!child && picture && picture.kind !== 'tag' && picture.kind !== 'field') resolved.locator.styleImage = true
       }
-      this.records.set(recordKey(request.leaseId, request.loadId, report.handle), { revision: request.revision, report, resolved, picture })
+      if (request.media && report.kind === 'image' && resolved.status === 'editable') {
+        const read = (url?: string, kind: 'image' | 'video' = 'image') =>
+          !url ? undefined : url.startsWith('data:' + kind + '/') ? url : context.readMedia?.(url, kind)
+        const address = resolved.locator
+        if (report.video) {
+          address.videoSource = await read(report.video.currentSrc || report.rawText, 'video')
+          address.videoPoster = await read(report.video.posterSrc)
+        } else {
+          address.pictureSource = await read(address.pictureSource || report.pictureSource || report.rawText)
+          address.originalPictureSource = await read(report.originalPictureSource || address.originalPictureSource)
+        }
+      }
+      this.records.set(recordKey(request.leaseId, request.loadId, report.handle), { revision: request.revision, report, resolved, picture, videoStart })
       targets.push(resolved)
     }
     return { revision: context.snapshot.revision, targets }
@@ -242,7 +261,7 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
     const record = this.records.get(recordKey(request.leaseId, request.loadId, request.target))
     if (!record || record.revision !== request.baseRevision || record.resolved.status !== 'editable'
       || ((request.change.kind === 'text' || request.change.kind === 'image') && record.report.kind !== request.change.kind)) return { status: 'rejected', reason: 'not-editable' }
-    if (request.change.kind === 'image' && record.report.attributeName !== 'src' && !record.picture)
+    if (request.change.kind === 'image' && (record.report.video || record.report.attributeName !== 'src' && !record.picture))
       return { status: 'rejected', reason: 'not-editable' }
     if (request.change.kind === 'inline-image' && (record.report.kind !== 'text' || record.report.bindingStatus !== 'bound'
       || record.report.authoring?.record.kind !== 'text')) return { status: 'rejected', reason: 'not-editable' }
@@ -256,13 +275,61 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
       if (snapshot.model.kind !== 'text') return { status: 'rejected', reason: 'not-editable' }
       const source = snapshot.model.source
       const { report } = record
-      const { change } = request
       const { locator: address } = resolvedRecord
-      const wrap = change.kind === 'text' && !address.hasTextSiblings && preserveTextBreaks(report.live, report.rawText, change.value)
       let lineBreaks: Extract<HtmlPreviewEditOutcome, { status: 'applied' }>['patch']['lineBreaks']
       const nested = address.authoring?.record.scope?.['html:frame']
       const child = nested && (address.liveText || address.liveImage !== undefined)
         ? this.sources.get(request.leaseId + '\0' + request.loadId)?.frames?.get(nested) : undefined
+      if (request.change.kind === 'picture-layers') {
+        if (!report.live || !record.picture || nested && !child) return { status: 'rejected', reason: 'not-editable' }
+        const html = child?.html ?? source
+        const next = writePictureLayers(html, report, request.change.layers)
+        if (next === html) return { status: 'unchanged', revision: snapshot.revision }
+        const result = await this.dependencies.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch,
+          operationId: request.operationId, baseRevision: snapshot.revision, actor: 'human',
+          mutation: { type: 'command', command: sourceCommand(source, child ? child.replace(next) : next) } })
+        if (result.status !== 'applied') return result.status === 'unchanged' ? { status: 'unchanged', revision: result.revision }
+          : { status: 'rejected', reason: 'conflict' }
+        return { status: 'applied', revision: result.revision, savedRevision: null, dirty: true,
+          patch: { handle: request.target, kind: 'image', value: report.rawText,
+            ...(nested && { liveStyle: { frame:nested, expected:getLiveCss(html), css:getLiveCss(next) } }) } }
+      }
+      if (request.change.kind === 'video') {
+        const { change } = request
+        if (record.videoStart === undefined || !report.live || nested && !child || change.restore && !address.originalVideo)
+          return { status: 'rejected', reason: 'not-editable' }
+        const html = child?.html ?? source
+        let edit
+        try {
+          edit = await videoTagEdits(html, record.videoStart, change, request.operationId,
+            snapshot.binding.kind === 'file' ? context : undefined)
+        } catch (error) {
+          return { status: 'rejected', reason: 'not-editable', detail: error instanceof Error ? error.message : '无法修改视频' }
+        }
+        let next = applySplices(html, edit.edits)
+        if (!next) return { status: 'rejected', reason: 'source-changed' }
+        if (next === html) return { status: 'unchanged', revision: snapshot.revision }
+        if ('data-gl-video-timeline' in edit.video) next = updateVideoReader(next)
+        const frame = edit.video.src && !change.restore && preservedPictureFrame(report)
+        if (frame) {
+          next = writeLiveStyle(next, report.live, frame)
+          const before = getLiveCss(html), after = getLiveCss(next)
+          if (after !== before) lineBreaks = { forward: { live: true, expected: before, css: after },
+            reverse: { live: true, expected: after, css: before } }
+        }
+        const updated = child ? child.replace(next) : next
+        const result = await this.dependencies.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch,
+          operationId: request.operationId, baseRevision: snapshot.revision, actor: 'human',
+          mutation: { type: 'command', command: sourceCommand(source, updated) } })
+        if (result.status !== 'applied') return result.status === 'unchanged' ? { status: 'unchanged', revision: result.revision }
+          : { status: 'rejected', reason: 'conflict' }
+        return { status: 'applied', revision: result.revision, savedRevision: null, dirty: true,
+          patch: { handle: request.target, kind: 'image', value: 'src' in edit.video ? edit.video.src ?? '' : report.rawText,
+            video: edit.video, videoBefore: edit.videoBefore,
+            ...(child && lineBreaks ? { recompute: true } : lineBreaks && { lineBreaks }) } }
+      }
+      const { change } = request
+      const wrap = change.kind === 'text' && !address.hasTextSiblings && preserveTextBreaks(report.live, report.rawText, change.value)
       let imageUrl: string | undefined
       if (change.kind === 'image') {
         if (address.liveImage === false) return { status: 'rejected', reason: 'not-editable' }
@@ -275,7 +342,7 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         }
         const picture = record.picture
         const frame = !change.restore && preservedPictureFrame(report)
-        if (picture && (picture.kind !== 'tag' || report.scriptCreated || change.all || change.restore || frame)) {
+        if (picture && (picture.kind !== 'tag' || report.scriptCreated || change.all || change.restore || frame || change.layers)) {
           const html = child?.html ?? source
           let next: string | null | undefined
           if (picture.kind === 'tag') {
@@ -283,10 +350,11 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
             next = edits && applySplices(html, edits)
           } else next = writeLivePicture(html, picture, report, imageUrl)
           if (!next) return { status: 'rejected', reason: 'not-editable' }
+          if (change.layers) next = writePictureLayers(next, report, change.layers)
           if (next === html) return { status: 'unchanged', revision: snapshot.revision }
           const live = report.live!
           if (frame) next = writeLiveStyle(next, live, frame)
-          if (frame && !child) {
+          if ((frame || change.layers) && !child) {
             const before = getLiveCss(html), after = getLiveCss(next)
             if (after !== before) lineBreaks = { forward: { live: true, expected: before, css: after },
               reverse: { live: true, expected: after, css: before } }
@@ -305,7 +373,7 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         }
       }
       if ((!range || address.liveRange) && address.authoring && report.live &&
-        (report.scriptCreated || change.kind === 'geometry' && report.interactionFrame || change.kind === 'text' && address.liveText === 'source')
+        (report.scriptCreated || report.video || change.kind === 'geometry' && report.interactionFrame || change.kind === 'text' && address.liveText === 'source')
         && (!nested || child) && !context.lease.development?.running
         && (change.kind === 'geometry' || change.kind === 'style' || change.kind === 'text' && address.liveText)) {
         let updated: string | undefined

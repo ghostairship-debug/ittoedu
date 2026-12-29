@@ -15,6 +15,7 @@ import { applyDocxSectionColumns, applyDocxSectionStory, readDocxPageFurniture }
 import { readDocxOutline } from './docxOutline'
 import { insertDocxBreak } from './docxBreaks'
 import { readDocxPaginationSafety } from './docxPaginationSafety'
+import { editDocxComment, readDocxComments } from './docxComments'
 
 export { createDocx } from './docxComposition'
 
@@ -374,6 +375,19 @@ export function editDocx(pkg: OfficePackage, request: OfficeRequest<'docx', 'edi
     if (edit.type === 'insertBreak') insertDocxBreak(body, edit, splitParagraph)
     else if (edit.type === 'replaceRange') {
       replaceRange(pkg, paragraphs(), edit)
+    } else if (edit.type === 'addComment' || edit.type === 'updateComment' || edit.type === 'deleteComment') {
+      if (edit.type === 'addComment') {
+        const target = paragraphs()[edit.index]
+        if (!target) throw new Error(`Word 段落不存在：${edit.index}`)
+        const text = textOf(target, NS.word), from = edit.from ?? 0, to = edit.to ?? text.length
+        if (descendants(target, NS.word, 'p').length) throw new Error('请选择文本框内的具体段落进行批注。')
+        if (from < 0 || to > text.length || from > to || splitsCharacter(text, from) || splitsCharacter(text, to))
+          throw new Error('批注范围必须落在本段完整字符的边界。')
+        splitRunsAt(target, to)
+        splitRunsAt(target, from)
+      }
+      editDocxComment(pkg, body, paragraphs(), edit)
+      continue
     } else if (edit.type === 'hyperlink') {
       const target = paragraphs()[edit.index]
       if (!target || edit.from < 0 || edit.to <= edit.from || edit.to > textOf(target, NS.word).length) throw new Error('链接文字范围不存在。')
@@ -472,8 +486,9 @@ export function inspectDocx(pkg: OfficePackage): Extract<OfficeContentInspection
   const resolveList = readDocxNumbering(pkg)
   const defaultStyle = readDefaultParagraphStyle(pkg)
   const furniture = readDocxPageFurniture(pkg, body)
+  const comments = readDocxComments(pkg, body, paragraphs)
   return {
-    format: 'docx', outline: readDocxOutline(pkg, paragraphs),
+    format: 'docx', outline: readDocxOutline(pkg, paragraphs), ...(comments.length && { comments }),
     paragraphs: paragraphs.map((paragraph, index) => {
       const paraId = paragraph.getAttributeNS('http://schemas.microsoft.com/office/word/2010/wordml', 'paraId')
       const notice = editNotice(paragraph)

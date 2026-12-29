@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createCanvas } from '@napi-rs/canvas'
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, degrees } from 'pdf-lib'
 import { createRef, StrictMode, useLayoutEffect } from 'react'
@@ -8,6 +8,7 @@ import { MediaFilesService } from '../../src/main/workbench/mediaFiles/MediaFile
 import { editImageFile } from '../../src/main/workbench/mediaFiles/imageFileEditing'
 import { parseProject } from '../../src/core/v2/guolingProject'
 import { GlxBitmapEditor } from '../../src/renderer/glx/GlxBitmapEditor'
+import { bitmapProposal } from '../../src/renderer/glx/glxBitmapAssistant'
 import { bitmapPlacement, paintedBitmapRuns } from '../../src/renderer/documentFiles/media/bitmapPlacement'
 import { MediaFileEditor, type MediaFileEditorHandle } from '../../src/renderer/documentFiles/media/MediaFileEditor'
 import { elementCards } from '../../src/renderer/workbench/elementCards/elementCardController'
@@ -100,8 +101,9 @@ async function propose(frame: ReturnType<Awaited<ReturnType<typeof openEditor>>[
   }
   mark(10, 20); mark(55, 70)
   fireEvent.click(screen.getByText('AI 修改选区'))
-  fireEvent.change(screen.getByLabelText('AI 修改要求'), { target: { value: '处理选中区域' } })
-  fireEvent.click(screen.getByText('发送'))
+  const region = within(screen.getByRole('dialog', { name: 'AI 修改选区' }))
+  fireEvent.change(region.getByLabelText('AI 修改要求'), { target: { value: '处理选中区域' } })
+  fireEvent.click(region.getByText('发送'))
   const button = await screen.findByText('应用到选区')
   expect(send.mock.calls[0][0]).toMatchObject({ documents: [], attachments: [], permission: 'read-only' })
   expect(send.mock.calls[0][0].text).not.toMatch(/private-path|rectangles|fileVersion/)
@@ -171,23 +173,28 @@ it('clips the projected mask to the tilted placement and excludes corners hidden
   expect(paintedBitmapRuns([{ x: .5, y: .5 }], .04, size, rounded).length).toBeGreaterThan(0)
 })
 
-async function openGlxImage(shared: boolean) {
-  const bytes = Uint8Array.from(await sharp({ create: { width: 160, height: 160, channels: 3, background: '#606060' } }).png().toBuffer())
+async function openGlxImage(shared: boolean, jpg = false) {
+  const path = jpg ? 'photo.jpg' : 'photo.png'
+  const photo = sharp({ create: { width: 160, height: 160, channels: 3, background: '#606060' } })
+  const bytes = Uint8Array.from(await (jpg ? photo.jpeg() : photo.png()).toBuffer())
+  const replacement = jpg ? { 'cutout.png': Uint8Array.from(await sharp({
+    create: { width: 320, height: 160, channels: 4, background: 'transparent' },
+  }).png().toBuffer()) } : {}
   const project = parseProject({
     manifest: { title: '图片', schemaVersion: 2, projectId: 'image', entry: 'A.html' },
     deck: { pages: [{ id: 'A', title: 'A', path: 'A.html', width: 600, height: 600 }],
-      toc: [{ pageIds: ['A'] }], ...(shared && { background: { image: 'photo.png' } }) },
-    files: { 'photo.png': bytes, 'A.html': '<h1>编辑</h1>' }, bindings: { links: [] },
-    canvas: { cameras: [], states: [], blocks: [{ id: 'first', pageId: 'A', shared: true, path: 'photo.png',
+      toc: [{ pageIds: ['A'] }], ...(shared && { background: { image: path } }) },
+    files: { [path]: bytes, ...replacement, 'A.html': '<h1>编辑</h1>' }, bindings: { links: [] },
+    canvas: { cameras: [], states: [], blocks: [{ id: 'first', pageId: 'A', shared: true, path,
       frame: { x: 0, y: 0, w: 80, h: 80, z: 1 }, image: { fit: 'stretch', rotation: 90, flipX: true,
         crop: { left: .25, top: .125, right: 0, bottom: .125 } } }] },
   })
   window.desktopAPI = { ...window.desktopAPI, mediaFiles: async request => {
     if (request.type !== 'media-file.preview-image') throw new Error('GLX 图片不可写入独立文件')
-    return { binding: request.binding, content: await editImageFile(request.bytes, request.operations) }
+    return { binding: request.binding, content: await editImageFile(request.bytes, request.operations, undefined, 'allow-png') }
   } }
   const onChange = vi.fn(), onClose = vi.fn(), dirty = vi.fn()
-  const ui = render(<StrictMode><GlxBitmapEditor block={project.canvas.blocks[0]} project={project} bytes={bytes} revision={4}
+  const ui = render(<StrictMode><GlxBitmapEditor documentId="image-project" block={project.canvas.blocks[0]} project={project} bytes={bytes} revision={4}
     onChange={onChange} onClose={onClose} onDirtyChange={dirty} onSave={vi.fn()} onPlacement={vi.fn()}
     canUndo={false} canRedo={false} onUndo={vi.fn()} onRedo={vi.fn()} /></StrictMode>)
   await screen.findByRole('region', { name: '图片查看与编辑' })
@@ -201,6 +208,79 @@ it('edits an unshared bitmap in its current file without prompting or requesting
   fireEvent.click(screen.getByText('返回画布'))
   await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
   expect(onChange).toHaveBeenCalledWith({ kind: 'pixels', operations: [{ type: 'image.rotate', degrees: 90 }] }, 'first', true)
+})
+
+it('keeps GLX AI edits and gestures on one draft, invalidating a suggestion made before a manual edit', async () => {
+  const send = model('{"summary":"调亮图片","edit":{"type":"image.adjust","brightness":1.4}}')
+  const { onChange } = await openGlxImage(false)
+  const panel = within(screen.getByLabelText('图片助手与素材'))
+  const submit = () => {
+    fireEvent.change(panel.getByLabelText('AI 修改要求'), { target: { value: '适当调亮' } })
+    fireEvent.click(panel.getByText('发送'))
+  }
+  submit()
+  await panel.findByText('应用修改')
+  expect(send.mock.calls[0][0].text).toContain('当前原图 160 × 160')
+  fireEvent.click(screen.getByLabelText('顺时针旋转'))
+  await panel.findByText('用当前稿重提')
+  expect(panel.queryByText('应用修改')).toBeNull()
+  submit()
+  fireEvent.click(await panel.findByText('应用修改'))
+  await panel.findByText('已应用，可撤销')
+  fireEvent.click(screen.getByLabelText('撤销'))
+  await screen.findByText('1 项编辑尚未保存')
+  fireEvent.click(screen.getByLabelText('重做'))
+  await screen.findByText('2 项编辑尚未保存')
+  fireEvent.click(screen.getByText('返回画布'))
+  await waitFor(() => expect(onChange).toHaveBeenCalledOnce())
+  expect(onChange.mock.calls[0][0].operations).toEqual([
+    { type: 'image.rotate', degrees: 90 }, { type: 'image.adjust', brightness: 1.4, contrast: 1, saturation: 1, hue: 0 },
+  ])
+})
+
+it('clips a GLX recolour proposal to the real mask and replaces transparent pixels without overlaying the old image', async () => {
+  const size = { width: 2, height: 1, channels: 4 as const }
+  const bytes = await sharp({ create: { ...size, background: 'red' } }).png().toBuffer()
+  const proposal = bitmapProposal({ type: 'image.recolor', from: '#ff0000', to: '#00ff00', tolerance: 2,
+    rectangles: [{ x: 0, y: 0, width: 1, height: 1 }] }, [{ x: .5, y: 0, width: .5, height: 1 }])
+  const coloured = await editImageFile(bytes, [proposal])
+  expect([...await sharp(coloured.bytes).raw().toBuffer()]).toEqual([255, 0, 0, 255, 0, 255, 0, 255])
+  const candidate = await sharp({ create: { ...size, background: 'transparent' } }).png().toBuffer()
+  const replacement = { type: 'image.replace-pixels', bytes: candidate } as const
+  const next = await editImageFile(bytes, [proposal, replacement])
+  expect([...await sharp(next.bytes).raw().toBuffer()]).toEqual(Array(8).fill(0))
+  const jpeg = await sharp(bytes).jpeg().toBuffer()
+  const expanded = await editImageFile(jpeg, [{ ...replacement, expansion: { left: 1, right: 1, top: 1, bottom: 1 } }], undefined, 'allow-png')
+  expect(expanded).toMatchObject({ mimeType: 'image/png', width: 4, height: 3 })
+  expect((await editImageFile(jpeg, [replacement])).mimeType).toBe('image/jpeg')
+})
+
+it('projects a directly drawn GLX selection and keeps a full-resolution original swap undoable within its chosen scope', async () => {
+  const { ui, onChange } = await openGlxImage(true, true)
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+  const page = ui.container.querySelector<HTMLElement>('.media-file-editor__page')!
+  page.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100)
+  fireEvent.click(screen.getByText('AI 框选'))
+  const svg = screen.getByLabelText('拖动选择编辑区域')
+  Object.assign(svg, { setPointerCapture: vi.fn(), releasePointerCapture: vi.fn() })
+  fireEvent.pointerDown(svg, { pointerId: 1, button: 0, clientX: 10, clientY: 20 })
+  fireEvent.pointerUp(svg, { pointerId: 1, button: 0, clientX: 20, clientY: 30 })
+  expect(screen.getByText('photo.jpg · 选区')).toBeVisible()
+  fireEvent.click(screen.getByText('替换图片'))
+  fireEvent.change(screen.getByLabelText('选择工程图片'), { target: { value: 'cutout.png' } })
+  fireEvent.click(await screen.findByText('只改此处'))
+  await screen.findByText('1 项编辑尚未保存')
+  expect(screen.getByTitle('cutout.png')).toBeVisible()
+  expect(screen.getByText('320 × 160')).toBeVisible()
+  fireEvent.click(screen.getByLabelText('撤销'))
+  await screen.findByText('160 × 160')
+  fireEvent.click(screen.getByLabelText('重做'))
+  await screen.findByText('1 项编辑尚未保存')
+  expect(confirm).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('返回画布'))
+  await waitFor(() => expect(onChange).toHaveBeenCalledOnce())
+  expect(onChange.mock.calls[0]).toMatchObject([{ kind: 'replace', filename: 'cutout.png', mimeType: 'image/png' }, 'first', false])
+  expect(await sharp(onChange.mock.calls[0][0].bytes).metadata()).toMatchObject({ width: 320, height: 160 })
 })
 
 it('projects AI masks into the GLX original, asking about a shared background only upon application', async () => {

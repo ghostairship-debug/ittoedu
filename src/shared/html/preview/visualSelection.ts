@@ -1,5 +1,6 @@
 import { liveTarget, type LiveTarget } from '../liveTarget'
-import { interactionFrame } from './interactionFrame'
+import { cleanPictureFilter } from '../pictureLayers'
+import { interactionFrame, pictureControls } from './interactionFrame'
 import { describeObject, type VisibleObject } from './objectSelection'
 import { readSvgPaint } from './svgPaint'
 import type { HtmlSelectedObject, VisualFrame, VisualStyleEdit } from './contracts'
@@ -21,12 +22,28 @@ function transform(css: CSSStyleDeclaration) {
   return { matrix, rotation, sx, sy }
 }
 
+/** The unscaled reference box used by CSS percentage translation. */
+function referenceSize(css: CSSStyleDeclaration): [number, number] {
+  const content = css.transformBox === 'content-box' || css.transformBox === 'fill-box'
+  const extra = Number(!content) - Number(css.boxSizing === 'border-box')
+  const amount = (key: string) => parseFloat(css.getPropertyValue(key)) || 0
+  const edge = (side: string) => amount('padding-' + side) + amount('border-' + side + '-width')
+  return [amount('width') + extra * (edge('left') + edge('right')),
+    amount('height') + extra * (edge('top') + edge('bottom'))]
+}
+
 /** Pointer vectors live in viewport space. Each frame has its own parent
  * axes and may be drawn off-centre relative to its transform origin. */
-export function measureFrame(element: Element, live = liveTarget(element)): VisualFrame | undefined {
+export function measureFrame(element: Element, live = liveTarget(element), hotspot = false): VisualFrame | undefined {
   if (!live?.movable || !live.rotatable) return
+  const svg = hotspot && element instanceof SVGGraphicsElement && element.ownerSVGElement ? element : undefined
   let ancestors = new DOMMatrix()
-  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+  if (svg && svg.parentElement instanceof SVGGraphicsElement) {
+    // Includes viewBox mapping and nested group transforms.
+    const matrix = svg.parentElement.getScreenCTM()
+    if (!matrix) return
+    ancestors = DOMMatrix.fromMatrix(matrix)
+  } else for (let parent = element.parentElement; parent; parent = parent.parentElement) {
     const css = getComputedStyle(parent)
     ancestors = transform(css).matrix.scale(parseFloat(css.zoom) || 1).multiply(ancestors)
   }
@@ -36,10 +53,35 @@ export function measureFrame(element: Element, live = liveTarget(element)): Visu
   const css = getComputedStyle(element), { matrix, rotation, sx, sy } = transform(css)
   if (!matrix.is2D) return
   const [ox = 0, oy = 0] = css.transformOrigin.split(' ').map(parseFloat)
-  const width = (element as HTMLElement).offsetWidth || parseFloat(css.width) || ox * 2
-  const height = (element as HTMLElement).offsetHeight || parseFloat(css.height) || oy * 2
-  const { x, y } = matrix.transformPoint({ x: width / 2 - ox, y: height / 2 - oy })
-  return { target: address(live), inverse: [a,b,c,d], offset: [x,y], scale: [sx,sy], rotation }
+  const bounds = svg?.getBBox()
+  const local = css.transformBox === 'fill-box' || css.transformBox === 'content-box'
+  const reference = hotspot && !svg ? referenceSize(css) : undefined
+  const width = bounds?.width || reference?.[0] || (element as HTMLElement).offsetWidth || parseFloat(css.width) || ox * 2
+  const height = bounds?.height || reference?.[1] || (element as HTMLElement).offsetHeight || parseFloat(css.height) || oy * 2
+  const { x, y } = matrix.transformPoint({ x: width / 2 - ox + (bounds && !local ? bounds.x : 0),
+    y: height / 2 - oy + (bounds && !local ? bounds.y : 0) })
+  // SVG graphics transform directly without changing their display mode.
+  const target = { ...address(live), display: svg ? undefined : live.display }
+  return { target, inverse: [a,b,c,d], offset: [x,y], scale: [sx,sy], rotation,
+    ...(reference && reference[0] > 0 && reference[1] > 0 && { reference }) }
+}
+
+/** The model receives short IDs and image-relative rectangles. Keep the
+ * live addresses on the editor side, bound to this exact observation. */
+export function pictureHotspots(image: Element, originalClasses?: WeakMap<Node, string>, listening?: (node: Element) => boolean) {
+  const picture = image.getBoundingClientRect()
+  const regions = pictureControls(image, listening).flatMap((control, i) => {
+    const live = liveTarget(control, undefined, undefined, originalClasses)
+    const frame = live && measureFrame(control, live, true)
+    if (!frame) return []
+    const rect = control.getBoundingClientRect()
+    const label = (control.getAttribute('aria-label') || control.getAttribute('title') ||
+      control.textContent?.trim() || '热区 ' + (i + 1)).replace(/\s+/g, ' ').slice(0, 160)
+    return [{ id: 'h' + (i + 1), label, frame,
+      x: (rect.left - picture.left) / picture.width, y: (rect.top - picture.top) / picture.height,
+      width: rect.width / picture.width, height: rect.height / picture.height }]
+  })
+  return regions.length ? regions : undefined
 }
 
 function textParts(element: Element) {
@@ -56,24 +98,26 @@ function textParts(element: Element) {
   return parts
 }
 
-export function describeSelection(objects: VisibleObject[], handle: (node: VisibleObject['node']) => string, doc: Document) {
+export function describeSelection(objects: VisibleObject[], handle: (node: VisibleObject['node']) => string, doc: Document,
+  listening?: (node: Element) => boolean) {
   const frames = new Map<Element,string>()
   const items = objects.map(item => {
     const value: HtmlSelectedObject = describeObject(item, handle(item.node))
     const element = item.owner.nodeType === 1 ? item.owner as Element : item.owner.parentElement!
     if (element.ownerDocument !== doc) return { value, box: element }
     const text = item.node.nodeType === 3
-    const box = text ? element : interactionFrame(element)
+    const box = text ? element : interactionFrame(element, listening)
     const target = liveTarget(element)
     value.kind = text ? 'text' : element.localName === 'svg' ? 'svg'
-      : element.matches('img,canvas') || getComputedStyle(element).backgroundImage.includes('url(') ? 'image' : 'other'
+      : element.matches('img,canvas,video') || getComputedStyle(element).backgroundImage.includes('url(') ? 'image' : 'other'
     value.frame = measureFrame(box, box === element ? target : undefined)
     if (target) value.target = address(target)
     const parts = text && item.owner.nodeType === 1 ? textParts(element) : []
     if (parts.length) value.runs = parts.map(p => p.suffix).filter(Boolean)
     const styles = (parts.length ? parts : [{ node: element }]).map(p => getComputedStyle(p.node))
     value.style = Object.fromEntries(['opacity', ...(text ? textKeys : imageKeys)].map(key => {
-      const values = new Set(key === 'opacity' ? [getComputedStyle(element).opacity] : styles.map(style => style.getPropertyValue(key)))
+      const values = new Set(key === 'opacity' ? [getComputedStyle(element).opacity] : styles.map(style =>
+        key === 'filter' ? cleanPictureFilter(style.filter) : style.getPropertyValue(key)))
       return [key, values.size === 1 ? [...values][0]! : '']
     }))
     if (value.kind === 'svg') {

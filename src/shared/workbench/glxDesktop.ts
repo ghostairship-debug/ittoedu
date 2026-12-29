@@ -79,6 +79,8 @@ export type GlxSourceChange = { path: string; before?: string; after: string
   copy?: { pageId: string; blockId?: string } }
 export type GlxAction =
   | { type: 'preview'; pageId: string; path?: string; blockId?: string; editing?: boolean }
+  | { type: 'media-source'; path: string }
+  | { type: 'media-chunk'; path: string; index: number }
   | { type: 'office'; action: 'office.inspect' | 'office.edit'; input: unknown }
   | { type: 'project'; operations: ProjectEditInput['operations']; headOnly?: boolean }
   | { type: 'source'; path: string; source: string; range?: { from: number; to: number }; edit?: GlxSourceEdit; headOnly?: boolean }
@@ -114,6 +116,8 @@ export type GlxDesktopResponse<T extends GlxDesktopRequest> =
   T extends { type: 'pick-original' } ? string | null :
   T extends { type: 'open' } ? DocumentSnapshot | 'locked' :
   T extends { type: 'preview' } ? string :
+  T extends { type: 'media-source' } ? { url: string; mimeType: string; size: number; chunkSize: number } :
+  T extends { type: 'media-chunk' } ? Uint8Array :
   T extends { type: 'transfer-source' } ? GlxTransferSnapshot :
   T extends { type: 'protection' } ? boolean :
   T extends { type: 'office' } ? GlxOfficeData :

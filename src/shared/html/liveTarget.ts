@@ -38,7 +38,8 @@ export { liveReactRecord }
 /** Shared by both frame bridges. Run on a hit, never
  * once per element in the paint/discovery pass. Prefer a stable record key
  * over the selected class or the item's current position in a list. */
-export function liveTarget(el: Element, node?: Node | null, readRecord = typeof liveReactRecord === 'function' ? liveReactRecord : undefined): LiveTarget | undefined {
+export function liveTarget(el: Element, node?: Node | null, readRecord = typeof liveReactRecord === 'function' ? liveReactRecord : undefined,
+  originalClasses?: WeakMap<Node, string>): LiveTarget | undefined {
   const doc = el.ownerDocument, view = doc.defaultView
   if (!view || !el.isConnected || el.getRootNode() !== doc || /^(body|html|head|script|style)$/.test(el.localName)) return
   const token = /^(?!-(?:\d|$))[\p{L}_-][\p{L}\p{N}_-]*$/u
@@ -130,7 +131,10 @@ export function liveTarget(el: Element, node?: Node | null, readRecord = typeof 
   for (let item: Element | null = el; item && item !== doc.documentElement; item = item.parentElement) {
     const tag = item.localName
     if (!token.test(tag)) return
-    const classes = Array.from(item.classList).filter(name => token.test(name) &&
+    // Feedback classes added by an answer must not become prerequisites
+    // for restoring a hotspot's position when the activity is reopened.
+    const initial = originalClasses?.get(item)?.split(/\s+/)
+    const classes = Array.from(item.classList).filter(name => (!initial || initial.includes(name)) && token.test(name) &&
       !/^(?:(?:is|has|cw|glx)-|(?:active|selected|current|disabled|hidden|on|off|open|show|visible|hover|focus|playing|correct|wrong)$)/i.test(name))
     const attributes = Array.from(item.attributes).filter(a =>
       /^data-(?:(?:[a-z]+-)*(?:id|key|index|uid|uuid|value|code|slug|name)|v|do|page|action|row|item|choice|option|col|column)$/.test(a.name) &&

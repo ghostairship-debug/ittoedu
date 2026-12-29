@@ -14,6 +14,7 @@ import { loadDesign } from './designStorage'
 import { designPng } from './designRender'
 import { readStoryDraft, saveStoryDraft, type StoryDraft } from './storyboardStorage'
 import { inspectShot, playStory, preparePreview, webmSupported } from './storyboardMedia'
+import { storyboardEvidence } from './storyboardEvidence'
 import { StudioObjectAi, studioSelectionSnapshot } from './StudioObjectAi'
 import { applyStoryboard, applyTimeline, boardFacts, boardRequest, resolveClip, resolveTimeline, singleShot, storyboardProposal, timelineHint, timelineItem, timelineSummary } from './storyboardAi'
 import './studio.css'
@@ -73,7 +74,10 @@ function ShotPanel({ shot, index, count, splitAt, crowded, onPatch, onMove, onSp
       <Seconds label={isVideo ? '出点（秒）' : '停留时长（秒）'} min={shot.start + minSeconds * rate} max={shot.duration ?? 3600}
         value={shot.end} onChange={end => onPatch({ end })}/>
     </div>
-    {isVideo && <Seconds label="播放倍速" min={minRate} max={Math.min(maxRate, (shot.end - shot.start) / minSeconds)} value={rate} onChange={rate => onPatch({ rate })}/>}
+    {isVideo && <div className="story-fields">
+      <Seconds label="播放倍速" min={minRate} max={Math.min(maxRate, (shot.end - shot.start) / minSeconds)} value={rate} onChange={rate => onPatch({ rate })}/>
+      <Seconds label="音量（%）" min={0} max={100} value={round((shot.volume ?? 1) * 100)} onChange={value => onPatch({ volume: value / 100 })}/>
+    </div>}
     {isVideo && <div className="studio-row">
       <label><input type="checkbox" checked={shot.muted} onChange={e => onPatch({ muted: e.target.checked })}/> 静音</label>
       <button type="button" disabled={shot.start === 0 && shot.end === shot.duration}
@@ -134,6 +138,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
   // The playhead selects one shot by default. An explicit set keeps the first
   // selected ID as the anchor for extending the range in either direction.
   const [selection, setSelection] = useState<string[]>([])
+  const [audioShot, setAudioShot] = useState<StoryShot>()
   const [crowded, setCrowded] = useState(false)
   const [localPanel, setLocalPanel] = useState(true)
   const panel = inspectorHost ? surface?.inspectorVisible : localPanel
@@ -444,7 +449,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
       if (multi) return { ...timelineItem(item, index), label: `镜头 ${number} · ${item.name}`, context }
       const values = { caption: item.caption, fit: item.fit, end: item.end }
       return { id: item.id, label: (item.duration !== null ? '视频镜头 ' : '静帧镜头 ') + number, context,
-        values: item.duration !== null ? { ...values, start: item.start, rate: item.rate ?? 1, muted: item.muted } : values }
+        values: item.duration !== null ? { ...values, start: item.start, rate: item.rate ?? 1, volume: item.volume ?? 1, muted: item.muted } : values }
     }),
   }
   const inspector = shot ? <fieldset disabled={busy} hidden={!inspectorHost && !localPanel} className="story-inspector-host">
@@ -602,6 +607,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
         <time>{storyTime(total)}</time>
         <span className="story-full">整条</span>
         {workspaceId && <StudioObjectAi tool="storyboard" {...storyboardProposal(story, 'timeline:' + workspaceId)} label="整条分镜" buttonLabel="AI 编排分镜"
+          evidence={() => storyboardEvidence(project, story.shots, shot, cursor, audioShot === shot)}
           timeline={!embedded && !clipOpen ? boardReference : undefined}
           selectionReference={false} disabled={busy} request={instruction => boardRequest(story, instruction)}
           summary={changes => timelineSummary(story.shots, changes)}
@@ -618,9 +624,10 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
       <div className="story-selection" role="toolbar" aria-label="镜头操作">
         <span title="按 Ctrl 点选多个镜头，按 Shift 连选，按 Esc 回到当前镜头">{multi ? `已选 ${chosen.length} 个镜头` : `镜头 ${position + 1}`}</span>
         {workspaceId && <StudioObjectAi tool="storyboard" {...target} buttonLabel="AI 修改" disabled={busy || clipOpen}
+          evidence={() => storyboardEvidence(project, chosen, shot, cursor, audioShot === shot)}
           hint={multi ? '只编辑所选镜头。item 的编号对应选区内顺序，未选中的位置不变。' + timelineHint
             : 'caption 为字幕，最多 300 字。fit 用 contain 完整显示或 cover 裁切铺满。指定片长可用 intent.seconds，软件根据入点计算出点。' +
-              (shot.duration !== null ? `start 和 end 为原片入点和出点（秒），范围 0 至 ${shot.duration}，rate 为播放倍速（${minRate} 至 ${maxRate}），intent.seconds 为变速后的播放秒数，至少 ${minSeconds} 秒。muted 表示静音。`
+              (shot.duration !== null ? `start 和 end 为原片入点和出点（秒），范围 0 至 ${shot.duration}，rate 为播放倍速（${minRate} 至 ${maxRate}），intent.seconds 为变速后的播放秒数，至少 ${minSeconds} 秒。volume 为音量（0 至 1），muted 表示静音。`
                 : `end 为静帧停留时长（秒），范围 ${minSeconds} 至 3600。`)}
           resolve={(changes, intent) => multi ? resolveTimeline(chosen, changes, intent) : resolveClip(shot, changes, intent)}
           summary={multi ? changes => '选区' + timelineSummary(chosen, changes) : undefined}
@@ -637,6 +644,10 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
             if (reason) throw new Error(reason)
             setSelection(selection)
           }}/>}
+        {workspaceId && shot.duration !== null && <label title="AI 编排和修改会参考选段画面与字幕。勾选后附当前镜头的原声，最多 60 秒。">
+          <input type="checkbox" checked={audioShot === shot} disabled={busy}
+            onChange={event => setAudioShot(event.currentTarget.checked ? shot : undefined)} />AI 附本镜原音
+        </label>}
         {onInsert && <button type="button" aria-label="加入对话" title="加入对话 · 只引用所选镜头的文件名、时间、字幕和画面设置" disabled={busy}
           onClick={() => { try { onInsert(studioSelectionSnapshot(target)) } catch (e) { setError(message(e)) } }}>
           <MessageSquarePlus size={14}/><span>加入对话</span>

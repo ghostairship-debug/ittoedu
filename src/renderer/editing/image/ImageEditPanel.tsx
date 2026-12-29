@@ -78,7 +78,9 @@ function ImageFocus({ image, patch }: { image: ImageView; patch(change: ImagePat
 
 /** Reuses native picture properties. Exact source fields can expose their supported subset. */
 export function ImageEditControls({ image, patch, replace, resultPicker, crop, cropDisabledReason, close, children,
-  canRotate = true, canFit = true, sourceTools, sizeTools, preview }: {
+  canRotate = true, canFit = true, sourceTools, sizeTools, preview, media = 'image', embedded }: {
+  embedded?: boolean
+  media?: 'image' | 'video'
   image?: ImageView; patch?(patch: ImagePatch): void; replace?(): void
   resultPicker?: ReactNode
   crop?(): void; cropDisabledReason?: string | null; close(): void; children?: ReactNode
@@ -88,20 +90,22 @@ export function ImageEditControls({ image, patch, replace, resultPicker, crop, c
   sizeTools?: ReactNode
   preview?(patch: ImagePatch | null): void
 }) {
+  const label = media === 'video' ? '视频' : '图片'
   const slider = (build: (v: number) => ImagePatch) => ({
     preview: preview && ((v: number | null) => preview(v === null ? null : build(v))),
     onCommit: (v: number) => patch!(build(v)),
   })
   const fit = canFit && image && patch && <>
-    <label>显示方式<select aria-label="图片显示方式" value={image.fit} onChange={event => patch({ fit: event.target.value as ImageView['fit'] })}>
+    <label>显示方式<select aria-label={label + '显示方式'} value={image.fit} onChange={event => patch({ fit: event.target.value as ImageView['fit'] })}>
       <option value="contain">完整显示</option><option value="cover">填充</option><option value="stretch">拉伸</option>
     </select></label>
     <ImageFocus image={image} patch={patch} />
   </>
   return <>
-    <div className="image-edit-panel__heading"><strong>编辑图片</strong><button className="image-edit-panel__done" type="button" onClick={close}>完成</button></div>
+    {!embedded && <div className="image-edit-panel__heading"><strong>编辑{label}</strong><button className="image-edit-panel__done" type="button" onClick={close}>完成</button></div>}
+    {media === 'video' && sourceTools}
     <div className="image-edit-panel__buttons">
-      {replace && <button type="button" onClick={replace}>替换图片</button>}
+      {replace && <button type="button" onClick={replace}>替换{label}</button>}
       {crop && <button type="button" disabled={Boolean(cropDisabledReason)} title={cropDisabledReason ?? undefined} onClick={crop}>裁剪</button>}
       {resultPicker}
     </div>
@@ -115,7 +119,7 @@ export function ImageEditControls({ image, patch, replace, resultPicker, crop, c
       <button type="button" aria-label="垂直翻转" title="垂直翻转" aria-pressed={image.flipY} onClick={() => patch({ flipY: !image.flipY })}>
         {sizeTools ? <><FlipVertical2 size={14} />垂直</> : '垂直翻转'}</button>
     </div>}
-    {sourceTools}
+    {media === 'image' && sourceTools}
     {image && patch && <>
       {sizeTools ? <details><summary>尺寸与位置</summary>{sizeTools}{fit}</details> : fit}
       <details><summary>{sizeTools ? '色彩与效果' : '调整'}</summary>

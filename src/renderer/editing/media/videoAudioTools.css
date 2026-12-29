@@ -1,0 +1,69 @@
+.video-audio-tools {
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 8px;
+  background: var(--panel-bg-elevated, #fff);
+  color: var(--text-primary, #203039);
+  font-size: 12px;
+  line-height: 1.4;
+  box-shadow: 0 1px 7px #0b293022;
+}
+.video-audio-tools[open] { width: 292px; box-shadow: 0 4px 18px #0b293036; }
+.video-audio-tools > summary, .video-audio-tools fieldset :is(button, label) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  user-select: none;
+}
+.video-audio-tools > summary { padding: 6px 9px; list-style: none; }
+.video-audio-tools > summary svg:last-child { margin-left: auto; }
+.video-audio-tools[open] > summary svg:last-child { transform: rotate(180deg); }
+.video-audio-tools > fieldset {
+  box-sizing: border-box;
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  min-width: 0;
+  max-height: min(240px, max(92px, 100cqh - 52px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 0;
+}
+.video-audio-tools fieldset > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+.video-audio-tools fieldset label { white-space: nowrap; }
+.video-audio-tools fieldset :is(input, button) {
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  accent-color: var(--accent);
+}
+.video-audio-tools fieldset :is(input[type=number], button) {
+  box-sizing: border-box;
+  padding: 3px 6px;
+  border-radius: var(--radius-sm, 5px);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  min-height: 26px;
+}
+.video-audio-tools fieldset input[type=number] { width: 72px; font-variant-numeric: tabular-nums; }
+.video-audio-tools fieldset button:enabled:hover { background: var(--accent-soft); color: var(--green-deep); }
+.video-audio-tools fieldset button:disabled { cursor: default; opacity: .5; }
+.video-audio-tools .video-audio-file {
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  flex-wrap: nowrap;
+}
+.video-audio-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.video-audio-tools small { font-size: 11px; color: var(--text-secondary); }

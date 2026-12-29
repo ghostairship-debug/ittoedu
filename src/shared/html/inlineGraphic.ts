@@ -13,10 +13,11 @@ export function svgShapeKeys(tag: string): string[] | undefined {
   }
 }
 
-/** Inline drawings share the image frame gestures, but have no file to replace. */
+/** These objects share image frame gestures but cannot accept an image src. */
 export function authorInlineGraphic(field?: Pick<HtmlAuthorField, 'kind' | 'binding'> | null) {
   const tag = field?.kind === 'image' && field.binding?.path.at(-1)?.tag
   if (!tag || tag === 'img') return
+  if (tag === 'video') return '视频'
   if (tag === 'svg' || svgShapeKeys(tag)) return 'SVG'
   return tag === 'canvas' ? 'Canvas' : 'CSS 图形'
 }

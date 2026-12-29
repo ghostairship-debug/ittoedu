@@ -1,4 +1,5 @@
 import { DismissibleError } from '../../ui/DismissibleError'
+import { WordComments } from './WordComments'
 import { OfficeRibbon, RibbonButton, RibbonFileActions, RibbonGroup, RibbonRow } from './OfficeRibbon'
 import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, ChevronDown, ChevronUp, Copy, IndentDecrease, IndentIncrease, Italic, List, ListOrdered, Paintbrush, PanelLeft, Search, Strikethrough, Underline, X } from 'lucide-react'
 import './wordRibbon.css'
@@ -90,6 +91,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
 }, ref) {
   const [toolsOpen, setToolsOpen] = useState(true)
   const [toolTab, setToolTab] = useState('开始')
+  const [commentsOpen, setCommentsOpen] = useState(false)
   const host = useRef<HTMLDivElement>(null), kernel = useRef<ReturnType<typeof createWordEditor> | null>(null)
   const officeHost = useContext(OfficeSelectionHost)
   const viewport = useRef<HTMLDivElement>(null), editVersion = useRef(0)
@@ -546,6 +548,67 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
   const paginated = pageLayout.status === 'paginated' && !!pageLayout.geometry
   const paginationPending = pageLayout.pending || pageLayout.version !== readVersion()
   const currentPage = Math.max(0, Math.min(visiblePage, pageLayout.pages.length - 1))
+  const reportPage = officeHost?.project?.onWordPage
+  useLayoutEffect(() => {
+    if (!reportPage) return
+    const doc = kernel.current?.view.state.doc
+    if (!doc) return reportPage()
+    const all = wordParagraphs(doc)
+    if (!paginated) {
+      // In continuous editing there are no page numbers. Quote only paragraphs
+      // intersecting the visible paper and identify them explicitly as such.
+      const root = viewport.current, paper = host.current
+      if (!root || !paper) return reportPage()
+      const nodes = Array.from(paper.querySelectorAll<HTMLElement>('[data-paragraph-index]'))
+      let previous = '', frame = 0
+      function readVisible() {
+        const bounds = root!.getBoundingClientRect()
+        const visible = new Set(nodes.flatMap(node => {
+          const rect = node.getBoundingClientRect()
+          return rect.height > 0 && rect.width > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom
+            && rect.right > bounds.left && rect.left < bounds.right ? [Number(node.dataset.paragraphIndex)] : []
+        }))
+        const paragraphs = all.filter(p => visible.has(p.index))
+        const first = paragraphs[0], last = paragraphs.at(-1)
+        const key = paragraphs.map(p => p.index).join(',') || 'empty'
+        if (previous === key) return
+        previous = key
+        if (!first || !last) return reportPage!()
+        const contiguous = paragraphs.every((p, i) => p.index === first.index + i)
+        reportPage!({ scope: 'paragraph', focus: { paragraph: first.index },
+          label: '当前可见段落 · 第 ' + (contiguous ? first.index + 1 + (first === last ? '' : '–' + (last.index + 1))
+            : paragraphs.map(p => p.index + 1).join('、')) + ' 段',
+          readEditVersion: () => editVersion.current,
+          editScope: contiguous && paragraphs.every(p => p.node.attrs.editable !== false) ? {
+            format: 'docx', start: { paragraph: first.index, offset: 0 },
+            end: { paragraph: last.index, offset: last.to - last.from }, wholeParagraphs: paragraphs.map(p => p.index),
+          } : undefined })
+      }
+      const update = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(readVisible) }
+      const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(update)
+      resize?.observe(root)
+      readVisible()
+      root.addEventListener('scroll', update, { passive: true })
+      return () => { root.removeEventListener('scroll', update); resize?.disconnect(); cancelAnimationFrame(frame) }
+    }
+    const page = !paginationPending && pageLayout.pages[currentPage]
+    if (!page) return reportPage()
+    // A Word editing page can start and end in the middle of a paragraph.
+    // Use the actual ProseMirror positions, never the printed page number.
+    const paragraphs = wordParagraphs(doc).filter(p => p.to >= page.from && p.from < page.to)
+    const first = paragraphs[0], last = paragraphs.at(-1)
+    if (!first || !last) return reportPage()
+    reportPage({
+      scope: 'page', focus: { page: currentPage, paragraph: first.index },
+      label: `第 ${currentPage + 1} 编辑页 · 第 ${first.index + 1}${last === first ? '' : '–' + (last.index + 1)} 段`,
+      readEditVersion: () => editVersion.current,
+      editScope: paragraphs.every(p => p.node.attrs.editable !== false) ? {
+        format: 'docx', start: { paragraph: first.index, offset: Math.max(0, page.from - first.from) },
+        end: { paragraph: last.index, offset: Math.min(page.to, last.to) - last.from },
+        wholeParagraphs: paragraphs.filter(p => page.from <= p.from && page.to >= p.to).map(p => p.index),
+      } : undefined,
+    })
+  }, [reportPage, currentPage, paginated, paginationPending, pageLayout, fitZoom, zoom, active])
   const pageSampleY = (scroll: HTMLElement) => scroll.getBoundingClientRect().top + Math.min(scroll.clientHeight / 3, 100)
   const pageBounds = (index: number) => paper.current?.querySelector(`[data-word-editing-page="${index + 1}"]`)?.getBoundingClientRect()
   function alignPageAfterJump() {
@@ -622,6 +685,8 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
         target: { format: 'docx', table: tableContext.table, row: tableContext.row, column: tableContext.column },
       } : undefined} target={selection?.editScope && selection.editScope.start.paragraph === selection.editScope.end.paragraph
         ? { paragraph: selection.index, start: selection.editScope.start.offset, text: selection.text } : undefined} />
+        <button type="button" className="office-word-comments-toggle" aria-label="Word 批注" aria-expanded={commentsOpen}
+          onClick={() => { setCommentsOpen(!commentsOpen); setEngaged(false) }}>批注{inspection?.comments?.length ? ' ' + inspection.comments.length : ''}</button>
         <RibbonFileActions name={name} retrySaveAs={retrySaveAs} busy={busy} dirty={!!hasUnsavedChanges} onSave={() => void (onSave ?? commit)()}
         onSaveAs={onSaveAs} autoSave={autoSave} onAutoSaveChange={onAutoSaveChange}
         undoDisabled={busy || (!dirty && !snapshot.history.undoDepth)} redoDisabled={busy || dirty || !snapshot.history.redoDepth}
@@ -729,7 +794,13 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
       </article>
       {showStories && page?.stories?.filter(story => story.kind === 'footer' && story.variant === storyVariant).map(story => <WordPageStoryField key={`${page.index}:${story.kind}:${story.variant}`} section={page.index} story={story} draft={storyDrafts.current.get(storyKey(page.index, story))} busy={busy}
         onChange={value => changeStory(page.index, story, value)} onCommit={() => void commit()} onCancel={() => cancelStory(page.index, story)} onFocus={() => setEngaged(false)} onComposition={storyComposition} />)}
-    </div></div></div>
+    </div></div>
+    {commentsOpen && <WordComments comments={inspection?.comments ?? []} disabled={busy || changedOutside}
+      navigate={navigateHeading} close={() => setCommentsOpen(false)} submit={commit}
+      anchor={selection?.editScope && selection.editScope.start.paragraph === selection.editScope.end.paragraph
+        ? { index: selection.index, ...(selection.text && { from: selection.editScope.start.offset, to: selection.editScope.end.offset }) }
+        : undefined} />}
+    </div>
     <nav className="office-word-page-navigation" aria-label="Word 编辑页导航" aria-busy={!!paginationPending}>
       <FitRow className="office-leaf-toolbar office-word-page-tools">
       <button type="button" className="office-word-outline-toggle" aria-label="文档大纲" title="文档大纲"

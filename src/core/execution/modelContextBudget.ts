@@ -4,9 +4,19 @@ import { modelOutputParameter } from '../../shared/workbench/modelOutputParamete
 
 export const ESTIMATED_IMAGE_TOKENS = 2048
 
+/** Editor clips are PCM WAV. Budget roughly one token per KiB of sound,
+ * never the much larger cost of reading its wire encoding as language. */
+function measuredAudio(part: Record<string, unknown>, validBase64: (data: string) => boolean) {
+  if (part.type !== 'input_audio') return
+  const audio = part.input_audio as { format?: string; data?: string } | undefined
+  if (audio?.format !== 'wav' || typeof audio.data !== 'string' || !validBase64(audio.data)) return
+  return { tokens: Math.ceil(audio.data.length * .75 / 1024),
+    part: { ...part, input_audio: { ...audio, data: '[host-audio]' } } }
+}
+
 /** Host-side estimate, not an exact tokenizer or a claim about an unknown provider. */
 export function estimateSerializedTokens(serialized: string): number {
-  let images = 0
+  let images = 0, audioTokens = 0
   // Anthropic serializes image pixels as a typed source object instead of a
   // data URL. Count those images with the same estimate; ordinary data fields
   // and signed reasoning blocks remain text and are never reinterpreted.
@@ -14,6 +24,8 @@ export function estimateSerializedTokens(serialized: string): number {
   try {
     typedImages = JSON.stringify(JSON.parse(serialized), (_key, value: unknown) => {
       if (value && typeof value === 'object' && !Array.isArray(value)) {
+        const audio = measuredAudio(value as Record<string, unknown>, data => /^[A-Za-z0-9+/=]+$/.test(data))
+        if (audio) { audioTokens += audio.tokens; return audio.part }
         const block = value as { type?: string; source?: { type?: string; media_type?: string; data?: string } }
         if (block.type === 'image' && block.source?.type === 'base64' && /^image\/(png|jpeg|webp|gif)$/.test(block.source.media_type ?? '')
           && typeof block.source.data === 'string' && /^[A-Za-z0-9+/=]+$/.test(block.source.data)) {
@@ -27,7 +39,7 @@ export function estimateSerializedTokens(serialized: string): number {
   const text = typedImages.replace(/data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+/g, () => { images++; return '[host-image]' })
   let nonAscii = 0
   for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) > 127) nonAscii++
-  return Math.ceil((text.length - nonAscii) / 3 + nonAscii * 1.5) + images * ESTIMATED_IMAGE_TOKENS
+  return Math.ceil((text.length - nonAscii) / 3 + nonAscii * 1.5) + images * ESTIMATED_IMAGE_TOKENS + audioTokens
 }
 
 interface JsonTokenMeasure { ascii: number; nonAscii: number; images: number }
@@ -53,6 +65,7 @@ export class PreparedPayloadTokenEstimator {
 
   estimate(value: unknown): number {
     const total: JsonTokenMeasure = { ascii: 0, nonAscii: 0, images: 0 }
+    let audioTokens = 0
     const text = (value: string) => {
       let measured = this.scalars.get(value)
       if (!measured) {
@@ -84,7 +97,9 @@ export class PreparedPayloadTokenEstimator {
       }
       // This entry accepts adapter-built JSON values, not arbitrary serializers
       // or objects with toJSON/getters. Those keep estimateSerializedTokens.
-      const object = item as Record<string, unknown>
+      const audio = measuredAudio(item as Record<string, unknown>, validBase64)
+      if (audio) audioTokens += audio.tokens
+      const object = (audio?.part ?? item) as Record<string, unknown>
       const source = object.source as { type?: unknown; media_type?: unknown; data?: unknown } | undefined
       const typedImage = object.type === 'image' && source?.type === 'base64' && typeof source.media_type === 'string'
         && /^image\/(png|jpeg|webp|gif)$/.test(source.media_type) && typeof source.data === 'string' && validBase64(source.data)
@@ -100,7 +115,7 @@ export class PreparedPayloadTokenEstimator {
       }
     }
     visit(value)
-    return Math.ceil(total.ascii / 3 + total.nonAscii * 1.5) + total.images * ESTIMATED_IMAGE_TOKENS
+    return Math.ceil(total.ascii / 3 + total.nonAscii * 1.5) + total.images * ESTIMATED_IMAGE_TOKENS + audioTokens
   }
 }
 

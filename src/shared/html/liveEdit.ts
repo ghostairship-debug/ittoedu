@@ -12,6 +12,7 @@ import { readerWorkbookField } from './readerWorkbook'
 import { liveReactRecord, liveTargetSchema, type LiveTarget } from './liveTarget'
 import { reader, readerStart, textStart } from './liveTextReader'
 import { scopeLiveStyles, scopeReaderStart, scopeReaderEnd } from './liveStyleScope'
+import { keepPictureFilter, repositionPictureLayers } from './pictureLayers'
 
 export { hasHtmlTextOverrides, isHtmlTextReader } from './liveTextReader'
 
@@ -305,9 +306,11 @@ function setStyle(rules: ReturnType<typeof liveStyles>, target: StyleAddress & P
   for (const [name, raw] of Object.entries(patch)) {
     const value = raw?.trim().replace(/\s*!important$/, '')
     if (!/^(?:[a-z][a-z-]*|-webkit-text-fill-color)$/.test(name) || value && /[;{}<>\r\n]|\/\*|url\s*\(/i.test(value)) throw new Error('无法单独写入该样式。')
-    if (!value) delete properties[name]
-    else properties[name] = value
+    const saved = name === 'filter' && properties.filter ? keepPictureFilter(properties.filter, value) : value
+    if (!saved) delete properties[name]
+    else properties[name] = saved
   }
+  repositionPictureLayers(properties, patch)
   if (!properties.translate) delete properties['--gl-origin-translate']
   if (properties['--gl-auto-box'] && !['translate', 'width', 'height', 'rotate', 'scale'].some(key => properties[key])) {
     delete properties['--gl-auto-box']

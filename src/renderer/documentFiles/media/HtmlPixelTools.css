@@ -1,0 +1,24 @@
+.html-pixel-tools > .studio-tool-toggle:has(+ :popover-open) {
+  color: var(--green-deep);
+  background: var(--accent-soft);
+}
+.studio-tool-popover.html-pixel-tool {
+  --menu-width: 262px;
+  padding: 12px;
+  position-try-fallbacks: flip-block;
+}
+.studio-tool-popover.html-pixel-tool:popover-open { gap: 8px; }
+.html-pixel-tool > label { display: flex; min-height: 25px; }
+.html-pixel-tool > span { color: var(--text-secondary); font-size: 12px; }
+.html-pixel-tool > span[role=alert] { color: var(--danger); }
+.html-pixel-tool output { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
+.html-pixel-tool input[type=range] { flex: 1; min-width: 0; }
+.html-pixel-tool label > :is(select, input[type=color], input[type=number]) { margin-left: auto; }
+.html-pixel-tool input:is([type=number], [type=color]) {
+  width: 96px; height: 28px; padding: 2px 5px;
+  color: var(--text-primary); background: var(--surface-muted);
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+}
+.html-pixel-tool input[type=color] { padding: 0; cursor: pointer; }
+.html-pixel-tool > button:last-child { background: var(--accent); color: var(--on-accent); }
+.html-pixel-tool > button:last-child:hover:not(:disabled) { background: var(--accent-hover); color: var(--on-accent); }

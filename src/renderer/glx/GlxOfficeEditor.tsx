@@ -2,7 +2,7 @@ import { DismissibleError } from '../ui/DismissibleError'
 import { forwardRef, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { workbookSheetHtml, workbookViewHtml } from '../../core/office/linkage/workbook'
 import { independentTablePlacement } from './glxTablePlacement'
-import type { ProjectData } from '../../core/v2/guolingProject'
+import { blockOnPage, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import type { OfficeDocumentSnapshot } from '../../shared/workbench/officeDocument'
 import type { OfficeContentInspection, OfficeEditContent, PptxObjectInspection } from '../../shared/workbench/officeFiles'
@@ -17,11 +17,13 @@ import type { OfficeLeafEditorProps } from '../documentFiles/office/officeLeafEd
 import type { GlxBindingSeed } from './GlxBindingsDialog'
 import { pagePoint, shapeAt, type OfficePoint as Hit } from './glxOfficeReading'
 import { canExpandPresentation, officePlacement, officeSlidePages, selectedSlides, type OfficeAction, type OfficePlacement, type OfficeRange } from './glxOfficePlacement'
-import { GlxAiDocument, useGlxAiFocus } from './useGlxAiFocus'
+import { GlxAiDocument, useGlxAiFocus, type GlxAiFocus } from './useGlxAiFocus'
 import { GlxDataFigureDialog } from './GlxDataFigureDialog'
 import { figureDefaults, figurePlacement, workbookGrid } from './glxDataFigure'
 import { GlxWorkbookUsage, useGlxSharedEdit } from './GlxSharedEdit'
-import { OfficeSelectionHost } from '../documentFiles/office/OfficeSelectionTools'
+import { OfficeSelectionHost, type OfficeSelection, type OfficeSelectionHostValue } from '../documentFiles/office/OfficeSelectionTools'
+import { useGlxOfficeConversation, type GlxOfficeScope } from '../documentFiles/office/glxOfficeConversation'
+import { GlxOfficeChanges } from '../documentFiles/office/GlxOfficeChanges'
 import { workbenchSelection } from '../workbench/SelectionContextController'
 import './glxOfficeEditor.css'
 
@@ -280,11 +282,16 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
   const latest = useRef(props); latest.current = props
   const editor = useRef<OfficeEditorHandle>(null)
   const [file, setFile] = useState<Opened>()
+  const [initial, setInitial] = useState<OfficeContentInspection>()
+  const [comparing, setComparing] = useState(false)
   const [dirty, setDirty] = useState(false), [writing, setWriting] = useState(false)
   const [error, setError] = useState(''), [discard, setDiscard] = useState(false)
   const [picked, setHit] = useState<Hit>()
   const [quick, setQuick] = useState(false)
   const [selected, setSelected] = useState<Focus>()
+  const [aiScope, setAiScope] = useState<GlxOfficeScope>('selection')
+  const [wordPage, setWordPage] = useState<OfficeSelection>()
+  const selectionRef = useRef<OfficeSelection | null>(null)
   const [placing, setPlacing] = useState(false), [placeError, setPlaceError] = useState('')
   const [pages, setPages] = useState('')
   const [showSlides, setShowSlides] = useState(false)
@@ -315,16 +322,60 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
   const shared = useGlxSharedEdit(path, usage, props.placement?.id)
   const location = { sourcePath: path, pageId: props.pageId, blockId: props.placement?.id }
   const selectedCells = selected?.ranges?.join('、') || selected?.cell
-  useGlxAiFocus(props.active === false || !current ? undefined :
-    !changed && selected?.sheet && selectedCells ? { ...location, kind: 'cell', sheet: selected.sheet, range: selectedCells }
-    : { ...location, kind: 'office', range: !changed && selected ? [address, selected.part].filter(Boolean).join(' · ') : undefined })
+  const relatedPages = useMemo(() => {
+    if (!props.project || aiScope !== 'lesson') return []
+    const linked = new Set([path])
+    for (const { from, to } of props.project.bindings.links) {
+      if (from.path === path) linked.add(to.path)
+      if (to.path === path) linked.add(from.path)
+    }
+    const blocks = props.project.canvas.blocks.filter(block => linked.has(block.path))
+    return props.project.deck.pages.flatMap((page, index) => linked.has(page.path) || blocks.some(block => blockOnPage(block, page.id))
+      ? [`第 ${index + 1} 页（${page.title}）`] : [])
+  }, [aiScope, path, props.project])
+  const selectedSlide = deck?.slides.find(item => item.part === selected?.part) ?? slide
+  const officePage: OfficeSelection | undefined = selected?.sheet
+    ? { scope: 'sheet', focus: { sheet: selected.sheet, part: selected.part }, label: '当前工作表 · ' + selected.sheet }
+    : selectedSlide ? { scope: 'page', focus: { page: selectedSlide.index, part: selectedSlide.part },
+      label: `第 ${(selectedSlide.sourceIndex ?? selectedSlide.index) + 1} 页 · ${selectedSlide.part}` } : wordPage
+  const contextLabel = aiScope === 'file' ? '整个文档'
+    : aiScope === 'lesson' ? ['原件与课件联动', ...relatedPages].join(' · ')
+    : aiScope === 'page' ? officePage?.label ?? '当前页准备中'
+    : [aiScope === 'only' ? '仅修改选区' : '', address, selected?.part].filter(Boolean).join(' · ')
+  const aiFocus: GlxAiFocus | undefined = props.active === false || !current ? undefined :
+    !changed && aiScope === 'selection' && selected?.sheet && selectedCells
+      ? { ...location, kind: 'cell', sheet: selected.sheet, range: selectedCells }
+      : { ...location, kind: 'office', range: changed ? undefined : contextLabel }
+  useGlxAiFocus(aiFocus)
+  const officeHost: OfficeSelectionHostValue | null = documentId && current ? {
+    path, inputPending: dirty, closing: props.active === false, prepare: flush,
+    project: { binding: current.binding, usage, blockId: props.placement?.id, choose: shared.choose,
+      selectionRef, onWordPage: aiScope === 'page' ? setWordPage : undefined,
+      prepare: async () => {
+        const snapshot = await workbenchSelection.prepare(documentId)
+        const source = latestSource(current)
+        if (snapshot.revision !== source.revision || source.binding.path !== path)
+          throw new Error('工程或原件已更新，请重新选中当前内容。')
+        return { documentId, epoch: snapshot.epoch, revision: snapshot.revision, binding: source.binding }
+      },
+    },
+  } : null
+  useGlxOfficeConversation(documentId, officeHost, props.project, aiFocus, aiScope, officePage,
+    quickText && selected?.shapeIds?.length && selectedSlide ? {
+      scope: 'object', focus: { page: selectedSlide.index, part: selectedSlide.part, shapeIds: selected.shapeIds },
+      label: address,
+    } : undefined)
   useEffect(() => {
     if (dirty || writing || current && !changed) return
     let active = true
     setError('')
     const { inspect, bytes } = latest.current
     void inspect({ path }).then(data => {
-      if (active) setFile(open(data, path, bytes))
+      if (active) {
+        const loaded = open(data, path, bytes)
+        setInitial(before => before ?? loaded.inspection)
+        setFile(loaded)
+      }
     }).catch(reason => { if (active) setError(message(reason)) })
     return () => { active = false }
   }, [path, revision, current, changed, dirty, writing, retry])
@@ -506,7 +557,20 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
     }}>
     <div className="glx-office-actions">
       <strong title={path}>{name}</strong>
+      {officeHost && <label className="glx-office-ai-scope" title={contextLabel}>
+        AI 范围
+        <select aria-label="AI 引用范围" value={aiScope} onChange={event => setAiScope(event.currentTarget.value as GlxOfficeScope)}>
+          <option value="selection">跟随选区</option>
+          <option value="only">仅修改选区</option>
+          <option value="page">{current?.inspection.format === 'xlsx' ? '当前工作表' : '当前页'}</option>
+          <option value="file">整个文档</option>
+          <option value="lesson">原件与课件联动</option>
+        </select>
+      </label>}
       <span role="status">{writing ? '正在更新工程…' : dirty ? '有未应用的输入' : '修改写入当前工程，保存工程后落盘'}</span>
+      {current && initial && <button type="button" aria-expanded={comparing} onClick={() => setComparing(!comparing)}>
+        {comparing ? '收起对照' : '查看修改'}
+      </button>}
       {deck && !!current?.bytes.length && <button type="button" disabled={writing} onClick={() => void switchMode()}>
         {quickText ? '完整编辑' : '快速改字'}
       </button>}
@@ -518,6 +582,10 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
       <button type="button" disabled={!dirty || writing} onClick={() => void flush()}>应用到工程</button>
       <button type="button" disabled={writing || placing} title="返回原画面" onClick={async () => { if (await flush()) onClose() }}>完成</button>
     </div>
+    {comparing && initial && current && <section className="glx-office-changes" aria-label="原件修改对照">
+      {dirty && <p>对照中不含尚未应用的输入。</p>}
+      <GlxOfficeChanges path={path} initial={initial} current={current.inspection} />
+    </section>}
     {props.project && /\.xlsx$/i.test(path) && <GlxWorkbookUsage project={props.project} path={path}
       sheets={current?.inspection.format === 'xlsx' ? current.inspection.sheets : undefined}
       sheet={selected?.sheet} cell={selected?.cell} />}
@@ -600,19 +668,7 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
     {current?.notices?.map((notice, i) => <p role="status" key={i}>{notice}</p>)}
     {shared.prompt}
     <div className="glx-office-body" key={path}>
-      <OfficeSelectionHost.Provider value={documentId && current ? {
-        path, inputPending: dirty, closing: props.active === false,
-        prepare: flush,
-        project: { binding: current.binding, usage, blockId: props.placement?.id, choose: shared.choose,
-          prepare: async () => {
-            const snapshot = await workbenchSelection.prepare(documentId)
-            const source = latestSource(current)
-            if (snapshot.revision !== source.revision || source.binding.path !== path)
-              throw new Error('工程或原件已更新，请重新选中当前内容。')
-            return { documentId, epoch: snapshot.epoch, revision: snapshot.revision, binding: source.binding }
-          },
-        },
-      } : null}>
+      <OfficeSelectionHost.Provider value={officeHost}>
         {current ? renderFile(current) : !error && <p role="status">正在读取工程原件…</p>}
       </OfficeSelectionHost.Provider>
     </div>

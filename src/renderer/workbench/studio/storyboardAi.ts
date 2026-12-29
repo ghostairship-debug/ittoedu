@@ -51,7 +51,7 @@ const timelineIntent = z.object({
   weights: z.array(z.number().positive()).optional(),
 }).strict()
 
-export const timelineHint = '只有镜头名称和文字数据，无画面。caption 最多 300 字，fit 用 contain 或 cover，视频可改 muted、原片入点 start。'
+export const timelineHint = 'caption 最多 300 字，fit 用 contain 或 cover，视频可改音量 volume（0 至 1）、静音 muted、原片入点 start。'
   + `rate 为播放倍速（${minRate} 至 ${maxRate}），单改倍速保留原片区间。seconds 是变速后时长，原片出点为 start + seconds × rate。`
   + '用 intent.order 提供全部原编号的新顺序，勿修改 position。intent.totalSeconds 设总秒数或 "keep" 保持原总时长。'
   + '软件按当前镜头时长比例分配，也可用 intent.weights 指定按原编号排列的相对节奏权重（默认保留总时长）。'
@@ -61,7 +61,7 @@ export function timelineItem(shot: StoryShot, index: number) {
   const { id, start, duration: sourceSeconds, caption, fit, muted } = shot
   const values = { position: index + 1, seconds: length(shot) / 1000, caption, fit }
   return { id, label: `镜头 ${index + 1} · ${shot.name}`, sourceSeconds,
-    values: sourceSeconds === null ? values : { ...values, start, rate: shot.rate ?? 1, muted } }
+    values: sourceSeconds === null ? values : { ...values, start, rate: shot.rate ?? 1, volume: shot.volume ?? 1, muted } }
 }
 
 type Interval = { weight: number; max: number; time: number }
@@ -148,6 +148,7 @@ export function applyTimeline(shots: StoryShot[], changes: StudioChange[]) {
       ? updated.start === shot.start ? shot.end : Number((updated.start + (shot.end - shot.start)).toFixed(9))
       : outPoint(updated, locked ? shotSeconds(shot) * 1000 : ms(Number(patch.seconds)))
     const result = shotSchema.safeParse({ ...updated, end, caption: patch.caption ?? shot.caption,
+      ...(patch.volume !== undefined && { volume: patch.volume }),
       fit: patch.fit ?? shot.fit, muted: patch.muted ?? shot.muted })
     if (!result.success || end > (updated.duration ?? 3600)) throw new Error(`镜头 ${i + 1} 的时间区间、字幕或适配方式无效。`)
     next[index] = result.data
@@ -231,8 +232,8 @@ export function boardFacts(story: Story, discussion = false) {
   const sources = boardSources(story.shots)
   const keys = sources.map(s => s.asset)
   const rows = story.shots.map((s, i) => [i + 1, keys.indexOf(s.asset) + 1, s.start, s.end, s.rate ?? 1,
-    length(s) / 1000, s.fit, s.muted, s.caption, ...(discussion && s.cues?.length ? [s.cues] : [])])
-  return '只提供数据。素材从1起，含名称和原长(null为静帧)。镜号、素材号、入点、出点、倍速、成片秒数、适配、静音、字幕'
+    length(s) / 1000, s.fit, s.muted, s.caption, s.duration === null ? null : s.volume ?? 1, ...(discussion && s.cues?.length ? [s.cues] : [])])
+  return '素材从1起，含名称和原长(null为静帧)。镜号、素材号、入点、出点、倍速、成片秒数、适配、静音、字幕、音量'
     + (discussion && story.shots.some(s => s.cues?.length) ? '、可选分时字幕（原片或静帧秒）' : '') + '\n'
     + JSON.stringify({ title: discussion ? story.title : undefined, ratio: story.ratio, sources: sources.map(s => [s.name, s.duration]), rows })
 }

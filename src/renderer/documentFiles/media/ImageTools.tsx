@@ -5,14 +5,14 @@ import { FitRow } from '../../ui/FitRow'
 import { maxEditedImagePixels, maxPlacedImageBytes, type MediaFileOperation, type MediaPoint, type MediaRectangle } from '../../../shared/workbench/mediaFiles'
 import './imageTools.css'
 
-export type GestureMode = 'select' | 'crop' | 'rectangle' | 'ink' | 'highlight' | 'mosaic' | 'place' | 'caption' | 'adjust' | 'expand' | 'brighten' | 'recolor' | 'resample'
+export type GestureMode = 'select' | 'ai' | 'crop' | 'rectangle' | 'ink' | 'highlight' | 'mosaic' | 'place' | 'caption' | 'adjust' | 'expand' | 'brighten' | 'recolor' | 'resample'
 type Size = { width: number; height: number }
 type ImagePayload = { bytes: Uint8Array<ArrayBuffer>; url: string }
 type Fit = Extract<MediaFileOperation, { type: 'image.place' }>['fit']
 const tools = [['recolor', '换色'], ['resample', '重采样'], ['brighten', '局部调亮'], ['adjust', '调色'], ['mosaic', '马赛克'], ['expand', '扩边'], ['place', '叠加图片'], ['caption', '文字']] as const
 
 // Rasterize with local fonts once. Preview, undo, Save As and cold reopen use the same pixels.
-function renderCaption(text: string, color: string, bold: boolean): ImagePayload | undefined {
+export function renderCaption(text: string, color: string, bold: boolean): ImagePayload | undefined {
   const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d')
   if (!ctx || !text.trim()) return
   const font = (size: number) => `${bold ? 700 : 400} ${size}px system-ui, sans-serif`
@@ -27,7 +27,7 @@ function renderCaption(text: string, color: string, bold: boolean): ImagePayload
   return { bytes: Uint8Array.from(atob(url.split(',')[1]), c => c.charCodeAt(0)), url }
 }
 
-function Adjustments({ apply, disabled }: { apply(op: MediaFileOperation): void; disabled: boolean }) {
+export function Adjustments({ apply, disabled }: { apply(op: MediaFileOperation): void; disabled: boolean }) {
   const initial = { brightness: 100, contrast: 100, saturation: 100, hue: 0 }
   const [values, setValues] = useState(initial)
   const labels = { brightness: '亮度', contrast: '对比度', saturation: '饱和度', hue: '色相' }
@@ -46,12 +46,13 @@ function Adjustments({ apply, disabled }: { apply(op: MediaFileOperation): void;
   </>
 }
 
-function Expand({ apply, disabled }: { apply(op: MediaFileOperation): void; disabled: boolean }) {
+export function Expand({ apply, disabled, size }: { apply(op: MediaFileOperation): void; disabled: boolean; size?: Size }) {
   const [padding, setPadding] = useState({ top: 60, bottom: 60, left: 60, right: 60 })
   const [locked, setLocked] = useState(true), [color, setColor] = useState('#ffffff')
   const [fill, setFill] = useState<Extract<MediaFileOperation, { type: 'image.expand' }>['fill']>('background')
   const labels = { top: '上', bottom: '下', left: '左', right: '右' }
   const uniform = (n: number) => ({ top: n, bottom: n, left: n, right: n })
+  const tooLarge = size && (size.width + padding.left + padding.right) * (size.height + padding.top + padding.bottom) > maxEditedImagePixels
   return <>
     <label><input type="checkbox" checked={locked} onChange={e => { setLocked(e.target.checked); if (e.target.checked) setPadding(uniform(padding.top)) }} />同步四边</label>
     {(Object.keys(labels) as (keyof typeof labels)[]).filter(k => !locked || k === 'top').map(key =>
@@ -64,11 +65,12 @@ function Expand({ apply, disabled }: { apply(op: MediaFileOperation): void; disa
       <option value="background">纯色</option><option value="copy">延展边缘</option><option value="mirror">镜像</option>
     </select>
     {fill === 'background' && <input type="color" aria-label="扩边底色" value={color} onChange={e => setColor(e.target.value)} />}
-    <button type="button" disabled={disabled || !Object.values(padding).some(Boolean)} onClick={() => apply({ type: 'image.expand', ...padding, fill, color })}>应用扩边</button>
+    {tooLarge && <span role="alert">扩边后超过 6400 万像素，请缩小边距。</span>}
+    <button type="button" disabled={disabled || tooLarge || !Object.values(padding).some(Boolean)} onClick={() => apply({ type: 'image.expand', ...padding, fill, color })}>应用扩边</button>
   </>
 }
 
-function Resample({ size, disabled, apply }: { size: Size; disabled: boolean; apply(op: MediaFileOperation): void }) {
+export function Resample({ size, disabled, apply }: { size: Size; disabled: boolean; apply(op: MediaFileOperation): void }) {
   const [lock, setLock] = useState(true)
   const [width, setWidth] = useState(String(size.width)), [height, setHeight] = useState(String(size.height))
   const w = Number(width), h = Number(height)
@@ -95,9 +97,23 @@ function Resample({ size, disabled, apply }: { size: Size; disabled: boolean; ap
   </>
 }
 
+export function useRecolorControls({ from, setFrom, disabled, apply, hint }: {
+  from: string; setFrom(value: string): void; disabled: boolean; apply(op: MediaFileOperation): void; hint: string
+}) {
+  const [to, setTo] = useState('#e14747'), [tolerance, setTolerance] = useState(20)
+  return <>
+    <label>来源色<input type="color" aria-label="来源色" value={from} onChange={e => setFrom(e.target.value)} /></label>
+    <label>目标色<input type="color" aria-label="目标色" value={to} onChange={e => setTo(e.target.value)} /></label>
+    <label title="每个 RGB 通道允许的偏差，0 只替换完全相同的颜色">容差<input type="range" aria-label="换色容差" min={0} max={255}
+      value={tolerance} onChange={e => setTolerance(Number(e.target.value))} /><output>{tolerance}</output></label>
+    <span>{hint}</span>
+    <button type="button" disabled={disabled || from === to} onClick={() => apply({ type: 'image.recolor', from, to, tolerance })}>应用换色</button>
+  </>
+}
+
 export function useImageTools(mode: GestureMode, setMode: (mode: GestureMode) => void, color: string, disabled: boolean, apply: (op: MediaFileOperation) => void, size?: Size) {
   const [stroke, setStroke] = useState(9), [block, setBlock] = useState(16)
-  const [from, setFrom] = useState('#2255cc'), [to, setTo] = useState('#e14747'), [tolerance, setTolerance] = useState(20)
+  const [from, setFrom] = useState('#2255cc')
   const [sampleIssue, setSampleIssue] = useState('')
   const [brightness, setBrightness] = useState(125)
   const [opacity, setOpacity] = useState(100), [fit, setFit] = useState<Fit>('contain')
@@ -120,18 +136,12 @@ export function useImageTools(mode: GestureMode, setMode: (mode: GestureMode) =>
       if (ticket === chosen.current) setIssue(error instanceof Error ? error.message : '图片读取失败。')
     }
   }
+  const recolor = useRecolorControls({ from, setFrom: value => { setFrom(value); setSampleIssue('') },
+    disabled: disabled || !!sampleIssue, apply, hint: sampleIssue || '点击图片取来源色，替换整图中的匹配颜色。' })
   const body = mode === 'adjust' ? <Adjustments disabled={disabled} apply={apply} />
-    : mode === 'expand' ? <Expand disabled={disabled} apply={apply} />
+    : mode === 'expand' ? <Expand disabled={disabled} apply={apply} size={size} />
     : mode === 'resample' && size ? <Resample key={size.width + 'x' + size.height} size={size} disabled={disabled} apply={apply} />
-    : mode === 'recolor' ? <>
-      <label>来源色<input type="color" aria-label="来源色" value={from} onChange={e => { setFrom(e.target.value); setSampleIssue('') }} /></label>
-      <label>目标色<input type="color" aria-label="目标色" value={to} onChange={e => setTo(e.target.value)} /></label>
-      <label title="每个 RGB 通道允许的偏差，0 只替换完全相同的颜色">容差<input type="range" aria-label="换色容差" min={0} max={255}
-        value={tolerance} onChange={e => setTolerance(Number(e.target.value))} /><output>{tolerance}</output></label>
-      <span>{sampleIssue || '点击图片取来源色，替换整图中的匹配颜色。'}</span>
-      <button type="button" disabled={disabled || from === to || !!sampleIssue}
-        onClick={() => apply({ type: 'image.recolor', from, to, tolerance })}>应用换色</button>
-    </>
+    : mode === 'recolor' ? recolor
     : mode === 'brighten' ? <>
       <label>笔宽<input type="range" aria-label="调亮笔宽" min={1} max={40} value={stroke} onChange={e => setStroke(Number(e.target.value))} /><output>{stroke}%</output></label>
       <label>亮度<input type="range" aria-label="局部亮度" min={101} max={200} value={brightness} onChange={e => setBrightness(Number(e.target.value))} /><output>{brightness}%</output></label>

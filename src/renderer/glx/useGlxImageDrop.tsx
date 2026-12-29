@@ -107,7 +107,7 @@ export function useGlxImageDrop(props: Props) {
   function close() { open(false); ask(undefined) }
   function choose() { ask(undefined); open(true) }
 
-  async function apply(input: ImageInput | GlxImageChange, point?: Point, blockId?: string, replaceShared?: boolean) {
+  async function apply(input: ImageInput | GlxImageChange, point?: Point, blockId?: string, replaceShared?: boolean, fromEditor = false) {
     if (!page || !project || !snapshot || !root.current) return
     const glx = window.desktopAPI.glx!
     const scope = { documentId: snapshot.documentId, epoch: snapshot.epoch, baseRevision: snapshot.revision }
@@ -138,7 +138,7 @@ export function useGlxImageDrop(props: Props) {
     }
     if (!('sourcePath' in input)) {
       // Deep editing suspends drops, but it still belongs to the same GLX revision.
-      if (input.kind === 'pixels') {
+      if (fromEditor) {
         if (live.current.snapshot?.epoch !== snapshot.epoch || live.current.snapshot.revision !== snapshot.revision
           || live.current.pageId !== page.id) throw new Error('原稿已改变，保留了当前图片编辑，请核对后再继续。')
       } else check()
@@ -157,6 +157,7 @@ export function useGlxImageDrop(props: Props) {
     }
   }
   const change = (change: GlxImageChange, id: string, together?: boolean) => apply(change, undefined, id, together)
+  const changeOriginal = (change: GlxImageChange, id: string, together?: boolean) => apply(change, undefined, id, together, true)
   async function local() {
     const file = await window.desktopAPI.selectImage()
     if (file) await apply({ kind: 'replace', filename: file.name, bytes: Uint8Array.from(file.bytes), mimeType: file.mimeType })
@@ -320,5 +321,5 @@ export function useGlxImageDrop(props: Props) {
           </>}
         </div>, document.body)
   }
-  return { choose, overlay, change }
+  return { choose, overlay, change, changeOriginal }
 }

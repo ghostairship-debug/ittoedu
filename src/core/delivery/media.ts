@@ -1,5 +1,6 @@
 import { isMediaPath, type ProjectData } from '../v2/guolingProject'
 import { mediaClock } from '../../shared/html/v2/glxMediaClock'
+import { videoTimelineRuntimeSource } from '../../shared/html/videoTimelineRuntime'
 import { audible, installTrackGain, trackGain } from '../../shared/html/v2/glxMediaMix'
 import { escapeHtml } from './html'
 
@@ -8,16 +9,23 @@ type Block = ProjectData['canvas']['blocks'][number]
 /** The native player and WebVTT track both use the original media clock. */
 export function renderMedia(tag: 'audio' | 'video', url: string, block: Block | undefined, asset: (path: string) => string) {
   const { clip, captions, media } = block ?? {}
-  const range = clip ? ' data-clip-start="' + clip.start + '"' +
-    (clip.end === undefined ? '' : ' data-clip-end="' + clip.end + '"') : ''
+  const timeline = tag === 'video' ? media?.timeline : undefined
+  // Office extraction must still recognise a cut. Embedding the uncut
+  // source as a playable video would expose the removed footage.
+  const cut = timeline?.segments[0] ?? clip
+  const range = (cut ? ' data-clip-start="' + cut.start + '"' +
+    (cut.end === undefined ? '' : ' data-clip-end="' + cut.end + '"') : '') +
+    (timeline ? ' data-gl-video-timeline="' + escapeHtml(JSON.stringify(timeline)) + '"' : '')
   const track = captions ? '<track kind="captions" default src="' + escapeHtml(asset(captions)) + '">' : ''
   // Native autoplay would start hidden pages while the author is editing.
-  const options = (media?.controls === false ? '' : ' controls') + (media?.muted ? ' muted' : '') +
+  const options = (media?.controls === false ? '' : ' controls') + (!timeline && media?.muted ? ' muted' : '') +
     (media?.loop ? ' loop' : '') + (media?.autoplay ? ' data-auto-start' : '') +
     (media?.togglePlayback ? ' data-toggle-play' : '') +
     (media?.track ? ' data-track="' + media.track + '"' : '') +
-    (media?.volume != null ? ' data-volume="' + media.volume + '"' : '') +
-    (media?.playbackRate != null ? ' data-rate="' + media.playbackRate + '"' : '') +
+    (!timeline && media?.volume != null ? ' data-volume="' + media.volume + '"' : '') +
+    (!timeline && media?.playbackRate != null ? ' data-rate="' + media.playbackRate + '"' : '') +
+    (timeline?.audio && url.startsWith('glx-media://stream/') ? ' crossorigin="anonymous"' : '') +
+    (tag === 'video' && media?.poster ? ' poster="' + escapeHtml(media.poster) + '"' : '') +
     (tag === 'audio' && media?.togglePlayback ? ' style="min-width:0"' : '') +
     (tag === 'video' ? ' playsinline' + (media?.fit ? ' style="object-fit:' + media.fit + '"' : '') : '')
   const element = '<' + tag + options + ' preload="metadata" src="' + escapeHtml(url) + '"' + range + '>' + track + '</' + tag + '>'
@@ -62,8 +70,10 @@ const readerMix = `
 
 // Use the same player in the sandboxed preview and the offline reader. A timer
 // between timeupdate events keeps short cuts responsive at any playback rate.
-export const clipPlayback = `
+export function clipPlayback(hasTimeline: boolean) {
+  return `
   {
+  ${hasTimeline ? videoTimelineRuntimeSource() + ';' : ''}
   ${mediaClock}
   for (const media of document.querySelectorAll('audio,video')) {
     if (media.dataset.volume !== undefined) media.volume = Number(media.dataset.volume)
@@ -88,13 +98,15 @@ export const clipPlayback = `
         media.addEventListener('keydown', e => { if (!e.repeat && (e.key === 'Enter' || e.key === ' ')) toggle(e) })
       }
     }
-    if (media.dataset.clipStart == null) continue
+    if (media.dataset.clipStart == null || media.hasAttribute('data-gl-video-timeline')) continue
     watchClip(media)
   }
   }
 `
+}
 export function readerMediaPlayback(project: ProjectData) {
-  return clipPlayback + (mixControl(project) ? readerMix : '') + `
+  const timeline = project.canvas.blocks.some(block => !!block.media?.timeline)
+  return clipPlayback(timeline) + (mixControl(project) ? readerMix : '') + `
   // Standalone reader only. The desktop preview receives an explicit play
   // grant from its host. Observe final visibility after cross-page moves.
   {

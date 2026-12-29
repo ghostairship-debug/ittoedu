@@ -24,6 +24,10 @@ export class ImageGenerationError extends Error {
 }
 const hash = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex')
 type StoredImageJob = ImageJobSnapshot & { request: ImageGenerationRequest }
+type ImageRunOptions = HostImageRunOptions & {
+  /** Finish editor compositing before publishing the shared candidate or storing its dimensions. */
+  prepareResult?(image: HostImageInput): Promise<HostImageInput>
+}
 const expose = ({ request: _request, ...job }: StoredImageJob): ImageJobSnapshot => structuredClone(job)
 const queues = new Map<string, Promise<unknown>>()
 const active = new Map<string, { controller: AbortController; providerInvoked: boolean; promise: Promise<ImageJobSnapshot>;
@@ -118,7 +122,7 @@ export class ImageGenerationService {
       return job ? structuredClone({ jobId: job.jobId, runId: job.runId, documentId: job.documentId, timing: job.timing }) : null
     })
   }
-  run(input: ImageGenerationRequest, options: HostImageRunOptions = {}): Promise<ImageJobSnapshot> {
+  run(input: ImageGenerationRequest, options: ImageRunOptions = {}): Promise<ImageJobSnapshot> {
     try { return this.launch(input, options).promise.then(value => structuredClone(value)) } catch (error) { return Promise.reject(error) }
   }
   /** Main result cards prove conversation ownership before admitting an exact parent result. */
@@ -134,7 +138,7 @@ export class ImageGenerationService {
   start(input: ImageGenerationRequest, options: HostImageRunOptions = {}): Promise<ImageJobSnapshot> {
     try { return this.launch(input, options).started.then(value => structuredClone(value)) } catch (error) { return Promise.reject(error) }
   }
-  private launch(input: ImageGenerationRequest, options: HostImageRunOptions) {
+  private launch(input: ImageGenerationRequest, options: ImageRunOptions) {
     const request = structuredClone(input), key = this.key(request.jobId), requestDigest = hash(JSON.stringify(request)), existing = active.get(key)
     if (existing) {
       if (existing.requestDigest !== requestDigest) throw new ImageGenerationError('image-job-conflict', '此图片任务身份已绑定其他请求。')
@@ -148,7 +152,7 @@ export class ImageGenerationService {
     const sequence = ++this.runSequence
     let accepted!: (value: ImageJobSnapshot) => void, rejectStart!: (error: unknown) => void
     const started = new Promise<ImageJobSnapshot>((resolve, reject) => { accepted = resolve; rejectStart = reject })
-    const promise = this.maintenance.then(() => this.execute(request, key, requestDigest, controller, accepted, admittedReferences, beforeDispatch))
+    const promise = this.maintenance.then(() => this.execute(request, key, requestDigest, controller, accepted, admittedReferences, beforeDispatch, options.prepareResult))
       .catch(error => { rejectStart(error); throw error }).finally(() => {
       options.signal?.removeEventListener('abort', abort); active.delete(key)
       for (const listener of this.settledListeners) { try { listener() } catch { /* Cleanup observers cannot change a model result. */ } }
@@ -161,7 +165,7 @@ export class ImageGenerationService {
   }
   private async execute(request: ImageGenerationRequest, filename: string, requestDigest: string, controller: AbortController,
     accepted: (job: ImageJobSnapshot) => void, admittedReferences?: readonly ImageProviderReference[],
-    beforeDispatch?: HostImageRunOptions['beforeDispatch']): Promise<ImageJobSnapshot> {
+    beforeDispatch?: HostImageRunOptions['beforeDispatch'], prepareResult?: ImageRunOptions['prepareResult']): Promise<ImageJobSnapshot> {
     const initial = await serial(filename, async () => {
       try {
         const retired = JSON.parse(await fs.readFile(this.retiredKey(request.jobId), 'utf8')) as { jobId?: unknown; requestDigest?: unknown }
@@ -262,7 +266,7 @@ export class ImageGenerationService {
       if (result.status === 'completed') {
         resourcesStarted = true
         this.timing(filename, 'image.resources.started', { imageCount: result.images.length })
-        for (const image of result.images) resources.push(await this.storeImage(image))
+        for (const image of result.images) resources.push(await this.storeImage(prepareResult ? await prepareResult(image) : image))
         resourcesFinished = true
         this.timing(filename, 'image.resources.finished', { outcome: 'completed', imageCount: resources.length })
       }

@@ -46,7 +46,7 @@ export function reflectCrop(crop: typeof uncut, image: ImageView) {
 export function htmlImageAppearance(report: HtmlTargetReport) {
   const css = report.imageStyle ?? {}
   const tag = report.domPath.at(-1)?.name
-  const background = !!css['background-image'] && css['background-image'] !== 'none' && tag !== 'img' && tag !== 'svg'
+  const background = !!css['background-image'] && css['background-image'] !== 'none' && tag !== 'img' && tag !== 'svg' && tag !== 'video'
   const controls = imageControls({ rotate: report.live?.rotate ?? 'none', scale: report.live?.scale ?? 'none', ...css },
     report.rect.width, report.rect.height, background)
   if (report.interactionFrame && report.visualFrame) {

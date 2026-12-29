@@ -113,6 +113,29 @@
   justify-content: space-between;
   margin-bottom: 8px;
 }
+.office-word-comments-toggle {
+  border: 0;
+  background: transparent;
+  color: var(--green-deep);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.office-word-comments { border-left: 1px solid var(--border); border-right: 0; }
+.office-word-comments textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel-bg);
+  color: inherit;
+  resize: vertical;
+  font: inherit;
+  padding: 6px;
+  margin: 6px 0 0;
+}
+.office-word-comments button:disabled { opacity: .55; }
+.office-word-comments section { padding: 8px 0; border-top: 1px solid var(--border); }
+.office-word-comments section p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; }
 .office-word-outline button {
   min-height: 29px;
   border: 0;

@@ -1,9 +1,10 @@
 import path from 'node:path'
 import { promises as fs } from 'node:fs'
 import { pathToFileURL } from 'node:url'
-import { app, net, protocol, type Session } from 'electron'
+import { app, net, protocol, type Session, type WebFrameMain } from 'electron'
 import { GLX_MEDIA_SCHEME } from './workbench/media/GlxMediaRangeProtocol'
 import { glxPreviewResponse } from './workbench/glx/GlxPreviewProtocol'
+import { isAllowedDocumentUrl } from './security'
 
 export const EDITOR_SCHEME = 'courseware-editor'
 export const HTML_PREVIEW_SCHEME = 'courseware-preview'
@@ -16,7 +17,7 @@ export function registerPrivilegedSchemes(): void {
   protocol.registerSchemesAsPrivileged([
     {
       scheme: GLX_MEDIA_SCHEME,
-      privileges: { standard: true, secure: true, stream: true },
+      privileges: { standard: true, secure: true, stream: true, corsEnabled: true },
     },
     {
       scheme: EDITOR_SCHEME,
@@ -44,6 +45,16 @@ function rendererRoot(): string {
   return path.resolve(app.getAppPath(), 'dist-renderer')
 }
 
+function mediaFrame(frame?: WebFrameMain | null) {
+  while (frame && (frame.url === 'about:srcdoc' || frame.url === 'about:blank')) frame = frame.parent
+  if (!frame) return false
+  const url = frame.url
+  if (url.startsWith(EDITOR_SCHEME + '://app/') || url.startsWith(HTML_PREVIEW_SCHEME + '://')) return true
+  if (url.startsWith('file:')) return isAllowedDocumentUrl(url, pathToFileURL(path.join(rendererRoot(), 'index.html')).href)
+  const dev = !app.isPackaged && process.env.VITE_DEV_SERVER_URL
+  return !!dev && /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\//.test(url) && isAllowedDocumentUrl(url, dev)
+}
+
 function safeRendererPath(pathname: string): string | null {
   let decoded: string
   try {
@@ -64,6 +75,12 @@ export function installEditorProtocol(electronSession: Session,
   resource?: (url: URL, request: Request) => Response | undefined | Promise<Response | undefined>): void {
   if (configuredEditorSessions.has(electronSession)) return
   configuredEditorSessions.add(electronSession)
+  // Electron's custom media requests omit Origin, even for anonymous media
+  // in a sandbox. Check the actual requesting frame before the URL grant.
+  // Keep fetch disabled and leave the network onBeforeRequest listener intact.
+  electronSession.webRequest.onBeforeSendHeaders({ urls: [GLX_MEDIA_SCHEME + '://stream/*'] }, (details, done) => {
+    done({ cancel: details.resourceType !== 'media' || !mediaFrame(details.frame) })
+  })
   electronSession.protocol.handle(EDITOR_SCHEME, async (request) => {
     const url = new URL(request.url)
     if (url.hostname !== 'app') return new Response('Not found', { status: 404 })

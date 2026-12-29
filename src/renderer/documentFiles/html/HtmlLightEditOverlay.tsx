@@ -1,8 +1,12 @@
 import { DismissibleError } from '../../ui/DismissibleError'
+import { createPortal } from 'react-dom'
+import { HtmlMediaStudio } from './HtmlMediaStudio'
+import type { PictureLayers } from '../../../shared/html/pictureLayers'
 import { ImageEditControls } from '../../editing/image/ImageEditPanel'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
-import type { HtmlPreviewEditOutcome, HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
+import type { HtmlPreviewEditOutcome, HtmlPreviewLease, HtmlVideoChange } from '../../../shared/workbench/htmlPreview'
+import { HtmlVideoTools } from './HtmlVideoTools'
 import type { WorkspaceImageChoice } from '../../../shared/workbench/imageResultsDesktop'
 import type { HtmlSelectedTarget } from './htmlPreviewController'
 import { useWorkspaceMediaSource } from '../../lessonWorkspace/workspaceMediaSourceContext'
@@ -15,7 +19,7 @@ import { HtmlSvgPaint } from './HtmlSvgPaint'
 import type { SvgPaintPatch } from '../../../shared/html/preview/svgPaint'
 import { HtmlTargetAiButton } from './HtmlTargetAiButton'
 
-type Picture = { name: string; mimeType: string; bytes: Uint8Array; all?: boolean; restore?: boolean }
+type Picture = { name: string; mimeType: string; bytes: Uint8Array; all?: boolean; restore?: boolean; layers?: PictureLayers }
 type Style = Record<string, string | null>
 
 export interface HtmlLightEditOverlayProps {
@@ -28,19 +32,32 @@ export interface HtmlLightEditOverlayProps {
   onValue(value: string): void
   onText(value: string): Promise<HtmlPreviewEditOutcome>
   onImage(image: Picture): Promise<HtmlPreviewEditOutcome>
+  onLayers?(layers: PictureLayers): Promise<HtmlPreviewEditOutcome>
+  onHotspots?(moves: { id: string; x: number; y: number; width: number; height: number }[]): Promise<HtmlPreviewEditOutcome>
+  onUndo?(): void
+  onRedo?(): void
+  onSave?(): void
+  active?: boolean
+  pageLabel?: string
+  pageText?: string
+  onVideo?(change: HtmlVideoChange): Promise<HtmlPreviewEditOutcome>
   onStyle?(patch: Style): Promise<HtmlPreviewEditOutcome>
   onPreview?(patch: Style | null): void
   onSvg?(patch: SvgPaintPatch): Promise<HtmlPreviewEditOutcome>
   onClose(): void
 }
 
-export function HtmlLightEditOverlay({ target, committed, position, imageBox, value, onValue, onText, onImage,
-  onStyle, onPreview, onSvg, onClose, lease }: HtmlLightEditOverlayProps) {
+export function HtmlLightEditOverlay(props: HtmlLightEditOverlayProps) {
+  const { target, committed, position, imageBox, value, onValue, onText, onImage,
+    onStyle, onPreview, onSvg, onClose, onVideo, lease } = props
+  const anchor = useRef<HTMLSpanElement>(null)
+  const studio = target.report.kind === 'image' && !!props.onLayers
   const overlay = useRef<HTMLDivElement>(null)
   const textEditable = target.report.kind === 'text' && target.resolved.status === 'editable' && target.resolved.locator.liveText !== 'none'
   const imageEditable = target.report.kind === 'image' && target.resolved.status === 'editable'
   const locator = target.resolved.status === 'editable' ? target.resolved.locator : undefined
-  const replaceable = imageEditable && (locator?.liveImage ?? target.report.attributeName === 'src')
+  const video = target.report.video
+  const replaceable = !video && imageEditable && (locator?.liveImage ?? target.report.attributeName === 'src')
   const copies = locator?.imageCopies ?? 1
   const [all, setAll] = useState(false)
   const appearance = imageEditable && onStyle ? htmlImageAppearance(target.report) : undefined
@@ -76,8 +93,15 @@ export function HtmlLightEditOverlay({ target, committed, position, imageBox, va
     }
   }, [target.report.handle, target.report.kind])
   useLayoutEffect(() => {
+    // The picker disables its own button during a write. Chromium can leave
+    // focus on the document body, outside both Escape and undo handlers.
+    const panel = overlay.current
+    if (!busy && !crop && imageEditable && panel && panel.ownerDocument.activeElement === panel.ownerDocument.body &&
+      !panel.closest('[hidden]')) panel.focus({ preventScroll: true })
+  }, [busy, crop, imageEditable, committed.revision])
+  useLayoutEffect(() => {
     const element = overlay.current, parent = element?.parentElement
-    if (!element || !parent) return
+    if (!element || !parent || studio) return
     const place = () => {
       let { left, top } = position
       if (imageBox) {
@@ -100,7 +124,8 @@ export function HtmlLightEditOverlay({ target, committed, position, imageBox, va
   useEffect(() => { setIssue(null) }, [target.report.handle, target.report.rawText])
   useEffect(() => { setWidth(''); setLineHeight(''); setAll(false) }, [target.report.handle, target.report.rawText])
   const previewing = useRef(false)
-  const preview = onPreview && ((patch: Style | null) => { previewing.current = !!patch; onPreview(patch) })
+  const [displayStyle, setDisplayStyle] = useState<Style | null>(null)
+  const preview = onPreview && ((patch: Style | null) => { previewing.current = !!patch; setDisplayStyle(patch); onPreview(patch) })
   useLayoutEffect(() => {
     setCrop(undefined)
     return () => { if (previewing.current) preview?.(null) }
@@ -143,38 +168,23 @@ export function HtmlLightEditOverlay({ target, committed, position, imageBox, va
     finally { if (captured === imageSelection.current) setBusy(false) }
   }
   const startCrop = () => {
-    const parent = overlay.current?.parentElement?.getBoundingClientRect()
+    const parent = (anchor.current ?? overlay.current)?.parentElement?.getBoundingClientRect()
     if (!imageBox || !parent || !appearance) return
     preview?.({ 'clip-path': 'none' })
     setCrop(new DOMRect(parent.left + imageBox.left, parent.top + imageBox.top, imageBox.width, imageBox.height))
   }
   const stopCrop = () => { preview?.(null); setCrop(undefined) }
   const version = [target.report.handle, committed.revision].join(':')
-  return <div ref={overlay} role="dialog" tabIndex={-1} aria-label={target.report.kind === 'text' ? '编辑 HTML 文字' : '图片简易编辑'}
-    onKeyDown={event => {
-      if (textEditable && event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !busy && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-        event.preventDefault(); event.stopPropagation(); void submit(); return
-      }
-      if (event.key !== 'Escape' || busy || event.nativeEvent.isComposing || event.keyCode === 229) return
-      event.preventDefault(); event.stopPropagation(); onClose()
-    }}
-    className={`html-preview-light-edit${target.report.kind === 'image' ? ' image-edit-panel' : ''}`}
-    style={{ left: placed.left, top: placed.top, visibility: crop ? 'hidden' : undefined }}>
-    {crop && appearance && <GlxImageCrop anchor={crop} crop={reflectCrop(appearance.crop, appearance.image)} rotation={appearance.image.rotation}
-      frame={{ w: appearance.image.width, h: appearance.image.height }} onCancel={stopCrop}
-      onApply={edges => {
-        stopCrop()
-        const next = reflectCrop(edges, appearance.image)
-        if (Object.entries(next).some(([k, v]) => v !== appearance.crop[k as keyof typeof next])) style(cropStyle(next))
-      }} />}
+  const controls = <>
     {target.report.kind === 'image' ? <fieldset className="image-edit-panel" disabled={busy} style={{ display: 'contents' }}>
-      <ImageEditControls image={appearance?.image} canFit={appearance?.canFit} canRotate={appearance?.canRotate}
+      <ImageEditControls embedded={studio} media={video ? 'video' : 'image'} image={appearance?.image} canFit={appearance?.canFit} canRotate={appearance?.canRotate}
         patch={appearance && (change => void style(appearance.style(change)))}
         preview={appearance && preview && (change => preview(change ? appearance.style(change) : null))}
         crop={imageBox && appearance && preview ? startCrop : undefined}
         sizeTools={appearance && <HtmlImageDimensions key={version} appearance={appearance} commit={style} linked={target.report.interactionFrame} />}
         replace={replaceable ? () => { void submit() } : undefined}
-        sourceTools={<>
+        sourceTools={video && onVideo ? <HtmlVideoTools panel={overlay} target={target} committed={committed} busy={busy}
+            onChange={change => void apply(() => onVideo(change))} onIssue={setIssue} /> : <>
           {copies > 1 && replaceable && <label className="html-image-copies">同时替换全部 {copies} 处
             <input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)} /></label>}
           {replaceable ? <HtmlImageImport key={target.report.handle} panel={overlay} committed={committed} busy={busy}
@@ -210,9 +220,31 @@ export function HtmlLightEditOverlay({ target, committed, position, imageBox, va
       {textEditable && <button type="button" disabled={busy || value === target.report.rawText} onClick={() => void submit()}>
         应用
       </button>}
-      <HtmlTargetAiButton target={target} committed={committed} lease={lease} />
+      {!studio && <HtmlTargetAiButton target={target} committed={committed} lease={lease} />}
       {target.report.kind === 'text' && <button type="button" disabled={busy} onClick={onClose}>关闭</button>}
     </div>
-    <DismissibleError message={issue} onDismiss={() => setIssue(null)} />
+    {!studio && <DismissibleError message={issue} onDismiss={() => setIssue(null)} />}
+  </>
+  const panel = <div ref={overlay} role="dialog" tabIndex={-1} aria-label={target.report.kind === 'text' ? '编辑 HTML 文字' : video ? '视频编辑' : studio ? '图片编辑' : '图片简易编辑'}
+    hidden={props.active === false}
+    onKeyDown={event => {
+      if (textEditable && event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !busy && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+        event.preventDefault(); event.stopPropagation(); void submit(); return
+      }
+      if (event.key !== 'Escape' || event.defaultPrevented || busy || event.nativeEvent.isComposing || event.keyCode === 229) return
+      event.preventDefault(); event.stopPropagation(); onClose()
+    }}
+    className={`html-preview-light-edit${studio ? ' html-media-host' : target.report.kind === 'image' ? ' image-edit-panel' : ''}`}
+    style={{ ...(!studio && placed), visibility: crop ? 'hidden' : undefined }}>
+    {crop && appearance && <GlxImageCrop anchor={crop} crop={reflectCrop(appearance.crop, appearance.image)} rotation={appearance.image.rotation}
+      frame={{ w: appearance.image.width, h: appearance.image.height }} onCancel={stopCrop}
+      onApply={edges => {
+        stopCrop()
+        const next = reflectCrop(edges, appearance.image)
+        if (Object.entries(next).some(([k, v]) => v !== appearance.crop[k as keyof typeof next])) style(cropStyle(next))
+      }} />}
+    {studio ? <HtmlMediaStudio {...props} busy={busy} issue={issue} preview={displayStyle} onIssue={setIssue}
+      canReplace={replaceable}>{controls}</HtmlMediaStudio> : controls}
   </div>
+  return studio ? <><span ref={anchor} hidden />{createPortal(panel, document.body)}</> : panel
 }

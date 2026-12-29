@@ -34,6 +34,7 @@ import { removeGlxMaterials } from './GlxMaterialCleanup'
 import { executeGlxOffice, type GlxOfficeView } from './GlxOffice'
 import { addGlxPage, importGlxOriginal, importGlxPptx, insertGlxFile, insertGlxMaterials, insertGlxOriginal } from './GlxInsert'
 import { createGlxPreview } from './GlxPreview'
+import { glxMediaUrl } from '../media/glxMedia'
 import { editCopiedSources, editPlacedSource } from './GlxPlacedSource'
 import { copyWorkbookViews } from './GlxFrozenReadings'
 import { assemblePoster } from './posterAssembly'
@@ -86,6 +87,8 @@ const command = z.discriminatedUnion('type', [
     stateId: id.optional(), point: z.strictObject({ x: z.number(), y: z.number() }).optional(),
     autoPlace: z.boolean().optional(), replaceShared: z.boolean().optional() }),
   z.strictObject({ type: z.literal('preview'), ...placement, path: sourcePath.optional(), blockId: id.optional(), editing: z.boolean().optional() }),
+  z.strictObject({ type: z.literal('media-source'), ...scope, path: sourcePath }),
+  z.strictObject({ type: z.literal('media-chunk'), ...scope, path: sourcePath, index: z.int().nonnegative() }),
   z.strictObject({ type: z.literal('deliver'), ...scope, request: glxDeliveryRequestSchema }),
   z.strictObject({ type: z.literal('embed-office-links'), ...scope, selected: z.array(id).min(1),
     directory: z.string().min(1).max(32767).optional() }),
@@ -143,6 +146,23 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
   }
   const { documentId, epoch, baseRevision } = input
   const session = host.registry.get(documentId)
+  if (input.type === 'media-source' || input.type === 'media-chunk') {
+    // No document clone per seek. Resolve the handle from this revision, never
+    // a client-supplied storage reference or a path on disk.
+    const current = await session.drainIdentity()
+    if (current.epoch !== epoch || current.revision !== baseRevision) throw new Error('工程已更新，请重新选择片段。')
+    const ref = session.readMediaRef(input.path)
+    if (!ref || !/^(video|audio)\//.test(ref.mime)) throw new Error('找不到当前工程的音视频原件。')
+    if (input.type === 'media-source') return {
+      url: glxMediaUrl(session, input.path), mimeType: ref.mime, size: ref.size, chunkSize: ref.chunkSize,
+    }
+    const reader = session.glx?.mediaSource(ref)
+    if (!reader || input.index * ref.chunkSize >= ref.size) throw new Error('媒体片段不可用。')
+    const bytes = await reader.readChunk(ref.storageRef, input.index)
+    if (session.readIdentity().revision !== baseRevision || !session.readMediaRef(input.path))
+      throw new Error('工程已更新，请重新选择片段。')
+    return bytes
+  }
   // Resolve the edit on the Session queue against the exact revision used by
   // the editor. No detached project round trip is needed for a text command.
   if (input.type === 'source') {
@@ -256,17 +276,21 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
     const { change } = input
     const image = change.kind === 'replace' ? await prepareImageResource(change, randomUUID) : undefined
     let edited: Uint8Array | undefined
+    let png: Parameters<typeof prepareGlxImage>[2] | undefined
     if (change.kind === 'pixels') {
       const project = modelToProjectData(snapshot.model)
       const block = project.canvas.blocks.find(item => item.id === input.blockId)
       if (!block) throw new Error('当前位图原件已不存在。')
       const original = bitmapEditSource(project, block.path, change.operations)
-      edited = (await editImageFile(original, change.operations)).bytes
+      const result = await editImageFile(original, change.operations, undefined, 'allow-png')
+      edited = result.bytes
+      if (result.kind === 'image' && result.mimeType === 'image/png' && /\.jpe?g$/i.test(block.path)) png = result
     }
     const operationId = randomUUID()
     const result = await session.executeGlx({ documentId, epoch, actor: 'human', operationId,
       requestDigest: documentDigest({ ...input, change: image?.meta ?? change }) }, ({ model, revision }) => {
       if (revision !== baseRevision) throw new Error('工程已更新，请重新选择图片。')
+      if (png) return prepareGlxImage(model, input, png, operationId)
       if (change.kind === 'pixels') return prepareGlxBitmap(model, input.pageId, input.blockId!, !!input.replaceShared, edited!, operationId,
         change.operations.at(-1)?.type === 'image.restore')
       if (change.kind !== 'replace') {

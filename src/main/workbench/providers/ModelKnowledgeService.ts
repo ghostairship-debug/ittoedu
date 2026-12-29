@@ -162,8 +162,14 @@ export class ModelKnowledgeService {
       return structuredClone(this.snapshot.models)
     })().finally(() => { this.refreshing = undefined })
   }
-  async find(connection: Pick<ModelConnectionSnapshot, 'provider'>, modelOrCapabilityRef: string, reference = false): Promise<ModelKnowledgeEntry | undefined> {
-    const models = await this.knownModels()
+  /** A settings preview cannot start a catalog refresh or copy the full catalog on every read. */
+  private async lookupModels(cachedOnly: boolean) {
+    if (!cachedOnly) return this.knownModels()
+    await this.load()
+    return this.snapshot.models
+  }
+  async find(connection: Pick<ModelConnectionSnapshot, 'provider'>, modelOrCapabilityRef: string, reference = false, cachedOnly = false): Promise<ModelKnowledgeEntry | undefined> {
+    const models = await this.lookupModels(cachedOnly)
     if (reference) {
       const explicit = findModelKnowledgeReference(models, modelOrCapabilityRef)
       if (explicit) return explicit
@@ -194,8 +200,8 @@ export class ModelKnowledgeService {
     const signatures = new Set(candidates.map(entry => JSON.stringify({ ...entry, provider: undefined, id: normalized })))
     return signatures.size === 1 ? candidates[0] : undefined
   }
-  async enrich(connection: Pick<ModelConnectionSnapshot, 'provider'>, models: DiscoveredModel[]): Promise<DiscoveredModel[]> {
-    const known = await this.knownModels()
+  async enrich(connection: Pick<ModelConnectionSnapshot, 'provider'>, models: DiscoveredModel[], cachedOnly = false): Promise<DiscoveredModel[]> {
+    const known = await this.lookupModels(cachedOnly)
     return models.map(model => {
       const metadata = this.match(known, connection, model.id)
       const { metadata: previous, metadataSource, ...fields } = model

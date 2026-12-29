@@ -1,10 +1,26 @@
 import type { HtmlPreviewTargetReport, HtmlSelectedObject, VisualFrame, VisualStyleEdit } from '../../../shared/html/preview/contracts'
 import { descendantTarget, svgPaintChanges, type SvgPaintPatch } from '../../../shared/html/preview/svgPaint'
 import { localTranslationCss } from '../../../shared/html/v2/dragHitSync'
+import { splitCssAxes } from '../../../shared/html/preview/authoringDom'
 import type { HtmlMultiChange } from './htmlMultiGeometry'
 
 type Patch = VisualStyleEdit['patch']
 const round = (n: number) => +n.toFixed(5)
+
+// Percentage-based overlays must still line up on a different screen. Keep
+// centring and any existing pixel component of the author's translation.
+function translation(frame: VisualFrame, dx: number, dy: number) {
+  const { target: { translate }, reference } = frame
+  if (!reference) return localTranslationCss(translate, dx, dy)
+  const [x, y, ...z] = !translate || translate === 'none' ? [] : splitCssAxes(translate)
+  const offset = (prior: string | undefined, delta: number) => {
+    if (!delta) return prior || '0px'
+    if (!prior || prior === '0px') return round(delta) + '%'
+    if (/^[+-]?[\d.]+%$/.test(prior)) return round(parseFloat(prior) + delta) + '%'
+    return `calc(${prior} ${delta < 0 ? '-' : '+'} ${round(Math.abs(delta))}%)`
+  }
+  return [offset(x, dx * 100 / reference[0]), offset(y, dy * 100 / reference[1]), ...z].join(' ')
+}
 
 /** Position is relative to the painted centre. CSS applies translate first
  * in parent axes, then rotates and scales around the element's own pivot. */
@@ -16,10 +32,49 @@ function transformFrame(frame: VisualFrame, move: Pick<HtmlMultiChange, 'dx' | '
   const ty = round(dx*b + dy*d + y - (sin*x*scaleX + cos*y*scaleY))
   const patch: Patch = {}
   if (target.display === 'inline') patch.display = 'inline-block'
-  if (tx || ty) patch.translate = localTranslationCss(target.translate, tx, ty)
+  if (tx || ty) patch.translate = translation(frame, tx, ty)
   if (scaleX !== 1 || scaleY !== 1) patch.scale = round(scale[0]*scaleX) + ' ' + round(scale[1]*scaleY)
   if (rotation) patch.rotate = round(frame.rotation + rotation) + 'deg'
   return { target, patch }
+}
+
+type Region = { id: string; x: number; y: number; width: number; height: number }
+
+/** Only existing controls may move. A model-supplied selector, property or
+ * event handler is never used as an edit address or inserted into the page. */
+export function hotspotStyleEdits(report: Pick<HtmlPreviewTargetReport, 'rect' | 'hotspots'>,
+  moves: readonly Region[]): VisualStyleEdit[] {
+  const controls = new Map(report.hotspots?.map(region => [region.id, region]))
+  const { width: w, height: h } = report.rect
+  // A partly clipped control can retain its overhang, but not be moved off
+  // the picture. Allow for a model rounding an edge to a few decimal places.
+  const fits = (start: number, size: number, from: number, extent: number) => Number.isFinite(start) && Number.isFinite(size)
+    && size > 0 && start < 1 && start + size > 0 && start >= Math.min(0, from) - .001
+    && start + size <= Math.max(1, from + extent) + .001
+  return moves.flatMap(next => {
+    const old = controls.get(next.id)
+    if (!old || !fits(next.x, next.width, old.x, old.width) || !fits(next.y, next.height, old.y, old.height))
+      throw new Error('热区位置或编号无效，已保留原来的答题区域。')
+    controls.delete(next.id)
+    const dx = (next.x - old.x + (next.width - old.width) / 2) * w
+    const dy = (next.y - old.y + (next.height - old.height) / 2) * h
+    let scaleX = next.width / old.width, scaleY = next.height / old.height
+    if (!dx && !dy && scaleX === 1 && scaleY === 1) return []
+    // Rotated SVG groups project both local axes onto each screen axis.
+    // Resolve the local factors, falling back to a centred fit when the
+    // requested aspect cannot be reached without flipping the graphic.
+    const [a,b,c,d] = old.frame.inverse.map(Math.abs)
+    if (scaleX !== scaleY && (b || c) && !old.frame.rotation) {
+      const sx = (a*next.width*w - c*next.height*h) / (a*old.width*w - c*old.height*h)
+      const sy = (d*next.height*h - b*next.width*w) / (d*old.height*h - b*old.width*w)
+      if (Number.isFinite(sx + sy) && sx > 0 && sy > 0) { scaleX = sx; scaleY = sy }
+      else scaleX = scaleY = Math.min(scaleX, scaleY)
+    }
+    if (!Number.isFinite(dx + dy + scaleX + scaleY) ||
+      !round(old.frame.scale[0] * scaleX) || !round(old.frame.scale[1] * scaleY))
+      throw new Error('热区尺寸无效，已保留原来的答题区域。')
+    return [transformFrame(old.frame, { dx, dy, scaleX, scaleY })]
+  })
 }
 
 export function svgStyleEdits(object: Pick<HtmlSelectedObject,'target'|'svgPaint'>, change: SvgPaintPatch): VisualStyleEdit[] {

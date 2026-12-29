@@ -34,6 +34,16 @@ const docxEdit = z.object({
       style: docxTextStyleSchema.refine(style => Object.values(style).some(value => value !== undefined), '请提供文字样式'),
     }).refine(edit => edit.to > edit.from, '请选择文字范围'),
     z.object({ type: z.literal('paragraph'), index: z.number().int().nonnegative(), text: z.string() }),
+    z.object({ type: z.literal('addComment'), index: z.number().int().nonnegative(),
+      from: z.number().int().nonnegative().optional(), to: z.number().int().nonnegative().optional(),
+      text: z.string().trim().min(1), author: z.string().trim().min(1).optional(),
+    }).refine(edit => edit.from === undefined && edit.to === undefined ||
+      edit.from !== undefined && edit.to !== undefined && edit.from < edit.to, '请同时指定批注文字的起止位置，或省略两者以批注全段。')
+      .describe('添加 Word 原生批注。index 为零基段号，from、to 为段内 UTF-16 起止位置，不含末位，均省略则批注全段。'),
+    z.object({ type: z.literal('updateComment'), id: z.string().min(1), text: z.string().trim().min(1) })
+      .describe('按 inspection.comments 中的 id 修改批注正文，保留原文。'),
+    z.object({ type: z.literal('deleteComment'), id: z.string().min(1) })
+      .describe('按 inspection.comments 中的 id 删除一条批注，保留原文。'),
     z.object({ type: z.literal('paragraphStyle'), index: z.number().int().nonnegative(), style: docxParagraphStyleSchema.refine(style => Object.keys(style).length > 0, '请提供段落样式') }),
     z.object({ type: z.literal('insertParagraph'), after: z.number().int().min(-1), text: z.string() }),
     z.object({ type: z.literal('deleteParagraph'), index: z.number().int().nonnegative() }),
@@ -264,8 +274,12 @@ export interface PptxObjectInspection {
 }
 /** Word equations occupy an inline slot but do not contribute to w:t edit offsets. */
 export type DocxEquation = { offset: number; order: number; latex?: string; accessibleText: string }
+export interface DocxComment {
+  id: string; author: string; text: string; date?: string
+  index?: number; from?: number; to?: number; endIndex?: number
+}
 export type OfficeContentInspection =
-  | { format: 'docx'; workspaceFields?: OfficeField[]; paragraphs: Array<{ index: number; paraId?: string; text: string; style?: DocxParagraphStyle; readonly numbering?: DocxListNumbering; runs?: Array<{ text: string; style: DocxTextStyle; hyperlink?: string }>; images?: DocxInlineImage[]; equations?: DocxEquation[]; editable?: boolean; structureEditable?: boolean; paginationSafe?: boolean; notice?: string }>; tables: string[][][]; body?: DocxBodyBlock[]; sections?: DocxSectionSettings[]; outline?: Array<{ index: number; level: number }> }
+  | { format: 'docx'; workspaceFields?: OfficeField[]; comments?: DocxComment[]; paragraphs: Array<{ index: number; paraId?: string; text: string; style?: DocxParagraphStyle; readonly numbering?: DocxListNumbering; runs?: Array<{ text: string; style: DocxTextStyle; hyperlink?: string }>; images?: DocxInlineImage[]; equations?: DocxEquation[]; editable?: boolean; structureEditable?: boolean; paginationSafe?: boolean; notice?: string }>; tables: string[][][]; body?: DocxBodyBlock[]; sections?: DocxSectionSettings[]; outline?: Array<{ index: number; level: number }> }
   | { format: 'xlsx'; diagnostics?: OfficeDiagnostic[]; sheets: Array<{ name: string; part?: string; sheetId?: string; state?: 'hidden' | 'veryHidden'; mergedRanges?: string[];
       columnWidths?: Array<{ min: number; max: number; width: number }>; rowHeights?: Array<{ row: number; height: number }>;
       hiddenRows?: number[]; hiddenColumns?: Array<{ min: number; max: number }>;

@@ -14,10 +14,13 @@ import { equalComponentValue } from '../../../shared/componentValue'
 import { componentAuthorGeometryObservationSchema, type HtmlWriterPatch, type HtmlWriterRequest } from '../../../shared/html/preview/contracts'
 import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 import type { PlacedImagePatch } from '../../../shared/workbench/htmlPreview'
+import type { PictureLayers } from '../../../shared/html/pictureLayers'
+import { readVideoTimeline } from '../../../shared/html/videoTimeline'
 
 export type HtmlTargetReport = z.infer<typeof htmlPreviewTargetReportSchema>
 const measuredFrame = componentAuthorGeometryObservationSchema.pick({ frame: true, parentToInstance: true })
 type PendingSelection = {
+  media: boolean
   handle: string
   selection?: HtmlTargetReport['selection']
   report: HtmlTargetReport
@@ -141,7 +144,8 @@ export class HtmlPreviewController {
     if (changed && this.editMode && !this.writing) this.refreshTargets()
     // After a precise text patch the same frame observes and re-resolves
     // its current selection. Clearing it here would discard that observation.
-    if (changed && !(patchedText && this.editMode) && !this.writing && this.selected && (this.selected.resolved.status !== 'editable'
+    const editingMedia = this.contentEditing && this.selected?.report.kind === 'image'
+    if (changed && !((patchedText || editingMedia) && this.editMode) && !this.writing && this.selected && (this.selected.resolved.status !== 'editable'
       || this.selected.resolved.locator.revision !== snapshot.revision)) this.select(null)
   }
 
@@ -193,6 +197,14 @@ export class HtmlPreviewController {
     if ((message.event === 'edit-targets' || message.event === 'targets' && message.intent === 'observe') &&
         (message.revision ?? this.lease.revision) !== this.revision) return
     if (this.visible && message.event === 'targets') {
+      // A video can finish loading while the source of this same selection is
+      // being resolved. Keep the newer dimensions without dropping edit intent.
+      const observed = message.targets[0], pending = this.resolvingSelection
+      if (message.intent === 'observe' && observed?.video && pending?.report.video &&
+        pending.handle === observed.handle && pending.report.rawText === observed.rawText && pending.revision === this.revision) {
+        pending.report = observed
+        return
+      }
       if (message.intent !== 'observe' || !this.resolvingSelection && message.targets[0]?.handle === this.selected?.report.handle) {
         void this.resolve(message.targets, message.intent === 'observe' ? undefined : message.intent,
           this.editMode && message.intent === 'select' ? message.probes : undefined,
@@ -475,16 +487,18 @@ export class HtmlPreviewController {
     const report = targets[0]!
     const revision = this.revision
     const previous = this.resolvingSelection
-    const selection: PendingSelection = { handle: report.handle, selection: report.selection, report, revision, bindingVersion: this.bindingVersion }
+    const media = report.kind === 'image' && (intent === 'edit' || this.contentEditing)
+    const selection: PendingSelection = { media, handle: report.handle, selection: report.selection, report, revision, bindingVersion: this.bindingVersion }
     this.resolvingSelection = selection
     try {
       // Both presses and the double click may arrive before the first
       // source lookup finishes. A caret move changes only the editor intent.
       // Every source, writer, geometry or revision change still rebinds.
-      selection.response = previous?.response && previous.revision === revision && previous.bindingVersion === this.bindingVersion
+      selection.response = previous?.response && previous.media === media && previous.revision === revision && previous.bindingVersion === this.bindingVersion
         && previous.handle === report.handle && equalComponentValue({ ...previous.report, selection: undefined }, { ...report, selection: undefined })
         ? previous.response
         : window.desktopAPI.workspaceFiles!({ type: 'html-preview.resolve-target',
+          ...(media && { media: true }),
           leaseId: this.lease.leaseId, loadId: this.lease.loadId, revision, targets: [report] })
       const response = await selection.response
       if (!this.active || serial !== this.requestSerial) return
@@ -496,7 +510,7 @@ export class HtmlPreviewController {
       }
       const resolved = response.targets[0]
       if (!resolved) { this.select(null); return }
-      const next = { report, resolved, intent }
+      const next = { report: selection.report, resolved, intent }
       if (this.selected?.report.handle !== report.handle && this.events.beforeTargetChange
         && await this.events.beforeTargetChange(next) === false) return
       if (!this.active || serial !== this.requestSerial) return
@@ -619,8 +633,14 @@ export class HtmlPreviewController {
       this.writing--
     }
   }
-  async editImage(image: { name: string; mimeType: string; bytes: Uint8Array; all?: boolean; restore?: boolean }, target?: HtmlSelectedTarget): Promise<HtmlPreviewEditOutcome> {
+  editPictureLayers(layers: PictureLayers, target: HtmlSelectedTarget) {
+    return this.edit({ kind: 'picture-layers', layers }, target)
+  }
+  async editImage(image: { name: string; mimeType: string; bytes: Uint8Array; all?: boolean; restore?: boolean; layers?: PictureLayers }, target?: HtmlSelectedTarget): Promise<HtmlPreviewEditOutcome> {
     return this.edit({ kind: 'image', ...image }, target)
+  }
+  editVideo(change: Extract<HtmlSourceChange, { kind: 'video' }>, target: HtmlSelectedTarget) {
+    return this.edit(change, target)
   }
   async insertInlineImage(report: HtmlTargetReport, revision: number,
     image: Omit<Extract<HtmlSourceChange, { kind: 'inline-image' }>, 'kind'>): Promise<HtmlPreviewEditOutcome> {
@@ -659,7 +679,7 @@ export class HtmlPreviewController {
     // child patch directly, just like a text edit, to keep the current scene.
     const embedded = this.projectsInFrame(target)
     const nativeStyle = !embedded && (change.kind === 'geometry' || change.kind === 'style' && !(change.range && locator.liveRange)
-      || change.kind === 'image' && locator.styleImage)
+      || change.kind === 'picture-layers' || change.kind === 'image' && locator.styleImage)
     if (!nativeStyle) this.events.onEditing(operationId)
     this.writing++
     try {
@@ -693,6 +713,22 @@ export class HtmlPreviewController {
           current.report.handle === target.report.handle && current.resolved.status === 'editable' &&
           equalComponentValue(current.resolved.locator, target.resolved.locator)))) {
           const report = { ...current.report, rawText: result.patch.value }
+          if (change.kind === 'image' && report.rawText.startsWith('data:image/')) report.pictureSource = report.rawText
+          if (report.video && result.patch.video) {
+            const attrs = result.patch.video
+            report.video = { ...report.video }
+            if ('src' in attrs) {
+              report.video.currentSrc = attrs.src ?? undefined
+              delete report.video.width
+              delete report.video.height
+              delete report.video.duration
+            }
+            if ('data-gl-video-timeline' in attrs) report.video.timeline = readVideoTimeline(attrs['data-gl-video-timeline'])
+            if ('poster' in attrs) report.video.posterSrc = attrs.poster ?? undefined
+            for (const name of ['controls', 'loop', 'autoplay', 'muted', 'playsinline', 'poster'] as const)
+              if (name in attrs) report.video[name] = attrs[name] !== null
+            if ('preload' in attrs) report.video.preload = attrs.preload === 'none' || attrs.preload === 'auto' ? attrs.preload : 'metadata'
+          }
           if (report.live && change.kind === 'text') report.live = { ...report.live, text: result.patch.value }
           if (frame && report.geometry && change.kind === 'geometry') {
             // Another gesture can start before the page has reported its
@@ -721,7 +757,7 @@ export class HtmlPreviewController {
           if (result.patch.authoringRecords && report.authoring) {
             const record = result.patch.authoringRecords[report.authoring.authorKey]
             if (record) report.authoring = { ...report.authoring, record }
-          } else if (report.authoring) {
+          } else if (report.authoring && !report.video) {
             report.authoring = { ...report.authoring, record: { ...report.authoring.record,
               binding: { ...report.authoring.record.binding, baseline: result.patch.value } } }
           }
@@ -731,6 +767,7 @@ export class HtmlPreviewController {
           let retained: HtmlSelectedTarget = { report, resolved: { handle: report.handle, status: 'not-editable', reason: 'source-changed' } }
           try {
             const refreshed = await window.desktopAPI.workspaceFiles!({ type: 'html-preview.resolve-target',
+              ...(this.contentEditing && report.kind === 'image' && { media: true }),
               leaseId: this.lease.leaseId, loadId: this.lease.loadId, revision: result.revision, targets: [report] })
             if (refreshed.revision === result.revision && refreshed.targets[0]) retained = { report, resolved: refreshed.targets[0] }
           } catch { /* The edit receipt remains applied; the next explicit hit can resolve its current address. */ }

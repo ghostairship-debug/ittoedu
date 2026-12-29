@@ -1,6 +1,6 @@
 import { DismissibleError } from '../../ui/DismissibleError'
 import { forwardRef, lazy, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent } from 'react'
-import type { FileArtifactBinding, MediaFileDraftInput, MediaFileEditorPort, MediaFileOperation, MediaFileSnapshot, MediaPoint, MediaRectangle } from '../../../shared/workbench/mediaFiles'
+import type { FileArtifactBinding, MediaFileContent, MediaFileDraftInput, MediaFileEditorPort, MediaFileOperation, MediaFileSnapshot, MediaPoint, MediaRectangle } from '../../../shared/workbench/mediaFiles'
 import { useImageTools, type GestureMode } from './ImageTools'
 import { MediaFileDraft } from './mediaFileDraft'
 import { bitmapPlacement, paintedBitmapRuns } from './bitmapPlacement'
@@ -15,6 +15,16 @@ import './mediaFileEditor.css'
 
 const GlbModelEditor = lazy(() => import('./GlbModelEditor'))
 
+/** The embedding workspace takes proposals against the live, unsaved image. */
+export interface EmbeddedImageDraft {
+  content: Extract<MediaFileContent, { kind: 'image' }>
+  operations: readonly MediaFileOperation[]
+  selection: MediaRectangle[]
+  version: number
+  current(): boolean
+  apply(operation: MediaFileOperation): Promise<void>
+}
+
 export interface MediaFileEditorProps {
   snapshot: MediaFileSnapshot
   port: MediaFileEditorPort
@@ -24,6 +34,7 @@ export interface MediaFileEditorProps {
   embedded?: {
     block?: Parameters<typeof bitmapPlacement>[0]
     savedOriginal?: boolean
+    onImageDraft?(image: EmbeddedImageDraft): void
     beforeEdit(): Promise<boolean>
     onUndo(): Promise<void>
     onRedo(): Promise<void>
@@ -60,6 +71,7 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
   const state = useSyncExternalStore(draft.subscribe, draft.read)
   const [page, setPage] = useState(0)
   const [mode, setMode] = useState<GestureMode>('select')
+  const [selection, setSelection] = useState<MediaRectangle[]>([])
   const [color, setColor] = useState('#e14747')
   const [points, setPoints] = useState<MediaPoint[]>([])
   const [pdfReady, setPdfReady] = useState(false)
@@ -104,16 +116,34 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     setImageUrl(url)
     return () => URL.revokeObjectURL(url)
   }, [content])
-  const apply = (operation: MediaFileOperation) => {
-    if (closeSuspended.current) return
-    const commit = () => {
-      if (!closeSuspended.current && editor.current && draft.read() === state) {
-        setSavedMessage(''); void draft.apply(operation)
-      }
-    }
-    if (embedded && !state.operations.length) void embedded.beforeEdit().then(ok => { if (ok) commit() })
-    else commit()
+  const apply = async (operation: MediaFileOperation, current?: () => boolean) => {
+    if (closeSuspended.current || current && !current()) return false
+    if (embedded && !state.operations.length && !await embedded.beforeEdit()) return false
+    if (closeSuspended.current || !editor.current || draft.read() !== state || current && !current()) return false
+    setSavedMessage('')
+    await draft.apply(operation)
+    return draft.read().operations.at(-1) === operation
   }
+  const onImageDraft = embedded?.onImageDraft
+  const version = useRef(0)
+  useLayoutEffect(() => {
+    if (selection.length) setSelection([])
+  }, [content])
+  useLayoutEffect(() => {
+    const node = mediaPage.current
+    if (!onImageDraft || !node || content.kind !== 'image' || disabled || closeInputSuspended) return
+    let live = true
+    const current = () => live && node.isConnected && !node.closest('[hidden]') && !closeSuspended.current &&
+      !gesture.current.length && draft.read() === state
+    onImageDraft({
+      content, selection, operations: state.operations, current, version: ++version.current,
+      async apply(operation) {
+        if (!current()) throw new Error('图片或选区已变化，请重新提交。')
+        if (!await apply(operation, current)) throw new Error(draft.read().error || '未应用修改，请确认编辑范围和当前画面。')
+      },
+    })
+    return () => { live = false }
+  }, [draft, state, content, selection, onImageDraft, disabled, closeInputSuspended])
   useLayoutEffect(() => {
     const node = mediaPage.current
     if (!node || disabled || content.kind === 'glb' || activePointer !== null || closeInputSuspended) return
@@ -241,7 +271,7 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
   const pointAt = (event: Pick<PointerEvent, 'clientX' | 'clientY'>, bounds: DOMRect): MediaPoint => {
     const rect = placement && mediaPage.current ? mediaPage.current.getBoundingClientRect() : bounds
     const point = { x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height }
-    const { x, y } = placement?.toImage(point) ?? point
+    const { x, y } = mode === 'ai' ? point : placement?.toImage(point) ?? point
     return { x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)) }
   }
   const finish = (event: PointerEvent<SVGSVGElement>) => {
@@ -267,6 +297,14 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     }
     const rectangle = rectBetween(next[0]!, next.at(-1)!)
     if (rectangle.width < 0.002 || rectangle.height < 0.002) return
+    if (mode === 'ai') {
+      const runs = placement ? placement.unproject([rectangle]) : [rectangle]
+      if (runs.length) {
+        setSelection(runs)
+        setMode('select')
+      }
+      return
+    }
     if (content.kind === 'image' && (mode === 'place' || mode === 'caption')) imageTools.place(rectangle)
     else if (content.kind === 'image' && (mode === 'crop' || mode === 'rectangle')) apply(mode === 'crop' ? { type: 'image.crop', rectangle } : { type: 'image.rectangle', rectangle, color, strokeWidth: 0.006 })
     else if (mode === 'highlight') apply({ type: 'pdf.highlight', page: currentPage, rectangle, color })
@@ -307,6 +345,35 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
   const status = state.busy === 'preview' ? '正在生成编辑预览…' : state.busy === 'reload' ? '正在重新读取…'
     : savedMessage || (state.operations.length ? `${state.operations.length} 项编辑尚未保存` : content.kind === 'image' ? `${content.width} × ${content.height}`
       : content.kind === 'pdf' ? `${content.pages.length} 页` : 'GLB 三维模型')
+  const gestureLayer = <svg className="media-file-editor__gesture" viewBox={drawingLine && content.kind === 'image'
+    ? `0 0 ${content.width} ${content.height}` : '0 0 1 1'} preserveAspectRatio="none" aria-label="拖动选择编辑区域"
+    style={{ pointerEvents: !imageTools.draw || disabled ? 'none' : 'auto' }}
+    onPointerDown={event => {
+      if (disabled || !imageTools.draw || activePointer !== null || event.button !== 0) return
+      event.preventDefault()
+      const point = pointAt(event, event.currentTarget.getBoundingClientRect())
+      if (mode === 'recolor') {
+        const image = mediaPage.current?.querySelector('img')
+        if (image) imageTools.sample(image, point)
+        return
+      }
+      clearGesture(); setActivePointer(event.pointerId)
+      gesture.current = [point]; drawGesture()
+      event.currentTarget.setPointerCapture(event.pointerId)
+    }}
+    onPointerMove={event => {
+      if (activePointer !== event.pointerId) return
+      const bounds = event.currentTarget.getBoundingClientRect()
+      if (drawingLine) {
+        const samples = event.nativeEvent.getCoalescedEvents?.()
+        for (const sample of samples?.length ? samples : [event]) gesture.current.push(pointAt(sample, bounds))
+      } else gesture.current = [gesture.current[0]!, pointAt(event, bounds)]
+      drawGesture()
+    }} onPointerUp={finish} onPointerCancel={cancelGesture} onLostPointerCapture={cancelGesture}>
+    {drawingLine ? <polyline ref={inkPreview} fill="none" stroke={mode === 'brighten' ? '#fff' : mode === 'mosaic' ? '#64748b' : color} strokeLinecap="round" strokeLinejoin="round"
+      strokeOpacity={mode === 'brighten' ? .4 : mode === 'mosaic' ? .75 : 1} strokeWidth={(mode !== 'ink' ? imageTools.mosaic.strokeWidth : .006) * (content.kind === 'image' ? Math.min(content.width, content.height) : 1)} />
+      : mode !== 'place' && mode !== 'caption' && pendingRect && <rect {...pendingRect} fill={mode === 'highlight' ? color : 'rgba(68,130,245,.12)'} fillOpacity={0.35} stroke={color} strokeWidth="0.003" />}
+  </svg>
   return <section className="media-file-editor" ref={editor}
     aria-label={content.kind === 'glb' ? '三维模型编辑' : content.kind === 'pdf' ? 'PDF 查看与编辑' : '图片查看与编辑'} inert={closeInputSuspended || undefined}
     onKeyDown={event => {
@@ -327,6 +394,9 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
         return
       }
       if (event.key === 'Escape') {
+        if (!hasGesture() && mode === 'select' && selection.length) {
+          event.preventDefault(); setSelection([]); return
+        }
         if (embedded && !hasGesture() && mode === 'select') return
         event.preventDefault(); clearGesture(); setMode('select'); return
       }
@@ -356,6 +426,12 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
         <button type="button" title="浏览 · 拖动画布" aria-pressed={mode === 'select'} onClick={() => setMode('select')}><Hand size={15} aria-hidden="true" />浏览</button>
         <span className="document-toolbar__divider" />
         {content.kind === 'image' && <>
+          {onImageDraft && <>
+            <button type="button" disabled={disabled} aria-pressed={mode === 'ai'}
+              onClick={() => setMode(mode === 'ai' ? 'select' : 'ai')}>AI 框选</button>
+            {!!selection.length && <button type="button" disabled={disabled}
+              onClick={() => { setSelection([]); setMode('select') }}>清除选区</button>}
+          </>}
           <button type="button" disabled={disabled} aria-pressed={mode === 'crop'} onClick={() => setMode('crop')}>框选裁剪</button>
           <button type="button" disabled={disabled || !canRestore}
             title={embedded ? '恢复最初的图片像素，保留画布上的位置和外观' : '恢复本次编辑前的图片像素'}
@@ -389,6 +465,7 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
     {content.kind !== 'glb' && <p className="media-file-editor__notice">{content.kind === 'image' && !content.editable ? content.editReason
       : embedded ? '返回时应用到当前工程。保存工程后写入文件。'
         : retrySaveAs ? '按 Ctrl+S 重新选择另存位置。要写回原文件，请点“保存原件”。' : '保存会写入原文件。仅未保存的编辑可撤销。'}
+      {mode === 'ai' ? ' 拖出要交给 AI 的局部范围。' : !!selection.length && ' AI 将使用高亮选区。'}
       {mode === 'crop' && ' 在图片上拖出要保留的区域。'}{mode === 'ink' && ' 在画面上拖动画笔。'}{mode === 'highlight' && ' 在页面上拖出高亮区域。'}</p>}
     <DismissibleError className="media-file-editor__error" message={state.error}>{!retrySaveAs && ' 当前草稿已保留。'}</DismissibleError>
     {content.kind === 'glb' ? <Suspense fallback={<p role="status">正在加载三维视图…</p>}>
@@ -408,37 +485,16 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
         {content.kind === 'image' ? imageUrl && <img src={imageUrl} alt="当前图片" draggable={false} style={placement?.appearance} />
           : <PdfPagePreview bytes={content.bytes} page={currentPage} onReady={setPdfReady} />}
         {content.kind === 'image' && imageTools.preview(pendingRect)}
-        <svg className="media-file-editor__gesture" viewBox={drawingLine && content.kind === 'image'
-          ? `0 0 ${content.width} ${content.height}` : '0 0 1 1'} preserveAspectRatio="none" aria-label="拖动选择编辑区域"
-          style={{ pointerEvents: !imageTools.draw || disabled ? 'none' : 'auto' }}
-          onPointerDown={event => {
-            if (disabled || !imageTools.draw || activePointer !== null || event.button !== 0) return
-            event.preventDefault()
-            const point = pointAt(event, event.currentTarget.getBoundingClientRect())
-            if (mode === 'recolor') {
-              const image = mediaPage.current?.querySelector('img')
-              if (image) imageTools.sample(image, point)
-              return
-            }
-            clearGesture(); setActivePointer(event.pointerId)
-            gesture.current = [point]; drawGesture()
-            event.currentTarget.setPointerCapture(event.pointerId)
-          }}
-          onPointerMove={event => {
-            if (activePointer !== event.pointerId) return
-            const bounds = event.currentTarget.getBoundingClientRect()
-            if (drawingLine) {
-              const samples = event.nativeEvent.getCoalescedEvents?.()
-              for (const sample of samples?.length ? samples : [event]) gesture.current.push(pointAt(sample, bounds))
-            } else gesture.current = [gesture.current[0]!, pointAt(event, bounds)]
-            drawGesture()
-          }} onPointerUp={finish} onPointerCancel={cancelGesture} onLostPointerCapture={cancelGesture}>
-          {drawingLine ? <polyline ref={inkPreview} fill="none" stroke={mode === 'brighten' ? '#fff' : mode === 'mosaic' ? '#64748b' : color} strokeLinecap="round" strokeLinejoin="round"
-            strokeOpacity={mode === 'brighten' ? .4 : mode === 'mosaic' ? .75 : 1} strokeWidth={(mode !== 'ink' ? imageTools.mosaic.strokeWidth : .006) * (content.kind === 'image' ? Math.min(content.width, content.height) : 1)} />
-            : mode !== 'place' && mode !== 'caption' && pendingRect && <rect {...pendingRect} fill={mode === 'highlight' ? color : 'rgba(68,130,245,.12)'} fillOpacity={0.35} stroke={color} strokeWidth="0.003" />}
-        </svg>
+        {!!selection.length && <svg className="media-file-editor__gesture" aria-hidden="true" viewBox="0 0 1 1"
+          preserveAspectRatio="none" style={{ pointerEvents: 'none' }}>
+          <path d={selection.map(r => 'M' + r.x + ' ' + r.y + 'h' + r.width + 'v' + r.height + 'h-' + r.width + 'Z').join('')}
+            fill="#14b8a6" fillOpacity={.28} stroke={selection.length === 1 ? '#087e70' : 'none'}
+            vectorEffect="non-scaling-stroke" strokeWidth="2" strokeDasharray="5 3" />
+        </svg>}
+        {mode !== 'ai' && gestureLayer}
         </div>
         </div>
+        {mode === 'ai' && gestureLayer}
       </div>
     </div>}
   </section>

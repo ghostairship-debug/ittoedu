@@ -25,6 +25,24 @@
   text-overflow: ellipsis;
 }
 .glx-office-actions span { margin-right: auto; font-size: 12px; color: var(--text-secondary, #516776); }
+.glx-office-ai-scope { display: flex; gap: 6px; align-items: center; white-space: nowrap; color: var(--accent, #167763); }
+.glx-office-ai-scope select {
+  font: inherit;
+  color: inherit;
+  padding: 5px 6px;
+  border: 1px solid var(--border, #dce2e6);
+  border-radius: 6px;
+  background: var(--surface-muted, #f2f7f6);
+  cursor: pointer;
+}
+.glx-office-changes {
+  flex: none;
+  max-height: 26vh;
+  overflow: auto;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border, #dce2e6);
+}
+.glx-office-changes p { margin: 4px 0; }
 .glx-office-actions button,
 .glx-office-range :is(button, input),
 .glx-slide-fields :is(select, textarea) {

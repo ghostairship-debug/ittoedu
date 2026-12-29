@@ -1,4 +1,7 @@
-import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode, type Ref } from 'react'
+import { useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode, type Ref } from 'react'
+import { Redo2, Sparkles, Undo2 } from 'lucide-react'
+import { MediaAssistant } from '../editing/media/MediaAssistant'
+import { svgMediaContext } from './svgMediaContext'
 import { decodeSvg, encodeSvg } from '../composition/svgSource'
 import { flowImageDimensions } from '../export/imageDimensions'
 import { alignVertex, bend, svgVertices, type Vertex } from './svgVertices'
@@ -53,7 +56,15 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
   resolvePreviewImage?(href: string): string | undefined
   destinations?: { pages: readonly { id: string; title?: string }[]; outlets?: readonly { id: string; pageId?: string }[] }
 }) {
-  const [draft, setDraft] = useState(source)
+  const session = useId()
+  const [assistant, setAssistant] = useState(true)
+  const [history, setHistory] = useState({ drafts: [source], at: 0, revision: 0 })
+  const draft = history.drafts[history.at]
+  function setDraft(next: string) {
+    if (next === draft) return
+    const drafts = [...history.drafts.slice(Math.max(0, history.at - 29), history.at + 1), next]
+    setHistory({ drafts, at: drafts.length - 1, revision: history.revision + 1 })
+  }
   const [index, select] = useState(() => {
     if (!initialPath?.length) return 0
     const initial = parse(source)
@@ -90,6 +101,22 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
   const reference = (el: Element) => el.getAttribute('href') ?? el.getAttribute('xlink:href')
   const symbol = layer?.localName === 'use' && reference(layer)?.startsWith('#') ? reference(layer) : undefined
   const instances = symbol && model?.layers.filter(el => el.localName === 'use' && reference(el) === symbol)
+  const context = svgMediaContext({
+    id: session, version: [history.revision, index, part, separate, code, linked].join(':'),
+    label: layer ? 'SVG · ' + kinds[layer.localName] + ' ' + (layer.id || index + 1) : 'SVG · 请先选择图层',
+    layer, linked: !!linked,
+    preview: () => !busy && !move.current ? rendered.current[index] : undefined,
+    edit(action) {
+      if (busy || composing.current || move.current) throw new Error('当前操作还未完成，请稍后应用。')
+      edit(index, action)
+    },
+  })
+  function step(delta: number) {
+    const at = history.at + delta
+    if (busy || move.current || at < 0 || at >= history.drafts.length) return
+    setHistory({ ...history, at, revision: history.revision + 1 })
+    choose(-1); report('')
+  }
   useLayoutEffect(() => setSharedPath(undefined),[index,symbol])
   useLayoutEffect(() => setPathIndex(0), [index])
   const dirty = useRef(onDirty)
@@ -311,6 +338,10 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
   return <section className="svg-source" onCompositionStart={() => { composing.current = true }}
     onCompositionEnd={() => { composing.current = false }} onKeyDown={event => {
     if (event.nativeEvent.isComposing) return
+    if ((event.ctrlKey || event.metaKey) && /^[zy]$/i.test(event.key) && !(event.target as Element).closest('input,textarea')) {
+      event.preventDefault()
+      step(event.shiftKey || event.key.toLowerCase() === 'y' ? 1 : -1)
+    }
     if (event.key === 'Escape') { event.preventDefault(); if (!busy) onClose() }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && onSave) {
       event.preventDefault()
@@ -318,6 +349,9 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
     }
   }}>
     <div className="svg-source-bar"><strong title={filename}>编辑 SVG</strong>{scope ?? <span>只更新当前图片，保留原件</span>}
+      <button type="button" disabled={busy || !history.at} onClick={() => step(-1)} aria-label="撤销图形修改" title="撤销"><Undo2 size={15}/></button>
+      <button type="button" disabled={busy || history.at === history.drafts.length - 1} onClick={() => step(1)} aria-label="重做图形修改" title="重做"><Redo2 size={15}/></button>
+      <button type="button" aria-expanded={assistant} onClick={() => setAssistant(!assistant)}><Sparkles size={15}/>果铃 AI</button>
       <button type="button" disabled={busy} onClick={onClose}>取消</button>
       <button type="button" disabled={busy || !model} onClick={() => void run(() => window.desktopAPI.exportBinary({
         suggestedName:filename ?? '图形.svg',extension:'svg',bytes:encodeSvg(draft) }))}>取出 SVG</button>
@@ -329,7 +363,7 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
       <button type="button" disabled={busy} onClick={() => file.current?.click()}>载入 SVG</button>
       <button type="button" className="primary-button" disabled={busy || !model || source === draft}
         onClick={() => void run(() => onApply(measuredDraft()))}>{actionLabel ?? '应用到当前图片'}</button></div>
-    <div className="svg-source-main">
+    <div className="svg-source-main" data-assistant={assistant}>
       <div className="svg-source-mat">
       <div className="svg-source-stage" style={{aspectRatio:ratio, width:`min(100%, ${ratio * 100}cqh)`}} onPointerDown={start} onPointerMove={drag}
         onPointerUp={event => { drag(event); end(false) }} onLostPointerCapture={() => end(true)}>
@@ -431,6 +465,10 @@ export function SvgSourceEditor({ source, onApply, onClose, scope, onImage, bind
           </fieldset>}
         </>}
       </div>
+      <aside hidden={!assistant} className="svg-source-assistant">
+        <MediaAssistant context={context} suggestions={text && !linked ? ['精简这句文字', '增大字号并提高对比度']
+          : ['建议更醒目的配色', '把当前图层向左移动 10 个单位']}/>
+      </aside>
     </div>
     <div className="svg-source-bar"><span role={error ? 'alert' : 'status'}>{error || (!model ? '无法解析 SVG，请检查源码。' :
       code ? '预览不执行脚本，不加载外部文件。' : vertices.length ? '自由拖动节点，按住 Shift 拖动可对齐，方向键微调。' :

@@ -16,7 +16,11 @@ import { imageFrame } from './imageFrame'
 import { textGroup, type TextGroupCache } from './textGroup'
 import { insideMarquee, startMarquee, visualObject, type ObjectHit, type VisibleObject } from './objectSelection'
 import { interactionFrame } from './interactionFrame'
-import { createVisualPreview, describeSelection, measureFrame, pictureProperties } from './visualSelection'
+import { createVisualPreview, describeSelection, measureFrame, pictureHotspots, pictureProperties } from './visualSelection'
+import { visiblePictureSource } from '../pictureSource'
+import { cleanPictureFilter } from '../pictureLayers'
+import { readVideoTimeline } from '../videoTimeline'
+import { stopVideoTimeline, syncVideoTimeline, videoOriginalSource } from '../videoTimelineRuntime'
 import { readSvgPaint } from './svgPaint'
 import { paragraphTextRun } from '../htmlInlineImageStyle'
 import { replaceSrcsetUrls, imageMimeFromUrl } from '../responsiveImage'
@@ -83,6 +87,7 @@ function jsxCallSite(element: Element, text: Text): HtmlPreviewTargetReport['jsx
 
 type Init = { type: 'html-preview.init'; leaseId: string; loadId: string }
 type Patch = { type: 'html-preview.patch'; loadId: string; value: string; expected: string; authoringAnchor?: string; authoringRecords?: Record<string, ComponentAuthorRecord>
+  video?: Record<string, string | null>
   format?: import('../generatedTextFormat').GeneratedFormat
   liveStyle?: import('../liveStyleScope').FrameStyleChange
   previewKey?: string
@@ -469,8 +474,10 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     ? previousConsumer : undefined
   if (previousConsumer && previousConsumer !== inheritedConsumer) previousConsumer.dispose()
   let syncDocuments = () => {}
+  const listening = (element: Element) => tracking.registrations(element).length > 0
   const authoring = inheritedConsumer ?? tracking.previewRead(() => createNestedDomAuthoring(doc.documentElement, createDomAuthoring, {
-    records: () => authorWindow.__cwHtmlAuthoringRecords ?? {}, inlineGraphics: 'frame', interactionFrame,
+    records: () => authorWindow.__cwHtmlAuthoringRecords ?? {}, inlineGraphics: 'frame',
+    interactionFrame: element => interactionFrame(element, listening),
     shadowRoot: host => frameBridge.shadowRoot(host),
     resourceReference: value => frameBridge.resourceReference(value),
     resolveResource: value => frameBridge.resolveResource(value),
@@ -573,10 +580,12 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       ? liveTarget(element, node) : undefined
     const owner = geometry?.control ? element.closest('button,a[href],[role="button"],[role="link"],[data-cw-move-anchor]')
       : geometry?.textBlock ? element.closest('button,div,p,blockquote,h1,h2,h3,h4,h5,h6')
-        : element.localName === 'tspan' ? element.closest('text') : isText(node) || !selectedText ? element : interactionFrame(element)
+        : element.localName === 'tspan' ? element.closest('text') : isText(node) || !selectedText ? element : interactionFrame(element, listening)
     const liveBox = live && geometry && owner ? owner === element ? live : liveTarget(owner) : undefined
     const textStyle = authoring.textStyle(node)
     const imageStyle = selectedText && !isText(node) && element.ownerDocument.defaultView?.getComputedStyle(element)
+    const video = element.localName === 'video' ? element as HTMLVideoElement : undefined
+    const source = video && videoOriginalSource(video)
     const jsxCall = selectedText && node.ownerDocument === doc && isText(node)
       && observation?.record.overrides.text === undefined && jsxCallSite(element, node)
     if (jsxCall && observation?.record.scope) {
@@ -589,19 +598,35 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       ...(selectedText && observation?.record.overrides.text === undefined && observed(node)),
       ...(jsxCall && { jsxCall }),
       domPath: pathFor(element, sourceChildren, tracking.sourceClasses), sectionOrder: sectionOrder(element, sourceChildren),
-      rawText: isText(node) ? node.data : isImage(node) ? node.getAttribute('src') ?? '' : '',
+      rawText: isText(node) ? node.data : isImage(node) ? element.getAttribute('src') ?? '' : source?.src ?? '',
+      ...(video && { video: {
+        ...(selectedText && { currentSrc: source?.currentSrc, posterSrc: video.poster,
+          timeline: readVideoTimeline(video.getAttribute('data-gl-video-timeline')) }),
+        controls: video.controls, loop: video.loop, autoplay: video.autoplay, muted: video.defaultMuted,
+        playsinline: video.playsInline, poster: !!video.getAttribute('poster'),
+        preload: video.preload === 'none' || video.preload === 'auto' ? video.preload : 'metadata',
+        width: video.videoWidth, height: video.videoHeight,
+        ...(Number.isFinite(video.duration) && { duration: video.duration }),
+      } }),
       ...(group && { displayText: group.text, groupRect: group.rect }),
       ...(isImage(node) && node.alt && { displayText: node.alt.slice(0, 160) }),
       ...(isDrawing(node) && element.hasAttribute('aria-label') && { displayText: element.getAttribute('aria-label')!.slice(0, 160) }),
       ...(imageStyle && { imageStyle: {
         ...Object.fromEntries(pictureProperties.map(key => [key,
-          owner && owner !== element && (key === 'rotate' || key === 'scale') ? getComputedStyle(owner).getPropertyValue(key) : imageStyle.getPropertyValue(key)])),
-        ...(isImage(node) && String(element.computedStyleMap?.().get('width')) === 'auto' && { 'auto-width': '1' }),
-        ...(isImage(node) && String(element.computedStyleMap?.().get('height')) === 'auto' && { 'auto-height': '1' }),
+          owner && owner !== element && (key === 'rotate' || key === 'scale') ? getComputedStyle(owner).getPropertyValue(key)
+            : key === 'filter' ? cleanPictureFilter(imageStyle.filter) : imageStyle.getPropertyValue(key)])),
+        ...((isImage(node) || video) && String(element.computedStyleMap?.().get('width')) === 'auto' && { 'auto-width': '1' }),
+        ...((isImage(node) || video) && String(element.computedStyleMap?.().get('height')) === 'auto' && { 'auto-height': '1' }),
       },
+        ...(!video && {
+          pictureSource: visiblePictureSource(element),
+          ...(element.localName === 'svg' && imageStyle.getPropertyValue('--gl-replaced-svg').trim() &&
+            { originalPictureSource: visiblePictureSource(element, true) }),
+          ...(node.ownerDocument === doc && { hotspots: pictureHotspots(element, tracking.sourceClasses, listening) }),
+        }),
         svgPaint: readSvgPaint(element),
         ...(owner && owner !== element && { interactionFrame: true, visualFrame: measureFrame(owner, liveBox) }) }),
-      attributeName: isImage(node) ? 'src' : null,
+      attributeName: isImage(node) || video ? 'src' : null,
       ...(selectedText && isDrawing(node) && { artwork: imageFrame(node)?.kind }),
       ...(isImage(node) && paragraphFloat(node) && { paragraphFloat: true as const }),
       // A child DOM path must never resolve against an accidentally similar
@@ -749,7 +774,9 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         if (!mark) { mark = doc.createElement('div'); markerByHandle.set(handle, mark); markerContent!.appendChild(mark) }
         mark.dataset.htmlPreviewEditTarget = handle
         mark.dataset.state = state
-        const label = state === 'hovered' ? isText(nodes.get(handle)) ? '文字 · 点此选中' : '图形 · 点此选中' : ''
+        const node = nodes.get(handle)
+        const label = state === 'hovered' ? isText(node) ? '文字 · 点此选中'
+          : node?.nodeName === 'VIDEO' ? '视频 · 双击编辑' : '图形 · 点此选中' : ''
         if (mark.textContent !== label) mark.textContent = label
         const style = `position:fixed;box-sizing:border-box;pointer-events:none;left:${rect.x - 2}px;top:${rect.y - 2}px;width:${rect.width + 4}px;height:${rect.height + 4}px;border:1px dashed ${active ? '#2563eb' : 'rgba(37,99,235,.22)'};background:transparent;color:#174b8b;font:11px/1.3 sans-serif;text-shadow:0 0 3px white,0 0 3px white;`
         if (mark.getAttribute('style') !== style) mark.setAttribute('style', style)
@@ -941,6 +968,10 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   }
   win.addEventListener('scroll', onViewportChange, true)
   win.addEventListener('resize', onViewportChange)
+  const onMetadata = (event: Event) => {
+    if (selected && nodes.get(selected) === event.target) observeSelection()
+  }
+  doc.addEventListener('loadedmetadata', onMetadata, true)
   const pausedMedia = new Set<HTMLMediaElement>(), pausedAnimations = new Set<Animation>()
   const pauseControlledActivity = () => {
     for (const document of authoring.documents()) {
@@ -1079,7 +1110,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     const objects = readAuthoring(() => [...hits.values()].filter(hit => hit.node.isConnected && authoring.visible(hit.node))
       .map(hit => measureObject(hit)))
     if (objects.length > 1) {
-      const values = tracking.previewRead(() => describeSelection(objects, handleOf, doc))
+      const values = tracking.previewRead(() => describeSelection(objects, handleOf, doc, listening))
       const stamp = JSON.stringify(values)
       if (refresh && stamp === lastObjects) return
       lastObjects = stamp
@@ -1798,6 +1829,31 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         return
       }
       const node = patchNode(message)
+      if (message.video) {
+        if (!node?.isConnected || node.nodeName !== 'VIDEO' ||
+          videoOriginalSource(node as HTMLVideoElement).src !== message.expected) {
+          win.parent.postMessage({ event: 'html-preview.patch-result', protocol: 1, leaseId, loadId,
+            handle: message.handle, ok: false }, '*')
+          return
+        }
+        const video = node as HTMLVideoElement
+        const attrs = message.video
+        tracking.withoutTracking(() => {
+          stopVideoTimeline(video)
+          for (const [name, value] of Object.entries(attrs)) {
+            if (!/^(src|poster|muted|autoplay|loop|playsinline|preload|controls|data-gl-video-timeline)$/.test(name)) continue
+            if (value === null) video.removeAttribute(name)
+            else video.setAttribute(name, value)
+          }
+          if ('muted' in attrs) video.muted = attrs.muted !== null
+          // Removing a src does not by itself restart child <source> selection.
+          if (attrs.src === null) video.load()
+          syncVideoTimeline(video)
+        })
+        placeholders.refresh()
+        observeSelection()
+        return
+      }
       const live = message.live
       // Undo and redo may target a field on another page of this program.
       if (!node && live) return projection.remember(live, message.expected, message.value)
@@ -1910,6 +1966,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     win.removeEventListener('dragleave', imageFileDrag)
     win.removeEventListener('drop', imageFileDrag)
     win.removeEventListener('pointerdown', dragImage)
+    doc.removeEventListener('loadedmetadata', onMetadata, true)
     win.removeEventListener('pointerup', endImageDrag)
     win.removeEventListener('pointercancel', endImageDrag)
     restorePage()

@@ -146,6 +146,7 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps & { revealAc
     showInspector: () => { if (inspector) layout.setInspectorOpen(inspector, true) },
     toggleInspector: () => { if (inspector) layout.setInspectorOpen(inspector, !inspectorVisible) },
     assistantDock: layout.sizes.dock,
+    chatClosed: layout.prefs.chatClosed, setEditorChat: layout.setEditorChat, setChatClosed: layout.setChatClosed,
     setAssistantDock: layout.sizes.canDockRight ? layout.setAssistantDock : undefined,
     expand, expanded, setExpanded,
     revealComposer: () => { if (layout.prefs.chatClosed) layout.setChatClosed(false) },

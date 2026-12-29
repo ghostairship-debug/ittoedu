@@ -23,6 +23,12 @@ export function isGlxMedia(project: ProjectData, path: string) {
     project.files[path] instanceof Uint8Array && /^(audio|video)\//.test(fileResourceMime(path))
 }
 
+// Replacing a video with audio keeps the original placement for undo. As in
+// renderMedia, use ordinary audio controls while that placement is audio.
+export function glxVideoTimeline(block?: ProjectData['canvas']['blocks'][number]) {
+  return block && !fileResourceMime(block.path).startsWith('audio/') ? block.media?.timeline : undefined
+}
+
 function sameFile(a: File, b: File) {
   return a === b || a instanceof Uint8Array && b instanceof Uint8Array && a.length === b.length &&
     a.every((byte, i) => byte === b[i])
@@ -86,8 +92,10 @@ function createShelf() {
     let player = players.get(id)
     const sameOriginal = player && player.path === path && player.mediaId === mediaId && sameFile(original, player.original)
     if (!player || !sameOriginal || player.source !== source || !sameFile(captions, player.captions)) {
-      const prior = sameOriginal ? player?.clock : undefined
-      const clock = prior !== undefined && prior >= (block?.clip?.start ?? 0) && prior < (block?.clip?.end ?? Infinity)
+      // Replaying a saved seek on a poster would immediately hide it.
+      const prior = sameOriginal && !block?.media?.poster ? player?.clock : undefined
+      const ranges = glxVideoTimeline(block)?.segments ?? [block?.clip]
+      const clock = prior !== undefined && ranges.some(part => prior >= (part?.start ?? 0) && prior < (part?.end ?? Infinity))
         ? prior : undefined
       discard(id)
       player = { path, source, mediaId, clock, original, captions, global: false, playing, onError, track:block?.media?.track }

@@ -57,6 +57,8 @@ export interface HtmlPreviewEditContext {
   /** Source bytes actually served by this lease; never a child-supplied filesystem path. */
   frameSources?: HtmlFrameSources
   readOpenedSource?: HtmlPreviewServiceOptions['readOpenedSource']
+  /** Use the same preview lease for selected media as for playback. */
+  readMedia?(source: string, kind: 'image' | 'video'): Promise<string | undefined>
   jsxMaps?: ViteJsxMaps
 }
 
@@ -606,6 +608,20 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     return { lease: lease.public, tabId: lease.tabId, rootRealPath: lease.rootRealPath,
       entryRealPath: lease.entryRealPath, bindingPath: lease.binding.kind === 'file' ? lease.binding.path : '', snapshot,
       frameSources: { ...lease.frameSources }, jsxMaps: lease.jsxMaps,
+      readMedia: async (source, kind) => {
+        try {
+          const url = new URL(source, lease.public.url).href
+          const resource = parseHtmlPreviewProtocolUrl(url) ?? siteRootTarget(url)
+          if (!resource || resource.kind === 'agent' ||
+            resource.token !== (resource.kind === 'site' ? lease.token.split('.', 1)[0] : lease.token)) return
+          const file = resource.kind === 'site' ? resource.file : resource
+          if (!file || file.kind === 'file' && !htmlPreviewContentType(file.relativePath)?.startsWith(kind + '/')) return
+          const response = await this.handleProtocolRequest(new Request(url))
+          const type = response.headers.get('content-type')?.split(';')[0]
+          if (!response.ok || !type?.startsWith(kind + '/')) return
+          return 'data:' + type + ';base64,' + Buffer.from(await response.arrayBuffer()).toString('base64')
+        } catch { return }
+      },
       readOpenedSource: this.options.readOpenedSource?.bind(this.options) }
   }
 

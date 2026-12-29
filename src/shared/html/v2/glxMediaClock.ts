@@ -2,8 +2,11 @@
  * The author can scrub the full original while stopped. */
 export const mediaClock = `function watchClip(media, editing = false) {
   let timer
+  // Seeking hides a native poster, even while playback is still paused.
+  let poster = !editing && media.paused && !!media.poster
   function sync(event) {
     clearTimeout(timer)
+    if (event?.type === 'play' || event?.type === 'seeking' || !media.paused) poster = false
     if (!media.readyState || editing && media.paused) return
     const start = Number(media.dataset.clipStart ?? 0)
     const end = Number(media.dataset.clipEnd ?? Infinity)
@@ -13,6 +16,7 @@ export const mediaClock = `function watchClip(media, editing = false) {
       if (!editing) media.replaceWith('入点超出原片时长（' + media.duration.toFixed(2) + ' 秒），请调整裁剪。')
       return
     }
+    if (poster) return
     const now = media.currentTime
     if (now < start - 0.000001 || (event?.type === 'play' && now >= stop - 0.000001)) {
       media.currentTime = start

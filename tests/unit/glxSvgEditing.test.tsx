@@ -8,6 +8,7 @@ import { htmlReadingFields, stageReading } from '../../src/renderer/glx/GlxBindi
 import { artwork } from '../../src/renderer/glx/GlxInsertMenu'
 import { svgEdit } from '../../src/renderer/glx/GlxSvgEditor'
 import { SvgSourceEditor } from '../../src/renderer/ui/SvgSourceEditor'
+import { svgMediaContext } from '../../src/renderer/ui/svgMediaContext'
 import { bend, svgVertices } from '../../src/renderer/ui/svgVertices'
 import { drawShape } from '../../src/renderer/ui/svgShapes'
 import { glxOfficeSession } from '../helpers/glxOfficeSession'
@@ -15,6 +16,25 @@ import { glxOfficeSession } from '../helpers/glxOfficeSession'
 vi.mock('electron', () => ({ app: {}, dialog: {} }))
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 const shape = (raw: string) => new DOMParser().parseFromString(raw, 'image/svg+xml')
+
+it('applies an AI suggestion to the selected vector layer and preserves its event, binding and sibling', async () => {
+  const svg = shape('<svg xmlns="http://www.w3.org/2000/svg"><text id="prompt" onclick="ask()" transform="scale(2)">原句</text><text>原句</text></svg>')
+  const layer = svg.querySelector('text')!
+  const context = (linked: boolean) => svgMediaContext({ id: 'svg', version: '1', label: '文字', linked, layer,
+    preview: () => undefined, edit: action => action(layer) })
+  await expect(context(true).apply({ text: '改写', fill: '#112233' })).rejects.toThrow('原格')
+  await expect(context(false).apply({ onclick: 'replace()' })).rejects.toThrow('图层属性')
+  expect(layer.hasAttribute('fill')).toBe(false)
+  await context(false).apply({ text: '<示例>', fill: '#112233', fontSize: 22, dx: 12 })
+  expect(layer.getAttribute('onclick')).toBe('ask()')
+  expect(layer.id).toBe('prompt')
+  expect(layer.getAttribute('transform')).toBe('translate(12 0) scale(2)')
+  expect(layer.getAttribute('fill')).toBe('#112233')
+  expect(layer.getAttribute('font-size')).toBe('22')
+  expect(layer.textContent).toBe('<示例>')
+  expect(layer.childElementCount).toBe(0)
+  expect(layer.nextElementSibling?.textContent).toBe('原句')
+})
 
 it('edits a standard arrow, its bend and a relative path without rewriting the remaining geometry', () => {
   const arrow = shape(artwork('箭头'))

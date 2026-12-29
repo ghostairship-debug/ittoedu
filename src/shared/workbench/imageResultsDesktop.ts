@@ -31,7 +31,20 @@ export const imageInsertionFrameSchema = z.object({
   width: z.number().finite().positive(), height: z.number().finite().positive(),
 }).strict()
 export type ImageInsertionFrame = z.infer<typeof imageInsertionFrameSchema>
+const editorInput = z.strictObject({
+  type: z.literal('from-editor'), workspaceId: id, conversationId: id, documentId: id, actionId: z.uuid(),
+  mode: z.enum(['retouch', 'remove', 'cutout', 'expand', 'style', 'generate']),
+  prompt: z.string().trim().max(32000),
+  quality: z.enum(['auto', 'low', 'medium', 'high']),
+  expandPercent: z.number().int().min(5).max(50).optional(),
+  // Only compare the displayed route. Credentials and actual selection stay in Main.
+  route: z.strictObject({ connectionId: id, connectionRevision: index, model: id }),
+})
+const editorRequest = editorInput.extend({ image: z.instanceof(Uint8Array).optional(), mask: z.instanceof(Uint8Array).optional() })
+export const imageEditorReceiptSchema = editorInput.extend({ imageDigest: id.optional(), maskDigest: id.optional() })
+export type ImageEditorRequest = z.infer<typeof editorRequest>
 export const imageResultsRequestSchema = z.discriminatedUnion('type', [
+  editorRequest,
   z.object({ type: z.literal('choices'), workspaceId: id }).strict(),
   z.object({ type: z.literal('read-choice'), ref: choiceRef, thumbnail: z.boolean() }).strict(),
   z.object({ type: z.literal('list'), workspaceId: id, conversationId: id }).strict(),
@@ -45,6 +58,7 @@ export type ImageResultOwner = Omit<Extract<z.infer<typeof imageResultsRequestSc
 export interface ImageResultEvent { workspaceId: string; conversationId: string; runId: string; job: ImageJobSnapshot; source: 'builtin' | 'external-mcp'; userRequested?: boolean }
 export interface ImageResultView extends ImageResultEvent { applications: { actionId: string; documentId: string; result: DocumentOperationResult }[] }
 export interface ImageResultsDesktopAPI {
+  fromEditor?(input: Omit<ImageEditorRequest, 'type'>): Promise<ImageResultView>
   choices?(workspaceId: string): Promise<WorkspaceImageChoice[]>
   readChoice?(ref: WorkspaceImageChoice['ref'], thumbnail: boolean): Promise<{ bytes: Uint8Array; mimeType: string }>
   list(input: Pick<ImageResultOwner, 'workspaceId' | 'conversationId'>): Promise<ImageResultView[]>

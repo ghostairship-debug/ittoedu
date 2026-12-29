@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { directPlacementCount } from '../../core/v2/glxSourceUsage'
 import { ArrowLeft, ArrowRight, Check, Ellipsis, FilePlus2, FileUp, FolderSync, GitFork, History, ImagePlus, Link2, Paintbrush, PanelBottom, PanelRight, Play, Redo2, RotateCcw, Save, Search, Send, SquarePen, StepForward, Undo2 } from 'lucide-react'
 import { FitRow } from '../ui/FitRow'
@@ -260,6 +260,21 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   }, [page, project])
   const { stateId, scene, showAllLayers, onAllLayers, visibleInScene } = useGlxScene(project, pageId, preview)
   const [focus, setFocus] = useState<Focus>()
+  const officeOpen = !!focus && !focus.textSource && /\.(docx|xlsx|pptx)$/i.test(focus.path)
+  const mediaOpen = !!(project && focus?.blockId && (isGlxImage(focus.path) || isGlxMedia(project, focus.path)))
+  const officeChat = !!workbench && !workbench.chatClosed && (workbench.assistantDock === 'right' || workbench.expanded)
+  const surface = useRef(workbench)
+  surface.current = workbench
+  useLayoutEffect(() => {
+    if (!active || !(officeOpen || mediaOpen) || !surface.current) return
+    const { expanded: wasExpanded, setEditorChat, setExpanded } = surface.current
+    setEditorChat?.({ chatClosed: mediaOpen, assistantDock: 'right' })
+    if (officeOpen) setExpanded(true)
+    return () => {
+      setEditorChat?.()
+      if (officeOpen) setExpanded(wasExpanded)
+    }
+  }, [active, officeOpen, mediaOpen])
   const [imageId, setImageId] = useState<string>()
   const [editing, showEditing] = useState(false)
   const [savingInline, setSavingInline] = useState(false)
@@ -841,7 +856,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       if (block.locked || block.hidden || preview) return
       setError('')
       select([block.id])
-      if (isGlxMedia(project, path) || project.files[path] instanceof Uint8Array && /\.(?:png|jpe?g|webp|avif)$/i.test(path))
+      if (isGlxMedia(project, path) || window.desktopAPI?.mediaFiles && project.files[path] instanceof Uint8Array && /\.(?:png|jpe?g|webp|avif)$/i.test(path))
         setFocus({ path, blockId: block.id, ownerPageId: from.id })
       else setImageId(block.id)
       return
@@ -1004,6 +1019,12 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const next = pages[index + 1], previous = pages[index - 1]
   const file = focus && (focus.textSource && typeof project.files[focus.path] !== 'string' ? '' : project.files[focus.path])
   const deepBlock = focus?.blockId ? project.canvas.blocks.find(b => b.id === focus.blockId && b.path === focus.path) : undefined
+  const pickMedia = async (blockId: string, kind: 'replace' | 'captions', ownerPage = pageId) => {
+    if (!await drain()) return
+    const result = await track(glx({ type: 'insert', ...scopeOf(latest.current!.snapshot), pageId: ownerPage, blockId,
+      replaceMedia: kind === 'replace', pickCaptions: kind === 'captions' }))
+    if (result) receive(result)
+  }
   const originalControls = { onClose: closeEditor, onDirtyChange: setEditing, onSave: () => save(failedSaveAs),
     canUndo: snapshot.undoDepth > 0, canRedo: snapshot.redoDepth > 0,
     onUndo: () => history('undo', true), onRedo: () => history('redo', true) }
@@ -1054,6 +1075,15 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         </strong></span>
         {focus.textSource && <GlxSharedUsage project={project} path={focus.path} expanded />}
         <span className="glx-spacer" />
+        {officeOpen && workbench && <>
+          <button aria-pressed={officeChat} onClick={() => officeChat ? workbench.setChatClosed?.(true) : workbench.expand()}>
+            <Send />果铃 AI
+          </button>
+          {workbench.setAssistantDock && <button title={workbench.assistantDock === 'right' ? '将对话移到底部' : '将对话移到右侧'}
+            onClick={() => { workbench.setAssistantDock?.(workbench.assistantDock === 'right' ? 'bottom' : 'right'); workbench.expand() }}>
+            {workbench.assistantDock === 'right' ? <PanelBottom /> : <PanelRight />}
+          </button>}
+        </>}
         <button onClick={find} title="查找与替换 · Ctrl+K"><Search />查找</button>
         <button disabled={saveBusy} title={(retryLabel ?? saveLabel) + ' · Ctrl+S'} onClick={() => void save(failedSaveAs)}><Save />{retryLabel ?? (editing ? '应用并保存' : snapshot.dirty ? '保存' : '已保存')}</button>
       </> : !preview ? <>
@@ -1247,12 +1277,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
           !/^(\s*<!doctype[^>]*>)?(\s*<meta[^>]*>)*\s*$/i.test(baseHtml) &&
           <GlxPageObjects key={page.id} root={root} pageId={page.id} path={page.path} revision={snapshot.revision} view={innerView}
             onPick={item => afterInputs(() => { viewProps.onSelect([]); inline.selectObject(item) })} />}
-        onMediaPick={async (blockId, kind) => {
-          if (!await drain()) return
-          const result = await track(glx({ type: 'insert', ...scopeOf(latest.current!.snapshot), pageId, blockId,
-            replaceMedia: kind === 'replace', pickCaptions: kind === 'captions' }))
-          if (result) receive(result)
-        }}
+        onMediaPick={pickMedia}
         onFrameCamera={id => setFrameCamera({ id })}
         onImportBackground={async background => {
           if (!await drain()) return
@@ -1395,10 +1420,11 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       {deepBlock && isGlxMedia(project, focus.path)
         ? <GlxMediaClip key={deepBlock.id} ref={editor} blockId={deepBlock.id} project={project}
           pageId={focus.ownerPageId ?? pageId} scope={scope} active={active && !suspended && !snapshot.humanEditingBlocked && !dialog}
+          onReplace={() => pickMedia(deepBlock.id, 'replace', focus.ownerPageId ?? pageId)}
           onWrite={writeSources} {...originalControls} />
         : deepBlock && isGlxImage(focus.path) && file instanceof Uint8Array
-        ? <GlxBitmapEditor key={deepBlock.id} ref={editor} block={deepBlock} bytes={file} project={project}
-          revision={snapshot.revision} onChange={images.change} {...originalControls}
+        ? <GlxBitmapEditor key={deepBlock.id} ref={editor} block={deepBlock} bytes={file} project={project} documentId={documentId} directory={workspaceDirectory}
+          revision={snapshot.revision} onChange={images.changeOriginal} {...originalControls}
           onPlacement={() => { closeEditor(); setImageId(deepBlock.id) }} />
         : typeof file === 'string' ? <Source key={focus.path} ref={handle => { editor.current = handle }} frame={{...scope, pageId: focus.ownerPageId ?? pageId, path: focus.path, blockId: focus.blockId}}
         project={project} onExternal={openExternal}

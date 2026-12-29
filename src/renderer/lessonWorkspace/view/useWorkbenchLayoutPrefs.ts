@@ -71,7 +71,11 @@ export function useWorkbenchLayoutPrefs(hasContent = true) {
   const [prefs, setPrefs] = useState<WorkbenchLayoutPrefs>(() => {
     try { return parseLayoutPrefs(window.localStorage.getItem(STORAGE_KEY)) } catch { return { ...DEFAULT_PREFS } }
   })
-  const sizes = resolveWorkbenchWidths({ ...prefs, contentClosed: prefs.contentClosed || !hasContent }, availableWidth)
+  // A deep editor can supply its own assistant, or dock the document chat.
+  // Neither choice should rewrite the user's saved desktop layout.
+  const [editorChat, setEditorChat] = useState<Pick<WorkbenchLayoutPrefs, 'chatClosed' | 'assistantDock'>>()
+  const display = editorChat ? { ...prefs, ...editorChat } : prefs
+  const sizes = resolveWorkbenchWidths({ ...display, contentClosed: display.contentClosed || !hasContent }, availableWidth)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const dismissDrawer = useCallback(() => setDrawerOpen(false), [])
   useEffect(() => { if (!sizes.drawer) dismissDrawer() }, [sizes.drawer, dismissDrawer])
@@ -93,7 +97,7 @@ export function useWorkbenchLayoutPrefs(hasContent = true) {
     setPrefs(prev => ({ ...prev, [key]: !prev[key] }))
   }, [])
   return {
-    prefs, availableWidth, setAvailableWidth, sizes, dismissDrawer,
+    prefs: display, availableWidth, setAvailableWidth, sizes, dismissDrawer, setEditorChat,
     navVisible: sizes.drawer ? drawerOpen : !prefs.navCollapsed,
     beginResize: () => { dragging.current = true },
     endResize: () => { dragging.current = false; persist() },
@@ -101,7 +105,8 @@ export function useWorkbenchLayoutPrefs(hasContent = true) {
     setInspectorOpen: (tool: InspectorTool, open: boolean) => setPrefs(prev => ({
       ...prev, openInspectors: inspectorTools.filter(item => item === tool ? open : prev.openInspectors.includes(item)),
     })),
-    setAssistantDock: (dock: WorkbenchLayoutPrefs['assistantDock']) => set('assistantDock', dock),
+    setAssistantDock: (dock: WorkbenchLayoutPrefs['assistantDock']) => editorChat
+      ? setEditorChat(prev => prev && { ...prev, assistantDock: dock }) : set('assistantDock', dock),
     setAssistantHeight: (height: number) => set('assistantHeight', Math.max(LAYOUT_LIMITS.assistantMinHeight, Math.round(height))),
     setChatWidth: (width: number) => set('chatWidth', clamp(width, LAYOUT_LIMITS.chat.min, LAYOUT_LIMITS.chat.max)),
     setSessionsHeight: (height: number) => set('sessionsHeight', clamp(height, LAYOUT_LIMITS.sessions.min, LAYOUT_LIMITS.sessions.max)),
@@ -117,8 +122,9 @@ export function useWorkbenchLayoutPrefs(hasContent = true) {
     toggleNav: () => sizes.drawer ? setDrawerOpen(open => !open) : toggle('navCollapsed'),
     toggleContentClosed: () => toggle('contentClosed'),
     setContentClosed: (closed: boolean) => set('contentClosed', closed),
-    toggleChatClosed: () => toggle('chatClosed'),
-    setChatClosed: (closed: boolean) => set('chatClosed', closed),
+    toggleChatClosed: () => editorChat ? setEditorChat(prev => prev && { ...prev, chatClosed: !prev.chatClosed }) : toggle('chatClosed'),
+    setChatClosed: (closed: boolean) => editorChat
+      ? setEditorChat(prev => prev && prev.chatClosed !== closed ? { ...prev, chatClosed: closed } : prev) : set('chatClosed', closed),
     setExplorerOpen,
     setConversationsOpen: (open: boolean) => setGroup('conversationsOpen', open),
     resetLayout: () => { dismissDrawer(); setPrefs({ ...DEFAULT_PREFS }) },

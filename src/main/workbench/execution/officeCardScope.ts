@@ -98,6 +98,10 @@ export function bindOfficeCardEdit(target: OfficeCardTarget, call: ModelToolCall
       if (edit.type === 'replaceRange') return content.edits.length === 1 && at(edit.start, edit.end) <= 0
         && at(edit.start, selection.start) >= 0 && at(edit.end, selection.end) <= 0
       if (edit.type === 'paragraphStyle' || edit.type === 'paragraph') return selection.wholeParagraphs?.includes(edit.index) === true
+      if (edit.type === 'addComment') return edit.from === undefined || edit.to === undefined
+        ? selection.wholeParagraphs?.includes(edit.index) === true
+        : at({ paragraph: edit.index, offset: edit.from }, selection.start) >= 0
+          && at({ paragraph: edit.index, offset: edit.to }, selection.end) <= 0
       return (edit.type === 'textStyle' || edit.type === 'hyperlink') && at({ paragraph: edit.index, offset: edit.from }, selection.start) >= 0
         && at({ paragraph: edit.index, offset: edit.to }, selection.end) <= 0
     })

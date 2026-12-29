@@ -226,7 +226,7 @@ async function timedWebm(canvas: HTMLCanvasElement, project: StoryProject, withA
   const inputs = new Map<string, InstanceType<typeof Input>>()
   const videos = new Map<string, InputVideoTrack>()
   const tracks = new Map<string, InstanceType<typeof AudioBufferSink>>()
-  const audible = new Set(project.story.shots.filter(shot => !shot.muted).map(shot => shot.asset))
+  const audible = new Set(project.story.shots.filter(shot => !shot.muted && shot.volume !== 0).map(shot => shot.asset))
   const dispose = () => { for (const input of inputs.values()) input.dispose() }
   try {
     for (const shot of project.story.shots) {
@@ -264,7 +264,7 @@ async function timedWebm(canvas: HTMLCanvasElement, project: StoryProject, withA
     // Bound decoded PCM to one second of the timeline plus overlap. The
     // packet's timestamp, not the first returned sample, determines placement.
     audioFor(shot: StoryShot, elapsed: number, start: number, end: number) {
-      const track = !shot.muted && tracks.get(shot.asset)
+      const track = !shot.muted && shot.volume !== 0 && tracks.get(shot.asset)
       const rate = shot.rate ?? 1
       const tail = [new Float32Array(overlap), new Float32Array(overlap)]
       const first = sampleAt(start), last = sampleAt(end)
@@ -283,12 +283,15 @@ async function timedWebm(canvas: HTMLCanvasElement, project: StoryProject, withA
           const count = rate === 1 ? length : Math.min(
             Math.ceil(length * rate) + 3 * overlap, Math.ceil(remaining * rate))
           const ctx = new OfflineAudioContext(2, count, sampleRate)
+          const gain = ctx.createGain()
+          gain.gain.value = shot.volume ?? 1
+          gain.connect(ctx.destination)
           const stop = Math.min(sourceStart + count / sampleRate, sourceAt(shot, elapsed + end - start))
           for await (const { buffer, timestamp } of track.buffers(sourceStart, stop)) {
             signal.throwIfAborted()
             const node = ctx.createBufferSource()
             node.buffer = buffer
-            node.connect(ctx.destination)
+            node.connect(gain)
             node.start(Math.max(0, timestamp - sourceStart), Math.max(0, sourceStart - timestamp),
               stop - Math.max(timestamp, sourceStart))
           }
@@ -323,7 +326,7 @@ export async function playStory(canvas: HTMLCanvasElement, project: StoryProject
   const fps = 30, duration = (rows.at(-1)?.end ?? 0) - from
   let stream: MediaStream | undefined
   let timed: Awaited<ReturnType<typeof timedWebm>>
-  const withAudio = rows.some(({ shot }) => shot.duration && !shot.muted)
+  const withAudio = rows.some(({ shot }) => shot.duration && !shot.muted && shot.volume !== 0)
   let audio: AudioContext | undefined
   let audioTrack: MediaStreamAudioDestinationNode | undefined
   let recorder: MediaRecorder | undefined, recording: Promise<void> | undefined, fault: Error | undefined
@@ -359,7 +362,7 @@ export async function playStory(canvas: HTMLCanvasElement, project: StoryProject
       while (shot.duration !== null && i + 1 < rows.length) {
         const next = rows[i + 1].shot
         if (next.asset !== shot.asset || next.start !== rows[i].shot.end || next.muted !== shot.muted
-          || (next.rate ?? 1) !== (shot.rate ?? 1)) break
+          || (next.rate ?? 1) !== (shot.rate ?? 1) || (next.volume ?? 1) !== (shot.volume ?? 1)) break
         i++
       }
       const end = rows[i].end
@@ -367,7 +370,7 @@ export async function playStory(canvas: HTMLCanvasElement, project: StoryProject
       signal.throwIfAborted()
       const frames = timed?.videoFor(shot, offset - start, rows[i].shot.end)
       const decoded = frames ? undefined : await decode(project.media.get(shot.asset)!, signal, sourceAt(shot, offset - start))
-      let connected: MediaElementAudioSourceNode | undefined
+      let connected: MediaElementAudioSourceNode | undefined, gain: GainNode | undefined
       try {
         let text = captionAt(shot, sourceAt(shot, offset - start))
         let draw = renderer(canvas, shot, text)
@@ -417,11 +420,13 @@ export async function playStory(canvas: HTMLCanvasElement, project: StoryProject
         }
         if (video) {
           video.playbackRate = shot.rate ?? 1
-          video.muted = shot.muted
-          if (!shot.muted && audio && audioTrack) {
+          video.muted = shot.muted || shot.volume === 0
+          if (!video.muted && audio && audioTrack) {
             connected = audio.createMediaElementSource(video)
-            connected.connect(audioTrack)
-          }
+            gain = audio.createGain()
+            gain.gain.value = shot.volume ?? 1
+            connected.connect(gain).connect(audioTrack)
+          } else video.volume = shot.volume ?? 1
         }
         signal.throwIfAborted()
         draw(media)
@@ -447,7 +452,7 @@ export async function playStory(canvas: HTMLCanvasElement, project: StoryProject
             draw(media)
           }
         }
-      } finally { connected?.disconnect(); decoded?.release(); await frames?.return() }
+      } finally { connected?.disconnect(); gain?.disconnect(); decoded?.release(); await frames?.return() }
     }
     if (timed) return await timed.finish()
     if (recorder && recorder.state !== 'inactive') {

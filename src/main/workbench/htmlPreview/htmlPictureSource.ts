@@ -4,8 +4,10 @@ import { replaceSrcsetUrls } from '../../../shared/html/responsiveImage'
 import { templateImage } from '../../../shared/html/templateImage'
 import { liveImage } from '../../../shared/html/liveLiteral'
 import { liveStyles, styleKey, writeStyleRules } from '../../../shared/html/liveEdit'
+import { cleanPictureFilter, pictureFilter, readPictureLayers, type PictureLayers } from '../../../shared/html/pictureLayers'
 import type { HtmlPreviewTargetReport } from '../../../shared/html/preview/contracts'
 import type { HtmlPreviewSourceLocator } from '../../../shared/workbench/htmlPreview'
+import { parseHtmlPreviewProtocolUrl } from './htmlPreviewProtocol'
 
 type Edit = { from: number; to: number; text: string }
 type Picture = { kind: 'tag'; starts: number[] } | { kind: 'field' | 'svg' | 'background' | 'instance' }
@@ -26,9 +28,11 @@ export function preservedPictureFrame(report: HtmlPreviewTargetReport): Record<s
 
 /** Exact source wins. Repeated or unknown generators have no single src
  * field to overwrite; use the same scoped instance as their other styles. */
-export function pictureSource(html: string, report: HtmlPreviewTargetReport, locator: HtmlPreviewSourceLocator): Picture | undefined {
+export function pictureSource(html: string, report: HtmlPreviewTargetReport, locator: HtmlPreviewSourceLocator, media = false): Picture | undefined {
   if (!report.live || report.kind !== 'image') return
   const target = report.live
+  if (media && html.includes('#gl-picture'))
+    locator.pictureLayers = readPictureLayers(liveStyles(html).get(styleKey(target))?.filter)
   if (target.tag === 'img' && report.attributeName === 'src') {
     const start = locator.elementSpan.end ? locator.elementSpan.start :
       templateImage(html, { ...target, src: report.rawText, domPath: report.domPath })?.start
@@ -39,6 +43,12 @@ export function pictureSource(html: string, report: HtmlPreviewTargetReport, loc
       const copies = report.rawText ? tags.filter(t => t !== tag && attr(t, 'src')?.decodedValue === report.rawText) : []
       locator.imageCopies = copies.length + 1
       locator.originalImage = !!attr(tag, original)
+      if (media && locator.originalImage) {
+        try {
+          const saved = JSON.parse(attr(tag, original)?.decodedValue ?? '')
+          if (typeof saved?.src === 'string') locator.originalPictureSource = saved.src
+        } catch { /* The image is still readable if the original was removed manually. */ }
+      }
       return { kind: 'tag', starts: [start, ...copies.map(t => t.span.start)] }
     }
   }
@@ -47,6 +57,21 @@ export function pictureSource(html: string, report: HtmlPreviewTargetReport, loc
   if (!kind) return
   const saved = liveStyles(html).get(styleKey(target))
   locator.originalImage = !!saved?.['--gl-original-image']
+  if (media && locator.originalImage) {
+    const source = saved?.['--gl-original-image']
+    if (source === 'local') {
+      // Resolve the committed replacement even in the turn before its
+      // projection reaches the iframe and the next observation comes back.
+      const property = kind === 'instance' ? 'content' : 'background-image'
+      const value = saved?.[property]?.match(/url\("(data:image\/[^"]+)"\)/)?.[1]
+      if (value) locator.pictureSource = value.replace('\\3b ', ';')
+    }
+    if (source?.startsWith('source:')) locator.originalPictureSource = decodeURIComponent(source.slice('source:'.length))
+    else if (target.tag === 'img') locator.originalPictureSource = report.rawText
+    else if (target.tag === 'svg') locator.originalPictureSource = report.originalPictureSource ?? report.pictureSource
+    else if (saved?.['--gl-background-source'])
+      locator.originalPictureSource = decodeURIComponent(saved['--gl-background-source'])
+  }
   if (kind === 'instance' && saved?.['--gl-original-image'] !== 'local' &&
     liveImage(html, { ...target, src: report.rawText })) return { kind: 'field' }
   return { kind }
@@ -123,6 +148,14 @@ export function writeLivePicture(html: string, picture: Exclude<Picture, {kind:'
       const replacement = 'url("' + url.replace(';', '\\3b ') + '")'
       // An image may share its background with a gradient or a fade.
       const layers = picture.kind === 'background' && report.imageStyle?.['background-image']
+      const previous = layers && layers.match(/url\("([^"]+)"\)/)?.[1]
+      // An editor lease is temporary. Keep relative file names or embedded
+      // bytes for comparison, not the preview address.
+      const previousFile = previous && parseHtmlPreviewProtocolUrl(previous)
+      const stored = previousFile && previousFile.kind === 'file'
+        ? previousFile.relativePath.split('/').map(encodeURIComponent).join('/')
+        : previous && !previous.startsWith('courseware-preview:') ? previous : undefined
+      if (stored) style['--gl-background-source'] ??= encodeURIComponent(stored)
       const composed = layers && layers.replace(/url\("[^"]*"\)/, 'IMAGE')
       style[property] = composed && composed.includes('IMAGE') && !/[;{}<>\r\n]|\/\*|url\s*\(/i.test(composed)
         ? composed.replace('IMAGE', replacement) : replacement
@@ -130,10 +163,27 @@ export function writeLivePicture(html: string, picture: Exclude<Picture, {kind:'
         'background-position': 'center', 'background-size': '100% 100%', 'background-repeat': 'no-repeat' })
     } else {
       delete style[property]
+      delete style['--gl-background-source']
       if (picture.kind === 'svg') for (const name of ['--gl-replaced-svg','background-position','background-size','background-repeat']) delete style[name]
     }
   }
   if (!url) delete style[saved]
+  if (Object.keys(style).length) rules.set(key, style)
+  else rules.delete(key)
+  return writeStyleRules(html, rules)
+}
+
+/** Commit the layer model and its native rendering in the same HTML change.
+ * The original URL, source nodes and hit regions stay in place. */
+export function writePictureLayers(html: string, report: HtmlPreviewTargetReport, layers: PictureLayers) {
+  const key = styleKey(report.live!), rules = liveStyles(html), style = rules.get(key) ?? {}
+  const css = report.imageStyle ?? {}
+  const base = cleanPictureFilter(style.filter || css.filter || 'none')
+  const external = /[;{}<>\r\n]|\/\*|url\s*\(/i.test(base.replace(/url\("#[\w.-]+"\)/g, ''))
+  const filter = pictureFilter(layers, report.live?.tag === 'img' ? css : { ...css, 'object-fit':'', 'object-position':'' },
+    external ? 'none' : base)
+  if (filter === 'none') delete style.filter
+  else style.filter = filter
   if (Object.keys(style).length) rules.set(key, style)
   else rules.delete(key)
   return writeStyleRules(html, rules)

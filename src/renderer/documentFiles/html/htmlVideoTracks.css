@@ -1,0 +1,91 @@
+.html-video-tracks {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr);
+  gap: 6px;
+  flex: none;
+  min-width: 0;
+  padding: 4px 8px 5px 4px;
+  border-top: 1px solid var(--border);
+  color: var(--text-secondary);
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.html-video-tracks__labels, .html-video-tracks__content {
+  display: grid;
+  grid-template-rows: 22px 32px 22px 22px;
+  gap: 4px;
+  font-size: 12px;
+}
+.html-video-tracks__labels { align-items: center; text-align: center; }
+.html-video-tracks__labels > div { display: flex; justify-content: center; gap: 2px; }
+.html-video-tracks__labels button {
+  display: grid; place-items: center; min-width: 0; min-height: 0; width: 22px; height: 21px; padding: 0;
+  border-radius: 4px; border: 1px solid var(--border); background: var(--panel-bg); color: inherit;
+}
+.html-video-tracks__labels button:not(:disabled) { cursor: pointer; }
+.html-video-tracks__labels button:not(:disabled):hover { color: var(--accent); background: var(--accent-soft); }
+.html-video-tracks__labels button:disabled { opacity: .4; }
+.html-video-tracks__scroll { overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; overscroll-behavior-x: contain; }
+.html-video-tracks__content { position: relative; cursor: ew-resize; touch-action: none; overflow: clip; }
+.html-video-tracks__ruler, .html-video-tracks__lane { position: relative; }
+.html-video-tracks__ruler { font-size: 11px; outline-offset: -1px; }
+.html-video-tracks__ruler > span {
+  position: absolute; top: 2px; padding-left: 4px; border-left: 1px solid var(--border);
+  white-space: nowrap; line-height: 17px;
+}
+.html-video-tracks__lane { background: var(--surface-muted); border-radius: 4px; }
+.html-video-tracks__lane[data-kind] { overflow-y: auto; overflow-x: clip; scrollbar-width: thin; }
+.html-video-tracks__segment, .html-video-tracks__lane > button { position: absolute; top: 0; height: 100%; }
+.html-video-tracks__lane button {
+  display: block;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  padding: 0; text-indent: 5px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 1px solid var(--panel-bg);
+  border-radius: 5px;
+  font: inherit;
+  cursor: pointer;
+  color: var(--text-primary);
+  background: var(--accent-soft);
+}
+.html-video-tracks__segment > button {
+  width: 100%; height: 100%; text-indent: 12px;
+  color: var(--green-deep); background: var(--accent-soft);
+}
+.html-video-tracks__lane[data-kind="captions"] button { background: var(--info-soft); color: var(--info); }
+.html-video-tracks__lane[data-kind="annotations"] button { background: var(--apricot-soft); color: var(--apricot); }
+.html-video-tracks__lane button:is(:hover, :focus-visible, [aria-pressed=true]) {
+  border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent);
+}
+.html-video-tracks__segment button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
+.html-video-tracks__segment [data-trim] {
+  position: absolute; top: 0; height: 100%; width: min(12px, 25%);
+  display: grid; place-items: center; cursor: ew-resize; color: var(--green-deep);
+}
+.html-video-tracks__segment button[aria-pressed=true] ~ [data-trim] { color: var(--on-accent); }
+.html-video-tracks__segment [data-trim="start"] { left: 0; }
+.html-video-tracks__segment [data-trim="end"] { right: 0; }
+.html-video-tracks__segment [data-trim]::before {
+  content: ''; width: min(3px, 100%); height: 52%; border-radius: 2px; background: currentColor; opacity: .55;
+}
+.html-video-tracks__segment [data-trim]:hover::before,
+.html-video-tracks__segment button[aria-pressed=true] ~ [data-trim]::before { opacity: 1; }
+.html-video-tracks__head, .html-video-tracks__preview {
+  position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; pointer-events: none;
+  background: var(--danger); box-shadow: 0 0 0 1px #ffffff5e;
+}
+.html-video-tracks__head::before {
+  content: ''; position: absolute; top: 0; left: -4px; width: 10px; height: 11px; background: inherit;
+  clip-path: polygon(0 0,100% 0,100% 60%,50% 100%,0 60%);
+}
+.html-video-tracks__preview { background: var(--accent); }
+.html-video-tracks__preview > span {
+  position: absolute; white-space: nowrap; background: inherit; color: var(--on-accent);
+  font-style: normal; border-radius: 4px; padding: 2px 6px;
+}

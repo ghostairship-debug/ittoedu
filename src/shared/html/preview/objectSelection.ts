@@ -27,7 +27,7 @@ export function describeObject(item: VisibleObject, handle: string): HtmlSelecte
   const { owner, node, text, rect: { x, y, width, height } } = item
   const element = owner.nodeType === 1 ? owner as Element : owner.parentElement!
   const name = text || node.nodeValue || element.getAttribute('alt') || element.getAttribute('aria-label')
-    || element.getAttribute('title') || (item.probes ? '画面对象' : element.localName === 'svg' ? 'SVG 图形' : '图片')
+    || element.getAttribute('title') || (element.localName === 'video' ? '视频' : item.probes ? '画面对象' : element.localName === 'svg' ? 'SVG 图形' : '图片')
   const path: string[] = []
   for (let el: Element | null = element; el && path.length < 8; el = el.parentElement) {
     if (el.id) { path.unshift('#' + CSS.escape(el.id)); break }

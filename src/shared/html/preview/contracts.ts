@@ -3,6 +3,7 @@ import { ownRecordSchema } from '../../ownRecordSchema'
 import { observedTextSchema } from '../observedTextSchema'
 import { liveTargetSchema } from '../liveTarget'
 import { svgPaintSchema } from './svgPaint'
+import { videoTimelineSchema } from '../videoTimeline'
 
 /** DOM edit records travel between the preview and its host, independent of the document container. */
 const id = z.string().min(1)
@@ -133,6 +134,7 @@ export type VisualStyleEdit = z.infer<typeof visualStyleEditSchema>
 const visualFrameSchema = z.object({
   target: visualAddressSchema,
   inverse: z.tuple([finite, finite, finite, finite]),
+  reference: z.tuple([finite.positive(), finite.positive()]).optional(),
   offset: z.tuple([finite, finite]),
   scale: z.tuple([finite, finite]),
   rotation: finite,
@@ -265,6 +267,16 @@ export const htmlPreviewTargetReportSchema = z.object({
   geometry: componentAuthorGeometryObservationSchema.optional(),
   textStyle: z.record(z.string(), z.string()).optional(),
   imageStyle: z.record(z.string(), z.string()).optional(),
+  pictureSource: z.string().optional(),
+  originalPictureSource: z.string().optional(),
+  hotspots: z.array(z.object({ id, label: text, x: finite, y: finite, width: extent, height: extent,
+    frame: visualFrameSchema }).strict()).optional(),
+  video: z.object({
+    currentSrc: text.optional(), posterSrc: text.optional(), timeline: videoTimelineSchema.optional(),
+    controls: z.boolean(), autoplay: z.boolean(), muted: z.boolean(), loop: z.boolean(), playsinline: z.boolean(),
+    preload: z.enum(['auto', 'metadata', 'none']), poster: z.boolean(),
+    duration: finite.nonnegative().optional(), width: extent.optional(), height: extent.optional(),
+  }).strict().optional(),
   interactionFrame: z.boolean().optional(),
   visualFrame: visualFrameSchema.optional(),
   svgPaint: svgPaintSchema.optional(),

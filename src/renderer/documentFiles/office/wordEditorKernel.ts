@@ -32,6 +32,20 @@ export interface WordKernelOptions {
 }
 
 function restoredSelection({ selection, doc }: EditorState, next: EditorState['doc']) {
+  // A rewrite can lengthen or shorten the selected passage. Restoring the raw
+  // bookmark would select a prefix of the result or spill into the next line.
+  const delta = next.content.size - doc.content.size
+  if (delta && selection instanceof TextSelection && !selection.empty) {
+    const start = doc.content.findDiffStart(next.content)
+    const end = doc.content.findDiffEnd(next.content)
+    if (start !== null && end && (end.a <= selection.from || start >= selection.from && end.a <= selection.to)) {
+      const from = selection.from + (start < selection.from ? delta : 0)
+      const to = selection.to + delta
+      if (from >= 0 && to >= from && to <= next.content.size &&
+          next.resolve(from).parent.inlineContent && next.resolve(to).parent.inlineContent)
+        return selection.anchor === selection.from ? TextSelection.create(next, from, to) : TextSelection.create(next, to, from)
+    }
+  }
   // Keep a body caret before the same suffix on undo/redo. For a change
   // within a paragraph, only compare the local suffix in that paragraph.
   const cursor = selection instanceof TextSelection ? selection.$cursor : null

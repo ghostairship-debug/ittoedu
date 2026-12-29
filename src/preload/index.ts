@@ -233,6 +233,7 @@ const desktopAPI = Object.freeze<DesktopAPI>({
     cancel: requestId => invoke(IPC_CHANNELS.attachments, { type: 'cancel', requestId }),
   },
   imageResults: {
+    fromEditor: input => invoke(IPC_CHANNELS.imageResults, { type: 'from-editor', ...input }),
     choices: workspaceId => invoke(IPC_CHANNELS.imageResults, { type: 'choices', workspaceId }),
     readChoice: (ref, thumbnail) => invoke(IPC_CHANNELS.imageResults, { type: 'read-choice', ref, thumbnail }),
     list: input => invoke(IPC_CHANNELS.imageResults, { type: 'list', ...input }),

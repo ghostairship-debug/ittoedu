@@ -5,7 +5,7 @@ import { blocksForPage, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import { fileResourceMime } from '../../shared/document/fileResourceMime'
 import type { GlxDocumentScope } from '../../shared/workbench/glxDesktop'
-import { isGlxMedia } from './GlxMediaShelf'
+import { glxVideoTimeline, isGlxMedia } from './GlxMediaShelf'
 
 export { isGlxMedia }
 
@@ -57,7 +57,9 @@ export function GlxMediaEditor({ block, pageId, project, scope, onEdit, onPick, 
   const current = tracks.find(b => b.id === solo) ?? block
   const mix = project.deck.mix ?? {}
   const master = (change: typeof mix) => void onEdit([{ op:'page.update', pageId, patch:{}, mix:{ ...mix, ...change } }])
-  const auditionSettings = { ...current.media, volume:(current.media?.volume ?? 1) * (mix.volume ?? 1),
+  const timeline = glxVideoTimeline(current)
+  const auditionSettings = timeline ? undefined : { loop: current.media?.loop, fit: current.media?.fit,
+    playbackRate: current.media?.playbackRate, volume:(current.media?.volume ?? 1) * (mix.volume ?? 1),
     muted:!!current.media?.muted || !!mix.muted }
   const [preview, setPreview] = useState<Preview>()
   const [meter, setMeter] = useState<Meter>()
@@ -65,9 +67,11 @@ export function GlxMediaEditor({ block, pageId, project, scope, onEdit, onPick, 
   const root = useRef<HTMLDivElement>(null)
   const start = useRef<string>(undefined)
   const key = JSON.stringify([scope?.documentId, scope?.epoch, current.id, current.path, current.clip, current.captions,
-    current.captions && project.files[current.captions]])
+    current.captions && project.files[current.captions], timeline ? current.media : current.media?.poster])
   const send = (message: { playing?: boolean; volume?: number; settings?: Settings }) =>
     player.current?.contentWindow?.postMessage({ type: 'glx.media.audition', ...message }, '*')
+  const sendMix = (gain = mix.volume ?? 1) =>
+    player.current?.contentWindow?.postMessage({ type: 'glx.media.mix', gain, muted: mix.muted }, '*')
   useEffect(() => {
     if (!scope) {
       start.current = undefined
@@ -111,7 +115,10 @@ export function GlxMediaEditor({ block, pageId, project, scope, onEdit, onPick, 
     window.addEventListener('message', receive)
     return () => window.removeEventListener('message', receive)
   }, [onError])
-  useEffect(() => { send({ settings: auditionSettings }) }, [JSON.stringify(auditionSettings)])
+  useEffect(() => {
+    if (timeline) sendMix()
+    else send({ settings: auditionSettings })
+  }, [JSON.stringify(auditionSettings), mix.volume, mix.muted])
 
   const update = (patch: { media?: Settings; path?: string; captions?: string | null }) => {
     setSolo(undefined)
@@ -128,8 +135,9 @@ export function GlxMediaEditor({ block, pageId, project, scope, onEdit, onPick, 
   const captions = Object.keys(project.files).filter(path => /\.vtt$/i.test(path))
   const duration = meter?.duration
   const measured = duration !== undefined && Number.isFinite(duration)
-  const clip = current.clip
+  const clip = timeline?.segments.find(part => part.start >= (duration ?? Infinity) || part.end > (duration ?? Infinity)) ?? current.clip
   const settings = block.media ?? {}
+  const sequence = glxVideoTimeline(block)
   const toggle = (field: 'autoplay' | 'controls' | 'loop' | 'muted' | 'togglePlayback', text: string) =>
     <label><input type="checkbox" checked={settings[field] ?? (field === 'controls')}
       onChange={e => setting({ [field]: e.target.checked })} />{text}</label>
@@ -158,30 +166,30 @@ export function GlxMediaEditor({ block, pageId, project, scope, onEdit, onPick, 
       </div>
       <div className="glx-inspector__actions">
         {toggle('autoplay', '自动播放')}{toggle('loop', '循环')}
-        {toggle('muted', '静音')}{toggle('controls', '播放控件')}
+        {!sequence && toggle('muted', '静音')}{toggle('controls', '播放控件')}
         {toggle('togglePlayback', '点击播放或暂停')}
       </div>
       {settings.controls === false && !settings.autoplay && !settings.togglePlayback && <small>已关闭自动播放和控件，读者无法直接播放。</small>}
       <div className="glx-inspector__actions">
-        <select aria-label="播放倍速" value={settings.playbackRate ?? 1}
+        {!sequence && <select aria-label="播放倍速" value={settings.playbackRate ?? 1}
           onChange={e => setting({ playbackRate: Number(e.target.value) })}>
           {[...new Set([.25, .5, .75, 1, 1.25, 1.5, 2, 3, 4, settings.playbackRate ?? 1])].sort((a,b) => a-b)
             .map(rate => <option key={rate} value={rate}>{rate} 倍速</option>)}
-        </select>
+        </select>}
         {!audio(block.path) && <select aria-label="视频填充" value={settings.fit ?? 'contain'}
           onChange={e => setting({ fit: e.target.value as Settings['fit'] })}>
           <option value="contain">完整显示</option><option value="cover">铺满裁切</option><option value="fill">拉伸填充</option>
         </select>}
       </div>
-      <Volume value={settings.volume ?? 1} onCommit={volume => setting({ volume })}
-        onPreview={volume => { if (current.id === block.id) send({ volume:volume * (mix.volume ?? 1) }) }} />
+      {!sequence && <Volume value={settings.volume ?? 1} onCommit={volume => setting({ volume })}
+        onPreview={volume => { if (current.id === block.id) send({ volume:volume * (mix.volume ?? 1) }) }} />}
       <label>音轨用途 <select value={settings.track ?? 'normal'}
         onChange={e => setting({track:e.target.value as Settings['track']})}>
         <option value="normal">普通</option><option value="voice">旁白</option><option value="background">背景</option>
       </select></label>
       <h3>全作音量</h3>
       <Volume name="主音量" value={mix.volume ?? 1} onCommit={volume => master({volume})}
-        onPreview={volume => send({volume:volume * (current.media?.volume ?? 1)})} />
+        onPreview={volume => timeline ? sendMix(volume) : send({volume:volume * (current.media?.volume ?? 1)})} />
       <label><input type="checkbox" checked={!!mix.muted} onChange={e => master({muted:e.target.checked})} />默认全部静音</label>
       <label>旁白播放时，背景音量保留
         <select value={mix.duck ?? .25} onChange={e => master({duck:Number(e.target.value)})}>
@@ -205,6 +213,7 @@ export function GlxMediaEditor({ block, pageId, project, scope, onEdit, onPick, 
       {preview?.key === key && <iframe ref={player} src={preview.url} title={'试听 ' + label(current)}
         sandbox="allow-scripts" allow="autoplay" style={{ width: '100%', height: audio(current.path) ? 48 : 108, border: 0 }}
         onLoad={() => {
+          if (timeline) sendMix()
           send({ playing: start.current === current.id, settings: auditionSettings })
           start.current = undefined
         }} />}

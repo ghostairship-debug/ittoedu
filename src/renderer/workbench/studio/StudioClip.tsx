@@ -3,6 +3,7 @@ import { Redo2, Undo2 } from 'lucide-react'
 import { DismissibleError } from '../../ui/DismissibleError'
 import { ClipActions, useClipHistory } from './ClipActions'
 import { cueText, readVtt } from './storyboardCaptions'
+import { standaloneEvidence } from './storyboardEvidence'
 import { alignVtt, loadCurrentClip, saveCurrentClip, trimClip } from './storyboardStorage'
 
 type Draft = Omit<Parameters<typeof saveCurrentClip>[1], 'revision'> & { edits: Record<number, string> }
@@ -53,6 +54,7 @@ export function StudioClip({ workspaceId, close, open = true, onInsert, reopen }
   const { draft } = history
   const [revision, setRevision] = useState<string | null>(null)
   const [selected, setSelected] = useState<number>()
+  const [includeAudio, setIncludeAudio] = useState(false)
   const [url, setUrl] = useState<string>()
   const [clock, setClock] = useState(0)
   const [busy, setBusy] = useState(true)
@@ -87,6 +89,15 @@ export function StudioClip({ workspaceId, close, open = true, onInsert, reopen }
   }, [media])
   const offset = draft?.captions?.offsetSeconds ?? 0
   const end = draft?.trimEnd
+  const rate = draft?.rate ?? 1, volume = draft?.volume ?? 1, muted = draft?.muted ?? false
+  useLayoutEffect(() => {
+    const video = player.current
+    if (!video) return
+    video.defaultPlaybackRate = rate
+    video.playbackRate = rate
+    video.volume = volume
+    video.muted = muted
+  }, [url, rate, volume, muted])
   useEffect(() => {
     const video = player.current
     if (!video || !url || end === undefined) return
@@ -153,7 +164,7 @@ export function StudioClip({ workspaceId, close, open = true, onInsert, reopen }
       <button type="button" disabled={busy || !history.canUndo} aria-label="撤销" onClick={() => undo(false)}><Undo2 size={15} /></button>
       <button type="button" disabled={busy || !history.canRedo} aria-label="重做" onClick={() => undo(true)}><Redo2 size={15} /></button>
       <button type="button" disabled={busy} onClick={close}>关闭</button></div>
-    <p>工作区保留一段音频或视频。保存裁剪区间和字幕，原文件保持不变。</p>
+    {!draft && <p>工作区保留一段音频或视频。保存裁剪区间、播放设置和字幕，原文件保持不变。</p>}
     <DismissibleError message={error} onDismiss={() => setError('')} />
     <fieldset disabled={busy}>
       <div className="studio-row">
@@ -163,7 +174,7 @@ export function StudioClip({ workspaceId, close, open = true, onInsert, reopen }
               const file = event.target.files?.[0]
               if (!file) return
               event.target.value = ''
-              setUrl(undefined); setSelected(undefined); setClock(0); setError(''); setStatus('')
+              setUrl(undefined); setSelected(undefined); setIncludeAudio(false); setClock(0); setError(''); setStatus('')
               history.reset({ media: file, name: file.name, duration: 0, trimStart: 0, trimEnd: 0, edits: {} })
             }} /></label>
         {draft && <strong>{draft.name}</strong>}
@@ -178,17 +189,31 @@ export function StudioClip({ workspaceId, close, open = true, onInsert, reopen }
           }}
           onPlay={({ currentTarget: video }) => {
             if (video.currentTime < draft.trimStart || video.currentTime >= draft.trimEnd) video.currentTime = draft.trimStart
+          }}
+          onRateChange={({ currentTarget: video }) => {
+            if (!busy && video.readyState && rate !== video.playbackRate) edit({ ...draft, rate: video.playbackRate })
+          }}
+          onVolumeChange={({ currentTarget: video }) => {
+            if (!busy && video.readyState && (volume !== video.volume || muted !== video.muted))
+              edit({ ...draft, volume: video.volume, muted: video.muted }, 'volume')
           }} />}
         <output>{clock >= draft.trimStart && clock < draft.trimEnd &&
           cues?.flatMap((cue, i) => cue.start <= time && time < cue.end
             ? [draft.edits[i] === undefined ? cue.text : cueText(draft.edits[i])] : []).join('\n')}</output>
+        <div className="studio-row">
+          <small>AI 参考{selected !== undefined ? '当前字幕时段' : '选段'}的{draft.media.type.startsWith('video/') ? '画面' : '时间'}{track && '和字幕'}</small>
+          <label><input type="checkbox" checked={includeAudio} onChange={event => setIncludeAudio(event.currentTarget.checked)} />
+            附原音（最多 60 秒）</label>
+        </div>
         <ClipActions scope={'clip:' + workspaceId + ':' + sourceId} name={draft.name} duration={draft.duration}
-          clip={{ start: draft.trimStart, end: draft.trimEnd, offset: track?.offsetSeconds }}
+          evidence={() => standaloneEvidence(draft, parsed, offset, selected, includeAudio)}
+          clip={{ start: draft.trimStart, end: draft.trimEnd, offset: track?.offsetSeconds, rate, volume, muted }}
           track={parsed} edits={draft.edits} selected={selected} disabled={busy || !draft.duration}
           onInsert={onInsert && (snapshot => { onInsert(snapshot); close() })} reopen={reopen} onError={reason => setError(message(reason))}
           deselect={() => setSelected(undefined)} removeCaption={removeCaption}
           setCaption={(i, text) => edit({ ...draft, edits: { ...draft.edits, [i]: text } })}
           apply={patch => edit({ ...draft, trimStart: patch.start ?? draft.trimStart, trimEnd: patch.end ?? draft.trimEnd,
+            rate: patch.rate ?? rate, volume: patch.volume ?? volume, muted: patch.muted ?? muted,
             captions: track && { ...track, offsetSeconds: patch.offset ?? offset } })}/>
         <ClipRange start={draft.trimStart} end={draft.trimEnd} cancel={() => history.cancelField('range')}
           update={(trimStart, end) => {
@@ -203,6 +228,16 @@ export function StudioClip({ workspaceId, close, open = true, onInsert, reopen }
             video.currentTime = draft.trimStart
             await video.play()
           })} />
+        <div className="studio-row">
+          <label>播放倍速<select value={rate} onChange={event => edit({ ...draft, rate: Number(event.target.value) })}>
+            {[...new Set([.25, .5, .75, 1, 1.25, 1.5, 2, 3, 4, rate])].sort((a, b) => a - b)
+              .map(value => <option key={value} value={value}>{value}×</option>)}
+          </select></label>
+          <label>音量 {Math.round(volume * 100)}%<input type="range" min={0} max={1} step=".01"
+            value={volume} onChange={event => edit({ ...draft, volume: event.target.valueAsNumber }, 'volume')} /></label>
+          <label><input type="checkbox" checked={muted} onChange={event => edit({ ...draft, muted: event.target.checked })} />静音</label>
+          <small>片长 {Math.max(0, (draft.trimEnd - draft.trimStart) / rate).toFixed(3)} 秒</small>
+        </div>
         <div className="studio-row">
           <label className="clip-file">{track ? '更换字幕' : '导入 WebVTT 字幕'}
             <input key={url} type="file" aria-label="WebVTT 字幕" accept=".vtt,text/vtt" onChange={event => {

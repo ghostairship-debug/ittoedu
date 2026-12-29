@@ -9,7 +9,7 @@ type ImageTarget = { selector: string; tag: string; src: string; domPath?: reado
  * Append/loop mounts and shared templates require an instance edit instead. */
 export function templateImage(source: string, target: ImageTarget): { start: number } | undefined {
   const path = target.domPath
-  if (target.tag !== 'img' || !path?.length || !source.includes('cloneNode') || !/<template[\s>]/i.test(source)) return
+  if (!['img','video'].includes(target.tag) || !path?.length || !source.includes('cloneNode') || !/<template[\s>]/i.test(source)) return
   const { inputs, tokens } = scripts(source, 'html', undefined, 'interactive')
   const ast = syntax(inputs)
   const { elements } = indexHtmlElements(source, tokens)
@@ -45,7 +45,7 @@ export function templateImage(source: string, target: ImageTarget): { start: num
   let start: number | undefined
   const parent = (el: HtmlElementIndexEntry) => el.parent === null ? undefined : elements[el.parent]
   for (const image of elements) {
-    if (image.name !== 'img') continue
+    if (image.name !== target.tag) continue
     let cursor = path.length
     let el: HtmlElementIndexEntry | undefined = image
     const matches = (item: HtmlElementIndexEntry) => {
@@ -60,7 +60,7 @@ export function templateImage(source: string, target: ImageTarget): { start: num
     while (el && el.name !== 'body' && matches(el)) el = parent(el)
     if (el && el.name !== 'body' || cursor > 0 && path[cursor - 1].name !== 'body') continue
     const src = tokens.find(t => t.span.start === image.startTag.start)?.attributes?.find(a => a.name === 'src')
-    if (!src?.valueSpan || src.decodedValue !== target.src) continue
+    if ((!src?.valueSpan && target.tag === 'img') || (src?.decodedValue ?? '') !== target.src) continue
     if (start !== undefined) return
     start = image.startTag.start
   }

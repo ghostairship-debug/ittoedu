@@ -1,6 +1,6 @@
 .glx-svg-dialog {
-  width:min(1120px,94vw);
-  height:min(760px,90dvh);
+  width:min(1640px,96vw);
+  height:94dvh;
   max-height:calc(100dvh - 24px);
   border:1px solid #cad8d3;
   border-radius:14px;
@@ -13,9 +13,13 @@
 .svg-source-bar {display:flex;gap:10px;align-items:center;padding:12px 16px}
 .svg-source-bar span,.svg-source-side>span {color:#526963;line-height:1.55}
 .svg-source-bar button:first-of-type {margin-left:auto}
-.svg-source button:not(.primary-button) {background:#f1f5f4;color:inherit;border:none;padding:7px 10px;border-radius:6px;font:inherit;cursor:pointer}
+.svg-source button:not(.primary-button,.svg-source-assistant *) {background:#f1f5f4;color:inherit;border:none;padding:7px 10px;border-radius:6px;font:inherit;cursor:pointer}
+.svg-source-bar button svg {vertical-align:middle}
+.svg-source-bar button[aria-expanded=true] {color:#075b4b;background:#ddf2ec}
 .svg-source button:disabled {opacity:.5;cursor:default}
 .svg-source-main {display:grid;grid-template-columns:minmax(0,1fr) minmax(240px,30%);min-height:0;border-block:1px solid #dde6e3}
+.svg-source-main[data-assistant=true] {grid-template-columns:minmax(0,1fr) clamp(236px,22%,300px) clamp(264px,25%,340px)}
+.svg-source-assistant {min-width:0;min-height:0;border-left:1px solid var(--border,#dde6e3)}
 .svg-source-mat {display:grid;place-items:center;container-type:size;min-height:0;overflow:hidden;padding:14px;background:#e6ebe9}
 .svg-source-stage {position:relative;touch-action:none;user-select:none;background:repeating-conic-gradient(#f1f4f3 0 25%,white 0 50%) 0 0/24px 24px;cursor:crosshair}
 .svg-source-stage iframe {display:block;border:0;width:100%;height:100%;pointer-events:none}
@@ -54,7 +58,7 @@
 .svg-swatch[data-none=true] input {opacity:0}
 .svg-swatch:focus-within {outline:2px solid #0a8678}
 .svg-source-fields summary {cursor:pointer;color:#526963}
-.svg-source-fields button:not(.primary-button):hover,.svg-source button:not(.primary-button):hover {color:#126655;background:#e0efe9}
+.svg-source button:not(.primary-button,.svg-source-assistant *):hover {color:#126655;background:#e0efe9}
 .svg-stops {display:grid;gap:4px}
 .svg-stops>div {display:flex;align-items:center;gap:5px}
 .svg-stops>div:first-child {height:8px;border-radius:5px}
@@ -64,8 +68,13 @@
 .svg-stops button:not(.primary-button) {padding:4px 8px}
 .svg-source-fields select,.svg-scope select {font:inherit;color:inherit;border:1px solid #c6d5d0;border-radius:6px;padding:5px 8px;background:#fff}
 .svg-scope small {color:#7a5533}
+@media (max-width:880px) {
+  .svg-source-main[data-assistant=true] {grid-template-columns:minmax(0,1fr) minmax(250px,40%);grid-template-rows:minmax(180px,1fr) minmax(175px,1fr);overflow:auto}
+  .svg-source-assistant {grid-area:1 / 2 / 3 / 3}
+}
 @media (max-width:650px) {
-  .svg-source-main {grid-template-columns:1fr;grid-template-rows:minmax(130px,1fr) minmax(125px,1fr);overflow:auto}
+  .svg-source-main,.svg-source-main[data-assistant=true] {grid-template-columns:1fr;grid-template-rows:minmax(130px,1fr) minmax(125px,1fr);overflow:auto}
+  .svg-source-assistant {grid-area:auto;min-height:280px}
   .svg-source-bar {padding:6px 10px}
   .svg-source-side {padding:8px;gap:8px}
 }

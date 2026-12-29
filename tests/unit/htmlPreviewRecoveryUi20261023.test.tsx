@@ -245,7 +245,7 @@ it('keeps the HTML image panel open after supported edits and returns to the sam
   await waitFor(() => expect(view.request().enabled).toBe(true)); view.acknowledge()
   view.send({ event: 'targets', intent: 'edit', targets: [{ handle: 'image-a', kind: 'image', domPath: [], sectionOrder: null,
     rawText: 'old.png', attributeName: 'src', rect: { x: 20, y: 20, width: 80, height: 60 }, scriptCreated: false }] })
-  const panel = await screen.findByRole('dialog', { name: '图片简易编辑' })
+  const panel = await screen.findByRole('dialog', { name: '图片编辑' })
   expect(screen.queryByRole('toolbar', { name: 'HTML 对象快捷工具条' })).toBeNull()
   view.selectImage.mockResolvedValueOnce({ name: 'next.png', mimeType: 'image/png', bytes: new Uint8Array([1, 2]) })
   view.workspaceFiles.mockResolvedValueOnce({ status: 'unchanged' } as never)
@@ -254,15 +254,15 @@ it('keeps the HTML image panel open after supported edits and returns to the sam
   expect(view.workspaceFiles.mock.calls.find(([request]) => request.type === 'html-preview.edit')?.[0]).toMatchObject({
     target: 'image-a', change: { kind: 'image', name: 'next.png' },
   })
-  expect(screen.getByRole('dialog', { name: '图片简易编辑' })).toBe(panel)
+  expect(screen.getByRole('dialog', { name: '图片编辑' })).toBe(panel)
   fireEvent.change(within(panel).getByRole('textbox', { name: 'HTML 内容盒宽度' }), { target: { value: '240px' } })
   view.workspaceFiles.mockResolvedValueOnce({ status: 'unchanged' } as never)
   fireEvent.click(within(panel).getByRole('button', { name: '应用属性' }))
   await waitFor(() => expect(view.workspaceFiles.mock.calls.filter(([request]) => request.type === 'html-preview.edit')).toHaveLength(2))
-  expect(screen.getByRole('dialog', { name: '图片简易编辑' })).toBe(panel)
+  expect(screen.getByRole('dialog', { name: '图片编辑' })).toBe(panel)
   await waitFor(() => expect(within(panel).getByRole('button', { name: '应用属性' })).toBeEnabled())
   fireEvent.click(within(panel).getByRole('button', { name: '完成' }))
-  expect(screen.queryByRole('dialog', { name: '图片简易编辑' })).toBeNull()
+  expect(screen.queryByRole('dialog', { name: '图片编辑' })).toBeNull()
   expect(screen.getByRole('button', { name: '编辑图片' })).toBeEnabled()
   expect(view.messages.mock.calls.map(([message]) => message).at(-1)).toMatchObject({
     type: 'html-preview.selection', handle: 'image-a', editing: false,
@@ -276,12 +276,12 @@ it('discards a late file chooser result after its HTML image is no longer select
   const report = { kind: 'image', domPath: [], sectionOrder: null, rawText: 'old.png', attributeName: 'src',
     rect: { x: 20, y: 20, width: 80, height: 60 }, scriptCreated: false }
   view.send({ event: 'targets', intent: 'edit', targets: [{ ...report, handle: 'image-a' }] })
-  const panel = await screen.findByRole('dialog', { name: '图片简易编辑' })
+  const panel = await screen.findByRole('dialog', { name: '图片编辑' })
   let choose!: (image: { name: string; mimeType: string; bytes: Uint8Array }) => void
   view.selectImage.mockImplementationOnce(() => new Promise(resolve => { choose = resolve }))
   fireEvent.click(within(panel).getByRole('button', { name: '替换图片' }))
   view.send({ event: 'targets', intent: 'select', targets: [{ ...report, handle: 'image-b' }] })
-  await waitFor(() => expect(screen.queryByRole('dialog', { name: '图片简易编辑' })).toBeNull())
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '图片编辑' })).toBeNull())
   await act(async () => { choose({ name: 'next.png', mimeType: 'image/png', bytes: new Uint8Array([1, 2]) }) })
   expect(view.selectImage).toHaveBeenCalledOnce()
   expect(view.workspaceFiles.mock.calls.filter(([request]) => request.type === 'html-preview.edit')).toHaveLength(0)

@@ -104,7 +104,7 @@ it('opens the original cell, seeds bindings and places the current selection onl
   fireEvent.change(field, { target: { value: '58' } })
   fireEvent.click(screen.getByRole('button', { name: '仅显示所选' }))
   await waitFor(() => expect(onPlace).toHaveBeenCalledWith([{ op: 'block.update', blockId: 'table',
-    patch: { officeView: { format: 'xlsx', sheet, range: 'B2' } } }], ['table'], revision + 1), { timeout: 5000 })
+    patch: { officeView: { format: 'xlsx', sheet, range: 'B2' } } }], ['table'], revision + 1, pageId), { timeout: 5000 })
   const { inspection } = await h.read(path)
   expect(inspection?.format === 'xlsx' && inspection.sheets[1].cells.find(c => c.cell === 'B2')?.value).toBe(58)
 }, 20000)

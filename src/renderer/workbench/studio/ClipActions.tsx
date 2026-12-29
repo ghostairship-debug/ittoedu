@@ -1,6 +1,7 @@
 import { MessageSquarePlus, Trash2 } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { StudioObjectAi, studioSelectionSnapshot } from './StudioObjectAi'
+import type { MediaEditContext } from '../../editing/media/MediaEditContext'
 import { trimClip } from './storyboardStorage'
 import type { readVtt } from './storyboardCaptions'
 import './clipActions.css'
@@ -48,6 +49,8 @@ export function useClipHistory<T>() {
 type Track = ReturnType<typeof readVtt>
 type Clip = { start: number; end?: number; offset?: number; rate?: number; volume?: number; muted?: boolean }
 type Props = {
+  evidence?: MediaEditContext['capture']
+  assistant?: boolean
   scope: string; name: string; duration?: number; clip: Clip; disabled?: boolean
   track?: Track; edits: Record<number, string>; selected?: number; deselect(): void
   onInsert?(snapshot: string): void | Promise<void>
@@ -58,7 +61,7 @@ type Props = {
   removeCaption(index: number): void
 }
 
-export function ClipActions({ scope, name, duration, clip, disabled, track, edits, selected, deselect,
+export function ClipActions({ scope, name, duration, clip, disabled, track, edits, selected, deselect, evidence, assistant,
   onInsert, reopen, onError, apply, setCaption, removeCaption }: Props) {
   const index = selected !== undefined && track?.cues[selected] ? selected : undefined
   const cue = index !== undefined ? track!.cues[index] : undefined
@@ -86,7 +89,7 @@ export function ClipActions({ scope, name, duration, clip, disabled, track, edit
       <strong>{cue ? item.label : '当前片段'}</strong>
       {onInsert && <button type="button" disabled={disabled} onClick={() => void insert()}>
         <MessageSquarePlus size={14} aria-hidden="true" />加入对话</button>}
-      <StudioObjectAi tool="storyboard" selectionReference={false} reopenClip={reopen} {...selection}
+      {!assistant && <StudioObjectAi tool="storyboard" selectionReference={false} reopenClip={reopen} {...selection} evidence={evidence}
         disabled={disabled || (!cue && !duration)}
         hint={cue ? '只修改当前字幕 caption。保留 WebVTT 行内标记。' :
           'start 和 end 是原片入点和出点（秒）。offset 为字幕整体偏移（秒）。rate 为播放倍速 0.25 至 4，volume 为音量 0 至 1。仅修改已有字段。'}
@@ -98,17 +101,16 @@ export function ClipActions({ scope, name, duration, clip, disabled, track, edit
             return
           }
           const next = { ...clip, ...patch } as Clip
-          trimClip({ duration: duration!, trimStart: next.start, trimEnd: next.end ?? duration! })
-          if (next.rate !== undefined && (next.rate < .25 || next.rate > 4)) throw new Error('播放倍速须在 0.25 至 4 之间。')
-          if (next.volume !== undefined && (next.volume < 0 || next.volume > 1)) throw new Error('音量须在 0 至 1 之间。')
+          trimClip({ duration: duration!, trimStart: next.start, trimEnd: next.end ?? duration!,
+            rate: next.rate, volume: next.volume, muted: next.muted })
           apply(patch)
-        }} />
+        }} />}
       {index !== undefined && <>
         <button type="button" disabled={disabled} onClick={() => removeCaption(index)}>
           <Trash2 size={14} aria-hidden="true" />删除此句</button>
         <button type="button" onClick={deselect}>返回片段</button>
       </>}
     </div>
-    <small>仅引用片段信息、时间码和字幕，不发送音视频。</small>
+    {!assistant && !evidence && <small>仅引用片段信息、时间码和字幕，不发送音视频。</small>}
   </div>
 }

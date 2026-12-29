@@ -70,7 +70,7 @@ test('HTML reuses a workspace image and keeps its table and chart together after
     }
     await edit()
     await preview.getByRole('img', { name: '活动标记' }).dblclick()
-    const dialog = editor.getByRole('dialog', { name: '图片简易编辑' })
+    const dialog = page.getByRole('dialog', { name: '图片编辑', exact: true })
     await dialog.getByRole('button', { name: '从图片成果选择' }).click()
     const library = dialog.getByRole('group', { name: '工作空间图片成果' })
     const choice = library.getByRole('button', { name: /^使用检索图 .*红色标记$/ })

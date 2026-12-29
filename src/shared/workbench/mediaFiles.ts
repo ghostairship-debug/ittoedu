@@ -18,11 +18,12 @@ const block = z.number().int().min(2).max(160)
 const rectangles = z.array(rectangle).min(1)
 export const maxPlacedImageBytes = 24 * 1024 * 1024
 export const maxEditedImagePixels = 64_000_000
+const placedImageBytes = z.instanceof(Uint8Array).refine(bytes => bytes.byteLength > 0 && bytes.byteLength <= maxPlacedImageBytes)
 export const mediaFileOperationSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('glb.move'), node: z.number().int().nonnegative(),
     translation: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]) }).strict(),
   z.object({ type: z.literal('image.crop'), rectangle }).strict(),
-  z.strictObject({ type: z.literal('image.recolor'), from: color, to: color, tolerance: z.int().min(0).max(255) }),
+  z.strictObject({ type: z.literal('image.recolor'), from: color, to: color, tolerance: z.int().min(0).max(255), rectangles: rectangles.optional() }),
   z.strictObject({ type: z.literal('image.resample'), width: z.int().positive(), height: z.int().positive() })
     .refine(op => op.width * op.height <= maxEditedImagePixels, '重采样后图片超过 6400 万像素，请缩小尺寸。'),
   z.strictObject({ type: z.literal('image.restore') }),
@@ -35,8 +36,13 @@ export const mediaFileOperationSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('image.mosaic'), points: z.array(point).min(1).max(100000),
     strokeWidth: fraction.positive().max(0.4), block }).strict(),
   z.object({ type: z.literal('image.mosaic-region'), rectangles, block }).strict(),
-  z.object({ type: z.literal('image.place'), rectangle, fit: z.enum(['contain', 'cover', 'fill']), opacity: fraction.positive(),
-    bytes: z.instanceof(Uint8Array).refine(bytes => bytes.byteLength > 0 && bytes.byteLength <= maxPlacedImageBytes) }).strict(),
+  z.object({ type: z.literal('image.place'), rectangle, fit: z.enum(['contain', 'cover', 'fill']), opacity: fraction.positive(), bytes: placedImageBytes }).strict(),
+  z.strictObject({ type: z.literal('image.replace-pixels'), bytes: placedImageBytes,
+    expansion: z.strictObject({ left: margin, right: margin, top: margin, bottom: margin }).optional() }),
+  // An embedded editor resolves this draft step to an original-file rebind,
+  // never a resampled overlay on the previous bitmap.
+  z.strictObject({ type: z.literal('image.replace-original'), filename: z.string().min(1),
+    mimeType: z.string().min(1), bytes: z.instanceof(Uint8Array) }),
   z.object({ type: z.literal('image.rectangle'), rectangle, color, strokeWidth: z.number().finite().positive().max(0.1) }).strict(),
   z.object({ type: z.literal('image.ink'), points: z.array(point).min(2), color, strokeWidth: z.number().finite().positive().max(0.1) }).strict(),
   z.object({ type: z.literal('pdf.move-page'), from: pageIndex, to: pageIndex }).strict(),
