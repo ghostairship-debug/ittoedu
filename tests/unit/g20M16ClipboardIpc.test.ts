@@ -26,6 +26,7 @@ vi.mock('../../src/main/workbench/workspaceFilesDesktopService', () => ({ subscr
 vi.mock('../../src/main/protocols', () => ({ setHtmlPreviewProtocolHandler: vi.fn() }))
 vi.mock('../../src/main/workbench/documentHost', () => ({ documentHost: () => ({ registry: state.registry, setEventSink: vi.fn(), setDocumentInputPreparer: vi.fn(), setSpatialViewportPreparer: vi.fn(), setOfficeRenderer: vi.fn(), setDesignRenderer: vi.fn(), setMediaCopyPreparer: vi.fn(),
   artifacts: { subscribeBindings: () => () => undefined },
+  subscribeSaves: () => () => undefined,
   subscribeEvents: () => () => undefined, subscribeClosed: () => () => undefined, tools: { configureDynamicContentServices: vi.fn() } }) }))
 vi.mock('../../src/main/diagnosticLog', () => ({ diagnosticLog: { append: vi.fn() }, exportDiagnosticReport: vi.fn() }))
 vi.mock('../../src/main/workbench/images/ImageResultsDesktopService', () => ({ ImageResultsDesktopService: class {} }))

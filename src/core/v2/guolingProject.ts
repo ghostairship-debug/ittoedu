@@ -619,6 +619,13 @@ export function readProjectSection<K extends Exclude<DocumentName, 'manifest'>>(
   return structuredClone(data[section])
 }
 
+export function hasReaderExercise(project: ProjectData) {
+  return [...project.deck.pages, ...project.canvas.blocks].some(({ path }) => {
+    const file = project.files[path]
+    return typeof file === 'string' && file.includes('<form class="exercise" data-kind=')
+  })
+}
+
 export function projectSummary(data: ProjectData, revision: number, pageId = data.deck.pages[0].id, selection: string[] = []) {
   const { deck, canvas } = data
   const current = deck.pages.find(p => p.id === pageId)

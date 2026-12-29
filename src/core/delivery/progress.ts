@@ -1,15 +1,9 @@
-import type { ProjectData } from '../v2/guolingProject'
+import { hasReaderExercise, type ProjectData } from '../v2/guolingProject'
+export { hasReaderExercise }
 
 export const progressControl = '<details id="progress"><summary>进度</summary>' +
   '<div style="width:min(230px,70vw)"><output aria-live="polite">正在读取本机进度…</output>' +
   '<button disabled>保存进度</button><button disabled>恢复进度</button><button disabled>清除进度</button></div></details>'
-
-export function hasReaderExercise(project: ProjectData) {
-  return [...project.deck.pages, ...project.canvas.blocks].some(({ path }) => {
-    const file = project.files[path]
-    return typeof file === 'string' && file.includes('<form class="exercise" data-kind=')
-  })
-}
 
 // Only collect the native exercise choices. Do not serialize arbitrary form
 // values, custom game state, or an event log that would need to be replayed.

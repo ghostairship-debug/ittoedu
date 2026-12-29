@@ -83,9 +83,12 @@ export function refreshTrialFigure(analysis: HtmlSourceAnalysis, table: DataTabl
     for (const [c, cell] of row.entries()) {
       const node = linkedSlot(cell), old = linkedSlot(before.cells![r][c]), fresh = linkedSlot(after.cells![r][c])
       const location = `第 ${r + 1} 行第 ${c + 1} 列`
-      const target = linked.has(cellName({ row: coordinates.rows[r], column: coordinates.columns[c] }))
+      const ref = cellName({ row: coordinates.rows[r], column: coordinates.columns[c] })
+      const target = linked.has(ref)
       if (!target && before.rows[r][c] === rows[r][c]) continue
       const id = old.attributes.id ?? fresh.attributes.id
+      const wasLinked = trial.cells.some(item => item.cell === ref)
+      const autoValueId = /^value-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
       if (target && (!id || node.name !== old.name || old.name !== fresh.name)) return keep(location + '的关联')
       if (target && !old.attributes.id && node.attributes.id === undefined && !ids.has(id) && node.address) {
         // A former constant has become a formula. Use the same ordinary id
@@ -93,6 +96,16 @@ export function refreshTrialFigure(analysis: HtmlSourceAnalysis, table: DataTabl
         const attr = parseHtmlStartTag(after.page.source, fresh.address!.from)!.attributes.find(a => a.name === 'id')!.valueSpan!
         const at = node.address.from + 1 + node.name.length
         edits.push({ from: at, to: at, text: ` id="${after.page.source.slice(attr.start, attr.end)}"` })
+      } else if (target && !wasLinked && node.address && node.attributes.id && node.attributes.id !== readingId
+          && autoValueId.test(node.attributes.id) && old.attributes.id && autoValueId.test(old.attributes.id)
+          && ids.get(node.attributes.id) === 1 && fresh.attributes.id && !ids.has(fresh.attributes.id)
+          && analysis.source.indexOf(node.attributes.id) === analysis.source.lastIndexOf(node.attributes.id)) {
+        // Constants receive a random value-<uuid> id during insertion. Replace it
+        // only when unreferenced elsewhere and upgrading to a live formula target.
+        const currentAttr = parseHtmlStartTag(analysis.source, node.address.from)!.attributes.find(a => a.name === 'id')?.valueSpan
+        const freshAttr = parseHtmlStartTag(after.page.source, fresh.address!.from)!.attributes.find(a => a.name === 'id')?.valueSpan
+        if (!currentAttr || !freshAttr) return keep(location + '的关联')
+        edits.push({ from: currentAttr.start, to: currentAttr.end, text: after.page.source.slice(freshAttr.start, freshAttr.end) })
       } else if (target && (node.attributes.id !== id || ids.get(id) !== 1)) return keep(location + '的关联')
       if (!update(node, old, fresh)) {
         if (target) return keep(location)

@@ -325,17 +325,17 @@ export function analyzeProgramRoutes(html: string, kind: 'html' | 'module' = 'ht
   return sourcePlan(html, kind, entryHtml)?.plan
 }
 
-function sourcePlan(html: string, kind: 'html' | 'module', entryHtml?: string) {
+function sourcePlan(html: string, kind: 'html' | 'module', entryHtml?: string, includeCycles = false) {
   if (kind === 'html' && !/<script\b/i.test(html)) return
   const page = scripts(html, kind, entryHtml, 'interactive')
   const ast = syntax(page.inputs)
   // Reading labels builds the full DOM and its accessible names. Only a
   // fixed navigation action that references an element needs that lookup.
-  const plan = analyzeRouteSyntax(ast, { get: id => page.labels.get(id) })
+  const plan = analyzeRouteSyntax(ast, { get: id => page.labels.get(id) }, includeCycles)
   return { plan, ast, complete: !page.opaque.length, sections: !plan && kind === 'html' ? sectionRoutes(html, ast) : undefined }
 }
 
-export function analyzeRouteSyntax(ast: Syntax, labels: ActionLabels) {
+export function analyzeRouteSyntax(ast: Syntax, labels: ActionLabels, includeCycles = false) {
   const views = programViewTable(ast)
   if (views) return { ...views, ast }
   const { nodes, ref, parent, enclosing, key, source } = ast
@@ -619,7 +619,7 @@ export function analyzeRouteSyntax(ast: Syntax, labels: ActionLabels) {
       // Cycling a setting (e.g. a theme or a brush) also uses modulo
       // arithmetic. For anonymous rows require more than a one-way cycle
       // whose consumers only extract values from individual properties.
-      if (identityField === undefined && !records.tuples && !fixed.length && drives && movements.size === 1 &&
+      if (!includeCycles && identityField === undefined && !records.tuples && !fixed.length && drives && movements.size === 1 &&
           writes.length === 1 && writes[0].type === 'AssignmentExpression' &&
           writes[0].right.type === 'BinaryExpression' && writes[0].right.operator === '%' &&
           pageReads.every(read => {
@@ -698,7 +698,7 @@ export function applyProgramRouteEdit(html: string, edit: ProgramRouteEdit, kind
 /** Resolve every target against one snapshot. When a page moves, edits to its
  * own fields and internal links move with the record, including fixed links. */
 export function applyProgramRouteEdits(html: string, edits: readonly ProgramRouteEdit[], kind: 'html' | 'module' = 'html', entryHtml?: string): string | undefined {
-  const source = sourcePlan(html, kind, entryHtml)
+  const source = sourcePlan(html, kind, entryHtml, edits.length > 0 && edits.every(edit => edit.kind === 'field'))
   if (source?.sections && edits.length === 1) return source.sections.edit(edits[0])
   const plan = source?.plan
   if (!plan || !edits.length) return

@@ -1,6 +1,6 @@
 import type { DocumentHostAPI } from '../../shared/workbench/desktop'
 import type { DocumentCommand, DocumentDriver, DocumentHostEvent, DocumentModel, DocumentOperation, DocumentOperationResult, DocumentSnapshot } from '../../shared/workbench/document'
-import { applyDocumentModelUpdate } from '../../core/documents/documentStateEffects'
+import { applyDocumentModelUpdate } from '../../shared/workbench/documentModelUpdate'
 import { MarkdownDriver } from '../../core/drivers/MarkdownDriver'
 import { TextDriver } from '../../core/drivers/TextDriver'
 import { retainDocumentResourceBytes } from '../../core/drivers/resources'

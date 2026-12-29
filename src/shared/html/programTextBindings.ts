@@ -145,7 +145,7 @@ export function routeTextBindings(html: string, module?: string, interactive = f
   const { inputs, labels } = scripts(module ?? html, module === undefined ? 'html' : 'module', undefined, interactive ? 'interactive' : 'complete')
   if (!inputs.length) return
   const ast = syntax(inputs)
-  const plan = analyzeRouteSyntax(ast, labels)
+  const plan = analyzeRouteSyntax(ast, labels, true)
   const dom = documentWrites(html, ast, true)
   if (!dom) return
   const { resolve, assignments } = dom
