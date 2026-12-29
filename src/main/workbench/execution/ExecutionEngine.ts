@@ -16,6 +16,8 @@ import { applyTextPatches, matchTextPatches } from './textPatchMatch'
 import { correctFailedPatch, PatchMismatch } from '../../../core/tools/patchCorrection'
 import { verifyProgramEdit, programVerificationSummary, programLayoutIssues, type ProgramLayoutCheck } from './programEditVerification'
 import { ESTIMATED_IMAGE_TOKENS, estimateSerializedTokens, isContextLengthFailure, modelContextBudget, PreparedPayloadTokenEstimator } from '../../../core/execution/modelContextBudget'
+import { parse as parseJs } from 'acorn'
+import { extractHtmlResources } from '../../../core/htmlImport/extractHtmlResources'
 import { createHash, randomUUID } from 'node:crypto'
 import { readdir } from 'node:fs/promises'
 import path from 'node:path'
@@ -6412,8 +6414,12 @@ export class ExecutionEngine {
     }
 
     try {
-      const { source, resources, missing, pageReceipt } = await prepareDirectHtml(reply, input.inputContext?.attachments ?? [], this.options.materials, pageImageReader(input))
-      if (missing.length) record.remainingGoal = ['网页缺少本地资源：' + missing.join('、')]
+      const { source, resources, missing, pageReceipt, syntaxErrors } = await prepareDirectHtml(reply, input.inputContext?.attachments ?? [], this.options.materials, pageImageReader(input))
+      const notes = [
+        missing.length ? '网页缺少本地资源：' + missing.join('、') : '',
+        syntaxErrors?.length ? '脚本语法错误（仅供定位，已保留原件）：' + syntaxErrors.join('；') : '',
+      ].filter(Boolean)
+      if (notes.length) record.remainingGoal = notes
       // Persist the actual manuscript before the user can approve or the document can change.
       await this.checkpoint(record)
       if (active.permission === 'ask') {
@@ -6430,7 +6436,9 @@ export class ExecutionEngine {
       const copy = active.copySource && reconcileHtmlRewrite(active.copySource.source, source)
       const draft = await this.options.createHtmlDraft!(copy ? copy.source : source, resources, runId, isCurrent)
       record.status = missing.length ? 'partial' : 'completed'
-      await this.publishHtmlDraft(record, draft.documentId, draft.revision, pageReceipt)
+      const receiptNotice = [pageReceipt, syntaxErrors?.length ? '脚本语法错误（仅供定位，已保留原件）：' + syntaxErrors.join('；') : '']
+        .filter(Boolean).join('。') || undefined
+      await this.publishHtmlDraft(record, draft.documentId, draft.revision, receiptNotice)
     } catch (error) {
       if (!active.stopped && input.directOutput) await this.event(record, `${requestId}:text.delta`, 'text', { label: '网页原始回复', text: reply })
       throw error
@@ -8578,27 +8586,105 @@ export class ExecutionEngine {
           })
           const checked = check && viewCheckReceipt(check)
           const excerpts: string[] = []
+          const excerptBudget = 2400
+          let excerptChars = 0, omittedExcerpts = 0
+          const omittedFiles = new Set<string>()
+          const locations: string[] = []
+          const syntaxFindings: string[] = []
+          const rootDir = record.input.workspaceRoot
+          const relLabel = (raw?: string) => {
+            if (!raw) return ''
+            if (!rootDir) return path.basename(raw)
+            const abs = path.resolve(rootDir, raw)
+            return isInsideRoot(rootDir, abs) ? path.relative(rootDir, abs).replace(/\\/g, '/') : path.basename(raw)
+          }
+          const patchChanges = receipts.filter(t => t.call.name === 'file.patch' && t.result?.kind === 'read')
+          const patchedPaths = new Set(patchChanges.map(t => {
+            const change = t.result!.kind === 'read' ? t.result!.data as { path?: string } : undefined
+            return relLabel(change?.path ?? (t.call.input as { path?: string }).path)
+          }).filter(Boolean))
+          const multiFilePatch = patchedPaths.size > 1
           const changes = receipts.flatMap(t => {
             if (t.call.name !== 'file.patch' || t.result?.kind !== 'read') return []
-            const change = t.result.data as { status?: string; rebased?: boolean }
-            const patch = t.call.input as { newText?: string; edits?: { newText?: string }[] }
+            const change = t.result.data as { status?: string; rebased?: boolean; path?: string; sourceSplices?: { from: number; to: number; inserted: number }[] }
+            const patch = t.call.input as { path?: string; newText?: string; edits?: { newText?: string }[] }
             const edits = patch.edits ?? [patch]
             const applied = change.status === 'applied' || change.status === 'written'
-            if (applied && !job) for (const { newText } of edits) {
-              if (newText !== undefined && excerpts.length < 4)
-                excerpts.push(newText.length > 120 ? newText.slice(0, 120) + '…' : newText)
+            const label = relLabel(change.path ?? patch.path)
+            if (applied) {
+              if (!job) {
+                for (const { newText } of edits) {
+                  if (newText === undefined) continue
+                  const snippet = newText.length > 180 ? newText.slice(0, 180) + '…' : newText
+                  const entry = multiFilePatch && label ? `${label}: ${snippet}` : snippet
+                  const cost = JSON.stringify(entry).length + 1
+                  if (excerptChars + cost <= excerptBudget) {
+                    excerpts.push(entry)
+                    excerptChars += cost
+                  } else {
+                    omittedExcerpts++
+                    if (label) omittedFiles.add(label)
+                  }
+                }
+              } else {
+                // Keep raw worker body out of the main conversation receipt; report structural locations only.
+                const ranges = change.sourceSplices?.length
+                  ? change.sourceSplices.map(s => `${s.from}–${s.to}`).join(',')
+                  : undefined
+                locations.push(`${label || job.to}（${edits.length} 处${ranges ? '，偏移 ' + ranges : ''}）`)
+              }
             }
             return [{ ...change, count: applied ? edits.length : 0 }]
           })
+          // Zero-browser syntax check on files saved/patched in this batch. Never blocks saving or triggers a model call.
+          if (rootDir && this.options.files?.pageSource) {
+            const seenSyntax = new Set<string>()
+            const ctx = { runId: record.runId, workspaceRoot: rootDir, permission: active.permission }
+            for (const t of receipts) {
+              if (t.call.name !== 'file.write' && t.call.name !== 'file.patch' && t.call.name !== pageCreation) continue
+              if (t.result?.kind !== 'read') continue
+              const data = t.result.data as { status?: string; path?: string; saved?: boolean }
+              if (data.status !== 'applied' && data.status !== 'written' && !data.saved) continue
+              const rawPath = data.path ?? (t.call.input as { path?: string }).path
+              if (!rawPath || !/\.(?:html?|[cm]?js)$/i.test(rawPath)) continue
+              const abs = path.resolve(rootDir, rawPath)
+              const key = normalizeWorkspacePath(abs)
+              if (seenSyntax.has(key)) continue
+              seenSyntax.add(key)
+              try {
+                const label = relLabel(abs)
+                const { source: fileText } = await this.options.files.pageSource(ctx, abs)
+                if (/\.html?$/i.test(abs)) {
+                  const res = extractHtmlResources({ html: fileText, portableData: false })
+                  for (const d of res.diagnostics) {
+                    if (d.code !== 'script-parse') continue
+                    syntaxFindings.push(`${label}: ${d.message}`)
+                    if (syntaxFindings.length >= 6) break
+                  }
+                } else {
+                  try { parseJs(fileText, { ecmaVersion: 'latest', sourceType: 'module' }) }
+                  catch (err) {
+                    const msg = err instanceof Error ? err.message : String(err)
+                    try { parseJs(fileText, { ecmaVersion: 'latest', sourceType: 'script' }) }
+                    catch { syntaxFindings.push(`${label}: ${msg}`) }
+                  }
+                }
+              } catch { /* Non-fatal diagnostic: never interrupt delivery receipt. */ }
+              if (syntaxFindings.length >= 6) break
+            }
+          }
           const count = changes.reduce((sum, c) => sum + c.count, 0)
           const summary = [
             job ? job.action + ' ' + job.to : '', files.length ? '已保存 ' + files.join('、') : batch.reexport ? '' : '未确认保存',
             count ? '局改 ' + count + ' 处。' : changes.length && changes.every(c => c.status === 'unchanged') ? '局改内容未变。' : '',
-            excerpts.length ? '已应用的替换内容节选 ' + JSON.stringify(excerpts) : '',
+            excerpts.length ? '已应用的替换内容节选 ' + JSON.stringify(excerpts)
+              + (omittedExcerpts ? `（另省略 ${omittedExcerpts} 处${omittedFiles.size ? '：' + [...omittedFiles].join('、') : ''}）` : '') : '',
+            locations.length ? '已修改位置 ' + locations.join('；') : '',
             changes.some(c => c.rebased) ? '合入了新的手改，保留当前稿。' : '',
             saved ? '已保存修订 ' + saved.savedRevision : '',
             exported ? '已导出 ' + exported.path + '（修订 ' + exported.exportedRevision + '）'
               : previous ? '本批未更新此前交付的离线页。' : '',
+            syntaxFindings.length ? '脚本语法错误（仅供定位，已保留原件）：' + syntaxFindings.join('；') : '',
             detail && !pending.includes(detail) ? detail : '',
             observation?.text,
             checked ? '交互检查 ' + checked.status : '',
