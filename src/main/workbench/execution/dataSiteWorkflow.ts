@@ -21,12 +21,24 @@ const page = z.strictObject({
   destination: z.string(), callId: z.string().min(1),
 })
 type Pin = z.infer<typeof page>
+type SiteSource = Pick<Pin, 'source' | 'version' | 'documentId'>
+const sites = new WeakMap<PresetRun, { key: string; site: Promise<ReturnType<typeof dataSite>> }>()
+
+function preparedSite(run: PresetRun, request: z.infer<typeof siteRequest>, source: SiteSource, callId: string,
+  readRows: () => Promise<WorkflowFields[]>) {
+  const key = JSON.stringify([callId, source.source, source.documentId, source.version, request])
+  const cached = sites.get(run)
+  if (cached?.key === key) return cached.site
+  const site = readRows().then(rows => dataSite(selectRecords(rows, request.embed), request.titleField, request.slugField))
+  sites.set(run, { key, site })
+  return site
+}
 
 export async function compileSite(run: PresetRun, request: z.infer<typeof siteRequest>, rows: WorkflowFields[],
-  source: Pick<Pin, 'source' | 'version' | 'documentId'>, callId: string) {
+  source: SiteSource, callId: string) {
   const { workspaceRoot } = run.record.input
   if (!workspaceRoot) throw new Error('请先打开可写工作区。')
-  const { files } = dataSite(selectRecords(rows, request.embed), request.titleField, request.slugField)
+  const { files } = await preparedSite(run, request, source, callId, async () => rows)
   // The ordinary create-only owner still checks each page at publication time.
   const existing = new Set((await readdir(workspaceRoot)).map(file => file.toLowerCase()))
   const conflict = files.find(file => existing.has(file.toLowerCase()))
@@ -57,7 +69,7 @@ export function siteSaveCall(node: WorkflowNode, call: ModelToolCall) {
 }
 
 export function siteAssembly(node: WorkflowNode, call: ModelToolCall, run: PresetRun,
-  readRows: (pin: Pin) => Promise<WorkflowFields[]>) {
+  confirmTable: (pin: Pin) => Promise<{ source: SiteSource; readRows(): Promise<WorkflowFields[]> }>) {
   const pin = siteSave(node)
   if (!pin) return
   return async (gateway: DocumentToolGateway, callId: string) => {
@@ -68,12 +80,13 @@ export function siteAssembly(node: WorkflowNode, call: ModelToolCall, run: Prese
       callId: pin.callId, create: async () => {
         const owner = run.record.tools.find(t => t.callId === pin.callId && t.origin !== 'host'
           && t.call.name === 'workflow' && t.state === 'returned' && t.result?.kind === 'read' && !t.notInvokedReason)
-        const { titleField, slugField, plan, embed } = siteRequest.parse(owner?.call.input)
+        const request = siteRequest.parse(owner?.call.input)
         // An edit may have arrived while the approval dialog was open.
-        const site = dataSite(selectRecords(await readRows(pin), embed), titleField, slugField)
+        const { source, readRows } = await confirmTable(pin)
+        const site = await preparedSite(run, request, source, pin.callId, readRows)
         if (site.files[Number(node.id.slice(prefix.length))] !== pin.destination)
           throw new Error('原表与站点文件名不一致。')
-        return new TextEncoder().encode(site.render(plan, pin.destination))
+        return new TextEncoder().encode(site.render(request.plan, pin.destination))
       },
     })
   }

@@ -121,9 +121,10 @@ export interface DelegationJobSnapshot {
   billedAmount: null
 }
 export interface DelegationJobLog { entries: readonly { cursor: number; time: number; kind: DelegationEvent['kind'] | 'system'; message: string }[]; nextCursor: number }
+type PendingLog = Omit<DelegationJobLog['entries'][number], 'cursor'>
 type Stored = Omit<DelegationJobSnapshot, 'outputNames'> & { version: 1; taskId?: string; copyRoot: string; expectedArtifacts: readonly string[];
   materialHandoff?: true
-  logs: DelegationJobLog['entries']; nextLogCursor: number; nativeIntent?: NativeDelegationIntent;
+  logs: DelegationJobLog['entries']; nextLogCursor: number; logBytes?: number; nativeIntent?: NativeDelegationIntent;
   acpIntent?: AcpDelegationIntent; executorReceipt?: DelegationExecutionResult;
   executorSealed?: { artifacts: DelegationJobArtifact[]; diagnostics: string[] };
   /** Original capture metadata, in this same Job receipt. No path inference on cold read. */
@@ -132,6 +133,7 @@ type Stored = Omit<DelegationJobSnapshot, 'outputNames'> & { version: 1; taskId?
 type NativeScope = { rootRunId: string; limit: number }
 type JobHead = Pick<Stored, 'jobId' | 'runId' | 'childRunId' | 'nativeTreeRoot' | 'role' | 'status' | 'createdAt'> & { signature?: string }
 type Active = { runId: string; kind: NonNullable<DelegationJobSnapshot['executionKind']>; controller: AbortController; work: Promise<void>;
+  pendingLogs?: PendingLog[]
   snapshotMetrics?: SnapshotCaptureMetrics;
   frozenSnapshotFiles?: FrozenSnapshotFiles;
   ownedSnapshotCopy?: string;
@@ -158,6 +160,17 @@ function artifactName(name: string): string {
       || /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(part)))
     throw new Error('委派成果路径必须是工作副本内的普通相对路径')
   return name
+}
+const sourceKey = (name: string) => process.platform === 'win32' ? name.toLowerCase() : name
+function overlaps(left: string, right: string) {
+  const a = sourceKey(left), b = sourceKey(right)
+  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)
+}
+function appendRequirements(sources: PreparedTaskSource[], requirements: PreparedTaskSource) {
+  let name = requirements.name
+  for (let index = 2; sources.some(source => overlaps(name, source.name)); index++)
+    name = `__task_requirements-${index}.json`
+  sources.push({ ...requirements, name })
 }
 export class DelegationJobError extends Error {
   constructor(readonly code: string, message: string) { super(message); this.name = 'DelegationJobError' }
@@ -316,9 +329,30 @@ export class DelegationJobService {
     void tail.finally(() => { if (this.tails.get(key) === tail) this.tails.delete(key) })
     return work
   }
-  private async save(job: Stored): Promise<void> {
+  // The state rename publishes the cursor and the corresponding JSONL prefix
+  // together. Older inline entries remain the immutable start of the same log.
+  private async appendLogs(job: Stored, entries: PendingLog[]) {
+    const filename = path.join(this.folder(job.jobId), 'logs.jsonl')
+    const file = await fs.open(filename, 'a', 0o600)
+    try {
+      const offset = job.logBytes ?? 0, { size } = await file.stat()
+      if (size < offset) throw new DelegationJobError('job-corrupt', '委派日志缺少已发布的记录')
+      // A failed publication can leave a tail. Windows append-only handles
+      // cannot truncate it, so use a write handle under the same job lock.
+      if (size > offset) await fs.truncate(filename, offset)
+      const data = entries.map(entry => JSON.stringify({ ...entry, cursor: ++job.nextLogCursor }) + '\n').join('')
+      await file.writeFile(data)
+      await file.sync()
+      job.logBytes = offset + Buffer.byteLength(data)
+    } finally { await file.close() }
+  }
+  private async save(job: Stored, messages: string[] = []): Promise<void> {
     const filename = this.stateFile(job.jobId), temporary = `${filename}.${randomUUID()}.tmp`
     await fs.mkdir(path.dirname(filename), { recursive: true, mode: 0o700 })
+    const pending = this.active.get(job.jobId)?.pendingLogs, count = pending?.length ?? 0
+    if (count || messages.length) await this.appendLogs(job, [
+      ...pending ?? [], ...messages.map(message => ({ time: Date.now(), kind: 'system' as const, message })),
+    ])
     let complete = false
     try {
       const file = await fs.open(temporary, 'wx', 0o600)
@@ -334,6 +368,7 @@ export class DelegationJobService {
           await delay(retryDelays[attempt])
         }
       }
+      pending?.splice(0, count)
       this.indexChild(job, true)
     } finally {
       // A complete but unpublished receipt is diagnostic evidence, not a new job.
@@ -350,6 +385,7 @@ export class DelegationJobService {
       if (job.version !== 1 || job.jobId !== jobId || !job.runId || !job.requestDigest || !path.isAbsolute(job.copyRoot)
         || !Array.isArray(job.expectedArtifacts) || !Array.isArray(job.artifacts) || !Array.isArray(job.logs)
         || !Number.isSafeInteger(job.nextLogCursor) || job.nextLogCursor < 0
+        || job.logBytes !== undefined && (!Number.isSafeInteger(job.logBytes) || job.logBytes < 0)
         || job.failure !== undefined && (!job.failure || typeof job.failure !== 'object'
           || !['preparation', 'execution'].includes(job.failure.phase) || typeof job.failure.code !== 'string' || !job.failure.code)
         || !['preparing', 'running', 'ready', 'failed', 'cancelled', 'unknown', 'unconfigured'].includes(job.status)) throw new Error()
@@ -364,7 +400,7 @@ export class DelegationJobService {
   }
   private expose(job: Stored): DelegationJobSnapshot {
     const { version: _version, taskId: _taskId, copyRoot: _copyRoot, expectedArtifacts: _expected,
-      logs: _logs, nextLogCursor: _nextCursor, nativeIntent: _intent, acpIntent: _acpIntent,
+      logs: _logs, nextLogCursor: _nextCursor, logBytes: _logBytes, nativeIntent: _intent, acpIntent: _acpIntent,
       executorReceipt: _executorReceipt, executorSealed: _executorSealed, pendingNativeMessages: _pending,
       materialHandoff: _materialHandoff, frozenModuleBindings: _frozenModuleBindings, ...view } = job
     const delivery = _intent?.delivery ?? _acpIntent?.delivery
@@ -394,12 +430,13 @@ export class DelegationJobService {
       validateSealedTaskModuleBindings(artifact.moduleBindings, artifacts)
     }
   }
-  private async update(jobId: string, mutate: (job: Stored) => void): Promise<Stored> {
+  private async update(jobId: string, mutate: (job: Stored, messages: string[]) => void): Promise<Stored> {
     return this.serial(jobId, async () => {
       const job = await this.load(jobId)
       if (!job) throw new DelegationJobError('unknown-job', '委派作业不存在')
-      mutate(job); job.updatedAt = this.now().toISOString(); job.terminal = terminal(job.status)
-      await this.save(job); return job
+      const messages: string[] = []
+      mutate(job, messages); job.updatedAt = this.now().toISOString(); job.terminal = terminal(job.status)
+      await this.save(job, messages); return job
     })
   }
   private async scopedCopy(copyRoot: string): Promise<string> {
@@ -421,26 +458,20 @@ export class DelegationJobService {
   }
   private frozenSources(sources: readonly PreparedTaskSource[]): readonly PreparedTaskSource[] {
     const result = sources.map(({ bytes, ...source }) => ({ ...structuredClone(source), name: artifactName(source.name), bytes: new Uint8Array(bytes) }))
-    const key = (name: string) => process.platform === 'win32' ? name.toLowerCase() : name
-    const names = new Map(result.map(source => [key(source.name), source.name]))
+    const names = new Map(result.map(source => [sourceKey(source.name), source.name]))
     if (names.size !== result.length) throw new DelegationJobError('invalid-materials', '任务输入文件重名')
     // Validate the whole capture before creating a task directory. A virtual
     // file cannot also be another input's physical parent directory.
     for (const source of result) {
       const parts = source.name.split('/')
       for (let length = 1; length < parts.length; length++) {
-        const ancestor = names.get(key(parts.slice(0, length).join('/')))
+        const ancestor = names.get(sourceKey(parts.slice(0, length).join('/')))
         if (ancestor) throw new DelegationJobError('invalid-materials', `任务输入文件路径冲突：${ancestor} 同时是 ${source.name} 的目录祖先`)
       }
     }
     return result
   }
   private nativeTaskSources(sources: readonly PreparedTaskSource[], outputs: readonly string[]): readonly PreparedTaskSource[] {
-    const key = (name: string) => process.platform === 'win32' ? name.toLowerCase() : name
-    const overlaps = (left: string, right: string) => {
-      const a = key(left), b = key(right)
-      return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)
-    }
     if (!sources.some(source => outputs.some(output => overlaps(source.name, output)))) return sources
     // Keep the complete source tree together so relative dependencies still
     // resolve. The existing sources brief advertises these actual input paths;
@@ -658,12 +689,7 @@ export class DelegationJobService {
     return this.startExecution(task, requestDigest, 'acp', async signal => {
       signal.throwIfAborted()
       const allSources = [...accepted]
-      if (requirements) {
-        const names = new Set(allSources.map(source => source.name))
-        let name = requirements.name, index = 2
-        while (names.has(name)) name = `__task_requirements-${index++}.json`
-        allSources.push({ ...requirements, name })
-      }
+      if (requirements) appendRequirements(allSources, requirements)
       sources = textDelivery ? allSources : this.nativeTaskSources(allSources, task.expectedArtifacts)
       acceptedRequirements = requirements ? sources.at(-1) : undefined
       requirementsContext = acceptedRequirements ? nativeTaskRequirementsContext(acceptedRequirements) : undefined
@@ -811,12 +837,7 @@ export class DelegationJobService {
       const isolated = context?.mode === 'isolated'
       if (textDelivery && context?.textProduct) task.expectedArtifacts = [artifactName(context.textProduct)]
       const allSources = prepared.filter(source => !(isolated && !input.intent.target && source.source.startsWith('task-target:')))
-      if (requirements) {
-        const names = new Set(allSources.map(source => source.name))
-        let name = requirements.name, serial = 2
-        while (names.has(name)) name = `__task_requirements-${serial++}.json`
-        allSources.push({ ...requirements, name })
-      }
+      if (requirements) appendRequirements(allSources, requirements)
       sources = textDelivery || documentDelivery ? allSources : this.nativeTaskSources(allSources, task.expectedArtifacts)
       // The host source was appended last; preserve its actual relocated path separately
       // so a caller-supplied source name can never select worker isolation.
@@ -859,14 +880,15 @@ export class DelegationJobService {
         // runner entry. Require that whole pre-execution shape, not merely a missing ID.
         const oldPreparationFailure = previous.executionStarted === undefined && !previous.nativeIntent
           && !previous.actualModel && !previous.requestId && !previous.threadId && !previous.usage
-          && !previous.artifacts.length && previous.logs.every(entry => entry.kind === 'system')
+          && !previous.artifacts.length && (await this.readLogs(previous)).every(entry => entry.kind === 'system')
           && await fs.lstat(previous.copyRoot).then(() => false, (error: NodeJS.ErrnoException) => error.code === 'ENOENT')
         if (previous.status !== 'failed' || previous.stopped || previous.executionStarted !== false && !oldPreparationFailure)
           throw new DelegationJobError('resume-execution-unknown', '原子任务没有可核实的子运行身份，且不能证明尚未执行；未自动重跑，请先核对原作业')
         if (input.sources === undefined && !input.prepareSources)
           throw new DelegationJobError('resume-sources-required', '原子任务在准备阶段失败，尚未启动子运行；请从父任务提供 sources 重新准备，不能恢复不存在的子会话')
-        await this.update(input.jobId, job => { job.logs = [...job.logs, { cursor: ++job.nextLogCursor, time: Date.now(), kind: 'system',
-          message: `重新准备原生作业 ${from.runId}/${from.jobId}：原作业尚未启动子运行；本次将使用当前授权来源新建子运行，不恢复不存在的历史。` }] })
+        await this.update(input.jobId, (_, messages) => {
+          messages.push(`重新准备原生作业 ${from.runId}/${from.jobId}：原作业尚未启动子运行；本次将使用当前授权来源新建子运行，不恢复不存在的历史。`)
+        })
         return this.createTaskCopy(input.jobId, copyRoot, sources, true, signal, copyRoot, task.expectedArtifacts)
       }
       const original = await this.scopedCopy(previous.copyRoot)
@@ -924,8 +946,9 @@ export class DelegationJobService {
               // Acceptance into the job queue is not a forged Engine receipt. If
               // the source ended before delivery, retain the message and diagnose
               // it without failing an otherwise usable child candidate.
-              await this.update(input.jobId, job => { job.logs = [...job.logs, { cursor: ++job.nextLogCursor,
-                time: Date.now(), kind: 'system', message: `排队协作消息未能投递：${error instanceof Error ? error.message : String(error)}` }] })
+              await this.update(input.jobId, (_, messages) => {
+                messages.push(`排队协作消息未能投递：${error instanceof Error ? error.message : String(error)}`)
+              })
             }
           }
         } })
@@ -1413,6 +1436,7 @@ export class DelegationJobService {
 
   /** Called under the existing job serialization lock; never restarts an executor. */
   private async settleInterrupted(job: Stored): Promise<void> {
+    const messages: string[] = []
     if (job.executionKind === 'acp' && job.executorReceipt) {
       const result = job.executorReceipt
       try {
@@ -1430,10 +1454,17 @@ export class DelegationJobService {
           : result.status === 'verified' ? 'ready' : result.status
         job.reason = result.reason
         this.recordExecutionResult(job, result)
-        job.logs = [...job.logs, { cursor: ++job.nextLogCursor, time: Date.now(), kind: 'system',
-          message: '已读取原 ACP 终态回执及原封存字节；未启动新会话、重发 prompt 或重放工具。' }]
+        messages.push('已读取原 ACP 终态回执及原封存字节；未启动新会话、重发 prompt 或重放工具。')
       } catch (error) { job.status = 'unknown'; job.artifacts = []; job.reason = `ACP 原回执尚不能结算，未重新执行：${error instanceof Error ? error.message : String(error)}` }
-      job.terminal = true; job.updatedAt = this.now().toISOString(); await this.save(job); return
+      job.terminal = true; job.updatedAt = this.now().toISOString(); await this.save(job, messages); return
+    }
+    if (job.executionStarted === false && (job.executionKind === 'native' || job.executionKind === 'acp')) {
+      job.stopped ||= this.stoppedRuns.has(job.runId) || await this.operationCancelled(job.runId, job.jobId)
+      job.status = job.stopped ? 'cancelled' : 'failed'
+      job.reason = job.stopped ? '准备期间已取消，尚未启动子执行器。' : '宿主重启中断了作业准备，尚未启动子执行器。'
+      if (!job.stopped) job.failure = { phase: 'preparation', code: 'delegation-preparation-failed' }
+      job.terminal = true; job.updatedAt = this.now().toISOString()
+      await this.save(job); return
     }
     if (job.executionKind !== 'native' || !job.childRunId || !this.nativeRunner?.settleExisting) {
       job.status = 'unknown'; job.terminal = true; job.updatedAt = this.now().toISOString()
@@ -1462,8 +1493,7 @@ export class DelegationJobService {
         job.status = job.stopped ? result.status === 'cancelled' || result.status === 'verified' ? 'cancelled' : 'unknown'
           : result.status === 'verified' ? 'ready' : result.status
         job.reason = result.reason
-        job.logs = [...job.logs, { cursor: ++job.nextLogCursor, time: Date.now(), kind: 'system',
-          message: `已按原父作业和子运行身份核对回执；未启动或重放模型与工具。${sealed.diagnostics.join('；')}` }]
+        messages.push(`已按原父作业和子运行身份核对回执；未启动或重放模型与工具。${sealed.diagnostics.join('；')}`)
         this.recordExecutionResult(job, result)
       } catch (error) {
         job.stopped ||= active.controller.signal.aborted
@@ -1472,7 +1502,7 @@ export class DelegationJobService {
         if (result) this.recordExecutionResult(job, result)
       }
       job.terminal = terminal(job.status); job.updatedAt = this.now().toISOString()
-      await this.save(job)
+      await this.save(job, messages)
     })()
     try { await active.work }
     finally { if (this.active.get(job.jobId) === active) this.active.delete(job.jobId) }
@@ -1522,24 +1552,26 @@ export class DelegationJobService {
         if (active.kind === 'native' || active.kind === 'acp') job.executionStarted = true })
       active.controller.signal.throwIfAborted()
       executionStarted = true
-      result = await execute(active, event => { void this.update(jobId, job => {
-          job.logs = [...job.logs, { cursor: ++job.nextLogCursor, time: Date.now(), kind: event.kind,
-            message: event.detail }]
-        }).catch(() => undefined)
+      let queued = false
+      result = await execute(active, event => {
+        const pending = active.pendingLogs ??= []
+        pending.push({ time: Date.now(), kind: event.kind, message: event.detail })
+        if (queued) return
+        queued = true
+        // One queued publication per burst. A failed write leaves the batch
+        // pending for the next read or settlement under the same job lock.
+        void this.update(jobId, () => { queued = false }).catch(() => { queued = false })
       }, copyRoot)
       const staged = active.kind === 'acp' ? (await this.serial(jobId, () => this.load(jobId)))?.executorSealed : undefined
       const seal = () => this.sealExecutionResult(jobId, copyRoot, input.expectedArtifacts, result!, textDelivery, active.controller.signal, active.kind)
       const { artifacts, diagnostics: artifactDiagnostics } = active.controller.signal.aborted
         ? { artifacts: [], diagnostics: [] } : result.status === 'verified' && staged ? staged
           : await (active.snapshotMetrics ? active.snapshotMetrics.measure('sealing', seal) : seal())
-      const settle = () => this.update(jobId, job => {
+      const settle = () => this.update(jobId, (job, messages) => {
         job.reason = result!.reason.slice(0, 1000); job.artifacts = artifacts
-        if (result!.reason.length > 1000) job.logs = [...job.logs, { cursor: ++job.nextLogCursor,
-          time: Date.now(), kind: 'system' as const, message: result!.reason }]
-        if (result!.diagnostic) job.logs = [...job.logs, { cursor: ++job.nextLogCursor,
-          time: Date.now(), kind: 'system' as const, message: result!.diagnostic }]
-        for (const message of artifactDiagnostics) job.logs = [...job.logs, { cursor: ++job.nextLogCursor,
-          time: Date.now(), kind: 'system' as const, message }]
+        if (result!.reason.length > 1000) messages.push(result!.reason)
+        if (result!.diagnostic) messages.push(result!.diagnostic)
+        for (const message of artifactDiagnostics) messages.push(message)
         job.stopped ||= active.controller.signal.aborted
         job.status = job.stopped
           ? result!.status === 'cancelled' || result!.status === 'verified' ? 'cancelled' : 'unknown'
@@ -1556,14 +1588,14 @@ export class DelegationJobService {
         ? `原生子任务准备失败，尚未启动子运行：${detail}` : detail
       const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' && error.code
         ? error.code : executionStarted ? 'delegation-execution-failed' : 'delegation-preparation-failed'
-      await this.update(jobId, job => {
+      await this.update(jobId, (job, messages) => {
         job.stopped ||= active.controller.signal.aborted
         job.status = active.controller.signal.aborted
           ? !executionStarted || result?.status === 'verified' || result?.status === 'cancelled' ? 'cancelled' : 'unknown'
           : 'failed'
         job.reason = message.slice(0, 1000)
         if (!active.controller.signal.aborted) job.failure = { phase: executionStarted ? 'execution' : 'preparation', code }
-        job.logs = [...job.logs, { cursor: ++job.nextLogCursor, time: Date.now(), kind: 'system' as const, message }]
+        messages.push(message)
         if (result) this.recordExecutionResult(job, result)
       }).catch(() => undefined)
     } finally {
@@ -1578,8 +1610,9 @@ export class DelegationJobService {
               await fs.rm(path.join(this.folder(jobId), 'artifacts'), { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
             })
           } catch (error) {
-            await this.update(jobId, job => { job.logs = [...job.logs, { cursor: ++job.nextLogCursor,
-              time: Date.now(), kind: 'system', message: `取消后的冻结副本清理未完成：${error instanceof Error ? error.message : String(error)}` }] }).catch(() => undefined)
+            await this.update(jobId, (_, messages) => {
+              messages.push(`取消后的冻结副本清理未完成：${error instanceof Error ? error.message : String(error)}`)
+            }).catch(() => undefined)
           }
         }
         active.snapshotMetrics.finish()
@@ -1639,14 +1672,24 @@ export class DelegationJobService {
     await this.active.get(jobId)?.work
     return this.status(runId, jobId)
   }
+  private async readLogs(job: Stored): Promise<DelegationJobLog['entries']> {
+    if (!job.logBytes) return job.logs
+    const data = await fs.readFile(path.join(this.folder(job.jobId), 'logs.jsonl'))
+    if (data.length < job.logBytes) throw new DelegationJobError('job-corrupt', '委派日志缺少已发布的记录')
+    const lines = data.toString('utf8', 0, job.logBytes).trimEnd().split('\n')
+    return [...job.logs, ...lines.map(line => JSON.parse(line))]
+  }
   async logs(runId: string, jobId: string, after = 0, limit = 100): Promise<DelegationJobLog> {
     if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(limit) || limit < 1)
       throw new DelegationJobError('invalid-page', '委派日志分页无效：after 须为非负安全整数，limit 须为正安全整数；用 nextCursor 继续读取。')
     await this.status(runId, jobId)
-    const job = await this.serial(jobId, () => this.load(jobId))
-    if (!job) throw new DelegationJobError('unknown-job', '委派作业不存在')
-    const entries = job.logs.filter(entry => entry.cursor > after).slice(0, Math.min(limit, 100))
-    return { entries, nextCursor: entries.at(-1)?.cursor ?? after }
+    return this.serial(jobId, async () => {
+      const job = await this.load(jobId)
+      if (!job) throw new DelegationJobError('unknown-job', '委派作业不存在')
+      if (this.active.get(jobId)?.pendingLogs?.length) await this.save(job)
+      const entries = (await this.readLogs(job)).filter(entry => entry.cursor > after).slice(0, Math.min(limit, 100))
+      return { entries, nextCursor: entries.at(-1)?.cursor ?? after }
+    })
   }
   async cancel(runId: string, jobId: string): Promise<DelegationJobSnapshot> {
     const active = this.active.get(jobId)

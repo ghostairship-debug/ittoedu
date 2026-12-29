@@ -11,7 +11,8 @@ import { sourceFileKind } from '../../../shared/workbench/sourceFileKind'
 import path from 'node:path'
 import { promises as fs, realpathSync } from 'node:fs'
 import type { AgentFileContext, AgentFileMutationName, AgentFileOutcome, AgentFileService as AgentFilePort, AgentFileToolName } from '../../../core/tools/AgentFileTools'
-import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileSchemas, officeFileFormat, namedFile, sourceDraft } from '../../../core/tools/AgentFileTools'
+import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileSchemas, officeFileFormat, namedFile, sourceDraft, textPageEnd } from '../../../core/tools/AgentFileTools'
+import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import { scopedArtifactParent } from './HostArtifactDeliveryService'
 import { docxToolInspection, officeContentSchemas, type OfficeContentToolName } from '../../../core/tools/OfficeContentTools'
 import type { FileArtifactBinding } from '../../../shared/workbench/mediaFiles'
@@ -268,8 +269,17 @@ export class AgentFileService implements AgentFilePort {
     }
     return false
   }
-  private mayWrite(context: AgentFileContext, resolved: string): boolean {
-    if (this.readOnlyRoots(context).some(root => isInsideRoot(root, resolved))) return false
+  private async writeExclusions(context: AgentFileContext): Promise<string[]> {
+    const roots = this.readOnlyRoots(context)
+    const excluded = [...roots]
+    for (const root of roots) {
+      const real = await fs.realpath(root).catch(() => null)
+      if (real && real !== root) excluded.push(real)
+    }
+    return excluded
+  }
+  private async mayWrite(context: AgentFileContext, resolved: string, exclusions?: string[]): Promise<boolean> {
+    if ((exclusions ?? await this.writeExclusions(context)).some(root => isInsideRoot(root, resolved))) return false
     return context.permission !== 'read-only' && (context.permission === 'full' || this.inWriteRoot(context, resolved)
       || (context.approvedOutsidePaths ?? []).some(approved => isInsideRoot(approved, resolved)))
   }
@@ -294,7 +304,7 @@ export class AgentFileService implements AgentFilePort {
     // The gateway holds the original frozen grant. A successful create adds
     // read access to this exact Office file for this run, never to its directory.
     const createdHere = kind === 'office' && this.officeBindings.get(context.runId)?.get(this.officeKey(filename))?.createdHere
-    const writable = !linked && this.mayWrite(context, filename)
+    const writable = !linked && await this.mayWrite(context, filename)
     if (access === 'read' ? !createdHere && !await this.mayRead(context, filename) : access === 'write' && !writable)
       throw new AgentFilePermissionError('当前权限不允许访问工作空间外文件')
     if (kind === 'office') officeFormat(filename)
@@ -447,20 +457,21 @@ export class AgentFileService implements AgentFilePort {
     const { resolved: value, stat, linked } = await inspectPath(path.resolve(context.workspaceRoot, raw))
     if (fileOnly && !stat.isFile()) throw new Error('请指定单个源文件，不能复制整个目录。')
     if (linked || !stat.isFile() && !stat.isDirectory()) throw new Error('目标不是可访问文件或文件夹')
-    if (forWrite ? !this.mayWrite(context, value) && !(context.permission !== 'read-only' && !isInsideRoot(context.workspaceRoot, value))
+    if (forWrite ? !await this.mayWrite(context, value) && !(context.permission !== 'read-only' && !isInsideRoot(context.workspaceRoot, value))
       : !await this.mayRead(context, value)) throw new AgentFilePermissionError('当前权限不允许访问工作空间外文件')
     return value
   }
   private async requireMutationScope(context: AgentFileContext, paths: string[], copySources = 0, destructiveSources = 0): Promise<void> {
     if (context.permission === 'read-only') throw new Error('只读任务不能修改文件')
+    const exclusions = await this.writeExclusions(context)
     for (let i = 0; i < paths.length; i++) {
       if (i < copySources && await this.mayRead(context, paths[i]!)) continue
       // Renaming, moving or trashing a directory also mutates its protected
       // descendants. A normal create/copy target in their parent does not.
-      if (i < destructiveSources && this.readOnlyRoots(context).some(root => isInsideRoot(paths[i]!, root)))
+      if (i < destructiveSources && exclusions.some(root => isInsideRoot(paths[i]!, root)))
         throw new Error('当前操作不能移动、重命名或删除包含只读资料的目录')
-      if (!this.mayWrite(context, paths[i]!)) {
-        if (this.readOnlyRoots(context).some(root => isInsideRoot(root, paths[i]!)))
+      if (!await this.mayWrite(context, paths[i]!, exclusions)) {
+        if (exclusions.some(root => isInsideRoot(root, paths[i]!)))
           throw new AgentFilePermissionError(this.inWriteRoot(context, paths[i]!) ? '这是只读原件，请保留原件并另建副本。'
             : '工作空间外修改需要当前操作的明确批准。只读原件即使获批也不能覆盖，请另建副本。')
         throw new Error('工作空间外修改需要当前操作的明确批准')
@@ -480,8 +491,8 @@ export class AgentFileService implements AgentFilePort {
       return wanted
     }
   }
-  private openedFile(context: AgentFileContext, filename: string, snapshot: DocumentSnapshot): NonNullable<AgentFileOutcome['opened']> {
-    return { documentId: snapshot.documentId, kind: snapshot.model.kind, name: filename, writable: this.mayWrite(context, filename) }
+  private async openedFile(context: AgentFileContext, filename: string, snapshot: DocumentSnapshot): Promise<NonNullable<AgentFileOutcome['opened']>> {
+    return { documentId: snapshot.documentId, kind: snapshot.model.kind, name: filename, writable: await this.mayWrite(context, filename) }
   }
   private glxInfo(snapshot: DocumentSnapshot) {
     if (!isGlxV2Model(snapshot.model)) return
@@ -491,7 +502,7 @@ export class AgentFileService implements AgentFilePort {
   private async openFile(context: AgentFileContext, filename: string): Promise<AgentFileOutcome> {
     const snapshot = await this.host.open(filename)
     return { data: { path: filename, documentId: snapshot.documentId, kind: snapshot.model.kind, ...this.glxInfo(snapshot) },
-      opened: this.openedFile(context, filename, snapshot) }
+      opened: await this.openedFile(context, filename, snapshot) }
   }
   async observeFile(context: AgentFileContext, raw: unknown): Promise<AgentFileOutcome> {
     const input = agentFileSchemas['file.observe'].parse(raw)
@@ -507,17 +518,19 @@ export class AgentFileService implements AgentFilePort {
     if (!observations) { observations = new Map(); this.fileObservations.set(context.runId, observations) }
     observations.set(this.officeKey(filename), { documentId: current.documentId, epoch: current.epoch,
       baseRevision: current.revision, bindingVersion: disk.bindingVersion, version: disk.version })
-    const summary = (model: DocumentSnapshot['model'] | null) => !model ? null : isGlxV2Model(model)
-      ? { kind: 'glx-v2', pages: modelToProjectData(model).deck.pages.map(({ id, title, path }) => ({ id, title, path })) }
-      : isSourceDocumentModel(model)
-      ? { kind: model.kind, source: model.source.slice(0, input.limit ?? 8000), total: model.source.length,
-        truncated: model.source.length > (input.limit ?? 8000) }
-      : null
+    const summary = (model: DocumentSnapshot['model'] | null) => {
+      if (!model) return null
+      if (isGlxV2Model(model)) return { kind: 'glx-v2', pages: modelToProjectData(model).deck.pages.map(({ id, title, path }) => ({ id, title, path })) }
+      if (!isSourceDocumentModel(model)) return null
+      const end = textPageEnd(model.source, 0, input.limit ?? 8000)
+      return { kind: model.kind, source: model.source.slice(0, end), total: model.source.length, truncated: end < model.source.length }
+    }
+    const openedFile = await this.openedFile(context, filename, current)
     return { data: { path: filename, current: { ...summary(current.model), revision: current.revision, dirty: current.dirty },
       disk: { ...summary(disk.model), version: disk.version, exists: !!disk.model },
       changed: current.binding.kind === 'file' && current.binding.version !== disk.version,
-      choices: disk.model && this.mayWrite(context, filename) ? ['disk', 'local'] : [], observation: 'current-and-disk-compared' },
-      opened: this.openedFile(context, filename, current) }
+      choices: disk.model && openedFile.writable ? ['disk', 'local'] : [], observation: 'current-and-disk-compared' },
+      opened: openedFile }
   }
   async reconcileFile(context: AgentFileContext, raw: unknown): Promise<AgentFileOutcome> {
     const input = agentFileSchemas['file.reconcile'].parse(raw)
@@ -537,7 +550,7 @@ export class AgentFileService implements AgentFilePort {
       choice: input.choice, status: 'reconciled', saved: !reconciled.dirty, dirty: reconciled.dirty,
       revision: reconciled.revision, undoDepth: reconciled.undoDepth, persistence: 'recoverable',
       diskVersion: reconciled.binding.kind === 'file' ? reconciled.binding.version : null },
-      opened: this.openedFile(context, filename, reconciled) }
+      opened: await this.openedFile(context, filename, reconciled) }
   }
   /** Original bytes for material import, browser upload, computation and component packages. */
   async authorizeTaskInput(context: AgentFileContext, raw: string): Promise<string> {
@@ -1042,7 +1055,7 @@ export class AgentFileService implements AgentFilePort {
           workspaceId: root.workspaceId, targetDirectoryId: root.rootEntryId, name: path.basename(filename), operationId, exclusive: true,
         }, blankOfficeContent(format), { actor: 'ai', assertActive: context.assertActive, signal: context.signal })
         if (!context.signal?.aborted) this.rememberOfficeBinding(context.runId, saved.binding, observedBytes, saved.inspection, { createdHere: true })
-        const openedOffice = { path: saved.binding.path, format, writable: this.mayWrite(context, saved.binding.path) }
+        const openedOffice = { path: saved.binding.path, format, writable: await this.mayWrite(context, saved.binding.path) }
         return { openedOffice, data: { ...saved, ...openedOffice, saved: true } }
       }
       if (input.mode === 'create' && isNativeProjectFilename(filename))
@@ -1179,7 +1192,7 @@ export class AgentFileService implements AgentFilePort {
       }
     }
     return { data: { ...data, documentId: snapshot.documentId, ...this.glxInfo(snapshot) },
-      opened: this.openedFile(context, filename, snapshot) }
+      opened: await this.openedFile(context, filename, snapshot) }
   }
   private async rootFor(context: AgentFileContext, paths: string[]) {
     const workspace = await fs.realpath(context.workspaceRoot)
@@ -1259,7 +1272,7 @@ export class AgentFileService implements AgentFilePort {
           : await this.host.files.move({ operationId, workspaceId: root.workspaceId, sourceEntryIds: entries, targetDirectoryId: destination!, resourcePolicy }, context.assertActive)
       items.push(...receipt.items.map(item => ({ ...item,
         ...(name === 'file.copy' && sourceVersion === 'disk' && item.status === 'success' && this.host.registry.list().some(snapshot => snapshot.binding.kind === 'file'
-          && snapshot.binding.path.toLowerCase() === item.sourcePath?.toLowerCase() && snapshot.dirty) ? { copied: 'disk-version' as const } : {}) })))
+          && sameWorkspacePath(snapshot.binding.path, item.sourcePath) && snapshot.dirty) ? { copied: 'disk-version' as const } : {}) })))
     }
     const status = items.every(item => item.status === 'success') ? 'success'
       : items.some(item => item.status === 'success' || item.status === 'partial') ? 'partial' : 'failed'

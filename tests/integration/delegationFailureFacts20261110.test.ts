@@ -6,11 +6,67 @@ import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import type { NativeTaskRunner } from '../../src/main/workbench/delegation/NativeTaskRunner'
+import { createNativeTaskRequirementsSource } from '../../src/main/workbench/delegation/nativeTaskRequirements'
 
 const roots: string[] = [], services: DelegationJobService[] = []
 afterEach(async () => {
   await Promise.all(services.splice(0).map(service => service.cancelRun('parent')))
   await Promise.all(roots.splice(0).map(root => fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })))
+})
+
+it.each(['native', 'acp'] as const)('settles only proven pre-execution interruptions for %s', async executionKind => {
+  const root = await fs.mkdtemp(path.join(tmpdir(), 'delegation-interrupted-')); roots.push(root)
+  const options = { directory: path.join(root, 'jobs'), copyRootBase: path.join(root, 'copies') }
+  const service = new DelegationJobService(options); services.push(service)
+  for (const [jobId, executionStarted, status] of [
+    ['queued', false, 'failed'], ['cancel-marker', false, 'cancelled'], ['stopped', false, 'cancelled'],
+    ['started', true, 'unknown'], ['historical', undefined, 'unknown'],
+  ] as const) {
+    const folder = path.join(options.directory, createHash('sha256').update(jobId).digest('hex'))
+    await fs.mkdir(folder, { recursive: true })
+    const identity = { version: 1, runId: 'parent', jobId }
+    await fs.writeFile(path.join(folder, 'state.json'), JSON.stringify({ ...identity, executionKind, executionStarted,
+      requestDigest: 'original', status: 'preparing', stopped: jobId === 'stopped', terminal: false, scheduling: 'queued',
+      copyRoot: path.join(options.copyRootBase, jobId), expectedArtifacts: ['result.txt'], artifacts: [], logs: [], nextLogCursor: 0 }))
+    if (jobId === 'cancel-marker') await fs.writeFile(path.join(folder, 'cancellation.json'), JSON.stringify(identity))
+    const settled = await service.status('parent', jobId)
+    expect(settled).toMatchObject({ status, terminal: true, stopped: status === 'cancelled' })
+    if (status === 'failed') expect(settled.failure).toMatchObject({ phase: 'preparation' })
+    else expect(settled.failure).toBeUndefined()
+    expect(await new DelegationJobService(options).status('parent', jobId)).toEqual(settled)
+  }
+})
+
+it.each(['native', 'acp'] as const)('keeps frozen requirements distinct from user files and directories for %s', async kind => {
+  const root = await fs.mkdtemp(path.join(tmpdir(), 'delegation-requirements-')); roots.push(root)
+  const requirements = createNativeTaskRequirementsSource({ runId: 'parent', input: { instruction: 'Original' } },
+    { current: { id: 'node', task: 'Prepare' }, context: { mode: 'isolated' } })
+  const received: Array<{ copyRoot: string; filename?: string }> = []
+  const finish = async (copyRoot: string, taskId: string, filename?: string) => {
+    received.push({ copyRoot, filename })
+    await fs.writeFile(path.join(copyRoot, 'answer.txt'), 'done')
+    return { taskId, status: 'verified' as const, artifacts: [], reason: 'done', externalChangesPossible: false }
+  }
+  const service = new DelegationJobService({ directory: path.join(root, 'jobs'), copyRootBase: path.join(root, 'copies'),
+    nativeRunner: { available: () => true, message: async () => {}, requirements: async () => requirements,
+      run: request => finish(request.copyRoot, request.taskId, request.requirements?.name) },
+    acpRunner: { availability: async () => ({ ready: true, reason: 'fixture' }),
+      run: request => finish(request.copyRoot, request.taskId, request.requirements?.path) } })
+  services.push(service)
+  for (const name of ['__task_requirements.json', '__TASK_REQUIREMENTS.JSON', '__task_requirements.json/a.md']) {
+    const jobId = 'job-' + received.length
+    const input = { runId: 'parent', jobId, taskId: jobId, permission: 'workspace' as const,
+      sources: [{ source: 'input', name, bytes: Buffer.from('user file'), mimeType: 'text/plain' }] }
+    const intent = { goal: 'Prepare', outputs: ['answer.txt'] }
+    if (kind === 'native') await service.startNative({ ...input, intent })
+    else await service.startAcp({ ...input, intent: { ...intent, executor: { kind: 'acp', agentId: 'codex' } } })
+    expect(await service.wait('parent', jobId, 5000)).toMatchObject({ status: 'ready' })
+    const { copyRoot, filename } = received.at(-1)!
+    expect(filename).toBe(name === '__TASK_REQUIREMENTS.JSON' && process.platform !== 'win32'
+      ? requirements.name : '__task_requirements-2.json')
+    expect(await fs.readFile(path.join(copyRoot, name), 'utf8')).toBe('user file')
+    expect(await fs.readFile(path.join(copyRoot, filename!), 'utf8')).toBe(new TextDecoder().decode(requirements.bytes))
+  }
 })
 
 it.each([

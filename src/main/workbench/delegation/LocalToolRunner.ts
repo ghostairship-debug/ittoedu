@@ -93,7 +93,16 @@ export class LocalToolRunner {
       stopTimer = setTimeout(stopped, 5000); stopTimer.unref()
     }
     options.signal?.addEventListener('abort', stop, { once: true })
-    const timer = command.timeoutMs === undefined ? undefined : setTimeout(() => { timedOut = true; stop() }, command.timeoutMs)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    if (command.timeoutMs !== undefined) {
+      const deadline = performance.now() + command.timeoutMs
+      const schedule = () => {
+        const remaining = deadline - performance.now()
+        if (remaining <= 0) { timedOut = true; stop(); return }
+        timer = setTimeout(schedule, Math.min(2_147_483_647, Math.ceil(remaining)))
+      }
+      schedule()
+    }
     try {
       if (options.signal?.aborted) stop()
       child.stdin.on('error', () => undefined)

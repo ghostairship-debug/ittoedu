@@ -121,6 +121,35 @@ it.each([0, 1])('settles a late cover only in the reassembled viewport (revision
   expect(await remaining()).toEqual(revision ? ['page.html（手动检查、手机）'] : [])
 })
 
+it('clears mobile and desktop assembly failures independently across dependency revisions', async () => {
+  const { write, action, remaining } = fixture()
+  write('page.html', '<img src="cover.svg">')
+  function observe(mobile: boolean, revision: number, issue?: string) {
+    const viewport = mobile ? { width: 390, height: 844 } : { width: 1200, height: 800 }
+    const tool = action('view.observe', { path: file('page.html'), viewport }, { kind: 'read', data: {
+      identity: { documentId: 'entry', epoch: 'session', revision }, readyState: 'complete', viewport,
+      ...(issue && { observationIssues: [{ kind: 'image-load-failed', target: issue }] }),
+    } })
+    tool.origin = 'host'
+    tool.requestId = tool.callId
+    tool.callId += mobile ? ':assembled:mobile' : ':assembled'
+  }
+  observe(true, 0, '手机')
+  observe(false, 0)
+  expect(await remaining()).toEqual(['page.html（手机）'])
+  write('cover.svg', '<svg xmlns="http://www.w3.org/2000/svg"/>')
+  observe(true, 1)
+  expect(await remaining()).toEqual([])
+  observe(false, 1, '桌面')
+  observe(true, 1, '手机')
+  observe(true, 1)
+  expect(await remaining()).toEqual(['page.html（桌面）'])
+  observe(false, 0)
+  expect(await remaining()).toEqual(['page.html（桌面）'])
+  observe(false, 2)
+  expect(await remaining()).toEqual([])
+})
+
 it('previews the actual new page independently of sibling order, mixed calls and optional missing files', async () => {
   const { action, write, read, preview } = fixture()
   const css = write('style.css', 'body { color: orange }')

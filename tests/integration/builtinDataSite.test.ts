@@ -6,6 +6,9 @@ import { pathToFileURL } from 'node:url'
 import { expect, it, onTestFinished } from 'vitest'
 import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 import { artifactDeliverySource, workflowArtifactSource } from '../../src/core/tools/HostArtifactTools'
+import type { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
+import { compileSite, siteAssembly, siteRequest, siteSaveCall } from '../../src/main/workbench/execution/dataSiteWorkflow'
+import type { PresetRun } from '../../src/main/workbench/execution/presetMaterial'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
@@ -35,6 +38,50 @@ const rows = [
 const original = JSON.stringify([...rows.slice(0, 2), { ...rows[2], 正文: '磁盘旧稿' }])
 const current = JSON.stringify(rows)
 const existing = '<h1>用户已有的内页</h1>'
+
+it('rechecks every page but reads fields linearly and rebuilds the layout on a new source version', async () => {
+  const workspaceRoot = await mkdtemp(join(tmpdir(), 'site-index-'))
+  onTestFinished(() => rm(workspaceRoot, { recursive: true, force: true }))
+  const request = siteRequest.parse(call), callId = 'design'
+  const run = { record: { runId: 'site', input: { workspaceRoot }, tools: [
+    { callId, call: { name: 'workflow', input: request }, state: 'returned', result: { kind: 'read' } },
+  ] } } as PresetRun
+  const gateway: Pick<DocumentToolGateway, 'executeWorkflowAssemblySave'> = {
+    async executeWorkflowAssemblySave(_run, _id, _call, assembly) {
+      if (typeof assembly === 'function') throw new Error('Expected a site page')
+      return { kind: 'read', data: new TextDecoder().decode(await assembly.create()) }
+    },
+  }
+  async function render(size: number, version: string, body: string) {
+    let reads = 0, checks = 0, parses = 0
+    const records = Array.from({ length: size }, (_, i) => ({
+      get 作品() { reads++; return '标题' + i }, get 代号() { reads++; return 'p-' + i },
+      get 作者() { reads++; return '作者' }, get 正文() { reads++; return body },
+    }))
+    const source = { source: 'items.json', version }
+    const { definition } = await compileSite(run, request, records, source, callId)
+    for (const node of definition.nodes) {
+      if (node.kind !== 'tool') throw new Error('Expected a page save')
+      const assemble = siteAssembly(node, siteSaveCall(node, node.call)!, run, async pin => {
+        expect(pin.version).toBe(version)
+        checks++
+        return { source, readRows: async () => { parses++; return records } }
+      })!
+      const result = await assemble(gateway as DocumentToolGateway, node.id)
+      if (node.id === 'table:site:0') {
+        expect(result).toMatchObject({ kind: 'read', data: expect.stringContaining(body) })
+        expect(result.kind === 'read' && String(result.data).includes('class="prose"')).toBe(body.length > 24)
+      }
+    }
+    expect(checks).toBe(size + 1)
+    expect(parses).toBe(0)
+    return reads
+  }
+  const small = await render(50, 'first', '旧值')
+  const large = await render(100, 'second', '新值')
+  expect(large).toBeLessThanOrEqual(small * 2.1)
+  await render(100, 'third', '新版本长正文'.repeat(10))
+})
 
 it('explains the fixed site address when the model sends a site name as a file', () => {
   expect(() => expandTableRequest({ ...call, targetFile: '线上阅读网站' }, '建立网站')).toThrow('首页固定为 index.html')

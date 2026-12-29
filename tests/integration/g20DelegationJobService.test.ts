@@ -58,6 +58,103 @@ it('persists a receipt before dispatch, seals a checked artifact, and never repl
   await expect(restarted.status('other-run', 'delegate-1')).rejects.toThrow('不属于当前运行')
 })
 
+it('appends ordered output with linear state writes and publishes the last stop diagnostics before reopening', async () => {
+  async function measure(count: number) {
+    const paths = await fixture()
+    let stateBytes = 0, filename = ''
+    const rename = fs.rename.bind(fs)
+    const publish = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (String(to).endsWith('state.json')) {
+        filename = String(to)
+        stateBytes += (await fs.stat(from)).size
+      }
+      await rename(from, to)
+    })
+    const message = (i: number) => String(i).padStart(4, '0') + '\n' + '输出'.repeat(128)
+    let entered!: () => void
+    const running = new Promise<void>(resolve => { entered = resolve })
+    let emit!: (i: number) => void
+    const service = new DelegationJobService({ ...paths, runner: { run: (request, options) => new Promise(resolve => {
+      emit = i => options.onEvent!({ kind: 'stdout', detail: message(i) })
+      options.signal!.addEventListener('abort', () => {
+        options.onEvent!({ kind: 'stderr', detail: 'last output' })
+        resolve({ ...result(request.taskId, 'unknown'), diagnostic: 'stop receipt' })
+      }, { once: true })
+      entered()
+    }) } })
+    try {
+      await service.start(input(paths.copyRoot))
+      await running
+      for (let offset = 0; offset < count; offset += 20) {
+        for (let i = offset; i < offset + 20; i++) emit(i)
+        const batch = await service.logs('parent-run', 'delegate-1', offset)
+        expect(batch.nextCursor).toBe(offset + 20)
+        expect(batch.entries.map(entry => entry.message)).toEqual(Array.from({ length: 20 }, (_, i) => message(offset + i)))
+      }
+      const stopped = await service.cancel('parent-run', 'delegate-1')
+      expect(stopped).toMatchObject({ status: 'unknown', terminal: true, stopped: true, reason: '停止后外部副作用未知' })
+      const stored = JSON.parse(await fs.readFile(filename, 'utf8'))
+      expect(stored).toMatchObject({ logs: [], nextLogCursor: count + 2 })
+      const restarted = new DelegationJobService(paths)
+      const entries = []
+      for (let after = 0; after < count + 2;) {
+        const page = await restarted.logs('parent-run', 'delegate-1', after)
+        expect(page.nextCursor).toBeGreaterThan(after)
+        entries.push(...page.entries)
+        after = page.nextCursor
+      }
+      expect(entries.map(entry => entry.cursor)).toEqual(Array.from({ length: count + 2 }, (_, i) => i + 1))
+      expect(entries.slice(-2)).toMatchObject([{ kind: 'stderr', message: 'last output' }, { kind: 'system', message: 'stop receipt' }])
+      expect(await restarted.status('parent-run', 'delegate-1')).toEqual(stopped)
+      return { stateBytes, totalBytes: stateBytes + stored.logBytes }
+    } finally {
+      publish.mockRestore()
+      await service.cancelRun('parent-run')
+    }
+  }
+  const small = await measure(100), large = await measure(200)
+  expect(large.stateBytes).toBeLessThanOrEqual(small.stateBytes * 2.1)
+  expect(large.totalBytes).toBeLessThanOrEqual(small.totalBytes * 2.1)
+})
+
+it('publishes a failed job with its pending output exactly once after an interrupted log publication', async () => {
+  const paths = await fixture()
+  const run = vi.fn<Pick<CodexDelegationRunner, 'run'>['run']>(async (_request, options) => {
+    options.onEvent!({ kind: 'stdout', detail: 'before failure' })
+    throw new Error('executor failed')
+  })
+  const service = new DelegationJobService({ ...paths, runner: { run } })
+  const rename = fs.rename.bind(fs)
+  let interrupted = false
+  const publish = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+    if (!interrupted && String(to).endsWith('state.json') && JSON.parse(await fs.readFile(from, 'utf8')).nextLogCursor === 1) {
+      interrupted = true
+      throw new Error('interrupted after append')
+    }
+    await rename(from, to)
+  })
+  try {
+    await service.start(input(paths.copyRoot))
+    expect(await service.wait('parent-run', 'delegate-1', 5000)).toMatchObject({ status: 'failed', reason: 'executor failed' })
+    expect(interrupted).toBe(true)
+    expect(await new DelegationJobService(paths).logs('parent-run', 'delegate-1')).toMatchObject({
+      entries: [{ cursor: 1, kind: 'stdout', message: 'before failure' }, { cursor: 2, kind: 'system', message: 'executor failed' }],
+      nextCursor: 2,
+    })
+    expect(run).toHaveBeenCalledOnce()
+  } finally { publish.mockRestore() }
+})
+
+it('reads inline version-one logs with the original cursor after a cold restart', async () => {
+  const paths = await fixture(), service = new DelegationJobService(paths)
+  const filename = service['stateFile']('legacy')
+  const logs = [{ cursor: 1, time: 10, kind: 'stdout', message: 'old' }, { cursor: 2, time: 20, kind: 'system', message: 'done' }]
+  await fs.mkdir(join(filename, '..'), { recursive: true })
+  await fs.writeFile(filename, JSON.stringify({ ...input(paths.copyRoot), jobId: 'legacy', version: 1, requestDigest: 'original',
+    logs, nextLogCursor: 2, status: 'ready', terminal: true, stopped: false, artifacts: [] }))
+  expect(await service.logs('parent-run', 'legacy', 1)).toEqual({ entries: [logs[1]], nextCursor: 2 })
+})
+
 it('rejects unapproved copy roots and preserves unknown effects after cancellation', async () => {
   const paths = await fixture()
   let entered!: () => void

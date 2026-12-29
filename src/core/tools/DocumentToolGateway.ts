@@ -27,6 +27,7 @@ import { publicWriteToolResult } from './publicWriteReceipt'
 import { compactToolInputError } from './ToolInputDiagnostic'
 import { ToolError } from './ToolError'
 import { textPageEnd } from './AgentFileTools'
+import { sameWorkspacePath } from '../../shared/workspaceIdentity'
 import { isSourceDocumentModel, sourceDocumentVersion, type DocumentCommand, type DocumentDriver, type DocumentSnapshot, type DocumentModel } from '../../shared/workbench/document'
 import type { ModelToolCall, PreparedToolImage, ToolDefinition, ToolGateway, ToolResult, ToolRunGrant, ToolTarget, ToolAdvisory } from '../../shared/workbench/tools'
 import type { LocalToolRunIntent, LocalToolRunPreview, WorkflowSource } from '../../shared/workbench/toolPorts'
@@ -1522,6 +1523,11 @@ export class DocumentToolGateway implements ToolGateway {
       // Only receipt-query identity survives; author bodies, grants and projections are runtime state.
       run.grant = { runId, actor: run.grant.actor, documents: run.grant.documents.map(doc => ({ documentId: doc.documentId, writable: [] })) }
       run.sources.clear()
+      run.historySuspended?.clear(); run.authorizedTargets.clear()
+      run.glxSourceReads?.clear(); run.glxOfficeVersions?.clear(); run.glxOfficeCopy = undefined
+      run.creationDocument = undefined; run.currentObservationCarrier = undefined
+      run.loadedNames.clear(); run.loadedSkills?.clear(); run.documentEdits?.clear()
+      run.extensionProfiles?.clear(); run.initialToolProfile = undefined; run.taskCapabilities = undefined
       run.epochs.clear(); run.documentLeases.clear(); run.history.clear(); run.loadedFamilies.clear()
       run.toolScopes = []; run.advertised = undefined; run.contentTarget = undefined
       run.currentCourseDocumentId = undefined; run.currentHtmlDocumentId = undefined
@@ -2529,7 +2535,7 @@ export class DocumentToolGateway implements ToolGateway {
       if (handle) return documentId === handle.documentId
       if (selector === documentId) return true
       const { binding } = this.registry.get(documentId).readIdentity()
-      return binding.kind === 'file' && binding.path === selector
+      return binding.kind === 'file' && sameWorkspacePath(binding.path, selector)
     }) : documents
     if (matches.length !== 1) throw new ToolError('target-required', '请用 project 指定本任务已打开的 GLX 工程句柄、documentId 或路径')
     const session = this.registry.get(matches[0]!.documentId)
@@ -2773,17 +2779,19 @@ export class DocumentToolGateway implements ToolGateway {
         return result
       }
       if (input.detail === 'errors') throw new ToolError('invalid-target', 'errors 只适用于网页预览')
+      const delegated = run.grant.delegatedDocument
+      const pages = delegated && (delegated.targets ?? [delegated.target])
+      const allowedPage = (id: string) => !pages || pages.some(page => page.surfaceId === id)
       const resolvePage = async (selector?: string, path?: string) => {
         const session = this.glxDocument(runId, selector)
         if (!session) return null
         await this.options.prepareInput?.(session.documentId)
         const current = await session.drain()
         this.authorizeDocument(run, current)
-        const pageId = run.grant.delegatedDocument?.target.surfaceId ??
+        const pageId = pages?.[0]?.surfaceId ??
           run.grant.documents.find(doc => doc.documentId === current.documentId)?.glxSelection?.pageId
         const target = glxObservationTarget(current, { pageId, path })
-        if (run.grant.delegatedDocument && target?.locationId !== pageId) return null
-        return target ?? null
+        return target && allowedPage(target.locationId) ? target : null
       }
       const result = await this.hostTools.observePage({ runId, operationId,
         resolveCurrent: () => resolvePage(),
@@ -2795,7 +2803,7 @@ export class DocumentToolGateway implements ToolGateway {
           const target = observed.target
           if (target.kind === 'document') return resolvePage(observed.documentId)
           if (target.kind !== 'course-surface') return null
-          if (run.grant.delegatedDocument && target.surfaceId !== run.grant.delegatedDocument.target.surfaceId) return null
+          if (!allowedPage(target.surfaceId)) return null
           return glxObservationTarget(snapshot, { pageId: target.surfaceId, stateId: target.stateId }) ?? null
         } }, input)
       if (result.kind === 'read') run.currentObservationCarrier = 'course'

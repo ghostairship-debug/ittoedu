@@ -158,9 +158,11 @@ function prepare(source: string | RecordSheet, word: boolean, instruction?: stri
 
 export async function readSiteTable(run: TableRun, files?: AgentFileService, pin?: Pick<Pin, 'source' | 'version'>) {
   const { bytes, ...source } = await readTable(run, files, pin)
-  const { rows } = pageRows(await recordSource(source.source, bytes))
-  if (!rows) throw new Error('目录站点需要相同字段的记录数组。')
-  return { rows, source }
+  return { source, readRows: async () => {
+    const { rows } = pageRows(await recordSource(source.source, bytes))
+    if (!rows) throw new Error('目录站点需要相同字段的记录数组。')
+    return rows
+  } }
 }
 
 /** The formula author needs field references. A writer summarizing records needs values too. */
@@ -168,9 +170,9 @@ export async function compileTableWorkflow(request: WorkflowComposition, run: Ta
   entry?: { input: unknown; callId: string; versions?: string[] }) {
   const { goals } = request
   if (goals.length === 1 && goals[0].use === siteMethod && goals[0].kind === 'html') {
-    const { rows, source } = await readSiteTable(run, files)
+    const { readRows, source } = await readSiteTable(run, files)
     if (source.version !== entry?.versions?.[0]) throw new Error('目录引用的原表已变更，请重新读取。')
-    return compileSite(run, siteRequest.parse(entry.input), rows, source, entry.callId)
+    return compileSite(run, siteRequest.parse(entry.input), await readRows(), source, entry.callId)
   }
   if (goals.length === 1 && goals[0].use === briefMethod && goals[0].kind === 'pptx') {
     const { version, source, documentId } = await readTable(run, files, undefined, true)

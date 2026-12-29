@@ -36,7 +36,7 @@ function denied(result: ToolResult) {
   expect(result, JSON.stringify(result)).toMatchObject({ kind: 'error' })
 }
 
-async function fixture() {
+async function fixture(extra: Record<string, Uint8Array> = {}) {
   const root = await mkdtemp(join(tmpdir(), 'native-page-scope-'))
   const driver = new GlxV2Driver(await createGlxKey(), new GlxWorkspace(root))
   let beforeAppend: (() => Promise<void>) | undefined
@@ -44,9 +44,12 @@ async function fixture() {
   let beforeStop: ((runId: string) => Promise<void>) | undefined
   const registry = new DocumentRegistry({ drivers: [driver], createId: randomUUID, bindingKey: binding => binding.path,
     persistence: { async append() { await beforeAppend?.() }, async save() { throw new Error('No disk save requested') } } })
-  const session = await registry.create(taskModel(), 'shared.glx', false, driver)
+  const session = await registry.create(taskModel(800, 'start', extra), 'shared.glx', false, driver)
   const gateway = new DocumentToolGateway(registry, [driver], randomUUID, {
-    services: { async beginRun(grant) { await beforeBegin?.(grant) }, stopRun(runId) { return beforeStop?.(runId) } },
+    services: { async beginRun(grant) { await beforeBegin?.(grant) }, stopRun(runId) { return beforeStop?.(runId) },
+      observations: { async observe(identity) { return { identity, source: 'isolated-published',
+        coverage: { width: 1, height: 1 }, structure: [], diagnostics: [] } },
+        async readResource() { throw new Error('No pixels requested') } } },
     glx: { edit: applyProjectEditToSession, session: createGlxProjectSession, source: executeGlxSourceTool,
       office: async () => { throw new Error('No Office tool requested') } } })
   const runs = new Set<string>()
@@ -77,7 +80,7 @@ async function fixture() {
     await registry.close(session.documentId, { discardDirty: true })
     await rm(root, { recursive: true, force: true, maxRetries: 4 }) })
   await begin('parent'); await begin('independent')
-  return { registry, session, gateway, snapshot, call, derive, child, begin, pagePath, project, patch,
+  return { root, registry, session, gateway, snapshot, call, derive, child, begin, pagePath, project, patch,
     surfaceId: 'start', delayAppend(work?: () => Promise<void>) { beforeAppend = work },
     delayBegin(work?: (grant: ToolRunGrant) => Promise<void>) { beforeBegin = work },
     delayStop(work?: (runId: string) => Promise<void>) { beforeStop = work } }
@@ -122,6 +125,42 @@ it('rejects partially intersecting generation ranges while adjacent exact ranges
     expect(await gateway.execute(runId, randomUUID(), { name: 'text.replace', input: {
       target: await gateway.issueTarget(runId, session.documentId, target), content } })).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
   expect(session.read().model).toMatchObject({ kind: 'markdown', source: 'ABCDEFGHIJKLMNOP' })
+})
+
+it('observes either delegated page by path or handle and rejects the third page', async () => {
+  const h = await fixture({ 'private.html': Buffer.from('<p>Private</p>') }), paths = [firstPage, otherPage]
+  await applyProjectEditToSession(h.session, { operationId: randomUUID(), expectedRevision: h.snapshot().revision,
+    operations: [{ op: 'page.add', page: { id: 'private', title: 'Private', path: 'private.html', width: 800, height: 600 } }] }, { actor: 'human' })
+  const grouped = await h.gateway.prepareNativeDocument('parent', { path: firstPage, paths })
+  await h.child('reader', grouped)
+  const observe = (input: Record<string, unknown>) => h.call('reader', 'view.observe', input)
+  expect(await observe({})).toMatchObject({ kind: 'read', data: { identity: { locationId: 'start' } } })
+  for (const surfaceId of ['start', 'other', 'private']) {
+    const target = await h.gateway.issueTarget('reader', h.session.documentId, { kind: 'course-surface', surfaceId }, { readOnly: true })
+    for (const input of [{ path: h.pagePath(surfaceId) }, { target }]) {
+      const result = await observe(input)
+      if (surfaceId === 'private') expect(result).toMatchObject({ kind: 'error', code: 'target-not-found' })
+      else expect(result).toMatchObject({ kind: 'read', data: { identity: { locationId: surfaceId } } })
+    }
+  }
+})
+
+it('matches Windows project aliases without folding virtual paths or selecting an ambiguous project', async () => {
+  const h = await fixture()
+  const open = (path: string) => h.registry.open({ kind: 'file', path, bindingVersion: 1, version: null },
+    async () => ({ model: taskModel(), glx: new GlxV2Driver(await createGlxKey(), new GlxWorkspace(h.root)) }))
+  const a = await open('D:\\Lessons\\Book.glx'), b = await open('D:\\Other\\Book.glx')
+  await h.gateway.beginRun({ runId: 'projects', actor: 'agent', documents: [a, b].map(({ documentId }) => ({ documentId, writable: [] })) })
+  try {
+    const observe = (project?: string, path = firstPage) => h.call('projects', 'view.observe', { path, project })
+    expect(await observe('d:/LESSONS/book.GLX')).toMatchObject({ kind: 'read', data: { identity: { documentId: a.documentId } } })
+    expect(await observe(b.documentId)).toMatchObject({ kind: 'read', data: { identity: { documentId: b.documentId } } })
+    expect(await observe('d:/lessons/book.glx', firstPage.toUpperCase())).toMatchObject({ kind: 'error' })
+    expect(await observe()).toMatchObject({ kind: 'error', code: 'target-required' })
+  } finally {
+    await h.gateway.stop('projects')
+    for (const session of [a, b]) await h.registry.close(session.documentId, { discardDirty: true })
+  }
 })
 
 it('groups exact pages, rejects an overlapping producer and releases ownership after that child settles', async () => {

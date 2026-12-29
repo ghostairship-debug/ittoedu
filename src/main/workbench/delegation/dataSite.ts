@@ -31,6 +31,7 @@ export function dataSite(rows: WorkflowFields[], titleField: string, slugField?:
   column(titleField)
   if (slugField) column(slugField)
   const used = new Set(['index.html'])
+  const positions = new Map<string, number>()
   const files = rows.map((row, i) => {
     if (!value(row, titleField).trim()) throw new Error('第 ' + (i + 1) + ' 条没有可用的标题。')
     const stem = slugField ? value(row, slugField) : 'item-' + (i + 1)
@@ -40,12 +41,15 @@ export function dataSite(rows: WorkflowFields[], titleField: string, slugField?:
     const key = file.toLowerCase()
     if (used.has(key)) throw new Error('站点文件重名「' + file + '」，请使用唯一文件名。')
     used.add(key)
+    positions.set(file, i)
     return file
   })
+  positions.set('index.html', files.length)
   files.push('index.html')
+  const lengths = new Map<string, boolean>()
   function render(plan: z.infer<typeof siteDesign>, destination: string) {
-    const at = files.indexOf(destination)
-    if (at === -1) throw new Error('未计划的站点文件。')
+    const at = positions.get(destination)
+    if (at === undefined) throw new Error('未计划的站点文件。')
     const { name, tag, intro, mark, paper, ink, accent, previous, next } = plan
     const search = (plan.search ?? []).map(column)
     const filters = Object.entries(plan.filters ?? {}).map(([key, label]) =>
@@ -53,7 +57,8 @@ export function dataSite(rows: WorkflowFields[], titleField: string, slugField?:
     function columns(mapping: Record<string, string>) {
       return Object.entries(mapping).filter(([key]) => key !== titleField).map(([key, label]) => {
         column(key)
-        return { key, label, long: rows.some(row => value(row, key).length > 24) }
+        if (!lengths.has(key)) lengths.set(key, rows.some(row => value(row, key).length > 24))
+        return { key, label, long: lengths.get(key)! }
       })
     }
     // Check both layouts before the first file is written.
@@ -71,7 +76,7 @@ export function dataSite(rows: WorkflowFields[], titleField: string, slugField?:
     }
     if (at < rows.length) {
       const title = value(rows[at], titleField)
-      function jump(label: string | undefined, offset: number) {
+      const jump = (label: string | undefined, offset: number) => {
         if (!label) return ''
         const i = (at + rows.length + offset) % rows.length
         return '<a href="' + address(files[i]) + '">' + html(label) + ' · ' + html(value(rows[i], titleField)) + '</a>'

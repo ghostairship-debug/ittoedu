@@ -63,6 +63,23 @@ async function restoreForAuthorizedContinuation(f: Awaited<ReturnType<typeof fix
   return { session, reference: { ...f.reference, epoch: restored.epoch } }
 }
 
+it('releases suspended source text on stop while preserving the original write receipt', async () => {
+  const f = await fixture(), gateway = f.host.tools, runId = 'history', documentId = f.opened.documentId
+  await gateway.beginRun({ runId, actor: 'agent', documents: [{ documentId, writable: [f.target] }] })
+  const target = await gateway.issueTarget(runId, documentId, f.target)
+  const call = { name: 'text.replace', input: { target, content: 'CHANGED' } }
+  const receipt = await gateway.execute(runId, 'write', call)
+  expect(receipt).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
+  await f.history('undo')
+  const run = gateway['runs'].get(runId)!
+  expect(run.historySuspended?.get(documentId)).toMatchObject([{ source: 'CHANGED\nrest' }])
+  await gateway.stop(runId)
+  expect(run.historySuspended?.size).toBe(0)
+  expect(run.authorizedTargets.size).toBe(0)
+  expect(await gateway.lookup(runId, 'write', call)).toEqual({ ...receipt, affected: [] })
+  expect(f.session.read().model).toMatchObject({ source: 'TARGET\nrest' })
+})
+
 it('continues a source selection through a disjoint disk reconciliation after reauthorizing the recovered session', async () => {
   const f = await fixture()
   await fs.writeFile(f.filename, 'TARGET\nrest!')

@@ -356,7 +356,8 @@ function observeImages(latest: Map<string, PageResources>, key: (target: string)
   const page = target ? latest.get(key(target)) : seen && [...latest.values()].find(p => p.version === version)
   if (!page?.disk) return
   const assembly = tool.origin === 'host' && tool.call.name === 'view.observe'
-    && tool.callId === tool.requestId + ':assembled' && !!input.path && !!seen
+    && (tool.callId === tool.requestId + ':assembled' || tool.callId === tool.requestId + ':assembled:mobile')
+    && !!input.path && !!seen
   const previous = page.assembly
   const refreshed = assembly && previous && previous.documentId === seen.documentId
     && previous.epoch === seen.epoch && previous.revision < seen.revision

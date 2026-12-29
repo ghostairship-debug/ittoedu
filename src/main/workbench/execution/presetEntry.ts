@@ -89,6 +89,6 @@ export function presetSaveCall(node: WorkflowNode, call: ModelToolCall) {
 }
 
 export function presetAssembly(node: WorkflowNode, call: ModelToolCall, run: PresetRun, files?: AgentFileService) {
-  return siteAssembly(node, call, run, async pin => (await readSiteTable(run, files, pin)).rows)
+  return siteAssembly(node, call, run, pin => readSiteTable(run, files, pin))
     ?? imageAssembly(node, call, run, files) ?? pdfAssembly(node, call, run, files)
 }
