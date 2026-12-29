@@ -5,6 +5,8 @@
 <a id="active-frontier"></a>
 ## 现在先做什么
 
+**[交稿复检第一阶段](benchmarks/harness-review-stage1-1229.md)到此停止，等待用户确认。** 47 发已结，不重发。保留首发直接改稿和同版短回执。连续发送还会等上一轮复检，已有网页直接修改也缺实际画面证据。后续先按用户决定处理，未启动第二阶段、更新体验包或发行。
+
 **[多文件交付第三阶段已完成](benchmarks/harness-delivery-stage3-1229.md)，汇报后等待用户确认。** 只修分步导出时的原稿保存回执遗漏。原货单记录本地复核通过，无模型实发。未改终态或另存策略。[第二阶段](benchmarks/harness-delivery-stage2-1229.md)供料候选未合入，14 发已结。保留[第一阶段](benchmarks/harness-delivery-stage1-1229.md)交付逻辑、默认供料、单一“发送”、[第三阶段](benchmarks/harness-revised-stage3-1229.md)分工和[第四阶段](benchmarks/harness-revised-stage4-1229.md)作者同屏提醒。未更换体验包。[修订第五阶段](benchmarks/harness-revised-stage5-1229.md)松林、[第二阶段](benchmarks/harness-revised-stage2-1229.md)海风及[第一阶段](benchmarks/harness-revised-stage1-1228.md)渡灯各有一笔用量未知，勿重放。
 
 **[第三批五阶段已结束](benchmarks/harness-third-stage5-1228.md)，等用户反馈和新决定。** 保留单作者按需读取。港口 44 次请求均已结，勿重发。多作者和预读脚本只用于隔离试验。保留[第四阶段体验版](benchmarks/harness-third-stage4-1228.md)及 [D:/果铃体验版-1228](file:///D:/果铃体验版-1228/) 内的用户改稿、设置和进度。收到反馈先核对入口、定位和等待，区分内置果铃 AI 与外部 Codex。不自动加跑、整合、覆盖安装或发行。旧缓存试验两笔中断的末次请求结果未知，勿重放。

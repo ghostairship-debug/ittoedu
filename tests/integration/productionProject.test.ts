@@ -72,6 +72,7 @@ it('creates originals, exports once, then reads and revises a linked script in t
   expect(author).not.toContain('其他作品的正文')
   expect(JSON.stringify(requests[5].messages.filter(m => m.role === 'tool'))).toContain('手改标记')
   handoff(requests[6], output)
+  expect(requests[6].messages.map(m => m.content).join('\n')).not.toContain('固定材料 index.html 已变化')
   expect(updated.tools.filter(t => t.call.name === 'document.export').map(t => t.result))
     .toMatchObject([{ data: { status: 'written', path: output } }])
   expect(await readFile(page, 'utf8')).toBe(hand)
@@ -203,7 +204,8 @@ it('reports only the saved sources of the page when export follows separate writ
   const { host, events, send, requests, workspaceRoot } = await creationWorkspace(turn => {
     if (turn === 1) return { name: 'write', input: { to: 'notes.txt', body: '另一项工作' } }
     if (turn === 2) return { name: 'write', input: { to: 'app.js', body: [{ old: '晚场六点', text: '晚场七点' }] } }
-    return { name: 'write', input: { offline: { entry: 'index.html', to: 'show.html' }, finish: true } }
+    if (turn === 3) return { name: 'write', input: { offline: { entry: 'index.html', to: 'show.html' }, finish: true } }
+    return '已保存原稿，独立页为 show.html。'
   }, undefined, true, preview, true)
   const page = join(workspaceRoot, 'index.html'), app = join(workspaceRoot, 'app.js')
   await writeFile(page, entry)
@@ -211,11 +213,15 @@ it('reports only the saved sources of the page when export follows separate writ
   const { documentId, epoch, revision } = await host.open(page)
   const run = await send('另写 notes.txt。把晚场改为七点，再导出 show.html。', undefined,
     [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }])
-  expect(requests).toHaveLength(3)
+  expect(requests).toHaveLength(4)
+  expect(run.tools.filter(t => t.call.name === 'document.export')).toHaveLength(1)
   expect(await readFile(join(workspaceRoot, 'notes.txt'), 'utf8')).toContain('另一项工作')
   expect(await readFile(join(workspaceRoot, 'show.html'), 'utf8')).toContain('晚场七点')
-  const delivered = (await events.readPage({ conversationId: run.input.conversationId })).events.find(e => e.itemId.endsWith(':delivered'))
-  expect(delivered?.data.text).toContain('已保存 ' + app)
-  expect(delivered?.data.text).toContain('已导出 ' + join(workspaceRoot, 'show.html'))
-  expect(delivered?.data.text).not.toContain('notes.txt')
+  const receipt = requests[3].messages.find(m => typeof m.content === 'string' && m.content.startsWith('工作流回执'))?.content
+  expect(receipt).toContain('已保存 app.js')
+  expect(receipt).toContain('已导出 ' + join(workspaceRoot, 'show.html'))
+  expect(receipt).not.toContain('notes.txt')
+  expect(run.messages.at(-1)?.content).toContain('独立页为 show.html')
+  const delivered = (await events.readPage({ conversationId: run.input.conversationId })).events.filter(e => e.itemId.endsWith(':delivered'))
+  expect(delivered).toHaveLength(0)
 })

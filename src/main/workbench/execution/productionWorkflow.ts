@@ -24,14 +24,14 @@ export type Production = z.infer<typeof choice>
 const { $schema, ...inputSchema } = z.toJSONSchema(choice)
 export const productionTool: ModelToolDefinition = {
   name: 'produce', inputSchema: inputSchema as ModelJsonObject,
-  description: '委托创作工作流。create 新作，edit 修改，repair 定点返修。to 为成果或工程入口相对路径。分件工程给 project:true，另交独立页时 offline 给该页路径。自动传原委托、固定材料和当前目标，无需先读。sources 可指定采用的材料路径。仅在引用前文或新发现缺陷时用 issue 补充，勿复述要求。修改当前单页保存成功即交付。仅用户要求解释、汇报、实测或交付后还有操作时给 reply:true。单独调用。',
+  description: '委托创作工作流。create 新作，edit 修改，repair 定点返修。to 为成果或工程入口相对路径。分件工程给 project:true，另交独立页时 offline 给该页路径。自动传原委托、固定材料和当前目标，无需先读。sources 可指定采用的材料路径。仅在引用前文或新发现缺陷时用 issue 补充，勿复述要求。交稿后主会话看回执答复。单独调用。',
 }
 export const exportCopyTool: ModelToolDefinition = {
   name: 'exportCopy', inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   description: '仅当委托允许另存时，保留旧文件，用刚才保存的同版分件在交付副本目录导出同名独立页。无需参数，不再改稿。',
 }
 
-export const productionGuide = '讨论直接回答。已有足够信息，或少量定位后就能完成的修改，直接用 write 交稿。需要展开设计、探索作品结构或持续修改多个关联部分时，直接委托 produce，由作者独立完成。委托前避免预先代作者阅读。保存和交付由软件负责，只有用户另有要求或存在实际问题时才继续。'
+export const productionGuide = '讨论直接回答。已有足够信息，或少量定位后就能完成的修改，直接用 write 交稿。需要展开设计、探索作品结构或持续修改多个关联部分时，直接委托 produce，由作者独立完成。委托前避免预先代作者阅读。保存和交付由软件负责。另需说明时随稿给 note，交齐后根据回执简答。'
 
 export function productionChoice(input: unknown, root: string, tools: readonly ModelToolDefinition[]) {
   const job = choice.parse(input)

@@ -74,8 +74,15 @@ it.each(['standalone', 'project'])('keeps the author in control of an unpinned, 
   expect(end.tools.map(t => t.call.name)).toEqual(standalone
     ? ['file.write', 'view.observe'] : ['file.read', 'file.write'])
   expect(end.status, JSON.stringify(end.failure)).toBe('completed')
-  if (standalone) expect(requests).toHaveLength(1)
-  else {
+  if (standalone) {
+    expect(requests).toHaveLength(2)
+    expect(end.tools[0].requestId).toBe(requests[0].requestId)
+    const review = JSON.stringify(requests[1].messages)
+    expect(review).toContain('工作流回执')
+    expect(review).toContain('已保存')
+    expect(review).toContain('tide.html')
+    expect(review).not.toContain(page)
+  } else {
     expect(first).not.toContain('file.save')
     expect(requests[1].tools).toEqual(requests[0].tools)
   }
@@ -155,7 +162,8 @@ it('keeps the named search through subsequent reads without adding unrequested o
   expect(end.status, JSON.stringify(end.failure)).toBe('completed')
   expect(end.tools.filter(t => !t.origin).map(t => t.call.name)).toEqual(['tools.load', 'file.grep', 'file.read', 'file.write'])
   expect(end.tools.filter(t => t.result?.kind === 'error')).toEqual([])
-  expect(requests).toHaveLength(4)
+  expect(requests).toHaveLength(5)
+  expect(JSON.stringify(requests[4].messages)).toContain('工作流回执')
   expect(requests[0].tools?.map(t => t.name)).toEqual(expect.arrayContaining(authoring))
   expect(requests[1].tools?.map(t => t.name)).not.toContain('workflow')
   expect(requests[1].tools).toEqual(requests[2].tools)
@@ -200,7 +208,8 @@ it('loads named operations after workflow discovery and keeps the selected check
   expect(author.filter(t => t.result?.kind === 'error')).toEqual([])
   expect(author.map(t => t.call.name)).toEqual(calls.map(t => t.name === 'read' ? 'file.read' : t.name === 'write' ? 'file.write' : t.name))
   expect(end.status, JSON.stringify(end.failure)).toBe('completed')
-  expect(requests).toHaveLength(calls.length)
+  expect(requests).toHaveLength(calls.length + 1)
+  expect(JSON.stringify(requests[calls.length].messages)).toContain('工作流回执')
   const menus = requests.map(request => request.tools?.map(t => t.name) ?? [])
   expect(menus[1]).toContain('file.list')
   expect(requests[1].tools?.filter(t => t.name !== 'file.list')).toEqual(requests[0].tools)
@@ -492,7 +501,7 @@ it.each([true, false])('observes the workflow page once and leaves follow-up to 
   expect(JSON.stringify(requests[3].messages)).not.toContain('needsReview=true')
 })
 
-it('delivers a workflow page from a final patch to its script without a separate author round', async () => {
+it('hands the final script patch and delivered workflow page back in one receipt', async () => {
   const source = 'window.stock = 17'
   const html = '<!doctype html><title>库存</title><script src="data.js"></script>'
   const files = [{ path: 'data.js', task: '提供库存' }, { path: 'index.html', task: '显示库存', after: ['data.js'] }]
@@ -509,7 +518,10 @@ it('delivers a workflow page from a final patch to its script without a separate
   const detail = JSON.stringify([end.remainingGoal, end.failure, end.tools.map(t => [t.call.name,
     t.result?.kind === 'error' || t.call.name === 'file.save' ? t.result : t.result?.kind])])
   expect(end.status, detail).toBe('completed')
-  expect(requests, detail).toHaveLength(5)
+  expect(requests, detail).toHaveLength(6)
+  const receipt = JSON.stringify(requests[5].messages)
+  expect(receipt).toContain('工作流回执')
+  expect(receipt).toContain('reader.html')
   const entry = join(workspaceRoot, 'index.html')
   expect(end.tools.find(t => t.call.name === 'file.patch')?.revisionDelivery, detail).toMatchObject({ path: entry })
   expect(end.tools.filter(t => t.call.name === 'document.export'), detail).toHaveLength(1)
@@ -531,7 +543,10 @@ it('accepts an ordinary single-page submission after optional authors have finis
   expect(end.tools[0].result).toMatchObject({ kind: 'read', data: { loaded: ['workflow'] } })
   expect(requests[1].tools?.map(tool => tool.name)).toEqual(expect.arrayContaining([...authoring, 'workflow']))
   expect(writtenPages(end)).toEqual([join(workspaceRoot, 'demo.html')])
-  expect(requests).toHaveLength(4)
+  expect(requests).toHaveLength(5)
+  const receipt = JSON.stringify(requests[4].messages)
+  expect(receipt).toContain('工作流回执')
+  expect(receipt).toContain('demo.html')
 })
 
 it('exposes export on the first request after a direct page write following a partial delivery', async () => {

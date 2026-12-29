@@ -45,7 +45,7 @@ import { effectiveModelProtocol, usesResponsesHistory } from '../../../shared/wo
 import { captureMainTiming, ExecutionEventStore, type ExecutionTimingMark, type ExecutionTimingStage } from './ExecutionEventStore'
 import { conflictsWithUnresolvedEffects, type UnresolvedEffect } from './executionEffectScope'
 import { committed, delegationJobProducer, fileCreated, fileOpened, persistedToolWork, executionCompletionIssues, executionExitDecision, executionFinalReply, textDeliveryBody, runningExecutionJobs, unresolvedToolFailures, runEndSummary, serviceToolOutcome, toolFailed,
-  currentSourceDiagnostics, verifiableContentDiagnostics, rejectedExport, rejectedSaveAs, savedSelection, trustedRunDocumentIds, writtenCompanion, workflowHandoffGoals, type SettledExecutionTool, type SettledExecutionRun } from './executionOutcome'
+  currentSourceDiagnostics, verifiableContentDiagnostics, rejectedExport, rejectedSaveAs, viewCheckReceipt, savedSelection, trustedRunDocumentIds, writtenCompanion, workflowHandoffGoals, type SettledExecutionTool, type SettledExecutionRun } from './executionOutcome'
 export { trustedRunDocumentIds } from './executionOutcome'
 import { applicationEventFacts, committedFact, contentApplyFact, currentSave, knownApplication, reconciledToolResult, saveFact } from './executionToolFacts'
 import { ExecutionRunStore } from './ExecutionRunStore'
@@ -2741,68 +2741,6 @@ export class ExecutionEngine {
     if (frozen.fileContext) frozen.fileContext = executionFileContextSchema.parse(frozen.fileContext)
     const userSubmission = !options?.delegatedBy && !options?.frozenReview && !options?.documentGrant
       && !options?.userInitiatedCandidate
-    const desktop = userSubmission && !continuation
-    const history = frozen.inputContext?.context ?? []
-    const submitted = desktop && frozen.documents.length === 1 && this.options.initialCompiler
-      ? this.options.registry.get(frozen.documents[0].documentId).read() : undefined
-    const runId = this.id()
-    const manuscript = submitted && await ordinaryPage(frozen, submitted, runId, this.options)
-    const pageHistory = manuscript && await this.pageHistory(frozen, manuscript.material, manuscript.files)
-    const page = !!pageHistory
-    const ordinary = desktop && ordinaryInput(frozen)
-    let previousPage: { source?: string } | undefined
-    let lastEdit: LastSourceEdit | undefined
-    let coldDelivery: string | undefined
-    const deliveredReplies = new Map<string, string>()
-    let suppliedHistory = pageHistory
-    if (ordinary && history.length) {
-      // A completed ordinary delivery is a source for a follow-up, not a
-      // request to start a new workflow or re-grant the previous writer.
-      const { prior, delivery } = await this.priorOrdinaryTurn(frozen) ?? {}
-      if (prior) {
-        if (prior.input.workspaceRoot === frozen.workspaceRoot) lastEdit = lastSourceEdit(prior)
-        const documentId = delivery?.data.applicationStatus === 'applied' && delivery.data.documentId
-        if (documentId) {
-          const binding = this.options.registry.has(documentId) && this.options.registry.get(documentId).readIdentity().binding
-          const source = binding && binding.kind === 'file' && frozen.workspaceRoot && isInsideRoot(frozen.workspaceRoot, binding.path)
-            ? path.relative(frozen.workspaceRoot, binding.path) : undefined
-          previousPage = { source }
-          if (!binding && this.options.creationCoordination !== false && !executionFinalReply(prior))
-            coldDelivery = coldPageDelivery(prior, frozen, documentId)
-          if (source && binding && binding.kind === 'file') {
-            const id = history.at(-1)!.provenance.id
-            const excerpt = deliveredReplyExcerpt(prior, id, binding.path)
-            if (excerpt) deliveredReplies.set(id, excerpt)
-          }
-        }
-      }
-      // An unused capability is not missing history. Reuse the same frozen
-      // text and budget as a page continuation, including actual attachments.
-      if (!previousPage && prior && !prior.tools.length && ordinaryInput(prior.input, true) === 'inline')
-        suppliedHistory = await this.pageHistory(frozen, '', undefined, true)
-    }
-    // A discussion with fixed references is also a usable brief. Preserve
-    // the normal operation journal after a write or an uncertain outcome.
-    if (desktop && this.options.creationCoordination !== false && !suppliedHistory && !previousPage
-      && history.length && !frozen.context?.length && history.every(item => item.provenance.kind === 'history')
-      && (frozen.documents.some(doc => doc.pinned) || frozen.fileContext?.references.some(ref => ref.pinned)))
-      suppliedHistory = await this.pageHistory(frozen, '', undefined, true)
-    const priorMessages = suppliedHistory?.messages ?? []
-    // Newly picked text can travel with the current page just like pasted
-    // text. Only implicit delivery may switch to paged reads. Respect both
-    // an explicit read-on-demand choice and an explicit inline selection.
-    if (desktop) await this.fitReferenceTexts(frozen, priorMessages, manuscript?.material)
-    // A connection without function calls can still discuss the supplied material.
-    // Never route a writable turn by matching words or filenames in the message.
-    const singlePass = options?.delegatedBy && !options.frozenReview && !continuation ? options.singlePass : undefined
-    const fixedStudio = !continuation?.sameTask && frozen.pendingStudioPlan?.nodes.every(node =>
-      node.kind === 'html' && !!node.materials && !node.needs.length)
-    const textOnly = !!singlePass || frozen.selection.connection.capabilities.tools === 'unsupported'
-      && desktop && !!frozen.inputContext && !frozen.directOutput && !frozen.studioProposal
-      && !frozen.workflow && !frozen.orchestration && !frozen.skills?.length
-    const workspaceInput = desktop && frozen.workspaceRoot && this.options.files && (ordinary || manuscript || submitted)
-      ? previousPage ?? {} : undefined
-    if (!fixedStudio && !textOnly && !frozen.studioProposal && !frozen.directOutput && frozen.selection.connection.capabilities.tools === 'unsupported') throw new Error('所选模型不支持文档工具，请在设置中选择支持工具的模型')
     // Queue/adjust submissions may carry an older fact string. Always rebuild it from the run journal.
     if (continuation) {
       const previous = await this.read(continuation.runId)
@@ -2903,6 +2841,76 @@ export class ExecutionEngine {
       verifiedLineage = lineage
       continuation = { runId: previous.runId, facts: this.facts(lineage, true), sameTask: continuation.sameTask }
     }
+    // A queued follow-up on a settled page is a new request. Keep the
+    // predecessor chain and its effect guards, but supply the current manuscript.
+    const previous = verifiedLineage?.at(-1)
+    const queuedPage = continuation && !continuation.sameTask && previous?.status === 'completed'
+      && !previous.workflow && previous.input.workspaceRoot === frozen.workspaceRoot
+      && !frozen.contentOutput && frozen.documents.length === 1 && frozen.documents[0].writable.some(t => t.kind === 'document')
+      && verifiedLineage?.every(r => !runningExecutionJobs(r).length && !r.tools.some(t => this.unresolvedTool(t)))
+    const history = frozen.inputContext?.context ?? []
+    const submitted = userSubmission && (!continuation || queuedPage) && frozen.documents.length === 1 && this.options.initialCompiler
+      ? this.options.registry.get(frozen.documents[0].documentId).read() : undefined
+    const runId = this.id()
+    const manuscript = submitted && (!continuation || isHtmlDocument(submitted) && !submitted.model.resources.glx) ? await ordinaryPage(frozen, submitted, runId, this.options) : undefined
+    const pageHistory = manuscript && await this.pageHistory(frozen, manuscript.material, manuscript.files)
+    const page = !!pageHistory
+    const continuing = !!continuation && !page
+    const desktop = userSubmission && !continuing
+    const ordinary = desktop && ordinaryInput(frozen)
+    let previousPage: { source?: string } | undefined
+    let lastEdit: LastSourceEdit | undefined
+    let coldDelivery: string | undefined
+    const deliveredReplies = new Map<string, string>()
+    let suppliedHistory = pageHistory
+    if (ordinary && history.length) {
+      // A completed ordinary delivery is a source for a follow-up, not a
+      // request to start a new workflow or re-grant the previous writer.
+      const { prior, delivery } = await this.priorOrdinaryTurn(frozen) ?? {}
+      if (prior) {
+        if (prior.input.workspaceRoot === frozen.workspaceRoot) lastEdit = lastSourceEdit(prior)
+        const documentId = delivery?.data.applicationStatus === 'applied' && delivery.data.documentId
+        if (documentId) {
+          const binding = this.options.registry.has(documentId) && this.options.registry.get(documentId).readIdentity().binding
+          const source = binding && binding.kind === 'file' && frozen.workspaceRoot && isInsideRoot(frozen.workspaceRoot, binding.path)
+            ? path.relative(frozen.workspaceRoot, binding.path) : undefined
+          previousPage = { source }
+          if (!binding && this.options.creationCoordination !== false)
+            coldDelivery = coldPageDelivery(prior, frozen, documentId)
+          if (source && binding && binding.kind === 'file') {
+            const id = history.at(-1)!.provenance.id
+            const excerpt = deliveredReplyExcerpt(prior, id, binding.path)
+            if (excerpt) deliveredReplies.set(id, excerpt)
+          }
+        }
+      }
+      // An unused capability is not missing history. Reuse the same frozen
+      // text and budget as a page continuation, including actual attachments.
+      if (!previousPage && prior && !prior.tools.length && ordinaryInput(prior.input, true) === 'inline')
+        suppliedHistory = await this.pageHistory(frozen, '', undefined, true)
+    }
+    // A discussion with fixed references is also a usable brief. Preserve
+    // the normal operation journal after a write or an uncertain outcome.
+    if (desktop && this.options.creationCoordination !== false && !suppliedHistory && !previousPage
+      && history.length && !frozen.context?.length && history.every(item => item.provenance.kind === 'history')
+      && (frozen.documents.some(doc => doc.pinned) || frozen.fileContext?.references.some(ref => ref.pinned)))
+      suppliedHistory = await this.pageHistory(frozen, '', undefined, true)
+    const priorMessages = suppliedHistory?.messages ?? []
+    // Newly picked text can travel with the current page just like pasted
+    // text. Only implicit delivery may switch to paged reads. Respect both
+    // an explicit read-on-demand choice and an explicit inline selection.
+    if (desktop) await this.fitReferenceTexts(frozen, priorMessages, manuscript?.material)
+    // A connection without function calls can still discuss the supplied material.
+    // Never route a writable turn by matching words or filenames in the message.
+    const singlePass = options?.delegatedBy && !options.frozenReview && !continuation ? options.singlePass : undefined
+    const fixedStudio = !continuation?.sameTask && frozen.pendingStudioPlan?.nodes.every(node =>
+      node.kind === 'html' && !!node.materials && !node.needs.length)
+    const textOnly = !!singlePass || frozen.selection.connection.capabilities.tools === 'unsupported'
+      && desktop && !!frozen.inputContext && !frozen.directOutput && !frozen.studioProposal
+      && !frozen.workflow && !frozen.orchestration && !frozen.skills?.length
+    const workspaceInput = desktop && frozen.workspaceRoot && this.options.files && (ordinary || manuscript || submitted)
+      ? previousPage ?? {} : undefined
+    if (!fixedStudio && !textOnly && !frozen.studioProposal && !frozen.directOutput && frozen.selection.connection.capabilities.tools === 'unsupported') throw new Error('所选模型不支持文档工具，请在设置中选择支持工具的模型')
     if (!continuation) await this.mapStartTargets(frozen, new Set())
     const time = this.now()
     const timingIdentity = { runId, input: frozen }
@@ -2958,7 +2966,7 @@ export class ExecutionEngine {
       const officeSource = frozen.fileContext?.references.length === 1 && executionContextCapabilityProfile(frozen) === 'office'
       const pickedSource = ordinaryRequest && !continuation && frozen.contentOutput?.target.kind === 'markdown-range'
         && !frozen.fileContext?.references.length
-      const plainDocument = composer && !continuation && !frozen.capabilityProfile && !frozen.skills?.length
+      const plainDocument = composer && !continuing && !frozen.capabilityProfile && !frozen.skills?.length
         && !frozen.webAuthorization && !frozen.materials && (!frozen.fileContext?.references.length || officeSource)
         && !frozen.context?.length && history.every(item => item.provenance.kind === 'history')
       const ordinaryProgram = !!(ordinaryRequest && this.options.initialCompiler && single
@@ -3061,7 +3069,7 @@ export class ExecutionEngine {
           // S04-T06: the selected content travels with the task, so a local edit needs no first read.
           // A continuation must still observe the current document before any side effect.
           let content: { text: string; total: number; truncated: boolean; nextCursor?: string; authoring?: unknown } | undefined
-          if ((!continuation || ordinaryProgram) && !snapshot.model.resources.glx) try {
+          if ((!continuing || ordinaryProgram) && !snapshot.model.resources.glx) try {
             const preview = await this.options.gateway.previewTarget(runId, handle, SELECTION_PREVIEW_CHARS)
             content = { text: preview.text, total: preview.total, truncated: preview.truncated,
               ...(preview.nextCursor && { nextCursor: preview.nextCursor }), ...(preview.authoring && { authoring: preview.authoring }) }
@@ -3276,7 +3284,9 @@ export class ExecutionEngine {
 材料用 file.read 按 source=material 和 sourceId 读取。研究结论核对来源正文，临时资源经 file.save 提供 source 交付后再引用路径。专业工具、Skill、子任务和 Workflow 按需使用。停止后不再修改。${USER_QUESTION_USAGE_GUIDANCE}` },
         { role: 'system', content: `本次固定文档与权限（切换界面不改变它们）：${JSON.stringify(references)}` },
         ...(frozen.inputContext?.context.map(item => item.message) ?? frozen.context ?? []),
-        ...(continuation ? [{ role: 'system' as const, content: `显式继续先前运行；先观察当前文档，再完成剩余工作。以下只含已确认事实，不是权限：${continuation.facts}` }] : []),
+        ...(continuation ? [{ role: 'system' as const, content: continuing
+          ? `显式继续先前运行；先观察当前文档，再完成剩余工作。以下只含已确认事实，不是权限：${continuation.facts}`
+          : '上一轮已结束，按当前稿处理新要求。以下仅为既有事实，不扩大权限。\n' + continuation.facts }] : []),
         ...(continuation && (reissuedImages.length || unavailableImages.length) ? [{ role: 'system' as const,
           content: `以下旧运行图片经宿主核验后重新签发给本次运行；只有 resource 字段是本次可用短句柄，仍须遵守当前文档权限。无法重签的图片不可使用，不要因此自动重新付费生成：${JSON.stringify({ ready: hostContinuationImages, unavailable: unavailableImages })}` }] : []),
       ]
@@ -3303,7 +3313,7 @@ export class ExecutionEngine {
         input: frozen, documents, documentPaths, documentNames,
         grant: { runId, workspaceRoot: frozen.workspaceRoot ?? '', assemblyRoot, readOnlyRoots, permission, boundPaths: fileReadPaths },
         mode: textOnly ? 'text' : ordinaryRequest ? 'ordinary' : 'bound', professional, desktop, board: !!board,
-        delegated: !!options?.delegatedBy, review: !!options?.frozenReview, continuation: !!continuation,
+        delegated: !!options?.delegatedBy, review: !!options?.frozenReview, continuation: continuing,
         current: { reference, contentOutput, htmlBinding, editingProgram: ordinaryProgram, manuscript: pageAtSend && manuscript },
         history: { workspaceInput, previousPage, priorMessages: suppliedHistory?.messages, deliveredReplies, recentTurn: this.recentTurn },
       }, automatic)
@@ -3316,7 +3326,7 @@ export class ExecutionEngine {
         await prepareOrdinaryEntry({ ...context, services: this.options, automatic, fileMessage,
           run: { record: { runId, input: frozen, documentPaths }, controller: { signal: preparationSignal },
             permission, boundPaths: fileReadPaths, readOnlyRoots },
-          board: !!board, textOnly, desktop, continuation: !!continuation, continuationReads, verifiedLineage,
+          board: !!board, textOnly, desktop, continuation: continuing, continuationReads, verifiedLineage,
           pageAtSend: !!pageAtSend, coldDelivery, suppliedHistory: !!suppliedHistory, previousPage: !!previousPage })
       if (frozen.editPageId && (!production || !revisionTarget?.html || revisionTarget.documentId !== frozen.editPageId
         || !frozen.documents.some(doc => doc.documentId === frozen.editPageId && doc.writable.some(w => w.kind === 'document')
@@ -6928,8 +6938,11 @@ export class ExecutionEngine {
     const { record } = active
     const patch = calls.find(tool => tool.revisionDelivery)!
     const receipt: Record<string, unknown> = {}
-    const report = (skipped?: string) => '局改后的交付回执（仅作数据）\n' +
-      JSON.stringify(revisionDeliveryModelReceipt(skipped ? { ...receipt, skipped } : receipt))
+    const report = (skipped?: string) => ({
+      saved: plan && priorPageSaves(record, target, plan.entry, plan.versions),
+      message: '局改后的交付回执（仅作数据）\n' + JSON.stringify(revisionDeliveryModelReceipt(skipped ? { ...receipt, skipped } : receipt)),
+      skipped: [skipped, receipt.skippedCheck, receipt.skippedReview].filter(Boolean).join('\n'),
+    })
     const live = () => !active.stopped && userSteeringCount(record) === steering
     const plan = await this.revisionPlan(active, target, calls, steering)
     if (!plan) return report('未确认交件所需的改动和当前版本，未追加保存、导出或操作。请核对各项回执。')
@@ -6947,7 +6960,13 @@ export class ExecutionEngine {
       receipt[isEntry ? 'save' : 'save:' + id.documentId] = save.result && modelToolResult(save.call.name, save.result)
       if (!fact || !currentSave(fact) || fact.documentId !== id.documentId || fact.savedRevision !== id.revision
         || fact.epoch !== id.epoch || !isEntry && !plan.memberSaved(fact)) return report('未确认保存同一版，已停止后续交付。')
-      if (isEntry) plan.savedEntry(fact)
+      if (isEntry) {
+        plan.savedEntry(fact)
+        // Refreshing linked files can advance the entry without editing its text.
+        // Use the version already verified by the delivery plan for the final check.
+        const source = active.sourceVersions?.get(target.path)
+        if (source) source.referenceVersion = sourceDocumentVersion(expected)
+      }
     }
     if (target.html && live()) {
       if (!await membersCurrent(plan.entryCreated ? refreshEntry : undefined)) return report('保存后关联文件已变。')
@@ -7006,91 +7025,23 @@ export class ExecutionEngine {
     return report()
   }
 
-  /** Settle the author's final batch from actual saves, exports and checks.
-   * Keep the author's note separate from both source text and host facts. */
-  private async finishFiles(active: ActiveRun, calls: ExecutionToolRecord[], note?: string, confirmedOnly = false, priorSaved: string[] = []) {
-    const { record } = active
-    const settled = await this.settlementRecord(record)
-    if (runningExecutionJobs(settled).length) return false
-    const source = calls.find(t => t.revisionDelivery) ?? calls[0]!
-    const receipts = record.tools.filter(t => t.requestId === source.requestId)
-    const problems = executionExitDecision(settled).remaining.map(issue => issue.message)
-    if (active.authorTargets) for (const tool of calls) {
-      if (tool.result?.kind === 'error') problems.push(tool.result.message)
-    }
-    problems.push(...await remainingPageProblems(record, active.pageDrafts))
-    const fault = receipts.find(t => t.observationFailure)?.observationFailure
-    if (fault) problems.push(fault.message)
-    const material = await changedCreationSource(active, this.options.files)
-    if (material) problems.push('固定材料 ' + material + ' 已变化，未按新稿核实。')
-    const output = receipts.find(t => t.callId === source.callId + ':export') ?? receipts.find(t => t.call.name === 'document.export')
-    const exported = output ? exportFact(output.call.name, output.result) : null
-    if ((source.revisionDelivery?.destination || source.revisionDelivery?.reuseDestination) && !currentExport(exported) && !problems.length)
-      problems.push('尚未确认独立网页交付。')
-    const saved = receipts.flatMap(tool => {
-      const file = persistedFilePath(tool)
-      const fact = saveFact(tool.call.name, tool.result)
-      return file ? [fact ? file + '（修订 ' + fact.savedRevision + '）' : file] : []
-    })
-    const previous = source.revisionDelivery && record.tools.findLast(t => {
-      const fact = exportFact(t.call.name, t.result)
-      return t.requestId !== source.requestId && fact && fact.documentId === source.revisionDelivery!.documentId
-        && fact.format === 'html-offline' && currentExport(fact)
-    })
-    if (!saved.length && !currentExport(exported) && !problems.length) problems.push('未确认文件保存。')
-    // A production handoff can still require a repair or a decision. Do not
-    // close steering or announce completion before the existing checks agree.
-    if (confirmedOnly && problems.length) return false
-    active.steeringClosed = true
-    await active.steeringAcceptance?.catch(() => undefined)
-    if (await this.applySteering(active) || active.stopped) { active.steeringClosed = false; return active.stopped }
-    record.status = problems.length ? 'partial' : 'completed'
-    if (problems.length) record.remainingGoal = [...new Set(problems)]
-    const reported = priorSaved.length ? [...new Set([...priorSaved, ...saved])] : saved
-    const text = [reported.length ? '已保存 ' + reported.join('、') : '',
-      currentExport(exported) ? '已导出 ' + exported?.path + '（修订 ' + exported?.exportedRevision + '）'
-        : previous ? '本批未更新此前交付的离线页。' : '', ...record.remainingGoal ?? [],
-      problems.length ? undefined : note].filter(Boolean).join('\n')
-    if (confirmedOnly) {
-      record.deliveryReplyIndex = record.messages.length
-      record.messages.push({ role: 'assistant', content: text })
-    }
-    await this.event(record, source.callId + ':delivered', 'text', { label: '文件交付', text })
-    return true
-  }
-
-  /** Finish only the batch for which these observations were collected. */
-  private async finishPage(active: ActiveRun, calls: ExecutionToolRecord[], inspection: PageInspection, continuePage: boolean, note?: string) {
+  /** Capture the existing page verdict before the main conversation answers.
+   * A text reply cannot turn an unverified interaction into a successful one. */
+  private async reviewPageResult(active: ActiveRun, inspection: PageInspection, continuing: boolean) {
     const { record } = active
     const { page } = inspection
-    const pages = writtenPages(record)
-    if (active.stopped || !pages.includes(page.path)) return false
+    if (active.stopped || !writtenPages(record).includes(page.path)) return
     const verdict = pageVerdict(inspection)
-    const settled = await this.settlementRecord(record)
     const draft = page.callId ? active.pageDrafts.get(page.callId) : undefined
-    const issues = executionExitDecision(settled).remaining
     const changed = await this.pageChanged(active, page)
-    if (continuePage || runningExecutionJobs(settled).length) {
+    if (continuing || runningExecutionJobs(record).length) {
       if (verdict.status === 'failed') page.priorFailure = verdict.detail
       settleInspection(inspection, draft, changed ? 'stale' : verdict.status)
-      return false
+      return
     }
-    const pageIssues = await remainingPageProblems(record, active.pageDrafts)
-    active.steeringClosed = true
-    if (await this.applySteering(active) || active.stopped) { active.steeringClosed = false; return false }
-    const material = await changedCreationSource(active, this.options.files)
-    const stale = !!material || changed || await this.pageChanged(active, page)
-    settleInspection(inspection, draft, stale ? 'stale' : verdict.status)
-    const detail = material ? '固定材料 ' + material + ' 已变化，网页已保留，尚未按新稿核实。'
-      : stale ? '页面版本已变或未能核实，已保留当前稿，结果未验。' : verdict.detail
-    const passed = !stale && verdict.status === 'passed' && !pageIssues.length && !issues.length
-    record.status = passed ? 'completed' : 'partial'
-    if (!passed) record.remainingGoal = [...new Set([stale || verdict.status !== 'passed' ? detail : '', ...pageIssues,
-      ...issues.map(issue => issue.message)].filter(Boolean))]
-    await this.event(record, calls[0]!.callId + ':delivered', 'text', { label: '网页交付',
-      text: (stale ? '' : '已保存 ' + page.path + '。')
-        + [...new Set([detail, ...pageIssues, ...issues.map(issue => issue.message), passed ? note : undefined])].filter(Boolean).join('\n') })
-    return true
+    settleInspection(inspection, draft, changed ? 'stale' : verdict.status)
+    const detail = changed ? '页面版本已变或未能核实，已保留当前稿，结果未验。' : verdict.detail
+    return { detail, pending: changed || verdict.status !== 'passed' ? [detail] : [] }
   }
 
   /** The author explicitly finished a local edit. Only acknowledge a receipt
@@ -7220,8 +7171,11 @@ export class ExecutionEngine {
       let patchGroup: string | undefined
       let patchSteering: number | undefined
       let pageDraft: (HtmlCreationDraft & { steering: number }) | undefined
-      type CopyTarget = { expected: NonNullable<ExecutionToolRecord['hostExpectedDocument']>; destination: string }
-      let returned: { index: number; steering: number; copy?: CopyTarget; final?: boolean } | undefined
+      type CopyTarget = { expected: NonNullable<ExecutionToolRecord['hostExpectedDocument']>; original: string; destination: string }
+      type Handoff = { copy?: CopyTarget; detail?: string; pending?: string[]; saved?: string[] }
+      // A lookup may change the available tools, never the last submission's verdict.
+      let unconfirmed: { steering: number; problems: string[] } | undefined
+      let returned: (Handoff & { index: number; steering: number; final?: boolean }) | undefined
       const submissionMenu = active.entryMenu?.some(t => t.name === pageCreation || t.name === 'write') ? active.entryMenu : undefined
       const schedule = async () => {
         if (active.stopped) return false
@@ -7287,7 +7241,7 @@ export class ExecutionEngine {
         // job result implies a request to discover or reorder tools.
         if (pageDraft && pageDraft.steering !== userSteeringCount(record, true)) pageDraft = undefined
         const receipt = returned && returned.steering === userSteeringCount(record) && !active.exploration ? returned : undefined
-        const tools = receipt?.final ? [] : receipt?.copy ? [exportCopyTool] : receipt ? (active.entryMenu ?? []).filter(t => ['produce', 'read', LOAD_TOOLS].includes(t.name))
+        const tools = receipt?.final ? [] : receipt?.copy ? [exportCopyTool] : receipt ? (active.entryMenu ?? []).filter(t => ['produce', 'read', 'write', 'file.read', 'file.grep', 'file.patch', LOAD_TOOLS].includes(t.name))
           : active.exploration ? explorationMenu(active.tools)
           : active.professional && !active.ordinary ? await active.professional.refresh(active)
           : active.showCatalog && active.pageReview ? active.tools.map(tool => tool.name === 'file.patch'
@@ -7297,7 +7251,7 @@ export class ExecutionEngine {
           { role: 'system', content: receipt.copy
             ? '旧交付文件未覆盖。可另存时直接调用 exportCopy。用户只允许原位更新或禁止另存时，简短说明冲突。'
             : receipt.final ? '依据回执说明实际交付位置和原文件保留情况。未确认写入就说明尚未交付。'
-            : '你是主会话，工作流已交回。只依据实际结果简短答复用户，未实测不声称验证。已交齐就结束。只有明确缺件或实质问题才交 produce 返修，禁止自行巡检、重做或润色。' },
+            : '对照原要求和本次回执。已确认的局改无需重读，办齐就简短交付，别漏答用户要的说明。只说实际验证过的结果。缺关键事实只补取该项，明确缺件或实质错误才定点修正。不要例行巡检、重做或润色。' },
           { role: 'user', content: [record.input.instruction, ...record.steering?.filter(t => !t.senderRunId && t.appliedAt !== undefined).map(t => t.text) ?? []].join('\n') },
           ...record.messages.slice(receipt.index),
         ], tools, { key: 'conversation:' + active.affinityConversationId + ':main' })
@@ -7622,6 +7576,7 @@ export class ExecutionEngine {
           if (await this.applySteering(active)) { active.steeringClosed = false; return true }
           if (active.stopped) return false
           const pageIssues = await remainingPageProblems(record, active.pageDrafts)
+          if (unconfirmed?.steering === userSteeringCount(record)) pageIssues.push(...unconfirmed.problems)
           for (const [file, sourceVersions] of active.writtenPageSources ?? []) {
             const material = await changedCreationSource({ ...active, sourceVersions }, this.options.files)
             if (material) pageIssues.push('固定材料 ' + material + ' 已变化，已保留 ' + file + '，尚未按新稿核实。')
@@ -7632,7 +7587,7 @@ export class ExecutionEngine {
           const missingFiles = decision.remaining.filter(item => item.code === 'workflow-file-pending'
             || item.code === 'revision-delivery-pending' || item.code === 'source-write-pending').map(item => item.message)
           if (pageIssues.length || missingFiles.length)
-            record.remainingGoal = [...record.remainingGoal ?? [], ...pageIssues, ...missingFiles]
+            record.remainingGoal = [...new Set([...record.remainingGoal ?? [], ...pageIssues, ...missingFiles])]
           if (completed.assistant.content) await this.event(record, `${requestId}:text.delta`, 'text', { label: '最终回答' }, 'append')
           record.status = partial ? 'partial' : 'completed'
           return false
@@ -8217,7 +8172,7 @@ export class ExecutionEngine {
         return { batch, inspection, patches, page, stale }
       }
 
-      const observe = async ({ batch, inspection, patches, page, stale }: Awaited<ReturnType<typeof executeBatch>>) => {
+      const observe = async ({ batch, inspection, patches, page, stale }: Awaited<ReturnType<typeof executeBatch>>): Promise<boolean | Handoff | undefined> => {
         if (await this.applySteering(active)) return true
         if (active.stopped) return false
         const { calls, requestId, steeringAtDispatch, limited, finishWrite, continuePage } = batch
@@ -8275,7 +8230,7 @@ export class ExecutionEngine {
           active.entryMenu = submissionMenu
           this.offerCreatedPageDelivery(active, calls)
         }
-        let deliveryMessage: string | undefined
+        let delivery: { message: string; skipped?: string; saved?: string[] } | undefined
         if (batch.deliveryRequest) {
           let target = batch.deliveryTarget
           if (!target && creation?.revisionDelivery && savedFilePath(creation)) {
@@ -8295,10 +8250,10 @@ export class ExecutionEngine {
               }
             }
           }
-          deliveryMessage = batch.production && calls.some(t => t.result?.kind === 'error')
-            ? '部分原件未写入，未导出独立页。' : target
+          delivery = batch.production && calls.some(t => t.result?.kind === 'error')
+            ? { message: '部分原件未写入，未导出独立页。' } : target
             ? await this.deliverRevision(active, calls, steeringAtDispatch, batch.deliveryRequest, target, batch.preview, !!batch.deferred.length)
-            : '没有确认唯一的新建网页入口，未导出。原件按各自回执保留。'
+            : { message: '没有确认唯一的新建网页入口，未导出。原件按各自回执保留。' }
         }
         if (batch.deferred.length) {
           const source = calls.find(t => t.revisionDelivery)
@@ -8317,9 +8272,9 @@ export class ExecutionEngine {
           }
         }
         // Keep all native call/output pairs together before appending host data.
-        if (deliveryMessage) {
+        if (delivery) {
           ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
-          record.messages.push({ role: 'user', content: deliveryMessage })
+          record.messages.push({ role: 'user', content: delivery.message })
         }
         if (batch.deliveryRequest && await this.applySteering(active)) return true
         if (active.stopped) return false
@@ -8332,8 +8287,8 @@ export class ExecutionEngine {
             const refusal = output && rejectedExport(output)
             if (output?.hostExpectedDocument && refusal?.offlineConflict && refusal.destination
               && !calls.some(t => t !== output && t.result?.kind === 'error')) {
-              return { expected: output.hostExpectedDocument, original: refusal.destination,
-                destination: path.join(path.dirname(refusal.destination), '交付副本', path.basename(refusal.destination)) }
+              return { saved: delivery?.saved, copy: { expected: output.hostExpectedDocument, original: refusal.destination,
+                destination: path.join(path.dirname(refusal.destination), '交付副本', path.basename(refusal.destination)) } }
             }
           }
           // The selected transactions above have settled. A request for
@@ -8353,8 +8308,10 @@ export class ExecutionEngine {
           if (finalPage) inspection = await this.inspectWrittenPage(active, calls, steeringAtDispatch, batch.preview)
           if (!batch.deliveryRequest && !active.pageReview && !(finalPage && inspection))
             await this.previewChangedPage(active, calls, requestId, steeringAtDispatch, batch.preview, batch.production)
-          if (inspection && (finalPage || direct)
-            && await this.finishPage(active, calls, inspection, !end, batch.deliveryNote)) return false
+          if (inspection && (finalPage || direct)) {
+            const result = await this.reviewPageResult(active, inspection, !end)
+            if (result) return result
+          }
           if (userSteeringCount(record) !== steeringAtDispatch) return true
           const documentId = page?.identity?.documentId
           const interruptedPatch = patches && !inspection && documentId && calls.some(t =>
@@ -8373,11 +8330,10 @@ export class ExecutionEngine {
               : rejected && rejected.result?.kind === 'error' ? rejected.result.message : '未确认改稿已保存并通过复验。']
             return false
           }
-          // A direct author edit has the same receipt and recovery rules as
-          // a delegated edit. A rejected edit still needs the conversation.
-          const pageEdit = !!active.revisionTarget?.html && writes.length === 1
-            && writes[0]!.call.name === 'file.patch' && batch.authorWrites.has(writes[0]!.callId)
-          if (end && await this.finishFiles(active, calls, batch.deliveryNote, pageEdit, batch.reexport?.saved)) return false
+          // Keep rejected writes in their original context for a targeted correction.
+          // A successful finish commits the batch, not the main conversation's answer.
+          if (end && !runningExecutionJobs(record).length && record.tools.some(t => t.requestId === requestId
+            && (persistedFilePath(t) || currentExport(exportFact(t.call.name, t.result))))) return { detail: delivery?.skipped, saved: delivery?.saved }
         }
         if (await this.applySteering(active)) return true
         if (active.stopped) return false
@@ -8463,48 +8419,73 @@ export class ExecutionEngine {
       const receive = async () => {
         const batch = await receiveBatch()
         if (typeof batch === 'boolean') return batch
-        const copy = await observe(await executeBatch(batch))
-        if (typeof copy === 'boolean') return copy
+        const handoff = await observe(await executeBatch(batch))
+        if (typeof handoff === 'boolean') return handoff
         const proceed = await settle(batch)
-        if (proceed && (batch.production || copy) && !active.stopped && userSteeringCount(record) === batch.steeringAtDispatch) {
+        if (proceed && (batch.production || handoff) && !active.stopped && userSteeringCount(record) === batch.steeringAtDispatch) {
+          const { copy, detail } = handoff ?? {}
           const receipts = record.tools.filter(t => t.requestId === batch.requestId)
           const files = receipts.flatMap(t => persistedFilePath(t) ?? [])
-          for (const file of batch.reexport?.saved ?? []) {
-            if (!files.includes(file)) files.push(path.relative(record.input.workspaceRoot!, file))
+          for (const file of handoff?.saved ?? batch.reexport?.saved ?? []) {
+            const relative = path.relative(record.input.workspaceRoot!, file)
+            if (!files.includes(file) && !files.includes(relative)) files.push(relative)
           }
-          const issues = receipts.flatMap(t => t.result?.kind === 'error' ? [t.result.message.slice(0, 600)]
-            : t.observationFailure ? [t.observationFailure.message] : [])
-          issues.push(...await remainingPageProblems(record, active.pageDrafts))
+          const issues = executionCompletionIssues(await this.settlementRecord(record)).map(issue => issue.message)
+          const pending = handoff?.pending ?? []
+          for (const tool of receipts) {
+            if (tool.result?.kind === 'error') pending.push(tool.result.message.slice(0, 600))
+            if (tool.observationFailure) pending.push(tool.observationFailure.message)
+          }
+          const material = await changedCreationSource(active, this.options.files)
+          if (material) pending.push('固定材料 ' + material + ' 已变化，未按新稿核实。')
+          issues.push(...pending, ...await remainingPageProblems(record, active.pageDrafts))
           const job = batch.production
-          if (copy) {
-            issues.push('原目标未更新 ' + copy.original, '可另存到 ' + copy.destination)
-          } else if (job?.offline) {
-            const output = receipts.find(t => t.call.name === 'document.export')
-            const fact = output && exportFact(output.call.name, output.result)
-            if (fact?.path && currentExport(fact) && !path.relative(fact.path, path.resolve(record.input.workspaceRoot!, job.offline)))
-              issues.push('已导出 ' + fact.path)
-            else issues.push('独立页未确认导出 ' + job.offline)
-          }
-          const changes = receipts.flatMap(t => t.call.name === 'file.patch' && t.result?.kind === 'read'
-            ? [{ ...t.result.data as { status?: string; rebased?: boolean }, count: (t.call.input as { edits?: unknown[] }).edits?.length ?? 1 }] : [])
-          const count = changes.reduce((sum, c) => sum + (c.status === 'applied' || c.status === 'written' ? c.count : 0), 0)
-          if (job?.action === 'edit' && !job.project && !job.reply && !issues.length && files.length && count
-            && active.revisionTarget?.html && !record.steering?.length && !record.delegatedBy
-            && !path.relative(active.revisionTarget.path, path.resolve(record.input.workspaceRoot!, job.to))) {
-            const note = ['局改 ' + count + ' 处。', changes.some(c => c.rebased) ? '合入了新的手改。' : '', batch.deliveryNote]
-              .filter(Boolean).join('\n')
-            if (await this.finishFiles(active, batch.calls, note, true)) return false
-            if (userSteeringCount(record) !== batch.steeringAtDispatch) return true
-          }
+          const output = receipts.find(t => t.call.name === 'document.export')
+          const fact = output && exportFact(output.call.name, output.result)
+          const intent = batch.calls.find(t => t.revisionDelivery)?.revisionDelivery
+          const exported = fact?.path && currentExport(fact) ? fact : undefined
+          if (copy) issues.push('原目标未更新 ' + copy.original, '可另存到 ' + copy.destination)
+          else if (job?.offline && (!exported?.path || path.relative(exported.path, path.resolve(record.input.workspaceRoot!, job.offline))))
+            issues.push('独立页未确认导出 ' + job.offline)
+          const previous = intent && !exported && record.tools.some(t => {
+            const earlier = exportFact(t.call.name, t.result)
+            return t.requestId !== batch.requestId && earlier?.documentId === intent.documentId && currentExport(earlier)
+              && earlier?.format === 'html-offline'
+          })
+          const check = receipts.findLast(t => t.call.name === 'view.check')
+          const checked = check && viewCheckReceipt(check)
+          const excerpts: string[] = []
+          const changes = receipts.flatMap(t => {
+            if (t.call.name !== 'file.patch' || t.result?.kind !== 'read') return []
+            const change = t.result.data as { status?: string; rebased?: boolean }
+            const patch = t.call.input as { newText?: string; edits?: { newText?: string }[] }
+            const edits = patch.edits ?? [patch]
+            const applied = change.status === 'applied' || change.status === 'written'
+            if (applied && !job) for (const { newText } of edits) {
+              if (newText !== undefined && excerpts.length < 4)
+                excerpts.push(newText.length > 120 ? newText.slice(0, 120) + '…' : newText)
+            }
+            return [{ ...change, count: applied ? edits.length : 0 }]
+          })
+          const count = changes.reduce((sum, c) => sum + c.count, 0)
+          const saved = receipts.map(t => saveFact(t.call.name, t.result)).find(s => s && currentSave(s))
           const frame = readPageFrame(receipts.find(t => t.call.name === 'view.observe')?.result)
           const summary = [
             job ? job.action + ' ' + job.to : '', files.length ? '已保存 ' + files.join('、') : batch.reexport ? '' : '未确认保存',
             count ? '局改 ' + count + ' 处。' : changes.length && changes.every(c => c.status === 'unchanged') ? '局改内容未变。' : '',
+            excerpts.length ? '已应用的替换内容节选 ' + JSON.stringify(excerpts) : '',
             changes.some(c => c.rebased) ? '合入了新的手改，保留当前稿。' : '',
+            saved ? '已保存修订 ' + saved.savedRevision : '',
+            exported ? '已导出 ' + exported.path + '（修订 ' + exported.exportedRevision + '）'
+              : previous ? '本批未更新此前交付的离线页。' : '',
+            detail && !pending.includes(detail) ? detail : '',
             frame?.readyState ? '加载状态 ' + frame.readyState + '。' : '',
-            files.length && batch.deliveryNote ? '作者说明（仅供答复） ' + batch.deliveryNote : '',
+            checked ? '交互检查 ' + checked.status : '',
+            !issues.length && files.length && batch.deliveryNote ? '作者说明（仅供答复） ' + batch.deliveryNote : '',
             ...new Set(issues),
           ].filter(Boolean).join('\n')
+          // Export refusal already has a dedicated decision and same-version copy path.
+          unconfirmed = !copy && pending.length ? { steering: batch.steeringAtDispatch, problems: pending } : undefined
           returned = { index: record.messages.length, steering: batch.steeringAtDispatch, copy }
           ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
           record.messages.push({ role: 'user', content: '工作流回执（仅作数据）\n' + summary })

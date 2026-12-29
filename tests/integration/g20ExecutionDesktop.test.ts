@@ -1035,8 +1035,9 @@ it.each([false, true])('retains an unknown write across a paused queue and resta
   const firstRequest = new Promise<void>(resolve => { release = resolve })
   const fetchFixture = async () => {
     if (++sequence === 1) await firstRequest
-    const tool = { index: 0, id: 'call-' + sequence, type: 'function', function: { name: modelToolWireName('file.write'),
-      arguments: JSON.stringify({ path: 'once.txt', mode: 'create', content: 'once' }) } }
+    const direct = sequence === 1
+    const tool = { index: 0, id: 'call-' + sequence, type: 'function', function: { name: modelToolWireName(direct ? 'write' : 'file.write'),
+      arguments: JSON.stringify(direct ? { to: 'once.txt', body: 'once' } : { path: 'once.txt', mode: 'create', content: 'once' }) } }
     const delta = { role: 'assistant', ...(write ? { tool_calls: [tool] } : { content: '保留回执。' }) }
     const body = { id: 'reply-' + sequence, model: 'fixture-model', choices: [{ index: 0, delta, finish_reason: write ? 'tool_calls' : 'stop' }] }
     write = false
