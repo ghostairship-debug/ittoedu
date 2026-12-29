@@ -278,6 +278,55 @@ describe('PPT host draft, clipboard and focus boundaries', () => {
     expect(editor.history.undoCount).toBe(0)
   })
 
+  it('leaves both native history entry points to property fields and keeps slide history on the canvas', async () => {
+    const callbacks = props()
+    render(<PptxFileEditor {...callbacks} />)
+    const editor = await ready(), id = editor.doc.slides[editor.doc.slideOrder[0]].children[0]
+    act(() => editor.select({ kind: 'elements', ids: [id], enteredGroup: null }))
+    fireEvent.click(screen.getByRole('button', { name: '精细属性' }))
+    const field = await screen.findByLabelText('对象文字')
+    const historyInput = (target: Element, inputType: string) =>
+      fireEvent(target, new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType }))
+    for (const target of [screen.getByRole('textbox', { name: '字体' }), field]) {
+      target.focus()
+      if (target === field) fireEvent.change(field, { target: { value: '属性草稿' } })
+      expect(fireEvent.keyDown(target, { key: 'z', ctrlKey: true })).toBe(true)
+      expect(fireEvent.keyDown(target, { key: 'y', ctrlKey: true })).toBe(true)
+      expect(historyInput(target, 'historyUndo')).toBe(true)
+      expect(historyInput(target, 'historyRedo')).toBe(true)
+    }
+    expect(field).toHaveValue('属性草稿')
+    expect(callbacks.onUndo).not.toHaveBeenCalled()
+    expect(callbacks.onRedo).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '取消当前输入' }))
+    const canvas = screen.getByTestId('pptx-edit-surface').firstElementChild!
+    await act(async () => { expect(historyInput(canvas, 'historyUndo')).toBe(false) })
+    expect(callbacks.onUndo).toHaveBeenCalledOnce()
+  })
+
+  it.each(['pointerup', 'compositionend'])('loads only the latest deferred snapshot after %s releases the final blocker', async last => {
+    const callbacks = props(), rendered = render(<PptxFileEditor {...callbacks} />)
+    await ready()
+    const canvas = screen.getByTestId('pptx-edit-surface').firstElementChild!
+    fireEvent.pointerDown(canvas)
+    fireEvent.compositionStart(canvas)
+    rendered.rerender(<PptxFileEditor {...callbacks} snapshot={changed} />)
+    expect(screen.queryByText(/当前人工草稿/)).toBeNull()
+    if (last === 'pointerup') fireEvent.compositionEnd(canvas)
+    else fireEvent.pointerCancel(window)
+    rendered.rerender(<PptxFileEditor {...callbacks} snapshot={removed} />)
+    expect(opened).toHaveLength(1)
+    expect(canvas).toBeInTheDocument()
+    if (last === 'pointerup') fireEvent.pointerUp(window)
+    else fireEvent.compositionEnd(canvas)
+    await waitFor(() => expect(opened).toHaveLength(2))
+    const latest = opened[1].editor
+    expect(latest.doc.slides[latest.doc.slideOrder[0]].children).toHaveLength(1)
+    expect(callbacks.onDirtyChange).toHaveBeenLastCalledWith(false)
+    expect(callbacks.onCommit).not.toHaveBeenCalled()
+    expect(screen.queryByText(/原件已由其他操作更新/)).toBeNull()
+  })
+
   it('preserves a property draft across refresh, refuses a stale apply and loads the new content after cancel', async () => {
     const callbacks = props(), rendered = render(<PptxFileEditor {...callbacks} />), editor = await ready()
     const id = editor.doc.slides[editor.doc.slideOrder[0]].children[1]
@@ -355,6 +404,28 @@ describe('PPT host draft, clipboard and focus boundaries', () => {
     expect(editor.effectiveElement(id).x).toBe(210)
     expect(editor.isDirty()).toBe(true)
     expect(screen.getByText('version conflict')).toBeInTheDocument()
+  })
+
+  it('returns focus after a toolbar copy only if the user stayed in the editor', async () => {
+    let finish!: () => void
+    const writeText = vi.fn(() => new Promise<void>(resolve => { finish = resolve }))
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    render(<><PptxFileEditor {...props()} /><input aria-label="助手输入" /></>)
+    const editor = await ready(), id = editor.doc.slides[editor.doc.slideOrder[0]].children[0]
+    act(() => editor.select({ kind: 'elements', ids: [id], enteredGroup: null }))
+    const copy = screen.getByRole('button', { name: '复制对象（Ctrl+C）' })
+    const assistant = screen.getByLabelText('助手输入')
+    copy.focus()
+    fireEvent.click(copy)
+    expect(writeText).toHaveBeenCalledOnce()
+    assistant.focus()
+    await act(async () => finish())
+    expect(assistant).toHaveFocus()
+    copy.focus()
+    fireEvent.click(copy)
+    await act(async () => finish())
+    expect(screen.getByTestId('pptx-edit-surface').firstElementChild).toHaveFocus()
+    expect(editor.isDirty()).toBe(false)
   })
 
   it('does not cut a newly selected object when the clipboard write completes late', async () => {

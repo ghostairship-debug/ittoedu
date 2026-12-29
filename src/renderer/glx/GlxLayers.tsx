@@ -1,4 +1,4 @@
-import { useState, type DragEvent, type ReactNode } from 'react'
+import { useMemo, useState, type DragEvent, type ReactNode } from 'react'
 import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, ChevronDown, ChevronRight, Copy, Eye, EyeOff,
   Folder, History, Link2, LockKeyhole, LockKeyholeOpen, Pencil, Search, Ungroup, X } from 'lucide-react'
 import type { ProjectData } from '../../core/v2/guolingProject'
@@ -18,6 +18,7 @@ interface Props {
   readings: Map<string, string | undefined>
   readOnly?: boolean
   visible(id: string): boolean
+  numbers: ReadonlyMap<string, number>
   label(block: Block): string
   onPick(ids: string[]): void
   onOpen(path: string): void
@@ -31,35 +32,44 @@ const arrows = [['front', '置于最前', ArrowUpToLine], ['up', '上移一层',
 // The list is front to back. Keep the relative order of a dragged selection.
 function reorder(blocks: Block[], moved: Block[], target: Block, below: boolean): Operations {
   const scope = blocks.filter(b => layerKey(b) === layerKey(target)).sort((a, b) => a.frame.z - b.frame.z).reverse()
-  const rest = scope.filter(b => !moved.includes(b))
-  if (!rest.includes(target) || moved.some(b => !scope.includes(b))) return []
-  rest.splice(rest.indexOf(target) + Number(below), 0, ...scope.filter(b => moved.includes(b)))
+  const moving = new Set(moved)
+  const rest = scope.filter(b => !moving.has(b))
+  const at = rest.indexOf(target)
+  if (at < 0 || scope.length - rest.length !== moving.size) return []
+  rest.splice(at + Number(below), 0, ...scope.filter(b => moving.has(b)))
   if (rest.every((item, i) => item === scope[i])) return []
   return rest.reverse().flatMap(({ id, frame }, z) => frame.z === z ? [] :
     [{ op: 'block.move' as const, blockId: id, x: frame.x, y: frame.y, z }])
 }
 
-export function GlxLayers({ pageId, blocks, all: canvasBlocks, chosen, forms, readings, readOnly, visible, label, onPick, onOpen }: Props) {
+export function GlxLayers({ pageId, blocks, all: canvasBlocks, chosen, forms, readings, readOnly, visible, numbers, label, onPick, onOpen }: Props) {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('')
   const [folded, setFolded] = useState(new Set<string>())
   const [renaming, rename] = useState<string>()
   const [guide, setGuide] = useState<{ id: string; below: boolean }>()
   const { commit } = forms
-  const selected = chosen.map(b => b.id)
+  const selected = new Set(chosen.map(b => b.id))
   const movable = chosen.filter(editable)
-  const found = blocks.filter(b => [b.path, b.name, ...groupPath(b), label(b), readings.get(b.path)].some(text => text?.toLowerCase().includes(search.trim().toLowerCase()))
-    && (!filter || (filter === 'hidden' ? b.hidden : filter === 'locked' ? b.locked : b.adjusted)))
-  const treeNodes = placementTree(blocks)
+  const query = search.trim().toLowerCase()
+  const { found, matches } = useMemo(() => {
+    const found = blocks.filter(b => (!query || [b.path, b.name, ...groupPath(b), label(b), readings.get(b.path)].some(text => text?.toLowerCase().includes(query)))
+      && (!filter || (filter === 'hidden' ? b.hidden : filter === 'locked' ? b.locked : b.adjusted)))
+    return { found, matches: new Set(found) }
+  }, [blocks, query, filter, label, readings])
+  const treeNodes = useMemo(() => placementTree(blocks), [blocks])
 
   function pick(items: Block[], multi = false) {
     const ids = items.filter(b => visible(b.id)).map(b => b.id)
     if (!ids.length) return
     if (!multi) return onPick(ids)
-    onPick(ids.every(id => selected.includes(id)) ? selected.filter(id => !ids.includes(id)) : [...new Set([...selected, ...ids])])
+    const next = new Set(selected)
+    if (ids.every(id => selected.has(id))) ids.forEach(id => next.delete(id))
+    else ids.forEach(id => next.add(id))
+    onPick([...next])
   }
   function dragItems(id: string) {
-    return selected.includes(id) ? movable : blocks.filter(b => b.id === id && editable(b) && visible(b.id))
+    return selected.has(id) ? movable : blocks.filter(b => b.id === id && editable(b) && visible(b.id))
   }
   function membership(b: Block, path: string[]): Operations {
     const current = groupPath(b)
@@ -75,13 +85,14 @@ export function GlxLayers({ pageId, blocks, all: canvasBlocks, chosen, forms, re
     if (!items.length || items.some(b => b.pageId !== target.pageId || layer(b) !== layer(target))) return
     // A member can be pulled up to an ancestor. Only a complete folder
     // dropped into itself or its own descendant has no valid destination.
-    if (path.length && !blocks.some(b => groupPath(b).includes(path.at(-1)!) && !items.includes(b))) return
+    const moving = new Set(items)
+    if (path.length && !blocks.some(b => groupPath(b).includes(path.at(-1)!) && !moving.has(b))) return
     const operations = moveGroups(blocks, items, path).flatMap(({ block, path }) => membership(block, path))
     if (operations.length) void commit(operations)
   }
   function startRename(b: Block) {
     if (!readOnly && !b.locked && visible(b.id)) {
-      if (!chosen.includes(b)) pick([b])
+      if (!selected.has(b.id)) pick([b])
       rename(b.id)
     }
   }
@@ -106,7 +117,7 @@ export function GlxLayers({ pageId, blocks, all: canvasBlocks, chosen, forms, re
     </form>
   }
   function row(b: Block) {
-    const index = blocks.indexOf(b) + 1
+    const index = numbers.get(b.id)
     const disabled = !!readOnly || !visible(b.id)
     const name = label(b)
     const reading = readings.get(b.path)
@@ -119,7 +130,8 @@ export function GlxLayers({ pageId, blocks, all: canvasBlocks, chosen, forms, re
       onDragOver={event => {
         if (!disabled && event.dataTransfer.types.includes('application/x-glx-layer')) {
           event.preventDefault()
-          setGuide({ id: b.id, below: below(event) })
+          const nextBelow = below(event)
+          if (guide?.id !== b.id || guide.below !== nextBelow) setGuide({ id: b.id, below: nextBelow })
         }
       }}
       onDragEnd={() => setGuide(undefined)}
@@ -130,7 +142,7 @@ export function GlxLayers({ pageId, blocks, all: canvasBlocks, chosen, forms, re
         const items = dragItems(event.dataTransfer.getData('application/x-glx-layer'))
         if (items.length) void commit(reorder(canvasBlocks, items, b, below(event)))
       }}>
-      <button type="button" title={b.path} aria-pressed={chosen.includes(b)} disabled={!visible(b.id)}
+      <button type="button" title={b.path} aria-pressed={selected.has(b.id)} disabled={!visible(b.id)}
         onClick={e => pick([b], e.shiftKey || e.ctrlKey || e.metaKey)}
         onKeyDown={e => { if (e.key === 'F2') startRename(b) }} onDoubleClick={() => onOpen(b.path)}>
         {b.shared ? <Link2 size={13} /> : <Copy size={13} />}
@@ -149,9 +161,9 @@ export function GlxLayers({ pageId, blocks, all: canvasBlocks, chosen, forms, re
     </div>
   }
   function tree(node: PlacementNode): ReactNode {
-    if ('id' in node) return found.includes(node) ? row(node) : null
+    if ('id' in node) return matches.has(node) ? row(node) : null
     const { key, members: all, path } = node
-    if (!all.some(b => found.includes(b))) return null
+    if (!all.some(b => matches.has(b))) return null
     const groupId = path.at(-1)!
     const name = /^[0-9a-f]{8}-/i.test(groupId) ? '编组 ' + node.index : groupId
     const closed = folded.has(key) && !search && !filter
@@ -164,7 +176,7 @@ export function GlxLayers({ pageId, blocks, all: canvasBlocks, chosen, forms, re
         <button type="button" title={(closed ? '展开' : '收起') + name} aria-expanded={!closed}
           onClick={() => { const next = new Set(folded); if (closed) next.delete(key); else next.add(key); setFolded(next) }}>
           {closed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}</button>
-        <button type="button" aria-pressed={all.every(z => chosen.includes(z))} onClick={e => pick(all, e.shiftKey || e.metaKey || e.ctrlKey)}>
+        <button type="button" aria-pressed={all.every(z => selected.has(z.id))} onClick={e => pick(all, e.shiftKey || e.metaKey || e.ctrlKey)}>
           <Folder size={13} /><span>{name} · {all.length}</span></button>
         <button type="button" title={'解散' + name} disabled={readOnly || all.some(z => z.locked)}
           onClick={() => commit([{ op: 'block.ungroup', groupId, pageId }])}><Ungroup size={13} /></button>

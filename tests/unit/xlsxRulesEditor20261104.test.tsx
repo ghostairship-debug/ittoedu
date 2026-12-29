@@ -28,6 +28,53 @@ function clipboard() { const values = new Map<string, string>(); return { getDat
 async function select(ref: string) { const address = screen.getByRole('textbox', { name: '转到单元格' }); fireEvent.change(address, { target: { value: ref } }); fireEvent.keyDown(address, { key: 'Enter' }); await waitFor(() => expect(screen.getByText(/Shift \+ 单击/).parentElement).toHaveTextContent(ref)) }
 
 describe('Excel grid validation and commit navigation', () => {
+  it('keeps text undo and redo local to auxiliary inputs while the grid owns workbook history', async () => {
+    const onUndo = vi.fn(), onRedo = vi.fn(), onEdit = vi.fn()
+    render(<XlsxFileEditor snapshot={snapshot(5, 2)} name="rules.xlsx" onEdit={onEdit} onUndo={onUndo} onRedo={onRedo} />)
+    const nativeHistory = (target: HTMLElement) => {
+      target.focus()
+      expect(fireEvent.keyDown(target, { key: 'z', ctrlKey: true })).toBe(true)
+      expect(fireEvent.keyDown(target, { key: 'y', ctrlKey: true })).toBe(true)
+      expect(fireEvent.keyDown(target, { key: 'Z', metaKey: true, shiftKey: true })).toBe(true)
+    }
+    nativeHistory(screen.getByLabelText('字号'))
+    nativeHistory(screen.getByLabelText('转到单元格'))
+    fireEvent.change(screen.getByLabelText('工作表操作'), { target: { value: 'rename' } })
+    const name = screen.getByLabelText('工作表名称')
+    fireEvent.change(name, { target: { value: '草稿' } })
+    nativeHistory(name)
+    expect(name).toHaveValue('草稿')
+    await act(async () => { expect(fireEvent.keyDown(field(), { key: 'z', ctrlKey: true })).toBe(false) })
+    expect(onUndo).toHaveBeenCalledOnce()
+    expect(onRedo).not.toHaveBeenCalled()
+    expect(onEdit).not.toHaveBeenCalled()
+  })
+
+  it('holds commands through the disk write, explains blocked shortcuts and keeps accepting cell input', async () => {
+    const ref = createRef<OfficeEditorHandle>(), onEdit = vi.fn(async () => snapshot(7, 2))
+    let finish!: (ok: boolean) => void
+    const disk = new Promise<boolean>(resolve => { finish = resolve })
+    render(<XlsxFileEditor ref={ref} snapshot={snapshot()} name="rules.xlsx" onEdit={onEdit} onUndo={vi.fn()} onRedo={vi.fn()} />)
+    input('7')
+    const publish = vi.fn(() => disk)
+    let saving!: Promise<boolean>
+    await act(async () => { saving = ref.current!.flushForSave!(publish) })
+    expect(publish).toHaveBeenCalledOnce()
+    const bold = screen.getByRole('button', { name: '加粗' })
+    expect(bold).toBeDisabled()
+    expect(screen.getByRole('button', { name: '清空内容' })).toBeDisabled()
+    expect(screen.getByLabelText('工作表操作')).toBeDisabled()
+    expect(field()).toBeEnabled()
+    fireEvent.change(field(), { target: { value: '78' } })
+    fireEvent.keyDown(field(), { key: 'b', ctrlKey: true })
+    expect(screen.getByRole('alert')).toHaveTextContent('工作簿正在提交修改或保存')
+    expect(onEdit).toHaveBeenCalledOnce()
+    await act(async () => { finish(true); expect(await saving).toBe(true) })
+    expect(field()).toHaveValue('78')
+    expect(bold).toBeEnabled()
+    expect(screen.getByLabelText('工作表操作')).toBeEnabled()
+  })
+
   it('finishes the disk write before an Enter confirming the next value', async () => {
     const user = userEvent.setup(), ref = createRef<OfficeEditorHandle>()
     const order: string[] = []

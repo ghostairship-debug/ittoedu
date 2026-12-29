@@ -31,6 +31,40 @@ function tabFixture() {
   return { port }
 }
 
+it('keeps the newly created source when another tab is removed in the same turn', async () => {
+  const { port } = tabFixture()
+  const { result } = renderHook(() => useDocumentTabsController({ documentPort: port }))
+  await act(async () => { await result.current.createText('prior') })
+  const prior = result.current.activeTab
+  await act(async () => {
+    await result.current.createMarkdown('current')
+    result.current.removeTab(prior)
+  })
+  expect(result.current.tabs).toMatchObject([{ id: result.current.activeTab, name: 'current.md', path: '' }])
+})
+
+it('discards a late Office read after removing its tab and reopening the same path', async () => {
+  const { port } = tabFixture()
+  const tab = { path: 'D:/slides.pptx', kind: 'presentation' as const, name: 'slides.pptx', lesson: null }
+  const slide = (version: number) => ({ binding: { path: tab.path, fileVersion: String(version), bindingVersion: version }, bytes: new Uint8Array() })
+  const late = deferred<ReturnType<typeof slide>>()
+  vi.stubGlobal('desktopAPI', { pptxPreview: vi.fn().mockResolvedValueOnce(slide(1)).mockReturnValueOnce(late.promise).mockResolvedValueOnce(slide(3)) })
+  const { result } = renderHook(() => useDocumentTabsController({ documentPort: port }))
+  await act(async () => { await result.current.openTab(tab) })
+  const id = result.current.activeTab
+  let loading!: Promise<unknown>
+  await act(async () => {
+    loading = result.current.reloadPptx(id)
+    result.current.removeTab(id)
+    await result.current.openTab(tab)
+  })
+  await act(async () => {
+    late.resolve(slide(2))
+    await expect(loading).rejects.toThrow('此载入已被更新的请求取代')
+  })
+  expect(result.current.tabs).toMatchObject([{ pptxSnapshot: slide(3), officePending: false }])
+})
+
 it('creates untitled HTML as a text document and opens another recovered draft of the same name by id', async () => {
   const { port } = tabFixture()
   const create = vi.spyOn(port.documents!, 'create')

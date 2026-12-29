@@ -73,7 +73,10 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
   const selectedSheetPart = useRef<string | undefined>(undefined), focusCallback = useRef(onFocusChange); focusCallback.current = onFocusChange
   const sheetPositions = useRef(new Map<string, SheetPosition>())
   const tabReturn = useRef<SheetPosition | undefined>(undefined)
-  const [busy, setBusy] = useState(false), [, update] = useState(0), [error, setError] = useState<string | null>(null)
+  const [applying, setApplying] = useState(false), [committing, setCommitting] = useState(false)
+  const [, update] = useState(0), [error, setError] = useState<string | null>(null)
+  // The grid can accept the next input while commands wait for the entire save queue.
+  const busy = applying || committing
   const [sheetName, setSheetName] = useState(embedded?.sheet ?? ''), [selectedCell, setSelectedCell] = useState(embedded?.cell ?? 'A1'), [addressInput, setAddressInput] = useState(embedded?.cell ?? 'A1')
   const [sheetAction, setSheetAction] = useState<'add' | 'rename' | null>(null), [sheetInput, setSheetInput] = useState('')
   const [selectedRanges, setSelectedRanges] = useState<readonly string[] | null>(null)
@@ -216,7 +219,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     if (frame && field instanceof HTMLElement && field !== frame && frame.contains(field) &&
       (embedded || field.matches('.office-xlsx-cell-input, .office-sheet-formula input')))
       resumeFocus.current = { frame, field }
-    busyRef.current = true; setBusy(true); setError(null)
+    busyRef.current = true; setApplying(true); setError(null)
   }
   function canAdvanceDrafts(accepted: OfficeDocumentSnapshot, saved?: CellDraft) {
     if (accepted.inspection.format !== 'xlsx' || !sheet) return false
@@ -230,9 +233,15 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     }
     return true
   }
+  function commandReady() {
+    if (!inFlight.current && !busyRef.current) return true
+    setError('工作簿正在提交修改或保存，请完成后重试。')
+    return false
+  }
   function commit(extra: Edit[] = [], expectedBinding?: OfficeDocumentSnapshot['binding'], advance?: string, save?: () => Promise<boolean>): Promise<boolean> {
     const pending = inFlight.current
-    if (pending && (embedded || extra.length)) return extra.length ? Promise.resolve(false) : pending
+    if (extra.length && !commandReady()) return Promise.resolve(false)
+    if (pending && embedded) return pending
     if (composing.current) { setError('请先完成当前输入，再保存或切换。'); return Promise.resolve(false) }
     // Capture only the entries confirmed so far. Later keystrokes stay in the
     // same draft map and cannot be submitted or cleared by an earlier receipt.
@@ -253,9 +262,11 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       if (saving && savingInput.current === saving) savingInput.current = undefined
       if (inFlight.current !== action) return
       inFlight.current = undefined
+      setCommitting(false)
       setNextInput(undefined)
     })
     inFlight.current = action
+    setCommitting(true)
     return action
   }
   async function apply(extra: Edit[], expectedBinding: OfficeDocumentSnapshot['binding'] | undefined, confirmed: Map<string, CellDraft>, saving?: CellDraft): Promise<boolean> {
@@ -281,7 +292,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       notifyDrafts()
       return true
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); return false }
-    finally { busyRef.current = false; setBusy(false) }
+    finally { busyRef.current = false; setApplying(false) }
   }
   useImperativeHandle(ref, () => ({ flush: () => commit(), flushForSave: save => commit([], undefined, undefined, save) }))
   useLayoutEffect(() => {
@@ -290,7 +301,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     const current = document.activeElement
     // Disabled cells release focus in Chromium. Keep keys inside the workbook
     // until both the command and any worksheet refresh have finished.
-    if (busy || !active) {
+    if (applying || !active) {
       if (current === document.body || current === field && field.matches(':disabled')) frame.focus({ preventScroll: true })
       return
     }
@@ -299,7 +310,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     const target = field.dataset.cell && (!field.isConnected || field.dataset.cell !== selectedCell)
       ? grid.current?.viewport()?.querySelector<HTMLElement>(`[data-cell="${selectedCell}"]`) : field
     target?.focus({ preventScroll: true })
-  }, [busy, active, selectedCell])
+  }, [applying, active, selectedCell])
   useLayoutEffect(() => {
     if (!active) return
     if (!embedded && (revealCell || snapshot.draftDirty || snapshot.history.undoDepth || snapshot.history.redoDepth ||
@@ -337,7 +348,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     if (busyRef.current || !await commit() || busyRef.current) return
     beginBusy()
     try { await action() } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
-    finally { busyRef.current = false; setBusy(false) }
+    finally { busyRef.current = false; setApplying(false) }
   }
   function openFind(replace = false) {
     if (!sheet) return
@@ -405,7 +416,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
       ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   }, [workspaceJump, active, sheet?.name, selectedCell])
   async function summarize(operation: QuickFunction) {
-    if (!sheet || busy || !requireSingleArea('快速公式')) return
+    if (!sheet || !commandReady() || !requireSingleArea('快速公式')) return
     if (dirty) { setError('请先按 Enter 确认当前输入，再插入快速公式。'); return }
     try {
       const edit = quickFormula(sheet, cells, selectedBounds, operation)
@@ -434,11 +445,15 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     if ((event.target as Element).closest('.office-xlsx-find')) return
     if (['b', 'i', 'u'].includes(key) && (event.target as Element).closest('.office-xlsx-grid-shell,.office-sheet-formula')) {
       event.preventDefault(); event.stopPropagation()
-      if (!busy) styleSelection(key === 'b' ? { bold: !selectedStyle?.bold } : key === 'i' ? { italic: !selectedStyle?.italic } : { underline: !selectedStyle?.underline })
+      styleSelection(key === 'b' ? { bold: !selectedStyle?.bold } : key === 'i' ? { italic: !selectedStyle?.italic } : { underline: !selectedStyle?.underline })
       return
     }
     if (key === 's' && !embedded) { event.preventDefault(); event.stopPropagation(); void (onSave ?? commit)() }
-    if (key === 'z' || key === 'y') { event.preventDefault(); event.stopPropagation(); void history(key === 'y' || event.shiftKey ? onRedo : onUndo) }
+    if (key === 'z' || key === 'y') {
+      // The editor frame holds grid focus while a command temporarily disables a cell.
+      if (event.target !== event.currentTarget && !(event.target as Element).closest('.office-xlsx-grid-shell, [data-workbook-history]')) return
+      event.preventDefault(); event.stopPropagation(); void history(key === 'y' || event.shiftKey ? onRedo : onUndo)
+    }
     if (key === 'd' || key === 'r') { event.preventDefault(); event.stopPropagation(); void fill(key === 'd' ? 'down' : 'right') }
   }
   function jump(cell: string) {
@@ -543,7 +558,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     return true
   }
   async function fill(direction: 'down' | 'right') {
-    if (!sheet || busyRef.current || !requireSingleArea('向下或向右填充') || !requireVisibleRange(selectedBounds, '填充')) return
+    if (!sheet || !commandReady() || !requireSingleArea('向下或向右填充') || !requireVisibleRange(selectedBounds, '填充')) return
     try {
       const edits = fillRange(selectedBounds, direction, cell => {
         const pending = drafts.current.get(draftKey(sheet.name, cell))
@@ -555,7 +570,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
   }
   async function dragFill(source: CellRange, target: CellRange, direction: 'down' | 'right'): Promise<boolean> {
-    if (!sheet || busyRef.current || !requireSingleArea('拖拽填充')) return false
+    if (!sheet || !commandReady() || !requireSingleArea('拖拽填充')) return false
     if (drafts.current.size || columnDrafts.current.size || composing.current) { setError('请先按 Enter 确认当前输入，再拖拽填充。'); return false }
     if (!requireVisibleRange(target, '填充')) return false
     if (mergedRanges.some(merge => merge.first.row <= target.last.row && merge.last.row >= target.first.row && merge.first.column <= target.last.column && merge.last.column >= target.first.column)) { setError('拖拽填充范围包含合并单元格，请先取消合并。'); return false }
@@ -827,7 +842,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     {find && sheet && <XlsxFindBar sheet={sheet} sheets={sheets} disabled={busy || dirty} commit={commit} scope={find.scope} showReplace={find.replace}
       onReplaceChange={replace => setFind({ ...find, replace })} onClose={() => setFind(null)} onJump={match => showCell(match.sheet, match.cell)} />}
     <div ref={formulaRow} className="office-sheet-formula"><input aria-label="转到单元格" title={`转到单元格或范围 · 当前选区 ${rangeLabel}`} value={addressInput} onChange={event => setAddressInput(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); jump(addressInput) } }} /><span aria-hidden="true">fx</span>
-      <input aria-label="单元格内容或公式" disabled={busy || !sheet} readOnly={selectedSubordinate || multipleRanges} aria-invalid={selectedFeedback?.state === 'invalid' || undefined} title={multipleRanges ? '多区域仅批量设置格式；请先恢复单区再编辑内容。' : selectedSubordinate ? `合并单元格，请编辑 ${cellName(selectedMerge!.first)}` : selectedFeedback?.message} value={editorText(selectedCell)} onChange={event => typeCell(selectedCell, event.target.value)} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }} onKeyDown={event => {
+      <input aria-label="单元格内容或公式" data-workbook-history disabled={applying || !sheet} readOnly={selectedSubordinate || multipleRanges} aria-invalid={selectedFeedback?.state === 'invalid' || undefined} title={multipleRanges ? '多区域仅批量设置格式；请先恢复单区再编辑内容。' : selectedSubordinate ? `合并单元格，请编辑 ${cellName(selectedMerge!.first)}` : selectedFeedback?.message} value={editorText(selectedCell)} onChange={event => typeCell(selectedCell, event.target.value)} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }} onKeyDown={event => {
         if (event.nativeEvent.isComposing || composing.current || event.nativeEvent.keyCode === 229) return
         if (event.key === 'Enter') { event.preventDefault(); void commit() }
         if (event.key === 'Escape') {
@@ -838,7 +853,7 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
     </div>
     {changedOutside && <DismissibleError className="office-leaf-message" message="文件已被其他操作更新。当前输入已保留，保存会检查原版本。" />}
     <DismissibleError className="office-leaf-message" message={error} onDismiss={() => setError(null)} />
-    <div className="office-xlsx-workarea"><XlsxCellGrid key={sheet?.part ?? sheet?.name ?? ''} ref={grid} sheetName={sheet?.name ?? ''} selectedCell={selectedCell} rowCount={rowCount} columnCount={columnCount} busy={busy} nextInput={busy && active ? nextInput : undefined} gestureVersion={`${JSON.stringify(snapshot.binding)}:${editVersion.current}`}
+    <div className="office-xlsx-workarea"><XlsxCellGrid key={sheet?.part ?? sheet?.name ?? ''} ref={grid} sheetName={sheet?.name ?? ''} selectedCell={selectedCell} rowCount={rowCount} columnCount={columnCount} busy={applying} nextInput={applying && active ? nextInput : undefined} gestureVersion={`${JSON.stringify(snapshot.binding)}:${editVersion.current}`}
       mergedRanges={sheet?.mergedRanges} cutRange={cutMarker?.sheet === sheet?.name ? cutMarker?.range : undefined} columnWidth={columnWidth} onColumnWidth={setColumnWidth} hiddenRows={sheet?.hiddenRows} hiddenColumns={sheet?.hiddenColumns}
       rowHeight={index.rowHeight}
       cell={cellPresentation}

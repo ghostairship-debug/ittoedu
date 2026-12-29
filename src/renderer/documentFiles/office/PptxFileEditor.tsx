@@ -165,14 +165,26 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   const [timingOpen, setTimingOpen] = useState(false)
   const timingPanel = useCallback((node: HTMLDivElement | null) => setTimingOpen(!!node), [])
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null)
+  const historyPending = useRef<Promise<boolean> | null>(null)
+  const canLoadSnapshot = () => {
+    if (pointerDown.current || composing.current || pending.current || historyPending.current) return false
+    if (!propertyDraft.current && !session.current?.editor.isDirty()) return true
+    setError(previous => previous ?? '原件已由其他操作更新，当前人工草稿仍保留，未覆盖新版本。请先保留或处理当前修改。')
+    return false
+  }
+  const resumeDeferredSnapshot = () => {
+    if (!alive.current || !deferredSnapshot.current || !canLoadSnapshot()) return
+    deferredSnapshot.current = false
+    setReload(n => n + 1)
+  }
   const reportDirty = () => {
     const value = Boolean(session.current?.editor.isDirty()) || composing.current || propertyDraft.current
     if (alive.current) setDirty(value)
     latest.current.onDirtyChange(value)
+    resumeDeferredSnapshot()
   }
   const propertyDirtyChanged = useCallback((value: boolean) => {
     propertyDraft.current = value; setPropertyDirty(value); reportDirty()
-    if (!value && deferredSnapshot.current && !session.current?.editor.isDirty() && !pending.current) setReload(n => n + 1)
   }, [])
   const publishFocus = () => {
     const current = session.current?.editor, slide = view.current?.slideId
@@ -186,7 +198,6 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     if (kind) latest.current.onFocusChange?.(focus, kind)
     else latest.current.onFocusChange?.(focus)
   }
-  const historyPending = useRef<Promise<boolean> | null>(null)
   async function flush(fromHistory = false): Promise<boolean> {
     if (discard === 'reloading') return false
     if (discard === 'confirm') setDiscard(null)
@@ -199,7 +210,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
       setError('请完成当前输入或拖动后再保存。'); return false
     }
     if (!current.editor.isDirty()) {
-      if (deferredSnapshot.current) setReload(n => n + 1)
+      resumeDeferredSnapshot()
       return true
     }
     const expected = source.current.binding, version = sequence.current, confirm = current.editor.captureSavepoint()
@@ -234,7 +245,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         pending.current = null
         if (alive.current) {
           setSaving(false)
-          if (deferredSnapshot.current && !current.editor.isDirty() && !propertyDraft.current) setReload(n => n + 1)
+          resumeDeferredSnapshot()
         }
       }
     })()
@@ -251,7 +262,10 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
       catch (reason) { setError(message(reason)); return false }
     })
     historyPending.current = work
-    void work.finally(() => { if (historyPending.current === work) historyPending.current = null })
+    void work.finally(() => {
+      if (historyPending.current === work) historyPending.current = null
+      resumeDeferredSnapshot()
+    })
     return work
   }
   const historyRef = useRef(history); historyRef.current = history
@@ -270,9 +284,8 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     if (session.current && sameBytes(submitted.current ?? source.current.bytes, props.snapshot.bytes)) {
       source.current = props.snapshot; deferredSnapshot.current = false; return
     }
-    if (session.current?.editor.isDirty() || composing.current || pointerDown.current || propertyDraft.current || pending.current) {
+    if (!canLoadSnapshot()) {
       deferredSnapshot.current = true
-      setError('原件已由其他操作更新；当前人工草稿仍保留，未覆盖新版本。请先保留或处理当前修改。')
       return
     }
     let cancelled = false
@@ -424,6 +437,9 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   useEffect(() => {
     const element = root.current
     if (!element) return
+    // SDK text editing on the slide belongs to presentation history.
+    const nativeHistory = (target: EventTarget | null) => target instanceof Element && !surface.current?.contains(target)
+      && !!target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')
     const keydown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setContextMenu(null)
@@ -440,6 +456,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
       if (event.isComposing || !(event.ctrlKey || event.metaKey) || props.active === false) return
       const key = event.key.toLowerCase()
       if (key === 's' || key === 'z' || key === 'y') {
+        if (key !== 's' && nativeHistory(event.target)) return
         event.preventDefault(); event.stopImmediatePropagation()
         if (key === 's') void (latest.current.onSave?.() ?? flushRef.current())
         else void historyRef.current(key === 'y' || event.shiftKey ? 'redo' : 'undo')
@@ -463,6 +480,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     const beforeinput = (event: Event) => {
       const input = event as InputEvent
       if (input.inputType === 'historyUndo' || input.inputType === 'historyRedo') {
+        if (nativeHistory(event.target)) return
         event.preventDefault(); event.stopImmediatePropagation()
         void historyRef.current(input.inputType === 'historyUndo' ? 'undo' : 'redo')
       }
@@ -510,6 +528,8 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     const current = session.current, mounted = view.current, slideId = mounted?.slideId
     if (!current || !mounted || !slideId || propertyDraft.current || composing.current || pointerDown.current || playing || clipboardBusy) return
     const version = sequence.current, ids = pptxObjectSelection(current.editor, slideId)
+    const origin = document.activeElement
+    const ownedFocus = origin === document.body || root.current?.contains(origin)
     const chosen = current.editor.selection, enteredGroup = chosen.kind === 'elements' ? chosen.enteredGroup : null
     setClipboardBusy(true)
     try {
@@ -538,7 +558,14 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
           deletePptxObjects(current.editor, slideId)
         }
       }
-      if (alive.current) { setError(null); publishFocus(); mounted.element.focus({ preventScroll: true }) }
+      if (alive.current && latest.current.active !== false && session.current === current && view.current === mounted && mounted.slideId === slideId) {
+        setError(null)
+        // Disabling the initiating toolbar button can release its focus to the body.
+        if (ownedFocus && (document.activeElement === origin || document.activeElement === document.body)) {
+          publishFocus()
+          mounted.element.focus({ preventScroll: true })
+        }
+      }
     } catch (reason) { if (alive.current) setError(message(reason)) }
     finally { if (alive.current) setClipboardBusy(false) }
   }

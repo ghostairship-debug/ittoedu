@@ -387,7 +387,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     const hasExtension = format === 'html' ? /\.html?$/i.test(name) : name.toLowerCase().endsWith(extension)
     const title = hasExtension ? name : `${name || '未命名文档'}${extension}`
     const snapshot = await api.create({ kind, source: '', resources: { assets: {}, components: {} } }, title)
-    setTabs(current => [...current, { id: snapshot.documentId, documentId: snapshot.documentId, path: '', name: title, kind: 'document', dirty: snapshot.dirty, lesson: null }])
+    attachSourceTab(snapshot, { name: title })
     if (ticket === navigation.current) setActive(snapshot.documentId)
   }
   const createMarkdown = (name = '未命名 MD 文档') => createSource(name, 'markdown')
@@ -440,7 +440,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
   }
   function removeTab(id: string) {
     clearOfficeAutoSave(id)
-    cancelOfficeRead(id); latestOfficeBindings.current.delete(id)
+    cancelOfficeRead(id); officeReadTokens.current.delete(id); latestOfficeBindings.current.delete(id)
     mediaEditors.current.delete(id); officeEditors.current.delete(id); officeEditorRefs.current.delete(id)
     editorRefs.current.delete(id); mediaEditorRefs.current.delete(id)
     documents.current.delete(id); subscriptions.current.get(id)?.(); subscriptions.current.delete(id)

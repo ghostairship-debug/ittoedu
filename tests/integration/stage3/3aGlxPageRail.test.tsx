@@ -134,6 +134,20 @@ it('shares selection between the horizontal strip, grid and chapter list and mov
   expect(screen.getByTitle('结语')).toHaveAttribute('aria-current', 'page')
 })
 
+it('reveals the active chapter after moving out of a multi-selection with the rail collapsed', async () => {
+  const { click } = setup()
+  fireEvent.click(screen.getByTitle('实验'), { shiftKey: true })
+  expect(screen.getByTitle('开场')).toHaveAttribute('aria-pressed', 'true')
+  await click('收起章节 · 下篇')
+  await click('收起页带')
+  await click('下一页')
+  expect(screen.queryByTitle('小结')).toBeNull()
+  await click('展开页带')
+  expect(screen.getByTitle('小结')).toHaveAttribute('aria-current', 'page')
+  expect(screen.getByTitle('小结')).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByTitle('开场')).toHaveAttribute('aria-pressed', 'false')
+})
+
 it('finds the requested page number among same-named imports and identifies the page being renamed', async () => {
   const same = '湖岸观察'
   const { click, rename, session } = setup(project => {

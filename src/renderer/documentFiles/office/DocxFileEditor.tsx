@@ -8,6 +8,7 @@ import { TextSelection, type EditorState } from 'prosemirror-state'
 import { toggleMark } from 'prosemirror-commands'
 import { FitRow } from '../../ui/FitRow'
 import { useWordPagePan } from './useWordPagePan'
+import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { DocxParagraphStyle, DocxTextStyle } from '../../../shared/workbench/officeFiles'
 import type { OfficeDocumentSnapshot } from '../../../shared/workbench/officeDocument'
 import type { OfficeField } from '../../../shared/workbench/officeFields'
@@ -129,7 +130,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
   function readVersion() { return `${JSON.stringify(snapshot.binding)}:${JSON.stringify(source.current.binding)}:${editVersion.current}` }
   function imageVersionCurrent() {
     const shown = source.current.binding, latest = incoming.current.binding
-    return shown.path === latest.path && (shown.bindingVersion > latest.bindingVersion || shown.bindingVersion === latest.bindingVersion && shown.fileVersion === latest.fileVersion)
+    return sameWorkspacePath(shown.path, latest.path) && (shown.bindingVersion > latest.bindingVersion || shown.bindingVersion === latest.bindingVersion && shown.fileVersion === latest.fileVersion)
   }
 
   function selectionChanged(state: EditorState) {

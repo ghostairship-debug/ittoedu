@@ -147,6 +147,17 @@ describe('Word image context without an object write grant', () => {
     expect(f.onFocusChange).toHaveBeenLastCalledWith({ image: 0, paragraph: 1, imageName: 'replacement.png', part: 'word/media/replacement.png' })
   })
 
+  it('recognizes the same Windows image source across slash and case changes with a retained draft', async () => {
+    const f = mount(), next = snapshot()
+    act(() => { const paragraph = wordParagraphs(f.kernel.view.state.doc)[0]; f.kernel.view.dispatch(f.kernel.view.state.tr.insertText(' draft', paragraph.to)) })
+    next.binding.path = 'c:\\IMAGE-Context.docx'
+    f.rendered.rerender(f.ui(next))
+    await clickPicture()
+    expect(f.onFocusChange.mock.lastCall?.[0]).toMatchObject({ image: 0, part })
+    expect(screen.getByRole('textbox', { name: '第 1 段' })).toHaveTextContent('Before image draft')
+    expect(f.onEdit).not.toHaveBeenCalled()
+  })
+
   it('does not publish an old image under a newer external binding while local text is retained', async () => {
     const f = mount()
     act(() => { const paragraph = wordParagraphs(f.kernel.view.state.doc)[0]; f.kernel.view.dispatch(f.kernel.view.state.tr.insertText(' draft', paragraph.to)) })

@@ -88,6 +88,31 @@ function SourceDiagnostics({ issues, onLocate }: { issues: DocumentDiagnostic[];
 
 const FORMAT_FLAGS = ['bold', 'italic', 'underline', 'strike', 'emphasis'] as const
 
+function samePosition(a: DocumentPoint, b: DocumentPoint) {
+  if (a.blockId !== b.blockId || a.offset !== b.offset) return false
+  const left = a.slot, right = b.slot
+  switch (left.kind) {
+    case 'field': return right.kind === 'field' && left.field === right.field
+    case 'item': return right.kind === 'item' && left.itemId === right.itemId
+    case 'header': return right.kind === 'header' && left.columnId === right.columnId
+    case 'cell': return right.kind === 'cell' && left.rowId === right.rowId && left.columnId === right.columnId
+  }
+}
+
+// File editors can use the entire source as the revision.
+function sameSelection(a: DocumentSelection | null, b: DocumentSelection | null) {
+  if (a === b) return true
+  if (!a || !b || a.revision !== b.revision) return false
+  switch (a.kind) {
+    case 'object': return b.kind === 'object' && a.blockId === b.blockId
+    case 'cells': return b.kind === 'cells' && a.tableId === b.tableId
+      && a.anchor.rowId === b.anchor.rowId && a.anchor.columnId === b.anchor.columnId
+      && a.head.rowId === b.head.rowId && a.head.columnId === b.head.columnId
+    case 'text': return b.kind === 'text' && a.anchor.affinity === b.anchor.affinity && a.head.affinity === b.head.affinity
+      && samePosition(a.anchor, b.anchor) && samePosition(a.head, b.head)
+  }
+}
+
 function findDocumentBlock(blocks: readonly DocumentBlock[], id: string): DocumentBlock | null {
   for (const block of blocks) {
     if (block.id === id) return block
@@ -506,7 +531,8 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     if (target) {
       const selected = mode === 'layout' ? layout.current?.view.state.selection : source.current?.state.selection.main
       const nextPin = selected && selected.from < selected.to ? { mode, from: selected.from, to: selected.to, revision: target.revision } : null
-      setLocalPin(previous => JSON.stringify(previous) === JSON.stringify(nextPin) ? previous : nextPin)
+      setLocalPin(previous => previous && nextPin && previous.mode === nextPin.mode && previous.revision === nextPin.revision
+        && previous.from === nextPin.from && previous.to === nextPin.to ? previous : nextPin)
     } else setLocalPin(null)
     contextualTargetRef.current = target
     setContextualTarget(target)
@@ -514,10 +540,10 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   }
   function publishLayoutSelection(selection: DocumentSelection | null, notifyOwner = true) {
     if (latest.current.active === false) return
-    setSemanticSelection(previous => JSON.stringify(previous) === JSON.stringify(selection) ? previous : selection)
+    setSemanticSelection(previous => sameSelection(previous, selection) ? previous : selection)
     if (notifyOwner) latest.current.onSelection?.(selection)
     if (!selection) { publishContextualTarget(null); return }
-    if (selection.kind === 'text' && JSON.stringify(selection.anchor.slot) === JSON.stringify(selection.head.slot) && selection.anchor.blockId === selection.head.blockId && selection.anchor.offset === selection.head.offset) {
+    if (selection.kind === 'text' && samePosition(selection.anchor, selection.head)) {
       const table = layout.current && resolveDocumentTableEditorTarget(layout.current.view.state)
       if (table) publishContextualTarget({ selection, ...(deferredLayoutSource ? {} : { ranges: null, source: draft.current }), revision: latest.current.revision, mode: 'layout',
         label: '表格', message: '请选择表格中的文字后再交给 AI 修改' })
@@ -1514,7 +1540,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
       {mode === 'layout' && props.contentScope !== 'formula' && <>
         {!documentScope && props.toolbarHost ? <TextFormatControls value={{ fontFamily: format.fontFamily, fontSize: format.fontSize, color: format.color, highlightColor: format.highlightColor, ...format.flags }} onStyle={style} onToggle={toggleStyle}
           onStep={direction => style(effective => ({ fontSize: stepFontSize(effective.fontSize ?? 16, direction) }))}
-          scope={<>{props.toolbarScope && `${props.toolbarScope} · `}{(semanticSelection?.kind === 'cells' ? '所选单元格' : semanticSelection?.kind === 'text' && (semanticSelection.anchor.blockId !== semanticSelection.head.blockId || semanticSelection.anchor.offset !== semanticSelection.head.offset || JSON.stringify(semanticSelection.anchor.slot) !== JSON.stringify(semanticSelection.head.slot)) ? '所选文字' : '输入位置')}</>} /> : <>
+          scope={<>{props.toolbarScope && `${props.toolbarScope} · `}{(semanticSelection?.kind === 'cells' ? '所选单元格' : semanticSelection?.kind === 'text' && !samePosition(semanticSelection.anchor, semanticSelection.head) ? '所选文字' : '输入位置')}</>} /> : <>
         {([['bold', '粗体'], ['italic', '斜体'], ['underline', '下划线']] as const).map(([key, label]) => <button key={key} type="button" onMouseDown={event => event.preventDefault()} aria-label={label} title={label} aria-pressed={format.flags[key]} onClick={() => toggleStyle(key)}>{key === 'bold' ? <Bold size={16} /> : key === 'italic' ? <Italic size={16} /> : <Underline size={16} />}</button>)}
         {typefaceControls}
         {!props.compactDocumentToolbar && <>
@@ -1618,7 +1644,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
       {!props.lightTextFormatting && (textTools || cellTextTools) && <>
         {flowObjectSelection ? <TextFormatControls value={{ fontFamily: format.fontFamily, fontSize: format.fontSize, color: format.color, highlightColor: format.highlightColor, ...format.flags }} onStyle={style} onToggle={toggleStyle}
           onStep={direction => style(effective => ({ fontSize: stepFontSize(effective.fontSize ?? 16, direction) }))}
-          scope={semanticSelection?.kind === 'object' ? '全文' : semanticSelection?.kind === 'cells' ? '所选单元格' : semanticSelection?.kind === 'text' && semanticSelection.anchor.blockId === semanticSelection.head.blockId && semanticSelection.anchor.offset === semanticSelection.head.offset && JSON.stringify(semanticSelection.anchor.slot) === JSON.stringify(semanticSelection.head.slot) ? '输入位置' : '所选文字'} /> : <>
+          scope={semanticSelection?.kind === 'object' ? '全文' : semanticSelection?.kind === 'cells' ? '所选单元格' : semanticSelection?.kind === 'text' && samePosition(semanticSelection.anchor, semanticSelection.head) ? '输入位置' : '所选文字'} /> : <>
           <QuickBarButton label="当前选区加粗" icon={<Bold size={14} />} pressed={format.flags.bold} onClick={() => toggleStyle('bold')} />
           <QuickBarButton label="当前选区斜体" icon={<Italic size={14} />} pressed={format.flags.italic} onClick={() => toggleStyle('italic')} />
           <QuickBarButton label="当前选区下划线" icon={<Underline size={14} />} pressed={format.flags.underline} onClick={() => toggleStyle('underline')} />

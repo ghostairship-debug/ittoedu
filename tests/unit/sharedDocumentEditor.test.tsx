@@ -27,6 +27,26 @@ function mount() {
   return { ...editor, change, undo, redo, diagnostic, cleanup: () => { editor.destroy(); element.remove() } }
 }
 describe('sharedDocumentEditor', () => {
+  it('moves the layout caret and pinned range without serializing the source revision', () => {
+    const source = '正文选区'.repeat(1024)
+    const parsed = parseDocumentMarkdown(source, { target: 'file', createId: () => 'paragraph' })
+    if (parsed.status !== 'valid') throw new Error('Expected valid Markdown')
+    const factory = vi.spyOn(editorSession, 'createLayoutEditor'), onSelection = vi.fn()
+    const rendered = render(<SharedDocumentEditor target="file" initialMode="layout" document={parsed.document}
+      sourceMap={parsed.sourceMap} sourceDraft={source} revision={source} onChange={() => true}
+      onSelection={onSelection} onDraft={vi.fn()} onUndo={vi.fn()} onRedo={vi.fn()} />)
+    const { view } = factory.mock.results.at(-1)!.value as ReturnType<typeof createLayoutEditor>
+    const stringify = vi.spyOn(JSON, 'stringify')
+    try {
+      for (const end of [2, 4, 6]) {
+        act(() => view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 2, end))))
+        expect(onSelection).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'text', revision: source,
+          head: expect.objectContaining({ offset: end - 1 }) }))
+      }
+      expect(stringify.mock.calls.some(([value]) => value?.revision === source)).toBe(false)
+    } finally { stringify.mockRestore(); factory.mockRestore(); rendered.unmount() }
+  })
+
   it('discards only the local file draft while retaining original unsupported source verbatim', async () => {
     const source = '<div>完整原始课文</div>\n'
     const original = { content: { blocks: [] }, resources: emptyDocumentResources() }

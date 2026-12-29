@@ -74,8 +74,11 @@ export function GlxPageRail(props: Props) {
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [drag, setDrag] = useState<Drag>()
-  const chosen = new Set(selectedPages ?? localIds)
-  const ids = chosen.has(page.id) ? pages.filter(p => chosen.has(p.id)).map(p => p.id) : [page.id]
+  const { ids, selectedIds } = useMemo(() => {
+    const chosen = new Set(selectedPages ?? localIds)
+    const ids = chosen.has(page.id) ? pages.filter(p => chosen.has(p.id)).map(p => p.id) : [page.id]
+    return { ids, selectedIds: new Set(ids) }
+  }, [selectedPages, localIds, pages, page.id])
   const multiple = ids.length > 1
   const expanded = view === 'grid' || view === 'list'
   const query = expanded ? search.trim().toLocaleLowerCase() : ''
@@ -96,6 +99,7 @@ export function GlxPageRail(props: Props) {
     setView(next)
   }
   const lastPage = useRef({ id: page.id, title: page.title, index })
+  const revealOnExpand = useRef(false)
   const wasRenaming = useRef(false)
   function revealPage() { current.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }) }
   useLayoutEffect(() => {
@@ -109,7 +113,7 @@ export function GlxPageRail(props: Props) {
     lastPage.current = { id: page.id, title: page.title, index }
     // Searching never changes the selection. Keep a page visible after an
     // explicit move or rename takes it out of the current results.
-    if (last.id !== page.id || last.title !== page.title || last.index !== index) {
+    if (revealOnExpand.current || last.id !== page.id || last.title !== page.title || last.index !== index) {
       if (query && !matches(page)) setSearch('')
       unfoldCurrent()
     }
@@ -137,7 +141,7 @@ export function GlxPageRail(props: Props) {
       const a = order.get(anchor.current) ?? index, b = order.get(id)!
       choose(id, pages.slice(Math.min(a, b), Math.max(a, b) + 1).map(p => p.id))
     } else if (event?.ctrlKey || event?.metaKey) {
-      const values = ids.includes(id) ? ids.filter(i => i !== id) : [...ids, id]
+      const values = selectedIds.has(id) ? ids.filter(i => i !== id) : [...ids, id]
       choose(values.at(-1) ?? id, values.length ? values : [id])
       anchor.current = id
     } else {
@@ -212,20 +216,20 @@ export function GlxPageRail(props: Props) {
     const prior = previous?.get(id)
     const options = () => {
       if (editing?.kind === 'options' && editing.id === id) { close(); return }
-      if (ids.includes(id) && multiple) choose(id, ids)
+      if (selectedIds.has(id) && multiple) choose(id, ids)
       else select(id)
       setEditing({ kind: 'options', id })
     }
     return <div key={id} className="glx-rail-card">
       <button type="button" ref={active ? current : undefined} className="glx-rail-page" data-page-id={id}
-        aria-current={active ? 'page' : undefined} aria-pressed={ids.includes(id)} title={item.title}
+        aria-current={active ? 'page' : undefined} aria-pressed={selectedIds.has(id)} title={item.title}
         data-drop={drag?.over === id ? drag.after ? 'after' : 'before' : undefined} draggable={!busy && !readOnly}
         onClick={event => select(id, event)} onDoubleClick={() => expanded ? switchView('strip') : rename(id)}
         onContextMenu={event => { event.preventDefault(); options() }}
         onDragStart={event => {
           event.dataTransfer.setData('application/x-guoling-page', id)
           event.dataTransfer.effectAllowed = 'move'
-          setDrag({ ids: ids.includes(id) ? ids : [id] })
+          setDrag({ ids: selectedIds.has(id) ? ids : [id] })
         }}
         onDragOver={event => {
           if (!drag) return
@@ -259,18 +263,22 @@ export function GlxPageRail(props: Props) {
   // Equal chapter names can identify different runs after reordering.
   const sections = new Map<string, { path: string[]; ids: string[] }>()
   let chapterMenu: ReactNode
-  function tree(nodes: typeof deck.toc, parent: number[] = [], names: string[] = []): ReactNode {
+  const foldedKeys = new Set(folded)
+  function tree(nodes: typeof deck.toc, parent: number[] = [], names: string[] = [], hidden = false): ReactNode {
     return nodes.map((node, i) => {
       const { chapter: name, pageIds, children } = node
       const at = [...parent, i], key = at.join('.') + ':' + name
-      if (!name) return pageIds.filter(id => !query || matches(pages[order.get(id)!])).map(row)
+      if (!name) return hidden ? null : pageIds.filter(id => !query || matches(pages[order.get(id)!])).map(row)
       const path = [...names, name]
       const members = chapterMembers(node)
       sections.set(key, { path, ids: members })
-      const content = children ? tree(children, at, path) : pageIds.filter(id => !query || matches(pages[order.get(id)!])).map(row)
+      const collapsed = !query && foldedKeys.has(key)
+      // Keep nested chapter destinations available even when their cards are hidden.
+      const content = children ? tree(children, at, path, hidden || collapsed)
+        : hidden || collapsed ? null : pageIds.filter(id => !query || matches(pages[order.get(id)!])).map(row)
+      if (hidden) return null
       if (query && !members.some(id => matches(pages[order.get(id)!]))) return null
       const open = editing?.kind === 'section' && editing.id === key
-      const collapsed = !query && folded.includes(key)
       if (open) chapterMenu = <div className="glx-rail-pop" role="dialog" aria-label="管理章节">
         {nameForm('章节名称', name, value => chapter({ type: 'rename', at, name: value }))}
         <div className="glx-rail-actions">
@@ -299,8 +307,10 @@ export function GlxPageRail(props: Props) {
       void run(() => onEdit(ids.map(pageId => ({ op: 'page.update', pageId, patch: { chapterPath: target?.path ?? [] } }))))
     } else move(ids, order.get(target.ids.at(-1)!)! + 1, target.path)
   }
-  const list = tree(deck.toc)
+  const list = view === 'collapsed' ? null : tree(deck.toc)
   function unfoldCurrent() {
+    revealOnExpand.current = view === 'collapsed'
+    if (revealOnExpand.current) return
     const next = folded.filter(key => !sections.get(key)?.ids.includes(page.id))
     if (next.length !== folded.length) fold(next)
   }
@@ -318,9 +328,8 @@ export function GlxPageRail(props: Props) {
   // view is already on the rail, so never build a second program navigator.
   const program = useMemo(() => prepared && !page.view && typeof source === 'string' && /\.html?$/i.test(page.path)
     ? inspectProgramRoutes(source) : undefined, [page.path, page.view, source, prepared])
-  const selection = JSON.stringify(ids)
   const restrictions = useMemo(() => prepared ? pageRestrictions(project, ids) : { copy: undefined, remove: undefined },
-    [project, selection, prepared])
+    [project, ids, prepared])
   const commands = { ...props, page, ids, close, run, restrictions }
   const states = project.canvas.states.filter(s => s.pageId === page.id)
   const representative = !multiple && (states.length > 0 || !!page.thumbnail) && <div className="glx-rail-line">
@@ -338,7 +347,7 @@ export function GlxPageRail(props: Props) {
       {states.map(s => <option key={s.id} value={'state/' + s.id}>{s.name}</option>)}
     </select>
   </div>
-  const settings = <><div className="glx-rail-line">
+  const settings = (expanded || editing?.kind === 'options') && <><div className="glx-rail-line">
     <span>章节</span><select aria-label="所属章节" title="批量归章" disabled={readOnly} value={multiple ? 'batch' : selected?.[0] ?? ''}
       onChange={event => assignChapter(event.target.value)}>
       {multiple && <option value="batch" disabled>批量归章</option>}

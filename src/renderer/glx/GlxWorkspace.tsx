@@ -25,7 +25,7 @@ import { GlxTransferDialog } from './GlxTransferDialog'
 import { GlxExternal } from './GlxExternal'
 import { useGlxPresenter } from './GlxPresenter'
 import { GlxDeliveryDialog } from './GlxDeliveryDialog'
-import { GlxInspector, type GlxInspectorHandle } from './GlxInspector'
+import { GlxInspector, pageLayers, type GlxInspectorHandle } from './GlxInspector'
 import { useGlxInspectorLayout } from './useGlxInspectorLayout'
 import { GlxImageEditor } from './GlxImageEditor'
 import { GlxOfficeEditor } from './GlxOfficeEditor'
@@ -792,8 +792,9 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       },
     }
   }
-  const localBlocks = blocksForPage(project, pageId)
-  const ids = selected.filter(id => localBlocks.some(b => b.id === id && visibleInScene(b)))
+  const layers = pageLayers(project, pageId, stateId, showAllLayers)
+  const localBlocks = layers.blocks
+  const ids = selected.filter(id => layers.visibleIds.has(id))
   const editProject = async (operations: ProjectEditInput['operations'], baseRevision = scope.baseRevision) =>
     acceptEdit(await track(glx({ type: 'project', ...scope, baseRevision, operations, headOnly: true as const })))
   const writeSources = async (changes: SourceChange[], baseRevision: number, operations?: ProjectEditInput['operations']) => {
@@ -1271,7 +1272,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
           if (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
             resizePanel(Math.min(440, Math.max(232, panelWidth + (event.key === 'ArrowLeft' ? 12 : -12))))
         }} />
-      <GlxInspector {...viewProps} {...routeProps} inlineSelectionCount={inline.selectionCount} onAllLayers={onAllLayers} ref={inspectorEditor} scope={active && !suspended && !preview && !map && !dialog && !focus && inspector ? scope : undefined} onMaterials={openMaterials}
+      <GlxInspector {...viewProps} {...routeProps} layers={layers} inlineSelectionCount={inline.selectionCount} onAllLayers={onAllLayers} ref={inspectorEditor} scope={active && !suspended && !preview && !map && !dialog && !focus && inspector ? scope : undefined} onMaterials={openMaterials}
         key={JSON.stringify([documentId, snapshot.epoch])} recovery={{ api, documentId, epoch: snapshot.epoch }}
         pageObjects={!preview && !focus && !map && /\.html?$/i.test(page.path) && typeof baseHtml === 'string' &&
           !/^(\s*<!doctype[^>]*>)?(\s*<meta[^>]*>)*\s*$/i.test(baseHtml) &&

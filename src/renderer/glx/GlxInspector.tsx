@@ -30,7 +30,25 @@ type Camera = ProjectData['canvas']['cameras'][number]
 type Scene = ProjectData['canvas']['states'][number]
 type Operations = ProjectEditInput['operations']
 
+function visibleLayerIds(blocks: Block[], state?: Scene, showAll = false) {
+  const listed = state?.visibleBlockIds && new Set(state.visibleBlockIds)
+  const ids = new Set<string>()
+  for (const b of blocks) {
+    if (showAll || (listed ? b.global || listed.has(b.id) : inScene(state, b))) ids.add(b.id)
+  }
+  return ids
+}
+
+export function pageLayers(project: ProjectData, pageId: string, stateId?: string, showAll?: boolean) {
+  const blocks = blocksForPage(project, pageId).reverse()
+  const state = pageScene(project, pageId, stateId)
+  return { blocks, state, visibleIds: visibleLayerIds(blocks, state, showAll) }
+}
+
+const layerNumbers = (blocks: Block[]) => new Map(blocks.map((b, i) => [b.id, i + 1]))
+
 export interface GlxInspectorProps extends GlxRouteProps {
+  layers?: ReturnType<typeof pageLayers>
   recovery?: InspectorRecoveryOwner
   pageObjects?: ReactNode
   inlineSelectionCount?: number
@@ -65,17 +83,18 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
   const { project, pageId, readOnly, selected, onSelect, onOpen, cameraId, stateId, onCamera, onState, onLocate, onError } = props
   const { deck, canvas, manifest, files } = project
   const page = deck.pages.find(p => p.id === pageId)
-  const blocks = blocksForPage(project, pageId).reverse()
+  const { blocks, state, visibleIds } = props.layers ?? pageLayers(project, pageId, stateId, props.showAllLayers)
+  const numbers = layerNumbers(blocks)
   const excluded = canvas.blocks.filter(b => b.global && !blockOnPage(b, pageId))
   const pages = props.selectedPages?.length ? props.selectedPages : [pageId]
   const cameras = canvas.cameras.filter(c => c.pageId === pageId)
   const states = canvas.states.filter(s => s.pageId === pageId)
-  const state = pageScene(project, pageId, stateId)
   const differences = state && !props.showAllLayers ? sceneDifferences(project, state) : []
   const localBackground = !!state?.background && !props.showAllLayers
   const differenceCount = differences.length + Number(localBackground)
-  const visible = (id: string) => !!props.showAllLayers || blocks.some(b => b.id === id && inScene(state, b))
-  const chosen = blocks.filter(b => selected.includes(b.id) && visible(b.id))
+  const visible = (id: string) => visibleIds.has(id)
+  const selectedIds = new Set(selected)
+  const chosen = blocks.filter(b => selectedIds.has(b.id) && visible(b.id))
   const single = chosen.length === 1 ? chosen[0] : undefined
   const sequence = glxVideoTimeline(single)
   const sources = useMemo(() => [...Object.keys(files), ...manifest.media ?? []], [files, manifest.media])
@@ -104,13 +123,16 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
   const owner = canvas.blocks.find(b => b.path === source)
   const placeable = owner?.shared !== false && (manifest.media?.includes(source) ||
     /\.(?:html?|docx|pptx|xlsx|md|markdown|txt|jpe?g|gif|png|webp|avif|svg)$/i.test(source))
-  const label = (b: Block) => (blocks.indexOf(b) + 1) + ' · ' + (b.name || sourceLabel(b.path))
+  const label = (b: Block) => numbers.get(b.id) + ' · ' + (b.name || sourceLabel(b.path))
   const readings = new Map([...new Set(blocks.map(b => b.path))].map(path => [path, glxBindingLabel(project, path)]))
+  const numbersByPage = new Map([[pageId, numbers]])
   const uses = [
     ...pagePlacements(project, source, pageId).map(p => ({ pageId: p.id, id: undefined, name: p.title + ' · 页底稿' })),
     ...canvas.blocks.filter(b => b.path === source).map(b => {
-      const location = deck.pages.find(p => p.id === pageId && blockOnPage(b, p.id)) ?? deck.pages.find(p => blockOnPage(b, p.id))
-      const n = location ? blocksForPage(project, location.id).reverse().indexOf(b) + 1 : 0
+      const location = numbers.has(b.id) ? page : deck.pages.find(p => blockOnPage(b, p.id))
+      if (location && !b.name && !numbersByPage.has(location.id))
+        numbersByPage.set(location.id, layerNumbers(blocksForPage(project, location.id).reverse()))
+      const n = (location && numbersByPage.get(location.id)?.get(b.id)) ?? 0
       return { pageId: location?.id, id: b.id, name: (location?.title ?? '未显示') + ' · ' + (b.name || '图层 ' + n) +
         (b.global ? ' · 全局' : '') }
     }),
@@ -155,11 +177,11 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
 
   function showState(next?: Scene, copies?: Map<string, string>) {
     onState(next?.id)
-    const included = (id: string) => blocks.some(b => b.id === id && inScene(next, b))
-    if (currentCamera?.blockId && !included(currentCamera.blockId)) onCamera()
+    const included = visibleLayerIds(blocks, next)
+    if (currentCamera?.blockId && !included.has(currentCamera.blockId)) onCamera()
     onSelect(selected.flatMap(id => {
       const copy = copies?.get(id)
-      return copy ? [copy] : included(id) ? [id] : []
+      return copy ? [copy] : included.has(id) ? [id] : []
     }))
   }
 
@@ -268,6 +290,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
     const checked = saved ? saved.getAll('visible').map(String) : edit.kind === 'state' && edit.item ? edit.item.visibleBlockIds
       : !states.length ? blocks.filter(b => !b.initiallyHidden).map(b => b.id)
         : chosen.length ? chosen.map(b => b.id) : state?.visibleBlockIds
+    const checkedIds = checked && new Set(checked)
     const id = view!.id
     return <form key={edit.kind + ':' + id} inert={readOnly} className="glx-inspector__editor"
       {...bindForm('view', captureView, data => {
@@ -301,7 +324,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
         <label><input type="checkbox" name="initial" defaultChecked={saved?.has('initial') ?? (!states.length || !!edit.item?.initial)} />设为初始状态</label>
         {!!blocks.length && <div className="glx-inspector__list" role="group" aria-label="显示对象">
           {blocks.map(b => <label key={b.id} title={b.path}>
-            <input type="checkbox" name="visible" value={b.id} defaultChecked={checked ? checked.includes(b.id) : inScene(edit.item ?? state, b)} />
+            <input type="checkbox" name="visible" value={b.id} defaultChecked={checkedIds ? checkedIds.has(b.id) : inScene(edit.item ?? state, b)} />
             <span>{label(b)}</span>
           </label>)}
         </div>}
@@ -337,7 +360,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
       <section>
         {props.pageObjects}
         {(!props.pageObjects || !!blocks.length) && <GlxLayers pageId={pageId} blocks={blocks} all={canvas.blocks} chosen={chosen} forms={forms} visible={visible} readings={readings}
-          label={label} readOnly={readOnly} onPick={ids => { setPicked(undefined); onSelect(ids) }} onOpen={onOpen} />}
+          numbers={numbers} label={label} readOnly={readOnly} onPick={ids => { setPicked(undefined); onSelect(ids) }} onOpen={onOpen} />}
         {excluded.length > 0 && <details className="glx-uses">
           <summary>本页未启用的全局项 · {excluded.length}</summary>
           {excluded.map(b => <button type="button" key={b.id} disabled={readOnly} title={b.path}

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useState } from 'react'
+import { Profiler, useState } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { buildToc, parseProject, type BackgroundScope, type ProjectData } from '../../src/core/v2/guolingProject'
@@ -45,7 +45,8 @@ function mount(selected = ['a'], image = false, across = false, prerequisite = f
         update(session.edit({ operationId: 'change-' + revision, expectedRevision: revision, operations }).revision)
       }} />
   }
-  render(<Inspector />)
+  const rendered = vi.fn()
+  render(<Profiler id="inspector" onRender={rendered}><Inspector /></Profiler>)
   const act = async (fn: () => void) => {
     const before = session.revision
     fn()
@@ -55,7 +56,7 @@ function mount(selected = ['a'], image = false, across = false, prerequisite = f
       expect(screen.getByRole('group', { name: '画布检查器' })).toBeEnabled()
     })
   }
-  return { project: () => session.snapshot(), demo, frame, background, present, locate, open,
+  return { project: () => session.snapshot(), demo, frame, background, present, locate, open, rendered,
     apply: (name: string) => act(() => fireEvent.click(button(name))), act }
 }
 
@@ -165,6 +166,27 @@ it('shows all four selection edges while typing and applies fractional dimension
   await apply('应用选区位置与尺寸')
   expect(project().canvas.blocks[1].frame).toMatchObject({ x: 122.75, y: 12, w: 100, h: 60.5 })
   expect(edges()).toHaveTextContent(/右 222.75.*下 72.5/)
+})
+
+it('keeps page numbering, scene visibility and selection when dragging inside filtered layers', () => {
+  const { rendered } = mount(['a', 'b', 'c'], false, false, false, project => {
+    project.canvas.states.push({ id: 'only-b', pageId: 'one', name: '显示正文', initial: true, visibleBlockIds: ['b'] })
+  })
+  change('搜索图层', 'b.html')
+  const visible = button('2 · b.html'), excluded = button('1 · b.html')
+  expect(visible).toHaveAttribute('aria-pressed', 'true')
+  expect(excluded).toHaveAttribute('aria-pressed', 'false')
+  expect(excluded).toBeDisabled()
+  const row = visible.closest('[data-layer-id]')!
+  const dataTransfer = { types: ['application/x-glx-layer'] }
+  fireEvent.dragOver(row, { dataTransfer })
+  expect(row).toHaveAttribute('data-drop', 'above')
+  rendered.mockClear()
+  fireEvent.dragOver(row, { dataTransfer })
+  expect(rendered).not.toHaveBeenCalled()
+  expect(row).toHaveAttribute('data-drop', 'above')
+  fireEvent.dragEnd(row)
+  expect(row).not.toHaveAttribute('data-drop')
 })
 
 it('keeps layer search through a reorder and separates editing visibility from reader visibility', async () => {
