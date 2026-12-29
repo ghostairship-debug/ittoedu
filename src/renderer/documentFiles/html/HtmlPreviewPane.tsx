@@ -34,17 +34,17 @@ import type { EditedModule } from './commitHtmlSource'
 import { programTextReader, type ProgramTextChoice, type ProgramTextHit } from '../../../shared/html/programTextBindings'
 import { LocalAuthorTransformGesture, type FreeResizeHandle } from '../../../shared/html/authorTransform'
 import { frameToSpaceMatrix, transformPoint } from '../../../shared/affineGeometry'
-import type { HtmlFrame, ComponentAuthorGeometry } from '../../../shared/html/preview/contracts'
+import type { HtmlFrame, HtmlSelectedObject, ComponentAuthorGeometry } from '../../../shared/html/preview/contracts'
 import { captureSelection, workbenchSelection } from '../../workbench/SelectionContextController'
-import { canAddressHtmlField, htmlFieldAddress, HtmlLocationAiButton, htmlLocationQuote } from './HtmlTargetAiButton'
+import { canAddressHtmlField, htmlFieldAddress, HtmlLocationAiButton, HtmlLocationCardButton, htmlLocationQuote } from './HtmlTargetAiButton'
 import { QuickBarButton, QuickBarLabel, SelectionQuickBar } from '../../editing/quickbar/SelectionQuickBar'
-import { htmlElementLabel } from './htmlReferenceFocus'
+import { htmlElementLabel, htmlObjectsFocus } from './htmlReferenceFocus'
 import { HtmlPinnedReferences } from './HtmlPinnedReferences'
 import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
 import { htmlNodePath, htmlTargetFromPreview, htmlTargetNode, sourceElementStyleChange, sourceTextChange, type HtmlEditingTarget } from './htmlEditingTarget'
 import { CanvasPlainTextEditor, type CanvasPlainTextEditorHandle, type InlineTextHistory, type PlainTextSelectionIntent } from '../../ui/CanvasPlainTextEditor'
 import { canFormatHtmlText, HtmlSelectionToolbar, type HtmlSelectionToolbarHandle } from './HtmlSelectionToolbar'
-import { Check, CodeXml, Hand, History, MoreHorizontal, MousePointer2, PanelsTopLeft, Pencil, RotateCw, Smartphone } from 'lucide-react'
+import { Check, CodeXml, Hand, History, MoreHorizontal, MousePointer2, PanelsTopLeft, Pencil, RotateCw, Smartphone, X } from 'lucide-react'
 import { useDismissableDetails } from '../../ui/useDismissableDetails'
 import { useDocumentCanvas } from '../DocumentCanvas'
 import { useHtmlImageDrop } from './useHtmlImageDrop'
@@ -168,6 +168,8 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   const fieldAfterLoad = useRef<HtmlReloadField | undefined>(undefined)
   const editModeRef = useRef(false)
   const [selected, setSelected] = useState<HtmlSelectedTarget | null>(null)
+  const [objects, setObjects] = useState<HtmlSelectedObject[]>()
+  const objectFocus = useMemo(() => objects?.length ? htmlObjectsFocus(objects) : undefined, [objects])
   const [chosenField, setChosenField] = useState<ProgramTextChoice>()
   const [inspectedText, setInspectedText] = useState<HtmlSelectedTarget | null>(null)
   const [inspectedProbe, setInspectedProbe] = useState<HtmlElementProbe | null>(null)
@@ -480,7 +482,37 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     const [point] = htmlViewportPoints(event.currentTarget, [{ x: event.clientX, y: event.clientY }])
     if (!point) return
     event.preventDefault()
-    controller.current?.pickAt(point, event.type === 'dblclick' ? 'edit' : 'select')
+    controller.current?.pickAt(point, event.type === 'dblclick' ? 'edit' : 'select', event.ctrlKey || event.metaKey)
+  }
+  // A zoomed-out page can also be boxed from the surrounding canvas.
+  const marginDrag = useRef<{ id: number; x: number; y: number; additive: boolean } | null>(null)
+  const [marginBox, setMarginBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null)
+  function cancelMarginDrag() {
+    marginDrag.current = null
+    setMarginBox(null)
+  }
+  function trackMargin(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.type === 'pointerdown') {
+      if (!editMode || !canInspect || hand || canvasBusy || event.button !== 0 || event.target !== event.currentTarget) return
+      event.preventDefault()
+      container.current?.focus({ preventScroll: true })
+      event.currentTarget.setPointerCapture(event.pointerId)
+      marginDrag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, additive: event.ctrlKey || event.metaKey }
+      setMarginBox({ left: 0, top: 0, width: 0, height: 0 })
+      return
+    }
+    const start = marginDrag.current
+    if (start?.id !== event.pointerId) return
+    const bounds = event.currentTarget.getBoundingClientRect()
+    const left = Math.min(event.clientX, start.x) - bounds.left, top = Math.min(event.clientY, start.y) - bounds.top
+    const width = Math.abs(event.clientX - start.x), height = Math.abs(event.clientY - start.y)
+    const moved = Math.max(width, height) >= 4
+    if (event.type === 'pointermove') return setMarginBox({ left, top, width, height })
+    cancelMarginDrag()
+    if (event.type !== 'pointerup') return
+    if (!moved) { if (!start.additive) controller.current?.clearSelection(); return }
+    controller.current?.pickAt({ x: (left - canvas.left) / canvas.scale, y: (top - canvas.top) / canvas.scale,
+      width: width / canvas.scale, height: height / canvas.scale }, 'marquee', start.additive)
   }
   const canvasDrag = useHtmlCanvasDrag(canInspect && editMode && !hand && !inspecting && !contentEditing,
     selected, committed, documents, setIssue)
@@ -497,9 +529,15 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     else previewTransform(point)
   }
   const selectedBox = (() => {
+    if (objects?.length) {
+      const left = Math.min(...objects.map(({ rect }) => rect.x)), top = Math.min(...objects.map(({ rect }) => rect.y))
+      const right = Math.max(...objects.map(({ rect }) => rect.x + rect.width)), bottom = Math.max(...objects.map(({ rect }) => rect.y + rect.height))
+      return { left: canvas.left + left * canvas.scale, top: canvas.top + top * canvas.scale,
+        width: (right - left) * canvas.scale, height: (bottom - top) * canvas.scale, points: undefined }
+    }
     const geometry = selected?.report.geometry
     if (!geometry) {
-      const rect = selected?.report.rect ?? pickedLocation?.rect
+      const rect = selected?.report.groupRect ?? selected?.report.rect ?? pickedLocation?.rect
       if (!rect) return null
       return { left: canvas.left + rect.x * canvas.scale, top: canvas.top + rect.y * canvas.scale,
         width: rect.width * canvas.scale, height: rect.height * canvas.scale, points: undefined }
@@ -535,7 +573,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     textHits.current.clear()
     clipboardWrite.current = null
     clipboardScope.current = {}
-    setSelected(null)
+    setSelected(null); setObjects(undefined)
     controller.current?.beginReload()
     if (onReloadRequest) onReloadRequest()
     else frame.current.src = lease.url
@@ -569,7 +607,8 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       onInspectionMoved(rect) {
         setPicked(current => current?.map(probe => probe.renderedLocation ? { ...probe, rect } : probe))
       },
-      onTarget(target, message, probes) {
+      onTarget(target, message, probes, objects) {
+        setObjects(objects)
         setPicked(probes)
         if (probes) setPickSerial(n => n + 1)
         const changed = target?.report.handle !== selectedTarget.current?.report.handle
@@ -601,7 +640,8 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
         // A selected HTML field has a keyboard owner too. Repeated target
         // refreshes must not pull focus out of a toolbar or another input.
         const focused = iframe.ownerDocument.activeElement
-        if (probes?.some(probe => probe.renderedLocation) || target && (focused === iframe && target.intent || changed && !isEditorTextInputTarget(focused)))
+        if (objects?.length && !isEditorTextInputTarget(focused) || probes?.some(probe => probe.renderedLocation)
+          || target && (focused === iframe && target.intent || changed && !isEditorTextInputTarget(focused)))
           container.current?.focus({ preventScroll: true })
       },
       onReady(count, isAmbiguous) {
@@ -982,9 +1022,10 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       page: pageCount > 1 && (!current || current.count === 1)
         ? { index: page, count: pageCount, title: current?.title || '当前页', text: current?.text }
         : current ?? { index: 0, count: 1, title: '当前页' },
-      ...(location && { element: { label: htmlElementLabel(location), location: htmlLocationQuote(location).slice(0, 8192) } }),
+      ...(objectFocus ? { element: objectFocus }
+        : location && { element: { label: htmlElementLabel(location), location: htmlLocationQuote(location).slice(0, 8192) } }),
     })
-  }, [active, canReadPage, committed, inner.page, pageCount, page, inspectedProbe, pickedLocation, fieldSelection])
+  }, [active, canReadPage, committed, inner.page, pageCount, page, inspectedProbe, pickedLocation, fieldSelection, objectFocus])
   const leavePageSelection = () => {
     controller.current?.clearSelection()
     setHand(false)
@@ -1034,7 +1075,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     return () => onInlineDraftChange?.(undefined)
   }, [visibleDraftId, onInlineDraftChange])
   const editHint = hand ? '拖动画布，按 Esc 返回' : inspecting ? '拖动元素或图组，单击查看属性，按 Esc 退出'
-    : editMode ? '单击选中，拖动对象，双击改字，点「完成编辑」恢复交互' : '点「编辑」拖对象，双击改字，拖图到段落旁绕排'
+    : editMode ? '双击编辑，Ctrl 多选，空白处拖动框选，完成编辑后恢复交互' : '点「编辑」拖对象，双击改字，拖图到段落旁绕排'
   const inlineBox = inlineTarget && { left: canvas.left + inlineTarget.report.rect.x * canvas.scale,
     top: canvas.top + inlineTarget.report.rect.y * canvas.scale, transform: `scale(${canvas.scale})`, transformOrigin: 'top left' }
   const dynamicBox = selected?.report.scriptCreated && selected.report.live
@@ -1098,6 +1139,10 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   }
   const applySelectedText = (value: string) => {
     const captured = selectedTarget.current, broker = controller.current
+    if (captured?.report.groupRect) {
+      setIssue('这段文字有多种格式，双击要修改的部分即可编辑。')
+      return
+    }
     const scope = clipboardScope.current
     if (!captured || !broker || captured.resolved.status !== 'editable' || captured.resolved.locator.liveText === 'none') return
     const perform = async () => {
@@ -1122,7 +1167,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     const captured = selectedTarget.current!
     if (cut && (captured.resolved.status !== 'editable' || captured.resolved.locator.liveText === 'none')) return
     // Clipboard storage must succeed before the canonical cut can remove text.
-    try { event.clipboardData.setData('text/plain', captured.report.rawText) }
+    try { event.clipboardData.setData('text/plain', captured.report.groupRect ? captured.report.displayText ?? captured.report.rawText : captured.report.rawText) }
     catch (error) { setIssue(error instanceof Error ? error.message : '未能写入剪贴板，文字保持不变。'); return }
     event.preventDefault(); event.stopPropagation()
     if (cut) applySelectedText('')
@@ -1143,6 +1188,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     }} onKeyDown={event => {
       if (!active || event.defaultPrevented || inlineComposing || event.nativeEvent.isComposing || event.keyCode === 229) return
       if (event.key === 'Escape' && hand) { event.preventDefault(); event.stopPropagation(); setHand(false); return }
+      if (event.key === 'Escape' && marginDrag.current) { event.preventDefault(); event.stopPropagation(); cancelMarginDrag(); return }
       if (event.key === 'Escape' && transform.current) cancelTransform()
       if (hand || isEditorTextInputEvent(event.nativeEvent)) return
       if (editMode && canTransform && selected && !contentEditing && event.target === container.current
@@ -1299,11 +1345,16 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       }}>关闭</button>
     </div>}
     <div className="html-preview-pane__workspace">
-      <div className="html-preview-pane__body document-canvas" {...canvas.viewport}>
+      <div className="html-preview-pane__body document-canvas" {...canvas.viewport}
+        style={{ cursor: editMode && canInspect && !hand && !canvasBusy ? 'crosshair' : undefined }}
+        onPointerDownCapture={trackMargin} onPointerMoveCapture={trackMargin} onPointerUpCapture={trackMargin}
+        onPointerCancelCapture={trackMargin} onLostPointerCaptureCapture={trackMargin}>
+        {marginBox && Math.max(marginBox.width, marginBox.height) >= 4 && <div data-html-marquee="" style={{ ...marginBox, position: 'absolute', pointerEvents: 'none',
+          boxSizing: 'border-box', border: '1px dashed #187569', background: '#209a891a', zIndex: 10 }} />}
         <iframe ref={frame} title="HTML 预览" src={lease.url} sandbox={previewSandbox} referrerPolicy="no-referrer"
           onPointerDown={pickPreview} onDoubleClick={pickPreview}
           data-authoring-active={editMode || modePending || contentEditing || inspecting || hand || undefined}
-          style={{ pointerEvents: hand || modePending || modeIssue || gestureFrame && transform.current?.gesture.mode !== 'drag'
+          style={{ pointerEvents: hand || marginBox || modePending || modeIssue || gestureFrame && transform.current?.gesture.mode !== 'drag'
             ? 'none' : undefined, left: canvas.left, top: canvas.top,
             width: canvas.width, height: canvas.height, transform: `scale(${canvas.scale})` }}
           onLoad={() => controller.current?.frameLoaded()} onError={() => { setModePending(false); setModeIssue('预览未能加载。可重新连接或切换源码，文档和输入均保留。') }} />
@@ -1333,7 +1384,16 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
             targetPublisher.current?.(value)
           }}
           reveal={onRevealSource ? address => { inspectorSource.current = address; onRevealSource(address) } : undefined} />}
-        {selectedBox && active && editMode && <div aria-label="HTML 对象选框"
+        {objects && active && editMode && objects.map(({ rect, handle, label }) => <div key={handle} aria-label="HTML 对象选框" title={label}
+          style={{ left: canvas.left + rect.x * canvas.scale, top: canvas.top + rect.y * canvas.scale,
+            width: rect.width * canvas.scale, height: rect.height * canvas.scale, border: '1.5px solid var(--accent)',
+            background: 'color-mix(in srgb, var(--accent) 5%, transparent)', position: 'absolute', pointerEvents: 'none', boxSizing: 'border-box', zIndex: 10 }} />)}
+        {objectFocus && objects && active && editMode && !hand && quickBar && <SelectionQuickBar {...quickBar} label="HTML 多选工具条">
+          <QuickBarLabel>已选 {objects.length} 个对象</QuickBarLabel>
+          <HtmlLocationCardButton committed={committed} element={objectFocus} />
+          <QuickBarButton label="取消多选" icon={<X size={14} />} onClick={() => controller.current?.clearSelection()} />
+        </SelectionQuickBar>}
+        {selectedBox && !objects?.length && active && editMode && <div aria-label="HTML 对象选框"
           style={{ left: selectedBox.left, top: selectedBox.top, width: selectedBox.width, height: selectedBox.height,
             position: 'absolute', border: selectedBox.points ? undefined : '1px solid var(--accent)', pointerEvents: 'none', boxSizing: 'border-box', zIndex: 10 }}>
           {selectedBox.points && <svg width="100%" height="100%" style={{ position: 'absolute', overflow: 'visible' }} aria-hidden="true">
@@ -1416,7 +1476,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
             onCommit={value => { if (!departing && selectedTarget.current?.report.handle === inlineTarget.report.handle) void finishInline(value) }}
             onCancel={finishContentEditing} />
         </div>}
-        {selected && selectedBox && selected.report.kind !== 'text' && editMode && contentEditing && <HtmlLightEditOverlay target={selected} committed={committed} lease={lease}
+        {selected && selectedBox && selected.report.kind !== 'text' && editMode && contentEditing && <HtmlLightEditOverlay target={selected} committed={committed} lease={lease} imageBox={selectedBox}
           position={{ left: selectedBox.left, top: selectedBox.top + selectedBox.height + 4 }}
           value={textDrafts.find(selected, source)?.value ?? selected.report.rawText}
           onValue={value => textDrafts.change(selected, source, value)}
@@ -1424,7 +1484,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
             const result = await controller.current!.editText(value)
             if (result.status === 'applied' || result.status === 'unchanged') textDrafts.applied(selected, source, value)
             return result
-          }} onImage={image => controller.current!.editImage(image, selected)} onStyle={patch => controller.current!.editStyle(patch)}
+          }} onImage={image => controller.current!.editImage(image, selected)} onStyle={patch => controller.current!.editStyle(patch, selected)}
           onClose={() => controller.current?.setContentEditing(false)} />}
       </div>
       {structureMounted && <Suspense fallback={structureOpen && active ? <p role="status">正在加载结构与样式…</p> : null}>

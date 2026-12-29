@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore } from 'react'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { HtmlLightEditOverlay } from '../../src/renderer/documentFiles/html/HtmlLightEditOverlay'
 import { HtmlTextDrafts } from '../../src/renderer/documentFiles/html/htmlTextDrafts'
@@ -24,6 +24,32 @@ const committed: DocumentSnapshot = { documentId: 'doc', epoch: 'epoch', revisio
   model: { kind: 'text', source, resources: { assets: {}, components: {} } },
   binding: { kind: 'file', path: '/lesson.html', version: 'v1', bindingVersion: 1 },
   dirty: false, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0 }
+
+it('offers whole-picture adjustments on inline SVG and preserves the existing scale when flipping it', async () => {
+  const graphic: HtmlSelectedTarget = {
+    report: { ...target.report, kind: 'image', rawText: '', domPath: [{ name: 'svg', index: 0 }], scriptCreated: true,
+      imageStyle: { rotate: '12deg', scale: '1.5 2', opacity: '0.6' } },
+    resolved: { handle: 'image', status: 'editable', locator: { documentId: 'doc', epoch: 'epoch', revision: 1,
+      bindingVersion: 1, targetKind: 'image', elementSpan: { start: 0, end: 0 }, valueSpan: null,
+      attributeName: null, expectedRaw: '', liveImage: false } },
+  }
+  const onStyle = vi.fn().mockResolvedValue({ status: 'unchanged', revision: 1 })
+  const onImage = vi.fn()
+  render(<HtmlLightEditOverlay target={graphic} committed={committed} position={{ left: 8, top: 8 }}
+    value="" onValue={vi.fn()} onText={vi.fn()} onImage={onImage} onStyle={onStyle} onClose={vi.fn()} />)
+  expect(screen.getByRole('dialog', { name: '图片简易编辑' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: '替换图片' })).toBeNull()
+  expect(screen.queryByLabelText('图片显示方式')).toBeNull()
+  expect(screen.getByLabelText('不透明度（%）')).toHaveValue(60)
+  fireEvent.click(screen.getByRole('button', { name: '向右旋转90°' }))
+  expect(onStyle).toHaveBeenCalledWith({ rotate: '102deg' })
+  const flip = screen.getByRole('button', { name: '水平翻转' })
+  await waitFor(() => expect(flip).toBeEnabled())
+  fireEvent.click(flip)
+  expect(onStyle).toHaveBeenLastCalledWith({ scale: '-1.5 2' })
+  await waitFor(() => expect(flip).toBeEnabled())
+  expect(onImage).not.toHaveBeenCalled()
+})
 
 // Browser hit testing and edit-mode input arbitration run in htmlPaintAndInputBrowser20261025.
 it('focuses the text editor, preserves its owner draft on Escape and returns focus without interrupting IME', () => {

@@ -121,6 +121,12 @@ const extent = finite.nonnegative()
 const revision = z.number().int().nonnegative()
 const rect = z.object({ x: finite, y: finite, width: extent, height: extent }).strict()
 
+/** A multi-selection is a visual reference. Do not copy image URLs or writable fields into it. */
+export const htmlSelectedObjectSchema = z.object({
+  handle: id, rect, label: z.string().max(160), selector: z.string().max(240),
+}).strict()
+export type HtmlSelectedObject = z.infer<typeof htmlSelectedObjectSchema>
+
 /** Read-only point probes. No HTML or user-input values cross this boundary. */
 export const htmlElementProbeSchema = z.object({
   path: z.array(z.object({
@@ -218,6 +224,8 @@ export const htmlPreviewTargetReportSchema = z.object({
   /** Raw (entity-encoded) source text or attribute value the page displayed. */
   rawText: text,
   displayText: z.string().optional(),
+  /** The paragraph is selected as one object. rect stays local to the editable run. */
+  groupRect: rect.optional(),
   readingState: z.enum(['hidden', 'selected', 'current']).optional(),
   layerPath: componentAuthorRecordSchema.shape.binding.shape.path.optional(),
   attributeName: z.string().nullable(),
@@ -235,6 +243,7 @@ export const htmlPreviewTargetReportSchema = z.object({
   bindingStatus: z.enum(['bound', 'unmounted', 'unresolved', 'source-required']).optional(),
   geometry: componentAuthorGeometryObservationSchema.optional(),
   textStyle: z.record(z.string(), z.string()).optional(),
+  imageStyle: z.record(z.string(), z.string()).optional(),
   selection: z.object({ anchor: z.number().int().nonnegative(), focus: z.number().int().nonnegative(), word: z.boolean().optional() }).strict().optional(),
 }).strict()
 

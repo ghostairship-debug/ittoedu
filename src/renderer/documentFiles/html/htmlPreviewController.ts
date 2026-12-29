@@ -1,6 +1,6 @@
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { decodeHtmlEntities } from '../../../shared/html/htmlSourceScanner'
-import type { ComponentAuthorRecord } from '../../../shared/html/preview/contracts'
+import type { ComponentAuthorRecord, HtmlSelectedObject } from '../../../shared/html/preview/contracts'
 import {
   acceptHtmlPreviewPageMessage, htmlPreviewPageMessageSchema, HTML_PREVIEW_TARGET_MAX,
   type HtmlElementProbe, type HtmlPointProbeRequest, type HtmlPreviewEditOutcome, type HtmlPreviewLease, type HtmlPreviewResolvedTarget, type HtmlPreviewRequest, type HtmlTextStyleRange,
@@ -34,7 +34,7 @@ type HtmlSourceChange = Extract<HtmlPreviewRequest, { type: 'html-preview.edit' 
 type HtmlEditIntent = Exclude<HtmlSourceChange, { kind: 'image' }>
   | (Omit<Extract<HtmlSourceChange, { kind: 'image' }>, 'bytes'> & { bytes: Uint8Array })
 export interface HtmlPreviewControllerEvents {
-  onTarget(target: HtmlSelectedTarget | null, issue?: string, probes?: HtmlElementProbe[]): void
+  onTarget(target: HtmlSelectedTarget | null, issue?: string, probes?: HtmlElementProbe[], objects?: HtmlSelectedObject[]): void
   onInspectionLost?(): void
   onInspectionMoved?(rect: HtmlElementProbe['rect']): void
   onReady(sectionCount: number, ambiguous: boolean): void
@@ -195,7 +195,8 @@ export class HtmlPreviewController {
     if (this.visible && message.event === 'targets') {
       if (message.intent !== 'observe' || !this.resolvingSelection && message.targets[0]?.handle === this.selected?.report.handle) {
         void this.resolve(message.targets, message.intent === 'observe' ? undefined : message.intent,
-          this.editMode && message.intent === 'select' ? message.probes : undefined)
+          this.editMode && message.intent === 'select' ? message.probes : undefined,
+          this.editMode && message.intent === 'select' ? message.objects : undefined)
       }
     }
     if (this.visible && message.event === 'gesture') this.receiveGesture(message)
@@ -289,9 +290,9 @@ export class HtmlPreviewController {
     await this.resolve([report])
     return this.selected?.report.handle === report.handle ? this.selected : null
   }
-  pickAt(point: { x: number; y: number }, intent: 'select' | 'edit'): void {
+  pickAt(point: { x: number; y: number } | HtmlSelectedObject['rect'], intent: 'select' | 'edit' | 'marquee', additive = false): void {
     if (!this.active || !this.visible || !this.editMode) return
-    this.iframe.contentWindow?.postMessage({ type: 'html-preview.pick', loadId: this.lease.loadId, ...point, intent }, '*')
+    this.iframe.contentWindow?.postMessage({ type: 'html-preview.pick', loadId: this.lease.loadId, ...point, intent, additive }, '*')
   }
   selectSource(domPath: HtmlTargetReport['domPath'], kind: HtmlTargetReport['kind'] | null, expectedText?: string): void {
     if (!this.active || !this.visible) return
@@ -368,21 +369,21 @@ export class HtmlPreviewController {
     }
   }
 
-  private publishSelection(located = false): void {
+  private publishSelection(located = false, multiple = false): void {
     this.iframe.contentWindow?.postMessage({ type: 'html-preview.selection', loadId: this.lease.loadId,
-      handle: this.selected?.report.handle ?? null, editable: this.selected?.resolved.status === 'editable', editing: this.contentEditing, located }, '*')
+      handle: this.selected?.report.handle ?? null, editable: this.selected?.resolved.status === 'editable', editing: this.contentEditing, located, multiple }, '*')
   }
-  private select(value: HtmlSelectedTarget | null, issue?: string, probes?: HtmlElementProbe[]): void {
+  private select(value: HtmlSelectedTarget | null, issue?: string, probes?: HtmlElementProbe[], objects?: HtmlSelectedObject[]): void {
     if (value?.resolved.status === 'editable' && (value.resolved.locator.liveText === 'none' || value.resolved.locator.liveText === 'display')
       && this.events.hasProgramWriter?.(value))
       value.resolved.locator.liveText = 'program'
     if (value?.report.handle !== this.selected?.report.handle || !value || value.resolved.status !== 'editable') this.contentEditing = false
     this.selected = value
     if (!value) { this.resolvingSelection = null; this.pendingGesture = null }
-    if (value?.intent === 'edit' && value.resolved.status === 'editable')
-      this.contentEditing = value.resolved.locator.liveText !== 'none' && value.resolved.locator.liveImage !== false
-    this.publishSelection(probes?.some(probe => probe.renderedLocation))
-    this.events.onTarget(value, issue, probes)
+    if (value?.intent === 'edit')
+      this.contentEditing = value.report.kind === 'image' || value.resolved.status === 'editable' && value.resolved.locator.liveText !== 'none'
+    this.publishSelection(probes?.some(probe => probe.renderedLocation), !!objects?.length)
+    this.events.onTarget(value, issue, probes, objects)
     this.events.onContentEditing?.(this.contentEditing)
   }
   private receiveGesture(gesture: HtmlPreviewGesture): void {
@@ -463,13 +464,13 @@ export class HtmlPreviewController {
     } catch { /* Discovery cannot block the existing click-to-resolve editor. */ }
   }
 
-  private async resolve(targets: HtmlTargetReport[], intent?: 'select' | 'edit', probes?: HtmlElementProbe[]): Promise<void> {
+  private async resolve(targets: HtmlTargetReport[], intent?: 'select' | 'edit', probes?: HtmlElementProbe[], objects?: HtmlSelectedObject[]): Promise<void> {
     this.resumeText = undefined
     this.resumeField = undefined
     const serial = ++this.requestSerial
     if (targets.length !== 1) {
       if (this.events.beforeTargetChange && await this.events.beforeTargetChange(null) === false || serial !== this.requestSerial) return
-      this.select(null, undefined, probes); return
+      this.select(null, undefined, probes, objects); return
     }
     const report = targets[0]!
     const revision = this.revision

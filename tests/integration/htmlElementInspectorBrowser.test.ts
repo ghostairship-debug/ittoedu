@@ -114,6 +114,90 @@ it('HTML 编辑时可点选没有文字字段的绘制内容，保留控件层�
   })
 })
 
+it('HTML 编辑可 Ctrl 切换整句和图形，也可从空白拖出虚线框选择多个对象', async () => {
+  const source = `<style>
+    p { position:absolute; top:120px; left:65px; margin:0; width:220px; font:22px/30px Arial }
+    svg { position:absolute; top:100px; left:340px; width:80px; height:80px }
+    button { position:absolute; top:125px; left:480px }
+  </style><body><p>Try <b>this</b> example.</p>
+    <svg viewBox="0 0 80 80"><g><rect width="50" height="70" fill="orange"/><circle r="20" cx="55" cy="45"/></g></svg>
+    <button>Outside</button></body>`
+  await withInspector(source, async ({ page, read }) => {
+    await page.getByRole('button', { name: '编辑', exact: true }).click()
+    const frame = page.frameLocator('iframe[title="HTML 预览"]')
+    const outline = page.getByLabel('HTML 对象选框')
+    const multi = page.getByRole('toolbar', { name: 'HTML 多选工具条' })
+    const sentence = frame.locator('p'), shape = frame.locator('rect')
+    await sentence.click({ position: { x: 12, y: 12 } })
+    await outline.waitFor()
+    await shape.click({ modifiers: ['Control'] })
+    await multi.waitFor()
+    expect(await outline.count()).toBe(2)
+    await frame.locator('b').click({ modifiers: ['Control'] })
+    await multi.waitFor({ state: 'hidden' })
+    await expect.poll(async () => (await outline.boundingBox())?.width).toBeCloseTo((await frame.locator('svg').boundingBox())!.width, 0)
+    const a = (await sentence.boundingBox())!, b = (await frame.locator('svg').boundingBox())!
+    await page.mouse.move(a.x - 25, b.y - 14)
+    await page.mouse.down()
+    await page.mouse.move(b.x + b.width + 20, b.y + b.height + 16, { steps: 5 })
+    await frame.locator('[data-html-marquee]').waitFor()
+    await page.mouse.up()
+    await multi.waitFor()
+    expect(await outline.count()).toBe(2)
+    expect(await outline.evaluateAll(nodes => nodes.map(el => el.getAttribute('title')))).toContain('Try this example.')
+    await page.keyboard.press('Escape')
+    await outline.first().waitFor({ state: 'hidden' })
+    await page.getByRole('button', { name: '缩小画布' }).click()
+    const edge = (await page.locator('iframe[title="HTML 预览"]').boundingBox())!
+    // Chromium returns child-frame coordinates before the iframe's CSS scale.
+    const scale = edge.width / await frame.locator('html').evaluate(el => el.clientWidth)
+    const svg = await frame.locator('svg').evaluate(el => el.getBoundingClientRect().toJSON())
+    await page.mouse.move(edge.x - 12, edge.y + svg.top * scale - 18)
+    await page.mouse.down()
+    await page.mouse.move(edge.x + svg.right * scale + 12, edge.y + svg.bottom * scale + 12, { steps: 5 })
+    await page.locator('[data-html-marquee]').waitFor()
+    await page.mouse.up()
+    await multi.waitFor()
+    expect(await outline.count()).toBe(2)
+    await multi.getByRole('button', { name: '取消多选' }).click()
+    await page.mouse.dblclick(edge.x + (svg.left + 20) * scale, edge.y + (svg.top + 20) * scale)
+    const editor = page.getByRole('dialog', { name: '图片简易编辑' })
+    await editor.getByRole('button', { name: '向右旋转90°' }).waitFor()
+    expect(await page.getByLabel('元素属性与定位').count()).toBe(0)
+    expect((await read()).dirty).toBe(false)
+  })
+}, 25000)
+
+it('HTML 连续文字跨样式和换行只显示一个选框，双击按原位置改字并保留其余文字', async () => {
+  const source = `<style>p{width:420px;font:24px/36px Arial}span{color:purple}</style>
+    <body><template id="intro"><p>The boy <span>who is holding <br>a basketball</span> is Leo.</p></template>
+    <main></main><script>document.querySelector('main').replaceChildren(document.querySelector('#intro').content.cloneNode(true))</script>`
+  await withInspector(source, async ({ page, host, initial, filename }) => {
+    const frame = page.frameLocator('iframe[title="HTML 预览"]'), paragraph = frame.locator('p')
+    await page.getByRole('button', { name: '编辑', exact: true }).click()
+    const markers = frame.locator('[data-html-preview-edit-target]')
+    await expect.poll(() => markers.count()).toBe(1)
+    await paragraph.click({ position: { x: 14, y: 16 } })
+    const outline = page.getByLabel('HTML 对象选框')
+    await outline.waitFor()
+    expect(await markers.count()).toBe(0)
+    const box = (await paragraph.boundingBox())!
+    expect((await outline.boundingBox())!.width).toBeCloseTo(box.width, 0)
+    await paragraph.dblclick({ position: { x: 28, y: 54 } })
+    const input = page.getByRole('textbox', { name: '编辑此处文字' })
+    await input.waitFor()
+    expect(await input.textContent()).toBe('a basketball')
+    await input.fill('a football')
+    await page.keyboard.press('Control+Enter')
+    await expect.poll(() => paragraph.innerText()).toBe('The boy who is holding\na football is Leo.')
+    await host.internalAPI.save(initial.documentId)
+    const reopened = await page.context().browser()!.newPage({ offline: true })
+    await reopened.setContent(await fs.readFile(filename, 'utf8'))
+    expect(await reopened.locator('p').innerText()).toBe('The boy who is holding\na football is Leo.')
+    expect(await reopened.locator('span').evaluate(el => getComputedStyle(el).color)).toBe('rgb(128, 0, 128)')
+  })
+}, 25000)
+
 it.each(['原生','脚本生成'])('HTML %s独立段落末尾回车后续写，保存、撤销和重做都保留真实换行与原样式', async kind => {
   const source = '<article><p style="color:teal">同一段</p>' + (kind === '原生' ? '<p style="color:teal">同一段</p>' :
     '<main></main><script>document.querySelector("main").innerHTML = "<p class=title style=color:teal>同一段</p>"</script>') + '</article>'

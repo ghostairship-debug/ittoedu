@@ -89,6 +89,44 @@ it('reaches photos and gradient lettering through the clear parts of decorations
   expect(result).toEqual([false, true, false, 'Evening'])
 })
 
+it('picks a picture under a directional fade and transparent hotspot but keeps its visible label and playback click', async () => {
+  await html(`<style>
+    button,.box:before{position:absolute;inset:0;width:100%;height:100%}
+    .box:before{content:"";pointer-events:none;background:linear-gradient(to right,#fff 0%,#fff6 10%,transparent 25%)}
+    img{display:block;width:100%;height:100%;pointer-events:none}button{border:0;padding:0;background:none}
+    b{position:absolute;bottom:5px;left:100px;width:40px;height:24px;background:teal}
+  </style><div class="box"><img alt="校园"><button onclick="this.dataset.hit='yes'"><b>A</b></button></div>`)
+  const result = await page.evaluate(() => {
+    const author = (window as any).HitLab.createDomAuthoring(document.documentElement, { records: () => ({}), inlineGraphics: 'frame' })
+    const picture = document.querySelector('img')!
+    const hit = (x: number) => author.hit(x, 80)?.node === picture
+    const result = [author.painted(picture), hit(22), hit(62), hit(140), author.hit(140, 120)?.initialValue]
+    author.dispose()
+    return result
+  })
+  expect(result).toEqual([true, false, true, true, 'A'])
+  await page.mouse.click(140, 80)
+  expect(await page.locator('button').getAttribute('data-hit')).toBe('yes')
+})
+
+it('discovers a hollow SVG and a mixed drawing once each, keeping plain SVG captions editable', async () => {
+  await html(`<div class="box"><svg id="ring" width="64" height="64" aria-hidden="true" style="pointer-events:none">
+    <circle cx="32" cy="32" r="24" fill="none" stroke="teal" stroke-width="4"/></svg>
+    <svg id="badge" width="140" height="64"><g><rect width="140" height="64" fill="gold"/>
+      <text x="10" y="34">Start</text></g></svg></div>
+    <svg x="0" style="position:absolute;top:180px" width="140" height="50"><text x="0" y="24">Editable</text></svg>`)
+  const hits = await page.evaluate(() => {
+    const factory = new Function('return ' + (window as any).HitLab.domAuthoringFactorySource())()
+    const author = factory(document.documentElement, { records: () => ({}), inlineGraphics: 'frame' })
+    const ring = document.getElementById('ring')!
+    const result = [author.painted(ring), author.hit(76, 52)?.node.id, author.hit(104, 49)?.node.id, author.hit(180, 28)?.node.id,
+      author.targets().map((node: HTMLElement | Text) => node instanceof Text ? node.data : node.id)]
+    author.dispose()
+    return result
+  })
+  expect(hits).toEqual([true, 'ring', 'badge', 'badge', ['ring', 'badge', 'Editable']])
+})
+
 it('uses the displayed PNG pixel for pointer picks and keeps linked images clickable inside a hole', async () => {
   const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAPElEQVR4AayPwQkAMAgDW2fqCB2qI3QoR3AnfUXEh34UghAuhND9opVoNecAv7OjkHMARv6DQF6CqrbCAAAA//840CY7AAAABklEQVQDAAp2JMma8wRaAAAAAElFTkSuQmCC'
   await html(`<button class="box">港湾</button><img id="photo" class="box" style="object-fit:contain;object-position:0% 50%;transform:rotate(180deg)" src="${png}">

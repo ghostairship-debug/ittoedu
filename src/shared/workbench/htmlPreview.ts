@@ -17,7 +17,7 @@
 import { z } from 'zod'
 import { canvasBoxSchema } from '../html/v2/canvasBox'
 import { htmlSourceEditCommandSchema, type HtmlSourceEditOutcome } from '../html/sourceEditCommands'
-import { HTML_PREVIEW_TARGET_MAX, htmlElementProbeSchema, htmlPreviewTargetKindSchema, htmlPreviewTargetReportSchema,
+import { HTML_PREVIEW_TARGET_MAX, htmlElementProbeSchema, htmlPreviewTargetKindSchema, htmlPreviewTargetReportSchema, htmlSelectedObjectSchema,
   componentAuthorRecordSchema, componentAuthorRecordsSchema, jsxCallSite, type ComponentAuthorRecord, type HtmlJsxText, type HtmlPreviewStylePatch,
 } from '../html/preview/contracts'
 export { HTML_PREVIEW_TARGET_MAX, htmlElementProbeSchema, htmlPreviewTargetKindSchema, htmlPreviewTargetReportSchema,
@@ -253,6 +253,7 @@ export const htmlPreviewPageMessageSchema = z.discriminatedUnion('event', [
     seq: z.number().int().nonnegative(),
     targets: z.array(htmlPreviewTargetReportSchema).max(HTML_PREVIEW_TARGET_MAX),
     intent: z.enum(['select', 'edit', 'observe']).optional(),
+    objects: z.array(htmlSelectedObjectSchema).optional(),
     probes: z.array(htmlElementProbeSchema).max(HTML_PREVIEW_TARGET_MAX).optional(),
   }).strict(),
   z.object({

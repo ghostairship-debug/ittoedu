@@ -5,13 +5,13 @@ import { placeQuickBar, type QuickBarBounds, type QuickBarRect } from '../quickb
 import './imageEditPanel.css'
 
 type Filters = NonNullable<GlxImageDisplay['filters']>
-type ImageView = {
+export type ImageView = {
   width: number; height: number; fit: 'contain' | 'cover' | 'stretch'
   rotation: number; flipX: boolean; flipY: boolean; cornerRadius: number; opacity: number
   focusX?: number; focusY?: number
   filters?: Filters
 }
-type ImagePatch = Partial<Omit<ImageView, 'width' | 'height' | 'filters'>> & { filters?: Partial<Filters> }
+export type ImagePatch = Partial<Omit<ImageView, 'width' | 'height' | 'filters'>> & { filters?: Partial<Filters> }
 
 /** One control gesture makes one existing owner command; local input is not a second document draft. */
 export function ImageNumber({ label, value, min, max, onCommit }: { label: string; value: number; min: number; max: number; onCommit(value: number): void }) {
@@ -53,11 +53,12 @@ function ImageFocus({ image, patch }: { image: ImageView; patch(change: ImagePat
 }
 
 /** Reuses native picture properties. Exact source fields can expose their supported subset. */
-export function ImageEditControls({ image, patch, replace, resultPicker, crop, cropDisabledReason, close, children, canRotate = true }: {
+export function ImageEditControls({ image, patch, replace, resultPicker, crop, cropDisabledReason, close, children, canRotate = true, canFit = true }: {
   image?: ImageView; patch?(patch: ImagePatch): void; replace?(): void
   resultPicker?: ReactNode
   crop?(): void; cropDisabledReason?: string | null; close(): void; children?: ReactNode
   canRotate?: boolean
+  canFit?: boolean
 }) {
   return <>
     <div className="image-edit-panel__heading"><strong>编辑图片</strong><button className="image-edit-panel__done" type="button" onClick={close}>完成</button></div>
@@ -73,10 +74,12 @@ export function ImageEditControls({ image, patch, replace, resultPicker, crop, c
       </>}
     </div>
     {image && patch && <>
-      <label>显示方式<select aria-label="图片显示方式" value={image.fit} onChange={event => patch({ fit: event.target.value as ImageView['fit'] })}>
-        <option value="contain">完整显示</option><option value="cover">填充</option><option value="stretch">拉伸</option>
-      </select></label>
-      <ImageFocus image={image} patch={patch} />
+      {canFit && <>
+        <label>显示方式<select aria-label="图片显示方式" value={image.fit} onChange={event => patch({ fit: event.target.value as ImageView['fit'] })}>
+          <option value="contain">完整显示</option><option value="cover">填充</option><option value="stretch">拉伸</option>
+        </select></label>
+        <ImageFocus image={image} patch={patch} />
+      </>}
       <details><summary>调整</summary>
         {image.filters && (['brightness', 'contrast', 'saturation'] as const).map((key, index) => <ImageNumber key={key}
           label={['亮度（%）', '对比度（%）', '饱和度（%）'][index]!} value={image.filters![key] * 100} min={0} max={300}

@@ -16,7 +16,7 @@ import { htmlElementLabel } from './htmlReferenceFocus'
 import type { HtmlSelectedTarget } from './htmlPreviewController'
 
 export function canAddressHtmlField({ report, resolved }: HtmlSelectedTarget) {
-  if (resolved.status !== 'editable' || resolved.locator.liveText || resolved.locator.liveImage !== undefined) return false
+  if (report.groupRect || resolved.status !== 'editable' || resolved.locator.liveText || resolved.locator.liveImage !== undefined) return false
   const author = report.authoring ?? resolved.locator.authoring
   return author?.record.kind === report.kind && !authorInlineGraphic(author.record)
     && (!!resolved.locator.valueSpan || report.bindingStatus === 'bound')
@@ -32,16 +32,17 @@ export function htmlLocationQuote({ target, probe, candidates }: HtmlLocation) {
   const report = target?.report ?? probe?.textTarget
   const locator = target?.resolved.status === 'editable' ? target.resolved.locator : undefined
   const record = (report?.authoring ?? locator?.authoring)?.record
-  const { x, y, width, height } = probe ? probe.rect : target.report.rect
+  const { x, y, width, height } = probe ? probe.rect : target.report.groupRect ?? target.report.rect
   const route = probe?.path ?? report?.domPath ?? []
   const path = route.slice(-12).map(step => step.name.slice(0, 40) + '[' + step.index + ']').join(' > ')
   const last = probe?.path.at(-1)
-  const call = report?.jsxCall
-  const observed = report?.observedText
-  const span = locator?.elementSpan
+  const call = report?.groupRect ? undefined : report?.jsxCall
+  const observed = report?.groupRect ? undefined : report?.observedText
+  const live = report?.groupRect ? report.liveBox : report?.live
+  const span = report?.groupRect ? undefined : locator?.elementSpan
   const text = probe?.directText || report?.displayText || (report?.kind === 'text' ? report.rawText : undefined)
   const location = {
-    path, selector: report?.live?.selector.slice(0, 240), index: report?.live?.index,
+    path, selector: live?.selector.slice(0, 240), index: report?.groupRect ? undefined : live?.index,
     id: last?.id || record?.binding.path.at(-1)?.attributes?.id?.slice(0, 100),
     class: (last?.classes || report?.domPath.at(-1)?.originalClass)?.slice(0, 100),
     section: report?.sectionOrder == null ? undefined : report.sectionOrder + 1,
@@ -59,6 +60,13 @@ export function htmlLocationQuote({ target, probe, candidates }: HtmlLocation) {
 export function HtmlLocationAiButton({ committed, disabled, ...location }: HtmlLocation & {
   committed: DocumentSnapshot; disabled?: boolean
 }) {
+  return <HtmlLocationCardButton committed={committed} disabled={disabled}
+    element={{ label: htmlElementLabel(location), location: htmlLocationQuote(location) }} />
+}
+
+export function HtmlLocationCardButton({ committed, disabled, element }: {
+  committed: DocumentSnapshot; disabled?: boolean; element: { label: string; location: string }
+}) {
   const anchor = useRef<HTMLDivElement>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -69,7 +77,6 @@ export function HtmlLocationAiButton({ committed, disabled, ...location }: HtmlL
       const rect = anchor.current?.getBoundingClientRect()
       const focus = workbenchSelection.getHtmlFocus(documentId)
       const page = focus?.epoch === epoch && focus.revision === revision ? focus.page : undefined
-      const element = { label: htmlElementLabel(location), location: htmlLocationQuote(location) }
       const snapshot = await workbenchSelection.prepare(documentId)
       if (snapshot.documentId !== documentId || snapshot.epoch !== epoch || snapshot.revision !== revision
         || snapshot.model.kind !== 'text' || snapshot.model.resources.glx)

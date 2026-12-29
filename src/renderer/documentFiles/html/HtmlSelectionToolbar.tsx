@@ -93,7 +93,7 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
             onClick={() => { onChooseField(choice); close() }}>{choice.label}</button>)}
         </div>}
       </QuickBarPopoverButton>}
-      {!drawing && liveText !== 'none' && target.resolved.status === 'editable' && target.resolved.locator.liveImage !== false && <QuickBarButton
+      {(target.report.kind === 'image' || liveText !== 'none' && target.resolved.status === 'editable') && <QuickBarButton
         label={editing ? '完成编辑' : target.report.kind === 'text' ? '编辑文字' : '编辑图片'}
         text={editing ? '完成' : '编辑'} icon={editing ? <Check size={14} /> : <Pencil size={14} />} onClick={onEdit} />}
       {selectDrawing && outer >= 0 && outer < target.report.domPath.length - 1 && <QuickBarButton label="选回整图" text="选回整图"
@@ -106,7 +106,7 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
             localEditable={target.resolved.status === 'editable'} entry={committed.model.kind === 'text' ? committed.model.source : ''} />}
         </QuickBarPopoverButton>}
       {target.report.kind === 'text' && target.resolved.status === 'editable' && <>
-        {canFormatHtmlText(target) ? <TextFormatActions view={view} scope={range ? '选中文字' : '全文'} commitSizeOnBlur
+        {canFormatHtmlText(target) ? <TextFormatActions view={view} scope={range ? '选中文字' : target.report.groupRect ? '当前片段' : '全文'} commitSizeOnBlur
           patch={patch => { void apply(domTextStylePatch(style, svg, view, patch)) }}
           alignment={/^(?:p|div|h[1-6]|li|td|th|section|article|blockquote|pre|header|footer|main|aside)$/.test(authoring?.record.binding.path.at(-1)?.tag ?? tag ?? '')}
           highlight={!svg} /> : <QuickBarLabel>纯文本</QuickBarLabel>}

@@ -89,7 +89,7 @@ export function webReadoutTail(binding: ComponentAuthorBinding, value: string) {
 
 // Text and non-interactive readouts can share their paragraph's frame.
 // Keep the same set when walking live descendants and locating the source.
-const textRunTags = /^(?:abbr|b|bdi|bdo|cite|code|data|del|dfn|em|i|ins|kbd|mark|output|q|s|samp|small|span|strong|sub|sup|time|u|var|wbr)$/
+export const textRunTags = /^(?:abbr|b|bdi|bdo|cite|code|data|del|dfn|em|i|ins|kbd|mark|output|q|s|samp|small|span|strong|sub|sup|time|u|var|wbr)$/
 
 /** DOM scope depths are measured from each field. Compare keys from the
  * shared paragraph instead. A key on an inline child is local to that child. */
@@ -236,6 +236,10 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
   }
   const movableDrawing = (node: Node): node is Drawing => {
     if (artwork.has(node)) return true
+    // aria-hidden and a surrounding control affect playback, not whether
+    // a visible illustration has its own authoring frame.
+    if (options.inlineGraphics === 'frame' && node instanceof win.SVGSVGElement)
+      return !node.ownerSVGElement && !node.closest('[contenteditable]')
     if (!options.inlineGraphics || !graphic(node) || node.closest('button,a[href],[contenteditable]')
       || node.parentElement?.closest('[role="button"],[role="link"]')) return false
     // The page editor moves a drawing by its outer frame. Its element
@@ -1483,6 +1487,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
     const right = Math.min(a.x + a.width, b.x + b.width), bottom = Math.min(a.y + a.height, b.y + b.height)
     return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null
   }
+  const graphicPart = ':is(path,rect,circle,ellipse,line,polyline,polygon,image,use):not(defs *,clipPath *,mask *,symbol *)'
   /** A layout box can survive below another page or modal. Read the same paint
    * stack as hit(), including pointer-events:none decorations, without letting
    * the editor's own hint layer become an occluder. */
@@ -1534,9 +1539,38 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
         if (oy < bottom) pending.push({ x: box.x, y: oy, width: box.width, height: bottom - oy })
       }
     }
+    // The centre and corners of a hollow icon can all be empty. Sample
+    // actual ink, still using the common clipping and foreground checks.
+    if (!found && !exposed && options.inlineGraphics === 'frame' && node instanceof win.SVGSVGElement) {
+      const part = node.querySelector(graphicPart)
+      if (part?.getClientRects().length) {
+        const box = part.getBoundingClientRect()
+        const points = [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }]
+        if ((box.width || box.height) && part instanceof win.SVGGeometryElement) {
+          const screen = part.getScreenCTM(), length = part.getTotalLength()
+          if (screen && length) for (const ratio of [.5, .25, .75])
+            points.push(part.getPointAtLength(length * ratio).matrixTransform(screen))
+        }
+        return painted(node, region, sample, points)
+      }
+    }
     return found
   }
-  const sourceTarget = (node: Node): node is Target => eligible(node) && !displayOnly(node)
+  // The page editor treats the outer drawing as one object. Plain SVG text
+  // and data chart labels keep their independent text editing gestures.
+  const drawingFrame = (element: Element) => {
+    if (options.inlineGraphics !== 'frame' || !(element instanceof win.SVGElement)) return
+    let svg = element instanceof win.SVGSVGElement ? element : element.ownerSVGElement
+    while (svg?.ownerSVGElement) svg = svg.ownerSVGElement
+    if (!svg || svg.closest('figure[data-trial-table],[contenteditable]')) return
+    if (svg.querySelector(graphicPart)) return svg
+  }
+  const sourceTarget = (node: Node): node is Target => {
+    if (!eligible(node) || displayOnly(node)) return false
+    if (options.inlineGraphics === 'frame' && elementOf(node) instanceof win.SVGElement)
+      return node instanceof win.SVGSVGElement ? !!drawingFrame(node) : !drawingFrame(elementOf(node))
+    return true
+  }
   const targets = () => nodesWithin(root).filter(sourceTarget)
   const labelOf = (owner: HTMLElement) => {
     if (owner.dataset.cwMoveAnchor) return figureLabel(owner)
@@ -1619,7 +1653,9 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
     // Several paragraphs may share an element path. Each run, including the
     // one carrying the transform, still has to resolve to its own bound node.
     if (!element) return
-    const runs = nodesWithin(element).filter(eligible)
+    // A presentation-only SVG can be selected separately while still
+    // travelling with its heading. It is not a run of paragraph text.
+    const runs = nodesWithin(element).filter((node): node is Text => node.nodeType === 3 && eligible(node))
     if (runs.length < 2) return
     const blockScope = ordered(scopeOf(element))
     let first: DomAuthorObservation | undefined, existing: DomAuthorObservation | undefined
@@ -1810,7 +1846,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
         parentToInstance: multiply(multiply(toInstance, parent.matrix), [zoom, 0, 0, zoom, 0, 0]), author,
         linear: { originX: ox, originY: oy, scaleX: sx, scaleY: sy, rotation: radians * 180 / Math.PI,
           fractionX: originX.fraction, fractionY: originY.fraction },
-        ...(control ? { control: axes } : block ? { textBlock: { ...axes, authorKey: block.anchor.authorKey, runIndex: block.runs.indexOf(node),
+        ...(control ? { control: axes } : block ? { textBlock: { ...axes, authorKey: block.anchor.authorKey, runIndex: block.runs.findIndex(run => run === node),
           binding: block.anchor.record.binding, scope: block.anchor.record.scope } } : basis ? { basis } : {}), boxInsets: measured.boxInsets, sourceOffset }
     } catch { return undefined }
   }
@@ -1952,6 +1988,8 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
       return withReadScope(() => {
       const direct = doc.elementFromPoint?.(x, y)
       let element = paintedElementAt(x, y)
+      const drawingOwner = element && drawingFrame(element)
+      if (drawingOwner && within(drawingOwner) && visible(drawingOwner)) return describe(drawingOwner) ?? undefined
       // The paint reader temporarily makes pointer-transparent ornaments hittable.
       // Honour the native recipient beneath such an overlay, including buttons.
       if (element && shape(element) && element.closest('[aria-hidden="true"]') && direct && direct !== element

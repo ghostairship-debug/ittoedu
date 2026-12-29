@@ -42,14 +42,15 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
     && !/^rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/.test(value) && !/\/\s*0(?:\.0+)?\s*\)$/.test(value))
   // Computed sRGB gradient stops with alpha below one leave the artwork
   // visible. Do not make this inference for a URL, opaque stop or unknown color.
+  const translucentStop = (stop: string) => stop.startsWith('rgba(') && parseFloat(stop.slice(stop.lastIndexOf(',') + 1)) < 1
   const translucentGradient = (image: string) => {
     if (!image.includes('gradient(')) return false
     const stops = image.match(/rgba\([^)]+\)/g)
-    if (!stops?.length || !stops.every(stop => parseFloat(stop.slice(stop.lastIndexOf(',') + 1)) < 1)) return false
+    if (!stops?.length || !stops.every(translucentStop)) return false
     return !/[a-z]/i.test(image.replace(/rgba\([^)]+\)/g, '').replace(/(?:repeating-)?linear-gradient\(|deg|px/g, ''))
   }
-  // A gradient can paint only the edges of a photo or a ticket. A clear
-  // interval must be clear in every background layer. Keep the ordinary
+  // A gradient can paint only the edges of a photo or a ticket. A translucent
+  // interval must reveal the picture in every layer. Keep the ordinary
   // foreground hit for unknown sizing, colour stops or image sources.
   const clearAt = (css: CSSStyleDeclaration, x: number, y: number, width: number, height: number) => {
     const all = (list: string, value: string) => list.split(/,\s*/).every(part => part === value)
@@ -58,18 +59,22 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
     const length = (value: string, extent: number) => parseFloat(value) * (value.endsWith('%') ? extent / 100 : 1)
     return css.backgroundImage.split(/,\s*(?!rgba?\()(?=[a-z-]+\()/).every(layer => {
       const circle = /^radial-gradient\(circle at (-?[\d.]+(?:px|%)) (-?[\d.]+(?:px|%)),\s*/.exec(layer)
-      const down = /^linear-gradient\((?:(?:180deg|to bottom),\s*)?/.exec(layer)
-      const prefix = circle ?? down
+      const linear = /^linear-gradient\((?:(0deg|90deg|180deg|270deg|to top|to right|to bottom|to left),\s*)?/.exec(layer)
+      const prefix = circle ?? linear
       if (!prefix) return false
-      const at = circle ? Math.hypot(x - length(circle[1]!, width), y - length(circle[2]!, height)) : y
+      const direction = linear?.[1]
+      const horizontal = direction === '90deg' || direction === '270deg' || direction === 'to left' || direction === 'to right'
+      const reverse = direction === '0deg' || direction === '270deg' || direction === 'to top' || direction === 'to left'
+      const extent = horizontal ? width : height, point = horizontal ? x : y
+      const at = circle ? Math.hypot(x - length(circle[1]!, width), y - length(circle[2]!, height)) : reverse ? extent - point : point
       const stops = layer.slice(prefix[0].length, -1).split(/,\s*(?=rgba?\()/)
       let previous = -Infinity, clear = false
       for (const [index, stop] of stops.entries()) {
         const match = /^(rgba?\([^)]+\))(?: (-?[\d.]+(?:%|px)))?$/.exec(stop)
         if (!match || circle && match[2]?.endsWith('%')) return false
-        const end = match[2] ? length(match[2], height) : index === 0 ? 0 : !circle && index === stops.length - 1 ? height : NaN
+        const end = match[2] ? length(match[2], extent) : index === 0 ? 0 : !circle && index === stops.length - 1 ? extent : NaN
         if (!Number.isFinite(end)) return false
-        const position = Math.max(previous, end), transparent = !color(match[1]!)
+        const position = Math.max(previous, end), transparent = translucentStop(match[1]!)
         if (at < position) return transparent && (index === 0 || clear)
         previous = position
         clear = transparent
@@ -261,7 +266,9 @@ export function componentPaintStack(root: Element | ShadowRoot, x: number, y: nu
         } catch { return true }
       }
     }
-    if (/^(img|video|canvas|iframe|object|embed|input|button|select|textarea)$/.test(element.localName)) return () => true
+    // A transparent button can be a large playback hotspot over a picture.
+    // Its background, borders, caption and children contribute their own ink.
+    if (/^(img|video|canvas|iframe|object|embed|input|select|textarea)$/.test(element.localName)) return () => true
     const boxes: DOMRect[] = []
     for (const node of element.childNodes) {
       if (node.nodeType !== 3 || !node.textContent?.trim()) continue
