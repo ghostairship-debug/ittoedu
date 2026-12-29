@@ -163,7 +163,7 @@ export class ExecutionEventStore {
           if (current) current.checkpoint = checkpoint
         })
         succeeded = true
-      } finally { await fs.rm(temporary, { force: true }) }
+      } finally { await fs.rm(temporary, { force: true }).catch(() => undefined) }
     })()
     this.maintenance.set(conversationId, work)
     void work.catch(error => { this.lastMaintenanceFailure = error instanceof Error ? error.message : String(error) })
@@ -237,10 +237,11 @@ export class ExecutionEventStore {
       const filename = this.timingFile(conversationId, taskId)
       const key = process.platform === 'win32' ? filename.toLowerCase() : filename
       const bucket = this.timingPending.get(key)
-      if (!bucket || !bucket.marks.length) { if (bucket) bucket.scheduled = false; return }
+      if (!bucket) return
       const drains = bucket.marks.splice(0, bucket.marks.length), waiters = bucket.waiters.splice(0, bucket.waiters.length)
-      bucket.scheduled = bucket.marks.length > 0
+      bucket.scheduled = false
       try {
+        if (!drains.length) return
         await this.timingTrace.appendBatch(filename, drains)
         for (const waiter of waiters) waiter.resolve()
       } catch (error) {
@@ -251,6 +252,7 @@ export class ExecutionEventStore {
           bucket.scheduled = true
           setImmediate(() => { void this.flushTiming(conversationId, taskId).catch(() => {}) })
         }
+        if (!bucket.scheduled && !bucket.marks.length && !bucket.waiters.length) this.timingPending.delete(key)
       }
     })
   }
@@ -337,7 +339,7 @@ export class ExecutionEventStore {
       try { await fs.link(temporary, filename) }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || digest(await fs.readFile(filename)) !== ref.id) throw error }
       await syncDirectory(directory)
-    } finally { await fs.rm(temporary, { force: true }) }
+    } finally { await fs.rm(temporary, { force: true }).catch(() => undefined) }
     return ref
   }
   append(input: ExecutionEventInput): Promise<ExecutionEvent> { return this.batchAppend([input]).then(events => events[0]!) }
@@ -422,10 +424,22 @@ export class ExecutionEventStore {
   }
   private async page(conversationId: string, state: Loaded, after: number, limit: number): Promise<ExecutionEventPage> {
     const events: ExecutionEvent[] = []
-    for (const [index, segment] of state.segments.entries()) {
-      if (segment.last <= after) continue
+    let first = 0, end = state.segments.length
+    while (first < end) {
+      const middle = first + Math.floor((end - first) / 2)
+      if (state.segments[middle]!.last <= after) first = middle + 1
+      else end = middle
+    }
+    for (let index = first; index < state.segments.length; index++) {
+      const segment = state.segments[index]!
       const scanned = await this.scan(conversationId, segment.name, index === state.segments.length - 1)
-      for (const record of scanned.records) if (record.event.sequence > after && events.length < limit) events.push(record.event)
+      // Segment replay verifies contiguous sequences. Seek within the decoded segment.
+      for (let i = Math.max(0, after + 1 - segment.first); i < scanned.records.length; i++) {
+        const { event } = scanned.records[i]!
+        if (event.sequence !== segment.first + i) throw new ExecutionEventStoreError('event-corrupt', '事件分段游标不匹配')
+        events.push(event)
+        if (events.length === limit) break
+      }
       if (events.length >= limit) break
     }
     const cursor = events.at(-1)?.sequence ?? after

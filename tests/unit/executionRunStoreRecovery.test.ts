@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
-import { decodeRunCheckpoint } from '../../src/main/workbench/execution/executionRunCheckpoint'
+import { captureRunRecord, decodeRunCheckpoint, immutableRunBranch } from '../../src/main/workbench/execution/executionRunCheckpoint'
 import { validateWorkflowState } from '../../src/main/workbench/execution/workflowGraph'
 
 const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
@@ -252,6 +252,34 @@ it('keeps accepted same-version and lower-version saves, including document-inde
     expect((await h.store.forDocument(documentId)).map(value => value.runId)).toEqual([candidate.runId])
   }
   expect(await h.store.forDocument('same-version-document')).toEqual([])
+})
+
+it('1C-16 shares only deeply immutable payloads and captures in-place edits to returned tools and messages', async () => {
+  const { store, record } = await fixture()
+  const original = { rows: [{ value: 'original' }] }
+  const sealed = immutableRunBranch({ kind: 'read' as const, data: original })
+  const mutable = { rows: [{ value: 'first' }] }
+  const call = { name: 'file.read', input: { path: 'a' } }
+  record.tools.push({ callId: 't', requestId: 'r', providerCallId: 'p', state: 'returned', call, result: sealed })
+  const content = [{ type: 'text', text: 'before' }]
+  record.messages.push(immutableRunBranch({ role: 'assistant' as const, content }), { role: 'user', content })
+  const first = captureRunRecord(record)
+  original.rows[0]!.value = 'outside'
+  expect(Object.isFrozen(sealed.data.rows[0])).toBe(true)
+  expect(first.tools[0]!.result).toBe(sealed)
+  expect(first.messages[1]).toBe(record.messages[1])
+  record.tools[0]!.result = Object.freeze({ kind: 'read' as const, data: mutable })
+  await store.save(record)
+  mutable.rows[0]!.value = 'second'
+  call.input.path = 'b'
+  content[0]!.text = 'after'
+  const saved = store.save(record)
+  mutable.rows[0]!.value = 'later'
+  await saved
+  const restored = await store.read(record.runId)
+  expect(restored?.tools[0]).toMatchObject({ call: { input: { path: 'b' } }, result: { data: { rows: [{ value: 'second' }] } } })
+  expect(restored?.messages.slice(1)).toMatchObject([{ content: [{ text: 'before' }] }, { content: [{ text: 'after' }] }])
+  expect(first.tools[0]).toMatchObject({ call: { input: { path: 'a' } }, result: { data: { rows: [{ value: 'original' }] } } })
 })
 
 it('captures input before yielding and does not retain mutable caller branches', async () => {

@@ -208,8 +208,8 @@ export function unpackProduction(text: string) {
       ? [...new Set(seconds)].sort((a, b) => a - b) : seconds && [] }
 }
 
-export function productionParts(body: string, job: Production, root: string): ProjectPart[] {
-  return job.project ? projectParts(body, root, job.action !== 'create', job.offline)
+export function productionParts(body: string, job: Production, root: string, targets?: Set<string>): ProjectPart[] {
+  return job.project ? projectParts(body, root, job.action !== 'create', job.offline, targets)
     : [{ to: job.to, body: job.action === 'create' ? body : productionChanges(body) }]
 }
 

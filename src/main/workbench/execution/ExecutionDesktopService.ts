@@ -1115,6 +1115,7 @@ export class ExecutionDesktopService {
     return this.startSubmission(record, predecessor ? this.continuation(predecessor) : undefined)
   }
   private async startNext(conversationId: string, previous?: ExecutionRunRecord, explicit = false): Promise<void> {
+    if (!explicit && !this.submissions.hasPendingInput(conversationId)) return
     if (this.closing || this.stoppingConversations.has(conversationId) || !await this.builtinAgentSelected(conversationId)) return
     if (await this.submissions.pausedReason(conversationId)) return
     const records = (await this.submissions.list()).filter(record => record.conversationId === conversationId)

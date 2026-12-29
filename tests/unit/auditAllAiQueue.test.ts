@@ -8,9 +8,11 @@ function queue(records: any[], runs: any[] = []) {
   const conversation = { workspaceId: 'w', conversationId: 'c', messages: [], runIndex: { builtinRunIds: [] } }
   const h = Object.assign(Object.create(proto), {
     options: { documents: { registry: { list: () => [] } } }, queues: new Map(), acpControllers: new Map(), recoveryIssues: new Map(),
+    stoppingConversations: new Set(),
     runs: { list: async () => runs, recoveryIssues: [] }, engine: { recover: vi.fn(async () => {}), read: async (id: string) => runs.find(run => run.runId === id) },
     conversations: { readConversation: async () => conversation },
     submissions: { list: async () => records, pausedReason: async () => undefined, clearEmptyPauses: async () => {},
+      hasPendingInput: (id: string) => records.some(record => record.conversationId === id && ['queued', 'starting'].includes(record.state)),
       update: async (id: string, patch: any) => Object.assign(records.find(record => record.submissionId === id), patch) },
     clearElementCards: async () => {}, collectAttachmentReleases: async () => {}, activeRun: async () => null,
     bindRun: vi.fn(async () => conversation), collectReply: vi.fn(async () => {}),
@@ -18,6 +20,16 @@ function queue(records: any[], runs: any[] = []) {
   })
   return h
 }
+it('1C-18 skips the submission directory after a run ends with no queued input', async () => {
+  const h = queue([{ conversationId: 'c', state: 'accepted' }, { conversationId: 'other', state: 'queued' }],
+    [{ runId: 'done', input: { conversationId: 'c', taskId: 'old' }, status: 'completed' }])
+  h.submissions.read = async () => null
+  const list = vi.spyOn(h.submissions, 'list')
+  await h.afterRunEnd('done')
+  expect(h.collectReply).toHaveBeenCalledOnce()
+  expect(list).not.toHaveBeenCalled()
+})
+
 it('retries a transient recovery error on demand and rebinds original submissions without replay', async () => {
   const run = { runId: 'done', input: { taskId: 'old' }, status: 'completed' }
   const records = ['old', 'uncertain'].map(submissionId => ({ submissionId, state: 'starting', workspaceId: 'w', conversationId: 'c' }))

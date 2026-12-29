@@ -30,19 +30,20 @@ export type ProjectPart = { to: string; body: string | z.infer<typeof difference
 
 // Split and validate the complete batch before handing any part to the existing
 // file service. It still checks the resolved target, grant and current version.
-export function projectParts(body: string, root: string, editing: boolean, offline?: string): ProjectPart[] {
+export function projectParts(body: string, root: string, editing: boolean, offline?: string, priorTargets = new Set<string>()): ProjectPart[] {
   const headers = [...body.matchAll(/^<<<(file|patch)[ \t]+([^<>\r\n]+?)>>>[ \t]*\r?$/gm)]
   if (!headers.length || body.slice(0, headers[0]!.index).trim()) throw new Error('需要按文件交原文或局改。')
-  const targets = new Set<string>()
+  const batchTargets = new Set<string>()
   const destination = offline && normalizeWorkspacePath(path.resolve(root, offline))
-  return headers.map((header, i) => {
+  const parts = headers.map((header, i) => {
     const to = header[2]!.trim().replace(/\\/g, '/').replace(/^(\.\/)+/, '')
     if (!root || !documentRelativePathSchema.safeParse(to).success)
       throw new Error('请给工作区内的相对文件路径。')
     const key = normalizeWorkspacePath(path.resolve(root, to))
     if (key === destination) throw new Error('独立页由软件生成，请仅交工程原件。')
-    if (targets.has(key)) throw new Error('本批重复交件，请合并同一文件的修改：' + to)
-    targets.add(key)
+    if (batchTargets.has(key)) throw new Error('本批重复交件，请合并同一文件的修改：' + to)
+    if (priorTargets.has(key)) throw new Error('同一件原稿重复交付：' + to)
+    batchTargets.add(key)
     const next = headers[i + 1]
     // The single line break introducing the next marker belongs to the
     // framing. All indentation, in-file line breaks and blank lines survive.
@@ -53,4 +54,6 @@ export function projectParts(body: string, root: string, editing: boolean, offli
     if (!editing) throw new Error('新建工程不能修改已有文件：' + to)
     return { to, body: productionChanges(text) }
   })
+  for (const key of batchTargets) priorTargets.add(key)
+  return parts
 }

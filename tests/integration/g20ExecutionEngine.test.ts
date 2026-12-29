@@ -117,6 +117,192 @@ const refsOf = (request: Pick<ModelRequest, 'messages'>) => JSON.parse(String(re
 }[]
 
 describe('execution admission and settlement', () => {
+  it.each(['approval', 'question'] as const)('1C-09 releases an unpublished %s and returns its error', async kind => {
+    let slotCleared = false
+    const h = await fixture({ async *stream(request) {
+      const active = h.engine['active'].get(runId)!
+      const call = kind === 'question'
+        ? { name: 'ask_user', input: { question: '继续吗？', options: [{ label: '继续' }] } }
+        : { name: 'text.replace', input: { target: await h.gateway.issueTarget(runId, h.session.documentId,
+          { kind: 'markdown-range', from: 3, to: 6 }), content: 'NEW' } }
+      await h.engine['executeHost'](active, kind, request.requestId, call)
+      slotCleared = active[kind] === undefined
+      yield complete(request)
+    } })
+    const append = h.events.append.bind(h.events)
+    vi.spyOn(h.events, 'append').mockImplementation(event => event.type === 'tool'
+      && event.data.status === (kind === 'approval' ? 'approval' : 'waiting')
+      ? Promise.reject(new Error('card write failed')) : append(event))
+    const { runId } = await h.engine.start({ ...h.input, permission: 'ask' })
+    const run = await h.engine.wait(runId)
+    expect(run.tools[0]).toMatchObject({ state: 'returned', result: { kind: 'error', code: kind + '-publish-failed' } })
+    expect(slotCleared).toBe(true)
+    expect(h.session.read()).toMatchObject({ revision: 0, undoDepth: 0, model: { source: '前文 OLD 后文' } })
+  })
+
+  it('1C-10 shares a matching mode answer and rejects a conflicting answer during checkpoint', async () => {
+    const entered = deferred(), release = deferred(), setAdvancementMode = vi.fn(async () => {})
+    let received: unknown
+    const h = await fixture({ async *stream(request) {
+      const prior = request.messages.findLast(message => message.role === 'tool')
+      if (prior) { received = JSON.parse(String(prior.content)); yield complete(request); return }
+      yield complete(request, [{ id: 'mode', name: 'ask_user', argumentsText: JSON.stringify({
+        purpose: 'advancement-mode', question: '采用哪种方式？',
+        options: [{ label: '自动', value: 'automatic' }, { label: '逐步', value: 'stepwise' }],
+      }) }])
+    } }, false, { setAdvancementMode })
+    const save = h.runs.save.bind(h.runs)
+    vi.spyOn(h.runs, 'save').mockImplementation(async (record, options) => {
+      if (record.steering?.some(choice => choice.advancementMode)) { entered.resolve(); await release.promise }
+      return save(record, options)
+    })
+    const { runId } = await h.engine.start(h.input)
+    await vi.waitFor(() => expect(h.engine['active'].get(runId)?.question).toBeDefined())
+    const callId = h.engine['active'].get(runId)!.question!.callId
+    const answer = (index: number) => h.engine.answer({ runId, callId, answer: { choices: [index] } })
+    const first = answer(0)
+    await entered.promise
+    const same = answer(0)
+    try { await expect(answer(1)).rejects.toThrow('不能再次回答') }
+    finally { release.resolve() }
+    expect(await same).toBe(await first)
+    const run = await h.engine.wait(runId)
+    expect(setAdvancementMode).toHaveBeenCalledExactlyOnceWith(h.input.conversationId, 'automatic', expect.any(Function))
+    expect(run.steering).toMatchObject([{ advancementMode: 'automatic' }])
+    expect(received).toMatchObject({ kind: 'read', data: { status: 'answered', selected: [{ index: 0, value: 'automatic' }] } })
+  })
+
+  it('1C-10 returns the question to waiting when its single mode claim fails', async () => {
+    const setAdvancementMode = vi.fn(async () => {}).mockRejectedValueOnce(new Error('mode conflict'))
+    const h = await fixture({ async *stream(request) {
+      const active = h.engine['active'].get(runId)!
+      await h.engine['executeHost'](active, 'mode', request.requestId, { name: 'ask_user', input: {
+        purpose: 'advancement-mode', question: '采用哪种方式？',
+        options: [{ label: '自动', value: 'automatic' }, { label: '逐步', value: 'stepwise' }],
+      } })
+      yield complete(request)
+    } }, false, { setAdvancementMode })
+    const { runId } = await h.engine.start(h.input)
+    await vi.waitFor(() => expect(h.engine['active'].get(runId)?.question).toBeDefined())
+    const answer = (index: number) => h.engine.answer({ runId, callId: 'mode', answer: { choices: [index] } })
+    const results = await Promise.allSettled([answer(0), answer(0)])
+    expect(results.map(result => result.status)).toEqual(['rejected', 'rejected'])
+    expect(setAdvancementMode).toHaveBeenCalledOnce()
+    await answer(1)
+    expect((await h.engine.wait(runId)).steering).toMatchObject([{ advancementMode: 'stepwise' }])
+  })
+
+  it('1C-11 persists completion before browser resume and stops without dispatch', async () => {
+    const entered = deferred(), reply = deferred()
+    const usage = { inputTokens: 12, outputTokens: 7, raw: { total_tokens: 19 } }
+    const h = await fixture({ async *stream(request) {
+      entered.resolve(); await reply.promise
+      yield { ...complete(request, [{ id: 'late', name: 'file.read', argumentsText: '{}' }]), usage,
+        finishDetails: { reason: 'tool_calls' } }
+    } })
+    const execute = vi.spyOn(h.gateway, 'execute')
+    const { runId } = await h.engine.start(h.input)
+    await entered.promise
+    await h.engine.pauseForBrowser(runId, true)
+    reply.resolve()
+    await vi.waitFor(async () => expect((await h.runs.read(runId))?.requests[0]?.state).toBe('completed'))
+    await h.engine.stop(runId)
+    const run = await h.runs.read(runId)
+    expect(run).toMatchObject({ status: 'stopped', tools: [], requests: [{ state: 'completed', responseId: 'fixture-response',
+      actualModel: 'fixture', finishReason: 'tool_calls', finishDetails: { reason: 'tool_calls' }, usage, inputTokens: 12, outputTokens: 7 }] })
+    expect(execute).not.toHaveBeenCalled()
+  })
+
+  it('1C-12 preserves a not-sent terminal fact from an auxiliary provider after stop', async () => {
+    const entered = deferred()
+    const failure = { outcome: 'not-sent' as const, kind: 'aborted' as const, code: 'cancelled-before-fetch', message: '未发送' }
+    let calls = 0
+    const h = await fixture({ async *stream(request, options) {
+      if (++calls === 1) {
+        const active = h.engine['active'].get(runId)!
+        await h.engine['requestText'](active, selection, { messages: [], serialized: '{}', bytes: 2, tokens: 1 }, 'file-author')
+        return
+      }
+      entered.resolve()
+      await new Promise<void>(resolve => options!.signal!.addEventListener('abort', () => resolve(), { once: true }))
+      yield { type: 'response.failed', sequence: 1, requestId: request.requestId, failure }
+    } })
+    const { runId } = await h.engine.start(h.input)
+    await entered.promise
+    await h.engine.stop(runId)
+    const run = await h.runs.read(runId)
+    expect(run?.status).toBe('stopped')
+    expect(run?.requests.find(request => request.kind === 'file-author')).toMatchObject({ state: 'failed', failure })
+    expect(calls).toBe(2)
+  })
+
+  it('1C-12 stops before auxiliary provider entry while its sending checkpoint is pending', async () => {
+    const started = deferred()
+    let calls = 0
+    const h = await fixture({ async *stream(request) {
+      if (++calls > 1) { yield complete(request); return }
+      const active = h.engine['active'].get(runId)!
+      const pending = h.engine['requestText'](active, selection, { messages: [], serialized: '{}', bytes: 2, tokens: 1 }, 'context-summary')
+      started.resolve()
+      await pending
+    } })
+    const { runId } = await h.engine.start(h.input)
+    await started.promise
+    await h.engine.stop(runId)
+    const run = await h.runs.read(runId)
+    expect(run?.requests.find(request => request.kind === 'context-summary')).toMatchObject({
+      state: 'failed', failure: { outcome: 'not-sent', code: 'stopped-before-send' } })
+    expect(calls).toBe(1)
+  })
+
+  it('1C-14 rejects a repeated project part before a third author request', async () => {
+    let calls = 0, failure: unknown
+    const h = await fixture({ async *stream(request) {
+      if (++calls === 1) {
+        const active = h.engine['active'].get(runId)!
+        try { await h.engine['authorProduction'](active, selection, { action: 'create', project: true, to: 'a.html' }, 0) }
+        catch (error) { failure = error }
+        yield complete(request)
+        return
+      }
+      const file = calls === 3 && process.platform === 'win32' ? './A.HTML' : 'a.html'
+      yield complete(request, [], '<<<file ' + file + '>>>\n<p>body</p>' + (calls <= 3 ? '\n<<<more>>>' : ''))
+    } })
+    const { runId } = await h.engine.start({ ...h.input, workspaceRoot: h.workspaceRoot, documents: [] })
+    const run = await h.engine.wait(runId)
+    expect(failure).toBeInstanceOf(Error)
+    expect(String(failure)).toContain('同一件原稿重复交付')
+    expect(run.requests.filter(request => request.kind === 'file-author')).toHaveLength(2)
+    expect(run.tools).toEqual([])
+  })
+
+  it('1C-15 prepares a single summary of 200 short messages without reserializing each prefix', async () => {
+    let summary: string | undefined, preparations = 0
+    const texts = Array.from({ length: 200 }, (_, i) => '短消息' + i)
+    let received: string[] = []
+    const h = await fixture({ retrySafety: 'pure-generation', async *stream(request) {
+      if (request.sessionAffinity?.key.endsWith(':context-summary')) {
+        received = JSON.parse(String(request.messages[1]!.content)).sources.map((source: { text: string }) => source.text)
+        yield complete(request, [], '已汇总全部消息')
+        return
+      }
+      const active = h.engine['active'].get(runId)!
+      const start = active.record.messages.length
+      active.record.messages.push(...texts.map(content => ({ role: 'user' as const, content })))
+      const prepare = vi.spyOn(h.engine as unknown as { preparePayload: ExecutionEngine['preparePayload'] }, 'preparePayload')
+      summary = (await h.engine['summarizeContext'](active, active.record.messages.length,
+        { indices: texts.map((_, index) => start + index), sourceIds: new Map() }))?.summary
+      preparations = prepare.mock.calls.length
+      yield complete(request)
+    } })
+    const { runId } = await h.engine.start({ ...h.input, compressionSelection: { ...selection, contextWindow: 100_000 } })
+    const run = await h.engine.wait(runId)
+    expect(run.requests.filter(request => request.kind === 'context-summary')).toHaveLength(1)
+    expect(summary).toBe('已汇总全部消息')
+    expect(received).toEqual(texts)
+    expect(preparations).toBe(1)
+  })
+
   it.each(['answer', 'stop'])('serializes parallel ask_user nodes and settles both on %s', async action => {
     const waiting: string[] = []
     const h = await fixture({ async *stream(request) {

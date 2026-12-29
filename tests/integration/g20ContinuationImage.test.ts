@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { glxOfficeSession } from '../helpers/glxOfficeSession'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
 import sharp from 'sharp'
@@ -23,7 +23,8 @@ const done = (request: ModelRequest, calls: { name: string; input: unknown }[] =
       function: { name: call.name, arguments: JSON.stringify(call.input) } })) } : {}) },
 })
 
-it.each([false, true])('reopens GLX and reissues its ready image for visual inspection with a new document ID (initially frozen: %s)', async frozenInitially => {
+it.each([false, true, '1C-13 Windows case change'])('reopens GLX and reissues its ready image for visual inspection with a new document ID (initially frozen: %s)', async variant => {
+  const frozenInitially = variant !== false
   const { root, host, owner: session, save } = await glxOfficeSession({ 'lesson.html': '<h1>课堂</h1>' })
   const { registry, tools: gateway, agentFiles: files } = host
   await save('lesson.glx')
@@ -113,6 +114,28 @@ it.each([false, true])('reopens GLX and reissues its ready image for visual insp
   oldResource = data.resources[0]!.resource
   expect(oldResource).toEqual(expect.any(String))
   await registry.close(session.documentId)
+  if (typeof variant === 'string') {
+    // The original run and the reopened session report the same Windows path
+    // with different casing. Keep real GLX opening, grants and image lookup.
+    const runs = engine['options'].runs, read = runs.read.bind(runs), execute = files.execute.bind(files)
+    const original = 'D:\\Work\\Lesson.GLX'
+    vi.spyOn(runs, 'read').mockImplementation(async id => {
+      const record = await read(id)
+      if (id === exhausted.runId && record) record.documentPaths = { [session.documentId]: original }
+      return record
+    })
+    vi.spyOn(files, 'execute').mockImplementation(async (context, name, input, operationId) => {
+      if (name !== 'file.open' || (input as { path: string }).path !== original) return execute(context, name, input, operationId)
+      const outcome = await execute(context, name, { path: path.join(root, 'lesson.glx') }, operationId)
+      const reopened = registry.get(outcome.opened!.documentId), drain = reopened.drain.bind(reopened)
+      vi.spyOn(reopened, 'drain').mockImplementation(async () => {
+        const snapshot = await drain()
+        if (snapshot.binding.kind !== 'file') throw new Error('Expected the reopened GLX file')
+        return { ...snapshot, binding: { ...snapshot.binding, path: 'd:/work/lesson.glx' } }
+      })
+      return outcome
+    })
+  }
   const resumed = await engine.start({ ...input, documents: [] }, { runId: exhausted.runId, facts: '' },
     async prepared => { resumedRunId = prepared.runId }, worker)
   const final = await engine.wait(resumed.runId)

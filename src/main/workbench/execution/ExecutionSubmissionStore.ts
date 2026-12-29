@@ -204,20 +204,20 @@ export class ExecutionSubmissionStore {
   pause(conversationId: string): Promise<void> {
     return this.serial(async () => { const pauses = await this.readPauses(); pauses[conversationId] = 'user'; await this.writePauses(pauses) })
   }
-  private removePauses(matches: (conversationId: string) => boolean): Promise<void> {
-    return this.serial(async () => {
-      const pauses = await this.readPauses(), removed = Object.keys(pauses).filter(matches)
-      if (!removed.length) return
-      for (const id of removed) delete pauses[id]
-      await this.writePauses(pauses)
-    })
+  private async removePausesUnlocked(matches: (conversationId: string) => boolean): Promise<void> {
+    const pauses = await this.readPauses(), removed = Object.keys(pauses).filter(matches)
+    if (!removed.length) return
+    for (const id of removed) delete pauses[id]
+    await this.writePauses(pauses)
   }
   clearEmptyPauses(inFlight: ReadonlySet<string>): Promise<void> {
-    if (!this.loaded || this.unavailable.size) return Promise.resolve()
-    return this.removePauses(id => !inFlight.has(id) && !this.hasPendingInput(id))
+    return this.serial(async () => {
+      if (!this.loaded || this.unavailable.size) return
+      await this.removePausesUnlocked(id => !inFlight.has(id) && !this.hasPendingInput(id))
+    })
   }
   resume(conversationId: string): Promise<void> {
-    return this.removePauses(id => id === conversationId)
+    return this.serial(() => this.removePausesUnlocked(id => id === conversationId))
   }
   pausedReason(conversationId: string): Promise<'user' | undefined> {
     return this.serial(async () => (await this.readPauses())[conversationId])

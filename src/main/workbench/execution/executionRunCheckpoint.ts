@@ -30,6 +30,27 @@ const assign = <T>(target: Record<string, T>, key: string, value: T) => {
   Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true })
 }
 
+// Only the engine can opt a completed payload into sharing. A returned tool
+// itself is still mutable (e.g. observation failures), as are ordinary inputs.
+const immutableBranches = new WeakSet<object>()
+export function immutableRunBranch<T extends object>(value: T): T {
+  if (immutableBranches.has(value)) return value
+  const copy = structuredClone(value)
+  const freeze = (item: unknown): boolean => {
+    if (item === null || typeof item === 'string' || typeof item === 'boolean') return true
+    if (typeof item !== 'object') return typeof item === 'number' && Number.isFinite(item)
+    if (Array.isArray(item)) {
+      for (let i = 0; i < item.length; i++) if (!freeze(item[i])) return false
+    } else if (Object.getPrototypeOf(item) !== Object.prototype || !Object.values(item).every(freeze)) return false
+    Object.freeze(item)
+    return true
+  }
+  // Values requiring JSON conversion (dates, holes, undefined) stay on the
+  // normal capture path. Never freeze a gateway or provider's own objects.
+  if (freeze(copy)) immutableBranches.add(copy)
+  return copy
+}
+
 /** Capture before yielding. Only private, unchanged JSON branches may be shared. */
 export function captureRunRecord(record: ExecutionRunRecord, previous?: ExecutionRunRecord): ExecutionRunRecord {
   associateRun(record)
@@ -39,6 +60,7 @@ export function captureRunRecord(record: ExecutionRunRecord, previous?: Executio
     if (typeof value === 'number') return Number.isFinite(value) ? value : null
     if (typeof value === 'bigint') throw new TypeError('运行恢复记录不能包含 BigInt')
     if (typeof value !== 'object') return undefined
+    if (immutableBranches.has(value)) return value as Json
     if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.toISOString() : null
     if (ancestors.has(value)) throw new TypeError('运行恢复记录不能包含循环引用')
     ancestors.add(value)
@@ -56,9 +78,16 @@ export function captureRunRecord(record: ExecutionRunRecord, previous?: Executio
         return same ? old : next
       }
       const old = object(before) ? before : undefined
+      const keys = Object.keys(value)
+      // Flat messages and tools with sealed payloads need only a shallow
+      // comparison. Mutable children have separate copies and fall through.
+      if (old && keys.length === Object.keys(old).length && keys.every(key => {
+        const item = (value as Record<string, unknown>)[key]
+        return own(old, key) && old[key] === item && (item === null || typeof item !== 'object' || immutableBranches.has(item))
+      })) return old
       const next: Record<string, Json> = {}
       let size = 0, same = !!old
-      for (const key of Object.keys(value)) {
+      for (const key of keys) {
         const item = capture((value as Record<string, unknown>)[key], old && own(old, key) ? old[key] : undefined)
         if (item === undefined) continue
         assign(next, key, item); size++

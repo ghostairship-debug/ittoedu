@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
+import { ExecutionSubmissionStore } from '../../src/main/workbench/execution/ExecutionSubmissionStore'
 import { EXECUTION_EVENT_CHECKPOINT, restoreExecutionEvents } from '../../src/main/workbench/execution/executionEventCheckpoint'
 import * as checkpointWorker from '../../src/main/workbench/execution/executionEventCheckpointWorker'
 import type { ExecutionEventInput } from '../../src/shared/workbench/executionEvents'
@@ -34,6 +35,64 @@ async function prefixes(directory: string) {
   return { directory: folder, conversationId: 'conversation', segments: await Promise.all(names.map(async name => ({ name, size: (await fs.stat(path.join(folder, name))).size }))) }
 }
 describe('derived execution checkpoints over the unchanged source log', () => {
+  it('1C-17 reads one record per exact lookup in a retained 1000-event segment', async () => {
+    const { directory } = await fixture()
+    const store = new ExecutionEventStore({ directory })
+    store.retain('conversation', 'view:test')
+    await store.batchAppend(Array.from({ length: 1000 }, (_, index) => event(index)))
+    const segment = store['loaded'].get('conversation')!.segments[0]!
+    const page = await store['scan']('conversation', segment.name, true)
+    expect(page.records).toHaveLength(1000)
+    let reads = 0
+    for (const record of page.records) {
+      const value = record.event
+      Object.defineProperty(record, 'event', { get() { reads++; return value } })
+    }
+    for (let index = 0; index < 1000; index += 10)
+      expect((await store.findEvent('conversation', 'event-' + index))?.sequence).toBe(index + 1)
+    expect(reads).toBe(100)
+    expect(await store.readPage({ conversationId: 'conversation', after: 998, limit: 1 })).toMatchObject({
+      events: [{ sequence: 999 }], cursor: 999, hasMore: true })
+  })
+
+  it('keeps the checkpoint and blob errors when temporary cleanup also fails', async () => {
+    const { store } = await fixture()
+    vi.spyOn(fs, 'rm').mockRejectedValue(new Error('cleanup'))
+    vi.spyOn(fs, 'link').mockRejectedValueOnce(new Error('blob publication'))
+    await expect(store.append(event(0, { text: 'x'.repeat(100) }))).rejects.toThrow('blob publication')
+    vi.spyOn(checkpointWorker, 'createExecutionCheckpointInWorker').mockRejectedValueOnce(new Error('checkpoint creation'))
+    await store.batchAppend(Array.from({ length: 12 }, (_, i) => event(i)))
+    await vi.waitFor(() => expect(store.getPendingState().lastMaintenanceFailure).toBe('checkpoint creation'))
+  })
+
+  it('drops drained timing buckets without losing marks queued during a flush', async () => {
+    const { store } = await fixture()
+    const mark = { conversationId: 'conversation', taskId: 'task', process: 'main', stage: 'tool.finished',
+      clock: 'performance.now', clockInstanceId: 'test', monotonicMs: 1, wallTimeMs: 1 } as const
+    const trace = store['timingTrace'], append = trace.appendBatch.bind(trace)
+    let second: Promise<void> | undefined
+    vi.spyOn(trace, 'appendBatch').mockImplementationOnce(async (...args) => {
+      second = store.recordTiming({ ...mark, markId: 'second' })
+      await append(...args)
+    })
+    await store.recordTiming({ ...mark, markId: 'first' })
+    await second
+    expect(store['timingPending'].size).toBe(0)
+    expect((await store.readTiming('conversation', 'task')).map(item => item.markId)).toEqual(['first', 'second'])
+  })
+
+  it('decides whether pauses are empty after queued submission recovery finishes', async () => {
+    const { directory } = await fixture()
+    const submissions = new ExecutionSubmissionStore(directory)
+    await submissions.pause('conversation')
+    await Promise.all([submissions.list(), submissions.clearEmptyPauses(new Set())])
+    expect(await submissions.pausedReason('conversation')).toBeUndefined()
+    await submissions.pause('conversation')
+    await fs.writeFile(path.join(directory, 'a'.repeat(64) + '.json'), '{')
+    await Promise.all([submissions.list(), submissions.clearEmptyPauses(new Set())])
+    expect(await submissions.pausedReason('conversation')).toBe('user')
+  })
+
   it('restores complete facts and replays only the small tail while preserving receipts and blob ownership', async () => {
     const { directory, store } = await fixture(), long = '输出正文'.repeat(100)
     const inputs = Array.from({ length: 128 }, (_, index) => event(index, { text: `step ${index}`, status: 'completed' }))
