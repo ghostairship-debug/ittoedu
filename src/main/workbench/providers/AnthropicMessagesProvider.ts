@@ -153,7 +153,7 @@ export class AnthropicMessagesProvider implements ModelProvider {
   }
   private async *streamPrepared(input: ModelRequest, prepared: ReturnType<typeof prepare>, serialized: string,
     options: { signal?: AbortSignal } = {}): AsyncGenerator<ModelEvent> {
-    let sequence = 0, attempted = false
+    let sequence = 0, attempted = false, finish: string | undefined
     const event = (value: object) => ({ ...value, requestId: input.requestId, sequence: ++sequence }) as ModelEvent
     const controller = new AbortController()
     const abort = () => controller.abort()
@@ -189,7 +189,7 @@ export class AnthropicMessagesProvider implements ModelProvider {
       if (!response.body || !response.headers.get('content-type')?.toLowerCase().includes('text/event-stream')) throw new ProtocolError('expected-event-stream')
       const blocks = new Map<number, StreamBlock>()
       let native: ModelJsonObject | undefined, responseId: string | undefined, actualModel: string | undefined
-      let finish: string | undefined, done = false, usageRaw: ModelJsonObject = {}, usage: ModelUsage | undefined
+      let done = false, usageRaw: ModelJsonObject = {}, usage: ModelUsage | undefined
       let output = '', reasoning = ''
       for await (const data of serverSentEvents(response.body)) {
         controller.signal.throwIfAborted()
@@ -286,7 +286,8 @@ export class AnthropicMessagesProvider implements ModelProvider {
     } catch (error) {
       const idleCode = controller.signal.aborted ? undefined : responseIdleTimeoutCode(error)
       const kind: ModelFailure['kind'] = controller.signal.aborted ? 'aborted' : idleCode ? 'timeout' : error instanceof ProtocolError ? 'protocol' : 'transport'
-      yield event({ type: 'response.failed', failure: { outcome: attempted ? 'unknown' : 'not-sent', kind,
+      yield event({ type: 'response.failed', ...(finish && { outputEnded: true as const }),
+        failure: { outcome: attempted ? 'unknown' : 'not-sent', kind,
         code: idleCode ?? (error instanceof ProtocolError ? error.message : kind),
         message: idleCode ? '模型响应长时间未收到网络数据，连接已结束；是否重试由执行器决定，已提交工具不会重放。'
           : attempted ? '模型请求结果未能完整确认；片段与已提交工具保留，是否重试由执行器决定。' : '模型请求尚未发送。',

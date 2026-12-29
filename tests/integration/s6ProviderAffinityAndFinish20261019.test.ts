@@ -172,6 +172,43 @@ describe('host session affinity', () => {
 })
 
 describe('provider stop details', () => {
+  it.each([
+    ['openai-chat', 'finish_reason'],
+    ['anthropic-messages', 'stop_reason'],
+    ['chatgpt-responses', 'response.output_text.done'],
+    ['chatgpt-responses', 'response.output_item.done'],
+  ] as const)('marks output ended if %s disconnects after %s but before the final envelope', async (protocol, signal) => {
+    const input = request(protocol)
+    if (protocol === 'anthropic-messages') input.selection.model = 'claude-sonnet-4-5'
+    const frames = protocol === 'openai-chat' ? [
+      { id: 'one', model: input.selection.model, choices: [{ index: 0, delta: { content: '正文' }, finish_reason: null }] },
+      { id: 'one', model: input.selection.model, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] },
+    ] : protocol === 'anthropic-messages' ? [
+      { type: 'message_start', message: { id: 'one', role: 'assistant', model: input.selection.model, content: [] } },
+      { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '正文' } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'message_delta', delta: { stop_reason: 'refusal' } },
+    ] : [
+      { type: 'response.created', response: { id: 'one' } },
+      { type: 'response.output_item.added', output_index: 0, item: { type: 'message', phase: 'final_answer' } },
+      { type: 'response.output_text.delta', output_index: 0, delta: '正文' },
+      signal === 'response.output_text.done' ? { type: signal, output_index: 0, text: '正文' }
+        : { type: signal, output_index: 0, item: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '正文' }] } },
+    ]
+    const fetch = async () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new TextEncoder().encode(frames.map(frame).join(''))) },
+      pull(controller) { controller.error(Object.assign(new TypeError(), { code: 'ECONNRESET' })) },
+    }, { highWaterMark: 0 }), { headers: { 'content-type': 'text/event-stream' } })
+    const provider = protocol === 'openai-chat' ? new OpenAIChatProvider({ fetch, credentialResolver: async () => 'fixture' })
+      : protocol === 'anthropic-messages' ? new AnthropicMessagesProvider({ fetch, credentialResolver: async () => 'fixture' })
+        : new ChatGPTResponsesProvider({ fetch, credentialResolver: async () => ({ accessToken: 'fixture', accountId: 'account' }) })
+    const events: ModelEvent[] = []
+    for await (const event of provider.stream(input)) events.push(event)
+    expect(events).toContainEqual(expect.objectContaining({ type: 'text.delta', text: '正文' }))
+    expect(events.at(-1)).toMatchObject({ type: 'response.failed', outputEnded: true, failure: { kind: 'transport', outcome: 'unknown' } })
+  })
+
   it('retains the ambiguous Chat Completions length reason without inventing a context/output classification', async () => {
     const fetch = transport([{ id: 'completion', model: 'gpt-6-luna', choices: [{ index: 0, delta: { role: 'assistant', content: 'partial' }, finish_reason: 'length' }] }], true)
     const result = await complete(new OpenAIChatProvider({ fetch, credentialResolver: async () => 'fixture' }), request('openai-chat'))

@@ -134,7 +134,7 @@ import { explorationTool, explorationInput, acceptExploration, beginExploration,
 import { authorReadReceipts, offerExcerpt, readPassages, resolveAuthorRead } from './authorRead'
 import { authorCorrection, resolveAuthorWrite } from './authorWrite'
 import { splitProjectBatch, type ProjectPart } from './productionProject'
-import { exportCopyTool, lastSourceEdit, type LastSourceEdit, productionOperations, productionParts, productionChoice, productionInput, productionTool, unpackProduction, type Production } from './productionWorkflow'
+import { continueManuscript, exportCopyTool, lastSourceEdit, type LastSourceEdit, productionOperations, productionParts, productionChoice, productionInput, productionTool, unpackProduction, type Production } from './productionWorkflow'
 import { selectedWorkflowItems } from './workspaceWorkflowMaterials'
 import { resolveAuthorRun } from './authorRun'
 import { checkDiscovery, isHandoffLookup, loadOrdinaryTools, planDiscovery, prepareOrdinaryEntry } from './ordinaryEntry'
@@ -260,6 +260,13 @@ function frozenReviewIdentity(grant: FrozenReviewGrant): NonNullable<ExecutionRu
 export interface PageReply {
   snapshot: ExecutionRunRecord
   settled: Promise<ExecutionRunRecord>
+}
+
+interface AuthorTurn {
+  tools: ModelToolDefinition[]
+  review?: boolean
+  completed?: Extract<ModelEvent, { type: 'response.completed' }>
+  interrupted?: ExecutionRunRecord['requests'][number]
 }
 
 interface ActiveRun {
@@ -585,7 +592,7 @@ function rewriteBasis(active: ActiveRun, requestId: string, filename: string, do
   }
   const preview = active.sourceVersions?.get(filename)
   if (replacement && submittedPage?.files?.some(file => file.excerpt && !path.relative(file.excerpt.path, filename)))
-    throw new Error('关联脚本只提供了节选。局改可用 file.patch，整稿替换前用 file.read 按全长读取。')
+    throw new Error('关联源码只提供了节选或索引。局改可用 file.patch，整稿替换前用 file.read 按全长读取。')
   if (replacement && preview?.sampled)
     throw new Error('仅预读了数据样本。整稿替换前请先读取完整原件，局部修改可直接用 file.patch。')
   const dependency = submittedPage?.versions?.get(filename) ?? preview?.version
@@ -4504,11 +4511,7 @@ export class ExecutionEngine {
   }
 
   private async requestText(active: ActiveRun, selection: ModelSelection, context: PreparedExecutionContext,
-    kind: 'context-summary' | 'file-author', node?: {
-      tools: ModelToolDefinition[]
-      review?: boolean
-      completed?: Extract<ModelEvent, { type: 'response.completed' }>
-    }): Promise<string | undefined> {
+    kind: 'context-summary' | 'file-author', node?: AuthorTurn): Promise<string | undefined> {
     const { record } = active
     this.assertFrozenReviewRequestBudget(active)
     const requestId = this.id(), preparationStartedAt = this.now()
@@ -4520,6 +4523,8 @@ export class ExecutionEngine {
     await this.event(record, 'run-state', 'run.state', { status: 'running', requestId,
       ...kind === 'file-author' ? { phase: 'generating', label: node?.review ? '正在复看改后动作' : '正在创作文件原文' }
         : { phase: 'context', label: '正在整理上下文，保留目标和已有结论' } })
+    let manuscript = kind === 'file-author' && node && !node.review && this.options.provider.retrySafety === 'pure-generation'
+      ? '' : undefined
     try {
       const dispatchedAt = timing.adapterEnteredAt = this.now()
       const streamOptions: ModelStreamOptions = { signal: active.controller.signal, onTiming: t => { timing.provider = { ...t } } }
@@ -4529,13 +4534,27 @@ export class ExecutionEngine {
       for await (const event of stream) {
         if (active.stopped) break
         this.trackResponse(record, request, event, dispatchedAt)
+        if (event.type === 'tool.delta' || (event.type === 'text.delta' && event.nonDelivery === 'refusal')) manuscript = undefined
+        else if (manuscript !== undefined && event.type === 'text.delta' && !event.nonDelivery) manuscript += event.text
         if (event.type === 'usage.reported') {
           request.usage = structuredClone(event.usage)
           request.inputTokens = event.usage.inputTokens; request.outputTokens = event.usage.outputTokens
           const { raw: _raw, ...usage } = event.usage
           await this.event(record, requestId + ':usage', 'usage', { usage })
         }
-        if (event.type === 'response.failed') { request.state = 'failed'; request.failure = event.failure; break }
+        if (event.type === 'response.failed') {
+          request.state = 'failed'
+          const failure = event.failure
+          request.failure = failure
+          const brokenStream = failure.kind === 'transport' || failure.kind === 'timeout'
+            || (failure.kind === 'protocol' && ['chatgpt-stream-truncated', 'responses-stream-truncated', 'incomplete-stream'].includes(failure.code))
+          if (node && manuscript?.trim() && !active.controller.signal.aborted && brokenStream
+            && !event.outputEnded && failure.providerCode !== 'content_filter') {
+            request.authorDraft = manuscript
+            node.interrupted = request
+          }
+          break
+        }
         if (event.type === 'response.completed') {
           request.state = 'completed'; request.responseId = event.responseId; request.actualModel = event.actualModel
           timing.completedAt = this.now(); request.finishReason = event.finishReason
@@ -4554,7 +4573,7 @@ export class ExecutionEngine {
       code: kind + '-incomplete', message: node?.review ? '已保存，作者复看未完成。'
         : kind === 'file-author' ? '文件原文响应未完成，未写入。' : '上下文笔记未完成；原记录、来源与已有工作笔记均保留' } }
     await this.checkpoint(record)
-    if (kind === 'file-author' && !node?.review && !active.stopped && request.failure) {
+    if (kind === 'file-author' && !node?.review && !node?.interrupted && !active.stopped && request.failure) {
       record.failure = request.failure
       throw new Error(request.failure.message)
     }
@@ -4578,13 +4597,36 @@ export class ExecutionEngine {
       await active.steeringAcceptance?.catch(() => undefined)
       return !active.stopped && !active.controller.signal.aborted && userSteeringCount(record) === steering
     }
+    let continuation: ReturnType<typeof continueManuscript>
     while (await current()) {
-      const context = this.preparePayload(selection, messages, tools, { key: 'conversation:' + active.affinityConversationId + ':author' })
+      const node: AuthorTurn = { tools: continuation ? [] : tools }
+      const context = this.preparePayload(selection, messages, node.tools, { key: 'conversation:' + active.affinityConversationId + ':author' })
       if (context.tokens > modelContextBudget(selection).inputTokens)
         throw new Error('原件超出作者输入范围，请缩小选材或定向读取后局改。')
-      const node: { tools: ModelToolDefinition[]; completed?: Extract<ModelEvent, { type: 'response.completed' }> } = { tools }
-      const response = await this.requestText(active, selection, context, 'file-author', node)
+      let response = await this.requestText(active, selection, context, 'file-author', node)
       if (!await current()) return
+      if (node.interrupted) {
+        // The failed request stays failed. Ask once for text only, never replay a tool or a write.
+        const next = !continuation && continueManuscript(node.interrupted.authorDraft ?? '')
+        if (!next) {
+          record.failure = node.interrupted.failure
+          throw new Error(record.failure?.message ?? '续稿再次中断，未写入。')
+        }
+        continuation = next
+        messages.push(...next.messages)
+        await this.event(record, 'run-state', 'run.state', { status: 'running', phase: 'generating',
+          requestId: node.interrupted.requestId, label: '交稿断流，已保留原文，正在续写余稿' })
+        continue
+      }
+      if (continuation) {
+        response = continuation.finish(response ?? '')
+        if (!response) {
+          record.failure = { code: 'author-continuation-mismatch', outcome: 'unknown',
+            message: '续稿未接上中断处，已保留断点，未将不完整内容写入工程。' }
+          throw new Error(record.failure.message)
+        }
+        continuation = undefined
+      }
       const event = node.completed
       if (event?.toolCalls.length) {
         if (!reader || event.toolCalls.some(t => t.name !== reader.tool.name))

@@ -3,7 +3,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
-import type { ModelRequest } from '../../src/shared/workbench/modelProvider'
+import type { ModelEvent, ModelRequest } from '../../src/shared/workbench/modelProvider'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
 
 // Only model responses and preview state are scripted. The workspace, file
@@ -29,6 +29,60 @@ function handoff(request: ModelRequest, exported: string) {
   expect(messages).toContain(exported)
   expect(messages).not.toMatch(/<h1>|document\.title|<<<file|<<<patch/)
 }
+
+const cut = '<<<file index.html>>>\n' + entry.slice(0, entry.indexOf('src='))
+function broken({ requestId }: ModelRequest, text = cut) {
+  const events: ModelEvent[] = [
+    { requestId, sequence: 1, type: 'text.delta', text: '正在写原件', nonDelivery: 'commentary' },
+    { requestId, sequence: 2, type: 'text.delta', text },
+    { requestId, sequence: 3, type: 'response.failed', failure: {
+      kind: 'transport', outcome: 'unknown', code: 'chatgpt-transport', message: '读取中断' } },
+  ]
+  return { events }
+}
+
+it('continues only the interrupted author text, keeps the first batch and exports once', async () => {
+  const { provider, send, requests, workspaceRoot } = await creationWorkspace((turn, request) => {
+    if (turn === 1) return project('create')
+    if (turn === 2) return '<<<file app.js>>>\n' + script + '\n<<<more>>>'
+    if (turn === 3) return broken(request)
+    if (turn === 4) return cut.slice(-48).trimStart() + entry.slice(entry.indexOf('src='))
+    return '已交付。'
+  }, undefined, true, preview, true)
+  Object.assign(provider, { retrySafety: 'pure-generation' })
+  const run = await send(brief)
+  expect(run.status, JSON.stringify(run.failure)).toBe('completed')
+  expect(run.requests[2]).toMatchObject({ state: 'failed', authorDraft: cut, failure: { outcome: 'unknown' } })
+  expect(run.requests[2].usage).toBeUndefined()
+  expect(requests).toHaveLength(5)
+  expect(requests[3].tools).toEqual([])
+  expect(requests[3].messages.at(-2)?.content).toBe(cut)
+  handoff(requests[4], join(workspaceRoot, 'show.html'))
+  expect(await readFile(join(workspaceRoot, 'index.html'), 'utf8')).toBe(entry)
+  expect(await readFile(join(workspaceRoot, 'show.html'), 'utf8')).toContain('晚场六点')
+  expect(run.tools.filter(t => t.call.name === 'document.export')).toHaveLength(1)
+})
+
+it.each(['mismatch', 'second cut', 'refusal', 'tool', 'ended'] as const)('does not write an unsafe continuation (%s)', async reason => {
+  const { provider, send, requests, workspaceRoot } = await creationWorkspace((turn, request) => {
+    if (turn === 1) return project('create')
+    if (turn === 2) {
+      const result = broken(request)
+      if (reason === 'ended') Object.assign(result.events.at(-1)!, { outputEnded: true })
+      if (reason === 'refusal') result.events.splice(1, 1, { type: 'text.delta', nonDelivery: 'refusal', text: cut, requestId: request.requestId, sequence: 2 })
+      if (reason === 'tool') result.events.splice(2, 0, { type: 'tool.delta', index: 0, argumentsDelta: '{', requestId: request.requestId, sequence: 3 })
+      return result
+    }
+    if (turn === 3 && reason === 'second cut') return broken(request, '再次中断')
+    return '原文未接上。'
+  }, undefined, true, preview, true)
+  Object.assign(provider, { retrySafety: 'pure-generation' })
+  const run = await send(brief)
+  expect(await readdir(workspaceRoot)).toEqual([])
+  expect(run.requests.filter(r => r.kind === 'file-author')).toHaveLength(['mismatch', 'second cut'].includes(reason) ? 2 : 1)
+  expect(requests.length).toBe(['mismatch', 'second cut'].includes(reason) ? 3 : 2)
+  if (reason === 'mismatch') expect(run.failure?.code).toBe('author-continuation-mismatch')
+})
 
 it('creates originals, exports once, then reads and revises a linked script in the same conversation', async () => {
   const { host, requests, send, workspaceRoot } = await creationWorkspace(turn => {

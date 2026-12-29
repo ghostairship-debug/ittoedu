@@ -2,6 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
+import { privateDiagnostic } from '../../src/main/diagnosticPrivacy'
 import { preserveRelFailureEvidence, relRecoveryDisposition, relTransportDiagnostics } from '../e2e/helpers/g20RelTransportDiagnostics'
 
 const directories: string[] = []
@@ -16,6 +17,10 @@ it('copies only allowlisted transport metadata and reports missing logs', () => 
     JSON.stringify({ source: 'main', message: 'PRIVATE_PROMPT', details: { chatTransportPhase: 'body-read',
       chatTransportClass: 'TypeError', chatHttpResponseReceived: true, code: 'UND_ERR_SOCKET', httpStatus: 200,
       url: 'https://secret.invalid', credential: 'PRIVATE_KEY' } }),
+    ...['ERR_HTTP2_STREAM_ERROR', 'ERR_ENCODING_INVALID_ENCODED_DATA'].map(code => JSON.stringify(privateDiagnostic({
+      source: 'main', details: { chatTransportPhase: 'body-read', chatTransportClass: 'TypeError',
+        chatHttpResponseReceived: true, code, httpStatus: 200, body: 'PRIVATE_PROMPT' },
+    }))),
     JSON.stringify({ source: 'renderer', details: { chatTransportPhase: 'fetch-before-headers',
       chatTransportClass: 'Error', chatHttpResponseReceived: false } }),
     JSON.stringify({ source: 'main', details: { chatTransportPhase: 'untrusted-phase',
@@ -23,8 +28,8 @@ it('copies only allowlisted transport metadata and reports missing logs', () => 
     'not-json',
   ].join('\n'))
   const result = relTransportDiagnostics(path)
-  expect(result).toEqual({ state: 'readable', entries: [{ phase: 'body-read', errorClass: 'TypeError',
-    httpResponseReceived: true, errorCode: 'UND_ERR_SOCKET', httpStatus: 200 }] })
+  expect(result).toEqual({ state: 'readable', entries: ['UND_ERR_SOCKET', 'ERR_HTTP2_STREAM_ERROR', 'ERR_ENCODING_INVALID_ENCODED_DATA']
+    .map(errorCode => ({ phase: 'body-read', errorClass: 'TypeError', httpResponseReceived: true, errorCode, httpStatus: 200 })) })
   expect(JSON.stringify(result)).not.toMatch(/PRIVATE_|secret\.invalid|credential|url/)
 })
 

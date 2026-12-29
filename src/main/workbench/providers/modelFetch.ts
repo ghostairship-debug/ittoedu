@@ -1,5 +1,5 @@
 import { getGlobalDispatcher, type Dispatcher } from 'undici'
-import type { ModelTransportDiagnostic } from '../../../shared/workbench/modelProvider'
+import { modelTransportErrorCodes, type ModelTransportDiagnostic } from '../../../shared/workbench/modelProvider'
 import { responseStreamDispatcher } from '../network/systemProxyDispatcher'
 
 export const MODEL_RESPONSE_IDLE_TIMEOUT_MS = 5 * 60_000
@@ -41,10 +41,7 @@ export function responseIdleTimeoutCode(error: unknown): 'response-headers-idle'
 const transportClasses = new Set<ModelTransportDiagnostic['errorClass']>([
   'TypeError', 'Error', 'AbortError', 'AggregateError', 'SocketError', 'ConnectTimeoutError', 'HeadersTimeoutError', 'BodyTimeoutError',
 ])
-const transportCodes = new Set<NonNullable<ModelTransportDiagnostic['errorCode']>>([
-  'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT', 'EPIPE',
-  'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT',
-])
+const transportCodes = new Set(modelTransportErrorCodes)
 export function transportDiagnostic(error: unknown, response: Response | undefined, httpStatus: number | undefined): ModelTransportDiagnostic {
   const outer = error && typeof error === 'object' ? error as { name?: unknown; code?: unknown; cause?: unknown } : null
   const name = typeof outer?.name === 'string' ? outer.name : ''

@@ -2,7 +2,7 @@
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createHash } from 'node:crypto'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { ChatGPTResponsesProvider, OpenAIResponsesProvider, CHATGPT_RESPONSES_BASE_URL, serializeChatGPTResponsesRequest, serializeOpenAIResponsesRequest } from '../../src/main/workbench/providers/ChatGPTResponsesProvider'
 import { ChatGPTOAuthClient, type ChatGPTOAuthSecurePersistence, type OAuthSecureEntry } from '../../src/main/workbench/providers/ChatGPTOAuthClient'
 import { modelToolWireName, serializeModelRequest } from '../../src/main/workbench/providers/OpenAIChatProvider'
@@ -549,6 +549,74 @@ it('retains bounded transport stage, cause code and last event without exception
   }
   expect(JSON.stringify(before)).not.toContain(secret)
   expect(calls).toBe(3)
+})
+
+it.each(['h2-reset', 'invalid-utf8', 'incomplete-utf8'])('distinguishes SSE body failures after text output: %s', async failure => {
+  const secret = 'private response bytes'
+  const provider = new ChatGPTResponsesProvider({
+    fetch: async () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(frame({ type: 'response.created', response: { id: 'one' } })
+          + frame({ type: 'response.output_text.delta', delta: 'visible' })))
+      },
+      pull(controller) {
+        if (failure === 'h2-reset') {
+          controller.error(new TypeError(secret, { cause: Object.assign(new Error(secret), { code: 'ERR_HTTP2_STREAM_ERROR' }) }))
+          return
+        }
+        controller.enqueue(new Uint8Array([failure === 'invalid-utf8' ? 0xff : 0xe2]))
+        controller.close()
+      },
+    }), { headers: { 'content-type': 'text/event-stream' } }),
+    credentialResolver: async () => ({ accessToken: secret, accountId: 'account' }),
+  })
+  const events = await collect(provider, request())
+  expect(events.at(-1)).toMatchObject({ type: 'response.failed', failure: { kind: 'transport', outcome: 'unknown',
+    transport: { phase: 'body-read', httpStatus: 200, lastEventType: 'response.output_text.delta',
+      errorCode: failure === 'h2-reset' ? 'ERR_HTTP2_STREAM_ERROR' : 'ERR_ENCODING_INVALID_ENCODED_DATA' } } })
+  expect(JSON.stringify(events.at(-1))).not.toMatch(/private response bytes|visible/)
+})
+
+it('separates commentary from a body prefix still streaming past 900 seconds before a disconnect', async () => {
+  const packets = [
+    frame({ type: 'response.created', response: { id: 'one' } }),
+    frame({ type: 'response.output_item.added', output_index: 0, item: { type: 'message', phase: 'commentary' } })
+      + frame({ type: 'response.output_text.delta', output_index: 0, delta: '正在整理' })
+      + frame({ type: 'response.output_text.done', output_index: 0, text: '正在整理' })
+      + frame({ type: 'response.output_item.done', output_index: 0, item: { type: 'message', role: 'assistant',
+        content: [{ type: 'output_text', text: '正在整理' }] } }),
+    frame({ type: 'response.output_item.added', output_index: 1, item: { type: 'message', phase: 'final_answer' } })
+      + frame({ type: 'response.output_text.delta', output_index: 1, delta: '<main>' }),
+    ...Array<string>(13).fill(': heartbeat\n\n'),
+    frame({ type: 'response.output_text.delta', output_index: 1, delta: '正文' }),
+  ]
+  vi.useFakeTimers({ now: 0, toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  try {
+    let index = 0
+    const provider = new ChatGPTResponsesProvider({
+      fetch: async () => new Response(new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (index === packets.length) {
+            controller.error(Object.assign(new TypeError(), { code: 'ECONNRESET' }))
+            return
+          }
+          if (index) vi.advanceTimersByTime(60_000)
+          controller.enqueue(new TextEncoder().encode(packets[index++]))
+        },
+      }, { highWaterMark: 0 }), { headers: { 'content-type': 'text/event-stream' } }),
+      credentialResolver: async () => ({ accessToken: 'fixture', accountId: 'account' }),
+    })
+    const events = await collect(provider, request())
+    expect(events.filter(event => event.type === 'response.activity').at(-1)).toMatchObject({ receivedAt: 960_000 })
+    const text = events.filter(event => event.type === 'text.delta')
+    expect(text[0]).toMatchObject({ text: '正在整理', nonDelivery: 'commentary' })
+    expect(text.filter(event => !('nonDelivery' in event)).map(event => event.text).join('')).toBe('<main>正文')
+    expect(events.at(-1)).toMatchObject({ type: 'response.failed', failure: { kind: 'transport', outcome: 'unknown',
+      transport: { phase: 'body-read', errorCode: 'ECONNRESET', bodyIdleMs: 0, lastEventType: 'response.output_text.delta' } } })
+    expect(events.at(-1)).not.toHaveProperty('outputEnded', true)
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('distinguishes provider terminal SSE events from local protocol mismatch and stream truncation without leaking payloads', async () => {

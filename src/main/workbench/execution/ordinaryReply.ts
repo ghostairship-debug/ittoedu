@@ -76,8 +76,8 @@ function captionSource(origin: CaptionOrigin, entry: string) {
 
 type PageReader = { files?: AgentFileService; registry: Pick<DocumentRegistry, 'findOpenFile'> }
 
-// Keep the exact dependency for version checks and subsequent turns. Only its
-// first, searchable presentation can fold function bodies.
+// Retain the exact dependency for version checks and subsequent turns.
+// A searchable presentation can contain only an index or a folded script.
 export type PresentedSource = PageSource & { excerpt?: { path: string; text: string } }
 
 export type SubmittedPage = {
@@ -90,9 +90,8 @@ export type SubmittedPage = {
 }
 
 /** A file.read address, never replacement text. Keep setup, data, signatures,
- * anonymous callbacks and small bodies in place. Opaque code stays intact. */
+ * anonymous callbacks and small bodies in place when the excerpt fits. */
 function scriptExcerpt(text: string) {
-  if (modelJsonFits(text, MODEL_DELIVERY_BYTES)) return
   const folds: { from: number; to: number; marker: string; saving: number }[] = []
   let end = 0
   try {
@@ -109,7 +108,8 @@ function scriptExcerpt(text: string) {
       end = to
     }
   } catch { return }
-  const header = '源码节选（函数体省略处标 @offset+limit，可用 file.read 补读，UTF-16 全长 ' + text.length + '）\n'
+  if (!folds.length) return
+  const header = '源码节选（函数体省略处标 @offset+limit，可按路径补读，UTF-16 全长 ' + text.length + '）\n'
   let size = modelJsonBytes(text) + modelJsonBytes(header)
   const selected = []
   for (const fold of folds.sort((a, b) => b.saving - a.saving)) {
@@ -117,7 +117,7 @@ function scriptExcerpt(text: string) {
     size -= fold.saving
     selected.push(fold)
   }
-  if (size >= modelJsonBytes(text)) return
+  if (size > MODEL_DELIVERY_BYTES) return
   let result = header
   end = 0
   for (const { from, to, marker } of selected.sort((a, b) => a.from - b.from)) {
@@ -271,13 +271,17 @@ function htmlMaterial(input: ExecutionStart, snapshot: DocumentSnapshot, view: R
     }
     const known = new Map(previous?.map(file => [file.path, file]))
     const presented: PresentedSource[] = files.map(file => {
-      if (!entry || !file.script || picked.some(item => 'source' in item && item.source?.file === file.path)) return file
+      if (!entry || picked.some(item => 'source' in item && item.source?.file === file.path)) return file
       const absolute = path.resolve(path.dirname(entry), file.path)
       if (!versions?.get(absolute)?.startsWith('sha256:')) return file
       const prior = known.get(file.path)
-      if (prior) return prior.text === file.text ? prior : file
-      const text = scriptExcerpt(file.text)
-      return text ? { ...file, excerpt: { path: absolute, text } } : file
+      if (prior?.text === file.text) return prior
+      if (modelJsonFits(file.text, MODEL_DELIVERY_BYTES)) return file
+      // Even opaque code and data-heavy sources have a precise read address.
+      // Keep the same partial-read semantics when a disk version changes.
+      const text = (file.script && scriptExcerpt(file.text))
+        || '仅索引（UTF-16 全长 ' + file.text.length + '，可按路径查词或分段读原文）。'
+      return { ...file, excerpt: { path: absolute, text } }
     })
     if (body === source && !presented.some(file => file.excerpt)) return
     return { material: render(body, presented), files: presented }

@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { modelTransportErrorCodes } from '../../../src/shared/workbench/modelProvider'
 
 const phases = new Set(['fetch-before-headers', 'body-read'])
 const classes = new Set(['TypeError', 'Error', 'AbortError', 'AggregateError', 'SocketError',
   'ConnectTimeoutError', 'HeadersTimeoutError', 'BodyTimeoutError', 'other'])
-const codes = new Set(['ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT', 'EPIPE',
-  'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT'])
+const codes = new Set<string>(modelTransportErrorCodes)
 
 type TransportDiagnostic = { phase: string; errorClass: string; httpResponseReceived: boolean;
   errorCode?: string; httpStatus?: number }

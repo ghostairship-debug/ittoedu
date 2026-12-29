@@ -176,6 +176,24 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
   return { messages, versions, reader, motion, version: original?.version }
 }
 
+// A prefix has no write authority. Only join it to a completed manuscript
+// that explicitly repeats the cut, then validate the entire submission as usual.
+export function continueManuscript(prefix: string) {
+  const source = prefix.replace(/[\uD800-\uDBFF]$/, '')
+  const overlap = Array.from(source.slice(-96)).slice(-48).join('').trimStart()
+  if (!overlap) return
+  return {
+    messages: [
+      { role: 'assistant', content: source },
+      { role: 'user', content: '上次交稿断流，尚未写入。只续交这份原稿的余文。直接以以下原文末段开头，逐字重复这段后接着写完，软件会去掉重复段。不要另加说明或围栏。\n' + overlap },
+    ] satisfies ModelChatMessage[],
+    finish(text: string) {
+      if (!text.startsWith(overlap) || !text.slice(overlap.length).trim()) return
+      return source + text.slice(overlap.length)
+    },
+  }
+}
+
 // An optional answer to the user travels with the author's single response.
 // Only the leading reserved line is outside the file or patch.
 export function unpackProduction(text: string) {

@@ -223,7 +223,7 @@ class ResponsesProvider implements ModelProvider {
     if (options.signal?.aborted) abort()
     let response: Response | undefined, providerRequestId: string | undefined
     let lastEventType: ModelTransportDiagnostic['lastEventType']
-    let sawFramedEvent = false
+    let sawFramedEvent = false, outputEnded = false
     try {
       const request = input
       let credential: Credential
@@ -294,6 +294,7 @@ class ResponsesProvider implements ModelProvider {
       const argumentDones = new Map<number, string>()
       const doneItems = new Map<number, ModelJsonObject>()
       const doneItemIds = new Set<string>()
+      const commentary = new Set<unknown>()
       let nextDoneIndex = 0
       let lastActivity = -Infinity
       for await (const data of serverSentEvents(response.body, { yieldActivity: true, onBytes: () => stamp('firstBodyReadAt') })) {
@@ -335,15 +336,22 @@ class ResponsesProvider implements ModelProvider {
             yield event({ type: 'response.started', responseId, ...(providerRequestId ? { providerRequestId } : {}), ...(headerModel || streamModel ? { actualModel: headerModel || streamModel } : {}) })
           } else if (responseId !== native.id) throw new ProtocolError()
         }
+        if (chunk.type === 'response.output_item.added' && object(chunk.item)
+          && chunk.item.type === 'message' && chunk.item.phase === 'commentary') commentary.add(chunk.output_index)
+        if (chunk.type === 'response.refusal.done' || (chunk.type === 'response.output_text.done'
+          && !commentary.has(chunk.output_index))) outputEnded = true
         if (chunk.type === 'response.output_text.delta' || chunk.type === 'response.reasoning_summary_text.delta') {
           if (!responseId || typeof chunk.delta !== 'string') throw new ProtocolError()
-          if (chunk.type === 'response.output_text.delta') previewText += chunk.delta
-          yield event({ type: chunk.type === 'response.output_text.delta' ? 'text.delta' : 'reasoning.delta', text: chunk.delta })
+          if (chunk.type === 'response.output_text.delta') {
+            previewText += chunk.delta
+            yield event({ type: 'text.delta', text: chunk.delta,
+              ...(commentary.has(chunk.output_index) && { nonDelivery: 'commentary' as const }) })
+          } else yield event({ type: 'reasoning.delta', text: chunk.delta })
         }
         if (chunk.type === 'response.refusal.delta') {
           if (!responseId || typeof chunk.delta !== 'string') throw new ProtocolError()
           previewRefusal += chunk.delta
-          yield event({ type: 'text.delta', text: chunk.delta })
+          yield event({ type: 'text.delta', text: chunk.delta, nonDelivery: 'refusal' })
         }
         if (chunk.type === 'response.output_item.added' && object(chunk.item) && chunk.item.type === 'function_call') {
           const item = chunk.item
@@ -374,6 +382,7 @@ class ResponsesProvider implements ModelProvider {
         if (chunk.type === 'response.output_item.done') {
           if (!object(chunk.item)) throw new ProtocolError()
           const item = chunk.item
+          if (item.type === 'message' && !commentary.has(chunk.output_index)) outputEnded = true
           const previewIndexes = item.type === 'function_call' && text(item.call_id)
             ? [...toolPreviews.entries()].filter(([, preview]) => preview.id === item.call_id).map(([index]) => index) : []
           if (previewIndexes.length > 1) throw new ProtocolError()
@@ -476,7 +485,8 @@ class ResponsesProvider implements ModelProvider {
         : rejection ? rejection.message
         : attempted ? `${providerLabel} ${problem}，结果未知，未自动重发。请先核对已完成的操作。`
         : `${providerLabel} 请求未发送。`
-      yield event({ type: 'response.failed', failure: { ...(providerFailure?.failure ?? {}), ...(providerRequestId ? { providerRequestId } : {}),
+      yield event({ type: 'response.failed', ...(outputEnded && { outputEnded: true as const }),
+        failure: { ...(providerFailure?.failure ?? {}), ...(providerRequestId ? { providerRequestId } : {}),
         ...(filtered ? { providerCode: 'content_filter' } : {}),
         ...(providerFailure ? { httpStatus: 200 } : {}), outcome, kind, code: providerFailure?.failure?.code ?? failureCode(code), message,
         ...((kind === 'transport' || kind === 'timeout') ? { transport: { ...transportDiagnostic(error, response, response?.status),

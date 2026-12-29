@@ -101,13 +101,20 @@ export interface PreparedModelRequest {
   readonly tokens?: number
   stream(requestId: string, options?: ModelStreamOptions): AsyncIterable<ModelEvent>
 }
+/** One allowlist for provider failures and the sanitized diagnostic log. */
+export const modelTransportErrorCodes = [
+  'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT', 'EPIPE',
+  'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_INFO',
+  'ERR_HTTP2_STREAM_ERROR', 'ERR_HTTP2_STREAM_CANCEL', 'ERR_HTTP2_SESSION_ERROR', 'ERR_HTTP2_GOAWAY_SESSION',
+  'ERR_HTTP2_INVALID_STREAM', 'ERR_ENCODING_INVALID_ENCODED_DATA',
+] as const
 /** Fixed transport categories only; excludes exception text, URLs and response bytes. */
 export interface ModelTransportDiagnostic {
   phase: 'fetch-before-headers' | 'body-read'
   peer?: 'loopback' | 'non-loopback'
   bodyIdleMs?: number
   errorClass: 'TypeError' | 'Error' | 'AbortError' | 'AggregateError' | 'SocketError' | 'ConnectTimeoutError' | 'HeadersTimeoutError' | 'BodyTimeoutError' | 'other'
-  errorCode?: 'ECONNRESET' | 'ECONNREFUSED' | 'ENOTFOUND' | 'ETIMEDOUT' | 'EPIPE' | 'UND_ERR_SOCKET' | 'UND_ERR_CONNECT_TIMEOUT' | 'UND_ERR_HEADERS_TIMEOUT' | 'UND_ERR_BODY_TIMEOUT'
+  errorCode?: typeof modelTransportErrorCodes[number]
   httpResponseReceived: boolean
   httpStatus?: number
   lastEventType?: 'response.created' | 'response.in_progress' | 'response.output_item.added' | 'response.output_item.done'
@@ -135,14 +142,15 @@ export type ModelEvent = { requestId: string; sequence: number } & (
   | { type: 'response.started'; responseId: string; /** Only provider-reported, never inferred from selection. */ actualModel?: string; providerRequestId?: string }
   | { type: 'response.activity'; receivedAt: number; source: 'data' | 'heartbeat' }
   | { type: 'usage.reported'; usage: ModelUsage }
-  | { type: 'text.delta'; text: string }
+  | { type: 'text.delta'; text: string; nonDelivery?: 'commentary' | 'refusal' }
   | { type: 'reasoning.delta'; text: string }
   /** Preview only. The target/permission-aware S06 parser, not this adapter, may turn this into draft text. */
   | { type: 'tool.delta'; index: number; id?: string; name?: string; argumentsDelta: string }
   | { type: 'response.completed'; responseId: string; /** May remain unknown when the provider omits it. */ actualModel?: string; assistant: ModelAssistantMessage;
       toolCalls: readonly { id: string; name: string; argumentsText: string }[];
       finishReason: string; finishDetails?: ModelFinishDetails; usage?: ModelUsage; nativeResponse: ModelJsonObject }
-  | { type: 'response.failed'; failure: ModelFailure }
+  /** The provider may have ended or refused the text before losing its final envelope. */
+  | { type: 'response.failed'; failure: ModelFailure; outputEnded?: true }
 )
 /** Optional host accounting on the already constructed adapter JSON body. */
 export interface ModelPreparationOptions { measurePayload(body: unknown): number }

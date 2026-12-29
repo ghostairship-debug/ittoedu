@@ -165,6 +165,7 @@ export class OpenAIChatProvider implements ModelProvider {
     const event = <T extends Omit<ModelEvent, 'requestId' | 'sequence'>>(value: T) => ({ ...value, requestId, sequence: ++sequence }) as unknown as ModelEvent
     const controller = new AbortController()
     let attempted = false, httpStatus: number | undefined, providerRequestId: string | undefined
+    let finishReason: string | undefined
     let failureShape: Omit<ToolFragmentDiagnostic, 'code'> | undefined
     const abort = () => controller.abort()
     options.signal?.addEventListener('abort', abort, { once: true })
@@ -210,7 +211,7 @@ export class OpenAIChatProvider implements ModelProvider {
       const calls = new Map<number, ModelNativeToolCall>()
       const native: ModelJsonObject = {}, choiceFields: ModelJsonObject = {}
       const chunks: ModelJson[] = []
-      let responseId: string | undefined, actualModel: string | undefined, finishReason: string | undefined, done = false, usage: ModelUsage | undefined
+      let responseId: string | undefined, actualModel: string | undefined, done = false, usage: ModelUsage | undefined
       for await (const data of serverSentEvents(response.body)) {
         ensureActive()
         if (data === '[DONE]') { done = true; break }
@@ -246,7 +247,7 @@ export class OpenAIChatProvider implements ModelProvider {
           const text = appendText(assistant, 'content', delta.content)
           const reasoning = appendText(assistant, 'reasoning_content', delta.reasoning_content)
           const refusal = appendText(assistant, 'refusal', delta.refusal)
-          if (refusal) { appendText(assistant, 'content', refusal); yield event({ type: 'text.delta', text: refusal }); ensureActive() }
+          if (refusal) { appendText(assistant, 'content', refusal); yield event({ type: 'text.delta', text: refusal, nonDelivery: 'refusal' }); ensureActive() }
           if (text) { yield event({ type: 'text.delta', text }); ensureActive() }
           if (reasoning) { yield event({ type: 'reasoning.delta', text: reasoning }); ensureActive() }
           if (delta.tool_calls !== undefined && delta.tool_calls !== null) {
@@ -316,7 +317,8 @@ export class OpenAIChatProvider implements ModelProvider {
         const report = this.options.onProtocolShape, detail = { code: error.message, ...failureShape }
         void Promise.resolve().then(() => report(detail)).catch(() => undefined)
       }
-      yield event({ type: 'response.failed', failure: { outcome: attempted ? 'unknown' : 'not-sent', kind,
+      yield event({ type: 'response.failed', ...(finishReason && { outputEnded: true as const }),
+        failure: { outcome: attempted ? 'unknown' : 'not-sent', kind,
         code: idleCode ?? (error instanceof ProtocolError ? error.message : kind),
         message: idleCode ? '模型长时间没有响应，连接已结束。请检查网络。'
           : !attempted ? '模型请求尚未发送。'

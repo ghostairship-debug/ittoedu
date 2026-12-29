@@ -34,6 +34,7 @@ const selection: ModelSelection = { model: 'creation-fixture', connection: { id:
   capabilities: { tools: 'supported', vision: 'unsupported', stream: 'supported', reasoning: 'unsupported' } } }
 
 type Reply = ModelToolCall | ModelToolCall[] | string | { content: string | ModelToolCall; finishReason: 'length' }
+type Answer = Reply | { events: ModelEvent[] }
 function reply({ requestId }: ModelRequest, answer: Reply): ModelEvent {
   let finishReason = 'stop'
   if (typeof answer === 'object' && 'finishReason' in answer) {
@@ -52,7 +53,7 @@ function reply({ requestId }: ModelRequest, answer: Reply): ModelEvent {
 
 /** Native workers, source binding and artifact writes are real. Only the model response is scripted. */
 export async function creationWorkspace(
-  answer: (turn: number, request: ModelRequest) => Reply | Promise<Reply>,
+  answer: (turn: number, request: ModelRequest) => Answer | Promise<Answer>,
   onSaved?: (engine: ExecutionEngine, runId: string, path: string) => Promise<void>,
   creationCoordination?: boolean,
   htmlActions?: HostToolServices['htmlActions'],
@@ -140,7 +141,9 @@ export async function creationWorkspace(
   const requests: ModelRequest[] = []
   const provider: ModelProvider = { async *stream(request) {
     requests.push(structuredClone(request))
-    yield reply(request, await answer(requests.length, request))
+    const result = await answer(requests.length, request)
+    if (typeof result === 'object' && 'events' in result) yield* result.events
+    else yield reply(request, result)
   } }
   const runs = new ExecutionRunStore(join(dir, 'runs'))
   const events = new ExecutionEventStore({ directory: join(dir, 'events') })
@@ -162,5 +165,5 @@ export async function creationWorkspace(
     undefined, async record => { runId = record.runId })
     return engine.wait(start.runId)
   }
-  return { host, runs, events, requests, workspaceRoot, send, materials, stop: () => engine.stop(runId) }
+  return { host, runs, events, requests, workspaceRoot, send, materials, provider, stop: () => engine.stop(runId) }
 }

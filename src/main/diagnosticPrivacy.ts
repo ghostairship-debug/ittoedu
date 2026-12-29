@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { modelTransportErrorCodes } from '../shared/workbench/modelProvider'
 import { ATTACHMENT_FAILURE_REASONS } from './workbench/attachments/attachmentFailureReasons'
 
-const errorCodes = new Set(['EPERM', 'EACCES', 'ENOENT', 'ENOSPC', 'EIO', 'EBUSY', 'EEXIST', 'ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EPIPE', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'ERR_NETWORK', 'ERR_ABORTED', 'MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND', 'ERR_DLOPEN_FAILED', 'ERR_REQUIRE_ESM'])
+const errorCodes = new Set(['EPERM', 'EACCES', 'ENOENT', 'ENOSPC', 'EIO', 'EBUSY', 'EEXIST', ...modelTransportErrorCodes, 'ERR_NETWORK', 'ERR_ABORTED', 'MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND', 'ERR_DLOPEN_FAILED', 'ERR_REQUIRE_ESM'])
 const categories = new Set(['Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'URIError', 'EvalError', 'AggregateError', 'AbortError', 'TimeoutError', 'ImageDecoderUnavailableError', 'AttachmentError', 'DesktopOperationError', 'UserFacingError', 'ZodError'])
 const processReasons = new Set(['clean-exit', 'abnormal-exit', 'killed', 'crashed', 'oom', 'launch-failed', 'integrity-failure', 'memory-eviction'])
 const chatToolTypes = new Set(['missing', 'null', 'function', 'custom', 'function_call', 'other-string', 'number', 'other'])

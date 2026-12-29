@@ -216,6 +216,8 @@ export interface ExecutionModelRecord {
   }
   /** Local unfinished content only; never calls, model messages, effects or replay inputs. */
   argumentDrafts?: Array<{ state: 'incomplete-prefix'; providerCallId?: string; toolName?: string; argumentsText: string }>
+  /** Uncommitted author text at a broken stream, never an operation or a receipt. */
+  authorDraft?: string
   /** Latest cumulative provider report for this request; never summed across stream events. */
   usage?: import('./modelProvider').ModelUsage
   /** Provider-reported counters, not balances; used to size the working context. */
