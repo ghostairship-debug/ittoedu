@@ -30,6 +30,44 @@ function read(bytes: Uint8Array) {
   return { source, slide, shape, update, edit }
 }
 
+it('keeps an appended copy of a linked number literal unless the writer explicitly binds it', async () => {
+  const made = await applyOfficeContent(undefined, { ...deck, slides: [deck.slides[0], { title: '{{A.sum}}' }] })
+  const a = read(made.bytes)
+  const title = { type: 'text', slide: 1, shapeId: a.shape('title').shapeId }
+  const literal = read((await a.edit([{ ...title, text: '5\n5' }])).bytes)
+  expect(literal.source.shapes.find(s => s.chart)!.chart!.linkedTextCount).toBe(2)
+  const refreshed = await literal.edit([literal.update(0, 8)], 'linked')
+  expect(refreshed.diagnostics).toEqual([])
+  expect(read(refreshed.bytes).shape('title').text).toBe('9\n5')
+
+  const linked = read((await a.edit([{ ...title, text: '{{A.sum}}\n{{A.sum}}' }], 'linked')).bytes)
+  expect(read((await linked.edit([linked.update(0, 8)], 'linked')).bytes).shape('title').text).toBe('9\n9')
+  await expect(linked.edit([{ ...title, text: '只留第一行' }])).rejects.toThrow(/引用/)
+})
+
+it('shortens the whole shape and table cell to one paragraph before binding and refreshing', async () => {
+  const made = await applyOfficeContent(undefined, { ...deck, slides: [deck.slides[0], {
+    title: '读数', body: ['旧值', '说明'], table: { rows: [['项目', '数值'], ['总计', '旧值']] },
+  }] })
+  const a = read(made.bytes)
+  const cell = { type: 'tableCell', slide: 1, shapeId: a.shape('evidence-table').shapeId, row: 1, column: 1 }
+  const b = read((await a.edit([{ ...cell, text: '旧值\n说明' }])).bytes)
+  expect(b.shape('body').runs).toHaveLength(2)
+  expect(b.shape('evidence-table').cells?.[1][1]).toBe('旧值\n说明')
+  const changed = await b.edit([
+    { type: 'text', slide: 1, shapeId: b.shape('body').shapeId, text: '{{A.sum}}' },
+    { ...cell, text: '{{A.sum}}' },
+  ], 'linked')
+  expect(changed.diagnostics).toEqual([])
+  const c = read(changed.bytes)
+  expect(c.shape('body').runs).toHaveLength(1)
+  expect(c.shape('body').text).toBe('5')
+  expect(c.shape('evidence-table').cells?.[1][1]).toBe('5')
+  const refreshed = read((await c.edit([c.update(0, 8)], 'linked')).bytes)
+  expect(refreshed.shape('body').text).toBe('9')
+  expect(refreshed.shape('evidence-table').cells?.[1][1]).toBe('9')
+})
+
 it('persists linked values and refreshes only the marked text from the last values of the batch', async () => {
   const made = await applyOfficeContent(undefined, deck)
   expect(made.diagnostics).toEqual([])

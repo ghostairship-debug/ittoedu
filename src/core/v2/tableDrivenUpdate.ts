@@ -1,7 +1,8 @@
 import { parse, type DefaultTreeAdapterMap } from 'parse5'
-import { embeddedWorkbookCell, type EmbeddedWorkbookResult, type ScheduleKey } from '../../shared/workbench/embeddedWorkbook'
+import type { EmbeddedWorkbookResult, ScheduleKey } from '../../shared/workbench/embeddedWorkbook'
 import { visiblePoint } from '../../shared/workbench/officeCellValue'
 import { cellName, position, rangeContains } from '../../shared/workbench/xlsxCoordinates'
+import type { Worksheet } from '../../shared/workbench/xlsxProductivity'
 import { parseXlsxSelectionRange } from '../../shared/workbench/xlsxSelection'
 import { controlledTextOverwritten, textTarget } from './guolingLinkageTargets'
 
@@ -72,29 +73,60 @@ function addDynamicInputs(book: EmbeddedWorkbookResult, sheet: string, formula: 
   return true
 }
 
+// Each worker projection owns its inspection and mismatch set. The old and
+// new books in one transaction may have the same path and different contents.
+const records = new WeakMap<EmbeddedWorkbookResult, Map<string, ScheduleRecord>>()
+const indexes = new WeakMap<EmbeddedWorkbookResult, {
+  cells: Map<string, Worksheet['cells'][number]>
+  stale: Set<string>
+}>()
+
 /** Follow every consumed formula, including dynamic references reached through
  * static edges. An unresolved target can read a cache on any worksheet. */
 export function cacheIssues(book: EmbeddedWorkbookResult, sheet: string, cell: string, column: string) {
   if (!book.cacheMismatches?.length) return []
+  let index = indexes.get(book)
+  if (!index) {
+    const cells = new Map<string, Worksheet['cells'][number]>()
+    for (const tab of book.snapshot.inspection.sheets) for (const entry of tab.cells) {
+      const address = tab.name + '!' + entry.cell
+      if (!cells.has(address)) cells.set(address, entry)
+    }
+    index = { cells, stale: new Set(book.cacheMismatches.map(item => item.sheet + '!' + item.cell)) }
+    indexes.set(book, index)
+  }
   const inputs = new Set([sheet + '!' + cell])
   const names = new Map<string, 'visiting' | 'done'>()
-  let unresolved = false
+  let unresolved = false, stale = false
   for (const address of inputs) {
+    if (index.stale.has(address)) stale = true
     for (const input of book.formulaInputs?.get(address) ?? []) inputs.add(input)
     const separator = address.lastIndexOf('!')
     const name = address.slice(0, separator), point = address.slice(separator + 1)
-    const formula = embeddedWorkbookCell(book.snapshot, name, point)?.formula
+    const formula = index.cells.get(name + '!' + point.trim().replaceAll('$', '').toUpperCase())?.formula
     if (formula && !addDynamicInputs(book, name, formula, inputs, names)) {
       unresolved = true
       break
     }
   }
+  if (!unresolved && !stale) return []
   return book.cacheMismatches.filter(item => unresolved || inputs.has(item.sheet + '!' + item.cell))
     .map(item => ({ code: 'cache-mismatch', column, ...item }))
 }
 
 /** Read the worker's complete, recalculated inspection. Only the public projection leaves this function. */
 export function locateScheduleRecord(book: EmbeddedWorkbookResult, key: ScheduleKey): ScheduleRecord {
+  let byKey = records.get(book)
+  if (!byKey) records.set(book, byKey = new Map())
+  const id = JSON.stringify([key.sheet, key.keyColumn, key.keyValue])
+  const cached = byKey.get(id)
+  if (cached) return cached
+  const record = readScheduleRecord(book, key)
+  byKey.set(id, record)
+  return record
+}
+
+function readScheduleRecord(book: EmbeddedWorkbookResult, key: ScheduleKey): ScheduleRecord {
   const record: ScheduleRecord = { fields: {}, cells: {}, issues: [], persistentDerivation: false }
   const { fields, cells, issues } = record
   const fail = (code: string, column: string, cell?: string) => {

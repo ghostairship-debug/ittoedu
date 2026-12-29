@@ -23,7 +23,5 @@ export function editSpeakerNotes(pkg: OfficePackage, part: string | undefined, e
   if (bodies.length !== 1) throw new Error('无法唯一定位本页演讲者备注正文。')
   const body = bodies[0], paragraphs = children(body, NS.drawing, 'p')
   if (!replaceParagraphs(body, paragraphs, edit.text, false)) return
-  // A shorter script must not retain blank lines from the previous script.
-  for (const extra of paragraphs.slice(edit.text.split('\n').length)) body.removeChild(extra)
   pkg.write(part)
 }

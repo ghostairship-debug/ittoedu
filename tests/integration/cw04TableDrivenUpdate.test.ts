@@ -78,6 +78,34 @@ beforeAll(async () => {
 })
 const locate = async (bytes: Uint8Array) => locateScheduleRecord(await projectEmbeddedWorkbook({ id: path, bytes }), source)
 
+it('indexes formula keys once per projection and reuses the same schedule lookup across linked columns', async () => {
+  const template = await projectEmbeddedWorkbook({ id: path, bytes: v1 })
+  function inspect(count: number) {
+    const book = structuredClone(template), sheet = book.snapshot.inspection.sheets[0]
+    const header = sheet.cells.filter(c => /^[A-E]1$/.test(c.cell))
+    const row = sheet.cells.filter(c => /^[A-E]2$/.test(c.cell))
+    const rows = Array.from({ length: count }, (_, i) => row.map(entry => {
+      const cell = entry.cell[0] + (i + 2)
+      if (cell[0] !== 'A') return { ...entry, cell }
+      const value = i ? 'K' + i : 'A'
+      return { ...entry, cell, value, formula: JSON.stringify(value) }
+    }))
+    let reads = 0
+    sheet.cells = [...header, ...rows.flat(), { cell: 'H2', value: 2, formula: '1+1' }]
+      .map(entry => ({ ...entry, get cell() { reads++; return entry.cell } }))
+    book.cacheMismatches = [{ sheet: source.sheet, cell: 'H2' }]
+    expect(locateScheduleRecord(book, source)).toMatchObject({ row: 2, fields: { remaining: 3 }, issues: [] })
+    const first = reads
+    expect(locateScheduleRecord(book, { ...source }).fields.date).toBe(date)
+    expect(reads).toBe(first)
+    const stale = { ...book, cacheMismatches: [{ sheet: source.sheet, cell: 'A' + (count + 1) }] }
+    expect(locateScheduleRecord(stale, source).issues).toMatchObject([{ code: 'invalid-key' }])
+    return first
+  }
+  const small = inspect(64)
+  expect(inspect(128)).toBeLessThanOrEqual(2 * small + 10)
+})
+
 it('relocates A by header and key, verifies the cache and limits raw derivation to this update', async () => {
   expect(await locate(v1)).toMatchObject({ row: 2, cells: { remaining: 'E2', date: 'B2' },
     fields: { capacity: 20, registered: 17, remaining: 3, date }, persistentDerivation: true, issues: [] })

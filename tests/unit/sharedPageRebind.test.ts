@@ -75,6 +75,38 @@ it('只选用了原件中的部分页时，改源文不会把未选用的页面�
   expect(result.deck.pages.map(p => [p.id,p.view?.index,p.title])).toEqual([['pg2',0,'新丙'],['start',3,'甲']])
 })
 
+it('暂存未完成脚本再修复时只接回选用的页，完整原件仍同步新增页', async () => {
+  const base = initial(source, data => { data.deck.pages.splice(1,1) })
+  const draft = modelToProjectData(base)
+  draft.files['index.html'] = source.replace('show(0)', 'show(')
+  const saved = await readGlxModel(await createGlxBytes(projectDataToGlxModel(draft, base)))
+  const repaired = modelToProjectData(saved)
+  repaired.files['index.html'] = program(['c丙','b乙','a甲','d丁'])
+  const reopened = modelToProjectData(await readGlxModel(await createGlxBytes(projectDataToGlxModel(repaired, saved))))
+  expect(reopened.deck.pages.map(p => [p.id,p.view?.key,p.view?.index])).toEqual([['pg2','c',0],['start','a',2]])
+
+  const complete = initial(), next = modelToProjectData(complete)
+  next.files['index.html'] = program(['a甲','b乙','c丙','d丁'])
+  expect(modelToProjectData(projectDataToGlxModel(next, complete)).deck.pages.map(p => p.view?.key))
+    .toEqual(['a','b','c','d'])
+})
+
+it('同名新键不能接管原页的手改、图层和跳转，整组换键也要检查移除', () => {
+  const session = new ProjectEditSession(modelToProjectData(initial(source, layered)))
+  const before = session.snapshot()
+  for (const rows of [['a甲','d乙','c丙'], ['x一','y二','z三']]) {
+    const draft = session.snapshot()
+    draft.files['index.html'] = program(rows)
+    expect(() => session.commit(draft, session.revision)).toThrow(/自定名称/)
+    expect(session.snapshot()).toEqual(before)
+  }
+  const base = initial(), draft = modelToProjectData(base)
+  draft.files['index.html'] = program(['a甲','d乙','c丙'])
+  const replacement = modelToProjectData(projectDataToGlxModel(draft, base)).deck.pages[1]
+  expect(replacement).toMatchObject({ title: '乙', view: { key: 'd' } })
+  expect(replacement.id).not.toBe('pg1')
+})
+
 it('项目会话拒绝丢弃有图层和跳转的页面，普通删页则同步更新', () => {
   const session = new ProjectEditSession(modelToProjectData(initial(source, layered)))
   const draft = session.snapshot()

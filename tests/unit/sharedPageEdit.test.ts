@@ -126,6 +126,27 @@ it('删除固定跳转目标须按同一网页的幸存页面改接，复制后�
   expect(after.deck.pages.find(p => p.id === 'copy')?.view?.key).toBe('y-copy')
 })
 
+it('批量删页后按原发出页和页内次序改接固定跳转，重开和撤销均保留归属', () => {
+  const html = `<script>
+    const pages=[{id:"a",title:"甲",jump:()=>go(1)},{id:"b",title:"乙"},
+      {id:"c",title:"丙",jump:()=>go(1),again:()=>go(1)},{id:"d",title:"丁"},{id:"e",title:"戊"}]
+    let at=0
+    function go(i){at=i}
+    const next=()=>go(at+1),view=()=>pages[at]
+  </script>`
+  const session = setup(html), before = session.snapshot()
+  const links = sharedPageSource(html)!.fixed
+  expect(links.map(link => link.pageId)).toEqual(['a', 'c', 'c'])
+  const after = edit(session, { op: 'page.remove', pageId: 'p0' }, {
+    op: 'page.remove', pageId: 'p1', redirect: { [links[0].key]: 'p3', [links[1].key]: 'p4', [links[2].key]: 'p3' },
+  })
+  const cold = parseProjectDocuments(serializeProjectDocuments(after), after.files)
+  expect(sharedPageSource(String(cold.files[path]))!.fixed.map(link => [link.pageId, link.target]))
+    .toEqual([['c', 'e'], ['c', 'd']])
+  expect(session.undo()).toBe(true)
+  expect(session.snapshot()).toEqual(before)
+})
+
 it('批量删除后保留一个源内页，能从最后一页再复制并跨过扉页', () => {
   const session = setup(slides)
   const single = edit(session, { op: 'page.remove', pageId: 'p0' }, { op: 'page.remove', pageId: 'p2' })

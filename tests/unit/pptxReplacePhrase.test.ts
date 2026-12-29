@@ -3,7 +3,7 @@ import { DOMParser } from '@xmldom/xmldom'
 import { expect, it } from 'vitest'
 import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { children, descendants, NS, textOf } from '../../src/main/workbench/office/officePackage'
-import { paragraphText, replacePptxPhrase } from '../../src/main/workbench/office/pptxParagraphs'
+import { paragraphText, replaceParagraphs, replacePptxPhrase } from '../../src/main/workbench/office/pptxParagraphs'
 import { rememberOfficeTargets, resolveOfficeEdit, type OfficeTargets } from '../../src/main/workbench/office/resolveOfficeEdit'
 import { officeAgentEditContentSchema } from '../../src/shared/workbench/officeFiles'
 
@@ -18,6 +18,35 @@ function shape(content: string) {
     text: () => paragraphs.map(paragraphText).join('\n'),
   }
 }
+
+it('inherits paragraph and run styles without duplicating actions, cell bindings or unknown extensions', () => {
+  const { body, paragraphs, text } = shape(`<a:p>
+    <a:pPr algn="r"><a:defRPr><a:hlinkMouseOver r:id="rId8"/></a:defRPr></a:pPr>
+    <a:r><a:rPr b="1"><a:hlinkClick r:id="rId4"/><a:extLst><a:ext uri="urn:guoling:office:cell">
+      <gl:cell xmlns:gl="urn:guoling:office:cell"/></a:ext></a:extLst></a:rPr><a:t>5</a:t></a:r>
+    <a:endParaRPr sz="1400"><a:extLst><a:ext uri="urn:other"/></a:extLst></a:endParaRPr>
+  </a:p>`)
+  replaceParagraphs(body, paragraphs, '5\n5', false)
+  expect(text()).toBe('5\n5')
+  expect(descendants(body, 'urn:guoling:office:cell', 'cell')).toHaveLength(1)
+  expect(descendants(body, NS.drawing, 'hlinkClick')).toHaveLength(1)
+  expect(descendants(body, NS.drawing, 'hlinkMouseOver')).toHaveLength(1)
+  const added = paragraphs[1]
+  expect(descendants(added, NS.drawing, 'extLst')).toHaveLength(0)
+  expect(children(added, NS.drawing, 'pPr')[0].getAttribute('algn')).toBe('r')
+  expect(descendants(added, NS.drawing, 'rPr')[0].getAttribute('b')).toBe('1')
+  expect(children(added, NS.drawing, 'endParaRPr')[0].getAttribute('sz')).toBe('1400')
+  replaceParagraphs(body, paragraphs, '', false)
+  expect(children(body, NS.drawing, 'p')).toHaveLength(1)
+})
+
+it('refuses to discard unknown extensions and leaves the original paragraphs intact', () => {
+  const { body, paragraphs, text } = shape(`<a:p><a:r><a:t>原文</a:t></a:r></a:p>
+    <a:p><a:r><a:rPr><a:extLst><a:ext uri="urn:other"/></a:extLst></a:rPr><a:t>保留</a:t></a:r></a:p>`)
+  expect(() => replaceParagraphs(body, paragraphs, '覆盖', false)).toThrow(/扩展/)
+  expect(text()).toBe('原文\n保留')
+  expect(descendants(body, NS.drawing, 'ext')).toHaveLength(1)
+})
 
 it('edits the matching run slices only, including a phrase starting directly after a linked label', () => {
   const { body, text, change } = shape(`<a:p>

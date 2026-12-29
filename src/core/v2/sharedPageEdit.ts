@@ -43,9 +43,12 @@ function updateGroup(draft: ProjectData, prior: Page[], pages: Page[], ops: Stru
   if (!view || typeof html !== 'string' || pages.some(p => p.path !== path || p.view?.kind !== view.kind)) mismatch()
   let plan: Source = sharedPageSource(html) ?? mismatch()
   const original = plan
+  // Map each current row, including unplaced rows, back to the initial
+  // redirect choices. A copy inherits the outgoing links of its source.
+  const origins = original.pages.map(page => page.id)
   // Source handles may be offsets, invalidated by just one changed byte.
-  // Keep only the GLX ids in the working order and re-read handles after
-  // each structural write. The draft is published once, including layers.
+  // Re-read handles after each structural write. The draft is published
+  // once, including layers.
   if (plan.kind !== view.kind) mismatch()
   // A cross-project transfer can place only some rows of the program.
   // Keep unplaced rows in the source when reordering those placements.
@@ -73,6 +76,7 @@ function updateGroup(draft: ProjectData, prior: Page[], pages: Page[], ops: Stru
       const copy = pages.find(p => p.id === op.newPageId)
       const title = copy && copy.title !== row.title && copy.title !== row.title + ' 副本' ? copy.title : undefined
       sequence.splice(index + 1, 0, op.newPageId)
+      origins.splice(index + 1, 0, origins[index])
       commit(plan.update({ kind: 'duplicate', id: row.id, title }))
       if (copy && !title) {
         const label = plan.pages[index + 1].title
@@ -80,18 +84,28 @@ function updateGroup(draft: ProjectData, prior: Page[], pages: Page[], ops: Stru
       }
     } else {
       if (row.deleteIssue) throw new Error(row.deleteIssue)
-      const redirects: Record<string, string> = {}
-      const incoming = (group: Source, id: string) => group.fixed.filter(f => f.target === id && f.pageId !== id)
-      const first = original.pages[prior.find(p => p.id === op.pageId)?.view?.index ?? -1]
-      const links = first ? incoming(original, first.id) : []
-      for (const [i, link] of incoming(plan, row.id).entries()) {
-        const key = links[i]?.key ?? link.key
-        const target = op.redirect?.[key]
+      const redirects: Record<string, string> = Object.create(null)
+      const keys = new Map<string | undefined, string[]>()
+      for (const link of original.fixed) {
+        if (link.target !== origins[index] || link.pageId === link.target) continue
+        if (!keys.has(link.pageId)) keys.set(link.pageId, [])
+        keys.get(link.pageId)!.push(link.key)
+      }
+      const owners = new Map(plan.pages.map((page, i) => [page.id, origins[i]]))
+      const seen = new Map<string | undefined, number>()
+      for (const link of plan.fixed) {
+        if (link.target !== row.id || link.pageId === row.id) continue
+        const owner = link.pageId === undefined ? undefined : owners.get(link.pageId) ?? mismatch()
+        const i = seen.get(link.pageId) ?? 0
+        seen.set(link.pageId, i + 1)
+        const key = keys.get(owner)?.[i]
+        const target = key !== undefined && op.redirect && Object.hasOwn(op.redirect, key) ? op.redirect[key] : undefined
         if (!target || target === op.pageId || !expected.includes(target) || !sequence.includes(target))
           throw new Error('请为「' + link.label + '」选择同一网页中保留的目标页。')
         redirects[link.key] = plan.pages[sequence.indexOf(target)].id
       }
       sequence.splice(index, 1)
+      origins.splice(index, 1)
       commit(plan.update({ kind: 'delete', id: row.id }, redirects))
     }
   }

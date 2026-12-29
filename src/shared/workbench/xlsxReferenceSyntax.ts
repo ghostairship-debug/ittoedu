@@ -75,7 +75,7 @@ export function shiftRange({ source, first, last }: A1Range, change: XlsxAxisCha
 
 // Consume strings and quoted sheet labels as a whole, including labels
 // qualifying a defined name or #REF!.
-const token = /"(?:[^"]|"")*"|(?<![\p{L}\p{N}_.$])(?:('(?:[^']|'')*'|[^\s\\/*+\-^&=<>%:,;()\[\]{}"'!]+)!)?(\$?[A-Za-z]{1,3}\$?[1-9]\d*(?:\s*:\s*\$?[A-Za-z]{1,3}\$?[1-9]\d*)?|\$?[A-Za-z]{1,3}\s*:\s*\$?[A-Za-z]{1,3}|\$?[1-9]\d*\s*:\s*\$?[1-9]\d*)(?![\p{L}\p{N}_.$(!])|'(?:[^']|'')*'/gu
+const token = /"(?:[^"]|"")*"|(?<![\p{L}\p{N}_.$\\])(?:('(?:[^']|'')*'|[^\s\\/*+\-^&=<>%:,;()\[\]{}"'!]+)!)?(\$?[A-Za-z]{1,3}\$?[1-9]\d*(?:\s*:\s*\$?[A-Za-z]{1,3}\$?[1-9]\d*)?|\$?[A-Za-z]{1,3}\s*:\s*\$?[A-Za-z]{1,3}|\$?[1-9]\d*\s*:\s*\$?[1-9]\d*)(?![\p{L}\p{N}_.$\\(!])|'(?:[^']|'')*'/gu
 
 /** Identify A1 references once. Copying and structural edits have different
  * rules for absolute axes, affected sheets and deleted range endpoints. */

@@ -18,6 +18,24 @@ const view = (bytes: Uint8Array, name = 'Data') => { const result = inspectOffic
 const value = (bytes: Uint8Array, ref: string, name = 'Data') => view(bytes, name).cells.find(cell => cell.cell === ref)
 
 describe('native cell range transfer', () => {
+  it('preserves backslash names on both sides of A1 tokens when copying and inserting rows', async () => {
+    const pkg = new OfficePackage(await fixture([[10, 1, { formula: "\\A1+B1+'Data'!B1+A1\\N" }], [20, 2]]))
+    const xml = pkg.xml(pkg.main())
+    const names = children(xml.documentElement, NS.sheet, 'definedNames')[0] ?? xml.createElementNS(NS.sheet, 'definedNames')
+    xml.documentElement.insertBefore(names, children(xml.documentElement, NS.sheet, 'calcPr')[0] ?? null)
+    for (const [name, target] of [['\\A1', 'Data!$A$1'], ['\\A2', 'Data!$A$2'], ['A1\\N', 'Data!$A$2']]) {
+      const item = names.appendChild(xml.createElementNS(NS.sheet, 'definedName'))
+      item.setAttribute('name', name)
+      item.textContent = target
+    }
+    pkg.write(pkg.main())
+    const copied = await edit(pkg.save(), [intent({ range: 'C1', targetCell: 'C2' })])
+    expect(value(copied.bytes, 'C2')?.formula).toBe("\\A1+B2+'Data'!B2+A1\\N")
+    const inserted = await edit(copied.bytes, [{ type: 'insertRows', sheet: 'Data', index: 1, count: 1 }])
+    expect(value(inserted.bytes, 'C2')?.formula).toBe("\\A1+B2+'Data'!B2+A1\\N")
+    expect(value(inserted.bytes, 'C3')?.formula).toBe("\\A1+B3+'Data'!B3+A1\\N")
+  })
+
   it('copies formulas relatively and preserves complete native style records and unrelated package parts', async () => {
     const initial = await fixture([[10], [2, { formula: 'A2+$A$1' }], [4, { formula: 'A3*2' }]])
     const styled = await edit(initial, [{ type: 'rangeStyle', sheet: 'Data', range: 'B2', style: { bold: true, fontFamily: 'Arial', numberFormat: '[Blue]0.000;[Red]-0.000', border: { preset: 'outside', color: '123456', line: 'medium' } } }])

@@ -69,22 +69,24 @@ function pairRows(old: Page[], before: Rows, rows: Rows) {
   }
   const key = (i: number) => placed.get(i)?.view?.key ?? before[i]?.key
   pair(key, r => r.key)
-  const title = (i: number) => before[i]?.title ?? placed.get(i)?.title
+  // A different explicit key is a removal and an insertion, even if every
+  // label and position stayed the same. Only label-based rows can fall back.
+  const label = (key?: string, title?: string) => !key || key === title ? title : undefined
+  const oldLabel = (i: number) => before[i] ? label(key(i), before[i].title) : key(i) ? undefined : placed.get(i)?.title
+  const newLabel = (row: Rows[number]) => label(row.key, row.title)
   // Two anonymous pages may have the same title. Renaming the first
   // should not transfer its layers to the second, unchanged page.
   rows.forEach((row, i) => {
-    if (!matched.has(i) && available.has(i) && title(i) === row.title) take(i, i)
+    const title = newLabel(row)
+    if (title !== undefined && !matched.has(i) && available.has(i) && oldLabel(i) === title) take(i, i)
   })
-  pair(title, r => r.title)
-  // Keep a renamed anonymous page at its old position. When the entire
-  // source was rewritten with no common labels/keys, align equal-sized lists.
+  pair(oldLabel, newLabel)
+  // Keep renamed anonymous or title-keyed pages in their relative positions.
   const remaining = rows.map((_, i) => i).filter(i => !matched.has(i))
   const unpaired = [...available]
-  const replaced = !matched.size && unpaired.length === rows.length
   for (const [n, index] of remaining.entries()) {
     const slot = remaining.length === unpaired.length ? unpaired[n] : index
-    const named = key(slot) === title(slot) && rows[index].key === rows[index].title
-    if (available.has(slot) && (replaced || named || !key(slot) && !rows[index].key)) take(index, slot)
+    if (available.has(slot) && oldLabel(slot) !== undefined && newLabel(rows[index]) !== undefined) take(index, slot)
   }
   return result
 }
@@ -99,7 +101,10 @@ function projectGroup(draft: ProjectData, current: Page[], previous: SharedPageS
   if (next && previous?.kind === next.kind && rows.length === prior.length &&
       rows.every((row,i) => row.key === prior[i].key && row.title === prior[i].title)) return false
   const paired = pairRows(old, prior, rows)
-  const subset = prior.length > old.length
+  // An unfinished revision loses the original row count. A gap proves a
+  // partial placement, and even a contiguous keyed selection can be a prefix.
+  const subset = previous ? prior.length > old.length
+    : old.some((page, i) => page.view!.index !== i || page.view!.key !== undefined)
   const placements: Page[] = []
   rows.forEach((row, index) => {
     const page = paired.get(index)

@@ -108,6 +108,42 @@ function replaceLine(paragraph: Element, runs: Element[], before: Element | null
   replaceRuns(runs.slice(start), text)
 }
 
+function protectedContent(node: Element) {
+  return node.namespaceURI !== NS.drawing || node.localName === 'extLst' || node.localName === 'ext' ||
+    node.localName === 'fld' || node.localName.startsWith('hlink')
+}
+
+function copyFormatting(props: Element) {
+  const copy = props.cloneNode(true) as Element
+  for (const node of descendants(copy, '*', '*')) {
+    if (protectedContent(node)) node.parentNode!.removeChild(node)
+  }
+  return copy
+}
+
+// Inherit formatting at the end of the paragraph. A new line owns no
+// actions or fields until the writer explicitly binds the supplied text.
+function formattedParagraph(previous: Element, text: string) {
+  const doc = previous.ownerDocument
+  const paragraph = doc.createElementNS(NS.drawing, 'a:p')
+  const props = children(previous, NS.drawing, 'pPr')[0]
+  if (props) paragraph.appendChild(copyFormatting(props))
+  const last = children(previous, NS.drawing, 'r').at(-1)
+  const style = last && children(last, NS.drawing, 'rPr')[0]
+  if (style || text) {
+    const run = paragraph.appendChild(doc.createElementNS(NS.drawing, 'a:r'))
+    if (style) run.appendChild(copyFormatting(style))
+    const value = run.appendChild(doc.createElementNS(NS.drawing, 'a:t'))
+    // Keep ordinary text in its native form so a concurrent notes edit can
+    // still match an unchanged line after another line was inserted above it.
+    replaceTextRange(run, NS.drawing, 0, 0, text)
+    if (!/^\s|\s$/.test(text)) value.removeAttribute('xml:space')
+  }
+  const end = children(previous, NS.drawing, 'endParaRPr')[0]
+  if (end) paragraph.appendChild(copyFormatting(end))
+  return paragraph
+}
+
 export function replaceParagraphs(body: Element, paragraphs: Element[], text: string, singleParagraph: boolean): boolean {
   if (!paragraphs.length) throw new Error('PPT 目标没有可编辑文本段落')
   if (paragraphs.map(paragraphText).join('\n') === text.replace(/\r\n/g, '\n')) return false
@@ -115,10 +151,11 @@ export function replaceParagraphs(body: Element, paragraphs: Element[], text: st
   const lines = text.split(/\r?\n/)
   // The panel presents both soft breaks and paragraph boundaries as newlines.
   const keepBreaks = lines.length === paragraphs.reduce((total, p) => total + 1 + children(p, NS.drawing, 'br').length, 0)
-  if (!keepBreaks && lines.length > paragraphs.length && singleParagraph) throw new Error('段落局部修改不能增加段落；请修改整个文本形状')
-  while (!keepBreaks && lines.length > paragraphs.length) {
-    const paragraph = paragraphs[paragraphs.length - 1].cloneNode(true) as Element
-    body.appendChild(paragraph); paragraphs.push(paragraph)
+  if (!keepBreaks && singleParagraph && lines.length > paragraphs.length) throw new Error('段落局部修改不能增加段落；请修改整个文本形状')
+  if (!keepBreaks && !singleParagraph && lines.length < paragraphs.length) {
+    if (paragraphs.slice(lines.length).some(p => descendants(p, '*', '*').some(protectedContent)))
+      throw new Error('要删除的段落含引用、链接或扩展内容，请先处理这些段落。')
+    for (const extra of paragraphs.splice(lines.length)) body.removeChild(extra)
   }
   let line = 0
   for (const paragraph of paragraphs) {
@@ -132,6 +169,11 @@ export function replaceParagraphs(body: Element, paragraphs: Element[], text: st
       }
     }
     replaceLine(paragraph, runs, children(paragraph, NS.drawing, 'endParaRPr')[0] ?? null, lines[line++] ?? '')
+  }
+  while (line < lines.length) {
+    const paragraph = formattedParagraph(paragraphs[paragraphs.length - 1], lines[line++])
+    body.appendChild(paragraph)
+    paragraphs.push(paragraph)
   }
   return true
 }
