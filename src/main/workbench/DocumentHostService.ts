@@ -829,9 +829,11 @@ export class DocumentHostService {
           const merge = <T>(local: Record<string, T>, remote: Record<string, T>, before: Record<string, T> = {}) => Object.fromEntries(
             [...new Set([...Object.keys(local), ...Object.keys(remote)])].flatMap(key => {
               const previous = Object.hasOwn(before, key) ? before[key] : undefined
-              const localChanged = !isDeepStrictEqual(local[key], previous), remoteChanged = !isDeepStrictEqual(remote[key], previous)
-              if (localChanged && remoteChanged && !isDeepStrictEqual(local[key], remote[key])) throw new Error(`素材 ${key} 在当前稿和磁盘稿均有改变，请保留原稿后处理素材冲突`)
-              const value = localChanged ? local[key] : remote[key]
+              const localValue = Object.hasOwn(local, key) ? local[key] : undefined
+              const remoteValue = Object.hasOwn(remote, key) ? remote[key] : undefined
+              const localChanged = !isDeepStrictEqual(localValue, previous), remoteChanged = !isDeepStrictEqual(remoteValue, previous)
+              if (localChanged && remoteChanged && !isDeepStrictEqual(localValue, remoteValue)) throw new Error(`素材 ${key} 在当前稿和磁盘稿均有改变，请保留原稿后处理素材冲突`)
+              const value = localChanged ? localValue : remoteValue
               return value === undefined ? [] : [[key, value]]
             }))
           model.resources = { assets: merge(model.resources.assets, disk.model.resources.assets, base?.assets),

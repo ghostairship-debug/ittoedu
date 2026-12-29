@@ -222,7 +222,7 @@ export function useGlxImageDrop(props: Props) {
         ? '松开后选择替换或另放' : library ? '放到此处 · 按住 Alt 仅入库' : '放到此处'
     }
     function leave(event?: DragEvent) {
-      if (event?.relatedTarget instanceof Node && viewport!.contains(event.relatedTarget)) return
+      if (event?.relatedTarget && typeof Node !== 'undefined' && event.relatedTarget instanceof Node && viewport!.contains(event.relatedTarget)) return
       delete viewport!.dataset.pictureDrop
     }
     function drop(event: DragEvent) {

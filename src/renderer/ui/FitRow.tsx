@@ -41,7 +41,7 @@ export function FitRow({ minScale = 0.78, outerClassName, className, ...props }:
     })
     resize.observe(outer)
     resize.observe(row, { box: 'border-box' })
-    return () => { resize.disconnect(); cancelAnimationFrame(frame) }
+    return () => { resize.disconnect(); if (frame) cancelAnimationFrame(frame) }
   }, [minScale])
 
   return <div ref={host} className={outerClassName ? `fit-row ${outerClassName}` : 'fit-row'}>

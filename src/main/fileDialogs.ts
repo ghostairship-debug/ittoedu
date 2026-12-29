@@ -513,9 +513,11 @@ export async function writeWebPackageFile(
 
   const targetPath = ensureExtension(result.filePath, '.zip')
   try {
-    await atomicWrite(targetPath, bytes)
+    await atomicWrite(targetPath, bytes, targetPath === result.filePath)
     return { path: targetPath }
   } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new DesktopOperationError(
+      'WEB_PACKAGE_TARGET_EXISTS', '网页包导出失败', '补全扩展名后的文件已存在。', '请重新选择要覆盖的文件或使用新文件名。')
     throw new DesktopOperationError(
       'WEB_PACKAGE_EXPORT_FAILED',
       '网页包导出失败',
@@ -571,9 +573,11 @@ export async function writeBinaryExportFile(
   signal?.throwIfAborted()
   const targetPath = ensureExtension(result.filePath, `.${extension}`)
   try {
-    await atomicWrite(targetPath, bytes)
+    await atomicWrite(targetPath, bytes, targetPath === result.filePath)
     return { path: targetPath }
   } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new DesktopOperationError(
+      'BINARY_EXPORT_TARGET_EXISTS', '文件导出失败', '补全扩展名后的文件已存在。', '请重新选择要覆盖的文件或使用新文件名。')
     throw new DesktopOperationError(
       'BINARY_EXPORT_FAILED',
       '文件导出失败',

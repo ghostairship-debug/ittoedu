@@ -91,6 +91,8 @@ async function sample(contents: WebContents, seconds: number, warnings: Set<stri
 export async function samplePageFrames(host: DocumentHostService, snapshot: DocumentSnapshot, seconds: number[], signal: AbortSignal) {
   if (snapshot.dirty || snapshot.binding.kind !== 'file' || !isHtmlDocument(snapshot))
     throw new Error('需要已保存的 HTML 原稿才能核对动画。')
+  if (!seconds.every(second => Number.isFinite(second) && second >= 0))
+    throw new Error('动画核对时间点无效。')
   return withVideoSource(host, snapshot, { signal }, async (win, load, issues) => {
     const destroy = () => { if (!win.isDestroyed()) win.destroy() }
     signal.addEventListener('abort', destroy, { once: true })
