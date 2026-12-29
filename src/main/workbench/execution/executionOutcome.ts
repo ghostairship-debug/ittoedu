@@ -671,7 +671,8 @@ export function rejectedExport(request: ExecutionToolRecord) {
   const rejected = request.result.data as ExportReceipt | undefined
   if (rejected?.status !== 'rejected' || !rejected.format) return
   const destination = deliveryInput(request)?.destination
-  return { destination: typeof destination === 'string' ? destination : undefined, reason: request.result.message }
+  return { destination: typeof destination === 'string' ? destination : undefined, reason: request.result.message,
+    offlineConflict: rejected.format === 'html-offline' && rejected.destinationConflict === true }
 }
 
 export function rejectedSaveAs(request: ExecutionToolRecord) {

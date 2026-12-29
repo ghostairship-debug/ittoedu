@@ -50,6 +50,10 @@ export interface ExecutionTimelineProps {
 }
 export interface ExecutionTimelineWindowProps extends Omit<ExecutionTimelineProps, 'projection'> { projection?: never; window: ExecutionTimelineWindowControl }
 type DisplayItem = ExecutionItem | ExecutionTimelineWindowItem
+function fileActionLabel({ data }: DisplayItem, fileName = data.documentName) {
+  if (data.offlinePage === 'written' && data.targetLabel) return `打开离线页：${readableExecutionData(data.targetLabel)}`
+  return fileName ? `打开文件：${readableExecutionData(fileName)}` : '打开文件'
+}
 type ReadBody = (input: ExecutionTimelineBodyRequest) => Promise<ExecutionTimelineBodyPage>
 const NO_MESSAGES: readonly ConversationMessage[] = []
 const twoDigits = (n: number) => String(n).padStart(2, '0')
@@ -392,7 +396,7 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, draftSubtitle, c
   const isCollapsible = item.type !== 'text'
   return <article data-execution-item={`${item.runId}:${item.itemId}`} className={`execution-timeline__card execution-timeline__card--${item.type.replace('.', '-')}`} aria-label={titles[item.type]}>
     {isCollapsible ? <details open={expanded} onToggle={event => { if (event.currentTarget.open !== expanded) onExpanded(event.currentTarget.open) }}>
-      <summary><strong>{heading}</strong>{displayedStatus && !repeatedStatus && <span> · {editConflict ? '修改冲突' : savedFile ? '已保存' : displayedStatus}</span>}
+      <summary><strong>{heading}</strong>{displayedStatus && !repeatedStatus && <span> · {editConflict ? '修改冲突' : savedFile && !item.data.offlinePage ? '已保存' : displayedStatus}</span>}
         {item.type === 'run.end' && 'body' in item && <RunTime time={item.time} startedAt={item.runStartedAt} />}</summary>
       {source && <small>{source}</small>}{item.data.toolName && <small>工具：{item.data.toolName}</small>}{expanded && body}
     </details> : <><Sparkles className="execution-timeline__reply-mark" size={17} aria-hidden="true" />
@@ -400,11 +404,13 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, draftSubtitle, c
       {heading !== titles.text && <header><strong>{heading}</strong></header>}{source && <small>{source}</small>}{body}
       <MessageTime time={item.firstTime ?? item.time} /></>}
     {(editConflict || exportFailure) && !expanded && <div role="status">
-      {item.data.error ? <TextContent text={item.data.error} />
+      {exportFailure && item.data.offlinePage === 'conflict' && item.data.targetLabel
+        ? <>原文件已保留，{readableExecutionData(item.data.targetLabel)} 未更新。</>
+        : item.data.error ? <TextContent text={item.data.error} />
         : <ItemContent item={item} readBlob={readBlob} readBody={readBody} snapshotVersion={snapshotVersion} />}
     </div>}
     {savedFile && onOpenSavedFile && <button type="button" className="execution-timeline__file-result" title={item.data.targetLabel || item.data.documentName}
-      onClick={() => onOpenSavedFile(item.runId, item.itemId)}><FileText size={15} /><span>{item.data.documentName ? `打开文件：${readableExecutionData(item.data.documentName)}` : '打开文件'}</span><ArrowRight size={14} /></button>}
+      onClick={() => onOpenSavedFile(item.runId, item.itemId)}><FileText size={15} /><span>{fileActionLabel(item)}</span><ArrowRight size={14} /></button>}
     {delegation && isExecutionDelegationItem(item) && <ExecutionDelegationCard item={item} conversationId={conversationId} delegation={delegation} />}
   </article>
 }, (previous, next) =>
@@ -850,7 +856,7 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
         {entry.files.length > 0 && onOpenSavedFile && <div className="execution-timeline__group-files">{entry.files.map(item =>
           <button type="button" className="execution-timeline__file-result" key={item.itemId} title={item.data.targetLabel || item.data.documentName}
             onClick={() => onOpenSavedFile(item.runId, item.itemId)}>
-            {entry.fileCount === 1 && <FileText size={15} aria-hidden="true" />}打开文件：{fileLabels.get(item.data.targetLabel ?? '') || item.data.documentName || '已保存文件'}
+            {entry.fileCount === 1 && <FileText size={15} aria-hidden="true" />}{fileActionLabel(item, fileLabels.get(item.data.targetLabel ?? '') || item.data.documentName || '已保存文件')}
             {entry.fileCount === 1 && <ArrowRight size={14} aria-hidden="true" />}
           </button>)}
           {entry.fileStart > 0 && <button type="button" disabled={busy} onClick={() => void requestGroup(entry, true, true)}>读取更早已保存文件</button>}

@@ -69,7 +69,7 @@ import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { TaskBrowserViewport } from './browserEmbedded/TaskBrowserViewport'
 import type { LessonMaterialTarget } from '../../shared/materialExtraction'
 import type { LessonAuthoringMaterialSelection } from '../../shared/lessonAuthoring'
-import { savedFilePath } from '../../core/tools/modelToolResult'
+import { currentExport, exportFact, savedFilePath } from '../../core/tools/modelToolResult'
 import { automaticComposerReferences, isGlxReference, isMediaReference, projectSaveStatus, wholeDocumentReference, documentReferenceLocation, documentScopeOptions, mergeAutomaticReferences, pinReferences, referenceIdentity, regionLocation, singleHtmlTextReference, splitComposerReferences } from './composerReferences'
 import { distinguishTabNames } from '../lessonWorkspace/view/workspaceFileLabels'
 import { ReferenceFilename, ReferenceScopePicker, shortReferenceName } from './ReferenceScopePicker'
@@ -2299,7 +2299,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     void api.run(runId).then(record => {
       if (ticket !== generation.current || openTicket !== fileOpenTicket.current || activeRef.current?.conversationId !== conversationId) return
       const tool = record?.input.conversationId === conversationId ? record.tools.find(value => value.callId === itemId) : undefined
-      const path = tool?.state === 'returned' && savedFilePath(tool)
+      const exported = tool?.state === 'returned' ? exportFact(tool.call.name, tool.result) : null
+      const path = exported?.format === 'html-offline' && currentExport(exported)
+        ? exported.path : tool?.state === 'returned' && savedFilePath(tool)
       if (!path) throw new Error('这份文件的保存位置暂不可读取。')
       dispatchRevealInExplorer({ path, kind: 'file', open: true })
     }).catch(() => {

@@ -299,7 +299,9 @@ export function collapseInterruptedAttempts(items: readonly ExecutionItem[]): Ex
 
 const displayKey = (item: Pick<ExecutionItem, 'runId' | 'itemId'>) => JSON.stringify([item.runId, item.itemId])
 export const savedFile = (item: Pick<ExecutionItem, 'type' | 'source' | 'data'>) => item.type === 'tool' && item.source === 'builtin'
-  && item.data.saveStatus === 'saved' && ['file.save', 'file.write', 'artifact.save'].includes(item.data.toolName ?? '')
+  && (item.data.toolName === 'document.export'
+    ? item.data.offlinePage === 'written' && item.data.status === 'written' && !!item.data.targetLabel
+    : item.data.saveStatus === 'saved' && ['file.save', 'file.write', 'artifact.save'].includes(item.data.toolName ?? ''))
 /** Only preparation stopped before admission. A dispatched call can have an unknown outcome. */
 export const isInterruptedPreparation = (item: Pick<ExecutionItem, 'type' | 'source' | 'data'>) => item.type === 'tool'
   && item.source === 'builtin' && item.data.origin !== 'host' && item.data.phase === 'generating'

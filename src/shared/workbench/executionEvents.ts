@@ -16,6 +16,7 @@ const eventData = {
   receivedSource: z.enum(['data', 'heartbeat']).optional(), remainingGoal: z.array(z.string()).optional(),
   input: z.string().optional(), output: z.string().optional(), diff: z.string().optional(), error: z.string().optional(),
   documentName: z.string().optional(), targetLabel: z.string().optional(),
+  offlinePage: z.enum(['written', 'conflict']).optional(),
   applicationStatus: z.enum(['applied', 'unchanged', 'conflict', 'denied', 'cancelled', 'failed']).optional(),
   saveStatus: z.enum(['saving', 'saved', 'failed']).optional(),
   transportDelivery: z.enum(['unknown', 'undelivered', 'delivered']).optional(),

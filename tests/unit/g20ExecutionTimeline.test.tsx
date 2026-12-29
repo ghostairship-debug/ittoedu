@@ -286,6 +286,25 @@ it('names the actual written export in a closed group, separate from a generated
   expect(group()).toHaveTextContent('已导出 2 次')
 })
 
+it('opens the current offline copy by receipt, keeping the refused target separate from the saved source', () => {
+  const open = vi.fn()
+  const items = [
+    item(0, 'tool', { toolName: 'file.save', status: 'saved', saveStatus: 'saved', documentName: 'index.html' }),
+    item(1, 'tool', { toolName: 'document.export', status: 'failed', offlinePage: 'conflict', targetLabel: 'show.html',
+      error: '请用新文件名导出。' }),
+    item(2, 'tool', { toolName: 'document.export', status: 'written', offlinePage: 'written', targetLabel: '交付副本/show.html' }),
+    item(3, 'run.end', { status: 'partial' }),
+  ]
+  render(<ExecutionTimeline projection={{ conversationId: 'copy', cursor: 4, items }} onOpenSavedFile={open} />)
+  expect(screen.getByRole('button', { name: '打开文件：index.html' })).toBeVisible()
+  expect(screen.getByText('原文件已保留，show.html 未更新。')).toBeVisible()
+  expect(screen.queryByText('请用新文件名导出。')).toBeNull()
+  const copy = screen.getByRole('button', { name: /^打开离线页/ })
+  expect(copy).toHaveTextContent('打开离线页：交付副本/show.html')
+  fireEvent.click(copy)
+  expect(open).toHaveBeenCalledExactlyOnceWith('run', 'item-2')
+})
+
 it('shows the next step for a refused export without opening a tool and keeps previous successful receipts out of error details', () => {
   const message = '已保留原文件。请用新文件名导出。'
   const items = [

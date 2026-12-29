@@ -146,3 +146,48 @@ it.each([true, false])('keeps a transferred standalone intact and offers only an
   expect(JSON.stringify(requests[3].messages)).toContain('交付副本')
   expect(await readFile(copy, 'utf8')).toContain('展板新稿')
 })
+
+it.each([
+  { split: false, allowCopy: true },
+  { split: true, allowCopy: true },
+  { split: true, allowCopy: false },
+])('resolves a direct export conflict without editing the old reader (split $split, allow copy $allowCopy)', async ({ split, allowCopy }) => {
+  const patch = { to: 'app.js', body: [{ old: '晚场六点', text: '晚场七点' }] }
+  const delivery = { offline: { entry: 'index.html', to: 'show.html' }, finish: true }
+  const decision = split ? 3 : 2
+  const { host, send, requests, workspaceRoot } = await creationWorkspace(turn => {
+    if (turn === 1) return { name: 'write', input: split ? patch : { ...patch, ...delivery } }
+    if (split && turn === 2) return { name: 'write', input: delivery }
+    if (turn === decision) return allowCopy ? { name: 'exportCopy', input: {} } : '旧版保留，show.html 未更新。'
+    return '原版未覆盖，新版在交付副本/show.html。'
+  }, undefined, true, preview, true)
+  const page = join(workspaceRoot, 'index.html'), app = join(workspaceRoot, 'app.js'), old = join(workspaceRoot, 'show.html')
+  await writeFile(page, entry.replace('展板初稿', '手改横幅'))
+  await writeFile(app, script)
+  await writeFile(old, '<p>外来的旧版</p>')
+  const { documentId, epoch, revision } = await host.open(page)
+  const instruction = '保留手改横幅，改到晚场七点，同步更新 show.html。' + (allowCopy ? '冲突可另存。' : '禁止另存。')
+  const run = await send(instruction, undefined, [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }])
+  const exports = run.tools.filter(t => t.call.name === 'document.export')
+  expect(exports[0]?.result).toMatchObject({ code: 'delivery-rejected', data: { destinationConflict: true } })
+  expect(requests[decision - 1]?.tools?.map(t => t.name)).toEqual(['exportCopy'])
+  expect(JSON.stringify(requests[decision - 1].messages)).toContain(instruction)
+  expect(run.tools.filter(t => t.call.name === 'file.patch')).toHaveLength(1)
+  expect(await readFile(app, 'utf8')).toContain('晚场七点')
+  expect(await readFile(old, 'utf8')).toContain('外来的旧版')
+  if (!allowCopy) {
+    expect(requests).toHaveLength(decision)
+    expect(run.status).toBe('partial')
+    expect(run.messages.at(-1)?.content).toContain('show.html 未更新')
+    expect(await readdir(workspaceRoot)).not.toContain('交付副本')
+    return
+  }
+  const copy = join(workspaceRoot, '交付副本', 'show.html')
+  expect(exports).toHaveLength(2)
+  expect(exports[1].result, JSON.stringify(exports.map(t => [t.call, t.hostExpectedDocument, t.result?.kind === 'error' && t.result.message])))
+    .toMatchObject({ data: { status: 'written', path: copy } })
+  const reader = await readFile(copy, 'utf8')
+  expect(reader).toContain('手改横幅')
+  expect(reader).toContain('晚场七点')
+  expect(reader).not.toContain('晚场六点')
+})

@@ -5876,10 +5876,12 @@ export class ExecutionEngine {
     // Only a display label for the receipt. Opening still resolves the original tool result.
     const root = record.input.workspaceRoot
     const exportPath = currentExport(formalExport) ? formalExport?.path : undefined
-    const displayPath = savedPath ?? exportPath
+    const conflictPath = exportRefusal?.offlineConflict && exportRefusal.destination
+      ? path.resolve(root ?? '', exportRefusal.destination) : undefined
+    const displayPath = savedPath ?? exportPath ?? conflictPath
     const targetLabel = displayPath && root && isInsideRoot(root, displayPath)
       ? safeDetailString(path.relative(root, displayPath).replace(/\\/g, '/'))
-      : exportPath ? safeDetailString(baseName(exportPath)) : undefined
+      : exportPath || conflictPath ? safeDetailString(baseName(displayPath!)) : undefined
     const refused = exportRefusal?.destination ?? rejectedSaveAs(tool)?.destination
     const label = refused ? (exportRefusal ? '导出 ' : '另存为 ') + safeDetailString(root && isInsideRoot(root, refused)
       ? path.relative(root, refused).replace(/\\/g, '/') : refused) : timelineToolLabel(visibleToolName)
@@ -5896,6 +5898,8 @@ export class ExecutionEngine {
         ? { documentId: (tool.result.data as { documentId: string }).documentId, documentName: baseName(fileReceipt.path) } : {}),
       ...delegationPublicationFact(tool.call.name, tool.result),
       ...(targetLabel ? { targetLabel } : {}),
+      ...(exportPath && formalExport?.format === 'html-offline' ? { offlinePage: 'written' as const }
+        : conflictPath ? { offlinePage: 'conflict' as const } : {}),
       ...(saved ? { saveStatus: formalSave && !currentSave(formalSave) && !savedSelection(tool) ? 'failed' : 'saved', ...(formalSave ? { documentId: formalSave.documentId, revision: formalSave.savedRevision } : {}), ...(typeof fileReceipt?.path === 'string'
         ? { documentName: fileReceipt.path.replace(/\\/g, '/').split('/').at(-1) } : {}) } : {}),
       ...(!stoppedAtApproval && publicResult?.kind === 'error' ? { error: safeDetailString(publicResult.message) }
@@ -7290,7 +7294,7 @@ export class ExecutionEngine {
           : active.showCatalog ? active.tools : active.entryMenu ?? active.tools
         const context = receipt ? this.preparePayload(record.input.selection, [
           { role: 'system', content: receipt.copy
-            ? '原稿已保存，旧交付文件未覆盖。可另存时直接调用 exportCopy。如果用户禁止另存，简短说明冲突。'
+            ? '旧交付文件未覆盖。可另存时直接调用 exportCopy。用户只允许原位更新或禁止另存时，简短说明冲突。'
             : receipt.final ? '依据回执说明实际交付位置和原文件保留情况。未确认写入就说明尚未交付。'
             : '你是主会话，工作流已交回。只依据实际结果简短答复用户，未实测不声称验证。已交齐就结束。只有明确缺件或实质问题才交 produce 返修，禁止自行巡检、重做或润色。' },
           { role: 'user', content: [record.input.instruction, ...record.steering?.filter(t => !t.senderRunId && t.appliedAt !== undefined).map(t => t.text) ?? []].join('\n') },
@@ -7745,7 +7749,10 @@ export class ExecutionEngine {
                       const entry = await this.createdDeliveryTarget(active, {}, deliveryEntry)
                       if (!entry?.html) throw new Error('未确认重导入口。')
                       const current = this.options.registry.findOpenFile(entry.path)?.readIdentity()
-                      if (current?.revision !== entry.revision || entry.createdMembers?.size) {
+                      // A preceding disk patch can change a linked script without
+                      // advancing the open HTML revision until its resources refresh.
+                      if (current?.revision !== entry.revision || entry.createdMembers?.size
+                        || active.submittedPage?.documentId === entry.documentId && active.submittedPage.versions?.size) {
                         // An export by itself grants no extra saves. Never
                         // promote a newer draft just because it is open.
                         const plan = await this.revisionPlan(active, entry, [], steeringAtDispatch)
@@ -8314,6 +8321,18 @@ export class ExecutionEngine {
         if (batch.deliveryRequest && await this.applySteering(active)) return true
         if (active.stopped) return false
         if (!limited && ordinaryCreation() && userSteeringCount(record) === steeringAtDispatch && !record.delegatedBy) {
+          // A direct write can carry the export or request it separately.
+          // Resolve a known refusal before finish:true can close the turn.
+          if (batch.production?.offline || (batch.deliveryRequest || batch.reexport) && batch.authorWrites.size
+            && submissionMenu?.some(t => t.name === productionTool.name)) {
+            const output = record.tools.findLast(t => t.requestId === requestId && t.call.name === 'document.export')
+            const refusal = output && rejectedExport(output)
+            if (output?.hostExpectedDocument && refusal?.offlineConflict && refusal.destination
+              && !calls.some(t => t !== output && t.result?.kind === 'error')) {
+              return { expected: output.hostExpectedDocument, original: refusal.destination,
+                destination: path.join(path.dirname(refusal.destination), '交付副本', path.basename(refusal.destination)) }
+            }
+          }
           // The selected transactions above have settled. A request for
           // information outranks an end signal. A paired check never votes.
           const writes = calls.filter(t => t.call.name !== 'view.check' && !(active.authorTargets && t.call.name === 'view.observe'))
@@ -8441,38 +8460,29 @@ export class ExecutionEngine {
       const receive = async () => {
         const batch = await receiveBatch()
         if (typeof batch === 'boolean') return batch
-        const next = await observe(await executeBatch(batch))
-        if (next !== undefined) return next
+        const copy = await observe(await executeBatch(batch))
+        if (typeof copy === 'boolean') return copy
         const proceed = await settle(batch)
-        if (proceed && batch.production && !active.stopped && userSteeringCount(record) === batch.steeringAtDispatch) {
+        if (proceed && (batch.production || copy) && !active.stopped && userSteeringCount(record) === batch.steeringAtDispatch) {
           const receipts = record.tools.filter(t => t.requestId === batch.requestId)
           const files = receipts.flatMap(t => persistedFilePath(t) ?? [])
           const issues = receipts.flatMap(t => t.result?.kind === 'error' ? [t.result.message.slice(0, 600)]
             : t.observationFailure ? [t.observationFailure.message] : [])
           issues.push(...await remainingPageProblems(record, active.pageDrafts))
           const job = batch.production
-          let copy: CopyTarget | undefined
-          if (job.offline) {
+          if (copy) {
+            issues.push('原目标未更新 ' + copy.original, '可另存到 ' + copy.destination)
+          } else if (job?.offline) {
             const output = receipts.find(t => t.call.name === 'document.export')
             const fact = output && exportFact(output.call.name, output.result)
             if (fact?.path && currentExport(fact) && !path.relative(fact.path, path.resolve(record.input.workspaceRoot!, job.offline)))
               issues.push('已导出 ' + fact.path)
-            else {
-              issues.push('独立页未确认导出 ' + job.offline)
-              // A known refusal to replace a foreign file is a delivery
-              // decision. Never send the manuscript through repair again.
-              if (output?.hostExpectedDocument && output.result?.kind === 'error' && output.result.code === 'delivery-rejected'
-                && (output.result.data as { destinationConflict?: true } | undefined)?.destinationConflict) {
-                copy = { expected: output.hostExpectedDocument,
-                  destination: path.join(path.dirname(job.offline), '交付副本', path.basename(job.offline)) }
-                issues.push('可另存到 ' + copy.destination)
-              }
-            }
+            else issues.push('独立页未确认导出 ' + job.offline)
           }
           const changes = receipts.flatMap(t => t.call.name === 'file.patch' && t.result?.kind === 'read'
             ? [{ ...t.result.data as { status?: string; rebased?: boolean }, count: (t.call.input as { edits?: unknown[] }).edits?.length ?? 1 }] : [])
           const count = changes.reduce((sum, c) => sum + (c.status === 'applied' || c.status === 'written' ? c.count : 0), 0)
-          if (job.action === 'edit' && !job.project && !job.reply && !issues.length && files.length && count
+          if (job?.action === 'edit' && !job.project && !job.reply && !issues.length && files.length && count
             && active.revisionTarget?.html && !record.steering?.length && !record.delegatedBy
             && !path.relative(active.revisionTarget.path, path.resolve(record.input.workspaceRoot!, job.to))) {
             const note = ['局改 ' + count + ' 处。', changes.some(c => c.rebased) ? '合入了新的手改。' : '', batch.deliveryNote]
@@ -8482,7 +8492,7 @@ export class ExecutionEngine {
           }
           const frame = readPageFrame(receipts.find(t => t.call.name === 'view.observe')?.result)
           const summary = [
-            job.action + ' ' + job.to, files.length ? '已保存 ' + files.join('、') : '未确认保存',
+            job ? job.action + ' ' + job.to : '', files.length ? '已保存 ' + files.join('、') : batch.reexport ? '' : '未确认保存',
             count ? '局改 ' + count + ' 处。' : changes.length && changes.every(c => c.status === 'unchanged') ? '局改内容未变。' : '',
             changes.some(c => c.rebased) ? '合入了新的手改，保留当前稿。' : '',
             frame?.readyState ? '加载状态 ' + frame.readyState + '。' : '',
