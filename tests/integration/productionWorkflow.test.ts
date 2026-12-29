@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import sharp from 'sharp'
 import { expect, it } from 'vitest'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
@@ -107,6 +108,75 @@ it.each(['create', 'edit', 'repair'])('hands %s to one author, then returns just
   expect(returned).toContain('已保存')
   expect(returned).not.toContain('WORKER_ONLY')
   expect(await readFile(join(workspaceRoot, 'index.html'), 'utf8')).toBe(action === 'create' ? html : html.replace('3', '4'))
+})
+
+it.each(['sample', 'skip', 'interrupted', 'recheck'])('delivers the selected frame to the author and samples only on request (%s)', async mode => {
+  const check = mode !== 'skip'
+  const sampled: { revision: number; seconds: number[]; saved: string }[] = []
+  const png = (background: string) => sharp({ create: { width: 12, height: 10, channels: 4, background } }).png().toBuffer()
+  const image = (bytes: Buffer) => 'data:image/png;base64,' + bytes.toString('base64')
+  const original = await png('#f19034'), frames = [image(await png('#151631')), image(await png('#175531'))]
+  const f = await creationWorkspace(turn => {
+    if (turn === 1) return { name: 'produce', input: { action: 'edit', to: 'index.html' } }
+    if (turn === 2) return (check ? '<delivery-note frames="0.1,0.2">' : '<delivery-note>') + '已改。</delivery-note>\n'
+      + JSON.stringify([{ old: 'WORKER_ONLY 3', text: 'WORKER_ONLY 4' }])
+    if (turn === 3 && mode === 'interrupted') throw new Error('复看连接断开')
+    if (turn === 3 && check) return '两帧中前爪位置一致。'
+    if (turn === 4 && mode === 'recheck') return { name: 'produce', input: { action: 'repair', to: 'index.html', issue: '再看清是否需要修改。' } }
+    if (turn === 5 && mode === 'recheck') return '<delivery-note>仍在原处，无需改动。</delivery-note>\n[]'
+    return '已保存。'
+  }, undefined, true, preview, true, async (snapshot, seconds) => {
+    sampled.push({ revision: snapshot.revision, seconds, saved: await readFile(file, 'utf8') })
+    return { frames: seconds.map((time, i) => ({ seconds: time, url: frames[i]! })), warnings: [] }
+  })
+  const file = join(f.workspaceRoot, 'index.html')
+  await writeFile(file, html.replace('已手改', '旧标题'))
+  const { documentId, epoch, revision } = await f.host.open(file)
+  await f.host.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: html } } })
+  const attachment = await f.materials.receiveBytes({ name: '选区.png', source: { kind: 'paste' }, bytes: original })
+  const run = await f.send(check ? '修正前爪落点，核对 0.1 和 0.2 秒。' : '修正前爪落点。', [],
+    [{ documentId, epoch, revision: revision + 1, writable: [{ kind: 'document' }] }], [{
+      attachmentId: attachment.id, representationId: 'original-image', delivery: 'inline', role: 'reference',
+      region: { documentId, revision: revision + 1, mode: 'rectangle', capturedAt: 100, number: 1,
+        viewport: { width: 960, height: 540 }, crop: { x: 15, y: 8, width: 12, height: 10 },
+        candidates: [{ kind: 'html', id: '#front-paw' }] },
+    }])
+  expect(run.status, JSON.stringify([run.failure, run.remainingGoal])).toBe('completed')
+  expect(f.requests[0].tools?.map(t => t.name)).toContain('produce')
+  expect(f.requests).toHaveLength(mode === 'recheck' ? 6 : check ? 4 : 3)
+  const author = JSON.stringify(f.requests[1].messages)
+  expect(author).toContain('用户画面选区①')
+  expect(author).toContain('#front-paw')
+  expect(author).toContain(image(original))
+  expect(author).toContain('已手改')
+  expect(author).toContain('WORKER_ONLY 3')
+  const saved = html.replace('3', '4')
+  expect(await readFile(file, 'utf8')).toBe(saved)
+  expect(sampled).toEqual(check ? [{ revision: revision + 2, seconds: [0.1, 0.2], saved }] : [])
+  const receipt = JSON.stringify(f.requests[check ? 3 : 2].messages)
+  expect(receipt).toContain('工作流回执')
+  expect(receipt).not.toContain('data:image/')
+  if (check) {
+    expect(f.requests[2].tools ?? []).toHaveLength(0)
+    for (const frame of frames) expect(JSON.stringify(f.requests[2].messages)).toContain(frame)
+    const review = JSON.stringify(f.requests[2].messages)
+    for (const handoff of [review, receipt]) {
+      expect(handoff).toContain('WORKER_ONLY 3')
+      expect(handoff).toContain('WORKER_ONLY 4')
+    }
+    expect(review).toContain('<!DOCTYPE html>')
+    expect(f.requests[2].messages.at(-2)?.role).toBe('assistant')
+    expect(receipt).not.toContain('<!DOCTYPE html>')
+    expect(receipt).toContain(mode === 'interrupted' ? '作者复看未完成' : '两帧中前爪位置一致')
+    if (mode === 'recheck') {
+      for (const frame of frames) expect(JSON.stringify(f.requests[4].messages)).toContain(frame)
+      const final = JSON.stringify(f.requests[5].messages)
+      expect(final).toContain('仍在原处，无需改动')
+      expect(final).not.toContain('未确认保存')
+      expect(run.tools.filter(t => t.call.name === 'file.save')).toHaveLength(1)
+    }
+  }
 })
 
 it('packages the live CSV and text notice selected by the single-page author without saving or echoing them', async () => {

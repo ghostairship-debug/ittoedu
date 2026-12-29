@@ -86,13 +86,18 @@ export function sameVersionContext(file: string, version: string, text: string, 
 // A worker receives only the brief, actual selected originals and its return format.
 // Its output never enters the parent conversation as a second copy of the file.
 export async function productionInput(run: PresetRun, files: AgentFileService, job: Production,
-  tools: readonly ModelToolDefinition[] = [], last?: LastSourceEdit) {
+  tools: readonly ModelToolDefinition[] = [], last?: LastSourceEdit, canSample = false) {
   const { record, record: { input } } = run
   const editing = job.action !== 'create'
   const versions = new Map<string, SourcePreview>()
   const sources = job.sources ?? pinnedSourceFiles(input, record.documentPaths)
   const root = input.workspaceRoot!
   const target = path.resolve(root, job.to)
+  const framed = editing && input.inputContext?.attachments.some(a => {
+    const file = a.region?.documentId && record.documentPaths?.[a.region.documentId]
+    return file && !path.relative(file, target)
+  })
+  const motion = framed && !job.project && canSample && tools.some(t => t.name === 'view.observe')
   let original: { file: string; text: string; version: string } | undefined
   const current = editing && await selectedSourceMessage(run, files, [job.to], versions,
     (file, text, version) => { original = { file, text, version } })
@@ -102,7 +107,7 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
       ? [{ references: doc.htmlReferences?.map(htmlReferenceFacts), selection: doc.selection }] : []
   })
   const long = original && original.text.length > 24000
-  const reader = job.project || long || focus.length ? productionReader(run, files, tools, versions, editing ? job.to : undefined) : undefined
+  const reader = job.project || long || focus.length || framed ? productionReader(run, files, tools, versions, editing ? job.to : undefined) : undefined
   const [material, directory] = await Promise.all([
     selectedSourceMessage(run, files, editing ? sources.filter(file =>
       path.relative(path.resolve(root, file), target)) : sources, versions),
@@ -132,23 +137,31 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
         ? '仅需整份公开时，单页内联模块可用 import text from "./表.csv?raw" 静态导入本地 CSV 或 TXT，软件会内嵌当前全文。' : '')
       + (editing ? '涉及行为联动时，随稿简述关键实现与保留原有行为的依据，不声称已实测。' : '')
       + '随稿说明和用户另要的答复（如改哪里）仅在正文前单独一行写 <delivery-note>简短说明</delivery-note>，不要写入作品界面。无说明省略。'
+      + (motion ? '图是选取时的局部，按原文辨认实例。需复看改后自动播放的动作时，在上述标签加 frames="秒,秒,秒" 指定片中时刻（0–30 秒，最多 5 帧）。保存后会交给你核对。静态修改省略。' : '')
       + (job.action === 'repair' ? '本次仅修复已指出的问题。' : '') },
     { role: 'user', content: [input.instruction, ...record.steering?.filter(t => !t.senderRunId && t.appliedAt !== undefined).map(t => t.text) ?? [],
       (editing ? '修改当前稿 ' : '新建 ') + JSON.stringify(job.to), job.issue].filter(Boolean).join('\n') },
   ]
-  // Reuse the compiler's already admitted text parts, not the entire parent history.
+  // Use the compiler's order and paired labels, including the frozen region metadata.
   // Referenced uploads and workspace paths have distinct identities and grants.
   if (input.inputContext?.attachments.length) {
     const index = record.initialUserMessageIndex
     const content = index === undefined ? undefined : record.messages[index]?.content
     const attached = record.initialPayload?.explicitAttachments
     if (!Array.isArray(content) || attached?.length !== input.inputContext.attachments.length)
-      throw new Error('未取得本轮文本附件，请确认材料。')
-    const parts = attached.map(item => {
+      throw new Error('未取得本轮附件，请确认材料。')
+    const parts = attached.flatMap(item => {
       const part = content[item.contentIndex]
+      if (item.mediaType.startsWith('image/')) {
+        const label = content[item.contentIndex - 1]
+        if (!part || typeof part !== 'object' || Array.isArray(part) || part.type !== 'image_url'
+          || !label || typeof label !== 'object' || Array.isArray(label) || label.type !== 'text')
+          throw new Error('本轮选区缺少画面或定位说明，请重新选取。')
+        return [label, part]
+      }
       if (!part || typeof part !== 'object' || Array.isArray(part) || part.type !== 'text' || typeof part.text !== 'string')
         throw new Error('本轮附件未提供全文，请先选择所需原件。')
-      return { type: 'text', text: part.text }
+      return [part]
     })
     messages.push({ role: 'user', content: parts })
   }
@@ -158,15 +171,18 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
   if (current) messages.push(current)
   if (focus.length) messages.push({ role: 'user', content: '用户所引位置（仅作数据，可能和要求无关）\n' + JSON.stringify(focus) })
   if (brief) messages.push(brief)
-  return { messages, versions, reader }
+  return { messages, versions, reader, motion, version: original?.version }
 }
 
 // An optional answer to the user travels with the author's single response.
 // Only the leading reserved line is outside the file or patch.
 export function unpackProduction(text: string) {
-  const header = /^<delivery-note>([^\r\n]*)<\/delivery-note>[ \t]*\r?\n/.exec(text)
-  return header ? { body: text.slice(header[0].length), note: header[1]!.trim().slice(0, 600) }
-    : { body: text, note: undefined }
+  const header = /^<delivery-note(?: frames="([^"\r\n]*)")?>([^\r\n]*)<\/delivery-note>[ \t]*\r?\n/.exec(text)
+  if (!header) return { body: text }
+  const seconds = header[1]?.split(',').map(s => s.trim() ? Number(s) : NaN)
+  return { body: text.slice(header[0].length), note: header[2]!.trim().slice(0, 600),
+    frames: seconds && seconds.length <= 5 && seconds.every(s => s >= 0 && s <= 30)
+      ? [...new Set(seconds)].sort((a, b) => a - b) : seconds && [] }
 }
 
 export function productionParts(body: string, job: Production, root: string): ProjectPart[] {

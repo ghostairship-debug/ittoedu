@@ -220,6 +220,8 @@ export class ExecutionDesktopService {
       provider, observation: { readResource: input => options.documents.tools.readObservationResource(input.runId, input.resourceId) },
     })
     this.engine = new ExecutionEngine({ registry: options.documents.registry, gateway: options.documents.tools, runs: this.runs, events: this.events,
+      samplePageFrames: async (snapshot, seconds, signal) =>
+        (await import('../video/exportVideo.js')).samplePageFrames(options.documents, snapshot, seconds, signal),
       subscribePreview: options.subscribePreview,
       workflowLibrary: this.workflowLibrary,
       prepareWorkflowMaterials: context => prepareWorkflowMaterials(options.documents.agentFiles, context),

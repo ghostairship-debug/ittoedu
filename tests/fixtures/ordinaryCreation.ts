@@ -16,7 +16,7 @@ import { DocumentDeliveryService } from '../../src/main/workbench/delivery/Docum
 import { buildHtmlDocumentDelivery } from '../../src/main/workbench/delivery/htmlDocumentDelivery'
 import { resolveExportDestination, resolveSaveDestination, workbenchExportWriter } from '../../src/main/workbench/workbenchDeliveryAdapters'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ExecutionEngine, type ExecutionEngineOptions } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { readMaterialResource, readRunMaterial } from '../../src/main/workbench/execution/MaterialReadTools'
@@ -57,6 +57,7 @@ export async function creationWorkspace(
   creationCoordination?: boolean,
   htmlActions?: HostToolServices['htmlActions'],
   delivery = false,
+  samplePageFrames?: ExecutionEngineOptions['samplePageFrames'],
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'general-creation-'))
   const workspaceRoot = join(dir, 'workspace')
@@ -144,14 +145,16 @@ export async function creationWorkspace(
   const runs = new ExecutionRunStore(join(dir, 'runs'))
   const events = new ExecutionEventStore({ directory: join(dir, 'events') })
   engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files, runs, materials, creationCoordination,
-    events,
+    events, samplePageFrames,
     workflowLibrary: { hasEnabled: async () => false, enabled: async () => [] },
     initialCompiler: new PayloadCompiler({ attachments: materials, serializePayload: serializeModelPayload }) })
   let runId: string
   async function send(instruction: string, pinned?: string[], documents: ExecutionStart['documents'] = [],
     attachments: InputAttachmentReference[] = [], context: InputContext['context'] = []) {
     for (const a of attachments) attachmentIds.add(a.attachmentId)
-    const start = await engine.start({ conversationId: 'chat', taskId: 'create', instruction, selection,
+    const model = structuredClone(selection)
+    if (attachments.some(a => a.region)) model.connection.capabilities.vision = 'supported'
+    const start = await engine.start({ conversationId: 'chat', taskId: 'create', instruction, selection: model,
       workspaceId: 'local', workspaceRoot, permission: 'workspace', documents,
       ...(pinned && { fileContext: { openFiles: [], references: pinned.map(path => ({ path, scope: 'file' as const, pinned: true })) } }),
       selectionSource: { role: 'conversation', reason: 'fixture' },

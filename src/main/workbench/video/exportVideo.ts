@@ -4,6 +4,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { app, dialog, screen, type BrowserWindow, type WebContents } from 'electron'
 import { isGlxV2Model } from '../../../core/drivers/GlxV2Driver'
 import { UserFacingError } from '../../../shared/errors'
+import type { DocumentSnapshot } from '../../../shared/workbench/document'
+import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
 import type { VideoExportProgress, VideoExportRequest } from '../../../shared/workbench/videoExport'
 import { shouldShowApplicationWindows } from '../../windowVisibility'
 import type { DocumentHostService } from '../DocumentHostService'
@@ -26,7 +28,7 @@ const pageKeySource = `window.addEventListener('keydown', event => {
   }
 })`
 
-async function configure(win: BrowserWindow, input: VideoExportRequest, glx: boolean) {
+async function configure(win: BrowserWindow, input: Pick<VideoExportRequest, 'width' | 'height' | 'mode' | 'audio' | 'duration'>, glx: boolean) {
   const { width, height, mode, audio, duration } = input
   const { workAreaSize, scaleFactor } = screen.getPrimaryDisplay()
   // Capture the viewport at output pixel density. A 2x display otherwise
@@ -53,20 +55,21 @@ async function configure(win: BrowserWindow, input: VideoExportRequest, glx: boo
 
 // Advance the host first. A GLX page change can replace its child frames.
 // Newly mounted frames start at zero, not at the elapsed time of the movie.
-async function sample(contents: WebContents, seconds: number, warnings: Set<string>, glx: boolean) {
+async function sample(contents: WebContents, seconds: number, warnings: Set<string>, glx: boolean, paint = true) {
   const main = contents.mainFrame
   const advance = async (frame: Electron.WebFrameMain) => {
     try {
-      const result = await frame.executeJavaScript(videoClockFrame(seconds)) as { pendingMedia: number } | null
+      const result = await frame.executeJavaScript(videoClockFrame(seconds)) as { time: number; pendingMedia: number } | null
       if (!result) {
         if (frame === main) throw new Error('无法启动逐帧时间轴，请改用实时录制。')
         if (frame.url !== 'about:blank') warnings.add('部分嵌入页面未按时间轴播放，请检查动画或尝试实时录制。')
       } else if (result.pendingMedia) warnings.add('部分视频帧未能及时解码，请检查嵌入的视频。')
+      return result?.time
     } catch (error) {
       if (!frame.detached) throw error
     }
   }
-  await advance(main)
+  const time = await advance(main)
   const stepped = new Set([main])
   do {
     if (glx) await main.executeJavaScript(`(async () => {
@@ -80,7 +83,46 @@ async function sample(contents: WebContents, seconds: number, warnings: Set<stri
     children.forEach(frame => stepped.add(frame))
     await Promise.all(children.map(advance))
   } while (glx)
-  await main.executeJavaScript("window[Symbol.for('guoling.export.clock')].paint()")
+  if (paint) await main.executeJavaScript("window[Symbol.for('guoling.export.clock')].paint()")
+  return time
+}
+
+/** Inspect an ordered selection of instants from one isolated playback of the saved page. */
+export async function samplePageFrames(host: DocumentHostService, snapshot: DocumentSnapshot, seconds: number[], signal: AbortSignal) {
+  if (snapshot.dirty || snapshot.binding.kind !== 'file' || !isHtmlDocument(snapshot))
+    throw new Error('需要已保存的 HTML 原稿才能核对动画。')
+  return withVideoSource(host, snapshot, { signal }, async (win, load, issues) => {
+    const destroy = () => { if (!win.isDestroyed()) win.destroy() }
+    signal.addEventListener('abort', destroy, { once: true })
+    try {
+      const width = 1024, height = 576
+      const rect = await configure(win, { width, height, mode: 'frames', audio: false, duration: seconds.at(-1) ?? 0 }, false)
+      await load()
+      const warnings = new Set<string>()
+      const frames: { seconds: number; url: string }[] = []
+      // The first step sets the time origin. Run rAF and timers at 25 fps
+      // between captures, waiting for a composite only on the requested frames.
+      let tick = 0
+      for (const target of seconds) {
+        while (tick / 25 < target) {
+          signal.throwIfAborted()
+          await sample(win.webContents, tick++ / 25, warnings, false, false)
+        }
+        if (tick / 25 === target) tick++
+        signal.throwIfAborted()
+        const time = await sample(win.webContents, target, warnings, false)
+        if (time === undefined) throw new Error('当前动画页面已关闭，未取到画面。')
+        const captured = await win.webContents.capturePage(rect, { stayAwake: true })
+        if (captured.isEmpty()) throw new Error('无法取得当前动画画面。')
+        const size = captured.getSize()
+        const image = size.width === width && size.height === height ? captured : captured.resize({ width, height, quality: 'best' })
+        frames.push({ seconds: time, url: image.toDataURL() })
+      }
+      return { frames, warnings: [...new Set([...warnings, ...issues])] }
+    } finally {
+      signal.removeEventListener('abort', destroy)
+    }
+  })
 }
 
 type Report = (progress: number, message: string) => void

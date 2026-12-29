@@ -35,6 +35,7 @@ type Entry = Pick<Awaited<ReturnType<typeof prepareOrdinaryContext>>,
     workflowLibrary?: Pick<WorkflowLibraryStore, 'enabled' | 'hasEnabled'>
     creationCoordination?: boolean
     interactiveCreation?: boolean
+    samplePageFrames?: unknown
   }
   automatic: ModelChatMessage[]
   fileMessage?: ModelChatMessage
@@ -273,9 +274,13 @@ export async function prepareOrdinaryEntry(context: Entry) {
       ...canExplore ? [explorationTool] : [])
   }
   const target = context.revisionTarget
+  // A frame is a reference to this page, never a new write grant.
+  const regions = attachments.filter(a => a.region)
+  const illustrated = context.singlePage && target && regions.length > 0
+    && regions.every(a => a.region?.documentId === target.documentId && a.role === 'reference' && a.delivery === 'inline')
   const production = context.canPlan && !context.continuation && !board && !entry && !context.tableSource
     && !context.editingProgram && !pageAssetReceipts?.length && !input.skills?.length && !input.fileContext?.officeCard
-    && inlineSourceAttachments(attachments) && !input.materials && !context.scoped.length
+    && inlineSourceAttachments(illustrated ? attachments.filter(a => !a.region) : attachments) && !input.materials && !context.scoped.length
     && !input.documents.some(d => d.glxSelection || d.glxReferences?.length
       || (d.selection?.length || d.htmlReferences?.length) && (d.documentId !== target?.documentId || !d.writable.some(w => w.kind === 'document')))
     && (compactAuthor || context.singlePage || newWorkspace)
@@ -287,7 +292,9 @@ export async function prepareOrdinaryEntry(context: Entry) {
     if (run) tools.push(run)
     const extensions = namedExtensions(tools)
     extensions.description += '需要特定实操用 run，开放探索用 agent.explore。'
-    entryMenu = [productionTool, authorRead(tools), write && { ...write, description:
+    const produce = illustrated ? { ...productionTool, description: productionTool.description
+      + '选区图随原话直达作者。' + (services.samplePageFrames && has('view.observe') ? '代码动画局改可由作者按片中秒数复看改后动作。' : '') } : productionTool
+    entryMenu = [produce, authorRead(tools), write && { ...write, description:
       (target?.html ? '修改当前网页省略 to。' + pageEditLayout : '') + '局改 body 给 [{old,text}]，可多处。新文件给相对路径 to 和原文 body。交齐给 finish:true，另有说明随稿给 note，需继续操作则不结束。' },
       ...method ? [method] : [], extensions]
       .filter((t): t is ModelToolDefinition => !!t)
