@@ -63,14 +63,36 @@ function removePageWidgets(document: PDFDocument, page: PDFPage): void {
       if (!field) continue
       const parentPage = field.get(PDFName.of('P'))
       const isPageWidget = pageWidgets.has(entry.toString()) || (parentPage instanceof PDFRef && !!pageRef && parentPage.toString() === pageRef)
-      const kids = field.lookupMaybe(PDFName.of('Kids'), PDFArray)
+      const kidsObj = field.lookup(PDFName.of('Kids'))
+      const kids = kidsObj instanceof PDFArray ? kidsObj : undefined
       if (kids) {
-        const childOpt = field.lookupMaybe(PDFName.of('Opt'), PDFArray)
+        const ffObj = field.lookup(PDFName.of('Ff'))
+        const ff = ffObj instanceof PDFNumber ? ffObj.asNumber() : 0
+        // Synchronize /Opt with widget /Kids only for radio-button groups
+        // (never for choice dropdowns/listboxes or scalar /Opt values).
+        const isRadio = field.get(PDFName.of('FT'))?.toString() === '/Btn'
+          && (ff & 0x8000) !== 0 && (ff & 0x10000) === 0
+        const optObj = isRadio ? field.lookup(PDFName.of('Opt')) : undefined
+        const childOpt = optObj instanceof PDFArray ? optObj : undefined
         const removedKids = prune(kids, childOpt)
-        if (removedKids > 0 && kids.size() === 0) {
-          array.remove(i)
-          if (syncOpt) opt.remove(i)
-          removed++
+        if (removedKids > 0) {
+          if (kids.size() === 0) {
+            array.remove(i)
+            if (syncOpt) opt.remove(i)
+            removed++
+          } else if (isRadio && field.has(PDFName.of('V'))) {
+            const selected = field.get(PDFName.of('V'))?.toString()
+            if (selected && selected !== '/Off') {
+              let supported = false
+              for (let j = 0; j < kids.size(); j++) {
+                const kid = document.context.lookupMaybe(kids.get(j), PDFDict)
+                const ap = kid?.lookupMaybe(PDFName.of('AP'), PDFDict)
+                const normal = ap?.lookupMaybe(PDFName.of('N'), PDFDict)
+                if (normal?.has(PDFName.of(selected.slice(1)))) { supported = true; break }
+              }
+              if (!supported) field.delete(PDFName.of('V'))
+            }
+          }
         }
       } else if (isPageWidget) {
         array.remove(i)

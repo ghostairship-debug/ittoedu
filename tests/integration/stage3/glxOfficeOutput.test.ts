@@ -138,6 +138,27 @@ it('pads trailing hidden-origin vertical merges so later continuations stay in t
   } finally { await browser.close() }
 }, 15000)
 
+it('emits a placeholder for a rightmost hidden-origin vertical merge', async () => {
+  const { project } = glxObservationFixture('最右列隐藏跨行')
+  const plan = glxPrintPlan(project, { type: 'print', output: 'docx', paper: 'A4', landscape: false, fit: 'contain' })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true })
+    await page.setContent(`<article><table><tbody>
+      <tr><td>A</td><td>B</td></tr>
+      <tr hidden><td>X</td><td rowspan="2">H</td></tr>
+      <tr><td>D</td></tr>
+    </tbody></table></article>`)
+    const result = await glxOfficeOutput(plan, 'docx', {
+      read: script => page.evaluate(script), capture: async () => { throw new Error('Unexpected slide capture') },
+    })
+    const xml = new OfficePackage(result.bytes).xml('word/document.xml')
+    const rows = descendants(xml, NS.word, 'tr').map(r => descendants(r, NS.word, 'tc'))
+    expect(rows[0]!.map(c => textOf(c, NS.word))).toEqual(['A', 'B'])
+    expect(rows[1]!.map(c => textOf(c, NS.word))).toEqual(['D', ''])
+  } finally { await browser.close() }
+}, 15000)
+
 it('exports the chosen live view as editable slides and reflows the full article into a Word handout', async () => {
   const image = await sharp({ create: { width: 24, height: 24, channels: 3, background: '#00ff00' } }).png().toBuffer()
   const { project } = glxObservationFixture('读者稿', ['first', 'second'], ({ deck, files, canvas }) => {

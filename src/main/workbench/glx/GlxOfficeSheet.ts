@@ -139,7 +139,7 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
         // A short row can end before a later vertical merge. Word needs the
         // empty slots preceding that continuation to keep it in its column.
         const last = occupiedUntil.findLastIndex(end => end > index)
-        for (; column < last; column++) {
+        for (; column <= last; column++) {
           if (occupiedUntil[column] <= index) cells.push({ column, columnSpan: 1, rowSpan: 1, text: '', shown: false })
           else if ((visibleOccupiedUntil[column] ?? 0) <= index) {
             const occupiedEnd = occupiedUntil[column]

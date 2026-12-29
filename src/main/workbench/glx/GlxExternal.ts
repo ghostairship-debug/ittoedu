@@ -164,10 +164,14 @@ function matchesUpstream(upstream: NonNullable<ExternalState['upstream']>, saved
     : saved.documentId === upstream.documentId && saved.epoch === upstream.epoch
 }
 
-export async function followSource(owner: DocumentSession, state: ExternalState, saved?: DocumentSnapshot, deferredSeq?: number) {
+let externalSaveSeq = 0
+
+export async function followSource(owner: DocumentSession, state: ExternalState, saved?: DocumentSnapshot, deferredSeq?: number, incomingSeq?: number) {
   const { info, upstream } = state
   if (!info.linked || info.paused || !info.sourcePath || externalSessions(owner).get(info.sessionId) !== state) return
-  const seq = deferredSeq ?? (state.followSeq = (state.followSeq ?? 0) + 1)
+  const seq = deferredSeq ?? incomingSeq ?? ++externalSaveSeq
+  if (deferredSeq === undefined && seq < (state.followSeq ?? 0)) return
+  if (deferredSeq === undefined) state.followSeq = seq
   const prior = state.following
   const operation = (async () => {
     try {
@@ -216,6 +220,7 @@ export async function followSource(owner: DocumentSession, state: ExternalState,
 
 /** A downstream refresh must not change the result of a completed save. */
 export async function afterExternalSave(host: DocumentHostService, snapshot: DocumentSnapshot) {
+  const saveSeq = ++externalSaveSeq
   try {
     let saved: DocumentSnapshot | undefined
     for (const identity of host.registry.listIdentities()) {
@@ -234,9 +239,9 @@ export async function afterExternalSave(host: DocumentHostService, snapshot: Doc
             if (!model) continue
             saved = { ...snapshot, model }
           }
-          await followSource(owner, state, saved)
+          await followSource(owner, state, saved, undefined, saveSeq)
         } else if (!state.upstream && snapshot.binding.kind === 'file' && externalFilename(state.info.origin) === externalFilename(snapshot.binding.path))
-          await followSource(owner, state)
+          await followSource(owner, state, undefined, undefined, saveSeq)
       }
     }
   } catch { /* The source save is already durable. The target may have been closed. */ }

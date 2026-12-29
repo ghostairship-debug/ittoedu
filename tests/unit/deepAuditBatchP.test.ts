@@ -25,6 +25,70 @@ describe('deepAuditBatchP', () => {
     expect(reopened.getForm().getRadioGroup('delivery').getSelected()).toBe('mail')
   })
 
+  it('clears radio /V when the selected option widget is deleted and keeps dropdown /Opt intact', async () => {
+    const doc = await PDFDocument.create()
+    const p1 = doc.addPage([300, 200])
+    const p2 = doc.addPage([300, 200])
+    const radio = doc.getForm().createRadioGroup('choice')
+    radio.addOptionToPage('pickup', p1, { x: 10, y: 10, width: 20, height: 20 })
+    radio.addOptionToPage('mail', p2, { x: 10, y: 10, width: 20, height: 20 })
+    radio.select('pickup')
+    const dd = doc.getForm().createDropdown('region')
+    dd.setOptions(['north', 'south'])
+    dd.addToPage(p1, { x: 40, y: 10, width: 80, height: 20 })
+    dd.addToPage(p2, { x: 40, y: 10, width: 80, height: 20 })
+    // Scalar /Opt on an unrelated radio field must not throw when deleting a page.
+    const scalarRadio = doc.getForm().createRadioGroup('scalar')
+    scalarRadio.addOptionToPage('only', p2, { x: 130, y: 10, width: 20, height: 20 })
+    scalarRadio.acroField.dict.set(PDFName.of('Opt'), PDFString.of('only'))
+    const input = await doc.save({ updateFieldAppearances: false })
+    const edited = await editPdfFile(input, [{ type: 'pdf.delete-page', page: 0 }])
+    const reopened = await PDFDocument.load(edited.bytes)
+    expect(reopened.getForm().getRadioGroup('choice').getSelected()).toBeUndefined()
+    expect(reopened.getForm().getDropdown('region').getOptions()).toEqual(['north', 'south'])
+  })
+
+  it('serializes concurrent identical extractions so cancelling both leaves no orphaned batch', async () => {
+    const dir = await fs.mkdtemp(path.join(tmpdir(), 'batch-q-conc-'))
+    try {
+      const c1 = new AbortController(), c2 = new AbortController()
+      let calls = 0
+      const service = new AttachmentService({
+        directory: dir,
+        extractor: {
+          extract: async input => {
+            calls++
+            if (calls === 1) c1.abort()
+            if (calls === 2) c2.abort()
+            const from = input.fromPage ?? 1
+            const to = Math.min(33, from + (input.maxPages ?? 20) - 1)
+            return {
+              material: {
+                version: 1, extractorVersion: 'fixture', format: 'pdf',
+                fragments: [{ id: `t-${from}`, kind: 'text', text: `b-${calls}`, locator: { part: 'page', page: from } }],
+                assets: [], gaps: [],
+              },
+              pageImages: [],
+              totalPages: 33,
+              selectedPages: { from, to },
+            }
+          },
+        },
+      })
+      const original = await service.receiveBytes({ name: 'conc.pdf', bytes: Buffer.from('%PDF-1.4\nfixture'), source: { kind: 'paste' } })
+      await Promise.allSettled([
+        service.extract(original.id, { signal: c1.signal }),
+        service.extract(original.id, { signal: c2.signal }),
+      ])
+      await service.prepareConversationRelease({ version: 1, workspaceId: 'w1', conversationId: 'c1', attachmentIds: [original.id] })
+      await service.collectConversationReleases([])
+      expect((await fs.readdir(path.join(dir, 'snapshots'))).filter(n => n.endsWith('.json'))).toEqual([])
+      expect(await fs.readdir(path.join(dir, 'blobs'))).toEqual([])
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 })
+    }
+  })
+
   it('preserves a populated text field with pre-existing empty /Kids when deleting an unrelated page', async () => {
     const doc = await PDFDocument.create()
     doc.addPage([200, 100])

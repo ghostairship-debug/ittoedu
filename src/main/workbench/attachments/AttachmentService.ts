@@ -76,6 +76,7 @@ function imageType(bytes: Buffer): string | undefined {
 /** Managed immutable snapshots. Removing a draft reference must not delete this store. */
 export class AttachmentService implements AttachmentReader {
   private readonly directory: string
+  private readonly extractionQueues = new Map<string, Promise<unknown>>()
   private readonly queueKey: string
   constructor(private readonly options: AttachmentServiceOptions) {
     this.directory = path.resolve(options.directory)
@@ -423,6 +424,27 @@ export class AttachmentService implements AttachmentReader {
     const key = hash(Buffer.from(JSON.stringify(bounded
       ? ['batches-v2', original.id, original.digest, requested ?? null, images, options.maxPages ?? null, options.fromPage ?? 1]
       : ['batches-v1', original.id, original.digest, requested ?? null, images])))
+    // Serialize identical extractions per key so concurrent cancellations cannot
+    // overwrite each other's persisted batch list.
+    const previous = this.extractionQueues.get(key)
+    const run = (async () => {
+      await previous?.catch(() => undefined)
+      abort(options.signal)
+      return this.extractWithKey(attachmentId, original, format, key, requested, options)
+    })()
+    this.extractionQueues.set(key, run)
+    try { return await run }
+    finally { if (this.extractionQueues.get(key) === run) this.extractionQueues.delete(key) }
+  }
+
+  private async extractWithKey(
+    attachmentId: string,
+    original: AttachmentSnapshot,
+    format: string | undefined,
+    key: string,
+    requested: AttachmentPageRange | undefined,
+    options: { pages?: AttachmentPageRange; images?: 'auto' | 'all'; maxPages?: number; fromPage?: number; signal?: AbortSignal; onProgress?(loaded: number, total: number): void },
+  ): Promise<AttachmentSnapshot> {
     const filename = path.join(this.directory, 'extraction-progress', `${key}.json`)
     type Progress = { source: string; digest: string; batches: string[]; result?: string }
     let progress: Progress = { source: original.id, digest: original.digest, batches: [] }
