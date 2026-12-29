@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { spawn } from 'node:child_process'
 import { realpath, stat } from 'node:fs/promises'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { app, dialog, ipcMain, type BrowserWindow, type MessageBoxOptions } from 'electron'
@@ -99,8 +100,24 @@ export function attachExternalMcpWindow(getWindow: () => BrowserWindow | null): 
 export async function operateExternalMcp(raw: unknown): Promise<unknown> {
   try {
     const input = externalRequestSchema.parse(raw), service = await externalMcpService()
+    const phlow = process.env.GUOLING_PHLOW_ENGINE
     switch (input.type) {
-      case 'status': return await service.status()
+      case 'status': return { ...await service.status(), phlowAvailable: !!phlow && path.isAbsolute(phlow) }
+      case 'open-phlow': {
+        const status = await service.status()
+        if (!phlow || !path.isAbsolute(phlow) || !(await stat(phlow)).isFile()) throw new Error('请将 GUOLING_PHLOW_ENGINE 指向本机的 phlow.mjs。')
+        if (status.state !== 'running') throw new Error('请先启用本机外部连接服务。')
+        // Only the desktop launch environment selects code. Neither the renderer
+        // nor a document supplies a path, a command line or an MCP address.
+        return await new Promise<void>((resolve, reject) => {
+          const child = spawn('node', [phlow, 'desk', '--guoling', status.endpoint], {
+            cwd: path.dirname(phlow), windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+          })
+          child.once('error', reject)
+          child.once('exit', () => reject(new Error('Phlow 未能启动。请检查 Node、Chrome 及引擎依赖。')))
+          child.once('message', () => { child.disconnect(); child.unref(); resolve() })
+        })
+      }
       case 'configure': return await service.configure(input.patch)
       case 'configure-session': return await service.configureSession(input.sessionId, input.permission)
       case 'stop-session': return await service.stopSession(input.sessionId)
