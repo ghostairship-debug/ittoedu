@@ -232,7 +232,8 @@ it('HTML 多选整组移动与缩放保留相对位置，批量改字色和字�
 
 it('HTML 连续文字跨样式和换行只显示一个选框，双击一次可跨段编辑，按整句撤销并保存', async () => {
   const source = `<style>p{width:420px;font:24px/36px Arial}span{color:purple}</style>
-    <body><template id="intro"><p>The boy <span>who is holding <br>a basketball</span> is Leo.</p></template>
+    <body><template id="intro"><div><button aria-label="朗读" data-text="The boy who is holding a basketball is Leo."></button></div>
+    <p>The boy <span>who is holding <br>a basketball</span> is Leo.</p></template>
     <main></main><script>document.querySelector('main').replaceChildren(document.querySelector('#intro').content.cloneNode(true))</script>`
   await withInspector(source, async ({ page, host, initial, filename }) => {
     const frame = page.frameLocator('iframe[title="HTML 预览"]'), paragraph = frame.locator('p')
@@ -259,14 +260,19 @@ it('HTML 连续文字跨样式和换行只显示一个选框，双击一次可�
     await page.keyboard.insertText('!')
     await page.keyboard.press('Control+Enter')
     await expect.poll(() => paragraph.innerText()).toBe('That boy who is holding\na football is Leo!')
+    const speech = () => frame.locator('main button').getAttribute('data-text')
+    expect(await speech()).toBe('That boy who is holding a football is Leo!')
     await page.keyboard.press('Control+z')
     await expect.poll(() => paragraph.innerText()).toBe('The boy who is holding\na basketball is Leo.')
+    expect(await speech()).toBe('The boy who is holding a basketball is Leo.')
     await page.keyboard.press('Control+y')
     await expect.poll(() => paragraph.innerText()).toBe('That boy who is holding\na football is Leo!')
+    expect(await speech()).toBe('That boy who is holding a football is Leo!')
     await host.internalAPI.save(initial.documentId)
     const reopened = await page.context().browser()!.newPage({ offline: true })
     await reopened.setContent(await fs.readFile(filename, 'utf8'))
     expect(await reopened.locator('p').innerText()).toBe('That boy who is holding\na football is Leo!')
+    expect(await reopened.locator('main button').getAttribute('data-text')).toBe('That boy who is holding a football is Leo!')
     expect(await reopened.locator('span').evaluate(el => getComputedStyle(el).color)).toBe('rgb(128, 0, 128)')
   })
 }, 25000)

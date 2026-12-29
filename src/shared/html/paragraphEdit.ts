@@ -3,6 +3,7 @@ import { createHtmlSourceLocator, escapeHtmlText } from './htmlSourceLocator'
 import { liveField } from './liveEdit'
 import type { HtmlParagraph, HtmlPreviewTargetReport } from './preview/contracts'
 import { splice, type Patch } from './programRouteSource'
+import { speechSourcePatches } from './speechSource'
 
 type RunChange = { run: HtmlPreviewTargetReport; value: string }
 
@@ -68,7 +69,7 @@ export function editParagraphSource(source: string, changes: RunChange[]): strin
       text = text.replaceAll('\n', '\r\n')
     patches.push({ ...target.locator.valueSpan, text })
   }
-  const patched = splice(source, patches)
+  const patched = splice(source, [...patches, ...speechSourcePatches(source, patches)])
   if (patched === undefined) throw new Error(unavailable)
   let result = patched
   // Each live writer captures its input source. Resolve the next one again

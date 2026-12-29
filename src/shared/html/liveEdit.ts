@@ -77,7 +77,11 @@ export function readHtmlTextRegion(source: string) {
 
 export function writeHtmlTextOverrides(source: string, rows: readonly HtmlTextOverride[]) {
   const records = rows.map(({ selector, index, before, after, guard, detached }) => ({ selector, index, before, after, guard, detached }))
-  const block = records.length ? textStart + JSON.stringify(records).replace(/</g, '\\u003c') + textEnd + reader(records.some(r => r.guard && 'react' in r.guard)) : ''
+  // Plain pages keep their small text-only reader. Include the speech
+  // projection for markup, generated controls and dataset-based players.
+  const speech = /\bdata-(?:say|speak|speech|tts|pronounce|read-aloud|text)\b|\bdataset\b|\bSpeechSynthesisUtterance\b/i.test(source)
+  const block = records.length ? textStart + JSON.stringify(records).replace(/</g, '\\u003c') + textEnd +
+    reader(records.some(r => r.guard && 'react' in r.guard), speech) : ''
   return update(source, overrideRegion(source), block)
 }
 

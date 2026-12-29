@@ -217,7 +217,7 @@ export function installGlxFrameControl(previewReveals: boolean, createProjection
         if (projection.legacyReader() || !absent && (!node || node.nodeValue !== patch.before)) throw Error()
         writes.push(() => {
           projection.remember(patch, patch.before, patch.after)
-          if (node) node.nodeValue = patch.after
+          if (node) projection.replaceText(node as Text, patch.after)
           observeProjection()
         })
         checks.push(() => absent || projection.find(patch)?.nodeValue === patch.after)
@@ -338,7 +338,7 @@ export function installGlxFrameControl(previewReveals: boolean, createProjection
           const resume = layout?.pauseForInput()
           try {
             if (capture) capture.edit(node, patch.after)
-            else node.data = patch.after
+            else projection.replaceText(node, patch.after)
           } finally { resume?.() }
         })
         checks.push(() => node.parentNode === el)

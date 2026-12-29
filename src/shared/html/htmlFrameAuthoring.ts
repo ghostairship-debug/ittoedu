@@ -8,6 +8,7 @@ import { decodeHtmlEntities, indexHtmlElements, scanHtmlSource, type HtmlSourceT
 import { escapeHtmlAttribute } from './htmlSourceEscaping'
 import { mapSrcsetUrls } from './responsiveImage'
 import { liveTarget, liveReactRecord } from './liveTarget'
+import { syncReadAloud } from './syncReadAloud'
 import { scopeLiveStyles, type FrameStyleChange } from './liveStyleScope'
 import type { GeneratedFormat } from './generatedTextFormat'
 
@@ -19,7 +20,11 @@ type Projection = HtmlProjectionAddress & { before: string; after: string }
 // The running program may still hold its original literals until a reload.
 // Replay only a submitted edit, at one unambiguous address and original value.
 // The same rules apply when a section or its entire child document is rebuilt.
-export function createHtmlProjection(doc: Document, readRecord = liveReactRecord) {
+export function createHtmlProjection(doc: Document, readRecord = liveReactRecord, syncSpeech = syncReadAloud) {
+  const replaceText = (node: Text, value: string) => {
+    syncSpeech(node, value)
+    node.data = value
+  }
   const changes = new Map<string, Projection>()
   const formats = new Map<string, GeneratedFormat>()
   const rememberFormat = (format: GeneratedFormat) => {
@@ -136,7 +141,7 @@ export function createHtmlProjection(doc: Document, readRecord = liveReactRecord
     if (!node) return
     const owner = changes.get(keyOf(change, change.before)) ?? displayed(change, change.after)
     if (owner) mounted.set(owner, node)
-    if (node.nodeType === 3 && node.nodeValue === change.before) node.nodeValue = change.after
+    if (node.nodeType === 3 && node.nodeValue === change.before) replaceText(node as Text, change.after)
     if ('getAttribute' in node && node.getAttribute('src') === change.before) node.setAttribute('src', change.after)
   }
   function attributes() {
@@ -161,7 +166,7 @@ export function createHtmlProjection(doc: Document, readRecord = liveReactRecord
     if (rebound) for (const item of changes.values()) {
       const node = mounted.get(item)
       if (!node || node === find(item)) continue
-      if (node.nodeType === 3 && node.nodeValue === item.after) node.nodeValue = item.before
+      if (node.nodeType === 3 && node.nodeValue === item.after) replaceText(node as Text, item.before)
       if ('getAttribute' in node && node.getAttribute('src') === item.after) node.setAttribute('src', item.before)
       mounted.delete(item)
     }
@@ -176,7 +181,7 @@ export function createHtmlProjection(doc: Document, readRecord = liveReactRecord
     }
   }
   const active = () => changes.size > 0 || formats.size > 0
-  return { changes, find, remember, apply, remount, attributes, legacyReader, restoring, active, applyFormat, formats, rememberFormat }
+  return { changes, find, remember, apply, replaceText, remount, attributes, legacyReader, restoring, active, applyFormat, formats, rememberFormat }
 }
 
 export type HtmlFrameSources = Record<string, { html: string; base: string; resources?: Record<string, string> }>
@@ -227,14 +232,15 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
   frameFactory: typeof createAuthoringFrameGeometry = createAuthoringFrameGeometry,
   caretFactory: typeof authoringCaretOffset = authoringCaretOffset,
   identify: typeof liveTarget = liveTarget, createProjection: typeof createHtmlProjection = createHtmlProjection,
-  readRecord: typeof liveReactRecord = liveReactRecord, scopeStyles: typeof scopeLiveStyles = scopeLiveStyles): HtmlFrameAuthoringBridge {
+  readRecord: typeof liveReactRecord = liveReactRecord, scopeStyles: typeof scopeLiveStyles = scopeLiveStyles,
+  syncSpeech: typeof syncReadAloud = syncReadAloud): HtmlFrameAuthoringBridge {
   const win = targetDocument.defaultView as Window & typeof globalThis & { __cwHtmlFrameAuthoring?: HtmlFrameAuthoringBridge }
   const previous = win.__cwHtmlFrameAuthoring
   if (previous && !replaceExisting) return previous
   const initialControl = previous?.controlState?.()
   previous?.dispose()
   const doc = targetDocument, protocol = 'cw-html-frame-authoring', roots = new WeakMap<Element, ShadowRoot>()
-  const projection = createProjection(doc, readRecord)
+  const projection = createProjection(doc, readRecord, syncSpeech)
   const listeners = new Set<(event: HtmlFrameTargetEvent) => void>()
   const frameGeometry = frameFactory()
   const children = new Map<HTMLIFrameElement, { route: string; source: string; sources: string[]; ready: boolean; aliasesSent?: boolean; token?: string; deltaState?: boolean; pickAt?: boolean; recordsVersion?: number; sourcesVersion?: number }>()
@@ -570,7 +576,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
   }
   // Serialized callbacks lose the launcher's keepNames closure, including
   // when a nested document is created later from a Blob.
-  const sourceScript = () => `(()=>{const __name=fn=>fn;(${installHtmlFrameAuthoring.toString()})((${factory.toString()}),undefined,(${inputFactory.toString()}),true,(${captureFactory.toString()}),(${frameFactory.toString()}),(${caretFactory.toString()}),(${identify.toString()}),(${createProjection.toString()}),(${readRecord.toString()}),(${scopeStyles.toString()}));})();`
+  const sourceScript = () => `(()=>{const __name=fn=>fn;(${installHtmlFrameAuthoring.toString()})((${factory.toString()}),undefined,(${inputFactory.toString()}),true,(${captureFactory.toString()}),(${frameFactory.toString()}),(${caretFactory.toString()}),(${identify.toString()}),(${createProjection.toString()}),(${readRecord.toString()}),(${scopeStyles.toString()}),(${syncSpeech.toString()}));})();`
   // The portable bootstrap has no module loader; retain the shared srcset
   // candidate semantics here rather than splitting data URL commas.
   const mapSrcset = (srcset: string, resolve: (value: string) => string | undefined) => {
@@ -729,7 +735,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
   let forwarded: ReturnType<typeof createProjection> | undefined
   const sheets = new Map<string, FrameStyleChange>()
   const forward = (change?: Projection, format?: GeneratedFormat, handle?: string, style?: FrameStyleChange, previewKey?: string) => {
-    forwarded ??= createProjection(doc, readRecord)
+    forwarded ??= createProjection(doc, readRecord, syncSpeech)
     if (change) forwarded.remember(change, change.before, change.after, true)
     if (format) forwarded.rememberFormat(format)
     if (style) {
@@ -999,7 +1005,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
 }
 
 export function htmlFrameAuthoringBootstrapSource(): string {
-  return `(()=>{const __name=fn=>fn;(${installHtmlFrameAuthoring.toString()})(${domAuthoringFactorySource(false)},undefined,(${installAuthoringInputArbitration.toString()}),true,(${installHtmlBlobCapture.toString()}),(${createAuthoringFrameGeometry.toString()}),(${authoringCaretOffset.toString()}),(${liveTarget.toString()}),(${createHtmlProjection.toString()}),(${liveReactRecord.toString()}),(${scopeLiveStyles.toString()}));})();`.replace(/<\/script/gi, '<\\/script')
+  return `(()=>{const __name=fn=>fn;(${installHtmlFrameAuthoring.toString()})(${domAuthoringFactorySource(false)},undefined,(${installAuthoringInputArbitration.toString()}),true,(${installHtmlBlobCapture.toString()}),(${createAuthoringFrameGeometry.toString()}),(${authoringCaretOffset.toString()}),(${liveTarget.toString()}),(${createHtmlProjection.toString()}),(${liveReactRecord.toString()}),(${scopeLiveStyles.toString()}),(${syncReadAloud.toString()}));})();`.replace(/<\/script/gi, '<\\/script')
 }
 
 export function htmlFrameBase(tokens: readonly HtmlSourceToken[]) {

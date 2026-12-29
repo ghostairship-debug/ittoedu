@@ -6,6 +6,7 @@ import { componentPaintStack } from '../preview/paintHit'
 import { imageFrame } from '../preview/imageFrame'
 import { mapSrcsetUrls } from '../responsiveImage'
 import { createHtmlProjection } from '../htmlFrameAuthoring'
+import { syncReadAloud } from '../syncReadAloud'
 import { installGlxFrameControl } from './glxFrameControl'
 import { installGlxBehaviorPreview } from './glxBehaviorPreview'
 import { trialViewportScript } from './glxTrialViewport'
@@ -96,7 +97,7 @@ export function glxEditorBridgeScript(html = '', canvasRows = false, localScript
         locators?.pause(false);
       }
     });
-    const editable = (${installGlxFrameControl.toString()})(${html.includes('--glx-before-reveal')}, doc => (${createHtmlProjection.toString()})(doc, readRecord),
+    const editable = (${installGlxFrameControl.toString()})(${html.includes('--glx-before-reveal')}, doc => (${createHtmlProjection.toString()})(doc, readRecord, (${syncReadAloud.toString()})),
       sheet => (${scopeLiveStyles.toString()})(sheet, readRecord));
     ${trialViewportScript(html,localScript)}
     (${installGlxBehaviorPreview.toString()})(editable);

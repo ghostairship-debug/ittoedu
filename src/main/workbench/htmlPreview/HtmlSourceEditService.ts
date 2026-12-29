@@ -10,6 +10,7 @@ import type { HtmlPreviewEditContext, HtmlPreviewEditPort } from './HtmlPreviewS
 import { escapeHtmlText, createHtmlSourceLocator, locateHtmlSourceTarget } from './htmlSourceLocator'
 import { prepareHtmlImage } from './htmlImagePreparation'
 import { editParagraphSource, paragraphChanges } from '../../../shared/html/paragraphEdit'
+import { speechSourcePatches } from '../../../shared/html/speechSource'
 import { pictureSource, pictureTagEdits, preservedPictureFrame, writeLivePicture, writePictureLayers } from './htmlPictureSource'
 import { updateVideoReader, videoSource, videoTagEdits } from './htmlVideoSource'
 import type { HtmlSourceEditOutcome } from '../../../shared/html/sourceEditCommands'
@@ -617,7 +618,11 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         if (previousRaw.includes('\r\n') || (source.includes('\r\n') && !/(^|[^\r])\n/.test(source))) {
           replacement = replacement.replace(/\r?\n/g, '\r\n')
         }
-        if (locator.valueSpan) edits.push({ from: locator.valueSpan.start, to: locator.valueSpan.end, text: replacement })
+        if (locator.valueSpan) {
+          edits.push({ from: locator.valueSpan.start, to: locator.valueSpan.end, text: replacement })
+          for (const patch of speechSourcePatches(source, [{ ...locator.valueSpan, text: replacement }]))
+            edits.push({ from: patch.start, to: patch.end, text: patch.text })
+        }
       } else {
         patchValue = imageUrl!
         const scan = scanHtmlSource(source)
@@ -638,8 +643,12 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         const tag = sourceTokens().find(t => t.kind === 'start-tag' && t.span.start === start)
         const before = tag?.attributes?.find(a => a.name === 'style')?.decodedValue
         const after = inlineTextBreakStyle(before, wrap)
+        // A speaker can precede the field, follow it, or be on it. Only
+        // earlier splices shift the respective element boundary.
+        const mapped = (offset: number) => edits.reduce((next, e) =>
+          e.to <= offset ? next + e.text.length - (e.to - e.from) : next, offset)
         const edit = after !== undefined && after !== before && applyHtmlSourceEdit(updated, { type: 'attributes',
-          target: { kind: 'element', from: start, to: end + updated.length - source.length }, patch: { style: after } })
+          target: { kind: 'element', from: mapped(start), to: mapped(end) }, patch: { style: after } })
         if (edit && edit.ok && edit.changed) {
           const domPath = report.domPath
           lineBreaks = { forward: { domPath, attributes: before === undefined ? {} : { style: before }, style: after ?? null },

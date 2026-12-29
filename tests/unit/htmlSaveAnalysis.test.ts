@@ -24,7 +24,7 @@ it('reuses dependency facts across interleaved tabs, inert JSON, displayed recor
   const current = b.replace('Caption', 'Description')
   const report = vi.fn()
   await prepareDocumentSave(model(current), binding('other'), { onHtmlResourceSources: report })
-  expect(report).toHaveBeenCalledWith([{ url: 'https://example.org/picture.jpg', usage: 'image' }])
+  expect(report).toHaveBeenCalledWith([{ url: 'https://example.org/picture.jpg', usage: 'image' }], undefined)
   expect(run).toHaveBeenCalledTimes(2)
   const output = await captureDocumentHtml(model(edited), binding('first'))
   expect(output.html).toContain('Different length')
@@ -52,8 +52,9 @@ it('invalidates on real resource paths, computed property selectors and user-mod
   const b = '<img id="image"><script>const data=[{file:""}];document.getElementById("image").src=data["0"].file</script>'
   await save('lookup', b)
   expect((await save('lookup', b.replace('file:""', 'file:"photo.png"'))).sourcePublication?.references).toEqual(['photo.png'])
-  const c = writeHtmlTextOverrides('<h1>Original</h1>', [{ selector: 'h1', index: 0, before: 'Original', after: 'New' }])
-  await save('custom', c)
+  const c = writeHtmlTextOverrides('<h1>Original</h1><button data-say="Original">Play</button>',
+    [{ selector: 'h1', index: 0, before: 'Original', after: 'New' }])
+  expect((await save('custom', c)).sourcePublication?.references).toEqual([])
   const withFetch = c.replace('id="gl-live-reader">', 'id="gl-live-reader">fetch("records.json");')
   expect((await save('custom', withFetch)).sourcePublication?.references).toEqual(['records.json'])
 })
