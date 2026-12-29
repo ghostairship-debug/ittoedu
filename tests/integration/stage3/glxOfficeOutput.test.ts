@@ -116,6 +116,28 @@ it('preserves occupancy from a hidden row and honors explicit colgroup collapse'
   } finally { await browser.close() }
 }, 15000)
 
+it('pads trailing hidden-origin vertical merges so later continuations stay in their column', async () => {
+  const { project } = glxObservationFixture('尾部隐藏跨行占位')
+  const plan = glxPrintPlan(project, { type: 'print', output: 'docx', paper: 'A4', landscape: false, fit: 'contain' })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true })
+    await page.setContent(`<article><table><tbody>
+      <tr><td>A</td><td>B</td><td rowspan="3">C</td></tr>
+      <tr hidden><td>X</td><td rowspan="2">H</td></tr>
+      <tr><td>D</td></tr>
+    </tbody></table></article>`)
+    const result = await glxOfficeOutput(plan, 'docx', {
+      read: script => page.evaluate(script), capture: async () => { throw new Error('Unexpected slide capture') },
+    })
+    const xml = new OfficePackage(result.bytes).xml('word/document.xml')
+    const rows = descendants(xml, NS.word, 'tr').map(r => descendants(r, NS.word, 'tc'))
+    expect(rows[0]!.map(c => textOf(c, NS.word))).toEqual(['A', 'B', 'C'])
+    expect(rows[1]!.map(c => textOf(c, NS.word))).toEqual(['D', '', ''])
+    expect(descendants(rows[1]![2]!, NS.word, 'vMerge')[0]?.getAttribute('w:val')).toBe('continue')
+  } finally { await browser.close() }
+}, 15000)
+
 it('exports the chosen live view as editable slides and reflows the full article into a Word handout', async () => {
   const image = await sharp({ create: { width: 24, height: 24, channels: 3, background: '#00ff00' } }).png().toBuffer()
   const { project } = glxObservationFixture('读者稿', ['first', 'second'], ({ deck, files, canvas }) => {

@@ -141,6 +141,11 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
         const last = occupiedUntil.findLastIndex(end => end > index)
         for (; column < last; column++) {
           if (occupiedUntil[column] <= index) cells.push({ column, columnSpan: 1, rowSpan: 1, text: '', shown: false })
+          else if ((visibleOccupiedUntil[column] ?? 0) <= index) {
+            const occupiedEnd = occupiedUntil[column]
+            cells.push({ column, columnSpan: 1, rowSpan: visibleBefore[occupiedEnd] - visibleBefore[index], text: '', shown: false })
+            visibleOccupiedUntil[column] = occupiedEnd
+          }
         }
         rows.push(cells)
       }

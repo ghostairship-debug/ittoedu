@@ -19,7 +19,7 @@ import { parseOrdinaryProjectInput } from '../../../core/tools/ordinaryProject'
 import { proposedGlxSource } from '../glx/GlxSourceTools'
 import { ChangeReviewStore, readChangeReviewBinaryFile, type ChangeReviewCapture } from './ChangeReviewStore'
 
-const OFFICE_WRITES = new Set(['office.create', 'office.edit', 'office.save'])
+const OFFICE_WRITES = new Set(['office.create', 'office.edit', 'office.deepEdit', 'office.acceptCandidate', 'office.save'])
 const FILE_MUTATIONS = new Set(['file.create', 'file.write', 'file.patch', 'file.mkdir', 'file.copy', 'file.move', 'file.rename', 'file.trash', ...OFFICE_WRITES])
 const OUTSIDE_EFFECTS = new Set(['mcp.invoke', 'compute.run', 'job.cancel', 'job.start', 'media.start',
   'agent.delegate', 'image.generate', 'image.edit', 'build.import'])

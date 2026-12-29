@@ -19,7 +19,8 @@ export interface ExternalState {
   upstream?: { documentId: string; epoch: string; sourcePath: string; projectId: string; filename?: string }
   pending?: { incoming: Originals; plan?: ReturnType<typeof prepareExternalMerge> }
   pin?: ReturnType<typeof prepareExternalMerge> & { incoming: Originals; versionId?: string }
-  deferredFollow?: { saved?: DocumentSnapshot }
+  deferredFollow?: { saved?: DocumentSnapshot; seq: number }
+  followSeq?: number
   stop?: () => void
   following?: Promise<void>
 }

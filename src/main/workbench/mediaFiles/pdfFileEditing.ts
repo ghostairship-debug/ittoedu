@@ -1,4 +1,4 @@
-import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRef, degrees, type PDFPage } from 'pdf-lib'
+import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRef, degrees, type PDFPage } from 'pdf-lib'
 import type { MediaFileContent, MediaFileOperation, MediaPoint } from '../../../shared/workbench/mediaFiles'
 
 function rotation(page: PDFPage): number { return (page.getRotation().angle % 360 + 360) % 360 }
@@ -15,14 +15,24 @@ export function visiblePdfBox(page: PDFPage): { x: number; y: number; width: num
 }
 export function movePdfPageInPlace(document: PDFDocument, from: number, to: number, page: PDFPage = document.getPage(from)): void {
   if (from === to) return
-  // Materialize inherited page-tree attributes before reparenting so moving out
-  // of a nested /Pages node preserves Resources, boxes, and rotation.
-  for (const key of ['Resources', 'MediaBox', 'CropBox', 'Rotate'] as const) {
-    const name = PDFName.of(key)
-    if (!page.node.has(name)) {
-      const inherited = page.node.getInheritableAttribute(name)
-      if (inherited) page.node.set(name, inherited instanceof PDFRef ? inherited : inherited.clone(document.context))
-    }
+  // Materialize effective page-tree attributes (including default rotation 0
+  // and MediaBox fallback for CropBox) before reparenting so moving into a
+  // different /Pages node never changes rotation, crop, or inherited resources.
+  const resources = page.node.getInheritableAttribute(PDFName.of('Resources'))
+  if (!page.node.has(PDFName.of('Resources')) && resources) {
+    page.node.set(PDFName.of('Resources'), resources instanceof PDFRef ? resources : resources.clone(document.context))
+  }
+  const mediaBox = page.node.getInheritableAttribute(PDFName.of('MediaBox'))
+  if (!page.node.has(PDFName.of('MediaBox')) && mediaBox) {
+    page.node.set(PDFName.of('MediaBox'), mediaBox instanceof PDFRef ? mediaBox : mediaBox.clone(document.context))
+  }
+  if (!page.node.has(PDFName.of('CropBox'))) {
+    const cropBox = page.node.getInheritableAttribute(PDFName.of('CropBox')) ?? mediaBox
+    if (cropBox) page.node.set(PDFName.of('CropBox'), cropBox instanceof PDFRef ? cropBox : cropBox.clone(document.context))
+  }
+  if (!page.node.has(PDFName.of('Rotate'))) {
+    const rotate = page.node.getInheritableAttribute(PDFName.of('Rotate'))
+    page.node.set(PDFName.of('Rotate'), rotate ? (rotate instanceof PDFRef ? rotate : rotate.clone(document.context)) : PDFNumber.of(0))
   }
   document.removePage(from)
   document.insertPage(to, page)
@@ -43,7 +53,9 @@ function removePageWidgets(document: PDFDocument, page: PDFPage): void {
   const fields = acroForm?.lookupMaybe(PDFName.of('Fields'), PDFArray)
   if (!fields) return
   const pageRef = page.ref?.toString()
-  const prune = (array: PDFArray): void => {
+  const prune = (array: PDFArray, opt?: PDFArray): number => {
+    let removed = 0
+    const syncOpt = !!opt && opt.size() === array.size()
     for (let i = array.size() - 1; i >= 0; i--) {
       const entry = array.get(i)
       if (!(entry instanceof PDFRef)) continue
@@ -53,12 +65,20 @@ function removePageWidgets(document: PDFDocument, page: PDFPage): void {
       const isPageWidget = pageWidgets.has(entry.toString()) || (parentPage instanceof PDFRef && !!pageRef && parentPage.toString() === pageRef)
       const kids = field.lookupMaybe(PDFName.of('Kids'), PDFArray)
       if (kids) {
-        prune(kids)
-        if (kids.size() === 0) array.remove(i)
+        const childOpt = field.lookupMaybe(PDFName.of('Opt'), PDFArray)
+        const removedKids = prune(kids, childOpt)
+        if (removedKids > 0 && kids.size() === 0) {
+          array.remove(i)
+          if (syncOpt) opt.remove(i)
+          removed++
+        }
       } else if (isPageWidget) {
         array.remove(i)
+        if (syncOpt) opt.remove(i)
+        removed++
       }
     }
+    return removed
   }
   prune(fields)
 }

@@ -164,15 +164,21 @@ function matchesUpstream(upstream: NonNullable<ExternalState['upstream']>, saved
     : saved.documentId === upstream.documentId && saved.epoch === upstream.epoch
 }
 
-export async function followSource(owner: DocumentSession, state: ExternalState, saved?: DocumentSnapshot) {
+export async function followSource(owner: DocumentSession, state: ExternalState, saved?: DocumentSnapshot, deferredSeq?: number) {
   const { info, upstream } = state
   if (!info.linked || info.paused || !info.sourcePath || externalSessions(owner).get(info.sessionId) !== state) return
+  const seq = deferredSeq ?? (state.followSeq = (state.followSeq ?? 0) + 1)
   const prior = state.following
   const operation = (async () => {
     try {
       await prior
       if (!info.linked || info.paused || state.pending || externalSessions(owner).get(info.sessionId) !== state) return
-      if (state.pin) { state.deferredFollow = { saved }; return }
+      if (state.pin) {
+        if (!state.deferredFollow || seq >= state.deferredFollow.seq) state.deferredFollow = { saved, seq }
+        return
+      }
+      // Never apply a replayed older save after a newer follow has been queued.
+      if (deferredSeq !== undefined && (state.followSeq ?? 0) !== deferredSeq) return
       let value: Originals[string] | undefined
       if (upstream) {
         if (!saved || !matchesUpstream(upstream, saved)) return
@@ -187,7 +193,11 @@ export async function followSource(owner: DocumentSession, state: ExternalState,
       if (value === undefined) throw new Error('来源原件已移除，请重新选择。')
       const snapshot = await owner.drain()
       if (info.paused || state.pending || externalSessions(owner).get(info.sessionId) !== state) return
-      if (state.pin) { state.deferredFollow = { saved }; return }
+      if (state.pin) {
+        if (!state.deferredFollow || seq >= state.deferredFollow.seq) state.deferredFollow = { saved, seq }
+        return
+      }
+      if (deferredSeq !== undefined && (state.followSeq ?? 0) !== deferredSeq) return
       const previous = state.base
       const review = compareExternal(state, snapshot, { [info.sourcePath!]: value }, true)
       if (review.items.length && review.items.every(row => row.suggested !== 'defer'))
@@ -277,11 +287,16 @@ export async function operateGlxExternal(window: BrowserWindow, host: DocumentHo
   }
   if (state && command.action === 'unpin') {
     if (state.pin?.review.reviewId === command.reviewId) {
-      state.pin = undefined
-      const deferred = state.deferredFollow
-      state.deferredFollow = undefined
-      if (deferred && state.info.linked && !state.info.paused && !state.pending)
-        await followSource(owner, state, deferred.saved)
+      // Drain any queued follows while still pinned so only the latest deferred
+      // save is replayed once unpinned, never committing B -> A.
+      while (state.following) await state.following
+      if (state.pin?.review.reviewId === command.reviewId) {
+        state.pin = undefined
+        const deferred = state.deferredFollow
+        state.deferredFollow = undefined
+        if (deferred && state.info.linked && !state.info.paused && !state.pending && (state.followSeq ?? 0) === deferred.seq)
+          await followSource(owner, state, deferred.saved, deferred.seq)
+      }
     }
     return result()
   }

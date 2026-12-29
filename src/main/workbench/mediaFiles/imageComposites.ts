@@ -55,9 +55,31 @@ export async function mosaicPatch(working: Buffer, width: number, height: number
       <circle cx="${dot.x * width - left}" cy="${dot.y * height - top}" r="${radius}" fill="white"/>`
   }
   const mask = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">${shape}</svg>`)
-  const input = await sharp(mini).resize(w, h, { fit: 'fill', kernel: 'nearest' }).ensureAlpha()
-    .composite([{ input: mask, blend: 'dest-in' }]).png().toBuffer()
-  // Cut out the masked area before placing the mosaic so semi-transparent
-  // pixels replace the original alpha instead of compounding with source-over.
-  return [{ input: mask, left, top, blend: 'dest-out' as const }, { input, left, top, blend: 'over' as const }]
+  const [origRaw, mosaicRaw, maskRaw] = await Promise.all([
+    sharp(working).extract({ left, top, width: w, height: h }).ensureAlpha().raw().toBuffer(),
+    sharp(mini).resize(w, h, { fit: 'fill', kernel: 'nearest' }).ensureAlpha().raw().toBuffer(),
+    sharp(mask).ensureAlpha().raw().toBuffer(),
+  ])
+  // Perform one coverage-weighted straight-alpha replacement so opaque edges
+  // stay opaque (255) and semi-transparent fills preserve their alpha (~128).
+  const blended = Buffer.allocUnsafe(w * h * 4)
+  for (let i = 0; i < w * h * 4; i += 4) {
+    const cover = maskRaw[i + 3]! / 255
+    const oa = origRaw[i + 3]! / 255
+    const ma = mosaicRaw[i + 3]! / 255
+    const outA = ma * cover + oa * (1 - cover)
+    if (outA <= 0) {
+      blended[i] = 0; blended[i + 1] = 0; blended[i + 2] = 0; blended[i + 3] = 0
+    } else {
+      const mWeight = ma * cover
+      const oWeight = oa * (1 - cover)
+      blended[i] = Math.round((mosaicRaw[i]! * mWeight + origRaw[i]! * oWeight) / outA)
+      blended[i + 1] = Math.round((mosaicRaw[i + 1]! * mWeight + origRaw[i + 1]! * oWeight) / outA)
+      blended[i + 2] = Math.round((mosaicRaw[i + 2]! * mWeight + origRaw[i + 2]! * oWeight) / outA)
+      blended[i + 3] = Math.round(outA * 255)
+    }
+  }
+  const clearRect = await sharp({ create: { width: w, height: h, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 1 } } }).png().toBuffer()
+  const input = await sharp(blended, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer()
+  return [{ input: clearRect, left, top, blend: 'dest-out' as const }, { input, left, top, blend: 'over' as const }]
 }

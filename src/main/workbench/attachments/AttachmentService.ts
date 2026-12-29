@@ -144,8 +144,9 @@ export class AttachmentService implements AttachmentReader {
       const progressFiles = await fs.readdir(progressDirectory).catch(() => [] as string[])
       for (const name of progressFiles.filter(value => /^[a-f0-9]{64}\.json$/.test(value))) {
         const progress = await fs.readFile(path.join(progressDirectory, name), 'utf8')
-          .then(value => JSON.parse(value) as { result?: string; batches?: string[] }).catch(() => null)
-        if (progress?.result && candidates.has(progress.result) && Array.isArray(progress.batches)) {
+          .then(value => JSON.parse(value) as { source?: string; result?: string; batches?: string[] }).catch(() => null)
+        if (progress && Array.isArray(progress.batches)
+          && (progress.result ? candidates.has(progress.result) : !!progress.source && candidates.has(progress.source))) {
           for (const batchId of progress.batches) candidates.add(batchId)
         }
       }
