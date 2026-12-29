@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { parse } from '@babel/parser'
 import type { Statement } from '@babel/types'
-import type { AgentFileContext, AgentFileService } from '../../../core/tools/AgentFileTools'
+import { textPageEnd, type AgentFileContext, type AgentFileService } from '../../../core/tools/AgentFileTools'
 import { flattenHtmlSourceNodes, inspectHtmlSource, styleRules, type HtmlSourceStyleRule } from '../../../shared/html/htmlSourceStructure'
 import type { ModelJsonObject, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import { grepOverview } from '../../../core/tools/modelToolResult'
@@ -135,7 +135,8 @@ function styleSections(source: string, rules: HtmlSourceStyleRule[], from: numbe
 export function productionOutline(file: string, source: string): string {
   const items: string[] = [], styles: string[] = []
   function add(start: number, end: number, label: string) {
-    items.push('[' + start + ',' + end + '] ' + label.replace(/\s+/g, ' ').slice(0, 72))
+    const text = label.replace(/\s+/g, ' ')
+    items.push('[' + start + ',' + end + '] ' + text.slice(0, textPageEnd(text, 0, 72)))
   }
   function script(text: string, offset = 0) {
     function visit(stmt: Statement): void {
@@ -175,5 +176,6 @@ export function productionOutline(file: string, source: string): string {
   if (styles.length) items.push('样式分段（选择器节选，可并读相关范围）', ...styles)
   const outline = items.join('\n')
   return file + ' 仅结构索引，原文共 ' + source.length + ' UTF-16，按需 read 全文、查词或读范围（0 起，终点不含）。'
-    + (incomplete ? '部分结构未解析。' : '') + '\n' + outline.slice(0, 4000) + (outline.length > 4000 ? '\n索引已截断。' : '')
+    + (incomplete ? '部分结构未解析。' : '') + '\n' + outline.slice(0, textPageEnd(outline, 0, 4000))
+    + (outline.length > 4000 ? '\n索引已截断。' : '')
 }

@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { promises as fs } from 'node:fs'
 import { mkdtemp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
@@ -1076,6 +1077,26 @@ it('M27 file.write mode=replace without expectedVersion auto-reads current versi
   await expect(h.files.execute(h.context, 'file.write', { mode: 'replace', path: filename,
     expectedVersion: fakeVersion, content: '不应写入' }, 'fake-version')).rejects.toThrow('版本已改变')
   expect(await readFile(filename, 'utf8')).toBe('再次直接覆盖')
+})
+
+it.each(['writeFile', 'sync', 'close'] as const)('removes the unpublished temporary file when %s fails', async stage => {
+  const h = await fixture(), filename = path.join(h.workspace, 'lesson', 'existing.md')
+  const open = fs.open, failure = new Error(stage + ' failed')
+  const spy = vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+    const file = await open(...args)
+    if (String(args[0]).endsWith('.tmp')) {
+      const close = file.close.bind(file)
+      if (stage === 'close') file.close = async () => { await close(); throw failure }
+      else file[stage] = async () => { throw failure }
+    }
+    return file
+  })
+  try {
+    await expect(h.files.execute(h.context, 'file.write', { mode: 'replace', path: filename,
+      content: '新稿' }, 'failed-write')).rejects.toThrow(failure.message)
+    expect(await readFile(filename, 'utf8')).toBe('正文')
+    expect(await readdir(path.dirname(filename))).toEqual(['existing.md'])
+  } finally { spy.mockRestore() }
 })
 
 it('M27 stop before final file replacement leaves original bytes and no temp file', async () => {

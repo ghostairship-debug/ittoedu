@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { z } from 'zod'
+import { splitsSurrogate } from '../../../shared/document/sourceMerge'
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
 import { persistedFilePath } from '../../../core/tools/modelToolResult'
 import { hasPageQuote, htmlReferenceFacts } from './ordinaryReply'
@@ -72,7 +73,8 @@ export function sameVersionContext(file: string, version: string, text: string, 
   for (const quote of last.quotes) {
     const at = text.indexOf(quote)
     if (at < 0 || text.indexOf(quote, at + 1) >= 0) continue
-    ranges.push([Math.max(0, at - 360), Math.min(text.length, at + quote.length + 360)])
+    const from = Math.max(0, at - 360), to = Math.min(text.length, at + quote.length + 360)
+    ranges.push([splitsSurrogate(text, from) ? from + 1 : from, splitsSurrogate(text, to) ? to - 1 : to])
   }
   const merged: [number, number][] = []
   for (const [from, to] of ranges.sort((a, b) => a[0] - b[0])) {

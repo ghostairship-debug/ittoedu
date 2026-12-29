@@ -445,11 +445,16 @@ export class AgentFileText {
     if (!samePath(await fs.realpath(path.dirname(filename)), path.dirname(filename)))
       throw new Error('文件夹位置已改变，请重新读取')
     const handle = await fs.open(temporary, 'wx')
+    let published = false
     try {
-      await handle.writeFile(bytes)
-      await handle.sync()
-    } finally { await handle.close() }
-    try {
+      try {
+        await handle.writeFile(bytes)
+        await handle.sync()
+      } catch (error) {
+        await handle.close().catch(() => undefined)
+        throw error
+      }
+      await handle.close()
       await fs.chmod(temporary, originalStat.mode)
       const check = async () => {
         if ((await this.source(filename)).version !== current.version || this.live(filename))
@@ -464,8 +469,11 @@ export class AgentFileText {
         if (error instanceof SourceReplacementUnknown) throw new AgentFileOutcomeUnknown(error.message)
         throw error
       }
+      published = true
       this.host.fileCoordinator.acknowledgeSourceWrite(filename, current.version, hash(bytes))
-    } finally { await fs.rm(temporary, { force: true }).catch(() => {}) }
+    } finally {
+      if (!published) await fs.unlink(temporary).catch(() => undefined)
+    }
     const afterVersion = hash(bytes)
     // Advance only a complete author-known source. A patch rebased onto an
     // unseen human change does not turn that change into a new read.

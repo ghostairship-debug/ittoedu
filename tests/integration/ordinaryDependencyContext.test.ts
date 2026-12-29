@@ -45,6 +45,21 @@ it.runIf(process.platform === 'win32').each([false, true])('merges from the link
   expect(await readFile(filename, 'utf8')).toBe(script)
 })
 
+it('budgets the dependency index before admitting a page in a finite model window', async () => {
+  const script = 'const values = [' + '0,'.repeat(90_000) + '1]'
+  const work = await creationWorkspace(turn => turn === 1
+    ? { name: 'file.read', input: { path, offset: script.length - 6, limit: 6 } } : '已读', undefined, false)
+  const run = await work.send('检查脚本末尾', undefined, await setup(work, script), [], [], 32_768)
+  const first = work.requests[0]
+  const material = first.messages.map(m => m.content).join('\n')
+  expect(material).toContain(entry)
+  expect(material).toContain('"path":"scene.js","version":"sha256:')
+  expect(material).toContain('UTF-16 全长 ' + script.length)
+  expect(material).not.toContain('0,0,0,0')
+  expect(first.tools?.map(t => t.name)).toEqual(expect.arrayContaining(['file.grep', 'file.read']))
+  expect(run.tools[0].result).toMatchObject({ kind: 'read', data: { text: script.slice(-6) } })
+})
+
 it('indexes oversized dependencies before handoff and lets the author read and patch the exact source', async () => {
   const label = '下午四点'
   const script = 'const values = [' + '0,'.repeat(35000) + '1];\ndocument.title = "' + label + '"'

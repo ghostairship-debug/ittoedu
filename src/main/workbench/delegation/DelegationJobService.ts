@@ -1607,25 +1607,30 @@ export class DelegationJobService {
   }
   async wait(runId: string, jobId: string, milliseconds: number, signal?: AbortSignal, callerRunId = runId): Promise<DelegationJobSnapshot> {
     const current = await this.status(runId, jobId)
-    if (current.terminal || milliseconds <= 0) return current
+    if (current.terminal || milliseconds <= 0 || signal?.aborted) return current
     const waitingEntry = [...this.active.entries()].find(([, value]) => value.native?.childRunId === callerRunId)
     const waiting = waitingEntry?.[1]
     const native = waiting?.native && waiting.native.rootRunId === current.nativeTreeRoot ? waiting.native : undefined
-    // A bounded wait yields only this caller's execution lease. Its original run,
-    // tool call and durable receipts remain alive; returning reacquires the lease.
-    if (native && !native.waits++) {
-      native.release?.(); native.release = undefined
-      await this.update(waitingEntry![0], job => { job.scheduling = 'waiting' })
-    }
+    const caller = native && waiting!.controller.signal
     try {
-      await waitForHostWork(this.active.get(jobId)?.work, milliseconds, signal)
-      return await this.status(runId, jobId)
+      if (native && !native.waits++) {
+        // Keep the lease if publishing the transition fails. There is then no
+        // second transition that could mask the original persistence error.
+        await this.update(waitingEntry![0], job => { job.scheduling = 'waiting' })
+        native.release?.(); native.release = undefined
+      }
+      await waitForHostWork(this.active.get(jobId)?.work, milliseconds,
+        caller && signal && caller !== signal ? AbortSignal.any([caller, signal]) : caller ?? signal)
     } finally {
-      if (native && !--native.waits && !waiting!.controller.signal.aborted) {
-        native.release = await this.nativeCapacity.acquire(native.rootRunId, native.limit, waiting!.controller.signal)
-        await this.update(waitingEntry![0], job => { job.scheduling = 'executing' })
+      // The deadline bounds observing the job. Resuming a live caller still
+      // requires a tree slot, even if its observation timed out or was cancelled.
+      if (native && !--native.waits && !native.release && caller && !caller.aborted) {
+        try { native.release = await this.nativeCapacity.acquire(native.rootRunId, native.limit, caller) }
+        catch (error) { if (!caller.aborted || error !== caller.reason) throw error }
+        if (native.release) await this.update(waitingEntry![0], job => { job.scheduling = 'executing' })
       }
     }
+    return this.status(runId, jobId)
   }
   /** Desktop has observed the child Engine's terminal state; await only this job's remaining candidate sealing. */
   async settleNativeChild(runId: string, jobId: string): Promise<DelegationJobSnapshot> {
@@ -1688,14 +1693,16 @@ export class DelegationJobService {
     if (exists) await this.cancel(runId, jobId)
   }
   /** Called after the parent Gateway has revoked its canonical write authority. */
-  async cancelRun(runId: string): Promise<void> {
+  async cancelRun(runId: string) {
     this.stoppedRuns.add(runId)
     for (const [jobId, plan] of this.localPlans) if (plan.runId === runId) this.localPlans.delete(jobId)
     for (const [jobId, preparation] of this.localPreparations) if (preparation.runId === runId) this.localPreparations.delete(jobId)
     const active = [...this.active.entries()].filter(([, value]) => value.runId === runId)
     for (const [, value] of active) value.controller.abort()
-    await Promise.allSettled(active
-      .map(([jobId]) => this.cancel(runId, jobId)))
+    // A start receipt can still be in flight for an already registered job.
+    const receipts = new Map(active.map(([jobId]) => [jobId, this.cancel(runId, jobId)]))
+    await Promise.allSettled(receipts.values())
+    return receipts
   }
   async readArtifact(runId: string, jobId: string, name: string): Promise<{
     artifact: DelegationJobArtifact; bytes: Uint8Array; candidateComplete?: boolean; childRunId?: string }> {

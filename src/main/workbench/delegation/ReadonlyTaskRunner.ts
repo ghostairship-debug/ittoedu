@@ -5,6 +5,7 @@ import type { ModelChatMessage, ModelJson, ModelProvider, ModelSelection } from 
 import { modelAcceptsImages } from '../../../shared/workbench/modelProvider'
 import type { PreparedTaskSource, ReadonlyDelegationIntent } from '../../../shared/workbench/toolPorts'
 import type { DelegationEvent, DelegationExecutionResult } from './CodexDelegationRunner'
+import { textDeliveryBody } from '../execution/executionOutcome'
 import { readonlySourceProjection, readonlyPreparedSourceViews } from './readonlySourceProjection'
 
 export interface ReadonlyTaskRequest {
@@ -74,8 +75,12 @@ export class ReadonlyTaskRunner {
         if (event.type === 'response.completed') {
           result.actualModel = event.actualModel ?? result.actualModel
           if (event.toolCalls.length) { result.status = 'failed'; result.reason = '只读子任务意外请求工具，未执行'; return null }
-          const text = event.assistant.content?.trim()
-          if (!text) { result.status = 'failed'; result.reason = '只读子任务没有返回可回读正文'; return null }
+          const text = textDeliveryBody(event.assistant)?.trim()
+          if (!text) {
+            result.status = 'failed'; result.candidateComplete = false
+            result.reason = '只读子任务没有返回可交付的报告正文'
+            return null
+          }
           return { text, complete: event.finishReason === 'stop' }
         }
       }

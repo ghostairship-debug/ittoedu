@@ -5,7 +5,7 @@ import { documentSourceReplacement } from '../../../shared/document/sourceMerge'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { programWritingContext } from './programWritingContext'
 import { FROZEN_HTML_DRAFT, FROZEN_HTML_INPUT, coldPageDelivery, hasTextAlternatives, htmlOpenPreview, htmlSourceInputs, ordinaryInput, ordinaryPage, pageHandEdits, programWriteScope, writtenPages, type PresentedSource } from './ordinaryReply'
-import { DELIVERY_GUIDANCE, hasOfficeOriginal, offerRevisionDelivery, prepareOrdinaryContext, workspaceFileMenu } from './ordinaryContext'
+import { DELIVERY_GUIDANCE, hasOfficeOriginal, offerRevisionDelivery, prepareOrdinaryContext, preparePageIndex, workspaceFileMenu } from './ordinaryContext'
 import { boundedModelValue, modelJsonBytes } from '../../../core/tools/modelDeliveryBudget'
 import { htmlAuthorRead, htmlAuthorReadForEditing } from '../../../core/tools/htmlAuthorRead'
 import type { PageSource } from '../../../shared/html/pageSources'
@@ -2888,7 +2888,9 @@ export class ExecutionEngine {
       ? this.options.registry.get(frozen.documents[0].documentId).read() : undefined
     const runId = this.id()
     const manuscript = submitted && (!continuation || isHtmlDocument(submitted) && !submitted.model.resources.glx) ? await ordinaryPage(frozen, submitted, runId, this.options) : undefined
-    const pageHistory = manuscript && await this.pageHistory(frozen, manuscript.material, manuscript.files)
+    const pageIndex = manuscript && preparePageIndex(this.options, frozen, manuscript, this.recentTurn)
+    const presentation = pageIndex?.standalone ?? manuscript
+    const pageHistory = presentation && await this.pageHistory(frozen, presentation.material, presentation.files)
     const page = !!pageHistory
     const continuing = !!continuation && !page
     const desktop = userSubmission && !continuing
@@ -2934,7 +2936,7 @@ export class ExecutionEngine {
     // Newly picked text can travel with the current page just like pasted
     // text. Only implicit delivery may switch to paged reads. Respect both
     // an explicit read-on-demand choice and an explicit inline selection.
-    if (desktop) await this.fitReferenceTexts(frozen, priorMessages, manuscript?.material)
+    if (desktop) await this.fitReferenceTexts(frozen, priorMessages, presentation?.material)
     // A connection without function calls can still discuss the supplied material.
     // Never route a writable turn by matching words or filenames in the message.
     const singlePass = options?.delegatedBy && !options.frozenReview && !continuation ? options.singlePass : undefined
@@ -3349,7 +3351,7 @@ export class ExecutionEngine {
         grant: { runId, workspaceRoot: frozen.workspaceRoot ?? '', assemblyRoot, readOnlyRoots, permission, boundPaths: fileReadPaths },
         mode: textOnly ? 'text' : ordinaryRequest ? 'ordinary' : 'bound', professional, desktop, board: !!board,
         delegated: !!options?.delegatedBy, review: !!options?.frozenReview, continuation: continuing,
-        current: { reference, contentOutput, htmlBinding, editingProgram: ordinaryProgram, manuscript: pageAtSend && manuscript },
+        current: { reference, contentOutput, htmlBinding, editingProgram: ordinaryProgram, manuscript: pageAtSend && manuscript, pageIndex },
         history: { workspaceInput, previousPage, priorMessages: suppliedHistory?.messages, deliveredReplies, recentTurn: this.recentTurn },
       }, automatic, fileMessage)
       const { newWorkspace, editingProgram, workspaceTools, revisionTarget, responsesScope, priorTurn, submittedPage, editSelection } = context

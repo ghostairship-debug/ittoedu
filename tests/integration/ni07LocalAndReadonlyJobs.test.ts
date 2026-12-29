@@ -9,7 +9,7 @@ import { DelegationJobService } from '../../src/main/workbench/delegation/Delega
 import { ReadonlyTaskRunner } from '../../src/main/workbench/delegation/ReadonlyTaskRunner'
 import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
 import { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
-import type { ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
+import type { ModelJsonObject, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import { HostToolCoordinator } from '../../src/core/tools/HostToolServices'
 import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
 import { documentDigest } from '../../src/core/documents/documentDigest'
@@ -229,6 +229,30 @@ it('reports actual stderr and nonzero exit, cancels a running process tree, and 
 const selection: ModelSelection = { model: 'deepseek-flash', parameters: { temperature: 0.2 }, connection: {
   id: 'parent-connection', revision: 1, provider: 'deepseek', protocol: 'openai-chat', baseURL: 'https://api.teamorouter.com/v1', accountId: 'existing',
   auth: { kind: 'api-key', credentialRef: 'host-only' }, billing: { kind: 'metered' }, capabilities: { tools: 'supported', vision: 'unknown', stream: 'supported', reasoning: 'supported' } } }
+it.each(['refusal', 'commentary', 'final_answer', 'length'] as const)('readonly report delivery respects %s', async phase => {
+  const paths = await fixture()
+  const provider: ModelProvider = { async *stream({ requestId }) {
+    const output: ModelJsonObject[] = phase === 'refusal' ? [{ type: 'message', content: [{ type: 'refusal', refusal: '拒答' }] }]
+      : [{ type: 'message', phase: 'commentary', content: [{ type: 'output_text', text: '进度' }] }]
+    if (phase === 'final_answer') output.push({ type: 'message', phase, content: [{ type: 'output_text', text: '结论' }] })
+    yield { type: 'response.completed', requestId, sequence: 1, responseId: requestId, toolCalls: [], nativeResponse: {},
+      finishReason: phase === 'length' ? 'length' : 'stop',
+      assistant: { role: 'assistant', content: phase === 'length' ? '半稿' : phase === 'refusal' ? '拒答' : phase === 'commentary' ? '进度' : '进度结论',
+        ...(phase !== 'length' && { nativeResponses: { protocol: 'openai-responses', responseId: requestId, output } }) } }
+  } }
+  const service = new DelegationJobService({ ...paths, readonlyRunner: new ReadonlyTaskRunner({ provider, parentSelection: () => selection }) })
+  const request = { ...identity('report'), intent: { goal: '给出结论', sources: [] }, sources: [] }
+  await service.startReadonly(request)
+  const job = await service.wait('parent', request.jobId, 5000)
+  if (phase === 'refusal' || phase === 'commentary') {
+    expect(job).toMatchObject({ status: 'failed', terminal: true, candidateComplete: false, artifacts: [] })
+  } else {
+    expect(job).toMatchObject({ status: 'ready', candidateComplete: phase !== 'length' })
+    const report = await service.readArtifact('parent', request.jobId, 'report.md')
+    expect(Buffer.from(report.bytes).toString().split('\n\n')[0]).toBe(phase === 'length' ? '半稿' : '结论')
+  }
+})
+
 it('runs one finite readonly request with the parent selection, returns source-bound candidate, and aborts on parent stop', async () => {
   const paths = await fixture(), requests: ModelRequest[] = []
   let parentStopObserved = false
@@ -261,4 +285,52 @@ it('runs one finite readonly request with the parent selection, returns source-b
   expect(parentStopObserved).toBe(true)
   expect(await service.status('parent', second.jobId)).toMatchObject({ status: 'cancelled', stopped: true, artifacts: [] })
   expect(await fs.readdir(paths.workspaceRoot)).toEqual([])
+}, 15_000)
+
+it('stops each active delegation once including a pending start and leaves settled jobs alone', async () => {
+  const paths = await fixture()
+  electronDirectory.value = paths.root
+  vi.resetModules()
+  const { documentHost } = await import('../../src/main/workbench/documentHost')
+  const { installWorkbenchToolServices, workbenchDelegationService, disposeHeadlessWorkbenchWorkers } =
+    await import('../../src/main/workbench/workbenchToolServices')
+  installWorkbenchToolServices({ getMainWindow: () => null, getRendererEntryUrl: () => null })
+  const owner = workbenchDelegationService(), host = documentHost().tools['hostTools']
+  const cancel = vi.spyOn(owner, 'cancel'), cancelRun = vi.spyOn(owner, 'cancelRun')
+  const runner = vi.spyOn(owner['readonlyRunner']!, 'run').mockImplementation(async (request, options) => {
+    if (request.intent.goal !== 'done' && !options?.signal?.aborted)
+      await new Promise<void>(resolve => options?.signal?.addEventListener('abort', () => resolve(), { once: true }))
+    return { taskId: request.taskId, status: options?.signal?.aborted ? 'cancelled' : 'failed',
+      reason: 'fixture', artifacts: [], externalChangesPossible: false }
+  })
+  const submit = (goal: string) => host.runReadonlyDelegate('parent', goal, { goal, sources: [] })
+  const id = (goal: string) => 'delegate-' + documentDigest(['parent', goal])
+  await host.beginRun({ runId: 'parent', actor: 'agent', documents: [], fileAccess: { permission: 'workspace', workspaceRoot: paths.workspaceRoot } })
+  try {
+    await submit('done')
+    expect(await owner.wait('parent', id('done'), 5000)).toMatchObject({ status: 'failed' })
+    await submit('first')
+    await submit('second')
+    const start = owner.startReadonly.bind(owner)
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    vi.spyOn(owner, 'startReadonly').mockImplementationOnce(async input => {
+      const receipt = await start(input)
+      await gate
+      return receipt
+    })
+    const late = submit('late')
+    await expect.poll(() => runner.mock.calls.length).toBe(4)
+    const stopping = host.stop('parent')
+    release()
+    await stopping
+    expect(await late).toMatchObject({ kind: 'read', data: { status: 'cancelled', stopped: true } })
+    expect(cancel.mock.calls.map(([, job]) => job).sort()).toEqual(['first', 'second', 'late'].map(id).sort())
+    expect(cancelRun).toHaveBeenCalledTimes(1)
+    expect(host.runtimeCounts('parent').runs).toBe(0)
+  } finally {
+    vi.restoreAllMocks()
+    await owner.cancelRun('parent')
+    disposeHeadlessWorkbenchWorkers()
+  }
 }, 15_000)

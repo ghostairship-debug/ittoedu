@@ -200,6 +200,36 @@ describe('system proxy for public HTTP', () => {
     await vi.waitFor(() => expect(refusing.requested).toEqual(['cloudflare-dns.com:443', 'cloudflare-dns.com:443']))
   })
 
+  it('keeps the Responses pool until the last overlapping stream has been idle for four seconds', async () => {
+    const previous = getGlobalDispatcher()
+    installSystemProxy({ resolveProxy: async () => 'DIRECT' })
+    const system = getGlobalDispatcher()
+    const long = new AbortController(), short = new AbortController(), next = new AbortController()
+    vi.useFakeTimers()
+    try {
+      const pool = responseStreamDispatcher(long.signal) as Agent
+      expect(responseStreamDispatcher(short.signal)).toBe(pool)
+      short.abort()
+      vi.advanceTimersByTime(5000)
+      expect(pool.closed).toBe(false)
+      expect(responseStreamDispatcher(next.signal)).toBe(pool)
+      next.abort()
+      long.abort()
+      vi.advanceTimersByTime(3999)
+      expect(pool.closed).toBe(false)
+      expect(responseStreamDispatcher(short.signal)).toBe(system)
+      vi.advanceTimersByTime(1)
+      expect(pool.closed).toBe(true)
+    } finally {
+      long.abort(); short.abort(); next.abort()
+      vi.advanceTimersByTime(4000)
+      vi.useRealTimers()
+      setGlobalDispatcher(previous)
+      setSystemProxyResolver(async () => ({ kind: 'direct' }))
+      await system.close()
+    }
+  })
+
   it('reuses a separate Responses pool, releases it after the quiet window and keeps custom transports', async () => {
     const previous = getGlobalDispatcher(), custom = new Agent()
     const first = new AbortController(), second = new AbortController()

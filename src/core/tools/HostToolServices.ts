@@ -132,7 +132,8 @@ export interface HostToolServices {
     cancel(runId: string, jobId: string): Promise<HostDelegationSnapshot>
     /** Close one accepted operation before its first job receipt, without stopping the parent. */
     cancelPending?(runId: string, jobId: string): Promise<void>
-    cancelRun(runId: string): Promise<void>
+    /** Reuse the owner's cancellation for jobs whose start receipt is still pending. */
+    cancelRun(runId: string): Promise<void | DelegationCancellations>
   }
   web?: {
     describe?(runId: string): { mode: 'auto' | 'openai' | 'deepseek' | 'independent' | 'off'; backend: 'openai-native' | 'deepseek-official' | 'exa-mcp' | 'searxng' | 'off'; configured: boolean; detail: string }
@@ -189,6 +190,7 @@ export interface HostTaskSourcePreparation { sources?: readonly PreparedTaskSour
   documentGrant?: import('../../shared/workbench/toolPorts').NativeDocumentGrant }
 export type DelegationRunInput = { goal: string; materials?: readonly string[]; sourceVersion?: 'current' | 'disk'; expectedArtifacts: readonly string[] }
 export type DelegationReadInput = { job: string; name: string; offset?: number; limit?: number; version?: string }
+type DelegationCancellations = ReadonlyMap<string, Promise<HostDelegationSnapshot>>
 type HostDelegationSnapshot = { jobId: string; status: string; terminal: boolean; stopped: boolean;
   runId?: string; childRunId?: string; executionKind?: string; candidateComplete?: boolean;
   target?: DelegationTarget; targetContext?: unknown; nativeTargets?: import('../../shared/workbench/delegation').NativeTaskTargetReceipt;
@@ -272,7 +274,8 @@ export class HostToolCoordinator {
   private readonly runs = new Map<string, { grant: ToolRunGrant; stopped: boolean; officePreview?: AbortController;
     approvedCompute?: Map<string, PreparedCompute & { inputDigest: string }>
     computeJobs: Set<string>; pendingCompute: Set<Promise<ComputeJobSnapshot>>; continuationReads: Set<string>;
-    delegationJobs: Set<string>; pendingDelegation: Set<Promise<HostDelegationSnapshot>> }>()
+    delegationJobs: Set<string>; pendingDelegation: Set<Promise<HostDelegationSnapshot>>
+    stoppingDelegation?: Promise<void | DelegationCancellations> }>()
   private readonly results = new Map<string, CachedResult>()
   private readonly reissuedImages = new Map<string, { runId: string; promise: Promise<string> }>()
   private readonly approvedPaths = new Map<string, { runId: string; paths: readonly string[] }>()
@@ -933,18 +936,11 @@ export class HostToolCoordinator {
     const pending = this.services.delegation.startManaged({ ...structuredClone(input), runId, jobId,
       taskId: operationId, workspaceRoot, permission,
       ...(this.services.taskInputs ? { prepareSources: this.taskSourcePreparation({ runId, jobId }, input.materials ?? [], input.sourceVersion) } : {}) })
-    run.pendingDelegation.add(pending)
-    try {
-      const snapshot = await pending
-      run.delegationJobs.add(jobId)
-      if (run.stopped) {
-        const stopped = await this.services.delegation.cancel(runId, jobId)
-        return { kind: 'read', data: { job: jobId, status: stopped.status, stopped: true,
-          reason: stopped.reason ?? '父任务已停止；委派成果不自动应用' } }
-      }
-      return { kind: 'read', data: { job: jobId, status: snapshot.status, stopped: snapshot.stopped,
-        artifacts: this.delegationArtifacts(snapshot), ...(snapshot.reason ? { reason: snapshot.reason } : {}) } }
-    } finally { run.pendingDelegation.delete(pending) }
+    const snapshot = await this.trackDelegation(run, pending)
+    if (run.stopped) return { kind: 'read', data: { job: jobId, status: snapshot.status, stopped: true,
+      reason: snapshot.reason ?? '父任务已停止；委派成果不自动应用' } }
+    return { kind: 'read', data: { job: jobId, status: snapshot.status, stopped: snapshot.stopped,
+      artifacts: this.delegationArtifacts(snapshot), ...(snapshot.reason ? { reason: snapshot.reason } : {}) } }
   }
   private delegationIdentity(runId: string, operationId: string) {
     if (!operationId || operationId.length > 512) throw new Error('任务操作身份无效')
@@ -1205,15 +1201,19 @@ export class HostToolCoordinator {
     const data = await this.services.delegation.message(runId, input.job, operationId, input.text)
     return { kind: 'read', data }
   }
-  private async startTaskJob(runId: string, pending: Promise<HostDelegationSnapshot>): Promise<ToolResult> {
-    const run = this.builtInRun(runId)
-    run.pendingDelegation.add(pending)
-    try {
-      const snapshot = await pending
+  private async trackDelegation(run: ReturnType<HostToolCoordinator['builtInRun']>, pending: Promise<HostDelegationSnapshot>) {
+    const tracked = pending.then(async snapshot => {
       run.delegationJobs.add(snapshot.jobId)
-      const result = run.stopped ? await this.services.delegation!.cancel(runId, snapshot.jobId) : snapshot
-      return { kind: 'read', data: projectModelJobSnapshot({ ...result, job: result.jobId, artifacts: this.delegationArtifacts(result) }) }
-    } finally { run.pendingDelegation.delete(pending) }
+      if (!run.stopped || snapshot.terminal) return snapshot
+      const receipts = await run.stoppingDelegation
+      return receipts?.get(snapshot.jobId) ?? this.services.delegation!.cancel(run.grant.runId, snapshot.jobId)
+    })
+    run.pendingDelegation.add(tracked)
+    try { return await tracked } finally { run.pendingDelegation.delete(tracked) }
+  }
+  private async startTaskJob(runId: string, pending: Promise<HostDelegationSnapshot>): Promise<ToolResult> {
+    const result = await this.trackDelegation(this.builtInRun(runId), pending)
+    return { kind: 'read', data: projectModelJobSnapshot({ ...result, job: result.jobId, artifacts: this.delegationArtifacts(result) }) }
   }
   async readDelegationArtifact(runId: string, jobId: string, name: string) {
     this.builtInRun(runId)
@@ -1499,6 +1499,17 @@ export class HostToolCoordinator {
     void work.catch(() => { if (this.reissuedImages.get(key)?.promise === work) this.reissuedImages.delete(key) })
     return work
   }
+  private async stopDelegation(runId: string) {
+    const owner = this.services.delegation, run = this.runs.get(runId)
+    if (!owner) return
+    try { return await owner.cancelRun(runId) }
+    catch {
+      // Only a failed run-level stop needs the host's registered job list.
+      const receipts = new Map([...run?.delegationJobs ?? []].map(id => [id, owner.cancel(runId, id)]))
+      await Promise.allSettled(receipts.values())
+      return receipts
+    }
+  }
   async stop(runId: string) {
     const run = this.runs.get(runId)
     if (run) { run.stopped = true; run.officePreview?.abort() }
@@ -1509,13 +1520,10 @@ export class HostToolCoordinator {
         ...(this.services.observations?.stopRun ? [this.services.observations.stopRun(runId)] : []),
         ...[...this.jobs.values()].filter((job): job is ImageJob => job.runId === runId && job.kind === 'image').map(job => this.services.images!.stop(job.jobId)),
         ...(this.services.compute ? [this.services.compute.cancelRun(runId)] : []),
-        ...(this.services.delegation ? [this.services.delegation.cancelRun(runId)] : []),
+        run ? run.stoppingDelegation ??= this.stopDelegation(runId) : this.stopDelegation(runId),
         ...(run?.pendingCompute ? [...run.pendingCompute].map(async pending => { const result = await pending; await this.services.compute?.cancel(runId, result.jobId) }) : []),
         ...(run?.computeJobs ? [...run.computeJobs].map(jobId => this.services.compute?.cancel(runId, jobId)) : []),
-        ...(run?.pendingDelegation ? [...run.pendingDelegation].map(async pending => {
-          const result = await pending; await this.services.delegation?.cancel(runId, result.jobId)
-        }) : []),
-        ...(run?.delegationJobs ? [...run.delegationJobs].map(jobId => this.services.delegation?.cancel(runId, jobId)) : []),
+        ...(run?.pendingDelegation ?? []),
       ])
     } finally { this.releaseRuntime(runId) }
   }

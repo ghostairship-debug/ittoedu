@@ -603,7 +603,7 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
       frozenSkillRoots.delete(runId)
       search.endRun(runId)
       runGrants.delete(runId); speechSelections.delete(runId); materialIds.delete(runId); host.agentFiles.releaseRun(runId)
-      const stoppedJobs = Promise.allSettled([delegation.cancelRun(runId), ...(compute ? [compute.cancelRun(runId)] : []),
+      const stoppedJobs = Promise.allSettled([...(compute ? [compute.cancelRun(runId)] : []),
         web.stopRun(runId), mcp.stopRun(runId), media.stopRun(runId)])
       await host.artifactDeliveries.stopRun(runId)
       await stoppedJobs

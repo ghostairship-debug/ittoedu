@@ -153,9 +153,10 @@ export async function creationWorkspace(
     initialCompiler: new PayloadCompiler({ attachments: materials, serializePayload: serializeModelPayload }) })
   let runId: string
   async function send(instruction: string, pinned?: string[], documents: ExecutionStart['documents'] = [],
-    attachments: InputAttachmentReference[] = [], context: InputContext['context'] = []) {
+    attachments: InputAttachmentReference[] = [], context: InputContext['context'] = [], contextWindow?: number) {
     for (const a of attachments) attachmentIds.add(a.attachmentId)
     const model = structuredClone(selection)
+    if (contextWindow !== undefined) model.contextWindow = contextWindow
     if (attachments.some(a => a.region)) model.connection.capabilities.vision = 'supported'
     const start = await engine.start({ conversationId: 'chat', taskId: 'create', instruction, selection: model,
       workspaceId: 'local', workspaceRoot, permission: 'workspace', documents,

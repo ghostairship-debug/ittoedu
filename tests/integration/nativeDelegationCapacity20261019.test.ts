@@ -87,6 +87,61 @@ it('all parents may wait for descendants without holding the shared tree capacit
   }
 }, 10_000)
 
+it.each(['deadline', 'abort', 'publication failure'])('restores the caller lease and reads the latest child receipt after %s', async scenario => {
+  const root = await fs.mkdtemp(path.join(tmpdir(), 'native-wait-'))
+  const finish = new Map<string, () => void>()
+  const run = vi.fn<NativeTaskRunner['run']>(async (request, options) => {
+    const childRunId = 'run-' + request.jobId
+    await options?.onPrepared?.({ runId: childRunId } as ExecutionRunRecord)
+    await options?.onStarted?.()
+    await new Promise<void>(resolve => {
+      finish.set(request.jobId, resolve)
+      if (options?.signal?.aborted) resolve()
+      else options?.signal?.addEventListener('abort', () => resolve(), { once: true })
+    })
+    await fs.writeFile(path.join(request.copyRoot, 'candidate.md'), request.jobId)
+    return { taskId: request.taskId, status: 'verified', childRunId, artifacts: [], reason: 'done', externalChangesPossible: true }
+  })
+  const service = new DelegationJobService({ directory: path.join(root, 'jobs'), copyRootBase: path.join(root, 'copies'),
+    maxConcurrentNativePerRun: 1, nativeRunner: { available: () => true, run, message: async () => {},
+      context: async () => ({ rootRunId: 'root' }) } })
+  try {
+    await launch(service, 'root', 'caller')
+    await expect.poll(() => finish.has('caller')).toBe(true)
+    const acquire = vi.spyOn(service['nativeCapacity'], 'acquire')
+    await launch(service, 'run-caller', 'child')
+    const caller = service['active'].get('caller')!.native!
+    if (scenario === 'publication failure') {
+      const failure = new Error('waiting receipt failed')
+      const rename = fs.rename
+      const spy = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+        if (String(to) === service['stateFile']('caller')) throw failure
+        await rename(from, to)
+      })
+      try {
+        await expect(service.wait('run-caller', 'child', 5)).rejects.toBe(failure)
+      } finally { spy.mockRestore() }
+      expect(caller.waits).toBe(0)
+      expect(caller.release).toBeTypeOf('function')
+    }
+    const stop = new AbortController()
+    const receipt = service.wait('run-caller', 'child', scenario === 'abort' ? 30_000 : 5, stop.signal)
+    await expect.poll(() => finish.has('child')).toBe(true)
+    if (scenario === 'abort') stop.abort()
+    await expect.poll(() => acquire.mock.calls.length).toBe(2)
+    expect(caller.release).toBeUndefined()
+    finish.get('child')!()
+    expect(await receipt).toMatchObject({ jobId: 'child', status: 'ready', terminal: true })
+    expect(caller.waits).toBe(0)
+    expect(caller.release).toBeTypeOf('function')
+    expect(await service.status('root', 'caller')).toMatchObject({ scheduling: 'executing' })
+    expect(run).toHaveBeenCalledTimes(2)
+  } finally {
+    await Promise.all([service.cancelRun('root'), service.cancelRun('run-caller')])
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  }
+})
+
 it('queues directed messages before a child starts and sends them to its actual run once started', async () => {
   const root = await fs.mkdtemp(path.join(tmpdir(), 'native-queued-message-'))
   let release!: () => void

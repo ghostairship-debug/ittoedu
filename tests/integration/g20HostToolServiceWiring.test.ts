@@ -55,6 +55,32 @@ describe('M27-M29 host service wiring', () => {
     await expect(external.webSearch('external-run', { query: 'anything' })).rejects.toThrow('冻结的宿主服务授权')
   })
 
+  it('still cancels registered and late delegations when run cancellation fails', async () => {
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const cancel = vi.fn(async (runId: string, jobId: string) => {
+      if (jobId === 'first') throw new Error('unavailable receipt')
+      return { runId, jobId, status: 'cancelled', terminal: true, stopped: true, artifacts: [] }
+    })
+    const host = coordinator({ delegation: { availability: vi.fn(), startManaged: vi.fn(), readArtifact: vi.fn(),
+      startReadonly: async ({ intent: { goal } }) => {
+        if (goal === 'late') await gate
+        return { jobId: goal, status: 'running', terminal: false, stopped: false, artifacts: [] }
+      },
+      cancel, cancelRun: async () => { throw new Error('run cancellation failed') } } })
+    await host.beginRun(grant())
+    const submit = (goal: string) => host.runReadonlyDelegate('host-run', goal, { goal, sources: [] })
+    await submit('first')
+    await submit('second')
+    const late = submit('late')
+    const stopping = host.stop('host-run')
+    release()
+    await expect(late).resolves.toMatchObject({ kind: 'read', data: { job: 'late', status: 'cancelled' } })
+    await stopping
+    expect(cancel.mock.calls.map(([, job]) => job).sort()).toEqual(['first', 'late', 'second'])
+    expect(host.runtimeCounts('host-run').runs).toBe(0)
+  })
+
   it('cancels a compute submission that returns after Stop while retaining its durable job receipt', async () => {
     let resolveStart!: (value: { jobId: string; runId: string; requestDigest: string; status: 'running'; createdAt: string;
       updatedAt: string; stopped: boolean; outputNames: readonly string[]; artifacts: [] }) => void

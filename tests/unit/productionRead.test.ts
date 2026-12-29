@@ -6,6 +6,7 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { ordinaryTools } from '../../src/core/tools/ordinaryTools'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { productionOutline, productionReader } from '../../src/main/workbench/execution/productionRead'
+import { sameVersionContext } from '../../src/main/workbench/execution/productionWorkflow'
 import type { SourcePreview } from '../../src/main/workbench/execution/sourceContext'
 import { sourceDocumentVersion } from '../../src/shared/workbench/document'
 import { hostTool, langGraphHostRecord } from '../fixtures/langGraphHostFixture20261110'
@@ -80,6 +81,27 @@ it('does not widen the run grants or menu, and forwards cancellation', async () 
   expect(versions.size).toBe(1)
   run.controller.abort(new Error('中断任务'))
   await expect(reader.read({ from: 'index.html' })).rejects.toThrow('中断任务')
+})
+
+it('keeps both UTF-16 boundaries of the previous edit excerpt aligned with its source offsets', () => {
+  const text = '🙂' + '前'.repeat(359) + '改' + '后'.repeat(359) + '🙂'
+  const context = sameVersionContext('a.js', 'v1', text, { file: 'a.js', version: 'v1', quotes: ['改'] })
+  const [, from, to, excerpt] = context.match(/\[(\d+),(\d+)\)\n(.+)$/)!
+  expect(excerpt).toBe(text.slice(Number(from), Number(to)))
+  expect(excerpt).toBe('前'.repeat(359) + '改' + '后'.repeat(359))
+})
+
+it('keeps the 72-unit structure label intact at a surrogate pair', () => {
+  const label = 'x'.repeat(63)
+  expect(productionOutline('a.html', '<section id="' + label + '🙂tail"></section>')).toMatch(new RegExp('section#' + label + '$'))
+})
+
+it('keeps the 4000-unit outline intact at a surrogate pair', () => {
+  const section = (id: string) => '<section id="' + id + '"></section>'
+  const prefix = section('x'.repeat(60)).repeat(49)
+  const source = prefix + section('a'.repeat(37) + '🙂' + 'b'.repeat(21))
+  const outline = productionOutline('a.html', source)
+  expect(outline).toContain('section#' + 'a'.repeat(37) + '\n索引已截断。')
 })
 
 it('keeps raw style ranges local and leaves element and script addresses first', () => {

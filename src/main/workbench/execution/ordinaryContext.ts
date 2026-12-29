@@ -54,6 +54,7 @@ interface Turn {
     reference?: { selection: { writableTarget?: string }[] }
     contentOutput?: { htmlElement?: boolean; content: unknown; targetHandle: string }
     manuscript?: SubmittedPage
+    pageIndex?: ReturnType<typeof preparePageIndex>
   }
   history: {
     workspaceInput?: { source?: string }
@@ -274,15 +275,28 @@ function appendDocumentFacts(turn: Turn, glx: DocumentSnapshot[], automatic: Mod
 
 type Capabilities = Awaited<ReturnType<typeof capabilities>>
 
+function searchablePage(input: ExecutionStart, manuscript: SubmittedPage, tools: ModelToolDefinition[]) {
+  const { binding } = manuscript.snapshot
+  return !!(manuscript.pageFacts && binding.kind === 'file' && input.workspaceRoot && isInsideRoot(input.workspaceRoot, binding.path)
+    && ['file.grep', 'file.read'].every(name => tools.some(tool => tool.name === name)))
+}
+
+/** Budget the standalone request. A cached delta is usable only after the history join succeeds. */
+export function preparePageIndex(host: Host, input: ExecutionStart, manuscript: SubmittedPage, recentTurn?: ResponsesTurn) {
+  const { binding } = manuscript.snapshot
+  if (!host.files || binding.kind !== 'file' || input.selection.connection.capabilities.tools === 'unsupported'
+    || !searchablePage(input, manuscript, host.gateway.ordinaryTools())) return
+  const prior = previousResponsesTurn(recentTurn, responsesTurnScope(input), input, binding.path)
+  return { prior, standalone: manuscript.indexedMaterial?.(prior?.page?.files) }
+}
+
 function pageContext(turn: Turn, { tools, newWorkspace, whole, scoped, manuscript, singlePage }: Capabilities, automatic: ModelChatMessage[]) {
   const { input, history, current } = turn
   const { htmlBinding, contentOutput } = current
   const page = manuscript?.snapshot
   const file = page?.binding.kind === 'file' ? page.binding.path : undefined
   const boundPath = htmlBinding === 'file' ? file : undefined
-  const searchable = !!(file && (history.workspaceInput || input.documents.length > 1)
-    && input.workspaceRoot && isInsideRoot(input.workspaceRoot, file)
-    && ['file.grep', 'file.read'].every(name => tools.some(tool => tool.name === name)) && manuscript?.pageFacts)
+  const searchable = !!(manuscript && (history.workspaceInput || input.documents.length > 1) && searchablePage(input, manuscript, tools))
   const responsesScope = turn.mode === 'ordinary' && turn.desktop && history.workspaceInput && (newWorkspace || boundPath)
     && (!input.inputContext?.context.length || history.priorMessages)
     && (!boundPath || isInsideRoot(input.workspaceRoot!, boundPath)) ? responsesTurnScope(input) : undefined
@@ -314,7 +328,8 @@ function pageContext(turn: Turn, { tools, newWorkspace, whole, scoped, manuscrip
     ? '可写网页 ' + JSON.stringify(path.relative(input.workspaceRoot, file).split(path.sep).join('/'))
       + '，修订 ' + page.revision + (page.dirty ? '，含未保存手改。' : '。')
     : String(automatic[1]!.content)
-  const standalone = searchable && manuscript.indexedMaterial?.(priorTurn?.page?.files)
+  const standalone = searchable && (current.pageIndex && current.manuscript === manuscript && current.pageIndex.prior === priorTurn
+    ? current.pageIndex.standalone : manuscript.indexedMaterial?.(priorTurn?.page?.files))
   const entryComplete = !standalone || standalone.entryComplete
   const files = standalone ? standalone.files : manuscript.files
   automatic[1] = { role: 'user', content: header + '\n' + (standalone ? standalone.material : manuscript.material) }

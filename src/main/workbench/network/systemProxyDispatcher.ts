@@ -24,26 +24,26 @@ export function createSystemProxyAgent(route: ProxyRouteResolver = systemProxyRo
   } })
 }
 
-let installed: Agent | undefined, streams: Agent | undefined, idle: NodeJS.Timeout | undefined
+let installed: Agent | undefined
+let streams: { agent: Agent; active: number; idle?: NodeJS.Timeout } | undefined
 
 /** Responses releases its controller after consuming or cancelling the body.
  * Undici 7's HTTP/2 transport keeps pinging even when it has no streams.
- * Retire that pool after the normal HTTP/1 idle window. close() drains any
- * other authors already in flight, without destroying their connections. */
+ * Start the idle window only when the last response has released the pool. */
 export function responseStreamDispatcher(signal: AbortSignal) {
   const current = getGlobalDispatcher()
   if (!installed || installed !== current || signal.aborted) return current
-  clearTimeout(idle)
-  const agent = streams ??= createSystemProxyAgent(systemProxyRoute, true)
+  const pool = streams ??= { agent: createSystemProxyAgent(systemProxyRoute, true), active: 0 }
+  clearTimeout(pool.idle)
+  pool.active++
   signal.addEventListener('abort', () => {
-    if (agent !== streams) return
-    clearTimeout(idle)
-    idle = setTimeout(() => {
+    if (--pool.active) return
+    pool.idle = setTimeout(() => {
       streams = undefined
-      void agent.close().catch(() => undefined)
+      void pool.agent.close().catch(() => undefined)
     }, 4_000).unref()
   }, { once: true })
-  return agent
+  return pool.agent
 }
 
 /** Main, once the app is ready: the session's system or PAC proxy decision drives every outbound HTTP(S) request. */
