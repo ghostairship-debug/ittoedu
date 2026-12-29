@@ -56,6 +56,7 @@ export type PageRequirement = z.output<typeof requirement>
 const pageView = object({
   group: id, kind: z.enum(['program', 'menu', 'tab', 'slide', 'reveal']),
   index: z.int().nonnegative(), key: z.string().min(1).optional(),
+  partial: z.literal(true).optional(),
 })
 export const page = object({
   id, title: id, chapter: id.optional(), chapterPath: z.array(id).min(1).optional(),

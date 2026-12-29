@@ -9,6 +9,7 @@ const decision = z.strictObject({ id, choice: z.enum(['local', 'returned', 'merg
 export const glxExternalCommandSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('inspect') }),
   z.strictObject({ action: z.literal('pin'), sessionId: id, versionId: id.optional() }),
+  z.strictObject({ action: z.literal('unpin'), sessionId: id, reviewId: id }),
   z.strictObject({ action: z.literal('checkout'), sourcePath: sourcePath.optional(), version: version.optional(),
     dependencies: z.boolean().optional(), additionalFiles: z.array(sourcePath).optional() }),
   z.strictObject({ action: z.literal('review'), sourcePath: sourcePath.optional(), sessionId: id.optional(), directory: z.boolean().optional() }),

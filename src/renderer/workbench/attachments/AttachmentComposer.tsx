@@ -17,6 +17,7 @@ export interface AttachmentComposerProps {
   onChange(value: InputAttachmentReference[], previous: readonly InputAttachmentReference[]): void
   disabled?: boolean
   onBusyChange?(busy: boolean): void
+  onRetainChange?(retained: boolean): void
   renderReferences?(summary: { count: number; first?: string; thumbnail?: ReactNode; error: boolean; preparing: boolean }, details: ReactNode): ReactNode
   /** A function child receives the add actions for a "+" menu; plain children keep the inline buttons. */
   children?: ReactNode | ((actions: AttachmentActions) => ReactNode)
@@ -119,7 +120,7 @@ function AttachmentPreview({ preview, folder, close }: { preview: Preview; folde
 }
 
 /** Controlled draft references only. Intake, extraction and preview all use the main snapshot owner. */
-export function AttachmentComposer({ api = window.desktopAPI?.attachments, value, onChange, disabled = false, onBusyChange, children, workspaceDirectory, renderReferences }: AttachmentComposerProps) {
+export function AttachmentComposer({ api = window.desktopAPI?.attachments, value, onChange, disabled = false, onBusyChange, onRetainChange, children, workspaceDirectory, renderReferences }: AttachmentComposerProps) {
   const [snapshots, setSnapshots] = useState<Record<string, AttachmentSnapshot>>({})
   const snapshotReads = useMemo(() => new Map<string, Promise<AttachmentSnapshot>>(), [api])
   const ids = useMemo(() => [...new Set(value.map(ref => ref.attachmentId))], [value])
@@ -159,10 +160,14 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     if (url) return () => URL.revokeObjectURL(url)
   }, [preview?.url])
   const preparing = jobs.some(job => job.state === 'queued' || job.state === 'reading' || job.state === 'preparing')
+  const retained = busy || preparing || jobs.some(job => job.state === 'failed' || job.state === 'cancelled' && Boolean(job.authorizationId))
   // Let the conversation owner retain this composer before a switch can unmount it.
   const reportBusy = useRef(onBusyChange)
   reportBusy.current = onBusyChange
   useLayoutEffect(() => { reportBusy.current?.(busy || preparing) }, [busy, preparing])
+  const reportRetain = useRef(onRetainChange)
+  reportRetain.current = onRetainChange
+  useLayoutEffect(() => { reportRetain.current?.(retained) }, [retained])
   const readSnapshot = (id: string) => {
     let read = snapshotReads.get(id)
     if (!read) {

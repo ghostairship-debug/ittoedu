@@ -101,15 +101,15 @@ function projectGroup(draft: ProjectData, current: Page[], previous: SharedPageS
   if (next && previous?.kind === next.kind && rows.length === prior.length &&
       rows.every((row,i) => row.key === prior[i].key && row.title === prior[i].title)) return false
   const paired = pairRows(old, prior, rows)
-  // An unfinished revision loses the original row count. A gap proves a
-  // partial placement, and even a contiguous keyed selection can be a prefix.
+  // An unfinished revision loses the original row count. A gap or a recorded
+  // partial flag proves a partial placement; key presence alone does not.
   const subset = previous ? prior.length > old.length
-    : old.some((page, i) => page.view!.index !== i || page.view!.key !== undefined)
+    : old.some((page, i) => page.view!.index !== i || page.view!.partial)
   const placements: Page[] = []
   rows.forEach((row, index) => {
     const page = paired.get(index)
     if (subset && !page) return
-    const view = { group, kind:next!.kind, index, ...(row.key && {key:row.key}) }
+    const view = { group, kind:next!.kind, index, ...(row.key && {key:row.key}), ...(subset && { partial: true as const }) }
     const title = sharedPageTitle(row.title, index)
     if (page) {
       const oldRow = prior[page.view!.index]
@@ -188,7 +188,7 @@ export function rebindSharedPages(before: Previous, draft: ProjectData) {
   }
   if (!groups.size) return false
   const used = new Set(draft.deck.pages.map(page => page.id))
-  let changed = false
+  let changed = false, markedPartial = false
   for (const [group,current] of groups) {
     const old = before.deck.pages.filter(page => page.view?.group === group)
     if (old.length !== current.length || current.some((p,i) => p.id !== old[i].id ||
@@ -214,8 +214,17 @@ export function rebindSharedPages(before: Previous, draft: ProjectData) {
         })) continue
     const previous = sharedPageSource(prior)
     // A source editor can save an incomplete script between two edits.
-    // Leave its placements available for reconciliation on the next edit.
-    if (!next && (!previous || scripts(html, 'html', undefined, 'interactive').opaque.length)) continue
+    // Record partial selection before losing the last parseable revision,
+    // and leave placements available for reconciliation on the next edit.
+    if (!next && (!previous || scripts(html, 'html', undefined, 'interactive').opaque.length)) {
+      if (previous && previous.pages.length > current.length) {
+        for (const page of current) if (!page.view!.partial) {
+          page.view = { ...page.view!, partial: true }
+          markedPartial = true
+        }
+      }
+      continue
+    }
     if (projectGroup(draft,current,previous,next,used)) changed = true
   }
   if (changed) {
@@ -228,5 +237,5 @@ export function rebindSharedPages(before: Previous, draft: ProjectData) {
     draft.deck.toc = buildToc(draft.deck.pages)
     regroupBackgrounds(before.deck,draft.deck)
   }
-  return changed
+  return changed || markedPartial
 }

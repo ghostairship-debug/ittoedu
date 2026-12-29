@@ -126,6 +126,7 @@ export class AcpAgentHost {
   private recoverySegment?: AcpSessionSegment;
   private sessionMcpServers?: JsonObject[];
   private handoff?: AcpStructuredHandoff;
+  private activeUpdates?: symbol;
   private generation = 0;
   private transition?: Promise<void>;
   private setupController?: AbortController;
@@ -230,6 +231,7 @@ export class AcpAgentHost {
       }
       this.nextSegmentId = nextSegmentId;
       this.binding = createdBinding;
+      const updateOwner = this.activeUpdates = Symbol();
       this.handoff = structuredClone(createdBinding.handoff ?? emptyAcpHandoff());
       this.state.nativeDiskAccess = true;
       this.setReadiness('connecting', '正在确认本机 Agent 的协议、认证和能力'); this.publish();
@@ -238,7 +240,7 @@ export class AcpAgentHost {
         onBeforeCancel: ({ reason }) => createdBinding.revoke(reason),
         permissionPolicy: (request, signal) => this.requestPermission(request, signal),
         onSessionUpdate: event => {
-          if (generation !== this.generation) return;
+          if (this.activeUpdates !== updateOwner) return;
           this.state.configuration = acpConfigurationControls(this.session?.configuration ?? []);
           this.options.onEvent?.({ type: 'update', segmentId: nextSegmentId,
             nativeSessionId: event.sessionId, update: event.update, replay: event.replay });
@@ -426,6 +428,7 @@ export class AcpAgentHost {
   async cancel(): Promise<AcpHostSnapshot> {
     if (this.transition) throw new Error('正在切换 Agent');
     ++this.generation;
+    this.activeUpdates = undefined;
     this.state.phase = 'switching'; this.publish();
     this.transition = this.stopCurrent('cancel');
     try {
@@ -447,7 +450,7 @@ export class AcpAgentHost {
   }
 
   async dispose(): Promise<void> {
-    ++this.generation; this.setupController?.abort();
+    ++this.generation; this.activeUpdates = undefined; this.setupController?.abort();
     await this.transition?.catch(() => undefined); await this.stopCurrent('close');
   }
 
@@ -494,6 +497,7 @@ export class AcpAgentHost {
 
   private async stopCurrent(reason: string): Promise<void> {
     const binding = this.binding, session = this.session;
+    this.activeUpdates = undefined;
     let failure: unknown;
     try {
       try { await binding?.revoke(reason); } catch (error) { failure = error; }

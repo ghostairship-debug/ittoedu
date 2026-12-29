@@ -89,6 +89,25 @@ it('暂存未完成脚本再修复时只接回选用的页，完整原件仍同�
   next.files['index.html'] = program(['a甲','b乙','c丙','d丁'])
   expect(modelToProjectData(projectDataToGlxModel(next, complete)).deck.pages.map(p => p.view?.key))
     .toEqual(['a','b','c','d'])
+
+  // Complete keyed presentation saved with an incomplete script, then repaired with a new page.
+  const completeBroken = modelToProjectData(complete)
+  completeBroken.files['index.html'] = source.replace('show(0)', 'show(')
+  const completeSaved = await readGlxModel(await createGlxBytes(projectDataToGlxModel(completeBroken, complete)))
+  const completeRepaired = modelToProjectData(completeSaved)
+  completeRepaired.files['index.html'] = program(['a甲','b乙','c丙','d丁'])
+  expect(modelToProjectData(projectDataToGlxModel(completeRepaired, completeSaved)).deck.pages.map(p => p.view?.key))
+    .toEqual(['a','b','c','d'])
+
+  // Contiguous prefix selection saved with an incomplete script must stay partial on repair.
+  const prefix = initial(source, data => { data.deck.pages.splice(2, 1) })
+  const prefixBroken = modelToProjectData(prefix)
+  prefixBroken.files['index.html'] = source.replace('show(0)', 'show(')
+  const prefixSaved = await readGlxModel(await createGlxBytes(projectDataToGlxModel(prefixBroken, prefix)))
+  const prefixRepaired = modelToProjectData(prefixSaved)
+  prefixRepaired.files['index.html'] = program(['a甲','b乙','c丙','d丁'])
+  expect(modelToProjectData(projectDataToGlxModel(prefixRepaired, prefixSaved)).deck.pages.map(p => p.view?.key))
+    .toEqual(['a','b'])
 })
 
 it('同名新键不能接管原页的手改、图层和跳转，整组换键也要检查移除', () => {

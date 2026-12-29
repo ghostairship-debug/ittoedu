@@ -61,6 +61,10 @@ export async function startLocalDevProcess(root: string, signal: AbortSignal, po
         child.removeListener('close', onClose)
         output.close()
         stderr.close()
+        // Closing readline pauses both piped streams; resume draining so the live
+        // Vite child cannot block once its output exceeds OS pipe capacity.
+        child.stdout?.resume()
+        child.stderr?.resume()
       }
       output.on('line', (line: string) => {
         const address = /\bLocal:\s+(https?:\/\/\S+)/.exec(stripVTControlCharacters(line))?.[1]

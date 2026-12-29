@@ -120,19 +120,24 @@ function memberPath(project: ProjectData, member: ScheduleMember) {
 
 /** An older returned bindings.json can omit the roster or some of its members.
  * Preserve them on the detached draft even if accepting the workbook is deferred. */
-export function retainScheduleMembers(previous: ProjectData, next: ProjectData) {
+export function retainScheduleMembers(previous: ProjectData, next: ProjectData, moves?: ReadonlyMap<string, string>) {
+  const renamed = moves?.size ? new Map([...moves].map(([from, to]) => [pathKey(from), to])) : undefined
+  const mapPath = (path: string) => renamed?.get(pathKey(path)) ?? path
   for (const prior of previous.bindings.scheduleGroups ?? []) {
-    const path = existingPath(next, prior.path)
+    const path = existingPath(next, mapPath(prior.path))
     if (!path) continue
     const groups = next.bindings.scheduleGroups ??= []
     const group = groupFor(groups, path)
     if (!group) {
-      groups.push({ ...structuredClone(prior), path })
+      const cloned = structuredClone(prior)
+      groups.push({ ...cloned, path, members: cloned.members.map(member =>
+        'path' in member ? { ...member, path: mapPath(member.path) } : member) })
       continue
     }
     if (group.sourceId !== prior.sourceId || !sameScheduleKey(group, prior))
       throw new LinkageConflictError('回件与工程已采用的排期来源或业务键不一致：' + prior.path)
-    const members = structuredClone(prior.members)
+    const members = structuredClone(prior.members).map(member =>
+      'path' in member ? { ...member, path: mapPath(member.path) } : member)
     for (const incoming of group.members) {
       const member = members.find(item => item.field === incoming.field && ('pageId' in incoming
         ? 'pageId' in item && item.pageId === incoming.pageId

@@ -458,7 +458,7 @@ function sameScopelessOperation(a: ModelToolCall, b: ModelToolCall, catalog?: Pr
 }
 interface ContinuationImage { sourceRunId: string; job: string; resourceId: string; sourceDocumentId: string; destinationDocumentId?: string }
 type ConfirmedQuestionDraft = Awaited<ReturnType<DocumentToolGateway['prepareQuestionDraft']>>
-type ApprovalOutcome = ApprovalDecision | 'stopped' | 'steering' | 'approval-publish-failed'
+type ApprovalOutcome = ApprovalDecision | 'stopped' | 'steering' | 'approval-publish-failed' | 'retired'
 type QuestionOutcome = { kind: 'answered'; answer: UserAnswer; currentDraft?: ConfirmedQuestionDraft[] } | { kind: 'stopped' } | { kind: 'steering' } | { kind: 'question-publish-failed' }
 class ExecutionStopReason extends Error { constructor(readonly code: string, message: string) { super(message) } }
 type ImageStatus = Partial<Pick<import('../../../shared/workbench/images').ImageJobSnapshot, 'jobId' | 'status' | 'failure'>>
@@ -3995,7 +3995,11 @@ export class ExecutionEngine {
     const endedAt = this.now()
     active.pageWaits.push({ callId, startedAt, endedAt })
     if (active.approval?.callId === callId) active.approval = undefined
-    if (decision !== 'stopped' && decision !== 'steering' && decision !== 'approval-publish-failed') {
+    if (decision === 'retired') {
+      await this.event(record, callId, 'tool', { toolName, label, status: 'cancelled', error: '代码编排已结束，子调用未派发，审批已取消' }, 'append', undefined, endedAt)
+      if (!active.stopped && !active.approval && !active.question)
+        await this.event(record, 'run-state', 'run.state', { status: 'running', label: '正在执行' })
+    } else if (decision !== 'stopped' && decision !== 'steering' && decision !== 'approval-publish-failed') {
       await this.event(record, callId, 'tool', { toolName, label, status: decision === 'deny' ? 'denied' : 'approved', decision }, 'append', undefined, endedAt)
       if (!active.stopped && !active.approval) await this.event(record, 'run-state', 'run.state', { status: 'running', label: '正在执行' })
     }
@@ -6684,7 +6688,10 @@ export class ExecutionEngine {
         const child = tool
         dispatch.cancelPending = () => {
           if (child.result || child.state === 'returned') return false
-          if (active.approval?.callId === callId) active.approval.settle('stopped')
+          if (active.approval?.callId === callId) {
+            active.approval.settle('retired')
+            active.approval = undefined
+          }
           child.state = 'returned'
           child.receiptTime = this.now()
           child.result = { kind: 'read', data: { status: 'not-started', reason: '代码编排已结束，子调用未派发' } }

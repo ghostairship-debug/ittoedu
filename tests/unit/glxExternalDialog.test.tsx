@@ -59,7 +59,11 @@ it('keeps the selected historical version when refreshing a stale preview and le
   advance(3)
   await click('重新核对')
   await click('取消固定')
-  expect(calls.slice(1)).toEqual(Array(2).fill({ action: 'pin', sessionId: 'pack', versionId: 'old' }))
+  expect(calls.slice(1)).toEqual([
+    { action: 'pin', sessionId: 'pack', versionId: 'old' },
+    { action: 'pin', sessionId: 'pack', versionId: 'old' },
+    { action: 'unpin', sessionId: 'pack', reviewId: 'pin-3' },
+  ])
   expect(button('暂停跟随')).toBeDefined()
 })
 

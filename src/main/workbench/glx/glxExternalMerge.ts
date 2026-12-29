@@ -253,6 +253,6 @@ export function prepareExternalMerge(input: {
     for (const [from, to] of moves) remap(candidate, from, to)
     if (result.manifest.projectId !== project.manifest.projectId || result.manifest.encryption !== project.manifest.encryption)
       throw new Error('回件不能更改当前工程身份或保护设置。')
-    return { project: parseProject(candidate), pending, mergedBooks }
+    return { project: parseProject(candidate), pending, mergedBooks, moves }
   } }
 }

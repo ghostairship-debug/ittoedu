@@ -208,7 +208,13 @@ export async function prepareGlxTransfer(source: ProjectData, destination: Proje
       delete page.flowPosition
       // The receiver may already have a program called "start". Keep only
       // the selected placements, with their original indices into this copy.
-      if (page.view) page.view.group = newId(page.view.group)
+      if (page.view) {
+        const groupId = page.view.group
+        const partial = source.deck.pages.filter(p => p.view?.group === groupId).length
+          > pages.filter(p => p.view?.group === groupId).length
+        page.view.group = newId(groupId)
+        if (partial) page.view.partial = true
+      }
       page.id = newId(page.id)
       page.path = rename(page.path)
     }

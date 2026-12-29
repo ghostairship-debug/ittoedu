@@ -145,6 +145,7 @@ type AttachmentOwner = {
   directory?: string
   value: InputAttachmentReference[]
   preparing?: boolean
+  retained?: boolean
   saving?: Promise<void>
 }
 const pendingRegions = (record: ConversationRecord) => pendingRegionDraft(record.workspaceId, 'main:' + record.conversationId)
@@ -582,7 +583,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       const current = owners.find(item => item.conversation.conversationId === id)
       const next = update(current)
       if (current === next) return owners
-      if (!next?.preparing && !next?.saving) return owners.filter(item => item !== current)
+      if (!next?.preparing && !next?.retained && !next?.saving) return owners.filter(item => item !== current)
       return current ? owners.map(item => item === current ? next : item) : [...owners, next]
     })
   }
@@ -3083,6 +3084,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
                 ? { ...current, preparing }
                 : { ...current, ...owner, preparing }
               : current && { ...current, preparing })}
+          onRetainChange={retained => updateAttachmentOwner(owner.conversation.conversationId, current =>
+            retained
+              ? current && owner.conversation.conversationId !== activeRef.current?.conversationId
+                ? { ...current, retained }
+                : { ...current, ...owner, retained }
+              : current && { ...current, retained })}
           onChange={(value, previous) => changeOwnedAttachments(owner.conversation, previous, value)}>
           {actions => owner.conversation.conversationId !== active?.conversationId ? null :
             <RegionDraft ref={regionDraft} shortcut owner={'main:' + owner.conversation.conversationId} label="主输入"

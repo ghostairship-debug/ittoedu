@@ -45,8 +45,8 @@ export function compareExternal(state: ExternalState, snapshot: DocumentSnapshot
 
 // Project all accepted changes on a detached draft. The live document gets
 // exactly one CAS history entry even when several linked originals change.
-async function projectLinkedFiles(previous: ProjectData, next: ProjectData, mergedBooks: MergedBooks, notices: string[]) {
-  retainScheduleMembers(previous, next)
+async function projectLinkedFiles(previous: ProjectData, next: ProjectData, mergedBooks: MergedBooks, moves: ReadonlyMap<string, string>, notices: string[]) {
+  retainScheduleMembers(previous, next, moves)
   // parseProject resolved each group to the actual spelling in the returned
   // package. The same workbook may have had a different case in the local one.
   const prior = new Map(Object.entries(previous.files).map(([path, file]) => [pathKey(path), file]))
@@ -127,7 +127,7 @@ export async function applyExternal(owner: DocumentSession, state: ExternalState
       throw error
     }
   }
-  const next = await projectLinkedFiles(previous, result.project, result.mergedBooks, notices)
+  const next = await projectLinkedFiles(previous, result.project, result.mergedBooks, result.moves, notices)
   const assertActive = () => {
     if (externalSessions(owner).get(state.info.sessionId) !== state || (pin ? state.pin !== pending.plan : pending !== state.pending)
       || automatic && state.info.paused || owner.readIdentity().epoch !== snapshot.epoch) throw new Error('本次合回已取消。')
@@ -268,6 +268,10 @@ export async function operateGlxExternal(window: BrowserWindow, host: DocumentHo
     const message = state.info.paused ? '已暂停跟随，保留当前稿。' : '已恢复跟随后续保存。'
     if (!state.pending) state.info.message = message
     return result({ message: await persistExternal(owner, state) ?? message })
+  }
+  if (state && command.action === 'unpin') {
+    if (state.pin?.review.reviewId === command.reviewId) state.pin = undefined
+    return result()
   }
   if (state && command.action === 'pin') {
     if (!state.info.linked || !state.initial) throw new Error('这份原件没有可固定的关联时版本。')

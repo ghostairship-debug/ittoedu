@@ -92,11 +92,37 @@ export function GlxExternal({ scope, project, path, hasDraft, onClose, onReceive
   useEffect(() => {
     if (!busy && document.activeElement === document.body) panel.current?.focus({ preventScroll: true })
   }, [busy, review])
-  const reference = (action: () => Promise<void>) => void run(async () => { await action(); onClose() })
-  const back = () => { compare(undefined); setError(''); setMessage('') }
+  const unpin = async (target: NonNullable<Result['review']>) => {
+    if (!target.pin) return
+    const result = await track(window.desktopAPI!.glx!({
+      type: 'external', ...scope, command: { action: 'unpin', sessionId: target.sessionId, reviewId: target.reviewId },
+    }))
+    if (!result.cancelled) setSessions(result.sessions)
+  }
+  const close = () => {
+    if (!review?.pin) { onClose(); return }
+    void run(async () => {
+      try { await unpin(review) } catch { /* Closing must succeed even if clearing the pin preview fails. */ }
+      onClose()
+    })
+  }
+  const reference = (action: () => Promise<void>) => void run(async () => {
+    await action()
+    if (review?.pin) {
+      try { await unpin(review) } catch { /* Best-effort cleanup before closing. */ }
+    }
+    onClose()
+  })
+  const back = () => {
+    if (!review?.pin) { compare(undefined); setError(''); setMessage(''); return }
+    void run(async () => {
+      try { await unpin(review) } catch { /* Still leave the review and clear stale state. */ }
+      compare(undefined); setError(''); setMessage('')
+    })
+  }
   function keyboard(e: KeyboardEvent) {
     e.stopPropagation()
-    if (e.key === 'Escape' && !e.nativeEvent.isComposing && !busy) return review ? back() : onClose()
+    if (e.key === 'Escape' && !e.nativeEvent.isComposing && !busy) return review ? back() : close()
     if (e.key !== 'Tab') return
     const controls = e.currentTarget.querySelectorAll<HTMLElement>('button:enabled, input:enabled, select:enabled, summary')
     const first = controls[0], last = controls[controls.length - 1]
@@ -111,7 +137,7 @@ export function GlxExternal({ scope, project, path, hasDraft, onClose, onReceive
         <h2 className="modal__title">{review?.pin ? '固定到所选版本' : review ? session?.material ? '审阅跨稿更新' : '核对外改' : '来源与外改'}</h2>
         <small className="glx-external-grow">{hasDraft ? '草稿仍在编辑器中。这里只核对已应用的内容。' : project.manifest.title}</small>
         {!review && <button disabled={busy} onClick={() => send({ action: 'inspect' })}><RefreshCw size={14} />刷新记录</button>}
-        <button autoFocus disabled={busy} onClick={onClose} aria-label="关闭来源与外改"><X size={16} /></button>
+        <button autoFocus disabled={busy} onClick={close} aria-label="关闭来源与外改"><X size={16} /></button>
       </header>
       {review ? <GlxExternalReview key={review.reviewId} review={review} busy={busy} error={error} message={message}
         material={session?.material}

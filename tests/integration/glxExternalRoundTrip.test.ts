@@ -509,3 +509,70 @@ it('links only the selected workbook in another open GLX and follows publication
   expect(h.snapshot().files[page]).toContain('>64<')
   expect(state.following).toBeUndefined()
 }, 20000)
+
+it('clears a dismissed pin preview on unpin so automatic upstream following stays active', async () => {
+  const book = await roster()
+  const h = await glxOfficeSession({ [path]: book, [page]: '<output id="count">42</output>' }, {
+    links: [{ id: 'count', from: { path, sheet, field: 'B2' }, to: { path: page, field: 'count' } }],
+  })
+  const { documentId, epoch } = await h.host.createGlx(projectModel({ [path]: book }))
+  const source = createGlxProjectSession(h.host.registry.get(documentId), { actor: 'human' })
+  await h.host.saveGlx(documentId, join(h.root, '上游固定.glx'))
+  const link = await operateGlxExternal(null!, h.host, h.owner, h.owner.read(), {
+    action: 'link', version: 'saved', sourcePath: path, upstream: { documentId, epoch, sourcePath: path },
+  })
+  const sessionId = link.sessions[0]!.sessionId
+  const edit = async (value: number) => {
+    const project = source.snapshot()
+    project.files[path] = (await editWorkbook(book, value, 43)).bytes
+    await source.commit(project, source.revision)
+    await h.host.saveGlx(documentId)
+  }
+  await edit(50)
+  expect(h.snapshot().files[page]).toContain('>50<')
+  const pinPreview = await operateGlxExternal(null!, h.host, h.owner, h.owner.read(), { action: 'pin', sessionId })
+  expect(pinPreview.review?.pin).toBe(true)
+  // Stale reviewId must not clear the active pin preview.
+  await operateGlxExternal(null!, h.host, h.owner, h.owner.read(), { action: 'unpin', sessionId, reviewId: 'wrong-id' })
+  expect(externalSessions(h.owner).get(sessionId)?.pin).toBeTruthy()
+  await operateGlxExternal(null!, h.host, h.owner, h.owner.read(), { action: 'unpin', sessionId, reviewId: pinPreview.review!.reviewId })
+  expect(externalSessions(h.owner).get(sessionId)?.pin).toBeUndefined()
+  await edit(63)
+  expect(h.snapshot().files[page]).toContain('>63<')
+}, 20000)
+
+it('remaps renamed schedule group members without keeping obsolete paths across workbook refresh', async () => {
+  const scheduleBook = async (capacity: number) => (await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx', sheets: [
+    { name: '排期', rows: [['场次', '日期', '容量', '已报', '余位'], ['A', '2026-05-16', capacity, 10, capacity - 10]] },
+  ] })).bytes
+  const book = await scheduleBook(42)
+  const member = 'poster.html', renamed = 'new-poster.html'
+  const h = await glxOfficeSession({
+    [path]: book,
+    [member]: '<output id="count">42</output>',
+  }, {
+    links: [{ id: 'count', from: { path, sheet: '排期', field: 'C2', keyColumn: '场次', keyValue: 'A', valueColumn: '容量' },
+      to: { path: member, field: 'count' } }],
+    scheduleGroups: [{ sourceId: 'sched-1', path, sheet: '排期', keyColumn: '场次', keyValue: 'A',
+      members: [{ path: member, field: 'count', column: '容量' }] }],
+  })
+  const state = installExternalSession(h.owner, { sourcePath: undefined, origin: 'rename.zip', linked: false, version: 'current' },
+    originals(h.snapshot()))
+  const incoming = originals(h.snapshot())
+  incoming[renamed] = incoming[member]!
+  delete incoming[member]
+  const review = compareExternal(state, h.owner.read(), incoming)
+  expect(review.items).toContainEqual(expect.objectContaining({ kind: 'renamed', previousPath: member, path: renamed }))
+  await applyExternal(h.owner, state, h.owner.read(), review.reviewId, [])
+  const afterRename = h.snapshot()
+  expect(afterRename.bindings.scheduleGroups?.[0]?.members).toEqual([{ path: renamed, field: 'count', column: '容量' }])
+  expect(afterRename.bindings.links[0]?.to.path).toBe(renamed)
+
+  const refreshState = installExternalSession(h.owner, { sourcePath: path, origin: path, linked: false, version: 'current' },
+    originals(h.snapshot(), path))
+  const updated = originals(h.snapshot(), path)
+  updated[path] = await scheduleBook(88)
+  const refreshReview = compareExternal(refreshState, h.owner.read(), updated)
+  await applyExternal(h.owner, refreshState, h.owner.read(), refreshReview.reviewId, [])
+  expect(h.snapshot().files[renamed]).toContain('>88<')
+}, 20000)

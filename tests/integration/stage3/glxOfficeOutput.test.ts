@@ -62,6 +62,30 @@ it('preserves merged handout columns and rendered separators between formatted r
   } finally { await browser.close() }
 }, 15000)
 
+it('preserves a visible merged heading whose spanned body cells use visibility:hidden', async () => {
+  const { project } = glxObservationFixture('可见合并表头')
+  const plan = glxPrintPlan(project, { type: 'print', output: 'docx', paper: 'A4', landscape: false, fit: 'contain' })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true })
+    await page.setContent(`<article><table>
+      <thead><tr><th colspan="2">Total</th><th>Amount</th></tr></thead>
+      <tbody><tr><td style="visibility:hidden">1</td><td style="visibility:hidden">2</td><td>3</td></tr></tbody>
+    </table></article>`)
+    const result = await glxOfficeOutput(plan, 'docx', {
+      read: script => page.evaluate(script), capture: async () => { throw new Error('Unexpected slide capture') },
+    })
+    const xml = new OfficePackage(result.bytes).xml('word/document.xml')
+    expect(descendants(xml, NS.word, 'gridCol')).toHaveLength(3)
+    const rows = descendants(xml, NS.word, 'tr').map(row => descendants(row, NS.word, 'tc'))
+    expect(rows.map(row => row.map(cell => textOf(cell, NS.word)))).toEqual([
+      ['Total', 'Amount'],
+      ['', '', '3'],
+    ])
+    expect(descendants(rows[0][0], NS.word, 'gridSpan')[0]?.getAttribute('w:val')).toBe('2')
+  } finally { await browser.close() }
+}, 15000)
+
 it('exports the chosen live view as editable slides and reflows the full article into a Word handout', async () => {
   const image = await sharp({ create: { width: 24, height: 24, channels: 3, background: '#00ff00' } }).png().toBuffer()
   const { project } = glxObservationFixture('读者稿', ['first', 'second'], ({ deck, files, canvas }) => {

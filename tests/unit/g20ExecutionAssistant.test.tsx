@@ -621,6 +621,44 @@ it('keeps queued intake and unsaved text on the original workspace after the vie
   } finally { Object.defineProperty(window, 'desktopAPI', { configurable: true, value: prior }) }
 })
 
+it('retains a background failed authorized attachment job and its grant so returning allows retry without re-selecting', async () => {
+  const convA = conversation('a', '会话甲', '甲')
+  const convB = conversation('b', '会话乙', '乙')
+  const { api } = executionFixture([convA, convB])
+  let rejectIntake!: (reason: Error) => void
+  const receiveGranted = vi.fn(() => new Promise<any>((_resolve, reject) => { rejectIntake = reject }))
+  const release = vi.fn(async () => {})
+  const prior = window.desktopAPI
+  Object.defineProperty(window, 'desktopAPI', { configurable: true, value: { ...prior, attachments: {
+    select: vi.fn(async () => [{ name: '授权材料.pdf', authorizationId: 'grant-1' }]),
+    receiveGranted,
+    receive: vi.fn(),
+    snapshot: vi.fn(async () => ({ id: 'snap-grant', name: '授权材料.pdf', gaps: [], source: { kind: 'file' }, representations: [{ id: 'text', kind: 'text' }] })),
+    release,
+    cancel: vi.fn(async () => {}),
+  } } })
+  try {
+    render(<ExecutionAssistant root={workspace.rootPath} api={api} settingsAPI={settingsFixture(false)} captureDocuments={async () => []} prepareSend={async () => true} />)
+    await screen.findByRole('textbox', { name: '给果铃AI发消息' })
+    fireEvent.click(screen.getByRole('button', { name: '添加' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '添加附件（图片或文档）' }))
+    await waitFor(() => expect(receiveGranted).toHaveBeenCalledTimes(1))
+    // Switch to conversation B while A's authorized attachment is preparing.
+    fireEvent.click(screen.getByRole('button', { name: '会话乙' }))
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('乙'))
+    // Fail A's preparation while A is hidden.
+    await act(async () => { rejectIntake(new Error('暂时无法读取')) })
+    expect(release).not.toHaveBeenCalled()
+    // Return to A and retry without selecting the file again.
+    fireEvent.click(screen.getByRole('button', { name: '会话甲' }))
+    const retry = await screen.findByRole('button', { name: '重试' })
+    receiveGranted.mockResolvedValueOnce({ id: 'snap-grant', name: '授权材料.pdf', gaps: [], source: { kind: 'file' }, representations: [{ id: 'text', kind: 'text' }] })
+    fireEvent.click(retry)
+    await waitFor(() => expect(receiveGranted).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(release).toHaveBeenCalledWith(['grant-1']))
+  } finally { Object.defineProperty(window, 'desktopAPI', { configurable: true, value: prior }) }
+})
+
 const settingsView = (configured: boolean): ExecutionSettingsView => ({
   secureStorageAvailable: true,
   modelFavorites: [],

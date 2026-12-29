@@ -121,6 +121,8 @@ export async function buildProgramProjection(source: Awaited<ReturnType<typeof r
     if (missing) throw new Error(missing.message)
     return { html, siblingFiles: closure.siblingFiles, generatedLock }
   } finally {
-    await fs.rm(root, { recursive: true, force: true, maxRetries: 3 })
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 3 }).catch(error => {
+      console.warn('本次构建临时目录未能回收', root, error)
+    })
   }
 }

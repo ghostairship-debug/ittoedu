@@ -122,6 +122,6 @@ function updateGroup(draft: ProjectData, prior: Page[], pages: Page[], ops: Stru
   for (const page of pages) {
     const index = sequence.indexOf(page.id)
     const row = plan.pages[index] ?? mismatch()
-    page.view = { group: view.group, kind: view.kind, index, ...(row.key && { key: row.key }) }
+    page.view = { group: view.group, kind: view.kind, index, ...(row.key && { key: row.key }), ...(page.view?.partial && { partial: true as const }) }
   }
 }

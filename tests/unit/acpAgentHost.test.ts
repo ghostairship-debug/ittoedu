@@ -705,4 +705,40 @@ describe('ACP product host', () => {
     assert.equal(agent.sent.some(message => message.method === 'session/new' || message.method === 'session/prompt'), false);
     await host.dispose();
   });
+
+  it('keeps receiving session updates from the live agent when preparing another agent fails', async () => {
+    const first = new NativeAgent();
+    const events: string[] = [];
+    let discoverCount = 0;
+    const { host } = fixture(first, {}, {
+      discover: async () => ({
+        agents: [
+          { id: 'codex', name: 'Codex', nativeInstalled: true, adapterInstalled: true, readiness: 'unverified', documentationUrl: 'https://example.invalid/codex', nativeLoginHint: 'codex login' },
+          { id: 'claude', name: 'Claude', nativeInstalled: false, adapterInstalled: false, readiness: 'unverified', documentationUrl: 'https://example.invalid/claude', nativeLoginHint: 'claude login' },
+        ],
+        launches: discoverCount++ === 0 ? [{ id: 'codex', command: 'unused', args: [] }] : [{ id: 'codex', command: 'unused', args: [] }],
+      }),
+      onEvent: event => {
+        if (event.type === 'update') {
+          const text = (event.update?.content as { text?: string } | undefined)?.text;
+          if (text) events.push(text);
+        }
+      },
+    });
+    await host.selectAgent('codex');
+    await assert.rejects(host.selectAgent('claude'));
+    assert.equal(host.snapshot.phase, 'ready');
+    assert.equal(host.snapshot.selectedAgentId, 'codex');
+    const prompt = host.prompt('Reply after failed switch'); await tick();
+    first.emit({ method: 'session/update', params: { sessionId: 'native-1', update: {
+      sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'still alive' },
+    } } });
+    first.emit({ method: 'session/update', params: { sessionId: 'native-1', update: {
+      sessionUpdate: 'tool_call', status: 'completed', toolCallId: 't-1',
+    } } });
+    await tick();
+    assert.deepEqual(events, ['still alive']);
+    first.finish(); await prompt;
+    await host.dispose();
+  });
 });
