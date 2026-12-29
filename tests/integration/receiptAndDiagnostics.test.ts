@@ -167,7 +167,7 @@ it('does not misreport a subsequent human syntax error introduced after a valid 
   expect(unsaved.requests[2].messages.map(m => m.content).join('\n')).toContain('脚本语法错误（仅供定位，已保留原件）')
 })
 
-it('reports script syntax errors once on acceptDirectOutput when no local resources are missing', async () => {
+it('keeps the unsaved draft status and reports syntax errors once without changing completion on recovery', async () => {
   const broken = '<!doctype html><script>const bad = (;</script><p>hi</p>'
   const dir = await mkdtemp(join(tmpdir(), 'direct-syntax-'))
   const host = new DocumentHostService(join(dir, 'docs'))
@@ -212,7 +212,23 @@ it('reports script syntax errors once on acceptDirectOutput when no local resour
   const commit = page.events.findLast(ev => ev.itemId === HTML_DRAFT_COMMIT_ITEM_ID && ev.type === 'document.commit')
   expect(commit).toBeDefined()
   const text = String(commit!.data.text ?? '')
+  expect(text).toMatch(/^可继续编辑，尚未保存。/)
   expect(text.match(/脚本语法错误/g) ?? []).toHaveLength(1)
+
+  // The draft commit was published before the terminal run checkpoint.
+  await runs.save({ ...run, status: 'running', version: run.version + 1 })
+  const [recovered] = await engine.recover(run.runId)
+  expect(recovered?.status).toBe(run.status)
+
+  // A second interruption can happen after the document operation but before the event exists.
+  const runId = randomUUID()
+  await runs.save({ ...run, runId, status: 'running', version: 1 })
+  const draft = await host.createHtmlDraft(broken, { assets: {}, components: {} }, runId, () => true)
+  const [restored] = await engine.recover(runId)
+  expect(restored?.status).toBe('completed')
+  const rebuilt = (await events.readPage({ conversationId: 'chat-direct', limit: 200 })).events
+    .filter(ev => ev.runId === runId && ev.type === 'document.commit')
+  expect(rebuilt.map(ev => ev.data)).toEqual([expect.objectContaining({ documentId: draft.documentId, text })])
 })
 
 it('surfaces script-parse errors in prepareDirectHtml without blocking valid or broken drafts', async () => {

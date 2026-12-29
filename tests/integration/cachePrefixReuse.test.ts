@@ -472,19 +472,31 @@ it('preserves a byline edited during the first request even when the second writ
   expect(finalSource).toContain(manual)
 })
 
-it('preserves cross-turn human edit across local patch and subsequent stale full replace (3 turns)', async () => {
+it.each([false, true])('preserves a human edit through a local patch and a full rewrite (3 turns, review read = %s)', async reviewRead => {
   const path = 'three-turn.html'
   const original = '<!doctype html>\n<body>\n<h1>Morning</h1>\n<div class="spacer">a</div>\n<div class="spacer">b</div>\n<p>Original Byline</p>\n</body>'
-  const manual = 'Human Cross-Turn 303'
+  // The review sees the full paragraph, while the ordinary change notice can only fit its beginning.
+  const manual = reviewRead
+    ? '活动须知。' + Array.from({ length: 12 }, (_, j) => '第' + (j + 1) + '组读者请在入场前到服务台领取分组卡，离场时交还。').join('') + '署名：图书馆志愿者小组'
+    : 'Human Cross-Turn 303'
   const h = await desktop((body, i) => {
     if (i === 0) return nativeReply(i, { name: 'write', input: { body: [{ old: 'Morning', text: 'Noon' }], finish: true } })
     if (i === 1) return nativeReply(i, '第一轮完成。')
     if (i === 2) return nativeReply(i, { name: 'write', input: { body: [{ old: 'Noon', text: 'Afternoon' }], finish: true } })
-    if (i === 3) return nativeReply(i, '第二轮完成。')
-    if (i === 4) return nativeReply(i, { name: 'tools.load', input: { names: ['file.write'] } })
-    if (i === 5) {
-      // Stale full replace still carrying Original Byline from Turn 1.
-      return nativeReply(i, { name: 'file.write', input: { path, mode: 'replace', content: original.replace('Morning', 'Evening') } })
+    if (reviewRead && i === 3) return nativeReply(i, { name: 'read', input: { from: path } })
+    const endReview = reviewRead ? 4 : 3
+    if (i === endReview) return nativeReply(i, '第二轮完成。')
+    if (i === endReview + 1) return nativeReply(i, { name: 'tools.load', input: { names: ['file.write'] } })
+    if (i === endReview + 2) {
+      let content = original.replace('Morning', 'Evening')
+      if (reviewRead) {
+        // Use only the last complete paragraph in the actual request. The other case always submits the stale byline.
+        const text = body.input.flatMap(m => [...(m.content ?? []).map(c => c.text ?? ''), m.output ?? '']).join('\n')
+        const paragraph = [...text.matchAll(/<p>([^<>]+)<\/p>/g)].at(-1)?.[1]
+        expect(paragraph).toBeDefined()
+        content = content.replace('Original Byline', paragraph!)
+      }
+      return nativeReply(i, { name: 'file.write', input: { path, mode: 'replace', content } })
     }
     return nativeReply(i, '第三轮完成。')
   })
@@ -502,7 +514,9 @@ it('preserves cross-turn human edit across local patch and subsequent stale full
     mutation: { type: 'command', command: { type: 'markdown.replace', source: (v1.model as { source: string }).source.replace('Original Byline', manual) } },
   })).toMatchObject({ status: 'applied' })
   await h.send('改为 Afternoon 并保存。', { documents: [docRef()] })
+  expect(await readFile(filename, 'utf8')).toContain(manual)
   const t3Start = h.packets.length
+  if (reviewRead) expect(JSON.stringify(h.packets[t3Start - 1].input)).toContain(manual)
   await h.send('整稿替换为 Evening 并保留署名。', { documents: [docRef()] })
   expect(JSON.stringify(h.packets[t3Start].input)).toContain(manual)
   const finalSource = (h.documents.registry.get(opened.documentId).read().model as { source: string }).source
@@ -580,14 +594,14 @@ it('delivers an open linked file edited by a human during Turn 1 while omitting 
   expect(t2Suffix).not.toContain('UNIQUE_CHARTS_MARKER')
 })
 
-it('preserves the Round 1 manuscript prefix when the review round performs a pure read lookup', async () => {
+it.each(['read', 'file.read'])('preserves the manuscript prefix and the review lookup (%s)', async lookup => {
   const files = makeBookstoreFiles()
   const h = await desktop((body, i) => {
     if (i === 0) return nativeReply(i, { name: 'write', input: { body: [{ old: '书店年度报告', text: '书店 2026 年报' }], finish: true } })
-    if (i === 1) return nativeReply(i, { name: 'read', input: { from: 'index.html' } })
-    if (i === 2) return nativeReply(i, '已核对并更新标题。')
-    if (i === 3) return nativeReply(i, '已完成第二轮。')
-    return nativeReply(i, '完成。')
+    if (i === 1) return nativeReply(i, lookup === 'read' ? { name: 'read', input: { from: 'index.html' } }
+      : { name: 'tools.load', input: { names: ['file.read'] } })
+    if (lookup === 'file.read' && i === 2) return nativeReply(i, { name: 'file.read', input: { path: 'index.html' } })
+    return nativeReply(i, '已核对并更新标题。')
   })
   for (const [name, content] of Object.entries(files)) {
     await writeFile(join(h.workspace.rootPath, name), content)
@@ -598,6 +612,11 @@ it('preserves the Round 1 manuscript prefix when the review round performs a pur
     return { documentId: opened.documentId, epoch: v.epoch, revision: v.revision, writable: [{ kind: 'document' as const }] }
   }
   await h.send('把标题改为 书店 2026 年报。', { documents: [docRef()] })
+  const next = h.packets.length
   await h.send('继续确认。', { documents: [docRef()] })
-  expectSharedPrefix(h.packets[0], h.packets[3])
+  expectSharedPrefix(h.packets[0], h.packets[next])
+  const reads = h.packets[next].input.filter(m => m.type === 'function_call' && m.name === wire(lookup))
+  expect(reads).toHaveLength(1)
+  expect(h.packets[next].input.find(m => m.type === 'function_call_output' && m.call_id === reads[0].call_id)?.output)
+    .toContain('书店 2026 年报')
 })

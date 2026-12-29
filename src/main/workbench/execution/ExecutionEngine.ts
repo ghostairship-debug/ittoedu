@@ -6012,12 +6012,12 @@ export class ExecutionEngine {
       await this.checkpoint(record)
     }
   }
-  private async publishHtmlDraft(record: ExecutionRunRecord, documentId: string, revision: number, pageReceipt?: string) {
+  private async publishHtmlDraft(record: ExecutionRunRecord, documentId: string, revision: number) {
     await this.event(record, HTML_DRAFT_COMMIT_ITEM_ID, 'document.commit', {
       label: '网页草稿已创建', documentId, revision, documentName: '未命名.html',
       operationId: this.options.gateway.operationIdentity(record.runId, HTML_DRAFT_COMMIT_ITEM_ID),
       applicationStatus: 'applied', status: 'applied',
-      text: [record.remainingGoal?.[0] ?? '可继续编辑，尚未保存。', pageReceipt].filter(Boolean).join(' '),
+      text: ['可继续编辑，尚未保存。', record.remainingGoal?.[0], record.htmlDraftNotice].filter(Boolean).join(' '),
     }, 'snapshot', `${record.runId}:${HTML_DRAFT_COMMIT_ITEM_ID}`)
   }
   private async fitReferenceTexts(input: ExecutionStart, history: ModelChatMessage[], page?: string) {
@@ -6426,11 +6426,9 @@ export class ExecutionEngine {
     try {
       const { source, resources, missing, pageReceipt, syntaxErrors } = await prepareDirectHtml(reply, input.inputContext?.attachments ?? [], this.options.materials, pageImageReader(input))
       const syntaxNote = syntaxErrors?.length ? '脚本语法错误（仅供定位，已保留原件）：' + syntaxErrors.join('；') : ''
-      const notes = [
-        missing.length ? '网页缺少本地资源：' + missing.join('、') : '',
-        syntaxNote,
-      ].filter(Boolean)
-      if (notes.length) record.remainingGoal = notes
+      // Recovery uses remainingGoal to decide whether delivery is complete.
+      if (missing.length) record.remainingGoal = ['网页缺少本地资源：' + missing.join('、')]
+      if (pageReceipt || syntaxNote) record.htmlDraftNotice = [pageReceipt, syntaxNote].filter(Boolean).join('。')
       // Persist the actual manuscript before the user can approve or the document can change.
       await this.checkpoint(record)
       if (active.permission === 'ask') {
@@ -6447,10 +6445,7 @@ export class ExecutionEngine {
       const copy = active.copySource && reconcileHtmlRewrite(active.copySource.source, source)
       const draft = await this.options.createHtmlDraft!(copy ? copy.source : source, resources, runId, isCurrent)
       record.status = missing.length ? 'partial' : 'completed'
-      // publishHtmlDraft prepends remainingGoal[0]; avoid duplicating syntaxNote when missing is empty.
-      const receiptNotice = [pageReceipt, missing.length ? syntaxNote : '']
-        .filter(Boolean).join('。') || undefined
-      await this.publishHtmlDraft(record, draft.documentId, draft.revision, receiptNotice)
+      await this.publishHtmlDraft(record, draft.documentId, draft.revision)
     } catch (error) {
       if (!active.stopped && input.directOutput) await this.event(record, `${requestId}:text.delta`, 'text', { label: '网页原始回复', text: reply })
       throw error
@@ -7549,16 +7544,16 @@ export class ExecutionEngine {
         accepted = undefined
         if (!request.kind && !active.exploration && active.responsesScope && completed.assistant.nativeResponses) {
           if (receiptIndex !== undefined) {
-            // A write/non-read tool call inside the short review round diverges from the anchored manuscript prefix.
-            if (completed.toolCalls.some(call => call.name !== 'read')) fullTurn = undefined
             if (completed.finishReason === 'stop' && !completed.toolCalls.length && fullTurn
               && !record.compacted && !record.steering?.length && !record.workflow && fullTurn.callIds.length) {
               const wanted = new Set(fullTurn.callIds)
-              const paired = record.messages.slice(fullTurn.assistantMessageIndex + 1).filter(m =>
+              const paired = record.messages.slice(fullTurn.assistantMessageIndex + 1, receiptIndex).filter(m =>
                 m.role === 'tool' && typeof m.tool_call_id === 'string' && wanted.has(m.tool_call_id))
               const seen = new Set(paired.map(m => m.tool_call_id))
               if (paired.length === fullTurn.callIds.length && seen.size === fullTurn.callIds.length) {
-                const receiptMessages = record.messages.slice(receiptIndex).filter(m => m.role === 'user')
+                // A whole read at review can advance the rewrite basis. Keep the exact
+                // lookup calls and results alongside the receipt that the reviewer saw.
+                const receiptMessages = record.messages.slice(receiptIndex, request.assistantMessageIndex)
                 const anchored = {
                   messages: [...fullTurn.context.messages, fullTurn.assistant, ...paired, ...receiptMessages],
                   history: fullTurn.context.history,
@@ -8508,8 +8503,11 @@ export class ExecutionEngine {
         // A focused lookup requested at handoff is part of the decision. Do not
         // expand the earlier manuscript or revert to a general execution loop.
         const batch = await admit(frame)
-        if (returned?.copy) returned = { index: returned.index, steering: returned.steering, final: true }
-        else if (returned && !batch.calls.every(t => isHandoffLookup(t.call))) returned = undefined
+        if (returned && (returned.copy || !batch.calls.every(t => isHandoffLookup(t.call)))) {
+          // A new operation ends the read-only review of the anchored manuscript.
+          fullTurn = undefined
+          returned = returned.copy ? { index: returned.index, steering: returned.steering, final: true } : undefined
+        }
         if (active.showCatalog) {
           active.showCatalog = false
           const used = batch.calls.filter(t => t.state === 'pending' && t.call.name !== LOAD_TOOLS).map(t => t.call.name)
@@ -8704,11 +8702,12 @@ export class ExecutionEngine {
           // Keep the short receipt budget without dropping every later edit.
           const excerpt = JSON.stringify(excerpts)
           const sample = excerpts.length <= 4 || excerpt.length <= 500 ? excerpt
-            : JSON.stringify([...excerpts.slice(0, 2), `…（另省略 ${excerpts.length - 4} 处）`, ...excerpts.slice(-2)])
+            : JSON.stringify([...excerpts.slice(0, 2), '…', ...excerpts.slice(-2)])
           const summary = [
             job ? job.action + ' ' + job.to : '', files.length ? '已保存 ' + files.join('、') : batch.reexport ? '' : '未确认保存',
             count ? '局改 ' + count + ' 处。' : changes.length && changes.every(c => c.status === 'unchanged') ? '局改内容未变。' : '',
-            excerpts.length ? '已应用的替换内容节选 ' + sample : '',
+            excerpts.length ? '已应用的替换内容节选 ' + sample
+              + (sample === excerpt ? '' : `（另省略 ${excerpts.length - 4} 处）`) : '',
             locations.length ? '已修改位置 ' + locations.join('；') : '',
             changes.some(c => c.rebased) ? '合入了新的手改，保留当前稿。' : '',
             saved ? '已保存修订 ' + saved.savedRevision : '',
