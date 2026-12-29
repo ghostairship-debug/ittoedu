@@ -9,7 +9,7 @@ import { vueCallSite } from './vueCallSite'
 import {
   HTML_PREVIEW_TARGET_MAX, htmlPreviewTargetReportSchema, componentAuthorRecordSchema, componentAuthorRecordsSchema,
   type ComponentAuthorRecord, type ComponentAuthorGeometry, type PageTextOverrides, type HtmlPreviewTargetReport,
-  type HtmlAnimationCommand, type HtmlPreviewStylePatch, type HtmlPointProbeRequest, type PlacedImagePatch, type HtmlWriterRequest,
+  type HtmlAnimationCommand, type HtmlElementProbe, type HtmlPreviewStylePatch, type HtmlPointProbeRequest, type PlacedImagePatch, type HtmlWriterRequest,
 } from './contracts'
 import { patchPlacedImage } from './patchPlacedImage'
 import { imageFrame } from './imageFrame'
@@ -90,7 +90,7 @@ type EditMode = { type: 'html-preview.edit-mode'; loadId: string; revision: numb
 type Visibility = { type: 'html-preview.visibility'; loadId: string; active: boolean }
 type ConfirmTargets = { type: 'html-preview.confirm-targets'; loadId: string; scanId: string; handles: string[] }
 type RefreshTargets = { type: 'html-preview.refresh-targets'; loadId: string; revision: number }
-type Selection = { type: 'html-preview.selection'; loadId: string; handle: string | null; editable: boolean; editing?: boolean }
+type Selection = { type: 'html-preview.selection'; loadId: string; handle: string | null; editable: boolean; editing?: boolean; located?: boolean }
 type AuthoringRecords = { type: 'html-preview.authoring-records'; loadId: string; records: Record<string, ComponentAuthorRecord> }
 const previewGeometrySchema = componentAuthorRecordSchema.shape.overrides.shape.geometry.unwrap()
 type AuthoringPreview = { type: 'html-preview.authoring-preview'; loadId: string; authorKey: string; geometry: ComponentAuthorGeometry | null }
@@ -751,6 +751,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     // The workbench selection frame also follows responsive reflow (e.g.
     // opening the structure panel). A confirmed hit is skipped by discovery.
     if (viewportChanged) { viewportChanged = false; observeSelection() }
+    if (inspected?.rect) refreshLocation(inspected.element, inspected.rect)
     scanId = `edit-scan-${++scanSerial}`
     frameBridge.confirm([], scanId)
     frameBridge.refresh()
@@ -839,11 +840,21 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     for (const node of discoveredNodes) if (!node.isConnected || !liveDocuments.has(node.ownerDocument!)) forgetDiscovered(node)
   }
-  let inspected: Element | undefined
+  let inspected: { element: Element; rect?: HtmlElementProbe['rect'] } | undefined
   const retireInspection = () => {
     if (!inspected) return
     inspected = undefined
     send({ event: 'inspection-lost' })
+  }
+  // Follow the same live node through reflow and script-driven style changes.
+  // Never pick a replacement by its old screen coordinates.
+  const refreshLocation = (element: Element, previous: HtmlElementProbe['rect']) => {
+    if (!element.isConnected || !authoring.visible(element)) return retireInspection()
+    const { x, y, width, height } = element.getBoundingClientRect()
+    if (x === previous.x && y === previous.y && width === previous.width && height === previous.height) return
+    const rect = { x, y, width, height }
+    inspected = { element, rect }
+    send({ event: 'inspection-moved', rect })
   }
   // Refresh the passive chat reference when the original page navigates in
   // playback. Ignore animation style ticks and collapse related DOM writes.
@@ -879,12 +890,20 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     for (const record of records) if (record.type === 'childList' && (record.removedNodes.length || record.nextSibling)
       && [...record.removedNodes, ...record.addedNodes].some(node => node.nodeType === Node.ELEMENT_NODE)) changedSiblings.add(record.target)
     const roots = mutationRoots(records)
-    const target = inspected
-    if (target && (!target.isConnected || roots.some(root => root.contains(target) || target.contains(root)))) retireInspection()
+    const target = inspected?.element
+    if (target && (!target.isConnected || roots.some(root => root.contains(target) || target.contains(root)))) {
+      const relayout = inspected?.rect && target.isConnected && records.every(record =>
+        record.type === 'attributes' && ['style', 'width', 'height'].includes(record.attributeName!))
+      if (!relayout) retireInspection()
+    }
     if (roots.length) { pruneDisconnected(); scheduleDiscovery(true, roots); diagnostics.layoutChanged() }
   })
   observer.observe(doc.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeOldValue: true })
-  const onViewportChange = () => { viewportChanged = true; retireInspection(); scheduleDiscovery(false) }
+  const onViewportChange = () => {
+    viewportChanged = true
+    if (!inspected?.rect) retireInspection()
+    scheduleDiscovery(false)
+  }
   win.addEventListener('scroll', onViewportChange, true)
   win.addEventListener('resize', onViewportChange)
   const pausedMedia = new Set<HTMLMediaElement>(), pausedAnimations = new Set<Animation>()
@@ -981,7 +1000,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   }
   const paragraphTarget = (element: Element) => {
     const text = paragraphText(element)
-    if (text) return report(text, true) ?? undefined
+    if (text && authoring.visible(text)) return report(text, true) ?? undefined
   }
   // A model inspection never creates a persistent editor handle or changes the
   // user's active inspector. Return only the source evidence for this element.
@@ -998,15 +1017,19 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       registrations: tracking.registrations(element), properties }
   })
   Object.defineProperty(win, probeKey, { configurable: true, value: readProbe })
-  const inspect = (points: HtmlPointProbeRequest['points'], ancestors: boolean, layers = false) => {
+  const inspect = (points: HtmlPointProbeRequest['points'], ancestors: boolean, layers = false, locate = false) => {
     if (ancestors) inspected = undefined
     return readAuthoring(() => probeHtmlElements(doc, points, ancestors, tracking.isRuntimeNode,
       typeof doc.elementsFromPoint === 'function' && doc.adoptedStyleSheets ? (x, y) => authoring.paintedElementAt(x, y) : undefined,
       elementPreview, element => {
         const markup = tracking.markupOf(element)
-        if (markup) inspected = element
+        if (markup && !inspected?.rect) inspected = { element }
         return markup
-      }, paragraphTarget, layers))
+      }, paragraphTarget, layers, locate ? (element, rect) => {
+        if (!authoring.visible(element)) return false
+        inspected = { element, rect }
+        return true
+      } : undefined))
   }
   // On the first paint Chromium can deliver the press to the iframe element and
   // the release to the embedded page. Ask its authoring adapter what was hit.
@@ -1031,11 +1054,13 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       return
     }
     const probes = element?.ownerDocument === doc && (drawing || !targetReport || element.closest('button,a[href],[role="button"]'))
-      ? inspect([{ x: event.clientX, y: event.clientY }], true) : []
+      ? inspect([{ x: clientX, y: clientY }], true, false, !targetReport) : []
     const generated = probes.some(probe => probe.markup && (probe.receiver || !targetReport))
+    // A rendered location is enough for selection, never an inferred binding.
+    const location = probes.some(probe => probe.renderedLocation)
     selected = targetReport?.handle ?? null
     drawMarkers()
-    send({ event: 'targets', targets: targetReport ? [targetReport] : [], intent: 'select', ...(generated || drawing && probes.length ? { probes } : {}) })
+    send({ event: 'targets', targets: targetReport ? [targetReport] : [], intent: 'select', ...(generated || location || drawing && probes.length ? { probes } : {}) })
     if (targetReport?.geometry && targetReport.authoring) return targetReport.handle
   }
   const onClick = (event: MouseEvent) => {
@@ -1587,6 +1612,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       drawMarkers()
     }
     if (message.type === 'html-preview.selection' && (editMode || editingHandle || message.editing)) {
+      if (!message.located && inspected?.rect) inspected = undefined
       frameBridge.select(message.handle, message.editable, message.editing === true)
       selected = typeof message.handle === 'string' && nodes.has(message.handle) ? message.handle : null
       if (!selected || nodes.get(selected) !== wholeDrawing) wholeDrawing = undefined

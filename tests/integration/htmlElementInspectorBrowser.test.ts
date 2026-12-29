@@ -79,6 +79,41 @@ async function beginPick(page: Page) {
   await page.getByLabel('从预览拾取元素').waitFor()
 }
 
+it('HTML 编辑时可点选没有文字字段的绘制内容，保留控件层级且不改写源码', async () => {
+  const source = `<style>
+    button { width:200px; height:90px }
+    i { display:block; width:40px; height:40px; margin:auto }
+    i::after { content:""; display:block; width:100%; height:100%; background:orange }
+    #badge { width:12vw; height:48px; margin:60px; box-shadow:inset 0 0 0 30px teal }
+  </style><body><button aria-label="播放" onclick="this.remove()"><i></i></button>
+  <script>const badge = document.createElement('div'); badge.id = 'badge'; document.body.append(badge)</script>
+  <p>可改文字</p></body>`
+  await withInspector(source, async ({ page, read }) => {
+    const frame = page.frameLocator('iframe[title="HTML 预览"]')
+    await page.getByRole('button', { name: '编辑', exact: true }).click()
+    const outline = page.getByLabel('HTML 对象选框')
+    const tools = page.getByRole('toolbar', { name: 'HTML 对象快捷工具条' })
+    await frame.locator('i').click()
+    await tools.getByRole('button', { name: 'AI 修改' }).waitFor()
+    expect((await outline.boundingBox())!.width).toBeCloseTo((await frame.locator('button').boundingBox())!.width, 0)
+    await tools.getByRole('button', { name: '查看元素来源' }).click()
+    expect(await page.getByLabel('元素层级').locator('[aria-pressed=true]').innerText()).toContain('button')
+    await page.getByRole('button', { name: '关闭元素面板' }).click()
+    const badge = frame.locator('#badge')
+    await badge.click()
+    await tools.getByRole('button', { name: '查看元素来源' }).waitFor()
+    await badge.evaluate(el => { el.style.transform = 'translateX(35px)' })
+    await expect.poll(async () => Math.abs(((await outline.boundingBox())?.x ?? 0) - (await badge.boundingBox())!.x)).toBeLessThan(1)
+    await page.setViewportSize({ width: 960, height: 660 })
+    await expect.poll(async () => Math.abs(((await outline.boundingBox())?.width ?? 0) - (await badge.boundingBox())!.width)).toBeLessThan(1)
+    await page.keyboard.press('Escape')
+    await outline.waitFor({ state: 'hidden' })
+    await frame.locator('p').click()
+    await page.getByRole('button', { name: '文字颜色' }).waitFor()
+    expect((await read()).dirty).toBe(false)
+  })
+})
+
 it.each(['原生','脚本生成'])('HTML %s独立段落末尾回车后续写，保存、撤销和重做都保留真实换行与原样式', async kind => {
   const source = '<article><p style="color:teal">同一段</p>' + (kind === '原生' ? '<p style="color:teal">同一段</p>' :
     '<main></main><script>document.querySelector("main").innerHTML = "<p class=title style=color:teal>同一段</p>"</script>') + '</article>'

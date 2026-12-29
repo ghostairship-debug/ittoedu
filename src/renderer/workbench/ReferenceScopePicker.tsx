@@ -8,32 +8,29 @@ export interface ReferenceScopeOption<Id extends string> {
   available: boolean
 }
 
-export function shortReferenceName(name: string) {
-  if (!/\.html?$/i.test(name)) return name
+export function shortReferenceName(name: string, limit = 10) {
   const title = name.replace(/\.html?$/i, '')
-  const chars = Array.from(title)
-  return chars.length > 12 ? chars.slice(0, 11).join('') + '…' : title
+  const extension = title.match(/\.[a-z0-9]{1,8}$/i)?.[0] ?? ''
+  const chars = Array.from(title.slice(0, title.length - extension.length))
+  if (chars.length <= limit) return title
+  const tail = Math.floor((limit - 1) / 2)
+  const start = chars.slice(0, limit - 1 - tail).join('').replace(/[·\s_-]+$/, '')
+  return start + '…' + chars.slice(-tail).join('') + extension
 }
 
 export function ReferenceFilename({ name, path }: { name: string; path?: string }) {
-  if (/\.html?$/i.test(name)) return <span className="execution-assistant__chip-label" title={path ?? name} aria-label={name}>
-    <span>{shortReferenceName(name)}</span>
-  </span>
-  const dot = name.lastIndexOf('.')
-  const hasExtension = dot > 0 && name.length - dot <= 9
-  const stem = Array.from(hasExtension ? name.slice(0, dot) : name)
-  const tailLength = stem.length > 14 ? 5 : 0
-  const head = tailLength ? stem.slice(0, -tailLength).join('') : stem.join('')
-  const tail = (tailLength ? stem.slice(-tailLength).join('') : '') + (hasExtension ? name.slice(dot) : '')
+  const title = Array.from(shortReferenceName(name))
+  const split = title.indexOf('…') + 1 || Math.ceil(title.length / 2)
   return <span className="execution-assistant__chip-label" title={path ?? name} aria-label={name}>
-    <span>{head}</span>{tail && <span>{tail}</span>}
+    <span>{title.slice(0, split).join('')}</span><span><bdi>{title.slice(split).join('')}</bdi></span>
   </span>
 }
 
-export function ReferenceScopePicker<Id extends string>({ name, path, label, location, liveStatus, options, disabled, onSelect }: {
+export function ReferenceScopePicker<Id extends string>({ name, path, label, caption, location, liveStatus, options, disabled, onSelect }: {
   name: string
   path?: string
   label: string
+  caption?: string
   location?: string
   liveStatus?: string
   options: readonly ReferenceScopeOption<Id>[]
@@ -50,11 +47,11 @@ export function ReferenceScopePicker<Id extends string>({ name, path, label, loc
   }
   return <details className="execution-assistant__chip-scope" ref={details}>
     <summary aria-label={`切换引用范围：${name}，${label}`} title={`切换引用范围 · ${location ?? label}`} aria-disabled={disabled} onClick={position}>
-      <span>{label}</span><ChevronDown size={12} aria-hidden="true" />
+      <span>{caption ?? label}</span><ChevronDown size={12} aria-hidden="true" />
     </summary>
     <div className="execution-assistant__popup execution-assistant__scope-popup" aria-label="引用范围">
       <header>
-        <strong>{shortReferenceName(name)}</strong>
+        <strong>{name.replace(/\.html?$/i, '')}</strong>
         {path && path !== name && !/\.html?$/i.test(path) && <small>{path}</small>}
         <span>已引用：{location ?? label}</span>
         {liveStatus && <small>{liveStatus}</small>}

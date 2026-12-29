@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DOMAttributes, type ReactNode } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { WorkbenchSplitter } from './WorkbenchSplitter'
 import { DEFAULT_PREFS, LAYOUT_LIMITS, type WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
@@ -6,9 +6,9 @@ import { ApprovalHostContext, useWorkbenchSurface } from './WorkbenchSurface'
 
 function ConversationHandle({ expanded, layout }: { expanded: boolean; layout: WorkbenchLayoutController }) {
   const surface = useWorkbenchSurface()
-  const drag = useRef<{ id: number; y: number; initial: number; moved: boolean } | null>(null)
+  const drag = useRef<{ id: number; y: number; initial: number; expanded: boolean; moved: boolean } | null>(null)
   const setExpanded = (open: boolean) => surface?.setExpanded(open)
-  const cardFor = (handle: HTMLButtonElement) => handle.closest<HTMLElement>('.workspace-region--assistant')!
+  const cardFor = (handle: HTMLElement) => handle.closest<HTMLElement>('.workspace-region--assistant')!
   const resize = (card: HTMLElement, requested: number) => {
     // Match the floating card's max-height, keeping the grip inside the window.
     const height = Math.min(card.parentElement!.clientHeight - 32, Math.max(LAYOUT_LIMITS.assistantMinHeight, requested))
@@ -20,34 +20,39 @@ function ConversationHandle({ expanded, layout }: { expanded: boolean; layout: W
     else if (click) setExpanded(!expanded)
     drag.current = null
   }
+  const dragEvents = (toggleOnClick: boolean): DOMAttributes<HTMLElement> => ({
+    onPointerDown: event => {
+      if (event.button !== 0 || !event.isPrimary) return
+      const card = cardFor(event.currentTarget)
+      // Keep a draft's caret, but allow keyboard adjustment from the toggle.
+      if (toggleOnClick && !card.contains(document.activeElement)) event.currentTarget.focus({ preventScroll: true })
+      drag.current = { id: event.pointerId, y: event.clientY, moved: false, initial: card.offsetHeight, expanded }
+      event.currentTarget.setPointerCapture(event.pointerId)
+      event.preventDefault()
+    },
+    onPointerMove: event => {
+      const start = drag.current
+      if (!start || start.id !== event.pointerId) return
+      const delta = start.y - event.clientY
+      if (!start.moved) {
+        if (Math.abs(delta) < 4) return
+        start.moved = true
+        layout.beginResize()
+      }
+      const next = start.initial + delta
+      const open = start.expanded ? next >= 145 : delta >= 12
+      setExpanded(open)
+      if (open) resize(cardFor(event.currentTarget), next)
+    },
+    onPointerUp: event => finish(event.pointerId, toggleOnClick),
+    onPointerCancel: event => finish(event.pointerId),
+    onLostPointerCapture: event => finish(event.pointerId),
+  })
   const toggleLabel = expanded ? '收起对话' : '展开对话'
-  return <button type="button" className="assistant-grip" title={toggleLabel + ' · 拖动或按上下键调节高度'} aria-label={toggleLabel} aria-expanded={expanded}
-      onPointerDown={event => {
-        if (event.button !== 0 || !event.isPrimary) return
-        const card = cardFor(event.currentTarget)
-        // Keep a draft's caret, but move keyboard control here when coming from the canvas.
-        if (!card.contains(document.activeElement)) event.currentTarget.focus({ preventScroll: true })
-        drag.current = { id: event.pointerId, y: event.clientY, moved: false, initial: card.offsetHeight }
-        event.currentTarget.setPointerCapture(event.pointerId)
-        event.preventDefault()
-      }}
-      onPointerMove={event => {
-        const start = drag.current
-        if (!start || start.id !== event.pointerId) return
-        const delta = start.y - event.clientY
-        if (!start.moved) {
-          if (Math.abs(delta) < 4) return
-          start.moved = true
-          layout.beginResize()
-        }
-        const next = start.initial + delta
-        const open = start.initial < 145 ? delta >= 12 : next >= 145
-        setExpanded(open)
-        if (open) resize(cardFor(event.currentTarget), next)
-      }}
-      onPointerUp={event => finish(event.pointerId, true)}
-      onPointerCancel={event => finish(event.pointerId)}
-      onLostPointerCapture={event => finish(event.pointerId)}
+  return <>
+    <div className="assistant-resize-edge" aria-hidden="true" title="拖动调整对话高度" {...dragEvents(false)} />
+    <button type="button" className="assistant-grip" title={toggleLabel + ' · 按上下键调节高度'} aria-label={toggleLabel} aria-expanded={expanded}
+      {...dragEvents(true)}
       onKeyDown={event => {
         if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
         event.preventDefault()
@@ -60,6 +65,7 @@ function ConversationHandle({ expanded, layout }: { expanded: boolean; layout: W
       onClick={event => { if (event.detail === 0) setExpanded(!expanded) }}>
       {expanded ? <ChevronDown size={19} strokeWidth={3}/> : <ChevronUp size={19} strokeWidth={3}/>}
     </button>
+  </>
 }
 
 /** Workspace navigation never changes owners when a Studio inspector opens. */

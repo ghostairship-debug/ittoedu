@@ -2559,10 +2559,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           {!value.pinned && <small>{withdrawn.current ? '原消息' : '跟随'}</small>}
           <ReferenceFilename name={name} path={value.path} />
           <ReferenceScopePicker name={name} path={value.path} label={fileReferenceLabel(value)} location={fileReferenceLocation(value)}
+            caption={value.scope === 'object' && value.focus?.page !== undefined && value.focus.shapeIds?.length === 1 && !value.focus.tableCells?.length
+              ? `第 ${value.focus.page + 1} 页 · 对象 ${value.focus.shapeIds[0]}` : undefined}
             options={fileScopeOptions(value.path, focused)} disabled={busy} onSelect={choice => switchFileScope(value, choice)} />
           <button type="button" aria-label={`${value.pinned ? '取消固定' : '固定'} ${name}`} aria-pressed={!!value.pinned} disabled={busy} title={value.pinned ? '取消固定' : '固定引用'}
             onClick={() => updateFilePins(value.pinned ? filePinsRef.current.filter(item => fileReferenceIdentity(item) !== identity)
-              : [...filePinsRef.current, { ...value, pinned: true }])}><Pin size={13} />{value.pinned ? '已固定' : '固定'}</button>
+              : [...filePinsRef.current, { ...value, pinned: true }])}><Pin size={13} /><span>{value.pinned ? '已固定' : '固定'}</span></button>
           <button type="button" aria-label={`移除文件引用 ${name}`} title="仅移除本次输入的引用" disabled={busy} onClick={() => {
             removedFileAutomatic.current.add(identity)
             updateFilePins(filePinsRef.current.filter(item => fileReferenceIdentity(item) !== identity))
@@ -2579,6 +2581,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const path = file?.path ?? details?.path
         const name = referenceNames[value.documentId] ?? file?.name ?? path?.split(/[\\/]/).at(-1) ?? '已绑定文档'
         const location = value.htmlFocus ? documentReferenceLocation(value) : details?.location ?? documentReferenceLocation(value)
+        const page = value.htmlFocus?.page
         const sole = value.selection?.length === 1 ? value.selection[0] : undefined
         const placement = sole?.kind === 'course-instance' && !glxFocusLabel(value) ? location
           : sole?.kind === 'markdown-range' && (rangeCounts.get(value.documentId) ?? 0) > 1
@@ -2591,6 +2594,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           <ReferenceFilename name={name} path={path} />
           <ReferenceScopePicker name={name} path={path} label={value.htmlFocus ? location ?? value.displayLabel ?? '当前页'
             : glxFocusLabel(value) ?? placement ?? (value.selection?.length ? value.displayLabel ?? '所选内容' : isGlxReference(value) ? '全作' : '整个文档')}
+            caption={page && !value.htmlFocus?.element && !value.selection?.length ? page.count > 1 ? `第 ${page.index + 1} 页` : '当前页' : undefined}
             location={location}
             liveStatus={isMediaReference(value) ? details?.status : undefined}
             options={choices.map(option => ({ ...option, available: Boolean(option.target) }))} disabled={busy}
@@ -2607,7 +2611,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             const refs = heldDraft ? toggled : mergeAutomaticReferences(toggled, automaticComposerReferences(currentDocuments, followScope.current), removedAutomatic.current)
             setDraftReferences(owner.conversationId, refs)
             void persist(refs).catch(() => setError('引用草稿未保存，请重试。'))
-          }} title={value.pinned ? '取消固定' : '固定引用'}><Pin size={13} />{value.pinned ? '已固定' : '固定'}</button>
+          }} title={value.pinned ? '取消固定' : '固定引用'}><Pin size={13} /><span>{value.pinned ? '已固定' : '固定'}</span></button>
           <button type="button" aria-label={`移除引用 ${controlName}${value.displayLabel ? ` ${value.displayLabel}` : ''}`} title="移除引用" disabled={busy} onClick={() => void removeDocumentReferences(referenceIdentity(value))}><X size={13} /></button>
         </div>
       })}
@@ -3018,7 +3022,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
               <div className="execution-assistant__reference-strip" aria-label="引用与附件" role="group">
                 <button type="button" className="execution-assistant__reference-summary" aria-label={label} title={label}
                   data-error={summary.error} aria-haspopup="dialog" aria-expanded={opened} onClick={event => togglePopup('references', event.currentTarget)}>
-                  {summary.thumbnail ?? <Paperclip size={14}/>}<span hidden={!showAttachment && !opened}>{shortReferenceName(first)}</span>
+                  {summary.thumbnail ?? <Paperclip size={14}/>}<span hidden={!showAttachment && !opened}>{summary.first || /\.html?$/i.test(first) ? shortReferenceName(first) : first}</span>
                   {(count > 1 || summary.error) && <strong>{summary.error ? '!' : count}</strong>}
                 </button>
                 {hasChips && !opened && <div className="execution-assistant__reference-list">{referenceChips}</div>}
@@ -3036,8 +3040,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             if (current.has(owner.conversation.conversationId) === value) return current
             const next = new Set(current); if (value) next.add(owner.conversation.conversationId); else next.delete(owner.conversation.conversationId); return next
           })} onChange={(value, previous) => changeOwnedAttachments(owner.conversation, previous, value)}>
-          {actions => owner.conversation.conversationId !== active?.conversationId ? null : <div className="execution-assistant__input-row">
+          {actions => owner.conversation.conversationId !== active?.conversationId ? null :
             <RegionDraft ref={regionDraft} shortcut owner={'main:' + owner.conversation.conversationId} label="主输入"
+              reference={documents.length === 1 ? documents[0] : undefined}
               workspaceId={owner.conversation.workspaceId} documents={currentDocuments} attachments={attachments}
               text={displayDraft.body} inputRef={composerRef}
               disabled={busy || !!pendingAcp} allowMediaEdit={permission !== 'read-only'}
@@ -3118,7 +3123,10 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
                 <HtmlImageResults workspaceId={owner.conversation.workspaceId} busy={!actions.canAdd}
                   choose={item => { actions.addImageResult(item); closePopup() }} />
               </div>, document.body)}
-            </>} />
+            </>}>
+            {(trigger, pictures) => <>{pictures}
+            <div className="execution-assistant__input-row">
+            {trigger}
             <ConversationInput inputRef={composerRef} mentionRef={mentionButton} value={displayDraft.body} disabled={!active} readOnly={busy}
               placeholder={homeWelcome ? '例如，给五年级学生做一份介绍候鸟迁徙的演示文稿' : undefined}
               workspaceDirectory={owner.directory} actions={actions} allowAttachments={!acpExternal} onStudioReference={insertStudioDraft}
@@ -3176,7 +3184,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
               {queueMessage ? <ListPlus size={16} /> : <Send size={17} />}
             </button>
           </div>}
-          </div>}
+          </div></>}
+          </RegionDraft>}
         </AttachmentComposer></div>)}
         {panelControls ? <>
           {!active && configAction}

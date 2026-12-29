@@ -5,6 +5,7 @@ import type { InputAttachmentReference } from '../../../shared/workbench/attachm
 import type { ExecutionDocumentReference } from '../../../shared/workbench/executionDesktop'
 import { candidateSummary, regionSummary } from '../../../shared/workbench/visualRegion'
 import { DismissibleError } from '../../ui/DismissibleError'
+import { shortReferenceName } from '../ReferenceScopePicker'
 import { VisualRegionButton, type VisualRegionHandle } from '../regions/VisualRegionButton'
 import { observeRegions, regionNumber, regionVersion, RegionDraftModel, type RegionDestination, type RegionValue } from './regionDraftModel'
 import './regionDraft.css'
@@ -22,6 +23,8 @@ interface RegionDraftProps extends RegionDestination {
   canCapture?: boolean
   shortcut?: boolean
   prefix?: ReactNode
+  children?(trigger: ReactNode, pictures: ReactNode): ReactNode
+  reference?: ExecutionDocumentReference
   onInsert(token: string): void
   onBusyChange?(busy: boolean): void
   onFocusInput?(): void
@@ -124,8 +127,7 @@ export const RegionDraft = forwardRef<RegionDraftHandle, RegionDraftProps>(funct
   }
   const peers = canReceiveImage && !disabled ? model.peers : []
   const update = canCapture && canReceiveImage ? (id: string) => tool.current?.open(id) : undefined
-  return <>
-    <div className={(shortcut ? 'execution-assistant__plus ' : '') + 'region-draft__trigger'}>
+  const trigger = <div className={(shortcut ? 'execution-assistant__plus ' : '') + 'region-draft__trigger'}>
       {props.prefix}
       {canCapture && <VisualRegionButton ref={tool} documents={documents}
         shortcut={shortcut} draftKey={owner} allowMediaEdit={props.allowMediaEdit} disabled={!!disabled}
@@ -140,14 +142,20 @@ export const RegionDraft = forwardRef<RegionDraftHandle, RegionDraftProps>(funct
         }}>{other.props.label} · {regionNumber(item.number)} {item.ref?.region.pageName || (item.pending ? '收图中' : '选区')}</button>))}
       </details>}
     </div>
-    {(slots.length > 0 || missing.length > 0 || notice) && <div className="region-draft__bar" aria-label="本条画面选区">
+  const pictures = (slots.length > 0 || missing.length > 0 || notice) && <div className="region-draft__bar" aria-label="本条画面选区">
       {!!slots.length && <div ref={bar} className="region-draft__pictures">
       {slots.map(({ id, number, ref: value, pinned, pending: loading }) => {
         const r = value?.region
         const token = regionNumber(number)
-        const page = r?.pageName || (r?.page !== undefined ? '第' + (r.page + 1) + '页' : r?.file)
+        const page = r?.pageName || (r?.page !== undefined ? '第' + (r.page + 1) + '页' : undefined)
         const hit = r?.candidates.find(candidate => candidate.role === 'hit')
-        const label = [page, hit?.text || (hit && candidateSummary(hit))].filter(Boolean).join(' · ') || '画面选区'
+        const target = hit?.text || (hit && candidateSummary(hit))
+        const label = [r?.file, page, r?.sheet, target].filter(Boolean).join(' · ') || '画面选区'
+        const sameDocument = r?.documentId && props.reference?.documentId === r.documentId
+        const showPage = page && !(sameDocument && r?.page !== undefined && props.reference?.htmlFocus?.page?.index === r.page)
+        const caption = !shortcut ? label : [
+          !sameDocument && r?.file && shortReferenceName(r.file, 7), showPage && page, r?.sheet, target,
+        ].filter(Boolean).join(' · ')
         const referenceOnly = value && stale(value)
         const source = token + ' ' + label + (referenceOnly ? ' · 仅作画面参考' : '')
         const pinLabel = (pinned ? '取消固定 ' : '固定引用 ') + token
@@ -156,12 +164,12 @@ export const RegionDraft = forwardRef<RegionDraftHandle, RegionDraftProps>(funct
           <button type="button" className="region-draft__thumb" title={'回看 ' + source} disabled={!value}
             onClick={() => setPreview(id)}>
             {value && !loading && <Image key={value.attachmentId} value={value} />}
-            <span>{loading ? '正在生成截图…' : label}</span>
+            {loading ? <span>正在生成截图…</span> : caption && <span>{caption}</span>}
           </button>
-          {referenceOnly && <small>仅作画面参考</small>}
+          {referenceOnly && <small title="仅作画面参考">仅参考</small>}
           <button type="button" title={pinLabel} aria-label={pinLabel}
             aria-pressed={pinned} disabled={disabled} onClick={() => model.pin(id, !pinned)}>
-            {shortcut && slots.length === 1 ? (pinned ? '已固定' : '固定') : pinned ? <Pin size={14} /> : <PinOff size={14} />}
+            {pinned ? <Pin size={13} /> : <PinOff size={13} />}
           </button>
           {update && <button type="button" disabled={disabled || loading} title={'更新截图 ' + token} aria-label={'更新截图 ' + token} onClick={() => update(id)}><RefreshCw size={13} /></button>}
           <button type="button" disabled={disabled} aria-label={'移除选区 ' + token} title={'移除选区 ' + token} onClick={() => remove(id, token)}><X size={14} /></button>
@@ -174,7 +182,9 @@ export const RegionDraft = forwardRef<RegionDraftHandle, RegionDraftProps>(funct
         {missing.map(mark => <button key={mark} type="button" className="region-draft__missing" title="在输入中找到缺少的编号"
           onClick={() => locate(mark)}>{mark} 缺少选区</button>)}
       </div>}
-    </div>}
+    </div>
+  return <>
+    {props.children ? props.children(trigger, pictures) : <>{trigger}{pictures}</>}
     {!!slots.length && !canReceiveImage && <DismissibleError className="region-draft__warning"
       message="当前助手不能接收截图。请切换助手，或移除截图后发送。"/>}
     {visible && <RegionPreview model={model} value={visible} stale={stale(visible)} close={() => setPreview(undefined)}

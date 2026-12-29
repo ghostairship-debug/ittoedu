@@ -87,7 +87,7 @@ function ElementProperties({ frame, hit, analysis, committed, lease, reveal, clo
   const { title, linked, clues } = useMemo(() => htmlPickedOrigin(analysis, probe, node), [analysis, probe, node])
   const selectedClue = clue !== null ? clues[clue] : undefined
   const address = selectedClue?.address ?? node?.address
-  const text = node?.children.length === 1 && probe.directText ? elementTextNode(node) : undefined
+  const text = !probe.renderedLocation && node?.children.length === 1 && probe.directText ? elementTextNode(node) : undefined
   const change = (key: string, value: string) => { setError(''); setEdits(old => ({ ...old, [key]: value })) }
   const copy = async () => {
     const { x, y, width, height } = probe.rect
@@ -225,6 +225,8 @@ export function HtmlElementInspector({ frame, initial, view = { left: 0, top: 0,
   // Inside a generated button the glyph is editable independently, while
   // inspection starts with the key-bearing control and its complete hit area.
   const primary = (hits: Hit[]) => {
+    const location = hits.findIndex(({ probe }) => probe.renderedLocation)
+    if (location >= 0) return location
     const first = hits[0]?.probe
     const owner = first?.markup && hits.findIndex(({ probe }) => probe.receiver && probe.markup
       && probe.path.length === first.path.length - first.markup!.depth && probe.markup.script === first.markup!.script)

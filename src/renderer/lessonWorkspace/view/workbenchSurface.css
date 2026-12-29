@@ -73,13 +73,21 @@
 .workspace-region--assistant[data-dock=bottom]:focus-within { box-shadow: 0 0 0 3px var(--accent-soft), 0 4px 18px #0a3e451c; }
 .workspace-region--assistant[data-dock=bottom] .lesson-workspace-chat { background: transparent; border-radius: inherit; }
 .workspace-region--assistant[data-dock=bottom][data-expanded=true] { height: var(--assistant-panel-height); }
-/* The short flat top joins the long base through two sloping shoulders.
-   Leave the hit area taller than the visible tab, away from the text caret. */
-.workspace-region--assistant .assistant-grip {
-  position: absolute; z-index: 1; left: 50%; top: -22px; transform: translateX(-50%);
-  display: grid; place-items: start center; width: 68px; height: 30px; padding: 4px 0 0;
-  color: var(--on-accent); background: none; border: 0; border-radius: 10px;
+/* Keep most of the hit area outside the card, clear of the controls below. */
+.workspace-region--assistant .assistant-resize-edge {
+  position: absolute; z-index: 1; inset: -8px 0 auto; height: 10px;
   touch-action: none; cursor: ns-resize; user-select: none;
+}
+/* A drag can cross into a separately rendered preview before the first
+   pointermove reaches the captured edge. Keep that gesture in the workbench. */
+.workspace-grid:has(.assistant-resize-edge:active, .assistant-grip:active) .workspace-region--content iframe {
+  pointer-events: none;
+}
+.workspace-region--assistant .assistant-grip {
+  position: absolute; z-index: 2; left: 50%; top: -22px; transform: translateX(-50%);
+  display: grid; place-items: start center; width: 68px; height: 24px; padding: 4px 0 0;
+  color: var(--on-accent); background: none; border: 0; border-radius: 10px;
+  touch-action: none; cursor: pointer; user-select: none;
 }
 .workspace-region--assistant .assistant-grip::before {
   content: ''; position: absolute; top: 4px; left: 0; width: 68px; height: 19px;

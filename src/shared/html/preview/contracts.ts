@@ -135,6 +135,8 @@ export const htmlElementProbeSchema = z.object({
   styles: z.array(z.tuple([z.string().max(50), z.string().max(160)])).max(32),
   /** A single explicit pick can see different paint and pointer owners. */
   receiver: z.boolean().optional(),
+  /** A first click with no direct authoring target selects this rendered location. */
+  renderedLocation: z.object({ label: z.string().max(160) }).strict().optional(),
   /** A separate layer at an explicit inspector pick, never an ancestor. */
   behind: z.literal(true).optional(),
   /** The nearest inline script write, only while its owner still has the same identity. */

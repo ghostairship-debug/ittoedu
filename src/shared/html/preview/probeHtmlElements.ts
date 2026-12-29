@@ -184,7 +184,8 @@ export function probeHtmlElements(doc: Document, points: HtmlPointProbeRequest['
   runtime: (node: Node) => boolean, painted?: (x: number, y: number) => Element | undefined,
   preview?: ReturnType<typeof createElementPreview>,
   markupOf?: ReturnType<typeof inlineMarkupWrites>['lookup'],
-  textTargetOf?: (element: Element) => HtmlElementProbe['textTarget'], layers = false): HtmlElementProbe[] {
+  textTargetOf?: (element: Element) => HtmlElementProbe['textTarget'], layers = false,
+  locate?: (element: Element, rect: HtmlElementProbe['rect']) => boolean): HtmlElementProbe[] {
   if (ancestors) preview?.clear()
   const seen = new Set<Element>(), probes: HtmlElementProbe[] = []
   const siblings = new Map<ParentNode, Siblings>()
@@ -200,6 +201,9 @@ export function probeHtmlElements(doc: Document, points: HtmlPointProbeRequest['
       element = inner
     }
     const front = element
+    // A control owns its decorative descendants, including the space between
+    // their strokes. Unrelated foreground paint keeps its own location.
+    const owner = control && control.contains(front) ? control : front
     // A pointer-transparent drawing may paint across a separate control.
     // Preserve both, including when they have no common selectable ancestor.
     const separate = control && !control.contains(front) && !front?.contains(control) ? control : null
@@ -211,7 +215,14 @@ export function probeHtmlElements(doc: Document, points: HtmlPointProbeRequest['
       const drag = !probe.dynamic && style && preview?.observe(element, style)
       const animation = layers && style && style.animationName !== 'none' && elementAnimationOrigin(element, preview?.track)
       const textTarget = ancestors && points.length === 1 && element === front && probe.directText && textTargetOf?.(element)
-      probes.push({ ...probe, ...(animation ? { animation } : {}), ...(textTarget ? { textTarget } : {}), ...(drag ? { drag } : {}),
+      const location = locate && element === owner && probe.rect.width > 0 && probe.rect.height > 0
+        && (element === control || !!paint && element.contains(paint)) && locate(element, probe.rect)
+      if (location) {
+        const label = probe.directText || element.getAttribute('aria-label') || element.getAttribute('title') || ''
+        probe.renderedLocation = { label: label.trim().slice(0, 160) }
+      }
+      probes.push({ ...probe,
+        ...(animation ? { animation } : {}), ...(textTarget ? { textTarget } : {}), ...(drag ? { drag } : {}),
         ...(control === element ? { receiver: true } : {}), ...(behind ? { behind: true as const } : {}) })
     }
     while (element && element !== doc.body && element !== doc.documentElement && !seen.has(element)) {

@@ -230,6 +230,8 @@ export const htmlPreviewPageMessageSchema = z.discriminatedUnion('event', [
     seq: z.number().int().nonnegative(), requestId: id, probes: z.array(htmlElementProbeSchema).max(HTML_PREVIEW_TARGET_MAX) }).strict(),
   z.object({ event: z.literal('inspection-lost'), protocol: z.literal(1), leaseId: id, loadId: id,
     seq: z.number().int().nonnegative() }).strict(),
+  z.object({ event: z.literal('inspection-moved'), protocol: z.literal(1), leaseId: id, loadId: id,
+    seq: z.number().int().nonnegative(), rect }).strict(),
   z.object({ event: z.literal('selection'), protocol: z.literal(1), leaseId: id, loadId: id, seq: z.number().int().nonnegative(),
     handle: id, anchor: z.number().int().nonnegative(), focus: z.number().int().nonnegative(), word: z.boolean().optional() }).strict(),
   z.object({ event: z.literal('card-targets'), protocol: z.literal(1), leaseId: id, loadId: id,

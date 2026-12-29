@@ -43,11 +43,13 @@ function identity(tab: HTMLElement, documents: readonly ExecutionDocumentReferen
     return { ...owner, surfaceId: glx.activePage, stateId: glx.stateId,
       pageName: title?.trim().slice(0, 256) || undefined, page: Number(glx.pageIndex) }
   }
-  const revision = documents.find(ref => ref.documentId === file?.documentId)?.revision
+  const document = documents.find(ref => ref.documentId === file?.documentId)
+  const htmlPage = document?.htmlFocus?.page
   const pdfPage = tab.querySelector<HTMLSelectElement>('select[aria-label="PDF 当前页"]')
   // A Word selection may be on a different page. Paragraph indices give the actual hits.
-  const page = pdfPage ? Number(pdfPage.value) : file?.format === 'pptx' ? file.focus?.page : undefined
-  return { file: name, fileVersion: file?.fileVersion, documentId: file?.documentId, revision, page,
+  const page = pdfPage ? Number(pdfPage.value) : file?.format === 'pptx' ? file.focus?.page
+    : htmlPage && htmlPage.count > 1 ? htmlPage.index : undefined
+  return { file: name, fileVersion: file?.fileVersion, documentId: file?.documentId, revision: document?.revision, page,
     part: file?.format === 'pptx' ? file.focus?.part : undefined, sheet: file?.focus?.sheet }
 }
 

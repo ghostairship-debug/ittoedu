@@ -36,6 +36,7 @@ type HtmlEditIntent = Exclude<HtmlSourceChange, { kind: 'image' }>
 export interface HtmlPreviewControllerEvents {
   onTarget(target: HtmlSelectedTarget | null, issue?: string, probes?: HtmlElementProbe[]): void
   onInspectionLost?(): void
+  onInspectionMoved?(rect: HtmlElementProbe['rect']): void
   onReady(sectionCount: number, ambiguous: boolean): void
   onDiagnostics?(messages: string[]): void
   onEditModeReady(enabled: boolean): void
@@ -166,6 +167,7 @@ export class HtmlPreviewController {
     if (this.visible && message.event === 'image-drag') this.events.onImageDrag?.(message.origin, message.cancelled)
     if (this.visible && message.event === 'image-file-drag') this.events.onImageFileDrag?.(message.point, message.file)
     if (message.event === 'inspection-lost') this.events.onInspectionLost?.()
+    if (message.event === 'inspection-moved') this.events.onInspectionMoved?.(message.rect)
     if (message.event === 'diagnostics') this.events.onDiagnostics?.(message.messages)
     if (message.event === 'page') this.events.onPage(message.pageIndex, message.perPageScroll)
     if (message.event === 'card-targets') {
@@ -366,9 +368,9 @@ export class HtmlPreviewController {
     }
   }
 
-  private publishSelection(): void {
+  private publishSelection(located = false): void {
     this.iframe.contentWindow?.postMessage({ type: 'html-preview.selection', loadId: this.lease.loadId,
-      handle: this.selected?.report.handle ?? null, editable: this.selected?.resolved.status === 'editable', editing: this.contentEditing }, '*')
+      handle: this.selected?.report.handle ?? null, editable: this.selected?.resolved.status === 'editable', editing: this.contentEditing, located }, '*')
   }
   private select(value: HtmlSelectedTarget | null, issue?: string, probes?: HtmlElementProbe[]): void {
     if (value?.resolved.status === 'editable' && (value.resolved.locator.liveText === 'none' || value.resolved.locator.liveText === 'display')
@@ -379,7 +381,7 @@ export class HtmlPreviewController {
     if (!value) { this.resolvingSelection = null; this.pendingGesture = null }
     if (value?.intent === 'edit' && value.resolved.status === 'editable')
       this.contentEditing = value.resolved.locator.liveText !== 'none' && value.resolved.locator.liveImage !== false
-    this.publishSelection()
+    this.publishSelection(probes?.some(probe => probe.renderedLocation))
     this.events.onTarget(value, issue, probes)
     this.events.onContentEditing?.(this.contentEditing)
   }

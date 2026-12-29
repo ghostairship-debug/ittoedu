@@ -36,14 +36,15 @@ import { LocalAuthorTransformGesture, type FreeResizeHandle } from '../../../sha
 import { frameToSpaceMatrix, transformPoint } from '../../../shared/affineGeometry'
 import type { HtmlFrame, ComponentAuthorGeometry } from '../../../shared/html/preview/contracts'
 import { captureSelection, workbenchSelection } from '../../workbench/SelectionContextController'
-import { canAddressHtmlField, htmlFieldAddress, htmlLocationQuote } from './HtmlTargetAiButton'
+import { canAddressHtmlField, htmlFieldAddress, HtmlLocationAiButton, htmlLocationQuote } from './HtmlTargetAiButton'
+import { QuickBarButton, QuickBarLabel, SelectionQuickBar } from '../../editing/quickbar/SelectionQuickBar'
 import { htmlElementLabel } from './htmlReferenceFocus'
 import { HtmlPinnedReferences } from './HtmlPinnedReferences'
 import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
 import { htmlNodePath, htmlTargetFromPreview, htmlTargetNode, sourceElementStyleChange, sourceTextChange, type HtmlEditingTarget } from './htmlEditingTarget'
 import { CanvasPlainTextEditor, type CanvasPlainTextEditorHandle, type InlineTextHistory, type PlainTextSelectionIntent } from '../../ui/CanvasPlainTextEditor'
 import { canFormatHtmlText, HtmlSelectionToolbar, type HtmlSelectionToolbarHandle } from './HtmlSelectionToolbar'
-import { Check, Hand, History, MoreHorizontal, MousePointer2, PanelsTopLeft, Pencil, RotateCw, Smartphone } from 'lucide-react'
+import { Check, CodeXml, Hand, History, MoreHorizontal, MousePointer2, PanelsTopLeft, Pencil, RotateCw, Smartphone } from 'lucide-react'
 import { useDismissableDetails } from '../../ui/useDismissableDetails'
 import { useDocumentCanvas } from '../DocumentCanvas'
 import { useHtmlImageDrop } from './useHtmlImageDrop'
@@ -338,6 +339,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   const sameOrigin = !!inspectorSource.current && target?.revision === committed.revision &&
     target.source?.from === inspectorSource.current.from && target.source.to === inspectorSource.current.to
   const keepInspector = canInspect || !!(sourceOpen && inspectable && sameOrigin)
+  const pickedLocation = canInspect && editMode && !selected && !inspecting ? picked?.find(probe => probe.renderedLocation) : undefined
   useEffect(() => {
     const iframe = frame.current, broker = controller.current
     if (!canInspect || !iframe || !broker) return
@@ -496,9 +498,9 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   }
   const selectedBox = (() => {
     const geometry = selected?.report.geometry
-    if (!selected) return null
     if (!geometry) {
-      const rect = selected.report.rect
+      const rect = selected?.report.rect ?? pickedLocation?.rect
+      if (!rect) return null
       return { left: canvas.left + rect.x * canvas.scale, top: canvas.top + rect.y * canvas.scale,
         width: rect.width * canvas.scale, height: rect.height * canvas.scale, points: undefined }
     }
@@ -564,6 +566,9 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
           && target.resolved.locator.liveText !== 'display'
       },
       onInspectionLost() { setPicked(undefined); setPickSerial(n => n + 1) },
+      onInspectionMoved(rect) {
+        setPicked(current => current?.map(probe => probe.renderedLocation ? { ...probe, rect } : probe))
+      },
       onTarget(target, message, probes) {
         setPicked(probes)
         if (probes) setPickSerial(n => n + 1)
@@ -596,7 +601,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
         // A selected HTML field has a keyboard owner too. Repeated target
         // refreshes must not pull focus out of a toolbar or another input.
         const focused = iframe.ownerDocument.activeElement
-        if (target && (focused === iframe && target.intent || changed && !isEditorTextInputTarget(focused)))
+        if (probes?.some(probe => probe.renderedLocation) || target && (focused === iframe && target.intent || changed && !isEditorTextInputTarget(focused)))
           container.current?.focus({ preventScroll: true })
       },
       onReady(count, isAmbiguous) {
@@ -968,7 +973,8 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     const { documentId, epoch, revision } = committed
     if (!canReadPage) { workbenchSelection.setHtmlFocus(documentId, null); return }
     const current = inner.page
-    const location = inspectedProbe ? { probe: inspectedProbe } : fieldSelection ? { target: fieldSelection } : undefined
+    const probe = pickedLocation ?? inspectedProbe
+    const location = probe ? { probe } : fieldSelection ? { target: fieldSelection } : undefined
     // A DOM observation supplements an exact field when available. It never
     // turns a runtime-only element into a source range or broadens a write.
     workbenchSelection.setHtmlFocus(documentId, {
@@ -978,7 +984,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
         : current ?? { index: 0, count: 1, title: '当前页' },
       ...(location && { element: { label: htmlElementLabel(location), location: htmlLocationQuote(location).slice(0, 8192) } }),
     })
-  }, [active, canReadPage, committed, inner.page, pageCount, page, inspectedProbe, fieldSelection])
+  }, [active, canReadPage, committed, inner.page, pageCount, page, inspectedProbe, pickedLocation, fieldSelection])
   const leavePageSelection = () => {
     controller.current?.clearSelection()
     setHand(false)
@@ -1309,7 +1315,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
         {active && editMode && frameReady && !stale && <HtmlPinnedReferences key={lease.loadId}
           committed={committed} frame={frame} controller={controller} view={canvas} />}
         {imageDrop.overlay}
-        {(inspecting || picked && !selected && editMode) && keepInspector && <HtmlElementInspector key={lease.loadId + ':' + committed.revision + ':' + pickSerial}
+        {(inspecting || picked && !selected && !pickedLocation && editMode) && keepInspector && <HtmlElementInspector key={lease.loadId + ':' + committed.revision + ':' + pickSerial}
           initial={picked} frame={frame} view={canvas} analysis={analysis} committed={committed} lease={lease}
           onTextTarget={setInspectedText} onProbe={setInspectedProbe}
           close={() => {
@@ -1327,7 +1333,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
             targetPublisher.current?.(value)
           }}
           reveal={onRevealSource ? address => { inspectorSource.current = address; onRevealSource(address) } : undefined} />}
-        {selected && selectedBox && active && editMode && <div aria-label="HTML 对象选框"
+        {selectedBox && active && editMode && <div aria-label="HTML 对象选框"
           style={{ left: selectedBox.left, top: selectedBox.top, width: selectedBox.width, height: selectedBox.height,
             position: 'absolute', border: selectedBox.points ? undefined : '1px solid var(--accent)', pointerEvents: 'none', boxSizing: 'border-box', zIndex: 10 }}>
           {selectedBox.points && <svg width="100%" height="100%" style={{ position: 'absolute', overflow: 'visible' }} aria-hidden="true">
@@ -1349,6 +1355,12 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
               cursor: 'grab', touchAction: 'none' }}><RotateCw size={13} /></button>}
         </div>}
         {quickBar && canvasDrag.toolbar?.(quickBar)}
+        {pickedLocation && quickBar && !hand && <SelectionQuickBar {...quickBar} label="HTML 对象快捷工具条" selectionKey={String(pickSerial)}>
+          <QuickBarLabel>画面对象</QuickBarLabel>
+          <QuickBarButton label="查看元素来源" text="来源" icon={<CodeXml size={14} />}
+            onClick={() => setInspecting(true)} />
+          <HtmlLocationAiButton committed={committed} probe={pickedLocation} />
+        </SelectionQuickBar>}
         {!canvasDrag.frame && selected && quickBar && active && (editMode || contentEditing) && !hand && !(contentEditing && selected.report.kind === 'image') && <HtmlSelectionToolbar
           partialSource={locatingPartialText} displayOnly={displayOnly && !programField} programField={programField?.key}
           programChoices={program?.choices} onChooseField={choice => { setChosenField(choice); setIssue(null) }}
