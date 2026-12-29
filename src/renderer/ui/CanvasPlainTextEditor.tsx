@@ -59,6 +59,8 @@ interface CanvasPlainTextEditorProps {
   selectionIntent?: PlainTextSelectionIntent
   presentation?: 'card' | 'inline'
   textStyle?: Record<string, string | undefined>
+  /** Initial paint only. The browser owns one continuous caret and undo stack. */
+  textRuns?: readonly { start: number; end: number; textStyle?: Record<string, string> }[]
   escapeBehavior?: 'commit' | 'cancel'
   selectionIdentity?: string
   editorRef?: Ref<CanvasPlainTextEditorHandle>
@@ -89,6 +91,7 @@ export function CanvasPlainTextEditor({
   selectionIntent,
   presentation = 'card',
   textStyle,
+  textRuns,
   escapeBehavior = 'commit',
   selectionIdentity,
   editorRef,
@@ -180,7 +183,21 @@ export function CanvasPlainTextEditor({
   useLayoutEffect(() => {
     const element = inlineRef.current
     if (!element) return
-    if (!composingRef.current && readInline() !== draft) element.textContent = draft
+    if (composingRef.current || readInline() === draft) return
+    if (!textRuns?.length || textRuns.at(-1)?.end !== draft.length) { element.textContent = draft; return }
+    const content = element.ownerDocument.createDocumentFragment()
+    let last = 0
+    for (const { start, end, textStyle: style } of textRuns) {
+      if (start > last) content.append(draft.slice(last, start))
+      const span = element.ownerDocument.createElement('span')
+      for (const [key, value] of Object.entries(style ?? {}))
+        if (/^(font-|text-decoration-|text-underline-|color$|letter-spacing$|word-spacing$|text-shadow$|line-height$|padding-left$|text-transform$)/.test(key))
+          span.style.setProperty(key, value)
+      span.textContent = draft.slice(start, end)
+      content.append(span)
+      last = end
+    }
+    element.replaceChildren(content)
   }, [draft])
   useLayoutEffect(() => {
     const element = inlineRef.current, wrapper = element?.parentElement

@@ -476,7 +476,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
   }
   const targetAt = (x: number, y: number, intent: 'select' | 'edit', pressed: boolean) => {
     if (!adapter) return
-    const node = adapter.hit(x, y)?.node
+    const node = adapter.hit(x, y, intent)?.node
     const value = node && report(node, true)
     if (!value) return
     const offset = node && caretFactory(doc, node, x, y)
@@ -488,7 +488,10 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     const pointer = event as MouseEvent
     if (!adapter || !editMode || !visible || pointer.button !== 0) return
     const value = targetAt(point?.x ?? pointer.clientX, point?.y ?? pointer.clientY, intent, true)
-    if (!value) { selected = null; emit('targets', [], 'select'); return }
+    if (!value) {
+      if (intent === 'select') { selected = null; emit('targets', [], 'select') }
+      return
+    }
     selected = value.handle; if (locateOnly) schedule(); else draw()
     emit('targets', [value], intent)
     event.preventDefault(); event.stopImmediatePropagation()
@@ -514,7 +517,7 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     contentEditing: (point, event) => {
       const owner = (win as Window & { __cwHtmlPreviewInputOwner?: Parameters<typeof inputFactory>[1] }).__cwHtmlPreviewInputOwner
       if (owner?.editing()) return owner.contentEditing?.(point, event) ?? false
-      return Boolean(editingHandle && nodes.get(editingHandle) === adapter?.hit?.(point.x, point.y)?.node)
+      return Boolean(editingHandle && nodes.get(editingHandle) === adapter?.hit?.(point.x, point.y, 'edit')?.node)
     },
     gesture: (point, event, phase, dragHandle) => {
       const owner = (win as Window & { __cwHtmlPreviewInputOwner?: Parameters<typeof inputFactory>[1] }).__cwHtmlPreviewInputOwner
@@ -531,8 +534,8 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     hover: point => {
       const owner = (win as Window & { __cwHtmlPreviewInputOwner?: Parameters<typeof inputFactory>[1] }).__cwHtmlPreviewInputOwner
       if (owner?.editing()) { owner.hover?.(point); return }
-      const node = adapter?.hit?.(point.x, point.y)?.node, handle = node && handles.get(node)
-      cursor(node && handle !== editingHandle && adapter?.geometry(node) ? 'move' : handle === editingHandle ? 'text' : 'default')
+      const node = adapter?.hit?.(point.x, point.y, editingHandle ? 'edit' : 'select')?.node, handle = node && handles.get(node)
+      cursor(node && handle !== editingHandle && adapter?.geometry(node) ? 'move' : handle && handle === editingHandle ? 'text' : 'default')
     },
     extend: (point, event) => {
       const owner = (win as Window & { __cwHtmlPreviewInputOwner?: Parameters<typeof inputFactory>[1] }).__cwHtmlPreviewInputOwner

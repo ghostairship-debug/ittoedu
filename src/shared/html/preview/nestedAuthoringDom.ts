@@ -247,12 +247,18 @@ export function createNestedDomAuthoring(root: HTMLElement, factory: typeof crea
       const style = entries.get(node.ownerDocument!)?.adapter.textStyle(node), matrix = toEntry(node.ownerDocument!)
       return style && matrix ? frameFacts.transformTextStyle(style, matrix) : style
     }) },
-    suppressText(target?: string | Node) { sync(); for (const entry of entries.values()) entry.adapter.suppressText(typeof target === 'string' || target?.ownerDocument === entry.document ? target : undefined) },
+    suppressText(target?: string | Node, parts?: Text[]) {
+      sync()
+      for (const entry of entries.values()) {
+        const local = typeof target === 'string' || target?.ownerDocument === entry.document
+        entry.adapter.suppressText(local ? target : undefined, local ? parts : undefined)
+      }
+    },
     rect,
     scan() { sync(); return withReadScope(() => [...entries.values()].flatMap(entry => toEntry(entry.document) ? entry.adapter.scan().map(value => observation(value)!) : [])) },
     previewGeometry(authorKey, value, moves) { sync(); for (const entry of entries.values()) entry.adapter.previewGeometry(authorKey, value, moves) },
     paintedElementAt(x, y) { sync(); return entries.get(entryDocument)?.adapter.paintedElementAt(x, y) },
-    hit(x, y) {
+    hit(x, y, intent) {
       return withReadScope(() => {
       let entry = entries.get(entryDocument)
       while (entry) {
@@ -267,7 +273,7 @@ export function createNestedDomAuthoring(root: HTMLElement, factory: typeof crea
         // undefined to it would loop forever on transparent viewport space.
         const child = top && [...entries.values()].find(candidate => candidate.frame === top)
         if (child) { entry = child; continue }
-        return observation(entry.adapter.hit(local.x, local.y)) ?? undefined
+        return observation(entry.adapter.hit(local.x, local.y, intent)) ?? undefined
       }
       return undefined
       })

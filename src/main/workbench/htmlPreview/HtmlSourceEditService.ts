@@ -9,6 +9,7 @@ type HtmlPreviewTargetReport = z.infer<typeof htmlPreviewTargetReportSchema>
 import type { HtmlPreviewEditContext, HtmlPreviewEditPort } from './HtmlPreviewService'
 import { escapeHtmlText, createHtmlSourceLocator, locateHtmlSourceTarget } from './htmlSourceLocator'
 import { prepareHtmlImage } from './htmlImagePreparation'
+import { editParagraphSource, paragraphChanges } from '../../../shared/html/paragraphEdit'
 import { pictureSource, pictureTagEdits, preservedPictureFrame, writeLivePicture, writePictureLayers } from './htmlPictureSource'
 import { updateVideoReader, videoSource, videoTagEdits } from './htmlVideoSource'
 import type { HtmlSourceEditOutcome } from '../../../shared/html/sourceEditCommands'
@@ -251,7 +252,10 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
           address.originalPictureSource = await read(report.originalPictureSource || address.originalPictureSource)
         }
       }
-      this.records.set(recordKey(request.leaseId, request.loadId, report.handle), { revision: request.revision, report, resolved, picture, videoStart })
+      const key = recordKey(request.leaseId, request.loadId, report.handle)
+      // A background scan lacks the selected text's source addresses.
+      if (report.live || !this.records.get(key)?.report.paragraph)
+        this.records.set(key, { revision: request.revision, report, resolved, picture, videoStart })
       targets.push(resolved)
     }
     return { revision: context.snapshot.revision, targets }
@@ -276,6 +280,26 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
       const source = snapshot.model.source
       const { report } = record
       const { locator: address } = resolvedRecord
+      if (request.change.kind === 'text' && request.change.paragraph) {
+        const paragraph = report.paragraph
+        if (!paragraph?.runs.some(run => run.handle === report.handle && run.rawText === report.rawText)
+          || context.lease.development?.running) return { status: 'rejected', reason: 'not-editable' }
+        const changes = paragraphChanges(paragraph, request.change.value)
+        let updated: string
+        try { updated = editParagraphSource(source, changes) }
+        catch (error) { return { status: 'rejected', reason: 'not-editable',
+          detail: error instanceof Error ? error.message : '无法确认整段文字的位置，输入已保留。' } }
+        if (updated === source) return { status: 'unchanged', revision: snapshot.revision }
+        const result = await this.dependencies.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch,
+          operationId: request.operationId, baseRevision: snapshot.revision, actor: 'human',
+          mutation: { type: 'command', command: sourceCommand(source, updated) } })
+        if (result.status !== 'applied') return result.status === 'unchanged' ? { status: 'unchanged', revision: result.revision }
+          : { status: 'rejected', reason: 'conflict' }
+        const runs = changes.map(({ run, value }) => ({ handle: run.handle, expected: run.rawText, value,
+          ...(run.scriptCreated && run.live && { live: run.live }) }))
+        return { status: 'applied', revision: result.revision, savedRevision: null, dirty: true,
+          patch: { handle: request.target, kind: 'text', value: runs.find(run => run.handle === request.target)?.value ?? report.rawText, runs } }
+      }
       let lineBreaks: Extract<HtmlPreviewEditOutcome, { status: 'applied' }>['patch']['lineBreaks']
       const nested = address.authoring?.record.scope?.['html:frame']
       const child = nested && (address.liveText || address.liveImage !== undefined)

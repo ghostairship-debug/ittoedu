@@ -374,6 +374,10 @@ export class HtmlPreviewController {
 
   patch(patch: Extract<HtmlPreviewEditOutcome, { status: 'applied' }>['patch'] & { expected: string }
     | { kind: 'text'; domPath: HtmlTargetReport['domPath']; attributes: Record<string, string>; expected: string; value: string }, previewKey?: string): void {
+    if ('runs' in patch && patch.runs) {
+      for (const run of patch.runs) this.patch({ kind: 'text', ...run })
+      return
+    }
     this.iframe.contentWindow?.postMessage({ type: 'html-preview.patch', loadId: this.lease.loadId, ...patch, ...(previewKey && { previewKey }) }, '*')
     if (patch.kind === 'text' && this.cardKeys.size && !this.acknowledgedEditMode) {
       this.cardViewport = undefined
@@ -383,10 +387,11 @@ export class HtmlPreviewController {
 
   private publishSelection(located = false, multiple = false): void {
     this.iframe.contentWindow?.postMessage({ type: 'html-preview.selection', loadId: this.lease.loadId,
-      handle: this.selected?.report.handle ?? null, editable: this.selected?.resolved.status === 'editable', editing: this.contentEditing, located, multiple }, '*')
+      handle: this.selected?.report.handle ?? null, editable: this.selected?.resolved.status === 'editable',
+      paragraph: !!this.selected?.report.paragraph, editing: this.contentEditing, located, multiple }, '*')
   }
   private select(value: HtmlSelectedTarget | null, issue?: string, probes?: HtmlElementProbe[], objects?: HtmlSelectedObject[]): void {
-    if (value?.resolved.status === 'editable' && (value.resolved.locator.liveText === 'none' || value.resolved.locator.liveText === 'display')
+    if (value?.resolved.status === 'editable' && !value.report.paragraph && (value.resolved.locator.liveText === 'none' || value.resolved.locator.liveText === 'display')
       && this.events.hasProgramWriter?.(value))
       value.resolved.locator.liveText = 'program'
     if (value?.report.handle !== this.selected?.report.handle || !value || value.resolved.status !== 'editable') this.contentEditing = false
@@ -485,6 +490,16 @@ export class HtmlPreviewController {
       this.select(null, undefined, probes, objects); return
     }
     const report = targets[0]!
+    // A development server owns its JSX writes. Keep its native field and
+    // caret local until it can accept a multi-node edit in one transaction.
+    if (report.paragraph && this.lease.development?.running) {
+      const start = report.paragraph.runs.find(run => run.handle === report.handle)?.start ?? 0
+      if (report.selection) {
+        report.selection.anchor = Math.max(0, report.selection.anchor - start)
+        report.selection.focus = Math.max(0, report.selection.focus - start)
+      }
+      delete report.paragraph
+    }
     const revision = this.revision
     const previous = this.resolvingSelection
     const media = report.kind === 'image' && (intent === 'edit' || this.contentEditing)
@@ -559,8 +574,40 @@ export class HtmlPreviewController {
 
   async patchWriter(patch: HtmlWriterPatch) { return await this.writerRequest({ patch }) === true }
 
-  async editText(value: string, target?: HtmlSelectedTarget): Promise<HtmlPreviewEditOutcome> { return this.edit({ kind: 'text', value }, target) }
+  async editText(value: string, target?: HtmlSelectedTarget): Promise<HtmlPreviewEditOutcome> {
+    return this.edit({ kind: 'text', value, ...((target ?? this.selected)?.report.paragraph && { paragraph: true as const }) }, target)
+  }
   async editStyle(patch: Record<string, string | null>, target?: HtmlSelectedTarget, range?: HtmlTextStyleRange): Promise<HtmlPreviewEditOutcome> {
+    const paragraph = target?.report.paragraph
+    if (target && paragraph && isTextRunStyle(patch)) {
+      const runs = paragraph.runs.filter(run => !range || run.end > range.from && run.start < range.to)
+      // Use the same selector-based edit as multi-selection for a whole
+      // paragraph or a selection of complete, independent inline marks.
+      if (this.editMode && runs.length && runs.every(run => run.live && (!range ||
+        range.from <= run.start && range.to >= run.end && run.live.isolated))) {
+        const edits = new Map<string, VisualStyleEdit>()
+        for (const run of runs) {
+          const { selector, guard } = run.live!
+          edits.set(selector, { target: { selector, guard }, patch })
+        }
+        return this.editVisual([...edits.values()], target)
+      }
+      if (range) {
+        const run = runs[0]
+        if (runs.length !== 1 || !run) throw new Error('这处格式暂时只支持整段文字或同一格式内的选区。')
+        range = { from: Math.max(0, range.from - run.start), to: Math.min(run.end, range.to) - run.start }
+        if (target.report.handle !== run.handle) {
+          const { start, end, ...report } = run
+          const response = await window.desktopAPI.workspaceFiles!({ type: 'html-preview.resolve-target',
+            leaseId: this.lease.leaseId, loadId: this.lease.loadId, revision: this.revision, targets: [report] })
+          const resolved = response.targets[0]
+          if (resolved?.status !== 'editable') return { status: 'rejected', reason: 'not-editable' }
+          target = { report, resolved }
+        }
+        if (target.resolved.status === 'editable' && !target.resolved.locator.valueSpan && !target.resolved.locator.liveRange)
+          throw new Error('该文字由程序生成，请选中完整的分色词或整句来设置格式。')
+      }
+    }
     return this.edit({ kind: 'style', patch, ...(range && { range }) }, target)
   }
   private projectsInFrame(target: HtmlSelectedTarget) {
@@ -713,6 +760,20 @@ export class HtmlPreviewController {
           current.report.handle === target.report.handle && current.resolved.status === 'editable' &&
           equalComponentValue(current.resolved.locator, target.resolved.locator)))) {
           const report = { ...current.report, rawText: result.patch.value }
+          if (report.paragraph && result.patch.runs) {
+            const edits = new Map(result.patch.runs.map(run => [run.handle, run.value]))
+            const previous = report.paragraph
+            let text = '', last = 0
+            const runs = previous.runs.map(run => {
+              text += previous.text.slice(last, run.start)
+              last = run.end
+              const start = text.length, rawText = edits.get(run.handle) ?? run.rawText
+              text += rawText.slice(0, rawText.length - (run.rawText.length - (run.end - run.start)))
+              return { ...run, rawText, start, end: text.length, ...(run.live && { live: { ...run.live, text: rawText } }) }
+            })
+            report.paragraph = { ...previous, runs, text }
+            report.displayText = text.trim().replace(/\s+/g, ' ')
+          }
           if (change.kind === 'image' && report.rawText.startsWith('data:image/')) report.pictureSource = report.rawText
           if (report.video && result.patch.video) {
             const attrs = result.patch.video

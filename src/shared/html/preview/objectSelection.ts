@@ -7,7 +7,7 @@ type Point = { x: number; y: number }
 type Rect = HtmlSelectedObject['rect']
 type PreviewNode = DomAuthorObservation['node']
 export type ObjectHit = { node: PreviewNode; probes?: HtmlElementProbe[] }
-export type VisibleObject = ObjectHit & { owner: Node; rect: Rect; text?: string }
+export type VisibleObject = ObjectHit & { owner: Node; rect: Rect; text?: string; textNodes?: Text[] }
 
 /** The marker, Ctrl-click and marquee share the same visual boundaries.
  * Keep the actual hit node for returning to single-field editing. */
@@ -16,7 +16,7 @@ export function visualObject(hit: ObjectHit, doc: Document, measure: (node: Prev
   const { node } = hit
   if (node.nodeType === 3 && node.ownerDocument === doc) {
     const group = textGroup(node as Text, groups)
-    if (group) return { ...hit, owner: group.owner, rect: group.rect, text: group.text }
+    if (group) return { ...hit, owner: group.owner, rect: group.rect, text: group.text, textNodes: group.parts.map(part => part.node) }
     const run = paragraphTextRun(node as Text)
     if (run) return { ...hit, owner: run.fragments[0]!, rect: run.range.getBoundingClientRect(), text: run.text }
   }

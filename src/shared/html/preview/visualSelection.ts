@@ -84,10 +84,11 @@ export function pictureHotspots(image: Element, originalClasses?: WeakMap<Node, 
   return regions.length ? regions : undefined
 }
 
-function textParts(element: Element) {
+function textParts(element: Element, textNodes: Text[]) {
+  const parents = new Set<Element | null>(textNodes.map(node => node.parentElement))
   const parts: { node: Element; suffix: string }[] = []
   function visit(node: Element, suffix: string) {
-    if ([...node.childNodes].some(n => n.nodeType === 3 && n.nodeValue?.trim())) parts.push({ node, suffix })
+    if (parents.has(node)) parts.push({ node, suffix })
     let i = 0
     for (const child of node.children) {
       ++i
@@ -112,7 +113,7 @@ export function describeSelection(objects: VisibleObject[], handle: (node: Visib
       : element.matches('img,canvas,video') || getComputedStyle(element).backgroundImage.includes('url(') ? 'image' : 'other'
     value.frame = measureFrame(box, box === element ? target : undefined)
     if (target) value.target = address(target)
-    const parts = text && item.owner.nodeType === 1 ? textParts(element) : []
+    const parts = item.textNodes ? textParts(element, item.textNodes) : []
     if (parts.length) value.runs = parts.map(p => p.suffix).filter(Boolean)
     const styles = (parts.length ? parts : [{ node: element }]).map(p => getComputedStyle(p.node))
     value.style = Object.fromEntries(['opacity', ...(text ? textKeys : imageKeys)].map(key => {

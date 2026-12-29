@@ -1875,6 +1875,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
   const inputPaintName = `cw-author-input-${Math.random().toString(36).slice(2)}`
   let inputPaintStyle: CSSStyleSheet | undefined, inputPaintRoot: Document | ShadowRoot | undefined
   let inputPaintTarget: string | Node | undefined
+  let inputPaintParts: Text[] | undefined
   const highlightRegistry = (win as unknown as { CSS?: { highlights?: { set(name: string, value: unknown): void; delete(name: string): void } } }).CSS?.highlights
   const HighlightType = Reflect.get(win, 'Highlight') as (new (...ranges: Range[]) => unknown) | undefined
   const refreshInputPaint = () => {
@@ -1885,10 +1886,14 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
     if (!('adoptedStyleSheets' in paintRoot)) return
     if (!inputPaintStyle) { inputPaintStyle = new win.CSSStyleSheet(); inputPaintStyle.replaceSync(`::highlight(${inputPaintName}){color:transparent!important;text-shadow:none!important}`) }
     if (inputPaintRoot !== paintRoot) { if (inputPaintRoot) inputPaintRoot.adoptedStyleSheets = inputPaintRoot.adoptedStyleSheets.filter(sheet => sheet !== inputPaintStyle); paintRoot.adoptedStyleSheets = [...paintRoot.adoptedStyleSheets, inputPaintStyle]; inputPaintRoot = paintRoot }
-    const range = doc.createRange(); range.selectNodeContents(node)
-    highlightRegistry.set(inputPaintName, new HighlightType(range))
+    const ranges = (inputPaintParts ?? [node]).map(part => {
+      const range = doc.createRange(); range.selectNodeContents(part)
+      return range
+    })
+    highlightRegistry.set(inputPaintName, new HighlightType(...ranges))
   }
-  const suppressText = (target?: string | Node) => {
+  const suppressText = (target?: string | Node, parts?: Text[]) => {
+    inputPaintParts = parts
     inputPaintTarget = target
     input.repaint = target === undefined ? undefined : refreshInputPaint
     refreshInputPaint()
@@ -2010,7 +2015,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
       const changed = original.length !== path.length || path.some((step, i) => step.index !== original[i]?.index || step.tag !== original[i]?.tag)
       return [{ ...value, ...(changed ? { layerPath: path } : {}), geometry: geometry(node, rules), ...(style ? { textStyle: style } : {}) }]
     })) },
-    hit(x: number, y: number): DomAuthorObservation | undefined {
+    hit(x: number, y: number, intent: 'select' | 'edit' = 'select'): DomAuthorObservation | undefined {
       return withReadScope(() => {
       const direct = doc.elementFromPoint?.(x, y)
       if (direct && effectControl(direct)) return describe(direct) ?? undefined
@@ -2036,18 +2041,39 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
           if (picture) return picture
         }
       }
-      if (control) {
+      // A label can represent its control for dragging, but only an actual
+      // text hit should open a caret, even in a very wide button.
+      if (control && intent === 'select') {
         const label = labelOf(control)
         if (label && visible(label)) {
           const observation = describe(label)
           if (observation) return observation
         }
       }
-      // A transparent paragraph body has no paint at the caret's empty area,
-      // so paintStack may return only its background ancestor. Preserve that
-      // native caret hit, but reject any independent foreground paint first.
+      // Native carets snap to the nearest word even in empty padding or far
+      // past the end of a short line. Require a rendered line at this point.
+      const textAt = (node: Node) => {
+        const range = doc.createRange(); range.selectNodeContents(node)
+        const lines = range.getClientRects()
+        const spans = (box: DOMRect) => box.width > 0 && x >= box.left && x <= box.right
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i]!
+          // Text inside a line paints its parent. A different foreground
+          // owner, even an ancestor with an opaque pseudo-element, covers it.
+          if (y >= line.top && y <= line.bottom && spans(line)) return !element || element === elementOf(node as Text)
+          // Split ordinary leading at the midpoint, keeping each line's
+          // own horizontal extent even when the following line is shorter.
+          const previous = lines[i - 1]
+          if (previous && y >= previous.bottom && y <= line.top
+            && line.top - previous.bottom <= Math.max(line.height, previous.height)) {
+            const mid = (previous.bottom + line.top) / 2
+            if (y <= mid && spans(previous) || y >= mid && spans(line)) return true
+          }
+        }
+        return false
+      }
       const position = doc.caretPositionFromPoint?.(x, y)
-      const caret = (doc as Document & { caretRangeFromPoint?(x: number, y: number): Range | null }).caretRangeFromPoint?.(x, y)
+      const caret = position ? undefined : (doc as Document & { caretRangeFromPoint?(x: number, y: number): Range | null }).caretRangeFromPoint?.(x, y)
       const text = position?.offsetNode ?? caret?.startContainer
       // In a multiline sentence after a bold lead-in the native caret can
       // snap to the lead-in even in the middle of the following run's gap.
@@ -2055,16 +2081,10 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
       if (direct && within(direct) && (!element || element.contains(direct)) && !control) {
         for (const node of direct.childNodes) {
           if (node.nodeType !== 3 || node === text || !eligible(node)) continue
-          const range = doc.createRange(); range.selectNodeContents(node)
-          const boxes = range.getClientRects()
-          for (let i = 1; i < boxes.length; i++) {
-            const a = boxes[i - 1]!, b = boxes[i]!
-            if (a.bottom <= y && y <= b.top && x >= Math.min(a.left, b.left) && x <= Math.max(a.right, b.right)
-              && visible(node)) return describe(node) ?? undefined
-          }
+          if (textAt(node) && visible(node)) return describe(node) ?? undefined
         }
       }
-      if (text?.nodeType === 3 && eligible(text) && within(text) && visible(text)) {
+      if (text?.nodeType === 3 && eligible(text) && within(text) && textAt(text) && visible(text)) {
         const parent = elementOf(text), textControl = controlOf(parent)
         // A caret may snap to the nearest glyph of a button that has already
         // moved away. The empty parent at that point must not select it.
@@ -2080,15 +2100,8 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
       const local = [element, ...(shadow ? shadow.childNodes : []), ...element.childNodes].filter(eligible)
       for (const node of local) {
         if (elementOf(node) !== element || !visible(node)) continue
-        const rect = node.nodeType === 3 ? (() => { const range = doc.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect() })() : element.getBoundingClientRect()
-        if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) {
-          if (node.nodeType !== 3) continue
-          // Preserve paragraph-body/caret hits beyond the glyphs, after the
-          // common paint reader has ruled out a covering decoration or modal.
-          const position = doc.caretPositionFromPoint?.(x, y)
-          const caret = (doc as Document & { caretRangeFromPoint?(x: number, y: number): Range | null }).caretRangeFromPoint?.(x, y)
-          if (position?.offsetNode !== node && caret?.startContainer !== node) continue
-        }
+        const rect = element.getBoundingClientRect()
+        if (node.nodeType === 3 ? !textAt(node) : x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) continue
         if (shape(node) && node.localName === 'rect' && node.ownerSVGElement && movableDrawing(node.ownerSVGElement)) {
           const svg = node.ownerSVGElement.getBoundingClientRect()
           if (rect.left <= svg.left && rect.top <= svg.top && rect.right >= svg.right && rect.bottom >= svg.bottom) break
@@ -2098,7 +2111,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
       }
       // In a worksheet figure the reference mark and the legend swatch have
       // existing visible labels. Select those owners, not a copy of the ink.
-      if (element.matches('line[data-chart-reference], [data-chart-legend] > rect')) {
+      if (intent === 'select' && element.matches('line[data-chart-reference], [data-chart-legend] > rect')) {
         const chart = element.closest('figure[data-trial-table][data-id] #trial-chart')
         const owner = chart?.closest('figure')
         if (owner && owner.getAttribute('data-trial-table') === owner.getAttribute('data-id')) {
@@ -2112,7 +2125,10 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
       // Text and symbol instances keep their own direct editing gestures.
       const drawing = element.closest('svg')
       if (drawing && movableDrawing(drawing) && within(drawing) && visible(drawing)) return describe(drawing) ?? undefined
-      const block = blockAnchor(element)
+      if (intent === 'edit') return undefined
+      // A control's padding belongs to the control. A paragraph's padding
+      // does not belong to its first formatted word.
+      const block = control && blockAnchor(element)
       if (block && visible(block.anchor.node)) return block.anchor
       const figure = !control && figureOf(element)
       const label = figure && figureLabel(figure)

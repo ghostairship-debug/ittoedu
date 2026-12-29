@@ -106,7 +106,7 @@ export const htmlPreviewRequestSchema = z.discriminatedUnion('type', [
     loadId: id,
     target: targetHandle,
     change: z.discriminatedUnion('kind', [
-      z.object({ kind: z.literal('text'), value: text }).strict(),
+      z.object({ kind: z.literal('text'), value: text, paragraph: z.literal(true).optional() }).strict(),
       z.object({ kind: z.literal('style'), patch: z.record(z.string().min(1), z.string().nullable()),
         range: textStyleRange.optional() }).strict(),
       z.object({ kind: z.literal('geometry'), geometry: componentAuthorRecordSchema.shape.overrides.shape.geometry.unwrap() }).strict(),
@@ -219,6 +219,7 @@ export type HtmlPreviewEditOutcome =
       lineBreaks?: { forward: HtmlPreviewStylePatch; reverse: HtmlPreviewStylePatch }
       video?: Record<string, string | null>
       videoBefore?: Record<string, string | null>
+      runs?: { handle: string; expected: string; value: string; live?: import('../html/liveTarget').LiveTarget }[]
       liveStyle?: import('../html/liveStyleScope').FrameStyleChange
       recompute?: boolean
       format?: import('../html/generatedTextFormat').GeneratedFormat

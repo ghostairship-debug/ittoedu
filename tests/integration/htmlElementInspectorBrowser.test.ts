@@ -108,7 +108,7 @@ it('HTML 编辑时可点选没有文字字段的绘制内容，保留控件层�
     await expect.poll(async () => Math.abs(((await outline.boundingBox())?.width ?? 0) - (await badge.boundingBox())!.width)).toBeLessThan(1)
     await page.keyboard.press('Escape')
     await outline.waitFor({ state: 'hidden' })
-    await frame.locator('p').click()
+    await frame.locator('p').click({ position: { x: 12, y: 10 } })
     await page.getByRole('button', { name: '文字颜色' }).waitFor()
     expect((await read()).dirty).toBe(false)
   })
@@ -230,7 +230,7 @@ it('HTML 多选整组移动与缩放保留相对位置，批量改字色和字�
   })
 }, 25000)
 
-it('HTML 连续文字跨样式和换行只显示一个选框，双击按原位置改字并保留其余文字', async () => {
+it('HTML 连续文字跨样式和换行只显示一个选框，双击一次可跨段编辑，按整句撤销并保存', async () => {
   const source = `<style>p{width:420px;font:24px/36px Arial}span{color:purple}</style>
     <body><template id="intro"><p>The boy <span>who is holding <br>a basketball</span> is Leo.</p></template>
     <main></main><script>document.querySelector('main').replaceChildren(document.querySelector('#intro').content.cloneNode(true))</script>`
@@ -248,15 +248,65 @@ it('HTML 连续文字跨样式和换行只显示一个选框，双击按原位�
     await paragraph.dblclick({ position: { x: 28, y: 54 } })
     const input = page.getByRole('textbox', { name: '编辑此处文字' })
     await input.waitFor()
-    expect(await input.textContent()).toBe('a basketball')
-    await input.fill('a football')
+    expect(await input.textContent()).toBe('The boy who is holding\na basketball is Leo.')
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('basketball')
+    await page.keyboard.insertText('football')
+    await page.keyboard.press('Control+Home')
+    await page.keyboard.press('Control+Shift+ArrowRight')
+    await page.keyboard.insertText('That ')
+    await page.keyboard.press('Control+End')
+    await page.keyboard.press('Backspace')
+    await page.keyboard.insertText('!')
     await page.keyboard.press('Control+Enter')
-    await expect.poll(() => paragraph.innerText()).toBe('The boy who is holding\na football is Leo.')
+    await expect.poll(() => paragraph.innerText()).toBe('That boy who is holding\na football is Leo!')
+    await page.keyboard.press('Control+z')
+    await expect.poll(() => paragraph.innerText()).toBe('The boy who is holding\na basketball is Leo.')
+    await page.keyboard.press('Control+y')
+    await expect.poll(() => paragraph.innerText()).toBe('That boy who is holding\na football is Leo!')
     await host.internalAPI.save(initial.documentId)
     const reopened = await page.context().browser()!.newPage({ offline: true })
     await reopened.setContent(await fs.readFile(filename, 'utf8'))
-    expect(await reopened.locator('p').innerText()).toBe('The boy who is holding\na football is Leo.')
+    expect(await reopened.locator('p').innerText()).toBe('That boy who is holding\na football is Leo!')
     expect(await reopened.locator('span').evaluate(el => getComputedStyle(el).color)).toBe('rgb(128, 0, 128)')
+  })
+}, 25000)
+
+it('句尾按钮独立，嵌套着色和卡片内的连续文字共享输入框，保留原按钮交互', async () => {
+  const source = `<style>main,button{font:24px/1.4 Arial}.card{display:flex;flex-direction:column}</style>
+    <main>The <mark>boy</mark> <span style="color:purple"><b>who</b> is reading</span> is here.<button onclick="this.textContent='OK'">Play</button></main>
+    <button class="card"><span>说明</span><span><b>boy</b> 是一个名词。</span></button>`
+  await withInspector(source, async ({ page, host, initial, filename, read }) => {
+    const frame = page.frameLocator('iframe[title="HTML 预览"]')
+    await page.getByRole('button', { name: '编辑', exact: true }).click()
+    await frame.locator('mark').dblclick()
+    const input = page.getByRole('textbox', { name: '编辑此处文字' })
+    await input.waitFor()
+    expect(await input.textContent()).toBe('The boy who is reading is here.')
+    await input.fill('That kid who is running is there.')
+    await page.keyboard.press('Control+Enter')
+    await expect.poll(() => frame.locator('mark').innerText()).toBe('kid')
+    expect(await frame.locator('main span').innerText()).toBe('who is running')
+    expect((await read()).undoDepth).toBe(1)
+    await frame.locator('.card b').dblclick()
+    await input.waitFor()
+    expect(await input.textContent()).toBe('boy 是一个名词。')
+    await page.keyboard.press('Control+Enter')
+    await input.waitFor({ state: 'hidden' })
+    await page.keyboard.press('Escape')
+    await page.getByLabel('HTML 对象选框').waitFor({ state: 'hidden' })
+    await frame.locator('mark').click()
+    const size = page.getByRole('spinbutton', { name: '字号' })
+    await size.fill('22')
+    await size.press('Enter')
+    await expect.poll(async () => (await read()).undoDepth).toBe(2)
+    await expect.poll(() => frame.locator('main,mark,main span,main b').evaluateAll(nodes =>
+      nodes.map(node => getComputedStyle(node).fontSize))).toEqual(Array(4).fill('22px'))
+    expect(await frame.locator('main button').evaluate(node => getComputedStyle(node).fontSize)).toBe('24px')
+    await host.internalAPI.save(initial.documentId)
+    const reopened = await page.context().browser()!.newPage({ offline: true })
+    await reopened.setContent(await fs.readFile(filename, 'utf8'))
+    await reopened.locator('main button').click()
+    expect(await reopened.locator('main').innerText()).toBe('That kid who is running is there.OK')
   })
 }, 25000)
 

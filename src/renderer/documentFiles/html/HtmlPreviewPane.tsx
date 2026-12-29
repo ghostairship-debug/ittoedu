@@ -9,6 +9,7 @@ import { HtmlMultiSelection } from './HtmlMultiSelection'
 import { hotspotStyleEdits, multiStyleEdits, pictureStyleEdits, svgStyleEdits } from './htmlVisualEdits'
 import { observedTextPatch } from '../../../shared/html/observedText'
 import { hasHtmlTextOverrides, liveField } from '../../../shared/html/liveEdit'
+import { inputText } from '../../../shared/html/preview/contracts'
 import { applyStyles } from './HtmlDevelopmentService'
 import { previewSandbox } from '../../../shared/html/localForms'
 import { isEditorTextInputEvent, isEditorTextInputTarget } from '../../editing/inputFocus'
@@ -698,7 +699,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       async beforeTargetChange() {
         const previous = selectedTarget.current
         if (!contentEditingRef.current || previous?.report.kind !== 'text') return true
-        return finishInlineRef.current(textDrafts.find(previous, latestSource.current)?.value ?? previous.report.rawText, false)
+        return finishInlineRef.current(textDrafts.find(previous, latestSource.current)?.value ?? inputText(previous.report), false)
       },
       onGesture(gesture, target) { handleGestureRef.current(gesture, target) },
       onImageDrag(origin, cancelled) { imageDrop.fromPreview.current(origin, cancelled) },
@@ -769,6 +770,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       if (reverse.patch.lineBreaks && frame.current)
         void applyStyles(frame.current, lease.loadId, [], [reverse.patch.lineBreaks.reverse]).catch(() => setStale(true))
       instance.patch({ ...reverse.patch, value: reverse.beforeValue, expected: reverse.patch.value, authoringRecords: analysis.authoring.authoringRecords,
+        ...(reverse.patch.runs && { runs: reverse.patch.runs.map(run => ({ ...run, expected: run.value, value: run.expected })) }),
         ...(reverse.patch.videoBefore && { video: reverse.patch.videoBefore }),
         ...(reverse.patch.liveStyle && { liveStyle: { frame: reverse.patch.liveStyle.frame,
           css: reverse.patch.liveStyle.expected, expected: reverse.patch.liveStyle.css } }),
@@ -906,7 +908,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   }, [analysis, committed.model, lease])
   const programFor = useRef(lookupProgram)
   programFor.current = lookupProgram
-  const program = selected && dynamic && (!liveText || liveText === 'program' || liveText === 'display')
+  const program = selected && !selected.report.paragraph && dynamic && (!liveText || liveText === 'program' || liveText === 'display')
     && selectedOverrides?.text === undefined && !lease.development?.running
     ? lookupProgram(selected.report) : undefined
   // Geometry and draft updates can rebuild the candidates for the same hit.
@@ -929,7 +931,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       broker.setContentEditing(false)
       if (retainSelection === false) { contentEditingRef.current = false; setContentEditing(false) }
     }
-    if (value === target.report.rawText) { complete(); return Promise.resolve(value) }
+    if (value === inputText(target.report)) { complete(); return Promise.resolve(value) }
     const field = target.report.handle === selected?.report.handle && programField
     const viteText = lease.development?.running && target.report.jsxCall && target.resolved.status === 'editable'
       && target.resolved.locator.authoring && !target.report.observedText
@@ -978,7 +980,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
         }
         const current = selectedTarget.current
         if (inlineSubmitting.current !== pending || !current || current.report.handle !== target.report.handle
-          || current.report.rawText !== submitted || current.resolved.status !== 'editable'
+          || inputText(current.report) !== submitted || current.resolved.status !== 'editable'
           || current.resolved.locator.revision !== revision) break
         destination = current
         submitted = pending.value
@@ -1037,7 +1039,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     const instance = controller.current
     const current = selectedTarget.current
     if (contentEditingRef.current && current?.report.kind === 'text' &&
-        !await finishInlineRef.current(textDrafts.find(current, source)?.value ?? current.report.rawText, false)) return
+        !await finishInlineRef.current(textDrafts.find(current, source)?.value ?? inputText(current.report), false)) return
     if (instance !== controller.current) return
     leavePageSelection()
     if (sections) instance?.navigate(index)
@@ -1049,7 +1051,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     // to the pane before that blur, without taking focus on a later frame ACK.
     if (!next) container.current?.focus({ preventScroll: true })
     const target = selectedTarget.current
-    if (contentEditingRef.current && target?.report.kind === 'text') { const value = textDrafts.find(target, source)?.value ?? target.report.rawText; await finishInline(value) }
+    if (contentEditingRef.current && target?.report.kind === 'text') { const value = textDrafts.find(target, source)?.value ?? inputText(target.report); await finishInline(value) }
     // A failed field remains in its document draft owner; it does not own the
     // preview mode. The business program is enabled only after the real ACK.
     editModeRef.current = next; setModeIssue(null); setModePending(true); setSelected(null); controller.current?.setEditMode(next)
@@ -1078,8 +1080,9 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   }, [visibleDraftId, onInlineDraftChange])
   const editHint = hand ? '拖动画布，按 Esc 返回' : inspecting ? '拖动元素或图组，单击查看属性，按 Esc 退出'
     : editMode ? '双击编辑，Ctrl 多选，空白处拖动框选，完成编辑后恢复交互' : '点「编辑」拖对象，双击改字，拖图到段落旁绕排'
-  const inlineBox = inlineTarget && { left: canvas.left + inlineTarget.report.rect.x * canvas.scale,
-    top: canvas.top + inlineTarget.report.rect.y * canvas.scale, transform: `scale(${canvas.scale})`, transformOrigin: 'top left' }
+  const inlineRect = inlineTarget?.report.paragraph?.rect ?? inlineTarget?.report.rect
+  const inlineBox = inlineRect && { left: canvas.left + inlineRect.x * canvas.scale,
+    top: canvas.top + inlineRect.y * canvas.scale, transform: `scale(${canvas.scale})`, transformOrigin: 'top left' }
   const dynamicBox = selected?.report.scriptCreated && selected.report.live
   const canTransform = Boolean(!canvasDrag.frame && selected?.report.geometry && selectedBox && selected.resolved.status === 'editable'
     && selected.report.authoring?.authorKey && (!dynamicBox || selected.report.liveBox?.movable))
@@ -1109,19 +1112,19 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   const finishContentEditing = () => {
     if (inlineComposing) return
     const target = selectedTarget.current
-    if (target?.report.kind === 'text') void finishInline(textDrafts.find(target, source)?.value ?? target.report.rawText)
+    if (target?.report.kind === 'text') void finishInline(textDrafts.find(target, source)?.value ?? inputText(target.report))
     else controller.current?.setContentEditing(false)
   }
   const prepareSelectedTarget = async () => {
     const captured = selectedTarget.current
     if (!captured) throw new Error('对象已变化，请重新选择。')
-    const draft = textDrafts.find(captured, latestSource.current)?.value ?? captured.report.rawText
+    const draft = textDrafts.find(captured, latestSource.current)?.value ?? inputText(captured.report)
     const value = contentEditingRef.current && captured.report.kind === 'text' ? await finishInline(draft, true) : draft
     if (value === null) throw new Error('文字尚未应用，输入已保留。')
     const current = selectedTarget.current
     if (!current || current.report.handle !== captured.report.handle) throw new Error('对象已变化，请重新选择；输入已保留。')
-    if (current.report.rawText !== value || current.resolved.status === 'editable' && current.resolved.locator.revision !== currentRevision.current) {
-      const refreshed = await controller.current?.refreshSelectedTarget({ ...current.report, rawText: value })
+    if (inputText(current.report) !== value || current.resolved.status === 'editable' && current.resolved.locator.revision !== currentRevision.current) {
+      const refreshed = await controller.current?.refreshSelectedTarget(current.report.paragraph ? current.report : { ...current.report, rawText: value })
       if (!refreshed || refreshed.resolved.status !== 'editable') throw new Error('源码已变化，请重新选择；输入已保留。')
       return refreshed
     }
@@ -1141,7 +1144,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   }
   const applySelectedText = (value: string) => {
     const captured = selectedTarget.current, broker = controller.current
-    if (captured?.report.groupRect) {
+    if (captured?.report.groupRect && !captured.report.paragraph) {
       setIssue('这段文字有多种格式，双击要修改的部分即可编辑。')
       return
     }
@@ -1348,7 +1351,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     </div>}
     <div className="html-preview-pane__workspace">
       <div className="html-preview-pane__body document-canvas" {...canvas.viewport}
-        style={{ cursor: editMode && canInspect && !hand && !canvasBusy ? 'crosshair' : undefined }}
+        style={{ cursor: editMode && canInspect && !hand && !canvasBusy ? 'default' : undefined }}
         onPointerDownCapture={trackMargin} onPointerMoveCapture={trackMargin} onPointerUpCapture={trackMargin}
         onPointerCancelCapture={trackMargin} onLostPointerCaptureCapture={trackMargin}>
         {marginBox && Math.max(marginBox.width, marginBox.height) >= 4 && <div data-html-marquee="" style={{ ...marginBox, position: 'absolute', pointerEvents: 'none',
@@ -1445,7 +1448,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
           onEdit={() => contentEditing ? finishContentEditing() : controller.current?.beginContentEditing()} prepareTarget={prepareSelectedTarget}
           onStyle={async (patch, range) => {
             const target = await prepareSelectedTarget()
-            if (range && (target.report.handle !== selectedWord?.handle || target.report.rawText !== selectedWord.text))
+            if (range && (target.report.handle !== selectedWord?.handle || inputText(target.report) !== selectedWord.text))
               throw new Error('选中文字已变化，请重新选择。')
             return controller.current!.editStyle(patch, target, range)
           }} />}
@@ -1465,11 +1468,12 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
             setSelectedWord({ handle: inlineTarget.report.handle, text, range: { from, to: from + length } })
           }}
           style={{ ...inlineBox, position: 'absolute', zIndex: 20, pointerEvents: departing ? 'none' : 'auto', opacity: departing ? 0 : undefined }}>
-          <CanvasPlainTextEditor key={inlineTarget.report.handle} editorRef={inlineEditor} presentation="inline" bounds={{ x: 0, y: 0, width: inlineTarget.report.rect.width, height: inlineTarget.report.rect.height }}
+          <CanvasPlainTextEditor key={inlineTarget.report.handle} editorRef={inlineEditor} presentation="inline" bounds={{ x: 0, y: 0, width: inlineRect!.width, height: inlineRect!.height }}
             onInlineHistoryChange={departing ? undefined : onInlineHistoryChange}
             onFormatShortcut={!departing && canFormatHtmlText(inlineTarget) ? format => selectionCommands.current?.toggleFormat(format) : undefined}
-            multiline label="编辑此处文字" textStyle={inlineTarget.report.textStyle} selectionIntent={departing ? undefined : inlineSelection} initialCaret={inlineTarget.report.selection?.anchor}
-            value={inlineSubmitting.current?.value ?? inlineDraft?.value ?? inlineTarget.report.rawText}
+            multiline label="编辑此处文字" textStyle={inlineTarget.report.paragraph?.style ?? inlineTarget.report.textStyle}
+            textRuns={inlineTarget.report.paragraph?.runs} selectionIntent={departing ? undefined : inlineSelection} initialCaret={inlineTarget.report.selection?.anchor}
+            value={inlineSubmitting.current?.value ?? inlineDraft?.value ?? inputText(inlineTarget.report)}
             onDraftChange={(value, composing) => {
               setSelectedWord(undefined)
               setComposition(input => composing ? input ?? { target: inlineTarget, source: inlineSource, leftPage: false } : null)

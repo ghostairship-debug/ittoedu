@@ -157,7 +157,8 @@ export function createHtmlSourceLocator(source: string) {
   let prepared: ReturnType<typeof prepareSource> | undefined
   const read = () => prepared ??= prepareSource(source)
   return {
-    locateTarget: (report: HtmlPreviewTargetReport, identity: HtmlSourceIdentity) => locateTarget(source, report, identity, read),
+    locateTarget: (report: HtmlPreviewTargetReport, identity: HtmlSourceIdentity, textIndex?: number) =>
+      locateTarget(source, report, identity, read, textIndex),
     locateAuthorRecord: (record: ComponentAuthorRecord, authorKey: string, afterEdit: boolean | 'relocate' = false) => locateAuthorRecord(source, record, authorKey, afterEdit, read),
     locateRewritten: (record: ComponentAuthorRecord, key: string, id?: string) =>
       locateAuthorRecord(source, record, key, true, read, { id }),
@@ -172,7 +173,7 @@ export function locateHtmlSourceTarget(
 }
 
 function locateTarget(source: string, report: HtmlPreviewTargetReport, identity: HtmlSourceIdentity,
-  read: () => ReturnType<typeof prepareSource>): HtmlPreviewResolvedTarget {
+  read: () => ReturnType<typeof prepareSource>, textIndex?: number): HtmlPreviewResolvedTarget {
   if (report.scriptCreated) return rejection(report.handle, 'script-created')
   const parsed = read(), { scan, index } = parsed
   const tree = parsed.tree()
@@ -224,8 +225,11 @@ function locateTarget(source: string, report: HtmlPreviewTargetReport, identity:
       return rejection(report.handle, 'unsupported-target')
     }
     const children = index.elements.filter(candidate => candidate.parent === selected)
+    // A paragraph edit has the direct Text ordinal, including whitespace
+    // nodes. Do not use a different sibling just because its caption matches.
     const candidates = directTextTokens(scan.tokens, element, children)
-      .filter(token => decodeHtmlEntities(source.slice(token.span.start, token.span.end).replace(/\r\n?/g, '\n')) === report.rawText)
+      .filter((token, index) => (textIndex === undefined || index === textIndex)
+        && decodeHtmlEntities(source.slice(token.span.start, token.span.end).replace(/\r\n?/g, '\n')) === report.rawText)
     if (candidates.length === 1) valueSpan = candidates[0]!.span
     else if (!report.rawText && record?.binding.baseline === '' && element.endTag
       && element.content.start === element.content.end) valueSpan = element.content

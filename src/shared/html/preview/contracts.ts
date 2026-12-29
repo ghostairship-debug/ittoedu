@@ -238,7 +238,7 @@ export interface HtmlJsxText {
  * trusts this: it re-resolves against the current canonical source and rejects
  * a mismatch rather than writing to a guessed position.
  */
-export const htmlPreviewTargetReportSchema = z.object({
+const targetReport = z.object({
   handle: id,
   kind: htmlPreviewTargetKindSchema,
   /** Source context the page observed, used to disambiguate identical text. */
@@ -283,7 +283,20 @@ export const htmlPreviewTargetReportSchema = z.object({
   selection: z.object({ anchor: z.number().int().nonnegative(), focus: z.number().int().nonnegative(), word: z.boolean().optional() }).strict().optional(),
 }).strict()
 
+// A selected paragraph has one input and one source address per actual text
+// node. Never treat the combined string as a replacement for the hit node.
+export const htmlPreviewTargetReportSchema = targetReport.extend({
+  paragraph: z.object({
+    rect, text, style: z.record(z.string(), z.string()),
+    runs: z.array(targetReport.pick({
+      handle: true, kind: true, domPath: true, sectionOrder: true, rawText: true, attributeName: true,
+      rect: true, scriptCreated: true, live: true, authoring: true, bindingStatus: true, textStyle: true,
+    }).extend({ start: z.int().nonnegative(), end: z.int().nonnegative() })).min(2),
+  }).strict().optional(),
+})
 export type HtmlPreviewTargetReport = z.infer<typeof htmlPreviewTargetReportSchema>
+export type HtmlParagraph = NonNullable<HtmlPreviewTargetReport['paragraph']>
+export const inputText = (report: HtmlPreviewTargetReport) => report.paragraph?.text ?? report.rawText
 export type HtmlWriterPatch = NonNullable<ReturnType<typeof import('../observedText').observedTextPatch>>
 export type HtmlWriterRequest = { handle: string } | { patch: HtmlWriterPatch }
 export type HtmlEntryStylePatch = { expected: string; css: string; live?: boolean }

@@ -85,7 +85,7 @@ it('keeps author clicks working in preview and intercepts button labels only dur
   } finally { await page.close() }
 })
 
-it('confirms source ranges before hover, hands selection to the host and clears edit markers on exit', async () => {
+it('shows selectable fields before source confirmation, hands selection to the host and clears markers on exit', async () => {
   const source = '<html><head></head><body><button id="label">页面动作</button><p id="dynamic">计数 0</p></body></html>'
   const page = await mount(source, false)
   try {
@@ -100,13 +100,15 @@ it('confirms source ranges before hover, hands selection to the host and clears 
     const resolved = discovery.targets.map(report => locateHtmlSourceTarget(source, report,
       { documentId: 'doc', epoch: 'epoch', revision: 1, bindingVersion: 1 }))
     expect(resolved).toEqual([expect.objectContaining({ status: 'editable' }), expect.objectContaining({ status: 'not-editable', reason: 'script-created' })])
-    const marker = page.locator('[data-html-preview-edit-target]')
-    expect(await marker.count()).toBe(0)
+    // Both source text and script-created text are selectable. Confirmation
+    // of the source address must not duplicate or remove their outlines.
+    const marker = page.locator(`[data-html-preview-edit-target="${discovery.targets[0]!.handle}"]`)
+    expect(await page.locator('[data-html-preview-edit-target]').count()).toBe(2)
     const confirm = () => page.evaluate(data => window.postMessage(data, '*'), { type: 'html-preview.confirm-targets',
       loadId: 'paint-test', scanId: discovery.scanId, handles: resolved.filter(item => item.status === 'editable').map(item => item.handle) })
     await confirm()
     await marker.waitFor()
-    expect(await marker.getAttribute('data-editable')).toBe('true')
+    expect(await page.locator('[data-html-preview-edit-target]').count()).toBe(2)
     expect(await marker.evaluate(el => getComputedStyle(el).borderStyle)).toBe('dashed')
     await page.locator('#label').hover()
     await page.locator('[data-state="hovered"]').waitFor()
@@ -126,7 +128,7 @@ it('confirms source ranges before hover, hands selection to the host and clears 
   } finally { await page.close() }
 })
 
-it('draws hints only for exposed content and selects painted decorations and transparent paragraph bodies through the actual agent', async () => {
+it('draws hints only for exposed content and leaves transparent paragraph padding outside the text hit', async () => {
   const image = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="150" height="50"><rect width="150" height="50" fill="red"/></svg>')
   const page = await mount(`<style>html,body{margin:0}p{margin:0;font:20px/30px monospace;position:absolute;left:20px}
     #covered{top:30px}#cover{position:absolute;inset:0 auto auto 0;width:600px;height:110px;background:white;z-index:3}
@@ -156,8 +158,13 @@ it('draws hints only for exposed content and selects painted decorations and tra
     expect(facts).toEqual({ covered: false, underImage: false, partial: true })
     await page.mouse.dblclick(70, 250)
     await page.waitForFunction(() => (window as any).htmlPaintEvents.some((event: any) => event.event === 'targets' && event.intent === 'edit' && event.targets[0]?.kind === 'image'))
-    await page.mouse.click(380, 365)
+    await page.mouse.move(380, 365)
+    expect(await page.locator('#body-hit').evaluate(el => getComputedStyle(el).cursor)).toBe('default')
+    await page.mouse.dblclick(380, 365)
+    await page.mouse.click(65, 365)
     await page.waitForFunction(() => (window as any).htmlPaintEvents.some((event: any) => event.event === 'targets' && event.intent === 'select' && event.targets[0]?.rawText === 'Paragraph'))
+    expect(await page.evaluate(() => (window as any).htmlPaintEvents.filter((event: any) =>
+      event.event === 'targets' && event.targets[0]?.rawText === 'Paragraph').map((event: any) => event.intent))).toEqual(['select'])
     const partialBox = await page.locator('#partial').boundingBox()
     if (!partialBox) throw new Error('Missing partial text layout')
     await page.mouse.move(partialBox.x + partialBox.width - 5, partialBox.y + partialBox.height / 2)
@@ -196,6 +203,43 @@ it('draws hints only for exposed content and selects painted decorations and tra
     expect(settledReports.after).toBe(settledReports.before)
     await page.screenshot({ path: resolve(output, 'painted-hints.png') })
     await writeFile(resolve(output, 'painted-facts.json'), JSON.stringify(facts, null, 2))
+  } finally { await page.close() }
+})
+
+it('does not edit a styled first word from paragraph padding or from the empty tail of a wrapped line', async () => {
+  const page = await mount(`<style>body{margin:0}p{margin:0;width:310px;height:130px;background:#eee;font:20px/30px monospace}</style>
+    <p><b>First</b> a longer example with a short tail</p>`)
+  try {
+    const points = await page.locator('p').evaluate(p => {
+      const range = document.createRange(); range.selectNodeContents(p.lastChild!)
+      const last = [...range.getClientRects()].at(-1)!
+      return { tail: last.right + 45, y: last.top + last.height / 2 }
+    })
+    expect(points.tail).toBeLessThan(310)
+    await page.mouse.dblclick(25, 110)
+    await page.mouse.dblclick(points.tail, points.y)
+    expect(await page.locator('p').evaluate(p => getComputedStyle(p).cursor)).toBe('default')
+    await page.mouse.dblclick(25, 15)
+    const edits = () => page.evaluate(() => (window as any).htmlPaintEvents
+      .filter((event: any) => event.event === 'targets' && event.intent === 'edit')
+      .map((event: any) => event.targets[0]?.rawText))
+    await expect.poll(edits).toEqual(['First'])
+  } finally { await page.close() }
+})
+
+it('selects a button from its padding but edits only its painted caption or icon', async () => {
+  const page = await mount(`<style>body{margin:0}button{display:flex;align-items:center;gap:12px;width:400px;height:80px}</style>
+    <button><svg width="24" height="24"><rect width="24" height="24" fill="teal"/></svg><b>Play</b></button>`)
+  try {
+    const reports = () => page.evaluate(() => (window as any).htmlPaintEvents
+      .filter((event: any) => event.event === 'targets')
+      .map((event: any) => [event.intent, event.targets[0]?.kind, event.targets[0]?.rawText]))
+    await page.mouse.dblclick(370, 40)
+    await expect.poll(reports).toEqual([['select', 'text', 'Play'], ['select', 'text', 'Play']])
+    await page.locator('b').dblclick()
+    await page.locator('rect').dblclick()
+    await expect.poll(async () => (await reports()).filter(([intent]: string[]) => intent === 'edit'))
+      .toEqual([['edit', 'text', 'Play'], ['edit', 'image', '']])
   } finally { await page.close() }
 })
 

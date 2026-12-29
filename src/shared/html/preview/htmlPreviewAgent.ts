@@ -13,7 +13,7 @@ import {
 } from './contracts'
 import { patchPlacedImage } from './patchPlacedImage'
 import { imageFrame } from './imageFrame'
-import { textGroup, type TextGroupCache } from './textGroup'
+import { paragraphInput as describeParagraph, textGroup, type TextGroupCache } from './textGroup'
 import { insideMarquee, startMarquee, visualObject, type ObjectHit, type VisibleObject } from './objectSelection'
 import { interactionFrame } from './interactionFrame'
 import { createVisualPreview, describeSelection, measureFrame, pictureHotspots, pictureProperties } from './visualSelection'
@@ -100,7 +100,7 @@ type EditMode = { type: 'html-preview.edit-mode'; loadId: string; revision: numb
 type Visibility = { type: 'html-preview.visibility'; loadId: string; active: boolean }
 type ConfirmTargets = { type: 'html-preview.confirm-targets'; loadId: string; scanId: string; handles: string[] }
 type RefreshTargets = { type: 'html-preview.refresh-targets'; loadId: string; revision: number }
-type Selection = { type: 'html-preview.selection'; loadId: string; handle: string | null; editable: boolean; editing?: boolean; located?: boolean; multiple?: boolean }
+type Selection = { type: 'html-preview.selection'; loadId: string; handle: string | null; editable: boolean; editing?: boolean; paragraph?: boolean; located?: boolean; multiple?: boolean }
 type AuthoringRecords = { type: 'html-preview.authoring-records'; loadId: string; records: Record<string, ComponentAuthorRecord> }
 const previewGeometrySchema = componentAuthorRecordSchema.shape.overrides.shape.geometry.unwrap()
 type AuthoringPreview = { type: 'html-preview.authoring-preview'; loadId: string; authorKey: string; geometry: ComponentAuthorGeometry | null }
@@ -543,7 +543,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     const observedText = view.__guolingText?.lookup?.(node, () => authoring.roots())
     if (observedText) return { observedText }
   }
-  const report = (node: PreviewNode, selectedText = false): HtmlPreviewTargetReport | null => tracking.previewRead(() => {
+  const report = (node: PreviewNode, selectedText = false, part = false): HtmlPreviewTargetReport | null => tracking.previewRead(() => {
     const element = isText(node) ? node.parentElement : node
     if (!element || !element.isConnected) return null
     const run = isText(node) && node.ownerDocument === doc && paragraphTextRun(node)
@@ -571,8 +571,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         .map(source => ({ node: source, srcset: source.getAttribute('srcset'), sizes: source.getAttribute('sizes'), type: source.getAttribute('type') })),
     })
     const observation = authoring.describe(node)
-    const group = isText(node) && node.ownerDocument === doc && textGroup(node)
-    const measured = authoring.geometry(node)
+    const group = !part && isText(node) && node.ownerDocument === doc && textGroup(node)
+    const measured = part ? undefined : authoring.geometry(node)
     const geometry = group && !measured?.textBlock && !measured?.control ? undefined : measured
     // Only a real hit needs a durable address. For a control or heading the
     // text and the frame may be different elements in the same document.
@@ -608,7 +608,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         width: video.videoWidth, height: video.videoHeight,
         ...(Number.isFinite(video.duration) && { duration: video.duration }),
       } }),
-      ...(group && { displayText: group.text, groupRect: group.rect }),
+      ...(group && { displayText: group.text.trim().replace(/\s+/g, ' '), groupRect: group.rect,
+        ...(selectedText && { paragraph: describeParagraph(group, child => report(child, true, true)) }) }),
       ...(isImage(node) && node.alt && { displayText: node.alt.slice(0, 160) }),
       ...(isDrawing(node) && element.hasAttribute('aria-label') && { displayText: element.getAttribute('aria-label')!.slice(0, 160) }),
       ...(imageStyle && { imageStyle: {
@@ -718,7 +719,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   let markers: HTMLDivElement | null = null
   let markerContent: ShadowRoot | null = null
   const markerByHandle = new Map<string, HTMLDivElement>()
-  const measureObject = (hit: ObjectHit, cache?: TextGroupCache) => visualObject(hit, doc, node => authoring.rect(node), cache)
+  const measureObject = (hit: ObjectHit, cache?: TextGroupCache) =>
+    tracking.previewRead(() => visualObject(hit, doc, node => authoring.rect(node), cache))
   let visibleObjects: VisibleObject[] = []
   let multiple = new Map<Node, ObjectHit>()
   const visualPreview = createVisualPreview(doc)
@@ -980,13 +982,15 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
   }
   let paragraphInput: { node: Text; resume(): void } | undefined
+  let editingParagraph = false
   const suppressInputText = (node?: Text) => {
     if (paragraphInput?.node !== node) {
       paragraphInput?.resume()
       const run = node && paragraphTextRun(node)
       paragraphInput = node && run ? { node, resume: run.layout.pauseForInput() } : undefined
     }
-    authoring.suppressText(node)
+    const parts = node && editingParagraph && textGroup(node)?.parts
+    authoring.suppressText(node, parts ? parts.map(part => part.node) : undefined)
   }
   const setVisible = (value: boolean) => {
     if (visible === value) return
@@ -1022,10 +1026,10 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   doc.addEventListener('transitionrun', onActivity, true)
   doc.addEventListener('transitionend', onTransformEnd, true)
   type PointerLocation = Pick<MouseEvent, 'target' | 'clientX' | 'clientY'>
-  const pickTarget = (event: PointerLocation): PreviewNode | null => {
+  const pickTarget = (event: PointerLocation, intent: 'select' | 'edit' = 'select'): PreviewNode | null => {
     const document = isNode(event.target) ? event.target.ownerDocument ?? doc : doc
     const rootPoint = pointInRoot(document, { x: event.clientX, y: event.clientY })
-    const observed = rootPoint && tracking.previewRead(() => authoring.hit(rootPoint.x, rootPoint.y)?.node)
+    const observed = rootPoint && tracking.previewRead(() => authoring.hit(rootPoint.x, rootPoint.y, intent)?.node)
     // Hover, first press and capture-retargeted double clicks all consume the
     // same painted target, including decorations with pointer-events:none.
     if (wholeDrawing && selected && nodes.get(selected) === wholeDrawing && observed && wholeDrawing.contains(observed))
@@ -1034,7 +1038,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   }
   type PickLocation = PointerLocation & { type: string }
   const targetReportAt = (event: PickLocation) => tracking.previewRead(() => {
-    const target = pickTarget(event)
+    const target = pickTarget(event, event.type === 'dblclick' ? 'edit' : 'select')
     if (isImage(target) || isDrawing(target)) return report(target, true)
     const text = target
     const value = text && report(text, true)
@@ -1044,8 +1048,10 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     const run = text && paragraphTextRun(text)
     // The editor resolves a word boundary to the preceding word. At the
     // beginning of a right-hand fragment the pointer is already in the next.
-    const next = event.type === 'dblclick' && local === 0 && run?.offset ? 1 : 0
-    const offset = local != null ? local + (run?.offset ?? 0) + next : local
+    const part = value?.paragraph?.runs.find(part => part.handle === value.handle)
+    const start = part?.start ?? run?.offset ?? 0
+    const next = event.type === 'dblclick' && local === 0 && start ? 1 : 0
+    const offset = local != null ? local + start + next : local
     if (value && offset !== null && offset !== undefined) value.selection = { anchor: offset, focus: offset, ...(event.type === 'dblclick' ? { word: true } : {}) }
     if (value && text) selectingText = { node: text, handle: value.handle, anchor: offset ?? 0 }
     return value
@@ -1195,18 +1201,19 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   inputOptions.edit = (_point, event) => onDoubleClick(event as MouseEvent)
   const contentEditing: NonNullable<PreviewInputOwner['options']['contentEditing']> = (point, event) => {
     const node = editingHandle ? nodes.get(editingHandle) : undefined
-    return Boolean(node && pickTarget({ target: event.target, clientX: point.x, clientY: point.y }) === node)
+    return Boolean(node && pickTarget({ target: event.target, clientX: point.x, clientY: point.y }, 'edit') === node)
   }
   inputOptions.contentEditing = contentEditing
-  const extendSelection = (point: { x: number; y: number }) => {
+  const extendSelection = (point: { x: number; y: number }) => tracking.previewRead(() => {
     if (!selectingText || !editMode || !visible) return
     const origin = selectingText.node
     const hit = origin.ownerDocument.caretRangeFromPoint?.(point.x, point.y)?.startContainer
-    const node = hit && isText(hit) && paragraphTextRun(origin)?.fragments.includes(hit) ? hit : origin
+    const group = textGroup(origin)
+    const node = hit && isText(hit) && (group?.parts.some(part => part.node === hit) || paragraphTextRun(origin)?.fragments.includes(hit)) ? hit : origin
     const local = authoringCaretOffset(node.ownerDocument, node, point.x, point.y)
-    const focus = local === undefined ? undefined : local + (paragraphTextRun(node)?.offset ?? 0)
+    const focus = local === undefined ? undefined : local + (group?.parts.find(part => part.node === node)?.start ?? paragraphTextRun(node)?.offset ?? 0)
     if (focus !== undefined) send({ event: 'selection', handle: selectingText.handle, anchor: selectingText.anchor, focus })
-  }
+  })
   inputOptions.extend = extendSelection
   const frameFacts = createAuthoringFrameGeometry()
   const pointInRoot = (document: Document, point: { x: number; y: number }) => {
@@ -1314,12 +1321,12 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     // Hit testing and the cursor describe the same instant. Release the
     // shared lookup before touching the page or handling another move.
     const { handle, movable } = readAuthoring(() => {
-      const target = pickTarget(event)
+      const target = pickTarget(event, editingHandle ? 'edit' : 'select')
       const handle = target ? isDrawing(target) ? handleOf(target)
         : handles.get(isText(target) ? paragraphTextRun(target)?.fragments[0] ?? target : target) ?? null : null
       return { handle, movable: document && target && handle !== editingHandle && !!authoring.geometry(target) }
     })
-    if (document) setCursor(document, movable ? 'move' : handle === editingHandle ? 'text' : 'default')
+    if (document) setCursor(document, movable ? 'move' : handle && handle === editingHandle ? 'text' : 'default')
     const next = handle && (candidates.has(handle) || isDrawing(nodes.get(handle))) ? handle : null
     if (hovered !== next) { hovered = next; drawMarkers() }
   }
@@ -1762,6 +1769,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       if (!selected || nodes.get(selected) !== wholeDrawing) wholeDrawing = undefined
       if (!selected) hovered = null
       editingHandle = message.editing === true ? message.handle : null
+      editingParagraph = message.paragraph === true
       if (selected && !message.editable) confirmed.delete(selected)
       else if (selected) confirmed.add(selected)
       const selectedNode = selected && message.editable && message.editing === true ? nodes.get(selected) : undefined

@@ -1,6 +1,7 @@
 import { mapMarkdownRange } from '../../../core/tools/ToolTargets'
 import type { HtmlSelectedTarget } from './htmlPreviewController'
 import type { ComponentAuthorRecord } from '../../../shared/html/preview/contracts'
+import { inputText } from '../../../shared/html/preview/contracts'
 import { analyzeHtmlAuthoringRecords, atTextRevision, patchHtmlAuthoringRecords, readHtmlAuthoringRecords, UnresolvedHtmlAuthoringEdit } from '../../../shared/html/htmlAuthoringRecords'
 import { escapeHtmlText } from '../../../shared/html/htmlSourceEscaping'
 import { liveField } from '../../../shared/html/liveEdit'
@@ -231,12 +232,15 @@ export class HtmlTextDrafts {
     const range = textRange(target, source)
     if (!range && !authoring) return
     const previous = this.find(target, source)
-    if (!submitting && value === target.report.rawText && (!previous || !this.wasPrepared(previous.id))) { if (previous) this.discard(previous.id); return }
+    const original = inputText(target.report)
+    if (!submitting && value === original && (!previous || !this.wasPrepared(previous.id))) { if (previous) this.discard(previous.id); return }
     const next: HtmlTextDraft = { id: previous?.id ?? ++this.sequence, source, ...(range ?? { from: 0, to: 0 }),
       ...(target.report.observedText && { observedText: target.report.observedText }),
-      ...(liveText === 'program' && { program: true }),
+      // Only the active editor has every address. Recovery must never put
+      // a whole paragraph into the one source span under the initial click.
+      ...((liveText === 'program' || target.report.paragraph) && { program: true }),
       ...(authoring && target.report.live && (liveText === 'source' || liveText === 'display') && { live: target.report.live }),
-      ...(authoring ? { authoring } : target.report.authoring ? { sourceAuthoring: target.report.authoring } : {}), original: target.report.rawText, value }
+      ...(authoring ? { authoring } : target.report.authoring ? { sourceAuthoring: target.report.authoring } : {}), original, value }
     if (previous?.value === value && equalComponentValue(previous, next)) return
     this.publish(previous ? this.drafts.map(draft => draft.id === previous.id ? next : draft) : [...this.drafts, next])
   }

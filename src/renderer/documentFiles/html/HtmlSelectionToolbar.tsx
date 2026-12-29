@@ -19,7 +19,7 @@ export interface HtmlSelectionToolbarHandle { toggleFormat(format: TextFormatSho
 
 export function canFormatHtmlText(target: HtmlSelectedTarget | null) {
   return target?.report.kind === 'text' && target.resolved.status === 'editable'
-    && Boolean(target.report.geometry || target.resolved.locator.valueSpan ||
+    && Boolean(target.report.paragraph || target.report.geometry || target.resolved.locator.valueSpan ||
       target.report.scriptCreated && target.report.live?.isolated && target.resolved.locator.authoring)
 }
 
@@ -64,7 +64,7 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
     setBusy(true); setIssue(null)
     try {
       const selected = !wholeBox && range && isTextRunStyle(patch)
-      if (selected && target.resolved.status === 'editable' && !target.resolved.locator.valueSpan && !target.resolved.locator.liveRange) {
+      if (selected && !target.report.paragraph && target.resolved.status === 'editable' && !target.resolved.locator.valueSpan && !target.resolved.locator.liveRange) {
         setIssue('此处格式作用于整项。请全选文字或收起选区。')
         return
       }
@@ -106,7 +106,7 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
             localEditable={target.resolved.status === 'editable'} entry={committed.model.kind === 'text' ? committed.model.source : ''} />}
         </QuickBarPopoverButton>}
       {target.report.kind === 'text' && target.resolved.status === 'editable' && <>
-        {canFormatHtmlText(target) ? <TextFormatActions view={view} scope={range ? '选中文字' : target.report.groupRect ? '当前片段' : '全文'} commitSizeOnBlur
+        {canFormatHtmlText(target) ? <TextFormatActions view={view} scope={range ? '选中文字' : target.report.groupRect && !target.report.paragraph ? '当前片段' : '全文'} commitSizeOnBlur
           patch={patch => { void apply(domTextStylePatch(style, svg, view, patch)) }}
           alignment={/^(?:p|div|h[1-6]|li|td|th|section|article|blockquote|pre|header|footer|main|aside)$/.test(authoring?.record.binding.path.at(-1)?.tag ?? tag ?? '')}
           highlight={!svg} /> : <QuickBarLabel>纯文本</QuickBarLabel>}
