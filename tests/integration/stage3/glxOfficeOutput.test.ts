@@ -10,6 +10,58 @@ import { inspectPptx } from '../../../src/main/workbench/office/pptxContent'
 import { glxObservationFixture } from '../../helpers/glxObservationFixture'
 import { launchTestChromium } from '../../helpers/launchTestChromium'
 
+it('preserves merged handout columns and rendered separators between formatted runs', async () => {
+  const { project } = glxObservationFixture('合并表头')
+  const plan = glxPrintPlan(project, { type: 'print', output: 'docx', paper: 'A4', landscape: false, fit: 'contain' })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true })
+    await page.setContent(`<article>
+      <p>
+        <b>New</b> <i>York</i> <strong>15</strong>    <em>km</em>
+      </p>
+      <p style="white-space:pre-wrap"><b>A</b>   <i>B</i>\n<b>C</b></p>
+      <table>
+        <thead><tr><th colspan="2">分组</th><th colspan="3">金额</th></tr></thead>
+        <tbody>
+          <tr><td rowspan="3" colspan="2">甲</td><td>11</td><td hidden>隐藏列</td><td>12</td></tr>
+          <tr hidden><td>隐藏行</td></tr>
+          <tr><td>21</td><td hidden>隐藏列</td><td>22</td></tr>
+          <tr><td rowspan="99">乙</td><td>一</td><td>31</td><td hidden></td><td>32</td></tr>
+        </tbody>
+        <tbody>
+          <tr><td rowspan="0">丙</td><td>二</td><td>41</td><td hidden></td><td>42</td></tr>
+          <tr><td>三</td><td>51</td><td hidden></td><td>52</td></tr>
+        </tbody>
+        <tbody>
+          <tr><td colspan="2">丁</td><td rowspan="2">61</td><td hidden></td><td>62</td></tr>
+          <tr></tr>
+        </tbody>
+      </table>
+    </article>`)
+    const result = await glxOfficeOutput(plan, 'docx', {
+      read: script => page.evaluate(script), capture: async () => { throw new Error('Unexpected slide capture') },
+    })
+    const xml = new OfficePackage(result.bytes).xml('word/document.xml')
+    const paragraphs = descendants(xml, NS.word, 'p')
+    expect(textOf(paragraphs[0]!, NS.word)).toBe('New York 15 km')
+    expect(textOf(paragraphs[1]!, NS.word)).toBe('A   BC')
+    expect(descendants(paragraphs[1]!, NS.word, 'br')).toHaveLength(1)
+    expect(descendants(xml, NS.word, 'gridCol')).toHaveLength(4)
+    const rows = descendants(xml, NS.word, 'tr').map(row => descendants(row, NS.word, 'tc'))
+    expect(rows.map(row => row.map(cell => textOf(cell, NS.word)))).toEqual([
+      ['分组', '金额'], ['甲', '11', '12'], ['', '21', '22'], ['乙', '一', '31', '32'],
+      ['丙', '二', '41', '42'], ['', '三', '51', '52'],
+      ['丁', '61', '62'], ['', '', ''],
+    ])
+    const value = (cell: Element, name: string) => descendants(cell, NS.word, name)[0]?.getAttribute('w:val')
+    expect(rows[0].map(cell => value(cell, 'gridSpan'))).toEqual(['2', '2'])
+    expect(rows.slice(1, 3).map(row => value(row[0], 'gridSpan'))).toEqual(['2', '2'])
+    expect(rows.map(row => value(row[0], 'vMerge'))).toEqual([undefined, 'restart', 'continue', undefined, 'restart', 'continue', undefined, undefined])
+    expect(value(rows[7][2], 'vMerge')).toBe('continue')
+  } finally { await browser.close() }
+}, 15000)
+
 it('exports the chosen live view as editable slides and reflows the full article into a Word handout', async () => {
   const image = await sharp({ create: { width: 24, height: 24, channels: 3, background: '#00ff00' } }).png().toBuffer()
   const { project } = glxObservationFixture('读者稿', ['first', 'second'], ({ deck, files, canvas }) => {

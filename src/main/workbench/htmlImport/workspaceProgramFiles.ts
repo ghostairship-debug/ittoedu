@@ -53,7 +53,7 @@ async function viteInputs(base: string, source: ProgramSource, html: string, not
     return children
   }
   async function include(ref: string) {
-    if (ref !== 'index.html' && !inputs.has(ref)) inputs.set(ref, await source.read(workspacePath(posix.join(base, ref))))
+    if (key(ref) !== 'index.html' && !inputs.has(ref)) inputs.set(ref, await source.read(workspacePath(posix.join(base, ref))))
     return ref
   }
   async function collect(match: ProjectMatch, folder = '') {
@@ -170,7 +170,7 @@ async function captureProgram(entry: string, source: ProgramSource) {
     if (posix.isAbsolute(reference)) throw new Error('请使用相对于网页的文件路径。')
     return workspacePath(posix.join(base, reference))
   }
-  const project = posix.basename(entry) === 'index.html' && /<script\b[^>]*\btype\s*=\s*["']?module\b/i.test(html)
+  const project = key(posix.basename(entry)) === 'index.html' && /<script\b[^>]*\btype\s*=\s*["']?module\b/i.test(html)
     ? await viteInputs(base, source, html, notices) : undefined
   if (project) {
     const { siblingFiles, imports } = project

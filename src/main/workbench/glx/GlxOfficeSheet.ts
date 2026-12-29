@@ -1,6 +1,7 @@
 import { slideMediaExtensions } from '../../../shared/workbench/glxDelivery'
 
 type Box = { x: number; y: number; w: number; h: number; rotate?: number }
+type OfficeCell = { text: string; rowSpan: number; columnSpan: number }
 export type OfficeItem =
   | { kind: 'text'; box: Box; text: string; paragraph: number; heading: number; color: string; bold: boolean;
       italic: boolean; font: string; size: number; spacing: number; multiline: boolean; underline: boolean; strike: boolean;
@@ -8,7 +9,7 @@ export type OfficeItem =
   | { kind: 'image'; box: Box; data: string; title: string }
   | { kind: 'fill'; box: Box; color: string; opacity: number; radius: number }
   | { kind: 'media'; box: Box; title: string; src: string; tag: 'audio' | 'video'; extension: string; cover?: string }
-  | { kind: 'table'; rows: string[][] }
+  | { kind: 'table'; rows: OfficeCell[][] }
 type OfficeFrame = { path: number[]; matrix: number[]; bounds: Box; owner: string; at: number }
 export type OfficeSheet = { width: number; height: number; items: OfficeItem[]; warnings: string[]; frames: OfficeFrame[] }
 
@@ -73,6 +74,69 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
     }
     const fits = (box: Box, clip: Box) => box.x >= clip.x - 1 && box.y >= clip.y - 1 &&
       box.x + box.w <= clip.x + clip.w + 1 && box.y + box.h <= clip.y + clip.h + 1
+    function tableRows(table: HTMLTableElement) {
+      const hidden = (node: Element) => {
+        const style = win.getComputedStyle(node)
+        return style.display === 'none' || style.visibility !== 'visible' || style.opacity === '0'
+      }
+      const collapsed = new Set<number>()
+      let column = 0
+      for (const group of table.querySelectorAll<HTMLTableColElement>(':scope > colgroup')) {
+        const columns = group.querySelectorAll<HTMLTableColElement>('col')
+        for (const col of columns.length ? columns : [group]) {
+          if (hidden(group) || hidden(col)) for (let i = 0; i < col.span; i++) collapsed.add(column + i)
+          column += col.span
+        }
+      }
+      const source = [...table.rows], visibleBefore = [0]
+      for (const row of source) visibleBefore.push(visibleBefore.at(-1)! + (row.getClientRects().length && !hidden(row) ? 1 : 0))
+      const rows: (OfficeCell & { column: number })[][] = []
+      const occupiedUntil: number[] = []
+      const hiddenCells = new Set<number>(), shownCells = new Set<number>()
+      let groupEnd = 0
+      for (const [index, row] of source.entries()) {
+        // A zero rowspan runs to the end of this row group. Clamp in the
+        // original grid before removing hidden rows from the Word span.
+        if (index === groupEnd) {
+          while (groupEnd < source.length && source[groupEnd].parentElement === row.parentElement) groupEnd++
+        }
+        if (visibleBefore[index] === visibleBefore[index + 1]) continue
+        const cells: (OfficeCell & { column: number })[] = []
+        column = 0
+        for (const cell of row.cells) {
+          while (occupiedUntil[column] > index) column++
+          const end = cell.rowSpan ? Math.min(groupEnd, index + cell.rowSpan) : groupEnd
+          const shown = cell.getClientRects().length && !hidden(cell)
+          let span = 0
+          while (span < cell.colSpan && (occupiedUntil[column + span] ?? 0) <= index) {
+            occupiedUntil[column + span] = end
+            span++
+          }
+          if (!shown || span === 1) {
+            const columns = shown ? shownCells : hiddenCells
+            for (let i = 0; i < span; i++) columns.add(column + i)
+          }
+          cells.push({ column, columnSpan: span, rowSpan: visibleBefore[end] - visibleBefore[index], text: shown ? cell.innerText : '' })
+          column += span
+        }
+        // A short row can end before a later vertical merge. Word needs the
+        // empty slots preceding that continuation to keep it in its column.
+        const last = occupiedUntil.findLastIndex(end => end > index)
+        for (; column < last; column++) {
+          if (occupiedUntil[column] <= index) cells.push({ column, columnSpan: 1, rowSpan: 1, text: '' })
+        }
+        rows.push(cells)
+      }
+      // A hidden cell opposite a visible one leaves a blank slot. A whole
+      // hidden column also shortens any group heading that spans across it.
+      for (const i of hiddenCells) if (!shownCells.has(i)) collapsed.add(i)
+      const result = rows.map(row => row.flatMap(({ column, columnSpan, rowSpan, text }) => {
+        let width = 0
+        for (let i = 0; i < columnSpan; i++) if (!collapsed.has(column + i)) width++
+        return width ? [{ text, rowSpan, columnSpan: width }] : []
+      }))
+      return result.some(row => row.length) ? result : []
+    }
     function walk(element: Element, clip: Box, parent: string, axes: DOMMatrixReadOnly) {
       const tag = element.localName
       if (['script', 'style', 'head', 'template', 'noscript', 'canvas', 'svg', 'textarea', 'select'].includes(tag)) return
@@ -152,9 +216,7 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
         return
       }
       if (flow && tag === 'table') {
-        const rows = [...(element as HTMLTableElement).rows].filter(row => row.getClientRects().length)
-          .map(row => [...row.cells].filter(cell => cell.getClientRects().length).map(cell => cell.innerText))
-          .filter(row => row.length)
+        const rows = tableRows(element as HTMLTableElement)
         if (rows.length) items.push({ kind: 'table', rows })
         return
       }
@@ -228,12 +290,15 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
       if (tag === 'br') { nextParagraph++; groups.clear(); return }
       for (const node of element.childNodes) {
         if (node.nodeType === 1) { walk(node as Element, clip, block, axes); continue }
-        if (node.nodeType !== 3 || !node.textContent?.trim()) continue
+        if (node.nodeType !== 3 || !node.textContent) continue
+        const space = !node.textContent.trim()
+        if (space && !flow) continue
         const range = doc.createRange()
         range.selectNodeContents(node)
         const local = range.getBoundingClientRect(), bounds = rect(local)
-        if (!bounds.w || !bounds.h || covered(element, local)) continue
-        const raw = css.whiteSpace.startsWith('pre') ? node.textContent : node.textContent.replace(/\s+/g, ' ')
+        const pre = css.whiteSpace.startsWith('pre')
+        if (space ? !pre && !local.width : !bounds.w || !bounds.h || covered(element, local)) continue
+        const raw = pre ? node.textContent : node.textContent.replace(/\s+/g, ' ')
         const text = css.textTransform === 'uppercase' ? raw.toUpperCase() : css.textTransform === 'lowercase' ? raw.toLowerCase() : raw
         const color = css.color.match(/^rgb\((\d+), (\d+), (\d+)\)$/)
         const shadow = shadowOf(css.textShadow, sy)

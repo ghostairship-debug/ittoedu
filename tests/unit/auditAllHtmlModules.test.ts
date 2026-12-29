@@ -1,4 +1,8 @@
 // @vitest-environment node
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { launchTestChromium } from '../helpers/launchTestChromium'
 import { webModuleCompilationInput } from '../../src/shared/html/modules/moduleGraph'
@@ -21,6 +25,46 @@ async function execute(html: string) {
 }
 
 const bytes = (source: string) => new TextEncoder().encode(source)
+it('opens typed local JSON imports offline in an uncompressed reader without changing the source', async () => {
+  const text = '<body><script type="module" src="./main.js"></script>'
+  const main = `import data from "./data.json" with { type: "json" };
+    import { again } from "./more.js";
+    const loaded = await import("./data.json", { with: { type: "json" } });
+    document.body.textContent = [data.answer, data === again, data === loaded.default].join("/");`
+  const closure = extractHtmlResources({ html: text, siblingFiles: new Map([
+    ['main.js', bytes(main)], ['data.json', bytes('{"answer":42}')],
+    ['more.js', bytes('export { default as again } from "./data.json" with { "type": "json" };')],
+  ]) })
+  const html = await preparePortableHtml({ filename: 'index.html', text, closure }, [], { readerProfile: 'uncompressed' })
+  expect(closure.modules?.['main.js']).toBe(main)
+  const dir = await mkdtemp(join(tmpdir(), 'json-reader-'))
+  try {
+    const file = join(dir, 'index.html')
+    await writeFile(file, html)
+    const page = await browser.newPage({ offline: true })
+    try {
+      const errors: string[] = []
+      page.on('pageerror', error => errors.push(error.message))
+      page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
+      await page.goto(pathToFileURL(file).href)
+      await page.getByText('42/true/true', { exact: true }).waitFor({ timeout: 3000 })
+      expect(errors).toEqual([])
+    } finally { await page.close() }
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+it('leaves native JSON imports and nonliteral import options intact', async () => {
+  const result = await compileHtmlModules({ entry: 'main.js', files: {
+    'main.js': `import data from 'data:application/json,42' with {type:'json'};
+      export const value = import('./data.json', {with:{type:readType()}}); console.log(data)`,
+    'data.json': '{}',
+  } })
+  if (result.status !== 'ready') throw new Error('Expected compiled modules')
+  const code = result.artifact.modules!['main.js'].code
+  expect(code).toMatch(/data:application\/json,42" with \{ type: "json" \}/)
+  expect(code).toContain('readType()')
+})
+
 describe('R39/R41/R42/R87 native source counterexamples', () => {
   it('recognizes a module type written with an HTML character reference', () => {
     const prepared = webModuleCompilationInput({ html: '<script type="m&#111;dule">export const answer = 42</script>' })

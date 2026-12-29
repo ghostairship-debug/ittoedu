@@ -97,8 +97,10 @@ async function handout(plan: Plan, read: (index: number) => Promise<OfficeSheet>
       } else if (item.kind === 'table') {
         flush()
         children.push(new word.Table({ width: { type: word.WidthType.PERCENTAGE, size: 100 },
-          rows: item.rows.map(row => new word.TableRow({ children: row.map(text =>
-            new word.TableCell({ children: [new word.Paragraph(text)] })) })) }))
+          // docx inserts the matching vMerge continuations at their grid columns.
+          rows: item.rows.map(row => new word.TableRow({ children: row.map(({ text, rowSpan, columnSpan }) =>
+            new word.TableCell({ rowSpan, columnSpan: columnSpan > 1 ? columnSpan : undefined,
+              children: [new word.Paragraph(text)] })) })) }))
       }
     }
     flush()

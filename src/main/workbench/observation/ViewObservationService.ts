@@ -148,52 +148,57 @@ export class ViewObservationService implements ObservationServicePort {
     const snapshot = await this.options.snapshot(input.documentId)
     assertFresh(snapshot, identity, input.projectId)
     if (identity.stateId === undefined) identity.stateId = glxObservationTarget(snapshot, { pageId: identity.locationId })!.stateId
-    if (this.options.observeInteractive) {
-      const observation = await this.options.observeInteractive({ runId: input.runId, identity, snapshot: structuredClone(snapshot),
-        projectId: input.projectId, viewport: input.viewport, detail: input.detail, signal: input.signal })
-      if (input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
-      // Interactive playback has its own host generation, distinct from an editor view token.
-      if (!sameObservationTarget(observation.identity, identity))
-        throw new Error('操作会话的画面与请求目标不符')
-      await this.assertCurrent(identity, input.projectId)
-      const result = await this.crop(input.runId, observation, input.clip, input.signal)
-      if (input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
-      await this.assertCurrent(identity, input.projectId)
-      return result
-    }
-    let capture: ViewObservationCapture | null = null
-    let source: ObservationResult['source'] = 'isolated-published'
-    // A missing generation cannot prove the mounted host belongs to this view.
-    if (!input.viewport && identity.viewGeneration && this.options.captureLive) {
-      const candidate = await this.options.captureLive({ identity, signal: input.signal })
-      if (candidate && sameObservationIdentity(candidate.identity, identity)) { capture = candidate; source = 'live' }
-    }
-    if (!capture) capture = await this.options.captureIsolated({ identity, snapshot: structuredClone(snapshot), viewport: input.viewport, signal: input.signal })
-    if (input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
-    if (!sameObservationIdentity(capture.identity, identity)) throw new Error('捕获画面的宿主身份与请求目标不符')
-    await this.assertCurrent(identity, input.projectId)
-    if (input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
-    const image = await this.options.images.put(input.runId, capture.png, capture.width, capture.height)
-    let croppedImageId: string | undefined
+    let original: string | undefined, cropped: string | undefined
     let delivered = false
+    const active = () => {
+      if (input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
+    }
     try {
-      if (input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
+      let observation: PageObservationResult, png: Uint8Array | undefined
+      if (this.options.observeInteractive) {
+        observation = await this.options.observeInteractive({ runId: input.runId, identity, snapshot: structuredClone(snapshot),
+          projectId: input.projectId, viewport: input.viewport, detail: input.detail, signal: input.signal })
+        original = observation.image?.resourceId
+        active()
+        // Interactive playback has its own host generation, distinct from an editor view token.
+        if (!sameObservationTarget(observation.identity, identity))
+          throw new Error('操作会话的画面与请求目标不符')
+      } else {
+        let capture: ViewObservationCapture | null = null
+        let source: ObservationResult['source'] = 'isolated-published'
+        // A missing generation cannot prove the mounted host belongs to this view.
+        if (!input.viewport && identity.viewGeneration && this.options.captureLive) {
+          const candidate = await this.options.captureLive({ identity, signal: input.signal })
+          if (candidate && sameObservationIdentity(candidate.identity, identity)) { capture = candidate; source = 'live' }
+        }
+        if (!capture) capture = await this.options.captureIsolated({ identity, snapshot: structuredClone(snapshot), viewport: input.viewport, signal: input.signal })
+        active()
+        if (!sameObservationIdentity(capture.identity, identity)) throw new Error('捕获画面的宿主身份与请求目标不符')
+        await this.assertCurrent(identity, input.projectId)
+        active()
+        png = capture.png
+        const image = await this.options.images.put(input.runId, png, capture.width, capture.height)
+        original = image.resourceId
+        active()
+        observation = { source, identity, coverage: { width: capture.width, height: capture.height,
+          ...(capture.viewport || input.viewport ? { viewport: capture.viewport ?? input.viewport } : {}) },
+          quickFacts: previewQuickFacts(capture),
+          structure: capture.structure, diagnostics: capture.diagnostics, ...(capture.runtimeDiagnostics ? { runtimeDiagnostics: capture.runtimeDiagnostics } : {}),
+          ...(capture.navigation ? { navigation: capture.navigation } : {}),
+          ...(capture.renderedContent ? { renderedContent: capture.renderedContent } : {}), image }
+      }
       await this.assertCurrent(identity, input.projectId)
-      const result = await this.crop(input.runId, { source, identity, coverage: { width: capture.width, height: capture.height,
-        ...(capture.viewport || input.viewport ? { viewport: capture.viewport ?? input.viewport } : {}) },
-        quickFacts: previewQuickFacts(capture),
-        structure: capture.structure, diagnostics: capture.diagnostics, ...(capture.runtimeDiagnostics ? { runtimeDiagnostics: capture.runtimeDiagnostics } : {}),
-        ...(capture.navigation ? { navigation: capture.navigation } : {}),
-        ...(capture.renderedContent ? { renderedContent: capture.renderedContent } : {}), image }, input.clip, input.signal, capture.png)
-      if (result.image && result.image.resourceId !== image.resourceId) croppedImageId = result.image.resourceId
-      if (input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
+      const result = await this.crop(input.runId, observation, input.clip, input.signal, png)
+      cropped = result.image?.resourceId
+      active()
       await this.assertCurrent(identity, input.projectId)
+      active()
       delivered = true
       return result
     } finally {
       if (!delivered) {
-        await this.options.images.discard(input.runId, image.resourceId)
-        if (croppedImageId) await this.options.images.discard(input.runId, croppedImageId)
+        if (original) await this.options.images.discard(input.runId, original)
+        if (cropped && cropped !== original) await this.options.images.discard(input.runId, cropped)
       }
     }
   }
@@ -219,16 +224,15 @@ export class ViewObservationService implements ObservationServicePort {
     const capturedClip = { x: left / scale.x, y: top / scale.y, width: width / scale.x, height: height / scale.y }
     const bytes = await getImageDecoder()(originalBytes).extract({ left, top, width, height }).png().toBuffer()
     if (signal?.aborted || this.stopped.has(runId)) throw new Error('观察已取消')
-    const image = await this.options.images.put(runId, bytes, width, height)
     // Handles continue to address the original page. Cropping never remaps or
     // synthesizes an action point; only controls intersecting the clip are shown.
     const elements = observation.elements?.filter(({ rect }) => rect.x < capturedClip.x + capturedClip.width && rect.y < capturedClip.y + capturedClip.height
       && rect.x + rect.width > capturedClip.x && rect.y + rect.height > capturedClip.y)
     // Raw tool records retain this complete capture. The model projection omits
     // it and links context.read to the original tool record instead.
-    const result = { ...observation,
-      fullObservation: { ...observation, imageDataUrl: `data:image/png;base64,${Buffer.from(originalBytes).toString('base64')}` },
-      image, originalImage, ...(elements ? { elements } : {}),
+    const fullObservation = { ...observation, imageDataUrl: `data:image/png;base64,${Buffer.from(originalBytes).toString('base64')}` }
+    const image = await this.options.images.put(runId, bytes, width, height)
+    const result = { ...observation, fullObservation, image, originalImage, ...(elements ? { elements } : {}),
       coverage: { width, height, viewport, clip: capturedClip, scale, coordinateSpace: 'preview-viewport-css-pixels' as const } }
     return result
   }

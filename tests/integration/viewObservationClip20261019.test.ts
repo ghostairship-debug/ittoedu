@@ -1,11 +1,47 @@
 // @vitest-environment node
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import sharp from 'sharp'
 import { glxObservationFixture } from '../helpers/glxObservationFixture'
 import { executeViewObserveTool } from '../../src/core/tools/ViewObserveTools'
 import { ObservationImageStore } from '../../src/main/workbench/observation/ObservationImageStore'
 import { ViewObservationService } from '../../src/main/workbench/observation/ViewObservationService'
 import type { ObservationResult } from '../../src/shared/workbench/toolPorts'
+
+it('discards only undelivered interactive captures on invalid clips, stale revisions and cancellation', async () => {
+  const { snapshot, projectId } = glxObservationFixture('交互观察回收')
+  const input = { runId: 'run', requestId: 'full', documentId: snapshot.documentId, epoch: snapshot.epoch,
+    revision: snapshot.revision, locationId: 'start', projectId }
+  const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#123456' } }).png().toBuffer()
+  const images = new ObservationImageStore()
+  const put = vi.spyOn(images, 'put')
+  const cancel = new AbortController()
+  let afterCrop: 'stale' | 'cancel' = 'stale'
+  const service = new ViewObservationService({
+    images, snapshot: async () => snapshot,
+    captureIsolated: async () => { throw new Error('Unexpected isolated capture') },
+    observeInteractive: async ({ identity, runId }) => ({ identity, source: 'isolated-published', structure: [], diagnostics: [],
+      coverage: { width: 8, height: 8 }, image: await images.put(runId, png, 8, 8) }),
+    currentIdentity: async () => {
+      const cropped = put.mock.calls.at(-1)?.[2] === 4
+      const revision = cropped && afterCrop === 'stale' ? snapshot.revision + 1 : snapshot.revision
+      if (cropped && afterCrop === 'cancel') cancel.abort()
+      return { documentId: snapshot.documentId, epoch: snapshot.epoch, kind: 'text', revision }
+    },
+  })
+  try {
+    const first = await service.observe(input)
+    const clip = { x: 1, y: 1, width: 4, height: 4 }
+    await expect(service.observe({ ...input, requestId: 'invalid', clip: { ...clip, x: 10 } })).rejects.toThrow('当前viewport')
+    await expect(service.observe({ ...input, requestId: 'stale', clip })).rejects.toThrow('观察目标已改变')
+    afterCrop = 'cancel'
+    await expect(service.observe({ ...input, requestId: 'cancel', clip, signal: cancel.signal })).rejects.toThrow('观察已取消')
+    expect(put).toHaveBeenCalledTimes(6)
+    for (const { value } of put.mock.results.slice(1)) {
+      await expect(images.read(input.runId, (await value).resourceId)).rejects.toThrow('不存在')
+    }
+    await expect(images.read(input.runId, first.image.resourceId)).resolves.toMatchObject({ mimeType: 'image/png' })
+  } finally { await service.stopRun(input.runId) }
+})
 
 it('crops actual PNG pixels in viewport CSS coordinates, preserves the original and leaves action coordinates unchanged', async () => {
   const { snapshot, projectId } = glxObservationFixture('局部观察')

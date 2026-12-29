@@ -11,6 +11,29 @@ import { extractHtmlResources } from '../../src/core/htmlImport/extractHtmlResou
 const confirmBuild = vi.hoisted(() => vi.fn(async () => ({ response: 1 })))
 vi.mock('electron', () => ({ dialog: { showMessageBox: confirmBuild } }))
 
+it.runIf(process.platform === 'win32')('captures one Vite original and version for both Windows entry spellings', async () => {
+  const files = new Map(Object.entries({
+    'App/INDEX.HTML': '<link rel="canonical" href="./index.html"><script type="module" src="/src/main.ts"></script>',
+    'App/package.json': '{"scripts":{"build":"vite build"}}',
+    'App/src/main.ts': 'export {}',
+    'App/src/unused.ts': 'export const draft = 1',
+    'App/vite.config.ts': 'export default {}',
+  }))
+  const revision = { paths: [...files.keys()], read: async (name: string) => Buffer.from(files.get(name)!) }
+  const capture = async () => {
+    const upper = await readVersionProgramFiles(revision, 'App/INDEX.HTML')
+    const lower = await readVersionProgramFiles(revision, 'App/index.html')
+    expect(upper.vite).toBe(true)
+    expect(upper.paths).toEqual([...files.keys()].slice(1).sort())
+    expect(lower.siblingFiles).toEqual(upper.siblingFiles)
+    expect(lower.version).toBe(upper.version)
+    return upper.version
+  }
+  const first = await capture()
+  files.set('App/vite.config.ts', 'export default { base: "./" }')
+  expect(await capture()).not.toBe(first)
+})
+
 it('follows Vite entry modules, transitive imports and CSS beyond conventional roots without taking neighbouring files', async () => {
   const files = new Map(Object.entries({
     'site/index.html': '<script src="/app/main.ts?v=1" type="module"></script><link href="./theme/screen.css" rel="stylesheet">',

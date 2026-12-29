@@ -12,6 +12,29 @@ type AstNode = { type: string; start: number; end: number; [name: string]: unkno
 const pathname = (value: string) => value.split(/[?#]/, 1)[0]!
 const resolveModuleReference = createWebModuleResolver({ URL, decodeURI })
 
+// Match only a single literal attribute. In particular, dynamic import options
+// may have getters, spreads or other effects that must still run in the browser.
+function soleAttribute(properties: AstNode[], name: string) {
+  const property = properties[0]
+  if (properties.length !== 1 || !property || property.computed ||
+      (property.type !== 'ImportAttribute' && (property.type !== 'Property' || property.kind !== 'init'))) return
+  const key = property.key as AstNode
+  if ((key.type === 'Identifier' ? key.name : key.value) === name) return property.value as AstNode
+}
+
+function jsonAttribute(node: AstNode) {
+  let attributes = node.attributes as AstNode[] | undefined
+  if (node.type === 'ImportExpression') {
+    const options = node.options as AstNode | null
+    if (options?.type !== 'ObjectExpression') return false
+    const withOptions = soleAttribute(options.properties as AstNode[], 'with')
+    if (withOptions?.type !== 'ObjectExpression') return false
+    attributes = withOptions.properties as AstNode[]
+  }
+  const type = attributes && soleAttribute(attributes, 'type')
+  return type?.type === 'Literal' && type.value === 'json'
+}
+
 /** Transpile supplied local HTML modules without bundling or running them. Native ESM owns evaluation. */
 export async function compileHtmlModules(input: ModuleCompilationInput): Promise<ModuleCompilationResult> {
   const modules: Record<string, CompiledJavaScriptModule> = {}, diagnostics: ModuleCompilationDiagnostic[] = []
@@ -92,6 +115,8 @@ export async function compileHtmlModules(input: ModuleCompilationInput): Promise
         sourcefile: pathname(name), sourcemap: input.options?.sourceMap ? 'inline' : false,
         minify: input.options?.minify ?? false })
       let code = output.code
+      const resolveImport = (reference: string) => resolveModuleReference(reference, name, false,
+        { namespace: '', bindings: input.htmlModuleBindings ?? {} })
       const metadata: { start: number; end: number; value: string }[] = []
       const moduleUrls = new Set<string>()
       const tree = parse(code, { ecmaVersion: 'latest', sourceType: 'module' }) as unknown as AstNode
@@ -110,6 +135,16 @@ export async function compileHtmlModules(input: ModuleCompilationInput): Promise
       while (identifiers.has(`__guoling_meta_url_cell${index}`) || identifiers.has(`__guoling_meta_url_get${index}`)) index++
       const cell = `__guoling_meta_url_cell${index}`, getter = `__guoling_meta_url_get${index}`
       const visitMetadata = (node: AstNode): void => {
+        // The local JSON loader emits ESM. Drop its JSON-only request before
+        // computing import offsets, leaving external and missing modules alone.
+        if (node.source && jsonAttribute(node)) {
+          const source = node.source as AstNode
+          const target = source.type === 'Literal' && typeof source.value === 'string' && resolveImport(source.value)
+          if (target && sourceLoader(target) === 'json' && Object.hasOwn(input.files, pathname(target))) {
+            metadata.push({ start: source.end, end: node.end, value: node.type === 'ImportExpression' ? ')' : ';' })
+            return
+          }
+        }
         if (!mutable && node.type === 'NewExpression' && (node.callee as AstNode)?.type === 'Identifier' && (node.callee as AstNode).name === 'URL' && isMetaUrl((node.arguments as AstNode[])[1])) {
           const first = (node.arguments as AstNode[])[0], reference = first?.type === 'Literal' && typeof first.value === 'string' ? first.value : undefined
           const target = reference && localModulePath(reference, name)
@@ -140,8 +175,7 @@ export async function compileHtmlModules(input: ModuleCompilationInput): Promise
         // The browser consumes this document's embedded import map alongside
         // our projected local files. It has no sibling path to compile.
         if (value.reference && /^data:/i.test(input.htmlModuleBindings?.[value.reference] ?? '')) continue
-        const target = value.reference === undefined ? undefined : resolveModuleReference(value.reference, name, false,
-          { namespace: '', bindings: input.htmlModuleBindings ?? {} })
+        const target = value.reference === undefined ? undefined : resolveImport(value.reference)
         if (target) { imports.push({ start: value.start, end: value.end, path: target }); pending.push(target) }
         else if (!value.reference || !/^data:/i.test(value.reference)) diagnostics.push({
           stage: 'compile', severity: value.reference === undefined ? 'warning' : 'error', file: name,

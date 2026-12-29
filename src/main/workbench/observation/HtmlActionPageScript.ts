@@ -186,7 +186,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     return result
   }
   const resolve = (path: number[]): Element | null => {
-    if (!Array.isArray(path) || path.length > 64 || path.some(index => !Number.isSafeInteger(index) || index < -1)) return null
+    if (!Array.isArray(path) || path.some(index => !Number.isSafeInteger(index) || index < -1)) return null
     let node: Element | ShadowRoot | null = document.documentElement
     for (const index of path) node = index === -1
       ? node instanceof Element ? node.shadowRoot : null : node?.children.item(index) ?? null

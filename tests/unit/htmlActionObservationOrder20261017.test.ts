@@ -13,6 +13,63 @@ import { HtmlActionDesktopPort } from '../../src/main/workbench/observation/Html
 
 beforeEach(() => { current.painted = false; current.order = [] })
 
+it.each(['hide', 'replace', 'move', 'cover', 'drag', 'frame', 'deep'] as const)(
+  'checks the observed button at press time after pointerenter (%s)', async mode => {
+    const depth = mode === 'deep' ? 65 : 0
+    const { window } = new JSDOM('<button id="lower">底层</button>' + '<div>'.repeat(depth)
+      + '<button id="upper">上层</button>' + '</div>'.repeat(depth), { runScripts: 'outside-only' })
+    try {
+      const upper = window.document.getElementById('upper')!, lower = window.document.getElementById('lower')!
+      let covered = false, x = 10, frameX = 0
+      window.Element.prototype.getBoundingClientRect = () => new window.DOMRect(x, 12, 100, 40)
+      window.document.elementFromPoint = () => upper.hidden || covered ? lower : window.document.getElementById('upper')
+      upper.addEventListener('pointerenter', () => {
+        if (mode === 'hide' || mode === 'drag') upper.hidden = true
+        if (mode === 'replace') upper.replaceWith(upper.cloneNode(true))
+        if (mode === 'cover') covered = true
+        if (mode === 'move') x += 10 // The old point still falls inside the moved button.
+        if (mode === 'frame') frameX = 150
+      })
+      const clicks: string[] = [], events: string[] = []
+      window.document.addEventListener('click', event => clicks.push((event.target as Element).id))
+      Object.assign(window, { __COURSEWARE_OBSERVATION_READ__: () => ({}) })
+      const state = window.eval(htmlActionScript({ type: 'observe' })) as HtmlPageState
+      const { path, fingerprint } = state.elements.find(e => e.label === '上层')!
+      const frame = { processId: 1, frameToken: 'root', url: 'courseware-editor://app/main.html', detached: false,
+        isDestroyed: () => false, executeJavaScript: async (script: string) => {
+          if (script.startsWith('window["__htmlOwner_')) return { x: frameX, y: 0, scaleX: 1, scaleY: 1,
+            viewportWidth: 300, viewportHeight: 150, clip: { x: frameX, y: 0, width: 300, height: 150 }, visible: true }
+          if (!script.includes('__htmlOwner_')) return window.eval(script)
+        } }
+      if (mode === 'frame') Object.assign(frame, { frames: [{ ...frame, frameToken: 'child', parent: frame, frames: [] }] })
+      current.contents = { mainFrame: frame, isDestroyed: () => false, on: vi.fn(), off: vi.fn(),
+        beginFrameSubscription: vi.fn(), endFrameSubscription: vi.fn(),
+        debugger: { isAttached: () => true, sendCommand: async (_method: string, event: { type: string; x: number; y: number }) => {
+          events.push(event.type)
+          const target = window.document.elementFromPoint(event.x, event.y) as HTMLElement
+          if (event.type === 'mouseMoved') target.dispatchEvent(new window.Event('pointerenter'))
+          if (event.type === 'mouseReleased') target.click()
+        } } }
+      const context: PublishedActionAutomationContext = { kind: 'published', runId: 'run', webContentsId: 1,
+        frameProcessId: 1, frameToken: 'root', url: frame.url,
+        identity: { documentId: 'doc', epoch: 'epoch', revision: 1, projectId: 'project', locationId: 'page' } }
+      const result = await new HtmlActionDesktopPort().act(context, 'root', { type: 'click', path, fingerprint,
+        ...(mode === 'frame' && { frameToken: 'child', frameProcessId: 1 }),
+        gesture: mode === 'drag' ? { action: 'drag', path: [{ x: 30, y: 20 }, { x: 80, y: 20 }], durationMs: 50 } : undefined,
+      }, undefined, { visual: false })
+      if (mode === 'deep') {
+        expect(path.length).toBeGreaterThan(64)
+        expect(result.applied).toBe(true)
+        expect(events).toEqual(['mouseMoved', 'mousePressed', 'mouseReleased'])
+        expect(clicks).toEqual(['upper'])
+      } else {
+        expect(result).toMatchObject({ applied: false, trustedInputDispatched: false })
+        expect(events).toEqual(['mouseMoved'])
+        expect(clicks).toEqual([])
+      }
+    } finally { window.close() }
+  })
+
 it.each(['retained', 'reset', 'replaced'] as const)('stops trusted keys and measures a redrawn select after change (%s)', async mode => {
   const { window } = new JSDOM('<label for="size">大小</label><select id="size"><option>小</option><option>大</option></select>',
     { runScripts: 'outside-only' })
