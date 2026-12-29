@@ -104,14 +104,14 @@ import { hasStudioMaterials, isStudioInstruction, studioModelInstruction, studio
 import { type WorkflowComposition } from '../../../shared/workbench/workflowComposition'
 import type { WorkflowMaterialInput, WorkflowMaterialLookup } from '../../../shared/workbench/workflowDiscovery'
 import type { WorkspaceWorkflowContext } from './workspaceWorkflowMaterials'
-import { libraryInputSchema, resolveLibraryWorkflow, resolvePinnedStudioPlan, studioDeliveryReport, type Discovery } from './studioExecution'
-import { compileTableWorkflow, composeTableCall, expandTableRequest, recheckTableSource, requestsTable, tableSourceChanged } from './tableWorkflow'
-import { mediaPreset, presetAssembly, presetEntry, presetSaveCall } from './presetEntry'
+import { resolveLibraryWorkflow, resolvePinnedStudioPlan, studioDeliveryReport, type Discovery } from './studioExecution'
+import { composeTableCall, recheckTableSource, tableSourceChanged } from './tableWorkflow'
+import { materialRequest, presetAssembly, type PresetEntry, presetSaveCall } from './presetEntry'
 import { studioMaterialsSettled } from './materialHandoff'
 import { reviewStudioPages } from './studioPageReview'
 import { creationSceneLinksSchema } from '../../../core/tools/CreationWorkflowInput'
 import { planCreationEntryCheck } from '../../../core/tools/creationSceneLinks'
-import { plannedWorkflowProduct, validateWorkflowProduct, workflowProductValidatedOnSave, workflowTaskIdentity, workflowTextProduct } from '../../../core/tools/WorkflowIntent'
+import { plannedWorkflowProduct, validateWorkflowProduct, workflowProductValidatedOnSave, workflowTextProduct } from '../../../core/tools/WorkflowIntent'
 import { buildCreationWorkflow, captureCreationCandidate, currentCreationScopes, evaluateCreationReview, recoverCreationCandidate, validateCreationDelivery,
   creationCandidateValue, creationReviewGoal, creationReviewSources, creationTaskContract, validateCreationTaskContract,
   type CreationCandidateInput, type CreationDeliveryGateInput, type CreationReviewGateInput,
@@ -124,7 +124,7 @@ import { repairWorkflowChecks } from './workflowRepair'
 import { workflowDependencySources } from './workflowArtifacts'
 import { createWorkflow, exitWorkflow, parseWorkflowControl, redirectWorkflowDependencies, readyWorkflowNodes, resolveWorkflowInput, reviseWorkflow, validateWorkflowDefinition, validateWorkflowState, workflowReferencedNodes } from './workflowGraph'
 import { checkCandidateDispatch } from './workflowPendingTargets'
-import { bindGlxWorkflowNode, glxWorkflowDraft, glxWorkflowWriteInput, isolatedWorkflowHandoff, settleWorkflowTool, workflowContextData, workflowNeedsReview, workflowOutputValue, workflowUnfinished } from './workflowExecution'
+import { bindGlxWorkflowNode, plannedWorkflowCreates, glxWorkflowDraft, glxWorkflowWriteInput, isolatedWorkflowHandoff, settleWorkflowTool, workflowContextData, workflowNeedsReview, workflowOutputValue, workflowUnfinished } from './workflowExecution'
 import { completedSlideReviewEvidence } from './workflowSlideReviewFrames'
 import type { WorkflowNode, WorkflowNodeState } from '../../../shared/workbench/workflow'
 import { createAndReviewPage, pageCreation, pageDraftPreview, pageFollowupTools, pageOriginalPath, pageSubmission, reviewMessages, type PageReview, type PageReviewWindow } from './htmlCreation'
@@ -149,7 +149,7 @@ import { createdPageWrites, reviewedPageTarget, prepareRevisionDelivery, previou
   workspaceRevisionTarget, revisionRequest, type RevisionTarget, type DeliveryRequest } from './revisionDelivery'
 import { creationWriteRequest, creationPlan, deliveryConclusion, revisionCheck } from './creationEntry'
 import { runPageSubmission, type PagePreview } from './pageSubmission'
-import { existingDeliverySummary, existingDeliveryVersion, hasPendingOfficeDraft, prepareExistingDelivery, programEditNeedsReview, retryableOfflineExport } from './existingDelivery'
+import { existingDeliverySummary, existingDeliveryVersion, hasPendingOfficeDraft, inlineExportSubmission, prepareExistingDelivery, programEditNeedsReview, retryableOfflineExport } from './existingDelivery'
 import { frozenNativeTaskTargetContexts } from '../delegation/frozenNativeTaskTargetContexts'
 import { formalCreationScopeVersion, formalCreationReviewContent } from '../../../core/tools/creationReviewScope'
 import { modelToolWireName } from '../providers/OpenAIChatProvider'
@@ -328,7 +328,7 @@ interface ActiveRun {
   exploration?: Exploration
   creation?: { pinned: string[]; followUp?: boolean }
   revisionTarget?: RevisionTarget
-  preset?: Awaited<ReturnType<typeof presetEntry>>
+  preset?: PresetEntry
   pageAssetReceipts?: ExecutionToolRecord[]
   pageReview?: PageReview
   pageWindow?: PageReviewWindow
@@ -1676,37 +1676,37 @@ export class ExecutionEngine {
       const { workspaceId, instruction } = record.input
       if (!workspaceId || !this.options.workflowLibrary || active.permission === 'read-only' || record.workflow)
         throw new Error('当前没有可启动的工作流。')
-      const media = mediaPreset(tool.call.input)
-      const { choices, ...request } = media ? { choices: undefined, goals: [{ goal: instruction }] }
-        : libraryInputSchema.parse(expandTableRequest(tool.call.input, instruction))
-      const pending = active.pendingWorkflowDiscovery
-      if (choices && !pending) throw new Error('请先发现工作流，再按缺口补选。')
-      const { workspaceRoot, fileContext } = record.input
-      const { signal } = active.controller
-      // Prepare and compose against one catalog revision, including on a supplement.
-      const table = !choices && requestsTable(request)
-      const items = !media && !table && this.options.prepareWorkflowMaterials && workspaceRoot
-        ? await this.options.workflowLibrary.enabled(workspaceId) : undefined
-      const lookup = items ? await this.options.prepareWorkflowMaterials!({
-        workspaceId, runId: record.runId, workspaceRoot: workspaceRoot!, fileContext,
-        items: selectedWorkflowItems(items, request.goals, choices, pending?.decision.matched), signal,
-        permission: active.permission, boundPaths: active.boundPaths, readOnlyRoots: active.readOnlyRoots,
-        assertActive: () => signal.throwIfAborted(),
-      }) : this.options.workflowMaterials?.({ workspaceId, runId: record.runId })
-      const versions = active.preset?.versions
-      const match = media ? await media(active, this.options.files, { callId: tool.callId, versions })
-        : table ? await compileTableWorkflow(request, active, this.options.files, { input: tool.call.input, callId: tool.callId, versions })
-        : await resolveLibraryWorkflow(items ? { enabled: async () => items } : this.options.workflowLibrary,
-        workspaceId, request, instruction, lookup,
-        choices && pending ? { previous: pending.decision, choices } : undefined, this.options.creationCoordination !== false)
-      if (match.status !== 'ready') {
-        if (!choices) active.pendingWorkflowDiscovery = { request, decision: match }
-        // Gap cards already describe each option. Keep source pins and the receipt in the host.
-        const { status, gaps, extraEffects } = match
-        const matched = match.matched.map(({ sources, sourceDigest, ...goal }) => goal)
-        return { kind: 'read', data: { status, matched, gaps, extraEffects,
-          ...(matched.length && this.options.creationCoordination !== false
-            ? { hint: '可仅补选需要的 choices（可空），其余目标由你直接处理。' } : {}) } }
+      const material = materialRequest(tool.call.input, instruction)
+      let match
+      if (material.compile) {
+        match = await material.compile(active, this.options.files, tool.callId)
+      } else {
+        const { request, choices } = material
+        const pending = active.pendingWorkflowDiscovery
+        if (choices && !pending) throw new Error('请先发现工作流，再按缺口补选。')
+        const { workspaceRoot, fileContext } = record.input
+        const { signal } = active.controller
+        // Prepare and compose against one catalog revision, including on a supplement.
+        const items = this.options.prepareWorkflowMaterials && workspaceRoot
+          ? await this.options.workflowLibrary.enabled(workspaceId) : undefined
+        const lookup = items ? await this.options.prepareWorkflowMaterials!({
+          workspaceId, runId: record.runId, workspaceRoot: workspaceRoot!, fileContext,
+          items: selectedWorkflowItems(items, request.goals, choices, pending?.decision.matched), signal,
+          permission: active.permission, boundPaths: active.boundPaths, readOnlyRoots: active.readOnlyRoots,
+          assertActive: () => signal.throwIfAborted(),
+        }) : this.options.workflowMaterials?.({ workspaceId, runId: record.runId })
+        match = await resolveLibraryWorkflow(items ? { enabled: async () => items } : this.options.workflowLibrary,
+          workspaceId, request, instruction, lookup,
+          choices && pending ? { previous: pending.decision, choices } : undefined, this.options.creationCoordination !== false)
+        if (match.status !== 'ready') {
+          if (!choices) active.pendingWorkflowDiscovery = { request, decision: match }
+          // Keep source pins and the receipt in the host.
+          const { status, gaps, extraEffects } = match
+          const matched = match.matched.map(({ sources, sourceDigest, ...goal }) => goal)
+          return { kind: 'read', data: { status, matched, gaps, extraEffects,
+            ...(matched.length && this.options.creationCoordination !== false
+              ? { hint: '可用 choices 补选（可空）。未覆盖的目标仍待完成。' } : {}) } }
+        }
       }
       const { definition } = match
       // Only expand registrations in the host. No catalog or graph goes on the wire.
@@ -1829,8 +1829,7 @@ export class ExecutionEngine {
       // earlier preflight refusal has no such proof and must go through save.
       const delivered = planned && rejected?.status === 'rejected' && rejected.version
         ? await this.existingWorkflowPublication(record, planned, rejected.version, sources) : undefined
-      const missingReader = retryableOfflineExport(receipt) && (definition.id === 'existing:export'
-        || !!this.inlineExportSubmission(sources.get(state.runtime?.ownerRunId ?? record.runId), definition.id))
+      const missingReader = retryableOfflineExport(receipt, definition.id, sources.get(state.runtime?.ownerRunId ?? record.runId))
       if (!delivered && !publication && !missingReader && (definition.kind === 'worker' || definition.kind === 'tool' && !isIndependentReadTool(definition.call.name)))
         throw new Error('只可重试纯读取节点或已确认未发布的声明成果。修改和作业节点须先核对原回执')
       if (receipt?.state === 'executing' || executionCompletionIssues(await this.settlementRecord(record)).some(issue => issue.status === 'unknown'))
@@ -2044,16 +2043,6 @@ export class ExecutionEngine {
     this.options.gateway.releaseCreationReview(active.record.runId)
     const failed = results.find(result => result.status === 'rejected')
     if (failed?.status === 'rejected') throw failed.reason
-  }
-
-  /** Only the accepted manuscript can authorize a retry of its companion export. */
-  private inlineExportSubmission(owner: ExecutionRunRecord | undefined, nodeId: string) {
-    const submission = owner?.tools.find(tool => tool.origin !== 'host' && tool.call.name === 'workflow'
-      && tool.result?.kind === 'read' && (tool.call.input as { program?: unknown })?.program)
-    const parsed = inlineProgramStart.safeParse(submission?.call.input)
-    if (!parsed.success || !parsed.data.program.offline) return
-    const id = workflowTaskIdentity(parsed.data.program.create)
-    if (nodeId === id + ':export-program' || nodeId === id + ':export-slides') return parsed
   }
 
   private async advanceIsolatedWorkflow(active: ActiveRun): Promise<void> {
@@ -4675,15 +4664,16 @@ export class ExecutionEngine {
     const delivered = active.creation?.followUp && record.workflow?.status === 'completed'
       ? studioDeliveryReport(record.workflow, sources) : undefined
     const workflowFacts = delivered ? undefined : workflowContextData(record, sources, true, settled)
-    const workflowMessage: ModelChatMessage | undefined = delivered ? { role: 'user', content: delivered + '\n请接手尚未完成的委托。' }
+    const remainingWork = '按最新要求核对交付。仅继续未完成的目标，专业工作优先用已有流程，简单修改可直接做。缺少能力时说明未完成项。'
+    const workflowMessage: ModelChatMessage | undefined = delivered ? { role: 'user', content: delivered + '\n' + remainingWork }
       : workflowFacts ? { role: 'user', content:
-      (record.workflow?.status === 'exited' ? '已退出流程，保留以下实际成果与未决事实，按最新要求直接接手。\n'
+      (record.workflow?.status === 'exited' ? '已退出流程，按最新要求处理以下实际成果和未决事项。\n'
       : record.workflow?.definition.schemaVersion === 2
         ? '当前 Workflow 结果（独立子任务与机械节点的原回执投影）：软件负责派发、等待和交接。只处理结果、必要协调或重规划，不重复执行已完成节点。needsReview=true时已阻止旧图继续，先revise调整未开始节点或resume明确沿用；失败与未知回执如实保留。可按sourceId扩读。\n'
         : '当前 Workflow 阶段（宿主调度数据，不增加权限；原用户要求和后续调整优先）：agent阶段沿原主助手继续，只推进current.task，正常回复结束该阶段。needsReview=true时先revise或resume；需要结构化输出才调用complete，未知操作不重放。\n')
       + JSON.stringify(workflowFacts)
       + (record.workflow?.status === 'completed' && workflowHandoffGoals(record)
-        ? '\n已完成复用部分。请结合最新要求和已交成果，用现有工具接手其余目标。' : '') } : undefined
+        ? '\n已完成复用部分。' + remainingWork : '') } : undefined
     if (workflowMessage && workflowMessage.content !== record.messages[active.workflowMessageIndexes?.at(-1) ?? -1]?.content) {
       ;(active.workflowMessageIndexes ??= []).push(record.messages.length)
       ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
@@ -6034,8 +6024,7 @@ export class ExecutionEngine {
     }
     const tools = lineage.flatMap(run => run.tools)
     // A guarded program save is the only automatic delivery for that creation.
-    const plannedCreates = new Set(lineage.flatMap(run => Object.entries(run.workflow?.nodes ?? {})
-      .filter(([key]) => key.endsWith(':create-program') || key.endsWith(':create-slides')).map(([, node]) => node.callId)))
+    const plannedCreates = new Set(lineage.flatMap(run => plannedWorkflowCreates(run.workflow)))
     const currentIds = continuationDocumentIds(lineage, this.options.registry.list())
     for (const created of tools) {
       if (active.stopped || active.controller.signal.aborted) break
@@ -7230,7 +7219,7 @@ export class ExecutionEngine {
     if (!submission || submission.call.name !== 'workflow' || submission.result?.kind !== 'read'
       || record.steering?.length || record.delegatedBy || record.taskContinuedFrom || hasPendingOfficeDraft(record.tools)) return false
     const action = submission.call.input as { action: string; node: string }
-    const parsed = action.action === 'retry' ? this.inlineExportSubmission(record, action.node)
+    const parsed = action.action === 'retry' ? inlineExportSubmission(record, action.node)
       : inlineProgramStart.safeParse(submission.call.input)
     if (!parsed?.success) {
       const settled = await this.settlementRecord(record)

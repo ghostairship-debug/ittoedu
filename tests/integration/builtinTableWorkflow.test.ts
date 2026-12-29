@@ -190,6 +190,8 @@ async function run(mode: Mode, wordSource = documentSource) {
         const calls = [
           ['tools.load', {}],
           ['file.read', { path: 'visits.js' }],
+          // The catalog lasts one turn. Select the remaining operations by name.
+          ['tools.load', { names: ['file.patch', 'office.create', 'file.write'] }],
           ['file.patch', { path: 'visits.js', oldText: 'count = 5', newText: 'count = 17' }],
           ['office.create', { name: briefFile, content: { format: 'pptx', slides: [
             { title: '一月来访', table: { rows: [['人次'], ['17']] } },
@@ -676,6 +678,10 @@ it('lets a general conversation update the original site and create a native dec
   const { requests, ended, approvals, officeDraft, workspaceRoot } = await run('brief-xlsx-mixed')
   expect(requests[0].tools?.map(t => t.name)).toEqual(['workflow', 'tools.load'])
   expect(requests[1].tools?.map(t => t.name)).toContain('office.create')
+  expect(requests[2].tools?.map(t => t.name).sort()).toEqual(['file.read', 'tools.load', 'workflow'])
+  expect(requests[3].tools?.map(t => t.name).sort()).toEqual([
+    'file.patch', 'file.read', 'file.write', 'office.create', 'tools.load', 'workflow',
+  ])
   expect(JSON.stringify(requests[0].messages)).not.toContain('SECRET_')
   expect(ended.status, JSON.stringify(ended.failure ?? ended.tools.map(t => t.result))).toBe('completed')
   expect(approvals).toHaveLength(1)

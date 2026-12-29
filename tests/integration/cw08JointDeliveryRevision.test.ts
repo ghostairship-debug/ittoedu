@@ -352,6 +352,9 @@ async function joint(h: Project) {
       { data: { status: 'unavailable', gaps: [{ reason: expect.stringContaining('授权') }] } },
       { data: { status: 'running' } },
     ])
+    const discovery = result.tools[0].result
+    expect(discovery?.kind === 'read' && discovery.data).toMatchObject({ hint: expect.stringContaining('choices') })
+    expect(JSON.stringify(discovery)).not.toContain('其余目标由你直接处理')
     // The initial suggestions and each subsequent call use the current library.
     expect(enabled.mock.calls).toEqual([['local'], ...actions.map(() => ['local'])])
     expect(workflowMaterials.mock.calls).toEqual(actions.map(() => [{ workspaceId: 'local', runId: started.runId }]))

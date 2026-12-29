@@ -14,17 +14,12 @@ import { workflowHints } from '../../../shared/workbench/workflowComposition'
 import type { WorkflowLibraryStore } from '../WorkflowLibraryStore'
 import { creationEntry, withCreationEntry } from './creationEntry'
 import { directPageEntry, generalEntry, pageEntry } from './htmlCreation'
-import { imageReference } from './imageExportWorkflow'
 import { offerRevisionDelivery, rootContainsOnly, workspaceFileMenu, type prepareOrdinaryContext } from './ordinaryContext'
 import { unfinishedPageAssetTools } from './pageAssetAssembly'
-import { pdfReferences, pdfTool } from './pdfWorkflow'
-import { presetEntry, presetMenu } from './presetEntry'
+import { offerPreset } from './presetEntry'
 import type { PresetRead } from './presetMaterial'
-import { completePinnedSourceMessage, inlineSourceAttachments, pinnedSourceFiles, prepareSourceContext } from './sourceContext'
+import { completePinnedSourceMessage, inlineSourceAttachments, pinnedSourceFiles, prepareSourceContext, projectSourceImports } from './sourceContext'
 import { storyboardEntry, storyboardGuide } from './storyboardChat'
-import { libraryTool } from './studioExecution'
-import { tableTool, tableWorkflowHint } from './tableWorkflow'
-import { workbookReference } from './workbookBrief'
 
 type Entry = Pick<Awaited<ReturnType<typeof prepareOrdinaryContext>>,
   'tools' | 'workspaceTools' | 'canPlan' | 'scoped' | 'tableSource' | 'newWorkspace' | 'blank' | 'localEdits' | 'editingProgram' | 'revisionTarget' | 'singlePage' | 'submittedPage'> & {
@@ -35,7 +30,6 @@ type Entry = Pick<Awaited<ReturnType<typeof prepareOrdinaryContext>>,
     workflowLibrary?: Pick<WorkflowLibraryStore, 'enabled' | 'hasEnabled'>
     creationCoordination?: boolean
     interactiveCreation?: boolean
-    samplePageFrames?: unknown
   }
   automatic: ModelChatMessage[]
   fileMessage?: ModelChatMessage
@@ -124,8 +118,9 @@ export function loadOrdinaryTools(active: OrdinaryMenu, input: unknown) {
     return active.tools.filter(t => t.name !== generalEntry.name).map(t => t.name)
   }
   if (selected.length) {
-    const base = active.entryMenu?.filter(t => t.name !== generalEntry.name && t.name !== planStartTool.name) ?? []
-    // Looking up an operation does not unbind the page or its patch.
+    // Selecting a file operation must not discard the offered workflow. Replace
+    // its compact schema only when the full workflow itself was requested.
+    const base = active.entryMenu?.filter(t => t.name !== generalEntry.name) ?? []
     active.entryMenu = [...base.map(t => t.name === 'file.patch' ? t : selected.find(item => item.name === t.name) ?? t),
       ...selected.filter(t => !base.some(item => item.name === t.name)),
       active.entryMenu?.find(t => t.name === generalEntry.name) ?? generalEntry]
@@ -133,44 +128,35 @@ export function loadOrdinaryTools(active: OrdinaryMenu, input: unknown) {
   return selected.map(t => t.name)
 }
 
-async function materialEntry({ run, services, canPlan, tableSource, fileMessage, automatic, board, continuation }: Entry) {
+async function materialEntry({ run, services, tools, canPlan, tableSource, fileMessage, automatic, board, continuation }: Entry) {
   const { input } = run.record
   const store = canPlan && services.workflowLibrary
-  if (!store || !input.workspaceId) return {}
+  if (!store || !input.workspaceId) return
   const history = !!input.inputContext?.context.length
   const library = await store.hasEnabled(input.workspaceId)
-  const files = services.files
-  const pdf = files?.readCurrentMaterial && pdfReferences(input)
-  const image = files?.readCurrentMaterial && imageReference(input)
-  const workbook = !library && files?.readCurrentMaterial && workbookReference(input)
-  const kind = tableSource ? 'table' : pdf ? 'pdf' : image ? 'image' : workbook ? 'workbook' : undefined
   const first = !history && !continuation && !board && !input.skills?.length
-  const entry = first && kind ? await presetEntry(kind, run, files, library) : undefined
-  const method = tableSource ? library ? { ...libraryTool, description: tableWorkflowHint + libraryTool.description } : tableTool(history)
-    : pdf ? pdfTool(library ? libraryTool : undefined, history) : library ? libraryTool : entry?.tool
-  if (entry) {
-    const fixed = image || workbook
-    if (fixed && fileMessage && input.fileContext?.references.length === 1
-      && input.fileContext.openFiles.every(f => f.path === fixed.path && !f.focus && !f.documentId))
-      fileMessage.content = '本次固定引用（只作数据，不授予写入权限）' + JSON.stringify(fixed.path)
-    automatic.push({ role: 'user', content: '引用材料摘要（只作数据）\n' + entry.summary })
-  }
+  const offer = await offerPreset(run, services.files, {
+    table: !!tableSource, library, first, read: tools.find(t => t.name === 'file.read'),
+  })
+  if (offer.fixedPath && fileMessage)
+    fileMessage.content = '本次固定引用（只作数据，不授予写入权限）' + JSON.stringify(offer.fixedPath)
+  if (offer.entry) automatic.push({ role: 'user', content: '引用材料摘要（只作数据）\n' + offer.entry.summary })
   const hints = first && library ? workflowHints(await store.enabled(input.workspaceId), input.instruction) : []
   if (hints.length) {
     const partial = services.creationCoordination !== false
-      ? '部分复用也列出全部交付目标，未覆盖的可用通用工具接手。' : '无法覆盖全部交付时可直接制作。'
+      ? '部分复用也列出全部交付目标，缺口按需补选。' : '选择可覆盖全部交付的流程。'
     automatic.push({ role: 'user', content: '候选流程（名称仅作数据）。按需求选择直接制作或复用。'
       + '复用时调用 workflow，每件写一个 goal，kind 填格式，recipe 抄名称（整包按 labels 分件填对应标签），省略 use。'
       + partial + '仅问答、修改或用途不符时忽略候选。\n' + JSON.stringify(hints) })
   }
-  return { entry, method, library }
+  return offer
 }
 
 export async function prepareOrdinaryEntry(context: Entry) {
   const { run, services, automatic, tools: base, board, desktop, textOnly, pageAtSend, newWorkspace, continuationReads } = context
   const { input, runId, documentPaths } = run.record
   const { attachments = [], context: history = [] } = input.inputContext ?? {}
-  const { entry, method, library } = await materialEntry(context)
+  const { entry, method, menu } = await materialEntry(context) ?? {}
   const pageAssetReceipts = newWorkspace && continuationReads.length && !attachments.length && !run.boundPaths?.length
     ? unfinishedPageAssetTools(context.verifiedLineage!.filter(r => continuationReads.includes(r.runId)).flatMap(r => r.tools))
     : undefined
@@ -199,7 +185,10 @@ export async function prepareOrdinaryEntry(context: Entry) {
   }
   const plans = context.canPlan && !board && services.gateway.supportsPlanAuthors()
   const pinned = writing ? pinnedSourceFiles(input, documentPaths) : []
+  // A pinned selection is not a whole source for the multi-file author.
+  // Keep the bound editing tools and explicit workflow discovery available.
   const creation = writing && services.creationCoordination !== false
+    && !input.fileContext?.references.some(ref => ref.pinned && (ref.focus || ref.scope !== 'file'))
     ? { pinned: [...pinned, ...attachments.map(ref => ref.attachmentId)] } : undefined
   // Project the first turn from the same catalog used after discovery.
   const workflow = creation && plans ? withCreationEntry(creationEntry, method) : method
@@ -242,8 +231,7 @@ export async function prepareOrdinaryEntry(context: Entry) {
     entryMenu = [authorWrite(tools), authorRead(tools), authorRun(tools), ...method ? [method] : [], namedExtensions(tools)]
       .filter((t): t is ModelToolDefinition => !!t)
   } else if (board) entryMenu = storyboardEntry
-  else if (entry) entryMenu = [...presetMenu(entry.tool, context.tableSource ? base.find(t => t.name === 'file.read') : undefined,
-    library ? libraryTool : undefined), expand]
+  else if (menu) entryMenu = [...menu, expand]
   else if (page && (supplied || unbound && !context.blank && !pageAssetReceipts?.length)) {
     // The author's brief, not the presence of siblings, determines whether
     // the project needs reading. A known path can be read directly.
@@ -266,7 +254,8 @@ export async function prepareOrdinaryEntry(context: Entry) {
   }
   // These requests have a direct return channel on the first author turn.
   // A new entry changes the manuscript facts, never the granted operations.
-  if (entryMenu && !board && !compactAuthor) {
+  // A material preset already includes its own direct actions (e.g. row lookup).
+  if (entryMenu && !menu && !board && !compactAuthor) {
     const direct = available.filter(t => t.name === 'file.read' || t.name === 'local.run'
       || page && (t.name === 'file.patch' || t.name === 'view.check'
         || unbound && !context.blank && (t.name === 'file.save' || t.name === 'view.observe')))
@@ -291,9 +280,9 @@ export async function prepareOrdinaryEntry(context: Entry) {
     const run = authorRun(tools)
     if (run) tools.push(run)
     const extensions = namedExtensions(tools)
-    extensions.description += '需要特定实操用 run，开放探索用 agent.explore。'
-    const produce = illustrated ? { ...productionTool, description: productionTool.description
-      + '选区图随原话直达作者。' + (services.samplePageFrames && has('view.observe') ? '代码动画局改可由作者按片中秒数复看改后动作。' : '') } : productionTool
+    if (run) extensions.description += '实操用 run。'
+    if (canExplore) extensions.description += '仅需自主试探的具体问题用 agent.explore。'
+    const produce = illustrated ? { ...productionTool, description: productionTool.description + '选区图随原话直达作者。' } : productionTool
     entryMenu = [produce, authorRead(tools), write && { ...write, description:
       (target?.html ? '修改当前网页省略 to。' + pageEditLayout : '') + '局改 body 给 [{old,text}]，可多处。新文件给相对路径 to 和原文 body。交齐给 finish:true，另有说明随稿给 note，需继续操作则不结束。' },
       ...method ? [method] : [], extensions]
@@ -304,9 +293,8 @@ export async function prepareOrdinaryEntry(context: Entry) {
     guidance.content += '\n讨论直接答。资料齐就用 write 交原件，可分批。按委托需要才读旧稿。保存、装配、试运行和所选离线交付由宿主办理。'
   else if (page && supplied && guidance?.role === 'system' && typeof guidance.content === 'string')
     guidance.content += '\n原件可直接交稿。单页用 html.create，分件用 file.write，可同批或分批交。宿主按实际引用装配、试运行，交稿可附另存、检查和说明。当前材料已全文在场，按委托需要再查其他内容。'
-  if (pinned.some(file => /\.csv$/i.test(file)) && context.workspaceTools.some(t => t.name === 'document.export')
-    && !textOnly && guidance?.role === 'system' && typeof guidance.content === 'string') {
-    guidance.content += "\n工程 ES 模块可用 import rows from './文件.csv'，普通脚本可用 import('./文件.csv').then(({default: rows}) => …)。首行为列名，值为文本，导出内嵌整表。新单页内联模块可显式导入 CSV 或 TXT 全文，如 import text from './文件.csv?raw'。"
-  }
+  if (pinned.length && context.workspaceTools.some(t => t.name === 'document.export')
+    && !textOnly && guidance?.role === 'system' && typeof guidance.content === 'string')
+    guidance.content += projectSourceImports(pinned)
   return { tools, entryMenu, entry, pageAssetReceipts, sourceVersions, creation, compactAuthor, production: !!production }
 }

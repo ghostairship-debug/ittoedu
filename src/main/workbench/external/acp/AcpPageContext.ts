@@ -41,7 +41,7 @@ export function acpPagePrompt(input: AcpSendInput, page: ReturnType<typeof bound
   const focus = doc.selection?.find(item => item.kind === 'html-author-field')
   const view = htmlAuthorReadForEditing(page.source, false, focus?.record.overrides.text ?? focus?.record.binding.baseline
     ?? doc.htmlFocus?.element?.label ?? doc.htmlFocus?.page?.text ?? input.text.slice(-2048))
-  const changes = prior?.path === page.path ? htmlPageChanges(prior.source, page.source) : undefined
+  const changes = prior?.path === page.path ? htmlPageChanges(prior.source, page.source)?.text : undefined
   const picked = htmlSelectionFacts(page.snapshot, view, [],
     doc.selection?.filter(target => target.kind === 'markdown-range' || target.kind === 'html-author-field'))
   const details = boundedModelValue({ picked, embedded: view.embedded, localText: view.authoring?.localText,

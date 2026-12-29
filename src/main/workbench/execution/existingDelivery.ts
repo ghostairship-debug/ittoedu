@@ -1,6 +1,6 @@
 import path from 'node:path'
-import { compileExistingDelivery, type ExistingDelivery } from '../../../core/tools/WorkflowIntent'
-import { existingDeliveryStart } from '../../../core/tools/WorkflowTools'
+import { compileExistingDelivery, workflowTaskIdentity, type ExistingDelivery } from '../../../core/tools/WorkflowIntent'
+import { existingDeliveryStart, inlineProgramStart } from '../../../core/tools/WorkflowTools'
 import { committedFact, serviceToolOutcome, toolFailed } from '../../../core/tools/modelToolResult'
 import { programLayoutIssues, programVerificationSummary } from './programEditVerification'
 import { isOrdinaryTool, ordinaryToolEffect } from '../../../core/tools/ordinaryTools'
@@ -9,6 +9,7 @@ import type { DocumentSaveExpectedDocument } from '../../../shared/workbench/doc
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
 import { availableProgramNames } from '../delivery/programNames'
 import { currentSourceDiagnostics, savedSelection, verifiableContentDiagnostics, writtenCompanion, type SettledExecutionRun } from './executionOutcome'
+import { glxWorkflowStage } from './workflowExecution'
 
 export async function prepareExistingDelivery(record: ExecutionRunRecord, submission: ExecutionToolRecord, intent: ExistingDelivery,
   snapshot: Pick<DocumentSnapshotHead, 'documentId' | 'epoch' | 'revision' | 'kind' | 'binding'> & { glx?: boolean }) {
@@ -62,11 +63,24 @@ export function existingDeliveryVersion(record: ExecutionRunRecord, nodeId: stri
   return version
 }
 
-export function retryableOfflineExport(receipt?: ExecutionToolRecord) {
+/** Only the accepted manuscript can authorize a retry of its companion export. */
+export function inlineExportSubmission(owner: ExecutionRunRecord | undefined, nodeId: string) {
+  const stage = glxWorkflowStage(nodeId)
+  if (stage?.action !== 'export') return
+  const submission = owner?.tools.find(tool => tool.origin !== 'host' && tool.call.name === 'workflow'
+    && tool.result?.kind === 'read' && (tool.call.input as { program?: unknown })?.program)
+  const parsed = inlineProgramStart.safeParse(submission?.call.input)
+  if (!parsed.success || !parsed.data.program.offline) return
+  const { create, html } = parsed.data.program
+  if (stage.task === workflowTaskIdentity(create) && stage.kind === (Array.isArray(html) ? 'slides' : 'program')) return parsed
+}
+
+export function retryableOfflineExport(receipt: ExecutionToolRecord | undefined, nodeId: string, owner: ExecutionRunRecord | undefined) {
   if (receipt?.origin !== 'host' || receipt.state !== 'returned' || !receipt.hostExpectedDocument
     || receipt.call.name !== 'document.export' || receipt.result?.kind !== 'error' || receipt.result.code !== 'delivery-rejected') return false
   const data = receipt.result.data as { status?: string; format?: string; files?: unknown[] } | undefined
   return data?.status === 'rejected' && data.format === 'html-offline' && !data.files?.length
+    && (nodeId === 'existing:export' || !!inlineExportSubmission(owner, nodeId))
 }
 
 export function programEditNeedsReview(tool: ExecutionToolRecord) {

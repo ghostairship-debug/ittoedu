@@ -3,15 +3,16 @@ import { presetSummaryLimit, type PresetRead, type PresetRun } from './presetMat
 import type { ModelToolCall } from '../../../shared/workbench/tools'
 import type { WorkflowNode } from '../../../shared/workbench/workflow'
 import type { ModelToolDefinition } from '../../../shared/workbench/modelProvider'
-import { compilePdfWorkflow, pdfAssembly, pdfRequest, pdfSaveCall, preparePdfEntry } from './pdfWorkflow'
-import { compileImageExport, imageAssembly, imageExportRequest, imageSaveCall, prepareImageEntry } from './imageExportWorkflow'
-import { prepareTableEntry, readSiteTable } from './tableWorkflow'
-import { prepareWorkbookEntry } from './workbookBrief'
+import { libraryInputSchema, libraryTool } from './studioExecution'
+import { pdfReferences, pdfTool, compilePdfWorkflow, pdfAssembly, pdfRequest, pdfSaveCall, preparePdfEntry } from './pdfWorkflow'
+import { imageReference, compileImageExport, imageAssembly, imageExportRequest, imageSaveCall, prepareImageEntry } from './imageExportWorkflow'
+import { compileTableWorkflow, expandTableRequest, prepareTableEntry, readSiteTable, requestsTable, tableTool, tableWorkflowHint } from './tableWorkflow'
+import { prepareWorkbookEntry, workbookReference } from './workbookBrief'
 import { siteAssembly, siteSaveCall } from './dataSiteWorkflow'
 import { briefTool } from '../office/workflowBrief'
 
 // Questions about individual records should not pay for loading every editing tool.
-export function presetMenu(preset: ModelToolDefinition, read?: ModelToolDefinition, library?: ModelToolDefinition) {
+function presetMenu(preset: ModelToolDefinition, read?: ModelToolDefinition, library?: ModelToolDefinition) {
   // Both routes use the same workflow action. Their required arguments differ.
   const tool: ModelToolDefinition = library ? {
     ...preset, description: preset.description + ' 或复用库流程，按 goals 提交，不混填两种参数。' + library.description,
@@ -29,7 +30,7 @@ export function presetMenu(preset: ModelToolDefinition, read?: ModelToolDefiniti
 
 /** Only the material that fits in the first request is offered for direct composition.
  * Ineligible or unreadable material must not block a question or an ordinary edit. */
-export async function presetEntry(kind: 'table' | 'pdf' | 'image' | 'workbook', run: PresetRead, files?: AgentFileService, library = false) {
+async function presetEntry(kind: 'table' | 'pdf' | 'image' | 'workbook', run: PresetRead, files?: AgentFileService, library = false) {
   // Automatic focus is useful for choosing the full workflow, but it does
   // not request that the current contents be sent before the user asks.
   const { documents, fileContext } = run.record.input
@@ -43,12 +44,44 @@ export async function presetEntry(kind: 'table' | 'pdf' | 'image' | 'workbook', 
   }
 }
 
-export function mediaPreset(input: unknown) {
+export type PresetEntry = Awaited<ReturnType<typeof presetEntry>>
+
+// Keep material summaries, the compact first menu and its expanded action in agreement.
+export async function offerPreset(run: PresetRead, files: AgentFileService | undefined, options: {
+  table: boolean; library: boolean; first: boolean; read?: ModelToolDefinition
+}) {
+  const { input } = run.record
+  const { table, library, first, read } = options
+  const history = !!input.inputContext?.context.length
+  const pdf = files?.readCurrentMaterial && pdfReferences(input)
+  const image = files?.readCurrentMaterial && imageReference(input)
+  const workbook = !library && files?.readCurrentMaterial && workbookReference(input)
+  const kind = table ? 'table' : pdf ? 'pdf' : image ? 'image' : workbook ? 'workbook' : undefined
+  const entry = first && kind ? await presetEntry(kind, run, files, library) : undefined
+  const method = table ? library ? { ...libraryTool, description: tableWorkflowHint + libraryTool.description } : tableTool(history)
+    : pdf ? pdfTool(library ? libraryTool : undefined, history) : library ? libraryTool : entry?.tool
+  const menu = entry && presetMenu(entry.tool, table ? read : undefined, library ? libraryTool : undefined)
+  const fixed = image || workbook
+  const fixedPath = entry && fixed && input.fileContext?.references.length === 1
+    && input.fileContext.openFiles.every(f => f.path === fixed.path && !f.focus && !f.documentId) ? fixed.path : undefined
+  return { entry, method, menu, fixedPath }
+}
+
+// Only explicit tool arguments select a built-in operation. Unbound goals and
+// supplements go through the same library lookup, without fabricating goals.
+export function materialRequest(input: unknown, instruction: string) {
   const pdf = pdfRequest(input)
   const image = pdf ? undefined : imageExportRequest(input)
-  if (!pdf && !image) return
-  return (run: PresetRun, files: AgentFileService | undefined, entry: { callId: string; versions?: string[] }) =>
-    pdf ? compilePdfWorkflow(pdf, run, files, entry) : compileImageExport(image!, run, files, entry)
+  const parsed = pdf || image ? undefined : libraryInputSchema.parse(expandTableRequest(input, instruction))
+  if (parsed && (parsed.choices || !requestsTable(parsed))) {
+    const { choices, ...request } = parsed
+    return { request, choices }
+  }
+  return { compile: (run: PresetRun & { preset?: PresetEntry }, files: AgentFileService | undefined, callId: string) => {
+    const entry = { input, callId, versions: run.preset?.versions }
+    return pdf ? compilePdfWorkflow(pdf, run, files, entry) : image ? compileImageExport(image, run, files, entry)
+      : compileTableWorkflow(parsed!, run, files, entry)
+  } }
 }
 
 export function presetSaveCall(node: WorkflowNode, call: ModelToolCall) {

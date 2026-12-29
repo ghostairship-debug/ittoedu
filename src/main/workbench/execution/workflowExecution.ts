@@ -58,6 +58,28 @@ const existingSlides = z.strictObject({
   project: z.string().min(1), firstPage: z.string().min(1), pagesFrom: z.string().min(1), assetBase: z.string().optional(),
 })
 
+export function glxWorkflowStage(nodeId: string) {
+  const stage = /^(task:[^:]+):(?:(save|export)-)?(program|slides)$/.exec(nodeId)
+  if (!stage) return
+  const [, task, action, kind] = stage
+  return { task, action, kind, creation: task + ':create-' + kind }
+}
+
+/** Only the plan's own in-place save takes over initial delivery of a new project. */
+export function plannedWorkflowCreates(state?: WorkflowState): string[] {
+  if (!state) return []
+  const calls: string[] = []
+  for (const node of state.definition.nodes) {
+    if (node.kind !== 'tool' || node.call.name !== 'file.save' || node.when) continue
+    const stage = glxWorkflowStage(node.id)
+    if (stage?.action !== 'save') continue
+    const callId = state.nodes[stage.creation]?.callId
+    if (callId && isDeepStrictEqual(node.call.input, { target: { $ref: { node: stage.creation, path: ['data', 'target'] } } }))
+      calls.push(callId)
+  }
+  return calls
+}
+
 /** Bind the original host's receipt to the existing execution engine. The
  * engine alone owns journal admission, dispatch, suspension and reconciliation. */
 export async function bindGlxWorkflowNode(record: ExecutionRunRecord, nodeId: string, call: WorkflowCall,
@@ -92,10 +114,9 @@ export async function bindGlxWorkflowNode(record: ExecutionRunRecord, nodeId: st
   }
   const write = glxWorkflowWriteInput(call)
   if (write) return { call: { name: call.name, input: write } }
-  const stage = /^(task:[^:]+):(?:(save|export)-)?(program|slides)$/.exec(nodeId)
+  const stage = glxWorkflowStage(nodeId)
   if (!stage) return
-  const state = record.workflow!, [, task, action, kind] = stage
-  const creation = task + ':create-' + kind
+  const state = record.workflow!, { task, action, kind, creation } = stage
   const producer = state.definition.nodes.find(n => n.id === creation)
   if (!producer && kind === 'slides') {
     const assembly = state.definition.nodes.find(n => n.id === task + ':slides')

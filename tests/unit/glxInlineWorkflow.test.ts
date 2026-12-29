@@ -2,10 +2,28 @@ import { expect, it } from 'vitest'
 import { workflowTaskIdentity } from '../../src/core/tools/WorkflowIntent'
 import { inlineProgramStart, resolveWorkflowDefinition, workflowAdvancedInputSchema, workflowInputSchema, workflowTool } from '../../src/core/tools/WorkflowTools'
 import { createWorkflow, readyWorkflowNodes, resolveWorkflowInput } from '../../src/main/workbench/execution/workflowGraph'
+import { plannedWorkflowCreates } from '../../src/main/workbench/execution/workflowExecution'
+import { inlineExportSubmission } from '../../src/main/workbench/execution/existingDelivery'
+import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
 
 const create = '互动/展品.glx'
 const html = '\n<html><img src="原图.png"><button>查看</button><script>const state = { "$ref": 1 }</script></html>\n'
 const start = { action: 'start', program: { create, html, finish: true } }
+
+it.each([{ html }, { html: [html, html] }])('binds the planned save and export retry to the original creation (%#)', source => {
+  const input = { ...start, program: { create, ...source, offline: '展品.html' } }
+  const state = createWorkflow(resolveWorkflowDefinition(input)!)
+  const [creation, , save, reader] = state.definition.nodes
+  state.nodes[creation.id].callId = 'original'
+  expect(plannedWorkflowCreates(state)).toEqual(['original'])
+  const owner = { tools: [{ call: { name: 'workflow', input }, result: { kind: 'read' } }] } as ExecutionRunRecord
+  expect(inlineExportSubmission(owner, reader.id)?.data.program).toEqual(input.program)
+  expect(inlineExportSubmission(owner, save.id)).toBeUndefined()
+  expect(inlineExportSubmission(owner, reader.id.replace(workflowTaskIdentity(create), workflowTaskIdentity('other.glx')))).toBeUndefined()
+  if (save.kind !== 'tool') throw new Error('Expected planned save')
+  save.call.input = { target: 'another-project' }
+  expect(plannedWorkflowCreates(state)).toEqual([])
+})
 
 it('turns a single author submission into the same guarded GLX operations without a worker or workspace HTML', () => {
   const id = workflowTaskIdentity(create)

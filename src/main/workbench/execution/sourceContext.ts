@@ -11,6 +11,13 @@ import { sourceExcerpt } from './sourceExcerpt'
 import { readPresetMaterial, type PresetRead } from './presetMaterial'
 import type { PresentedSource } from './ordinaryReply'
 
+// The two writing paths share the same supported source imports.
+export const inlineSourceImport = '仅需整份公开时，单页内联模块可用 import text from "./表.csv?raw" 静态导入本地 CSV 或 TXT，软件会内嵌当前全文。'
+export function projectSourceImports(sources: readonly string[]) {
+  return sources.some(file => /\.csv$/i.test(file))
+    ? "\n工程 ES 模块可用 import rows from './文件.csv'，普通脚本可用 import('./文件.csv').then(({default: rows}) => …)。首行为列名，值为文本，导出内嵌整表。" + inlineSourceImport : ''
+}
+
 // Keep this first-turn preview small. Larger sources remain available through ordinary tools.
 const sourceBudget = 8_000
 export type SourcePreview = {

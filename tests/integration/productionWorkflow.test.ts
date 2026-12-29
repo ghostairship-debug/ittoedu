@@ -143,7 +143,9 @@ it.each(['sample', 'skip', 'interrupted', 'recheck'])('delivers the selected fra
         candidates: [{ kind: 'html', id: '#front-paw' }] },
     }])
   expect(run.status, JSON.stringify([run.failure, run.remainingGoal])).toBe('completed')
-  expect(f.requests[0].tools?.map(t => t.name)).toContain('produce')
+  const offer = f.requests[0].tools?.find(t => t.name === 'produce')
+  expect(offer?.description).toContain('选区图')
+  expect(offer?.description).not.toMatch(/动画|取帧|秒数/)
   expect(f.requests).toHaveLength(mode === 'recheck' ? 6 : check ? 4 : 3)
   const author = JSON.stringify(f.requests[1].messages)
   expect(author).toContain('用户画面选区①')

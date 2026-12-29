@@ -7,7 +7,7 @@ import type { ModelChatMessage, ModelJsonObject, ModelToolDefinition } from '../
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
 import type { PresetRun } from './presetMaterial'
-import { pinnedSourceFiles, selectedSourceMessage, type SourcePreview } from './sourceContext'
+import { inlineSourceImport, pinnedSourceFiles, selectedSourceMessage, type SourcePreview } from './sourceContext'
 import { projectAuthorGuide, projectParts, productionChanges, type ProjectPart } from './productionProject'
 import { productionOutline, productionReader } from './productionRead'
 import { resolveAuthorWrite } from './authorWrite'
@@ -134,7 +134,7 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
       + (editing && !job.project && /\.html?$/i.test(job.to) ? pageEditLayout : '')
       + (job.project && job.offline ? '使用本地标准 HTML、CSS 和 JS 原件，随入口以相对路径静态引用脚本和样式。独立页要断网运行，避免依赖服务器、运行时请求或额外构建。' : '')
       + (!editing && !job.project && /\.html?$/i.test(job.to) && sources.some(file => /\.(csv|txt)$/i.test(file))
-        ? '仅需整份公开时，单页内联模块可用 import text from "./表.csv?raw" 静态导入本地 CSV 或 TXT，软件会内嵌当前全文。' : '')
+        ? inlineSourceImport : '')
       + (editing ? '涉及行为联动时，随稿简述关键实现与保留原有行为的依据，不声称已实测。' : '')
       + '随稿说明和用户另要的答复（如改哪里）仅在正文前单独一行写 <delivery-note>简短说明</delivery-note>，不要写入作品界面。无说明省略。'
       + (motion ? '图是选取时的局部，按原文辨认实例。需复看改后自动播放的动作时，在上述标签加 frames="秒,秒,秒" 指定片中时刻（0–30 秒，最多 5 帧）。保存后会交给你核对。静态修改省略。' : '')

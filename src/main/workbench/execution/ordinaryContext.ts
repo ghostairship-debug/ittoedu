@@ -320,11 +320,10 @@ function pageContext(turn: Turn, { tools, newWorkspace, whole, scoped, manuscrip
   let update: ModelChatMessage | undefined, rewriteSource: string | undefined, changeNoticeIncomplete = false
   if (searchable && priorTurn?.page && page.model.kind === 'text') {
     const changes = htmlPageChanges(priorTurn.page.source, page.model.source)
-    changeNoticeIncomplete = changes === '网页原件结构已变化，请按当前稿重新定位。'
-      || !!changes?.endsWith('入口网页源码变动较多，按当前稿查读。')
+    changeNoticeIncomplete = !!changes?.incomplete
     const previous = priorTurn.page.rewriteSource ?? priorTurn.page.source
     if (previous !== page.model.source) rewriteSource = previous
-    update = { role: 'user', content: [header, manuscript.pageFacts!(priorTurn.page.files, files), changes].filter(Boolean).join('\n') }
+    update = { role: 'user', content: [header, manuscript.pageFacts!(priorTurn.page.files, files), changes?.text].filter(Boolean).join('\n') }
   }
   return { responsesScope, priorTurn, submittedPage: { documentId: page.documentId, revision: page.revision, searchable,
     files, versions: manuscript.versions, update, rewriteSource, ...(changeNoticeIncomplete && { changeNoticeIncomplete }) } }
