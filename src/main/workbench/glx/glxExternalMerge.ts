@@ -107,8 +107,8 @@ function dependencies(path: string, source?: Content) {
 }
 
 function renamedPaths(base: Originals, incoming: Originals) {
-  const removed = Object.keys(base).filter(name => !(name in incoming) && !name.startsWith('.guoling/'))
-  const added = Object.keys(incoming).filter(name => !(name in base) && !name.startsWith('.guoling/'))
+  const removed = Object.keys(base).filter(name => !Object.hasOwn(incoming, name) && !name.startsWith('.guoling/'))
+  const added = Object.keys(incoming).filter(name => !Object.hasOwn(base, name) && !name.startsWith('.guoling/'))
   const names = new Map<string, string>()
   for (const path of added) {
     const matches = removed.filter(old => same(base[old], incoming[path]))
@@ -120,9 +120,14 @@ function renamedPaths(base: Originals, incoming: Originals) {
 function remap(data: ProjectData, before: string, after: string) {
   if (data.manifest.entry === before) data.manifest.entry = after
   for (const owner of [...data.deck.pages, ...data.canvas.blocks]) if (owner.path === before) owner.path = after
-  for (const owner of [data.deck, ...data.deck.pages]) if (owner.background?.image === before) owner.background.image = after
+  for (const owner of [data.deck, ...data.deck.sections ?? [], ...data.deck.pages, ...data.canvas.states])
+    if (owner.background?.image === before) owner.background.image = after
   for (const block of data.canvas.blocks) if (block.captions === before) block.captions = after
   for (const link of data.bindings.links) for (const end of [link.from, link.to]) if (end.path === before) end.path = after
+  for (const group of data.bindings.scheduleGroups ?? []) {
+    if (group.path === before) group.path = after
+    for (const member of group.members) if ('path' in member && member.path === before) member.path = after
+  }
   for (const move of data.bindings.workbookMoves ?? []) if (move.path === before) move.path = after
   for (const view of [...data.bindings.publicCells ?? [], ...data.bindings.trials ?? []]) {
     if (view.path === before) view.path = after

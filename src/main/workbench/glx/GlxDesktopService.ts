@@ -332,7 +332,7 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
         data.files[path] = after
         if (trial) {
           const trials = data.bindings.trials ??= []
-          const active = trials.find(row => row.path === trial.path && row.sheet === trial.sheet)
+          const active = trials.find(row => pathKey(row.path) === pathKey(trial.path) && row.sheet.toUpperCase() === trial.sheet.toUpperCase())
           if (!active) trials.push({ ...trial, pages: [path] })
           else if (active.id !== trial.id) throw new Error('此工作表已有试算，请从数据联动中修改原配置。')
           else if (active.pages && !active.pages.includes(path)) active.pages.push(path)
@@ -345,7 +345,7 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
     } else {
       const change = input.change
       if (change) {
-        if (data.files[change.path] !== change.before) throw new Error('绑定的原件已变化，请重新读取。')
+        if (!Object.hasOwn(data.files, change.path) || data.files[change.path] !== change.before) throw new Error('绑定的原件已变化，请重新读取。')
         data.files[change.path] = change.after
       }
       data.bindings = input.bindings
