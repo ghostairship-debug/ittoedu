@@ -5,7 +5,7 @@
 <a id="active-frontier"></a>
 ## 现在先做什么
 
-**[多文件交付第一阶段已完成](benchmarks/harness-delivery-stage1-1229.md)，汇报后等待用户确认。** 同源未改目标沿用原位更新，货站外来旧页受保护，实点新版入口打开交付副本。新增 3 发已结。未启动下一阶段的供料对照，未更换体验包。保留单一“发送”、[第三阶段](benchmarks/harness-revised-stage3-1229.md)分工和[第四阶段](benchmarks/harness-revised-stage4-1229.md)作者同屏提醒。[修订第五阶段](benchmarks/harness-revised-stage5-1229.md)松林、[第二阶段](benchmarks/harness-revised-stage2-1229.md)海风及[第一阶段](benchmarks/harness-revised-stage1-1228.md)渡灯各有一笔用量未知，勿重放。
+**[多文件交付第二阶段已完成](benchmarks/harness-delivery-stage2-1229.md)，汇报后等待用户确认。** 供料候选节约费用，但小改变慢，末答漏报先前保存，未合入。新增 14 发已结。分步导出回执修复仅列为建议。保留[第一阶段](benchmarks/harness-delivery-stage1-1229.md)交付逻辑、默认供料、单一“发送”、[第三阶段](benchmarks/harness-revised-stage3-1229.md)分工和[第四阶段](benchmarks/harness-revised-stage4-1229.md)作者同屏提醒。未更换体验包。[修订第五阶段](benchmarks/harness-revised-stage5-1229.md)松林、[第二阶段](benchmarks/harness-revised-stage2-1229.md)海风及[第一阶段](benchmarks/harness-revised-stage1-1228.md)渡灯各有一笔用量未知，勿重放。
 
 **[第三批五阶段已结束](benchmarks/harness-third-stage5-1228.md)，等用户反馈和新决定。** 保留单作者按需读取。港口 44 次请求均已结，勿重发。多作者和预读脚本只用于隔离试验。保留[第四阶段体验版](benchmarks/harness-third-stage4-1228.md)及 [D:/果铃体验版-1228](file:///D:/果铃体验版-1228/) 内的用户改稿、设置和进度。收到反馈先核对入口、定位和等待，区分内置果铃 AI 与外部 Codex。不自动加跑、整合、覆盖安装或发行。旧缓存试验两笔中断的末次请求结果未知，勿重放。
 
@@ -49,7 +49,7 @@
 <a id="launch"></a>
 ## 新窗口启动提示词
 
-第三批、[修订方案第五阶段](benchmarks/harness-revised-stage5-1229.md)及[多文件交付第一阶段](benchmarks/harness-delivery-stage1-1229.md)已收口。按需核[第三批五阶段取舍与实物](benchmarks/harness-third-stage5-1228.md)，后续只按用户新委托推进。
+第三批、[修订方案第五阶段](benchmarks/harness-revised-stage5-1229.md)及[多文件交付第二阶段](benchmarks/harness-delivery-stage2-1229.md)已收口。按需核[第三批五阶段取舍与实物](benchmarks/harness-third-stage5-1228.md)，后续只按用户新委托推进。
 
 [原长程开发启动词](INTERACTIVE_CREATION_LONG_RUN.md#start)仅留档。已结委托不重发，未知结果不重放。
 
