@@ -38,8 +38,9 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
   async function decode(src: string) {
     let bytes: ArrayBuffer
     try {
-      if (src.startsWith('data:') && src.slice(0, src.indexOf(',')).endsWith(';base64')) {
-        const binary = atob(src.slice(src.indexOf(',') + 1))
+      const comma = src.indexOf(',')
+      if (src.startsWith('data:') && comma > 0 && src.slice(0, comma).endsWith(';base64')) {
+        const binary = atob(src.slice(comma + 1))
         const data = new Uint8Array(binary.length)
         for (let i = 0; i < binary.length; i++) data[i] = binary.charCodeAt(i)
         bytes = data.buffer
@@ -247,8 +248,10 @@ export async function writeVideoAudio(frames: readonly WebFrameMain[], path: str
         if (!chunk) continue
         const bytes = Buffer.from(chunk, 'base64')
         if (bytes.length !== pcm.byteLength) throw new Error('音轨数据长度不正确。')
-        const samples = new Float32Array(bytes.buffer, bytes.byteOffset, pcm.length)
-        for (let i = 0; i < pcm.length; i++) pcm[i] += samples[i]
+        const aligned = bytes.byteOffset % 4 === 0
+          ? new Float32Array(bytes.buffer, bytes.byteOffset, pcm.length)
+          : new Float32Array(Uint8Array.from(bytes).buffer, 0, pcm.length)
+        for (let i = 0; i < pcm.length; i++) pcm[i] += aligned[i]!
       }
       for (let i = 0; i < pcm.length; i++) pcm[i] = Math.max(-1, Math.min(1, pcm[i]))
       await file.writeFile(pcm)

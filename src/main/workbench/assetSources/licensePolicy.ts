@@ -132,7 +132,10 @@ export function htmlText(value: unknown, max: number): string | undefined {
   if (typeof value !== 'string') return undefined
   const text = value.replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, ' ').replace(/<[^>]*>/g, ' ')
     .replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|([a-z]+));/gi, (whole, dec: string | undefined, hex: string | undefined, name: string | undefined) => {
-      if (name) return entities[name.toLowerCase()] ?? whole
+      if (name) {
+        const key = name.toLowerCase()
+        return Object.hasOwn(entities, key) ? entities[key]! : whole
+      }
       const code = dec ? Number.parseInt(dec, 10) : Number.parseInt(hex!, 16)
       return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole
     })

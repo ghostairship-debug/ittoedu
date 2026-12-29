@@ -86,7 +86,9 @@ export class AttachmentsDesktopService {
         const key = `${window.webContents.id}:${input.gestureId}`, prior = this.gestures.get(key)
         if (prior) return prior
         const result = readClipboardFileList().then(files => files.map(filename => this.grant(filename, window)))
-        this.gestures.set(key, result); return result
+        this.gestures.set(key, result)
+        result.catch(() => { if (this.gestures.get(key) === result) this.gestures.delete(key) })
+        return result
       }
       case 'workspace-files': {
         return Promise.all(input.entryIds.map(async entryId => {
