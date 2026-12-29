@@ -83,11 +83,6 @@ export function ExternalMcpPanel({ open, onClose, api }: ExternalMcpPanelProps) 
             onChange={event => { void configure({ enabled: event.target.checked }) }} />启用外部连接服务</label>
         </FitRow>
         <DismissibleError message={status.message} />
-        {status.phlowAvailable && api.openPhlow && <FitRow className="external-mcp-row">
-          <button type="button" disabled={busy || status.state !== 'running'}
-            onClick={() => { void run(async () => { await api.openPhlow!(); onClose() }) }}>打开 Phlow 创作室</button>
-          <small>在创作室选择工程，点「果铃工作台」读入前台 HTML 和手改。</small>
-        </FitRow>}
         <div className="external-mcp-fields">
         <label>地址<span className="external-mcp-copyable"><input readOnly value={status.endpoint} aria-label="连接地址" />
           <button type="button" onClick={() => { void copy(status.endpoint).then(() => setNotice('已复制地址')) }}>复制</button></span></label>

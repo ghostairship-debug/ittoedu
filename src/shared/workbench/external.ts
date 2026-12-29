@@ -33,7 +33,6 @@ export interface ExternalSessionView {
   stopped: boolean
 }
 export interface ExternalMcpStatus {
-  phlowAvailable?: boolean
   state: ExternalMcpState
   /** Why the service is not running and how to fix it. */
   message?: string
@@ -55,7 +54,6 @@ export const externalUiStateSchema = z.object({
 export type ExternalUiState = z.infer<typeof externalUiStateSchema>
 
 export const externalRequestSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('open-phlow') }).strict(),
   z.object({ type: z.literal('status') }).strict(),
   z.object({ type: z.literal('configure'), patch: externalMcpSettingsSchema.partial() }).strict(),
   z.object({ type: z.literal('configure-session'), sessionId: z.string().min(1), permission: executionPermissionModeSchema }).strict(),
@@ -63,7 +61,6 @@ export const externalRequestSchema = z.discriminatedUnion('type', [
 ])
 export type ExternalRequest = z.infer<typeof externalRequestSchema>
 export interface ExternalMcpAPI {
-  openPhlow?(): Promise<void>
   status(): Promise<ExternalMcpStatus>
   configure(patch: Partial<ExternalMcpSettings>): Promise<ExternalMcpStatus>
   configureSession(sessionId: string, permission: ExecutionPermissionMode): Promise<ExternalMcpStatus>

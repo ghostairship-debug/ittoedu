@@ -201,7 +201,6 @@ function subscribeToChanges<T>(channel: string) {
 
 const desktopAPI = Object.freeze<DesktopAPI>({
   externalMcp: {
-    openPhlow: () => invoke(IPC_CHANNELS.externalMcp, { type: 'open-phlow' }),
     status: () => invoke(IPC_CHANNELS.externalMcp, { type: 'status' }),
     configure: patch => invoke(IPC_CHANNELS.externalMcp, { type: 'configure', patch }),
     configureSession: (sessionId, permission) => invoke(IPC_CHANNELS.externalMcp, { type: 'configure-session', sessionId, permission }),
