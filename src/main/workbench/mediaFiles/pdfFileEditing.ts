@@ -53,7 +53,7 @@ function removePageWidgets(document: PDFDocument, page: PDFPage): void {
   const fields = acroForm?.lookupMaybe(PDFName.of('Fields'), PDFArray)
   if (!fields) return
   const pageRef = page.ref?.toString()
-  const prune = (array: PDFArray, opt?: PDFArray): number => {
+  const prune = (array: PDFArray, opt?: PDFArray, inheritedFt?: string, inheritedFf = 0): number => {
     let removed = 0
     const syncOpt = !!opt && opt.size() === array.size()
     for (let i = array.size() - 1; i >= 0; i--) {
@@ -63,25 +63,25 @@ function removePageWidgets(document: PDFDocument, page: PDFPage): void {
       if (!field) continue
       const parentPage = field.get(PDFName.of('P'))
       const isPageWidget = pageWidgets.has(entry.toString()) || (parentPage instanceof PDFRef && !!pageRef && parentPage.toString() === pageRef)
+      const ft = field.lookup(PDFName.of('FT'))?.toString() ?? inheritedFt
+      const ffObj = field.lookup(PDFName.of('Ff'))
+      const ff = ffObj instanceof PDFNumber ? ffObj.asNumber() : inheritedFf
       const kidsObj = field.lookup(PDFName.of('Kids'))
       const kids = kidsObj instanceof PDFArray ? kidsObj : undefined
       if (kids) {
-        const ffObj = field.lookup(PDFName.of('Ff'))
-        const ff = ffObj instanceof PDFNumber ? ffObj.asNumber() : 0
         // Synchronize /Opt with widget /Kids only for radio-button groups
         // (never for choice dropdowns/listboxes or scalar /Opt values).
-        const isRadio = field.get(PDFName.of('FT'))?.toString() === '/Btn'
-          && (ff & 0x8000) !== 0 && (ff & 0x10000) === 0
+        const isRadio = ft === '/Btn' && (ff & 0x8000) !== 0 && (ff & 0x10000) === 0
         const optObj = isRadio ? field.lookup(PDFName.of('Opt')) : undefined
         const childOpt = optObj instanceof PDFArray ? optObj : undefined
-        const removedKids = prune(kids, childOpt)
+        const removedKids = prune(kids, childOpt, ft, ff)
         if (removedKids > 0) {
           if (kids.size() === 0) {
             array.remove(i)
             if (syncOpt) opt.remove(i)
             removed++
           } else if (isRadio && field.has(PDFName.of('V'))) {
-            const selected = field.get(PDFName.of('V'))?.toString()
+            const selected = field.lookup(PDFName.of('V'))?.toString()
             if (selected && selected !== '/Off') {
               let supported = false
               for (let j = 0; j < kids.size(); j++) {

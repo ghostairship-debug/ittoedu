@@ -48,6 +48,70 @@ describe('deepAuditBatchP', () => {
     expect(reopened.getForm().getDropdown('region').getOptions()).toEqual(['north', 'south'])
   })
 
+  it('handles inherited /FT and /Ff and indirect /FT and /V on radio groups', async () => {
+    const doc = await PDFDocument.create()
+    const p1 = doc.addPage([300, 200])
+    const p2 = doc.addPage([300, 200])
+    const radio = doc.getForm().createRadioGroup('nested')
+    radio.addOptionToPage('pickup', p1, { x: 10, y: 10, width: 20, height: 20 })
+    radio.addOptionToPage('mail', p2, { x: 10, y: 10, width: 20, height: 20 })
+    radio.select('mail')
+    const rDict = radio.acroField.dict
+    const indirectFt = doc.context.register(PDFName.of('Btn'))
+    const indirectV = doc.context.register(PDFName.of('1'))
+    rDict.delete(PDFName.of('FT'))
+    rDict.delete(PDFName.of('Ff'))
+    rDict.set(PDFName.of('V'), indirectV)
+    const wrapper = doc.context.obj({ T: PDFString.of('grp'), FT: indirectFt, Ff: PDFNumber.of(0x8000), Kids: [radio.acroField.ref] })
+    const wrapperRef = doc.context.register(wrapper)
+    const fields = doc.catalog.lookup(PDFName.of('AcroForm') as any) as any
+    const arr = fields.lookup(PDFName.of('Fields'), PDFArray)
+    arr.set(0, wrapperRef)
+    const input = await doc.save({ updateFieldAppearances: false })
+    const edited = await editPdfFile(input, [{ type: 'pdf.delete-page', page: 0 }])
+    const reopened = await PDFDocument.load(edited.bytes)
+    const reopenedKids = (reopened.catalog.lookup(PDFName.of('AcroForm') as any) as any).lookup(PDFName.of('Fields'), PDFArray)
+    const reopenedWrapper = reopened.context.lookup(reopenedKids.get(0)) as any
+    const reopenedRadio = reopened.context.lookup(reopenedWrapper.lookup(PDFName.of('Kids'), PDFArray).get(0)) as any
+    expect(reopenedRadio.lookup(PDFName.of('Opt'), PDFArray).size()).toBe(1)
+    expect(reopenedRadio.lookup(PDFName.of('V'))?.toString()).toBe('/1')
+  })
+
+  it('rejects a queued identical extraction immediately on abort while predecessor is pending', async () => {
+    const dir = await fs.mkdtemp(path.join(tmpdir(), 'batch-r-abort-'))
+    try {
+      let releaseFirst!: () => void
+      const firstGate = new Promise<void>(resolve => { releaseFirst = resolve })
+      let startedFirst!: () => void
+      const firstStarted = new Promise<void>(resolve => { startedFirst = resolve })
+      const service = new AttachmentService({
+        directory: dir,
+        extractor: {
+          extract: async () => {
+            startedFirst()
+            await firstGate
+            return {
+              material: { version: 1, extractorVersion: 'fixture', format: 'pdf',
+                fragments: [{ id: 't', kind: 'text', text: 'ok', locator: { part: 'page', page: 1 } }], assets: [], gaps: [] },
+              pageImages: [], totalPages: 1, selectedPages: { from: 1, to: 1 },
+            }
+          },
+        },
+      })
+      const original = await service.receiveBytes({ name: 'q.pdf', bytes: Buffer.from('%PDF-1.4\nfixture'), source: { kind: 'paste' } })
+      const first = service.extract(original.id)
+      await firstStarted
+      const c2 = new AbortController()
+      const second = service.extract(original.id, { signal: c2.signal })
+      c2.abort(new Error('cancelled-immediately'))
+      await expect(second).rejects.toThrow('cancelled-immediately')
+      releaseFirst()
+      expect((await first).id).toBeTruthy()
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 })
+    }
+  })
+
   it('serializes concurrent identical extractions so cancelling both leaves no orphaned batch', async () => {
     const dir = await fs.mkdtemp(path.join(tmpdir(), 'batch-q-conc-'))
     try {

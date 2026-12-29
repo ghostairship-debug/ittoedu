@@ -425,16 +425,34 @@ export class AttachmentService implements AttachmentReader {
       ? ['batches-v2', original.id, original.digest, requested ?? null, images, options.maxPages ?? null, options.fromPage ?? 1]
       : ['batches-v1', original.id, original.digest, requested ?? null, images])))
     // Serialize identical extractions per key so concurrent cancellations cannot
-    // overwrite each other's persisted batch list.
+    // overwrite each other's persisted batch list, while letting queued waiters
+    // abort immediately without releasing the predecessor's lock early.
     const previous = this.extractionQueues.get(key)
-    const run = (async () => {
-      await previous?.catch(() => undefined)
+    const waitTurn = () => {
+      if (!previous) return Promise.resolve()
+      const signal = options.signal
+      if (!signal) return previous.catch(() => undefined)
+      return new Promise<void>((resolve, reject) => {
+        const onAbort = () => reject(signal.reason ?? new AttachmentError('aborted', '附件提取已取消'))
+        if (signal.aborted) { onAbort(); return }
+        signal.addEventListener('abort', onAbort, { once: true })
+        previous.then(
+          () => { signal.removeEventListener('abort', onAbort); resolve() },
+          () => { signal.removeEventListener('abort', onAbort); resolve() },
+        )
+      })
+    }
+    const result = waitTurn().then(() => {
       abort(options.signal)
       return this.extractWithKey(attachmentId, original, format, key, requested, options)
+    })
+    const lock = (async () => {
+      await previous?.catch(() => undefined)
+      try { await result } catch { /* Caller receives the rejection. */ }
     })()
-    this.extractionQueues.set(key, run)
-    try { return await run }
-    finally { if (this.extractionQueues.get(key) === run) this.extractionQueues.delete(key) }
+    this.extractionQueues.set(key, lock)
+    try { return await result }
+    finally { if (this.extractionQueues.get(key) === lock) this.extractionQueues.delete(key) }
   }
 
   private async extractWithKey(
