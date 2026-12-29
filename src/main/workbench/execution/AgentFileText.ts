@@ -8,7 +8,7 @@ import path from 'node:path'
 import { readUtf8File } from '../readUtf8File'
 import { textChangePreview } from '../../../shared/workbench/executionReview'
 import type { DocumentHostService } from '../DocumentHostService'
-import { AgentFileOutcomeUnknown, textPageEnd, type AgentFileContext, type AgentFileOutcome } from '../../../core/tools/AgentFileTools'
+import { AgentFileOutcomeUnknown, textPageEnd, type AgentFileContext, type AgentFileOutcome, type AppliedTextRange } from '../../../core/tools/AgentFileTools'
 import { WorkspaceFilesError } from '../WorkspaceFiles'
 import { htmlAuthorRead, htmlAuthorReadForEditing, htmlAuthorReadHint } from '../../../core/tools/htmlAuthorRead'
 import { htmlLocalText } from '../../../core/tools/htmlLocalText'
@@ -105,6 +105,48 @@ export function pendingRewriteSource(session: DocumentSession, runId: string, re
     const previous = session.readRevision(revision)
     return base ?? (previous?.model.kind === 'text' ? previous.model.source : undefined)
   }
+}
+
+/** Compute 1-based line numbers and UTF-16 offsets in the exact committed `after` text. */
+function computeAppliedRanges(before: string, after: string, edits?: LocatedEdit[], exact = false): AppliedTextRange[] {
+  const lineStarts = [0]
+  for (const m of after.matchAll(/\r\n?|\n/g)) lineStarts.push(m.index + m[0].length)
+  const lineAt = (offset: number) => {
+    const clamped = Math.max(0, Math.min(after.length, offset))
+    let lo = 0, hi = lineStarts.length - 1
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1
+      if (lineStarts[mid]! <= clamped) lo = mid
+      else hi = mid - 1
+    }
+    return lo + 1
+  }
+  const toRange = (from: number, to: number): AppliedTextRange => ({
+    from, to, startLine: lineAt(from), endLine: lineAt(to > from ? to - 1 : from),
+  })
+  if (exact && edits?.length) {
+    const sorted = [...edits].sort((a, b) => a.from - b.from)
+    const ranges: AppliedTextRange[] = []
+    let delta = 0, valid = true
+    for (const edit of sorted) {
+      const from = edit.from + delta
+      const to = from + edit.text.length
+      if (from < 0 || to > after.length || after.slice(from, to) !== edit.text) { valid = false; break }
+      ranges.push(toRange(from, to))
+      delta += edit.text.length - (edit.to - edit.from)
+    }
+    if (valid) return ranges
+  }
+  if (before === after) return []
+  const ranges: AppliedTextRange[] = []
+  let delta = 0
+  for (const edit of documentSourceEdits(before, after).sort((a, b) => a.from - b.from)) {
+    const from = edit.from + delta
+    const to = from + edit.text.length
+    ranges.push(toRange(from, to))
+    delta += edit.text.length - (edit.to - edit.from)
+  }
+  return ranges
 }
 
 /** Ordinary UTF-8 source operations. Open document writes use their existing canonical session. */
@@ -220,7 +262,8 @@ export class AgentFileText {
       const created = receipt.items.find(item => item.status === 'success')
       const afterVersion = created && hash(Buffer.from(content, 'utf8'))
       if (afterVersion && !copy) this.rememberDiskSource(context.runId, filename, afterVersion, content)
-      return { data: { path: filename, operation: receipt, saved: !!created,
+      return { ...(created ? { writtenText: content } : {}),
+        data: { path: filename, operation: receipt, saved: !!created,
         ...(copy?.notice ? { advisories: [{ code: 'authoring-preserved', message: copy.notice }] } : {}),
         ...(afterVersion && { afterVersion }) } }
     }
@@ -359,7 +402,13 @@ export class AgentFileText {
       const read = this.diskReads.get(context.runId)?.get(filename)
       if (result.status === 'applied' && read?.text === current.source && !read.opened)
         read.opened = openedBasis(snapshot, current.source)
-      return { data: { path: filename, operationId, status: result.status, documentResult: result,
+      const committed = result.status === 'applied'
+        ? this.host.registry.get(snapshot.documentId).readRevision(result.revision) : undefined
+      const after = committed && isSourceDocumentModel(committed.model) ? committed.model.source : undefined
+      const appliedRanges = after !== undefined ? computeAppliedRanges(current.source, after, edits, after === planned) : undefined
+      return { ...(after !== undefined ? { writtenText: after } : {}),
+        ...(appliedRanges?.length ? { appliedRanges } : {}),
+        data: { path: filename, operationId, status: result.status, documentResult: result,
         ...(rebased && { rebased: true }),
         ...(snapshot.binding.kind === 'file' && snapshot.binding.version && { beforeDiskVersion: snapshot.binding.version }),
         beforeVersion: current.version, ...(result.status === 'applied' || result.status === 'unchanged'
@@ -427,7 +476,10 @@ export class AgentFileText {
     const sourceSplices = context.operationCall?.name === 'file.patch' && edits && !rebased && planned === next
       ? edits.map(({ from, to, text }) => ({ from, to, inserted: text.length })).sort((a, b) => b.from - a.from)
       : undefined
-    return { savedHtml: html ? next : undefined, reviewPreview: textChangePreview(current.source, next),
+    const appliedRanges = computeAppliedRanges(current.source, next, edits, planned === next)
+    return { savedHtml: html ? next : undefined, writtenText: next,
+      ...(appliedRanges.length ? { appliedRanges } : {}),
+      reviewPreview: textChangePreview(current.source, next),
       data: { path: filename, operationId, status: 'written', beforeVersion: current.version,
       ...(sourceSplices && { sourceSplices }),
       ...(notices.size ? { advisories: [...notices].map(message => ({ code: 'authoring-preserved', message })) } : {}),

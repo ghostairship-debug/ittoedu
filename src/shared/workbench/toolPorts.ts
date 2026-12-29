@@ -425,6 +425,8 @@ export type SaveReceipt = {
   status: 'saved' | 'rejected' | 'failed'
   /** HTML references missing at publication. Omitted if not inspected. */
   missing?: string[]
+  /** Script syntax parse errors at publication. Omitted if empty or not inspected. */
+  syntaxErrors?: string[]
   path?: string
   documentId: string
   epoch: string

@@ -23,7 +23,7 @@ interface Hints {
 }
 interface Candidate {
   role: 'candidate'
-  runtime?: 'unbound' | 'method' | 'initializer' | 'related'
+  runtime?: 'unbound' | 'method' | 'initializer' | 'related' | 'syntax'
   visibleNames?: string[]
   memberUses?: string[]
   file: string
@@ -269,6 +269,7 @@ export function slicePageFault(inspection: PageInspection, hints: Hints = {}, li
   const reference = runtime && /^(?:Uncaught(?: \(in promise\))? )?ReferenceError:\s*([$_\p{ID_Start}][$\u200c\u200d\p{ID_Continue}]*) is not defined\b/u.exec(runtime)?.[1]
   const method = runtime && /^(?:Uncaught(?: \(in promise\))? )?TypeError: (\S+) is not a function$/.exec(runtime)?.[1]
   const initializer = runtime && /^(?:Uncaught(?: \(in promise\))? )?ReferenceError: Cannot access '([^']+)' before initialization$/.exec(runtime)?.[1]
+  const isSyntaxError = !!runtime && /(?:Uncaught(?: \(in promise\))? )?SyntaxError\b/i.test(runtime)
   const diagnostic = runtime && captures.map(observed).map(r => r?.errors?.find(e =>
     e.level === 'error' && e.message === runtime && (e.sourceLine || e.source && e.source === r.currentUrl))).find(Boolean)
   const entry = { file: page.path, source }, span = locate(entry)
@@ -293,6 +294,16 @@ export function slicePageFault(inspection: PageInspection, hints: Hints = {}, li
   const candidates: { score: number; add(): void; size: number }[] = []
   const offer = <T extends Candidate>(list: T[], candidate: T, score: number) => {
     candidates.push({ score, add: () => list.push(candidate), size: JSON.stringify(candidate).length + 1 })
+  }
+  if (isSyntaxError && diagnostic && diagnostic.sourceLine) {
+    const lineStarts = [0]
+    for (const m of source.matchAll(/\r\n?|\n/g)) lineStarts.push(m.index + m[0].length)
+    const targetLine = Math.max(1, Math.min(lineStarts.length, diagnostic.sourceLine))
+    const startLineIdx = Math.max(0, targetLine - 1 - 15)
+    const endLineIdx = Math.min(lineStarts.length - 1, targetLine - 1 + 15)
+    const startOffset = lineStarts[startLineIdx] ?? 0
+    const endOffset = endLineIdx + 1 < lineStarts.length ? lineStarts[endLineIdx + 1]! : source.length
+    offer(slice.scripts, { ...span(startOffset, endOffset, 'syntax-error-context'), runtime: 'syntax' }, 20)
   }
   // Count full references, even when several long URLs share a prefix.
   // Leave most of the preview for source spans, including the target CSS.

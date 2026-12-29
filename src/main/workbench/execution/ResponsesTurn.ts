@@ -67,6 +67,10 @@ export function rememberResponsesTurn(scope: string, record: ExecutionRunRecord,
   const final = record.requests.at(-1)?.assistantMessageIndex
   if (user === undefined || final === undefined || !assistant.nativeResponses || record.compacted || record.steering?.length
     || record.workflow || record.initialPayload?.delivery.status !== 'sent') return
+  // A short post-edit review request omits the manuscript and the original guidance.
+  // Never anchor a future delta prefix on a synthesized review context.
+  const expectedGuidance = context.liveStart ? prior?.guidance : String(record.messages[0]?.content)
+  if (context.messages[0]?.role !== 'system' || context.messages[0].content !== expectedGuidance) return
   const history = new Map(context.history)
   const submitted = record.input.inputContext!.context
   if (!history.size && submitted.length) {

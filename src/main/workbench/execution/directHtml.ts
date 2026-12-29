@@ -295,9 +295,13 @@ export async function collectPageFiles(source: string, attachments: InputContext
     } })
   for (const item of closure.diagnostics) if (item.reference &&
     (item.code === 'missing-relative-resource' || item.code === 'missing-relative-directory')) missing.add(item.reference)
+  const syntaxErrors = closure.diagnostics
+    .filter(item => item.code === 'script-parse')
+    .map(item => [item.reference, item.message].filter(Boolean).join(': '))
+    .slice(0, 6)
   const resources: DocumentResources = { assets: Object.fromEntries([...closure.siblingFiles, ...results]), components: {} }
   const pages = fromChat ? [] : assets.filter(file => isDirectHtmlPageReference(file.reference))
   const pageReceipt = pages.map(file => (Object.hasOwn(resources.assets, file.path)
     ? '草稿已收录网页附件 ' : '草稿未收录网页附件 ') + posix.basename(file.path)).join('。')
-  return { source, resources, missing: [...missing], ...(pageReceipt && { pageReceipt }) }
+  return { source, resources, missing: [...missing], ...(pageReceipt && { pageReceipt }), ...(syntaxErrors.length && { syntaxErrors }) }
 }

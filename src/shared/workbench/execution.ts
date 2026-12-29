@@ -307,6 +307,8 @@ export interface ExecutionRunRecord {
   goalContinuationRunId?: string
   /** Advisory unresolved goal, separate from tool settlement and transport completion. */
   remainingGoal?: string[]
+  /** Non-blocking HTML diagnostics and attachment notes for the draft creation event, including recovery. */
+  htmlDraftNotice?: string
   continuedFrom?: string
   /** Explicit user continuation only. Conversation memory/queued messages do not inherit delivery obligations. */
   taskContinuedFrom?: string
