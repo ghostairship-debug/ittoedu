@@ -156,7 +156,8 @@ export async function creationWorkspace(
     attachments: InputAttachmentReference[] = [], context: InputContext['context'] = []) {
     for (const a of attachments) attachmentIds.add(a.attachmentId)
     const model = structuredClone(selection)
-    if (attachments.some(a => a.region)) model.connection.capabilities.vision = 'supported'
+    if (attachments.some(a => a.region || a.representationId === 'original-image' && a.delivery === 'inline'))
+      model.connection.capabilities.vision = 'supported'
     const start = await engine.start({ conversationId: 'chat', taskId: 'create', instruction, selection: model,
       workspaceId: 'local', workspaceRoot, permission: 'workspace', documents,
       ...(pinned && { fileContext: { openFiles: [], references: pinned.map(path => ({ path, scope: 'file' as const, pinned: true })) } }),

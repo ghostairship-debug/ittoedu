@@ -60,6 +60,10 @@ export const viewCheckInputSchema = z.union([
 })
 export type ViewCheckInput = z.infer<typeof viewCheckInputSchema>
 
+// A bound rehearsal can request a fresh load in the same preview. Do not
+// expose this as a read, or as an input step targeting a DOM element.
+export const lessonReloadInput = z.strictObject({ path: z.string().min(1), reload: z.literal(true), detail })
+
 /** Internal dispatch to the preview ports. Only view.check is callable. */
 export const viewActionToolSchemas = {
   'view.click': z.strictObject({ ...actionFields, gesture: viewGestureSchema.optional() }),
@@ -71,6 +75,7 @@ export type ViewActionToolName = keyof typeof viewActionToolSchemas
 export const htmlActionToolSchemas = {
   'html.observe': z.object({ ...htmlObservationOptions, detail: z.enum(['state', 'overview', 'full']).optional() }).strict(),
   'html.navigate': z.object({ index: z.number().int().min(0).max(10_000) }).strict(),
+  'html.reload': z.strictObject({ detail }),
   'html.click': viewActionToolSchemas['view.click'],
   'html.input': viewActionToolSchemas['view.input'],
   'html.errors': z.object({ viewport: htmlObservationOptions.viewport, openIfNeeded: z.literal(true).optional() }).strict(),
@@ -90,7 +95,7 @@ type CheckIdentity = Pick<ObservationResult['identity'], 'documentId' | 'epoch' 
 export interface HtmlActionRevealInput {
   generation: number
   loadId: string
-  action: 'click' | 'input'
+  action: 'click' | 'input' | 'holdKey'
   target: z.infer<typeof namedTarget>
   detail?: 'state'
 }
@@ -172,6 +177,11 @@ function actionMatches(elements: readonly ObservedElement[], target: z.infer<typ
   // must not displace a target that already matched the full name.
   const delegated = scoped.filter(e => normalized(e.label) === wanted)
   return delegated.length ? delegated : controls.filter(e => shortCaption(e, wanted))
+}
+
+/** Keep page prose out of the controls offered for continuing an interaction. */
+export function viewCheckControls(elements: readonly ObservedElement[]) {
+  return viewCheckTargets(elements.filter(e => e.interactive || e.editable || e.tag === 'label' || e.tag === 'canvas'))
 }
 
 /** Suggest only names the next step can actually resolve. Without a unique
@@ -373,8 +383,11 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
       }
     }
     let observed: CheckObservation | undefined = elements ? { elements, identity: currentIdentity() ?? undefined } : observationData(current)
+    const beforeReveal = observed
     let matching = 'handle' in wanted ? [] : actionMatches(visibleElements(observed), wanted, step.action)
-    if (!matching.length && reveal && 'label' in wanted && (step.action === 'input' || step.action === 'click')
+    // A key follows its named focus target. Drag paths, in contrast, are
+    // viewport coordinates and cannot be moved to a different scroll position.
+    if (!matching.length && reveal && 'label' in wanted && step.action !== 'drag'
       && observed?.source === 'isolated-html-preview' && observed.identity?.loadId && observed.generation !== undefined
       && !incompleteFrameCoverage(observed)) {
       const revealed = await reveal({ generation: observed.generation, loadId: observed.identity.loadId,
@@ -462,6 +475,10 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
     // visible changes without claiming that its new caption is a wrong value.
     if ((checked?.reason === 'already-matched' || checked?.reason === 'label-not-observed') && observed)
       facts.changes = capturedChanges(observed, outcome, step.expect)
+    // The previous step ended before scrolling. Compare the actual pre-click
+    // view, or the newly exposed controls can hide the response to this step.
+    else if (observed && observed !== beforeReveal)
+      facts.changes = capturedChanges(observed, outcome) ?? { appeared: [], disappeared: [] }
     if (checked?.status === 'mismatch' || receipt.goal === 'mismatch') {
       check.status = 'failed'
       return finish()

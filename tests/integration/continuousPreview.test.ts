@@ -121,7 +121,8 @@ it.each(['same', 'changed', 'duplicate', 'read-only'] as const)('rechecks a scro
     await host.tools.execute('reveal', 'check', call)
     expect(scrolls).toBe(mode === 'read-only' ? 0 : 1)
     if (mode === 'same') {
-      expect(result).toMatchObject({ kind: 'read', data: { check: { status: 'passed' } } })
+      expect(result).toMatchObject({ kind: 'read', data: { check: { status: 'passed',
+        steps: [{ changes: { appeared: ['10'], disappeared: [] } }] } } })
       expect(actions).toMatchObject([{ handle: 'field-2', value: '10' }])
     } else expect(actions).toEqual([])
   } finally {

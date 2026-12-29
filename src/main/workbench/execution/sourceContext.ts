@@ -7,6 +7,7 @@ import type { ModelChatMessage } from '../../../shared/workbench/modelProvider'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import { fileCapabilities } from '../../../shared/workbench/sourceFileKind'
 import { normalizeWorkspacePath, sameWorkspacePath } from '../../../shared/workspaceIdentity'
+import { sourceResourceDigest } from '../documentSourceResources'
 import { sourceExcerpt } from './sourceExcerpt'
 import { readPresetMaterial, type PresetRead } from './presetMaterial'
 import type { PresentedSource } from './ordinaryReply'
@@ -38,8 +39,13 @@ export async function changedCreationSource(run: PresetRead & { sourceVersions?:
     if (writable) continue
     const latest = await readPresetMaterial(run, files, file).catch(() => undefined)
     run.controller.signal.throwIfAborted()
-    if (!latest || sourceVersion(latest.version) !== (preview.referenceVersion ?? preview.version))
-      return path.relative(run.record.input.workspaceRoot!, file)
+    const expected = preview.referenceVersion ?? preview.version
+    if (latest && sourceVersion(latest.version) === expected) continue
+    // A first preview can open the previously supplied disk original. Compare
+    // its actual material version without changing any authorization to edit.
+    if (latest?.version.startsWith('document:') && expected.startsWith('sha256:')
+      && 'sha256:' + sourceResourceDigest(latest.bytes) === expected) continue
+    return path.relative(run.record.input.workspaceRoot!, file)
   }
 }
 

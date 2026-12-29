@@ -9,7 +9,7 @@ const durationMs = z.number().int().min(1).max(10_000)
 const point = z.strictObject({ x: z.number().nonnegative(), y: z.number().nonnegative() })
 export const viewHandle = z.string().min(1).max(256)
 export const viewInspectSchema = z.union([point, z.strictObject({ handle: viewHandle })])
-const keyCode = z.string().regex(/^(Arrow(Left|Right|Up|Down)|Space|Enter|Escape|Key[A-Z]|Digit[0-9])$/)
+const keyCode = z.string().regex(/^(Arrow(Left|Right|Up|Down)|Home|End|Space|Enter|Escape|Key[A-Z]|Digit[0-9])$/)
 export const holdKeyAction = z.strictObject({ action: z.literal('holdKey'), durationMs, code: keyCode,
   withKey: keyCode.optional().describe('后半程加按的另一个键，一起松开') })
 export const dragAction = z.strictObject({ action: z.literal('drag'), durationMs, pointer: z.enum(['mouse', 'touch']).optional(),

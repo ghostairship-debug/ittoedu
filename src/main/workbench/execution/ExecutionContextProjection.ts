@@ -319,6 +319,7 @@ export function projectCurrentToolResult(tool: ProgrammaticJournalEntry, records
     const previous = records.findLast((entry, i) => (index === -1 || i < index) && entry.result?.kind === 'read'
       && observationTools.includes(entry.call.name) && (!('origin' in entry) || entry.origin !== 'host'))
     const compact = projectObservationResult(tool.call.name, tool.result, { detail: precision,
+      reload: tool.call.name === 'view.check' && (tool.call.input as { reload?: boolean })?.reload,
       previous: previous?.result, read: historyRead(ordinary, sourceId) })
     if (compact) return compact
   }

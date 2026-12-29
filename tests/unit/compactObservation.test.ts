@@ -64,6 +64,15 @@ it('does not carry a baseline into a new load or an explicit query, or compact r
   expect(projectObservationResult('view.observe', current, {})).toBeUndefined()
 })
 
+it('shows unchanged visible work after a reload even when the preview identity survives', () => {
+  const previous = frame(4), current = frame(5)
+  const result = { ...current, data: { ...current.data, actionReceipt } }
+  const sent = projectObservationResult('view.check', result, { previous, read, reload: true })
+  expect(bytes(sent)).toBeLessThanOrEqual(6144)
+  expect(sent).toMatchObject({ data: { actionReceipt, structure: ['初始内容'] } })
+  expect(sent).not.toHaveProperty('data.window.since')
+})
+
 it('retains the final hit, a prior issue and an exact failure while omitting successful intermediate frames', () => {
   const first = frame(2), last = frame(4)
   first.data.errors.push('控件被遮挡')
@@ -99,6 +108,25 @@ it.each(['text-not-observed', 'already-matched', 'label-not-observed'])(
     else expect(sent).not.toHaveProperty('data.availableTargets')
     expect(check.steps).toHaveLength(3)
   })
+
+it('keeps scroll names separate from visible readings and includes the current choices without a screenshot', () => {
+  const previous = frame(1), current = frame(2)
+  const scrollTargets = [{ role: 'radio', label: '同意', within: '第二句' }]
+  const pick = { ...current.data.elements[0]!, label: '改选', interactive: true }
+  const fullObservation = { ...current.data.fullObservation, elements: [pick], scrollTargets }
+  const data = { ...current.data, fullObservation, detail: 'state', actionReceipt,
+    check: { status: 'unverified', initial: previous, observationStep: 0,
+      steps: [{ index: 0, tool: 'view.click', result: current }] } }
+  const project = (issues: unknown[]) => projectObservationResult('view.check',
+    { kind: 'read', data: { ...data, observationIssues: issues } }, { read, previous })
+  for (const sent of [project([]), project([{ kind: 'clipped-control', target: 'x'.repeat(5000) }])]) {
+    expect(bytes(sent)).toBeLessThanOrEqual(3072)
+    expect(sent).toHaveProperty('data.scrollTargets', scrollTargets)
+    expect(sent).toHaveProperty('data.check.status', 'unverified')
+    expect(JSON.stringify(sent).split('第二句')).toHaveLength(2)
+    expect(JSON.stringify(sent)).toContain('改选')
+  }
+})
 
 it('marks a complete change of handles without filling the result with obsolete examples', () => {
   const previous = frame(1), current = frame(2)
@@ -252,7 +280,8 @@ it('keeps geometry, current handles and distinct URLs while folding a repeated f
 
 it('keeps the current step change, failed expectation, runtime error and image in an oversized check', () => {
   const previous = frame(1), current = frame(2)
-  current.data.structure[0] = '修改后的文字'
+  const appeared = ['本组记录', '打印', '关闭', '核对了 1 次', '第 3 格最先对不上']
+  current.data.structure.splice(0, 1, ...appeared)
   const errors = [{ level: 'error', message: 'Uncaught ReferenceError' }]
   const image = { resourceId: 'capture', mimeType: 'image/png' }
   const observationIssues = Array.from({ length: 100 }, (_, i) => ({ kind: 'clipped-control', target: '控件' + i }))
@@ -266,6 +295,6 @@ it('keeps the current step change, failed expectation, runtime error and image i
   expect(sent).toMatchObject({ data: { partial: true, image, errors, diagnostics: [], actionReceipt, generation: 2, observationIssuesTotal: 100,
     identity: { documentId: 'work', epoch: 'e', revision: 5, loadId: 'render' },
     check: { status: 'failed', observationStep: 0, steps: [{ index: 0, target, expectation,
-      changes: { appeared: ['修改后的文字'], disappeared: ['初始内容'] } }] } } })
+      changes: { appeared, disappeared: ['初始内容'] } }] } } })
   expect(result.data.observationIssues).toHaveLength(100)
 })

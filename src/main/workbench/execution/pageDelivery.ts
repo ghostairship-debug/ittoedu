@@ -1,9 +1,11 @@
+import path from 'node:path'
 import type { PageFault } from '../../../core/tools/ViewActionTools'
 import { committedFact, currentSave, previewIssueFacts, persistedFilePath, saveFact } from '../../../core/tools/modelToolResult'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
 import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { PreviewObservationIssue } from '../../../shared/workbench/toolPorts'
 import type { ToolResult } from '../../../shared/workbench/tools'
+import type { HtmlActionIdentity } from '../observation/HtmlActionService'
 import type { PageReview } from './htmlCreation'
 import type { HtmlDeliveryReport } from './standaloneHtmlDelivery'
 import { draftMetadata, failedImages, framesOf, missingPageResources, pageIdentity, readPageFrame as read, verifyEffectiveDraftIdentity,
@@ -140,6 +142,33 @@ export function usablePreview(result: ToolResult | undefined, draft: EffectivePa
     && !failedImages(frame).length
     && !frame.errors?.some(error => error.level !== 'warning')
     && frameStatus(draft, frame) === 'verified'
+}
+
+// The short handoff otherwise drops the real observation from before the edit.
+// Preserve it as historical evidence, never replay the student's inputs.
+export function previousPageTrial(record: ExecutionRunRecord, requestId: string, target: string) {
+  const root = record.input.workspaceRoot
+  if (!root) return
+  const file = path.resolve(root, target)
+  let identity: HtmlActionIdentity | undefined, before: ExecutionToolRecord | undefined
+  for (const tool of record.tools) {
+    if (tool.requestId === requestId) break
+    if (tool.call.name !== 'view.check' && tool.call.name !== 'view.observe') continue
+    const frame = read(tool.result), id = frame?.identity
+    const page = (tool.call.input as { path?: string })?.path ?? frame?.path
+    if (typeof page === 'string') identity = path.relative(file, path.resolve(root, page)) ? undefined : id
+    if (!id || !identity || id.documentId !== identity.documentId || id.epoch !== identity.epoch
+      || id.revision !== identity.revision || id.loadId !== identity.loadId) continue
+    if (!tool.origin && frame?.check?.steps.length) before = tool
+  }
+  const frame = read(before?.result), check = frame?.check
+  if (!before || !frame || !check?.steps.length) return
+  const text = frame.structure?.join(' · ') ?? ''
+  return { callId: before.callId, evidence: {
+    status: check.status, fault: check.fault, appliedSteps: check.appliedSteps, observationStep: check.observationStep, viewport: frame.viewport,
+    steps: check.steps.map(s => ({ index: s.index, target: s.target?.label, action: s.action ?? s.tool })),
+    visible: text.length > 1000 ? text.slice(0, 1000) + '…' : text,
+  } }
 }
 
 /** A passive frame reports geometry, not the result of an interaction. */

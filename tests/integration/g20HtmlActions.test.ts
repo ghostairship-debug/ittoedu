@@ -651,6 +651,28 @@ describe('M28 HTML action sessions', () => {
     await expect(f.service.observe('run')).rejects.toThrow('已停止')
   })
 
+  it('refreshes a rehearsal once and invalidates handles even when the frame token survives', async () => {
+    const doc = { documentId: 'doc', epoch: 'epoch', revision: 2 }
+    const action = { name: 'html.reload' as const, input: { detail: 'state' }, operationId: 'read-progress' }
+    const live = fixture()
+    await live.service.beginDocumentRun('live', doc)
+    const reload = vi.fn(async () => 'frame-a')
+    live.frames.reload = reload
+    await expect(live.service.executeDocumentAction('live', doc, action)).rejects.toThrow('隔离预览')
+    expect(reload).not.toHaveBeenCalled()
+
+    const f = fixture({ isolated: true })
+    f.frames.reload = reload
+    await f.service.beginDocumentRun('run', doc)
+    const first = await f.service.observe('run')
+    const after = await f.service.executeDocumentAction('run', doc, action)
+    expect(after).toMatchObject({ actionReceipt: { application: 'applied', observation: 'complete', goal: 'unverified' } })
+    expect(after).not.toHaveProperty('image')
+    expect(await f.service.executeDocumentAction('run', doc, action)).toEqual(after)
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(f.service.viewActionElements('run', first.elements[0]!.handle)).toBeUndefined()
+  })
+
   it('observes a click-triggered isolated reload without repeating input or carrying a sibling handle', async () => {
     const f = fixture({ isolated: true })
     const act = f.frames.act

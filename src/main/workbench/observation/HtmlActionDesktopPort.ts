@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { once } from 'node:events'
+import { on, once } from 'node:events'
 import { BrowserWindow, webContents, type WebContents, type WebFrameMain } from 'electron'
 import { matchesViewActionTarget, type HtmlActionRevealInput } from '../../../core/tools/ViewActionTools'
 import type { HtmlPreviewAutomationContext, HtmlPreviewDiagnostic } from '../htmlPreview/HtmlPreviewService'
@@ -76,6 +76,7 @@ export interface HtmlActionFramePort {
     clip?: ObservationClip, inspect?: HtmlPageInspect): Promise<{ state: HtmlPageState; capture: HtmlActionCapture }>
   act(context: PageActionAutomationContext, frameToken: string, input: Extract<HtmlPageOperation, { type: 'click' | 'input' }>, isCurrent?: () => boolean, options?: HtmlActionOptions): Promise<DesktopActionResult>
   navigate(context: PageActionAutomationContext, frameToken: string, index: number): Promise<void>
+  reload?(context: HtmlPreviewAutomationContext, frameToken: string, signal: AbortSignal): Promise<string>
   capture(context: PageActionAutomationContext, frameToken: string, signal?: AbortSignal, sample?: ViewActionFrames): Promise<HtmlActionCapture>
   onDiagnostic(context: PageActionAutomationContext, frameToken: string, receive: (diagnostic: HtmlActionDiagnostic) => void): () => void
   onChange?(context: PageActionAutomationContext, frameToken: string, scope: HtmlPageState['observationScope'],
@@ -406,7 +407,10 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
     const geometry = await actionRootGeometry(frame, deadline)
     if (!geometry?.visible) throw new Error('HTML 预览当前没有可见画面')
     const rootClip = visibleLocalRect({ frame, chain: [geometry] })
-    const observed = await deadline.wait('dom-root', () => frame.executeJavaScript(htmlActionScript({ type: 'observe', clip: rootClip, inspect }))) as HtmlPageState
+    const observed = await deadline.wait('dom-root', () => frame.executeJavaScript(htmlActionScript({
+      type: 'observe', clip: rootClip, inspect,
+      scrollTargets: !isPublishedActionContext(context) && context.source === 'isolated' && !inspect,
+    }))) as HtmlPageState
     const scope = observed.observationScope = { kind: 'visible-preview-frames' as const,
       coordinateSpace: 'preview-viewport-css-pixels' as const, viewport: observed.viewport,
       limitations: ['按当前几何可见 frame 与视口内元素观察；遮挡在动作前另做命中检查，隐藏或不可达 frame 的后代未遍历', '捕获全部可见候选；HTML 详情按当前 generation 的可续读窗口返回',
@@ -630,7 +634,7 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
           reloadedFrame = async signal => {
             if (contents.isLoading()) await once(contents, 'did-stop-loading', { signal })
             const next = frameFor(context).frame
-            if (next.frameTreeNodeId !== frameTreeNodeId || next.url !== url || next.frameToken === frameToken)
+            if (next.frameTreeNodeId !== frameTreeNodeId || !sameHtmlPreviewDocumentUrl(next.url, url) || next.frameToken === frameToken)
               throw new Error('无法确认原预览页已重新加载，请重新观察')
             return next.frameToken
           }
@@ -705,6 +709,24 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
         await contents.debugger.sendCommand('Target.detachFromTarget', { sessionId: mouseSession }).catch(() => {})
       }
     }
+  }
+
+  async reload(context: HtmlPreviewAutomationContext, frameToken: string, signal: AbortSignal) {
+    const { frame, contents } = frameFor(context, frameToken)
+    const { url, frameTreeNodeId } = frame
+    signal.throwIfAborted()
+    // Keep the document origin, iframe and its isolated session. Recreating
+    // the window would silently start the exercise with empty storage.
+    if (!frame.reload()) throw new Error('当前预览无法重新加载。')
+    // did-stop-loading covers the whole WebContents. Wait for this frame's
+    // own document load, which can retain its current renderer identity.
+    for await (const [, main, processId, routingId] of on(contents, 'did-frame-finish-load', { signal })) {
+      if (main) continue
+      const next = frameFor(context).frame
+      if (next.frameTreeNodeId !== frameTreeNodeId || !sameHtmlPreviewDocumentUrl(next.url, url)) break
+      if (next.processId === processId && next.routingId === routingId) return next.frameToken
+    }
+    throw new Error('无法确认原预览页已重新加载，请重新观察')
   }
 
   async navigate(context: PageActionAutomationContext, frameToken: string, index: number): Promise<void> {

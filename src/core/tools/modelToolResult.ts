@@ -7,7 +7,7 @@ import { agentFileMutationNames } from './AgentFileTools'
 import { publicOperationReceipt as projectReceipt, publicWriteToolResult, type ContentApplyDiagnostic, type PublicContentApplyReceipt } from './publicWriteReceipt'
 import { boundedModelValue, boundedToolResult, MODEL_DELIVERY_BYTES, modelJsonBytes, modelJsonFits } from './modelDeliveryBudget'
 import { officeModelResult } from './officeModelResult'
-import { viewCheckTargets, viewStepChanges, type ViewCheckReceipt } from './ViewActionTools'
+import { viewCheckControls, viewCheckTargets, viewStepChanges, type ViewCheckReceipt } from './ViewActionTools'
 
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
@@ -152,6 +152,7 @@ export function viewCheckModelResult(result: ToolResult, includeIssues = false):
 
 export interface ObservationProjection {
   detail?: unknown
+  reload?: boolean
   read?: { tool: string; input: Record<string, unknown> }
   previous?: ToolResult
 }
@@ -216,7 +217,7 @@ export function pairedPreviewResult(previous: ToolResult, latest: ToolResult): T
 }
 
 /** Send the current frame once. The caller owns the unmodified receipt and its image bytes. */
-export function projectObservationResult(name: string, result: ToolResult, { detail, previous, read }: ObservationProjection): ToolResult | undefined {
+export function projectObservationResult(name: string, result: ToolResult, { detail, previous, read, reload }: ObservationProjection): ToolResult | undefined {
   if (!read || !/^(?:html|view)\.(?:observe|check|click|input|navigate)$/.test(name)
     || detail === 'high' || detail === 'low' || detail === 'full' || detail === 'review'
     || result.kind !== 'read' || !record(result.data) || 'modelDelivery' in result) return
@@ -226,6 +227,8 @@ export function projectObservationResult(name: string, result: ToolResult, { det
   if (projected.kind !== 'read' || !record(projected.data)) return
   const { images: _transport, ...page } = projected
   const { fullObservation: _full, ...data } = projected.data
+  if (name === 'view.check' && record(raw.fullObservation) && Array.isArray(raw.fullObservation.scrollTargets))
+    data.scrollTargets = raw.fullObservation.scrollTargets
   if (record(data.check) && Array.isArray(data.check.steps) && data.check.steps.length > 1) {
     const { steps, ...check } = data.check
     // Preserve the original zero-based indexes even when an intermediate
@@ -250,13 +253,15 @@ export function projectObservationResult(name: string, result: ToolResult, { det
     notice: (history ? 'file.read 传 source=history 和 sourceId。' : '按 read 取原回执。') + inspectionRead + nodeRead + (data.originalImage && !sourceId ? '裁剪前原图用 ' + field + '["data","originalImage"]。'
       : data.image ? sourceId ? 'imageIndexes 取原图。' : '原图用 ' + field + '["images",0]。'
       : data.detail === 'state' ? '本次未截图。' : '') }
-  const action = !!data.actionReceipt || !!data.check
+  // A reload can keep the same preview identity. The unchanged text is
+  // precisely what the caller needs to see to confirm restored work.
+  const action = !reload && (!!data.actionReceipt || !!data.check)
   const budget = action ? observationBytes.action : observationBytes.initial
   if (modelJsonFits({ ...page, data: { ...data, fullObservationSource } }, budget)) {
     const html = name === 'view.observe' && (data.source === 'isolated-html-preview' || data.source === 'live-html-preview')
     return { ...page, data: { ...(html ? htmlPreviewFacts(data) : data), fullObservationSource } }
   }
-  const prior = previous?.kind === 'read' && record(previous.data) ? previous.data : undefined
+  const prior = !reload && previous?.kind === 'read' && record(previous.data) ? previous.data : undefined
   return compactObservation(page, data, prior, raw.fullObservation, fullObservationSource, budget)
 }
 
@@ -433,11 +438,26 @@ function compactObservation(page: ObservationRead, data: ObservationData, previo
         else put(fields, 'quickFacts', data.quickFacts)
       }
       if (last?.expectation?.reason !== 'already-matched') putChanges()
+      if (last?.code === 'view-check-target-missing') sample('scrollTargets', data.scrollTargets)
       // A target menu cannot explain an absent or pre-existing text result
       // after a confirmed hit. Keep the menu for unresolved controls.
       if (!record(hit) || hit.application !== 'applied' || last?.code
         || !['already-matched', 'text-not-observed'].includes(last?.expectation?.reason))
         sample('availableTargets', data.availableTargets, last?.code === 'view-check-target-missing' ? Infinity : 3)
+      // A dialog title and toolbar can precede the actual feedback. Use
+      // spare room for the rest of this step without displacing diagnostics.
+      if (step?.changes && last?.changes && modelJsonFits(last.changes, room + modelJsonBytes(step.changes))) {
+        room -= modelJsonBytes(last.changes) - modelJsonBytes(step.changes)
+        step.changes = last.changes
+      }
+      // A state-only step has no screenshot. Retain names from the new
+      // viewport so the next input needn't rediscover the same frame.
+      if (record(hit) && hit.application === 'applied' && last && !last.code && !last.expectation) {
+        sample('scrollTargets', data.scrollTargets)
+        const visible = record(snapshot) && Array.isArray(snapshot.elements) ? snapshot.elements : elements
+        if (data.detail === 'state' && !data.availableTargets && Array.isArray(visible))
+          sample('availableTargets', viewCheckControls(visible))
+      }
       return envelope
     }
     const preview = capacity >= 1024 && boundedModelValue(rest, { maxBytes: capacity, prioritizeScalars: true }).value

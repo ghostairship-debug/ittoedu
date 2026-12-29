@@ -1,0 +1,153 @@
+// @vitest-environment node
+import { join, resolve } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { expect, it } from 'vitest'
+import type { HostToolServices } from '../../src/core/tools/HostToolServices'
+import { creationWorkspace } from '../fixtures/ordinaryCreation'
+
+const source = '<!doctype html><meta charset="utf-8"><button>预测</button><!--AUTHOR_ONLY-->'
+const create = { name: 'produce', input: { action: 'create', to: 'lesson.html', lesson: true } }
+const tryIt = { name: 'run', input: { detail: 'state', input: [
+  { target: '预测' }, { target: '揭晓', expect: '叶片朝光弯曲' },
+] } }
+
+function classroom() {
+  const actions: string[] = []
+  const preview: HostToolServices['htmlActions'] = {
+    execute: async (_, { documentId, epoch, revision }, action) => {
+      const applied = action.name === 'html.click'
+      if (applied) actions.push((action.input as { handle: string }).handle)
+      const label = action.name === 'html.reload' ? '重读到已交的观察单' : ['预测', '揭晓', '叶片朝光弯曲'][actions.length]
+      return { source: 'isolated-html-preview', identity: { documentId, epoch, revision, loadId: 'lesson' },
+        viewport: { width: 1280, height: 800 }, readyState: 'complete', errors: [], structure: [label!],
+        elements: [{ handle: 'step-' + actions.length, tag: 'button', role: 'button', label, text: label,
+          interactive: true, editable: false, visible: true }],
+        ...(applied && { actionReceipt: { dispatch: 'dispatched', application: 'applied', observation: 'complete', goal: 'unverified' } }) }
+    },
+    readResource: async () => { throw Error('state only') },
+  }
+  return { actions, preview }
+}
+
+it('keeps the saved lesson in the short handoff through actual student input', async () => {
+  const { actions, preview } = classroom()
+  const query = { name: 'run', input: { query: '预测' } }
+  const mixed = { name: 'run', input: { ...tryIt.input, query: '预测' } }
+  const { send, requests, workspaceRoot } = await creationWorkspace(i => [create, source, mixed, query, tryIt][i - 1] ?? '已看到变化。',
+    undefined, true, preview, true)
+  const run = await send('制作向光性互动课件，请试一下学生的预测和揭晓。')
+  const handoff = requests[2]!
+  expect(handoff.tools?.map(t => t.name)).toContain('run')
+  expect(handoff.messages.map(m => m.content).join('\n')).toMatch(/课件当前视口控件.*"label":"预测"/)
+  expect(JSON.stringify(handoff.tools?.find(t => t.name === 'run'))).not.toMatch(/argv|question|"page"/)
+  expect(requests[3]?.tools).toEqual(handoff.tools)
+  expect(JSON.stringify(requests[3]?.messages)).toContain('本组输入未发出')
+  expect(requests[4]?.tools).toEqual(handoff.tools)
+  expect(run.tools.find(t => t.call.name === 'view.observe' && t.origin !== 'host')?.call.input)
+    .toMatchObject({ path: join(workspaceRoot, 'lesson.html'), query: '预测', detail: 'state' })
+  expect(actions, JSON.stringify(run.tools.map(t => [t.call.name, t.result?.kind === 'error' && t.result]))).toEqual(['step-0', 'step-1'])
+  const response = JSON.stringify(requests[5]?.messages)
+  expect(response).toContain('工作流回执')
+  expect(response).toContain('叶片朝光弯曲')
+  expect(response).toContain('matched')
+  expect(response).not.toContain('AUTHOR_ONLY')
+  expect(run.status).toBe('completed')
+})
+
+it('allows a trial before repair and keeps the old observation distinct in the saved handoff', async () => {
+  const { actions, preview } = classroom()
+  const first = { name: 'run', input: { page: 'lesson.html', detail: 'state', input: [{ target: '预测' }] } }
+  const job = { name: 'produce', input: { action: 'repair', to: 'lesson.html', lesson: true } }
+  const patch = JSON.stringify([{ old: 'AUTHOR_ONLY', text: '改好' }])
+  const next = { name: 'run', input: { detail: 'state', input: [{ target: '揭晓' }] } }
+  const reload = { name: 'run', input: { page: 'lesson.html', reload: true, detail: 'state' } }
+  const load = { name: 'tools.load', input: { names: ['run'] } }
+  const { send, requests, workspaceRoot } = await creationWorkspace(i => [load, first, next, reload, job, patch][i - 1] ?? '已改。',
+    undefined, true, preview, true)
+  await writeFile(join(workspaceRoot, 'lesson.html'), source)
+  const run = await send('先在 lesson.html 点预测，再修正说明。')
+  expect(JSON.stringify(requests[1]?.tools?.find(t => t.name === 'run'))).toContain('page')
+  const checks = run.tools.filter(t => t.call.name === 'view.check')
+  expect(checks[0]?.call.input).toMatchObject({ viewport: { width: 1280, height: 800 } })
+  expect(checks[1]?.call.input).not.toHaveProperty('viewport')
+  expect(actions).toEqual(['step-0', 'step-1'])
+  expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
+  const handoff = requests.at(-1)!.messages.map(m => m.content).join('\n')
+  expect(handoff).toMatch(/历史观察.*"visible":"叶片朝光弯曲"/)
+  expect(handoff).not.toContain('AUTHOR_ONLY')
+  expect(await readFile(join(workspaceRoot, 'lesson.html'), 'utf8')).toBe(source.replace('AUTHOR_ONLY', '改好'))
+})
+
+it('does not rehearse a lesson or request a second review without an action', async () => {
+  const { actions, preview } = classroom()
+  const { send, requests } = await creationWorkspace(i => [create, source][i - 1] ?? '已保存。', undefined, true, preview, true)
+  const run = await send('制作向光性互动课件。')
+  expect(run.status).toBe('completed')
+  expect(requests).toHaveLength(3)
+  expect(requests[1]?.tools ?? []).toEqual([])
+  expect(actions).toEqual([])
+})
+
+it('reloads only the rehearsed lesson on request and passes back the newly observed state', async () => {
+  const { actions, preview } = classroom()
+  const request = { name: 'run', input: { reload: true, detail: 'state' } }
+  const { send, requests, workspaceRoot } = await creationWorkspace(i => [create, source, tryIt, request][i - 1]
+    ?? '读回了观察单。', undefined, true, preview, true)
+  const run = await send('做一份互动课件，试完刷新预览，看是否读回观察单。')
+  expect(run.tools.filter(t => t.call.name === 'view.check').map(t => t.call.input))
+    .toMatchObject([{ steps: [{ action: 'click' }, { action: 'click' }] },
+      { path: join(workspaceRoot, 'lesson.html'), reload: true, detail: 'state' }])
+  expect(actions).toEqual(['step-0', 'step-1'])
+  expect(JSON.stringify(requests[4]?.messages)).toContain('重读到已交的观察单')
+  expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
+})
+
+it.each(['new', 'existing', 'source'] as const)('updates a live script and rehearses the requested lesson (%s)', async mode => {
+  const { preview, actions } = classroom()
+  const existing = mode === 'existing'
+  const offline = mode !== 'source'
+  const job = { name: 'produce', input: {
+    action: 'edit', project: true, lesson: true, to: '源工程/index.html', ...offline && { offline: 'index.html' },
+  } }
+  const patch = '<<<patch 源工程/pages.js>>>\n[{"old":"先揭晓","text":"先预测"}]'
+  const turns = [job, patch, ...existing ? [{ name: 'exportCopy', input: {} }] : [], tryIt]
+  const { host, requests, send, workspaceRoot } = await creationWorkspace(i => turns[i - 1] ?? '已交付。',
+    undefined, true, preview, true)
+  const dir = join(workspaceRoot, '源工程')
+  await mkdir(dir)
+  await writeFile(join(dir, 'index.html'), '<!doctype html><button>预测</button><script src="./pages.js"></script>')
+  const file = join(dir, 'pages.js')
+  const original = join(workspaceRoot, 'index.html')
+  if (existing) await writeFile(original, '<p>老师另改的读者版</p>')
+  const script = 'document.title = "实验课 · 先揭晓"'
+  await writeFile(file, script)
+  await writeFile(join(dir, 'notes.txt'), '无需读取此文件')
+  const { documentId, epoch, revision } = await host.open(file)
+  const current = script.replace('实验课', '八（2）班')
+  await host.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: current } } })
+  const run = await send('改为先预测，保留刚改的班级，更新源工程' + (offline ? '并导出独立页，冲突可另存' : '') + '。试一下预测和揭晓。', [], [
+    { documentId, epoch, revision: revision + 1, writable: [{ kind: 'document' }] },
+  ])
+  expect(requests[0].tools?.map(t => t.name)).toContain('produce')
+  const author = requests[1].messages.map(m => m.content).join('\n')
+  expect(author).toContain('notes.txt')
+  expect(author).not.toContain('无需读取此文件')
+  expect(author).toContain(current)
+  // A successful copy and rehearsal do not resolve the original destination.
+  expect(run.status, JSON.stringify([run.failure, run.remainingGoal])).toBe(existing ? 'partial' : 'completed')
+  if (existing) expect(run.remainingGoal).toEqual(['局改后尚未确认完成导出 index.html。'])
+  expect(run.tools.filter(t => t.call.name === 'document.export')).toHaveLength(existing ? 2 : offline ? 1 : 0)
+  expect(run.tools.find(t => t.origin === 'host' && t.call.name === 'view.observe')?.call.input)
+    .toMatchObject({ detail: 'state', viewport: { width: 1280, height: 800 } })
+  expect(await readFile(file, 'utf8')).toBe(current.replace('先揭晓', '先预测'))
+  expect(host.registry.findOpenFile(file)?.readIdentity().dirty).toBe(false)
+  const reader = existing ? join(workspaceRoot, '交付副本', 'index.html') : offline ? original : join(dir, 'index.html')
+  if (existing) expect(await readFile(original, 'utf8')).toContain('老师另改的读者版')
+  if (offline) expect(await readFile(reader, 'utf8')).toContain('八（2）班 · 先预测')
+  expect(requests[turns.length - 1].tools?.map(t => t.name)).toContain('run')
+  const trial = run.tools.find(t => t.call.name === 'view.check')?.call.input as { path: string }
+  expect(resolve(workspaceRoot, trial.path)).toBe(reader)
+  expect(actions).toEqual(['step-0', 'step-1'])
+})

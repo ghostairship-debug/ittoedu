@@ -252,7 +252,7 @@ export class AgentFileText {
       if (!samePath(root.resolvedPath, directory)) throw new Error('目标文件夹已改变，请重新确认')
       context.assertActive?.()
       const receipt = await this.host.files.createFile({ operationId, workspaceId: root.workspaceId, exclusive: true,
-        ...((copy || context.htmlCopyFrom) && { htmlResources: context.draftResources }),
+        htmlResources: context.draftResources,
         targetDirectoryId: root.rootEntryId, name: path.basename(filename), format: 'file', bytes: Buffer.from(content, 'utf8') }, context.assertActive)
         .catch(error => {
           // Known refusals retain their normal receipt. A lost acknowledgement cannot authorize a second create.

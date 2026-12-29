@@ -98,7 +98,9 @@ it('separates an offscreen named input from visible evidence and still rejects a
   let scrolls = 0
   field.scrollIntoView = () => { scrolls++; field.setAttribute('data-rect', '10,90,90,40') }
   document.elementFromPoint = () => document.getElementById('cover')
-  expect(evaluate().elements.some(e => e.role === 'spinbutton')).toBe(false)
+  const frame = evaluate({ type: 'observe', scrollTargets: true })
+  expect(frame.elements.some(e => e.role === 'spinbutton')).toBe(false)
+  expect(frame.scrollTargets).toEqual([{ label: '数量', role: 'spinbutton' }])
   const targets = evaluate<HtmlScrollCandidate[]>({ type: 'locate', label: '数量', action: 'input' })
   expect(targets).toMatchObject([{ tag: 'input', role: 'spinbutton', label: '数量', editable: true }])
   expect(scrolls).toBe(0)

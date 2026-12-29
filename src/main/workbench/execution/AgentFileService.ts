@@ -1055,7 +1055,7 @@ export class AgentFileService implements AgentFilePort {
           // Independent pages keep their own local files. Fill only missing
           // references shared with the page submitted at the start of this turn.
           const shared = sourceResourceFiles(resources)
-          const closure = await captureHtmlClosure({ html: input.content, portableData: true, extractResources: analyzeHtmlResources,
+          const closure = await captureHtmlClosure({ html: context.htmlCopy?.source ?? input.content, portableData: true, extractResources: analyzeHtmlResources,
             readRelative: async relative => {
               if (!shared.has(relative)) return
               if (!scope.prepareParent) {

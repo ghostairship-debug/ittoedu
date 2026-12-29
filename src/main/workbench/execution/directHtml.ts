@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs'
 import { dirname, posix, win32 } from 'node:path'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
-import { resourcePath } from '../documentSourceResources'
+import { resourcePath, sourceResourceFiles } from '../documentSourceResources'
 import { availableProgramNames } from '../delivery/programNames'
 import { z } from 'zod'
 import { decodeHtmlEntities, scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
@@ -75,7 +75,7 @@ function assetName(name: string, imageType?: string) {
 type NamedReferences = Map<string, InputAttachmentReference | null>
 
 async function selectedAssets(attachments: InputContext['attachments'], materials?: AttachmentService, allowMissing = false,
-  names?: NamedReferences) {
+  names?: NamedReferences, original?: DocumentResources) {
   if (!materials) return []
   const ids = [...new Set(attachments.map(item => item.attachmentId))]
   const snapshots = new Map(await Promise.all(ids.map(async id => {
@@ -105,10 +105,14 @@ async function selectedAssets(attachments: InputContext['attachments'], material
     return [{ reference, name, filename: assetName(name, rep.kind === 'image' ? rep.mediaType : undefined) }]
   })
   // Reserve original names first, including actual files such as photo-2.png.
-  const owners = new Map<string, typeof assets[number]>()
+  const owners = new Map<string, typeof assets[number] | null>()
   for (const asset of assets) {
     const key = asset.filename.toLowerCase(), prior = owners.get(key)
     if (!prior || (prior.name !== prior.filename && asset.name === asset.filename)) owners.set(key, asset)
+  }
+  // The open page may refer to an earlier photo of the same name.
+  if (original) for (const file of sourceResourceFiles(original).keys()) {
+    if (/^assets\/[^/]+$/i.test(file)) owners.set(win32.basename(file).toLowerCase(), null)
   }
   return assets.map(asset => {
     let filename = asset.filename
@@ -125,6 +129,21 @@ async function selectedAssets(attachments: InputContext['attachments'], material
 export async function directHtmlFiles(attachments: InputContext['attachments'], materials?: AttachmentService) {
   return (await selectedAssets(attachments, materials)).map(({ name, path, reference }) =>
     ({ name, path, ...(isDirectHtmlPageReference(reference) && { page: true }) }))
+}
+
+export function inlineReferenceImage(item: InputAttachmentReference) {
+  return item.representationId === 'original-image' && item.role === 'reference' && item.delivery === 'inline' && !item.region
+}
+
+/** Share the normal attachment names with the author and packer.
+ * The original stays in the attachment store until the HTML references it. */
+export async function attachedPageImages(input: Pick<ExecutionStart, 'inputContext'>, materials?: AttachmentService,
+  original?: DocumentResources) {
+  const images = input.inputContext?.attachments.filter(inlineReferenceImage)
+  if (!materials || !images?.length) return []
+  return (await selectedAssets(images, materials, true, undefined, original)).map(({ name, path, reference }) => ({
+    name, path, read: async () => (await materials.readRepresentation(reference.attachmentId, reference.representationId)).bytes,
+  }))
 }
 
 export function directHtmlFileGuide(files: Awaited<ReturnType<typeof directHtmlFiles>>, project = false) {

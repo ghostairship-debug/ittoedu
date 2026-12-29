@@ -779,12 +779,24 @@ export function isProductionWrite(record: Partial<Pick<ExecutionRunRecord, 'requ
 }
 
 // Count only a rejected delivery, never a superseded or unknown operation.
-function rejectedProductionPath(record: ExecutionRunRecord, tool: ExecutionToolRecord) {
-  if (tool.notInvokedReason || tool.result?.kind !== 'error' || unknownToolOutcome(tool)) return
+function rejectedProduction(record: ExecutionRunRecord, tool: ExecutionToolRecord) {
   const { name, input } = tool.call
-  if (!jobArtifactRecord(input)) return
-  if (!tool.origin && name === 'produce' && tool.result.code === 'production-incomplete' && typeof input.to === 'string') return input.to
-  if (typeof input.path === 'string' && isProductionWrite(record, tool)) return input.path
+  const { result } = tool
+  if (tool.notInvokedReason || !jobArtifactRecord(input)) return
+  if (result?.kind === 'error') {
+    if (unknownToolOutcome(tool)) return
+    if (!tool.origin && name === 'produce' && result.code === 'production-incomplete' && typeof input.to === 'string')
+      return { file: input.to, reason: result.message }
+    if (typeof input.path === 'string' && isProductionWrite(record, tool))
+      return { file: input.path, reason: result.message }
+  }
+  // An entry and its photos are created together. A conflicting photo can
+  // reject the entire create through a settled workspace operation receipt.
+  if (name === 'file.write' && input.mode === 'create' && typeof input.path === 'string'
+    && result?.kind === 'read' && jobArtifactRecord(result.data) && result.data.saved === false) {
+    const outcome = serviceToolOutcome(name, result)
+    if (outcome?.status === 'failed' && isProductionWrite(record, tool)) return { file: input.path, reason: outcome.message }
+  }
 }
 
 // A previous successful sibling (e.g. a stylesheet) says nothing about a
@@ -793,11 +805,11 @@ function pendingSourceWrites(record: ExecutionRunRecord): ExecutionCompletionIss
   const pending = new Map<string, ExecutionCompletionIssue>()
   const mixed = new Set(record.tools.filter(tool => tool.revisionDelivery?.members).map(tool => tool.requestId))
   for (const tool of record.tools) {
-    const rejected = rejectedProductionPath(record, tool)
-    if (rejected && tool.result?.kind === 'error') {
-      pending.set(deliveryPath(record, rejected), { name: tool.call.name, status: 'unsaved',
+    const rejected = rejectedProduction(record, tool)
+    if (rejected) {
+      pending.set(deliveryPath(record, rejected.file), { name: tool.call.name, status: 'unsaved',
         code: 'source-write-pending', callId: tool.callId, requestId: tool.requestId,
-        message: rejected + ' 本次交付未完成。' + tool.result.message })
+        message: rejected.file + ' 本次交付未完成。' + rejected.reason })
     } else if (tool.result?.kind === 'error' && tool.result.code === 'pinned-source-changed') {
       const file = (tool.call.input as { path?: string }).path
       if (file) pending.set(deliveryPath(record, file), { name: 'file.write', status: 'unsaved',

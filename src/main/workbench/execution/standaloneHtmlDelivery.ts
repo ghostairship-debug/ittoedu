@@ -5,16 +5,18 @@ import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { normalizeWorkspacePath, sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { ModelToolCall } from '../../../shared/workbench/tools'
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
+import type { DocumentResources } from '../../../shared/workbench/document'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import { childRequirementsBrief } from '../delegation/nativeTaskRequirements'
 import { withGlxReaderWindow } from '../delivery/GlxReaderCheck'
-import { resourcePath } from '../documentSourceResources'
+import { resourcePath, sourceResourceFiles } from '../documentSourceResources'
 import { inspectPosterPage, type PageRenderIssue, type PageRenderReport } from '../glx/posterAssembly'
 import { preparePortableHtml } from '../htmlImport/preparePortableHtml'
 import { packageHtmlModules, type RawTextReader } from '../htmlImport/packagedModules'
 import { captureHtmlClosure, isHtmlDirectoryImage } from '../htmlImport/readHtmlClosure'
 import { imageResultReference, inlinePageImages } from '../images/imageResultSources'
-import { pageImageReader } from './directHtml'
+import { attachedPageImages, pageImageReader } from './directHtml'
+import type { AttachmentService } from '../attachments/AttachmentService'
 import type { EffectivePageDraft } from './effectivePageDraft'
 
 /** Workflow workers also run as host-delegated children. A user's own
@@ -29,15 +31,32 @@ function hasFrozenImageMaterial(record: ExecutionRunRecord) {
   } catch { return false }
 }
 
-async function standaloneHtmlSource(root: string, file: string, html: string) {
+type PageImages = { materials?: AttachmentService; assigned?: boolean; original?: DocumentResources }
+async function standaloneHtmlSource(root: string, file: string, html: string,
+  attachments: Awaited<ReturnType<typeof attachedPageImages>> = [], images?: PageImages) {
+  let original: Map<string, Uint8Array> | undefined
   // captureHtmlClosure uses extractHtmlResources for discovery and rewriting.
   const closure = await captureHtmlClosure({ html, portableData: true, readRelative: async reference => {
     if (!isHtmlDirectoryImage(reference)) return
     const target = path.resolve(path.dirname(file), reference)
     if (!isInsideRoot(root, file) || !isInsideRoot(root, target) || path.isAbsolute(reference))
       throw new Error('图片路径越出授权工作空间')
+    // An assigned name identifies the picture supplied to the author.
+    // For ordinary writes keep existing workspace references authoritative.
+    const selected = attachments.find(image => image.path === reference)
+    if (images?.assigned && selected) return selected.read()
     const relative = path.relative(root, target).split(path.sep).join('/')
-    return readFile(await resourcePath(root, relative, { rejectSymlinks: true }))
+    const filename = await resourcePath(root, relative, { rejectSymlinks: true })
+    try { return await readFile(filename) }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      if (selected) return selected.read()
+      if (images?.original) {
+        original ??= sourceResourceFiles(images.original)
+        if (original.has(reference)) return original.get(reference)
+      }
+      throw error
+    }
   } })
   const unreadable = closure.diagnostics.filter(item => item.code === 'resource-read')
   if (unreadable.length) throw new Error('未写入单文件 HTML。' + unreadable.map(item => item.message).join('、'))
@@ -49,7 +68,8 @@ async function standaloneHtmlSource(root: string, file: string, html: string) {
 /** Preflight supplies an absolute destination. The original call remains the
  * operation identity, including for an open document or a multi-edit patch. */
 export async function prepareHtmlDelivery(record: ExecutionRunRecord, inlinedHtmlFiles: Set<string>,
-  file: string | undefined, call: ModelToolCall, copy?: string, unresolvedRefs?: string[], readText?: RawTextReader) {
+  file: string | undefined, call: ModelToolCall, copy?: string, unresolvedRefs?: string[], readText?: RawTextReader,
+  images?: PageImages) {
   if (!file || !/\.html?$/i.test(file) || call.name !== 'file.write' && call.name !== 'file.patch') return
   const input = call.input as { mode?: string; content?: string; inlineImages?: boolean }
   const create = input.mode === 'create'
@@ -58,7 +78,8 @@ export async function prepareHtmlDelivery(record: ExecutionRunRecord, inlinedHtm
   const root = record.input.workspaceRoot
   let inlined = false
   const inlineHtmlImages = inline && root && !unresolvedRefs?.length ? async (filename: string, html: string) => {
-    const packed = await standaloneHtmlSource(root, filename, html)
+    const packed = await standaloneHtmlSource(root, filename, html,
+      create ? await attachedPageImages(record.input, images?.materials, images?.original) : [], images)
     inlined ||= packed !== html
     return packed
   } : undefined

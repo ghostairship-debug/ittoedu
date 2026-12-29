@@ -7,7 +7,7 @@ import { mapAcknowledgedRange, type SourceSplice } from './ToolReadCoverage'
 import { HostToolCoordinator, hostTaskTargetContexts, hostImageSchemas, type imageInput, isHostToolName, type HostToolServices, type WorkflowArtifactAssembler } from './HostToolServices'
 import { nativeTaskDelivery, nativeAgentMessage } from './NativeTaskDelivery'
 import { hostArtifactSaveSchema, resolveJobArtifactSource } from './HostArtifactTools'
-import { executeViewCheck, viewCheckInputSchema, type ViewActionToolName } from './ViewActionTools'
+import { executeViewCheck, lessonReloadInput, viewCheckInputSchema, type ViewActionToolName } from './ViewActionTools'
 import { htmlObservationAction } from './ViewObserveTools'
 import { connectedOrdinaryTools, isOrdinaryTool, ordinaryToolEffect } from './ordinaryTools'
 import { targetPatch, targetWrite, targetRead, targetGrep, type OrdinaryExternalCall } from './ordinaryInput'
@@ -2685,6 +2685,17 @@ export class DocumentToolGateway implements ToolGateway {
     if (call.name === 'file.patch' || call.name === 'file.write')
       return this.editOrdinaryTarget(runId, operationId, requestDigest, call, expectedDocument)
     if (call.name === 'view.check') {
+      if (args && typeof args === 'object' && 'reload' in args) {
+        const { path, detail } = lessonReloadInput.parse(args)
+        return this.hostTools.runViewCheck(runId, operationId, async () => {
+          const id = run.currentHtmlDocumentId
+          if (!id || !await this.currentHtmlObservationPath(runId, path))
+            throw new ToolError('observation-required', '请先查看这份课件的当前预览。')
+          const snapshot = await this.registry.get(id).drain()
+          this.authorizeDocument(run, snapshot)
+          return this.hostTools.executeHtmlAction(runId, snapshot, { name: 'html.reload', input: { detail }, operationId })
+        })
+      }
       const input = viewCheckInputSchema.parse(args)
       return this.hostTools.runViewCheck(runId, operationId, () => executeViewCheck(input,
         target => this.invoke(runId, `${operationId}:observe`, requestDigest, { name: 'view.observe', input: target })

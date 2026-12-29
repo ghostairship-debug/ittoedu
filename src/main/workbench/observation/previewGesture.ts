@@ -12,7 +12,7 @@ export type GestureEvidence = {
 
 function keyEvent(code: string) {
   const keys: Record<string, number> = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40,
-    Enter: 13, Escape: 27, Space: 32 }
+    Home: 36, End: 35, Enter: 13, Escape: 27, Space: 32 }
   const key = code === 'Space' ? ' ' : code.startsWith('Key') || code.startsWith('Digit') ? code.slice(-1).toLowerCase() : code
   return { key, code, windowsVirtualKeyCode: keys[code] ?? key.toUpperCase().charCodeAt(0) }
 }

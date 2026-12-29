@@ -5,7 +5,8 @@ import { explorationTool } from './authorExploration'
 import { authorRead } from './authorRead'
 import { authorWrite } from './authorWrite'
 import { authorRun } from './authorRun'
-import { pageEditLayout, productionGuide, productionTool } from './productionWorkflow'
+import { openPageSource, pageEditLayout, productionGuide, productionTool } from './productionWorkflow'
+import { inlineReferenceImage } from './directHtml'
 import { DELIVERY_GUIDANCE } from './ordinaryContext'
 import { planStartTool } from '../../../core/tools/WorkflowTools'
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
@@ -168,8 +169,13 @@ export async function prepareOrdinaryEntry(context: Entry) {
     else automatic[1] = guide
   }
   if (context.coldDelivery && !textOnly) automatic.push({ role: 'user', content: context.coldDelivery })
+  // The author can receive the compiler's original image and label together.
+  // A whole picture carries no page selection, path or edit authority.
+  const otherAttachments = attachments.filter(a => !inlineReferenceImage(a))
+  const pictures = otherAttachments.length !== attachments.length
   const writing = context.canPlan && !board && !entry && !pageAtSend
-    && attachments.every(a => a.representationId === 'original-text' && a.role !== 'target' && !a.region)
+    && (pictures ? inlineSourceAttachments(otherAttachments) && services.creationCoordination !== false && !input.materials
+      : attachments.every(a => a.representationId === 'original-text' && a.role !== 'target' && !a.region))
     && !context.localEdits && !context.editingProgram && !input.skills?.length
     && !input.documents.some(doc => doc.selection?.length || doc.htmlReferences?.length || doc.glxSelection || doc.glxReferences?.length)
   const compactAuthor = writing && !context.continuation && !context.revisionTarget?.html && !context.tableSource
@@ -187,7 +193,7 @@ export async function prepareOrdinaryEntry(context: Entry) {
   const pinned = writing ? pinnedSourceFiles(input, documentPaths) : []
   // A pinned selection is not a whole source for the multi-file author.
   // Keep the bound editing tools and explicit workflow discovery available.
-  const creation = writing && services.creationCoordination !== false
+  const creation = writing && !pictures && services.creationCoordination !== false
     && !input.fileContext?.references.some(ref => ref.pinned && (ref.focus || ref.scope !== 'file'))
     ? { pinned: [...pinned, ...attachments.map(ref => ref.attachmentId)] } : undefined
   // Project the first turn from the same catalog used after discovery.
@@ -209,7 +215,8 @@ export async function prepareOrdinaryEntry(context: Entry) {
   // Use the already granted offline exporter throughout material-based
   // creation. Inserting it after a long series of writes changes the tool
   // prefix. An actual export still needs a bound, current HTML document.
-  const available = (compactAuthor || page || supplied) && !has('document.export')
+  const companion = context.canPlan && context.revisionTarget && openPageSource(run.record)
+  const available = (compactAuthor || page || supplied || companion) && !has('document.export')
     ? workspaceFileMenu(context.workspaceTools, { writable: true, project: false, format: 'html' }, base)
     : base
   // Keep the optional patch fields stable across a long series of writes,
@@ -269,26 +276,29 @@ export async function prepareOrdinaryEntry(context: Entry) {
     && regions.every(a => a.region?.documentId === target.documentId && a.role === 'reference' && a.delivery === 'inline')
   const production = context.canPlan && !context.continuation && !board && !entry && !context.tableSource
     && !context.editingProgram && !pageAssetReceipts?.length && !input.skills?.length && !input.fileContext?.officeCard
-    && inlineSourceAttachments(illustrated ? attachments.filter(a => !a.region) : attachments) && !input.materials && !context.scoped.length
+    && inlineSourceAttachments(illustrated ? otherAttachments.filter(a => !a.region) : otherAttachments) && !input.materials && !context.scoped.length
     && !input.documents.some(d => d.glxSelection || d.glxReferences?.length
       || (d.selection?.length || d.htmlReferences?.length) && (d.documentId !== target?.documentId || !d.writable.some(w => w.kind === 'document')))
-    && (compactAuthor || context.singlePage || newWorkspace)
+    && (compactAuthor || context.singlePage || newWorkspace || companion)
     && services.creationCoordination !== false && services.files?.readCurrentMaterial && has('file.read') && has('file.write')
   const guidance = automatic[0]
   if (production) {
     const write = authorWrite(tools)
     const run = authorRun(tools)
+    const existing = check && (context.singlePage || companion || unbound && !context.blank)
     if (run) tools.push(run)
     const extensions = namedExtensions(tools)
     if (run) extensions.description += '实操用 run。'
     if (canExplore) extensions.description += '仅需自主试探的具体问题用 agent.explore。'
-    const produce = illustrated ? { ...productionTool, description: productionTool.description + '选区图随原话直达作者。' } : productionTool
+    const imageNote = illustrated ? '选区图随原话直达作者。' : pictures ? '参考图随原话直达作者。' : ''
+    const produce = imageNote ? { ...productionTool, description: productionTool.description + imageNote } : productionTool
     entryMenu = [produce, authorRead(tools), write && { ...write, description:
-      (target?.html ? '修改当前网页省略 to。' + pageEditLayout : '') + '局改 body 给 [{old,text}]，可多处。新文件给相对路径 to 和原文 body。交齐给 finish:true，另有说明随稿给 note，需继续操作则不结束。' },
+      (target?.html ? '修改当前网页省略 to。' + pageEditLayout : '') + '局改 body 给 [{old,text}]，可多处。新文件给相对路径 to 和原文 body。末件可随正文给 finish:true 和 note。还要实操则不结束，试完直接答复。' },
       ...method ? [method] : [], extensions]
       .filter((t): t is ModelToolDefinition => !!t)
     if (guidance?.role === 'system' && typeof guidance.content === 'string')
       guidance.content = guidance.content.replace(DELIVERY_GUIDANCE, '') + '\n' + productionGuide
+        + (existing ? '用户要求改前实测时，先用 tools.load 加载 run 试原稿，再修改。不要写回旧稿补测。' : '')
   } else if (compactAuthor && guidance?.role === 'system' && typeof guidance.content === 'string')
     guidance.content += '\n讨论直接答。资料齐就用 write 交原件，可分批。按委托需要才读旧稿。保存、装配、试运行和所选离线交付由宿主办理。'
   else if (page && supplied && guidance?.role === 'system' && typeof guidance.content === 'string')

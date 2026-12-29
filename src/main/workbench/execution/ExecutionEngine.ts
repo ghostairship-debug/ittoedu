@@ -79,7 +79,7 @@ import { isGlxV2Model, readGlxModel } from '../../../core/drivers/GlxV2Driver'
 import { taskNoteInputSchema, initialWorkingNote, continuedWorkingNote, prepareTaskNote } from '../../../core/tools/TaskNoteTools'
 import { artifactDeliverySource, delegationArtifactSource, hostArtifactSaveSchema, resolveArtifactSource, resolveJobArtifactSource } from '../../../core/tools/HostArtifactTools'
 import { documentDigest } from '../../../core/documents/documentDigest'
-import { isHtmlActionTool, type ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
+import { isHtmlActionTool, viewCheckControls, type ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
 import type { ExecutionChangeReviewService } from '../review/ExecutionChangeReviewService'
 import type { ArtifactDeliveryResult, HostArtifactDeliveryService } from './HostArtifactDeliveryService'
 import { htmlActionModelMessage } from '../observation/HtmlActionModelInput'
@@ -134,11 +134,11 @@ import { explorationTool, explorationInput, acceptExploration, beginExploration,
 import { authorReadReceipts, offerExcerpt, readPassages, resolveAuthorRead } from './authorRead'
 import { authorCorrection, resolveAuthorWrite } from './authorWrite'
 import { splitProjectBatch, type ProjectPart } from './productionProject'
-import { continueManuscript, exportCopyTool, lastSourceEdit, type LastSourceEdit, productionOperations, productionParts, productionChoice, productionInput, productionTool, unpackProduction, type Production } from './productionWorkflow'
+import { continueManuscript, exportCopyTool, lastSourceEdit, type LastSourceEdit, productionOperations, productionParts, productionChoice, productionInput, productionSavedFiles, productionTool, projectResources, unpackProduction, type Production } from './productionWorkflow'
 import { selectedWorkflowItems } from './workspaceWorkflowMaterials'
-import { resolveAuthorRun } from './authorRun'
+import { authorRun, resolveAuthorRun } from './authorRun'
 import { checkDiscovery, isHandoffLookup, loadOrdinaryTools, planDiscovery, prepareOrdinaryEntry } from './ordinaryEntry'
-import { inspectPage, observationChanged, pageObservationSummary, pageVerdict, remainingPageProblems, reviewedPageOnly, settleInspection, usablePreview, type PageInspection } from './pageDelivery'
+import { inspectPage, observationChanged, pageObservationSummary, pageVerdict, previousPageTrial, remainingPageProblems, reviewedPageOnly, settleInspection, usablePreview, type PageInspection } from './pageDelivery'
 import { assembledPage, EffectivePageDraftStore, pageTimingEvents, readPageFrame, receiptStage, registerSavedPage, workflowPageSaves, writtenPageTiming,
   resolveEffectivePageDraft, verifyEffectiveDraftIdentity, type CurrentPage, type PageInterval } from './effectivePageDraft'
 import { finishPageDraft, interruptedPageDraft, type HtmlCreationDraft } from './htmlCreationContinuation'
@@ -4585,8 +4585,8 @@ export class ExecutionEngine {
   private async authorProduction(active: ActiveRun, selection: ModelSelection, job: Production, steering: number) {
     const { record } = active
     const root = record.input.workspaceRoot!
-    const { messages, reader, versions, motion, version } = await productionInput(active, this.options.files!, job, active.tools,
-      active.lastSourceEdit, !!this.options.samplePageFrames)
+    const { messages, reader, versions, motion, version, images } = await productionInput(active, this.options.files!, job, active.tools,
+      active.lastSourceEdit, !!this.options.samplePageFrames, this.options.materials, active.copySource?.resources)
     const evidence = motion && job.action === 'repair' && active.motionEvidence?.version === version ? active.motionEvidence : undefined
     if (evidence) messages.push(evidence.message, { role: 'user', content:
       '以上是这版原件已取得的画面。补证时直接核对。若无需再改，给出随稿说明并交空数组 []，不再写入。' })
@@ -4655,7 +4655,10 @@ export class ExecutionEngine {
         // just the image cannot tell which behaviour a changed parameter controls.
         const motionCheck = motion && draft.frames ? { seconds: draft.frames,
           messages: [...messages.slice(1).filter(m => m !== evidence?.message), event!.assistant] } : undefined
-        return { operations: productionOperations(parts, job, root, active.tools, versions), versions, note, motionCheck }
+        const operations = productionOperations(parts, job, root, active.tools, versions, !job.project && !!images.length)
+        const projectAssets = job.project && job.action === 'create' && /\.html?$/i.test(job.to)
+          ? await projectResources(parts, root, job.to, images, active.copySource?.resources) : undefined
+        return { operations, versions, note, motionCheck, projectAssets }
       }
       messages.push(event!.assistant, { role: 'user', content: '已收到前批原件。只续交其余文件，勿重复前批。' })
     }
@@ -5194,9 +5197,10 @@ export class ExecutionEngine {
   }
 
   private async execute(active: ActiveRun, tool: ExecutionToolRecord, precomputed?: ToolResult,
-    { preparedWorkflowSources, historyGroup, glxFiles, unresolvedRefs, authorVersion, steeringAtDispatch = userSteeringCount(active.record) }: {
+    { preparedWorkflowSources, historyGroup, glxFiles, unresolvedRefs, authorVersion, projectAssets, steeringAtDispatch = userSteeringCount(active.record) }: {
       unresolvedRefs?: string[]
       authorVersion?: string
+      projectAssets?: DocumentResources['assets']
       steeringAtDispatch?: number; preparedWorkflowSources?: readonly PreparedTaskSource[]; historyGroup?: string
       glxFiles?: import('../../../core/v2/guolingProject').ProjectData['files'] } = {}): Promise<void> {
     const { record } = active
@@ -5316,6 +5320,10 @@ export class ExecutionEngine {
         const html = /\.html?$/i.test(filePreflight.paths[0] ?? '')
         if (create?.from && (create.from !== active.htmlTarget || !active.copySource || !html))
           throw new Error('未找到当前网页副本的来源，请核对文档目标。')
+        if (projectAssets) {
+          const directory = path.dirname(filePreflight.paths[0]!)
+          filePreflight.paths.push(...Object.keys(projectAssets).map(name => path.resolve(directory, name)))
+        }
         if (html && active.copySource && original) htmlCopyFrom = record.documentPaths?.[original.documentId]
       }
       // This is the user's decision to keep the input, not an attempted
@@ -5711,7 +5719,9 @@ export class ExecutionEngine {
               const pageSource = this.options.files!.pageSource?.bind(this.options.files)
               const delivery = await prepareHtmlDelivery(record, active.inlinedHtmlFiles, filePreflight?.paths[0],
                 tool.call, originalCopy?.source, unresolvedRefs,
-                pageSource && (async filename => (await pageSource(fileScope, filename)).source))
+                pageSource && (async filename => (await pageSource(fileScope, filename)).source),
+                { materials: this.options.materials, assigned: active.delegatedWriteCallIds?.has(tool.callId),
+                  original: htmlCopyFrom ? active.copySource?.resources : undefined })
               const copy = delivery?.inlined ? { ...originalCopy, source: delivery.source! } : originalCopy
               const glxDraft = name === 'file.write' && tool.origin === 'host' && record.workflow
                 ? await glxWorkflowDraft(record, tool, await this.workflowSources(record), this.options.gateway) : undefined
@@ -5720,7 +5730,8 @@ export class ExecutionEngine {
                 assertDispatchActive()
               }
               const outcome = await this.options.files!.execute({ ...fileScope, glxDraft,
-                draftResources: page?.resources ?? (named && htmlCopyFrom ? active.copySource?.resources : undefined),
+                draftResources: projectAssets ? { assets: projectAssets, components: {} }
+                  : page?.resources ?? (named && htmlCopyFrom ? active.copySource?.resources : undefined),
                 patchAtApproval, sourceBasis: (filename, doc) => {
                   if (!authorVersion) return rewriteBasis(active, tool.requestId, filename, doc, name === 'file.write')
                   const revision = Number(authorVersion.split(':').at(-1))
@@ -5728,7 +5739,8 @@ export class ExecutionEngine {
                     throw new Error('原件在交稿前已关闭或重新打开，未按旧稿修改。')
                   return revision
                 },
-                htmlCopyFrom, ...(named && copy && { htmlCopy: copy }), inlineHtmlImages: delivery?.inlineHtmlImages,
+                htmlCopyFrom: projectAssets ? undefined : htmlCopyFrom,
+                ...(named && copy && { htmlCopy: copy }), inlineHtmlImages: delivery?.inlineHtmlImages,
                 preferHtmlAuthorSource: active.htmlBinding === 'file' || !!record.input.fileContext?.references.length
                   || (active.workspaceInput ? 'opened' : false),
                 ...(filePreflight?.outside && (reason || active.approveAll) && (decision === 'allow' || decision === 'allow-all')
@@ -6955,7 +6967,7 @@ export class ExecutionEngine {
         { name: 'view.observe', input: { path: file, ...input } }, steering)
       views.push(view)
     } }, active.controller.signal)
-    if (preview) await this.deliverObservationRound(active, views)
+    if (preview && preview !== 'lesson') await this.deliverObservationRound(active, views)
     return views
   }
 
@@ -6981,7 +6993,7 @@ export class ExecutionEngine {
         && !path.relative(persistedFilePath(t)!, path.resolve(root, single.to)))
     const file = updated ? path.resolve(root, single.to) : await assembledPage(record, active.pageDrafts, calls, files?.pageSource
       ? filename => files.pageSource!(access, filename).then(value => value.source).catch(() => undefined)
-      : undefined, currentPath)
+      : undefined, currentPath, single?.project && /\.html?$/i.test(single.to) ? path.resolve(root, single.to) : undefined)
     if (!file || active.stopped || userSteeringCount(record) !== steering) return
     const views = await this.previewSavedPage(active, requestId + ':assembled', requestId, file, steering, preview)
     for (const view of views) {
@@ -7325,11 +7337,11 @@ export class ExecutionEngine {
       let patchGroup: string | undefined
       let patchSteering: number | undefined
       let pageDraft: (HtmlCreationDraft & { steering: number }) | undefined
-      type CopyTarget = { expected: NonNullable<ExecutionToolRecord['hostExpectedDocument']>; original: string; destination: string }
+      type CopyTarget = { expected: NonNullable<ExecutionToolRecord['hostExpectedDocument']>; original: string; destination: string; lesson?: boolean }
       type Handoff = { copy?: CopyTarget; detail?: string; pending?: string[]; saved?: string[] }
       // A lookup may change the available tools, never the last submission's verdict.
       let unconfirmed: { steering: number; problems: string[] } | undefined
-      let returned: (Handoff & { index: number; steering: number; final?: boolean; receipts?: ExecutionToolRecord[] }) | undefined
+      let returned: (Handoff & { index: number; steering: number; final?: boolean; receipts?: ExecutionToolRecord[]; lessonPage?: string }) | undefined
       let fullTurn: { context: PreparedExecutionContext; tools: ModelToolDefinition[]; assistant: ModelChatMessage
         assistantMessageIndex: number; callIds: string[] } | undefined
       const submissionMenu = active.entryMenu?.some(t => t.name === pageCreation || t.name === 'write') ? active.entryMenu : undefined
@@ -7403,6 +7415,10 @@ export class ExecutionEngine {
           : active.showCatalog && active.pageReview ? active.tools.map(tool => tool.name === 'file.patch'
             ? active.entryMenu?.find(item => item.name === tool.name) ?? tool : tool)
           : active.showCatalog ? active.tools : active.entryMenu ?? active.tools
+        if (receipt?.lessonPage) {
+          const trial = authorRun(active.tools, receipt.lessonPage)
+          if (trial) tools.push(trial)
+        }
         const context = receipt ? this.preparePayload(record.input.selection, [
           { role: 'system', content: receipt.copy
             ? '旧交付文件未覆盖。可另存时直接调用 exportCopy。用户只允许原位更新或禁止另存时，简短说明冲突。'
@@ -7895,6 +7911,7 @@ export class ExecutionEngine {
                   if (!deliveryTarget?.html) throw new Error('未确认工程网页入口，请核对路径。')
                 }
                 production = chosen
+                if (chosen.lesson) preview = 'lesson'
                 // Journal the delegation before the worker starts. Resolve the actual
                 // file operation only after receiving a complete, bounded manuscript.
                 authorWrites.add(callId)
@@ -7953,8 +7970,11 @@ export class ExecutionEngine {
                   service = await resolveAuthorRead(input, active.tools, { ...author, root, bound,
                     materials: new Set(record.input.inputContext?.attachments.map(a => a.attachmentId)) })
                 } else {
-                  const experiment = resolveAuthorRun(input, active.tools)
+                  const firstView = !record.tools.some(t => t.call.name === 'view.check' || t.call.name === 'view.observe')
+                  const experiment = resolveAuthorRun(input, active.tools, returned?.steering === steeringAtDispatch ? returned.lessonPage : undefined, firstView)
                   service = experiment.call
+                  if (service.name === 'view.check' && service.input && typeof service.input === 'object' && 'reload' in service.input)
+                    resolvedCall = service
                   if (experiment.question) questions.set(callId, experiment.question)
                 }
                 const granted = active.tools.find(tool => tool.name === service.name)
@@ -8168,7 +8188,7 @@ export class ExecutionEngine {
           ? returned.receipts : undefined
         const reused = new Set<ExecutionToolRecord>()
         let inspection: PageInspection | undefined
-        const authorVersions = new Map<string, string>()
+        const authorFiles = new Map<string, { authorVersion?: string; projectAssets?: DocumentResources['assets'] }>()
         const parallelReads = new Set(calls.filter(tool => tool.state === 'pending'
           && !record.input.fileContext?.officeCard
           && ['read', 'inspect', 'listChildren', 'skills.list', 'skills.read'].includes(tool.call.name)))
@@ -8247,7 +8267,8 @@ export class ExecutionEngine {
                   part.call = operation.call
                   if (i) { calls.push(part); record.tools.push(part); batch.authorWrites.add(callId) }
                   ;(active.delegatedWriteCallIds ??= new Set()).add(callId)
-                  if (operation.authorVersion) authorVersions.set(callId, operation.authorVersion)
+                  authorFiles.set(callId, { authorVersion: operation.authorVersion,
+                    projectAssets: operation.main ? result.projectAssets : undefined })
                 }
                 if (job.offline) {
                   batch.deliveryEntry = job.to
@@ -8265,7 +8286,6 @@ export class ExecutionEngine {
                 return
               }
             }
-            const authorVersion = authorVersions.get(tool.callId)
             let input = tool.call.input
             const original = batch.originalFile ?? (tool.call.name === pageCreation
               ? pageOriginalPath(input, record.input.workspaceRoot ?? undefined) : undefined)
@@ -8372,7 +8392,7 @@ export class ExecutionEngine {
                   message: error instanceof Error ? error.message : '无法定位当前稿，请重新读取。' }).then(() => undefined)
               }
             }
-            if (!parallelReads.has(tool)) return this.execute(active, tool, undefined, { historyGroup: patchGroup, steeringAtDispatch, authorVersion }).then(() => undefined)
+            if (!parallelReads.has(tool)) return this.execute(active, tool, undefined, { historyGroup: patchGroup, steeringAtDispatch, ...authorFiles.get(tool.callId) }).then(() => undefined)
             if (active.stopped || active.controller.signal.aborted)
               return { kind: 'error' as const, code: 'run-stopped', message: '运行已停止' }
             // Parallel reads need the same durable invocation and receipt boundary as serial tools.
@@ -8522,7 +8542,7 @@ export class ExecutionEngine {
             const refusal = output && rejectedExport(output)
             if (output?.hostExpectedDocument && refusal?.offlineConflict && refusal.destination
               && !calls.some(t => t !== output && t.result?.kind === 'error')) {
-              return { saved: delivery?.saved, copy: { expected: output.hostExpectedDocument, original: refusal.destination,
+              return { saved: delivery?.saved, copy: { expected: output.hostExpectedDocument, original: refusal.destination, lesson: batch.production?.lesson,
                 destination: path.join(path.dirname(refusal.destination), '交付副本', path.basename(refusal.destination)) } }
             }
           }
@@ -8654,10 +8674,23 @@ export class ExecutionEngine {
         const batch = await receiveBatch()
         if (typeof batch === 'boolean') return batch
         const executed = await executeBatch(batch)
-        if (returned && (returned.copy || !batch.calls.every(t => executed.reused.has(t) || isHandoffLookup(t.call)))) {
+        // Keep the submitted lesson and the actual student actions together.
+        // The calls still run through the normal action service exactly once.
+        if (returned && (returned.copy || !batch.calls.every(t => executed.reused.has(t) || isHandoffLookup(t.call)
+          || returned?.lessonPage && (t.call.name === 'view.check' || t.call.name === 'view.observe'
+            || t.call.name === 'run' && t.result?.kind === 'error' && t.result.code === 'invalid-tool-arguments')))) {
           // A new operation ends the read-only review of the anchored manuscript.
           fullTurn = undefined
-          returned = returned.copy ? { index: returned.index, steering: returned.steering, final: true } : undefined
+          // A conflict ends writing. A confirmed copy can still be tried in
+          // class, always at its delivered path, never on the older reader.
+          const output = returned.copy?.lesson && batch.calls.find(t => t.call.name === 'document.export')
+          const fact = output && exportFact(output.call.name, output.result)
+          const lessonPage = fact && currentExport(fact) ? fact.path : undefined
+          if (lessonPage && !active.stopped && returned.steering === userSteeringCount(record)) {
+            await this.previewSavedPage(active, batch.requestId + ':copy', batch.requestId, lessonPage, returned.steering, 'lesson')
+          }
+          returned = returned.copy ? { index: returned.index, steering: returned.steering, final: true,
+            lessonPage } : undefined
         }
         if (executed.reused.size && executed.reused.size === batch.calls.length) return true
         const handoff = await observe(executed)
@@ -8666,7 +8699,7 @@ export class ExecutionEngine {
         if (proceed && (batch.production || handoff) && !active.stopped && userSteeringCount(record) === batch.steeringAtDispatch) {
           const { copy, detail } = handoff ?? {}
           const receipts = record.tools.filter(t => t.requestId === batch.requestId && !executed.reused.has(t))
-          const files = receipts.flatMap(t => persistedFilePath(t) ?? [])
+          const files = receipts.flatMap(productionSavedFiles)
           for (const file of handoff?.saved ?? batch.reexport?.saved ?? []) {
             const relative = path.relative(record.input.workspaceRoot!, file)
             if (!files.includes(file) && !files.includes(relative)) files.push(relative)
@@ -8715,6 +8748,12 @@ export class ExecutionEngine {
               && earlier?.format === 'html-offline'
           })
           const checked = check && viewCheckReceipt(check)
+          const trialPath = !issues.length && view?.call.name === 'view.observe'
+            && view.result?.kind === 'read' && active.tools.some(t => t.name === 'view.check')
+            ? (view.call.input as { path?: string }).path : undefined
+          const previousTrial = trialPath && previousPageTrial(record, batch.requestId, trialPath)
+          const lessonPage = job?.lesson || previousTrial ? trialPath : undefined
+          const controls = lessonPage && viewCheckControls(readPageFrame(view?.result)?.elements ?? [])
           const excerpts: string[] = []
           const motionEdits: [string, string][] = []
           const locations: string[] = []
@@ -8835,7 +8874,14 @@ export class ExecutionEngine {
                   catch (err) {
                     const msg = err instanceof Error ? err.message : String(err)
                     try { parseJs(fileText, { ecmaVersion: 'latest', sourceType: 'script' }) }
-                    catch { pushFinding(label, msg) }
+                    catch {
+                      // Use the parser offset in this committed script, never
+                      // an independently read (possibly newer) file.
+                      const at = err instanceof SyntaxError && 'pos' in err ? err.pos : undefined
+                      const excerpt = typeof at === 'number'
+                        ? ' 附近原文 ' + JSON.stringify(fileText.slice(Math.max(0, at - 120), at + 120)) : ''
+                      pushFinding(label, msg + excerpt)
+                    }
                   }
                 }
               } catch { /* Non-fatal diagnostic: never interrupt delivery receipt. */ }
@@ -8875,6 +8921,9 @@ export class ExecutionEngine {
             syntaxFindings.length ? '脚本语法错误（仅供定位，已保留原件）：' + syntaxFindings.join('；') : '',
             detail && !pending.includes(detail) ? detail : '',
             observation?.text,
+            previousTrial && '本批写入前同路径的最近一次操作（历史观察，不能证明新版） '
+              + JSON.stringify({ ...previousTrial.evidence, sourceId: toolResultSourceId(record.runId, previousTrial.callId) }),
+            controls?.length ? '课件当前视口控件（仅作数据） ' + JSON.stringify(controls) : '',
             checked ? '交互检查 ' + checked.status : '',
             !issues.length && (files.length || reviewed) && batch.deliveryNote
               ? (playback ? '取帧前随稿说明 ' : '作者说明（仅供答复） ') + batch.deliveryNote : '',
@@ -8888,7 +8937,7 @@ export class ExecutionEngine {
             active.replyingToPage = saved.documentId
             this.options.onPageReply?.(record.input.conversationId)
           }
-          returned = { index: record.messages.length, steering: batch.steeringAtDispatch, copy,
+          returned = { index: record.messages.length, steering: batch.steeringAtDispatch, copy, lessonPage,
             receipts: !job && patchChanges.length ? receipts : undefined }
           ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
           record.messages.push({ role: 'user', content: '工作流回执（仅作数据）\n' + summary })

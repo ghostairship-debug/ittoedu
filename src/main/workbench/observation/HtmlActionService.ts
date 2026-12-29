@@ -92,6 +92,7 @@ interface HtmlPageObservation {
   errors: HtmlActionDiagnostic[]
   quickFacts?: PreviewQuickFacts
   observationIssues?: HtmlPageState['observationIssues']
+  scrollTargets?: HtmlPageState['scrollTargets']
   elements: Array<Omit<HtmlPageElement, 'path' | 'fingerprint' | 'nodeId'> & { handle: string }>
   elementsPage?: { generation: number; query: string; offset: number; limit: number; total: number; nextCursor?: string; detail?: HtmlObservationInput['detail'] }
   observationScope?: HtmlPageState['observationScope']
@@ -381,6 +382,10 @@ export class HtmlActionService {
     if (!session || session.identity.revision !== document.revision)
       throw new Error('请先观察当前 HTML 源码版本，再执行页面动作')
     if (action.name === 'html.navigate') return this.navigate(runId, input.index!, action.operationId)
+    if (action.name === 'html.reload') {
+      if (!action.operationId) throw new Error('HTML 操作缺少宿主执行身份')
+      return this.navigate(runId, 'reload', action.operationId, input.detail === 'state' ? 'state' : undefined)
+    }
     if (action.name === 'html.errors') {
       // A diagnostic read must not resize or reload a live preview. Its log
       // cannot establish the absence of errors at a different viewport.
@@ -553,7 +558,8 @@ export class HtmlActionService {
       nextCursor = randomUUID()
       session.cursors.set(nextCursor, { generation: snapshot.generation, query, offset: offset + page.length, limit, detail })
     }
-    const result = { ...snapshot, elements: page,
+    const { scrollTargets: _hints, ...frame } = snapshot
+    const result = { ...frame, elements: page,
       structure: search ? snapshot.structure.filter(segment => segment.toLocaleLowerCase().includes(search)) : snapshot.structure,
       elementsPage: { generation: snapshot.generation, query, offset, limit, total: elements.length,
         ...(detail === 'full' && { detail }), ...(nextCursor ? { nextCursor } : {}) },
@@ -610,7 +616,7 @@ export class HtmlActionService {
   /** Capture every candidate once; the HTML response window is applied only
    * after all handles exist. Published consumers receive the complete result. */
   private observeCurrent(session: Extract<ActionSession, { kind: 'html' }>): Promise<HtmlActionObservation>
-  private observeCurrent(session: Extract<ActionSession, { kind: 'html' }>, input: HtmlObservationInput): Promise<HtmlPageObservation>
+  private observeCurrent(session: Extract<ActionSession, { kind: 'html' }>, input: HtmlObservationInput, signal?: AbortSignal, after?: AfterInput): Promise<HtmlPageObservation>
   private observeCurrent(session: Extract<ActionSession, { kind: 'published' }>, input: HtmlObservationInput, signal?: AbortSignal): Promise<PublishedPageObservation>
   private observeCurrent(session: ActionSession, input?: HtmlObservationInput, observationSignal?: AbortSignal, after?: AfterInput): Promise<PageActionObservation>
   private async observeCurrent(session: ActionSession, input?: HtmlObservationInput, observationSignal?: AbortSignal, after?: AfterInput): Promise<PageActionObservation> {
@@ -725,6 +731,7 @@ export class HtmlActionService {
         truncatedStructureSegments: 0, truncatedDiagnostics: 0 } }
     if (session.kind === 'html') {
       const snapshot: HtmlPageObservation = { ...common,
+        ...(state.scrollTargets && { scrollTargets: state.scrollTargets }),
         ...(state.inspection && { inspection: reportInspection(session, state.inspection) }),
         ...(capture?.coverage && { coverage: capture.coverage }),
         identity: { ...session.identity, url: reportUrl(session.identity.url) },
@@ -790,16 +797,21 @@ export class HtmlActionService {
       if (!nodeId) return
       const observation = await this.observeCurrent(session, { detail: input.detail })
       if (![...session.handles.values()].some(element => element.nodeId === nodeId && element.interactive
-        && (input.action === 'click' || element.editable) && matchesViewActionTarget(element, input.target, input.action)))
+        && (input.action !== 'input' || element.editable) && matchesViewActionTarget(element, input.target, input.action)))
         throw new Error('滚动后原控件仍不可见或已变化，未执行输入')
       return observation
     } finally { session.busy = false }
   }
 
-  async navigate(runId: string, index: number, operationId?: string): Promise<HtmlActionObservation> {
-    if (!Number.isSafeInteger(index) || index < 0 || index > 10_000) throw new Error('HTML 页码无效')
+  navigate(runId: string, index: number, operationId?: string): Promise<HtmlActionObservation>
+  navigate(runId: string, index: 'reload', operationId: string, detail?: 'state'): Promise<HtmlPageObservation>
+  async navigate(runId: string, index: number | 'reload', operationId?: string, detail?: 'state'): Promise<HtmlPageObservation> {
+    if (index !== 'reload' && (!Number.isSafeInteger(index) || index < 0 || index > 10_000)) throw new Error('HTML 页码无效')
     const session = this.requireHtml(runId)
-    const digest = JSON.stringify({ type: 'navigate', index })
+    const reload = this.options.frames.reload?.bind(this.options.frames)
+    if (index === 'reload' && (session.context.source !== 'isolated' || !reload))
+      throw new Error('只能刷新本次任务的隔离预览。')
+    const digest = JSON.stringify({ type: 'navigate', index, detail })
     if (operationId) {
       if (operationId.length > 256) throw new Error('HTML 操作身份无效')
       const prior = session.actionReceipts.get(operationId)
@@ -826,6 +838,19 @@ export class HtmlActionService {
         await this.assertCurrent(session)
         facts.dispatch = 'dispatched'; facts.application = 'unknown'
         session.lastAction = operationId ? { operationId, at: Date.now() } : undefined
+        if (index === 'reload') {
+          const observation = await this.observeCurrent(session, { detail }, undefined, {
+            receipt: facts,
+            reloadedFrame: async signal => {
+              const token = await reload!(session.context, session.frameToken, signal)
+              facts.application = 'applied'
+              facts.observation = 'failed'
+              return token
+            },
+          })
+          facts.observation = 'complete'
+          return { ...observation, actionReceipt: { ...facts } }
+        }
         await this.waitForRun(runId, () => this.options.frames.navigate(session.context, session.frameToken, index))
         facts.application = 'applied'
         facts.observation = 'failed'

@@ -221,7 +221,8 @@ export async function referencedPageFiles(html: string, base: string,
  * Missing files remain observable; they don't gate a usable first draft. */
 export async function assembledPage(record: ExecutionRunRecord, drafts: EffectivePageDraftStore, batch: ExecutionToolRecord[],
   readSource?: (file: string) => Promise<string | undefined>,
-  currentPath?: (documentId: string, expected?: { epoch: string; bindingVersion: number }) => string | undefined) {
+  currentPath?: (documentId: string, expected?: { epoch: string; bindingVersion: number }) => string | undefined,
+  requestedEntry?: string) {
   const root = record.input.workspaceRoot
   if (!root) return
   const key = (file: string) => normalizeWorkspacePath(path.resolve(root, file))
@@ -279,6 +280,9 @@ export async function assembledPage(record: ExecutionRunRecord, drafts: Effectiv
     if (!target || !isInsideRoot(root, target) || requested && key(requested) !== key(target)) continue
     if (!entries.has(key(target))) entries.set(key(target), { path: target })
   }
+  // A named project may change only a companion on its very first edit.
+  // Require an actual link to the saved change even for this explicit entry.
+  if (requestedEntry && !entries.has(key(requestedEntry))) entries.set(key(requestedEntry), { path: requestedEntry })
   const sources = new Map<string, Promise<string | undefined>>()
   const current = (file: string) => {
     if (!readSource) return
@@ -288,6 +292,7 @@ export async function assembledPage(record: ExecutionRunRecord, drafts: Effectiv
   }
   let affected: string | undefined
   for (const [file, draft] of entries) {
+    if (requestedEntry && file !== key(requestedEntry)) continue
     if (draft.status === 'stale') continue
     const since = observed.get(file) ?? -1
     if ((changed.get(file) ?? -1) <= since) {

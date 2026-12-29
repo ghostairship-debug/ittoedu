@@ -23,6 +23,25 @@ const script = 'document.title = "晚场六点"'
 const source = '<<<file app.js>>>\n' + script + '\n<<<file index.html>>>\n' + entry
 const brief = '交展板分件原稿，入口 index.html，另交独立页 show.html。'
 
+it('gives the parent a short syntax excerpt for a direct project repair and export', async () => {
+  const broken = script + '\n/*' + '保留背景资料'.repeat(500) + '*/\nconst hours = [18, 20);\n'
+  const { send, requests, workspaceRoot } = await creationWorkspace(turn => {
+    if (turn === 1) return project('create')
+    if (turn === 2) return '<<<file index.html>>>\n' + entry + '\n<<<file app.js>>>\n' + broken
+    if (turn === 3) return { name: 'write', input: { to: 'app.js',
+      body: [{ old: 'const hours = [18, 20);', text: 'const hours = [18, 20];' }],
+      offline: { entry: 'index.html', to: 'show.html' }, finish: true } }
+    return '已交付。'
+  }, undefined, true, preview, true)
+  const run = await send(brief)
+  const receipt = requests[2]!.messages.map(m => m.content).join('\n')
+  expect(receipt).toContain('const hours = [18, 20);')
+  expect(receipt).not.toContain('document.title')
+  expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
+  expect(await readFile(join(workspaceRoot, 'app.js'), 'utf8')).toBe(broken.replace('20);', '20];'))
+  expect(await readFile(join(workspaceRoot, 'show.html'), 'utf8')).toMatch(/hours\s*=\s*\[18,\s*20\]/)
+})
+
 function handoff(request: ModelRequest, exported: string) {
   const messages = request.messages.map(m => m.content).join('\n')
   expect(messages).toContain('工作流回执')
