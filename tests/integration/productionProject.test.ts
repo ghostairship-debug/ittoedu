@@ -172,6 +172,10 @@ it.each([
   expect(exports[0]?.result).toMatchObject({ code: 'delivery-rejected', data: { destinationConflict: true } })
   expect(requests[decision - 1]?.tools?.map(t => t.name)).toEqual(['exportCopy'])
   expect(JSON.stringify(requests[decision - 1].messages)).toContain(instruction)
+  const receipt = (request: ModelRequest) => request.messages.find(m =>
+    typeof m.content === 'string' && m.content.startsWith('工作流回执'))?.content
+  const saved = '已保存 ' + (split ? 'app.js' : app)
+  expect(receipt(requests[decision - 1])).toContain(saved)
   expect(run.tools.filter(t => t.call.name === 'file.patch')).toHaveLength(1)
   expect(await readFile(app, 'utf8')).toContain('晚场七点')
   expect(await readFile(old, 'utf8')).toContain('外来的旧版')
@@ -183,6 +187,9 @@ it.each([
     return
   }
   const copy = join(workspaceRoot, '交付副本', 'show.html')
+  expect(requests).toHaveLength(decision + 1)
+  expect(receipt(requests[decision])).toContain(saved)
+  handoff(requests[decision], JSON.stringify(copy))
   expect(exports).toHaveLength(2)
   expect(exports[1].result, JSON.stringify(exports.map(t => [t.call, t.hostExpectedDocument, t.result?.kind === 'error' && t.result.message])))
     .toMatchObject({ data: { status: 'written', path: copy } })
@@ -190,4 +197,25 @@ it.each([
   expect(reader).toContain('手改横幅')
   expect(reader).toContain('晚场七点')
   expect(reader).not.toContain('晚场六点')
+})
+
+it('reports only the saved sources of the page when export follows separate writes', async () => {
+  const { host, events, send, requests, workspaceRoot } = await creationWorkspace(turn => {
+    if (turn === 1) return { name: 'write', input: { to: 'notes.txt', body: '另一项工作' } }
+    if (turn === 2) return { name: 'write', input: { to: 'app.js', body: [{ old: '晚场六点', text: '晚场七点' }] } }
+    return { name: 'write', input: { offline: { entry: 'index.html', to: 'show.html' }, finish: true } }
+  }, undefined, true, preview, true)
+  const page = join(workspaceRoot, 'index.html'), app = join(workspaceRoot, 'app.js')
+  await writeFile(page, entry)
+  await writeFile(app, script)
+  const { documentId, epoch, revision } = await host.open(page)
+  const run = await send('另写 notes.txt。把晚场改为七点，再导出 show.html。', undefined,
+    [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }])
+  expect(requests).toHaveLength(3)
+  expect(await readFile(join(workspaceRoot, 'notes.txt'), 'utf8')).toContain('另一项工作')
+  expect(await readFile(join(workspaceRoot, 'show.html'), 'utf8')).toContain('晚场七点')
+  const delivered = (await events.readPage({ conversationId: run.input.conversationId })).events.find(e => e.itemId.endsWith(':delivered'))
+  expect(delivered?.data.text).toContain('已保存 ' + app)
+  expect(delivered?.data.text).toContain('已导出 ' + join(workspaceRoot, 'show.html'))
+  expect(delivered?.data.text).not.toContain('notes.txt')
 })

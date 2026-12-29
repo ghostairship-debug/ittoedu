@@ -3,7 +3,7 @@ import type { DocumentRegistry } from '../../../core/documents/DocumentRegistry'
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
 import type { AgentFileContext, AgentFileService } from '../../../core/tools/AgentFileTools'
 import type { DocumentToolGateway } from '../../../core/tools/DocumentToolGateway'
-import { committedFact, currentExport, currentSave, exportFact, saveFact, savedFilePath, serviceToolOutcome, toolFailed } from '../../../core/tools/modelToolResult'
+import { committedFact, currentExport, currentSave, exportFact, persistedFilePath, saveFact, savedFilePath, serviceToolOutcome, toolFailed } from '../../../core/tools/modelToolResult'
 import { sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
@@ -130,6 +130,28 @@ export function previousDestination(target: Pick<RevisionTarget, 'documentId' | 
     previous = output.path
   }
   return previous
+}
+
+/** A separate export has no save of its own. Report only writes in this run
+ * that match the entry or a dependency at the version selected for export. */
+export function priorPageSaves(record: PageRun, target: RevisionTarget, entry: Version,
+  members: ReadonlyMap<string, string> | undefined) {
+  const files = new Set<string>()
+  for (const tool of record.tools) {
+    if (tool.state !== 'returned' || tool.result?.kind !== 'read') continue
+    const file = persistedFilePath(tool)
+    if (!file) continue
+    const fact = saveFact(tool.call.name, tool.result)
+    const version = fact?.savedRevision !== undefined
+      ? sourceDocumentVersion({ ...fact, revision: fact.savedRevision })
+      : (tool.result.data as { afterVersion?: string }).afterVersion
+    if (!version) continue
+    if (sameWorkspacePath(file, target.path)) {
+      if (version === sourceDocumentVersion(entry) || target.basis.binding.kind === 'file' && !target.basis.dirty
+        && target.basis.revision === entry.revision && version === 'sha256:' + target.basis.binding.version) files.add(file)
+    } else if (members?.get(file) === version) files.add(file)
+  }
+  return [...files]
 }
 
 export async function prepareRevisionDelivery(target: RevisionTarget, members: ReadonlyMap<string, string> | undefined,
@@ -458,5 +480,5 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     const saveEntry = requested.call.name === 'file.write' && !entryCreated && !preserveDraft
     requested.revisionDelivery.members = [...pending.keys(), ...(saveEntry ? [entry.documentId] : [])]
   }
-  return { entry, entryCreated, preserveDraft, before, opened: [...pending.values()].map(member => member.expected), memberSaved, membersCurrent, savedEntry }
+  return { entry, versions, entryCreated, preserveDraft, before, opened: [...pending.values()].map(member => member.expected), memberSaved, membersCurrent, savedEntry }
 }

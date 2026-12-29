@@ -142,8 +142,9 @@ export async function creationWorkspace(
     yield reply(request, await answer(requests.length, request))
   } }
   const runs = new ExecutionRunStore(join(dir, 'runs'))
+  const events = new ExecutionEventStore({ directory: join(dir, 'events') })
   engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files, runs, materials, creationCoordination,
-    events: new ExecutionEventStore({ directory: join(dir, 'events') }),
+    events,
     workflowLibrary: { hasEnabled: async () => false, enabled: async () => [] },
     initialCompiler: new PayloadCompiler({ attachments: materials, serializePayload: serializeModelPayload }) })
   let runId: string
@@ -158,5 +159,5 @@ export async function creationWorkspace(
     undefined, async record => { runId = record.runId })
     return engine.wait(start.runId)
   }
-  return { host, runs, requests, workspaceRoot, send, materials, stop: () => engine.stop(runId) }
+  return { host, runs, events, requests, workspaceRoot, send, materials, stop: () => engine.stop(runId) }
 }

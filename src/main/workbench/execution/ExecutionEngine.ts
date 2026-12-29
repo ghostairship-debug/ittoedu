@@ -142,7 +142,7 @@ import { finishPageDraft, interruptedPageDraft, type HtmlCreationDraft } from '.
 import { boardEditingPrompt, storyboardMessage, timelineSnapshot } from '../../../shared/workbench/storyboardChat'
 import { storyboardDecision, storyboardEntry } from './storyboardChat'
 import { changedCreationSource, changedPinnedSource, hasChangedSourcePreview, type SourcePreview } from './sourceContext'
-import { createdPageWrites, reviewedPageTarget, prepareRevisionDelivery, previousDestination,
+import { createdPageWrites, reviewedPageTarget, prepareRevisionDelivery, previousDestination, priorPageSaves,
   workspaceRevisionTarget, revisionRequest, type RevisionTarget, type DeliveryRequest } from './revisionDelivery'
 import { creationWriteRequest, creationPlan, deliveryConclusion, revisionCheck } from './creationEntry'
 import { runPageSubmission, type PagePreview } from './pageSubmission'
@@ -7008,7 +7008,7 @@ export class ExecutionEngine {
 
   /** Settle the author's final batch from actual saves, exports and checks.
    * Keep the author's note separate from both source text and host facts. */
-  private async finishFiles(active: ActiveRun, calls: ExecutionToolRecord[], note?: string, confirmedOnly = false) {
+  private async finishFiles(active: ActiveRun, calls: ExecutionToolRecord[], note?: string, confirmedOnly = false, priorSaved: string[] = []) {
     const { record } = active
     const settled = await this.settlementRecord(record)
     if (runningExecutionJobs(settled).length) return false
@@ -7046,7 +7046,8 @@ export class ExecutionEngine {
     if (await this.applySteering(active) || active.stopped) { active.steeringClosed = false; return active.stopped }
     record.status = problems.length ? 'partial' : 'completed'
     if (problems.length) record.remainingGoal = [...new Set(problems)]
-    const text = [saved.length ? '已保存 ' + saved.join('、') : '',
+    const reported = priorSaved.length ? [...new Set([...priorSaved, ...saved])] : saved
+    const text = [reported.length ? '已保存 ' + reported.join('、') : '',
       currentExport(exported) ? '已导出 ' + exported?.path + '（修订 ' + exported?.exportedRevision + '）'
         : previous ? '本批未更新此前交付的离线页。' : '', ...record.remainingGoal ?? [],
       problems.length ? undefined : note].filter(Boolean).join('\n')
@@ -7661,7 +7662,7 @@ export class ExecutionEngine {
         let production: Production | undefined
         let originalFile: string | undefined
         let deliveryTarget = active.revisionTarget
-        let deliveryEntry: string | undefined, reexport: string | undefined
+        let deliveryEntry: string | undefined, reexport: { callId: string; saved: string[] } | undefined
         const questions = new Map<string, ModelToolCall>()
         const author = active.authorTargets && !active.exploration ? authorReadReceipts(record.tools) : undefined
         if (author) for (const id of active.authorTargets!) author.targets.add(id)
@@ -7749,6 +7750,7 @@ export class ExecutionEngine {
                       const entry = await this.createdDeliveryTarget(active, {}, deliveryEntry)
                       if (!entry?.html) throw new Error('未确认重导入口。')
                       const current = this.options.registry.findOpenFile(entry.path)?.readIdentity()
+                      let members = entry.savedMembers?.versions
                       // A preceding disk patch can change a linked script without
                       // advancing the open HTML revision until its resources refresh.
                       if (current?.revision !== entry.revision || entry.createdMembers?.size
@@ -7759,6 +7761,7 @@ export class ExecutionEngine {
                         if (!plan || plan.opened.length || !await plan.membersCurrent(plan.refreshEntry))
                           throw new Error('未确认入口与关联文件的交付版本，未重导。')
                         hostExpectedDocument = plan.entry
+                        members = plan.versions
                       } else {
                         const { documentId, epoch, revision } = entry
                         hostExpectedDocument = { documentId, epoch, revision }
@@ -7769,7 +7772,7 @@ export class ExecutionEngine {
                         service.input = { format: 'html-offline', destination, reuseDestination: true }
                         resolvedCall = service
                       }
-                      reexport = callId
+                      reexport = { callId, saved: priorPageSaves(record, entry, hostExpectedDocument, members) }
                     }
                   }
                   finishWrite ||= submission.finish === true
@@ -8299,7 +8302,7 @@ export class ExecutionEngine {
         }
         if (batch.deferred.length) {
           const source = calls.find(t => t.revisionDelivery)
-          const output = record.tools.find(t => t.callId === (source ? source.callId + ':export' : batch.reexport))
+          const output = record.tools.find(t => t.callId === (source ? source.callId + ':export' : batch.reexport?.callId))
           const receipt = output && exportFact(output.call.name, output.result)
           const id = output?.hostExpectedDocument
           for (const view of batch.deferred) {
@@ -8374,7 +8377,7 @@ export class ExecutionEngine {
           // a delegated edit. A rejected edit still needs the conversation.
           const pageEdit = !!active.revisionTarget?.html && writes.length === 1
             && writes[0]!.call.name === 'file.patch' && batch.authorWrites.has(writes[0]!.callId)
-          if (end && await this.finishFiles(active, calls, batch.deliveryNote, pageEdit)) return false
+          if (end && await this.finishFiles(active, calls, batch.deliveryNote, pageEdit, batch.reexport?.saved)) return false
         }
         if (await this.applySteering(active)) return true
         if (active.stopped) return false
@@ -8466,6 +8469,9 @@ export class ExecutionEngine {
         if (proceed && (batch.production || copy) && !active.stopped && userSteeringCount(record) === batch.steeringAtDispatch) {
           const receipts = record.tools.filter(t => t.requestId === batch.requestId)
           const files = receipts.flatMap(t => persistedFilePath(t) ?? [])
+          for (const file of batch.reexport?.saved ?? []) {
+            if (!files.includes(file)) files.push(path.relative(record.input.workspaceRoot!, file))
+          }
           const issues = receipts.flatMap(t => t.result?.kind === 'error' ? [t.result.message.slice(0, 600)]
             : t.observationFailure ? [t.observationFailure.message] : [])
           issues.push(...await remainingPageProblems(record, active.pageDrafts))
