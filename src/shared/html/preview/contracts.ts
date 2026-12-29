@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { ownRecordSchema } from '../../ownRecordSchema'
 import { observedTextSchema } from '../observedTextSchema'
 import { liveTargetSchema } from '../liveTarget'
+import { svgPaintSchema } from './svgPaint'
 
 /** DOM edit records travel between the preview and its host, independent of the document container. */
 const id = z.string().min(1)
@@ -121,9 +122,29 @@ const extent = finite.nonnegative()
 const revision = z.number().int().nonnegative()
 const rect = z.object({ x: finite, y: finite, width: extent, height: extent }).strict()
 
-/** A multi-selection is a visual reference. Do not copy image URLs or writable fields into it. */
+export const visualAddressSchema = liveTargetSchema.pick({ selector: true, guard: true, translate: true, display: true })
+  .partial({ translate: true, display: true })
+export const visualStyleEditSchema = z.object({
+  target: visualAddressSchema, patch: z.record(z.string().min(1), z.string().nullable()),
+}).strict()
+export type VisualStyleEdit = z.infer<typeof visualStyleEditSchema>
+/** Viewport vectors are reduced to the local coordinates of each selected
+ * frame. Keep image bytes and document content out of the group report. */
+const visualFrameSchema = z.object({
+  target: visualAddressSchema,
+  inverse: z.tuple([finite, finite, finite, finite]),
+  offset: z.tuple([finite, finite]),
+  scale: z.tuple([finite, finite]),
+  rotation: finite,
+}).strict()
+export type VisualFrame = z.infer<typeof visualFrameSchema>
 export const htmlSelectedObjectSchema = z.object({
   handle: id, rect, label: z.string().max(160), selector: z.string().max(240),
+  kind: z.enum(['text','image','svg','other']).optional(),
+  style: z.record(z.string(), z.string()).optional(),
+  frame: visualFrameSchema.optional(), target: visualAddressSchema.optional(),
+  runs: z.array(z.string()).optional(), svgPaint: svgPaintSchema.optional(),
+  parent: id.optional(),
 }).strict()
 export type HtmlSelectedObject = z.infer<typeof htmlSelectedObjectSchema>
 
@@ -244,6 +265,9 @@ export const htmlPreviewTargetReportSchema = z.object({
   geometry: componentAuthorGeometryObservationSchema.optional(),
   textStyle: z.record(z.string(), z.string()).optional(),
   imageStyle: z.record(z.string(), z.string()).optional(),
+  interactionFrame: z.boolean().optional(),
+  visualFrame: visualFrameSchema.optional(),
+  svgPaint: svgPaintSchema.optional(),
   selection: z.object({ anchor: z.number().int().nonnegative(), focus: z.number().int().nonnegative(), word: z.boolean().optional() }).strict().optional(),
 }).strict()
 

@@ -1,0 +1,61 @@
+.html-multi {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  user-select: none;
+}
+.html-multi__object, .html-multi__frame {
+  position: absolute;
+  box-sizing: border-box;
+}
+.html-multi__object {
+  outline: 1px solid color-mix(in srgb, var(--accent) 78%, transparent);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+.html-multi__frame {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 2px;
+}
+.html-multi__object, .html-multi__grip, .html-multi__edge {
+  cursor: move;
+  pointer-events: auto;
+  touch-action: none;
+}
+.html-multi[data-through] * { pointer-events: none; }
+.html-multi[data-moving] { pointer-events: auto; touch-action: none; }
+.html-multi .html-multi__grip {
+  position: absolute;
+  z-index: 1;
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  min-width: 0;
+  min-height: 0;
+  transform: translate(-50%,-50%);
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  background: var(--panel-bg);
+}
+.html-multi .html-multi__grip:hover { background: var(--accent); }
+.html-multi__edge { position: absolute; }
+.html-multi__edge--top, .html-multi__edge--bottom { left: 0; right: 0; height: 7px; }
+.html-multi__edge--left, .html-multi__edge--right { top: 0; bottom: 0; width: 7px; }
+.html-multi__edge--top { top: -6px; }
+.html-multi__edge--bottom { bottom: -6px; }
+.html-multi__edge--left { left: -6px; }
+.html-multi__edge--right { right: -6px; }
+.html-multi__tools { display: contents; }
+.html-multi__align { grid-template-columns: 1fr 1fr; }
+.html-multi__properties {
+  padding: 10px;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+.html-multi__properties label { display: grid; grid-template-columns: 1fr 95px; align-items: center; gap: 10px; }
+.html-multi__properties :is(input,select) { box-sizing: border-box; width: 100%; height: 26px; min-width: 0; }
+.selection-quick-bar .html-multi__tools button[aria-pressed="mixed"] {
+  background: repeating-linear-gradient(135deg, transparent 0 3px, #ffffff24 3px 6px);
+}

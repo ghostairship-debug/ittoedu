@@ -5,6 +5,8 @@ import { inspectDOMPages } from '../../../shared/html/htmlDOMPages'
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type PointerEvent as ReactPointerEvent, type ClipboardEvent as ReactClipboardEvent } from 'react'
 import { editorShortcut } from '../../../shared/editorShortcuts'
 import { entryStyleChanges } from '../../../shared/html/developmentEntryStyles'
+import { HtmlMultiSelection } from './HtmlMultiSelection'
+import { multiStyleEdits, pictureStyleEdits, svgStyleEdits } from './htmlVisualEdits'
 import { observedTextPatch } from '../../../shared/html/observedText'
 import { hasHtmlTextOverrides, liveField } from '../../../shared/html/liveEdit'
 import { applyStyles } from './HtmlDevelopmentService'
@@ -1384,15 +1386,21 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
             targetPublisher.current?.(value)
           }}
           reveal={onRevealSource ? address => { inspectorSource.current = address; onRevealSource(address) } : undefined} />}
-        {objects && active && editMode && objects.map(({ rect, handle, label }) => <div key={handle} aria-label="HTML 对象选框" title={label}
-          style={{ left: canvas.left + rect.x * canvas.scale, top: canvas.top + rect.y * canvas.scale,
-            width: rect.width * canvas.scale, height: rect.height * canvas.scale, border: '1.5px solid var(--accent)',
-            background: 'color-mix(in srgb, var(--accent) 5%, transparent)', position: 'absolute', pointerEvents: 'none', boxSizing: 'border-box', zIndex: 10 }} />)}
-        {objectFocus && objects && active && editMode && !hand && quickBar && <SelectionQuickBar {...quickBar} label="HTML 多选工具条">
-          <QuickBarLabel>已选 {objects.length} 个对象</QuickBarLabel>
+        {objectFocus && objects && active && editMode && !hand && quickBar && <HtmlMultiSelection {...quickBar}
+          objects={objects} canvas={canvas} onClear={() => controller.current?.clearSelection()}
+          onPick={(point, intent, additive) => controller.current?.pickAt(point, intent, additive)}
+          onPreview={changes => {
+            try { controller.current?.previewVisual(changes && multiStyleEdits(objects, changes)) }
+            catch (error) { controller.current?.previewVisual(null); setIssue(error instanceof Error ? error.message : String(error)) }
+          }}
+          onApply={async changes => {
+            try {
+              const result = await controller.current!.editVisual(multiStyleEdits(objects, changes))
+              if (result.status === 'rejected') setIssue(result.detail || '所选对象已变化，请重新选择。')
+            } catch (error) { controller.current?.previewVisual(null); setIssue(error instanceof Error ? error.message : String(error)) }
+          }}>
           <HtmlLocationCardButton committed={committed} element={objectFocus} />
-          <QuickBarButton label="取消多选" icon={<X size={14} />} onClick={() => controller.current?.clearSelection()} />
-        </SelectionQuickBar>}
+        </HtmlMultiSelection>}
         {selectedBox && !objects?.length && active && editMode && <div aria-label="HTML 对象选框"
           style={{ left: selectedBox.left, top: selectedBox.top, width: selectedBox.width, height: selectedBox.height,
             position: 'absolute', border: selectedBox.points ? undefined : '1px solid var(--accent)', pointerEvents: 'none', boxSizing: 'border-box', zIndex: 10 }}>
@@ -1484,7 +1492,12 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
             const result = await controller.current!.editText(value)
             if (result.status === 'applied' || result.status === 'unchanged') textDrafts.applied(selected, source, value)
             return result
-          }} onImage={image => controller.current!.editImage(image, selected)} onStyle={patch => controller.current!.editStyle(patch, selected)}
+          }} onImage={image => controller.current!.editImage(image, selected)}
+          onPreview={patch => controller.current?.previewVisual(patch && pictureStyleEdits(selected.report, patch))}
+          onSvg={patch => controller.current!.editVisual(svgStyleEdits({ target: selected.report.live, svgPaint: selected.report.svgPaint }, patch), selected)}
+          onStyle={patch => selected.report.live && !selected.report.authoring?.record.scope?.['html:frame']
+            ? controller.current!.editVisual(pictureStyleEdits(selected.report, patch), selected)
+            : controller.current!.editStyle(patch, selected)}
           onClose={() => controller.current?.setContentEditing(false)} />}
       </div>
       {structureMounted && <Suspense fallback={structureOpen && active ? <p role="status">正在加载结构与样式…</p> : null}>

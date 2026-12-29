@@ -12,7 +12,8 @@ interface Props {
   crop: CropEdges
   onApply(crop: CropEdges): void
   onCancel(): void
-  renderWhole(width: number, height: number): ReactNode
+  /** Omit when the page already shows the whole image behind this overlay. */
+  renderWhole?(width: number, height: number): ReactNode
   renderPreview?(crop: CropEdges, w: number, h: number, zoom: number): ReactNode
   guides?: ReactNode
 }
@@ -66,8 +67,9 @@ export function GlxImageCrop({ anchor, frame, rotation = 0, crop, onApply, onCan
   const zoom = frame ? anchor.width / (Math.abs(cos) * frame.w + Math.abs(sin) * frame.h) : 1
   const w = frame ? frame.w * zoom : anchor.width, h = frame ? frame.h * zoom : anchor.height
   const cx = anchor.left + anchor.width / 2, cy = anchor.top + anchor.height / 2
-  const width = w / (1 - crop.left - crop.right), height = h / (1 - crop.top - crop.bottom)
-  const whole = { width, height, left: cx - w / 2 - width * crop.left, top: cy - h / 2 - height * crop.top }
+  const applied = renderWhole ? crop : uncut
+  const width = w / (1 - applied.left - applied.right), height = h / (1 - applied.top - applied.bottom)
+  const whole = { width, height, left: cx - w / 2 - width * applied.left, top: cy - h / 2 - height * applied.top }
   const orientation = (rect: { left: number; top: number }) => ({
     transformOrigin: `${cx - rect.left}px ${cy - rect.top}px`, transform: 'rotate(' + rotation + 'deg)',
   })
@@ -137,7 +139,7 @@ export function GlxImageCrop({ anchor, frame, rotation = 0, crop, onApply, onCan
     }
   }
 
-  return createPortal(<div ref={dialog} className="image-crop" role="dialog" aria-label="裁剪图片" aria-modal="true"
+  return createPortal(<div ref={dialog} className="image-crop" data-page-image={!renderWhole || undefined} role="dialog" aria-label="裁剪图片" aria-modal="true"
     tabIndex={-1} onKeyDown={keyboard} onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
     <div className="image-crop__backdrop" data-testid="image-crop-backdrop"
       onPointerDown={event => {
@@ -149,7 +151,7 @@ export function GlxImageCrop({ anchor, frame, rotation = 0, crop, onApply, onCan
     {/* A single masked source preserves transparency and keeps animated frames in sync. */}
     {preview && renderPreview ? <div className="image-crop__clip" inert style={{ ...box, ...orientation(box) }}>
       {renderPreview(draft, box.width / zoom, box.height / zoom, zoom)}
-    </div> : <div className="image-crop__whole" inert style={{
+    </div> : renderWhole && <div className="image-crop__whole" inert style={{
       ...whole, ...orientation(whole), opacity: 1, maskRepeat: 'no-repeat',
       maskImage: 'linear-gradient(#fff, #fff), linear-gradient(#ffffff61, #ffffff61)',
       maskSize: `${box.width}px ${box.height}px, 100% 100%`,

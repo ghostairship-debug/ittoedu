@@ -1,6 +1,6 @@
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { decodeHtmlEntities } from '../../../shared/html/htmlSourceScanner'
-import type { ComponentAuthorRecord, HtmlSelectedObject } from '../../../shared/html/preview/contracts'
+import type { ComponentAuthorRecord, HtmlSelectedObject, VisualStyleEdit } from '../../../shared/html/preview/contracts'
 import {
   acceptHtmlPreviewPageMessage, htmlPreviewPageMessageSchema, HTML_PREVIEW_TARGET_MAX,
   type HtmlElementProbe, type HtmlPointProbeRequest, type HtmlPreviewEditOutcome, type HtmlPreviewLease, type HtmlPreviewResolvedTarget, type HtmlPreviewRequest, type HtmlTextStyleRange,
@@ -559,7 +559,7 @@ export class HtmlPreviewController {
     frame?: NonNullable<HtmlTargetReport['geometry']>['frame']): Promise<HtmlPreviewEditOutcome> {
     const authorKey = target?.report.authoring?.authorKey
     const frameStyle = Boolean(target?.report.live && this.projectsInFrame(target))
-    if (!authorKey || target?.report.scriptCreated && !frameStyle || this.lease.development?.running) {
+    if (!authorKey || (target?.report.scriptCreated || target?.report.interactionFrame) && !frameStyle || this.lease.development?.running) {
       if (authorKey) this.previewGeometry(authorKey, null)
       return this.edit({ kind: 'geometry', geometry }, target, frame)
     }
@@ -596,7 +596,30 @@ export class HtmlPreviewController {
     }
     this.iframe.contentWindow?.postMessage(message, '*', [port2])
   }
-  async editImage(image: { name: string; mimeType: string; bytes: Uint8Array }, target?: HtmlSelectedTarget): Promise<HtmlPreviewEditOutcome> {
+  previewVisual(edits: VisualStyleEdit[] | null) {
+    this.iframe.contentWindow?.postMessage({ type: 'html-preview.visual-preview', loadId: this.lease.loadId, edits }, '*')
+  }
+  async editVisual(edits: VisualStyleEdit[], target?: HtmlSelectedTarget): Promise<HtmlPreviewEditOutcome> {
+    if (!this.active || !this.editMode || !this.visible || (target && this.selected?.report.handle !== target.report.handle))
+      return { status: 'rejected', reason: 'stale-revision' }
+    if (!edits.length) { this.previewVisual(null); return { status: 'unchanged', revision: this.revision } }
+    this.writing++
+    try {
+      const result = await window.desktopAPI.workspaceFiles!({ type: 'html-preview.edit-source',
+        operationId: crypto.randomUUID(), documentId: this.lease.documentId, epoch: this.lease.epoch,
+        baseRevision: this.revision, bindingVersion: this.bindingVersion, leaseId: this.lease.leaseId,
+        loadId: this.lease.loadId, command: { type: 'visual', edits } })
+      if (result.status === 'rejected') return { ...result, detail: result.message }
+      if (result.status === 'unchanged') return result
+      this.revision = Math.max(this.revision, result.revision)
+      if (this.active) this.refreshTargets()
+      return { ...result, patch: { handle: target?.report.handle ?? '', kind: target?.report.kind ?? 'image', value: target?.report.rawText ?? '' } }
+    } finally {
+      this.previewVisual(null)
+      this.writing--
+    }
+  }
+  async editImage(image: { name: string; mimeType: string; bytes: Uint8Array; all?: boolean; restore?: boolean }, target?: HtmlSelectedTarget): Promise<HtmlPreviewEditOutcome> {
     return this.edit({ kind: 'image', ...image }, target)
   }
   async insertInlineImage(report: HtmlTargetReport, revision: number,
@@ -635,7 +658,8 @@ export class HtmlPreviewController {
     // A generated child's CSS lives inside its source container. Send the
     // child patch directly, just like a text edit, to keep the current scene.
     const embedded = this.projectsInFrame(target)
-    const nativeStyle = !embedded && (change.kind === 'geometry' || change.kind === 'style' && !(change.range && locator.liveRange))
+    const nativeStyle = !embedded && (change.kind === 'geometry' || change.kind === 'style' && !(change.range && locator.liveRange)
+      || change.kind === 'image' && locator.styleImage)
     if (!nativeStyle) this.events.onEditing(operationId)
     this.writing++
     try {
@@ -647,7 +671,11 @@ export class HtmlPreviewController {
         if (!superseded && !nativeStyle) {
           // Changing program data can affect several fields or calculated
           // values. Re-run the new program instead of patching a single label.
-          if (result.patch.recompute) { this.events.onPatchMismatch(); return result }
+          if (result.patch.recompute) {
+            if (change.kind === 'image') this.setContentEditing(false)
+            this.events.onPatchMismatch()
+            return result
+          }
           const previewKey = result.patch.liveStyle ? this.takeGeometryPreview(operationId) : undefined
           this.patch({ ...result.patch, expected: target.report.rawText }, previewKey)
           if (result.patch.authoringRecords) this.iframe.contentWindow?.postMessage({ type: 'html-preview.authoring-records',

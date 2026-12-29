@@ -32,6 +32,7 @@ function readGroup(owner: HTMLElement): TextGroup | undefined {
     for (const child of parent.childNodes) {
       if (child.nodeType === 3 && child.nodeValue?.trim()) words++
       if (child.nodeType !== 1) continue
+      if (child instanceof win.SVGSVGElement && /^(absolute|fixed)$/.test(win.getComputedStyle(child).position)) continue
       if (!(child instanceof win.HTMLElement) || child.matches('[role],[contenteditable],[tabindex],[onclick],[data-flow-bilateral-gap]')
         || child.onclick || child.shadowRoot) return false
       if (child.localName === 'br') continue

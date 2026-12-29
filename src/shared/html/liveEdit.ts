@@ -223,9 +223,14 @@ export function getLiveCss(source: string) {
 }
 
 const scoped = '@media not all{'
+// An SVG replacement is a new background. Keep the original paths for
+// restoration, and leave interactive drawings and their transforms intact.
+const svgControls = ':is(a,[role=button],[role=link],[role=switch],[onclick],[tabindex],[data-action],[data-act],[aria-pressed])'
+const svgMask = ';& :is(path,line,ellipse,polyline,polygon,rect,circle,text,image,use,foreignObject):not(' +
+  svgControls + ',& ' + svgControls + ' *,:is(defs,clipPath,mask,pattern,symbol) *){opacity:0 !important}'
 type StyleAddress = Pick<LiveTarget, 'selector' | 'guard'>
 
-function styleKey({ selector, guard }: StyleAddress) {
+export function styleKey({ selector, guard }: StyleAddress) {
   if (!guard) return selector
   const encoded = JSON.stringify(liveTargetSchema.shape.guard.parse(guard)).replace(/</g, '\\u003c').replace(/\*/g, '\\u002a')
   return '/*' + encoded + '*/' + selector
@@ -241,7 +246,7 @@ export function liveStyles(source: string) {
   const rules = new Map<string, Record<string, string>>()
   const css = getLiveCss(source)
   const rulesText = css.startsWith(localLayer) && css.endsWith('}') ? css.slice(localLayer.length, -1) : css
-  for (const line of rulesText.split('\n')) {
+  for (const line of rulesText.replaceAll(svgMask, '').split('\n')) {
     if (!line) continue
     const rule = line.startsWith(scoped + '/*') && line.endsWith('}') ? line.slice(scoped.length, -1) : line
     const match = /^((?:\/\*.+?\*\/)?[^{}]+)\{([^{}]+)\}$/.exec(rule)
@@ -263,8 +268,34 @@ export function readLiveStyle(source: string, target: LiveTarget): Record<string
 // Keep one rule per instance. Repeated gestures replace its declarations.
 export function writeLiveStyle(source: string, target: StyleAddress & Partial<Pick<LiveTarget, 'translate' | 'display'>>,
   patch: Record<string, string | null>, breaks?: ReturnType<typeof preserveTextBreaks>) {
+  const rules = liveStyles(source)
+  setStyle(rules, target, patch, breaks)
+  return writeStyleRules(source, rules)
+}
+
+/** All addresses in a gesture were observed at the same revision. Parse the
+ * local sheet once, then splice it once for one undoable document command. */
+export function applyVisualStyleEdits(source: string, edits: { target: StyleAddress; patch: Record<string, string | null> }[]):
+  import('./htmlSourceEdits').HtmlSourceEditResult {
+  try {
+    const rules = liveStyles(source)
+    for (const edit of edits) setStyle(rules, edit.target, edit.patch)
+    const updated = writeStyleRules(source, rules)
+    let from = 0, tail = 0
+    while (from < source.length && source[from] === updated[from]) from++
+    while (tail < Math.min(source.length, updated.length) - from &&
+      source[source.length - 1 - tail] === updated[updated.length - 1 - tail]) tail++
+    return { ok: true, source: updated, changed: updated !== source,
+      changes: [{ from, to: source.length - tail, inserted: updated.length - from - tail }] }
+  } catch (error) {
+    return { ok: false, reason: 'not-editable', message: error instanceof Error ? error.message : '未能保存所选对象的样式。' }
+  }
+}
+
+function setStyle(rules: ReturnType<typeof liveStyles>, target: StyleAddress & Partial<Pick<LiveTarget, 'translate' | 'display'>>,
+  patch: Record<string, string | null>, breaks?: ReturnType<typeof preserveTextBreaks>) {
   const selector = styleKey({ selector: liveTargetSchema.shape.selector.parse(target.selector), guard: target.guard })
-  const rules = liveStyles(source), properties = rules.get(selector) ?? {}
+  const properties = rules.get(selector) ?? {}
   if (!properties.translate && patch.translate && target.translate && target.translate !== 'none' &&
     /^[\d.\-+()% a-z]+$/i.test(target.translate)) properties['--gl-origin-translate'] = target.translate
   if (patch.display === 'inline-block' && target.display === 'inline') properties['--gl-auto-box'] = '1'
@@ -284,7 +315,6 @@ export function writeLiveStyle(source: string, target: StyleAddress & Partial<Pi
   }
   if (Object.keys(properties).length) rules.set(selector, properties)
   else rules.delete(selector)
-  return writeStyleRules(source, rules)
 }
 
 // A page counter is a condition on an existing edit, never a reason to
@@ -328,10 +358,11 @@ export function remapLiveAddresses(source: string, mapped: (address: StyleAddres
   return changed ? writeStyleRules(source, rules) : source
 }
 
-function writeStyleRules(source: string, rules: ReturnType<typeof liveStyles>) {
+export function writeStyleRules(source: string, rules: ReturnType<typeof liveStyles>) {
   let react = false
   const css = Array.from(rules, ([sel, props]) => {
-    const rule = sel + '{' + Object.entries(props).map(([k, v]) => k + ':' + v + ' !important').join(';') + '}'
+    const rule = sel + '{' + Object.entries(props).map(([k, v]) => k + ':' + v + ' !important').join(';') +
+      (props['--gl-replaced-svg'] ? svgMask : '') + '}'
     const { guard } = liveStyleAddress(sel)
     if (!guard) return rule
     if ('react' in guard) react = true

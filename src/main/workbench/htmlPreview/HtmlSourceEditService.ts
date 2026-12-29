@@ -1,23 +1,22 @@
 import type { DocumentCommand, DocumentOperation, DocumentOperationResult, DocumentResources, DocumentSnapshot } from '../../../shared/workbench/document'
 import { documentSourceReplacement } from '../../../shared/document/sourceMerge'
-import { scanHtmlSource, indexHtmlElements } from '../../../shared/html/htmlSourceScanner'
+import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import type { HtmlPreviewEditOutcome, HtmlPreviewRequest, HtmlPreviewResolvedTarget } from '../../../shared/workbench/htmlPreview'
 import { htmlPreviewBindingVersion, htmlPreviewTargetReportSchema } from '../../../shared/workbench/htmlPreview'
 import type { z } from 'zod'
 
 type HtmlPreviewTargetReport = z.infer<typeof htmlPreviewTargetReportSchema>
 import type { HtmlPreviewEditContext, HtmlPreviewEditPort } from './HtmlPreviewService'
-import { escapeHtmlAttribute, escapeHtmlText, createHtmlSourceLocator, locateHtmlSourceTarget } from './htmlSourceLocator'
+import { escapeHtmlText, createHtmlSourceLocator, locateHtmlSourceTarget } from './htmlSourceLocator'
 import { prepareHtmlImage } from './htmlImagePreparation'
-import { replaceSrcsetUrls } from '../../../shared/html/responsiveImage'
+import { pictureSource, pictureTagEdits, preservedPictureFrame, writeLivePicture } from './htmlPictureSource'
 import type { HtmlSourceEditOutcome } from '../../../shared/html/sourceEditCommands'
 import type { DragBasis } from '../../../shared/html/preview/contracts'
 import { applyHtmlSourceEdit, exitGeometryStyleProperty, prepareHtmlSourceEdit } from '../../../shared/html/htmlSourceEdits'
 import { isTextRunStyle, prepareHtmlRunStyle } from '../../../shared/html/htmlTextRunStyle'
 import { authorSpotIsSvgText } from '../../../shared/html/inlineGraphic'
 import { analyzeHtmlAuthoringRecords, atTextRevision, cssGestureTranslation, patchHtmlAuthoringRecords, readHtmlAuthoringRecords, UnresolvedHtmlAuthoringEdit } from '../../../shared/html/htmlAuthoringRecords'
-import { getLiveCss, inlineTextBreakStyle, liveField, preserveTextBreaks, readHtmlTextOverrides, readLiveStyle, writeLiveStyle } from '../../../shared/html/liveEdit'
-import { liveImage } from '../../../shared/html/liveLiteral'
+import { applyVisualStyleEdits, getLiveCss, inlineTextBreakStyle, liveField, preserveTextBreaks, readHtmlTextOverrides, readLiveStyle, writeLiveStyle } from '../../../shared/html/liveEdit'
 import { readerWorkbookField } from '../../../shared/html/readerWorkbook'
 import { generatedFormatField, type GeneratedFormat } from '../../../shared/html/generatedTextFormat'
 import { localTranslationCss } from '../../../shared/html/v2/dragHitSync'
@@ -62,7 +61,7 @@ export async function prepareHtmlTableUpdate(snapshot: DocumentSnapshot, request
 type ResolveRequest = Extract<HtmlPreviewRequest, { type: 'html-preview.resolve-target' }>
 type EditRequest = Extract<HtmlPreviewRequest, { type: 'html-preview.edit' }>
 type SourceEditRequest = Extract<HtmlPreviewRequest, { type: 'html-preview.edit-source' }>
-type EditRecord = { revision: number; report: HtmlPreviewTargetReport; resolved: HtmlPreviewResolvedTarget }
+type EditRecord = { revision: number; report: HtmlPreviewTargetReport; resolved: HtmlPreviewResolvedTarget; picture?: ReturnType<typeof pictureSource> }
 type Splice = { from: number; to: number; text: string }
 
 // The command is bound to a checked revision. Send the actual replacement
@@ -117,43 +116,6 @@ function matchingSnapshot(snapshot: DocumentSnapshot,
       : !context.bindingPath && sourceDocumentFormat(snapshot.model, snapshot.binding) === 'html')
 }
 
-function attributeRemoval(source: string, tokenStart: number, tokenEnd: number, nameStart: number, valueEnd: number): Splice | null {
-  let from = nameStart
-  while (from > tokenStart && /\s/.test(source[from - 1]!)) from -= 1
-  let to = valueEnd
-  if (source[to] === '"' || source[to] === "'") to += 1
-  if (from === nameStart || to > tokenEnd) return null
-  return { from, to, text: '' }
-}
-
-function imageResponsiveEdits(source: string, elementStart: number, url: string, mimeType: string): Splice[] | null {
-  const scan = scanHtmlSource(source)
-  const index = indexHtmlElements(source, scan.tokens)
-  const elementAt = index.elements.findIndex(element => element.startTag.start === elementStart)
-  if (elementAt < 0) return null
-  const element = index.elements[elementAt]!
-  const parent = element.parent === null ? null : index.elements[element.parent]!
-  const relevant = [element, ...(parent?.name === 'picture'
-    ? index.elements.filter(candidate => candidate.parent === element.parent && candidate.name === 'source') : [])]
-  const edits: Splice[] = []
-  for (const node of relevant) {
-    const token = scan.tokens.find(candidate => candidate.kind === 'start-tag' && candidate.span.start === node.startTag.start)
-    if (!token) return null
-    for (const attribute of token.attributes ?? []) {
-      if (node.name === 'source' && attribute.name === 'type' && attribute.decodedValue?.toLowerCase() !== mimeType.toLowerCase()) {
-        const removal = attributeRemoval(source, token.span.start, token.span.end, attribute.span.start, attribute.valueSpan?.end ?? attribute.span.end)
-        if (removal) edits.push(removal)
-        continue
-      }
-      if (attribute.name !== 'srcset') continue
-      if (!attribute.valueSpan) return null
-      edits.push({ from: attribute.valueSpan.start, to: attribute.valueSpan.end,
-        text: escapeHtmlAttribute(replaceSrcsetUrls(attribute.decodedValue ?? '', url), attribute.quote) })
-    }
-  }
-  return edits
-}
-
 function applySplices(source: string, edits: Splice[], changes?: Array<{ from: number; to: number; inserted: number }>): string | null {
   const sorted = [...edits].sort((a, b) => b.from - a.from)
   for (let index = 0; index < sorted.length; index += 1) {
@@ -190,7 +152,8 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
       if (!matchingSnapshot(snapshot, request, context)) return { status: 'rejected', reason: 'stale-revision' }
       if (snapshot.model.kind !== 'text') return { status: 'rejected', reason: 'not-editable' }
       const source = snapshot.model.source
-      const edit = prepareHtmlSourceEdit(source, request.command)
+      const edit = request.command.type === 'visual' ? applyVisualStyleEdits(source, request.command.edits)
+        : prepareHtmlSourceEdit(source, request.command)
       if (!edit.ok) return { status: 'rejected', reason: edit.reason, message: edit.message }
       if (!edit.changed) return { status: 'unchanged', revision: snapshot.revision }
       const updated = edit.source
@@ -260,11 +223,16 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
           elementSpan: { start: 0, end: 0 }, valueSpan: null, attributeName: report.attributeName,
           ...(local && report.kind === 'text' && !report.observedText && { liveText: live ? live.override ? 'display' : 'source' : 'none' }),
           ...(live && !live.override && generatedFormatField(html, report.live) && { liveRange: true }),
-          ...(local && report.kind === 'image' && report.live && { liveImage: report.attributeName === 'src'
-            && !!liveImage(html, { ...report.live, src: report.rawText }) }),
           expectedRaw: report.rawText, authoring: report.authoring } }
       }
-      this.records.set(recordKey(request.leaseId, request.loadId, report.handle), { revision: request.revision, report, resolved })
+      let picture: ReturnType<typeof pictureSource>
+      if (report.kind === 'image' && report.live && resolved.status === 'editable' && (!chain || chain === '[]')
+        && (!framePath || child) && !context.lease.development?.running) {
+        picture = pictureSource(html, report, resolved.locator)
+        resolved.locator.liveImage = !!picture
+        if (!child && picture && picture.kind !== 'tag' && picture.kind !== 'field') resolved.locator.styleImage = true
+      }
+      this.records.set(recordKey(request.leaseId, request.loadId, report.handle), { revision: request.revision, report, resolved, picture })
       targets.push(resolved)
     }
     return { revision: context.snapshot.revision, targets }
@@ -274,7 +242,8 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
     const record = this.records.get(recordKey(request.leaseId, request.loadId, request.target))
     if (!record || record.revision !== request.baseRevision || record.resolved.status !== 'editable'
       || ((request.change.kind === 'text' || request.change.kind === 'image') && record.report.kind !== request.change.kind)) return { status: 'rejected', reason: 'not-editable' }
-    if (request.change.kind === 'image' && record.report.attributeName !== 'src') return { status: 'rejected', reason: 'not-editable' }
+    if (request.change.kind === 'image' && record.report.attributeName !== 'src' && !record.picture)
+      return { status: 'rejected', reason: 'not-editable' }
     if (request.change.kind === 'inline-image' && (record.report.kind !== 'text' || record.report.bindingStatus !== 'bound'
       || record.report.authoring?.record.kind !== 'text')) return { status: 'rejected', reason: 'not-editable' }
     const resolvedRecord = record.resolved
@@ -297,16 +266,48 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
       let imageUrl: string | undefined
       if (change.kind === 'image') {
         if (address.liveImage === false) return { status: 'rejected', reason: 'not-editable' }
-        try {
-          imageUrl = await prepareHtmlImage({ file: snapshot.binding.kind === 'file' ? context : undefined,
-            operationId: request.operationId, ...change })
-        } catch { return { status: 'rejected', reason: 'not-editable' } }
+        if (change.restore && !address.originalImage || change.all && !address.imageCopies) return { status: 'rejected', reason: 'not-editable' }
+        if (!change.restore) {
+          try {
+            imageUrl = await prepareHtmlImage({ file: snapshot.binding.kind === 'file' ? context : undefined,
+              operationId: request.operationId, ...change })
+          } catch { return { status: 'rejected', reason: 'not-editable' } }
+        }
+        const picture = record.picture
+        const frame = !change.restore && preservedPictureFrame(report)
+        if (picture && (picture.kind !== 'tag' || report.scriptCreated || change.all || change.restore || frame)) {
+          const html = child?.html ?? source
+          let next: string | null | undefined
+          if (picture.kind === 'tag') {
+            const edits = pictureTagEdits(html, change.all ? picture.starts : picture.starts.slice(0, 1), imageUrl, change.mimeType, true)
+            next = edits && applySplices(html, edits)
+          } else next = writeLivePicture(html, picture, report, imageUrl)
+          if (!next) return { status: 'rejected', reason: 'not-editable' }
+          if (next === html) return { status: 'unchanged', revision: snapshot.revision }
+          const live = report.live!
+          if (frame) next = writeLiveStyle(next, live, frame)
+          if (frame && !child) {
+            const before = getLiveCss(html), after = getLiveCss(next)
+            if (after !== before) lineBreaks = { forward: { live: true, expected: before, css: after },
+              reverse: { live: true, expected: after, css: before } }
+          }
+          const updated = child ? child.replace(next) : next
+          const result = await this.dependencies.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch,
+            operationId: request.operationId, baseRevision: snapshot.revision, actor: 'human',
+            mutation: { type: 'command', command: sourceCommand(source, updated) } })
+          if (result.status !== 'applied') return result.status === 'unchanged' ? { status: 'unchanged', revision: result.revision }
+            : { status: 'rejected', reason: 'conflict' }
+          return { status: 'applied', revision: result.revision, savedRevision: null, dirty: true,
+            patch: { handle: request.target, kind: 'image', value: address.styleImage ? report.rawText : imageUrl ?? '',
+              ...(lineBreaks && { lineBreaks }),
+              ...(address.styleImage ? {} : change.all || change.restore || child && frame || picture.kind !== 'tag' && picture.kind !== 'field' ? { recompute: true }
+                : { live: { selector: live.selector, index: live.index, guard: live.guard, ...(child && { frame: nested }) } }) } }
+        }
       }
       if ((!range || address.liveRange) && address.authoring && report.live &&
-        (report.scriptCreated || change.kind === 'text' && address.liveText === 'source')
+        (report.scriptCreated || change.kind === 'geometry' && report.interactionFrame || change.kind === 'text' && address.liveText === 'source')
         && (!nested || child) && !context.lease.development?.running
-        && (change.kind === 'geometry' || change.kind === 'style' || change.kind === 'text' && address.liveText
-          || change.kind === 'image' && address.liveImage)) {
+        && (change.kind === 'geometry' || change.kind === 'style' || change.kind === 'text' && address.liveText)) {
         let updated: string | undefined
         let recompute = false
         let format: GeneratedFormat | undefined
@@ -326,8 +327,7 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
               return { status: 'rejected', reason: 'not-editable', detail: error.message }
             throw error
           }
-        } else if (change.kind === 'image') updated = liveImage(html, { ...report.live, src: report.rawText })?.replace(imageUrl!)
-        else if (change.kind === 'geometry') updated = moveLiveBox(html, report, change)
+        } else if (change.kind === 'geometry') updated = moveLiveBox(html, report, change)
         else if (range) {
           const split = generatedFormatField(html, report.live)?.range(range.from, range.to, change.patch)
           updated = split?.source
@@ -355,7 +355,7 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
             ...(recompute && { recompute }),
             ...(liveStyle && { liveStyle }),
             ...(lineBreaks && { lineBreaks }),
-            ...((change.kind === 'text' || change.kind === 'image') && { live: { selector: report.live.selector,
+            ...(change.kind === 'text' && { live: { selector: report.live.selector,
               index: report.live.index, guard: report.live.guard, ...(child && { frame: nested }), ...(restore && { restore }) } }) } }
       }
       let sourceScan: ReturnType<typeof scanHtmlSource> | undefined
@@ -517,15 +517,15 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         || (locator.valueSpan && source.slice(locator.valueSpan.start, locator.valueSpan.end) !== original.locator.expectedRaw)
         || locator.elementSpan.start !== original.locator.elementSpan.start) return { status: 'rejected', reason: 'source-changed' }
       let patchValue: string
-      let replacement: string
       let edits: Splice[] = []
       if (request.change.kind === 'text') {
         patchValue = request.change.value
-        replacement = escapeHtmlText(patchValue)
+        let replacement = escapeHtmlText(patchValue)
         const previousRaw = locator.valueSpan ? source.slice(locator.valueSpan.start, locator.valueSpan.end) : ''
         if (previousRaw.includes('\r\n') || (source.includes('\r\n') && !/(^|[^\r])\n/.test(source))) {
           replacement = replacement.replace(/\r?\n/g, '\r\n')
         }
+        if (locator.valueSpan) edits.push({ from: locator.valueSpan.start, to: locator.valueSpan.end, text: replacement })
       } else {
         patchValue = imageUrl!
         const scan = scanHtmlSource(source)
@@ -534,18 +534,9 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         if (!tag || (locator.valueSpan && !attribute?.valueSpan) || (!locator.valueSpan && attribute)) {
           return { status: 'rejected', reason: 'source-changed' }
         }
-        replacement = escapeHtmlAttribute(patchValue, attribute?.quote ?? '"')
-        const responsive = imageResponsiveEdits(source, locator.elementSpan.start, patchValue, request.change.mimeType)
+        const responsive = pictureTagEdits(source, [locator.elementSpan.start], patchValue, request.change.mimeType, !!record.picture)
         if (!responsive) return { status: 'rejected', reason: 'not-editable' }
         edits = responsive
-      }
-      if (locator.valueSpan) edits.push({ from: locator.valueSpan.start, to: locator.valueSpan.end, text: replacement })
-      else if (request.change.kind === 'image') {
-        const scan = scanHtmlSource(source)
-        const tag = scan.tokens.find(token => token.kind === 'start-tag' && token.span.start === locator.elementSpan.start)
-        if (!tag) return { status: 'rejected', reason: 'source-changed' }
-        const insertion = source[tag.span.end - 2] === '/' ? tag.span.end - 2 : tag.span.end - 1
-        edits.push({ from: insertion, to: insertion, text: ` src="${replacement}"` })
       }
       const changes: Array<{ from: number; to: number; inserted: number }> = []
       let updated = applySplices(source, edits, changes)
@@ -583,7 +574,7 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         dirty: true, patch: { handle: request.target, kind: request.change.kind, value: patchValue,
           ...(lineBreaks && { lineBreaks }),
           ...(described && existing ? { authoringRecords: sourceRecords } : {}),
-          ...(request.change.kind === 'image' && edits.length > 1 ? { rewroteResponsive: true } : {}) } }
+          ...(request.change.kind === 'image' && edits.filter(edit => edit.to > edit.from).length > 1 ? { rewroteResponsive: true } : {}) } }
     })
   }
 }

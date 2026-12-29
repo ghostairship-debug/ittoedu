@@ -14,7 +14,10 @@ import {
 import { patchPlacedImage } from './patchPlacedImage'
 import { imageFrame } from './imageFrame'
 import { textGroup, type TextGroupCache } from './textGroup'
-import { describeObject, insideMarquee, startMarquee, visualObject, type ObjectHit, type VisibleObject } from './objectSelection'
+import { insideMarquee, startMarquee, visualObject, type ObjectHit, type VisibleObject } from './objectSelection'
+import { interactionFrame } from './interactionFrame'
+import { createVisualPreview, describeSelection, measureFrame, pictureProperties } from './visualSelection'
+import { readSvgPaint } from './svgPaint'
 import { paragraphTextRun } from '../htmlInlineImageStyle'
 import { replaceSrcsetUrls, imageMimeFromUrl } from '../responsiveImage'
 import { createElementPreview, inlineMarkupWrites, probeHtmlElements, readHtmlElementProbe } from './probeHtmlElements'
@@ -105,7 +108,8 @@ type Scroll = { type: 'html-preview.scroll'; loadId: string; x: number; y: numbe
 type WriterCommand = { type: 'html-preview.writer'; loadId: string } & HtmlWriterRequest
 type PickPoint = { type: 'html-preview.pick'; loadId: string; x: number; y: number; additive?: boolean } &
   ({ intent: 'select' | 'edit' } | { intent: 'marquee'; width: number; height: number })
-type Command = Init | WriterCommand | Scroll | HtmlAnimationCommand | HtmlPointProbeRequest | Patch | PlaceImage | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource | PickPoint | DevelopmentStyles | InnerAction
+type VisualPreview = { type: 'html-preview.visual-preview'; loadId: string; edits: import('./contracts').VisualStyleEdit[] | null }
+type Command = Init | WriterCommand | Scroll | HtmlAnimationCommand | HtmlPointProbeRequest | Patch | PlaceImage | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource | PickPoint | DevelopmentStyles | InnerAction | VisualPreview
 
 interface RuntimeNodeTracking {
   markupOf: ReturnType<typeof inlineMarkupWrites>['lookup']
@@ -466,7 +470,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   if (previousConsumer && previousConsumer !== inheritedConsumer) previousConsumer.dispose()
   let syncDocuments = () => {}
   const authoring = inheritedConsumer ?? tracking.previewRead(() => createNestedDomAuthoring(doc.documentElement, createDomAuthoring, {
-    records: () => authorWindow.__cwHtmlAuthoringRecords ?? {}, inlineGraphics: 'frame',
+    records: () => authorWindow.__cwHtmlAuthoringRecords ?? {}, inlineGraphics: 'frame', interactionFrame,
     shadowRoot: host => frameBridge.shadowRoot(host),
     resourceReference: value => frameBridge.resourceReference(value),
     resolveResource: value => frameBridge.resolveResource(value),
@@ -569,7 +573,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       ? liveTarget(element, node) : undefined
     const owner = geometry?.control ? element.closest('button,a[href],[role="button"],[role="link"],[data-cw-move-anchor]')
       : geometry?.textBlock ? element.closest('button,div,p,blockquote,h1,h2,h3,h4,h5,h6')
-        : element.localName === 'tspan' ? element.closest('text') : element
+        : element.localName === 'tspan' ? element.closest('text') : isText(node) || !selectedText ? element : interactionFrame(element)
     const liveBox = live && geometry && owner ? owner === element ? live : liveTarget(owner) : undefined
     const textStyle = authoring.textStyle(node)
     const imageStyle = selectedText && !isText(node) && element.ownerDocument.defaultView?.getComputedStyle(element)
@@ -588,8 +592,15 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       rawText: isText(node) ? node.data : isImage(node) ? node.getAttribute('src') ?? '' : '',
       ...(group && { displayText: group.text, groupRect: group.rect }),
       ...(isImage(node) && node.alt && { displayText: node.alt.slice(0, 160) }),
-      ...(imageStyle && { imageStyle: Object.fromEntries(['object-fit', 'object-position', 'opacity', 'border-top-left-radius',
-        'rotate', 'scale', 'width', 'height'].map(key => [key, imageStyle.getPropertyValue(key)])) }),
+      ...(isDrawing(node) && element.hasAttribute('aria-label') && { displayText: element.getAttribute('aria-label')!.slice(0, 160) }),
+      ...(imageStyle && { imageStyle: {
+        ...Object.fromEntries(pictureProperties.map(key => [key,
+          owner && owner !== element && (key === 'rotate' || key === 'scale') ? getComputedStyle(owner).getPropertyValue(key) : imageStyle.getPropertyValue(key)])),
+        ...(isImage(node) && String(element.computedStyleMap?.().get('width')) === 'auto' && { 'auto-width': '1' }),
+        ...(isImage(node) && String(element.computedStyleMap?.().get('height')) === 'auto' && { 'auto-height': '1' }),
+      },
+        svgPaint: readSvgPaint(element),
+        ...(owner && owner !== element && { interactionFrame: true, visualFrame: measureFrame(owner, liveBox) }) }),
       attributeName: isImage(node) ? 'src' : null,
       ...(selectedText && isDrawing(node) && { artwork: imageFrame(node)?.kind }),
       ...(isImage(node) && paragraphFloat(node) && { paragraphFloat: true as const }),
@@ -685,6 +696,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   const measureObject = (hit: ObjectHit, cache?: TextGroupCache) => visualObject(hit, doc, node => authoring.rect(node), cache)
   let visibleObjects: VisibleObject[] = []
   let multiple = new Map<Node, ObjectHit>()
+  const visualPreview = createVisualPreview(doc)
+  const clearVisualPreview = () => { if (visualPreview.active) tracking.withoutTracking(() => visualPreview.show(null)) }
   let marquee: ReturnType<typeof startMarquee> | undefined
   const drawMarkers = (resizing?: MessagePort) => {
     if (!visible) { tracking.withoutTracking(() => markers?.remove()); return }
@@ -801,7 +814,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       return reports
     })
     drawMarkers()
-    if (multiple.size) refreshMultiple()
+    if (multiple.size && !visualPreview.active) refreshMultiple()
     for (let start = 0; start < reports.length; start += HTML_PREVIEW_TARGET_MAX) {
       send({ event: 'edit-targets', scanId, targets: reports.slice(start, start + HTML_PREVIEW_TARGET_MAX) })
     }
@@ -963,7 +976,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       pausedMedia.clear(); pausedAnimations.clear()
     }
   }
-  let pointerTarget: { handle: string; pointerId: number; document: Document } | undefined
+  let pointerTarget: { handle: string; pointerId: number; document: Document; screenX: number; screenY: number; moved?: boolean } | undefined
   // A control may still be returning from its pressed state when the edit
   // receipt arrives. Measure the selected object again at its resting position.
   const onTransformEnd = (event: TransitionEvent) => {
@@ -1066,7 +1079,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     const objects = readAuthoring(() => [...hits.values()].filter(hit => hit.node.isConnected && authoring.visible(hit.node))
       .map(hit => measureObject(hit)))
     if (objects.length > 1) {
-      const values = objects.map(item => describeObject(item, handleOf(item.node)))
+      const values = tracking.previewRead(() => describeSelection(objects, handleOf, doc))
       const stamp = JSON.stringify(values)
       if (refresh && stamp === lastObjects) return
       lastObjects = stamp
@@ -1184,10 +1197,20 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     if (phase === 'start') {
       pointerTarget = dragHandle && dragHandle === selected && nodes.get(dragHandle)?.isConnected && isNode(event.target)
-        ? { handle: dragHandle, pointerId: (event as PointerEvent).pointerId ?? 0, document: event.target.ownerDocument ?? doc } : undefined
+        ? { handle: dragHandle, pointerId: (event as PointerEvent).pointerId ?? 0, document: event.target.ownerDocument ?? doc,
+          screenX: (event as MouseEvent).screenX, screenY: (event as MouseEvent).screenY } : undefined
     }
     const current = pointerTarget
     if (!current) return
+    // Opening the page strip or a tool can move the iframe under a stationary
+    // pointer between down and up. This remains a click, including on double-click.
+    if (!current.moved && (phase === 'update' || phase === 'end')) {
+      const mouse = event as MouseEvent
+      if (Math.hypot(mouse.screenX - current.screenX, mouse.screenY - current.screenY) < 3) {
+        if (phase === 'update') return
+        phase = 'cancel'
+      } else current.moved = true
+    }
     const rootPoint = pointInRoot(current.document, point)
     const canvas = phase === 'start' && current.document === doc && nodes.get(current.handle)
     const rows = canvas instanceof win.HTMLCanvasElement
@@ -1423,6 +1446,12 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       return
     }
     if (!loadId || message.loadId !== loadId) return
+    if (message.type === 'html-preview.visual-preview') {
+      if (editMode && visible || !message.edits) tracking.withoutTracking(() => visualPreview.show(message.edits))
+      return
+    }
+    if (message.type === 'html-preview.edit-mode' || message.type === 'html-preview.visibility' && !message.active)
+      clearVisualPreview()
     if (message.type === 'html-preview.inner') {
       const port = event.ports[0]
       if (!port) return
@@ -1480,6 +1509,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       return
     }
     if (message.type === 'html-preview.styles') {
+      clearVisualPreview()
       // Restore the exact pre-gesture style for comparison and apply the
       // committed style in this same task, with no intermediate paint.
       if (typeof message.previewKey === 'string') previewGeometry(message.previewKey, null)
@@ -1552,6 +1582,10 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
           }
         }
       })
+      if (liveSheet && editMode) {
+        if (multiple.size) refreshMultiple()
+        else observeSelection()
+      }
       event.ports[0]?.postMessage(true)
       return
     }

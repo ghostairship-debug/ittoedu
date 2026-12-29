@@ -133,7 +133,10 @@ it('HTML 编辑可 Ctrl 切换整句和图形，也可从空白拖出虚线框�
     await shape.click({ modifiers: ['Control'] })
     await multi.waitFor()
     expect(await outline.count()).toBe(2)
-    await frame.locator('b').click({ modifiers: ['Control'] })
+    // Hold Ctrl first so hit testing goes through the group drag surface.
+    await page.keyboard.down('Control')
+    await frame.locator('b').click()
+    await page.keyboard.up('Control')
     await multi.waitFor({ state: 'hidden' })
     await expect.poll(async () => (await outline.boundingBox())?.width).toBeCloseTo((await frame.locator('svg').boundingBox())!.width, 0)
     const a = (await sentence.boundingBox())!, b = (await frame.locator('svg').boundingBox())!
@@ -165,6 +168,62 @@ it('HTML 编辑可 Ctrl 切换整句和图形，也可从空白拖出虚线框�
     await editor.getByRole('button', { name: '向右旋转90°' }).waitFor()
     expect(await page.getByLabel('元素属性与定位').count()).toBe(0)
     expect((await read()).dirty).toBe(false)
+  })
+}, 25000)
+
+it('HTML 多选整组移动与缩放保留相对位置，批量改字色和字号可整组撤销并离线重开', async () => {
+  const source = `<style>
+    p { position:absolute; left:100px; top:120px; width:180px; margin:0; color:navy; font:20px/40px Arial }
+    #second { left:320px; top:180px; font-size:16px }
+  </style><p id="first">A <b style="color:purple">bold</b> word</p><p id="second">An <i>italic</i> word</p>`
+  await withInspector(source, async ({ page, read, host, initial, filename }) => {
+    await page.getByRole('button', { name: '编辑', exact: true }).click()
+    const frame = page.frameLocator('iframe[title="HTML 预览"]')
+    await frame.locator('#first').click({ position: { x: 8, y: 20 } })
+    await page.getByLabel('HTML 对象选框').waitFor()
+    await frame.locator('#second').click({ position: { x: 8, y: 20 }, modifiers: ['Control'] })
+    const tools = page.getByRole('toolbar', { name: 'HTML 多选工具条' })
+    const size = tools.getByRole('spinbutton', { name: '字号' })
+    expect(await size.getAttribute('placeholder')).toBe('混合')
+    await size.fill('24')
+    await size.press('Enter')
+    const sizes = () => frame.locator('p,b,i').evaluateAll(nodes => nodes.map(el => getComputedStyle(el).fontSize))
+    const colors = () => frame.locator('p,b,i').evaluateAll(nodes => nodes.map(el => getComputedStyle(el).color))
+    await expect.poll(sizes).toEqual(Array(4).fill('24px'))
+    const original = await colors()
+    expect(original[1]).toBe('rgb(128, 0, 128)')
+    expect((await read()).undoDepth).toBe(1)
+    await tools.getByRole('button', { name: '文字颜色' }).click()
+    await tools.getByRole('radio', { name: '红色' }).click()
+    await expect.poll(colors).toEqual(Array(4).fill('rgb(239, 68, 68)'))
+    await page.keyboard.press('Control+z')
+    await expect.poll(colors).toEqual(original)
+    expect(await sizes()).toEqual(Array(4).fill('24px'))
+    const drag = async (name: string, dx: number, dy: number) => {
+      await tools.waitFor()
+      const target = (await page.getByLabel(name).first().boundingBox())!
+      const x = target.x + target.width / 2, y = target.y + target.height / 2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x + dx, y + dy, { steps: 4 })
+      await page.mouse.up()
+    }
+    const frames = (view: Pick<Page, 'locator'> = frame) => view.locator('p').evaluateAll(nodes => nodes.map(el => {
+      const { x, y, width } = el.getBoundingClientRect()
+      return [x, y, width].map(Math.round)
+    }))
+    await drag('HTML 对象选框', 30, 20)
+    await expect.poll(() => frames()).toEqual([[130, 140, 180], [350, 200, 180]])
+    await expect.poll(async () => (await read()).undoDepth).toBe(2)
+    await drag('缩放 HTML 多选 se', 80, 20)
+    await expect.poll(() => frames()).toEqual([[130, 140, 216], [394, 212, 216]])
+    await expect.poll(async () => (await read()).undoDepth).toBe(3)
+    await host.internalAPI.save(initial.documentId)
+    const reopened = await page.context().browser()!.newPage({ offline: true })
+    await reopened.setContent(await fs.readFile(filename, 'utf8'))
+    expect(await frames(reopened)).toEqual(await frames())
+    expect(await reopened.locator('b').evaluate(el => getComputedStyle(el).fontSize)).toBe('24px')
+    expect(await reopened.locator('b').evaluate(el => getComputedStyle(el).color)).toBe(original[1])
   })
 }, 25000)
 

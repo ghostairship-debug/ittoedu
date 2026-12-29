@@ -17,7 +17,7 @@
 import { z } from 'zod'
 import { canvasBoxSchema } from '../html/v2/canvasBox'
 import { htmlSourceEditCommandSchema, type HtmlSourceEditOutcome } from '../html/sourceEditCommands'
-import { HTML_PREVIEW_TARGET_MAX, htmlElementProbeSchema, htmlPreviewTargetKindSchema, htmlPreviewTargetReportSchema, htmlSelectedObjectSchema,
+import { HTML_PREVIEW_TARGET_MAX, htmlElementProbeSchema, htmlPreviewTargetKindSchema, htmlPreviewTargetReportSchema, htmlSelectedObjectSchema, visualStyleEditSchema,
   componentAuthorRecordSchema, componentAuthorRecordsSchema, jsxCallSite, type ComponentAuthorRecord, type HtmlJsxText, type HtmlPreviewStylePatch,
 } from '../html/preview/contracts'
 export { HTML_PREVIEW_TARGET_MAX, htmlElementProbeSchema, htmlPreviewTargetKindSchema, htmlPreviewTargetReportSchema,
@@ -65,7 +65,8 @@ export const htmlPreviewRequestSchema = z.discriminatedUnion('type', [
     action: z.enum(['start', 'current', 'styles', 'stop', 'status']),
     entryRevision: revision.optional(),
   }).strict(),
-  z.object({ type: z.literal('html-preview.edit-source'), operationId: id, documentId: id, epoch: id, baseRevision: revision, bindingVersion, leaseId: id, loadId: id, command: htmlSourceEditCommandSchema }).strict(),
+  z.object({ type: z.literal('html-preview.edit-source'), operationId: id, documentId: id, epoch: id, baseRevision: revision, bindingVersion, leaseId: id, loadId: id,
+    command: z.union([htmlSourceEditCommandSchema, z.object({ type: z.literal('visual'), edits: z.array(visualStyleEditSchema).min(1) }).strict()]) }).strict(),
   z.object({ type: z.literal('html-preview.touch'), documentId: id, epoch: id, revision, bindingVersion }).strict(),
   z.object({ type: z.literal('html-preview.touch-capture'), documentId: id }).strict(),
   /** Open a preview lease for an already-open HTML document in a given tab. */
@@ -109,11 +110,9 @@ export const htmlPreviewRequestSchema = z.discriminatedUnion('type', [
       componentAuthorRecordSchema.shape.overrides.shape.inlineImage.unwrap().extend({ kind: z.literal('inline-image') }),
       z.object({
         kind: z.literal('image'),
-        name: z.string().min(1),
-        mimeType: z.string().min(1),
-        bytes: z.instanceof(Uint8Array)
-          .refine(bytes => bytes.byteLength > 0, '图片字节不能为空'),
-      }).strict(),
+        name: z.string(), mimeType: z.string(), bytes: z.instanceof(Uint8Array),
+        all: z.boolean().optional(), restore: z.boolean().optional(),
+      }).strict().refine(v => v.restore || (v.name && v.mimeType && v.bytes.byteLength > 0), '请选择一张图片'),
     ]),
   }).strict(),
 ])
@@ -151,6 +150,10 @@ export interface HtmlPreviewSourceLocator {
   liveText?: 'source' | 'display' | 'none' | 'program'
   liveRange?: boolean
   liveImage?: boolean
+  /** This replacement changes only the document's existing visual layer. */
+  styleImage?: boolean
+  imageCopies?: number
+  originalImage?: boolean
   authoring?: { authorKey: string; record: ComponentAuthorRecord }
 }
 

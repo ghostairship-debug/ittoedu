@@ -122,6 +122,8 @@ interface DomAuthorOptions {
   records(): Record<string, ComponentAuthorRecord>
   sourceHtml?(): string | undefined
   inlineGraphics?: boolean | 'frame'
+  /** The HTML editor may move an illustration together with its hit areas. */
+  interactionFrame?(element: Element): Element
   /** The host projects viewport geometry together with DOM client rects. */
   viewportGeometry?: boolean
   /** Parser document identity, shared by observation and record rebinding. */
@@ -174,7 +176,7 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
   // Keep only the last detached batch, without retaining the detached DOM.
   // A list may first paint an empty loading state, then rebuild on another tick.
   const detached = new Map<string, Omit<DomAuthorObservation, 'node'>>()
-  const previews = new Map<string, { node: Target; record: ComponentAuthorRecord; geometry: ComponentAuthorGeometry }>()
+  const previews = new Map<string, { node: Target; record: ComponentAuthorRecord; geometry: ComponentAuthorGeometry; frame?: Element }>()
   const active = new Map<string, Applied>(), statuses = new Map<string, string>()
   // A floated illustration belongs to the text record. Keep the program's
   // child indices and editable text runs independent of this projection.
@@ -1007,7 +1009,9 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
     const geometry = record.overrides.geometry
     const button = (geometry?.textBlock || geometry?.control) && element.closest('button')
     if (button && within(button)) liveButtons.set(record.binding, new WeakRef(button))
-    const control = geometry?.control ? controlOf(element) : geometry?.textBlock ? button || textBlockOf(element) : geometry && svgLabelOf(element)
+    const frame = previews.get(key)?.frame
+    const control = geometry?.control ? controlOf(element) : geometry?.textBlock ? button || textBlockOf(element)
+      : frame instanceof win.HTMLElement && frame.contains(element) ? frame : geometry && svgLabelOf(element)
     applyPresentation(record, state, control)
     illustrate(key, state, contentBound && record.kind === 'text' ? record.overrides.inlineImage : undefined)
   }
@@ -1565,7 +1569,18 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
     if (!svg || svg.closest('figure[data-trial-table],[contenteditable]')) return
     if (svg.querySelector(graphicPart)) return svg
   }
+  // Effect canvases can be much larger than the button they paint. The
+  // pointer owner is the useful frame, including before the first click.
+  const effectControl = (node: Node) => {
+    if (!options.interactionFrame || !(node instanceof win.HTMLElement) || node.childElementCount !== 1
+      || !(node.firstElementChild instanceof win.HTMLCanvasElement) || !node.matches(controlSelector)
+      || options.interactionFrame(node.firstElementChild) !== node) return false
+    if ([...node.childNodes].some(child => child.nodeType === 3 && visible(child))) return false
+    session.artwork.add(node)
+    return true
+  }
   const sourceTarget = (node: Node): node is Target => {
+    if (effectControl(node)) return true
     if (!eligible(node) || displayOnly(node)) return false
     if (options.inlineGraphics === 'frame' && elementOf(node) instanceof win.SVGElement)
       return node instanceof win.SVGSVGElement ? !!drawingFrame(node) : !drawingFrame(elementOf(node))
@@ -1703,7 +1718,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
     const label = owner && labelOf(owner)
     const control = label === node ? owner : undefined
     const block = !label && node.nodeType === 3 ? blockAnchor(field) : undefined
-    const element = control ?? block?.element ?? field
+    const element = control ?? block?.element ?? (node.nodeType === 1 ? options.interactionFrame?.(field) : undefined) ?? field
     const parentElement = parentOf(element)
     // The runtime viewport is not an independently transformable text field.
     if (element === root || element === doc.body || element === doc.documentElement) return undefined
@@ -1967,7 +1982,11 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
         const key = observation.authorKey
         if (value.textBlock && (previewOwners.get(authorKey) ?? key) !== key) return
         if (value.textBlock) previewOwners.set(authorKey, key)
-        previews.set(key, { node: observation.node, record: observation.record, geometry: value })
+        // Keep the same coordinate system through the full drag, even if a
+        // hover animation changes the size of an interactive overlay.
+        const frame = node.nodeType === 1 && options.interactionFrame
+          ? previews.get(key)?.frame ?? options.interactionFrame(elementOf(node)) : undefined
+        previews.set(key, { node: observation.node, record: observation.record, geometry: value, frame })
       }
       input.moves = value ? moves : undefined
       refresh()
@@ -1987,6 +2006,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
     hit(x: number, y: number): DomAuthorObservation | undefined {
       return withReadScope(() => {
       const direct = doc.elementFromPoint?.(x, y)
+      if (direct && effectControl(direct)) return describe(direct) ?? undefined
       let element = paintedElementAt(x, y)
       const drawingOwner = element && drawingFrame(element)
       if (drawingOwner && within(drawingOwner) && visible(drawingOwner)) return describe(drawingOwner) ?? undefined
