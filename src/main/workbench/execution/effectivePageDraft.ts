@@ -30,6 +30,7 @@ export interface EffectivePageDraft {
   receipt?: ToolResult
   inlined: boolean
   missing: string[]
+  syntaxErrors?: string[]
   failedImages?: string[]
   status: 'verified' | 'unresolved' | 'stale' | 'unverified'
 }
@@ -76,22 +77,25 @@ export function missingPageResources(source: string, missing: readonly string[] 
  * supply an absent write identity. A preview cannot establish it by itself. */
 export function resolveEffectivePageDraft(input: {
   store?: EffectivePageDraftStore; callId: string; path: string; source: string; receipt?: ToolResult
-  identity?: PageIdentity; inlined?: boolean; missing?: string[]; current?: CurrentPage; submitted?: boolean
+  identity?: PageIdentity; inlined?: boolean; missing?: string[]; syntaxErrors?: string[]; current?: CurrentPage; submitted?: boolean
 }) {
   const { store, callId, current } = input
   const known = store?.get(callId)
   const receipt = known?.receipt ?? input.receipt
-  const data = receipt?.kind === 'read' ? receipt.data as Evidence & Partial<PageIdentity> & { missing?: string[] } : undefined
+  const data = receipt?.kind === 'read' ? receipt.data as Evidence & Partial<PageIdentity> & { missing?: string[]; syntaxErrors?: string[] } : undefined
   const written = pageIdentity(data?.identity ?? data)
   const identity = known?.identity ?? pageIdentity(input.identity) ?? written
   const source = data?.source ?? input.source
-  const registered = saveFact('file.save', receipt)?.missing
+  const save = saveFact('file.save', receipt)
+  const registered = save?.missing
+  const syntaxErrors = known?.syntaxErrors ?? input.syntaxErrors ?? (save ? (save.syntaxErrors ?? (save.missing !== undefined ? [] : undefined)) : data?.syntaxErrors)
   const draft: EffectivePageDraft = known ?? {
     callId, path: data?.path ?? input.path, identity, receipt, source,
     inlined: !!input.inlined,
     status: identity ? 'verified' : 'unresolved',
     missing: registered ? [...new Set([...registered, ...input.missing ?? []])]
       : missingPageResources(source, [...input.missing ?? [], ...data?.missing ?? []]),
+    ...(syntaxErrors !== undefined ? { syntaxErrors } : {}),
   }
   if (data?.dirty || path.relative(draft.path, input.path)
     || written && verifyEffectiveDraftIdentity(draft, { identity: written }) === 'stale') draft.status = 'stale'
@@ -108,13 +112,19 @@ export function resolveEffectivePageDraft(input: {
   return draft
 }
 
-async function missingFiles(root: ExecutionRunRecord['input']['workspaceRoot'], file: string, source: string) {
-  const refs = (await collectPageFiles(source, [], undefined, false)).missing
-  return refs.length ? missingDiskReferences(root, file, refs) : []
+async function analyzePageSource(root: ExecutionRunRecord['input']['workspaceRoot'], file: string, source: string) {
+  const collected = await collectPageFiles(source, [], undefined, false)
+  const absent = collected.missing.length ? await missingDiskReferences(root, file, collected.missing) : []
+  return { missing: absent, syntaxErrors: collected.syntaxErrors ?? [] }
+}
+
+export async function savedPageAnalysis(root: string, file: string, source: string) {
+  const { missing, syntaxErrors } = await analyzePageSource(root, file, source)
+  return { missing: missingPageResources(source, missing), syntaxErrors }
 }
 
 export async function savedPageMissing(root: string, file: string, source: string) {
-  return missingPageResources(source, await missingFiles(root, file, source))
+  return (await savedPageAnalysis(root, file, source)).missing
 }
 
 export type PageRun = Pick<ExecutionRunRecord, 'workflow'> & {
@@ -303,8 +313,9 @@ export async function registerSavedPage(root: ExecutionRunRecord['input']['works
   // Enriching that receipt here would make a recovered save disagree with the original.
   const saved = saveFact('file.save', input.receipt)
   if (saved) return resolveEffectivePageDraft({ ...input, missing: input.unresolvedRefs })
-  const missing = await missingFiles(root, input.path, input.source)
-  const draft = resolveEffectivePageDraft({ ...input, missing: [...input.unresolvedRefs ?? [], ...missing] })
+  const analysis = await analyzePageSource(root, input.path, input.source)
+  const draft = resolveEffectivePageDraft({ ...input, missing: [...input.unresolvedRefs ?? [], ...analysis.missing],
+    syntaxErrors: analysis.syntaxErrors })
   if (input.receipt?.kind === 'read') Object.assign(input.receipt.data as object, { missing: draft.missing })
   return draft
 }

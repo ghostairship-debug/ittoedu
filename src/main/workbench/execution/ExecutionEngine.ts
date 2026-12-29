@@ -71,7 +71,7 @@ import { taskCapabilitySelectionSchema } from '../../../shared/workbench/taskCap
 import { USER_QUESTION_TOOL, USER_QUESTION_USAGE_GUIDANCE, answerForModel, answerProblem, sameAnswer, userAnswerSchema, userQuestionInputSchema, userQuestionView, advancementModeForAnswer, type UserAnswer, type UserQuestionView } from '../../../shared/workbench/userQuestion'
 import { DEFAULT_PERMISSION_MODE, recordedPermissionMode, isInsideRoot, type ApprovalDecision, type ApprovalView, type ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
 import { modelGenerationRetry, waitForGenerationRetry } from './modelGenerationRetry'
-import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileSchemas, officeFileFormat, filePatchEdit, filePatchEdits, sourceDraft, agentFileMutationNames, isAgentFileTool, type AgentFileContext, type AgentFileService } from '../../../core/tools/AgentFileTools'
+import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileSchemas, officeFileFormat, filePatchEdit, filePatchEdits, sourceDraft, agentFileMutationNames, isAgentFileTool, type AgentFileContext, type AgentFileService, type AppliedTextRange } from '../../../core/tools/AgentFileTools'
 import { isOfficeContentTool, officeContentSchemas, officeEditOperation, officeDraftSaveCall, projectOfficePath } from '../../../core/tools/OfficeContentTools'
 import { compactToolInputError } from '../../../core/tools/ToolInputDiagnostic'
 import { isGlxV2Model, readGlxModel } from '../../../core/drivers/GlxV2Driver'
@@ -283,7 +283,7 @@ interface ActiveRun {
   sourceVersions?: Map<string, SourcePreview>
   writtenPageSources?: Map<string, Map<string, SourcePreview>>
   submittedPage?: { documentId: string; revision: number; searchable: boolean; update?: ModelChatMessage
-    rewriteSource?: string; files?: PresentedSource[]; versions?: Map<string, string> }
+    rewriteSource?: string; changeNoticeIncomplete?: boolean; files?: PresentedSource[]; versions?: Map<string, string> }
   htmlTarget?: string
   copySource?: { source: string; resources: DocumentResources }
   ordinary: boolean
@@ -352,7 +352,8 @@ interface ActiveRun {
   currentWorkFacts?: Record<string, string>
   workflowMessageIndexes?: number[]
   currentDocumentFacts?: Map<string, string>
-  directEditedSources?: Map<string, { version?: string; untrusted?: true }>
+  delegatedWriteCallIds?: Set<string>
+  committedToolMeta?: Map<string, { path?: string; version?: string; text?: string; appliedRanges?: AppliedTextRange[] }>
   previousRequest?: { requestId: string; serialized: string }
   workflowController?: AbortController
   workflowCancellation?: Promise<void>
@@ -553,7 +554,8 @@ function rewriteBasis(active: ActiveRun, requestId: string, filename: string, do
     const data = prior.result.data as { version?: string; afterVersion?: string; path?: string; advisories?: unknown } | null
     const version = name === 'file.write' ? data?.afterVersion : data?.version
     if (typeof version !== 'string' || !data) continue
-    if (prefix && name === 'file.write' && version.startsWith(prefix))
+    if (prefix && name === 'file.write' && version.startsWith(prefix)
+      && !active.delegatedWriteCallIds?.has(prior.callId) && prior.origin !== 'host')
       return { revision: Number(version.slice(prefix.length)), source: (prior.call.input as { content: string }).content }
     if (prior.requestId === requestId) continue
     if ((name === 'file.read' || name === 'file.write') && version.startsWith('sha256:')
@@ -5649,7 +5651,15 @@ export class ExecutionEngine {
                 assertActive: assertDispatchActive },
               name, page && draft ? { ...draft, content: copy?.source ?? page.source } : input,
                 this.options.gateway.operationIdentity(record.runId, tool.callId))
-              const data = outcome.data as { saved?: boolean; path?: string; status?: string }
+              const data = outcome.data as { saved?: boolean; path?: string; status?: string; afterVersion?: string }
+              if (outcome.writtenText !== undefined || outcome.appliedRanges?.length) {
+                (active.committedToolMeta ??= new Map()).set(tool.callId, {
+                  path: data?.path,
+                  version: data?.afterVersion,
+                  text: outcome.writtenText,
+                  appliedRanges: outcome.appliedRanges,
+                })
+              }
               const openedPath = data?.path
               const known = outcome.opened && active.workspaceInput && (name === 'file.open' || name === 'file.read') && typeof openedPath === 'string'
                 ? rewriteBasis(active, tool.requestId, openedPath) : undefined
@@ -6415,9 +6425,10 @@ export class ExecutionEngine {
 
     try {
       const { source, resources, missing, pageReceipt, syntaxErrors } = await prepareDirectHtml(reply, input.inputContext?.attachments ?? [], this.options.materials, pageImageReader(input))
+      const syntaxNote = syntaxErrors?.length ? '脚本语法错误（仅供定位，已保留原件）：' + syntaxErrors.join('；') : ''
       const notes = [
         missing.length ? '网页缺少本地资源：' + missing.join('、') : '',
-        syntaxErrors?.length ? '脚本语法错误（仅供定位，已保留原件）：' + syntaxErrors.join('；') : '',
+        syntaxNote,
       ].filter(Boolean)
       if (notes.length) record.remainingGoal = notes
       // Persist the actual manuscript before the user can approve or the document can change.
@@ -6436,7 +6447,8 @@ export class ExecutionEngine {
       const copy = active.copySource && reconcileHtmlRewrite(active.copySource.source, source)
       const draft = await this.options.createHtmlDraft!(copy ? copy.source : source, resources, runId, isCurrent)
       record.status = missing.length ? 'partial' : 'completed'
-      const receiptNotice = [pageReceipt, syntaxErrors?.length ? '脚本语法错误（仅供定位，已保留原件）：' + syntaxErrors.join('；') : '']
+      // publishHtmlDraft prepends remainingGoal[0]; avoid duplicating syntaxNote when missing is empty.
+      const receiptNotice = [pageReceipt, missing.length ? syntaxNote : '']
         .filter(Boolean).join('。') || undefined
       await this.publishHtmlDraft(record, draft.documentId, draft.revision, receiptNotice)
     } catch (error) {
@@ -7282,7 +7294,7 @@ export class ExecutionEngine {
           { role: 'system', content: receipt.copy
             ? '旧交付文件未覆盖。可另存时直接调用 exportCopy。用户只允许原位更新或禁止另存时，简短说明冲突。'
             : receipt.final ? '依据回执说明实际交付位置和原文件保留情况。未确认写入就说明尚未交付。'
-            : '对照原要求和本次回执。已确认的局改无需重读，办齐就简短交付，别漏答用户要的说明。只说实际验证过的结果。缺关键事实只补取该项，明确缺件或实质错误才定点修正。不要例行巡检、重做或润色。' },
+            : '前序写入已执行，以下回执为实际执行结果；对照原要求和本次回执判断结果。已确认完成的修改不要重复调用写入工具，已确认的局改无需重读，办齐就简短交付，别漏答用户要的说明。只说实际验证过的结果。缺关键事实只补取该项，明确缺件或实质错误才定点修正。不要例行巡检、重做或润色。' },
           { role: 'user', content: [record.input.instruction, ...record.steering?.filter(t => !t.senderRunId && t.appliedAt !== undefined).map(t => t.text) ?? []].join('\n') },
           ...record.messages.slice(receipt.index),
         ], tools, { key: 'conversation:' + active.affinityConversationId + ':main' })
@@ -7537,8 +7549,8 @@ export class ExecutionEngine {
         accepted = undefined
         if (!request.kind && !active.exploration && active.responsesScope && completed.assistant.nativeResponses) {
           if (receiptIndex !== undefined) {
-            // An extra tool call inside the short review round diverges from the anchored manuscript prefix.
-            if (completed.toolCalls.length) fullTurn = undefined
+            // A write/non-read tool call inside the short review round diverges from the anchored manuscript prefix.
+            if (completed.toolCalls.some(call => call.name !== 'read')) fullTurn = undefined
             if (completed.finishReason === 'stop' && !completed.toolCalls.length && fullTurn
               && !record.compacted && !record.steering?.length && !record.workflow && fullTurn.callIds.length) {
               const wanted = new Set(fullTurn.callIds)
@@ -8102,6 +8114,7 @@ export class ExecutionEngine {
                     requestId, origin: 'host', call: operation.call, state: 'pending' } : tool
                   part.call = operation.call
                   if (i) { calls.push(part); record.tools.push(part); batch.authorWrites.add(callId) }
+                  ;(active.delegatedWriteCallIds ??= new Set()).add(callId)
                   if (operation.authorVersion) authorVersions.set(callId, operation.authorVersion)
                 }
                 if (job.offline) {
@@ -8513,26 +8526,6 @@ export class ExecutionEngine {
         const handoff = await observe(await executeBatch(batch))
         if (typeof handoff === 'boolean') return handoff
         const proceed = await settle(batch)
-        if (active.responsesScope && !active.exploration && record.input.workspaceRoot) {
-          const edited = active.directEditedSources ??= new Map()
-          const root = record.input.workspaceRoot
-          for (const t of record.tools.filter(item => item.requestId === batch.requestId)) {
-            if (t.call.name !== 'file.write' && t.call.name !== 'file.patch') continue
-            const targetPath = (t.result?.kind === 'read' && typeof (t.result.data as { path?: unknown })?.path === 'string'
-              ? (t.result.data as { path: string }).path
-              : typeof (t.call.input as { path?: unknown })?.path === 'string' ? (t.call.input as { path: string }).path : undefined)
-            if (!targetPath) continue
-            const key = normalizeWorkspacePath(path.resolve(root, targetPath))
-            const data = t.result?.kind === 'read' ? t.result.data as { status?: string; rebased?: boolean; advisories?: unknown; afterVersion?: string; version?: string } : undefined
-            const ok = t.origin !== 'host' && !batch.production && data && (data.status === 'applied' || data.status === 'written')
-              && !data.rebased && !data.advisories
-            if (ok && !edited.get(key)?.untrusted) {
-              edited.set(key, { version: data.afterVersion ?? data.version })
-            } else {
-              edited.set(key, { untrusted: true })
-            }
-          }
-        }
         if (proceed && (batch.production || handoff) && !active.stopped && userSteeringCount(record) === batch.steeringAtDispatch) {
           const { copy, detail } = handoff ?? {}
           const receipts = record.tools.filter(t => t.requestId === batch.requestId)
@@ -8606,7 +8599,7 @@ export class ExecutionEngine {
           const multiFilePatch = patchedPaths.size > 1
           const changes = receipts.flatMap(t => {
             if (t.call.name !== 'file.patch' || t.result?.kind !== 'read') return []
-            const change = t.result.data as { status?: string; rebased?: boolean; path?: string; sourceSplices?: { from: number; to: number; inserted: number }[] }
+            const change = t.result.data as { status?: string; rebased?: boolean; path?: string; afterVersion?: string }
             const patch = t.call.input as { path?: string; newText?: string; edits?: { newText?: string }[] }
             const edits = patch.edits ?? [patch]
             const applied = change.status === 'applied' || change.status === 'written'
@@ -8627,38 +8620,85 @@ export class ExecutionEngine {
                   }
                 }
               } else {
-                // Keep raw worker body out of the main conversation receipt; report structural locations only.
-                const ranges = change.sourceSplices?.length
-                  ? change.sourceSplices.map(s => `${s.from}–${s.to}`).join(',')
-                  : undefined
-                locations.push(`${label || job.to}（${edits.length} 处${ranges ? '，偏移 ' + ranges : ''}）`)
+                // Keep raw worker body out of the main conversation receipt; report effective post-edit locations only.
+                const meta = active.committedToolMeta?.get(t.callId)
+                const ranges = meta?.appliedRanges?.length && (!meta.version || !change.afterVersion || meta.version === change.afterVersion)
+                  ? meta.appliedRanges : undefined
+                const shown = ranges?.slice(0, 8).map(r =>
+                  `${r.startLine === r.endLine ? `第${r.startLine}行` : `第${r.startLine}–${r.endLine}行`}(${r.from}–${r.to})`).join(', ')
+                const loc = shown ? `，生效位置 ${shown}${ranges!.length > 8 ? ` 等 ${ranges!.length} 处` : ''}` : ''
+                locations.push(`${label || job.to}（${edits.length} 处${loc}）`)
               }
             }
             return [{ ...change, count: applied ? edits.length : 0 }]
           })
-          // Zero-browser syntax check on files saved/patched in this batch. Never blocks saving or triggers a model call.
-          if (rootDir && this.options.files?.pageSource) {
+          // Version-consistent syntax diagnostics: reuse save/draft diagnostics or committed snapshots in memory.
+          // Never re-read live disk/editor files so later human edits are never misattributed to this batch.
+          if (rootDir) {
             const seenSyntax = new Set<string>()
-            const ctx = { runId: record.runId, workspaceRoot: rootDir, permission: active.permission }
-            for (const t of receipts) {
-              if (t.call.name !== 'file.write' && t.call.name !== 'file.patch' && t.call.name !== pageCreation) continue
+            const syntaxSet = new Set<string>()
+            const pushFinding = (label: string, err: string) => {
+              const finding = err.startsWith(label + ': ') ? err : `${label}: ${err}`
+              if (syntaxFindings.length < 6 && !syntaxSet.has(finding)) {
+                syntaxSet.add(finding)
+                syntaxFindings.push(finding)
+              }
+            }
+            const pageSaveKey = pageSave?.path ? normalizeWorkspacePath(path.resolve(rootDir, pageSave.path)) : undefined
+            const runtimeSyntaxFault = !!observation?.faults?.some(f => /SyntaxError/i.test(f))
+            for (let i = receipts.length - 1; i >= 0; i--) {
+              const t = receipts[i]!
               if (t.result?.kind !== 'read') continue
-              const data = t.result.data as { status?: string; path?: string; saved?: boolean }
-              if (data.status !== 'applied' && data.status !== 'written' && !data.saved) continue
-              const rawPath = data.path ?? (t.call.input as { path?: string }).path
+              const isSave = t.call.name === 'file.save'
+              if (!isSave && t.call.name !== 'file.write' && t.call.name !== 'file.patch' && t.call.name !== pageCreation) continue
+              const sf = isSave ? saveFact('file.save', t.result) : undefined
+              const data = t.result.data as { status?: string; path?: string; saved?: boolean; afterVersion?: string }
+              if (isSave) {
+                if (!sf?.path || sf.savedRevision === undefined) continue
+              } else if (data.status !== 'applied' && data.status !== 'written' && !data.saved) continue
+              const rawPath = isSave ? sf!.path : data.path ?? (t.call.input as { path?: string }).path
               if (!rawPath || !/\.(?:html?|[cm]?js)$/i.test(rawPath)) continue
               const abs = path.resolve(rootDir, rawPath)
               const key = normalizeWorkspacePath(abs)
               if (seenSyntax.has(key)) continue
               seenSyntax.add(key)
+              if (runtimeSyntaxFault && pageSaveKey && key === pageSaveKey) continue
+              const label = relLabel(abs)
+              // Priority 1: reuse saved receipt diagnostics from savedPageAnalysis.
+              if (sf && (sf.syntaxErrors !== undefined || sf.missing !== undefined)) {
+                for (const err of sf.syntaxErrors ?? []) pushFinding(label, err)
+                continue
+              }
+              // Priority 2: reuse EffectivePageDraft diagnostics from registerSavedPage.
+              const draft = active.pageDrafts.get(t.callId)
+              if (draft?.syntaxErrors !== undefined) {
+                for (const err of draft.syntaxErrors) pushFinding(label, err)
+                continue
+              }
+              // Priority 3: parse the exact committed version in memory (unsaved open doc or closed disk write).
+              let fileText: string | undefined
+              if (sf && this.options.registry.has(sf.documentId)) {
+                const snap = this.options.registry.get(sf.documentId).readRevision(sf.savedRevision!)
+                if (snap && snap.epoch === sf.epoch && isSourceDocumentModel(snap.model)) fileText = snap.model.source
+              } else {
+                const committed = committedFact(t.call.name, t.result)
+                if (committed?.status === 'applied' && this.options.registry.has(committed.documentId)) {
+                  const snap = this.options.registry.get(committed.documentId).readRevision(committed.revision)
+                  if (snap && isSourceDocumentModel(snap.model) && (!data.afterVersion || sourceDocumentVersion(snap) === data.afterVersion))
+                    fileText = snap.model.source
+                } else {
+                  const meta = active.committedToolMeta?.get(t.callId)
+                  if (meta?.text !== undefined && (!meta.version || !data.afterVersion || meta.version === data.afterVersion))
+                    fileText = meta.text
+                }
+              }
+              if (fileText === undefined) continue
               try {
-                const label = relLabel(abs)
-                const { source: fileText } = await this.options.files.pageSource(ctx, abs)
                 if (/\.html?$/i.test(abs)) {
                   const res = extractHtmlResources({ html: fileText, portableData: false })
                   for (const d of res.diagnostics) {
                     if (d.code !== 'script-parse') continue
-                    syntaxFindings.push(`${label}: ${d.message}`)
+                    pushFinding(label, d.message)
                     if (syntaxFindings.length >= 6) break
                   }
                 } else {
@@ -8666,7 +8706,7 @@ export class ExecutionEngine {
                   catch (err) {
                     const msg = err instanceof Error ? err.message : String(err)
                     try { parseJs(fileText, { ecmaVersion: 'latest', sourceType: 'script' }) }
-                    catch { syntaxFindings.push(`${label}: ${msg}`) }
+                    catch { pushFinding(label, msg) }
                   }
                 }
               } catch { /* Non-fatal diagnostic: never interrupt delivery receipt. */ }
@@ -8756,12 +8796,12 @@ export class ExecutionEngine {
         && workflowUnfinished(record.workflow).length) record.workflow.status = 'paused'
       await this.checkpoint(record)
       if (!this.closing && record.status === 'completed' && accepted)
-        this.recentTurn = { ...accepted, page: await this.responsesPage(active) }
+        this.recentTurn = { ...accepted, page: this.responsesPage(active) }
       await this.publishEnd(record)
       this.timing(record, `${record.runId}:end`, 'run.ended', { detail: { outcome: record.status } })
     }
   }
-  private async responsesPage(active: ActiveRun): Promise<ResponsesTurn['page']> {
+  private responsesPage(active: ActiveRun): ResponsesTurn['page'] {
     // Compare with the last submitted revision, never a human edit made
     // while the final response or its settlement was in flight.
     const { record } = active, root = record.input.workspaceRoot!
@@ -8770,31 +8810,54 @@ export class ExecutionEngine {
       const fact: ReturnType<typeof documentSnapshotFacts> = JSON.parse(serialized)
       if (fact.kind !== 'text' || !('path' in fact) || !this.options.registry.has(id)
         || pages.length === 1 && path.relative(pages[0]!, fact.path)) continue
-      const page = this.options.registry.get(id).readRevision(fact.revision)
+      const session = this.options.registry.get(id)
+      const page = session.readRevision(fact.revision)
       if (page && page.epoch === fact.epoch && page.binding.kind === 'file' && page.binding.path === fact.path
         && isHtmlDocument(page) && page.model.kind === 'text' && isInsideRoot(root, fact.path)) {
+        // Advance only across this main-session run's own non-delegated, non-host, non-advisory edits.
+        let targetRev = fact.revision
+        for (const t of record.tools) {
+          if (t.call.name !== 'file.patch' && t.call.name !== 'file.write') continue
+          const committed = committedFact(t.call.name, t.result)
+          if (!committed || committed.documentId !== id || committed.status !== 'applied') continue
+          if (committed.revision <= fact.revision) continue
+          const data = t.result?.kind === 'read' ? t.result.data as { advisories?: unknown } : undefined
+          if (active.delegatedWriteCallIds?.has(t.callId) || t.origin === 'host' || data?.advisories) break
+          targetRev = Math.max(targetRev, committed.revision)
+        }
+        let source = page.model.source
+        let effectiveRev = fact.revision
+        if (targetRev > fact.revision && session.readIdentity().epoch === fact.epoch) {
+          try {
+            const advanced = authorSourceAfterEdits(session, record.runId, fact.revision, targetRev)
+            if (advanced.source !== undefined) {
+              // An intervening non-run edit (e.g. human edit during the request) occurred.
+              // Keep ONLY what this main session received plus its own committed edits.
+              source = advanced.source
+              effectiveRev = targetRev
+            } else if (advanced.acknowledged === targetRev) {
+              const targetSnap = session.readRevision(targetRev)
+              if (targetSnap && targetSnap.epoch === fact.epoch && isHtmlDocument(targetSnap) && targetSnap.model.kind === 'text') {
+                source = targetSnap.model.source
+                effectiveRev = targetRev
+              }
+            }
+          } catch {
+            // Preserve the submitted revision if history cannot prove a safe advancement.
+            source = page.model.source
+            effectiveRev = fact.revision
+          }
+        }
         const basis = rewriteBasis(active, record.requests.at(-1)!.requestId, fact.path, page, true)
         const revision = typeof basis === 'number' ? basis : basis?.revision
         const prior = typeof basis === 'object' && 'source' in basis ? basis.source : undefined
-        let source = page.model.source
-        let rewriteSource = revision === undefined ? undefined
-          : pendingRewriteSource(this.options.registry.get(id), record.runId, revision, fact.revision, prior)
-        // Advance the entry baseline only when this main-session run directly edited it
-        // without rebase or delegation and the current saved/session source matches that edit.
-        const entryKey = normalizeWorkspacePath(path.resolve(root, fact.path))
-        const entryEdit = active.directEditedSources?.get(entryKey)
-        if (entryEdit && !entryEdit.untrusted && entryEdit.version) {
-          const session = this.options.registry.get(id)
-          const latest = session.read()
-          const diskMatch = entryEdit.version.startsWith('sha256:')
-            && !latest.dirty && latest.binding.kind === 'file' && 'sha256:' + latest.binding.version === entryEdit.version
-          const docMatch = sourceDocumentVersion(latest) === entryEdit.version
-          if ((diskMatch || docMatch) && isHtmlDocument(latest) && latest.model.kind === 'text') {
-            source = latest.model.source
-            rewriteSource = undefined
-          }
+        const rewriteSource = revision === undefined ? undefined
+          : pendingRewriteSource(session, record.runId, revision, effectiveRev, prior)
+        if (rewriteSource !== undefined && active.submittedPage?.changeNoticeIncomplete
+          && prior !== undefined && prior === active.submittedPage.rewriteSource) {
+          source = rewriteSource
         }
-        const files = await this.responsesLinkedFiles(active, fact.path, active.submittedPage?.files)
+        const files = this.responsesLinkedFiles(active, fact.path, active.submittedPage?.files)
         return { path: fact.path, source, files,
           ...(rewriteSource !== undefined && rewriteSource !== source && { rewriteSource }) }
       }
@@ -8812,27 +8875,74 @@ export class ExecutionEngine {
       if (source !== undefined) return { path: binding.path, source }
     }
   }
-  private async responsesLinkedFiles(active: ActiveRun, entryPath: string,
-    submitted?: PresentedSource[]): Promise<PresentedSource[] | undefined> {
-    if (!submitted?.length || !active.directEditedSources?.size || !this.options.files?.pageSource) return submitted
+  private responsesLinkedFiles(active: ActiveRun, entryPath: string,
+    submitted?: PresentedSource[]): PresentedSource[] | undefined {
+    if (!submitted?.length || !active.submittedPage?.versions?.size) return submitted
     const root = active.record.input.workspaceRoot
     if (!root) return submitted
     const base = path.dirname(entryPath)
-    const context = { runId: active.record.runId, workspaceRoot: root, permission: active.permission }
+    const parseDocVersion = (version: string) => {
+      const match = /^document:([^:]+):([^:]+):(\d+)$/.exec(version)
+      return match ? { documentId: match[1]!, epoch: match[2]!, revision: Number(match[3]) } : undefined
+    }
     const next: PresentedSource[] = []
     for (const file of submitted) {
+      // Never advance excerpted files; only full delivered sources can be deterministically reconstructed.
+      if (file.excerpt) { next.push(file); continue }
       const abs = path.resolve(base, file.path)
-      const edit = active.directEditedSources.get(normalizeWorkspacePath(abs))
-      // Advance a linked file only when this main-session run directly edited it
-      // without rebase or delegation, it was sent in full (not excerpt-folded),
-      // and the settled version still matches that exact edit.
-      if (!edit || edit.untrusted || file.excerpt || !edit.version) { next.push(file); continue }
-      try {
-        const current = await this.options.files.pageSource(context, abs)
-        next.push(current.version === edit.version ? { ...file, text: current.source } : file)
-      } catch {
-        next.push(file)
+      let knownVersion = active.submittedPage.versions.get(abs)
+      let knownText = file.text
+      if (!knownVersion) { next.push(file); continue }
+      const key = normalizeWorkspacePath(abs)
+      for (const t of active.record.tools) {
+        if (t.call.name !== 'file.patch' && t.call.name !== 'file.write') continue
+        if (t.result?.kind !== 'read') continue
+        const data = t.result.data as {
+          status?: string; rebased?: boolean; advisories?: unknown
+          beforeVersion?: string; afterVersion?: string; path?: string
+        }
+        const targetPath = typeof data.path === 'string' ? data.path
+          : typeof (t.call.input as { path?: unknown })?.path === 'string' ? (t.call.input as { path: string }).path : undefined
+        if (!targetPath || normalizeWorkspacePath(path.resolve(root, targetPath)) !== key) continue
+        if (data.status !== 'applied' && data.status !== 'written') continue
+        if (active.delegatedWriteCallIds?.has(t.callId) || t.origin === 'host' || data.rebased || data.advisories || !data.afterVersion) break
+        if (knownVersion.startsWith('document:')) {
+          if (data.beforeVersion !== knownVersion) break
+          const beforeDoc = parseDocVersion(knownVersion)
+          const afterDoc = parseDocVersion(data.afterVersion)
+          if (!beforeDoc || !afterDoc || beforeDoc.documentId !== afterDoc.documentId
+            || beforeDoc.epoch !== afterDoc.epoch || afterDoc.revision !== beforeDoc.revision + 1) break
+          if (!this.options.registry.has(beforeDoc.documentId)) break
+          const session = this.options.registry.get(beforeDoc.documentId)
+          if (session.readIdentity().epoch !== beforeDoc.epoch) break
+          const between = session.committedChangesSince(beforeDoc.revision).filter(c => c.result.revision <= afterDoc.revision)
+          if (between.length !== 1 || between[0]!.runId !== active.record.runId || between[0]!.result.revision !== afterDoc.revision) break
+          const snap = session.readRevision(afterDoc.revision)
+          if (!snap || !isSourceDocumentModel(snap.model)) break
+          knownVersion = data.afterVersion
+          knownText = snap.model.source
+        } else if (knownVersion.startsWith('sha256:')) {
+          let candidateText: string | undefined
+          if (t.call.name === 'file.patch') {
+            if (data.beforeVersion !== knownVersion) break
+            const patch = agentFileSchemas['file.patch'].safeParse(t.call.input).data
+            if (!patch) break
+            try {
+              candidateText = applyTextPatches(knownText, matchTextPatches(knownText, patch, /\.html?$/i.test(abs)))
+            } catch { break }
+          } else if (t.call.name === 'file.write') {
+            if (data.beforeVersion !== undefined && data.beforeVersion !== knownVersion) break
+            const input = t.call.input as { mode?: string; content?: unknown }
+            if (input?.mode !== 'replace' || typeof input.content !== 'string') break
+            candidateText = input.content
+          } else break
+          const digest = 'sha256:' + createHash('sha256').update(Buffer.from(candidateText, 'utf8')).digest('hex')
+          if (digest !== data.afterVersion) break
+          knownVersion = data.afterVersion
+          knownText = candidateText
+        } else break
       }
+      next.push(knownText !== file.text ? { ...file, text: knownText } : file)
     }
     return next
   }

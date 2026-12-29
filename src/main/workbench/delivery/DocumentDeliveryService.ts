@@ -149,8 +149,10 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
         try {
           const root = this.options.workspaceRoot?.(input.runId)
           if (root && isInsideRoot(root, snapshot.binding.path)) {
-            const { savedPageMissing } = await import('../execution/effectivePageDraft.js')
-            receipt.missing = await savedPageMissing(root, snapshot.binding.path, snapshot.model.source)
+            const { savedPageAnalysis } = await import('../execution/effectivePageDraft.js')
+            const analysis = await savedPageAnalysis(root, snapshot.binding.path, snapshot.model.source)
+            receipt.missing = analysis.missing
+            if (analysis.syntaxErrors.length) receipt.syntaxErrors = analysis.syntaxErrors
           }
         } catch {
           receipt.warnings = [...receipt.warnings, '网页已保存，未能核实所引用的资源。']

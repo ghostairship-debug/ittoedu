@@ -317,15 +317,17 @@ function pageContext(turn: Turn, { tools, newWorkspace, whole, scoped, manuscrip
   const files = standalone ? standalone.files : manuscript.files
   automatic[1] = { role: 'user', content: header + '\n' + (standalone ? standalone.material : manuscript.material) }
   // Only a successful cache join may replace the complete cold request with a delta.
-  let update: ModelChatMessage | undefined, rewriteSource: string | undefined
+  let update: ModelChatMessage | undefined, rewriteSource: string | undefined, changeNoticeIncomplete = false
   if (searchable && priorTurn?.page && page.model.kind === 'text') {
     const changes = htmlPageChanges(priorTurn.page.source, page.model.source)
+    changeNoticeIncomplete = changes === '网页原件结构已变化，请按当前稿重新定位。'
+      || !!changes?.endsWith('入口网页源码变动较多，按当前稿查读。')
     const previous = priorTurn.page.rewriteSource ?? priorTurn.page.source
     if (previous !== page.model.source) rewriteSource = previous
     update = { role: 'user', content: [header, manuscript.pageFacts!(priorTurn.page.files, files), changes].filter(Boolean).join('\n') }
   }
   return { responsesScope, priorTurn, submittedPage: { documentId: page.documentId, revision: page.revision, searchable,
-    files, versions: manuscript.versions, update, rewriteSource } }
+    files, versions: manuscript.versions, update, rewriteSource, ...(changeNoticeIncomplete && { changeNoticeIncomplete }) } }
 }
 
 export async function prepareOrdinaryContext(host: Host, turn: Turn, automatic: ModelChatMessage[], fileMessage?: ModelChatMessage) {

@@ -124,10 +124,20 @@ export interface AgentFileContext {
   /** Main-owned stop barrier, checked again immediately before a physical or document commit. */
   assertActive?: () => void
 }
+export interface AppliedTextRange {
+  from: number
+  to: number
+  startLine: number
+  endLine: number
+}
 export interface AgentFileOutcome {
   data: unknown
   /** Final disk edit after merging and inlining. Host only, outside the journal receipt. */
   savedHtml?: string
+  /** Exact effective post-edit text for the committed write. Host only, outside the journal receipt. */
+  writtenText?: string
+  /** Effective post-edit coordinates (UTF-16 offsets and 1-based lines) in the committed version. Host only. */
+  appliedRanges?: AppliedTextRange[]
   /** For the local review record only. Never part of the model-visible data. */
   reviewPreview?: import('../../shared/workbench/executionReview').ChangeReviewEntry['preview']
   /** Host-only event after binding an explicitly opened or newly created Office original. */

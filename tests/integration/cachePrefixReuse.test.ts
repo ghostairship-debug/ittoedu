@@ -385,3 +385,219 @@ it('rejects a short synthesized review context inside rememberResponsesTurn', ()
   expect(real).toBeDefined()
   expect(extendResponsesTurn(real!, record.messages.slice(0, 3), [])).toBeDefined()
 })
+
+it('retains a byline edited during the first request when the next writer uses the last supplied paragraph', async () => {
+  const path = 'test.html'
+  const original = '<!doctype html>\n<body>\n<h1>Morning</h1>\n<div class="spacer">a</div>\n<div class="spacer">b</div>\n<p>Original Byline</p>\n</body>'
+  const manual = 'Byline DURING 95337'
+  let opened: { documentId: string }
+  const h = await desktop(async (body, i) => {
+    if (i === 0) {
+      const v = h.documents.registry.get(opened.documentId).read()
+      expect(await h.documents.internalAPI.dispatch({
+        actor: 'human', operationId: randomUUID(), documentId: opened.documentId, epoch: v.epoch, baseRevision: v.revision,
+        mutation: { type: 'command', command: { type: 'markdown.replace', source: original.replace('Original Byline', manual) } },
+      })).toMatchObject({ status: 'applied' })
+      return nativeReply(i, { name: 'write', input: { body: [{ old: 'Morning', text: 'Noon' }], finish: true } })
+    }
+    if (i === 1) return nativeReply(i, '已修改标题。')
+    if (i === 2) return nativeReply(i, { name: 'tools.load', input: { names: ['file.write'] } })
+    if (i === 3) {
+      const text = body.input.flatMap(m => m.content?.map(c => c.text ?? '') ?? []).join('\n')
+      const byline = [...text.matchAll(/<p>([^<]+)<\/p>/g)].at(-1)?.[1]
+      expect(byline).toBe(manual)
+      const content = original.replace('Original Byline', byline!).replace('Morning', 'Evening')
+      return nativeReply(i, { name: 'file.write', input: { path, mode: 'replace', content } })
+    }
+    return nativeReply(i, '已修改标题。')
+  })
+  const filename = join(h.workspace.rootPath, path)
+  await writeFile(filename, original)
+  opened = await h.documents.open(filename)
+  const input = () => {
+    const v = h.documents.registry.get(opened.documentId).read()
+    return {
+      documents: [{ documentId: opened.documentId, epoch: v.epoch, revision: v.revision, writable: [{ kind: 'document' as const }] }],
+      fileContext: { references: [], openFiles: [{ documentId: opened.documentId, path, format: 'html' as const, active: true, focus: { page: 0 } }] },
+    }
+  }
+  await h.send('只把标题改为 Noon 并保存。', input())
+  const disk = await readFile(filename, 'utf8')
+  expect(disk).toContain(manual)
+  expect(disk).toContain('Noon')
+  const index = h.packets.length
+  await h.send('请做整稿替换，标题改为 Evening，保留现有署名。', input())
+  const packet = JSON.stringify(h.packets[index].input)
+  expect(packet).toContain(manual)
+  expect(packet).not.toContain('与上轮结束稿相同')
+  const final = h.documents.registry.get(opened.documentId).read()
+  const finalSource = (final.model as { source: string }).source
+  expect(finalSource).toContain('Evening')
+  expect(finalSource).toContain(manual)
+})
+
+it('preserves a byline edited during the first request even when the second writer submits a stale full replace', async () => {
+  const path = 'stale-during.html'
+  const original = '<!doctype html>\n<body>\n<h1>Morning</h1>\n<div class="spacer">a</div>\n<div class="spacer">b</div>\n<p>Original Byline</p>\n</body>'
+  const manual = 'Byline DURING STALE 441'
+  let opened: { documentId: string }
+  const h = await desktop(async (body, i) => {
+    if (i === 0) {
+      const v = h.documents.registry.get(opened.documentId).read()
+      expect(await h.documents.internalAPI.dispatch({
+        actor: 'human', operationId: randomUUID(), documentId: opened.documentId, epoch: v.epoch, baseRevision: v.revision,
+        mutation: { type: 'command', command: { type: 'markdown.replace', source: original.replace('Original Byline', manual) } },
+      })).toMatchObject({ status: 'applied' })
+      return nativeReply(i, { name: 'write', input: { body: [{ old: 'Morning', text: 'Noon' }], finish: true } })
+    }
+    if (i === 1) return nativeReply(i, '已修改标题。')
+    if (i === 2) return nativeReply(i, { name: 'tools.load', input: { names: ['file.write'] } })
+    if (i === 3) {
+      // Ignores the delta notice and writes stale Original Byline.
+      return nativeReply(i, { name: 'file.write', input: { path, mode: 'replace', content: original.replace('Morning', 'Evening') } })
+    }
+    return nativeReply(i, '已修改标题并保留署名。')
+  })
+  const filename = join(h.workspace.rootPath, path)
+  await writeFile(filename, original)
+  opened = await h.documents.open(filename)
+  const docRef = () => {
+    const v = h.documents.registry.get(opened.documentId).read()
+    return { documentId: opened.documentId, epoch: v.epoch, revision: v.revision, writable: [{ kind: 'document' as const }] }
+  }
+  await h.send('只把标题改为 Noon 并保存。', { documents: [docRef()] })
+  await h.send('把标题改为 Evening 并保留署名。', { documents: [docRef()] })
+  const finalSource = (h.documents.registry.get(opened.documentId).read().model as { source: string }).source
+  expect(finalSource).toContain('Evening')
+  expect(finalSource).toContain(manual)
+})
+
+it('preserves cross-turn human edit across local patch and subsequent stale full replace (3 turns)', async () => {
+  const path = 'three-turn.html'
+  const original = '<!doctype html>\n<body>\n<h1>Morning</h1>\n<div class="spacer">a</div>\n<div class="spacer">b</div>\n<p>Original Byline</p>\n</body>'
+  const manual = 'Human Cross-Turn 303'
+  const h = await desktop((body, i) => {
+    if (i === 0) return nativeReply(i, { name: 'write', input: { body: [{ old: 'Morning', text: 'Noon' }], finish: true } })
+    if (i === 1) return nativeReply(i, '第一轮完成。')
+    if (i === 2) return nativeReply(i, { name: 'write', input: { body: [{ old: 'Noon', text: 'Afternoon' }], finish: true } })
+    if (i === 3) return nativeReply(i, '第二轮完成。')
+    if (i === 4) return nativeReply(i, { name: 'tools.load', input: { names: ['file.write'] } })
+    if (i === 5) {
+      // Stale full replace still carrying Original Byline from Turn 1.
+      return nativeReply(i, { name: 'file.write', input: { path, mode: 'replace', content: original.replace('Morning', 'Evening') } })
+    }
+    return nativeReply(i, '第三轮完成。')
+  })
+  const filename = join(h.workspace.rootPath, path)
+  await writeFile(filename, original)
+  const opened = await h.documents.open(filename)
+  const docRef = () => {
+    const v = h.documents.registry.get(opened.documentId).read()
+    return { documentId: opened.documentId, epoch: v.epoch, revision: v.revision, writable: [{ kind: 'document' as const }] }
+  }
+  await h.send('改为 Noon 并保存。', { documents: [docRef()] })
+  const v1 = h.documents.registry.get(opened.documentId).read()
+  expect(await h.documents.internalAPI.dispatch({
+    actor: 'human', operationId: randomUUID(), documentId: opened.documentId, epoch: v1.epoch, baseRevision: v1.revision,
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: (v1.model as { source: string }).source.replace('Original Byline', manual) } },
+  })).toMatchObject({ status: 'applied' })
+  await h.send('改为 Afternoon 并保存。', { documents: [docRef()] })
+  const t3Start = h.packets.length
+  await h.send('整稿替换为 Evening 并保留署名。', { documents: [docRef()] })
+  expect(JSON.stringify(h.packets[t3Start].input)).toContain(manual)
+  const finalSource = (h.documents.registry.get(opened.documentId).read().model as { source: string }).source
+  expect(finalSource).toContain('Evening')
+  expect(finalSource).toContain(manual)
+})
+
+it('delivers a human edit made during the post-edit review round on the next turn', async () => {
+  const path = 'review-edit.html'
+  const original = '<!doctype html>\n<body>\n<h1>Morning</h1>\n<div class="spacer">a</div>\n<div class="spacer">b</div>\n<p>Original Byline</p>\n</body>'
+  const manual = 'Late Review Byline'
+  let opened: { documentId: string }
+  const h = await desktop(async (body, i) => {
+    if (i === 0) return nativeReply(i, { name: 'write', input: { body: [{ old: 'Morning', text: 'Noon' }], finish: true } })
+    if (i === 1) {
+      const v = h.documents.registry.get(opened.documentId).read()
+      expect(await h.documents.internalAPI.dispatch({
+        actor: 'human', operationId: randomUUID(), documentId: opened.documentId, epoch: v.epoch, baseRevision: v.revision,
+        mutation: { type: 'command', command: { type: 'markdown.replace', source: (v.model as { source: string }).source.replace('Original Byline', manual) } },
+      })).toMatchObject({ status: 'applied' })
+      return nativeReply(i, '已改为 Noon。')
+    }
+    if (i === 2) return nativeReply(i, '已看到最新署名。')
+    return nativeReply(i, '完成。')
+  })
+  const filename = join(h.workspace.rootPath, path)
+  await writeFile(filename, original)
+  opened = await h.documents.open(filename)
+  const docRef = () => {
+    const v = h.documents.registry.get(opened.documentId).read()
+    return { documentId: opened.documentId, epoch: v.epoch, revision: v.revision, writable: [{ kind: 'document' as const }] }
+  }
+  await h.send('改为 Noon 并保存。', { documents: [docRef()] })
+  await h.send('确认当前署名。', { documents: [docRef()] })
+  const t2Suffix = suffixText(h.packets[0], h.packets[2])
+  expect(t2Suffix).toContain(manual)
+})
+
+it('delivers an open linked file edited by a human during Turn 1 while omitting cleanly self-edited linked files', async () => {
+  const files = makeBookstoreFiles()
+  let openedStyles: { documentId: string }
+  const h = await desktop(async (body, i) => {
+    if (i === 0) {
+      // Human edits open styles.css while Turn 1 patches BOTH charts.js (disk) and styles.css (open).
+      const v = h.documents.registry.get(openedStyles.documentId).read()
+      expect(await h.documents.internalAPI.dispatch({
+        actor: 'human', operationId: randomUUID(), documentId: openedStyles.documentId, epoch: v.epoch, baseRevision: v.revision,
+        mutation: { type: 'command', command: { type: 'markdown.replace', source: files['styles.css'].replace('#111', '#222 /* HUMAN_CSS_EDIT */') } },
+      })).toMatchObject({ status: 'applied' })
+      return nativeReply(i, [
+        { name: 'write', input: { to: 'charts.js', body: [{ old: '月度借阅', text: '年度借阅趋势' }], finish: true } },
+        { name: 'write', input: { to: 'styles.css', body: [{ old: 'padding: 12px;', text: 'padding: 16px;' }], finish: true } },
+      ])
+    }
+    if (i === 1) return nativeReply(i, '已更新图表与样式。')
+    if (i === 2) return nativeReply(i, '已确认最新内容。')
+    return nativeReply(i, '完成。')
+  })
+  for (const [name, content] of Object.entries(files)) {
+    await writeFile(join(h.workspace.rootPath, name), content)
+  }
+  const opened = await h.documents.open(join(h.workspace.rootPath, 'index.html'))
+  openedStyles = await h.documents.open(join(h.workspace.rootPath, 'styles.css'))
+  const docRef = () => {
+    const v = h.documents.registry.get(opened.documentId).read()
+    return { documentId: opened.documentId, epoch: v.epoch, revision: v.revision, writable: [{ kind: 'document' as const }] }
+  }
+  await h.send('更新图表标题和卡片间距。', { documents: [docRef()] })
+  await h.send('确认当前样式和图表。', { documents: [docRef()] })
+  expectSharedPrefix(h.packets[0], h.packets[2])
+  const t2Suffix = suffixText(h.packets[0], h.packets[2])
+  // Open styles.css had an unseen human edit during Turn 1 -> MUST be delivered!
+  expect(t2Suffix).toContain('HUMAN_CSS_EDIT')
+  // Disk charts.js was cleanly patched by this main session -> MUST stay omitted!
+  expect(t2Suffix).not.toContain('UNIQUE_CHARTS_MARKER')
+})
+
+it('preserves the Round 1 manuscript prefix when the review round performs a pure read lookup', async () => {
+  const files = makeBookstoreFiles()
+  const h = await desktop((body, i) => {
+    if (i === 0) return nativeReply(i, { name: 'write', input: { body: [{ old: '书店年度报告', text: '书店 2026 年报' }], finish: true } })
+    if (i === 1) return nativeReply(i, { name: 'read', input: { from: 'index.html' } })
+    if (i === 2) return nativeReply(i, '已核对并更新标题。')
+    if (i === 3) return nativeReply(i, '已完成第二轮。')
+    return nativeReply(i, '完成。')
+  })
+  for (const [name, content] of Object.entries(files)) {
+    await writeFile(join(h.workspace.rootPath, name), content)
+  }
+  const opened = await h.documents.open(join(h.workspace.rootPath, 'index.html'))
+  const docRef = () => {
+    const v = h.documents.registry.get(opened.documentId).read()
+    return { documentId: opened.documentId, epoch: v.epoch, revision: v.revision, writable: [{ kind: 'document' as const }] }
+  }
+  await h.send('把标题改为 书店 2026 年报。', { documents: [docRef()] })
+  await h.send('继续确认。', { documents: [docRef()] })
+  expectSharedPrefix(h.packets[0], h.packets[3])
+})
