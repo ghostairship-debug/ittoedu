@@ -112,7 +112,8 @@ describe('deepAuditBatchP', () => {
       await expect(second).rejects.toThrow('cancelled-immediately')
       // A third identical request arriving before the first finishes must still wait for the first.
       const third = service.extract(original.id)
-      await Promise.resolve()
+      // Allow the third request's asynchronous snapshot read to complete before releasing the first.
+      await new Promise(resolve => setTimeout(resolve, 40))
       expect(maxActive).toBe(1)
       releaseFirst()
       expect((await first).id).toBeTruthy()

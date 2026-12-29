@@ -14,7 +14,7 @@ describe('CA173 renderer close ownership', () => {
     const webContents = Object.assign(new EventEmitter(), { send: vi.fn() }), window = Object.assign(new EventEmitter(), { webContents })
     const controller = new AbortController()
     const pending = requestRendererBeforeClose(window as any, 'save', controller.signal)
-    if (event === 'did-start-navigation') webContents.emit(event, {}, 'app://editor', false, true)
+    if (event === 'did-start-navigation') webContents.emit(event, { url: 'app://editor', isSameDocument: false, isMainFrame: true })
     else webContents.emit(event, {}, { reason: 'crashed' })
     expect(await pending).toEqual({ ready: false, dirty: false })
     expect(ipcMain.listenerCount(IPC_CHANNELS.saveAndCloseResult)).toBe(0)
@@ -25,7 +25,7 @@ describe('CA173 renderer close ownership', () => {
   it('keeps an in-page navigation waiting for its ordinary renderer result', async () => {
     const webContents = Object.assign(new EventEmitter(), { send: vi.fn() }), window = Object.assign(new EventEmitter(), { webContents })
     const controller = new AbortController(), pending = requestRendererBeforeClose(window as any, 'save', controller.signal)
-    webContents.emit('did-start-navigation', {}, 'app://editor#section', true, true)
+    webContents.emit('did-start-navigation', { url: 'app://editor#section', isSameDocument: true, isMainFrame: true })
     expect(ipcMain.listenerCount(IPC_CHANNELS.saveAndCloseResult)).toBe(1)
     const requestId = webContents.send.mock.calls[0]![1]
     ipcMain.emit(IPC_CHANNELS.saveAndCloseResult, { sender: webContents }, requestId, true)
