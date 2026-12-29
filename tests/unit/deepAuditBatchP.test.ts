@@ -84,17 +84,22 @@ describe('deepAuditBatchP', () => {
       const firstGate = new Promise<void>(resolve => { releaseFirst = resolve })
       let startedFirst!: () => void
       const firstStarted = new Promise<void>(resolve => { startedFirst = resolve })
+      let active = 0, maxActive = 0
       const service = new AttachmentService({
         directory: dir,
         extractor: {
           extract: async () => {
-            startedFirst()
-            await firstGate
-            return {
-              material: { version: 1, extractorVersion: 'fixture', format: 'pdf',
-                fragments: [{ id: 't', kind: 'text', text: 'ok', locator: { part: 'page', page: 1 } }], assets: [], gaps: [] },
-              pageImages: [], totalPages: 1, selectedPages: { from: 1, to: 1 },
-            }
+            active++
+            maxActive = Math.max(maxActive, active)
+            try {
+              startedFirst()
+              await firstGate
+              return {
+                material: { version: 1, extractorVersion: 'fixture', format: 'pdf',
+                  fragments: [{ id: 't', kind: 'text', text: 'ok', locator: { part: 'page', page: 1 } }], assets: [], gaps: [] },
+                pageImages: [], totalPages: 1, selectedPages: { from: 1, to: 1 },
+              }
+            } finally { active-- }
           },
         },
       })
@@ -105,8 +110,14 @@ describe('deepAuditBatchP', () => {
       const second = service.extract(original.id, { signal: c2.signal })
       c2.abort(new Error('cancelled-immediately'))
       await expect(second).rejects.toThrow('cancelled-immediately')
+      // A third identical request arriving before the first finishes must still wait for the first.
+      const third = service.extract(original.id)
+      await Promise.resolve()
+      expect(maxActive).toBe(1)
       releaseFirst()
       expect((await first).id).toBeTruthy()
+      expect((await third).id).toBeTruthy()
+      expect(maxActive).toBe(1)
     } finally {
       await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 })
     }

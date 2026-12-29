@@ -446,13 +446,17 @@ export class AttachmentService implements AttachmentReader {
       abort(options.signal)
       return this.extractWithKey(attachmentId, original, format, key, requested, options)
     })
-    const lock = (async () => {
-      await previous?.catch(() => undefined)
-      try { await result } catch { /* Caller receives the rejection. */ }
+    let lock!: Promise<void>
+    lock = (async () => {
+      try {
+        await previous?.catch(() => undefined)
+        try { await result } catch { /* Caller receives the rejection. */ }
+      } finally {
+        if (this.extractionQueues.get(key) === lock) this.extractionQueues.delete(key)
+      }
     })()
     this.extractionQueues.set(key, lock)
-    try { return await result }
-    finally { if (this.extractionQueues.get(key) === lock) this.extractionQueues.delete(key) }
+    return result
   }
 
   private async extractWithKey(
