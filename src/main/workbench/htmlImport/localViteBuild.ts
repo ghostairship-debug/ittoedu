@@ -72,12 +72,18 @@ export async function runViteBuild(root: string, outDir: string, signal: AbortSi
     })
   }
   return new Promise<void>((resolve, reject) => {
-    const abort = () => { void stop().then(() => reject(signal.reason), reject) }
+    let settled = false
+    const abort = () => { void stop().then(() => { if (!settled) { settled = true; reject(signal.reason) } }, error => { if (!settled) { settled = true; reject(error) } }) }
+    const cleanup = () => { signal.removeEventListener('abort', abort) }
     signal.addEventListener('abort', abort, { once: true })
-    child.once('error', () => reject(new Error(`无法启动 ${program}，请检查 Node.js 和项目目录。`)))
+    child.once('error', () => {
+      cleanup()
+      if (!settled) { settled = true; reject(new Error(`无法启动 ${program}，请检查 Node.js 和项目目录。`)) }
+    })
     child.once('close', code => {
-      signal.removeEventListener('abort', abort)
-      if (signal.aborted) return
+      cleanup()
+      if (settled || signal.aborted) return
+      settled = true
       if (code === 0) return resolve()
       if (typeError) return reject(new Error('TypeScript 检查失败，' + typeError))
       const message = reason || fallback || '请检查项目依赖和构建脚本。'

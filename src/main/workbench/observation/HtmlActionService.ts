@@ -1015,25 +1015,32 @@ export class HtmlActionService {
         // The existing carrier must receive Stop even before it is registered.
         signal: input.signal ? AbortSignal.any([signal, input.signal]) : signal }),
         late => { if (late.runId === runId) this.options.published!.releaseContext?.(late) })
-      if (context.runId !== runId || context.identity.projectId !== input.identity.projectId
-        || !sameObservationTarget(context.identity, input.identity)
-        || !sameFrozenCandidateObservation(context.frozenCandidate, frozenCandidate))
-        throw new Error('课件观察载体与原运行、候选或范围身份不符')
-      const frameToken = await this.waitForRun(runId, () => this.options.frames.frameToken(context))
-      if (this.stoppedRuns.has(runId) || input.signal?.aborted) throw new Error('课件观察已停止')
+      let ownedContext = false
       let session: Extract<ActionSession, { kind: 'published' }>
-      if (previous?.kind === 'published' && previous.context.webContentsId === context.webContentsId
-        && previous.frameToken === frameToken && sameFrozenCandidateObservation(previous.context.frozenCandidate, context.frozenCandidate)) {
-        previous.context = context
-        previous.identity = context.identity
-        session = previous
-      } else {
-        if (previous) this.retire(previous)
-        session = { kind: 'published', runId, identity: context.identity, context, frameToken, generation: 0,
-          handles: new Map(), cursors: new Map(), observationPageSize: 120,
-          errors: [], actionReceipts: new Map(), unsubscribeErrors: () => {}, stopped: false, busy: false }
-        session.unsubscribeErrors = this.options.frames.onDiagnostic(context, frameToken, entry => this.diagnostic(session, entry))
-        this.runs.set(runId, session)
+      try {
+        if (context.runId !== runId || context.identity.projectId !== input.identity.projectId
+          || !sameObservationTarget(context.identity, input.identity)
+          || !sameFrozenCandidateObservation(context.frozenCandidate, frozenCandidate))
+          throw new Error('课件观察载体与原运行、候选或范围身份不符')
+        const frameToken = await this.waitForRun(runId, () => this.options.frames.frameToken(context))
+        if (this.stoppedRuns.has(runId) || input.signal?.aborted) throw new Error('课件观察已停止')
+        if (previous?.kind === 'published' && previous.context.webContentsId === context.webContentsId
+          && previous.frameToken === frameToken && sameFrozenCandidateObservation(previous.context.frozenCandidate, context.frozenCandidate)) {
+          previous.context = context
+          previous.identity = context.identity
+          session = previous
+          ownedContext = true
+        } else {
+          if (previous) this.retire(previous)
+          session = { kind: 'published', runId, identity: context.identity, context, frameToken, generation: 0,
+            handles: new Map(), cursors: new Map(), observationPageSize: 120,
+            errors: [], actionReceipts: new Map(), unsubscribeErrors: () => {}, stopped: false, busy: false }
+          session.unsubscribeErrors = this.options.frames.onDiagnostic(context, frameToken, entry => this.diagnostic(session, entry))
+          this.runs.set(runId, session)
+          ownedContext = true
+        }
+      } finally {
+        if (!ownedContext) this.options.published!.releaseContext?.(context)
       }
       session.busy = true
       try {

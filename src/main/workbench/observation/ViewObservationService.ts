@@ -174,17 +174,28 @@ export class ViewObservationService implements ObservationServicePort {
     await this.assertCurrent(identity, input.projectId)
     if (input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
     const image = await this.options.images.put(input.runId, capture.png, capture.width, capture.height)
-    if (input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
-    await this.assertCurrent(identity, input.projectId)
-    const result = await this.crop(input.runId, { source, identity, coverage: { width: capture.width, height: capture.height,
-      ...(capture.viewport || input.viewport ? { viewport: capture.viewport ?? input.viewport } : {}) },
-      quickFacts: previewQuickFacts(capture),
-      structure: capture.structure, diagnostics: capture.diagnostics, ...(capture.runtimeDiagnostics ? { runtimeDiagnostics: capture.runtimeDiagnostics } : {}),
-      ...(capture.navigation ? { navigation: capture.navigation } : {}),
-      ...(capture.renderedContent ? { renderedContent: capture.renderedContent } : {}), image }, input.clip, input.signal, capture.png)
-    if (input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
-    await this.assertCurrent(identity, input.projectId)
-    return result
+    let croppedImageId: string | undefined
+    let delivered = false
+    try {
+      if (input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
+      await this.assertCurrent(identity, input.projectId)
+      const result = await this.crop(input.runId, { source, identity, coverage: { width: capture.width, height: capture.height,
+        ...(capture.viewport || input.viewport ? { viewport: capture.viewport ?? input.viewport } : {}) },
+        quickFacts: previewQuickFacts(capture),
+        structure: capture.structure, diagnostics: capture.diagnostics, ...(capture.runtimeDiagnostics ? { runtimeDiagnostics: capture.runtimeDiagnostics } : {}),
+        ...(capture.navigation ? { navigation: capture.navigation } : {}),
+        ...(capture.renderedContent ? { renderedContent: capture.renderedContent } : {}), image }, input.clip, input.signal, capture.png)
+      if (result.image && result.image.resourceId !== image.resourceId) croppedImageId = result.image.resourceId
+      if (input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
+      await this.assertCurrent(identity, input.projectId)
+      delivered = true
+      return result
+    } finally {
+      if (!delivered) {
+        await this.options.images.discard(input.runId, image.resourceId)
+        if (croppedImageId) await this.options.images.discard(input.runId, croppedImageId)
+      }
+    }
   }
 
   private async crop(runId: string, observation: PageObservationResult, requested?: ObservationClip, signal?: AbortSignal,

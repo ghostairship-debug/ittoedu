@@ -280,9 +280,9 @@ export class TaskHtmlPreview implements HtmlActionPreviewPort {
     owner.rejectClosed(error)
     if (owner.leaseId) this.byLease.delete(owner.leaseId)
     for (const [runId, current] of this.owned) if (current === owner) this.owned.delete(runId)
-    owner.preview.dispose()
-    owner.releaseProtocol()
-    if (owner.topLevelOwner && !owner.topLevelOwner.webContents.isDestroyed()) owner.topLevelOwner.webContents.close()
+    try { owner.preview.dispose() } catch { /* Ensure protocol and windows still tear down. */ }
+    try { owner.releaseProtocol() } catch { /* Session may already be shutting down. */ }
+    try { if (owner.topLevelOwner && !owner.topLevelOwner.webContents.isDestroyed()) owner.topLevelOwner.webContents.close() } catch { /* Ignore destroyed view. */ }
     if (!owner.window.isDestroyed()) owner.window.destroy()
   }
   releaseRun(runId: string): void { this.stopped.add(runId); const owner = this.owned.get(runId); if (owner) this.close(owner) }

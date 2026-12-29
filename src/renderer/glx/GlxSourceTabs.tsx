@@ -29,7 +29,7 @@ export function GlxSourceTabs({ project, active, label, disabled, entry, onEntry
   const imports = review ? [...review.index.dependencies].flatMap(([path, refs]) =>
     refs.filter(d => d.path === active).map(({ from, to }) => ({ path, from, to }))) : []
   useLayoutEffect(() => {
-    strip.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+    strip.current?.querySelector('[aria-selected=true]')?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
   }, [active])
   function create() {
     const name = filename.trim().replaceAll('\\', '/')

@@ -31,6 +31,7 @@ it('keeps an admitted image in its original GLX tab, saves it and preserves an u
   vi.stubGlobal('window', dom.window)
   vi.stubGlobal('document', dom.window.document)
   vi.stubGlobal('HTMLElement', dom.window.HTMLElement)
+  vi.stubGlobal('Image', dom.window.Image)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const { act, cleanup, fireEvent, render, waitFor, within } = await import('@testing-library/react/pure')
   const { GlxWorkspace } = await import('../../src/renderer/glx/GlxWorkspace')
