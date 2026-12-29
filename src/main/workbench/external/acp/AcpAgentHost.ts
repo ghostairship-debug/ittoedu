@@ -38,6 +38,8 @@ export interface AcpAgentHostOptions {
   runtimeDirectory?: string;
   /** Stop/settle the built-in execution owner before changing Agent. */
   beforeSwitch(): Promise<void>;
+  /** Fired once switching actually begins tearing down the current owner (never on rejected preparation). */
+  onSwitchStarted?(): void;
   createBinding(input: { agentId: ExternalAgentId; segmentId: string }): Promise<AcpDomainBinding>;
   onEvent?(event: AcpHostEvent): void;
   /** Persist through the existing conversation owner if persistence is available. */
@@ -175,12 +177,19 @@ export class AcpAgentHost {
     this.state.phase = 'switching'; this.state.error = undefined; this.publish();
     const switchOwner = async () => {
       keepingSession = false;
+      this.options.onSwitchStarted?.();
       await this.stopCurrent(input.install ? 'install' : 'switch');
       await this.options.beforeSwitch();
       this.assertGeneration(generation);
       this.state.selectedAgentId = agentId;
       this.state.nativeDiskAccess = false;
       this.state.configuration = []; this.state.authenticationMethods = [];
+    };
+    const cleanupUnused = async (binding: AcpDomainBinding | undefined, session: AcpAgentSession | undefined, reason: string) => {
+      try { await binding?.revoke(reason); } catch { /* Best-effort cleanup of an abandoned startup. */ }
+      try { await session?.close(); } catch { /* Best-effort cleanup of an abandoned startup. */ }
+      try { await binding?.settle(); } catch { /* Best-effort cleanup of an abandoned startup. */ }
+      try { await binding?.dispose(); } catch { /* Best-effort cleanup of an abandoned startup. */ }
     };
     this.transition = (async () => {
       // A blocked preparation for another Agent must not tear down a usable connection.
@@ -206,43 +215,76 @@ export class AcpAgentHost {
       if (keepingSession) await switchOwner();
       this.state.agents = agents;
       const persisted = await this.options.readSegments?.() ?? [];
+      signal.throwIfAborted();
       this.assertGeneration(generation);
       const segments = new Map(persisted.map(segment => [segment.id, structuredClone(segment)]));
       for (const segment of this.state.segments) segments.set(segment.id, segment);
       this.state.segments = [...segments.values()].sort((left, right) => left.startedAt.localeCompare(right.startedAt));
       this.recoverySegment = input.fresh ? undefined : this.state.segments.findLast(segment => segment.agentId === agentId);
-      this.nextSegmentId = randomUUID();
-      this.binding = await this.options.createBinding({ agentId, segmentId: this.nextSegmentId });
-      this.assertGeneration(generation);
-      this.handoff = structuredClone(this.binding.handoff ?? emptyAcpHandoff());
+      const nextSegmentId = randomUUID();
+      const createdBinding = await this.options.createBinding({ agentId, segmentId: nextSegmentId });
+      if (signal.aborted || generation !== this.generation) {
+        await cleanupUnused(createdBinding, undefined, signal.aborted ? 'startup_cancelled' : 'switch');
+        signal.throwIfAborted();
+        this.assertGeneration(generation);
+      }
+      this.nextSegmentId = nextSegmentId;
+      this.binding = createdBinding;
+      this.handoff = structuredClone(createdBinding.handoff ?? emptyAcpHandoff());
       this.state.nativeDiskAccess = true;
       this.setReadiness('connecting', '正在确认本机 Agent 的协议、认证和能力'); this.publish();
-      const connection = await initializeAcpConnection(launch, { ...options, cwd: this.binding.cwd }, {
+      const connection = await initializeAcpConnection(launch, { ...options, cwd: createdBinding.cwd }, {
         ...this.options.sessionOptions,
-        onBeforeCancel: ({ reason }) => this.binding?.revoke(reason),
+        onBeforeCancel: ({ reason }) => createdBinding.revoke(reason),
         permissionPolicy: (request, signal) => this.requestPermission(request, signal),
         onSessionUpdate: event => {
+          if (generation !== this.generation) return;
           this.state.configuration = acpConfigurationControls(this.session?.configuration ?? []);
-          this.options.onEvent?.({ type: 'update', segmentId: this.nextSegmentId,
+          this.options.onEvent?.({ type: 'update', segmentId: nextSegmentId,
             nativeSessionId: event.sessionId, update: event.update, replay: event.replay });
           this.publish();
         } }).catch(async error => {
-          await this.stopCurrent('startup_failed');
-          this.state.nativeDiskAccess = false;
+          if (generation === this.generation) {
+            await this.stopCurrent(signal.aborted ? 'startup_cancelled' : 'startup_failed');
+            this.state.nativeDiskAccess = false;
+          } else {
+            await cleanupUnused(createdBinding, undefined, 'startup_failed');
+            if (this.binding === createdBinding) {
+              this.binding = undefined; this.handoff = undefined; this.nextSegmentId = undefined;
+              this.state.nativeDiskAccess = false;
+            }
+          }
           throw error;
         });
-      this.session = connection.session;
-      signal.throwIfAborted();
-      this.assertGeneration(generation);
+      const createdSession = connection.session;
+      if (signal.aborted || generation !== this.generation) {
+        if (generation === this.generation && this.binding === createdBinding) {
+          this.session = createdSession;
+          await this.stopCurrent('startup_cancelled').catch(() => undefined);
+        } else {
+          await cleanupUnused(createdBinding, createdSession, signal.aborted ? 'startup_cancelled' : 'switch');
+          if (this.binding === createdBinding) {
+            this.binding = undefined; this.handoff = undefined; this.nextSegmentId = undefined;
+            this.state.nativeDiskAccess = false;
+          }
+          if (this.session === createdSession) this.session = undefined;
+        }
+        signal.throwIfAborted();
+        this.assertGeneration(generation);
+      }
+      this.session = createdSession;
       this.state.setup = undefined;
       this.state.phase = 'switching';
       this.connection = acpConnectionFacts(connection.launch, this.session);
-      this.sessionMcpServers = acpMcpServers(connection.initialized, this.binding);
+      this.sessionMcpServers = acpMcpServers(connection.initialized, createdBinding);
       this.state.authenticationMethods = this.authenticationMethods(connection.initialized.authMethods);
       await this.openSegment(generation);
     })();
     try { await this.transition; }
     catch (error) {
+      if (!keepingSession && signal.aborted && generation === this.generation && (this.binding || this.session)) {
+        await this.stopCurrent('startup_cancelled').catch(() => undefined);
+      }
       if (generation === this.generation) {
         const action = error instanceof AcpRepairRequired ? error.action : this.snapshot.setup?.action;
         const authRequired = object(object(error).rpcError).code === -32000;

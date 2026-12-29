@@ -62,7 +62,9 @@ export class AcpExecutionController {
   constructor(private readonly options: AcpExecutionControllerOptions) {
     this.handoffFacts = new AcpHandoffFacts({ read: options.read, artifacts: options.artifactFacts,
       execution: options.readExecution, blob: options.readExecutionBlob });
-    this.host = new AcpAgentHost({ cwd: options.cwd, runtimeDirectory: options.runtimeDirectory, beforeSwitch: async () => { await this.settlingTurn; await options.stopBuiltin(); },
+    this.host = new AcpAgentHost({ cwd: options.cwd, runtimeDirectory: options.runtimeDirectory,
+      onSwitchStarted: () => { ++this.authorityGeneration; },
+      beforeSwitch: async () => { await this.settlingTurn; await options.stopBuiltin(); },
       createBinding: async ({ agentId, segmentId }) => options.createBinding({ agentId, segmentId, handoff: await this.handoff(),
         readHandoff: input => this.handoffFacts.read(input),
         permission: () => this.permission, pending: operations => { this.unsettled = operations; },
@@ -98,13 +100,12 @@ export class AcpExecutionController {
       case 'discover': await this.host.discover(); break;
       case 'select':
         if (!input.fresh && this.host.retainSelection(input.agentId)) break;
-        ++this.authorityGeneration;
         await this.host.selectAgent(input.agentId, { fresh: input.fresh });
         await this.settlingTurn;
         break;
       case 'install':
         if (this.accepting || this.turn) throw new Error('请等待当前任务处理结束后安装 Agent');
-        ++this.authorityGeneration; await this.host.installAgent(input.agentId); await this.settlingTurn; break;
+        await this.host.installAgent(input.agentId); await this.settlingTurn; break;
       case 'cancelSetup': await this.host.cancelSetup(input.agentId); break;
       case 'authenticate': await this.host.authenticate(input.methodId); break;
       case 'configure':

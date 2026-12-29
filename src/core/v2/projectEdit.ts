@@ -121,8 +121,8 @@ export function sourceEditor({ files, bindings }: ProjectData) {
     create(to, structuredClone(copyHtmlSource(files[source], source, to)))
     // Duplicate only the explicit public view. The independent book has
     // no incoming or outgoing live edits and no implicit sheet-wide grant.
-    const views = bindings.publicCells?.filter(item => item.path === source)
-    if (views?.length) bindings.publicCells!.push(...views.map(view => ({ ...view, path: to, cells: [...view.cells] })))
+    const views = bindings.publicCells?.filter(item => pathKey(item.path) === pathKey(source))
+    if (views?.length) bindings.publicCells!.push(...views.map(view => ({ ...structuredClone(view), path: to })))
   }
   return { create, copy }
 }
@@ -428,7 +428,7 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
         cameras.push({ ...structuredClone(c), ...localControl(c), ...(c.blockId && { blockId: copiedId(c.blockId) }) })
       }
       for (const s of states.filter(s => s.pageId === op.pageId)) {
-        states.push({ ...s, ...localControl(s),
+        states.push({ ...structuredClone(s), ...localControl(s),
           ...(s.visibleBlockIds && { visibleBlockIds: s.visibleBlockIds.map(copiedId) }) })
       }
       break
@@ -523,6 +523,7 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
       if (ids.size !== op.copies.length) throw new Error('duplicate-copy-member')
       const originals = blocks.filter(b => ids.has(b.id))
       if (originals.length !== ids.size) throw new Error('找不到待复制的对象。')
+      const targetPageId = op.pageId ? find(pages, op.pageId).id : undefined
       const usedNames = new Set(blocks.flatMap(groupPath))
       const copiedPath = copiedGroups(originals, (group, b) => {
         const base = /^[0-9a-f]{8}-/i.test(group) ? ids.get(b.id)! : group + ' 副本'
@@ -535,8 +536,8 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
         const copy = duplicateBlock(copyFile, original, ids.get(original.id)!)
         if (copy.stepSourceId && !ids.has(copy.stepSourceId)) delete copy.stepSourceId
         redirectPlacement(copy, id => ids.get(id) ?? id)
-        if (op.pageId) {
-          copy.pageId = op.pageId
+        if (targetPageId) {
+          copy.pageId = targetPageId
           delete copy.global
         }
         copy.frame.x += op.dx
@@ -723,7 +724,7 @@ function targets(data: ProjectData, request: Request) {
   const placedContent = (b: ProjectData['canvas']['blocks'][number]) =>
     [source(b), b.captions && file(b.captions)]
   const copied = (b: ProjectData['canvas']['blocks'][number]) =>
-    [source(b), data.bindings.publicCells?.filter(item => item.path === b.path)]
+    [source(b), data.bindings.publicCells?.filter(item => pathKey(item.path) === pathKey(b.path))]
   const affectedLinks = (op: RemovesTarget) => incoming(data, op).map(({ owner, links, click }) =>
     ['pageId' in owner ? owner.pageId : undefined, owner.id, links, click])
   const clickTarget = (click: Block['onClick'] | null) => click &&

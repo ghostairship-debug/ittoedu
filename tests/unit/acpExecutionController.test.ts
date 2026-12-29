@@ -48,6 +48,7 @@ function fixture() {
     pendingPermissions: [], segments: [], nativeDiskAccess: true };
   vi.spyOn(controller.host, 'snapshot', 'get').mockImplementation(() => structuredClone(state));
   vi.spyOn(controller.host, 'selectAgent').mockImplementation(async agentId => {
+    controller.host['options'].onSwitchStarted?.();
     state.selectedAgentId = agentId; state.phase = agentId === 'builtin' ? 'idle' : 'ready';
     state.segment = agentId === 'builtin' ? undefined : { id: 'replacement-segment', agentId, nativeSessionId: 'replacement-native', startedAt: new Date().toISOString() };
     return structuredClone(state);
