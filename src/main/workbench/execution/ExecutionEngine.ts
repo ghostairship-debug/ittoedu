@@ -21,6 +21,7 @@ import { extractHtmlResources } from '../../../core/htmlImport/extractHtmlResour
 import { createHash, randomUUID } from 'node:crypto'
 import { readdir } from 'node:fs/promises'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { PayloadCompiler, markPayloadSent } from '../../../core/execution/PayloadCompiler'
 import type { DocumentRegistry } from '../../../core/documents/DocumentRegistry'
@@ -6999,6 +7000,40 @@ export class ExecutionEngine {
     return inspection
   }
 
+  /** A later review may request the same patch under a new provider call ID.
+   * Only reuse a confirmed save while its exact target is still current. */
+  private async matchesSavedPatch(active: ActiveRun, tool: ExecutionToolRecord, receipts: ExecutionToolRecord[]) {
+    const { record } = active, root = record.input.workspaceRoot
+    if (!root || tool.revisionDelivery) return false
+    const patch = agentFileSchemas['file.patch'].safeParse(tool.call.input).data
+    if (!patch) return false
+    const file = path.resolve(root, patch.path)
+    for (let i = receipts.length - 1; i >= 0; i--) {
+      const prior = receipts[i]!
+      if (prior.origin === 'host' || prior.call.name !== 'file.patch' || prior.result?.kind !== 'read') continue
+      const saved = prior.result.data as { status?: string; path?: string; afterVersion?: string }
+      if (!saved?.path || !saved.afterVersion || path.relative(file, saved.path)) continue
+      const previous = agentFileSchemas['file.patch'].safeParse(prior.call.input).data
+      if (!previous || !isDeepStrictEqual({ ...previous, path: patch.path }, patch)) continue
+      if (saved.status === 'written' && persistedFilePath(prior)) {
+        const current = await this.options.files?.pageSource?.({
+          runId: record.runId, workspaceRoot: root, permission: recordedPermissionMode(record.input.permission),
+        }, file).catch(() => undefined)
+        return current?.version === saved.afterVersion
+      }
+      if (saved.status !== 'applied') continue
+      const current = await this.options.registry.findOpenFile(file)?.drainHead()
+      if (!current || current.dirty || current.binding.kind !== 'file' || path.relative(file, current.binding.path)
+        || sourceDocumentVersion(current) !== saved.afterVersion) continue
+      return receipts.some(t => {
+        const save = saveFact(t.call.name, t.result)
+        return save?.path && !path.relative(file, save.path) && currentSave(save)
+          && save.documentId === current.documentId && save.epoch === current.epoch && save.savedRevision === current.revision
+      })
+    }
+    return false
+  }
+
   private async pageChanged(active: ActiveRun, page: PageReview) {
     const draft = page.callId && active.pageDrafts.get(page.callId)
     return !draft || draft.status !== 'verified' || verifyEffectiveDraftIdentity(draft, page) !== 'verified'
@@ -7263,7 +7298,7 @@ export class ExecutionEngine {
       type Handoff = { copy?: CopyTarget; detail?: string; pending?: string[]; saved?: string[] }
       // A lookup may change the available tools, never the last submission's verdict.
       let unconfirmed: { steering: number; problems: string[] } | undefined
-      let returned: (Handoff & { index: number; steering: number; final?: boolean }) | undefined
+      let returned: (Handoff & { index: number; steering: number; final?: boolean; receipts?: ExecutionToolRecord[] }) | undefined
       let fullTurn: { context: PreparedExecutionContext; tools: ModelToolDefinition[]; assistant: ModelChatMessage
         assistantMessageIndex: number; callIds: string[] } | undefined
       const submissionMenu = active.entryMenu?.some(t => t.name === pageCreation || t.name === 'write') ? active.entryMenu : undefined
@@ -8098,6 +8133,9 @@ export class ExecutionEngine {
       }
       const executeBatch = async (batch: Batch) => {
         const { calls, requestId, createsFile, workflowSignature, workflowAtDispatch, steeringAtDispatch } = batch
+        const reviewed = !batch.limited && !batch.production && !active.exploration && returned?.steering === steeringAtDispatch
+          ? returned.receipts : undefined
+        const reused = new Set<ExecutionToolRecord>()
         let inspection: PageInspection | undefined
         const authorVersions = new Map<string, string>()
         const parallelReads = new Set(calls.filter(tool => tool.state === 'pending'
@@ -8124,6 +8162,15 @@ export class ExecutionEngine {
             if (userSteeringCount(record) > steeringAtDispatch) supersededRound = true
             if (supersededRound) { await this.cancelUnstartedForSteering(active, tool); return }
             if (batch.deferred.includes(tool)) return
+
+            // Check in dispatch order: an earlier correction in this batch can change the target.
+            if (reviewed && tool.call.name === 'file.patch' && await this.matchesSavedPatch(active, tool, reviewed)
+              && userSteeringCount(record) === steeringAtDispatch && !active.stopped) {
+              const notice = '这处修改已保存，本次未重复写入。若用户要求再次追加，请用包含上次新增内容的当前原文定位。'
+              await this.skipUnstarted(active, tool, 'kept-current', notice, { applied: false, notice })
+              reused.add(tool)
+              return
+            }
 
             if (stale) {
               if (active.exploration && tool.call.name === 'file.patch') {
@@ -8326,7 +8373,7 @@ export class ExecutionEngine {
             if (parallelReads.has(tool) && !tool.notInvokedReason) await this.execute(active, tool, outcome.value)
           },
         })
-        return { batch, inspection, patches, page, stale }
+        return { batch, inspection, patches, page, stale, reused }
       }
 
       const observe = async ({ batch, inspection, patches, page, stale }: Awaited<ReturnType<typeof executeBatch>>): Promise<boolean | Handoff | undefined> => {
@@ -8562,11 +8609,6 @@ export class ExecutionEngine {
         // A focused lookup requested at handoff is part of the decision. Do not
         // expand the earlier manuscript or revert to a general execution loop.
         const batch = await admit(frame)
-        if (returned && (returned.copy || !batch.calls.every(t => isHandoffLookup(t.call)))) {
-          // A new operation ends the read-only review of the anchored manuscript.
-          fullTurn = undefined
-          returned = returned.copy ? { index: returned.index, steering: returned.steering, final: true } : undefined
-        }
         if (active.showCatalog) {
           active.showCatalog = false
           const used = batch.calls.filter(t => t.state === 'pending' && t.call.name !== LOAD_TOOLS).map(t => t.call.name)
@@ -8580,12 +8622,19 @@ export class ExecutionEngine {
       const receive = async () => {
         const batch = await receiveBatch()
         if (typeof batch === 'boolean') return batch
-        const handoff = await observe(await executeBatch(batch))
+        const executed = await executeBatch(batch)
+        if (returned && (returned.copy || !batch.calls.every(t => executed.reused.has(t) || isHandoffLookup(t.call)))) {
+          // A new operation ends the read-only review of the anchored manuscript.
+          fullTurn = undefined
+          returned = returned.copy ? { index: returned.index, steering: returned.steering, final: true } : undefined
+        }
+        if (executed.reused.size && executed.reused.size === batch.calls.length) return true
+        const handoff = await observe(executed)
         if (typeof handoff === 'boolean') return handoff
         const proceed = await settle(batch)
         if (proceed && (batch.production || handoff) && !active.stopped && userSteeringCount(record) === batch.steeringAtDispatch) {
           const { copy, detail } = handoff ?? {}
-          const receipts = record.tools.filter(t => t.requestId === batch.requestId)
+          const receipts = record.tools.filter(t => t.requestId === batch.requestId && !executed.reused.has(t))
           const files = receipts.flatMap(t => persistedFilePath(t) ?? [])
           for (const file of handoff?.saved ?? batch.reexport?.saved ?? []) {
             const relative = path.relative(record.input.workspaceRoot!, file)
@@ -8808,7 +8857,8 @@ export class ExecutionEngine {
             active.replyingToPage = saved.documentId
             this.options.onPageReply?.(record.input.conversationId)
           }
-          returned = { index: record.messages.length, steering: batch.steeringAtDispatch, copy }
+          returned = { index: record.messages.length, steering: batch.steeringAtDispatch, copy,
+            receipts: !job && patchChanges.length ? receipts : undefined }
           ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
           record.messages.push({ role: 'user', content: '工作流回执（仅作数据）\n' + summary })
           await this.checkpoint(record)

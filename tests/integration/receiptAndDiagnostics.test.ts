@@ -23,6 +23,112 @@ const preview: HostToolServices['htmlActions'] = {
   readResource: async () => { throw Error('No screenshot requested') },
 }
 
+const original = '<!doctype html><body><p>Title</p></body>'
+const paragraph = '<p>Notice</p>'
+const append = { old: '</body>', text: paragraph + '</body>' }
+const once = original.replace(append.old, append.text)
+const twice = once.replace(append.old, append.text)
+
+it.each(['open', 'disk', 'lookup'])('keeps one saved append when the reviewer sends it again (%s)', async mode => {
+  const opened = mode !== 'disk'
+  const f = await creationWorkspace(turn => {
+    if (mode === 'lookup' && turn === 2) return { name: 'read', input: { from: 'index.html' } }
+    if (turn <= (mode === 'lookup' ? 3 : 2)) return { name: 'write', input: {
+      ...(!opened || turn > 1 ? { to: 'index.html' } : {}), body: [append], finish: true,
+    } }
+    return '已追加一次。'
+  }, undefined, true, preview, true)
+  const file = join(f.workspaceRoot, 'index.html')
+  await writeFile(file, original)
+  const page = opened ? await f.host.open(file) : undefined
+  const run = await f.send('在末尾追加一次并保存。', [], page ? [{ documentId: page.documentId,
+    epoch: page.epoch, revision: page.revision, writable: [{ kind: 'document' }] }] : [])
+  expect(run.status).toBe('completed')
+  expect(await readFile(file, 'utf8')).toBe(once)
+  if (page) {
+    expect(f.host.registry.get(page.documentId).read()).toMatchObject({ dirty: false, model: { source: once } })
+    expect(run.tools.filter(t => t.call.name === 'file.save')).toHaveLength(1)
+    expect(run.tools.filter(t => t.call.name === 'view.observe')).toHaveLength(1)
+  }
+  const patches = run.tools.filter(t => t.call.name === 'file.patch')
+  expect(patches).toHaveLength(2)
+  expect(patches[1]).toMatchObject({ notInvokedReason: 'kept-current', result: { data: { applied: false } } })
+  const reply = f.requests.at(-1)!.messages.find(m => m.role === 'tool' && m.tool_call_id === patches[1]!.providerCallId)
+  expect(reply?.content).toContain('未重复写入')
+})
+
+it('skips just the replay when a review also repairs another part of the page', async () => {
+  const write = { name: 'write', input: { body: [append], finish: true } }
+  const f = await creationWorkspace(turn => turn === 1 ? write : turn === 2
+    ? [write, { name: 'write', input: { body: [{ old: 'Title', text: 'Revised' }], finish: true } }]
+    : '已补上说明并修正标题。', undefined, true, preview, true)
+  const file = join(f.workspaceRoot, 'index.html')
+  await writeFile(file, original)
+  const { documentId, epoch, revision } = await f.host.open(file)
+  const run = await f.send('追加一段说明，检查并修正标题。', [], [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }])
+  expect(run.status).toBe('completed')
+  expect(await readFile(file, 'utf8')).toBe(once.replace('Title', 'Revised'))
+  expect(run.tools.filter(t => t.call.name === 'file.patch' && !t.notInvokedReason)).toHaveLength(2)
+})
+
+const writeNotice = { name: 'write', input: { to: 'index.html', body: [append], finish: true } }
+
+it.each([
+  { mode: 'continue', finish: false, second: append },
+  { mode: 'new anchor', finish: true, second: { old: append.text, text: paragraph + append.text } },
+  { mode: 'next turn', finish: true, second: append },
+])('allows an intentional second append ($mode)', async ({ mode, finish, second }) => {
+  const f = await creationWorkspace(turn => {
+    if (turn === 1) return { name: 'write', input: { ...writeNotice.input, finish } }
+    if (mode === 'new anchor' && turn === 2) return writeNotice // Replay, followed by an explicit edit of the new text.
+    if (turn === (mode === 'continue' ? 2 : 3)) return { name: 'write', input: { ...writeNotice.input, body: [second] } }
+    return '已完成。'
+  }, undefined, true, preview, true)
+  const file = join(f.workspaceRoot, 'index.html')
+  await writeFile(file, original)
+  expect((await f.send(mode === 'next turn' ? '追加一段说明。' : '分两次各追加一段相同说明。')).status).toBe('completed')
+  if (mode === 'next turn') expect((await f.send('再追加一次相同说明。')).status).toBe('completed')
+  expect(await readFile(file, 'utf8')).toBe(twice)
+})
+
+it.each(['open', 'disk'])('does not reuse a save after the author changes the page (%s)', async mode => {
+  const human = original.replace('Title', 'Human')
+  const f = await creationWorkspace(async turn => {
+    if (turn === 2) {
+      const session = f.host.registry.findOpenFile(file)
+      if (session) {
+        const { documentId, epoch, revision } = session.read()
+        expect(await f.host.internalAPI.dispatch({ actor: 'human', operationId: randomUUID(), documentId,
+          epoch, baseRevision: revision, mutation: { type: 'command', command: { type: 'markdown.replace', source: human } },
+        })).toMatchObject({ status: 'applied' })
+      } else await writeFile(file, human)
+    }
+    return turn <= 2 ? writeNotice : '已补回说明。'
+  }, undefined, true, preview, true)
+  const file = join(f.workspaceRoot, 'index.html')
+  await writeFile(file, original)
+  const page = mode === 'open' ? await f.host.open(file) : undefined
+  const run = await f.send('在当前网页补上说明。', [], page ? [{ documentId: page.documentId,
+    epoch: page.epoch, revision: page.revision, writable: [{ kind: 'document' }] }] : [])
+  const attempts = run.tools.filter(t => t.call.name === 'file.patch' && !t.notInvokedReason)
+  expect(attempts).toHaveLength(2)
+  if (page) {
+    // The author removed the insertion in the unsaved editor. The existing conflict path owns this overlap.
+    expect(attempts[1]!.result).toMatchObject({ kind: 'error', code: 'target-conflict' })
+    expect(f.host.registry.get(page.documentId).read()).toMatchObject({ dirty: true, model: { source: human } })
+    expect(await readFile(file, 'utf8')).toBe(once)
+  } else expect(await readFile(file, 'utf8')).toBe(once.replace('Title', 'Human'))
+})
+
+it('allows the same change on a different file', async () => {
+  const f = await creationWorkspace(turn => turn === 1 ? writeNotice : turn === 2
+    ? { name: 'write', input: { ...writeNotice.input, to: 'other.html' } } : '两页都已完成。', undefined, true, preview, true)
+  const files = ['index.html', 'other.html'].map(name => join(f.workspaceRoot, name))
+  for (const file of files) await writeFile(file, original)
+  expect((await f.send('给两个网页各追加同样的说明。')).status).toBe('completed')
+  for (const file of files) expect(await readFile(file, 'utf8')).toBe(once)
+})
+
 it('includes all 6 direct patch edits in the workflow receipt without dropping #5 and #6', async () => {
   const initial = '<!doctype html><meta charset="utf-8"><body>'
     + [1, 2, 3, 4, 5, 6].map(n => `<p id="p${n}">OLD_${n}</p>`).join('\n')
