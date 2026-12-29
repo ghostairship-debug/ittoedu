@@ -687,13 +687,14 @@ export function recoverCreationCandidate(manifestBytes: Uint8Array,
   })
   metadata.push({ name: '__creation_candidate.json', mimeType: 'application/json', digest: digest(manifestBytes),
     byteLength: manifestBytes.byteLength, modelRole: 'author-content' })
-  if (sealed.length !== metadata.length || new Set(sealed.map(file => file.name)).size !== sealed.length
+  const sealedByName = new Map(sealed.map(file => [file.name, file]))
+  if (sealed.length !== metadata.length || sealedByName.size !== sealed.length
     || new Set(metadata.map(file => file.name)).size !== metadata.length || new Set(sealed.map(file => file.source)).size !== sealed.length)
     fail('creation-candidate-incomplete', '原Job未封存完整且唯一的候选文件组')
   const owners = new Set<string>()
   const files = metadata.map(expected => {
     const moduleBindings = validateSealedTaskModuleBindings(expected.moduleBindings, metadata)
-    const file = sealed.find(file => file.name === expected.name), owner = file && resolveJobArtifactSource(file.source)
+    const file = sealedByName.get(expected.name), owner = file && resolveJobArtifactSource(file.source)
     if (!file || !owner || owner.kind !== 'delegation' || owner.name !== expected.name
       || file.digest !== expected.digest || file.byteLength !== expected.byteLength)
       fail('creation-candidate-protocol', '候选封存回执与原清单字节摘要不一致')
@@ -797,8 +798,8 @@ export function creationCandidateValue(value: unknown): CreationCandidate {
       || context.request !== undefined && (typeof context.request !== 'string' || !context.request.trim()))
       fail('creation-candidate-protocol', '原候选的生产背景格式无效')
   }
-  const paths = new Set<string>(), names = new Set<string>(), sources = new Set<string>(), jobs = new Set<string>()
-  const candidateFiles = candidate.files
+  const paths = new Set<string>(), sources = new Set<string>(), jobs = new Set<string>()
+  const candidateFiles = new Map<string, Record<string, unknown>>()
   for (const raw of candidate.files) {
     const file = object(raw)
     if (!file || typeof file.name !== 'string' || typeof file.source !== 'string' || typeof file.mimeType !== 'string' || !file.mimeType
@@ -808,11 +809,11 @@ export function creationCandidateValue(value: unknown): CreationCandidate {
     validName(file.name)
     let owner: ReturnType<typeof resolveJobArtifactSource>
     try { owner = resolveJobArtifactSource(file.source) } catch { fail('creation-candidate-protocol', '候选原文件来源格式无效') }
-    if (!owner || owner.kind !== 'delegation' || owner.name !== file.name || names.has(file.name) || sources.has(file.source))
+    if (!owner || owner.kind !== 'delegation' || owner.name !== file.name || candidateFiles.has(file.name) || sources.has(file.source))
       fail('creation-candidate-protocol', '候选原文件来源不属于唯一封存组')
-    names.add(file.name); sources.add(file.source); jobs.add(owner.job)
+    candidateFiles.set(file.name, file); sources.add(file.source); jobs.add(owner.job)
   }
-  if ((!formal || candidate.files.length) && (jobs.size !== 1 || !names.has('__creation_candidate.json'))) fail('creation-candidate-protocol', '候选缺少原封存清单或混合了不同Job')
+  if ((!formal || candidate.files.length) && (jobs.size !== 1 || !candidateFiles.has('__creation_candidate.json'))) fail('creation-candidate-protocol', '候选缺少原封存清单或混合了不同Job')
   for (const raw of candidate.files) validateSealedTaskModuleBindings(object(raw)!.moduleBindings,
     candidate.files as Array<{ name: string; digest: string }>)
   for (const raw of candidate.scopes) {
@@ -821,17 +822,17 @@ export function creationCandidateValue(value: unknown): CreationCandidate {
       || typeof scope.epoch !== 'string' || !scope.epoch || !Number.isSafeInteger(scope.revision) || Number(scope.revision) < 0 || !object(scope.target)
       || typeof scope.version !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(scope.version) || !Array.isArray(scope.files) || (!formal && !scope.files.length)
       || formal && (scope.storage !== 'document' || scope.files.length)
-      || new Set(scope.files).size !== scope.files.length || scope.files.some(file => typeof file !== 'string' || !names.has(file)))
+      || new Set(scope.files).size !== scope.files.length || scope.files.some(file => typeof file !== 'string' || !candidateFiles.has(file)))
       fail('creation-candidate-protocol', '候选正式范围或原来源闭包无效')
-    const bound = scope.files.some(name => candidateFiles.some(raw => { const file = object(raw); return file?.name === name && file?.moduleBindings !== undefined }))
+    const bound = scope.files.some(name => candidateFiles.get(name)?.moduleBindings !== undefined)
     if (bound ? scope.moduleBindingsVersion !== 1 : scope.moduleBindingsVersion !== undefined)
       fail('creation-candidate-protocol', '候选范围的模块解释版本与原文件清单不一致')
     paths.add(scope.path)
   }
   for (const raw of candidate.evidence) {
     const evidence = object(raw), scope = candidate.scopes.find(raw => object(raw)?.path === evidence?.scope)
-    const file = object(candidate.files.find(raw => object(raw)?.name === evidence?.file))
-    if (!evidence || !['visual', 'interaction'].includes(String(evidence.kind)) || !scope || object(scope)?.version !== evidence.scopeVersion || !file
+    const file = typeof evidence?.file === 'string' && candidateFiles.get(evidence.file)
+    if (!evidence || typeof evidence.kind !== 'string' || !['visual', 'interaction'].includes(evidence.kind) || !scope || object(scope)?.version !== evidence.scopeVersion || !file
       || evidence.kind === 'visual' && (typeof file.mimeType !== 'string' || !/^image\/(?:png|jpeg|webp|gif)$/i.test(file.mimeType)))
       fail('creation-evidence-stale', '原检查证据未绑定候选范围版本')
   }
@@ -841,7 +842,7 @@ export function creationCandidateValue(value: unknown): CreationCandidate {
     const runtimeScopes = new Set<string>(), runtimeFiles = new Set<string>()
     for (const raw of candidate.runtimes) {
       const runtime = object(raw), scope = object(candidate.scopes.find(raw => object(raw)?.path === runtime?.scope))
-      const file = object(candidate.files.find(raw => object(raw)?.name === runtime?.file)), container = object(object(scope?.target)?.container)
+      const file = typeof runtime?.file === 'string' && candidateFiles.get(runtime.file), container = object(object(scope?.target)?.container)
       if (!runtime || !scope || runtime.scopeVersion !== scope.version || runtime.documentId !== scope.documentId
         || runtime.epoch !== scope.epoch || runtime.revision !== scope.revision || typeof runtime.locationId !== 'string'
         || runtime.locationId !== (container?.kind === 'page' ? container.pageId : undefined)
@@ -856,7 +857,7 @@ export function creationCandidateValue(value: unknown): CreationCandidate {
   }
   if (candidate.necessary !== undefined) {
     const necessary = object(candidate.necessary)
-    if (!necessary || !['pass', 'blocking', 'unverified'].includes(String(necessary.verdict))
+    if (!necessary || !reviewVerdict(necessary.verdict)
       || !Array.isArray(necessary.assessments) || !Array.isArray(necessary.issues))
       fail('creation-candidate-protocol', '必要交付条件缺少原始机械判断')
     const requirements = creationRequirementsSchema.parse(necessary.requirements)
@@ -866,12 +867,12 @@ export function creationCandidateValue(value: unknown): CreationCandidate {
     if (assessments.length !== expected.length || expected.some(entry => assessments.filter(raw => {
       const item = object(raw)
       return item?.conditionId === entry.conditionId && item.scope === entry.scope && item.scopeVersion === entry.scopeVersion
-        && ['pass', 'blocking', 'unverified'].includes(String(item.verdict)) && typeof item.evidence === 'string'
+        && reviewVerdict(item.verdict) && typeof item.evidence === 'string'
     }).length !== 1)) fail('creation-candidate-protocol', '必要条件没有逐一绑定原候选范围版本')
     const actual = necessary.assessments.some(raw => object(raw)?.verdict === 'blocking') ? 'blocking'
       : necessary.assessments.some(raw => object(raw)?.verdict === 'unverified') ? 'unverified' : 'pass'
     if (actual !== necessary.verdict || necessary.issues.some(raw => { const issue = object(raw)
-      return !issue || !paths.has(String(issue.scope)) || !['blocking', 'advisory'].includes(String(issue.severity)) || typeof issue.description !== 'string' }))
+      return !issue || typeof issue.scope !== 'string' || !paths.has(issue.scope) || !reviewSeverity(issue.severity) || typeof issue.description !== 'string' }))
       fail('creation-candidate-protocol', '必要条件机械结论与原始证据不一致')
   }
   if (candidate.id !== 'candidate:' + digest(canonical({ producer: candidate.producer,
@@ -1034,12 +1035,12 @@ function reviewIssues(value: unknown, scopes: ReadonlySet<string>, structured: b
   if (!Array.isArray(value)) fail('creation-review-protocol', '检查问题格式无效')
   return value.map(issue => {
     const item = object(issue)
-    if (!item || !['blocking', 'advisory'].includes(String(item.severity)) || !scopes.has(String(item.scope))
+    if (!item || !reviewSeverity(item.severity) || typeof item.scope !== 'string' || !scopes.has(item.scope)
       || typeof item.description !== 'string' || !item.description.trim())
       fail('creation-review-protocol', '检查问题必须指向本候选的明确范围')
     const defect = object(item.defect)
     if (item.defect !== undefined || structured && item.severity === 'blocking') {
-      if (!defect || !['render', 'visual', 'interaction', 'requirement'].includes(String(defect.kind))
+      if (!defect || typeof defect.kind !== 'string' || !['render', 'visual', 'interaction', 'requirement'].includes(defect.kind)
         || [defect.target, defect.expected, defect.evidence].some(value => typeof value !== 'string' || !value.trim()))
         fail('creation-review-unverified', '首稿返修需要具体对象、预期结果和同范围原始证据')
     }
@@ -1069,11 +1070,18 @@ function blockerIdentity({ scope, description, defect }: CreationReviewIssue): s
     : canonical([scope, description])
 }
 
-function consistentAssessment(verdict: unknown, issues: CreationReviewIssue[]): void {
-  if (!['pass', 'blocking', 'unverified'].includes(String(verdict))) fail('creation-review-protocol', '独立检查判断格式无效')
+function reviewSeverity(value: unknown): value is CreationReviewIssue['severity'] {
+  return value === 'blocking' || value === 'advisory'
+}
+function reviewVerdict(value: unknown): value is CreationReviewVerdict['verdict'] {
+  return value === 'pass' || value === 'blocking' || value === 'unverified'
+}
+function consistentAssessment(verdict: unknown, issues: CreationReviewIssue[]): CreationReviewVerdict['verdict'] {
+  if (!reviewVerdict(verdict)) fail('creation-review-protocol', '独立检查判断格式无效')
   if (verdict === 'pass' && issues.some(issue => issue.severity === 'blocking')
     || verdict === 'blocking' && !issues.some(issue => issue.severity === 'blocking'))
     fail('creation-review-protocol', '检查结论与阻断问题不一致')
+  return verdict
 }
 
 /** Legacy global results remain authoritative as recorded. New results bind
@@ -1086,8 +1094,7 @@ function scopedReviewVerdict(parsed: Record<string, unknown>, candidate: Creatio
     if (!Array.isArray(parsed.checked) || parsed.checked.some(check => !allChecks.includes(check as CreationCheckKind)))
       fail('creation-review-protocol', '独立检查身份或判断格式无效')
     const issues = reviewIssues(parsed.issues, scopes, candidate.reviewContext?.draft === true)
-    consistentAssessment(parsed.verdict, issues)
-    return { candidateId: candidate.id, verdict: parsed.verdict as CreationReviewVerdict['verdict'],
+    return { candidateId: candidate.id, verdict: consistentAssessment(parsed.verdict, issues),
       checked: parsed.checked as CreationCheckKind[], issues }
   }
   if (!Array.isArray(parsed.assessments) || parsed.verdict !== undefined
@@ -1100,8 +1107,7 @@ function scopedReviewVerdict(parsed: Record<string, unknown>, candidate: Creatio
     if (!checks.includes(check)) continue
     if (assigned.has(check)) fail('creation-review-protocol', '同一必检维度有重复判断')
     const issues = reviewIssues(item.issues, scopes, candidate.reviewContext?.draft === true)
-    consistentAssessment(item.verdict, issues)
-    assigned.set(check, { check, verdict: item.verdict as CreationReviewAssessment['verdict'], issues })
+    assigned.set(check, { check, verdict: consistentAssessment(item.verdict, issues), issues })
   }
   if (checks.some(check => !assigned.has(check))) fail('creation-review-unverified', '独立检查缺少必检维度的完整判断')
   const assessments = checks.map(check => assigned.get(check)!)

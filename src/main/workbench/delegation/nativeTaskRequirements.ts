@@ -119,8 +119,10 @@ export function continueNativeTaskRequirementsSource(runId: string, source: Prep
   const original = workerRequirements(captured.advisory?.workflow)
   if (!original || original.instruction !== captured.instruction || captured.userAdjustments.length)
     throw new Error('原隔离需求与宿主工作节点快照不一致，未使用父任务全文替代')
-  const workflow = structuredClone(captured.advisory!.workflow) as { current: { task: string }; context: TaskCapabilitySelection }
+  const workflow = structuredClone(captured.advisory!.workflow) as { current: { task: string; textProduct?: string }; context: TaskCapabilitySelection }
   workflow.current.task = goal
+  // The output name survives continuation independently of the original one-shot authoring mode.
+  if (captured.textProduct) workflow.current.textProduct = captured.textProduct
   if (selection?.capabilityProfile !== undefined) workflow.context.capabilityProfile = selection.capabilityProfile
   if (selection?.skills !== undefined) workflow.context.skills = structuredClone(selection.skills)
   return createNativeTaskRequirementsSource({ runId, input: { instruction: '' } }, workflow)

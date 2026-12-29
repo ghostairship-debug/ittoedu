@@ -18,6 +18,26 @@ const run = (...tools: ExecutionToolRecord[]): ExecutionRunRecord => ({ schemaVe
   status: 'running', createdAt: 1, updatedAt: 1, input: { conversationId: 'conversation', taskId: 'task', instruction: '完成当前页面',
     selection: {} as ExecutionRunRecord['input']['selection'], documents: [] }, messages: [], initialMessageCount: 0, requests: [], tools })
 
+it.each([true, false])('requires the same actual viewport, identity and a current revision for recovery (image=%s)', image => {
+  const desktop = { width: 1280, height: 800 }, phone = { width: 390, height: 844 }
+  const capture = (id: string, revision: number, viewport = desktop, epoch = 'epoch', stateId = 'intro'): ExecutionToolRecord => ({
+    ...observed(id, revision, false),
+    ...(id === 'failed' ? { observationFailure: { message: '脚本异常' } } : {}),
+    result: { kind: 'read', data: { identity: { documentId: 'html', epoch, revision, locationId: 'page', stateId },
+      readyState: 'complete', errors: id === 'failed' ? [{ level: 'error' }] : [],
+      ...(image ? { image: { resourceId: id }, coverage: { viewport } } : { viewport }) } },
+  })
+  const record = run(capture('failed', 3))
+  for (const attempt of [capture('mobile', 3, phone), capture('late', 2), capture('reopened', 4, desktop, 'other'),
+    capture('other-state', 4, desktop, 'epoch', 'outro')]) {
+    record.tools.push(attempt)
+    expect(executionExitDecision(record)).toMatchObject({ status: 'continue',
+      remaining: [{ status: 'unverified', callId: 'failed' }] })
+  }
+  record.tools.push(capture('fixed', 4))
+  expect(executionExitDecision(record)).toMatchObject({ status: 'completed', remaining: [] })
+})
+
 it('keeps a newer author revision failure when an older healthy observation returns later', () => {
   const result = executionExitDecision(run(observed('new-failed', 3, true), observed('late-old-healthy', 2, false)))
   expect(result.remaining).toEqual([expect.objectContaining({ name: '组件运行', receiptCallId: 'new-failed',

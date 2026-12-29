@@ -325,7 +325,7 @@ export class ExecutionDesktopService {
     this.closing = true
     const stopping = Promise.all([this.engine.shutdown(), ...[...this.acpControllers.values()].map(async controller => (await controller).dispose())])
     this.shutdownPromise = (async () => {
-      await Promise.all([this.initialization, this.recoveryAndRebindPromise, stopping])
+      await Promise.all([this.initialization?.then(() => this.recoveryAndRebindPromise?.catch(() => undefined)), stopping])
       this.unsubscribeChildJobs?.()
       // Terminal runs can enqueue their replies while another conversation is draining.
       do {
@@ -389,18 +389,28 @@ export class ExecutionDesktopService {
       // Cards are transient; unsubmitted input survives as an ordinary recoverable conversation draft. This
       // changes which conversations exist, so the fast conversation list must already see it.
       await this.clearElementCards().catch(() => undefined)
-      // Slow segment: engine.recover walks every run and can take hundreds of ms per run with large checkpoints.
-      const recoveryAndRebind = (async () => {
-        // Older Agent switches left a pause even with no work to resume. The
-        // UI only offers pause for an existing queue, never for future sends.
-        if (!this.runs.recoveryIssues.length)
-          await this.submissions.clearEmptyPauses(new Set(inFlight.map(run => run.input.conversationId)))
-            .catch(() => this.recoveryIssues.set('queue-pauses', '队列暂停记录未能恢复，原记录保留。'))
-        await this.engine.recover()
-        const refreshed = await this.runs.list()
-        const submissions = await this.submissions.list()
-        for (const record of submissions.filter(value => ['queued', 'starting', 'accepted'].includes(value.state))) {
-          try {
+      void this.awaitRecoveryAndRebind(inFlight)
+    })()
+    this.initialization = initialization
+    // A real initialization failure is retryable on the next explicit operation, not cached forever.
+    void initialization.catch(() => { if (this.initialization === initialization) this.initialization = undefined })
+    return initialization
+  }
+  /** A failed background pass is retryable by the next operation that needs recovered state.
+   * Startup-only card and pause cleanup must not run again against live conversations. */
+  private awaitRecoveryAndRebind(inFlight?: ExecutionRunRecord[]): Promise<void> {
+    if (this.recoveryAndRebindPromise) return this.recoveryAndRebindPromise
+    const recovery = (async () => {
+      // Older Agent switches left a pause even with no work to resume. The
+      // UI only offers pause for an existing queue, never for future sends.
+      if (inFlight && !this.runs.recoveryIssues.length)
+        await this.submissions.clearEmptyPauses(new Set(inFlight.map(run => run.input.conversationId)))
+          .catch(() => this.recoveryIssues.set('queue-pauses', '队列暂停记录未能恢复，原记录保留。'))
+      await this.engine.recover()
+      const refreshed = await this.runs.list()
+      const submissions = await this.submissions.list()
+      for (const record of submissions.filter(value => ['queued', 'starting', 'accepted'].includes(value.state))) {
+        try {
           const run = refreshed.find(value => record.steeringRunId
             ? value.runId === record.steeringRunId && value.steering?.some(adjustment => adjustment.submissionId === record.submissionId)
             : value.input.taskId === record.submissionId)
@@ -415,27 +425,20 @@ export class ExecutionDesktopService {
             await this.restoreFailedDraft(record)
           } else if (record.state === 'starting') await this.submissions.update(record.submissionId, { state: 'failed', updatedAt: Date.now(),
             failure: { code: 'submission-outcome-unknown', message: '应用中断时启动结果未知；未自动重发，请核对后重试新消息。' } })
-          } catch { this.recoveryIssues.set(record.submissionId, '一项旧提交无法恢复，已保留；其他会话仍可使用。') }
-        }
-        const queuedConversations = [...new Set(submissions.filter(value => value.state === 'queued').map(value => value.conversationId))]
-        for (const conversationId of queuedConversations) await this.serial(conversationId, () => this.startNext(conversationId))
-          .catch(() => { this.recoveryIssues.set(conversationId, '一项旧会话队列未恢复，已保留且未重新发出。') })
-        // A release intent written before a prior crash is reconciled only after run and
-        // submission recovery has rebuilt the current conversation references.
-        await this.collectAttachmentReleases().catch(() => undefined)
-      })()
-      this.recoveryAndRebindPromise = recoveryAndRebind
-      // A recovery failure poisons nothing: submit paths surface it, and it never blocks ready() again.
-      void recoveryAndRebind.catch(() => undefined)
+        } catch { this.recoveryIssues.set(record.submissionId, '一项旧提交无法恢复，已保留；其他会话仍可使用。') }
+      }
+      const queuedConversations = [...new Set(submissions.filter(value => value.state === 'queued').map(value => value.conversationId))]
+      for (const conversationId of queuedConversations) await this.serial(conversationId, () => this.startNext(conversationId))
+        .catch(() => { this.recoveryIssues.set(conversationId, '一项旧会话队列未恢复，已保留且未重新发出。') })
+      // A release intent written before a prior crash is reconciled only after run and
+      // submission recovery has rebuilt the current conversation references.
+      await this.collectAttachmentReleases().catch(() => undefined)
     })()
-    this.initialization = initialization
-    // A real initialization failure is retryable on the next explicit operation, not cached forever.
-    void initialization.catch(() => { if (this.initialization === initialization) this.initialization = undefined })
-    return initialization
-  }
-  /** Submit paths and any code that touches an active run must wait for background recovery to finish. */
-  private async awaitRecoveryAndRebind(): Promise<void> {
-    await (this.recoveryAndRebindPromise ?? Promise.resolve())
+    this.recoveryAndRebindPromise = recovery
+    void recovery.catch(() => {
+      if (this.recoveryAndRebindPromise === recovery) this.recoveryAndRebindPromise = undefined
+    })
+    return recovery
   }
   private async retireOrphanedSubmission(record: StoredExecutionSubmission, run?: ExecutionRunRecord): Promise<void> {
     // Deleting a conversation retires its dispatch, not its durable receipts or unknown outcomes.
@@ -719,10 +722,12 @@ export class ExecutionDesktopService {
       ...(input.fileContext ? { fileContext: input.fileContext } : {}),
       ...(input.webAuthorization ? { webAuthorization: input.webAuthorization } : {}) })).digest('hex')
   }
-  private async publicSubmission(record: StoredExecutionSubmission): Promise<ExecutionSubmissionRecord> {
+  private async publicSubmission(record: StoredExecutionSubmission,
+    queue?: Pick<ExecutionSubmissionRecord, 'position' | 'queuePausedReason'>): Promise<ExecutionSubmissionRecord> {
     const { schemaVersion: _schemaVersion, digest: _digest, start: _start, attachmentIds: _attachmentIds,
       conversationRevision: _conversationRevision, continuation: _continuation, officeDraftBases: _officeDraftBases, ...value } = structuredClone(record)
     if (record.state === 'queued') {
+      if (queue) return { ...value, ...queue }
       const queued = (await this.submissions.list()).filter(item => item.conversationId === record.conversationId && item.state === 'queued')
       value.position = queued.findIndex(item => item.submissionId === record.submissionId) + 1
       value.queuePausedReason = await this.submissions.pausedReason(record.conversationId)
@@ -1523,7 +1528,7 @@ export class ExecutionDesktopService {
    */
   async clearElementConversations(documentId?: string): Promise<void> {
     await this.ready()
-    await this.awaitRecoveryAndRebind()
+    await this.recoveryAndRebindPromise?.catch(() => undefined)
     await this.clearElementCards(documentId)
   }
   private async clearElementCards(documentId?: string): Promise<void> {
@@ -1621,9 +1626,12 @@ export class ExecutionDesktopService {
       const input = executionDesktopRequestSchema.parse(raw)
       if (input.type === 'send') { submitting = input; this.submitting.add(input) }
       await this.ready()
-      // Cold-start ready may return while background recovery is still walking the run history. The fast
-      // bootstrap cases below do not consult recovered state and may proceed; every other operation awaits
-      // recovery so it observes the same durable truth as before the async split.
+      // Stop can consult the original run even if unrelated submission recovery failed.
+      if (input.type === 'stop') {
+        await this.recoveryAndRebindPromise?.catch(() => undefined)
+        return await this.engine.stop(input.runId)
+      }
+      // Fast bootstrap cases do not consult recovered state.
       if (!['workspace', 'conversations', 'create-conversation'].includes(input.type)) await this.awaitRecoveryAndRebind()
       switch (input.type) {
         case 'acp': {
@@ -1731,9 +1739,15 @@ export class ExecutionDesktopService {
         }
         // A queued start can fail without a new run. The list read triggered by
         // run.end must observe afterRunEnd's result, just like the conversation.
-        case 'submissions': return await this.serial(input.conversationId, async () => Promise.all((await this.submissions.list())
-          .filter(record => record.workspaceId === input.workspaceId && record.conversationId === input.conversationId)
-          .map(record => this.publicSubmission(record))))
+        case 'submissions': return await this.serial(input.conversationId, async () => {
+          const records = (await this.submissions.list())
+            .filter(record => record.workspaceId === input.workspaceId && record.conversationId === input.conversationId)
+          const queuePausedReason = records.some(record => record.state === 'queued')
+            ? await this.submissions.pausedReason(input.conversationId) : undefined
+          let position = 0
+          return Promise.all(records.map(record => this.publicSubmission(record,
+            record.state === 'queued' ? { position: ++position, queuePausedReason } : undefined)))
+        })
         case 'run-queued': return await this.serial(input.conversationId, async () => {
           await this.awaitRecoveryAndRebind()
           const record = await this.submissions.read(input.submissionId)
@@ -1854,7 +1868,6 @@ export class ExecutionDesktopService {
             title: fork.title, inputDraft: fork.inputDraft })
           return { conversation, fork }
         })
-        case 'stop': await this.awaitRecoveryAndRebind(); return await this.engine.stop(input.runId)
         case 'approve': try { return await this.engine.decide(input) }
           catch (error) { throw new DesktopOperationError('execution-approval-rejected', '决定没有提交', error instanceof Error ? error.message : '这次修改暂时不能处理。', '修改仍在等待时可以重新选择；任务已停止或结束时，需要重新发送任务。', { cause: error }) }
         case 'answer': try { return await this.engine.answer(input) }

@@ -383,12 +383,22 @@ export class NativeTaskRunner {
     const references = Array.isArray(brief?.requirements) ? brief.requirements.map(object).filter(value => value?.source === expected) : []
     const sources = Array.isArray(brief?.sources) ? brief.sources.map(object).filter(value => value?.source === expected) : []
     const reference = references.length === 1 ? references[0] : undefined, source = sources.length === 1 ? sources[0] : undefined
-    if (!reference || !source || typeof reference.path !== 'string' || typeof reference.version !== 'string'
+    // Older inline briefs omitted only the sources entry. The host retained the
+    // frozen file reference in requirements and its workflow locator.
+    const advisory = object(reference?.advisory), workflow = object(advisory?.workflow)
+    const locator = object(advisory?.workflowSource)
+    const legacyInline = Array.isArray(brief.sources) && !sources.length && reference?.mode === 'isolated'
+      && reference.textSource === 'goal' && (brief.delivery === 'files' || brief.delivery === 'text' && !!reference.textProduct)
+      && workflow && !('modelDelivery' in workflow) && locator?.source === expected
+      && locator.path === reference.path && locator.version === reference.version
+      && !brief.sources.some(value => object(value)?.path === reference.path)
+    if (!reference || typeof reference.path !== 'string' || typeof reference.version !== 'string'
       || !/^sha256:[a-f0-9]{64}$/.test(reference.version) || typeof reference.byteLength !== 'number'
       || !Number.isSafeInteger(reference.byteLength) || reference.byteLength < 1
       || reference.mode !== undefined && reference.mode !== 'isolated'
-      || source.path !== reference.path || source.version !== reference.version || source.byteLength !== reference.byteLength
-      || source.mimeType !== 'application/json' || reference.mode === 'isolated' && (typeof brief?.goal !== 'string' || !brief.goal.trim()
+      || !legacyInline && (!source || source.path !== reference.path || source.version !== reference.version
+        || source.byteLength !== reference.byteLength || source.mimeType !== 'application/json')
+      || reference.mode === 'isolated' && (typeof brief?.goal !== 'string' || !brief.goal.trim()
         || (reference.text === undefined ? reference.textSource !== 'goal' : reference.text !== brief.goal)))
       throw new Error('原子运行缺少唯一、完整的冻结需求引用，未使用父任务全文替代')
     return { source: expected, path: reference.path, version: reference.version, byteLength: reference.byteLength,
@@ -468,9 +478,7 @@ export class NativeTaskRunner {
     const workflow = isolated?.advisory?.workflow
     const inlineRequirements = !singlePass && (request.intent.delivery === 'files' || isolated?.textProduct)
       && !(workflow && typeof workflow === 'object' && 'modelDelivery' in workflow) ? isolated : undefined
-    const sources = request.sources.filter(source => !targetBrief?.covered.has(source.name)
-      && !(inlineRequirements && source.source === inlineRequirements.source && source.name === inlineRequirements.path
-        && source.version === inlineRequirements.version))
+    const sources = request.sources.filter(source => !targetBrief?.covered.has(source.name))
       .map(({ source, name, mimeType, version, bytes, modelRepresentation }) =>
       ({ source: request.materialAuthor && source !== request.requirements?.source ? name : source,
         mimeType, version, path: name, byteLength: bytes.byteLength,

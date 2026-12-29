@@ -8,7 +8,7 @@ import { USER_QUESTION_TOOL } from '../../../shared/workbench/userQuestion'
 import { isViewObservationTool } from '../../../shared/workbench/viewObservation'
 import { isBlockingPreviewAction, isBlockingPreviewRuntime } from '../../../shared/workbench/creationWorkflow'
 import type { ViewCheckInput, ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
-import type { ActionReceiptFacts, ExportReceipt, ObservationResult, SaveReceipt } from '../../../shared/workbench/toolPorts'
+import type { ActionReceiptFacts, ExportReceipt, ObservationResult, ObservationViewport, SaveReceipt } from '../../../shared/workbench/toolPorts'
 import { agentFileMutationNames } from '../../../core/tools/AgentFileTools'
 import { resolveJobArtifactSource } from '../../../core/tools/HostArtifactTools'
 import { workflowArtifactSource } from './workflowArtifacts'
@@ -189,20 +189,37 @@ export const delegationJobProducer = ({ call }: Pick<ExecutionToolRecord, 'call'
     : ['delegate.resume', 'delegate.readonly', 'delegate.start', 'delegate.acp', 'workflow.interaction-review'].includes(call.name))
 const artifactSave = ({ call }: ExecutionToolRecord) => call.name === 'artifact.save'
   || call.name === 'file.save' && !!call.input && typeof call.input === 'object' && 'source' in call.input
-const pendingJob = (tool: ExecutionToolRecord): PendingJob | null => {
-  if (serviceToolOutcome(tool.call.name, tool.result)?.status !== 'pending' || tool.result?.kind !== 'read') return null
-  const data = tool.result.data as { job?: unknown; jobId?: unknown; kind?: unknown }
-  if (jobViewReceipt(tool.call.name, data)
-    && ['image', 'compute', 'delegation'].includes(String(data.kind)) && typeof (data.job ?? data.jobId) === 'string')
-    return { kind: data.kind as PendingJob['kind'], id: (data.job ?? data.jobId) as string, requiresArtifactRead: false }
+type JobObservation = {
+  job: PendingJob
+  receipt: ExecutionToolRecord
+  data: { status?: unknown; terminal?: unknown; failure?: { outcome?: unknown }; snapshot?: { failure?: { outcome?: unknown } } }
+}
+function completionJobObservation(tool: ExecutionToolRecord): JobObservation | undefined {
+  if (tool.result?.kind !== 'read' || tool.observationFailure) return
+  const data = tool.result.data as JobObservation['data'] & { job?: unknown; jobId?: unknown; kind?: unknown; detail?: unknown } | null
+  const id = data?.job ?? data?.jobId
+  if (!data || typeof id !== 'string' || !id || data.detail === 'diagnostic') return
+  const kind = tool.call.name === 'image.status' ? 'image' : jobViewReceipt(tool.call.name, data) && data.kind
+  if (kind !== 'delegation' && kind !== 'compute' && kind !== 'image') return
+  return { job: { kind, id, requiresArtifactRead: false }, receipt: tool, data }
+}
+const unknownJobEffect = (data: JobObservation['data']) =>
+  data.failure?.outcome === 'unknown' || data.snapshot?.failure?.outcome === 'unknown'
+const unknownJobStatus = (data: JobObservation['data']) => data.status === 'unknown' || unknownJobEffect(data)
+
+function pendingJob(tool: ExecutionToolRecord, observation?: JobObservation): PendingJob | undefined {
+  if (tool.result?.kind !== 'read') return
+  // Only an owner status can be superseded. Unknown submissions, applications
+  // and independent writes keep their own operation identities.
+  if (observation?.data.status === 'unknown' && !unknownJobEffect(observation.data)) return observation.job
+  if (serviceToolOutcome(tool.call.name, tool.result)?.status !== 'pending') return
+  if (observation) return observation.job
+  const data = tool.result.data as { job?: unknown }
   const delegation = delegationJobProducer(tool)
-  // A status read is also a dated observation of this same job. Its pending
-  // result must settle from later owner receipts, rather than remain current forever.
-  return (tool.call.name === 'image.generate' || tool.call.name === 'image.edit' || tool.call.name === 'image.status'
-    || tool.call.name === 'compute.run' || delegation)
-    && typeof data.job === 'string' ? { kind: tool.call.name === 'compute.run' ? 'compute'
+  if ((tool.call.name === 'image.generate' || tool.call.name === 'image.edit' || tool.call.name === 'compute.run' || delegation)
+    && typeof data.job === 'string') return { kind: tool.call.name === 'compute.run' ? 'compute'
       : delegation ? 'delegation' : 'image', id: data.job,
-      ...(tool.call.name === 'local.run' ? { requiresArtifactRead: !!(tool.call.input as { outputs?: string[] })?.outputs?.length } : {}) } : null
+      ...(tool.call.name === 'local.run' ? { requiresArtifactRead: !!(tool.call.input as { outputs?: string[] })?.outputs?.length } : {}) }
 }
 const jobArtifactRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
@@ -226,30 +243,30 @@ function studioCandidateSealed(record: ExecutionRunRecord, launch: ExecutionTool
   } catch { return false }
 }
 
-function formalDocumentJobReceipt(tool: ExecutionToolRecord, pending: PendingJob): boolean {
-  if (pending.kind !== 'delegation' || tool.state !== 'returned' || tool.result?.kind !== 'read') return false
+function formalDocumentJobReceipt(tool: ExecutionToolRecord, observation?: JobObservation): string | false {
+  if (tool.state !== 'returned' || tool.result?.kind !== 'read') return false
   const data = tool.result.data as { job?: unknown; jobId?: unknown; kind?: unknown; status?: unknown; terminal?: unknown;
     snapshot?: unknown; documentDelivery?: unknown; detail?: unknown } | null
-  const documentJobView = jobViewReceipt(tool.call.name, data) && data?.kind === 'delegation'
-    && data.detail !== 'diagnostic'
+  const documentJobView = observation?.job.kind === 'delegation'
   const documentDelegate = ['delegate.agent', 'delegate.resume'].includes(tool.call.name)
     && (data?.kind === undefined || data.kind === 'delegation')
+  const job = data?.job ?? data?.jobId
   if ((documentJobView || documentDelegate)
-    && data && (data.job ?? data.jobId) === pending.id && data.status === 'ready'
+    && data && typeof job === 'string' && data.status === 'ready'
     && data.terminal === true) {
     // HostJobView keeps its owner snapshot nested; direct delegate replies are flat.
     const owner = documentJobView && jobArtifactRecord(data.snapshot) ? data.snapshot : documentDelegate ? data : undefined
     const delivery = owner?.documentDelivery
     if (jobArtifactRecord(delivery) && typeof delivery.documentId === 'string' && typeof delivery.epoch === 'string'
-      && ['committed', 'no-change'].includes(String(delivery.status)) && Array.isArray(delivery.commits)) return true
+      && ['committed', 'no-change'].includes(String(delivery.status)) && Array.isArray(delivery.commits)) return job
   }
   return false
 }
 
 /** The host review gate consumes the complete frozen readonly answer itself.
  * It is not a parent claim or an artifact merely mentioned in model text. */
-function formalWorkflowReviewReceipt(tool: ExecutionToolRecord, pending: PendingJob, record: ExecutionRunRecord): boolean {
-  if (pending.kind !== 'delegation' || tool.origin !== 'host' || tool.state !== 'returned'
+function formalWorkflowReviewReceipt(tool: ExecutionToolRecord, record: ExecutionRunRecord): string | false {
+  if (tool.origin !== 'host' || tool.state !== 'returned'
     || tool.call.name !== 'workflow.review-gate' || tool.result?.kind !== 'read') return false
   const input = jobArtifactRecord(tool.call.input) ? tool.call.input : undefined
   // New gates keep a graph reference so a deliberately skipped checker does
@@ -264,8 +281,7 @@ function formalWorkflowReviewReceipt(tool: ExecutionToolRecord, pending: Pending
     && ((value as SettledExecutionTool).sourceRunId ?? record.runId) === node.runId && value.state === 'returned') : undefined
   const launched = launch?.result?.kind === 'read' && jobArtifactRecord(launch.result.data) ? launch.result.data : undefined
   if (typeof input?.replyNode === 'string' && (source?.origin !== 'host' || launch?.origin !== 'host'
-    || !['workflow.interaction-review', 'delegate.readonly'].includes(launch.call.name)
-    || (launched?.job ?? launched?.jobId) !== pending.id)) return false
+    || !['workflow.interaction-review', 'delegate.readonly'].includes(launch.call.name))) return false
   const original = source?.result
   const reply = typeof input?.replyNode === 'string' ? jobArtifactRecord(original) ? original : undefined
     : jobArtifactRecord(input?.reply) ? input.reply : undefined
@@ -274,22 +290,24 @@ function formalWorkflowReviewReceipt(tool: ExecutionToolRecord, pending: Pending
   const candidate = jobArtifactRecord(input?.candidate) ? input.candidate : undefined
   const gate = jobArtifactRecord(tool.result.data) ? tool.result.data : undefined
   const hostReview = jobArtifactRecord(gate?.hostReview) ? gate.hostReview : undefined
+  const job = data?.job ?? data?.jobId ?? owner?.jobId
+  if (typeof job !== 'string' || typeof input?.replyNode === 'string' && (launched?.job ?? launched?.jobId) !== job) return false
   const consumedNative = owner?.executionKind === 'native' && typeof owner.childRunId === 'string'
-    && hostReview?.childRunId === owner.childRunId && hostReview.jobId === pending.id && hostReview.candidateId === candidate?.id
-  return input?.mode === 'review' && (data?.job ?? data?.jobId ?? owner?.jobId) === pending.id
+    && hostReview?.childRunId === owner.childRunId && hostReview.jobId === job && hostReview.candidateId === candidate?.id
+  return input?.mode === 'review'
     && (owner?.executionKind === 'readonly' || consumedNative) && owner?.status === 'ready' && owner.terminal === true
     && owner.candidateComplete === true && owner.stopped !== true && typeof owner.summary === 'string'
     && typeof candidate?.id === 'string' && gate?.candidateId === candidate.id
-    && ['pass', 'blocking', 'unverified'].includes(String(gate.verdict))
-    && ['accept', 'repair', 'stop'].includes(String(gate.next))
+    && typeof gate.verdict === 'string' && ['pass', 'blocking', 'unverified'].includes(gate.verdict)
+    && typeof gate.next === 'string' && ['accept', 'repair', 'stop'].includes(gate.next) && job
 }
 
 /** A GLX source tree is adopted by the physical creation, before project.edit
  * applies page metadata. The host's graph and the sealed job receipt identify
  * the exact entry. A filename in an ordinary file.write cannot settle a job. */
-function glxProgramAdopted(tool: ExecutionToolRecord, pending: PendingJob, record: ExecutionRunRecord): boolean {
+function glxProgramAdopted(tool: ExecutionToolRecord, record: ExecutionRunRecord): string | false {
   const state = record.workflow
-  if (!state || pending.kind !== 'delegation' || tool.origin !== 'host' || tool.call.name !== 'file.write'
+  if (!state || tool.origin !== 'host' || tool.call.name !== 'file.write'
     || !tool.hostCreatedCourse || !fileCreated(tool.call.name, tool.result) || tool.result?.kind !== 'read') return false
   const data = tool.result.data as { kind?: string; operationId?: string; operations?: unknown[] }
   if (data.kind !== 'glx-v2' || !data.operationId || !data.operations?.length) return false
@@ -298,53 +316,98 @@ function glxProgramAdopted(tool: ExecutionToolRecord, pending: PendingJob, recor
   const input = node.call.input as { manuscript?: { from?: { $artifact?: { node: string; name: string } } } }
   const artifact = input.manuscript?.from?.$artifact
   const producer = artifact && state.nodes[artifact.node]
-  if (!producer || producer.status !== 'succeeded' || producer.jobId !== pending.id) return false
+  if (!producer || producer.status !== 'succeeded' || !producer.jobId) return false
   const sealed = record.tools.find(item => item.callId === (producer.resultCallId ?? producer.callId)
     && ((item as SettledExecutionTool).sourceRunId ?? record.runId) === (producer.resultRunId ?? producer.runId))
   if (sealed?.origin !== 'host' || sealed.state !== 'returned') return false
   try {
-    return resolveJobArtifactSource(workflowArtifactSource(sealed.result, artifact.name))?.job === pending.id
+    return resolveJobArtifactSource(workflowArtifactSource(sealed.result, artifact.name))?.job === producer.jobId && producer.jobId
   } catch { return false }
 }
 
-const terminalJobReceipt = (tool: ExecutionToolRecord, pending: PendingJob, record: ExecutionRunRecord): boolean => {
-  if (tool.state !== 'returned' || tool.result?.kind !== 'read') return false
-  if (glxProgramAdopted(tool, pending, record)) return true
-  if (formalDocumentJobReceipt(tool, pending)) return true
-  if (formalWorkflowReviewReceipt(tool, pending, record)) return true
-  if (toolFailed(tool.call.name, tool.result)) return false
-  const data = tool.result.data as { job?: unknown; jobId?: unknown; kind?: unknown; status?: unknown; terminal?: unknown;
-    sourceKind?: unknown; sourceId?: unknown; verifiedBytes?: unknown; detail?: unknown } | null
-  if (artifactSave(tool)) return data?.status === 'written' && data.sourceKind === pending.kind
-    && typeof data.sourceId === 'string' && data.sourceId.startsWith(`${pending.id}@`)
-  if (pending.kind === 'delegation' && pending.requiresArtifactRead !== false) return (tool.call.name === 'delegate.read'
-    || tool.call.name === 'file.read' && (tool.call.input as { source?: unknown } | null)?.source === 'artifact') && data?.job === pending.id
-    && data.status === 'read' && data.verifiedBytes === true
-  if (!data || (data.job ?? data.jobId) !== pending.id) return false
-  if (tool.call.name === 'image.status') return pending.kind === 'image' && data.status === 'ready'
-  if (!jobViewReceipt(tool.call.name, data) || data.detail === 'diagnostic') return false
-  return data.kind === pending.kind && data.terminal === true
-    && data.status === 'ready'
+type JobFacts = {
+  latest?: JobObservation
+  ready?: boolean
+  failed?: boolean
+  document?: boolean
+  consumed?: boolean
+  artifactRead?: boolean
+}
+type JobSettlement = { job: PendingJob; latest?: JobObservation; confirmed: boolean; settled: boolean; document: boolean }
+
+/** Walk backwards so each launch or poll sees only later facts for its own
+ * job. A terminal status settles a query, but does not read a worker's output. */
+function jobSettlements(record: ExecutionRunRecord) {
+  const index = new Map<string, JobFacts>()
+  const results = new Map<ExecutionToolRecord, JobSettlement>()
+  const facts = (kind: PendingJob['kind'], id: string) => {
+    const key = kind + ':' + id
+    let value = index.get(key)
+    if (!value) index.set(key, value = {})
+    return value
+  }
+  for (let i = record.tools.length - 1; i >= 0; i--) {
+    const tool = record.tools[i]!
+    if (tool.state !== 'returned' || tool.notInvokedReason || tool.result?.kind !== 'read') continue
+    const observation = completionJobObservation(tool)
+    const job = pendingJob(tool, observation)
+    const document = formalDocumentJobReceipt(tool, observation)
+    if (document) facts('delegation', document).document = true
+    if (job) {
+      const later = facts(job.kind, job.id)
+      const needsRead = job.kind === 'delegation' && job.requiresArtifactRead !== false
+      const confirmed = !!(later.document || later.consumed || (needsRead ? later.artifactRead : later.ready)
+        || studioCandidateSealed(record, tool, job))
+      const settled = !!later.failed || (observation && unknownJobStatus(observation.data) ? !!later.ready : confirmed)
+      results.set(tool, { job, latest: later.latest, confirmed, settled, document: !!later.document })
+    }
+    if (observation) {
+      const { job, data } = observation
+      const current = facts(job.kind, job.id)
+      // Another running poll cannot resolve an unknown status or undo a terminal receipt.
+      if (!current.latest || !current.ready && !current.failed && !unknownJobStatus(current.latest.data)
+        && (unknownJobStatus(data) || data.terminal === true)) current.latest = observation
+      if (knownJobFailure(observation)) current.failed = true
+      if (data.status === 'ready' && (data.terminal === true || tool.call.name === 'image.status')
+        && !unknownJobStatus(data) && !toolFailed(tool.call.name, tool.result)) current.ready = true
+      continue
+    }
+    const adopted = glxProgramAdopted(tool, record) || formalWorkflowReviewReceipt(tool, record)
+    if (adopted) facts('delegation', adopted).consumed = true
+    const data = tool.result.data as { status?: unknown; sourceKind?: unknown; sourceId?: unknown; job?: unknown; verifiedBytes?: unknown } | null
+    if (artifactSave(tool) && data?.status === 'written' && typeof data.sourceId === 'string'
+      && (data.sourceKind === 'image' || data.sourceKind === 'delegation' || data.sourceKind === 'compute')
+      && !toolFailed(tool.call.name, tool.result)) {
+      const separator = data.sourceId.indexOf('@')
+      if (separator > 0) facts(data.sourceKind, data.sourceId.slice(0, separator)).consumed = true
+    }
+    if ((tool.call.name === 'delegate.read' || tool.call.name === 'file.read' && (tool.call.input as { source?: unknown })?.source === 'artifact')
+      && data?.status === 'read' && data.verifiedBytes === true && typeof data.job === 'string' && !toolFailed(tool.call.name, tool.result))
+      facts('delegation', data.job).artifactRead = true
+  }
+  return results
+}
+function knownJobFailure({ receipt, data }: JobObservation) {
+  return (receipt.call.name === 'image.status' || data.terminal === true) && typeof data.status === 'string'
+    && ['failed', 'cancelled', 'stopped', 'unapplied', 'unconfigured', 'not-configured', 'rejected'].includes(data.status)
+    && !unknownJobStatus(data)
 }
 
 /** Actual running owner jobs only. A ready candidate may still need reading, but
  * it has no background operation to await and must not cause wait polling. */
 export function runningExecutionJobs(record: ExecutionRunRecord): Array<{ kind: PendingJob['kind']; job: string; callId: string }> {
+  const jobs = jobSettlements(record)
   const running = new Set<string>()
-  return executionCompletionIssues(record).flatMap(issue => {
-    if (issue.status !== 'pending' || !issue.job || !issue.kind || !issue.callId) return []
-    const producer = record.tools.find(tool => tool.callId === issue.callId)
-    if (!producer) return []
-    const pending = pendingJob(producer)
-    if (!pending) return []
-    const latest = record.tools.slice(record.tools.indexOf(producer) + 1).reverse()
-      .map(tool => completionJobObservation(tool, pending)).find(data => data !== null)
-    const data = latest ?? (producer.result?.kind === 'read' ? producer.result.data as { status?: unknown; terminal?: unknown } : null)
-    if (!data || data.terminal === true || !['preparing', 'running'].includes(String(data.status))) return []
-    const key = `${issue.kind}:${issue.job}`
+  return unresolvedFailures(record, jobs).flatMap(tool => {
+    const pending = jobs.get(tool)
+    if (!pending || unknownToolOutcome(tool)) return []
+    const { job, latest } = pending
+    const data = latest?.data ?? (tool.result?.kind === 'read' ? tool.result.data as JobObservation['data'] : undefined)
+    if (!data || data.terminal === true || data.status !== 'preparing' && data.status !== 'running') return []
+    const key = job.kind + ':' + job.id
     if (running.has(key)) return []
     running.add(key)
-    return [{ kind: issue.kind, job: issue.job, callId: issue.callId }]
+    return [{ kind: job.kind, job: job.id, callId: tool.callId }]
   })
 }
 
@@ -369,26 +432,34 @@ function stable(value: unknown): unknown {
     .map(([key, child]) => [key, stable(child)]))
   return value
 }
+type ObservationSize = { viewport?: ObservationViewport; coverage?: { viewport?: ObservationViewport };
+  observationScope?: { viewport?: ObservationViewport } }
+function observedViewport(data: ObservationSize) {
+  return data.coverage?.viewport ?? data.viewport ?? data.observationScope?.viewport
+}
 function sameObservedTarget(failed: ExecutionToolRecord, later: ExecutionToolRecord): boolean {
   if (!(isViewObservationTool(failed.call.name) ? isViewObservationTool(later.call.name)
     : failed.call.name === 'html.observe' && (later.call.name === 'html.observe' || later.call.name === 'view.observe'))
     || later.state !== 'returned' || failedTool(later) || later.result?.kind !== 'read') return false
   const receipt = (tool: ExecutionToolRecord) => tool.result?.kind === 'read' && tool.result.data && typeof tool.result.data === 'object'
-    ? tool.result.data as { identity?: { documentId?: unknown; locationId?: unknown; stateId?: unknown; epoch?: unknown; revision?: unknown }
+    ? tool.result.data as ObservationSize & { identity?: Partial<ObservationResult['identity']>
       image?: { resourceId?: unknown }; readyState?: string; errors?: { level: string }[] } : null
   const before = receipt(failed), after = receipt(later)
-  if (typeof after?.identity?.documentId !== 'string') return false
-  // A corrected page can prove it loaded without sending a screenshot.
-  if (before?.errors?.some(error => error.level === 'error') && !before.image)
-    return before?.identity?.documentId === after.identity.documentId && before.identity.epoch === after.identity.epoch
-      && after.readyState === 'complete' && after.errors?.every(error => error.level === 'warning') === true
-  if (typeof after.image?.resourceId !== 'string') return false
-  if (typeof before?.identity?.documentId === 'string') return before.identity.documentId === after.identity.documentId
-    && before.identity.locationId === after.identity.locationId
-    && (failed.call.name !== 'html.observe' || later.call.name !== 'view.observe'
-      || before.identity.epoch === after.identity.epoch && before.identity.revision === after.identity.revision)
-    && (before.identity.stateId ?? null) === (after.identity.stateId ?? null)
-  return !!failed.effectTargets?.length && !!later.effectTargets?.length
+  if (typeof after?.identity?.documentId !== 'string' || after.errors?.some(error => error.level === 'error')) return false
+  const previous = before && observedViewport(before), current = observedViewport(after)
+  if (before && (previous?.width !== current?.width || previous?.height !== current?.height)) return false
+  if (before?.identity) {
+    const from = before.identity, to = after.identity
+    if (from.documentId !== to.documentId || from.epoch !== to.epoch || from.locationId !== to.locationId
+      || (from.stateId ?? null) !== (to.stateId ?? null)
+      || from.revision !== undefined && !(typeof to.revision === 'number' && to.revision >= from.revision)) return false
+    // A corrected page can prove it loaded without sending a screenshot.
+    if (before.errors?.some(error => error.level === 'error') && !before.image)
+      return after.readyState === 'complete' && after.errors?.every(error => error.level === 'warning') === true
+    return typeof after.image?.resourceId === 'string'
+  }
+  return !before?.errors?.some(error => error.level === 'error') && typeof after.image?.resourceId === 'string'
+    && !!failed.effectTargets?.length && !!later.effectTargets?.length
     && JSON.stringify(stable(failed.effectTargets)) === JSON.stringify(stable(later.effectTargets))
 }
 const delivered = (tool: ExecutionToolRecord) => !failedTool(tool) && !internalAssembly(tool.result)
@@ -403,6 +474,9 @@ const delivered = (tool: ExecutionToolRecord) => !failedTool(tool) && !internalA
 /** Only calls still in flight or with an unconfirmed original external effect
  * are unfinished operations. Definite rejections remain in the audit history. */
 export function unresolvedToolFailures(record: ExecutionRunRecord): ExecutionToolRecord[] {
+  return unresolvedFailures(record, jobSettlements(record))
+}
+function unresolvedFailures(record: ExecutionRunRecord, jobs: ReadonlyMap<ExecutionToolRecord, JobSettlement>) {
   return record.tools.filter((tool,index)=>{
     const retired = (tool as SettledExecutionTool).retiredReadAttempt
     if (retired) return retired.verificationRequired && !record.tools.slice(index+1).some(later=>sameObservedTarget(tool,later))
@@ -410,21 +484,13 @@ export function unresolvedToolFailures(record: ExecutionRunRecord): ExecutionToo
     if(tool.notInvokedReason)return false
     // Dispatch checkpoints 'executing' first. A stopped queue entry never reached the tool.
     if (record.status === 'stopped' && tool.state === 'pending' && !tool.result && !tool.observationFailure) return false
-    if(tool.state!=='returned'||unknownToolOutcome(tool))return true
+    if(tool.state!=='returned'||tool.observationFailure?.outcome==='unknown')return true
+    const pending = jobs.get(tool)
+    if (!pending && unknownToolOutcome(tool)) return true
     // Required visual verification remains unfinished until the same displayed state is observed successfully.
     if(tool.observationFailure&&(isViewObservationTool(tool.call.name)||tool.call.name==='html.observe')
       &&!optionalObservationFailure(tool)&&!record.tools.slice(index+1).some(later=>sameObservedTarget(tool,later)))return true
-    const pending=pendingJob(tool)
-    if(pending){
-      if(formalDocumentJobReceipt(tool,pending)||studioCandidateSealed(record,tool,pending))return false
-      const later=record.tools.slice(index+1)
-      if(later.some(receipt=>terminalJobReceipt(receipt,pending,record)))return false
-      const observation=later.slice().reverse().flatMap(receipt=>{
-        const data=completionJobObservation(receipt,pending)
-        return data?[{receipt,data}]:[]
-      })[0]
-      return !observation||!knownJobFailure(observation.receipt,observation.data)
-    }
+    if (pending) return !pending.settled
     return serviceToolOutcome(tool.call.name,tool.result)?.status==='pending'
   })
 }
@@ -531,14 +597,10 @@ function requestedOutput(tool: ExecutionToolRecord) {
     || ['html.update', 'project.edit', 'mcp.invoke'].includes(name)
 }
 
-function hasConfirmedOutput(record:ExecutionRunRecord):boolean {
+function hasConfirmedOutput(record:ExecutionRunRecord, jobs = jobSettlements(record)):boolean {
   return record.tools.some(tool=>persistedToolWork(tool.call.name,tool.result)
     ||imageProducer(tool.call.name)&&delivered(tool))
-    ||record.tools.some((tool,index)=>{
-      const pending=pendingJob(tool)
-      return !!pending&&(formalDocumentJobReceipt(tool,pending)||studioCandidateSealed(record,tool,pending)
-        ||record.tools.slice(index+1).some(receipt=>terminalJobReceipt(receipt,pending,record)))
-    })
+    ||record.tools.some(tool => jobs.get(tool)?.confirmed)
 }
 export function hasConfirmedWork(record: ExecutionRunRecord): boolean {
   return hasConfirmedOutput(record)||record.tools.some(tool => delivered(tool) || tool.state === 'returned' && tool.result?.kind === 'read'
@@ -954,7 +1016,7 @@ function deliveryCompletionIssues(record: SettledExecutionRun): ExecutionComplet
     const alternate = resolvedSaveAs(record, request, saves)
     if (!alternate) {
       const destination = deliveryInput(request)?.destination
-      const target = terminalDelivery(request) && typeof destination === 'string' ? deliveryPath(record, destination) : undefined
+      const target = typeof destination === 'string' ? deliveryPath(record, destination) : undefined
       requiredSaves.set(JSON.stringify([deliveryDocument(record,request), target]),request)
     }
     else if (!alternate.settled) issues.push({ name: 'project.save', status: 'unsaved', documentId: alternate.saved.documentId,
@@ -1094,8 +1156,9 @@ function runtimeObservationIssues(record: ExecutionRunRecord, diagnosticOnly: bo
     for (const result of results) {
       const data = result?.kind === 'read' ? result.data as Observation | null : null
       if (!data?.identity || !Array.isArray(data.runtimeDiagnostics)) continue
+      const viewport = observedViewport(data)
       const key = JSON.stringify([data.identity.documentId, data.identity.epoch, data.identity.locationId,
-        data.identity.stateId ?? null, data.coverage?.viewport ?? null])
+        data.identity.stateId ?? null, viewport?.width, viewport?.height])
       const previous = latest.get(key)
       // A delayed or narrower capture cannot retire evidence from another version or viewport.
       if (previous && data.identity.revision < previous.data.identity.revision) continue
@@ -1117,12 +1180,12 @@ function runtimeObservationIssues(record: ExecutionRunRecord, diagnosticOnly: bo
 
 /** Known failures are warnings; they never erase or rewrite the original records. */
 export function executionAuditWarnings(record:ExecutionRunRecord):ExecutionCompletionIssue[] {
-  const unresolved=new Set(unresolvedToolFailures(record))
-  const warnings=record.tools.filter((tool,index)=>{
+  const jobs = jobSettlements(record)
+  const unresolved=new Set(unresolvedFailures(record, jobs))
+  const warnings=record.tools.filter(tool=>{
     if(tool.state!=='returned'||unresolved.has(tool)||!failedTool(tool)
       ||tool.call.name===USER_QUESTION_TOOL||tool.call.name==='task.finish')return false
-    const pending=pendingJob(tool)
-    return !pending||!record.tools.slice(index).some(receipt=>formalDocumentJobReceipt(receipt,pending))
+    return !jobs.get(tool)?.document
   }).map((tool):ExecutionCompletionIssue=>({
       name:tool.call.name,status:'failed',callId:tool.callId,requestId:tool.requestId,receiptCallId:tool.callId,
       message:tool.observationFailure?.message??(tool.result?.kind==='error'?tool.result.message:serviceToolOutcome(tool.call.name,tool.result)?.message??'中间操作未成功；原回执保留')
@@ -1163,24 +1226,20 @@ export function terminalModelFailure(record: ExecutionRunRecord) {
   return record.requests.filter(request => request.kind === undefined).at(-1)?.failure
 }
 
-function completionJobObservation(tool: ExecutionToolRecord, pending: NonNullable<ReturnType<typeof pendingJob>>) {
-  if (tool.state !== 'returned' || tool.result?.kind !== 'read') return null
-  const data = tool.result.data as { job?: unknown; jobId?: unknown; kind?: unknown; status?: unknown; terminal?: unknown;
-    detail?: unknown; failure?: { outcome?: unknown }; snapshot?: { reason?: unknown; failure?: { outcome?: unknown; message?: unknown } } } | null
-  if (!data || (data.job ?? data.jobId) !== pending.id) return null
-  return jobViewReceipt(tool.call.name, data) && data.detail !== 'diagnostic' && data.kind === pending.kind
-    || tool.call.name === 'image.status' && pending.kind === 'image' ? data : null
-}
-const knownJobFailure = (tool: ExecutionToolRecord, data: NonNullable<ReturnType<typeof completionJobObservation>>) =>
-  (tool.call.name === 'image.status' || data.terminal === true) && ['failed', 'cancelled', 'stopped', 'unapplied', 'unconfigured'].includes(String(data.status))
-    && data.failure?.outcome !== 'unknown' && data.snapshot?.failure?.outcome !== 'unknown'
-
 /** Ending the loop is distinct from proving complete delivery. These are derived
  * from the original receipts; a terminal failed job never becomes a successful one. */
 export function executionCompletionIssues(record: ExecutionRunRecord): ExecutionCompletionIssue[] {
+  const jobs = jobSettlements(record)
+  const unresolved = unresolvedFailures(record, jobs)
   const currentJobs = new Set<string>()
-  const unresolved = unresolvedToolFailures(record)
-  const issues = unresolved.map((tool): ExecutionCompletionIssue => {
+  const issues: ExecutionCompletionIssue[] = []
+  for (const tool of unresolved) {
+    const pending = jobs.get(tool)
+    if (pending) {
+      const key = pending.job.kind + ':' + pending.job.id
+      if (currentJobs.has(key)) continue
+      currentJobs.add(key)
+    }
     let receipt = tool
     let status: ExecutionCompletionIssue['status'] = unknownToolOutcome(tool) ? 'unknown'
       : tool.state !== 'returned' ? 'pending' : tool.observationFailure ? 'unverified' : 'failed'
@@ -1190,50 +1249,30 @@ export function executionCompletionIssues(record: ExecutionRunRecord): Execution
       status = 'unverified'
       message = '旧运行的纯读等待已退役；原验收目的尚未由等价当前观察证明。保存和导出以各自回执为准。'
     }
-    const pending = pendingJob(tool)
-    if (pending && status !== 'unknown') {
-      status = 'pending'
-      const observations = record.tools.slice(record.tools.indexOf(tool) + 1)
-      for (const later of observations.slice().reverse()) {
-        const data = completionJobObservation(later, pending)
-        if (!data) continue
-        receipt = later
-        if (data.status === 'unknown' || data.failure?.outcome === 'unknown' || data.snapshot?.failure?.outcome === 'unknown') {
-          status = 'unknown'; message = '原作业结果未知；请查询原作业，不要重新提交'
-        } else if (data.terminal === true && data.status === 'ready') {
-          const application = pending.kind === 'image' && serviceToolOutcome(later.call.name, later.result)
-          if (application && (application.status === 'failed' || application.status === 'unknown')) {
-            status = application.status; message = application.message
-          } else {
-            status = 'unverified'; message = '原作业已完成，成果可读取；尚未回读所需结果'
+    if (pending) {
+      const { job, latest } = pending
+      if (status !== 'unknown') {
+        status = 'pending'
+        if (latest) {
+          receipt = latest.receipt
+          if (unknownJobStatus(latest.data)) {
+            status = 'unknown'; message = '原作业结果未知；请查询原作业，不要重新提交'
+          } else if (latest.data.terminal === true && latest.data.status === 'ready') {
+            const application = job.kind === 'image' && serviceToolOutcome(receipt.call.name, receipt.result)
+            if (application && (application.status === 'failed' || application.status === 'unknown')) {
+              status = application.status; message = application.message
+            } else {
+              status = 'unverified'; message = '原作业已完成，成果可读取；尚未回读所需结果'
+            }
           }
-        } else if (knownJobFailure(later, data)) {
-          status = 'failed'
-          // Reading the same ended failure again is not a new failure that
-          // forces another model turn before it can choose partial termination.
-          receipt = observations.find(earlier => {
-            const observed = completionJobObservation(earlier, pending)
-            return observed && knownJobFailure(earlier, observed)
-          }) ?? later
-          message = typeof data.snapshot?.reason === 'string' ? data.snapshot.reason
-            : typeof data.snapshot?.failure?.message === 'string' ? data.snapshot.failure.message : `原作业已结束，状态为 ${data.status}`
         }
-        break
       }
     }
-    return { callId: tool.callId, name: tool.call.name, status, message,
-      requestId: receipt.requestId, receiptCallId: receipt.callId, ...(pending ? { job: pending.id, kind: pending.kind } : {}) }
-  }).filter(issue => {
-    if (!issue.job || !issue.kind) return true
-    // Creation and repeated status/wait receipts describe one current owner
-    // job. Keep its original producer and latest observation, not one pending
-    // obligation per historical poll. Separate unknown effects remain separate.
-    const key = JSON.stringify([issue.kind, issue.job, issue.status === 'unknown' ? issue.receiptCallId : null])
-    if (currentJobs.has(key)) return false
-    currentJobs.add(key)
-    return true
-  })
-  if(record.tools.some(requestedOutput)&&!hasConfirmedOutput(record))
+    issues.push({ callId: tool.callId, name: tool.call.name, status, message,
+      requestId: receipt.requestId, receiptCallId: receipt.callId,
+      ...(pending ? { job: pending.job.id, kind: pending.job.kind } : {}) })
+  }
+  if(record.tools.some(requestedOutput)&&!hasConfirmedOutput(record, jobs))
     issues.push({name:'交付',status:'unverified',message:'尚未取得正式内容应用、文件创建、保存或写出的成果回执；中间诊断已保留'})
   for (const fact of newFileDeliveryFacts(record).filter(unconfirmedSave)) {
     const receipt = record.tools.slice().reverse().find(tool => {

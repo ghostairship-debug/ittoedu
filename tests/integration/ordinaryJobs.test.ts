@@ -2,8 +2,9 @@
 import { expect, it, vi } from 'vitest'
 import type { HostToolCoordinator } from '../../src/core/tools/HostToolServices'
 import { ordinaryJobCall, readJobArtifactPage } from '../../src/core/tools/ordinaryJobs'
+import * as toolResults from '../../src/core/tools/modelToolResult'
 import { committedFact, modelToolResult, savedFilePath, serviceToolOutcome } from '../../src/core/tools/modelToolResult'
-import { executionCompletionIssues, runningExecutionJobs, trustedRunDocumentIds } from '../../src/main/workbench/execution/executionOutcome'
+import { executionCompletionIssues, executionExitDecision, runningExecutionJobs, trustedRunDocumentIds } from '../../src/main/workbench/execution/executionOutcome'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../src/shared/workbench/execution'
 
 const record = (...tools: ExecutionToolRecord[]): ExecutionRunRecord => ({
@@ -14,6 +15,62 @@ const record = (...tools: ExecutionToolRecord[]): ExecutionRunRecord => ({
 })
 const tool = (name: string, input: unknown, data: unknown): ExecutionToolRecord => ({
   callId: name, providerCallId: name, requestId: 'request', call: { name, input }, state: 'returned', result: { kind: 'read', data },
+})
+
+const poll = (jobId: string, status: string, callId: string, kind = 'delegation', detail?: 'diagnostic') => ({
+  ...tool('file.read', { source: 'jobs', job: jobId }, { kind, jobId, status, terminal: status !== 'running', detail,
+    snapshot: { jobId, status } }), callId,
+})
+
+it('retires a temporary unknown only from the same owner terminal view, leaving independent effects intact', () => {
+  const unknown = poll('delegate-one', 'unknown', 'uncertain')
+  const cancelled = poll('delegate-one', 'cancelled', 'confirmed')
+  const run = record(unknown, poll('delegate-two', 'cancelled', 'foreign'),
+    poll('delegate-one', 'cancelled', 'different-kind', 'compute'),
+    poll('delegate-one', 'cancelled', 'diagnostic', 'delegation', 'diagnostic'))
+  expect(executionExitDecision(run)).toMatchObject({ status: 'continue', remaining: [{ status: 'unknown' }] })
+  const cancel = tool('local.run', { job: 'delegate-one', cancel: true },
+    { kind: 'delegation', jobId: 'delegate-one', status: 'unknown', terminal: true, snapshot: { stopped: true } })
+  expect(executionCompletionIssues(record(cancel, poll('delegate-one', 'running', 'still-running'))))
+    .toContainEqual(expect.objectContaining({ status: 'unknown' }))
+  expect(executionCompletionIssues(record(cancel, cancelled))).toEqual([])
+  run.tools.push(cancelled)
+  expect(executionExitDecision(run)).toMatchObject({ status: 'completed', remaining: [] })
+  expect(unknown.result).toMatchObject({ data: { status: 'unknown' } })
+  const independent = tool('delegate.agent', { goal: 'new task' }, { job: 'delegate-one', status: 'unknown' })
+  expect(executionCompletionIssues(record(independent, unknown, cancelled))).toContainEqual(
+    expect.objectContaining({ callId: independent.callId, status: 'unknown' }))
+})
+
+it('settles interleaved polling by job and preserves the ready producer until its own artifact is read', () => {
+  const first = 'delegate-one', second = 'delegate-two'
+  const start = tool('delegate.agent', { goal: 'make' }, { job: first, status: 'running' })
+  const run = record(start, poll(second, 'running', 'other'), poll(first, 'running', 'wait'), poll(first, 'unknown', 'temp'),
+    poll(second, 'unknown', 'uncertain'), poll(first, 'ready', 'ready'), poll(second, 'cancelled', 'cancelled'))
+  expect(executionCompletionIssues(run).filter(issue => issue.job)).toEqual([
+    expect.objectContaining({ job: first, callId: start.callId, receiptCallId: 'ready', status: 'unverified' }),
+  ])
+  expect(runningExecutionJobs(run)).toEqual([])
+  run.tools.push(tool('file.read', { source: 'artifact' }, { job: first, status: 'read', verifiedBytes: true }))
+  expect(executionCompletionIssues(run)).toEqual([])
+})
+
+it('scans repeated job views linearly during settlement', () => {
+  const views = vi.spyOn(toolResults, 'jobViewReceipt')
+  const measure = (count: number) => {
+    const run = record(tool('delegate.agent', { goal: 'make' }, { job: 'delegate-one', status: 'running' }),
+      ...Array.from({ length: count }, (_, i) => poll('delegate-one', 'running', String(i))))
+    views.mockClear()
+    expect(executionExitDecision(run).remaining.filter(issue => issue.job)).toMatchObject([
+      { callId: 'delegate.agent', receiptCallId: String(count - 1), status: 'pending' },
+    ])
+    return views.mock.calls.length
+  }
+  try {
+    const small = measure(100)
+    expect(small).toBeGreaterThan(0)
+    expect(measure(200)).toBeLessThanOrEqual(2 * small)
+  } finally { views.mockRestore() }
 })
 
 it('recognizes the host draft and project receipts but never counts an ordinary author read as a commit', () => {

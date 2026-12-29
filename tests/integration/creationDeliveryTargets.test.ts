@@ -53,6 +53,25 @@ it('retains a missing explicitly requested copy alongside a successful second sa
   expect(executionCompletionIssues(record)).toEqual([])
 })
 
+it.each(['a', 'b'])('keeps both failed file.save targets until each is saved, retrying %s first', first => {
+  const save = (name: string, success: boolean) => {
+    const destination = name + '.html'
+    const attempt = tool('file.save', name + success, { destination }, { ...source, path: 'C:/OUT/' + destination,
+      status: 'saved', currentRevision: 1, savedRevision: 1, dirty: false })
+    attempt.effectTargets = [{ ...source, target: { kind: 'document' } }]
+    if (!success) attempt.result = { kind: 'error', code: 'delivery-rejected', message: destination }
+    return attempt
+  }
+  const record = run(save('a', false), save('b', false))
+  expect(executionCompletionIssues(record).filter(issue => issue.status === 'unsaved')).toHaveLength(2)
+  const other = first === 'a' ? 'b' : 'a'
+  record.tools.push(save(first, true))
+  expect(executionExitDecision(record)).toMatchObject({ status: 'continue',
+    remaining: [{ status: 'unsaved', message: expect.stringContaining(other + '.html') }] })
+  record.tools.push(save(other, true))
+  expect(executionExitDecision(record)).toMatchObject({ status: 'completed', remaining: [] })
+})
+
 it('reports a rejected extra destination separately from the saved original', () => {
   const version = { ...source, currentRevision: 2, dirty: false }
   const save = tool('file.save', 'stored', {}, { ...version, status: 'saved', savedRevision: 2, path: 'source.html' })

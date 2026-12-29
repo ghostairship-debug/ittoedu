@@ -1,8 +1,9 @@
 // @vitest-environment node
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import { buildCreationWorkflow, creationCandidateValue, creationReviewGoal, creationReviewSources,
-  evaluateCreationReview } from '../../src/main/workbench/execution/creationWorkflow'
+  evaluateCreationReview, recoverCreationCandidate, validateCreationDelivery } from '../../src/main/workbench/execution/creationWorkflow'
 import type { CreationCandidate, CreationCheckKind, CreationReviewContext, CreationReviewIntent } from '../../src/shared/workbench/creationWorkflow'
 import type { ToolResult } from '../../src/shared/workbench/tools'
 
@@ -20,6 +21,52 @@ const reply = (assessments: unknown[], extra: Record<string, unknown> = {}): Too
 } })
 const evaluate = (report: ToolResult, review = original.review, candidate = original.candidate, attempt = 0) =>
   resultData(evaluateCreationReview({ candidate, review, reply: report, attempt }))
+
+it('accepts only string assessments and issue fields before allowing delivery', async () => {
+  const candidate = original.candidate, scope = candidate.scopes[0]!.path
+  const gate = (verdict: unknown, issues: unknown[] = []) =>
+    evaluate(reply([{ check: 'content', verdict, issues }, assessment('visual')]))
+  const delivery = (review: unknown) => validateCreationDelivery({
+    project: candidate.project, units: [{ name: 'unit', attempts: [{ candidate: 'source', check: 'check' }] }],
+  }, { status: () => 'succeeded', output: id => ({ kind: 'read', data: id === 'source' ? { candidate } : review }),
+    currentScopes: async () => candidate.scopes })
+  const issue = { severity: 'advisory', scope, description: '检查说明' }
+  for (const invalid of [gate(['unverified']), gate(['blocking']), gate('blocking'),
+    gate('pass', [{ ...issue, severity: ['blocking'] }]), gate('pass', [{ ...issue, scope: [scope] }]),
+    gate('pass', [{ ...issue, defect: { kind: ['visual'], target: '标题', expected: '完整', evidence: '图片' } }])]) {
+    expect(invalid).toMatchObject({ verdict: 'unverified', next: 'stop' })
+    await expect(delivery(invalid)).rejects.toMatchObject({ code: 'creation-review-unverified' })
+  }
+  expect(gate('unverified')).toMatchObject({ verdict: 'unverified', next: 'stop' })
+  await expect(delivery(gate('pass', [issue]))).resolves.toMatchObject({ data: { status: 'ready-to-save' } })
+})
+
+it('recovers an unordered sealed group by name in linear work and refuses duplicate or missing receipts', () => {
+  const { files, ...candidate } = original.candidate
+  const manifest = files.find(file => file.name === '__creation_candidate.json')!
+  const measure = (size: number) => {
+    const members = files.filter(file => file !== manifest)
+    const first = members[0]!, prefix = first.source.split('@')[0]
+    while (members.length < size - 1) {
+      const name = 'asset-' + members.length + '.txt'
+      members.push({ ...first, name, source: prefix + '@' + name })
+    }
+    const bytes = new TextEncoder().encode(JSON.stringify({ schemaVersion: 1, candidateId: candidate.id, candidate, files: members }))
+    const sealed = [...members, { ...manifest, byteLength: bytes.byteLength,
+      digest: createHash('sha256').update(bytes).digest('hex') }].reverse()
+    let reads = 0
+    const result = recoverCreationCandidate(bytes, sealed.map(file => ({ ...file, get name() { reads++; return file.name } })))
+    expect(resultData(result).candidate.files.map((file: { name: string }) => file.name))
+      .toEqual([...members.map(file => file.name), manifest.name])
+    expect(() => recoverCreationCandidate(bytes, sealed.slice(1))).toThrow('完整且唯一')
+    expect(() => recoverCreationCandidate(bytes, [sealed[0]!, ...sealed.slice(0, -1)])).toThrow('完整且唯一')
+    expect(() => recoverCreationCandidate(bytes, [{ ...sealed[0]!, name: 'other' }, ...sealed.slice(1)])).toThrow('摘要不一致')
+    return reads
+  }
+  const small = measure(200)
+  expect(small).toBeGreaterThan(0)
+  expect(measure(400)).toBeLessThanOrEqual(2 * small)
+})
 
 it('preserves the original real global-unverified report and stop receipt exactly', () => {
   const before = JSON.stringify(original)

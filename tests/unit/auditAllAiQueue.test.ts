@@ -18,6 +18,60 @@ function queue(records: any[], runs: any[] = []) {
   })
   return h
 }
+it('retries a transient recovery error on demand and rebinds original submissions without replay', async () => {
+  const run = { runId: 'done', input: { taskId: 'old' }, status: 'completed' }
+  const records = ['old', 'uncertain'].map(submissionId => ({ submissionId, state: 'starting', workspaceId: 'w', conversationId: 'c' }))
+  const h = queue(records, [run])
+  h.engine.stop = vi.fn(async () => run)
+  h.submissions.list = vi.fn(async () => records).mockResolvedValueOnce(records)
+    .mockRejectedValueOnce(Object.assign(new Error('busy'), { code: 'EBUSY' }))
+  const query = { type: 'submissions', workspaceId: 'w', conversationId: 'c' }
+  await expect(h.operate(query)).rejects.toThrow()
+  await expect(h.operate({ type: 'stop', runId: run.runId })).resolves.toEqual(run)
+  expect(h.engine.stop).toHaveBeenCalledWith(run.runId)
+  await expect(Promise.all([h.operate(query), h.operate(query)])).resolves.toMatchObject([
+    [{ submissionId: 'old' }, { state: 'failed', failure: { code: 'submission-outcome-unknown' } }],
+    [{ submissionId: 'old' }, { state: 'failed' }],
+  ])
+  expect(h.engine.recover).toHaveBeenCalledTimes(2)
+  expect(h.bindRun).toHaveBeenCalledExactlyOnceWith(records[0], run)
+  expect(h.startSubmission).not.toHaveBeenCalled()
+})
+
+it('allows stop and shutdown cleanup while the current recovery fails', async () => {
+  const h = queue([])
+  h.engine.recover.mockRejectedValue(new Error('busy'))
+  h.engine.stop = vi.fn(async () => null)
+  h.engine.shutdown = h.engine.settleDocumentBindings = async () => {}
+  h.events = h.delegationProjection = { flush: async () => {}, flushPending: async () => {} }
+  h.timelineViews = new Map()
+  h.releaseElementChanges = vi.fn()
+  await expect(h.operate({ type: 'stop', runId: 'live' })).resolves.toBeNull()
+  expect(h.engine.stop).toHaveBeenCalledWith('live')
+  await h.shutdown()
+  expect(h.releaseElementChanges).toHaveBeenCalledOnce()
+})
+
+it('uses one ordered submission snapshot and pause lookup for a batch, independently reading a single item', async () => {
+  const h = queue([])
+  await h.ready(); await h.recoveryAndRebindPromise
+  const records = ['queued', 'accepted', 'queued', 'queued'].map((state, i) => ({
+    submissionId: crypto.randomUUID(), state, workspaceId: 'w', conversationId: i === 2 ? 'other' : 'c' }))
+  h.submissions.list = vi.fn(async () => records)
+  h.submissions.read = async () => records[3]
+  h.submissions.pausedReason = vi.fn(async () => 'user')
+  const scope = { workspaceId: 'w', conversationId: 'c' }
+  expect(await h.operate({ ...scope, type: 'submissions' })).toEqual([
+    { ...records[0], position: 1, queuePausedReason: 'user' }, records[1],
+    { ...records[3], position: 2, queuePausedReason: 'user' },
+  ])
+  expect(h.submissions.list).toHaveBeenCalledOnce()
+  expect(h.submissions.pausedReason).toHaveBeenCalledExactlyOnceWith('c')
+  expect(await h.operate({ ...scope, type: 'submission', submissionId: records[3]!.submissionId })).toMatchObject({ position: 2, queuePausedReason: 'user' })
+  expect(h.submissions.list).toHaveBeenCalledTimes(2)
+  expect(h.submissions.pausedReason).toHaveBeenCalledTimes(2)
+})
+
 it('CA-007 retires a no-run starting record and starts the following input without replaying the old submission', async () => {
   const records = [{ submissionId: 'old', state: 'starting', workspaceId: 'w', conversationId: 'c' }, { submissionId: 'next', state: 'queued', workspaceId: 'w', conversationId: 'c' }]
   const h = queue(records)

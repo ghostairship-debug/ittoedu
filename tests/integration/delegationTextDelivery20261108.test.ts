@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { HostToolCoordinator, type HostToolServices } from '../../src/core/tools/HostToolServices'
 import { delegationArtifactSource } from '../../src/core/tools/HostArtifactTools'
-import { createNativeTaskRequirementsSource } from '../../src/main/workbench/delegation/nativeTaskRequirements'
+import { childRequirementsBrief, createNativeTaskRequirementsSource, nativeBriefMarker } from '../../src/main/workbench/delegation/nativeTaskRequirements'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { NativeTaskRunner, type NativeExecutionEnginePort } from '../../src/main/workbench/delegation/NativeTaskRunner'
 import { nativeTaskDelivery } from '../../src/core/tools/NativeTaskDelivery'
@@ -32,6 +32,99 @@ async function fixture(run: NativeTaskRunner['run'], requirements?: NativeTaskRu
   services.push(service)
   return { service, options }
 }
+
+/** Exercise real Job copies, references and artifact sealing with a journal-only child engine. */
+async function isolatedTask(options: { files?: boolean; truncated?: boolean; textProduct?: string }) {
+  const root = await fs.mkdtemp(path.join(tmpdir(), 'guoling-frozen-resume-'))
+  roots.push(root)
+  const selection = { model: 'fixture', connection: { id: 'fixture', capabilities: { vision: 'unsupported' } } } as ModelSelection
+  const parent: ExecutionRunRecord = { schemaVersion: 1, runId: 'parent', version: 1, status: 'running',
+    createdAt: 0, updatedAt: 0, messages: [], tools: [], requests: [], initialMessageCount: 0,
+    input: { conversationId: 'fixture', taskId: 'fixture', instruction: 'PARENT_PRIVATE', selection, permission: 'workspace', documents: [] } }
+  const runs = new Map([[parent.runId, parent]])
+  const body = '~~~html\n<p>交付正文</p>\n~~~'
+  const start: NativeExecutionEnginePort['start'] = async (request, _, prepared, startOptions) => {
+    const child: ExecutionRunRecord = { ...parent, input: request, runId: 'child-' + runs.size, status: 'completed',
+      delegatedBy: startOptions?.delegatedBy, messages: [{ role: 'assistant', content: body }],
+      requests: [{ requestId: 'final', state: 'completed', finishReason: 'stop', assistantMessageIndex: 0 }] }
+    runs.set(child.runId, child)
+    await prepared?.(child)
+    if (options.files) await fs.writeFile(path.join(request.workspaceRoot!, 'result.md'), '正文')
+    return child
+  }
+  const engine: NativeExecutionEnginePort = {
+    read: async id => runs.get(id) ?? null, wait: async id => runs.get(id)!, start,
+    resume: async (id, request, prepared, settings) => {
+      const child = await start(request, undefined, prepared, settings)
+      child.continuedFrom = id
+      return child
+    },
+    stop: vi.fn(), subscribe: () => () => {}, message: vi.fn(),
+    workflowHandoff: vi.fn(async () => ({ context: { mode: 'isolated', shared: 'ORIGINAL' },
+      current: { id: 'worker', task: input.intent.goal, textProduct: options.textProduct,
+        singlePass: !options.files, inputs: { provided: 'x'.repeat(options.truncated ? 24000 : 4) } } })),
+  }
+  const runner = new NativeTaskRunner({ engine: () => engine })
+  const service = new DelegationJobService({ directory: path.join(root, 'jobs'), copyRootBase: path.join(root, 'copies'), nativeRunner: runner })
+  services.push(service)
+  const intent = options.files ? { ...input.intent, delivery: 'files' as const, outputs: ['result.md'] } : input.intent
+  await service.startNative({ ...input, intent, sources: [] })
+  const first = await service.wait(input.runId, input.jobId, 5000)
+  expect(first.status, first.reason).toBe('ready')
+  const child = runs.get(first.childRunId!)!
+  const brief = childRequirementsBrief(child, input.runId)!
+  const resume = async (user: boolean) => {
+    const opened = user
+      ? await service.resumeFromUser({ runId: input.runId, jobId: input.jobId, submissionId: 'follow-up', text: '续接', permission: 'workspace' })
+      : await service.resumeNative({ ...input, jobId: 'continued', taskId: 'next', sourceRunId: input.runId,
+        sourceJobId: input.jobId, intent: { ...intent, goal: '续接' }, sources: [] })
+    return service.wait(input.runId, opened.jobId, 5000)
+  }
+  return { body, service, engine, child, brief, runs, resume }
+}
+
+it.each(['short', 'legacy', 'truncated'])('continues a %s file handoff from both parent and child views', async mode => {
+  const { brief, child, runs, engine, resume } = await isolatedTask({ files: true, truncated: mode === 'truncated' })
+  const [reference] = brief.requirements as Array<{ source: string; path: string; version: string; byteLength: number;
+    advisory: { workflow: { modelDelivery?: unknown } } }>
+  expect(!!reference!.advisory.workflow.modelDelivery).toBe(mode === 'truncated')
+  expect(brief.sources).toEqual([{ source: 'task-requirements:parent', path: reference!.path, version: reference!.version,
+    byteLength: reference!.byteLength, mimeType: 'application/json' }])
+  if (mode === 'legacy') {
+    brief.sources = []
+    child.input.instruction = child.input.instruction.split(nativeBriefMarker)[0] + nativeBriefMarker + JSON.stringify(brief)
+  }
+  for (const user of [false, true]) {
+    const continued = await resume(user)
+    expect(continued, continued.reason).toMatchObject({ status: 'ready', resumedFrom: { childRunId: child.runId } })
+    const current = runs.get(continued.childRunId!)!
+    expect(childRequirementsBrief(current, input.runId)).toMatchObject({ sharedBrief: 'ORIGINAL', goal: expect.stringContaining('续接') })
+    expect(JSON.stringify(current.input)).not.toContain('PARENT_PRIVATE')
+  }
+  expect(engine.workflowHandoff).toHaveBeenCalledOnce()
+})
+
+it('rejects changed frozen bytes even with a historical inline reference and the same file length', async () => {
+  const { brief, child, runs, resume } = await isolatedTask({ files: true })
+  brief.sources = []
+  child.input.instruction = child.input.instruction.split(nativeBriefMarker)[0] + nativeBriefMarker + JSON.stringify(brief)
+  const filename = path.join(child.input.workspaceRoot!, (brief.requirements as { path: string }[])[0]!.path)
+  await fs.writeFile(filename, (await fs.readFile(filename, 'utf8')).replace('ORIGINAL', 'MODIFIED'))
+  expect(await resume(true)).toMatchObject({ status: 'failed', executionStarted: false, reason: expect.stringContaining('冻结需求') })
+  expect(runs.size).toBe(2)
+})
+
+it.each(['site/lesson.html', 'notes/report.md', undefined])('keeps text product %s across continuation without singlePass', async textProduct => {
+  const { service, runs, resume, body } = await isolatedTask({ textProduct })
+  const continued = await resume(false), entry = textProduct ?? 'report.md'
+  expect(continued, continued.reason).toMatchObject({ status: 'ready', outputNames: [entry] })
+  const brief = childRequirementsBrief(runs.get(continued.childRunId!)!, input.runId)!
+  const [reference] = brief.requirements as Record<string, unknown>[]
+  expect(reference!.singlePass).toBeUndefined()
+  expect(reference!.textProduct).toBe(textProduct)
+  const artifact = await service.readArtifact(input.runId, continued.jobId, entry)
+  expect(new TextDecoder().decode(artifact.bytes)).toBe(entry.endsWith('.html') ? '<p>交付正文</p>' : body)
+})
 
 it('requires explicit text delivery and resumes it through the original child owner', async () => {
   const task = { goal: 'one unit' }
