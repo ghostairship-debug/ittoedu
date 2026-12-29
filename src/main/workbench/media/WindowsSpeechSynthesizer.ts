@@ -85,6 +85,9 @@ export class WindowsSpeechSynthesizer implements LocalSpeechSynthesizer {
         && typeof value.name === 'string' && !!value.name.trim() && typeof value.culture === 'string')
       if (!voices.length) throw new Error('Windows 本机没有可用的已启用语音声库')
       return voices
+    }).catch(error => {
+      this.voiceCache = undefined
+      throw error
     })
   }
 

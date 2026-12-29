@@ -313,7 +313,7 @@ export class ManagedBrowserMcpService {
     if (run.embedded) { await run.embedded.control(human); return }
     if (!run.client) throw new Error('任务浏览器尚未就绪')
     const args = { code: managedBrowserWindowCode[human ? 'show' : 'hide'] }
-    run.pendingApproval = { tool: 'browser_run_code_unsafe', digest: createHash('sha256').update(JSON.stringify(args)).digest('hex') }
+    run.pendingApproval = { tool: 'browser_run_code_unsafe', digest: createHash('sha256').update(canonicalJson(args)).digest('hex') }
     try {
       const reply = await run.client.invoke({ runId, operationId: `host-window-${randomUUID()}`,
         name: 'mcp.browser.browser_run_code_unsafe', arguments: args })
@@ -572,7 +572,7 @@ export class ManagedBrowserMcpService {
     if (run.stopped || input.signal?.aborted || (effect === 'write' || tool === 'browser_navigate') && run.control !== 'agent') return reject('当前操作已停止或用户正在接管；本次动作未执行')
     if (effect === 'write' && input.snapshotId !== run.snapshotId && input.snapshotId !== run.fileChooserSnapshotId) return reject('页面已由用户接管或重新观察，请重新发起动作')
     run.used = true
-    const actionApproval = effect === 'write' ? { tool, digest: createHash('sha256').update(JSON.stringify(remoteArgs)).digest('hex') } : undefined
+    const actionApproval = effect === 'write' ? { tool, digest: createHash('sha256').update(canonicalJson(remoteArgs)).digest('hex') } : undefined
     if (actionApproval) run.pendingApproval = actionApproval
     let result: McpCallResult
     try {
