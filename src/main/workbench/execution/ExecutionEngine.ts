@@ -134,7 +134,7 @@ import { splitProjectBatch, type ProjectPart } from './productionProject'
 import { exportCopyTool, lastSourceEdit, type LastSourceEdit, productionOperations, productionParts, productionChoice, productionInput, productionTool, unpackProduction, type Production } from './productionWorkflow'
 import { selectedWorkflowItems } from './workspaceWorkflowMaterials'
 import { resolveAuthorRun } from './authorRun'
-import { checkDiscovery, loadOrdinaryTools, planDiscovery, prepareOrdinaryEntry } from './ordinaryEntry'
+import { checkDiscovery, isHandoffLookup, loadOrdinaryTools, planDiscovery, prepareOrdinaryEntry } from './ordinaryEntry'
 import { inspectPage, observationChanged, pageObservationSummary, pageVerdict, remainingPageProblems, reviewedPageOnly, settleInspection, usablePreview, type PageInspection } from './pageDelivery'
 import { assembledPage, EffectivePageDraftStore, pageTimingEvents, readPageFrame, receiptStage, registerSavedPage, workflowPageSaves, writtenPageTiming,
   resolveEffectivePageDraft, verifyEffectiveDraftIdentity, type CurrentPage, type PageInterval } from './effectivePageDraft'
@@ -8450,7 +8450,7 @@ export class ExecutionEngine {
         // expand the earlier manuscript or revert to a general execution loop.
         const batch = await admit(frame)
         if (returned?.copy) returned = { index: returned.index, steering: returned.steering, final: true }
-        else if (frame.completed.toolCalls.some(call => call.name !== 'read')) returned = undefined
+        else if (returned && !batch.calls.every(t => isHandoffLookup(t.call))) returned = undefined
         if (active.showCatalog) {
           active.showCatalog = false
           const used = batch.calls.filter(t => t.state === 'pending' && t.call.name !== LOAD_TOOLS).map(t => t.call.name)
@@ -8527,16 +8527,20 @@ export class ExecutionEngine {
             const edits = patch.edits ?? [patch]
             const applied = change.status === 'applied' || change.status === 'written'
             if (applied && !job) for (const { newText } of edits) {
-              if (newText !== undefined && excerpts.length < 4)
+              if (newText !== undefined)
                 excerpts.push(newText.length > 120 ? newText.slice(0, 120) + '…' : newText)
             }
             return [{ ...change, count: applied ? edits.length : 0 }]
           })
           const count = changes.reduce((sum, c) => sum + c.count, 0)
+          // Keep the short receipt budget without dropping every later edit.
+          const excerpt = JSON.stringify(excerpts)
+          const sample = excerpts.length <= 4 || excerpt.length <= 500 ? excerpt
+            : JSON.stringify([...excerpts.slice(0, 2), '…', ...excerpts.slice(-2)])
           const summary = [
             job ? job.action + ' ' + job.to : '', files.length ? '已保存 ' + files.join('、') : batch.reexport ? '' : '未确认保存',
             count ? '局改 ' + count + ' 处。' : changes.length && changes.every(c => c.status === 'unchanged') ? '局改内容未变。' : '',
-            excerpts.length ? '已应用的替换内容节选 ' + JSON.stringify(excerpts) : '',
+            excerpts.length ? '已应用的替换内容节选 ' + sample : '',
             changes.some(c => c.rebased) ? '合入了新的手改，保留当前稿。' : '',
             saved ? '已保存修订 ' + saved.savedRevision : '',
             exported ? '已导出 ' + exported.path + '（修订 ' + exported.exportedRevision + '）'

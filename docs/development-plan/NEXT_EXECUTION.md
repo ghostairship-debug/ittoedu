@@ -5,7 +5,7 @@
 <a id="active-frontier"></a>
 ## 现在先做什么
 
-**[交稿复检第二阶段](benchmarks/harness-review-stage2-1229.md)到此停止，等待用户确认。** 108 发已结，不重发。保留[第一阶段](benchmarks/harness-review-stage1-1229.md)主会话首发直写、同一网页提前生成与按序写入、同版机械观察和预览来源。下一步建议先核对重复读取的必要性，再看主会话按需检查关键操作状态与矮屏的效果。未启动下一阶段、更新体验包或发行。
+**[主会话与专业工作流分工第一阶段](benchmarks/harness-main-stage1-1229.md)到此停止，等待用户确认。** 本次 87 发和[交稿复检第二阶段](benchmarks/harness-review-stage2-1229.md)的 108 发均已结，不重发。保留自然分工、首发直写、同页提前生成、按序写入与同版观察。只合入局改回执节选、文件补证保留短上下文、作者随稿说明。未证明整件提速降耗。建议下阶段以狐狸换位验证代码动画作者能否独立收稿、修改和核对同段，分开看交稿前成本与交稿后复检。未启动下一阶段、更新体验包或发行。
 
 **[多文件交付第三阶段已完成](benchmarks/harness-delivery-stage3-1229.md)，汇报后等待用户确认。** 只修分步导出时的原稿保存回执遗漏。原货单记录本地复核通过，无模型实发。未改终态或另存策略。[第二阶段](benchmarks/harness-delivery-stage2-1229.md)供料候选未合入，14 发已结。保留[第一阶段](benchmarks/harness-delivery-stage1-1229.md)交付逻辑、默认供料、单一“发送”、[第三阶段](benchmarks/harness-revised-stage3-1229.md)分工和[第四阶段](benchmarks/harness-revised-stage4-1229.md)作者同屏提醒。未更换体验包。[修订第五阶段](benchmarks/harness-revised-stage5-1229.md)松林、[第二阶段](benchmarks/harness-revised-stage2-1229.md)海风及[第一阶段](benchmarks/harness-revised-stage1-1228.md)渡灯各有一笔用量未知，勿重放。
 

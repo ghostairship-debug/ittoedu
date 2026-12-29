@@ -101,6 +101,13 @@ function discoveryNames(input: unknown): string[] {
   return input && typeof input === 'object' && 'names' in input && Array.isArray(input.names) ? input.names : []
 }
 
+// A compact read is already resolved to its file operation at admission.
+export function isHandoffLookup({ name, input }: { name: string; input: unknown }) {
+  if (name !== generalEntry.name) return name === 'file.list' || name === 'file.read' || name === 'file.grep' || name === 'read'
+  const names = discoveryNames(input)
+  return names.length > 0 && names.every(n => n === 'file.read' || n === 'file.grep')
+}
+
 export function loadOrdinaryTools(active: OrdinaryMenu, input: unknown) {
   const names = discoveryNames(input)
   if (active.tools.includes(planDiscovery) && names.includes(planStartTool.name)) {
