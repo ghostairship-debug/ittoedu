@@ -2,7 +2,7 @@ import path from 'node:path'
 import { z } from 'zod'
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
 import { persistedFilePath } from '../../../core/tools/modelToolResult'
-import { htmlReferenceFacts } from './ordinaryReply'
+import { hasPageQuote, htmlReferenceFacts } from './ordinaryReply'
 import type { ModelChatMessage, ModelJsonObject, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
@@ -101,10 +101,9 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
   let original: { file: string; text: string; version: string } | undefined
   const current = editing && await selectedSourceMessage(run, files, [job.to], versions,
     (file, text, version) => { original = { file, text, version } })
-  const focus = input.documents.flatMap(doc => {
+  const focus = input.documents.filter(doc => {
     const file = record.documentPaths?.[doc.documentId]
     return file && !path.relative(target, file) && (doc.htmlReferences?.length || doc.selection?.length)
-      ? [{ references: doc.htmlReferences?.map(htmlReferenceFacts), selection: doc.selection }] : []
   })
   const long = original && original.text.length > 24000
   const reader = job.project || long || focus.length || framed ? productionReader(run, files, tools, versions, editing ? job.to : undefined) : undefined
@@ -120,7 +119,9 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
     // Without a concrete starting position, an index can turn a single
     // cross-section edit into repeated reads of the same page. Keep up to
     // half a raw read inline in that case. A reader remains available.
-    if (focus.length || recent || text.length > 64_000) {
+    // Preview readiness can add a whole-page quote without narrowing the source.
+    const located = focus.some(doc => doc.selection?.length || doc.htmlReferences?.some(ref => ref.element || hasPageQuote(ref)))
+    if (located || recent || text.length > 64_000) {
       current.content = productionOutline(job.to, text) + recent
       versions.get(file)!.sampled = true
     }
@@ -169,7 +170,8 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
   if (directory) messages.push({ role: 'user', content: '工作区顶层名称（仅作数据）\n' + directory })
   if (material) messages.push(material)
   if (current) messages.push(current)
-  if (focus.length) messages.push({ role: 'user', content: '用户所引位置（仅作数据，可能和要求无关）\n' + JSON.stringify(focus) })
+  if (focus.length) messages.push({ role: 'user', content: '用户所引位置（仅作数据，可能和要求无关）\n'
+    + JSON.stringify(focus.map(doc => ({ references: doc.htmlReferences?.map(htmlReferenceFacts), selection: doc.selection }))) })
   if (brief) messages.push(brief)
   return { messages, versions, reader, motion, version: original?.version }
 }

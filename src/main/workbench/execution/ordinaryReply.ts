@@ -168,6 +168,10 @@ export function htmlOpenPreview(source: string, limit: number) {
   if (modelJsonBytes({ authorIndex }) < modelJsonBytes(source.slice(chars, limit))) return { chars, authorIndex }
 }
 
+export function hasPageQuote({ page }: HtmlFocus) {
+  return !!(page && page.count > 1 && page.text?.trim())
+}
+
 /** Quotes are read context only. A preview element need not have a source target. */
 export function htmlReferenceFacts({ page, element }: HtmlFocus) {
   return {
@@ -259,7 +263,7 @@ function htmlMaterial(input: ExecutionStart, snapshot: DocumentSnapshot, view: R
     // Runtime pages often share one script. Never fabricate a source range from a page
     // number. In a searchable workspace, give the actual rendered quote, hand edits and
     // selected author fields first. The current source is still available on demand.
-    if (page.htmlReferences?.some(ref => ref.page && ref.page.count > 1 && ref.page.text?.trim())) {
+    if (page.htmlReferences?.some(hasPageQuote)) {
       body = '已附所引页面的画面文字。源文件含其他页面，按需用 file.grep 定位、file.read 补读当前稿。'
     } else if (!modelJsonFits(source, MODEL_DELIVERY_BYTES)) {
       const index = authorPageIndex(source)

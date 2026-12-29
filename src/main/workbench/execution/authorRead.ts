@@ -14,20 +14,20 @@ function options(tools: readonly ModelToolDefinition[]) {
   const text = z.string().min(1)
   const schema = z.strictObject({
     from: text.optional(),
-    ...(search && { find: z.array(text).nonempty().optional() }),
+    ...(search && { find: z.array(text).nonempty().describe('取字面命中附近。查路径或材料时不传 range，查目标引用时只可附单一起点。').optional() }),
     range: z.array(z.number().int().nonnegative()).min(1).max(2).optional(),
   })
-  return { search, directory, schema }
+  return { directory, schema }
 }
 
 export function authorRead(tools: readonly ModelToolDefinition[]): ModelToolDefinition | undefined {
   const choices = options(tools)
   if (!choices) return
-  const { search, directory, schema } = choices
+  const { directory, schema } = choices
   const { $schema, ...inputSchema } = z.toJSONSchema(schema)
   return { name: 'read', inputSchema: inputSchema as ModelJsonObject,
     description: '读当前有效稿。from 给路径、已提供的引用' + (directory ? '或目录（. 为根）' : '')
-      + '，已绑定稿可省。续读只传 from=nextCursor。' + (search ? 'find 取字面命中附近。' : '') + 'range 为 UTF-16 起止位置，从 0 起，不含终点，终点可省。HTML 路径按原文计。' }
+      + '，已绑定稿可省。续读只传 from=nextCursor。range 为 UTF-16 起止位置，从 0 起，不含终点，终点可省。HTML 路径按原文计。' }
 }
 
 type ReadContext = {

@@ -11,6 +11,7 @@ it('exposes only native read choices and requires a source unless a draft is bou
   const tools = ordinaryTools.filter(t => t.name === 'file.read')
   expect(authorRead([])).toBeUndefined()
   expect(Object.keys(authorRead(ordinaryTools)!.inputSchema.properties!)).toEqual(['from', 'find', 'range'])
+  expect(authorRead(ordinaryTools)!.inputSchema.properties).toMatchObject({ find: { description: expect.stringContaining('range') } })
   expect(authorRead(tools)!.inputSchema.properties).not.toHaveProperty('find')
   await expect(resolveAuthorRead({ from: '.', find: ['a'] }, tools, context)).rejects.toThrow()
   await expect(resolveAuthorRead({ from: '.' }, tools, context)).rejects.toThrow()
@@ -34,6 +35,7 @@ it('keeps literal terms and the original UTF-16 view and offsets', async () => {
   const find = ['a.*b', ' 文字 ']
   expect(await read({ from: 'app.js', find })).toEqual({ name: 'file.grep', input: { path: 'app.js', query: find } })
   expect(await read({ find }, 'draft')).toEqual({ name: 'file.grep', input: { target: 'draft', query: find } })
+  expect(await read({ find, range: [3] }, 'draft')).toEqual({ name: 'file.grep', input: { target: 'draft', query: find, offset: 3 } })
   expect(await read({ from: 'draft', range: [3, 8] })).toEqual({ name: 'file.read', input: { target: 'draft', offset: 3, limit: 5 } })
   expect(await read({ range: [3, 8] }, 'page.HTM')).toEqual({ name: 'file.read', input: { path: 'page.HTM', view: 'raw', offset: 3, limit: 5 } })
   await expect(read({ from: 'app.js', range: [8, 3] })).rejects.toThrow('range')
