@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { DocumentCommand, DocumentDriver, DocumentModel, DocumentPersistence, DurableDocumentState, MediaBlobRef } from '../../shared/workbench/document'
+import { sameWorkspacePath } from '../../shared/workspaceIdentity'
 import { bindGlxDocument, bindGlxWorkspace, getGlxKey, unbindGlxDocument } from '../glx/auxiliary'
 import { createGlxKey, GlxError, openGlx, openGlxBytes, serializeGlx, stageGlxMedia, writeGlx,
   type GlxContainer, type GlxInput, type GlxKey, type GlxWriteStats } from '../glx/container'
@@ -171,24 +172,33 @@ export class GlxV2Driver implements DocumentDriver {
     bindGlxDocument(this.owner, this.key, state.binding.kind === 'file' ? state.binding.path : undefined)
     bindGlxWorkspace(this.owner, this.workspace)
     if (state.sequence > 0) {
-      for (const entry of await fs.readdir(this.mediaDirectory, { withFileTypes: true })) {
-        if (!entry.isFile() || !entry.name.endsWith('.glx')) continue
-        try { this.retained.add(await openGlx(path.join(this.mediaDirectory, entry.name), this.key)) }
-        catch (error) {
-          // A crash between the atomic replacement and retiring the prior
-          // staging set can leave both keys here. Never open the other set.
-          if (!(error instanceof GlxError) || error.code !== 'invalid-slot') throw error
+      try {
+        for (const entry of await fs.readdir(this.mediaDirectory, { withFileTypes: true })) {
+          if (!entry.isFile() || !entry.name.endsWith('.glx')) continue
+          try { this.retained.add(await openGlx(path.join(this.mediaDirectory, entry.name), this.key)) }
+          catch (error) {
+            // A crash between the atomic replacement and retiring the prior
+            // staging set can leave both keys here. Never open the other set.
+            if (!(error instanceof GlxError) || error.code !== 'invalid-slot') throw error
+          }
         }
-      }
-      for (const ref of Object.values(state.model.resources.glx!.media))
-        if (!this.mediaSource(ref)) throw new GlxError('missing-entry', 'GLX 恢复媒体缺失，已保留原恢复记录')
-      // Unbound recovery drops the locator. Persist surviving media separately
-      // before acknowledging that change so a second crash remains recoverable.
-      if (this.container && state.binding.kind === 'untitled') {
-        for (const ref of Object.values(this.container.meta?.media ?? {}))
-          this.retained.add(await this.keepMedia(this.container, ref.storageRef, this.key))
-        await this.container.close()
-        this.container = undefined
+        for (const ref of Object.values(state.model.resources.glx!.media))
+          if (!this.mediaSource(ref)) throw new GlxError('missing-entry', 'GLX 恢复媒体缺失，已保留原恢复记录')
+        // Unbound recovery drops the locator. Persist surviving media separately
+        // before acknowledging that change so a second crash remains recoverable.
+        if (this.container && state.binding.kind === 'untitled') {
+          for (const ref of Object.values(this.container.meta?.media ?? {}))
+            this.retained.add(await this.keepMedia(this.container, ref.storageRef, this.key))
+          await this.container.close()
+          this.container = undefined
+        }
+      } catch (error) {
+        const opened = [...this.retained]
+        this.retained.clear()
+        for (const source of opened) await source.close().catch(() => undefined)
+        unbindGlxDocument(this.owner)
+        this.owner = undefined
+        throw error
       }
     }
   }
@@ -216,8 +226,13 @@ export class GlxV2Driver implements DocumentDriver {
   private async keepMedia(source: GlxContainer, id: string, key: GlxKey) {
     const { digest, size } = source.entries.get(id)!
     const file = path.join(this.mediaDirectory, randomUUID() + '.glx')
-    await stageGlxMedia(file, key, { id, size, digest, previous: source })
-    return openGlx(file, key)
+    try {
+      await stageGlxMedia(file, key, { id, size, digest, previous: source })
+      return await openGlx(file, key)
+    } catch (error) {
+      await fs.unlink(file).catch(() => undefined)
+      throw error
+    }
   }
 
   /** Called inside the Session queue. Never acknowledge a disk version while
@@ -325,7 +340,7 @@ export class GlxV2Driver implements DocumentDriver {
           }
           // Windows cannot atomically replace the target while this reader
           // holds it. Range requests wait here until publication or rollback.
-          if (!saveAs && old) release = await old.pauseReads()
+          if (old && (!saveAs || sameWorkspacePath(old.path, binding.path))) release = await old.pauseReads()
           return { version: stats.version, key }
         },
       })

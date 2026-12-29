@@ -597,10 +597,12 @@ function changeSheetAxis(pkg: OfficePackage, sheet: Sheet, change: XlsxAxisChang
   }
   const sourceCells = descendants(sheet.xml, NS.sheet, 'c')
   if (!change.deleting && sourceCells.some(cell => { const point = address(cell.getAttribute('r') ?? ''); return point[change.axis] >= change.index && point[change.axis] + change.count > limit })) throw new Error('插入会把现有单元格移出工作表边界，请先移动末尾数据。')
+  const rowNodes = change.axis === 'row' ? descendants(sheet.xml, NS.sheet, 'row') : []
+  if (!change.deleting && rowNodes.some(row => { const index = Number(row.getAttribute('r')); return index >= change.index && index + change.count > limit })) throw new Error('插入会把现有行属性移出工作表边界。')
   shiftXlsxValidations(sheet, change)
   for (const value of formulas) if (value.node.textContent !== value.value) { value.node.textContent = value.value; pkg.write(value.part) }
   if (change.axis === 'row') {
-    for (const row of descendants(sheet.xml, NS.sheet, 'row')) {
+    for (const row of rowNodes) {
       const index = Number(row.getAttribute('r')), next = shiftAxisInterval(index, index, change)
       if (!next) row.parentNode!.removeChild(row)
       else { if (next[0] > limit) throw new Error('插入会把现有行属性移出工作表边界。'); row.setAttribute('r', String(next[0])) }
@@ -735,7 +737,7 @@ export function editXlsx(pkg: OfficePackage, request: Omit<OfficeRequest<'xlsx',
         if (sheet.name !== edit.name) prepareSheetReferences(pkg, sheet, edit)
         sheet.node.setAttribute('name', edit.name)
       } else if (edit.type === 'sheetMove') {
-        if (edit.index >= allSheets.length) throw new Error('工作表排序位置超出范围。')
+        if (edit.index < 0 || edit.index >= allSheets.length) throw new Error('工作表排序位置超出范围。')
         // Reversing 3-D endpoints can require rewriting the reference itself.
         // Preserve the original formula by refusing moves we cannot maintain.
         prepareSheetReferences(pkg, sheet, edit)

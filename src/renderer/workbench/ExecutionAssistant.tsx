@@ -346,13 +346,14 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const rememberPendingAcp = (value: PendingAcpSubmission) => {
     const key = pendingAcpKey(value)
     // Store before dispatch, so a renderer reload can query the original identity.
-    window.sessionStorage.setItem(key, JSON.stringify(value))
+    try { window.sessionStorage.setItem(key, JSON.stringify(value)) } catch { /* Main history remains authoritative if storage is unavailable or full. */ }
     pendingAcpSubmissions.current.set(key, value); refreshPendingAcp(version => version + 1)
   }
   const forgetPendingAcp = (value: PendingAcpSubmission) => {
     const key = pendingAcpKey(value)
     if (readPendingAcp(value)?.submissionId !== value.submissionId) return
-    window.sessionStorage.removeItem(key); pendingAcpSubmissions.current.delete(key)
+    try { window.sessionStorage.removeItem(key) } catch { /* Main history remains authoritative if storage is unavailable. */ }
+    pendingAcpSubmissions.current.delete(key)
     refreshPendingAcp(version => version + 1)
   }
   const pendingAcp = active ? readPendingAcp(active) : undefined

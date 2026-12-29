@@ -158,7 +158,8 @@ export const calculateXlsxHeadless: XlsxCalculator = async (input, options) => {
       const output = (result.sheets[sheet.id]?.cellData ?? {}) as Record<string, Record<string, import('@univerjs/core').ICellData | null | undefined>>
       for (const [row, columns] of Object.entries(output)) for (const [column, value] of Object.entries(columns ?? {})) {
         const original = originals.get(`${row}:${column}`)
-        if ((!original || original.formula === undefined) && value?.v !== undefined && value.v !== null && value.v !== original?.value)
+        const normalized = value?.t === CellValueType.BOOLEAN && value.v !== null && value.v !== undefined ? Boolean(value.v) : value?.v
+        if ((!original || original.formula === undefined) && normalized !== undefined && normalized !== null && normalized !== original?.value)
           issues.push({ location: `${sheet.name}!R${Number(row) + 1}C${Number(column) + 1}`, code: 'formula-spill-not-supported', message: '保留原公式：该计算产生动态数组结果，当前保存路径不能安全维护溢出区域。' })
       }
       for (const cell of sheet.cells) {

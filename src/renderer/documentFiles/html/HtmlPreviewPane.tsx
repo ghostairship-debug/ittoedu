@@ -520,7 +520,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     selected, committed, documents, setIssue)
   handleGestureRef.current = (gesture, target) => {
     const iframe = frame.current
-    if (!iframe) return
+    if (!iframe || !iframe.offsetWidth || !iframe.offsetHeight) return
     if (canvasDrag.gesture(gesture, target) || imageDrop.gesture(gesture, target)) return
     const box = iframe.getBoundingClientRect(), sx = box.width / iframe.offsetWidth, sy = box.height / iframe.offsetHeight
     const point = { x: box.left + (gesture.x + iframe.clientLeft) * sx, y: box.top + (gesture.y + iframe.clientTop) * sy,

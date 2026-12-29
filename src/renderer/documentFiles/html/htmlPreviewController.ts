@@ -559,7 +559,8 @@ export class HtmlPreviewController {
         clearTimeout(timeout)
         resolve(this.active && !this.reloading && frame === this.iframe.contentWindow && data)
       }
-      frame.postMessage({ type: 'html-preview.writer', loadId: this.lease.loadId, ...request }, '*', [channel.port2])
+      try { frame.postMessage({ type: 'html-preview.writer', loadId: this.lease.loadId, ...request }, '*', [channel.port2]) }
+      catch { resolve(false) }
     }).finally(() => channel.port1.close())
   }
 

@@ -87,6 +87,8 @@ export class OfficePackage {
 /** Preserve existing run properties, hyperlinks, pictures, bookmarks and field structure. */
 export function replaceTextRange(container: Element, namespace: string, start: number, length: number, replacement: string) {
   if (/[\r\n\t]/.test(replacement)) throw new Error('此局部文本编辑保留现有段落结构；换行或制表请使用独立段落创建')
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(length) || start < 0 || length < 0)
+    throw new Error('文本位置不存在')
   const texts = descendants(container, namespace, 't')
   if (!texts.length) {
     if (start !== 0 || length !== 0) throw new Error('文本位置不存在')
@@ -98,9 +100,11 @@ export function replaceTextRange(container: Element, namespace: string, start: n
     run.appendChild(text); container.appendChild(run)
     return
   }
+  const end = start + length
+  const total = texts.reduce((sum, text) => sum + (text.textContent ?? '').length, 0)
+  if (!Number.isSafeInteger(end) || end > total) throw new Error('文本位置不存在')
   let offset = 0
   let inserted = false
-  const end = start + length
   for (const text of texts) {
     const original = text.textContent ?? ''
     const finish = offset + original.length

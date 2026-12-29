@@ -296,7 +296,7 @@ export class HtmlActionService {
         if (text === null) this.endPreview(session, '预览已切换，旧观察结束')
         else this.lateFact(session, 'change', text.slice(0, 240))
       })
-      if (stop) preview.stop = () => { stop(); stopErrors() }
+      if (stop) preview.stop = () => { try { stop() } finally { stopErrors() } }
     } catch { this.endPreview(session, '实时预览监听已停止') }
   }
 

@@ -296,7 +296,7 @@ export class AttachmentService implements AttachmentReader {
         await this.install(path.join(this.directory, 'snapshots', `${snapshot.id}.json`), Buffer.from(JSON.stringify(snapshot)))
       })
       return snapshot
-    } finally { await fs.unlink(temporary) }
+    } finally { await fs.unlink(temporary).catch(() => undefined) }
   }
 
   async receiveBytes(input: ReceiveAttachmentBytes, options: { signal?: AbortSignal } = {}): Promise<AttachmentSnapshot> {
@@ -599,6 +599,6 @@ export class AttachmentService implements AttachmentReader {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
         if (!(await this.readFile(filename)).equals(bytes)) throw new AttachmentError('corrupt-blob', '附件存储中已有不同内容')
       }
-    } finally { await fs.unlink(temporary) }
+    } finally { await fs.unlink(temporary).catch(() => undefined) }
   }
 }

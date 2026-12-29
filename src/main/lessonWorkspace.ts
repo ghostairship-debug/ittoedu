@@ -10,8 +10,14 @@ export class LessonWorkspaceService {
   private static readonly queues = new Map<string, Promise<unknown>>()
   constructor(private readonly userData: string) {}
   private serialize<T>(action: () => Promise<T>): Promise<T> {
-    const key = path.resolve(this.userData), previous = LessonWorkspaceService.queues.get(key) ?? Promise.resolve()
-    const result = previous.then(action, action); LessonWorkspaceService.queues.set(key, result.catch(() => {})); return result
+    const resolved = path.resolve(this.userData)
+    const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved
+    const previous = LessonWorkspaceService.queues.get(key) ?? Promise.resolve()
+    const result = previous.then(action, action)
+    const tail = result.catch(() => {})
+    LessonWorkspaceService.queues.set(key, tail)
+    void tail.finally(() => { if (LessonWorkspaceService.queues.get(key) === tail) LessonWorkspaceService.queues.delete(key) })
+    return result
   }
   private async identity(directory: string, lessonId: string): Promise<LessonIdentity> {
     return lessonIdentitySchema.parse({ schemaVersion: 1, lessonId,
@@ -36,7 +42,7 @@ export class LessonWorkspaceService {
   private async atomicWrite(destination: string, value: unknown): Promise<void> {
     const temporary = `${destination}.${randomUUID()}.tmp`
     try { await fs.writeFile(temporary, JSON.stringify(value, null, 2), { flag: 'wx' }); await fs.rename(temporary, destination) }
-    finally { await fs.rm(temporary, { force: true }) }
+    finally { await fs.rm(temporary, { force: true }).catch(() => undefined) }
   }
   create(parentDirectory: string, name: string): Promise<LessonWorkspace> {
     return this.serialize(async () => {

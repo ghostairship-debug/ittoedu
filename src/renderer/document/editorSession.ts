@@ -612,7 +612,7 @@ export function createLayoutEditor(element: HTMLElement, initial: LayoutEditorOp
       for (const item of applied.transactions) bilateralDecorations = bilateralDecorations.map(item.mapping, item.doc)
       mapBookmarks(applied.transactions); applyState(state)
       if (changed) bilateralLayout?.invalidate()
-      if (transaction.docChanged && !composing) {
+      if (transaction.docChanged && (!composing || transaction.getMeta('preparedResources'))) {
          const prepared=transaction.getMeta('preparedResources')
          if(initial.presentation==='flow'&&textBlocks!==undefined&&!prepared&&view.hasFocus()){
            // Paint stays synchronous; coalesce only ordinary typing's mechanical author commits.
@@ -722,6 +722,7 @@ export function createLayoutEditor(element: HTMLElement, initial: LayoutEditorOp
     const targetState = view.state, targetOptions = options; const revision = targetOptions.revision
     let port: DocumentClipboardResourcePort<unknown> | undefined
     let prepared: Awaited<ReturnType<typeof prepareDocumentClipboard>> | undefined
+    let claimed = false
     try {
       port = targetOptions.clipboardResourcePort!(payload.context)
       const slice = Slice.fromJSON(schema, payload.slice)
@@ -737,10 +738,10 @@ export function createLayoutEditor(element: HTMLElement, initial: LayoutEditorOp
       options = { ...options, document: { ...options.document, resources: { assets: [...assets.values()], components: [...components.values()] } } }
       const fragment = toEditorDocument(prepared.document.content).content
       const transaction = (insertAt === undefined ? flowSelectionTransaction(view.state).replaceSelection(new Slice(fragment, slice.openStart, slice.openEnd)) : view.state.tr.replaceRange(insertAt, insertAt, new Slice(fragment, slice.openStart, slice.openEnd)))
-        .setMeta('preparedResources', { value: prepared.prepared, discard: () => port!.discard(prepared!.prepared) })
+        .setMeta('preparedResources', { value: prepared.prepared, discard: () => port!.discard(prepared!.prepared), claim: () => { claimed = true } })
       pendingCut = null
       view.dispatch(transaction)
-    } catch (error) { if (prepared) await port?.discard(prepared.prepared); targetOptions.diagnostic(error instanceof Error ? error.message : String(error)) }
+    } catch (error) { if (prepared && !claimed) await port?.discard(prepared.prepared); targetOptions.diagnostic(error instanceof Error ? error.message : String(error)) }
   }
   function objectView(node: import('prosemirror-model').Node, editableSlots: boolean, owner: EditorView, getPos: () => number | undefined) {
     let block = { ...node.attrs.data, id: node.attrs.id } as DocumentBlock
@@ -889,9 +890,9 @@ export function createLayoutEditor(element: HTMLElement, initial: LayoutEditorOp
     if (cut) { boundary(); if(!clearCells(view.state,view.dispatch))view.dispatch(flowSelectionTransaction(view.state).deleteSelection()) }
     return true
   }
-  function publish(prepared?: { value: unknown; discard(): Promise<void> }) {
+  function publish(prepared?: { value: unknown; discard(): Promise<void>; claim?(): void }) {
     clearPublishTimer()
-    if (prepared) draftSession.prepare(prepared)
+    if (prepared) { prepared.claim?.(); draftSession.prepare(prepared) }
     try {
       if (!prepared && view.state.doc === publishedDocument) return
       const content = fromEditorDocument(view.state.doc)

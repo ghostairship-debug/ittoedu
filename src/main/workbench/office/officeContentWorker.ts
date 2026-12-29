@@ -94,7 +94,7 @@ function restoreError(value: OfficeContentWorkerError): Error {
   const error = value.mergeConflict ? new OfficeDraftMergeConflict(value.mergeConflict.location, value.mergeConflict.reason)
     : value.title !== undefined && value.suggestion !== undefined
     ? new UserFacingError(value.title, value.message, value.suggestion)
-    : value.issues ? new ZodError(value.issues) : new (constructors[value.name] ?? Error)(value.message)
+    : value.issues ? new ZodError(value.issues) : new (Object.hasOwn(constructors, value.name) ? constructors[value.name]! : Error)(value.message)
   error.name = value.name
   if (value.stack) error.stack = value.stack
   return error

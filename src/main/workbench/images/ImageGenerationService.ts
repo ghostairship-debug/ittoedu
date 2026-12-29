@@ -32,9 +32,11 @@ const expose = ({ request: _request, ...job }: StoredImageJob): ImageJobSnapshot
 const queues = new Map<string, Promise<unknown>>()
 const active = new Map<string, { controller: AbortController; providerInvoked: boolean; promise: Promise<ImageJobSnapshot>;
   started: Promise<ImageJobSnapshot>; requestDigest: string; sequence: number }>()
+const mapKey = (value: string) => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value)
 function serial<T>(key: string, operation: () => Promise<T>): Promise<T> {
-  const result = (queues.get(key) ?? Promise.resolve()).catch(() => undefined).then(operation), tail = result.catch(() => undefined)
-  queues.set(key, tail); void tail.finally(() => { if (queues.get(key) === tail) queues.delete(key) }); return result
+  const normalized = mapKey(key)
+  const result = (queues.get(normalized) ?? Promise.resolve()).catch(() => undefined).then(operation), tail = result.catch(() => undefined)
+  queues.set(normalized, tail); void tail.finally(() => { if (queues.get(normalized) === tail) queues.delete(normalized) }); return result
 }
 
 /** Durable generated assets are always unapplied. Only Gateway/document transactions may insert them.
@@ -139,7 +141,7 @@ export class ImageGenerationService {
     try { return this.launch(input, options).started.then(value => structuredClone(value)) } catch (error) { return Promise.reject(error) }
   }
   private launch(input: ImageGenerationRequest, options: ImageRunOptions) {
-    const request = structuredClone(input), key = this.key(request.jobId), requestDigest = hash(JSON.stringify(request)), existing = active.get(key)
+    const request = structuredClone(input), key = this.key(request.jobId), activeKey = mapKey(key), requestDigest = hash(JSON.stringify(request)), existing = active.get(activeKey)
     if (existing) {
       if (existing.requestDigest !== requestDigest) throw new ImageGenerationError('image-job-conflict', '此图片任务身份已绑定其他请求。')
       return existing
@@ -154,13 +156,13 @@ export class ImageGenerationService {
     const started = new Promise<ImageJobSnapshot>((resolve, reject) => { accepted = resolve; rejectStart = reject })
     const promise = this.maintenance.then(() => this.execute(request, key, requestDigest, controller, accepted, admittedReferences, beforeDispatch, options.prepareResult))
       .catch(error => { rejectStart(error); throw error }).finally(() => {
-      options.signal?.removeEventListener('abort', abort); active.delete(key)
+      options.signal?.removeEventListener('abort', abort); active.delete(activeKey)
       for (const listener of this.settledListeners) { try { listener() } catch { /* Cleanup observers cannot change a model result. */ } }
     })
     // Both waiting and background callers see their own rejection; an unused branch is not unhandled.
     void started.catch(() => undefined); void promise.catch(() => undefined)
     const entry = { controller, providerInvoked: false, promise, started, requestDigest, sequence }
-    active.set(key, entry)
+    active.set(activeKey, entry)
     return entry
   }
   private async execute(request: ImageGenerationRequest, filename: string, requestDigest: string, controller: AbortController,
@@ -190,7 +192,7 @@ export class ImageGenerationService {
     accepted(expose(initial.job))
     if (initial.existing || initial.job.stopped) return expose(initial.job)
     const references: ImageProviderReference[] = []
-    const work = active.get(filename)!
+    const work = active.get(mapKey(filename))!
     let providerFinished = false, referencesFinished = false, resourcesStarted = false, resourcesFinished = false
     this.timing(filename, 'image.references.started', { referenceCount: (request.referenceIds ?? []).length })
     try {
@@ -288,7 +290,7 @@ export class ImageGenerationService {
     const filename = this.key(jobId)
     return serial(filename, async () => {
       const job = await this.load(filename); if (!job) throw new ImageGenerationError('unknown-image-job', '图片任务不存在。')
-      if (!active.has(filename) && ['preparing', 'running'].includes(job.status)) {
+      if (!active.has(mapKey(filename)) && ['preparing', 'running'].includes(job.status)) {
         job.status = 'unknown'; job.updatedAt = this.now().toISOString(); job.failure = { outcome: 'unknown', kind: 'transport', code: 'image-job-interrupted', message: '图片任务中断，结果未知；不会自动重发。' }
         await this.atomic(filename, job); this.publish(job)
       }
@@ -299,7 +301,7 @@ export class ImageGenerationService {
   async wait(runId: string, jobId: string, milliseconds: number, signal?: AbortSignal): Promise<ImageJobSnapshot> {
     const current = await this.read(jobId)
     if (current.runId !== runId) throw new ImageGenerationError('image-job-not-authorized', '图片任务不属于当前运行。')
-    const work = active.get(this.key(jobId))?.promise
+    const work = active.get(mapKey(this.key(jobId)))?.promise
     // An in-flight provider may still return a known, unapplied image after a
     // stopped-after-send unknown receipt. Waiting never resends that request.
     if (!work || !['preparing', 'running', 'unknown'].includes(current.status)) return current
@@ -309,7 +311,7 @@ export class ImageGenerationService {
     return result
   }
   async stop(jobId: string): Promise<ImageJobSnapshot> {
-    const filename = this.key(jobId), work = active.get(filename)
+    const filename = this.key(jobId), work = active.get(mapKey(filename))
     work?.controller.abort()
     return serial(filename, async () => {
       const job = await this.load(filename)
@@ -329,7 +331,8 @@ export class ImageGenerationService {
   releaseRunJobs(runIds: readonly string[]): Promise<{ deferred: boolean; jobs: number; resources: number }> {
     const released = new Set(runIds), cutoff = this.runSequence
     const work = this.maintenance.then(async () => {
-      if ([...active.entries()].some(([filename, entry]) => filename.startsWith(path.join(this.directory, 'jobs') + path.sep) && entry.sequence <= cutoff))
+      const jobsPrefix = mapKey(path.join(this.directory, 'jobs')) + path.sep
+      if ([...active.entries()].some(([filename, entry]) => filename.startsWith(jobsPrefix) && entry.sequence <= cutoff))
         return { deferred: true, jobs: 0, resources: 0 }
       const jobsRoot = path.join(this.directory, 'jobs'), resourcesRoot = path.join(this.directory, 'resources')
       const names = await fs.readdir(jobsRoot).catch(error => { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [] as string[]; throw error })

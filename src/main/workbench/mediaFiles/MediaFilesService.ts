@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { mediaFileOperationSchema, type FileArtifactBinding, type MediaFileContent, type MediaFileOperation, type MediaFileSnapshot } from '../../../shared/workbench/mediaFiles'
 import { editImageFile, inspectImageFile, ImageFileEditSession } from './imageFileEditing'
 import { editPdfFile, inspectPdfFile } from './pdfFileEditing'
@@ -27,7 +28,10 @@ export async function prepareMediaFileContent(bytes: Uint8Array, operations: rea
 export class MediaFilesService {
   private readonly images = new Map<string, ImageFileEditSession>()
   constructor(private readonly owner: MediaFileOwner) {}
-  private key(binding: FileArtifactBinding) { return JSON.stringify([binding.path, binding.fileVersion, binding.bindingVersion]) }
+  private key(binding: FileArtifactBinding) {
+    const resolved = path.resolve(binding.path)
+    return JSON.stringify([process.platform === 'win32' ? resolved.toLowerCase() : resolved, binding.fileVersion, binding.bindingVersion])
+  }
   release(binding: FileArtifactBinding): void {
     const key = this.key(binding)
     this.images.get(key)?.dispose()

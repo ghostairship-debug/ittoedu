@@ -238,7 +238,7 @@ function refreshChartPoints(pkg: OfficePackage, part: string, xml: Document) {
         const { sheet, cell } = rangeCell(formula, Number(point.getAttribute('idx')))
         const value = cells.get(sheet.toLowerCase())?.get(cell)
         const slot = children(point, CHART, 'v')[0]
-        if (!slot || value == null || (ref.localName === 'numRef' && typeof value !== 'number'))
+        if (!slot || value == null || (ref.localName === 'numRef' && (typeof value !== 'number' || !Number.isFinite(value))))
           throw chartError(`无法用内嵌表 ${sheet}!${cell} 刷新此图表，请先核对该格的值，已保留原图。`)
         updates.set(slot, String(value))
       }

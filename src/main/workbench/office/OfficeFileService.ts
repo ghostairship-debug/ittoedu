@@ -4,6 +4,7 @@ import { Buffer } from 'node:buffer'
 import { UserFacingError } from '../../../shared/errors'
 import type { FileArtifactBinding } from '../../../shared/workbench/mediaFiles'
 import type { WorkspaceOperationResult } from '../../../shared/workbench/workspaceFiles'
+import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import { WorkspaceFilesError, validateWorkspaceEntryName } from '../WorkspaceFiles'
 import { AgentFileOutcomeUnknown } from '../../../core/tools/AgentFileTools'
 import { applyOfficeContentOffThread, applyOfficeFieldsOffThread, applyOfficeObjectEditOffThread, inspectOfficeContentOffThread, mergeOfficeDraftOffThread, prepareOfficeFileCandidateOffThread } from './officeContentWorker'
@@ -327,18 +328,22 @@ export class OfficeFileService {
     assertOfficeDraft(artifacts, draft, binding)
     draft.saving = true
     let copied = false
+    let savedPath: string | undefined
     try {
       const saved = await artifacts.saveCopy(draft.base, target, bytes, overwrite)
-      openOfficeDraft(artifacts, saved)
+      const sameTarget = sameWorkspacePath(saved.path, draft.binding.path)
+      if (!sameTarget) openOfficeDraft(artifacts, saved)
       let snapshot: T
       try { snapshot = await openSaved(saved) }
-      catch (error) { closeOfficeDraft(artifacts, saved.path); throw error }
+      catch (error) { if (!sameTarget) closeOfficeDraft(artifacts, saved.path); throw error }
       copied = true
+      savedPath = saved.path
+      if (sameTarget) this.finishSave(draft, saved, bytes)
       await this.clearRecovery(draft).catch(() => {})
       return snapshot
     } finally {
       draft.saving = false
-      if (copied) closeOfficeDraft(artifacts, draft.binding.path)
+      if (copied && savedPath && !sameWorkspacePath(savedPath, draft.binding.path)) closeOfficeDraft(artifacts, draft.binding.path)
     }
   }
   async inspect(binding: FileArtifactBinding, format: OfficeFormat, context: OfficeFileContext = {},

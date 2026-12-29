@@ -31,6 +31,7 @@ function preparedSite(run: PresetRun, request: z.infer<typeof siteRequest>, sour
   if (cached?.key === key) return cached.site
   const site = readRows().then(rows => dataSite(selectRecords(rows, request.embed), request.titleField, request.slugField))
   sites.set(run, { key, site })
+  void site.catch(() => { if (sites.get(run)?.site === site) sites.delete(run) })
   return site
 }
 
