@@ -148,6 +148,7 @@ export class ExecutionDesktopService {
   readonly changeReview: ExecutionChangeReviewService
   readonly artifacts: HostArtifactDeliveryService
   private readonly queues = new Map<string, Promise<unknown>>()
+  private readonly stoppingConversations = new Set<string>()
   private readonly submitting = new Set<ExecutionSendInput>()
   private readonly timelineViews = new Map<string, Map<string, TimelineView>>()
   private readonly acpControllers = new Map<string, Promise<AcpExecutionController>>()
@@ -239,7 +240,10 @@ export class ExecutionDesktopService {
         if (isCurrent && !isCurrent()) throw new Error('推进方式已有更新的用户决定，旧选择未接受')
         for (const space of await this.conversations.listWorkspaces()) {
           const conversation = await this.conversations.readConversation({ workspaceId: space.workspaceId, conversationId })
-          if (conversation) { await this.conversations.setAdvancementMode({ workspaceId: space.workspaceId, conversationId, advancementMode }); return }
+          if (!conversation) continue
+          if (isCurrent && !isCurrent()) throw new Error('推进方式已有更新的用户决定，旧选择未接受')
+          await this.conversations.setAdvancementMode({ workspaceId: space.workspaceId, conversationId, advancementMode })
+          return
         }
         throw new Error('会话已不存在，推进偏好未写入')
       }),
@@ -1111,7 +1115,7 @@ export class ExecutionDesktopService {
     return this.startSubmission(record, predecessor ? this.continuation(predecessor) : undefined)
   }
   private async startNext(conversationId: string, previous?: ExecutionRunRecord, explicit = false): Promise<void> {
-    if (this.closing || !await this.builtinAgentSelected(conversationId)) return
+    if (this.closing || this.stoppingConversations.has(conversationId) || !await this.builtinAgentSelected(conversationId)) return
     if (await this.submissions.pausedReason(conversationId)) return
     const records = (await this.submissions.list()).filter(record => record.conversationId === conversationId)
     if (records.some(record => record.state === 'starting')) return
@@ -1476,28 +1480,55 @@ export class ExecutionDesktopService {
     const pending = (await this.submissions.list()).filter(record => ['queued', 'starting'].includes(record.state)
       && record.documents.some(document => ids.has(document.documentId) && document.writable.length > 0))
     const conversationIds = new Set([...pending, ...activeWriters()].map(record => record.conversationId))
-    for (const conversationId of conversationIds) await this.serial(conversationId, async () => {
-      for (const pendingRecord of pending.filter(record => record.conversationId === conversationId)) {
-        const current = await this.submissions.read(pendingRecord.submissionId)
-        if (current?.state !== 'queued') continue
-        await this.cancelQueued(current.submissionId, { code: 'document-close-cancelled', message: '已取消：关联文档正在关闭。' })
-        cancelled.push(current.submissionId)
+    for (const conversationId of conversationIds) {
+      const cancelPending = async () => {
+        for (const record of pending) {
+          if (record.conversationId !== conversationId) continue
+          const current = await this.submissions.read(record.submissionId)
+          if (current?.state !== 'queued') continue
+          await this.cancelQueued(current.submissionId, { code: 'document-close-cancelled', message: '已取消：关联文档正在关闭。' })
+          cancelled.push(current.submissionId)
+        }
       }
-      for (const run of activeWriters()) {
-        if (run.conversationId !== conversationId) continue
-        await this.engine.stop(run.runId)
-        stopped.push(run.runId)
-      }
-    })
+      const writers = await this.serial(conversationId, async () => {
+        await cancelPending()
+        return activeWriters().filter(run => run.conversationId === conversationId)
+      })
+      await Promise.all(writers.map(run => this.engine.stop(run.runId)))
+      if (writers.length) await this.serial(conversationId, cancelPending)
+      stopped.push(...writers.map(run => run.runId))
+    }
     return { runIds: stopped, submissionIds: cancelled }
   }
+  /** A stopping run may itself need the conversation queue to reject a pending mode change.
+   * Hold automatic advancement only, then re-read the target under the same queue. */
+  private withStoppedRuns<T>(conversationId: string, select: () => Promise<string[]>,
+    finish: (stopped: Map<string, ExecutionRunRecord | null>) => Promise<T>): Promise<T> {
+    return this.serial(`stop-runs:${conversationId}`, async () => {
+      const ids = await this.serial(conversationId, async () => {
+        const ids = await select()
+        if (ids.length) this.stoppingConversations.add(conversationId)
+        return ids
+      })
+      const stopped = await Promise.allSettled(ids.map(id => this.engine.stop(id)))
+      return this.serial(conversationId, () => {
+        this.stoppingConversations.delete(conversationId)
+        return finish(new Map(stopped.map((result, index) => {
+          if (result.status === 'rejected') throw result.reason
+          return [ids[index]!, result.value] as const
+        })))
+      })
+    })
+  }
   /** Deletes a conversation with everything it holds (runs stopped, external grants revoked, resources released). */
-  private async removeConversation(input: { workspaceId: string; conversationId: string; expectedRevision: number }): Promise<void> {
+  private async removeConversation(input: { workspaceId: string; conversationId: string; expectedRevision: number }, stopped: ReadonlyMap<string, ExecutionRunRecord | null>): Promise<void> {
     let prepared = false
     try {
       const record = await this.required(input.workspaceId, input.conversationId)
       await this.conversations.deleteConversation({ ...input, ports: {
-        stopBuiltinRuns: async ({ runIds }) => { await Promise.all(runIds.map(runId => this.engine.stop(runId))) },
+        stopBuiltinRuns: async ({ runIds }) => {
+          if (runIds.some(id => !stopped.has(id))) throw refused('会话已有新任务，未删除会话')
+        },
         // Resident external sessions only log into the conversation; without the service there is nothing live to release.
         revokeExternalPorts: async ({ workspaceId, conversationId, portIds }) => {
           if (portIds.length) await this.externalRevoker?.({ workspaceId, conversationId, portIds: [...portIds] })
@@ -1538,20 +1569,19 @@ export class ExecutionDesktopService {
     for (const workspace of await this.conversations.listWorkspaces())
       for (const record of await this.conversations.listConversations(workspace.workspaceId)) {
         if (!record.element || (documentId !== undefined && record.element.documentId !== documentId)) continue
-        await this.serial('attachment-lifecycle', () => this.serial(record.conversationId, async () => {
+        await this.serial('attachment-lifecycle', () => this.withStoppedRuns(record.conversationId, async () => {
           for (const submission of await this.submissions.list())
             if (submission.conversationId === record.conversationId && submission.state === 'queued')
               await this.cancelQueued(submission.submissionId, { code: 'element-card-closed', message: '已取消：元素 AI 卡已随文件关闭。' })
-          const current = await this.conversations.readConversation({ workspaceId: record.workspaceId, conversationId: record.conversationId })
-          if (current?.inputDraft.trim() || current?.inputAttachments.length) {
-            for (const runId of current.runIndex.builtinRunIds) await this.engine.stop(runId)
-            const latest = await this.conversations.readConversation(current)
-            if (latest) {
-              await this.conversations.recoverElementDraft({ workspaceId: latest.workspaceId,
-                conversationId: latest.conversationId, expectedRevision: latest.revision })
-              this.releaseElementChanges(latest.conversationId)
-            }
-          } else if (current) await this.removeConversation({ workspaceId: current.workspaceId, conversationId: current.conversationId, expectedRevision: current.revision })
+          return (await this.conversations.readConversation(record))?.runIndex.builtinRunIds ?? []
+        }, async stopped => {
+          const current = await this.conversations.readConversation(record)
+          if (!current?.element) return
+          if (current.inputDraft.trim() || current.inputAttachments.length) {
+            await this.conversations.recoverElementDraft({ workspaceId: current.workspaceId,
+              conversationId: current.conversationId, expectedRevision: current.revision })
+            this.releaseElementChanges(current.conversationId)
+          } else await this.removeConversation({ workspaceId: current.workspaceId, conversationId: current.conversationId, expectedRevision: current.revision }, stopped)
         }))
       }
   }
@@ -1710,7 +1740,11 @@ export class ExecutionDesktopService {
         case 'delete-conversation': {
           const controller = this.acpControllers.get(input.conversationId)
           if (controller) { await (await controller).dispose(); this.acpControllers.delete(input.conversationId) }
-          return await this.serial('attachment-lifecycle', () => this.serial(input.conversationId, () => this.removeConversation(input)))
+          return await this.serial('attachment-lifecycle', () => this.withStoppedRuns(input.conversationId, async () => {
+            const current = await this.required(input.workspaceId, input.conversationId)
+            if (current.revision !== input.expectedRevision) throw new ConversationStoreError('revision-conflict', '会话已被较新的草稿或操作更新')
+            return current.runIndex.builtinRunIds
+          }, stopped => this.removeConversation(input, stopped)))
         }
         case 'send': {
           if (input.clientTiming) {
@@ -1748,20 +1782,33 @@ export class ExecutionDesktopService {
           return Promise.all(records.map(record => this.publicSubmission(record,
             record.state === 'queued' ? { position: ++position, queuePausedReason } : undefined)))
         })
-        case 'run-queued': return await this.serial(input.conversationId, async () => {
-          await this.awaitRecoveryAndRebind()
-          const record = await this.submissions.read(input.submissionId)
-          if (!record || record.workspaceId !== input.workspaceId || record.conversationId !== input.conversationId) throw refused('排队消息不属于当前会话')
-          if (record.state !== 'queued') return this.submissionResult(record)
-          const current = await this.required(input.workspaceId, input.conversationId), active = await this.activeRun(current)
-          const stopped = active ? await this.engine.stop(active.runId) : undefined
-          for (const id of this.engine.pendingTurnIds(current.conversationId).reverse()) await this.engine.stop(id)
-          if (active && (!stopped || ['queued', 'running', 'stopping'].includes(stopped.status))) throw refused('当前任务尚未停止，排队消息仍保留')
-          // The accepted payload and identity are reused. The user's newer composer draft is not touched.
-          const started = await this.startQueued(record, current, stopped ?? undefined)
-          if (!this.submissions.hasPendingInput(input.conversationId)) await this.submissions.resume(input.conversationId)
-          return this.submissionResult(started)
-        })
+        case 'run-queued': {
+          const submission = async () => {
+            const record = await this.submissions.read(input.submissionId)
+            if (!record || record.workspaceId !== input.workspaceId || record.conversationId !== input.conversationId) throw refused('排队消息不属于当前会话')
+            return record
+          }
+          let predecessor: string | undefined
+          return await this.withStoppedRuns(input.conversationId, async () => {
+            if ((await submission()).state !== 'queued') return []
+            const current = await this.required(input.workspaceId, input.conversationId)
+            predecessor = (await this.activeRun(current))?.runId
+            const ids = this.engine.pendingTurnIds(input.conversationId).reverse()
+            return predecessor && !ids.includes(predecessor) ? [predecessor, ...ids] : ids
+          }, async stopped => {
+            const record = await submission()
+            const previous = predecessor ? stopped.get(predecessor) ?? undefined : undefined
+            if (record.state === 'cancelled' && stopped.size) await this.startNext(input.conversationId, previous)
+            if (record.state !== 'queued') return this.submissionResult(record)
+            const current = await this.required(input.workspaceId, input.conversationId)
+            if ([...stopped.values()].some(run => !run || ['queued', 'running', 'stopping'].includes(run.status)) || await this.activeRun(current))
+              throw refused('当前任务尚未停止，排队消息仍保留')
+            // The accepted payload and identity are reused. The user's newer composer draft is not touched.
+            const started = await this.startQueued(record, current, previous)
+            if (!this.submissions.hasPendingInput(input.conversationId)) await this.submissions.resume(input.conversationId)
+            return this.submissionResult(started)
+          })
+        }
         case 'delete-submission': return await this.serial(input.conversationId, async () => {
           const record = await this.submissions.read(input.submissionId)
           if (!record || record.workspaceId !== input.workspaceId || record.conversationId !== input.conversationId) throw refused('排队消息不存在')

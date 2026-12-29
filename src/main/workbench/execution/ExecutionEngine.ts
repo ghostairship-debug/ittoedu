@@ -93,7 +93,7 @@ import type { WebMaterialResult } from '../network/WebResearchService'
 import { continueDocumentTargets } from './continuationTargets'
 import { type ExecutionAdvancementMode } from '../../../shared/workbench/conversations'
 import { programmaticExecuteInputSchema, programmaticReadInputSchema } from '../../../shared/workbench/programmatic'
-import { ProgrammaticToolRunner, readProgrammaticResult } from './ProgrammaticToolRunner'
+import { ProgrammaticToolRunner, readProgrammaticResult, type ProgrammaticDispatch } from './ProgrammaticToolRunner'
 import type { NativeCollaborationPeer, NativeDelegationMessage, NativeRunIdentity } from '../../../shared/workbench/delegation'
 import { hostWorkFactSignature } from './hostWorkFacts'
 import { ExecutionModelImageProjection } from './ExecutionModelImageProjection'
@@ -323,6 +323,8 @@ interface ActiveRun {
     submittedSummary?: string
     metadata: ContextProjectionMetadata; tokens: PreparedPayloadTokenEstimator }
   record: ExecutionRunRecord; controller: AbortController; stopped: boolean
+  dispatchClosed?: boolean
+  writerSettlement?: Promise<PromiseSettledResult<void>[]>
   steeringClosed?: boolean
   streams: Map<number, StreamingCall>; completion: Promise<void>
   unsubscribeEdits?: () => void
@@ -346,8 +348,9 @@ interface ActiveRun {
   unresolvedCatalog?: ProfessionalCatalog
   unresolvedScopelessCalls?: ModelToolCall[]
   unresolvedEffects: UnresolvedEffect[]
-  /** At most one: tool calls run in order and the loop waits here until the user answers or the run stops. */
-  question?: { callId: string; view: UserQuestionView; draftHandles: Array<{ handle: string; documentId: string }>; settle(outcome: QuestionOutcome): void }
+  /** Parallel workflow nodes share the single question visible to the user. */
+  question?: { callId: string; view: UserQuestionView; draftHandles: Array<{ handle: string; documentId: string }>
+    pending: Promise<QuestionOutcome>; settle(outcome: QuestionOutcome): void }
   /** Frozen permission level (Owner 2026-09-24). Main enforces it; the model never widens it. */
   permission: ExecutionPermissionMode
   /** Task-frozen exact file reads; a legal dynamic open can add its own exact binding. */
@@ -879,6 +882,7 @@ interface ExecutionRunPreparation {
   input: ExecutionStart
   controller: AbortController
   settled: Promise<void>
+  stopping?: Promise<void>
   record?: ExecutionRunRecord
 }
 
@@ -2949,6 +2953,8 @@ export class ExecutionEngine {
       ? previousPage ?? {} : undefined
     if (!fixedStudio && !textOnly && !frozen.studioProposal && !frozen.directOutput && frozen.selection.connection.capabilities.tools === 'unsupported') throw new Error('所选模型不支持文档工具，请在设置中选择支持工具的模型')
     if (!continuation) await this.mapStartTargets(frozen, new Set())
+    if (this.closing) throw new Error('应用正在关闭；输入与已有回执保留，未启动新任务')
+    options?.signal?.throwIfAborted()
     const time = this.now()
     const timingIdentity = { runId, input: frozen }
     this.timing(timingIdentity, `${runId}:prepare:start`, 'engine.prepare.started')
@@ -3019,6 +3025,7 @@ export class ExecutionEngine {
       const readOnlyRoots = [...assemblyReadRoots, ...protectedInputs]
       const assemblyRoot = frozen.workspaceRoot && recordedPermissionMode(frozen.permission) !== 'read-only'
         ? await this.options.runs.assemblyDirectory(runId) : undefined
+      preparationSignal.throwIfAborted()
       await this.options.gateway.beginRun({ runId, actor: 'agent', documents: frozen.documents, searchSelection: frozen.selection,
         holdHumanEditing: !frozen.directOutput && !ordinaryRequest && !projectOfficeCard,
         ...(projectOfficeCard && { projectOfficeCard }),
@@ -3044,6 +3051,7 @@ export class ExecutionEngine {
       this.options.materials && ((id: string) => this.options.materials!.readOriginal(id)),
       (html, edit) => inlinePageImages(html, pageImageReader(frozen), edit))
       runBegun = true
+      preparationSignal.throwIfAborted()
       // Resolve focus before persisting the inferred domain. An inferred
       // 'general' domain is not an explicit request to discard a text selection.
       const documents = frozen.documents.map(document => this.options.registry.get(document.documentId).read())
@@ -3514,6 +3522,7 @@ export class ExecutionEngine {
       void active.completion.catch(() => undefined)
       return structuredClone(record)
     } catch (error) {
+      if (this.preparations.get(runId) !== preparation) throw error
       const prepared = preparation.record
       try {
         if (preparationSignal.aborted && prepared) {
@@ -3524,7 +3533,9 @@ export class ExecutionEngine {
       } finally {
         preparation.record = undefined
         if (!preparationFinished) this.timing(timingIdentity, `${runId}:prepare:failed`, 'engine.prepare.finished', { detail: { outcome: 'failed' } })
-        if (runBegun) await this.options.gateway.stop(runId)
+        // Office draft references can be captured before the Gateway owns a run.
+        try { this.options.files?.releaseRun?.(runId) }
+        finally { if (runBegun) await (preparation.stopping ??= this.options.gateway.stop(runId)) }
       }
       throw error
     } finally {
@@ -3565,8 +3576,10 @@ export class ExecutionEngine {
   async shutdown(): Promise<void> {
     this.closing = true
     this.recentTurn = undefined
-    await Promise.all([...this.active.keys()].map(runId => this.stop(runId)))
+    const stopped = await Promise.allSettled([...this.preparations.keys(), ...this.active.keys()].map(runId => this.stop(runId)))
     await this.settleDocumentBindings()
+    const failure = stopped.find(result => result.status === 'rejected')
+    if (failure) throw failure.reason
   }
 
   /** Accept one user adjustment without stopping/replacing the run or its frozen authority. */
@@ -3689,13 +3702,22 @@ export class ExecutionEngine {
     await this.checkpoint(active.record)
     await this.event(active.record, tool.callId, 'tool', { toolName: tool.call.name, label: timelineToolLabel(tool.call.name), status: 'not-started', text, output: safeDetailJson(tool.result) })
   }
+  private stopWriters(active: ActiveRun) {
+    const { runId } = active.record
+    // Revoke both owners synchronously, and keep their original results for drive's terminal checkpoint.
+    return active.writerSettlement ??= Promise.allSettled([
+      () => this.options.gateway.stop(runId),
+      () => this.options.artifacts?.stopRun(runId),
+    ].map(async stop => stop()))
+  }
   async stop(runId: string): Promise<ExecutionRunRecord | null> {
     const active = this.active.get(runId)
     if (!active) {
       const preparation = this.preparations.get(runId)
       if (preparation) {
         preparation.controller.abort(new Error('任务在准备期间已停止，未发送模型请求'))
-        await Promise.all([this.options.gateway.stop(runId), preparation.settled])
+        try { await (preparation.stopping ??= this.options.gateway.stop(runId)) }
+        finally { await preparation.settled }
         return this.options.runs.read(runId)
       }
       const record = await this.read(runId)
@@ -3707,15 +3729,16 @@ export class ExecutionEngine {
     if (terminal(active.record.status)) { await active.completion; return this.read(runId) }
     active.stopped = true; active.record.status = 'stopping'
     this.browserPauses.get(runId)?.release(); this.browserPauses.delete(runId)
-    const barrier = Promise.all([this.options.gateway.stop(runId), this.options.artifacts?.stopRun(runId)]) // Both owners revoke before cancellation.
+    const barrier = this.stopWriters(active)
     active.question?.settle({ kind: 'stopped' }) // An open question closes unanswered; no answer is invented.
     active.approval?.settle('stopped') // A modification still waiting for approval never runs.
     active.controller.abort()
     this.abortPreviews(active, '运行已停止')
     await this.checkpoint(active.record)
     await this.event(active.record, 'run-state', 'run.state', { status: 'stopping', label: '正在停止' })
-    await barrier
+    const failed = (await barrier).find(result => result.status === 'rejected')
     await active.completion
+    if (failed) throw failed.reason
     return this.read(runId)
   }
   private abortPreviews(active: ActiveRun, reason: string) {
@@ -3801,7 +3824,7 @@ export class ExecutionEngine {
         advancementMode: mode, acceptedAt: this.now() })
       await this.checkpoint(active.record)
     }
-    active.question = undefined
+    if (active.question !== pending || active.stopped) throw new Error('这个问题已关闭，不能再次回答。')
     pending.settle({ kind: 'answered', answer, ...(currentDraft.length ? { currentDraft } : {}) })
     return structuredClone(active.record)
   }
@@ -3916,7 +3939,7 @@ export class ExecutionEngine {
       const prior = await active.approval.pending
       if (prior === 'stopped' || prior === 'steering') return prior
     }
-    if (active.stopped) return 'stopped'
+    if (active.stopped || active.dispatchClosed || record.tools.some(tool => tool.callId === callId && tool.state === 'returned')) return 'stopped'
     if (record.steering?.some(value => !value.senderRunId && value.messageIndex === undefined)) return 'steering'
     if (allowAll && active.approveAll) return 'allow'
     // Open the approval before anyone can see it, so an immediate decision or stop always finds it.
@@ -3975,16 +3998,28 @@ export class ExecutionEngine {
       else {
         tool.state = 'executing'; await this.checkpoint(record)
         await active.steeringAcceptance?.catch(() => undefined)
+        while (active.question) await active.question.pending
         // Open the question before anyone can see it, so an immediate answer or stop always finds it.
-        let settle!: (outcome: QuestionOutcome) => void
-        const pending = new Promise<QuestionOutcome>(resolve => { settle = resolve })
-        active.question = { callId: tool.callId, view, draftHandles, settle }
-        if (active.stopped) settle({ kind: 'stopped' })
-        else if (record.steering?.some(value => !value.senderRunId && value.messageIndex === undefined)) settle({ kind: 'steering' })
-        await this.event(record, 'run-state', 'run.state', { status: 'waiting', phase: 'user', label: '等待你的选择' })
-        await this.event(record, tool.callId, 'tool', { toolName: USER_QUESTION_TOOL, label, status: 'waiting', question: view, text: view.text })
-        const outcome = await pending
-        active.question = undefined
+        let outcome: QuestionOutcome
+        if (active.stopped || active.dispatchClosed) outcome = { kind: 'stopped' }
+        else if (record.steering?.some(value => !value.senderRunId && value.messageIndex === undefined)) outcome = { kind: 'steering' }
+        else {
+          let resolve!: (outcome: QuestionOutcome) => void
+          const pending = new Promise<QuestionOutcome>(done => { resolve = done })
+          const question = { callId: tool.callId, view, draftHandles, pending, settle(value: QuestionOutcome) {
+            if (active.question === question) active.question = undefined
+            resolve(value)
+          } }
+          active.question = question
+          try {
+            await this.event(record, 'run-state', 'run.state', { status: 'waiting', phase: 'user', label: '等待你的选择' })
+            await this.event(record, tool.callId, 'tool', { toolName: USER_QUESTION_TOOL, label, status: 'waiting', question: view, text: view.text })
+            outcome = await pending
+          } catch (error) {
+            question.settle({ kind: 'stopped' })
+            throw error
+          }
+        }
         if (outcome.kind === 'answered') { answer = outcome.answer; tool.result = { kind: 'read', data: { ...answerForModel(view, answer),
           ...(outcome.currentDraft ? { currentDraft: outcome.currentDraft } : {}) } } }
         else if (outcome.kind === 'steering') tool.result = { kind: 'read', data: { status: 'superseded', reason: '用户调整当前任务，旧问题没有得到回答，按新的原话继续。' } }
@@ -4001,7 +4036,7 @@ export class ExecutionEngine {
       status: answered ? 'answered' : alreadySelected ? 'returned' : tool.result?.kind === 'error' && tool.result.code === 'invalid-question' ? 'failed' : 'cancelled',
       ...(view && !alreadySelected ? { question: view } : {}), ...(answer ? { answer } : {}), output: safeDetailJson(tool.result),
       ...(tool.result?.kind === 'error' ? { error: tool.result.message } : {}) })
-    if (answered && !active.stopped) await this.event(record, 'run-state', 'run.state', { status: 'running', label: '正在执行' })
+    if (answered && !active.stopped && !active.question) await this.event(record, 'run-state', 'run.state', { status: 'running', label: '正在执行' })
     if (tool.origin !== 'host') record.messages.push({ role: 'tool', tool_call_id: tool.providerCallId, content: JSON.stringify(tool.result) })
     await this.checkpoint(record)
   }
@@ -5210,14 +5245,15 @@ export class ExecutionEngine {
   }
 
   private async execute(active: ActiveRun, tool: ExecutionToolRecord, precomputed?: ToolResult,
-    { preparedWorkflowSources, historyGroup, glxFiles, unresolvedRefs, authorVersion, steeringAtDispatch = userSteeringCount(active.record) }: {
+    { preparedWorkflowSources, historyGroup, glxFiles, unresolvedRefs, authorVersion, dispatch, steeringAtDispatch = userSteeringCount(active.record) }: {
+      dispatch?: ProgrammaticDispatch
       unresolvedRefs?: string[]
       authorVersion?: string
       steeringAtDispatch?: number; preparedWorkflowSources?: readonly PreparedTaskSource[]; historyGroup?: string
       glxFiles?: import('../../../core/v2/guolingProject').ProjectData['files'] } = {}): Promise<void> {
     const { record } = active
     const assertDispatchActive = () => {
-      if (active.stopped || active.controller.signal.aborted)
+      if (active.stopped || active.dispatchClosed || active.controller.signal.aborted || this.active.get(record.runId) !== active || dispatch?.retired)
         throw new ExecutionStopReason('run-stopped', '运行已停止，操作未提交')
       if (userSteeringCount(record) !== steeringAtDispatch)
         throw new ExecutionStopReason('steering', '任务已调整，操作未提交')
@@ -5257,7 +5293,10 @@ export class ExecutionEngine {
     const source = route && tool.call.input && typeof tool.call.input === 'object' && 'source' in tool.call.input
       ? tool.call.input.source : undefined
     const historyRead = tool.call.name === 'context.read' || tool.call.name === 'file.read' && source === 'history'
-    if (tool.state !== 'returned' && tool.call.name === USER_QUESTION_TOOL && !record.frozenReview) return this.ask(active, tool)
+    if (tool.state !== 'returned' && tool.call.name === USER_QUESTION_TOOL && !record.frozenReview) {
+      if (dispatch) delete dispatch.cancelPending
+      return this.ask(active, tool)
+    }
     const officeCard = record.input.fileContext?.officeCard
     let filePreflightError: string | ReturnType<typeof compactToolInputError> | undefined
     if (officeCard && tool.state !== 'returned') try {
@@ -5372,6 +5411,7 @@ export class ExecutionEngine {
         }
       } catch { /* An invalid or read-only target is handled by the real gateway call. */ }
     }
+    if (dispatch?.retired) return
     if (precomputed === undefined) {
       tool.startedAt = this.now()
       this.timing(record, `${record.runId}:${tool.callId}:start`, 'tool.started', { requestId: tool.requestId, toolCallId: tool.callId })
@@ -5384,6 +5424,7 @@ export class ExecutionEngine {
         ? await this.options.artifacts.lookup(this.options.gateway.operationIdentity(record.runId, tool.callId))
           .then(receipt => receipt ? { kind: 'read' as const, data: receipt } : null)
         : await this.options.gateway.lookup(record.runId, tool.callId, tool.call, tool.hostExpectedDocument, tool.hostTaskTargets))
+      if (dispatch?.retired) return
       if (known) tool.result = known
       else if (active.stopped) tool.result = { kind: 'error', code: 'run-stopped', message: '运行已停止' }
       else if (typeof filePreflightError === 'object') tool.result = filePreflightError
@@ -5436,8 +5477,10 @@ export class ExecutionEngine {
             && (fileMutationNames.has(tool.call.name) || isOfficeContentTool(tool.call.name) && tool.call.name !== 'office.inspect'))
         const reason = nativeRejection || preflightError || batchPreflight || browserApprovalError || browserTaskAuthorized ? null
           : outside ? 'outside-workspace' : this.approvalReason(active, tool) ?? (artifactPreflight?.approvalRequired ? 'ask' : null)
+        if (dispatch?.retired) return
         const decision = reason ? await this.requestApproval(active, tool, reason,
           filePreflight?.paths ?? (local ? [local.cwd, ...local.sources.map(source => source.name)] : artifactPreflight ? [artifactPreflight.path] : undefined), python?.preview, local) : 'allow'
+        if (dispatch?.retired) return
         if (decision === 'steering') { await this.cancelUnstartedForSteering(active, tool); return }
         if ((decision === 'allow' || decision === 'allow-all') && browserWrite && !browserTaskAuthorized && !browserApprovalError && !active.stopped) {
           const input = tool.call.input as { arguments?: unknown; snapshotId?: unknown }
@@ -5500,14 +5543,18 @@ export class ExecutionEngine {
               }
             }
           }
+          if (dispatch?.retired) return
           tool.state = 'executing'; await this.checkpoint(record)
           try {
             // Approval and checkpointing can overlap a new user instruction or
             // another image's 429. Recheck in the dispatch turn, after both waits.
-            if (needsDispatchCheck(tool.call)) {
+            if (dispatch || needsDispatchCheck(tool.call)) {
               await active.steeringAcceptance?.catch(() => undefined)
               assertDispatchActive()
             }
+            // File and Office writers still have asynchronous preparation ahead.
+            if (dispatch && !fileMutationNames.has(tool.call.name) && !isOfficeContentTool(tool.call.name))
+              delete dispatch.cancelPending
             const projectInput = tool.call.input as { source?: string; project?: string } | null
             const projectWrite = tool.call.name === 'project.edit' || route === 'gateway'
               && (tool.call.name === 'file.patch' || tool.call.name === 'file.write')
@@ -5635,9 +5682,9 @@ export class ExecutionEngine {
               const input = programmaticExecuteInputSchema.parse(tool.call.input)
               tool.result = await this.programmatic.execute({ runId: record.runId, callId: tool.callId,
                 code: input.code, definitions: active.tools, signal: active.controller.signal,
-                executeTool: async (callId, call) => {
+                executeTool: async (callId, call, dispatch) => {
                   bindToolDefaults(active, call)
-                  try { return (await this.executeHost(active, callId, tool.requestId, call, steeringAtDispatch)).result! }
+                  try { return (await this.executeHost(active, callId, tool.requestId, call, steeringAtDispatch, { dispatch })).result! }
                   catch (error) {
                     const child = record.tools.find(value => value.callId === callId)
                     if (child?.result) return child.result
@@ -5701,6 +5748,7 @@ export class ExecutionEngine {
                 tool.result = await this.options.gateway.executeWorkflowArtifactSave(record.runId, tool.callId, tool.call, product)
             } else if (route === 'gateway') {
               if (source === 'material') await this.options.gateway.bindMaterialSources(record.runId, [...await this.materialSourceIds(record)])
+              if (dispatch) { assertDispatchActive(); delete dispatch.cancelPending }
               tool.result = await this.options.gateway.executeOrdinary(record.runId, tool.callId, tool.call, tool.hostExpectedDocument, tool.hostTaskTargets, beforeDispatch)
               if ((source === 'material' || source === 'mcp') && tool.result.kind === 'read' && tool.result.images?.length) {
                 const vision = modelAcceptsImages(record.input.selection.connection.capabilities.vision) || record.input.visionSelection
@@ -5735,6 +5783,7 @@ export class ExecutionEngine {
                 await active.steeringAcceptance?.catch(() => undefined)
                 assertDispatchActive()
               }
+              if (dispatch) delete dispatch.cancelPending
               const outcome = await this.options.files!.execute({ ...fileScope, glxDraft,
                 draftResources: page?.resources ?? (named && htmlCopyFrom ? active.copySource?.resources : undefined),
                 patchAtApproval, sourceBasis: (filename, doc) => {
@@ -5764,14 +5813,17 @@ export class ExecutionEngine {
               const openedPath = data?.path
               const known = outcome.opened && active.workspaceInput && (name === 'file.open' || name === 'file.read') && typeof openedPath === 'string'
                 ? rewriteBasis(active, tool.requestId, openedPath) : undefined
-              const opened = outcome.opened && await this.options.gateway.completeOpenedDocument(record.runId, outcome.opened,
-                { selection: 'select', sourcePreviewChars: delivery?.inlined ? 0 : SELECTION_PREVIEW_CHARS,
-                  authoredDiskVersion: typeof known === 'object' && 'authored' in known && known.authored ? known.diskVersion : undefined,
-                  htmlPreview: active.workspaceInput && name === 'file.open' ? htmlOpenPreview : undefined }).catch(error => {
-                // Stop revokes new targets, but a confirmed file write already took effect.
-                if (active.stopped && data?.saved === true) return undefined
-                throw error
-              })
+              let opened, openError: string | undefined
+              try {
+                opened = outcome.opened && await this.options.gateway.completeOpenedDocument(record.runId, outcome.opened,
+                  { selection: 'select', sourcePreviewChars: delivery?.inlined ? 0 : SELECTION_PREVIEW_CHARS,
+                    authoredDiskVersion: typeof known === 'object' && 'authored' in known && known.authored ? known.diskVersion : undefined,
+                    htmlPreview: active.workspaceInput && name === 'file.open' ? htmlOpenPreview : undefined })
+              } catch (error) {
+                if (data?.saved !== true) throw error
+                openError = active.stopped ? '文件已保存，任务已停止，未取得新的编辑目标。'
+                  : '文件已保存，未取得新的编辑目标：' + (error instanceof Error ? error.message : String(error))
+              }
               if (outcome.opened && opened) {
                 if (typeof openedPath === 'string' && !active.boundPaths.includes(openedPath)) active.boundPaths.push(openedPath)
                 active.documentNames.set(outcome.opened.documentId, baseName(outcome.opened.name))
@@ -5801,8 +5853,7 @@ export class ExecutionEngine {
                   if (!active.boundPaths.includes(path)) active.boundPaths.push(path)
                   this.extendWorkspaceTools(active, false, writable ? 'write' : 'read')
                 }
-                tool.result = { kind: 'read', data: outcome.opened
-                  ? { ...data, openError: '文件已保存，任务已停止，未取得新的编辑目标。' } : outcome.data }
+                tool.result = { kind: 'read', data: openError ? { ...data, openError } : outcome.data }
               }
               if (data?.saved || data?.status === 'applied' || data?.status === 'unchanged') delivery?.committed()
               const source = outcome.savedHtml ?? delivery?.source
@@ -5823,6 +5874,7 @@ export class ExecutionEngine {
                 await recheckTableSource(active, tool.callId, this.options.files)
                 assertDispatchActive()
               }
+              if (dispatch) { assertDispatchActive(); delete dispatch.cancelPending }
               tool.result = glxFiles && tool.origin === 'host' && tool.hostExpectedDocument
                 ? await this.options.gateway.executeWorkflowSlides(record.runId, tool.callId, tool.call, tool.hostExpectedDocument, glxFiles)
                 : webSource ? await this.options.gateway.executeWebOpen(record.runId, tool.callId, tool.call, webSource)
@@ -5836,6 +5888,7 @@ export class ExecutionEngine {
             }
           }
           catch (error) {
+            if (dispatch?.retired) return
             if (error instanceof ExecutionStopReason && error.code === 'steering')
               return this.cancelUnstartedForSteering(active, tool)
             if (error instanceof ExecutionStopReason && error.code === 'run-stopped') {
@@ -6553,7 +6606,8 @@ export class ExecutionEngine {
   }
   /** Internal application with the same durable invocation, permission, lookup and canonical receipt as a tool. */
   private async executeHost(active: ActiveRun, callId: string, requestId: string, call: ModelToolCall, steeringVersion?: number,
-    { preparedWorkflowSources, hostExpectedDocument, hostTaskTargets, glxFiles, unresolvedRefs }: {
+    { preparedWorkflowSources, hostExpectedDocument, hostTaskTargets, glxFiles, unresolvedRefs, dispatch }: {
+      dispatch?: ProgrammaticDispatch
       preparedWorkflowSources?: readonly PreparedTaskSource[]; hostExpectedDocument?: ExecutionToolRecord['hostExpectedDocument']
       hostTaskTargets?: ExecutionToolRecord['hostTaskTargets']; glxFiles?: import('../../../core/v2/guolingProject').ProjectData['files']
       unresolvedRefs?: string[]
@@ -6569,12 +6623,24 @@ export class ExecutionEngine {
         ...(hostExpectedDocument ? { hostExpectedDocument: structuredClone(hostExpectedDocument) } : {}),
         ...(hostTaskTargets ? { hostTaskTargets: structuredClone(hostTaskTargets) } : {}) }
       active.record.tools.push(tool)
+      if (dispatch) {
+        const child = tool
+        dispatch.cancelPending = () => {
+          if (child.result || child.state === 'returned') return false
+          if (active.approval?.callId === callId) active.approval.settle('stopped')
+          child.state = 'returned'
+          child.receiptTime = this.now()
+          child.result = { kind: 'read', data: { status: 'not-started', reason: '代码编排已结束，子调用未派发' } }
+          return true
+        }
+      }
       await this.checkpoint(active.record)
     }
     await active.steeringAcceptance?.catch(() => undefined)
+    if (dispatch?.retired) return tool
     if (tool.state !== 'returned' && steeringVersion !== undefined && userSteeringCount(active.record) !== steeringVersion)
       await this.cancelUnstartedForSteering(active, tool)
-    else await this.execute(active, tool, undefined, { preparedWorkflowSources, glxFiles, unresolvedRefs, steeringAtDispatch: steeringVersion })
+    else await this.execute(active, tool, undefined, { preparedWorkflowSources, glxFiles, unresolvedRefs, dispatch, steeringAtDispatch: steeringVersion })
     return tool
   }
   private assertFrozenReviewRequestBudget(active: ActiveRun): void {
@@ -8944,27 +9010,49 @@ export class ExecutionEngine {
       if (error instanceof ExecutionStopReason) record.failure = { code: error.code, message: error.message }
       else record.failure ??= { code: 'execution-failed', message: error instanceof Error ? error.message : '执行失败' }
     } finally {
-      this.browserPauses.get(record.runId)?.release(); this.browserPauses.delete(record.runId)
-      this.preserveArgumentDrafts(active, record.requests.at(-1))
-      this.abortPreviews(active, '运行已结束')
-      await this.clearStreams(active)
+      active.dispatchClosed = true
+      const failures: string[] = []
+      const cleanup = async (action: () => unknown) => {
+        try { await action() }
+        catch (error) { failures.push(error instanceof Error ? error.message : String(error)) }
+      }
+      await cleanup(() => this.browserPauses.get(record.runId)?.release())
+      this.browserPauses.delete(record.runId)
+      await cleanup(() => this.preserveArgumentDrafts(active, record.requests.at(-1)))
+      await cleanup(() => this.abortPreviews(active, '运行已结束'))
+      await cleanup(() => this.clearStreams(active))
       // The last model request may fail after a successful write. Publish
       // the settled file independently of any closing message or its status.
-      if (!active.stopped) await this.receiveWrittenPages(record, () => !active.stopped && !active.controller.signal.aborted)
-      this.options.files?.releaseRun?.(record.runId)
-      active.unsubscribeEdits?.()
+      if (!active.stopped) try {
+        await this.receiveWrittenPages(record, () => !active.stopped && !active.controller.signal.aborted)
+      } catch (error) {
+        await cleanup(() => this.event(record, HTML_DRAFT_COMMIT_ITEM_ID, 'document.commit', {
+          status: 'partial', label: '文件已写入，未能自动展示网页', text: error instanceof Error ? error.message : String(error) }))
+      }
+      await cleanup(() => this.options.files?.releaseRun?.(record.runId))
+      await cleanup(() => active.unsubscribeEdits?.())
       this.timing(record, `${record.runId}:writer:settlement:start`, 'writer.settlement.started')
-      await Promise.all([this.options.gateway.stop(record.runId), this.options.artifacts?.stopRun(record.runId)])
+      for (const result of await this.stopWriters(active)) if (result.status === 'rejected')
+        failures.push(result.reason instanceof Error ? result.reason.message : String(result.reason))
+      if (failures.length) {
+        const message = '任务收尾失败：' + failures.join('；')
+        if (record.failure) record.failure = { ...record.failure, message: record.failure.message + '；' + message }
+        else record.failure = { code: 'run-settlement-failed', message }
+        if (record.status === 'completed') record.status = 'partial'
+      }
       this.timing(record, `${record.runId}:writer:settlement:finish`, 'writer.settlement.finished')
       // A kernel interrupt can return to a still-active coordinator for revision.
       // Once that owner ends, its unfinished graph is paused, not still dispatching.
       if (record.workflow?.definition.schemaVersion === 2 && record.workflow.status !== 'exited'
         && ['partial', 'stopped', 'failed', 'interrupted'].includes(record.status)
         && workflowUnfinished(record.workflow).length) record.workflow.status = 'paused'
-      await this.checkpoint(record)
-      if (!this.closing && record.status === 'completed' && accepted)
-        this.recentTurn = { ...accepted, page: this.responsesPage(active) }
-      await this.publishEnd(record)
+      try {
+        await this.checkpoint(record)
+        if (!this.closing && record.status === 'completed' && accepted)
+          this.recentTurn = { ...accepted, page: this.responsesPage(active) }
+      } finally {
+        await this.publishEnd(record)
+      }
       this.timing(record, `${record.runId}:end`, 'run.ended', { detail: { outcome: record.status } })
     }
   }

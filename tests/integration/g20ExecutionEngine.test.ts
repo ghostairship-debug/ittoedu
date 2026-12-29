@@ -13,6 +13,8 @@ import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
 import { createDocumentJournal } from '../../src/main/workbench/documentJournal'
 import { estimateSerializedTokens, modelContextBudget } from '../../src/core/execution/modelContextBudget'
 import { ExecutionEngine, type ExecutionEngineOptions } from '../../src/main/workbench/execution/ExecutionEngine'
+import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { ExecutionChangeReviewService } from '../../src/main/workbench/review/ExecutionChangeReviewService'
 import { ProgrammaticToolRunner } from '../../src/main/workbench/execution/ProgrammaticToolRunner'
 import { ComputeJobService } from '../../src/main/workbench/compute/ComputeJobService'
 import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
@@ -40,7 +42,7 @@ const selection: ModelSelection = { model: 'fixture-model', connection: { id: 'f
   baseURL: 'http://127.0.0.1:1/v1', accountId: 'fixture-account', auth: { kind: 'api-key', credentialRef: 'fixture-secret-ref' },
   billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'supported', reasoning: 'supported' } } }
 async function fixture(provider: ModelProvider, withArtifacts = false,
-  executionOptions: Pick<ExecutionEngineOptions, 'programmatic' | 'setAdvancementMode'> = {}) {
+  executionOptions: Pick<ExecutionEngineOptions, 'programmatic' | 'setAdvancementMode' | 'files' | 'changeReview' | 'receiveWrittenHtml' | 'onRunSettled'> = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), 'g20-engine-'))
   cleanup.push(() => rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
   const driver = new MarkdownDriver(), journal = createDocumentJournal({ directory: path.join(directory, 'documents') })
@@ -113,6 +115,166 @@ const isHostWorkFacts = (message: ModelChatMessage) => message.role === 'user' &
 const refsOf = (request: Pick<ModelRequest, 'messages'>) => JSON.parse(String(request.messages[1].content).split('：')[1]) as {
   documentId: string; target: string; writable: { kind: string; target: string }[]; selection: { kind: string; target: string }[]
 }[]
+
+describe('execution admission and settlement', () => {
+  it.each(['answer', 'stop'])('serializes parallel ask_user nodes and settles both on %s', async action => {
+    const waiting: string[] = []
+    const h = await fixture({ async *stream(request) {
+      const active = h.engine['active'].get(runId)!
+      await Promise.all(['first', 'second'].map(id => h.engine['executeHost'](active, id, request.requestId, {
+        name: 'ask_user', input: { question: id + '?', responseKind: 'confirm', options: [{ label: '确认' }] },
+      })))
+      yield complete(request)
+    } })
+    h.engine.subscribe(event => { if (event.type === 'tool' && event.data.status === 'waiting') waiting.push(event.itemId) })
+    const { runId } = await h.engine.start(h.input)
+    await vi.waitFor(async () => {
+      expect((await h.engine.read(runId))?.tools.map(tool => tool.state)).toEqual(['executing', 'executing'])
+      expect(waiting).toHaveLength(1)
+    })
+    if (action === 'answer') {
+      await h.engine.answer({ runId, callId: waiting[0]!, answer: { choices: [0] } })
+      await vi.waitFor(() => expect(waiting).toHaveLength(2))
+      expect(new Set(waiting)).toEqual(new Set(['first', 'second']))
+      await h.engine.answer({ runId, callId: waiting[1]!, answer: { choices: [0] } })
+    } else await h.engine.stop(runId)
+    const run = await h.engine.wait(runId)
+    expect(run.status).toBe(action === 'answer' ? 'completed' : 'stopped')
+    for (const tool of run.tools) expect(tool).toMatchObject({ state: 'returned', result: action === 'answer'
+      ? { kind: 'read', data: { status: 'answered' } } : { kind: 'error', code: 'run-stopped' } })
+    if (action === 'stop') expect(waiting).toHaveLength(1)
+  })
+
+  it('waits for both preparation and grant cleanup during shutdown', async () => {
+    const ready = deferred(), resume = deferred(), revoked = deferred(), finish = deferred()
+    const h = await fixture({ async *stream() { throw new Error('unexpected model request') } })
+    const stop = h.gateway.stop.bind(h.gateway)
+    const gatewayStop = vi.spyOn(h.gateway, 'stop').mockImplementation(async id => {
+      await stop(id); revoked.resolve(); await finish.promise
+    })
+    const starting = h.engine.start(h.input, undefined, async () => { ready.resolve(); await resume.promise })
+    const rejected = expect(starting).rejects.toThrow('准备期间已停止')
+    await ready.promise
+    const [runId, preparation] = [...h.engine['preparations']][0]!
+    let closed = false
+    const shutdown = h.engine.shutdown().then(() => { closed = true })
+    await revoked.promise
+    expect(preparation.controller.signal.aborted).toBe(true)
+    expect(h.gateway.writableRunIdsForDocument(h.session.documentId)).toEqual([])
+    expect(closed).toBe(false)
+    resume.resolve()
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(closed).toBe(false)
+    finish.resolve()
+    await Promise.all([shutdown, rejected])
+    expect(h.engine['preparations'].size).toBe(0)
+    expect(gatewayStop).toHaveBeenCalledExactlyOnceWith(runId)
+    expect(await h.runs.read(runId)).toMatchObject({ status: 'stopped', requests: [] })
+  })
+
+  async function fileFixture(provider: ModelProvider, programmatic?: ProgrammaticToolRunner) {
+    const root = await mkdtemp(path.join(tmpdir(), 'execution-host-'))
+    cleanup.push(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
+    const host = new DocumentHostService(path.join(root, 'documents')), files = host.agentFiles
+    const changeReview = new ExecutionChangeReviewService(host, path.join(root, 'review'))
+    const onRunSettled = vi.fn(), receiveWrittenHtml = vi.fn(async () => undefined)
+    const h = await fixture(provider, false, { files, onRunSettled, receiveWrittenHtml, programmatic, changeReview })
+    h.input.workspaceRoot = h.directory
+    h.input.permission = 'workspace'
+    return { ...h, files, onRunSettled, receiveWrittenHtml, changeReview }
+  }
+
+  const create = { mode: 'create', kind: 'markdown', name: 'notes.md', content: '原稿' }
+  const once = (name: string, input: object): ModelProvider => {
+    let first = true
+    return { async *stream(request) {
+      const calls = first ? [{ id: 'single', name, argumentsText: JSON.stringify(input) }] : []
+      first = false
+      yield complete(request, calls)
+    } }
+  }
+
+  it('retires an unawaited programmatic write still preparing when the script returns', async () => {
+    const entered = deferred(), release = deferred(), childDone = deferred()
+    const programmatic = new ProgrammaticToolRunner({ execute: async input => {
+      void input.call('file.write', create).then(childDone.resolve, childDone.resolve)
+      await entered.promise
+      return { status: 'completed', value: 'finished without awaiting the write' }
+    } })
+    const h = await fileFixture(once('programmatic.execute', { code: 'unawaited write' }), programmatic)
+    const execute = vi.spyOn(h.files, 'execute')
+    vi.spyOn(h.changeReview, 'prepareFileMutation').mockImplementationOnce(async () => { entered.resolve(); await release.promise })
+    const { runId } = await h.engine.start({ ...h.input, capabilityProfile: 'general' }, undefined, undefined,
+      { delegatedBy: { runId: 'parent', jobId: 'child' } })
+    const run = await h.engine.wait(runId)
+    expect(run.status).toBe('partial')
+    expect(run.requests).toHaveLength(2)
+    expect(run.tools[0]?.result).toMatchObject({ kind: 'error', data: { children: [{ status: 'cancelled' }] } })
+    expect(run.tools[1]).toMatchObject({ origin: 'host', state: 'returned', result: { kind: 'read', data: { status: 'not-started' } } })
+    expect(h.onRunSettled).toHaveBeenCalledOnce()
+    release.resolve()
+    await childDone.promise
+    expect(execute).not.toHaveBeenCalled()
+    expect((await h.runs.read(runId))?.tools).toEqual(run.tools)
+    await expect(fs.stat(path.join(h.directory, create.name))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('keeps the saved path and the binding error when a new target cannot be issued', async () => {
+    const h = await fileFixture(once('file.write', create))
+    vi.spyOn(h.gateway, 'completeOpenedDocument').mockRejectedValueOnce(new Error('目标文档正在关闭'))
+    const { runId } = await h.engine.start(h.input)
+    const run = await h.engine.wait(runId)
+    const filename = path.join(h.directory, create.name)
+    expect(run.tools[0]?.result).toMatchObject({ kind: 'read', data: {
+      saved: true, path: filename, openError: expect.stringContaining('目标文档正在关闭'),
+    } })
+    expect(run.tools[0]?.result).not.toHaveProperty('data.target')
+    expect(await fs.readFile(filename, 'utf8')).toBe(create.content)
+  })
+
+  it.each(['findEvent', 'gateway.stop'])('releases resources, persists and publishes the terminal run despite %s failure', async fault => {
+    const h = await fileFixture(once('file.write', { ...create, kind: 'html', name: 'page.html', content: '<p>网页</p>' }))
+    const release = vi.spyOn(h.files, 'releaseRun'), unsubscribe = vi.fn()
+    vi.spyOn(h.edits, 'subscribe').mockReturnValue(unsubscribe)
+    // Start from a confirmed write receipt. Settlement must not replay the file service.
+    vi.spyOn(h.gateway, 'lookup').mockResolvedValueOnce({ kind: 'read', data: { saved: true, path: path.join(h.directory, 'page.html') } })
+    const stop = h.gateway.stop.bind(h.gateway)
+    const gatewayStop = vi.spyOn(h.gateway, 'stop').mockImplementation(async id => {
+      await stop(id)
+      if (fault === 'gateway.stop') throw new Error('writer cleanup failed')
+    })
+    if (fault === 'findEvent') vi.spyOn(h.events, 'findEvent').mockRejectedValue(new Error('display store unavailable'))
+    const { runId } = await h.engine.start(h.input)
+    const run = await h.engine.wait(runId)
+    expect(gatewayStop).toHaveBeenCalledWith(runId)
+    expect(release).toHaveBeenCalledExactlyOnceWith(runId)
+    expect(unsubscribe).toHaveBeenCalledOnce()
+    expect(run.status).toBe(fault === 'findEvent' ? 'completed' : 'partial')
+    if (fault === 'gateway.stop') expect(run.failure?.message).toContain('writer cleanup failed')
+    expect(await h.runs.read(runId)).toMatchObject({ status: run.status, version: run.version })
+    const { items } = await h.events.snapshot(h.input.conversationId)
+    if (fault === 'findEvent') expect(items.find(item => item.type === 'document.commit' && item.data.status === 'partial')?.content)
+      .toEqual([{ kind: 'text', text: 'display store unavailable' }])
+    expect(items.filter(item => item.type === 'run.end')).toMatchObject([{ data: { status: run.status } }])
+    expect(h.onRunSettled).toHaveBeenCalledExactlyOnceWith(h.input.conversationId, runId, h.input.taskId)
+  })
+
+  it('releases captured Office drafts on preparation failure before beginRun', async () => {
+    const h = await fileFixture({ async *stream() { throw new Error('unexpected model request') } })
+    const filename = path.join(h.directory, 'draft.xlsx')
+    const release = vi.spyOn(h.files, 'releaseRun'), begin = vi.spyOn(h.gateway, 'beginRun')
+    const assembly = vi.spyOn(h.runs, 'assemblyDirectory').mockImplementationOnce(async () => {
+      expect(h.files.hasOfficeDraftReference(filename)).toBe(true)
+      throw new Error('assembly unavailable')
+    })
+    await expect(h.engine.start({ ...h.input, fileContext: { openFiles: [], references: [
+      { path: filename, scope: 'file', pinned: true, fileVersion: 'office-draft:session:revision' },
+    ] } })).rejects.toThrow('assembly unavailable')
+    expect(begin).not.toHaveBeenCalled()
+    expect(release).toHaveBeenCalledExactlyOnceWith(assembly.mock.calls[0]![0])
+    expect(h.files.hasOfficeDraftReference(filename)).toBe(false)
+  })
+})
 
 describe('G20 canonical model execution loop', () => {
 // Insert into the existing execution engine integration suite. Add an import for

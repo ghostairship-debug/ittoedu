@@ -145,6 +145,31 @@ describe('PTC in its real sandbox carrier and canonical Gateway/Session', () => 
     expect(result).toEqual(before)
   })
 
+  it('waits for every parallel read before allowing the next write past a cancelled write', async () => {
+    const order: string[] = []
+    let release!: () => void
+    const slow = new Promise<void>(resolve => { release = resolve })
+    const runner = new ProgrammaticToolRunner({ execute: async input => {
+      const calls = Promise.allSettled([input.call('read', 'R1'), input.call('read', 'R2'),
+        input.call('text.replace', 'W1'), input.call('text.replace', 'W2')])
+      await new Promise<void>(resolve => setImmediate(resolve))
+      release()
+      await calls
+      return { status: 'completed', value: null }
+    } })
+    const result = await runner.execute({ runId: 'run', callId: 'reads', code: '', definitions: grant('read', 'text.replace'),
+      executeTool: async (_id, call) => {
+        order.push(String(call.input))
+        if (call.input === 'R1') return { kind: 'error', code: 'read-failed', message: 'R1 failed' }
+        if (call.input === 'R2') { await slow; order.push('R2 settled') }
+        return { kind: 'read', data: null }
+      } })
+    expect(order).toEqual(['R1', 'R2', 'R2 settled', 'W2'])
+    expect(result).toMatchObject({ kind: 'error', data: { children: [
+      { status: 'failed' }, { status: 'completed' }, { status: 'cancelled' }, { status: 'completed' },
+    ] } })
+  })
+
   it('does not await or replay a started write whose result remains unknown when the script ends', async () => {
     let release!: (result: ToolResult) => void, writes = 0
     const original = new Promise<ToolResult>(resolve => { release = resolve })

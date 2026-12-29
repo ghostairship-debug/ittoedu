@@ -473,7 +473,7 @@ describe('G20 execution desktop integration', () => {
       const chunk = { id: 'pair', model: 'fixture-model', choices: [{ index: 0, delta, finish_reason: 'tool_calls' }] }
       return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } })
     })
-    const { service, documents, workspace, settings } = await fixture(fetch)
+    const { service, documents, document, workspace, settings } = await fixture(fetch)
     try {
       await configureConversation(settings, 'http://127.0.0.1:1/v1')
       const { workspace: { workspaceId } } = await service.operate({ type: 'workspace', root: workspace }) as { workspace: { workspaceId: string } }
@@ -486,7 +486,7 @@ describe('G20 execution desktop integration', () => {
         return pending
       })
       const sent = await service.operate({ type: 'send', workspaceId, conversationId, submissionId: randomUUID(),
-        permission: 'workspace', expectedRevision: revision, text: '新建甲乙两组的观察记录。', documents: [] }) as ExecutionSendResult
+        permission: 'workspace', expectedRevision: revision, text: '新建甲乙两组的观察记录。', documents: [reference(document)] }) as ExecutionSendResult
       const run = await service.engine.wait(sent.run!.runId)
       await stopping
       expect(run.status).toBe('stopped')
@@ -960,6 +960,58 @@ it('shows a queued startup failure on the first list read after run.end without 
   expect(rows).toContainEqual(expect.objectContaining({ submissionId, state: 'failed',
     failure: { code: 'submission-start-failed', message: '排队配置不可用' } }))
   expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
+it.each(['run-queued', 'document-close'])('allows task.setMode to settle while %s stops its run', async operation => {
+  let requests = 0
+  const { service, settings, workspace, documents, document } = await fixture(async () => {
+    if (++requests > 1) return finalReplyResponse('fixture-model')
+    const delta = { role: 'assistant', tool_calls: [{ index: 0, type: 'function', id: 'mode',
+      function: { name: modelToolWireName('task.setMode'), arguments: '{"advancementMode":"automatic","sourceRef":"task:instruction"}' } }] }
+    const chunk = { id: 'decide', model: 'fixture-model', choices: [{ index: 0, delta, finish_reason: 'tool_calls' }] }
+    return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+  })
+  await configureConversation(settings, 'http://127.0.0.1:1/v1')
+  const { workspace: { workspaceId } } = await service.operate({ type: 'workspace', root: workspace }) as { workspace: { workspaceId: string } }
+  const { conversationId, revision } = await service.operate({ type: 'create-conversation', workspaceId }) as ConversationRecord
+  const identity = { workspaceId, conversationId }
+  const engine = service.engine, start = engine.start.bind(engine), stop = engine.stop.bind(engine)
+  // Use the candidate tool menu for the first turn so it actually offers task.setMode.
+  vi.spyOn(engine, 'start').mockImplementationOnce((input, previous, prepared, options) =>
+    start(input, previous, prepared, { ...options, userInitiatedCandidate: true }))
+  let entered!: () => void, release!: () => void
+  const persisting = new Promise<void>(resolve => { entered = resolve })
+  const stopping = new Promise<void>(resolve => { release = resolve })
+  const setMode = engine['options'].setAdvancementMode!
+  vi.spyOn(engine['options'], 'setAdvancementMode').mockImplementationOnce(async (...args) => {
+    entered(); await stopping
+    return setMode(...args)
+  })
+  vi.spyOn(engine, 'stop').mockImplementationOnce(id => { release(); return stop(id) })
+  try {
+    const first = await service.operate({ type: 'send', ...identity, submissionId: randomUUID(), expectedRevision: revision,
+      permission: 'workspace', text: '自动推进', documents: [] }) as ExecutionSendResult
+    await persisting
+    const runId = first.run!.runId
+    await documents.tools.attachRunDocument(runId, document.documentId, true)
+    const submissionId = randomUUID()
+    const next = await service.operate({ type: 'send', ...identity, submissionId, expectedRevision: first.conversation.revision,
+      permission: 'workspace', text: '下一项', documents: [reference(document)] }) as ExecutionSendResult
+    expect(next.submission.state).toBe('queued')
+    if (operation === 'run-queued') {
+      const sent = await service.operate({ type: operation, ...identity, submissionId }) as ExecutionSendResult
+      expect(sent.submission).toMatchObject({ submissionId, state: 'accepted' })
+      expect((await engine.wait(sent.run!.runId)).status).toBe('completed')
+      expect((await service.runs.list()).filter(run => run.input.taskId === submissionId)).toHaveLength(1)
+    } else {
+      expect(await service.stopTasksForDocument(document.documentId)).toEqual({ runIds: [runId], submissionIds: [submissionId] })
+      expect((await service.submissions.read(submissionId))?.state).toBe('cancelled')
+    }
+    expect((await engine.read(runId))?.status).toBe('stopped')
+    expect(documents.tools.writableRunIdsForDocument(document.documentId)).toEqual([])
+    expect((await service.operate({ type: 'conversation', ...identity }) as ConversationRecord).advancementMode).toBeUndefined()
+    expect(requests).toBe(operation === 'run-queued' ? 2 : 1)
+  } finally { release(); await service.shutdown() }
 })
 
 it('runs an accepted queued item with the original identity without replacing a newer composer draft', async () => {

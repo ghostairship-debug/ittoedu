@@ -8,6 +8,12 @@ import { contentApplyFact, exportFact, modelToolResult, operationFact, saveFact,
 import { boundedModelValue, MODEL_DELIVERY_BYTES, modelJsonBytes } from '../../../core/tools/modelDeliveryBudget'
 import { waitForReadOnly } from './ReadOnlyToolWait'
 
+/** The Engine can retire a child until it hands the operation to its actual owner. */
+export interface ProgrammaticDispatch {
+  cancelPending?: () => boolean
+  retired?: boolean
+}
+
 export interface ProgrammaticToolExecution {
   runId: string
   callId: string
@@ -16,7 +22,7 @@ export interface ProgrammaticToolExecution {
   definitions: readonly ModelToolDefinition[]
   signal?: AbortSignal
   /** Must be Engine.executeHost, preserving its preflight, grants and receipts. */
-  executeTool(callId: string, call: ModelToolCall): Promise<ToolResult>
+  executeTool(callId: string, call: ModelToolCall, dispatch: ProgrammaticDispatch): Promise<ToolResult>
 }
 
 function failureOf(name: string, result: ToolResult): { code: string; message: string } | null {
@@ -52,7 +58,7 @@ export class ProgrammaticToolRunner {
     const granted = new Set(definitions.map(tool => tool.name))
     const runtime = this.runtime ?? new (await import('./ProgrammaticToolRuntime.js')).ChromiumProgrammaticRuntime()
     const children: ProgrammaticChildReceipt[] = [], failures: ProgrammaticFailure[] = []
-    const attempts: { receipt: ProgrammaticChildReceipt; independent: boolean; invoked: boolean; settled: boolean }[] = []
+    const attempts: { receipt: ProgrammaticChildReceipt; independent: boolean; invoked: boolean; settled: boolean; dispatch: ProgrammaticDispatch }[] = []
     const reads = new Set<Promise<unknown>>()
     const controller = new AbortController()
     const readController = new AbortController()
@@ -61,6 +67,11 @@ export class ProgrammaticToolRunner {
     input.signal?.addEventListener('abort', stop, { once: true })
     if (input.signal?.aborted) stop()
     let barrier: Promise<unknown> = Promise.resolve(), sequence = 0, accepting = true, starting = true, reporting = true
+    const retirePending = () => {
+      for (const { dispatch, settled } of attempts)
+        if (!settled && dispatch.cancelPending && !dispatch.retired) dispatch.retired = dispatch.cancelPending()
+    }
+    controller.signal.addEventListener('abort', retirePending, { once: true })
     const call = (name: string, parameters: unknown): Promise<ToolResult> => {
       if (!accepting || controller.signal.aborted) return Promise.reject(new Error(cancellationReason ?? '运行已停止，后续子调用未开始'))
       if (!granted.has(name)) return Promise.reject(new Error(`当前代码编排未获授权调用 ${name}`))
@@ -68,7 +79,7 @@ export class ProgrammaticToolRunner {
       const receipt: ProgrammaticChildReceipt = { callId, name, status: 'unknown', read: { runId: input.runId, callId } }
       children.push(receipt)
       const independent = isIndependentReadTool(name)
-      const attempt = { receipt, independent, invoked: false, settled: false }
+      const attempt = { receipt, independent, invoked: false, settled: false, dispatch: {} }
       attempts.push(attempt)
       const start = async (): Promise<ToolResult> => {
         if (!starting || controller.signal.aborted) {
@@ -78,8 +89,8 @@ export class ProgrammaticToolRunner {
         let result: ToolResult
         attempt.invoked = true
         try { result = independent
-          ? await waitForReadOnly(() => input.executeTool(callId, { name, input: parameters }), { signal: readController.signal })
-          : await input.executeTool(callId, { name, input: parameters }) }
+          ? await waitForReadOnly(() => input.executeTool(callId, { name, input: parameters }, attempt.dispatch), { signal: readController.signal })
+          : await input.executeTool(callId, { name, input: parameters }, attempt.dispatch) }
         catch (error) {
           const message = error instanceof Error ? error.message : String(error)
           if (!reporting) throw error
@@ -104,7 +115,11 @@ export class ProgrammaticToolRunner {
       }
       // Independent reads may overlap. Writes, approvals and unknown tools form
       // barriers, including reads requested after a write in Promise.all.
-      const scheduled = independent ? barrier.then(start) : Promise.all([barrier, ...reads]).then(start)
+      const scheduled = independent ? barrier.then(start) : Promise.allSettled([barrier, ...reads]).then(results => {
+        const failure = results.find(result => result.status === 'rejected')
+        if (failure) throw failure.reason
+        return start()
+      })
       const operation = scheduled.catch(error => {
         if (!reporting) throw error
         if (!attempt.invoked) {
@@ -125,16 +140,18 @@ export class ProgrammaticToolRunner {
     catch (error) { outcome = { status: input.signal?.aborted ? 'cancelled' : 'failed', error: error instanceof Error ? error.message : String(error) } }
     accepting = false
     starting = false
+    retirePending()
     // A script may return without awaiting calls. Pure reads can retire locally;
     // started writes remain unknown here and settle in the original Engine
     // journal. The parent cannot replay or roll back those operations.
     for (const attempt of attempts) {
       if (attempt.settled) continue
-      if (!attempt.invoked || attempt.independent) {
+      const notStarted = !attempt.invoked || attempt.dispatch.retired
+      if (notStarted || attempt.independent) {
         attempt.receipt.status = 'cancelled'
         failures.push({ callId: attempt.receipt.callId, name: attempt.receipt.name,
-          code: !attempt.invoked ? 'programmatic-child-not-started' : controller.signal.aborted ? 'run-stopped' : 'programmatic-read-retired',
-          message: !attempt.invoked ? '代码编排已结束，排队子调用未开始'
+          code: notStarted ? 'programmatic-child-not-started' : controller.signal.aborted ? 'run-stopped' : 'programmatic-read-retired',
+          message: notStarted ? '代码编排已结束，子调用未派发'
             : '代码编排的纯读等待已结束；底层读取可能仍在原尝试收尾，不重放调用' })
       }
     }
