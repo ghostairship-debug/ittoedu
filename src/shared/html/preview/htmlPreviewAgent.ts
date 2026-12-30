@@ -943,7 +943,17 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       if (visible && !disposed) win.parent.postMessage({ type: 'html-preview.inner-ready', loadId }, '*')
     })
   }
+  // A region brush operates on a still photograph, even while the page runs.
+  // Keep ordinary inspection live and drop only a photograph's obsolete hit.
+  let regionPhoto: string | undefined
   const observer = new MutationObserver(records => {
+    regionPhoto = undefined
+    // Root classes can change the visible slide without editing its body.
+    // Keep these signals out of the editor's body discovery.
+    if (records.some(record => record.target === doc.documentElement)) {
+      records = records.filter(record => record.target !== doc.documentElement)
+      if (!records.length) return
+    }
     refreshPage(records)
     if (projection.active()) tracking.withoutTracking(() => projection.remount(records))
     // Keep the first value, even after several page switches. A script can
@@ -963,7 +973,9 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (roots.length) { pruneDisconnected(); scheduleDiscovery(true, roots); diagnostics.layoutChanged() }
   })
   observer.observe(doc.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeOldValue: true })
+  observer.observe(doc.documentElement, { attributes: true })
   const onViewportChange = () => {
+    regionPhoto = undefined
     viewportChanged = true
     if (!inspected?.rect) retireInspection()
     scheduleDiscovery(false)
@@ -994,6 +1006,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   }
   const setVisible = (value: boolean) => {
     if (visible === value) return
+    regionPhoto = undefined
     visible = value
     diagnostics.setActive(value)
     authoring.setActive?.(value)
@@ -1020,7 +1033,10 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     const node = nodes.get(selected)
     if (node && isNode(event.target) && event.target.contains(node)) observeSelection()
   }
-  const onActivity = () => { if (!visible) pauseControlledActivity() }
+  const onActivity = (event: Event) => {
+    if (event.type !== 'play') regionPhoto = undefined
+    if (!visible) pauseControlledActivity()
+  }
   doc.addEventListener('play', onActivity, true)
   doc.addEventListener('animationstart', onActivity, true)
   doc.addEventListener('transitionrun', onActivity, true)
@@ -1338,6 +1354,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   type ChildDocument = { root: Element; observer: MutationObserver; view: Window | null; inputOwner: PreviewInputOwner['options'] }
   const childDocuments = new Map<Document, ChildDocument>()
   const childLoaded = (event: Event) => {
+    regionPhoto = undefined
     if (isNode(event.target) && (event.target as Element).localName === 'iframe') {
       syncDocuments(); scheduleDiscovery()
       if (plan?.native) win.parent.postMessage({ type: 'html-preview.inner-ready', loadId }, '*')
@@ -1641,7 +1658,13 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     if (message.type === 'html-preview.inspect-points' && visible) {
       if (typeof message.requestId !== 'string' || !Array.isArray(message.points) || message.points.length > HTML_PREVIEW_TARGET_MAX) return
-      const probes = inspect(message.points, message.includeAncestors === true, message.includeLayers === true)
+      if (message.regionPhoto) {
+        if (!message.points.length) regionPhoto = message.regionPhoto
+        // CSS and Web Animations can move another layer under the brush without a DOM write.
+        if (regionPhoto && doc.getAnimations?.().some(animation => animation.playState === 'running')) regionPhoto = undefined
+      }
+      const probes = !message.points.length || message.regionPhoto && message.regionPhoto !== regionPhoto
+        ? [] : inspect(message.points, message.includeAncestors === true, message.includeLayers === true)
       send({ event: 'element-probes', requestId: message.requestId, probes })
       return
     }

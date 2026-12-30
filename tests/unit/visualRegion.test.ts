@@ -1,10 +1,66 @@
 import { describe, expect, it, vi } from 'vitest'
 import { captureRegionFrame } from '../../src/renderer/workbench/regions/captureRegionFrame'
 import { maskBounds, maskSamples, selectionBounds, type Mask } from '../../src/renderer/workbench/regions/regionGeometry'
-import { freezeRegionTargets, resolveRegionTargets } from '../../src/renderer/workbench/regions/regionTargets'
+import { freezeRegionTargets, prepareRegionTargets, resolveRegionTargets } from '../../src/renderer/workbench/regions/regionTargets'
+import { HtmlPreviewController } from '../../src/renderer/documentFiles/html/htmlPreviewController'
+import { registerHtmlInspection } from '../../src/renderer/documentFiles/html/htmlRegionTargets'
+import { HtmlSourceAnalysis } from '../../src/shared/html/htmlSourceAnalysis'
+import { mountHtmlPreviewAgent } from '../../src/shared/html/preview/htmlPreviewAgent'
 import { visualRegionSchema } from '../../src/shared/workbench/visualRegion'
 
 describe('visual citations', () => {
+  it('keeps the original HTML hit but never borrows one from the next carousel slide', async () => {
+    const root = document.createElement('div')
+    root.innerHTML = '<div class="html-preview-pane__body"><iframe title="HTML 预览"></iframe></div>'
+    document.body.append(root)
+    const frame = root.querySelector('iframe')!, child = frame.contentWindow!, doc = frame.contentDocument!
+    const viewport = { x: 0, y: 0, width: 400, height: 260 }
+    Object.defineProperties(frame, { clientWidth: { value: 400 }, clientHeight: { value: 260 },
+      offsetWidth: { value: 400 }, offsetHeight: { value: 260 } })
+    frame.parentElement!.getBoundingClientRect = frame.getBoundingClientRect = () => new DOMRect(0, 0, 400, 260)
+    const source = '<button>第一张</button><button hidden>第二张</button>'
+    doc.head.innerHTML = '<style>html[data-slide="1"] button:first-of-type{display:block}html[data-slide="1"] button:nth-of-type(2){display:none}</style>'
+    doc.body.innerHTML = source
+    const [first, second] = doc.querySelectorAll('button')
+    for (const button of [first, second]) button.getBoundingClientRect = () => new DOMRect(0, 0, 200, 100)
+    doc.elementFromPoint = () => [first, second].find(button => child.getComputedStyle(button).display !== 'none') ?? null
+    const parentPost = vi.spyOn(child.parent, 'postMessage').mockImplementation(data => {
+      window.dispatchEvent(new MessageEvent('message', { source: child, data }))
+    })
+    const childPost = vi.spyOn(child, 'postMessage').mockImplementation(data => {
+      child.dispatchEvent(new MessageEvent('message', { source: child.parent, data }))
+    })
+    // jsdom only accepts the iframe's own AbortSignal for its input listeners.
+    vi.stubGlobal('AbortController', Reflect.get(child, 'AbortController'))
+    const dispose = mountHtmlPreviewAgent(doc)
+    vi.unstubAllGlobals()
+    const lease = { leaseId: 'lease', loadId: 'load', documentId: 'doc', epoch: 'a', revision: 1, bindingVersion: 1, url: 'about:blank' }
+    const broker = new HtmlPreviewController(frame, lease, { onTarget: vi.fn(), onReady: vi.fn(), onEditModeReady: vi.fn(),
+      onPage: vi.fn(), onEditing: vi.fn(), onApplied: vi.fn(), onEditSettled: vi.fn(), onPatchMismatch: vi.fn() })
+    const clear = registerHtmlInspection(frame, { broker, analysis: new HtmlSourceAnalysis(source) })
+    try {
+      broker.init()
+      const anchors = freezeRegionTargets(root, viewport)
+      await prepareRegionTargets(anchors)
+      const read = async () => (await resolveRegionTargets(anchors, viewport,
+        { crop: { x: 25, y: 25, width: 1, height: 1 }, rgba: new Uint8ClampedArray([0, 0, 0, 255]) })).candidates
+      const [hit] = await read()
+      expect(source.slice(hit.from, hit.to)).toBe('<button>第一张</button>')
+      expect((await read())[0]).toEqual(hit)
+      first.hidden = true
+      second.hidden = false
+      expect(await read()).toMatchObject([{ kind: 'html', id: 'viewport', cropPermille: { x: 62, y: 96 } }])
+      await prepareRegionTargets(anchors)
+      const [next] = await read()
+      expect(source.slice(next.from, next.to)).toBe('<button hidden>第二张</button>')
+      doc.documentElement.dataset.slide = '1'
+      expect(doc.elementFromPoint(25, 25)).toBe(first)
+      expect(await read()).toMatchObject([{ kind: 'html', id: 'viewport' }])
+    } finally {
+      clear(); broker.dispose(); dispose(); childPost.mockRestore(); parentPost.mockRestore(); root.remove()
+    }
+  })
+
   it('retains an out-of-sync GLX screenshot as history only when the mask touches that preview', async () => {
     const root = document.createElement('div')
     root.className = 'glx-surface-world'

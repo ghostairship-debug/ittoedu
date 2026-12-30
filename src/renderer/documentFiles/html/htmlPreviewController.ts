@@ -99,7 +99,7 @@ export class HtmlPreviewController {
   private geometryCommit?: { operationId: string; authorKey: string; baseRevision: number; frameStyle: boolean }
   private resolvingSelection: PendingSelection | null = null
   private requestSerial = 0
-  private readonly inspections = new Map<string, (probes: HtmlElementProbe[]) => void>()
+  private readonly inspections = new Map<string, (probes?: HtmlElementProbe[]) => void>()
   private modeRequest: { requestId: string; enabled: boolean } | null = null
   private editMode = false
   private acknowledgedEditMode = false
@@ -236,22 +236,31 @@ export class HtmlPreviewController {
   placeImage(patch: PlacedImagePatch) {
     this.iframe.contentWindow?.postMessage({ type: 'html-preview.place-image', loadId: this.lease.loadId, patch }, '*')
   }
-  inspect(points: HtmlPointProbeRequest['points'], includeAncestors: boolean, includeLayers = false): Promise<HtmlElementProbe[]> {
-    if (!this.active || !this.visible || this.reloading || !points.length || !this.iframe.contentWindow) return Promise.resolve([])
+  async prepareRegion() {
+    const regionPhoto = crypto.randomUUID()
+    if (await this.requestInspection([], false, false, regionPhoto)) return regionPhoto
+  }
+  async inspect(points: HtmlPointProbeRequest['points'], includeAncestors: boolean, includeLayers = false, regionPhoto?: string) {
+    if (!points.length) return []
+    return await this.requestInspection(points, includeAncestors, includeLayers, regionPhoto) ?? []
+  }
+  private requestInspection(points: HtmlPointProbeRequest['points'], includeAncestors: boolean, includeLayers: boolean,
+    regionPhoto?: string): Promise<HtmlElementProbe[] | undefined> {
+    if (!this.active || !this.visible || this.reloading || !this.iframe.contentWindow) return Promise.resolve(undefined)
     const revision = this.revision, requestId = crypto.randomUUID()
     return new Promise(resolve => {
-      const finish = (probes: HtmlElementProbe[]) => {
+      const finish = (probes?: HtmlElementProbe[]) => {
         window.clearTimeout(timer)
         this.inspections.delete(requestId)
-        resolve(this.active && this.visible && !this.reloading && this.revision === revision ? probes : [])
+        resolve(this.active && this.visible && !this.reloading && this.revision === revision ? probes : undefined)
       }
-      const timer = window.setTimeout(() => finish([]), 1000)
+      const timer = window.setTimeout(() => finish(), 1000)
       this.inspections.set(requestId, finish)
       this.iframe.contentWindow?.postMessage({ type: 'html-preview.inspect-points', loadId: this.lease.loadId,
-        requestId, points: points.slice(0, HTML_PREVIEW_TARGET_MAX), includeAncestors, includeLayers } satisfies HtmlPointProbeRequest, '*')
+        requestId, points: points.slice(0, HTML_PREVIEW_TARGET_MAX), includeAncestors, includeLayers, regionPhoto } satisfies HtmlPointProbeRequest, '*')
     })
   }
-  private cancelInspections(): void { for (const finish of this.inspections.values()) finish([]) }
+  private cancelInspections(): void { for (const finish of this.inspections.values()) finish() }
 
   init(): void {
     this.iframe.contentWindow?.postMessage({ type: 'html-preview.init', leaseId: this.lease.leaseId, loadId: this.lease.loadId }, '*')

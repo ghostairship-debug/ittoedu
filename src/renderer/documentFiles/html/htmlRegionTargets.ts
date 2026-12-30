@@ -38,12 +38,12 @@ export function htmlViewportPoints(frame: HTMLIFrameElement, points: Point[]) {
   return points.map(({ x, y }) => ({ x: (x - box.left) * sx - frame.clientLeft, y: (y - box.top) * sy - frame.clientTop }))
     .filter(p => p.x >= 0 && p.y >= 0 && p.x < frame.clientWidth && p.y < frame.clientHeight)
 }
-export async function inspectHtmlAt(frame: HTMLIFrameElement, points: Point[], ancestors: boolean) {
+export async function inspectHtmlAt(frame: HTMLIFrameElement, points: Point[], ancestors: boolean, regionPhoto?: string) {
   const owner = owners.get(frame)
   if (!owner) return []
   const local = htmlViewportPoints(frame, points)
   if (!local.length) return []
-  const probes = await owner.broker.inspect(local, ancestors, ancestors)
+  const probes = await owner.broker.inspect(local, ancestors, ancestors, regionPhoto)
   if (owners.get(frame) !== owner) return []
   return probes.map(probe => ({ probe, node: resolveHtmlProbe(owner.analysis, probe) }))
 }
@@ -111,10 +111,18 @@ export async function beginElementDrag(frame: HTMLIFrameElement, start: Point, s
   }
 }
 
-export async function inspectHtmlPreview(frame: HTMLIFrameElement, points: Point[]): Promise<Array<{
+export async function prepareHtmlRegion(frame: HTMLIFrameElement) {
+  const owner = owners.get(frame)
+  if (!owner) return
+  const regionPhoto = await owner.broker.prepareRegion()
+  if (regionPhoto) return (points: Point[]) => owners.get(frame) === owner
+    ? inspectHtmlPreview(frame, points, regionPhoto) : Promise.resolve([])
+}
+
+export async function inspectHtmlPreview(frame: HTMLIFrameElement, points: Point[], regionPhoto?: string): Promise<Array<{
   label: string; selector?: string; from?: number; to?: number; authorKey?: string; field?: 'text' | 'src'
 }>> {
-  return (await inspectHtmlAt(frame, points, false)).map(({ probe, node }) => ({
+  return (await inspectHtmlAt(frame, points, false, regionPhoto)).map(({ probe, node }) => ({
     label: [probeLabel(probe), probe.directText].filter(Boolean).join(' · ').slice(0, 160),
     selector: probeSelector(probe),
     ...(node?.address ? { from: node.address.from, to: node.address.to } : {}),

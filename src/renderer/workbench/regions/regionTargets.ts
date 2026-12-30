@@ -1,14 +1,21 @@
 import { EditorView } from '@codemirror/view'
 import type { VisualRegion } from '../../../shared/workbench/visualRegion'
-import { inspectHtmlPreview } from '../../documentFiles/html/htmlRegionTargets'
+import { prepareHtmlRegion } from '../../documentFiles/html/htmlRegionTargets'
 import { mediaRegionTarget, type MediaRegionTarget } from '../../documentFiles/media/mediaRegionTarget'
 import { regionShapeId } from '../../documentFiles/office/pptxRegionShapes'
 import { intersection, maskBounds, maskSamples, type Box, type Mask } from './regionGeometry'
-import { flowTargets, glxTargets, surfaceTarget, type GlxTarget } from './glxRegionTargets'
-export { prepareRegionTargets, releaseRegionTargets } from './glxRegionTargets'
+import { flowTargets, glxTargets, prepareRegionTargets as prepareGlxTargets, surfaceTarget, type GlxTarget } from './glxRegionTargets'
+export { releaseRegionTargets } from './glxRegionTargets'
 
 type Candidate = VisualRegion['candidates'][number]
-interface Anchor { bounds: Box; visible: Box; candidate: Candidate; frame?: HTMLIFrameElement; media?: MediaRegionTarget; glx?: GlxTarget; historical?: boolean }
+interface Anchor { bounds: Box; visible: Box; candidate: Candidate; frame?: HTMLIFrameElement
+  inspect?: Awaited<ReturnType<typeof prepareHtmlRegion>>; media?: MediaRegionTarget; glx?: GlxTarget; historical?: boolean }
+
+export async function prepareRegionTargets(anchors: readonly Anchor[]) {
+  await Promise.all([prepareGlxTargets(anchors), ...anchors.filter(anchor => anchor.frame).map(async anchor => {
+    anchor.inspect = await prepareHtmlRegion(anchor.frame!).catch(() => undefined)
+  })])
+}
 
 function describe(element: Element): Candidate | undefined {
   const attribute = (name: string) => element.getAttribute(name)
@@ -108,17 +115,17 @@ export async function resolveRegionTargets(anchors: readonly Anchor[], viewport:
   }
   const { historical, candidates: glxCandidates } = await glxTargets(anchors, mask)
   for (const item of glxCandidates) add(item)
-  for (const { candidate, frame, bounds, visible, glx } of anchors) {
+  for (const { candidate, frame, inspect, bounds, visible, glx } of anchors) {
     if (glx) continue
     if (candidates.length > 32) break
     const selected = maskBounds(mask, visible)
     if (!selected) continue
-    if (frame?.isConnected) {
+    if (frame?.isConnected && inspect) {
       const rect = frame.getBoundingClientRect()
       if (Math.abs(rect.x - viewport.x - bounds.x) < 1 && Math.abs(rect.y - viewport.y - bounds.y) < 1
         && rect.width === bounds.width && rect.height === bounds.height) {
         const points = maskSamples(mask, visible).map(point => ({ x: point.x + viewport.x, y: point.y + viewport.y }))
-        const hits = await inspectHtmlPreview(frame, points).catch(() => [])
+        const hits = await inspect(points).catch(() => [])
         for (const { selector, from, to } of hits) {
           if (!selector) continue
           add({ kind: 'html', id: selector.length <= 256 ? selector : '…' + selector.slice(-255),
