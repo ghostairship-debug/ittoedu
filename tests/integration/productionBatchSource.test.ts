@@ -18,6 +18,64 @@ const page = (notice: string) => '<<<file index.html>>>\n<!doctype html><link re
   + notice + '</h1>\n<<<more>>>'
 const css = '<<<file styles.css>>>\nh1 { font-size: 18px }'
 
+it.each(['submitted', 'superseded'])('checks a middle whole notice only when used for a batch (%s)', async mode => {
+  const work = await noticeWorkspace(async turn => {
+    if (turn === 1) return { name: 'produce', input: {
+      action: 'create', to: 'index.html', sources: ['notice.txt'], project: true, offline: 'show.html',
+    } }
+    if (turn === 2) return page('OPEN').replace('<h1>', '<script defer src="status.js"></script><h1>')
+    if (turn === 3) {
+      await writeFile(notice, 'STOP')
+      return { name: 'read', input: { from: 'notice.txt' } }
+    }
+    if (turn === 4 && mode === 'submitted')
+      return '<<<file status.js>>>\ndocument.querySelector("h1").textContent="STOP"\n<<<more>>>'
+    if (turn === (mode === 'submitted' ? 5 : 4)) {
+      await writeFile(notice, 'OPEN')
+      return { name: 'read', input: { from: 'notice.txt' } }
+    }
+    if (turn === 5) return '<<<file status.js>>>\ndocument.querySelector("h1").textContent="OPEN"\n' + css
+    if (turn === 6) return css
+    return '已核对交付回执。'
+  })
+  const notice = join(work.workspaceRoot, 'notice.txt')
+  await writeFile(notice, 'OPEN')
+  const run = await work.send('按通知制作 index.html，脚本显示状态，另交独立页 show.html。')
+  expect(work.requests[3]?.messages.at(-1)?.content).toContain('STOP')
+  expect(work.requests[mode === 'submitted' ? 5 : 4]?.messages.at(-1)?.content).toContain('OPEN')
+  if (mode === 'submitted') {
+    expect(run.status).toBe('partial')
+    expect(run.tools.some(t => t.result?.kind === 'error' && t.result.code === 'pinned-source-changed')).toBe(true)
+    expect(await readdir(work.workspaceRoot)).toEqual(['notice.txt'])
+  } else {
+    expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
+    expect(await readFile(join(work.workspaceRoot, 'show.html'), 'utf8')).toContain('OPEN')
+  }
+})
+
+it.each(['theme', 'no material', 'new notice'])('tracks the notice across a later patch using %s', async mode => {
+  const updated = mode === 'new notice'
+  const work = await noticeWorkspace(async turn => {
+    if (turn === 1) return { name: 'produce', input: { action: 'create', to: 'index.html', sources: ['notice.txt'] } }
+    if (turn === 2) return '<!doctype html><h1 style="color:red">OPEN</h1>'
+    if (turn === 3) {
+      if (updated) await writeFile(notice, 'STOP')
+      const sources = updated ? ['notice.txt'] : mode === 'theme' ? ['theme.txt'] : []
+      return { name: 'produce', input: { action: 'repair', to: 'index.html', sources } }
+    }
+    if (turn === 4) return updated ? '[{"old":"OPEN","text":"STOP"}]' : '[{"old":"color:red","text":"color:blue"}]'
+    if (!updated) await writeFile(notice, 'STOP')
+    return '已核对交付回执。'
+  })
+  const notice = join(work.workspaceRoot, 'notice.txt')
+  await writeFile(notice, 'OPEN')
+  await writeFile(join(work.workspaceRoot, 'theme.txt'), 'blue')
+  const run = await work.send('依据 notice.txt 新建 index.html，再按最新通知或主题局改。')
+  expect(await readFile(join(work.workspaceRoot, 'index.html'), 'utf8')).toContain(updated ? '>STOP' : 'color:blue">OPEN')
+  expect(run.status, JSON.stringify(run.remainingGoal)).toBe(updated ? 'completed' : 'partial')
+  if (!updated) expect(run.remainingGoal?.join(' ')).toContain('notice.txt')
+})
+
 it('keeps the end of a selected whole notice after rereading its exact characters', async () => {
   const original = 'OPEN\nHall'
   const work = await noticeWorkspace(async turn => {

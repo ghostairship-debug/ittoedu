@@ -2,14 +2,46 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { JSDOM } from 'jsdom'
-import { expect, it, onTestFinished } from 'vitest'
-import type { HostToolServices } from '../../src/core/tools/HostToolServices'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { HostToolCoordinator, type HostToolServices } from '../../src/core/tools/HostToolServices'
 import { isSourceDocumentModel } from '../../src/shared/workbench/document'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
 
 const write = (body: string) => ({ name: 'write', input: { to: 'index.html', offline: 'show.html', body } })
 const observe = (page: string, width: number) => ({ name: 'run', input: { page, size: [width, 800], detail: 'state' } })
 const readResource = async () => { throw Error('State checks need no images') }
+
+it.each([
+  { finish: false, retry: undefined }, { finish: true, retry: 600 },
+  { finish: false, retry: 600 }, { finish: true, retry: 1280 },
+])('settles a viewport error by the actual delivery observation (finish=$finish, retry=$retry)', async ({ finish, retry }) => {
+  const seen: number[] = []
+  const preview: HostToolServices['htmlActions'] = {
+    readResource,
+    execute: async (_, { documentId, epoch, revision, binding }, action) => {
+      if (binding.kind !== 'file' || basename(binding.path) !== 'show.html') throw Error('Expected the exported page')
+      const { viewport } = action.input as { viewport: { width: number; height: number } }
+      seen.push(viewport.width)
+      if (seen.length === 1) throw Error('观察视口尚未达到请求尺寸 600×800；实际 1280×800，本次尺寸检查未完成')
+      return { source: 'isolated-html-preview', identity: { documentId, epoch, revision },
+        detail: 'state', viewport, readyState: 'complete', errors: [], elements: [] }
+    },
+  }
+  const { send } = await creationWorkspace(turn => {
+    if (turn === 1) return [
+      { name: 'write', input: { ...write('<!doctype html><h1>交付页</h1>').input, finish } },
+      observe('show.html', 600),
+    ]
+    if (turn === 2 && retry) return observe('show.html', retry)
+    return '查看结束。'
+  }, undefined, false, preview, true)
+  const run = await send('导出 show.html，在 600 × 800 检查交付页状态。')
+  const views = run.tools.filter(tool => tool.call.name === 'view.observe')
+  expect(seen).toEqual(retry ? [600, retry] : [600])
+  expect(views[0]?.result).toMatchObject({ kind: 'error', message: expect.stringContaining('观察视口') })
+  if (retry) expect(views[1]?.result).toMatchObject({ kind: 'read', data: { viewport: { width: retry } } })
+  expect(run.status, run.remainingGoal?.join('\n')).toBe(retry === 600 ? 'completed' : 'partial')
+})
 
 it.each(['restored', 'still dirty', 'teacher saved', 'other page', 'other size'])(
   'only settles an interrupted export observation on its actual page and viewport (%s)', async scenario => {
@@ -97,11 +129,20 @@ it('records applied actions without asserting the result of an unchecked submit'
   expect(run.status, run.remainingGoal?.join('\n')).toBe('completed')
 })
 
-it.each(['missing', 'Reset', 'Submit'])('only settles the requested delivery action when it ran (%s)', async retry => {
-  const prior = '<!doctype html><button id="previous">Submit</button>'
+it.each(['missing', 'Reset', 'Submit', 'first', 'second', 'only'])('only settles the requested delivery action when it ran (%s)', async retry => {
+  const repeated = ['first', 'second', 'only'].includes(retry)
+  const prior = '<!doctype html>' + (repeated ? '<button id="old-first">Submit</button>' : '') + '<button id="previous">Submit</button>'
   const delivered = retry === 'missing' ? '<!doctype html><h1>Survey</h1>'
+    : retry === 'only' ? '<!doctype html><button id="only">Submit</button>'
+    : repeated ? '<!doctype html><button id="first">Submit</button><button id="second">Submit</button>'
     : '<!doctype html><button id="send">Submit</button><button id="clear">Reset</button>'
   const clicks: string[] = []
+  let controls: ReturnType<HostToolCoordinator['viewActionElements']>
+  if (repeated) {
+    const lookup = vi.spyOn(HostToolCoordinator.prototype, 'viewActionElements')
+      .mockImplementation((_, handle) => controls?.some(e => e.handle === handle) ? controls : undefined)
+    onTestFinished(() => { lookup.mockRestore() })
+  }
   const preview: HostToolServices['htmlActions'] = {
     readResource,
     execute: async (_, { documentId, epoch, revision, binding }, action) => {
@@ -112,14 +153,15 @@ it.each(['missing', 'Reset', 'Submit'])('only settles the requested delivery act
         const click = action.name === 'html.click'
         if (click) {
           const button = document.getElementById((action.input as { handle: string }).handle)!
-          button.addEventListener('click', () => clicks.push(basename(binding.path) + '/' + button.textContent))
+          button.addEventListener('click', () => clicks.push(basename(binding.path) + '/' + (repeated ? button.id : button.textContent)))
           button.click()
         }
+        controls = [...document.querySelectorAll('button')].map((button, i) => ({
+          handle: button.id, label: button.textContent, tag: 'button', role: 'button', text: button.textContent,
+          editable: false, rect: { x: i * 120, y: 30, width: 80, height: 24 },
+        }))
         return { source: 'isolated-html-preview', identity: { documentId, epoch, revision },
-          detail: 'state', viewport: { width: 1280, height: 800 }, readyState: 'complete', errors: [],
-          elements: [...document.querySelectorAll('button')].map(button => ({
-            handle: button.id, label: button.textContent, tag: 'button', role: 'button',
-          })),
+          detail: 'state', viewport: { width: 1280, height: 800 }, readyState: 'complete', errors: [], elements: controls,
           ...(click && { actionReceipt: { dispatch: 'dispatched', application: 'applied', observation: 'complete' } }) }
       } finally { dom.window.close() }
     },
@@ -131,11 +173,12 @@ it.each(['missing', 'Reset', 'Submit'])('only settles the requested delivery act
     if (retry === 'missing') return turn === 1 ? [write(delivered), click('Submit')] : '本轮结束。'
     if (turn === 1) return observe('prior.html', 1280)
     if (turn === 2) return [write(delivered), click({ handle: 'previous' })]
-    if (turn === 3) return click(retry)
+    if (turn === 3) return repeated ? observe('show.html', 1280) : click(retry)
+    if (turn === 4 && repeated) return click({ handle: retry })
     return '本轮结束。'
   }, undefined, false, preview, true)
   if (retry !== 'missing') await writeFile(join(workspaceRoot, 'prior.html'), prior)
-  const run = await send('导出 show.html，并在交付页上点一次 Submit。')
+  const run = await send(repeated ? '导出 show.html，并在交付页上点第二个 Submit。' : '导出 show.html，并在交付页上点一次 Submit。')
   const checks = run.tools.filter(t => t.call.name === 'view.check')
   if (retry === 'missing') {
     expect(clicks).toEqual([])
@@ -143,11 +186,11 @@ it.each(['missing', 'Reset', 'Submit'])('only settles the requested delivery act
       steps: [{ result: { code: 'view-check-target-missing' } }] } } })
   } else {
     expect(run.tools.find(t => t.call.name === 'view.observe')?.result).toMatchObject({
-      data: { elements: [{ handle: 'previous', label: 'Submit' }] },
+      data: { elements: [...(repeated ? [{ handle: 'old-first' }] : []), { handle: 'previous', label: 'Submit' }] },
     })
     expect(checks[0]?.result).toMatchObject({ data: { check: { initial: { code: 'observation-stale' } } } })
     expect(checks[1]?.result).toMatchObject({ data: { check: { appliedSteps: [0] } } })
     expect(clicks).toEqual(['show.html/' + retry])
   }
-  expect(run.status, run.remainingGoal?.join('\n')).toBe(retry === 'Submit' ? 'completed' : 'partial')
+  expect(run.status, run.remainingGoal?.join('\n')).toBe(retry === 'Submit' || retry === 'second' ? 'completed' : 'partial')
 })

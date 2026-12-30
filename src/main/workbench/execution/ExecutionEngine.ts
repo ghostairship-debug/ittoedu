@@ -147,7 +147,7 @@ import { assembledPage, EffectivePageDraftStore, pageTimingEvents, readPageFrame
 import { finishPageDraft, interruptedPageDraft, type HtmlCreationDraft } from './htmlCreationContinuation'
 import { boardEditingPrompt, storyboardMessage, timelineSnapshot } from '../../../shared/workbench/storyboardChat'
 import { storyboardDecision, storyboardEntry } from './storyboardChat'
-import { changedCreationSource, changedPinnedSource, hasChangedSourcePreview, sourceVersionAt, type SourcePreview } from './sourceContext'
+import { changedCreationSource, changedPinnedSource, hasChangedSourcePreview, rememberWrittenPageSources, sourceVersionAt, type SourcePreview } from './sourceContext'
 import { createdPageWrites, reviewedPageTarget, prepareRevisionDelivery, previousDestination, priorPageSaves,
   workspaceRevisionTarget, revisionRequest, type RevisionTarget, type DeliveryRequest } from './revisionDelivery'
 import { creationWriteRequest, creationPlan, deliveryConclusion, revisionCheck } from './creationEntry'
@@ -6026,15 +6026,12 @@ export class ExecutionEngine {
         tool.result.data = { ...tool.result.data as object, operationId }
       }
       const applied = committedFact(tool.call.name, tool.result)
-      if (active.sourceVersions?.size && (tool.call.name === 'file.write' || tool.call.name === 'file.patch')) {
+      if (tool.call.name === 'file.write' || tool.call.name === 'file.patch') {
         const binding = applied?.status === 'applied' && this.options.registry.has(applied.documentId)
           && this.options.registry.get(applied.documentId).readIdentity().binding
         const file = binding && binding.kind === 'file' ? binding.path : savedFilePath(tool)
-        // A later material read is a basis for the next edit only. It cannot
-        // retrospectively update a page that was written from the older text.
-        if (file && /\.html?$/i.test(file)) (active.writtenPageSources ??= new Map()).set(normalizeWorkspacePath(file),
-          new Map([...active.sourceVersions].filter(([name]) => normalizeWorkspacePath(name) !== normalizeWorkspacePath(file))
-            .map(([name, source]) => [name, { ...source }])))
+        if (file && /\.html?$/i.test(file)) rememberWrittenPageSources(active.writtenPageSources ??= new Map(),
+          file, active.sourceVersions, tool.call.name === 'file.patch')
       }
       if (applied?.status === 'applied')
         this.timing(record, `${record.runId}:${tool.callId}:applied`, 'document.applied', {
@@ -8712,8 +8709,8 @@ export class ExecutionEngine {
               kind: 'error', code: 'delivery-incomplete', message: '本批未确认指定交付页，未在旧文件上操作。' }, { steeringAtDispatch })
             const check = viewCheckReceipt(view)
             const failed = check?.initial?.kind === 'error' ? check.initial : check?.steps.at(-1)?.result ?? view.result
-            const stalePage = failed?.kind === 'error' && failed.code === 'observation-stale' ? failed : undefined
-            if (stalePage || check && !completedViewActions(check)) {
+            const viewError = failed?.kind === 'error' ? failed : undefined
+            if (viewError || check && !completedViewActions(check)) {
               pendingView = true
               if (!source && output && confirmed && receipt?.path && batch.deliveryEntry)
                 output.revisionDelivery ??= { documentId: receipt.documentId, path: batch.deliveryEntry,
@@ -8724,7 +8721,7 @@ export class ExecutionEngine {
                 const prior = intent.check
                 intent.check = prior === undefined ? view.call.input
                   : Array.isArray(prior) ? [...prior, view.call.input] : [prior, view.call.input]
-              } else if (stalePage) view.observationFailure = { message: stalePage.message }
+              } else if (viewError) view.observationFailure = { message: viewError.message }
             }
           }
         }

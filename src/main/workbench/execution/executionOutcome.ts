@@ -894,13 +894,18 @@ function priorControl(record: ExecutionRunRecord, before: number, handle: string
     if (tool.result?.kind !== 'read' || !(isViewObservationTool(tool.call.name) || isHtmlActionTool(tool.call.name))) continue
     type Frame = Pick<ObservationResult, 'elements'>
     const data = tool.result.data as (Frame & { fullObservation?: Frame }) | null
-    const control = (data?.fullObservation?.elements ?? data?.elements)?.find(element => element.handle === handle)
-    if (control) return control
+    const elements = data?.fullObservation?.elements ?? data?.elements
+    const control = elements?.find(element => element.handle === handle)
+    if (!control || !elements) continue
+    const { label, within } = control, role = control.role || control.tag
+    const peers = elements.filter(element => element.label === label && (element.role || element.tag) === role
+      && element.within === within)
+    return { label, role, within, index: peers.indexOf(control), count: peers.length }
   }
 }
 
 function coversRevisionCheck(request: unknown, action: ViewCheckInput, receipt: ViewCheckReceipt, ownReview: boolean,
-  record: ExecutionRunRecord, before: number) {
+  record: ExecutionRunRecord, before: number, retry: ExecutionToolRecord) {
   const wanted = request as Partial<ViewCheckInput> | null
   // Only an explicit final frame is a delivery obligation. A successful
   // action or an image from an earlier step cannot supply that frame.
@@ -926,8 +931,14 @@ function coversRevisionCheck(request: unknown, action: ViewCheckInput, receipt: 
       // A legacy request without its observation can still have a verified
       // explicit outcome. An arbitrary applied click supplies no such evidence.
       if (!original) return !!expect && receipt.steps[i]?.expectation?.status === 'matched'
-      return selected?.label === original.label && selected.role === (original.role || original.tag)
-        && selected.within === original.within
+      if (selected?.label !== original.label || selected.role !== original.role || selected.within !== original.within) return false
+      // A handle can pick the second of several identically named buttons.
+      // Only a new pre-action observation can establish that same occurrence.
+      if ('handle' in actual) {
+        const current = priorControl(record, record.tools.indexOf(retry), actual.handle)
+        if (current) return same(original, current)
+      }
+      return original.count === 1
     }
     return selected?.label === target.label && (!target.role || target.role === selected.role)
       && (!target.within || target.within === selected.within)
@@ -1071,7 +1082,7 @@ export function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCom
         } else if (!before || deliveryDocumentId(record, before.documentId) !== documentId
           || before.revision !== currentRevision(record, before.documentId, before.epoch)) continue
       }
-      checks = checks.filter(request => !coversRevisionCheck(request, action, check, ownReview && request === intent.check, record, index))
+      checks = checks.filter(request => !coversRevisionCheck(request, action, check, ownReview && request === intent.check, record, index, tool))
     }
     if (required.size) missing.push('保存本批原件')
     if (!exported) missing.push('导出 ' + label)

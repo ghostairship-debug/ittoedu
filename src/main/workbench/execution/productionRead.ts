@@ -70,7 +70,10 @@ export function productionReader(run: PresetRead, files: AgentFileService, tools
     // A bounded first read does not cover future appends. Repeating the
     // same characters cannot narrow a whole original already supplied.
     if (complete && (!preview.sampled || page.toEnd)) preview.sampled = false
-    else kept.push(page)
+    // A submitted whole already owns referenceVersion. Keep a different
+    // whole as a passage too, so reverting the file cannot hide a middle
+    // batch. Until submission this read can still be superseded normally.
+    if (preview.sampled || !complete || preview.referenceVersion && preview.referenceVersion !== version) kept.push(page)
     if (kept.length) preview.ranges = kept
     else delete preview.ranges
   }

@@ -45,6 +45,36 @@ export function sourceVersionAt<T>(versions: ReadonlyMap<string, T> | undefined,
   return versions?.get(sourceVersionKey(versions, file))
 }
 
+/** A patch changes part of the page. Keep the material behind the rest of
+ * it, even when a new author turn only received a different set of files. */
+export function rememberWrittenPageSources(pages: Map<string, Map<string, SourcePreview>>, page: string,
+  sources: ReadonlyMap<string, SourcePreview> | undefined, patch: boolean) {
+  const key = normalizeWorkspacePath(page)
+  const retained = new Map<string, SourcePreview>()
+  if (patch) for (const [file, source] of pages.get(key) ?? []) retained.set(file, { ...source })
+  for (const [file, source] of sources ?? []) {
+    if (normalizeWorkspacePath(file) === key || source.sampled && !source.ranges?.length) continue
+    const name = sourceVersionKey(retained, file)
+    const prior = retained.get(name)
+    const next = { ...source }
+    if (prior && source.sampled && source.ranges) {
+      // An excerpt can replace a previously used passage it covers, but
+      // cannot replace a whole original or unrelated passages.
+      if (!prior.sampled) {
+        next.sampled = false
+        next.referenceVersion = prior.referenceVersion ?? prior.version
+      }
+      const read = source.ranges
+      const ranges = (prior.ranges ?? []).filter(old => !read.some(range => range.offset <= old.offset
+        && (range.toEnd || !old.toEnd && range.offset + range.text.length >= old.offset + old.text.length)))
+      next.ranges = [...ranges, ...read]
+    }
+    retained.set(name, next)
+  }
+  if (retained.size) pages.set(key, retained)
+  else pages.delete(key)
+}
+
 /** Check the material actually supplied, including unsaved editor input. */
 export async function changedCreationSource(run: PresetRead & { sourceVersions?: ReadonlyMap<string, SourcePreview> },
   files: AgentFileService | undefined): Promise<string | undefined> {
