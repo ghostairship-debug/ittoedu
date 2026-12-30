@@ -257,7 +257,9 @@ function paragraphDifference(previous: DocxParagraphStyle, next: DocxParagraphSt
 }
 function hyperlinkOf(node: ProseMirrorNode | null) {
   const href = node?.marks.find(mark => mark.type.name === 'hyperlink')?.attrs.href
-  return readWordHtmlHyperlink(typeof href === 'string' ? href : null) ?? null
+  // Clipboard URLs are checked on import. Compare the actual Word mark here,
+  // including a mailto link with a subject and no prefilled recipient.
+  return typeof href === 'string' ? href : null
 }
 function replacementHyperlinks(content: Fragment) {
   const paragraphs: Array<Array<{ from: number; to: number; url: string | null }>> = []

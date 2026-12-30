@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent } from '@testing-library/dom'
 import { TextSelection } from 'prosemirror-state'
 import { XMLSerializer } from '@xmldom/xmldom'
 import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
@@ -42,6 +43,26 @@ async function commit(bytes: Uint8Array, f: ReturnType<typeof fixture>) {
 }
 describe('Word hyperlink round trip', () => {
   const old = 'https://example.com/A', updated = 'https://example.com/B', other = 'https://example.com/guide'
+  it.each([
+    { url: 'mailto:?subject=OldNotice', replacement: '新网站入口' },
+    { url: old, replacement: '' },
+  ])('allows Enter after replacing the last link ($url) and reopening', async ({ url, replacement }) => {
+    const source = await documentBytes('前分享旧通知后')
+    const { bytes } = await applyOfficeContent(source, { format: 'docx', operation: 'edit', edits: [
+      { type: 'hyperlink', index: 1, from: 1, to: 6, url },
+    ] })
+    const f = fixture(inspect(bytes))
+    select(f, 1, 1, 6)
+    const { view } = f.editor, { from, to } = view.state.selection
+    view.dispatch(view.state.tr.insertText(replacement, from, to).setMeta(wordReplaceMeta, true))
+    const saved = (await commit(bytes, f)).bytes, reopened = inspect(saved)
+    expect(reopened.paragraphs[1].runs!.filter(run => run.text && run.hyperlink)).toEqual([])
+    const next = fixture(reopened)
+    next.editor.focusParagraph(1, 1 + replacement.length)
+    fireEvent.keyDown(next.editor.view.dom, { key: 'Enter', code: 'Enter', keyCode: 13 })
+    const split = inspect((await commit(saved, next)).bytes)
+    expect(split.paragraphs.slice(1, 3).map(paragraph => paragraph.text)).toEqual(['前' + replacement, '后'])
+  })
   async function linkedDocument() {
     const source = await documentBytes('See ' + old + ' Guide')
     return (await applyOfficeContent(source, { format: 'docx', operation: 'edit', edits: [

@@ -32,14 +32,32 @@ function linkRelation(pkg: OfficePackage, url: string) {
   return `rId${index}`
 }
 
+function plainTextRun(run: Element) {
+  return Array.from(run.childNodes).every(child => child.nodeType !== 1 ||
+    (child as Element).namespaceURI === NS.word && ['rPr', 't'].includes((child as Element).localName))
+}
+function paragraphLink(paragraph: Element, link: Element) {
+  return link.namespaceURI === NS.word && link.localName === 'hyperlink' && link.parentNode === paragraph &&
+    Array.from(link.childNodes).every(child => child.nodeType === 1
+      ? (child as Element).namespaceURI === NS.word && (child as Element).localName === 'r'
+      : child.nodeType === 3 && !child.textContent?.trim())
+}
+/** Keep the cleared runs and their formatting. A leftover wrapper would still
+ * block paragraph splits. A link containing an image is never empty. */
+export function unwrapClearedLink(paragraph: Element, link: Element) {
+  if (!paragraphLink(paragraph, link) || textOf(link, NS.word) || !children(link, NS.word, 'r').every(plainTextRun)) return
+  while (link.firstChild) paragraph.insertBefore(link.firstChild, link)
+  paragraph.removeChild(link)
+}
+
 /** The caller splits the run boundaries first; only these runs are moved. */
 export function applyDocxHyperlink(pkg: OfficePackage, paragraph: Element, from: number, to: number, url: string | null) {
   let offset = 0
   const selected = new Set(descendants(paragraph, NS.word, 'r').filter(run => { const start = offset, length = textOf(run, NS.word).length; offset += length; return length > 0 && offset > from && start < to }))
   for (const run of selected) {
-    if (Array.from(run.childNodes).some(child => child.nodeType === 1 && ((child as Element).namespaceURI !== NS.word || !['rPr', 't'].includes((child as Element).localName)))) throw docxEditError('链接文字与图片或其他原件对象共用结构；请选择独立文字，原件对象仍保留。')
+    if (!plainTextRun(run)) throw docxEditError('链接文字与图片或其他原件对象共用结构；请选择独立文字，原件对象仍保留。')
     const parent = run.parentNode as Element
-    if (parent !== paragraph && !(parent.namespaceURI === NS.word && parent.localName === 'hyperlink' && parent.parentNode === paragraph && Array.from(parent.childNodes).every(child => child.nodeType === 1 ? (child as Element).namespaceURI === NS.word && (child as Element).localName === 'r' : child.nodeType === 3 && !child.textContent?.trim()))) throw docxEditError('链接范围包含受保护的嵌套结构，原件已保留。')
+    if (parent !== paragraph && !paragraphLink(paragraph, parent)) throw docxEditError('链接范围包含受保护的嵌套结构，原件已保留。')
   }
   const id = url ? linkRelation(pkg, url) : null, xml = paragraph.ownerDocument
   const wrap = (run: Element) => { if (!id) return run; const link = xml.createElementNS(NS.word, 'w:hyperlink'); link.setAttributeNS(NS.officeRelationship, 'r:id', id); link.setAttributeNS(NS.word, 'w:history', '1'); link.appendChild(run); return link }
@@ -51,9 +69,14 @@ export function applyDocxHyperlink(pkg: OfficePackage, paragraph: Element, from:
     } else if (node.localName === 'hyperlink' && descendants(node, NS.word, 'r').some(run => selected.has(run))) {
       let retained: Element | null = null
       for (const run of [...children(node, NS.word, 'r')]) {
-        if (selected.has(run)) { retained = null; paragraph.insertBefore(wrap(run), node) }
+        if (selected.has(run)) {
+          if (retained) unwrapClearedLink(paragraph, retained)
+          retained = null
+          paragraph.insertBefore(wrap(run), node)
+        }
         else { if (!retained) { retained = node.cloneNode(false) as Element; paragraph.insertBefore(retained, node) } retained.appendChild(run) }
       }
+      if (retained) unwrapClearedLink(paragraph, retained)
       paragraph.removeChild(node)
     }
   }

@@ -4,7 +4,7 @@ import { children, descendants, NS, OfficePackage, replaceTextRange, textOf } fr
 import type { DocxBodyBlock, DocxParagraphStyle, DocxTextStyle, OfficeContentInspection, OfficeRequest } from '../../../shared/workbench/officeFiles'
 import { docxTextStyleKeys } from '../../../shared/workbench/docxFormatting'
 import { applyDocxParagraphFormatting, applyDocxRunStyle, readDocxNumbering, readDocxParagraphFormatting, readDocxRunStyle } from './docxDirectFormatting'
-import { applyDocxHyperlink, applyDocxPageSetup, readDocxHyperlink, readDocxSections } from './docxLinksAndPages'
+import { applyDocxHyperlink, applyDocxPageSetup, readDocxHyperlink, readDocxSections, unwrapClearedLink } from './docxLinksAndPages'
 import { editDocxTableStructure, insertDocxTable, readDocxTableLayout, resizeDocxTableRow, styleDocxTableCells } from './docxTableEditing'
 import { readDocxTableColumnSizing, resizeDocxTableColumns } from './docxTableSizing'
 import { inspectDocxImages, insertDocxImage, resizeDocxImage, inlinePosition } from './docxImages'
@@ -272,15 +272,21 @@ function replaceInlineRange(paragraph: Element, from: number, to: number, runs: 
   if (splitsCharacter(original, to)) { runs[runs.length - 1].text += original[to]; to++ }
   const template = insertionRun(paragraph, from, from < to)?.cloneNode(true) as Element | undefined
   splitRunsAt(paragraph, to); splitRunsAt(paragraph, from)
+  const touchedLinks = new Set<Element>()
   let at = 0, anchor: Element | undefined
   for (const run of descendants(paragraph, NS.word, 'r')) {
     const length = textOf(run, NS.word).length
     if (!anchor && at >= from && length > 0) anchor = run
-    if (at >= from && at + length <= to && length > 0) for (const text of descendants(run, NS.word, 't')) setText(text, '')
+    if (at >= from && at + length <= to && length > 0) {
+      for (const text of descendants(run, NS.word, 't')) setText(text, '')
+      const link = run.parentNode as Element
+      if (link.localName === 'hyperlink') touchedLinks.add(link)
+    }
     at += length
   }
   const parent = anchor?.parentNode ?? paragraph
   for (const run of styledRuns(paragraph, runs, template)) parent.insertBefore(run, anchor ?? null)
+  for (const link of touchedLinks) unwrapClearedLink(paragraph, link)
 }
 function copyParagraphShell(paragraph: Element, retainIdentity = false): Element {
   const copy = paragraph.cloneNode(false) as Element, properties = children(paragraph, NS.word, 'pPr')[0]
