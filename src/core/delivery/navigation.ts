@@ -457,7 +457,7 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
         return mounted.get(frame)
       }
       ${shared ? `const programs = (${programReader.toString()})(pages,${JSON.stringify(entries)},load,() => active,
-        (id, arrived) => go(id, undefined, false, false, arrived ? 'arrived' : undefined))` : ''}
+        (id, arrived) => go(id, undefined, false, false, arrived ? 'arrived' : undefined)${gated ? ',canVisit' : ''})` : ''}
       ${outlets && shared ? `const pageExits = new Map(${JSON.stringify(pages.filter(p => p.view && p.outlets?.length).map(p => [p.id,p.outlets]))})` : ''}
       // A visit owns the result, not the frame. Superseding a visit releases
       // its callers immediately, but never restarts a partially loaded program.

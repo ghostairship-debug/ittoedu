@@ -115,6 +115,9 @@ for (const activity of document.querySelectorAll('section.slide .c-activity')) {
   const items = activity.querySelector('.c-items')
   const buttons = Array.from(items.children)
   const progress = activity.querySelector('.c-order-progress')
+  function changed() {
+    slide.dispatchEvent(new CustomEvent('course-answer',{bubbles:true}))
+  }
   function clearReview() {
     const wasWrong = review.dataset.result === 'wrong'
     review.hidden = true
@@ -126,6 +129,7 @@ for (const activity of document.querySelectorAll('section.slide .c-activity')) {
     review.hidden = false
     review.querySelector('strong').textContent = title
     review.querySelector('span').textContent = detail
+    changed()
     review.scrollIntoView({block:'nearest'})
     cue(review, [{opacity:0, transform:'translateY(-.55em)'}, {opacity:1, transform:'none'}])
   }
@@ -145,6 +149,7 @@ for (const activity of document.querySelectorAll('section.slide .c-activity')) {
     reset.addEventListener('click', () => {
       courseAnswers.delete(activity)
       clearReview()
+      changed()
       reset.disabled = true
       for (const button of buttons) button.setAttribute('aria-pressed', 'false')
     })
@@ -199,6 +204,7 @@ for (const activity of document.querySelectorAll('section.slide .c-activity')) {
     }
     undo.disabled = reset.disabled = !picked.length
     check.disabled = picked.length !== buttons.length
+    changed()
   }
   function restart() {
     picked.length = 0

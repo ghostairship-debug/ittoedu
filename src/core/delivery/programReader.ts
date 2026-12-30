@@ -19,6 +19,7 @@ export function programReader(pages: HTMLElement[], entries: Step[],
   load: (frame: HTMLIFrameElement) => Promise<boolean>,
   active: () => HTMLElement | undefined,
   follow: (id: string, arrived: boolean) => boolean | Promise<boolean>,
+  allowed?: (id: string) => boolean,
 ) {
   const byId = new Map(entries.map(item => [item.id, item]))
   const groups = new Map<string, Session>()
@@ -69,8 +70,24 @@ export function programReader(pages: HTMLElement[], entries: Step[],
       if (before === step.index && (step.index || group.entered)) return step.id
       const relative = turn && before !== undefined && before + turn === step.index ? turn : undefined
       const ok = await pageApi.show(step.index, step.key, relative)
-      if (ok) group.entered = true
-      return ok && step.id
+      if (ok) {
+        group.entered = true
+        return step.id
+      }
+      // A relative button can follow the actual story trail or jump to a
+      // verdict. Adopt that observed destination without replaying the click.
+      if (relative && before !== undefined && current()) {
+        const after = pageApi.current()
+        if (after !== undefined && after !== before) {
+          const reached = group.steps.get(after)
+          if (reached && (!allowed || allowed(reached))) {
+            group.entered = true
+            return reached
+          }
+          await pageApi.show(before)
+        }
+      }
+      return false
     })()
     try { return await request }
     finally { if (group.pending === request) group.pending = undefined }
