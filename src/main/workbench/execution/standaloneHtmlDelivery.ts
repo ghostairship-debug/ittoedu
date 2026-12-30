@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
+import { imageDirectoryEntries } from '../../../core/htmlImport/resourceMedia'
 import { cssUrlReferences } from '../../../shared/composition/projectReferences'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { normalizeWorkspacePath, sameWorkspacePath } from '../../../shared/workspaceIdentity'
@@ -35,15 +36,15 @@ type PageImages = { materials?: AttachmentService; assigned?: boolean; original?
 async function standaloneHtmlSource(root: string, file: string, html: string,
   attachments: Awaited<ReturnType<typeof attachedPageImages>> = [], images?: PageImages) {
   let original: Map<string, Uint8Array> | undefined
-  // captureHtmlClosure uses extractHtmlResources for discovery and rewriting.
-  const closure = await captureHtmlClosure({ html, portableData: true, readRelative: async reference => {
+  const selectedImages = new Map(attachments.map(image => [image.path, image]))
+  const readRelative = async (reference: string) => {
     if (!isHtmlDirectoryImage(reference)) return
     const target = path.resolve(path.dirname(file), reference)
     if (!isInsideRoot(root, file) || !isInsideRoot(root, target) || path.isAbsolute(reference))
       throw new Error('图片路径越出授权工作空间')
     // An assigned name identifies the picture supplied to the author.
     // For ordinary writes keep existing workspace references authoritative.
-    const selected = attachments.find(image => image.path === reference)
+    const selected = selectedImages.get(reference)
     if (images?.assigned && selected) return selected.read()
     const relative = path.relative(root, target).split(path.sep).join('/')
     const filename = await resourcePath(root, relative, { rejectSymlinks: true })
@@ -57,7 +58,20 @@ async function standaloneHtmlSource(root: string, file: string, html: string,
       }
       throw error
     }
-  } })
+  }
+  const closure = await captureHtmlClosure({ html, portableData: true, readRelative,
+    readRelativeDirectory: async directory => {
+      // A script can select a picture by name. Supply only the page's own
+      // candidates, never every file in a same-named workspace directory.
+      if (images?.original) original ??= sourceResourceFiles(images.original)
+      const paths = [...(original?.keys() ?? []), ...selectedImages.keys()]
+      const files = new Map<string, Uint8Array>()
+      for (const { path } of imageDirectoryEntries(paths, directory, directory + '/')) {
+        const bytes = await readRelative(path)
+        if (bytes) files.set(path, bytes)
+      }
+      return files
+    } })
   const unreadable = closure.diagnostics.filter(item => item.code === 'resource-read')
   if (unreadable.length) throw new Error('未写入单文件 HTML。' + unreadable.map(item => item.message).join('、'))
   if (!closure.siblingFiles.size) return html
@@ -79,7 +93,7 @@ export async function prepareHtmlDelivery(record: ExecutionRunRecord, inlinedHtm
   let inlined = false
   const inlineHtmlImages = inline && root && !unresolvedRefs?.length ? async (filename: string, html: string) => {
     const packed = await standaloneHtmlSource(root, filename, html,
-      create ? await attachedPageImages(record.input, images?.materials, images?.original) : [], images)
+      await attachedPageImages(record.input, images?.materials, images?.original), images)
     inlined ||= packed !== html
     return packed
   } : undefined

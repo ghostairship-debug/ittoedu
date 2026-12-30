@@ -103,13 +103,18 @@ export function sameVersionContext(file: string, version: string, text: string, 
 // A worker receives only the brief, actual selected originals and its return format.
 // Its output never enters the parent conversation as a second copy of the file.
 export async function productionInput(run: PresetRun, files: AgentFileService, job: Production,
-  tools: readonly ModelToolDefinition[] = [], last?: LastSourceEdit, canSample = false, materials?: AttachmentService,
-  pageResources?: DocumentResources) {
+  tools: readonly ModelToolDefinition[] = [], { last, canSample = false, materials, pageResources }: {
+    last?: LastSourceEdit
+    canSample?: boolean
+    materials?: AttachmentService
+    pageResources?: DocumentResources
+  } = {}) {
   const { record, record: { input } } = run
   const editing = job.action !== 'create'
   const versions = new Map<string, SourcePreview>()
   const openSource = editing && job.project && openPageSource(record)
-  const sources = job.sources ?? [...pinnedSourceFiles(input, record.documentPaths), ...openSource ? [openSource] : []]
+  const selected = job.sources ?? pinnedSourceFiles(input, record.documentPaths)
+  const sources = openSource ? [...selected, openSource] : selected
   const root = input.workspaceRoot!
   const target = path.resolve(root, job.to)
   const framed = editing && input.inputContext?.attachments.some(a => {

@@ -57,17 +57,21 @@ it('keeps the saved lesson in the short handoff through actual student input', a
 
 it('allows a trial before repair and keeps the old observation distinct in the saved handoff', async () => {
   const { actions, preview } = classroom()
+  const reference = { name: 'run', input: { page: 'reference.html', size: [390, 844], detail: 'state' } }
   const first = { name: 'run', input: { page: 'lesson.html', detail: 'state', input: [{ target: '预测' }] } }
   const job = { name: 'produce', input: { action: 'repair', to: 'lesson.html', lesson: true } }
   const patch = JSON.stringify([{ old: 'AUTHOR_ONLY', text: '改好' }])
   const next = { name: 'run', input: { detail: 'state', input: [{ target: '揭晓' }] } }
   const reload = { name: 'run', input: { page: 'lesson.html', reload: true, detail: 'state' } }
   const load = { name: 'tools.load', input: { names: ['run'] } }
-  const { send, requests, workspaceRoot } = await creationWorkspace(i => [load, first, next, reload, job, patch][i - 1] ?? '已改。',
+  const { send, requests, workspaceRoot } = await creationWorkspace(i => [load, reference, first, next, reload, job, patch][i - 1] ?? '已改。',
     undefined, true, preview, true)
+  await writeFile(join(workspaceRoot, 'reference.html'), '<p>参考稿</p>')
   await writeFile(join(workspaceRoot, 'lesson.html'), source)
-  const run = await send('先在 lesson.html 点预测，再修正说明。')
+  const run = await send('先看参考稿，再在 lesson.html 点预测、揭晓并刷新检查读档，最后修正说明。')
   expect(JSON.stringify(requests[1]?.tools?.find(t => t.name === 'run'))).toContain('page')
+  const viewed = run.tools.find(t => t.call.name === 'view.observe' && !t.origin)
+  expect(viewed?.call.input).toMatchObject({ path: 'reference.html', viewport: { width: 390, height: 844 } })
   const checks = run.tools.filter(t => t.call.name === 'view.check')
   expect(checks[0]?.call.input).toMatchObject({ viewport: { width: 1280, height: 800 } })
   expect(checks[1]?.call.input).not.toHaveProperty('viewport')
@@ -75,6 +79,8 @@ it('allows a trial before repair and keeps the old observation distinct in the s
   expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
   const handoff = requests.at(-1)!.messages.map(m => m.content).join('\n')
   expect(handoff).toMatch(/历史观察.*"visible":"叶片朝光弯曲"/)
+  expect(handoff).toMatch(/历史观察.*"reload":\{"visible":"重读到已交的观察单"/)
+  expect(handoff).toContain(encodeURIComponent(checks[2]!.callId))
   expect(handoff).not.toContain('AUTHOR_ONLY')
   expect(await readFile(join(workspaceRoot, 'lesson.html'), 'utf8')).toBe(source.replace('AUTHOR_ONLY', '改好'))
 })

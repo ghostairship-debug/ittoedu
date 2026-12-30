@@ -6,6 +6,7 @@ import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { PreviewObservationIssue } from '../../../shared/workbench/toolPorts'
 import type { ToolResult } from '../../../shared/workbench/tools'
 import type { HtmlActionIdentity } from '../observation/HtmlActionService'
+import { toolResultSourceId } from './ExecutionContextProjection'
 import type { PageReview } from './htmlCreation'
 import type { HtmlDeliveryReport } from './standaloneHtmlDelivery'
 import { draftMetadata, failedImages, framesOf, missingPageResources, pageIdentity, readPageFrame as read, verifyEffectiveDraftIdentity,
@@ -144,30 +145,59 @@ export function usablePreview(result: ToolResult | undefined, draft: EffectivePa
     && frameStatus(draft, frame) === 'verified'
 }
 
-// The short handoff otherwise drops the real observation from before the edit.
-// Preserve it as historical evidence, never replay the student's inputs.
-export function previousPageTrial(record: ExecutionRunRecord, requestId: string, target: string) {
+function sameTrial(a: HtmlActionIdentity | undefined, b: HtmlActionIdentity | undefined) {
+  return a && b && a.documentId === b.documentId && a.epoch === b.epoch
+    && a.bindingVersion === b.bindingVersion && a.revision === b.revision && a.loadId === b.loadId
+}
+
+function trialText(structure?: string[]) {
+  const text = structure?.join(' · ') ?? ''
+  return text.length > 1000 ? text.slice(0, 1000) + '…' : text
+}
+
+function trialHistory(record: ExecutionRunRecord, target: string, requestId?: string) {
   const root = record.input.workspaceRoot
   if (!root) return
   const file = path.resolve(root, target)
-  let identity: HtmlActionIdentity | undefined, before: ExecutionToolRecord | undefined
+  let identity: HtmlActionIdentity | undefined, before: ExecutionToolRecord | undefined, reload: ExecutionToolRecord | undefined
+  let isolated = false
   for (const tool of record.tools) {
     if (tool.requestId === requestId) break
     if (tool.call.name !== 'view.check' && tool.call.name !== 'view.observe') continue
     const frame = read(tool.result), id = frame?.identity
-    const page = (tool.call.input as { path?: string })?.path ?? frame?.path
+    const input = tool.call.input as { path?: string; reload?: boolean }
+    const page = frame?.path ?? input?.path
+    if (!id) continue
     if (typeof page === 'string') identity = path.relative(file, path.resolve(root, page)) ? undefined : id
-    if (!id || !identity || id.documentId !== identity.documentId || id.epoch !== identity.epoch
-      || id.revision !== identity.revision || id.loadId !== identity.loadId) continue
-    if (!tool.origin && frame?.check?.steps.length) before = tool
+    else if (!sameTrial(id, identity)) identity = undefined
+    isolated = !!identity && frame?.source === 'isolated-html-preview'
+    if (tool.origin || !identity) continue
+    if (frame?.check?.steps.length) {
+      before = tool
+      reload = undefined
+    } else if (input?.reload && sameTrial(id, read(before?.result)?.identity)) reload = tool
   }
+  return { isolated, before, reload }
+}
+
+export function inIsolatedTrial(record: ExecutionRunRecord, target: string) {
+  return trialHistory(record, target)?.isolated
+}
+
+// The short handoff otherwise drops the real observation from before the edit.
+// Preserve it as historical evidence, never replay the student's inputs.
+export function previousPageTrial(record: ExecutionRunRecord, requestId: string, target: string) {
+  const { before, reload } = trialHistory(record, target, requestId) ?? {}
   const frame = read(before?.result), check = frame?.check
   if (!before || !frame || !check?.steps.length) return
-  const text = frame.structure?.join(' · ') ?? ''
+  const refreshed = read(reload?.result)
   return { callId: before.callId, evidence: {
     status: check.status, fault: check.fault, appliedSteps: check.appliedSteps, observationStep: check.observationStep, viewport: frame.viewport,
-    steps: check.steps.map(s => ({ index: s.index, target: s.target?.label, action: s.action ?? s.tool })),
-    visible: text.length > 1000 ? text.slice(0, 1000) + '…' : text,
+    steps: check.steps.map(s => ({ index: s.index, target: s.target?.label, within: s.target?.within, action: s.action ?? s.tool })),
+    visible: trialText(frame.structure),
+    // Refresh has its own receipt and does not itself verify persistent progress.
+    ...(reload && refreshed && { reload: { visible: trialText(refreshed.structure), viewport: refreshed.viewport,
+      sourceId: toolResultSourceId(record.runId, reload.callId) } }),
   } }
 }
 

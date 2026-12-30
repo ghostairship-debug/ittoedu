@@ -33,14 +33,24 @@ it('embeds the selected image under its supplied name even when a different disk
   expect(JSON.stringify(f.requests[2]?.messages)).not.toContain(url)
 })
 
-it('also resolves an original by name for an explicit single-file write without delegated creation', async () => {
-  const f = await creationWorkspace(turn => turn === 1 ? { name: 'file.write', input: {
-    mode: 'create', path: 'index.html', inlineImages: true, content: '<!doctype html><img src="assets/实验示意.png">',
-  } } : '已保存。', undefined, false, undefined, true)
+it.each(['file.write', 'file.patch'])('resolves an original by name in a direct single-file %s', async method => {
+  const photo = '<img src="assets/实验示意.png">'
+  const f = await creationWorkspace(turn => {
+    if (turn === 1) return { name: 'file.write', input: {
+      mode: 'create', path: 'index.html', inlineImages: true,
+      content: '<!doctype html><h1>实验</h1>' + (method === 'file.write' ? photo : '<p>待补图</p>'),
+    } }
+    if (turn === 2 && method === 'file.patch') return { name: 'file.patch', input: {
+      path: 'index.html', oldText: '<p>待补图</p>', newText: photo,
+    } }
+    return '已保存。'
+  }, undefined, false, undefined, true)
   const { image, url } = await referenceImage(f)
-  const run = await f.send('用这张图制作单文件页面。', [], [], [image])
+  const run = await f.send('把实验示意图放在标题下，交一份单文件网页。', [], [], [image])
   expect(run.status, JSON.stringify(run.tools.map(t => [t.call.name, t.result?.kind === 'error' && t.result.code]))).toBe('completed')
-  expect(await readFile(join(f.workspaceRoot, 'index.html'), 'utf8')).toContain(url)
+  const page = await readFile(join(f.workspaceRoot, 'index.html'), 'utf8')
+  expect(page).toContain(url)
+  expect(page).toContain('<h1>实验</h1>')
 })
 
 it('keeps referenced originals editable beside the project and includes them in the offline page', async () => {
@@ -82,14 +92,16 @@ it('keeps referenced originals editable beside the project and includes them in 
   expect(page).toContain('先预测再观察')
 })
 
-it.each(['project', 'single', 'css', 'same-name'])('keeps both the open page photo and a new attachment in a new folder (%s)', async mode => {
+it.each(['project', 'single', 'css', 'same-name', 'dynamic'])('keeps both the open page photo and a new attachment in a new folder (%s)', async mode => {
   const project = mode === 'project' || mode === 'css'
   const oldName = mode === 'same-name' ? '实验示意.png' : '原图.png'
   const newName = mode === 'same-name' ? '实验示意-2.png' : '实验示意.png'
   const oldImage = `<img src="assets/${oldName}">`
   const style = mode === 'css' ? '<<<file new/lesson.css>>>\nbody{background:url("assets/原图.png")}\n' : ''
-  const markup = '<!doctype html>' + (style ? '<link rel="stylesheet" href="lesson.css">' : oldImage)
-    + `<img src="assets/${newName}">`
+  const markup = mode === 'dynamic'
+    ? '<!doctype html><script>function photo(name){const img=new Image();img.src="assets/"+name;return img.src}</script>'
+    : '<!doctype html>' + (style ? '<link rel="stylesheet" href="lesson.css">' : oldImage)
+      + `<img src="assets/${newName}">`
   const f = await creationWorkspace(turn => turn === 1
     ? { name: 'produce', input: { action: 'create', project, to: 'new/index.html', sources: ['old/index.html'] } }
     : turn === 2 ? style + (project ? '<<<file new/index.html>>>\n' : '') + markup : '已完成。', undefined, true, undefined, true)
@@ -114,6 +126,12 @@ it.each(['project', 'single', 'css', 'same-name'])('keeps both the open page pho
     expect(await sharp(join(target, 'assets', '原图.png')).metadata()).toMatchObject({ width: 12, height: 10 })
     expect(await sharp(join(target, 'assets', '实验示意.png')).metadata()).toMatchObject({ width: 16, height: 12 })
   } else {
+    if (mode === 'dynamic') {
+      const script = page.match(/<script>([\s\S]*?)<\/script>/)![1]
+      const photo = new Function('Image', script + ';return photo')(class {})
+      expect(photo(newName)).toBe(url)
+      expect(photo(oldName)).toBe('data:image/png;base64,' + original.toString('base64'))
+    }
     expect(page).toContain('data:image/png;base64,' + original.toString('base64'))
     expect(page).toContain(url)
     expect(await readdir(target)).toEqual(['index.html'])

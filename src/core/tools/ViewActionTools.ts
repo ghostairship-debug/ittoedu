@@ -169,8 +169,10 @@ function shortCaption(e: ObservedElement, wanted: string) {
 
 function actionMatches(elements: readonly ObservedElement[], target: z.infer<typeof namedTarget>, action: Step['action']) {
   const wanted = normalized(target.label)
-  const scoped = elements.filter(e => inActionScope(e, target, action))
-  const controls = scoped.filter(e => interactive(e) && (action !== 'input' || e.editable))
+  // Plain text can receive delegated clicks, but it cannot accept a value.
+  // A visible field caption must not prevent revealing the named field.
+  const scoped = elements.filter(e => (action !== 'input' || e.editable) && inActionScope(e, target, action))
+  const controls = scoped.filter(interactive)
   const exact = controls.filter(e => normalized(e.label) === wanted)
   if (exact.length) return exact
   // A page can delegate clicks on plain elements. An abbreviated caption
@@ -403,6 +405,9 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
           return finish()
         }
         current = revealed
+        // This is a new pre-action view. If targeting or dispatch fails,
+        // it is neither the initial frame nor the previous step's result.
+        delete check.observationStep
         observed = next
         matching = actionMatches(visibleElements(observed), wanted, step.action)
       }
@@ -475,9 +480,10 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
     // visible changes without claiming that its new caption is a wrong value.
     if ((checked?.reason === 'already-matched' || checked?.reason === 'label-not-observed') && observed)
       facts.changes = capturedChanges(observed, outcome, step.expect)
-    // The previous step ended before scrolling. Compare the actual pre-click
-    // view, or the newly exposed controls can hide the response to this step.
-    else if (observed && observed !== beforeReveal)
+    // A first-step handle has no initial frame in the receipt. A reveal
+    // likewise changes the viewport after the previous step's capture.
+    // Preserve the actual comparison while its baseline is still available.
+    else if (observed && ('handle' in wanted || observed !== beforeReveal))
       facts.changes = capturedChanges(observed, outcome) ?? { appeared: [], disappeared: [] }
     if (checked?.status === 'mismatch' || receipt.goal === 'mismatch') {
       check.status = 'failed'

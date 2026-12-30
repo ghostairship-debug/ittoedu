@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
 import { agentFileReceipt, projectObservationResult } from '../../src/core/tools/modelToolResult'
+import { executeViewCheck } from '../../src/core/tools/ViewActionTools'
 import { contextReadSchema, readContextMessage } from '../../src/main/workbench/execution/ContextReadTool'
 
 const read = { tool: 'file.read', input: { source: 'history', sourceId: 'run:current:tool:preview' } }
@@ -128,6 +129,63 @@ it('keeps scroll names separate from visible readings and includes the current c
   }
 })
 
+it('fills the offscreen answer field even when a visible heading has the same name', async () => {
+  const { identity } = frame(1).data
+  const heading = { handle: 'title', role: 'heading', label: '我的答案', tag: 'h3', editable: false, interactive: false }
+  const field = { ...heading, handle: 'answer', role: 'textbox', tag: 'input', editable: true, interactive: true, value: '' }
+  const view = { source: 'isolated-html-preview', identity, generation: 1, elements: [heading] }
+  const inputs: string[] = []
+  const checked = await executeViewCheck({ detail: 'state', steps: [
+    { action: 'input', target: { label: '我的答案' }, value: '乙' },
+  ] }, async () => ({ kind: 'read', data: view }), async (_, __, input) => {
+    inputs.push(input.handle)
+    return { kind: 'read', data: { ...view, generation: 3, elements: [{ ...field, value: input.value }],
+      actionReceipt: { ...actionReceipt, goal: 'achieved' } } }
+  }, () => null, undefined, undefined, undefined,
+  async () => ({ kind: 'read', data: { ...view, generation: 2, elements: [field] } }))
+  expect(inputs).toEqual(['answer'])
+  expect(checked).toMatchObject({ data: { check: { status: 'passed', steps: [
+    { changes: { appeared: ['乙'], disappeared: [] } },
+  ] } } })
+})
+
+it('keeps a blocked attempt on the revealed screen separate from the prior step and its issues', async () => {
+  const { identity } = frame(1).data
+  const button = (label: string) => ({ label, handle: label, role: 'button', tag: 'button', editable: false })
+  const view = { source: 'isolated-html-preview', identity, elements: [button('开始')] }
+  const upper = [{ kind: 'clipped-text', target: '上屏说明' }]
+  const lower = [{ kind: 'control-center-covered', target: '提交', blockedBy: '页脚' }]
+  const blocked = { dispatch: 'dispatched', application: 'not_applied', trustedInputDispatched: false,
+    observation: 'not_requested', goal: 'unverified', reason: 'covered-element' }
+  const result = await executeViewCheck({ detail: 'state', steps: [
+    { action: 'click', target: { label: '开始' } }, { action: 'click', target: { label: '提交' } },
+  ] }, async () => ({ kind: 'read', data: { ...view, generation: 1 } }), async index => index === 0
+    ? { kind: 'read', data: { ...view, generation: 2, actionReceipt, observationIssues: upper } }
+    : { kind: 'error', code: 'blocked', message: '提交被遮挡', data: { actionReceipt: blocked } },
+  () => null, undefined, undefined, undefined,
+  async () => ({ kind: 'read', data: { ...view, generation: 3, elements: [button('提交')], observationIssues: lower } }))
+  const sent = projectObservationResult('view.check', result, { read })
+  expect(sent).toMatchObject({ data: { generation: 3, observationIssues: lower, actionReceipt: blocked,
+    check: { appliedSteps: [0], steps: [{ index: 0, observationIssues: upper }, { index: 1, code: 'blocked' }] } } })
+  expect(result).not.toHaveProperty('data.check.observationStep')
+})
+
+it('keeps feedback for a first-step handle on a crowded page without treating the click as a pass', async () => {
+  const previous = frame(1), after = frame(2)
+  const feedback = '再查一查原文第二段'
+  after.data.elements.push({ ...after.data.elements[0]!, handle: 'feedback', tag: 'output', role: 'status', text: feedback, label: feedback })
+  const result = await executeViewCheck({ detail: 'state', steps: [
+    { action: 'click', target: { handle: 'item-32' } },
+  ] }, async () => { throw new Error('must reuse the live handle') }, async () => ({
+    kind: 'read', data: { ...after.data, detail: 'state', actionReceipt,
+      observationIssues: Array.from({ length: 8 }, (_, i) => ({ kind: 'clipped-control', target: '详细控件名'.repeat(20) + i })) },
+  }), () => null, () => previous.data.elements)
+  const sent = projectObservationResult('view.check', result, { previous, read })
+  expect(bytes(sent)).toBeLessThanOrEqual(3072)
+  expect(sent).toMatchObject({ data: { check: { status: 'unverified', appliedSteps: [0], matchedSteps: [],
+    steps: [{ changes: { appeared: [feedback], disappeared: [] } }] } } })
+})
+
 it('marks a complete change of handles without filling the result with obsolete examples', () => {
   const previous = frame(1), current = frame(2)
   for (const control of current.data.elements) control.handle += '-new'
@@ -240,7 +298,6 @@ it('keeps copy provenance and does not collapse partial, multi-item or additiona
 })
 
 it('keeps the failed step and last observed step when a second click returns an oversized error', async () => {
-  const { executeViewCheck } = await import('../../src/core/tools/ViewActionTools')
   const first = frame(2)
   first.data.elements[0]!.label = '继续'
   const blocked = { operationId: 'second-click', dispatch: 'dispatched', application: 'not_applied',

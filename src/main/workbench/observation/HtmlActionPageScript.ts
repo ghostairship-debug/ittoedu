@@ -130,6 +130,15 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
   HtmlPageState | Pick<HtmlPageState, 'structure'> | HtmlPageActionResult | HtmlScrollCandidate[] {
   const parentOf = (element: Element): Element | null => element.assignedSlot ?? element.parentElement
     ?? (element.parentNode instanceof ShadowRoot ? element.parentNode.host : null)
+  function focusedElement() {
+    let focused = document.activeElement
+    while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement
+    return focused
+  }
+  // showModal() moves the dialog to the top layer and makes the rest of the
+  // document inert. An ordinary open dialog does neither.
+  const modal = focusedElement()?.closest('dialog:modal') ?? document.querySelector('dialog:modal')
+  const layoutParent = (element: Element) => element === modal ? null : parentOf(element)
   const within = (element: Element | null, ancestor: Element) => {
     for (let node = element; node; node = parentOf(node)) if (node === ancestor) return true
     return false
@@ -347,7 +356,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
       left = Math.max(left, input.clip.x); top = Math.max(top, input.clip.y)
       right = Math.min(right, input.clip.x + input.clip.width); bottom = Math.min(bottom, input.clip.y + input.clip.height)
     }
-    for (let parent: Element | null = element; parent; parent = parentOf(parent)) {
+    for (let parent: Element | null = element; parent; parent = layoutParent(parent)) {
       const style = getComputedStyle(parent)
       if (style.visibility === 'hidden' || style.display === 'none') return null
       // A contents ancestor has no box, so its zero rect cannot clip children.
@@ -376,9 +385,11 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     if (groupNames.has(group)) return groupNames.get(group)
     let name = explicitName(group)
     if (!name) {
+      // A unique heading identifies its group before and after scrolling.
+      // This supplies "within" only, never a visible reading of the heading.
       const headings = Array.from(group.querySelectorAll('h1,h2,h3,h4,h5,h6,legend,th,[role="heading"]'))
         .filter(h => h.parentElement?.closest(groupSelector) === group && !h.closest('[hidden],[aria-hidden="true" i]')
-          && observationRect(h.getBoundingClientRect(), h))
+          && scrollDestination(h))
       if (headings.length === 1) name = referencedName(headings[0]!)
     }
     const result = name && name.length <= 300 ? normalizedText(name) : undefined
@@ -425,8 +436,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
       element.focus({ preventScroll: true })
       if (!element.isConnected || resolve(input.path) !== element) return { applied: false, reason: 'stale-element' }
     }
-    let focused = document.activeElement
-    while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement
+    const focused = focusedElement()
     if (focusKey && focused !== element) return { applied: false, reason: 'input-focus-changed' }
     if (input.type === 'input' && input.requireFocus && focused !== element && !element.contains(focused))
       return { applied: false, reason: 'input-focus-changed' }
@@ -463,8 +473,9 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
   const courseScenes = Array.isArray(courseState?.scenes) ? courseState.scenes : []
   const courseIndex = courseScenes.findIndex(scene => scene.id === courseState?.locationId)
   const elements: HtmlPageElement[] = []
-  const roots: ParentNode[] = document.body ? [document.body] : []
-  const candidates: Element[] = []
+  const scope = modal ?? document.body
+  const roots: ParentNode[] = scope ? [scope] : []
+  const candidates: Element[] = modal ? [modal] : []
   for (let index = 0; index < roots.length; index += 1) for (const element of roots[index]!.querySelectorAll('*')) {
     candidates.push(element)
     if (element.shadowRoot) roots.push(element.shadowRoot)
@@ -490,14 +501,17 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
   }
   // Scrolling may expose a control in an ordinary scroll port. Never open
   // folded content, scroll a hidden overflow box, or alter the artwork.
-  const reachable = (element: Element, reveal = false) => {
+  const reachable = (element: Element, reveal = false) =>
+    !element.matches('input[type="password"],input[type="file"],[readonly],[aria-readonly="true" i]')
+    && interactiveControl(element, controlRole(element)) && scrollDestination(element, reveal)
+  function scrollDestination(element: Element, reveal = false) {
+    if (modal && !within(element, modal)) return false
     const box = element.getBoundingClientRect()
-    if (!box.width || !box.height || element.matches('input[type="password"],input[type="file"],[readonly],[aria-readonly="true" i]')
-      || !interactiveControl(element, controlRole(element))) return false
+    if (!box.width || !box.height) return false
     let { left, top, right, bottom } = box
     let clipped = false
     const ports: { node: Element; x: boolean; y: boolean }[] = []
-    for (let node: Element | null = element; node; node = parentOf(node)) {
+    for (let node: Element | null = element; node; node = layoutParent(node)) {
       const style = getComputedStyle(node)
       if (node.matches('[hidden],[inert],[aria-hidden="true" i]') || hiddenDetailsContent(node)
         || style.opacity === '0' || style.display === 'none' || style.contentVisibility === 'hidden'
@@ -571,7 +585,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     }
     const visibility = getComputedStyle(element).visibility
     if (visibility === 'hidden' || visibility === 'collapse') return null
-    for (let parent: Element | null = element; parent; parent = parentOf(parent)) {
+    for (let parent: Element | null = element; parent; parent = layoutParent(parent)) {
       const style = getComputedStyle(parent)
       if (style.display === 'none' || style.opacity === '0' || style.contentVisibility === 'hidden' || hiddenDetailsContent(parent)) return null
       if (style.display === 'contents') continue
@@ -583,7 +597,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
   }
   // Only a scroll port at the clipped edge can reveal that part of the control.
   const scrollableClip = (element: Element, box: DOMRect, rect: NonNullable<ReturnType<typeof observationRect>>) => {
-    for (let parent = parentOf(element); parent; parent = parentOf(parent)) {
+    for (let parent = layoutParent(element); parent; parent = layoutParent(parent)) {
       const viewport = parent === document.scrollingElement
       const style = getComputedStyle(viewport && bodyOverflowAtViewport && document.body ? document.body : parent)
       const scrolls = (overflow: string) => /^(auto|scroll)$/.test(overflow) || viewport && overflow === 'visible'
@@ -597,6 +611,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     return false
   }
   const clippedTextNodes = new Set<Text>()
+  const statusSelector = '[role="status"],[role="alert"],[role="log"],output'
   // Scrolled line boxes can extend a fraction of a CSS pixel past the clip
   // while both edges snap to the very same boundary in the captured bitmap.
   const paintEdge = (coordinate: number) => Math.round(coordinate * window.devicePixelRatio)
@@ -617,7 +632,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     // A wrapping text node can straddle the viewport or a scroll container.
     // Only that partial node needs glyph ranges, so its hidden tail stays hidden.
     // A sliver of the last line in a scrollable status must not certify the whole feedback.
-    const status = !!parent.closest('[role="status"]')
+    const status = !!parent.closest(statusSelector)
     let result = '', previous = -1
     for (let index = 0; index < text.length; index += 1) {
       range.setStart(node, index); range.setEnd(node, index + 1)
@@ -676,7 +691,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
       if (!text) continue
       let owner: Element = textParent(node)!, block: Element | undefined
       for (let parent: Element | null = owner; parent; parent = parent.parentElement) {
-        if (parent === document.body) { block ??= parent; break }
+        if (parent === scope) { block ??= parent; break }
         if (ownsDescendantText(parent)) { owner = parent; block = undefined; break }
         if (!block && (blockBoundary(parent) || !parent.parentElement)) block = parent
       }
@@ -699,7 +714,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     // Keep the status as a whole for its name and for whole-message checks.
     // Its separate paragraphs and explicitly identified, space-separated
     // sibling fields are also complete readings. Inline emphasis is not.
-    const status = owner.matches('[role="status"],[role="alert"],[role="log"],output')
+    const status = owner.matches(statusSelector)
     const lines: { text: string; fields?: string[]; last?: Element }[] = []
     let previousText: Text | undefined, previousName: Text | undefined, name = ''
     for (const { node, text } of segment.parts) {
@@ -917,7 +932,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     return { point, hits, ...(selectedOutsideHits && { selectedOutsideHits }), ...(limitations.size && { limitations: [...limitations] }) }
   }
   return { url: location.href, title: document.title.slice(0, 240), readyState: document.readyState,
-    ...(scrollTargets.length && !visibleModals.length && { scrollTargets }),
+    ...(scrollTargets.length && visibleModals.every(item => item === modal) && { scrollTargets }),
     ...(input.inspect && { inspection: inspect(input.inspect) }),
     pageIndex: courseScenes.length ? Math.max(0, courseIndex) : visibleIndex < 0 ? 0 : visibleIndex,
     pageCount: courseScenes.length || pages.length || 1,

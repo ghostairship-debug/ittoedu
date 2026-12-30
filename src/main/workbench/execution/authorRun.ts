@@ -2,10 +2,12 @@ import { z } from 'zod'
 import { localRunSchema } from '../../../core/tools/ordinaryJobs'
 import { ordinaryCheckInput } from '../../../core/tools/ordinaryInput'
 import { lessonReloadInput, viewCheckInputSchema } from '../../../core/tools/ViewActionTools'
+import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
 import type { ModelJsonObject, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import type { ModelToolCall } from '../../../shared/workbench/tools'
 import { holdKeyAction, htmlObservationOptions, MAX_VIEW_CHECK_STEPS, viewActionFramesSchema, viewObserveInputSchema } from '../../../shared/workbench/viewObservation'
 import { explorationInput, explorationTool } from './authorExploration'
+import { inIsolatedTrial } from './pageDelivery'
 import { trialViewport } from './pageSubmission'
 
 const text = z.string(), strings = z.array(text), point = z.array(z.number()).length(2)
@@ -80,7 +82,7 @@ function step({ target, role, within, text, drag, touch, secondTouch, keys, ms, 
 
 /** One concrete operation. A separately requested question consumes its
  * settled receipt in the same run, without a second copy of the operation. */
-export function resolveAuthorRun(input: unknown, tools: readonly ModelToolDefinition[], boundPage?: string, firstView = false): { call: ModelToolCall; question?: ModelToolCall } {
+export function resolveAuthorRun(input: unknown, tools: readonly ModelToolDefinition[], boundPage?: string, record?: ExecutionRunRecord): { call: ModelToolCall; question?: ModelToolCall } {
   const { observe, schema } = surface(tools, boundPage)
   const { page = boundPage, size, detail, query, reload, input: actions, frames, argv, sources, question, wholeTask } = schema.parse(input)
   if (reload) {
@@ -102,9 +104,10 @@ export function resolveAuthorRun(input: unknown, tools: readonly ModelToolDefini
   } else if (viewing) {
     if (query !== undefined && actions) throw new Error('本组输入未发出。先单给 input 操作，需要再查时另给 query。')
     if (frames !== undefined && !actions) throw new Error('frames 需要 input 指定末步动作。')
-    // A first rehearsal opens the original in an isolated viewport, just
-    // like a submitted lesson. Never resize a frame between student steps.
-    const isolate = firstView && page && !boundPage && (!actions || typeof actions[0]?.target === 'string')
+    // When changing pages, keep rehearsal off the teacher's live playback.
+    // Preserve the current viewport between student steps and for handles.
+    const isolate = !size && page && !boundPage && (!actions || typeof actions[0]?.target === 'string')
+      && record && !inIsolatedTrial(record, page)
     const viewport = size ? { width: size[0], height: size[1] } : isolate ? trialViewport : undefined
     const view = { ...(page !== undefined && { path: page }), ...(viewport && { viewport }),
       ...(detail && { detail }) }

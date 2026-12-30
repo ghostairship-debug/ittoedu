@@ -562,6 +562,7 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
     }
     let mouseSession: string | undefined
     let stopWatching: (() => void) | undefined
+    let navigationStarted: Promise<void> | undefined
     let reloadedFrame: DesktopActionResult['reloadedFrame']
     try {
       let inputOutcome: HtmlPageActionResult['inputOutcome']
@@ -625,12 +626,15 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
       const mouse = { x: currentPoint.x, y: currentPoint.y }
       await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...mouse }, mouseSession)
       if (mouseSession) frameFor(context, frameToken)
-      // A synchronous reload can start before mouseReleased is acknowledged.
-      // The old realm would never resolve a fresh requestAnimationFrame.
+      // A click can change the fragment and reload in the same handler. The
+      // navigation IPC can reach Main on either side of the mouseReleased ACK.
       if (input.type === 'click' && !isPublishedActionContext(context) && context.source === 'isolated') {
         const { url, frameTreeNodeId } = frame
+        let started!: () => void
+        navigationStarted = new Promise<void>(resolve => { started = resolve })
         const navigation = (event: Electron.WebContentsDidStartNavigationEventParams) => {
-          if (event.isSameDocument || event.frame?.frameTreeNodeId !== frameTreeNodeId || event.url !== url) return
+          if (event.isSameDocument || event.frame?.frameTreeNodeId !== frameTreeNodeId || !sameHtmlPreviewDocumentUrl(event.url, url)) return
+          started()
           reloadedFrame = async signal => {
             if (contents.isLoading()) await once(contents, 'did-stop-loading', { signal })
             const next = frameFor(context).frame
@@ -645,6 +649,18 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
       const startedAt = performance.now()
       await command('Input.dispatchMouseEvent', { type: 'mousePressed', ...mouse, button: 'left', clickCount: 1 }, mouseSession)
       await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', ...mouse, button: 'left', clickCount: 1 }, mouseSession)
+      if (navigationStarted && !reloadedFrame) {
+        // Drain the renderer's click handler before closing the listener. A
+        // navigating realm may never answer, so the navigation itself wins.
+        const deadline = new ObservationDeadline(options.signal, this.observationTimeoutMs)
+        try {
+          await deadline.wait('after-click', () => Promise.race([navigationStarted!, frame.executeJavaScript('true')]))
+        } catch (error) {
+          // Both trusted events landed. A stalled transition is a failed
+          // observation, never a reason to press the button again.
+          reloadedFrame = async () => { throw error }
+        } finally { deadline.dispose() }
+      }
       if (input.type === 'input') {
         await checkInput()
         let actual: HtmlPageActionResult | undefined

@@ -65,12 +65,22 @@ export function productionReader(run: PresetRead, files: AgentFileService, tools
     const title = relative(page.path)
     if (page.entries) return title + '\n' + page.entries.map(e => e.name + (e.kind === 'folder' ? '/' : '')).join('\n') + more
     if (page.matches) {
-      for (const m of page.matches) remember(m.path, m.version, true)
-      const overview = grepOverview(page)
-      const matches = overview && overview.excerpts.length < page.matches.length
-        ? [title + ' 命中位置 ' + page.matches.map(m => m.offset).join(','),
-          ...overview.excerpts.map(e => '[' + e.offset + ',' + (e.offset + e.text.length) + ')\n' + e.text)]
-        : page.matches.map(m => relative(m.path) + ' @' + m.offset + '\n' + m.excerpt)
+      // A directory result carries separate source coordinates for each file.
+      const byFile = new Map<string, typeof page.matches>()
+      for (const hit of page.matches) {
+        remember(hit.path, hit.version, true)
+        const group = byFile.get(hit.path)
+        if (group) group.push(hit)
+        else byFile.set(hit.path, [hit])
+      }
+      const matches = [...byFile].flatMap(([file, hits]) => {
+        const overview = grepOverview({ path: file, matches: hits })
+        const source = relative(file)
+        return overview && overview.excerpts.length < hits.length
+          ? [source + ' 命中位置 ' + hits.map(m => m.offset).join(','),
+            ...overview.excerpts.map(e => '[' + e.offset + ',' + (e.offset + e.text.length) + ')\n' + e.text)]
+          : hits.map(m => source + ' @' + m.offset + '\n' + m.excerpt)
+      })
       const skipped = (page.failedCount ?? 0) + (page.excludedCount ?? 0)
       if (skipped) matches.push('未检索 ' + skipped + ' 项。')
       return (matches.join('\n') || '未命中') + more

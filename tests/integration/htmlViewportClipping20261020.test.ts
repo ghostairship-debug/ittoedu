@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { launchTestChromium } from '../helpers/launchTestChromium'
 import { expect, it } from 'vitest'
-import { htmlActionScript, type HtmlPageActionResult, type HtmlPageState } from '../../src/main/workbench/observation/HtmlActionPageScript'
+import { htmlActionScript, type HtmlPageActionResult, type HtmlPageState, type HtmlScrollCandidate } from '../../src/main/workbench/observation/HtmlActionPageScript'
 
 it('reports only the expanded record when adjacent details stretch to the same height', async () => {
   const browser = await launchTestChromium()
@@ -22,6 +22,55 @@ it('reports only the expanded record when adjacent details stretch to the same h
     const both = await read()
     expect(both.structure).toContain('9 枚')
     expect(both.elements.some(element => element.label === '记录结果')).toBe(true)
+  } finally { await browser.close() }
+})
+
+it('scopes readings, controls and scroll destinations to the active native dialog until it closes', async () => {
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage()
+    await page.setContent(`<!doctype html><output>图表读数 62</output><button>查看图表</button>
+      <div style="overflow:hidden;height:0">
+        <dialog style="height:120px;overflow:auto">
+          <button>返回课堂</button><div style="height:200px">三组发言</div><button>保存发言</button>
+        </dialog>
+      </div>`)
+    const read = async () => await page.evaluate(htmlActionScript({ type: 'observe', scrollTargets: true })) as HtmlPageState
+    const locate = htmlActionScript({ type: 'locate', label: '查看图表', action: 'click' })
+    const background = (await read()).elements.find(item => item.label === '查看图表')!
+    await page.locator('dialog').evaluate(dialog => (dialog as HTMLDialogElement).showModal())
+    const state = await read()
+    expect(state.structure).toEqual(['返回课堂', '三组发言'])
+    expect(state.elements.filter(item => item.interactive).map(item => item.label)).toEqual(['返回课堂'])
+    expect(state.scrollTargets).toEqual([{ label: '保存发言', role: 'button' }])
+    expect(await page.evaluate(locate)).toEqual([])
+    expect(await page.evaluate(htmlActionScript({ type: 'reveal', path: background.path, fingerprint: background.fingerprint })))
+      .toMatchObject({ applied: false })
+    const back = state.elements.find(item => item.label === '返回课堂')!
+    expect(await page.evaluate(htmlActionScript({ type: 'click', path: back.path, fingerprint: back.fingerprint })))
+      .toMatchObject({ applied: true })
+    await page.keyboard.press('Escape')
+    expect((await read()).structure).toEqual(['图表读数 62', '查看图表'])
+  } finally { await browser.close() }
+})
+
+it('distinguishes identical offscreen choices by their own legends without reporting them as visible', async () => {
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 500 } })
+    await page.setContent(`<!doctype html><div style="height:700px"></div>
+      <fieldset><legend>第一句</legend><button>亲见</button></fieldset>
+      <fieldset><legend>第二句</legend><button>亲见</button></fieldset>`)
+    const read = async () => await page.evaluate(htmlActionScript({ type: 'observe', scrollTargets: true })) as HtmlPageState
+    const state = await read()
+    expect(state.structure).toEqual([])
+    expect(state.scrollTargets?.map(target => target.within)).toEqual(['第一句', '第二句'])
+    const choices = await page.evaluate(htmlActionScript({ type: 'locate', label: '亲见', action: 'click' })) as HtmlScrollCandidate[]
+    const { path, fingerprint } = choices.find(item => item.within === '第二句')!
+    expect(await page.evaluate(htmlActionScript({ type: 'reveal', path, fingerprint }))).toMatchObject({ applied: true })
+    expect((await read()).elements.find(item => item.within === '第二句')).toMatchObject({ path, fingerprint })
+    await page.locator('legend').last().evaluate(item => { item.textContent = '第三句' })
+    expect(await page.evaluate(htmlActionScript({ type: 'click', path, fingerprint }))).toMatchObject({ reason: 'stale-element' })
   } finally { await browser.close() }
 })
 
@@ -46,6 +95,10 @@ it('reports only readable status text when the final line barely enters a scroll
     expect(await read(lines[1]!.bottom - 1 / 16)).toMatchObject({ text: 'ABCDEFGHIJ', label: 'ABCDEFGHIJ' })
     // All characters fit even though the status element's padding still overflows.
     expect(await read(lines[1]!.bottom + 1)).toMatchObject({ text: 'ABCDEFGHIJ', label: 'ABCDEFGHIJ' })
+    await page.setContent(`<!doctype html><style>section { overflow:hidden;height:2px } * { font:20px/20px monospace }</style>
+      <section><output>读数</output></section><section><div role="alert">讲评</div></section>
+      <section><div role="log">记录</div></section>`)
+    expect((await page.evaluate(htmlActionScript({ type: 'observe' })) as HtmlPageState).structure).toEqual([])
   } finally { await browser.close() }
 })
 

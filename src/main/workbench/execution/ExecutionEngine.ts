@@ -4585,8 +4585,10 @@ export class ExecutionEngine {
   private async authorProduction(active: ActiveRun, selection: ModelSelection, job: Production, steering: number) {
     const { record } = active
     const root = record.input.workspaceRoot!
-    const { messages, reader, versions, motion, version, images } = await productionInput(active, this.options.files!, job, active.tools,
-      active.lastSourceEdit, !!this.options.samplePageFrames, this.options.materials, active.copySource?.resources)
+    const { messages, reader, versions, motion, version, images } = await productionInput(active, this.options.files!, job, active.tools, {
+      last: active.lastSourceEdit, canSample: !!this.options.samplePageFrames,
+      materials: this.options.materials, pageResources: active.copySource?.resources,
+    })
     const evidence = motion && job.action === 'repair' && active.motionEvidence?.version === version ? active.motionEvidence : undefined
     if (evidence) messages.push(evidence.message, { role: 'user', content:
       '以上是这版原件已取得的画面。补证时直接核对。若无需再改，给出随稿说明并交空数组 []，不再写入。' })
@@ -7970,8 +7972,7 @@ export class ExecutionEngine {
                   service = await resolveAuthorRead(input, active.tools, { ...author, root, bound,
                     materials: new Set(record.input.inputContext?.attachments.map(a => a.attachmentId)) })
                 } else {
-                  const firstView = !record.tools.some(t => t.call.name === 'view.check' || t.call.name === 'view.observe')
-                  const experiment = resolveAuthorRun(input, active.tools, returned?.steering === steeringAtDispatch ? returned.lessonPage : undefined, firstView)
+                  const experiment = resolveAuthorRun(input, active.tools, returned?.steering === steeringAtDispatch ? returned.lessonPage : undefined, record)
                   service = experiment.call
                   if (service.name === 'view.check' && service.input && typeof service.input === 'object' && 'reload' in service.input)
                     resolvedCall = service
