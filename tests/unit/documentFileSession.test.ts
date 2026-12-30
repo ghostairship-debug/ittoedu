@@ -289,6 +289,27 @@ describe('Markdown projection on the main document owner', () => {
       if (manual) expect(await f.session.flush()).toBe(true)
       expect(await fs.readFile(f.filename, 'utf8')).toBe((changedGate ? 'S' : 'N') + ' Gate\nDate\n' + (manual ?? 'Duck') + '\nVisit\nPencil')
     })
+  it('keeps a restored answer when one disk poll agrees before the next one changes it', async () => {
+    const f = await fixture('北门\n观察\n白鹭\n行程\n铅笔', '计划.txt')
+    f.session.edit('东门\n观察\n野鸭\n行程\n铅笔')
+    await f.session.drain()
+    await fs.writeFile(f.filename, '西门\n观察\n灰雁\n行程\n铅笔')
+    await observeNow(f)
+    const [gate, bird] = f.session.getSnapshot().conflictHunks
+    f.session.setConflictDraft(gate!.id, '北')
+    await f.session.resolveConflictHunk(gate!.id, 'local', '北')
+    await fs.writeFile(f.filename, '北门\n观察\n灰雁\n行程\n铅笔')
+    await observeNow(f)
+    expect(f.session.getSnapshot().conflictHunks.map(hunk => hunk.id)).toEqual([bird!.id])
+    const latest = '南门\n观察\n灰雁\n行程\n彩笔'
+    await fs.writeFile(f.filename, latest)
+    await observeNow(f)
+    await f.session.resolveConflictHunk(bird!.id, 'local')
+    expect(f.session.getSnapshot().conflictHunks).toMatchObject([{ local: '北', remote: '南' }])
+    expect(await fs.readFile(f.filename, 'utf8')).toBe(latest)
+    await f.session.resolveConflictHunk(gate!.id, 'local')
+    expect(await fs.readFile(f.filename, 'utf8')).toBe('北门\n观察\n野鸭\n行程\n彩笔')
+  })
   it('compares the manual choice against an actual subsequent edit before writing', async () => {
     const f = await fixture('白鹭', '鸟.txt')
     f.session.edit('野鸭'); await f.session.drain()

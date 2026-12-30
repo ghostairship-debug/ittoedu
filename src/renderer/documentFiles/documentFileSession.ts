@@ -652,12 +652,21 @@ export class DocumentFileSession {
       const compared = planSourceEditMerge(plan.base, restored, plan.edits.filter(edit => edit.remoteOnly))
       plan.edits = [...plan.edits.filter(edit => !edit.remoteOnly), ...compared.edits.filter(edit => edit.remoteOnly)]
       plan.conflicts.push(...compared.conflicts)
-      plan.conflicts.sort((a, b) => a.from - b.from)
     }
     for (const old of choices) {
       const hunk = plan.conflicts.find(item => item.id === old.id)
-      if (hunk && hunk.local === old.resolution && hunk.remote === old.remote) hunk.resolution = hunk.local
+      if (hunk) {
+        if (hunk.local === old.resolution && hunk.remote === old.remote) hunk.resolution = hunk.local
+      } else if (old.resolution === old.base) {
+        // A poll can briefly agree with the restored text while another
+        // choice is pending. Keep that answer unless a new edit took its place.
+        const overlaps = ({ from, to }: Pick<SourceEdit, 'from' | 'to'>) =>
+          from < old.to && old.from < to || from === old.from && to === old.to
+        if (!plan.edits.some(overlaps) && !plan.conflicts.some(overlaps))
+          plan.conflicts.push({ ...old, local: old.base })
+      }
     }
+    if (restored.length) plan.conflicts.sort((a, b) => a.from - b.from)
     this.conflictPlan = plan
     this.conflictCandidate = local
     this.update({ conflict: disk, conflictHunks: plan.conflicts.filter(hunk => hunk.resolution === null), source: mergedDocumentSource(plan), dirty: true })
