@@ -271,6 +271,34 @@ it('builds Vite-only JavaScript with the selected unsaved stylesheet and module,
     expect(await host.internalAPI.read(id)).toMatchObject({ dirty: true, undoDepth: 1, model: { source: text } })
 }, 30_000)
 
+it('builds Vite HTML environment placeholders without a module only after confirmation', async () => {
+  const { root, publish, choose, output } = await fixture(false,
+    '<!doctype html><title>%VITE_TITLE%</title><main data-mode="%MODE%"></main>')
+  await fs.writeFile(path.join(root, '.env.production'), 'VITE_TITLE=Lesson')
+  choose('取消')
+  expect(await publish()).toBeNull()
+  expect(build).not.toHaveBeenCalled()
+  const real = await vi.importActual<typeof import('../../src/main/workbench/htmlImport/localViteBuild')>(
+    '../../src/main/workbench/htmlImport/localViteBuild')
+  build.mockImplementation(real.runViteBuild)
+  vi.stubEnv('PATH', [path.resolve('node_modules/.bin'), process.env.PATH].join(path.delimiter))
+  onTestFinished(() => { vi.unstubAllEnvs() })
+  choose('构建并导出')
+  expect(await publish()).toMatchObject({ path: output })
+  const html = await fs.readFile(output, 'utf8')
+  expect(html).toContain('<title>Lesson</title>')
+  expect(html).toMatch(/data-mode=["']?production/)
+}, 30_000)
+
+it('keeps ordinary HTML with percent placeholders portable without a Vite project', async () => {
+  const { root, publish, output } = await fixture(false, '<!doctype html><main>%MODE%</main>')
+  await fs.unlink(path.join(root, 'package.json'))
+  expect(await publish()).toMatchObject({ path: output })
+  expect(await fs.readFile(output, 'utf8')).toContain('%MODE%')
+  expect(dialog.showMessageBox).not.toHaveBeenCalled()
+  expect(build).not.toHaveBeenCalled()
+})
+
 it('does not request a Vite build for a literal example in a portable module', async () => {
   const { root, publish, output } = await fixture(false, source.replace('main.ts', 'main.js'))
   await fs.writeFile(path.join(root, 'src/main.js'), 'document.title = "import.meta.env.MODE"; // import.meta.glob("./*.js")')

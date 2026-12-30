@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { UserFacingError } from '../../../shared/errors'
+import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { webModuleCompilationInput } from '../../../shared/html/modules/moduleGraph'
 import { parseSourceSyntax, type SourceSyntaxNode } from '../../../shared/html/modules/sourceSyntax'
 import type { HtmlModuleDocument } from '../../../shared/html/modules/contracts'
@@ -22,6 +23,10 @@ export interface HtmlBuildControl {
 // browser's import.meta does not supply them. Inspect executable module syntax
 // only; a comment or example in an ordinary page must not request a build.
 export function usesViteTransforms(document: HtmlModuleDocument) {
+  // Vite also substitutes HTML environment constants without a module entry.
+  const htmlEnv = /%(?:MODE|BASE_URL|PROD|DEV|SSR|VITE_[\w.-]+)%/
+  if (htmlEnv.test(document.html) && scanHtmlSource(document.html).tokens.some(token =>
+    token.kind !== 'comment' && htmlEnv.test(document.html.slice(token.span.start, token.span.end)))) return true
   const candidate = (text: string) => text.includes('import') && text.includes('meta') && /\b(env|glob)\b/.test(text)
   if (!candidate(document.html) && !Object.values(document.modules ?? {}).some(candidate)) return false
   const graph = webModuleCompilationInput(document)
