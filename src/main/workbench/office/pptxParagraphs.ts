@@ -189,13 +189,16 @@ function splitEdits(original: string[], lines: string[], span: ParagraphEdit, al
 // Repeated action labels can stay on exactly the same rows while their
 // questions trade places. Only move complete pairs when the preceding
 // paragraphs identify a permutation. Renumbering is not such a permutation.
-function alignedLabels(original: string[], lines: string[], moves: Map<number, number>) {
+function alignedActionLabels(paragraphs: Element[], original: string[], lines: string[], moves: Map<number, number>) {
   const fixed = new Set<number>()
   if (original.length !== lines.length || original.some(text => text.includes('\n'))) return fixed
   const before = positionsOf(original, 0, original.length)
   const after = positionsOf(lines, 0, lines.length)
+  // Repeated plain text (for example, a duration) must not prevent a
+  // uniquely named linked paragraph from moving past it.
   const groups = [...before].filter(([label, rows]) => label && rows.length > 1
-    && after.get(label)?.length === rows.length && rows.every(i => lines[i] === label))
+    && after.get(label)?.length === rows.length && rows.every(i => lines[i] === label
+      && descendants(paragraphs[i], NS.drawing, '*').some(node => node.localName.startsWith('hlink'))))
   if (!groups.length) return fixed
   // Distinct paragraphs can still trade places across the fixed labels.
   // A closed sequence of unique rows is a move, an open one can be a rename.
@@ -233,7 +236,7 @@ function alignedLabels(original: string[], lines: string[], moves: Map<number, n
   return fixed
 }
 
-function paragraphEdits(original: string[], lines: string[]) {
+function paragraphEdits(paragraphs: Element[], original: string[], lines: string[]) {
   // Preserve intact paragraphs on either side of the edit, including their
   // actions and bindings. A new line above a chart value must not inherit it.
   let first = 0, end = original.length, line = 0, limit = lines.length
@@ -253,7 +256,7 @@ function paragraphEdits(original: string[], lines: string[]) {
   // Keep unique paragraphs first. Within each gap only pair repeated labels
   // if every occurrence survives in order, never across an intact question.
   const moves = new Map<number, number>()
-  const fixed = alignedLabels(original, lines, moves)
+  const fixed = alignedActionLabels(paragraphs, original, lines, moves)
   const gaps: ParagraphEdit[] = []
   for (let i = first; i < end && fixed.size; i++) {
     if (!fixed.has(i)) continue
@@ -272,7 +275,7 @@ export function replaceParagraphs(body: Element, paragraphs: Element[], text: st
   text = text.replace(/\r\n/g, '\n')
   if (original.join('\n') === text) return false
   const lines = text.split('\n')
-  const { edits, moves } = paragraphEdits(original, lines)
+  const { edits, moves } = paragraphEdits(paragraphs, original, lines)
   const changes = edits.map(edit => {
     const changed = paragraphs.slice(edit.first, edit.end)
     if (changed.some(paragraph => descendants(paragraph, NS.drawing, 'fld').length)) throw new Error('目标含幻灯片自动域，不能用普通文本替换')

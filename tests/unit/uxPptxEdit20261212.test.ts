@@ -110,6 +110,27 @@ it.each([
     .toEqual(slides.map(slide => `ppt/slides/slide${slide}.xml`))
 })
 
+it.each([
+  { before: ['Phonics', 'Reading', 'Closing'], after: ['Warm-up', 'Phonics', 'Reading'] },
+  { before: ['Warm-up', 'Phonics', 'Reading'], after: ['Phonics', 'Reading', 'Closing'] },
+])('moves lesson links across repeated plain durations when changing the schedule to $after', async ({ before, after }) => {
+  const deck = new PptxGenJS()
+  const schedule = (lessons: string[]) => lessons.join('\n10 min\n')
+  const lines = schedule(before).split('\n')
+  deck.addSlide().addText(lines.map((text, i) => {
+    const slide = text === 'Phonics' ? 2 : text === 'Reading' ? 3 : undefined
+    return { text, options: { breakLine: i !== lines.length - 1, ...(slide && { hyperlink: { slide } }) } }
+  }), { x: 1, y: 1, w: 7, h: 5 })
+  deck.addSlide()
+  deck.addSlide()
+  const { reopened, part } = await editAndReopen(deck, schedule(after))
+  expect(inspectPptx(reopened).slides[0].shapes[0].text).toBe(schedule(after))
+  expect(descendants(reopened.xml(part), NS.drawing, 'hlinkClick').map(link => [
+    textOf(link.parentNode!.parentNode as Element, NS.drawing),
+    reopened.relationships(part).get(link.getAttributeNS(NS.officeRelationship, 'id')!),
+  ])).toEqual([['Phonics', 'ppt/slides/slide2.xml'], ['Reading', 'ppt/slides/slide3.xml']])
+})
+
 it('moves intact paragraphs with their own slide targets and formatting when swapping answers', async () => {
   const deck = new PptxGenJS()
   deck.addSlide().addText([
