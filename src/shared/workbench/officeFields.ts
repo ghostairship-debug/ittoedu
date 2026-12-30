@@ -25,7 +25,8 @@ export const officeExcelLocationSchema = z.strictObject({
 }).refine(validOfficeWorkbook, officeWorkbookNotice)
 const sheet = z.string().min(1)
 const cell = z.string().trim().toUpperCase().refine(cell => !!position(cell), '请输入单个单元格地址')
-const anchor = z.strictObject({ sheet, cell, from: z.number().int().nonnegative(), prefix: z.string().optional() })
+// Embedded books use a move index, standalone books use a saved version.
+const anchor = z.strictObject({ sheet, cell, from: z.union([z.number().int().nonnegative(), z.string().min(1)]), prefix: z.string().optional() })
 
 /** Existing workbook references have no discriminator. Preserve their wire and OOXML form. */
 export const officeExcelSourceSchema = z.strictObject({
@@ -33,7 +34,7 @@ export const officeExcelSourceSchema = z.strictObject({
   ...version,
 }).refine(validVersion, versionNotice).refine(validOfficeWorkbook, officeWorkbookNotice)
 export type OfficeExcelSource = z.infer<typeof officeExcelSourceSchema>
-export type OfficeExcelCell = Pick<OfficeExcelSource, 'sheet' | 'cell'>
+export type OfficeExcelCell = Pick<OfficeExcelSource, 'sheet' | 'cell' | 'anchor'>
 
 export const officeExcelRangeSourceSchema = z.strictObject({
   ...officeExcelLocationSchema.shape, sheet,

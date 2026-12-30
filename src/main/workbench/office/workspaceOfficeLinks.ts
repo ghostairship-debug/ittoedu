@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { realpath } from 'node:fs/promises'
 import type { EmbeddedWorkbookOrigin } from '../../../shared/workbench/workbookStructureSchema'
-import { shiftEmbeddedWorkbookRef } from '../../../shared/workbench/embeddedWorkbook'
 import { compareOfficeFields } from '../../../shared/workbench/officeFieldRecovery'
 import { isWordSource, officeSourceLabel, officeWorkbookKey, type OfficeExcelCell, type OfficeField, type OfficeFieldEdit, type OfficeFieldSource } from '../../../shared/workbench/officeFields'
 import type { WorkspaceOfficeSource } from '../../../shared/workbench/workspaceLinks'
@@ -15,7 +14,7 @@ import { operateWorkspaceVersions, restoredWorkspaceBoundary } from '../workspac
 import { OfficeFileService, type OfficeFileContext, type OfficeFileResult } from './OfficeFileService'
 import { officeDraftSession } from './OfficeDrafts'
 import { inspectOfficeContentOffThread, inspectOfficeFieldsOffThread, projectEmbeddedWorkbookOffThread } from './officeContentWorker'
-import { workbookAnchorReader, workbookAnchorWriter } from './workbookAnchor'
+import { savedWorkbookField, workbookAnchorReader, workbookAnchorWriter } from './workbookAnchor'
 
 type SourceFile = Pick<WorkspaceOfficeSource, 'path' | 'bytes'> & Partial<WorkspaceOfficeSource>
 
@@ -268,7 +267,10 @@ export async function operateWorkspaceOfficeLinks(files: WorkspaceFiles, input: 
       if (!acceptsWord && isWordSource(first)) throw new Error(wordOnlyForPpt)
       // A manual field may still use an earlier address than a live field from
       // the same workbook. Observing a save does not adopt it into either tag.
-      const from = !embedded && !isWordSource(first) ? fields.flatMap(field => field.adoptedVersion ?? []) : undefined
+      const from = !embedded && !isWordSource(first) ? fields.flatMap(({ source, adoptedVersion }) => {
+        const start = !isWordSource(source) && source.anchor?.from
+        return typeof start === 'string' && adoptedVersion ? [start, adoptedVersion] : adoptedVersion ?? []
+      }) : undefined
       const file = await readCurrent(first.path, embedded, from)
       const seen = observation(file)!
       const pending = fields.filter(({ id }) => {
@@ -283,30 +285,21 @@ export async function operateWorkspaceOfficeLinks(files: WorkspaceFiles, input: 
       for (const field of pending) {
         const { id, source, lastValue, conflict, adoptedVersion } = field
         let current = source
-        if (anchored && !isWordSource(source)) {
+        if (!isWordSource(source)) {
           try {
-            const point = anchored(source)
-            if (point.sheet !== source.sheet || point.cell !== source.cell) current = { ...source, ...point }
+            if (anchored) {
+              const point = anchored(source)
+              if (point.sheet !== source.sheet || point.cell !== source.cell) current = { ...source, ...point }
+            } else if (adoptedVersion) current = savedWorkbookField(source, adoptedVersion, file.version, file.workbookChanges)
           } catch (error) { unavailable(field, error, true); continue }
         }
         try {
-          const changes = file.workbookChanges
-          if (!embedded && !isWordSource(source) && adoptedVersion && changes && Object.hasOwn(changes, adoptedVersion)) {
-            const edits = changes[adoptedVersion]
-            const point = edits && shiftEmbeddedWorkbookRef({ sheet: source.sheet, range: source.cell }, { format: 'xlsx', edits })
-            if (!point) {
-              const reason = edits === null ? '工作簿结构变更记录不完整' : '原单元格或工作表已删除'
-              unavailable(field, new Error(reason + '，请重新选择来源单元格。'), true)
-              continue
-            }
-            if (point.sheet !== source.sheet || point.range !== source.cell)
-              current = { ...source, sheet: point.sheet, cell: point.range }
-          }
           const next = value(current, readLinkedCell)
           if (checkOnly(id)) {
-            if (current !== source || next !== lastValue) {
+            const relocated = current !== source && officeSourceLabel(current) !== officeSourceLabel(source)
+            if (relocated || next !== lastValue) {
               review.push(id)
-              const moved = current !== source ? ' → ' + officeSourceLabel(current) : ''
+              const moved = relocated ? ' → ' + officeSourceLabel(current) : ''
               notices.push(`${source.path} · ${officeSourceLabel(source)}${moved} 当前为「${next}」，文稿采用「${lastValue}」。请核对后刷新。`)
             }
           } else if (current !== source || conflict || next !== lastValue) {
@@ -315,7 +308,7 @@ export async function operateWorkspaceOfficeLinks(files: WorkspaceFiles, input: 
             adoptedVersions[id] = file.version
             // A concurrent edit can replay just the latest live read by id.
             // Include its final address even when only the reading changed.
-            if (!isWordSource(current)) cells[id] = { sheet: current.sheet, cell: current.cell }
+            if (!isWordSource(current)) cells[id] = { sheet: current.sheet, cell: current.cell, ...(current.anchor && { anchor: current.anchor }) }
           } else if (adoptedVersion !== file.version) unchangedFields.push(field)
           if (request.action === 'mode') adoptedVersions[id] = file.version
         } catch (error) { unavailable(field, error) }
@@ -326,7 +319,7 @@ export async function operateWorkspaceOfficeLinks(files: WorkspaceFiles, input: 
         for (const { id, source, lastValue } of unchangedFields) {
           values[id] = lastValue
           adoptedVersions[id] = file.version
-          if (!isWordSource(source)) cells[id] = { sheet: source.sheet, cell: source.cell }
+          if (!isWordSource(source)) cells[id] = { sheet: source.sheet, cell: source.cell, ...(source.anchor && { anchor: source.anchor }) }
         }
       }
     } catch (error) { fields.forEach(field => unavailable(field, error, !!embedded)) }

@@ -699,7 +699,11 @@ export function editXlsx(pkg: OfficePackage, request: Omit<OfficeRequest<'xlsx',
     if (workbookMoves && isWorkbookStructureCommand(edit)) workbookMoves.push(edit)
     const allSheets = sheets(pkg)
     if ('type' in edit) {
-      if (edit.type === 'rangeTransfer') { transferXlsxRange(pkg, edit); continue }
+      if (edit.type === 'rangeTransfer') {
+        const move = transferXlsxRange(pkg, edit)
+        if (move) workbookMoves?.push(move)
+        continue
+      }
       if (edit.type === 'chartAdd') {
         const sheet = allSheets.find(value => value.name === edit.sheet)
         if (!sheet) throw new Error(`Excel 工作表不存在：${edit.sheet}`)

@@ -461,7 +461,7 @@ export function applyOfficeFields(bytes: Uint8Array, edit: OfficeFieldEdit) {
     if (value !== undefined && info.conflict) { conflicts.push(info.id); value = undefined; adoptedVersion = data.adoptedVersion }
     // Address, reading and source version advance together. Updating just the
     // address on a manual override would apply the same shift twice next time.
-    if (value !== undefined && cell && !isWordSource(source)) source = { ...source, sheet: cell.sheet, cell: cell.cell }
+    if (value !== undefined && cell && !isWordSource(source)) source = { ...source, ...cell }
     const lastValue = value ?? data.lastValue
     if (lastValue === data.lastValue && sameSource(source, data.source)
       && (adoptedVersion === undefined || adoptedVersion === data.adoptedVersion)) return

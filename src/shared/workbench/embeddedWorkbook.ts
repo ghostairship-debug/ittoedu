@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { OfficeDocumentSnapshot } from './officeDocument'
 import { officeEditContentSchema, type OfficeContentInspection, type OfficeEditContent } from './officeFiles'
-import { position } from './xlsxCoordinates'
+import { cellName, position } from './xlsxCoordinates'
 import { shiftA1Range, xlsxAxisChange } from './xlsxReferenceSyntax'
 import { xlsxTrialSeriesRequest, type XlsxTrialSelection, type XlsxTrialSeries } from './xlsxTrialSeries'
 
@@ -49,11 +49,26 @@ type Source = { sheet: string; range: string }
 /** Follow explicit structural operations in order, using the same interval
  * shifts as Excel formulas. Deletion breaks a reference even if a later edit
  * reuses the same name or address. */
-export function shiftEmbeddedWorkbookRef(source: Source, content: WorkbookReferenceChange): Source | undefined {
+export function shiftEmbeddedWorkbookRef(source: Source, content: WorkbookReferenceChange, kind?: 'field'): (Source & { overwritten?: true }) | undefined {
   if (content.format !== 'xlsx') return source
-  let { sheet, range } = source
+  let { sheet, range } = source, overwritten = false
   for (const edit of content.edits) {
-    if (!('type' in edit) || !('sheet' in edit) || edit.sheet !== sheet) continue
+    if (!('type' in edit) || !('sheet' in edit)) continue
+    if (edit.type === 'rangeMove' && kind === 'field') {
+      // The old destination keeps its address. Remember that a second
+      // field moved onto it so undo can distinguish the two readings.
+      const at = position(range)
+      if (!at) continue
+      const inside = (first: typeof edit.from) => at.row >= first.row && at.row < first.row + edit.rows
+        && at.column >= first.column && at.column < first.column + edit.columns
+      if (sheet === edit.targetSheet && inside(edit.to)) overwritten = true
+      if (sheet === edit.sheet && inside(edit.from)) {
+        sheet = edit.targetSheet
+        range = cellName({ row: edit.to.row + at.row - edit.from.row, column: edit.to.column + at.column - edit.from.column })
+      }
+      continue
+    }
+    if (edit.sheet !== sheet) continue
     if (edit.type === 'sheetRename') sheet = edit.name
     if (edit.type === 'sheetDelete') return
     if (!range) continue
@@ -79,7 +94,7 @@ export function shiftEmbeddedWorkbookRef(source: Source, content: WorkbookRefere
       if (range === '#REF!') return
     }
   }
-  return { sheet, range }
+  return overwritten ? { sheet, range, overwritten } : { sheet, range }
 }
 
 export function shiftEmbeddedWorkbookSelection(selection: XlsxTrialSelection, content: WorkbookReferenceChange): XlsxTrialSelection | undefined {

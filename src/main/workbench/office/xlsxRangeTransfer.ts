@@ -1,5 +1,6 @@
 import { XMLSerializer } from '@xmldom/xmldom'
 import { UserFacingError } from '../../../shared/errors'
+import type { RangeMove } from '../../../shared/workbench/workbookStructure'
 import { xlsxRangeTransferBounds, type XlsxRangeTransferEdit } from '../../../shared/workbench/xlsxRangeTransfer'
 import { xlsxRuleRange } from '../../../shared/workbench/xlsxRules'
 import { translateFormula } from '../../../shared/workbench/xlsxRelativeReferences'
@@ -47,7 +48,7 @@ function guardCut(pkg: OfficePackage, all: Sheet[]) {
 
 /** File owner verifies sourceVersion and the full binding before this transform.
  * Stage every source clone before touching targets, including overlapping copies. */
-export function transferXlsxRange(pkg: OfficePackage, edit: XlsxRangeTransferEdit): void {
+export function transferXlsxRange(pkg: OfficePackage, edit: XlsxRangeTransferEdit): RangeMove | undefined {
   let ranges: ReturnType<typeof xlsxRangeTransferBounds>
   try { ranges = xlsxRangeTransferBounds(edit) } catch { return refusal('复制来源或粘贴目标超出有效工作表范围。', '请选择工作表边界内的单元格。') }
   const { source, target } = ranges, count = (source.last.row - source.first.row + 1) * (source.last.column - source.first.column + 1)
@@ -93,5 +94,9 @@ export function transferXlsxRange(pkg: OfficePackage, edit: XlsxRangeTransferEdi
     if (sheet.part === from.part && edit.mode === 'copy' && from.part !== to.part) continue
     for (const row of descendants(sheet.xml, NS.sheet, 'row')) if (row.hasAttribute('spans')) { const cells = children(row, NS.sheet, 'c').map(cell => address(cell.getAttribute('r')!).column); if (cells.length) row.setAttribute('spans', `${Math.min(...cells)}:${Math.max(...cells)}`); else row.removeAttribute('spans') }
     updateDimension(sheet); pkg.write(sheet.part)
+  }
+  if (edit.mode === 'cut') return {
+    type: 'rangeMove', sheet: from.name, targetSheet: to.name, from: source.first, to: target.first,
+    rows: source.last.row - source.first.row + 1, columns: source.last.column - source.first.column + 1,
   }
 }

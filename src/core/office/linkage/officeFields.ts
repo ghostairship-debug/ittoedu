@@ -107,7 +107,7 @@ export function readShiftedCell(name: string, reference: OfficeCellReference, wo
   content: WorkbookReferenceChange | undefined, notices: string[]) {
   let ref = reference
   if (content) {
-    const location = shiftEmbeddedWorkbookRef({ sheet: ref.sheet, range: ref.cell }, content)
+    const location = shiftEmbeddedWorkbookRef({ sheet: ref.sheet, range: ref.cell }, content, 'field')
     if (!location) throw new Error('「' + name + '」正在使用 ' + ref.sheet + '!' + ref.cell + '。请先更换来源或断开该字段。')
     if (location.sheet !== ref.sheet || location.range !== ref.cell)
       ref = { ...ref, sheet: location.sheet, cell: location.range }

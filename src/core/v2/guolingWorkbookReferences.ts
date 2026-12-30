@@ -33,8 +33,8 @@ function nameIndex(bytes: Uint8Array) {
   }
 }
 
-function move(sheet: string, cell: string, edits: WorkbookReferenceChange) {
-  const next = shiftEmbeddedWorkbookRef({ sheet, range: cell.toUpperCase() }, edits)
+function move(sheet: string, cell: string, edits: WorkbookReferenceChange, kind?: 'field') {
+  const next = shiftEmbeddedWorkbookRef({ sheet, range: cell.toUpperCase() }, edits, kind)
   if (!next) throw new LinkageConflictError('操作会删除在用的 ' + sheet + '!' + cell)
   return next
 }
@@ -52,7 +52,7 @@ export function trackWorkbookReferences(bindings: ProjectData['bindings'], path:
       if (!from.sheet || from.offset) throw new Error('单元格来源需要工作表名称，偏移只适用于具名区域。')
       const cell = cellName(point)
       references.set(id, { assetId: path, sheet: from.sheet, cell })
-      const next = move(from.sheet, cell, edits)
+      const next = move(from.sheet, cell, edits, 'field')
       from.field = next.range
       from.sheet = next.sheet
       continue
