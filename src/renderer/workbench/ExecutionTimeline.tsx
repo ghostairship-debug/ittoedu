@@ -454,7 +454,9 @@ function historySummary({ event, excerpt }: HistoryHit, previous?: HistoryHit) {
     && prior.itemId === event.itemId && prior.data.text === excerpt && previous?.excerpt === excerpt
     ? `正文同事件 ${prior.sequence}` : ''
   const preview = readableExecutionData(excerpt)
-  const kind = event.type === 'text' ? (event.update === 'append' ? '回复片段' : '回复快照') : titles[event.type]
+  const kind = event.type !== 'text' ? titles[event.type]
+    : event.data.status === 'interrupted' && event.data.label ? readableExecutionData(event.data.label)
+    : event.update === 'append' ? '回复片段' : '回复快照'
   return <summary><MessageTime time={event.time} /> {kind} · 历史事件 {event.sequence}
     <span className={fullReply ? 'execution-timeline__reply-preview' : undefined}> · {reference && reference.length < preview.length ? reference : preview}</span>
   </summary>

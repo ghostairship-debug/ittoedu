@@ -248,7 +248,8 @@ it('keeps each history event readable while shortening only identical, adjacent 
     excerpt
   })
   const search = vi.fn(async ({ after }: { after?: number }) => after
-    ? { hits: [hit(7), hit(8, { runId: 'other' }), hit(9, { runId: 'other', data: { text: text + '后续补充。' } }),
+    ? { hits: [hit(7), hit(8, { runId: 'other' }), hit(9, { runId: 'other',
+        data: { status: 'interrupted', label: '未写入的原稿片段 · 观察记录.md', text: text + '后续补充。' } }),
       hit(10, { data: { text: '松林' } }, '松林'), hit(11, { data: { text: '松林' } }, '松林')], cursor: 11, hasMore: false }
     : { hits: [hit(5, { update: 'append' }), hit(6)], cursor: 6, hasMore: true })
   render(<ExecutionTimeline projection={emptyExecutionProjection('find')} historySearchOpen searchEvents={search} />)
@@ -267,6 +268,7 @@ it('keeps each history event readable while shortening only identical, adjacent 
   expect(await screen.findByText(/历史事件 7/)).toHaveTextContent(text)
   expect(screen.getByText(/历史事件 8/)).toHaveTextContent(text)
   expect(screen.getByText(/历史事件 9/)).toHaveTextContent(text)
+  expect(screen.getByText(/历史事件 9/)).toHaveTextContent('未写入的原稿片段 · 观察记录.md')
   expect(screen.getByText(/历史事件 11/)).toHaveTextContent('松林')
   expect(screen.queryByText(/正文同事件/)).toBeNull()
 })
