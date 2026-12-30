@@ -284,7 +284,7 @@ export function imageResultSpans(source: string, kind: 'html' | 'css' | 'module'
   // A CSS escape or cooked JS literal can contain an otherwise invisible scheme.
   if (!mayHaveResult(source, kind)) return []
   if (strict && kind === 'html') scriptScope ??= materialScriptGlobals(source)
-  const spans: { start: number; end: number; value: string; resource: string; css?: boolean }[] = []
+  const spans: { start: number; end: number; value: string; resource: string; css?: boolean; script?: boolean }[] = []
   let malformed: string | undefined
   const add = (value: string, start: number, end: number, css = false) => {
     if (range && (start < range.from || end > range.to)) return
@@ -355,6 +355,7 @@ export function imageResultSpans(source: string, kind: 'html' | 'css' | 'module'
     if (!candidates.length) return
     const labels = strict && candidates.some(({ node }) => initializers.has(node))
       ? textInitializers(references(), sinks, classic, scriptScope) : undefined
+    const first = spans.length
     for (const { node, value } of candidates) {
       if (labels?.has(node)) continue
       const start = node.start + 1, end = node.end - 1
@@ -363,6 +364,7 @@ export function imageResultSpans(source: string, kind: 'html' | 'css' | 'module'
         style(value, offset + start, text.slice(start, end), 'module')
       } else add(value, offset + start, offset + end)
     }
+    for (let i = first; i < spans.length; i++) spans[i]!.script = true
   }
   if (kind === 'module') script(source, 0, classicFile)
   else if (kind === 'css') style(source, 0)
@@ -416,15 +418,16 @@ export function hasMaterialFilePlaceholder(name: string, bytes: Uint8Array, scri
 
 /** Keep the original source outside image URL spans. In particular, do not
  * serialize a fragment as a new page or touch labels and script comments. */
-export function imageResultRewriter(resolve: (resource: string) => Promise<string | undefined>, invalid?: (value: string) => void) {
+export function imageResultRewriter(resolve: (resource: string, usedInScript: boolean) => Promise<string | undefined>, invalid?: (value: string) => void) {
   const urls = new Map<string, Promise<string | undefined>>()
   return async (source: string, kind: 'html' | 'css' | 'module', range?: { from: number; to: number }) => {
     const spans = imageResultSpans(source, kind, range, invalid)
+    const scripted = new Set(spans.filter(span => span.script).map(span => span.resource))
     const parts: string[] = []
     let cursor = 0
     for (const { start, end, resource, css } of spans) {
       let pending = urls.get(resource)
-      if (!pending) { pending = resolve(resource); urls.set(resource, pending) }
+      if (!pending) { pending = resolve(resource, scripted.has(resource)); urls.set(resource, pending) }
       const url = await pending
       if (!url) continue
       parts.push(source.slice(cursor, start), css ? `url(${url})` : url)

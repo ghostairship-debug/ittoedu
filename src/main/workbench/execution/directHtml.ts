@@ -290,14 +290,17 @@ export async function collectPageFiles(source: string, attachments: InputContext
       : resolveSitePath('', href.endsWith('/') ? href + 'index.html' : href)
     const reserved = new Set([...files.keys(), ...closure.localReferences].map(path => path.toLowerCase()))
     let next = 1
-    const rewrite = imageResultRewriter(async resource => {
+    const rewrite = imageResultRewriter(async (resource, usedInScript) => {
       const image = await readImage(resource).catch(error => {
         if (error instanceof Error && error.name === 'AbortError') throw error
         return null
       })
       const extension = image?.mimeType.match(/^image\/(png|jpeg|webp)$/)?.[1]
       if (!image?.bytes.length || !extension) { missing.add(resource); return }
-      if (!base) return `data:${image.mimeType};base64,${Buffer.from(image.bytes).toString('base64')}`
+      // A script may use the same result against location.href and document.baseURI.
+      // When their directories differ no relative name serves both consumers.
+      if (!base || (usedInScript && posix.dirname(base) !== '.'))
+        return `data:${image.mimeType};base64,${Buffer.from(image.bytes).toString('base64')}`
       let url: string, key: string
       do {
         url = `assets/result-${next++}.${extension}`

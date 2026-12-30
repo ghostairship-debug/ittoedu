@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
+import { JSDOM } from 'jsdom'
 import { expect, it, onTestFinished } from 'vitest'
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
 import { collectPageFiles } from '../../src/main/workbench/execution/directHtml'
@@ -17,6 +18,23 @@ it('embeds a result when the base has no portable sibling path and still reports
   expect(page.missing).toEqual(['pending'])
   const encoded = /src="data:image\/png;base64,([^"]+)"/.exec(page.source)![1]
   expect((await sharp(Buffer.from(encoded, 'base64')).metadata()).width).toBe(49)
+})
+
+it('resolves the same picture from HTML, the document base and the entry URL', async () => {
+  const source = '<base href="parts/"><img src="cw-result:hero"><img id="a"><img id="b">'
+    + '<script>const src="cw-result:hero";a.src=new URL(src,location.href);b.src=new URL(src,document.baseURI)</script>'
+  const page = await collectPageFiles(source, [], undefined, true, async () => ({ bytes: await png(49), mimeType: 'image/png' }))
+  const dom = new JSDOM(page.source, { url: 'https://test.invalid/unit/index.html', runScripts: 'dangerously' })
+  try {
+    const images = [...dom.window.document.images]
+    expect(images).toHaveLength(3)
+    for (const { src } of images) {
+      const bytes = src.startsWith('data:') ? Buffer.from(src.split(',')[1]!, 'base64')
+        : page.resources.assets[new URL(src).pathname.slice('/unit/'.length)]
+      expect(bytes, src).toBeDefined()
+      expect((await sharp(bytes).metadata()).width).toBe(49)
+    }
+  } finally { dom.window.close() }
 })
 
 it.each(['parts/', 'parts/chapter.html'])('resolves a new picture under the local HTML base %s', async base => {
