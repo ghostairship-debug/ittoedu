@@ -11,6 +11,24 @@ function inspect(bytes: Uint8Array) {
 }
 
 describe('Plain Word text edits with line breaks', () => {
+  it.each([
+    { oldText: 'Answer | ', remaining: 'second' },
+    { oldText: ' | Answer', remaining: 'first' },
+  ])('preserves the unselected $remaining jump when removing a matching label by range', async ({ oldText, remaining }) => {
+    const created = await applyOfficeContent(undefined, { format: 'docx', operation: 'create', blocks: [
+      { type: 'paragraph', text: 'Answer | Answer' },
+    ] })
+    const linked = await applyOfficeContent(created.bytes, { format: 'docx', operation: 'edit', edits: [
+      { type: 'hyperlink', index: 0, from: 0, to: 6, url: 'https://example.org/first' },
+      { type: 'hyperlink', index: 0, from: 9, to: 15, url: 'https://example.org/second' },
+    ] })
+    const saved = await applyOfficeContent(linked.bytes, { format: 'docx', operation: 'edit', edits: [
+      { type: 'replaceText', oldText, text: '' },
+    ] })
+    expect(inspect(saved.bytes).paragraphs[0].runs?.filter(run => run.text))
+      .toMatchObject([{ text: 'Answer', hyperlink: 'https://example.org/' + remaining }])
+  })
+
   it.each(['paragraph', 'replaceText'] as const)('keeps inline links when rewriting both sides via %s', async type => {
     const created = await applyOfficeContent(undefined, { format: 'docx', operation: 'create', blocks: [
       { type: 'paragraph', text: 'See Reading now' },

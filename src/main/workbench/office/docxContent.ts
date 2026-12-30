@@ -149,6 +149,32 @@ function ensureParagraphStyle(pkg: OfficePackage, heading: NonNullable<DocxParag
   style.appendChild(run); styles.documentElement.appendChild(style); pkg.write(part)
   return heading
 }
+function rewriteParagraphLinks(paragraph: Element, text: string, range?: { start: number; end: number }) {
+  if (!children(paragraph, NS.word, 'hyperlink').length) return false
+  // An enclosing bookmark stays in place. rewriteAroundLinks rejects
+  // intervening markers as well as repeated or missing labels.
+  let runs = children(paragraph, NS.word, '*').filter(node => !['pPr', 'bookmarkStart', 'bookmarkEnd'].includes(node.localName))
+  if (!runs.every(node => node.localName === 'r' ? plainTextRun(node) : plainTextLink(paragraph, node))) return false
+  if (range) {
+    // A phrase supplies its own offsets. Only its runs may trade places,
+    // and only complete links are candidates for a move.
+    const selected: Element[] = []
+    let offset = 0
+    for (const run of runs) {
+      const value = textOf(run, NS.word), start = offset
+      offset += value.length
+      if (offset <= range.start || start >= range.end) continue
+      if (run.localName === 'hyperlink' && (start < range.start || offset > range.end)) return false
+      if (start < range.start) text = value.slice(0, range.start - start) + text
+      if (offset > range.end) text += value.slice(range.end - start)
+      selected.push(run)
+    }
+    if (selected.length < 2) return false
+    runs = selected
+  }
+  return rewriteAroundLinks(runs, NS.word, text, node => node.localName === 'hyperlink', replaceParagraph)
+}
+
 /** Change only the text range that differs so untouched runs keep their formatting. */
 function replaceParagraph(paragraph: Element, text: string) {
   const original = textOf(paragraph, NS.word)
@@ -171,13 +197,7 @@ function replaceParagraph(paragraph: Element, text: string) {
     }
     return
   }
-  if (children(paragraph, NS.word, 'hyperlink').length) {
-    // A bookmark enclosing the entire text stays in place. The range
-    // check in rewriteAroundLinks still excludes any intervening marker.
-    const runs = children(paragraph, NS.word, '*').filter(node => !['pPr', 'bookmarkStart', 'bookmarkEnd'].includes(node.localName))
-    if (runs.every(node => node.localName === 'r' ? plainTextRun(node) : plainTextLink(paragraph, node))
-      && rewriteAroundLinks(runs, NS.word, text, node => node.localName === 'hyperlink', replaceParagraph)) return
-  }
+  if (rewriteParagraphLinks(paragraph, text)) return
   let start = 0, end = 0
   while (start < original.length && start < text.length && original[start] === text[start]) start++
   while (end < original.length - start && end < text.length - start && original[original.length - end - 1] === text[text.length - end - 1]) end++
@@ -482,10 +502,12 @@ export function editDocx(pkg: OfficePackage, request: OfficeRequest<'docx', 'edi
       })
       if (matches.length !== 1) throw new Error(`Word 替换目标须唯一，当前匹配 ${matches.length} 处；请使用段落位置`)
       const { paragraph, index: start } = matches[0]
-      if (/[\r\n]/.test(edit.text) || children(paragraph, NS.word, 'hyperlink').length) {
+      if (/[\r\n]/.test(edit.text)) {
         const original = textOf(paragraph, NS.word)
         replaceParagraph(paragraph, original.slice(0, start) + edit.text + original.slice(start + edit.oldText.length))
-      } else if (edit.oldText !== edit.text) replace(paragraph, edit.text, start, edit.oldText.length)
+      } else if (edit.oldText !== edit.text && !rewriteParagraphLinks(paragraph, edit.text, { start, end: start + edit.oldText.length })) {
+        replace(paragraph, edit.text, start, edit.oldText.length)
+      }
     }
     if (prior && paragraphOrders) paragraphOrders[step] = descendants(body, NS.word, 'p').map(p => prior.get(p) ?? 0)
     if (edit.type !== 'textStyle' && edit.type !== 'paragraphStyle' && edit.type !== 'hyperlink' && edit.type !== 'paragraph'

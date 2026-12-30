@@ -19,6 +19,21 @@ function shape(content: string) {
   }
 }
 
+it.each([
+  { from: 'Answer | ', remaining: 'rId3' },
+  { from: ' | Answer', remaining: 'rId2' },
+])('preserves the unselected $remaining jump when removing a matching label by range', ({ from, remaining }) => {
+  const { body, text, change } = shape('<a:p>' +
+    '<a:r><a:rPr><a:hlinkClick r:id="rId2"/></a:rPr><a:t>Answer</a:t></a:r>' +
+    '<a:r><a:t> | </a:t></a:r>' +
+    '<a:r><a:rPr><a:hlinkClick r:id="rId3"/></a:rPr><a:t>Answer</a:t></a:r></a:p>')
+  expect(change(from, '')).toBe(true)
+  expect(text()).toBe('Answer')
+  const links = descendants(body, NS.drawing, 'hlinkClick')
+  expect(links.filter(link => textOf(link.parentNode!.parentNode as Element, NS.drawing))
+    .map(link => link.getAttributeNS(NS.officeRelationship, 'id'))).toEqual([remaining])
+})
+
 it('moves jumps when the selected phrase covers complete soft lines within a paragraph', () => {
   const { body, text, change } = shape('<a:p><a:r><a:t>Intro</a:t></a:r><a:br/>' +
     '<a:r><a:rPr><a:hlinkClick r:id="rId2"/></a:rPr><a:t>Reading</a:t></a:r><a:br/>' +
