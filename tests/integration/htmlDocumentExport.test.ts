@@ -243,12 +243,15 @@ it('honors native cancel and prevents exporting over the source or embedded HTML
   expect(await fs.readFile(nested, 'utf8')).toBe('<p>原件</p>')
 })
 
-it('protects the original child page as well as the selected Vite build during export', async () => {
-  const source = path.join(root, 'index.html'), chapter = path.join(root, 'chapter.html')
+it.each(['units', 'lessons'])('protects a Vite child referenced through %s as well as the selected build', async folder => {
+  const units = path.join(root, 'units')
+  await fs.mkdir(units)
+  if (folder !== 'units') await fs.symlink(units, path.join(root, folder), 'junction')
+  const source = path.join(root, 'index.html'), chapter = path.join(units, 'chapter.html')
   const built = path.join(root, 'dist', 'index.html')
   await fs.mkdir(path.dirname(built))
   await fs.writeFile(path.join(root, 'package.json'), JSON.stringify({ scripts: { dev: 'vite' } }))
-  await fs.writeFile(source, '<title>%MODE%</title><iframe src="chapter.html"></iframe>')
+  await fs.writeFile(source, '<title>%MODE%</title><iframe src="' + folder + '/chapter.html"></iframe>')
   await fs.writeFile(chapter, '<p>可编辑的分章原稿</p>')
   await fs.writeFile(built, '<p>已有构建的整课</p>')
   const input = request(await host.open(source))
