@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { UserFacingError } from '../../../shared/errors'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
-import { isFunction, property, scripts, syntax } from '../../../shared/html/programRouteSyntax'
+import { isFunction, property, scripts, syntax, type Script } from '../../../shared/html/programRouteSyntax'
 import { webModuleCompilationInput } from '../../../shared/html/modules/moduleGraph'
 import { parseSourceSyntax, type SourceSyntaxNode } from '../../../shared/html/modules/sourceSyntax'
 import type { ExtractHtmlResourcesResult } from '../../../core/htmlImport/types'
@@ -43,66 +43,47 @@ export function usesViteTransforms(document: ExtractHtmlResourcesResult, scope: 
   // Match portablePrograms: import() in a classic script can be the only entry.
   const graph = webModuleCompilationInput(document, document.classicImports)
   if (!graph) return false
-  let injected: ReturnType<typeof pageGlobals> | undefined
-  return Object.entries(graph.input.files).some(([path, text]) =>
-    candidate(text) && moduleUsesVite(text, scope === 'single-file', name =>
-      (injected ??= pageGlobals(document.html, graph.entries))(path, name)))
-}
-
-// Classic scripts run during parsing. Deferred modules can also share window
-// properties, but only earlier writes can supply another module's startup.
-function pageGlobals(html: string, entries: Record<string, string>) {
-  const { inputs, tokens } = scripts(html)
-  const order = new Map<string, number>(), position = new Map<number, number>()
-  let index = 0
-  for (const tag of tokens) {
-    if (tag.kind !== 'start-tag' || tag.name !== 'script') continue
-    const path = entries[index++]
-    if (!path || tag.attributes?.some(attr => attr.name === 'async')) continue
-    position.set(tag.span.end, index)
-    if (!order.has(path)) order.set(path, index)
-  }
-  const first = new Map<string, number>()
-  const page = syntax(inputs.filter(input => !input.attribute))
-  // A write finishes after its right-hand side, including nested awaits.
-  const suspendAt = new Map<number, number>()
-  for (const node of page.nodes) {
-    if (node.type !== 'AwaitExpression' || page.enclosing(node)?.type !== 'Program') continue
-    const { offset } = page.script(node)
-    if (!suspendAt.has(offset)) suspendAt.set(offset, node.start)
-  }
-  for (const node of page.nodes) {
-    if (node.type !== 'VariableDeclaration' && node.type !== 'AssignmentExpression') continue
-    const script = page.script(node)
-    if (node.end > (suspendAt.get(script.offset) ?? Infinity) || page.enclosing(node)?.type !== 'Program') continue
-    if (node.type === 'VariableDeclaration') {
-      if (!script.module && node.kind === 'var') for (const { id, init } of node.declarations)
-        if (id.type === 'Identifier' && init) first.set(id.name, 0)
-      continue
+  // A project still needs transforms for code used later. Standalone startup
+  // follows only actual reads in module bodies and their page configuration.
+  const files = Object.entries(graph.input.files).filter(([, code]) => candidate(code))
+  const page = scope === 'single-file' && files.some(([, code]) => /\b(window|globalThis)\b/.test(code))
+    ? scripts(document.html) : undefined
+  const classic: Script[] = [], deferred = new Map<string, Script>()
+  if (page) {
+    const inline = new Map(page.inputs.filter(input => !input.attribute).map(input => [input.offset, input]))
+    let index = 0
+    for (const tag of page.tokens) {
+      if (tag.kind !== 'start-tag' || tag.name !== 'script') continue
+      const path = graph.entries[index++], script = inline.get(tag.span.end)
+      if (!script || tag.attributes?.some(attr => attr.name === 'async' || attr.name === 'src')) continue
+      if (!script.module) classic.push(script)
+      else if (path) deferred.set(path, script)
     }
-    if (node.left.type !== 'MemberExpression') continue
-    const { object, property: key, computed } = node.left
-    if (object.type !== 'Identifier' || object.name !== 'window' && object.name !== 'globalThis'
-      || page.bindingAt(object, object.name) !== undefined) continue
-    const name = property(key, computed), at = script.module ? position.get(script.offset) : 0
-    if (name != null && at !== undefined && (!first.has(name) || !at)) first.set(name, at)
   }
-  return (path: string, name: string) => (first.get(name) ?? Infinity) < (order.get(path) ?? 1)
-}
-
-function moduleUsesVite(code: string, singleFile: boolean, supplied: (name: string) => boolean) {
-  const program = parseSourceSyntax(code)
-  if (!program) return false
-  // Reject text-only matches before building bindings. A real project needs
-  // Vite even for transforms in code that runs later.
   function uses(value: unknown): boolean {
     if (Array.isArray(value)) return value.some(uses)
     return !!value && typeof value === 'object' && 'type' in value && (!!viteMember(value) || Object.values(value).some(uses))
   }
-  if (!uses(program)) return false
-  if (!singleFile) return true
-  const root = program as unknown as AnyNode
-  const scopes = syntax([{ root, code, offset: 0, module: true }])
+  const active = new Set<Script>()
+  for (const [path, code] of files) {
+    const script = deferred.get(path)
+    const root = script?.root ?? parseSourceSyntax(code) as unknown as AnyNode
+    if (!root || !uses(root)) continue
+    if (scope === 'project') return true
+    if (script) active.add(script)
+    else {
+      const standalone = { root, code, offset: 0, module: true }
+      if (startupRequiresVite([standalone], new Set([standalone]))) return true
+    }
+  }
+  return active.size > 0 && startupRequiresVite([...classic, ...deferred.values()], active)
+}
+
+// The parser scripts and deferred modules share one window. Each module
+// keeps its own bindings and import.meta. Unrelated scripts contribute only
+// the synchronous writes that actually run before the next module starts.
+function startupRequiresVite(inputs: Script[], active: Set<Script>) {
+  const scopes = syntax(inputs)
   const binding = (id: Identifier) => scopes.bindingAt(id, id.name)
   const global = (id: AnyNode, name: string) => id.type === 'Identifier' && id.name === name && binding(id) === undefined
 
@@ -123,6 +104,12 @@ function moduleUsesVite(code: string, singleFile: boolean, supplied: (name: stri
   let remaining = 2 * scopes.nodes.length
   const writesEnv = scopes.nodes.some(node => node.type === 'AssignmentExpression' && viteMember(node.left) === 'env')
   const host = { fields: new Map<string, Value>() }
+  const parser: Frame = { slots: new Map() }
+  const variables = new Map<string, ReturnType<typeof binding>>()
+  // Repeated var declarations share one property even when there is no
+  // unique binding node. Only the parser's own scope may use that fallback.
+  const pageVariable = (id: Identifier, key: ReturnType<typeof binding>, frame: Frame) =>
+    key !== undefined && variables.get(id.name) === key && (key !== null || frame === parser)
   let env: Value = 'missing-env', required = false
   function owner(frame: Frame, key: AnyNode) {
     while (!frame.slots.has(key) && frame.outer) frame = frame.outer
@@ -130,6 +117,7 @@ function moduleUsesVite(code: string, singleFile: boolean, supplied: (name: stri
   }
   function lookup(id: Identifier, frame: Frame): Value {
     const key = binding(id)
+    if (pageVariable(id, key, frame)) return host.fields.has(id.name) ? host.fields.get(id.name) : 'undefined'
     if (key) return owner(frame, key).slots.get(key)
     if (key === undefined && (id.name === 'globalThis' || id.name === 'window')) return host
     if (key === undefined && id.name === 'undefined') return 'undefined'
@@ -138,6 +126,13 @@ function moduleUsesVite(code: string, singleFile: boolean, supplied: (name: stri
     if (test.type === 'UnaryExpression' && test.operator === '!') {
       const value = condition(test.argument, frame)
       return value === undefined ? undefined : !value
+    }
+    if (test.type === 'MemberExpression' && test.object.type === 'Identifier' && lookup(test.object, frame) === host) {
+      const name = property(test.property, test.computed)
+      if (name == null) return
+      if (!host.fields.has(name)) return false
+      const value = host.fields.get(name)
+      return value === undefined ? undefined : typeof value === 'object'
     }
     if (test.type === 'Identifier' || viteMember(test) === 'env') {
       const value = test.type === 'Identifier' ? lookup(test, frame) : env
@@ -183,7 +178,7 @@ function moduleUsesVite(code: string, singleFile: boolean, supplied: (name: stri
   }
 
   // Aliases share the same fields, including replacement and deletion.
-  function* member(node: MemberExpression, frame: Frame, write?: { value: Value }): Trace {
+  function* member(node: MemberExpression, frame: Frame, write?: { value: Value; remove?: boolean }): Trace {
     const key = viteMember(node)
     if (key === 'env') {
       // Unknown calls can supply valid local defaults. Only a known absent
@@ -200,9 +195,8 @@ function moduleUsesVite(code: string, singleFile: boolean, supplied: (name: stri
     if (object.task && (name === 'then' || name === 'catch' || name === 'finally'))
       return { chain: { source: object.task, method: name } }
     if (name == null || !object.fields) return
-    if (write) object.fields.set(name, write.value)
-    if (object.fields.has(name)) return object.fields.get(name)
-    return object === host && supplied(name) ? undefined : 'undefined'
+    if (write && !(write.remove && object === host && variables.has(name))) object.fields.set(name, write.value)
+    return object.fields.has(name) ? object.fields.get(name) : 'undefined'
   }
 
   // Bind declarations, actual arguments and subsequent assignments alike.
@@ -210,7 +204,8 @@ function moduleUsesVite(code: string, singleFile: boolean, supplied: (name: stri
   function* assign(target: AnyNode, value: Value, frame: Frame): Trace {
     if (target.type === 'Identifier') {
       const key = binding(target)
-      if (key) (key === target ? frame : owner(frame, key)).slots.set(key, value)
+      if (pageVariable(target, key, frame)) host.fields.set(target.name, value)
+      else if (key) (key === target ? frame : owner(frame, key)).slots.set(key, value)
     } else if (target.type === 'AssignmentPattern') {
       if (value === 'undefined' || value === 'missing-env') value = yield* visit(target.right, frame)
       yield* assign(target.left, value, frame)
@@ -270,6 +265,9 @@ function moduleUsesVite(code: string, singleFile: boolean, supplied: (name: stri
     if (node.type === 'Literal') return node.value === null ? 'null' : undefined
     if (node.type === 'Program' || node.type === 'BlockStatement') {
       for (const item of node.body) {
+        // Hoist classic var names without resetting already populated fields.
+        if (frame === parser && item.type === 'VariableDeclaration' && item.kind === 'var')
+          for (const { id } of item.declarations) if (id.type === 'Identifier') variables.set(id.name, binding(id))
         const fn = item.type === 'ExportDefaultDeclaration' || item.type === 'ExportNamedDeclaration' ? item.declaration : item
         if (fn?.type === 'FunctionDeclaration' && fn.id) frame.slots.set(fn.id, { callable: { fn, frame } })
       }
@@ -292,6 +290,8 @@ function moduleUsesVite(code: string, singleFile: boolean, supplied: (name: stri
       return 'undefined'
     }
     if (isFunction(node)) return { callable: { fn: node, frame } }
+    if (node.type === 'VariableDeclarator' && !node.init && frame === parser
+      && node.id.type === 'Identifier' && variables.has(node.id.name)) return
     if (node.type === 'VariableDeclarator')
       return yield* assign(node.id, node.init ? yield* visit(node.init, frame) : 'undefined', frame)
     if (node.type === 'MemberExpression') return yield* member(node, frame)
@@ -316,7 +316,7 @@ function moduleUsesVite(code: string, singleFile: boolean, supplied: (name: stri
     }
     if (node.type === 'UnaryExpression') {
       if (node.operator === 'delete' && node.argument.type === 'MemberExpression') {
-        yield* member(node.argument, frame, { value: 'undefined' })
+        yield* member(node.argument, frame, { value: 'undefined', remove: true })
         return
       }
       yield* visit(node.argument, frame)
@@ -367,6 +367,12 @@ function moduleUsesVite(code: string, singleFile: boolean, supplied: (name: stri
         if (task.waiting) external.push(task)
         return { task }
       }
+      if (args[0] === host && node.callee.type === 'MemberExpression' && global(node.callee.object, 'Object')
+        && property(node.callee.property, node.callee.computed) === 'assign') {
+        for (const source of args.slice(1)) if (typeof source === 'object' && source.fields)
+          for (const [key, value] of source.fields) host.fields.set(key, value)
+        return host
+      }
       if (node.callee.type === 'MemberExpression' && global(node.callee.object, 'Promise')) {
         const method = property(node.callee.property, node.callee.computed)
         if (method === 'reject') return { task: { result: 'rejected' } }
@@ -388,12 +394,25 @@ function moduleUsesVite(code: string, singleFile: boolean, supplied: (name: stri
     }
   }
 
-  start(visit(root, { slots: new Map() }))
-  while (!required && (ready.length || external.length)) {
-    if (ready.length) ready.shift()!()
-    else settle(external.shift()!)
+  for (const script of inputs) {
+    env = 'missing-env'
+    required = false
+    start(visit(script.root, script.module ? { slots: new Map(), outer: parser } : parser))
+    if (active.has(script)) {
+      // An awaited initializer can finish for its own consumer. Later scripts
+      // cannot assume it finished before their synchronous startup.
+      const synchronous = host.fields
+      if ((ready.length || external.length) && inputs.length > 1) host.fields = new Map(synchronous)
+      while (!required && (ready.length || external.length)) {
+        if (ready.length) ready.shift()!()
+        else settle(external.shift()!)
+      }
+      if (required) return true
+      host.fields = synchronous
+    }
+    ready.length = external.length = 0
   }
-  return required
+  return false
 }
 
 /** Both export paths recognize the same project without executing its scripts. */
