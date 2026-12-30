@@ -46,10 +46,22 @@ export function usesViteTransforms(document: ExtractHtmlResourcesResult, scope: 
     const node = value as SourceSyntaxNode
     const key = viteMember(node)
     if (scope === 'single-file') {
-      // A browser can use a fallback when the page checks for Vite first.
-      if (node.type === 'LogicalExpression' && node.operator === '&&' && viteMember(node.left)) return false
-      if ((node.type === 'ConditionalExpression' || node.type === 'IfStatement') && viteMember(node.test))
-        return visit(node.alternate, node)
+      // Without the project, only a required evaluation can justify stopping
+      // export. A condition always runs, its branches or a callback may not.
+      if (node.type === 'LogicalExpression') return visit(node.left, node)
+      if (node.type === 'ConditionalExpression' || node.type === 'IfStatement') return visit(node.test, node)
+      if (node.type === 'TryStatement' && node.handler) return visit(node.finalizer, node)
+      if (node.type === 'FunctionDeclaration') return false
+      if (node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression')
+        return parent?.type === 'CallExpression' && parent.callee === node && !node.generator && visit(node.body, node)
+      if (node.type === 'BlockStatement') {
+        // An early return may protect the rest of an immediately invoked body.
+        for (const statement of node.body as SourceSyntaxNode[]) {
+          if (visit(statement, node)) return true
+          if (statement.type === 'IfStatement' || statement.type === 'ReturnStatement' || statement.type === 'ThrowStatement') break
+        }
+        return false
+      }
       if (key) {
         if (!parent || parent.optional) return false
         return key === 'env' ? parent.type === 'MemberExpression' && parent.object === node

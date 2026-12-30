@@ -70,21 +70,38 @@ it('detects a required Vite runtime with only a single-file grant and keeps ordi
     await mkdir(workspaceRoot)
     await writeFile(filename, '<main></main><script type="module">document.querySelector("main").textContent=import.meta.env.MODE</script>')
     const host = new DocumentHostService(path.join(root, 'documents'))
-    const { documentId, epoch, revision } = await host.open(filename)
+    const { documentId, epoch } = await host.open(filename)
     const current = () => host.internalAPI.read(documentId)
+    const edit = async (operationId: string, source: string) => {
+      const result = await host.internalAPI.dispatch({ actor: 'human', documentId, epoch, operationId, baseRevision: (await current()).revision,
+        mutation: { type: 'command', command: { type: 'markdown.replace', source } } })
+      expect(result.status).toBe('applied')
+    }
+    await expect(buildHtmlDocumentDelivery(host, await current(), access)).rejects.toThrow(/Vite.*导出离线网页/)
+    await edit('immediate', '<script type="module">(() => { document.title=import.meta.env.MODE })()</script>')
     await expect(buildHtmlDocumentDelivery(host, await current(), access)).rejects.toThrow(/Vite.*导出离线网页/)
     const source = `<main>%MODE%</main><script type="module">
-      document.title=import.meta.env?.MODE ?? "import.meta.env.MODE"
-      document.body.dataset.mode=(import.meta.env && import.meta.env.MODE) || "portable"
-      document.body.dataset.name=import.meta.env ? import.meta.env.VITE_NAME : "offline"
+      const whenBuilt = () => import.meta.env.MODE
+      export default [
+        import.meta.env?.MODE ?? "import.meta.env.MODE",
+        (import.meta.env && import.meta.env.MODE) || "portable",
+        import.meta.env ? import.meta.env.VITE_NAME : "offline",
+        typeof import.meta.env !== "undefined" ? import.meta.env.MODE : "offline",
+        import.meta.env != null ? import.meta.env.MODE : "offline",
+        "env" in import.meta ? import.meta.env.MODE : "offline",
+        import.meta.env ? whenBuilt() : "offline",
+        (() => { if (!import.meta.env) return "early"; return import.meta.env.MODE })()
+      ]
     </script>`
-    await host.internalAPI.dispatch({ actor: 'human', documentId, epoch, operationId: 'fallback', baseRevision: revision,
-      mutation: { type: 'command', command: { type: 'markdown.replace', source } } })
+    await edit('fallback', source)
     const result = await buildHtmlDocumentDelivery(host, await current(), access)
     const html = new TextDecoder().decode(result.bytes)
     expect(html).toContain('%MODE%')
-    expect(html).toContain('portable')
-    expect(html).toContain('offline')
+    const code = /<script type="module">([\s\S]*?)<\/script>/.exec(html)![1]!
+    const url = 'data:text/javascript;charset=utf-8,' + encodeURIComponent(code)
+    expect((await import(/* @vite-ignore */ url)).default).toEqual([
+      'import.meta.env.MODE', 'portable', 'offline', 'offline', 'offline', 'offline', 'offline', 'early',
+    ])
   } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 5 })
   }
