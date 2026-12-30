@@ -133,6 +133,17 @@ export function mediaSource(path: string, resolve?: ResolveMedia) {
 const inlineAsset = /\.(?:jpe?g|gif|png|webp|avif|svg|ico|bmp|apng|woff2?|otf|ttf|vtt)$/i
 const local = (ref: string) => !/^(?:[a-z][\w+.-]*:|\/\/|#)/i.test(ref)
 
+// esbuild only resolves url() tokens. Expose quoted image-set candidates to
+// the same resolver, keeping their CSS escapes and nested type() intact.
+function cssImageUrls(code: string) {
+  if (!/image-set\s*\(/i.test(code)) return code
+  for (const { start, end } of cssUrlReferences(code, true).reverse()) {
+    if (code[start] === '"' || code[start] === "'")
+      code = code.slice(0, start) + 'url(' + code.slice(start, end) + ')' + code.slice(end)
+  }
+  return code
+}
+
 type ReaderImportMap = { document: string; bindings: Readonly<Record<string, string>> }
 type ReaderDocument = { owner: string; workbookResponse: boolean }
 type ReaderEntry = { path: string; inline?: string; loader: 'js' | 'css'; suffix?: string; alias?: string }
@@ -360,7 +371,8 @@ export class ReaderSources {
           if (!loader) throw new Error('不支持的导入 ' + args.path)
           const original = this.text(args.path)
           const body = this.markTextOrigins ? markJsxRows(args.path, original) : original
-          return { contents: loader === 'css' || loader === 'json' ? body : this.moduleSource(args.path, this.scriptResources(body, document, args.path), map), loader }
+          if (loader === 'css') return { contents: cssImageUrls(body), loader }
+          return { contents: loader === 'json' ? body : this.moduleSource(args.path, this.scriptResources(body, document, args.path), map), loader }
         })
       } }],
     })
@@ -369,6 +381,7 @@ export class ReaderSources {
   }
 
   async stylesheet(code: string, path: string) {
+    code = cssImageUrls(code)
     // Native preview needs no CSS lowering. Keep the bundler for imports and
     // paths that still need a project lookup (including escaped CSS names).
     if (this.preview && !/@import|\\/i.test(code) && !editor.test(code) &&
@@ -561,9 +574,9 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
           sources.noteExternal(url)
         })
         replacement = 'srcset="' + escapeHtml(candidates) + '"'
-      } else if (sources && ref && a.name === 'style' && /url\s*\(/i.test(ref)) {
+      } else if (sources && ref && a.name === 'style' && /(?:url|image-set)\s*\(/i.test(ref)) {
         let style = ref
-        for (const { start, end, reference } of cssUrlReferences(ref).reverse()) {
+        for (const { start, end, reference } of cssUrlReferences(ref, true).reverse()) {
           if (!reference) continue
           if (!local(reference)) { sources.noteExternal(reference); continue }
           style = style.slice(0, start) + 'url(' + JSON.stringify(sources.assetUrl(owner, reference)) + ')' + style.slice(end)

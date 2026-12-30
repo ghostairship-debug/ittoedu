@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
+import { compileHtml, ReaderSources } from '../../src/core/delivery/html'
 import { projectDelivery } from '../../src/core/v2/glxDeliveryScope'
 import { parseProject } from '../../src/core/v2/guolingProject'
 
@@ -31,6 +32,26 @@ it('retains the selected site root and the spelling of nested imports, without p
   for (const scope of [{ pageIds: ['east'] }, { programPath: east }]) {
     expect(projectDelivery(p, scope).files).toEqual(needed)
   }
+})
+
+it('keeps quoted image-set candidates in scoped GLX styles and resolves each image once for offline reading', async () => {
+  const html = `<div style='background-image:image-set("card.svg" 1x, url("large.svg") 2x)'></div>
+    <style>.badge{background-image:image-set("badge.svg" 1x)}</style>
+    <link rel="stylesheet" href="./style.css">`
+  const images = ['card.svg', 'large.svg', 'badge.svg', 'nested/mark.svg'].map(name => 'web/port/east/' + name)
+  const files = {
+    [east]: html,
+    'web/port/east/style.css': '@import "./nested/theme.css";',
+    'web/port/east/nested/theme.css': '.label{background-image:image-set("mark.svg" type("image/svg+xml") 1x)}',
+    ...Object.fromEntries(images.map((path, index) => [path, '<svg width="' + (index + 1) + '"/>'])),
+  }
+  const scoped = projectDelivery(site({ ...files, 'web/port/west/card.svg': '<svg/>' }), { pageIds: ['east'] })
+  expect(scoped.files).toEqual(files)
+  const sources = new ReaderSources(scoped)
+  const output = decodeURIComponent(await compileHtml(html, east, sources))
+  for (const path of images) expect(output.split(sources.asset(path))).toHaveLength(2)
+  expect(output).toContain('type("image/svg+xml")')
+  expect(output).not.toContain('url(url(')
 })
 
 it('uses an embedded CSV reader without publishing a neighbouring file named like its alias', () => {

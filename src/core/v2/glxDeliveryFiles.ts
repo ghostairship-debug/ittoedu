@@ -43,7 +43,7 @@ export function deliveryFiles(project: ProjectData, roots: Set<string>, dependen
     referring = ownerFile
   }
   function css(path: string, text: string) {
-    for (const { reference } of [...cssImportReferences(text), ...cssUrlReferences(text)]) follow(path, reference)
+    for (const { reference } of [...cssImportReferences(text), ...cssUrlReferences(text, true)]) follow(path, reference)
   }
   function script(path: string, text: string, context?: ScriptContext) {
     // A shared script can fetch different data in two documents. Only import.meta.url
