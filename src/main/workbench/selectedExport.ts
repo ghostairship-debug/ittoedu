@@ -51,8 +51,11 @@ export function htmlNavigationPaths(entry: string, html: string, files: Readonly
       } else continue
       const link = tag.attributes?.find(attr => attr.name === attribute)
         ?? (attribute === 'href' ? tag.attributes?.find(attr => attr.name === 'xlink:href') : undefined)
-      const reference = link?.decodedValue?.trim()
-      if (!reference) continue
+      if (!link) continue
+      const reference = link.decodedValue?.trim() ?? ''
+      // Even an empty href resolves against <base>. Empty form actions
+      // submit to the document itself, independently of the base.
+      if (!reference && attribute !== 'href') continue
       try {
         const url = resolve(reference, base)
         if (url.protocol === 'file:' && !url.host) paths.add(fileURLToPath(url))
