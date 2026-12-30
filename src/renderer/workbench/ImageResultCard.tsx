@@ -24,8 +24,9 @@ function parseFrame(values: Record<'x' | 'y' | 'width' | 'height', string>): Ima
   const frame = { x: Number(values.x), y: Number(values.y), width: Number(values.width), height: Number(values.height) }
   return Object.values(frame).every(Number.isFinite) && frame.width > 0 && frame.height > 0 ? frame : null
 }
-export function ImageResultCard({ api, owner, refreshVersion, documents = window.desktopAPI?.documents }: {
-  api: ImageResultsDesktopAPI; owner: ImageResultOwner; refreshVersion?: number; documents?: DocumentHostAPI;
+export function ImageResultCard({ api, owner, refreshVersion, documents = window.desktopAPI?.documents, onEditingChange }: {
+  api: ImageResultsDesktopAPI; owner: ImageResultOwner; refreshVersion?: number; documents?: DocumentHostAPI
+  onEditingChange?(active: boolean): void
 }) {
   const [view, setView] = useState<ImageResultView>(), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const [readError, setReadError] = useState(''), [reload, setReload] = useState(0)
@@ -38,7 +39,7 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
   const [resourceId, setResourceId] = useState(''), [preview, setPreview] = useState<string>(), [prompt, setPrompt] = useState('')
   const [frameValues, setFrameValues] = useState({ x: '', y: '', width: '', height: '' })
   const retryApply = useRef<Parameters<ImageResultsDesktopAPI['apply']>[0] | null>(null)
-  const retryEdit = useRef<Parameters<ImageResultsDesktopAPI['edit']>[0] | null>(null)
+  const retryEdit = useRef<{ input: Parameters<ImageResultsDesktopAPI['edit']>[0]; changed: boolean } | null>(null)
   const previewGeneration = useRef(0)
   const [retryKind, setRetryKind] = useState<'apply' | 'edit' | null>(null)
   useSyncExternalStore(workbenchSelection.subscribe, workbenchSelection.readVersion)
@@ -127,6 +128,9 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
     ? { name: binding.path.split(/[\\/]/).pop() || binding.path, path: binding.path }
     : { name: binding.suggestedName, path: '' })), [available])
   const selected = available.find(value => value.documentId === destination?.documentId && value.epoch === destination.epoch)
+  // Collapsing an active card must preserve its target, draft and pending action ID.
+  const editing = Boolean(prompt || selected || retryKind || busy)
+  useEffect(() => { onEditingChange?.(editing) }, [editing, onEditingChange])
   const documentId = selected?.documentId ?? ''
   const model = selected?.model
   const project = useMemo(() => {
@@ -188,6 +192,12 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
     if (!('revision' in result)) throw new Error(result.message)
     retryApply.current = null; setRetryKind(null); await refresh()
   }
+  const submitEdit = async (pending: NonNullable<typeof retryEdit.current>) => {
+    await api.edit(pending.input)
+    if (!pending.changed) setPrompt('')
+    retryEdit.current = null
+    setRetryKind(null)
+  }
   const readFailure = readError && <>
     <DismissibleError message={readError} />
     <button type="button" onClick={() => { setReadError(''); setReload(value => value + 1) }}>重新读取图片成果</button>
@@ -237,16 +247,20 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
       <div>{(!selected || project) && <button type="button" disabled={busy || !page || !frame || Boolean(retryKind)} onClick={() => void act(() => apply('insert'))}>插入图片</button>}
         <button type="button" disabled={busy || (!picture && !htmlImage) || Boolean(retryKind)} onClick={() => void act(() => apply('replace'))}>替换选中图片</button></div>
       {selected && !model?.resources.glx && <small>{htmlImage ? `替换目标：${selection!.label}` : '请在网页编辑模式中选中一张图片。'}</small>}
-      <label>继续编辑图片<textarea value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="描述这张图片需要怎样修改" /></label>
+      <label>继续编辑图片<textarea value={prompt} onChange={event => {
+        if (retryEdit.current) retryEdit.current.changed = true
+        setPrompt(event.target.value)
+      }} placeholder="描述这张图片需要怎样修改" /></label>
       <small>使用当前图片编辑设置发起新请求；保留原图，不自动应用。</small>
       <button type="button" disabled={busy || !prompt.trim() || Boolean(retryKind)} onClick={() => void act(async () => {
-        const input = { ...owner, resourceId, actionId: crypto.randomUUID(), prompt }; retryEdit.current = input; setRetryKind('edit')
-        await api.edit(input); retryEdit.current = null; setRetryKind(null); setPrompt('')
+        retryEdit.current = { input: { ...owner, resourceId, actionId: crypto.randomUUID(), prompt }, changed: false }
+        setRetryKind('edit')
+        await submitEdit(retryEdit.current)
       })}>发送图片编辑请求</button>
     </>}
     {retryKind && <button type="button" disabled={busy} onClick={() => void act(async () => {
       if (retryKind === 'apply' && retryApply.current) { const result = await api.apply(retryApply.current); if (!('revision' in result)) throw new Error(result.message); await refresh() }
-      else if (retryEdit.current) await api.edit(retryEdit.current)
+      else if (retryEdit.current) return submitEdit(retryEdit.current)
       retryApply.current = null; retryEdit.current = null; setRetryKind(null)
     })}>查询上次操作结果</button>}
     {retryKind && <button type="button" disabled={busy} onClick={() => { retryApply.current = null; retryEdit.current = null; setRetryKind(null) }}>已检查当前结果，重新选择操作</button>}

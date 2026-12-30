@@ -317,6 +317,7 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, draftSubtitle, c
   item: DisplayItem; draftSubtitle?: string; expanded: boolean; onExpanded(open: boolean): void; conversationId: string; readBody?: ReadBody; snapshotVersion?: object
   facts: Pick<ExecutionTimelineItemFact, 'documentId' | 'application' | 'save'>; ended: boolean; endStatus?: string; parentLabel?: string; runCommitSequence?: number
 }) {
+  const [editingImage, setEditingImage] = useState(false)
   const nativeResultId = item.type === 'image' && item.source === 'external-mcp'
     ? item.data.resourceIds?.find(id => id.startsWith('workspace-image:')) : undefined
   const nativeImage = useMemo(() => nativeResultId && workspaceId
@@ -357,7 +358,7 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, draftSubtitle, c
   const body = <>
     {nativeImage && imageResults?.readChoice && <WorkspaceImageThumbnail source={nativeImage} read={imageResults.readChoice} alt="原生 Agent 返回图片" />}
     {item.type === 'image' && item.data.jobId && imageResults && workspaceId && conversationId
-      ? <ImageResultCard api={imageResults} refreshVersion={runCommitSequence}
+      ? <ImageResultCard key={item.data.jobId} api={imageResults} refreshVersion={runCommitSequence} onEditingChange={setEditingImage}
         owner={{ workspaceId, conversationId, runId: item.runId, jobId: item.data.jobId }} />
       : <ItemContent item={item} readBlob={readBlob} readBody={readBody} snapshotVersion={snapshotVersion} onOpenHtmlReply={onOpenHtmlReply} />}
     {item.data.webSources?.length ? <ul aria-label="搜索来源">{item.data.webSources.map(source =>
@@ -398,7 +399,7 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, draftSubtitle, c
     {isCollapsible ? <details open={expanded} onToggle={event => { if (event.currentTarget.open !== expanded) onExpanded(event.currentTarget.open) }}>
       <summary><strong>{heading}</strong>{displayedStatus && !repeatedStatus && <span> · {editConflict ? '修改冲突' : savedFile && !item.data.offlinePage ? '已保存' : displayedStatus}</span>}
         {item.type === 'run.end' && 'body' in item && <RunTime time={item.time} startedAt={item.runStartedAt} />}</summary>
-      {source && <small>{source}</small>}{item.data.toolName && <small>工具：{item.data.toolName}</small>}{expanded && body}
+      {source && <small>{source}</small>}{item.data.toolName && <small>工具：{item.data.toolName}</small>}{(expanded || editingImage) && body}
     </details> : <><Sparkles className="execution-timeline__reply-mark" size={17} aria-hidden="true" />
       {fragment && <header><strong>回复中断，以下是已收到的片段</strong></header>}
       {heading !== titles.text && <header><strong>{heading}</strong></header>}{source && <small>{source}</small>}{body}

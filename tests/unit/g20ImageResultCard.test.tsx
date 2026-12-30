@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { ExecutionTimeline } from '../../src/renderer/workbench/ExecutionTimeline'
 import { ImageResultCard } from '../../src/renderer/workbench/ImageResultCard'
 import { WorkspaceMediaSourceProvider, type WorkspaceMediaSource } from '../../src/renderer/lessonWorkspace/workspaceMediaSourceContext'
 import type { ImageResultEvent, ImageResultView, ImageResultsDesktopAPI } from '../../src/shared/workbench/imageResultsDesktop'
@@ -48,6 +49,38 @@ function readyView(documentId: string): ImageResultView {
       accountId: 'account', authKind: 'oauth', billing: { kind: 'subscription' }, references: [], querySupport: 'unavailable', charge: 'unknown', requestedImageModel: 'chosen-image' },
   } }
 }
+
+it.each(['再加两只白鹭', '调亮海面'])('retains the unsubmitted image edit on collapse and keeps later typing (%s)', async next => {
+  const ready = readyView('workspace:fixture')
+  ready.job.resources.push({ ...ready.job.resources[0], resourceId: 'second' })
+  let complete!: () => void
+  const edit = vi.fn(() => new Promise<void>(resolve => { complete = resolve }))
+  const api = { read: vi.fn(async () => ready), list: vi.fn(async () => [ready]), edit,
+    subscribe: () => () => {}, preview: vi.fn(), apply: vi.fn(), stop: vi.fn() } as unknown as ImageResultsDesktopAPI
+  const { container } = render(<ExecutionTimeline workspaceId={owner.workspaceId} imageResults={api} projection={{
+    conversationId: owner.conversationId, cursor: 1, items: [{ runId: owner.runId, taskId: 'task', itemId: 'art',
+      source: 'builtin', type: 'image', time: 1, sequence: 1, content: [], data: { jobId: owner.jobId } }],
+  }} />)
+  const details = container.querySelector<HTMLDetailsElement>('.execution-timeline__card--image > details')!
+  const show = (open: boolean) => act(() => { details.open = open; fireEvent(details, new Event('toggle')) })
+  expect(api.read).not.toHaveBeenCalled()
+  show(true)
+  fireEvent.change(await screen.findByLabelText('继续编辑图片'), { target: { value: '保留水彩纹理' } })
+  show(false)
+  show(true)
+  const prompt = await screen.findByLabelText('继续编辑图片')
+  expect(api.read).toHaveBeenCalledOnce()
+  expect(prompt).toHaveValue('保留水彩纹理')
+  expect(edit).not.toHaveBeenCalled()
+  fireEvent.change(prompt, { target: { value: '调亮海面' } })
+  fireEvent.click(screen.getByRole('button', { name: '发送图片编辑请求' }))
+  fireEvent.change(screen.getByLabelText('图片'), { target: { value: 'second' } })
+  fireEvent.change(prompt, { target: { value: '' } })
+  fireEvent.change(prompt, { target: { value: next } })
+  await act(async () => { complete() })
+  expect(prompt).toHaveValue(next)
+  expect(edit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ resourceId: 'image', prompt: '调亮海面' }))
+})
 
 it('only reads and watches insertion targets when a result has an image to apply', async () => {
   const ready = readyView('workspace:fixture')
