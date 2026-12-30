@@ -12,7 +12,7 @@ export type OfficeItem =
   | { kind: 'fill'; box: Box; color: string; opacity: number; radius: number }
   | { kind: 'media'; box: Box; title: string; src: string; tag: 'audio' | 'video'; extension: string; cover?: string }
   | { kind: 'table'; rows: OfficeCell[][] }
-type OfficeFrame = { path: number[]; matrix: number[]; bounds: Box; owner: string; at: number }
+type OfficeFrame = { path: number[]; matrix: number[]; bounds: Box; owner: string; at: number; masks: Box[] }
 export type OfficeSheet = { width: number; height: number; items: OfficeItem[]; warnings: string[]; frames: OfficeFrame[] }
 
 // Runs inside the same offline window as printing. Only the prepared view
@@ -55,7 +55,7 @@ async function readSheet(cssAxes: typeof splitCssAxes, index: number, flow: bool
     if (/\p{Script=Han}/u.test(text)) return first === 'serif' ? 'SimSun' : 'Microsoft YaHei'
     return first === 'monospace' ? 'Consolas' : first === 'serif' ? 'Times New Roman' : 'Arial'
   }
-  function visit(root: Element, view: DOMMatrixReadOnly, boundary: Box, owner: string, path: number[]) {
+  function visit(root: Element, view: DOMMatrixReadOnly, boundary: Box, owner: string, path: number[], parentMasks: Box[]) {
     const doc = root.ownerDocument, win = doc.defaultView!
     const ranges: Range[] = []
     const extracted: HTMLElement[] = []
@@ -93,7 +93,7 @@ async function readSheet(cssAxes: typeof splitCssAxes, index: number, flow: bool
       }
       return surfaces
     }
-    function masked(img: HTMLImageElement, bounds: DOMRect) {
+    function masked(target: HTMLImageElement | HTMLIFrameElement, bounds: DOMRect, masks?: Box[]) {
       backgrounds ??= paintedSurfaces()
       let hits: HTMLStyleElement | undefined
       const inFront = (node: Element, area: DOMRect, style: CSSStyleDeclaration) => {
@@ -103,20 +103,25 @@ async function readSheet(cssAxes: typeof splitCssAxes, index: number, flow: bool
         if (!(right > x && bottom > y)) return false
         // Decorative covers often let clicks pass through. Temporarily make
         // them hit-testable, without changing layout or the captured slide.
-        if (!hits && (style.pointerEvents === 'none' || win.getComputedStyle(img).pointerEvents === 'none')) {
+        if (!hits && (style.pointerEvents === 'none' || win.getComputedStyle(target).pointerEvents === 'none')) {
           hits = doc.createElement('style')
           hits.textContent = '*, *::before, *::after { pointer-events: auto !important }'
           doc.head.append(hits)
         }
         const stack = doc.elementsFromPoint((x + right) / 2, (y + bottom) / 2)
         const i = stack.indexOf(node)
-        return i >= 0 && stack.indexOf(img) > i
+        if (i < 0 || stack.indexOf(target) <= i) return false
+        if (!masks) return true
+        // An iframe can contain several independent pictures. Pass just
+        // the covered regions into its reader in slide coordinates.
+        masks.push(rect(new DOMRect(x, y, right - x, bottom - y)))
+        return false
       }
       try {
         // Chromium identifies a pseudo-element by its originating element.
         // Its host's normal background, behind the image, must not count.
         return backgrounds.some(({ node, bounds: area, style, pseudo }) =>
-          (pseudo || !node.contains(img)) && inFront(node, area, style))
+          (pseudo || !node.contains(target)) && inFront(node, area, style))
       } finally { hits?.remove() }
     }
     const center = (bounds: DOMRect) => view.transformPoint({ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 })
@@ -282,9 +287,11 @@ async function readSheet(cssAxes: typeof splitCssAxes, index: number, flow: bool
           const inner = new DOMMatrixReadOnly([projection.a, projection.b, projection.c, projection.d, point.x, point.y])
             .translate(frame.clientLeft - frame.offsetWidth / 2, frame.clientTop - frame.offsetHeight / 2)
           const target = [...path, position], boundsInSheet = intersect(clip, box)
-          if (child) visit(child, inner, boundsInSheet, block, target)
+          const masks = parentMasks.slice()
+          if (!flow) masked(frame, bounds, masks)
+          if (child) visit(child, inner, boundsInSheet, block, target, masks)
           else frames.push({ path: target, matrix: [inner.a, inner.b, inner.c, inner.d, inner.e, inner.f],
-            bounds: boundsInSheet, owner: label, at: items.length })
+            bounds: boundsInSheet, owner: label, at: items.length, masks })
         } else warnings.add(label + '的嵌入网页无法单独提取')
         return
       }
@@ -409,6 +416,13 @@ async function readSheet(cssAxes: typeof splitCssAxes, index: number, flow: bool
             return { ...mask, style: frame.style }
           })
           if (crop.w <= 0 || crop.h <= 0) return
+          if (!flow && parentMasks.some(mask => {
+            const overlap = intersect(mask, rotate ? box : crop)
+            return overlap.w > 0 && overlap.h > 0
+          })) {
+            warnings.add(title + '的图片样式保留在底图中')
+            return
+          }
           // Embed only the visible pixels, including rounded clipping windows.
           const canvas = doc.createElement('canvas')
           const matrix = picture.matrix
@@ -539,7 +553,7 @@ async function readSheet(cssAxes: typeof splitCssAxes, index: number, flow: bool
       win.CSS.highlights.set('glx-export', highlight)
     }
   }
-  visit(sheet, new DOMMatrixReadOnly(sub?.matrix), sub?.bounds ?? { x: 0, y: 0, w: width, h: height }, sub?.owner ?? '', sub?.path ?? [])
+  visit(sheet, new DOMMatrixReadOnly(sub?.matrix), sub?.bounds ?? { x: 0, y: 0, w: width, h: height }, sub?.owner ?? '', sub?.path ?? [], sub?.masks ?? [])
   if (!sub) await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   return { width, height, items, warnings: [...warnings], frames }
 }

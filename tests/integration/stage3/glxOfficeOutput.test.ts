@@ -320,6 +320,43 @@ it('keeps only masked photos in the PowerPoint background and preserves uncovere
   } finally { await browser.close() }
 }, 15000)
 
+it('respects parent masks over scaled iframes without flattening their other pictures', async () => {
+  const { project } = glxObservationFixture('跨页遮挡')
+  const plan = glxPrintPlan(project, { type: 'print', output: 'pptx', paper: 'A4', landscape: true, fit: 'contain' })
+  const png = await sharp({ create: { width: 100, height: 100, channels: 3, background: 'blue' } })
+    .extend({ right: 100, background: 'red' }).png().toBuffer()
+  const src = 'data:image/png;base64,' + png.toString('base64')
+  const row = (name: string, top: number, sandbox = '') =>
+    '<section style="top:' + top + 'px"><div class="behind"></div><iframe ' + sandbox +
+    ' srcdoc="<body style=margin:0><img alt=' + name + '遮挡 src=' + src + '><img style=margin-left:50px alt=' + name +
+    '保留 src=' + src + '>"></iframe><div class="cover"></div></section>'
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true, viewport: { width: 640, height: 360 } })
+    await page.setContent('<style>body{margin:0}article{width:640px;height:360px}' +
+      'section{position:absolute;left:40px}iframe{border:0;position:absolute;width:500px;height:120px;transform-origin:0 0;transform:scale(.8)}' +
+      'section div{position:absolute;top:-4px;width:90px;height:90px;background:white;pointer-events:none}' +
+      '.cover{left:96px}.behind{left:280px}</style><article>' + row('同源', 10) + row('沙箱', 160, 'sandbox') + '</article>')
+    const before = await page.screenshot()
+    const result = await glxOfficeOutput(plan, 'pptx', {
+      read: script => page.evaluate(script),
+      readFrame: (indices, script) => indices.reduce((frame, i) => frame.childFrames()[i]!, page.mainFrame()).evaluate(script),
+      capture: (width, height) => page.screenshot({ clip: { x: 0, y: 0, width, height } }),
+    })
+    const pkg = new OfficePackage(result.bytes), part = 'ppt/slides/slide1.xml', xml = pkg.xml(part)
+    const background = descendants(descendants(xml, NS.slide, 'bg')[0], NS.drawing, 'blip')[0]
+    const data = pkg.parts[pkg.relationships(part).get(background.getAttribute('r:embed')!)!]
+    for (const top of [10, 160]) for (const source of [before, data]) {
+      const pixels = await pictureSamples(await sharp(source).extract({ left: 40, top, width: 160, height: 80 }).png().toBuffer())
+      expect(pixels.left).toEqual([0, 0, 255, 255])
+      expect(pixels.right).toEqual([255, 255, 255, 255])
+    }
+    expect(descendants(xml, NS.slide, 'pic').map(pic => descendants(pic, NS.slide, 'cNvPr')[0].getAttribute('name')))
+      .toEqual(['同源保留', '沙箱保留'])
+    for (const label of ['同源遮挡', '沙箱遮挡']) expect(result.warnings.join()).toContain(label + '的图片样式保留在底图中')
+  } finally { await browser.close() }
+}, 15000)
+
 it('clips editable PowerPoint pictures at rounded image, parent and ancestor edges', async () => {
   const { project } = glxObservationFixture('圆形观察窗')
   const plan = glxPrintPlan(project, { type: 'print', output: 'pptx', paper: 'A4', landscape: true, fit: 'contain' })
