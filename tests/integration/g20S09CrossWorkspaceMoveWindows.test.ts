@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { expect, it } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { relocatedDocumentPath } from '../../src/main/workbench/DocumentFileCoordinator'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 
 const testCase = process.platform === 'win32' ? it : it.skip
@@ -168,9 +169,9 @@ testCase('S09-T03 overlapping authorized roots treat the same physical source an
   }
 }, 30_000)
 
-testCase('S09-T03 does not delete a source changed after a verified cross-volume copy', async () => {
+testCase.each(['edit', 'replace', 'unopened'])('S09-T03 keeps the source binding after a change during cross-volume copy (%s)', async mode => {
   await fs.mkdir(outputBase, { recursive: true })
-  const evidence = path.join(outputBase, 'cross-volume-move', 'source-changed-evidence.json')
+  const evidence = path.join(outputBase, 'cross-volume-move', mode === 'edit' ? 'source-changed-evidence.json' : `source-${mode}-evidence.json`)
   await fs.rm(evidence, { force: true })
   const sourceRoot = await fs.mkdtemp(path.join(sourceBase, 'g20-s09-source-change-'))
   const targetRoot = await fs.mkdtemp(path.join(outputBase, 'source-change-target-'))
@@ -179,14 +180,20 @@ testCase('S09-T03 does not delete a source changed after a verified cross-volume
     const original = path.join(sourceRoot, 'changed.md'), copied = path.join(targetRoot, 'changed.md')
     await fs.writeFile(original, '# Before\n')
     const removes: string[] = []
-    const host = new DocumentHostService(path.join(targetRoot, 'recovery'), { fileOperations: {
+    const owner = path.join(targetRoot, 'recovery')
+    const host = new DocumentHostService(owner, { fileOperations: {
       rename: async (_from, to, perform) => {
         await perform()
-        if (to === copied) await fs.writeFile(original, '# External change after verified copy\n')
+        if (to !== copied) return
+        const write = mode === 'edit' ? original : path.join(sourceRoot, 'incoming.md')
+        await fs.writeFile(write, '# External change after verified copy\n')
+        if (write !== original) await fs.rename(write, original)
       },
       remove: async filename => { removes.push(filename); await fs.rm(filename, { recursive: true, force: false }) },
     } })
-    const opened = await host.open(original)
+    const opened = mode === 'unopened' ? undefined : await host.open(original)
+    if (opened) await host.internalAPI.dispatch({ documentId: opened.documentId, epoch: opened.epoch, operationId: 'author-change',
+      actor: 'human', baseRevision: opened.revision, mutation: { type: 'command', command: { type: 'markdown.replace', source: '# Author draft\n' } } })
     const source = await host.files.registerRoot(sourceRoot), target = await host.files.registerRoot(targetRoot)
     const listed = await host.files.listChildren({ workspaceId: source.workspaceId, directoryEntryId: source.rootEntryId })
     const item = listed.entries.find(entry => entry.status === 'accessible' && entry.name === 'changed.md')
@@ -196,15 +203,24 @@ testCase('S09-T03 does not delete a source changed after a verified cross-volume
     expect(result).toMatchObject({ status: 'partial', items: [{ status: 'partial',
       error: { code: 'source-changed-after-copy' } }] })
     expect(removes).not.toContain(original)
+    if (opened) {
+      expect(await host.internalAPI.read(opened.documentId)).toMatchObject({ binding: { path: original, bindingVersion: 1 } })
+      await expect(host.saveToPath(opened.documentId)).rejects.toThrow()
+      expect(await host.internalAPI.read(opened.documentId)).toMatchObject({ dirty: true, model: { source: '# Author draft\n' } })
+    } else {
+      const restarted = new DocumentHostService(owner)
+      expect((await restarted.open(original)).model.source).toBe('# External change after verified copy\n')
+      expect((await restarted.open(copied)).model.source).toBe('# Before\n')
+    }
     expect(await fs.readFile(original, 'utf8')).toBe('# External change after verified copy\n')
     expect(await fs.readFile(copied, 'utf8')).toBe('# Before\n')
-    expect(await host.internalAPI.read(opened.documentId)).toMatchObject({ binding: { path: original, bindingVersion: 1 } })
     await fs.mkdir(path.dirname(evidence), { recursive: true })
     await fs.writeFile(evidence, JSON.stringify({ caseId: 'S09-T03-SOURCE-CHANGED-AFTER-COPY', result: 'passed',
       capturedAt: new Date().toISOString(), testLayer: 'Windows real C:/D: integration with mutation injected after target publish',
       observed: { receipt: result.status, errorCode: result.items[0]?.error?.code,
         sourceDeleteAttempted: removes.includes(original), changedSourcePreserved: true,
-        verifiedEarlierCopyRetained: true, openBindingRemainedAtSource: true },
+        verifiedEarlierCopyRetained: true, mode, ...(opened
+          ? { openBindingRemainedAtSource: true, saveRejectedWithDraftIntact: true } : { bothAccessibleOnRestart: true }) },
     }, null, 2), 'utf8')
   } finally {
     if (!path.resolve(sourceRoot).startsWith(path.resolve(sourceBase) + path.sep)
@@ -226,15 +242,14 @@ testCase('S09-T03 partial directory deletion rebinds only children actually remo
     await fs.mkdir(original)
     await fs.writeFile(path.join(original, 'a.md'), '# A disk\n')
     await fs.writeFile(path.join(original, 'busy.md'), '# Busy disk\n')
-    const host = new DocumentHostService(path.join(targetRoot, 'recovery'), { fileOperations: {
-      remove: async filename => {
-        if (filename === original) {
-          await fs.rm(path.join(original, 'a.md'))
-          throw Object.assign(new Error('busy child'), { code: 'EBUSY' })
-        }
-        await fs.rm(filename, { recursive: true, force: false })
-      },
+    const host = new DocumentHostService(path.join(targetRoot, 'recovery'), { trashItem: async filename => {
+      await fs.rename(path.join(filename, 'a.md'), path.join(sourceRoot, 'recycled.md'))
+      throw Object.assign(new Error('busy child'), { code: 'EBUSY' })
     } })
+    const movedPaths: (string | undefined)[] = []
+    host.fileCoordinator.subscribeRelocations(async action => {
+      for (const file of ['a.md', 'busy.md']) movedPaths.push(relocatedDocumentPath(action, path.join(original, file)))
+    })
     const a = await host.open(path.join(original, 'a.md'))
     const busy = await host.open(path.join(original, 'busy.md'))
     for (const [snapshot, source] of [[a, '# A edited\n'], [busy, '# Busy edited\n']] as const) {
@@ -251,6 +266,7 @@ testCase('S09-T03 partial directory deletion rebinds only children actually remo
     expect(result).toMatchObject({ status: 'partial', items: [{ status: 'partial',
       error: { code: 'source-delete-failed' } }] })
     await expect(fs.stat(path.join(original, 'a.md'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(movedPaths).toEqual([path.join(copied, 'a.md'), undefined])
     expect(await fs.readFile(path.join(original, 'busy.md'), 'utf8')).toBe('# Busy disk\n')
     expect(await fs.readFile(path.join(copied, 'a.md'), 'utf8')).toBe('# A disk\n')
     expect(await fs.readFile(path.join(copied, 'busy.md'), 'utf8')).toBe('# Busy disk\n')
@@ -266,7 +282,7 @@ testCase('S09-T03 partial directory deletion rebinds only children actually remo
     await expect(fs.stat(path.join(original, 'a.md'))).rejects.toMatchObject({ code: 'ENOENT' })
     await fs.mkdir(path.dirname(evidence), { recursive: true })
     await fs.writeFile(evidence, JSON.stringify({ caseId: 'S09-T03-PARTIAL-DIRECTORY-DELETE', result: 'passed',
-      capturedAt: new Date().toISOString(), testLayer: 'Windows real C:/D: integration with partial recursive delete injection',
+      capturedAt: new Date().toISOString(), testLayer: 'Windows real C:/D: integration with partial recycle injection',
       observed: { receipt: result.status, errorCode: result.items[0]?.error?.code,
         removedChildBoundToTarget: true, survivingChildBoundToSource: true, bothHistoriesRetained: true,
         removedOldPathNotRecreatedOnSave: true, survivingSourceSaved: true, targetCopyOfSurvivorUntouched: true },

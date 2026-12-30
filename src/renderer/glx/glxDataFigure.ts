@@ -195,7 +195,10 @@ export function figurePlacement(project: ProjectData, pageId: string, stateId: s
   const selection = { path, sheet, cells, figureId, readingOrigin: origin, sheetAlias: series && trialReaderName(project.bindings, series) }
   const bindings = { ...project.bindings, publicCells: [...project.bindings.publicCells ?? [], selection] }
   const { name, occurrence, publicCells } = publicReadings({ bindings }).find(row => row.publicCells.includes(selection))!
-  const aliases = readingAliases(publicCells.filter(row => row !== selection && row.sheet === sheet), cells, series)
+  // Every trial input/output needs its own key, even when its actual value
+  // is outside the chart's published grid.
+  const trialCells = trial ? [trial.input, ...trial.outputs] : []
+  const aliases = readingAliases(publicCells.filter(row => row !== selection && row.sheet === sheet), [...cells, ...trialCells], series)
   const names = (keys: string[]) => {
     const moved = keys.filter(key => aliases[key])
     return { ...(origin && { readingOrigin: origin }), ...(name !== sheet && { sheetAlias: name }),
@@ -208,7 +211,7 @@ export function figurePlacement(project: ProjectData, pageId: string, stateId: s
   block.path = 'figures/' + block.id + '.html'
   block.name = config.trial ? '试算' : config.type === 'value' ? '读数' : '图表'
   const sources: GlxSourceChange[] = [{ path: block.path, after: html,
-    trial: trial && { ...trial, ...names([trial.input, ...trial.outputs]) } }]
+    trial: trial && { ...trial, ...names(trialCells) } }]
   const operations = [
     { op: 'workbook.publish' as const, path, sheet, cells, figureId, pages: [block.path], ...names(cells) },
     { op: 'block.place' as const, block },

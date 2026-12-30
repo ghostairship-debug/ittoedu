@@ -12,6 +12,16 @@ export function canonicalExportPath(value: string): string {
   return process.platform === 'win32' ? resolved.toLocaleLowerCase('en-US') : resolved
 }
 
+// HTML trims ASCII whitespace. Other spaces, e.g. U+3000, are part of the filename.
+const trimHtmlSpace = (value: string) => value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '')
+
+function refreshTarget(content: string) {
+  const delay = /^\d+(?:\.\d*)?[\t\n\f\r ]*[;,]/.exec(content)
+  if (!delay) return ''
+  const address = trimHtmlSpace(content.slice(delay[0].length)).replace(/^url[\t\n\f\r ]*=[\t\n\f\r ]*/i, '')
+  return address.replace(/^(['"])(.*)\1$/s, '$2')
+}
+
 /** Navigation (including download links) stays in the page. It is not a request
  * to load or embed the linked files, but they must survive a re-export. */
 export function htmlNavigationPaths(entry: string, html: string, files: ReadonlyMap<string, Uint8Array>) {
@@ -31,7 +41,7 @@ export function htmlNavigationPaths(entry: string, html: string, files: Readonly
     if (tokens.some(tag => tag.name === 'base')) {
       const href = htmlBaseHref(readHtmlSourceDocument(source))
       if (href !== undefined) {
-        try { base = resolve(href.trim(), page) } catch { /* use the document URL */ }
+        try { base = resolve(trimHtmlSpace(href), page) } catch { /* use the document URL */ }
       }
     }
     for (const tag of tokens) {
@@ -41,6 +51,8 @@ export function htmlNavigationPaths(entry: string, html: string, files: Readonly
       }
       let attribute: string
       if (tag.name === 'a' || tag.name === 'area') attribute = 'href'
+      else if (tag.name === 'meta' && tag.attributes?.find(attr => attr.name === 'http-equiv')?.decodedValue?.toLowerCase() === 'refresh')
+        attribute = 'content'
       else if (tag.name === 'form') attribute = 'action'
       else if (tag.name === 'button' || tag.name === 'input') {
         const type = tag.attributes?.find(attr => attr.name === 'type')?.decodedValue?.toLowerCase()
@@ -52,7 +64,8 @@ export function htmlNavigationPaths(entry: string, html: string, files: Readonly
       const link = tag.attributes?.find(attr => attr.name === attribute)
         ?? (attribute === 'href' ? tag.attributes?.find(attr => attr.name === 'xlink:href') : undefined)
       if (!link) continue
-      const reference = link.decodedValue?.trim() ?? ''
+      const value = trimHtmlSpace(link.decodedValue ?? '')
+      const reference = attribute === 'content' ? refreshTarget(value) : value
       // Even an empty href resolves against <base>. Empty form actions
       // submit to the document itself, independently of the base.
       if (!reference && attribute !== 'href') continue

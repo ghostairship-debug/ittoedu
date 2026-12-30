@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
-import type { ProjectData } from '../../src/core/v2/guolingProject'
+import { bindingsSchema, type ProjectData } from '../../src/core/v2/guolingProject'
 import type { GlxOfficeData } from '../../src/shared/workbench/glxOffice'
 import { GlxBindingsDialog } from '../../src/renderer/glx/GlxBindingsDialog'
 import { dataFigure, figureDefaults } from '../../src/renderer/glx/glxDataFigure'
@@ -16,6 +16,23 @@ const inspect = async (input: unknown): Promise<GlxOfficeData> => {
       path === book ? [{ cell: 'A1', value: 12 }, { cell: 'B1', value: 24 }]
         : [{ cell: 'C1', value: 31 }, { cell: 'D1', value: 62 }] }] } }
 }
+
+it('reconnects both readings and trials through the whole-book button', async () => {
+  const sheet = '预算'
+  const grant = { path: book, sheet, cells: ['A1'] }
+  const trial = { path: book, sheet, id: 't', input: 'A1', outputs: ['B1'], minimum: 1, maximum: 2 }
+  const untouched = { ...grant, path: other, sheet: '业绩', frozen: { A1: 31 } }
+  const project = { files: { [book]: new Uint8Array(), [other]: new Uint8Array() }, canvas: { blocks: [] },
+    deck: { pages: [] }, bindings: { links: [], publicCells: [
+      { ...grant, frozen: { A1: 12 }, frozenReports: [], snapshot: 1 }, untouched,
+    ], trials: [{ ...trial, frozen: { cells: { A1: 12 }, columns: { B1: [2, 4] } } }] } } as unknown as ProjectData
+  const change = vi.fn(async (_bindings: ProjectData['bindings']) => {})
+  render(<GlxBindingsDialog project={project} seed={{ mode: 'trials', index: 0, sourcePath: book, sheet }}
+    inspect={inspect} onBindings={change} onEdit={vi.fn()} onClose={vi.fn()} edit={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: '整本恢复跟随' }))
+  await waitFor(() => expect(change).toHaveBeenCalledOnce())
+  expect(bindingsSchema.parse(change.mock.calls[0][0])).toEqual({ links: [], publicCells: [grant, untouched], trials: [trial] })
+})
 
 it('locates the plotted cell and reconnects its chart and slider to the new addresses together', async () => {
   const chart = '图表.html', sheet = '预算'

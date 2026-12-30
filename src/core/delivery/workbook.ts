@@ -335,10 +335,9 @@ async function calculateSheet(view: Selection, input: XlsxCalculationInput, calc
 }
 
 function publish(view: Selection, results: Map<string, Awaited<ReturnType<typeof calculateSheet>>>,
-  placements: Map<string, SheetValues>, grants: Selection['publicCells']): Readings {
+  placement: SheetValues, grants: Selection['publicCells']): Readings {
   const { name, trial } = view
   const cells: Readings['cells'] = {}
-  const placement = placements.get(keyOf(view.path, trial?.sheet ?? view.sheet))!
   const declared = new Map<string, { sheet: string; cell: string }>()
   // A chart can change its physical source without changing the keys in its
   // HTML. Ordinary readers retain their keys regardless of insertion order.
@@ -398,13 +397,15 @@ function publish(view: Selection, results: Map<string, Awaited<ReturnType<typeof
       const at = frozen.placements ? frozen.placements[key] : { sheet: trial.sheet, cell }
       for (const row of grants) {
         if (row.path !== view.path) continue
-        if (row.frozen && row.frozenReports) {
-          const report = row.frozenReports.find(r => r.sheet === trial.sheet && r.key === key)
-          if (report && row.cells.includes(report.cell)) reported[key] = row.frozen[report.cell]
-        } else if (at && row.sheet === at.sheet && row.cells.includes(at.cell)) {
-          const values = row.frozen ?? results.get(keyOf(view.path, row.sheet))!.cells
-          reported[key] = values[at.cell]
-        }
+        const address = row.frozen && row.frozenReports
+          ? row.frozenReports.find(r => r.sheet === trial.sheet && r.key === key)?.cell
+          : at?.sheet === row.sheet ? at.cell : undefined
+        if (!address || !row.cells.includes(address)) continue
+        const values = row.frozen ?? results.get(keyOf(view.path, row.sheet))!.cells
+        reported[key] = values[address]
+        // Re-publication can add another reader at the same address.
+        // Its live value must not replace this reader's frozen report.
+        if (row.frozen && view.publicCells.includes(row)) break
       }
     } else if (Object.hasOwn(placement.cells, cell)) reported[key] = placement.cells[cell]
   }
@@ -445,17 +446,20 @@ export async function precomputeWorkbook(project: ProjectData, adapter?: Workboo
     // Where a page can read both a snapshot and the live record, the
     // physical report follows the live value. A chart keeps its own grant.
     const grants = views.flatMap(view => view.publicCells).sort((a, b) => Number(!!b.frozen) - Number(!!a.frozen))
-    for (const view of views) if (view.trial) placed(view.path, view.trial.sheet)
+    const table = (row: typeof grants[number]) => placed(row.path, row.frozen && row.frozenView ? row.frozenView.sheet : row.sheet)
     for (const row of grants) {
-      const native = placed(row.path, row.sheet)
+      const native = table(row)
       const values = row.frozen ?? results.get(keyOf(row.path, row.sheet))!.cells
-      for (const cell of row.cells) native.cells[cell] = values[cell]
+      for (const cell of row.cells) {
+        const address = row.frozen && row.frozenView?.cells[cell]
+        if (address !== null) native.cells[address ?? cell] = values[cell]
+      }
     }
     for (const view of views) {
       const group = books.get(view.path) ?? []
-      const reading = publish(view, results, placements, grants)
-      const parts = new Set([reading.placement])
-      for (const row of view.publicCells) parts.add(placed(view.path, row.sheet))
+      const placement = view.trial ? placed(view.path, view.trial.sheet) : table(view.publicCells[0])
+      const reading = publish(view, results, placement, grants)
+      const parts = new Set([placement, ...view.publicCells.map(table)])
       for (const placement of parts) group.push({ ...reading, placement })
       books.set(view.path, group)
     }

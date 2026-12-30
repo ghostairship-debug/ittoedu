@@ -10,6 +10,8 @@ import { MediaFilesService } from '../../src/main/workbench/mediaFiles/MediaFile
 import { MediaFileDraft } from '../../src/renderer/documentFiles/media/mediaFileDraft'
 import type { MediaFileSnapshot } from '../../src/shared/workbench/mediaFiles'
 import { OfficeFileService } from '../../src/main/workbench/office/OfficeFileService'
+import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 
 const roots: string[] = []
 afterEach(async () => {
@@ -189,6 +191,44 @@ it('copies a pending media gesture as current bytes inside the file lock without
       status: 'failed', items: [{ error: { code: 'file-operation-failed', message: expect.stringContaining('文件绑定已失效') } }] })
   expect(await sharp(await fs.readFile(path.join(destination, 'picture.png'))).metadata()).toMatchObject({ width: 10, height: 30 })
 })
+
+it('copies a current folder with both Word and Markdown edits, leaving the originals and their drafts alone', async () => {
+  const h = await fixture()
+  const office = new OfficeFileService(h.host)
+  const group = path.join(h.directory, 'group'), out = path.join(h.directory, 'out')
+  await fs.mkdir(group); await fs.mkdir(out)
+  const doc = path.join(group, 'day.docx'), notes = path.join(group, 'a.md')
+  await fs.writeFile(doc, (await applyOfficeContent(undefined, { format: 'docx', operation: 'create',
+    blocks: [{ type: 'paragraph', text: 'Original' }] })).bytes)
+  await fs.writeFile(notes, 'Before')
+  const draft = await office.edit(await office.bindWorking(doc, true), { format: 'docx', operation: 'edit',
+    edits: [{ type: 'paragraph', index: 0, text: 'Unsaved' }] }, { actor: 'human' })
+  const md = await h.host.open(notes)
+  try {
+    await h.host.internalAPI.dispatch({ documentId: md.documentId, epoch: md.epoch, operationId: 'edit', actor: 'human',
+      baseRevision: md.revision, mutation: { type: 'command', command: { type: 'markdown.replace', source: 'After' } } })
+    const groupId = await h.entry('group')
+    const request = { workspaceId: h.workspace.workspaceId, sourceEntryIds: [groupId], targetDirectoryId: await h.entry('out') }
+    const word = async (filename: string) => inspectOfficeContent(await fs.readFile(filename), 'docx')
+    const original = { paragraphs: [{ text: 'Original' }] }, edited = { paragraphs: [{ text: 'Unsaved' }] }
+    expect(await h.host.files.copy({ ...request, operationId: 'disk', name: 'disk' }))
+      .toMatchObject({ status: 'success', items: [{ copied: 'disk-version' }] })
+    expect(await word(path.join(out, 'disk', 'day.docx'))).toMatchObject(original)
+    expect(await fs.readFile(path.join(out, 'disk', 'a.md'), 'utf8')).toBe('Before')
+    expect(await h.host.files.copy({ ...request, operationId: 'current', sourceVersion: 'current' }))
+      .toMatchObject({ status: 'success', items: [{ copied: 'current-draft' }] })
+    expect(await word(path.join(out, 'group', 'day.docx'))).toMatchObject(edited)
+    expect(await fs.readFile(path.join(out, 'group', 'a.md'), 'utf8')).toBe('After')
+    expect(await h.host.files.copy({ ...request, sourceEntryIds: [await h.entry('day.docx', groupId)],
+      operationId: 'single', sourceVersion: 'current' })).toMatchObject({ status: 'success', items: [{ copied: 'current-draft' }] })
+    expect(await word(path.join(out, 'day.docx'))).toMatchObject(edited)
+    expect(await word(doc)).toMatchObject(original)
+    expect(await fs.readFile(notes, 'utf8')).toBe('Before')
+    expect(await h.host.internalAPI.read(md.documentId)).toMatchObject({ dirty: true, model: { source: 'After' } })
+    expect(office.isDraftDirty(doc)).toBe(true)
+    expect((await office.moveHistory(draft.binding, 'undo')).inspection).toMatchObject(original)
+  } finally { await closeTestDocuments(h.host) }
+}, 20_000)
 
 it('rejects a cached Office binding after relocation even when its old path is reopened with identical bytes', async () => {
   const h = await fixture()

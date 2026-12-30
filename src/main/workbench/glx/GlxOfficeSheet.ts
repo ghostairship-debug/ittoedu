@@ -252,7 +252,10 @@ async function readSheet(cssAxes: typeof splitCssAxes, index: number, flow: bool
       const label = (block || '页面') + (element.id ? ' / #' + element.id : '')
       const bounds = element.getBoundingClientRect(), box = rect(bounds)
       const parentAxes = axes
-      const next = transformed(axes, css)
+      // Inline text wrappers and display:contents have no transformable
+      // container box. Inline replaced elements still transform themselves.
+      const containerBox = css.display !== 'inline' && css.display !== 'contents'
+      const next = containerBox || ['img', 'iframe', 'audio', 'video'].includes(tag) ? transformed(axes, css) : axes
       if (!next) { warnings.add(label + '的三维区域已合入底图'); return }
       axes = next
       const projection = view.multiply(axes)
@@ -263,7 +266,7 @@ async function readSheet(cssAxes: typeof splitCssAxes, index: number, flow: bool
       // Non-replaced inline boxes have no overflow window. In particular a
       // span's clientWidth can be zero while its inline image is fully drawn.
       const overflow = [css.overflowX, css.overflowY]
-      const clips = css.display !== 'inline' && css.display !== 'contents' && overflow.some(axis => axis !== 'visible')
+      const clips = containerBox && overflow.some(axis => axis !== 'visible')
       if (clips && tag !== 'img' && (!flow || element !== root && overflow.some(axis => axis === 'hidden' || axis === 'clip')))
         windows = [...windows, { node: element as HTMLElement, axes, bounds, style: css }]
       if (!flow) {

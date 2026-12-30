@@ -242,11 +242,15 @@ export interface OfficeCalculation {
   engine: 'univer'; status: 'complete' | 'partial';
   values: Array<{ sheet: string; cell: string; value: string | number | boolean; error?: boolean }>
 }
-export interface OfficeContentResult {
+export interface XlsxMovements {
+  /** Ordered movement for XLSX edits. An empty array means a known, unchanged structure. */
+  workbookMoves: import('./workbookStructure').WorkbookStructureEdit[]
+  /** Local sorts can invalidate a draft selection without relocating published references. */
+  partialSorts?: import('./workbookStructure').RowPermutation[]
+}
+export interface OfficeContentResult extends Partial<XlsxMovements> {
   format: OfficeFormat; bytes: Uint8Array; changedParts: string[]; diagnostics: OfficeDiagnostic[]; calculation?: OfficeCalculation
   xlsxProductivity?: OfficeRequest<'xlsx', 'edit'>['edits']
-  /** Ordered movement for XLSX edits. An empty array means a known, unchanged structure. */
-  workbookMoves?: import('./workbookStructure').WorkbookStructureEdit[]
 }
 /** Coordinates are points in the object's parent space; 72 points equal one inch. */
 export interface PptxObjectFrame { x: number; y: number; width: number; height: number; rotation: number }

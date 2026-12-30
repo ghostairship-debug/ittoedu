@@ -1,10 +1,18 @@
 import { fileEntryKey as key } from '../fileEntry'
+import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
+import type { OfficeCardTarget } from '../../../shared/workbench/fileContext'
+import type { RowPermutation, WorkbookStructureEdit } from '../../../shared/workbench/workbookStructure'
+import { position } from '../../../shared/workbench/xlsxCoordinates'
+import { xlsxSelectionRectangles } from '../../../shared/workbench/xlsxSelection'
 import type { FileArtifactBinding } from '../../../shared/workbench/mediaFiles'
 import type { OfficeFieldEdit } from '../../../shared/workbench/officeFields'
 import type { ArtifactHistoryChange, ArtifactHistorySnapshot } from '../FileArtifactHistory'
 
-export type OfficeDraftChange = ArtifactHistoryChange & { liveRefresh?: Extract<OfficeFieldEdit, { type: 'refresh' }> }
+export type OfficeDraftChange = ArtifactHistoryChange & {
+  liveRefresh?: Extract<OfficeFieldEdit, { type: 'refresh' }>
+  partialSorts?: RowPermutation[]
+}
 
 /** Only unsaved edits belonging to one undo group are combined here. A
  * structural step next to an unknown edit cannot safely move a reference. */
@@ -34,17 +42,47 @@ export interface OfficeDraft {
   future: OfficeDraftChange[]
 }
 
+function compatibleWorkbookHistory(draft: OfficeDraft, original: Uint8Array, accepts: (change: OfficeDraftChange) => boolean) {
+  let cursor = draft.bytes
+  for (let i = draft.past.length - 1; cursor !== original && i >= 0; --i) {
+    const step = draft.past[i]
+    if (step.after !== cursor || !accepts(step)) return false
+    cursor = step.before
+  }
+  return cursor === original
+}
+
 /** A three-way XML merge can coalesce an insertion made by both sides.
  * A continuous run of ordinary edits leaves the proposed shift unambiguous. */
 export function mergedWorkbookEdits(draft: OfficeDraft, original: Uint8Array, edits: OfficeDraftChange['workbookEdits']) {
   if (!edits?.length) return edits
-  let cursor = draft.bytes
-  for (let i = draft.past.length - 1; cursor !== original && i >= 0; --i) {
-    const step = draft.past[i]
-    if (step.after !== cursor || step.workbookEdits?.length !== 0) return null
-    cursor = step.before
-  }
-  return cursor === original ? edits : null
+  return compatibleWorkbookHistory(draft, original, step => step.workbookEdits?.length === 0) ? edits : null
+}
+
+/** Equal values do not prove that the same records still occupy the selected cells. */
+export function retainsWorkbookSelection(draft: OfficeDraft, original: Uint8Array,
+  selection: Extract<OfficeCardTarget['selection'], { format: 'xlsx' }>) {
+  const areas = xlsxSelectionRectangles(selection)
+  const unrelated = (move: WorkbookStructureEdit) => !areas.some(({ first, last }) => {
+    if (move.type === 'rangeMove') {
+      const overlaps = (at: typeof first) => first.row < at.row + move.rows && last.row >= at.row
+        && first.column < at.column + move.columns && last.column >= at.column
+      return move.sheet === selection.sheet && overlaps(move.from) || move.targetSheet === selection.sheet && overlaps(move.to)
+    }
+    if (move.type === 'sheetAdd' || move.sheet !== selection.sheet) return false
+    if (move.type === 'rowPermutation') {
+      if ('columns' in move && (last.column < move.columns[0] || first.column > move.columns[1])) return false
+      return move.rows.some(([from]) => first.row <= from && from <= last.row)
+    }
+    if (move.type === 'columnPermutation') return move.columns.some(([from]) => {
+      const column = position(from + '1')!.column
+      return first.column <= column && column <= last.column
+    })
+    if ('index' in move) return move.index <= (move.type.endsWith('Rows') ? last.row : last.column)
+    return true // the selected sheet was deleted or renamed
+  })
+  return compatibleWorkbookHistory(draft, original, ({ workbookEdits, partialSorts }) =>
+    !!workbookEdits?.every(unrelated) && (!partialSorts || partialSorts.every(unrelated)))
 }
 
 const same = (a: FileArtifactBinding, b: FileArtifactBinding) =>
@@ -107,7 +145,8 @@ export function readOfficeDraftObservation(draft: OfficeDraft, binding: FileArti
   return same(draft.binding, binding) ? draft.bytes : draft.observations.get(observedKey(binding))?.deref()
 }
 
-export function advanceOfficeDraft(owner: DraftOwner, draft: OfficeDraft, bytes: Uint8Array, dirty: boolean) {
+export function advanceOfficeDraft(owner: DraftOwner, draft: OfficeDraft, bytes: Uint8Array,
+  dirty = !draft.original || !Buffer.from(draft.original).equals(bytes)) {
   if (draft.bytes) {
     const key = observedKey(draft.binding), reference = new WeakRef(draft.bytes)
     draft.observations.set(key, reference)
@@ -115,7 +154,8 @@ export function advanceOfficeDraft(owner: DraftOwner, draft: OfficeDraft, bytes:
   }
   draft.binding = draftBinding(owner, draft.base, draft.sessionId, draft.binding.bindingVersion)
   draft.bytes = bytes
-  draft.dirty = dirty
+  // Undoing to the original opened version is clean only while it is still the disk base.
+  draft.dirty = draft.base.fileVersion !== draft.baseVersion || dirty
 }
 
 export function closeOfficeDraft(owner: object, filename: string) {

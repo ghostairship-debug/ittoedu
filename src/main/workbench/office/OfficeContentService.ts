@@ -5,7 +5,7 @@ import { applyXlsxEdits } from './xlsxProductivity'
 import { xlsxCalculationInputs } from './xlsxCalculationInputs'
 import { assertXlsxValidationChanges } from './xlsxRuleEngine'
 import { OfficePackage } from './officePackage'
-import { officeContentRequestSchema, type OfficeContentInspection, type OfficeContentRequest, type OfficeContentResult, type OfficeFormat } from '../../../shared/workbench/officeFiles'
+import { officeContentRequestSchema, type OfficeContentInspection, type OfficeContentRequest, type OfficeContentResult, type OfficeFormat, type XlsxMovements } from '../../../shared/workbench/officeFiles'
 
 export { officeContentRequestSchema } from '../../../shared/workbench/officeFiles'
 export type { OfficeContentRequest, OfficeContentResult, OfficeContentInspection, OfficeFormat } from '../../../shared/workbench/officeFiles'
@@ -27,10 +27,10 @@ export async function applyOfficeContent(bytes: Uint8Array | undefined, input: O
   const inputProjection = request.format === 'xlsx' ? xlsxCalculationInputs : undefined
   const previousInputs = inputProjection && !created ? inputProjection(pkg) : undefined
   let xlsxProductivity: OfficeContentResult['xlsxProductivity']
-  const workbookMoves: OfficeContentResult['workbookMoves'] = previous ? [] : undefined
+  const changes: XlsxMovements | undefined = previous ? { workbookMoves: [] } : undefined
   if (request.operation === 'edit') {
     if (request.format === 'docx') editDocx(pkg, request, paragraphOrders)
-    else if (request.format === 'xlsx') xlsxProductivity = await applyXlsxEdits(pkg, request.edits, undefined, workbookMoves)
+    else if (request.format === 'xlsx') xlsxProductivity = await applyXlsxEdits(pkg, request.edits, undefined, changes)
     else await editPptx(pkg, request, diagnostics)
   }
   // Human, semantic AI, native edits and candidates use the same calculation
@@ -40,7 +40,7 @@ export async function applyOfficeContent(bytes: Uint8Array | undefined, input: O
   if (previous && request.operation === 'edit') assertXlsxValidationChanges(previous, pkg, request)
   return {
     format: request.format, bytes: pkg.save(), changedParts: created ? Object.keys(pkg.parts) : [...pkg.changed],
-    ...(xlsxProductivity ? { xlsxProductivity } : {}), ...(workbookMoves && { workbookMoves }),
+    ...(xlsxProductivity ? { xlsxProductivity } : {}), ...changes,
     diagnostics: [...diagnostics, ...(calculation?.diagnostics ?? [])], ...(calculation ? { calculation: calculation.calculation } : {}),
   }
 }

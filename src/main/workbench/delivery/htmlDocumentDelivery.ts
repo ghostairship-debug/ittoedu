@@ -29,13 +29,13 @@ export async function buildHtmlDocumentDelivery(host: DocumentHostService, snaps
         if (!access || !base) return
         return (await host.agentFiles.readCurrentMaterial(access, path.resolve(base, relative))).bytes
       } }) }
+  const warnings = portableHtmlWarnings(captured.closure)
   // Only the interactive exporter can ask the author to run the project.
   // A single-file grant does not cover the neighbouring manifest.
   if (binding.kind === 'file' && (inRoot
     ? await readViteExportProject(binding.path, captured.closure)
-    : path.basename(binding.path).toLowerCase() === 'index.html' && usesViteTransforms(captured.closure, 'single-file')))
+    : path.basename(binding.path).toLowerCase() === 'index.html' && usesViteTransforms(captured.closure, 'single-file', warnings)))
     throw new Error('这个网页需要 Vite 构建，尚未导出。请在网页标签中点击“导出离线网页”，确认构建或选择已有构建。')
-  const warnings = portableHtmlWarnings(captured.closure)
   const bytes = await preparePortableHtml(captured, warnings, options)
   // Describe this exact capture after successful packaging. Never reread the workspace
   // or infer runtime behaviour from the absence of unresolved static references.

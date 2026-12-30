@@ -221,14 +221,15 @@ it('preserves inline, natural-size and mirrored pictures in Word as seen on the 
   try {
     const page = await browser.newPage({ offline: true })
     await page.setContent(`<article>
-      <p><span style="overflow:hidden"><img src="${src}"></span></p>
+      <p><span style="overflow:hidden;transform:scaleX(-1)"><img src="${src}"></span></p>
+      <p><span style="display:inline-block;transform:scaleX(-1)"><img src="${src}"></span></p>
       <p><img width="100" height="100" style="object-fit:none;object-position:left center" src="${src}"></p>
       <p><img style="transform:scaleX(-1)" src="${src}"></p>
     </article>`)
     const seen = []
     for (const image of await page.locator('img').all()) seen.push(await pictureSamples(await image.screenshot()))
     const red = [255, 0, 0, 255], blue = [0, 0, 255, 255]
-    expect(seen.map(({ left, right }) => [left, right])).toEqual([[blue, red], [blue, blue], [red, blue]])
+    expect(seen.map(({ left, right }) => [left, right])).toEqual([[blue, red], [red, blue], [blue, blue], [red, blue]])
     const result = await glxOfficeOutput(plan, 'docx', {
       read: script => page.evaluate(script), capture: async () => { throw new Error('Unexpected slide capture') },
     })
@@ -240,7 +241,7 @@ it('preserves inline, natural-size and mirrored pictures in Word as seen on the 
     expect(embedded).toEqual(seen)
     const sizes = descendants(xml, '*', 'extent').map(extent =>
       ['cx', 'cy'].map(axis => Number(extent.getAttribute(axis)) / 9525))
-    expect(sizes).toEqual([[200, 100], [100, 100], [200, 100]])
+    expect(sizes).toEqual([[200, 100], [200, 100], [100, 100], [200, 100]])
   } finally { await browser.close() }
 }, 15000)
 

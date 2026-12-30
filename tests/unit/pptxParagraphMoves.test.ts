@@ -29,7 +29,12 @@ async function reorder(rows: Row[], lines: string[], softBefore: number[] = []) 
     const paragraphs = descendants(xml, NS.drawing, 'p')
     let owner = paragraphs[0]
     for (const [i, paragraph] of paragraphs.entries()) {
-      if (!softBefore.includes(i)) { owner = paragraph; continue }
+      if (!softBefore.includes(i)) {
+        owner = paragraph
+        const props = children(owner, NS.drawing, 'pPr')[0] ?? owner.insertBefore(xml.createElementNS(NS.drawing, 'a:pPr'), owner.firstChild)
+        props.setAttribute('lvl', String(i))
+        continue
+      }
       const end = children(owner, NS.drawing, 'endParaRPr')[0] ?? null
       owner.insertBefore(xml.createElementNS(NS.drawing, 'a:br'), end)
       for (const run of children(paragraph, NS.drawing, 'r')) owner.insertBefore(run, end)
@@ -49,13 +54,31 @@ async function reorder(rows: Row[], lines: string[], softBefore: number[] = []) 
     textOf(link.parentNode!.parentNode as Element, NS.drawing),
     pkg.relationships(part).get(link.getAttributeNS(NS.officeRelationship, 'id')!),
   ])
-  return { shape, links }
+  const levels = descendants(pkg.xml(part), NS.drawing, 'p').map(p => children(p, NS.drawing, 'pPr')[0]?.getAttribute('lvl'))
+  return { shape, links, levels }
 }
 
 it('moves styled links with their lines inside a single paragraph', async () => {
   const { shape, links } = await reorder([['Phonics', 2], ['Reading', 3]], ['Reading\nPhonics'], [1])
   expect(links).toEqual([['Reading', 'ppt/slides/slide3.xml'], ['Phonics', 'ppt/slides/slide2.xml']])
   expect(shape.runs[0].at(-1)!.style.bold).toBe(true)
+})
+
+it('moves all four jumps across soft and paragraph breaks even when intact paragraphs also move', async () => {
+  const { links } = await reorder([
+    ['Phonics', 2], ['Reading', 3], ['Writing', 4], ['Home', 1],
+  ], ['Reading\nHome', 'Writing', 'Phonics'], [1])
+  expect(links).toEqual([
+    ['Reading', 'ppt/slides/slide3.xml'], ['Home', 'ppt/slides/slide1.xml'],
+    ['Writing', 'ppt/slides/slide4.xml'], ['Phonics', 'ppt/slides/slide2.xml'],
+  ])
+})
+
+it('keeps repeated jumps with their lessons when the footer is reordered too', async () => {
+  const { links } = await reorder([
+    ['Course'], ['Phonics'], ['Answers', 2], ['Reading'], ['Answers', 3], ['Warmup'], ['Recap'],
+  ], ['Course\nReading', 'Answers', 'Phonics', 'Answers', 'Recap', 'Warmup'], [1])
+  expect(links).toEqual([['Answers', 'ppt/slides/slide3.xml'], ['Answers', 'ppt/slides/slide2.xml']])
 })
 
 it('moves an intact jump with a renamed sibling across a soft break', async () => {
@@ -68,12 +91,13 @@ it.each([
   { title: false, linked: false },
 ])('keeps whole lesson paragraphs when a different paragraph reorders soft lines (%s)', async ({ title, linked }) => {
   const intro: Row[] = title ? [['Answers']] : []
-  const { shape, links } = await reorder([
+  const { shape, links, levels } = await reorder([
     ...intro, ['Phonics'], ['Answers', 2], ['Reading'], ['Answers', linked ? 3 : undefined], ['Warmup'], ['Recap'],
   ], [...(title ? ['Answers'] : []), 'Reading\nAnswers', 'Phonics\nAnswers', 'Recap\nWarmup'],
   [1, 3, 5].map(i => i + intro.length))
   expect(shape.paragraphs).toEqual([...(title ? ['Answers'] : []), 'Reading\nAnswers', 'Phonics\nAnswers', 'Recap\nWarmup'])
   expect(shape.runs[intro.length + 1].at(-1)?.style.bold).toBe(true)
+  expect(levels.slice(intro.length)).toEqual([2, 0, 4].map(i => String(i + intro.length)))
   expect(links).toEqual([...(linked ? [['Answers', 'ppt/slides/slide3.xml']] : []), ['Answers', 'ppt/slides/slide2.xml']])
 })
 

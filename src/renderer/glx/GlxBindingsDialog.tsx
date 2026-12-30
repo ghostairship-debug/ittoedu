@@ -315,7 +315,17 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
   const detached = workbookRows.length > 0 && workbookRows.every(row => row.frozen)
   async function toggleWorkbook() {
     if (detached) {
-      const reconnect = <T extends Trial | PublicCells>(row: T) => row.path === path ? { ...row, frozen: undefined, snapshot: undefined } : row
+      function reconnect<T extends Trial | PublicCells>(row: T) {
+        if (row.path !== path) return row
+        const next = { ...row }
+        delete next.frozen
+        if ('cells' in next) {
+          delete next.snapshot
+          delete next.frozenReports
+          delete next.frozenView
+        }
+        return next
+      }
       await onBindings({ ...bindings, publicCells: bindings.publicCells?.map(reconnect), trials: bindings.trials?.map(reconnect) })
       return '已恢复这本工作簿的网页读数和试算。'
     }

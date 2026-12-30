@@ -429,6 +429,30 @@ describe('Markdown projection on the main document owner', () => {
     expect(await fs.readFile(f.filename, 'utf8')).toBe(['East', 'Second', latestBird, 'Budget: 500'].join('\n'))
     expect(f.session.getSnapshot()).toMatchObject({ conflictHunks: [], error: null })
   })
+  it('keeps a newer manual answer through restart when the previous choice was queued', async () => {
+    const f = await fixture('North\nSecond\nBird\nBudget: 100', 'trip.txt')
+    f.session.edit('East\nSecond\nCat\nBudget: 100'); await f.session.drain()
+    await fs.writeFile(f.filename, 'West\nSecond\nFox\nBudget: 500'); await observeNow(f)
+    const [gate, bird] = f.session.getSnapshot().conflictHunks
+    f.session.setConflictDraft(bird!.id, 'Wren')
+    let release!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    const dispatch = f.documents.dispatch
+    vi.spyOn(f.documents, 'dispatch').mockImplementationOnce(async (...args) => { await pending; return dispatch(...args) })
+    const first = f.session.resolveConflictHunk(gate!.id, 'local')
+    const queued = f.session.resolveConflictHunk(bird!.id, 'local', 'Wren')
+    f.session.setConflictDraft(bird!.id, 'Owl')
+    release()
+    await Promise.all([first, queued])
+    expect(f.session.getSnapshot().conflictDrafts[bird!.id]).toBe('Owl')
+    expect(await f.session.preserveAndClose()).toBe(true)
+    const restarted = hosts.track(createMarkdownTestHost(f.journal))
+    const view = new DocumentFileSession(f.ref, { ...f.port, documents: restarted.documents })
+    views.push(view); await view.open()
+    expect(view.getSnapshot().conflictDrafts[bird!.id]).toBe('Owl')
+    await view.resolveConflictHunk(bird!.id, 'local', 'Owl')
+    expect(await fs.readFile(f.filename, 'utf8')).toBe('East\nSecond\nOwl\nBudget: 500')
+  })
   it.each([false, true])('waits for the latest hand-picked answer before closing (queued %s)', async queued => {
     const f = await fixture('北门\n观察\n白鹭\n行程\n铅笔', '计划.txt')
     f.session.edit('东门\n观察\n野鸭\n行程\n钢笔'); await f.session.drain()

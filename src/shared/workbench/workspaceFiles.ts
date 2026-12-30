@@ -74,6 +74,8 @@ export interface WorkspaceMutationAction {
   kind: WorkspaceMutationKind
   /** Prior spellings are verified before the rename, while the entry is still there. */
   sources: Array<{ entryId: string; resolvedPath: string; kind: WorkspaceEntryKind; priorSpellings?: string[] }>
+  /** On a partial move, only these source files actually left for the verified copy. */
+  partialMoveFiles?: string[]
   target?: { workspaceId: string; directoryEntryId: string; resolvedDirectoryPath: string; resolvedPath: string }
   affectedPaths: string[]
   overwrite: boolean

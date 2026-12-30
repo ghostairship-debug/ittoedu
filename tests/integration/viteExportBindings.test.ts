@@ -40,6 +40,10 @@ it('only shares APP_ENV writes completed before an earlier module suspends', () 
 
 it.each([
   [false, pageConfig],
+  [true, 'await new Promise(done => setTimeout(() => { import.meta.env = { MODE:"offline" }; done() }, 0)); export default import.meta.env.MODE'],
+  [true, 'await new Promise(done => setTimeout(() => { window.APP_ENV = { MODE:"offline" }; done() }, 0)); ' + pageConfig],
+  [true, pageConfig, 'Promise.resolve().then(() => { window.APP_ENV = { MODE:"offline" } })'],
+  ['dynamic', 'async function load() { throw new Error("no config") } await load().then(() => { import.meta.env = {} }).catch(() => {}); export default import.meta.env.MODE'],
   [true, 'window.APP_ENV = { MODE:"offline" }; ' + pageConfig],
   [true, 'const window = { APP_ENV: { MODE:"offline" } }; ' + pageConfig],
   [true, 'import.meta.env ??= window.APP_ENV ?? { MODE:"offline" }; export default import.meta.env.MODE'],
@@ -64,10 +68,10 @@ it.each([
   [true, timer + ' await load().catch(() => {}); export default import.meta.env.MODE'],
   [true, timer + ' await load().finally(() => {}); export default import.meta.env.MODE'],
   [true, twoTurns + ' await load().then(() => "ready"); export default import.meta.env.MODE'],
-  [false, twoTurns + ' load().then(() => "ready"); await 0; export default import.meta.env.MODE'],
+  ['dynamic', twoTurns + ' load().then(() => "ready"); await 0; export default import.meta.env.MODE'],
   [true, timer + ' await Promise.resolve().then(load); export default import.meta.env.MODE'],
   [true, timer + ' await Promise.resolve().finally(load); export default import.meta.env.MODE'],
-  [false, timer + ' await Promise.resolve().catch(load); export default import.meta.env.MODE'],
+  ['dynamic', timer + ' await Promise.resolve().catch(load); export default import.meta.env.MODE'],
   [true, timer + ' await Promise.reject().catch(load); export default import.meta.env.MODE'],
   [true, init + ' export default init({ MODE: "offline" })'],
   [true, init + ' const defaults = { MODE: "offline" }; export default init(defaults)'],
@@ -109,8 +113,8 @@ it.each([
   [true, delayed + ' const p = load(); const ready = p; await ready; export default import.meta.env.MODE'],
   [true, delayed + ' load(); await Promise.resolve(); export default import.meta.env.MODE'],
   [true, delayed + ' const run = load; await run(); export default import.meta.env.MODE'],
-  [false, twoTurns + ' load({ MODE: "offline" }); await 0; export default import.meta.env.MODE'],
-  [false, twoTurns + ' load(); await 0; export default import.meta.env.MODE'],
+  ['dynamic', twoTurns + ' load({ MODE: "offline" }); await 0; export default import.meta.env.MODE'],
+  ['dynamic', twoTurns + ' load(); await 0; export default import.meta.env.MODE'],
   [true, twoTurns + ' load(); await 0; await 0; export default import.meta.env.MODE'],
   [true, twoTurns + ' const pending = load(); await pending; export default import.meta.env.MODE'],
   [true, twoTurns + ' const tasks = [load()]; await Promise.all(tasks); export default import.meta.env.MODE'],
@@ -118,13 +122,13 @@ it.each([
   [true, twoTurns + ' async function ready() { await 0 } load(); await ready(); export default import.meta.env.MODE'],
   [true, twoTurns + ' async function ready() { return load() } await ready(); export default import.meta.env.MODE'],
   [true, 'async function load(env) { await new Promise(done => done()); import.meta.env ??= env } load({MODE:"offline"}); await Promise.resolve(); export default import.meta.env.MODE'],
-  [false, 'async function load(env) { await new Promise(done => setTimeout(done, 0)); import.meta.env ??= env } load({MODE:"offline"}); await Promise.resolve(); export default import.meta.env.MODE'],
+  ['dynamic', 'async function load(env) { await new Promise(done => setTimeout(done, 0)); import.meta.env ??= env } load({MODE:"offline"}); await Promise.resolve(); export default import.meta.env.MODE'],
   [true, lateRead + ' const result = read(); import.meta.env = { MODE:"offline" }; export default await result'],
   [false, lateRead + ' export default await read()'],
   [true, 'async function load() { import.meta.env ??= { MODE: "offline" }; await Promise.resolve() } load(); export default import.meta.env.MODE'],
 ] as const)('matches native module startup on single-file export (portable=%s): %s', async (portable, code, setup: string = '', order?: string) => {
   const source = run(code, 'source' + (order ?? ''), order === 'after' ? '' : setup, !!order)
-  if (portable) expect((await source).default).toBe('offline')
+  if (portable === true) expect((await source).default).toBe('offline')
   else await expect(source).rejects.toThrow(/undefined|null/)
 
   const root = await mkdtemp(join(tmpdir(), 'vite-bindings-'))
@@ -138,14 +142,20 @@ it.each([
     const delivery = buildHtmlDocumentDelivery(host, await host.open(file), {
       runId: 'single-file', permission: 'workspace', workspaceRoot, boundPaths: [file],
     })
-    if (!portable) {
+    if (portable === false) {
       await expect(delivery).rejects.toThrow(/Vite.*导出离线网页/)
       return
     }
-    const html = new TextDecoder().decode((await delivery).bytes)
+    const { bytes, warnings } = await delivery
+    const html = new TextDecoder().decode(bytes)
     const blocks = [...html.matchAll(/<script(?: type="module")?>([\s\S]*?)<\/script>/g)]
     const injected = setup ? blocks[0][1] : ''
-    expect((await run(blocks.at(-1)![1], 'delivery' + (order ?? ''), injected, !!order)).default).toBe('offline')
+    const offline = run(blocks.at(-1)![1], 'delivery' + (order ?? ''), injected, !!order)
+    if (portable === 'dynamic') {
+      // The file must not be presented as verified when startup depends on the scheduler.
+      await expect(offline).rejects.toThrow(/undefined|null/)
+      expect(warnings).toContainEqual(expect.stringMatching(/import\.meta\.env.*Vite/))
+    } else expect((await offline).default).toBe('offline')
   } finally {
     await closeTestDocuments(host)
     await rm(root, { recursive: true, force: true })

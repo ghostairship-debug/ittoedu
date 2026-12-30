@@ -110,7 +110,7 @@ function copyStyles(from: HTMLElement, to: HTMLElement, properties: readonly str
 }
 
 /** Inert DOM normalization: no external resources, arbitrary attributes or list schema. */
-export function normalizeWordClipboardHtml(html: string): { html: string; error?: string } {
+export function normalizeWordClipboardHtml(html: string, clipboardOrigin?: string): { html: string; error?: string } {
   const template = document.createElement('template')
   template.innerHTML = html
   for (const element of template.content.querySelectorAll('script,style,link,meta,base,iframe,object,embed,svg,math,img,video,audio,source,input,button,select,textarea')) element.remove()
@@ -123,11 +123,12 @@ export function normalizeWordClipboardHtml(html: string): { html: string; error?
     const legacyColor = element.tagName === 'FONT' ? readWordHtmlColor(element.getAttribute('color') ?? '') : undefined
     if (legacyColor && !style.style.color) style.setAttribute('style', `${style.getAttribute('style') ?? ''};color:#${legacyColor}`)
     const href = readWordHtmlHyperlink(element.getAttribute('href') ?? element.getAttribute('data-hyperlink'))
+    const sameDocument = clipboardOrigin && element.getAttribute('data-word-origin') === clipboardOrigin
     const listAttributes = ['start', 'type', 'reversed', 'value'].flatMap(name => element.hasAttribute(name) ? [[name, element.getAttribute(name)!]] : [])
     for (const attribute of Array.from(element.attributes)) element.removeAttribute(attribute.name)
     if (style.getAttribute('style')) element.setAttribute('style', style.getAttribute('style')!)
     if (href && element.tagName === 'A' && !href.startsWith('#')) element.setAttribute('href', href)
-    if (href && element.tagName === 'SPAN') element.setAttribute('data-hyperlink', href)
+    if (href && element.tagName === 'SPAN' && (!href.startsWith('#') || sameDocument)) element.setAttribute('data-hyperlink', href)
     if (/^(UL|OL|LI)$/.test(element.tagName)) for (const [name, value] of listAttributes) element.setAttribute(name, value)
   }
   const refusal = '此次列表含自定义编号、倒序、多段列表项或超过 9 级的结构，尚未粘贴。请使用普通项目/编号列表，或粘贴纯文本。'

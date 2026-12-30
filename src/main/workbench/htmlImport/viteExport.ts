@@ -1,5 +1,5 @@
 import { dialog, type BrowserWindow } from 'electron'
-import type { AnyNode, Function as FunctionNode, Identifier, MemberExpression } from 'acorn'
+import type { AnyNode, Function as FunctionNode, Identifier } from 'acorn'
 import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -33,7 +33,7 @@ function viteMember(value: unknown) {
 // These Vite expressions are valid JavaScript even without the build, but the
 // browser's import.meta does not supply them. Inspect executable module syntax
 // only; a comment or example in an ordinary page must not request a build.
-export function usesViteTransforms(document: ExtractHtmlResourcesResult, scope: 'project' | 'single-file' = 'project') {
+export function usesViteTransforms(document: ExtractHtmlResourcesResult, scope: 'project' | 'single-file' = 'project', warnings?: string[]) {
   // Vite also substitutes HTML environment constants without a module entry.
   const htmlEnv = /%(?:MODE|BASE_URL|PROD|DEV|SSR|VITE_[\w.-]+)%/
   if (scope === 'project' && htmlEnv.test(document.html) && scanHtmlSource(document.html).tokens.some(token =>
@@ -73,345 +73,203 @@ export function usesViteTransforms(document: ExtractHtmlResourcesResult, scope: 
     if (script) active.add(script)
     else {
       const standalone = { root, code, offset: 0, module: true }
-      if (startupRequiresVite([standalone], new Set([standalone]))) return true
+      if (startupRequiresVite([standalone], new Set([standalone]), warnings)) return true
     }
   }
-  return active.size > 0 && startupRequiresVite([...classic, ...deferred.values()], active)
+  return active.size > 0 && startupRequiresVite([...classic, ...deferred.values()], active, warnings)
 }
 
-// The parser scripts and deferred modules share one window. Each module
-// keeps its own bindings and import.meta. Unrelated scripts contribute only
-// the synchronous writes that actually run before the next module starts.
-function startupRequiresVite(inputs: Script[], active: Set<Script>) {
-  const scopes = syntax(inputs)
-  const binding = (id: Identifier) => scopes.bindingAt(id, id.name)
-  const global = (id: AnyNode, name: string) => id.type === 'Identifier' && id.name === name && binding(id) === undefined
-
-  // Follow only the module's initial evaluation. Values describe known syntax,
-  // never results obtained by running author scripts or invoking browser APIs.
-  type Frame = { slots: Map<AnyNode, Value>; outer?: Frame; caller?: Frame; fn?: FunctionNode; returned?: boolean }
-  type Value = 'missing-env' | 'undefined' | 'null' | 'glob' | 'rejected' | undefined | {
-    fields?: Map<string, Value>
-    callable?: { fn: FunctionNode; frame: Frame }
-    task?: Task
-    chain?: { source: Task; method: 'then' | 'catch' | 'finally' }
-    resolve?: Task
+// Only an unconditional access to an absent value justifies refusing an
+// external, single-file grant. Follow direct synchronous initializers, not a
+// simulated event loop. A callback can provide configuration after suspension.
+function startupRequiresVite(inputs: Script[], active: Set<Script>, warnings?: string[]) {
+  const ast = syntax(inputs)
+  type Value = 'missing-env' | 'undefined' | 'null' | 'glob' | undefined | {
+    fields?: Map<string, Value>; fn?: FunctionNode
   }
-  type Task = { waiting?: (() => void)[]; result?: Value }
-  type Trace = Generator<Value, Value, void>
-  // Calls can fan out exponentially even in a tiny module. Limit expansion
-  // to two extra syntax walks. An omitted initializer isn't proof of failure.
-  let remaining = 2 * scopes.nodes.length
-  const writesEnv = scopes.nodes.some(node => node.type === 'AssignmentExpression' && viteMember(node.left) === 'env')
+  const slots = new Map<AnyNode, Value>()
   const host = { fields: new Map<string, Value>() }
-  const parser: Frame = { slots: new Map() }
-  const variables = new Map<string, ReturnType<typeof binding>>()
-  // Repeated var declarations share one property even when there is no
-  // unique binding node. Only the parser's own scope may use that fallback.
-  const pageVariable = (id: Identifier, key: ReturnType<typeof binding>, frame: Frame) =>
-    key !== undefined && variables.get(id.name) === key && (key !== null || frame === parser)
-  let env: Value = 'missing-env', required = false
-  function owner(frame: Frame, key: AnyNode) {
-    while (!frame.slots.has(key) && frame.outer) frame = frame.outer
-    return frame
-  }
-  function lookup(id: Identifier, frame: Frame): Value {
-    const key = binding(id)
-    if (pageVariable(id, key, frame)) return host.fields.has(id.name) ? host.fields.get(id.name) : 'undefined'
-    if (key) return owner(frame, key).slots.get(key)
-    if (key === undefined && (id.name === 'globalThis' || id.name === 'window')) return host
-    if (key === undefined && id.name === 'undefined') return 'undefined'
-  }
-  function condition(test: AnyNode, frame: Frame): boolean | undefined {
-    if (test.type === 'UnaryExpression' && test.operator === '!') {
-      const value = condition(test.argument, frame)
-      return value === undefined ? undefined : !value
+  const binding = (id: Identifier) => ast.bindingAt(id, id.name)
+  const global = (id: AnyNode, name: string) => id.type === 'Identifier' && id.name === name && binding(id) === undefined
+  const pageVars = new Set<string>()
+  const writers = new Set<FunctionNode>()
+  const writes = new Set<Script>()
+  const hostWrites = new Set<string>()
+  for (const node of ast.nodes) {
+    if (node.type === 'FunctionDeclaration' && node.id) slots.set(node.id, { fn: node })
+    if (node.type === 'VariableDeclaration' && node.kind === 'var' && !ast.script(node).module && ast.parent(node)?.type === 'Program')
+      for (const { id } of node.declarations) if (id.type === 'Identifier') pageVars.add(id.name)
+    if (node.type !== 'AssignmentExpression') continue
+    if (viteMember(node.left) === 'env') {
+      writes.add(ast.script(node))
+      const fn = ast.enclosing(node)
+      for (let owner = fn; owner && isFunction(owner); owner = ast.enclosing(owner)) writers.add(owner)
     }
-    if (test.type === 'MemberExpression' && test.object.type === 'Identifier' && lookup(test.object, frame) === host) {
-      const name = property(test.property, test.computed)
-      if (name == null) return
-      if (!host.fields.has(name)) return false
-      const value = host.fields.get(name)
-      return value === undefined ? undefined : typeof value === 'object'
+    if (node.left.type === 'MemberExpression' && isFunction(ast.enclosing(node))) {
+      const key = property(node.left.property, node.left.computed)
+      if (key && (global(node.left.object, 'window') || global(node.left.object, 'globalThis'))) hostWrites.add(key)
     }
-    if (test.type === 'Identifier' || viteMember(test) === 'env') {
-      const value = test.type === 'Identifier' ? lookup(test, frame) : env
-      return value === undefined ? undefined : typeof value === 'object'
-    }
-    if (env !== 'missing-env' || test.type !== 'BinaryExpression' || test.operator !== '==' && test.operator !== '===') return
-    const matches = (value: AnyNode, expected: AnyNode) =>
-      viteMember(value) === 'env'
-        ? expected.type === 'Identifier' && lookup(expected, frame) === 'undefined' || test.operator === '==' && expected.type === 'Literal' && expected.value === null
-        : value.type === 'UnaryExpression' && value.operator === 'typeof' && viteMember(value.argument) === 'env'
-          && expected.type === 'Literal' && expected.value === 'undefined'
-    if (matches(test.left, test.right) || matches(test.right, test.left)) return true
   }
-
-  // A called async function runs up to its first await. Queue one continuation
-  // per actual suspension, so that an unrelated await cannot finish the whole
-  // initializer. A promise alias waits for the same task as its original.
-  const ready: (() => void)[] = [], external: Task[] = []
-  function after(value: Value, resume: () => void) {
-    const task = typeof value === 'object' && value.task
-    if (task && task.waiting) task.waiting.push(resume)
-    else ready.push(resume)
-  }
-  function settle(task: Task, result?: Value) {
-    if (!task.waiting) return
-    if (typeof result === 'object' && result.task) {
-      after(result, () => settle(task, result.task?.result))
-      return
-    }
-    task.result = result
-    ready.push(...task.waiting)
-    task.waiting = undefined
-  }
-  function start(trace: Trace): Value {
-    const task: Task = { waiting: [] }
-    function resume() {
-      const step = trace.next()
-      if (step.done) settle(task, step.value)
-      else after(step.value, resume)
-    }
-    resume()
-    return { task }
-  }
-
-  // Aliases share the same fields, including replacement and deletion.
-  function* member(node: MemberExpression, frame: Frame, write?: { value: Value; remove?: boolean }): Trace {
-    const key = viteMember(node)
-    if (key === 'env') {
-      // Unknown calls can supply valid local defaults. Only a known absent
-      // value, including a missing global, establishes a required Vite read.
-      if (write) env = write.value === 'undefined' || write.value === 'null' ? 'missing-env' : write.value
-      return env
-    }
-    if (key === 'glob') return 'glob'
-    const object = yield* visit(node.object, frame)
-    if (object === 'missing-env' && !node.optional) required = true
-    if (node.computed) yield* visit(node.property, frame)
-    if (typeof object !== 'object') return
-    const name = property(node.property, node.computed)
-    if (object.task && (name === 'then' || name === 'catch' || name === 'finally'))
-      return { chain: { source: object.task, method: name } }
-    if (name == null || !object.fields) return
-    if (write && !(write.remove && object === host && variables.has(name))) object.fields.set(name, write.value)
-    return object.fields.has(name) ? object.fields.get(name) : 'undefined'
-  }
-
-  // Bind declarations, actual arguments and subsequent assignments alike.
-  // A destructuring write replaces the old value even when the key is absent.
-  function* assign(target: AnyNode, value: Value, frame: Frame): Trace {
+  let env: Value, required = false, uncertain = false, suspended = false, pendingConfig = false
+  // Bound direct-call expansion; recursive or opaque code is not proof of a missing value.
+  let remaining = ast.nodes.length * 2
+  const calls = new Set<FunctionNode>()
+  function assign(target: AnyNode, value: Value) {
     if (target.type === 'Identifier') {
       const key = binding(target)
-      if (pageVariable(target, key, frame)) host.fields.set(target.name, value)
-      else if (key) (key === target ? frame : owner(frame, key)).slots.set(key, value)
+      if (key) slots.set(key, value)
+      if (pageVars.has(target.name) && !ast.script(target).module && ast.enclosing(target)?.type === 'Program')
+        host.fields.set(target.name, value)
     } else if (target.type === 'AssignmentPattern') {
-      if (value === 'undefined' || value === 'missing-env') value = yield* visit(target.right, frame)
-      yield* assign(target.left, value, frame)
+      assign(target.left, value === 'undefined' ? visit(target.right) : value)
     } else if (target.type === 'ObjectPattern' || target.type === 'ArrayPattern') {
       if (value === 'missing-env') required = true
-      const fields = typeof value === 'object' && value.fields
       const parts = target.type === 'ObjectPattern' ? target.properties : target.elements
       for (const [i, part] of parts.entries()) {
         if (!part) continue
         const key = part.type === 'Property' ? property(part.key, part.computed) : String(i)
-        const field = fields && key != null ? fields.has(key) ? fields.get(key) : 'undefined' : undefined
-        yield* assign(part.type === 'Property' ? part.value : part, field, frame)
+        const fields = typeof value === 'object' && value.fields
+        assign(part.type === 'Property' ? part.value : part, fields && key != null ? get(fields, key) : undefined)
       }
-    } else if (target.type === 'RestElement') {
-      yield* assign(target.argument, {}, frame)
-    } else if (target.type === 'MemberExpression') yield* member(target, frame, { value })
-    return value
-  }
-
-  // Only a known promise schedules a continuation. A fulfilled catch and a
-  // finally both pass the original result on, after any cleanup has finished.
-  function* continuation(source: Task, method: string, caller: Frame, args: Value[]): Trace {
-    yield { task: source }
-    if (method === 'finally') {
-      const cleanup = yield* invoke(args[0], caller, [])
-      if (typeof cleanup === 'object' && cleanup.task) yield cleanup
-      return source.result
+    } else if (target.type === 'MemberExpression') {
+      if (viteMember(target) === 'env') env = value === 'undefined' || value === 'null' ? 'missing-env' : value
+      else {
+        const object = visit(target.object), key = property(target.property, target.computed)
+        if (typeof object === 'object' && key != null) object.fields?.set(key, value)
+      }
     }
-    const rejected = source.result === 'rejected'
-    if (method === 'catch' && !rejected) return source.result
-    const handler = args[method === 'then' && rejected ? 1 : 0]
-    if (typeof handler !== 'object' || !handler.callable) return source.result
-    return yield* invoke(handler, caller, [rejected ? undefined : source.result])
   }
-
-  function* invoke(callee: Value, caller: Frame, args: Value[]): Trace {
-    if (typeof callee !== 'object') return
-    if (callee.chain) return start(continuation(callee.chain.source, callee.chain.method, caller, args))
-    if (callee.resolve) settle(callee.resolve, args.length ? args[0] : 'undefined')
-    if (!callee.callable || callee.callable.fn.generator) return
-    const { fn, frame: outer } = callee.callable
-    for (let parent: Frame | undefined = caller; parent; parent = parent.caller) if (parent.fn === fn) return
-    const frame = { slots: new Map(), outer, caller, fn }
-    for (const [i, param] of fn.params.entries())
-      yield* assign(param, i < args.length ? args[i] : 'undefined', frame)
-    const body = visit(fn.body, frame)
-    return fn.async ? start(body) : yield* body
+  function get(fields: Map<string, Value>, key: string) {
+    return fields.has(key) ? fields.get(key) : 'undefined' as const
   }
-
-  function* visit(node: AnyNode | null | undefined, frame: Frame): Trace {
-    if (!node || required) return
-    if (frame.fn && --remaining < 0) {
-      if (writesEnv) env = undefined
-      return
+  function visit(node: AnyNode | null | undefined): Value {
+    if (!node || required || suspended) return
+    if (calls.size && --remaining < 0) { if (writes.has(ast.script(node))) env = undefined; return }
+    if (node.type === 'Identifier') {
+      if (global(node, 'window') || global(node, 'globalThis')) return host
+      if (global(node, 'undefined')) return 'undefined'
+      const key = binding(node)
+      return key ? slots.get(key) : undefined
     }
-    if (node.type === 'Identifier') return lookup(node, frame)
     if (node.type === 'Literal') return node.value === null ? 'null' : undefined
     if (node.type === 'Program' || node.type === 'BlockStatement') {
       for (const item of node.body) {
-        // Hoist classic var names without resetting already populated fields.
-        if (frame === parser && item.type === 'VariableDeclaration' && item.kind === 'var')
-          for (const { id } of item.declarations) if (id.type === 'Identifier') variables.set(id.name, binding(id))
-        const fn = item.type === 'ExportDefaultDeclaration' || item.type === 'ExportNamedDeclaration' ? item.declaration : item
-        if (fn?.type === 'FunctionDeclaration' && fn.id) frame.slots.set(fn.id, { callable: { fn, frame } })
-      }
-      for (const item of node.body) {
-        let statement: AnyNode | null | undefined = item
-        if (item.type === 'IfStatement') {
-          const branch = condition(item.test, frame)
-          if (branch !== undefined) statement = branch ? item.consequent : item.alternate
-          if (!statement) continue
+        if (item.type === 'ReturnStatement') return visit(item.argument)
+        if (item.type === 'ThrowStatement') break
+        if (item.type === 'IfStatement' && item.test.type === 'UnaryExpression' && item.test.operator === '!') {
+          const value = visit(item.test.argument)
+          if (typeof value === 'object') { visit(item.alternate); continue }
+          if (value && item.consequent.type === 'ReturnStatement') return visit(item.consequent.argument)
         }
-        if (statement.type === 'ReturnStatement') {
-          frame.returned = true
-          return statement.argument ? yield* visit(statement.argument, frame) : 'undefined'
-        }
-        const result = yield* visit(statement, frame)
-        if (frame.returned) return result
-        // An early return may protect the rest of an immediately invoked body.
-        if (required || statement.type === 'ThrowStatement' || node.type === 'BlockStatement' && statement.type === 'IfStatement') return
+        visit(item)
+        if (node.type === 'BlockStatement' && item.type === 'IfStatement') break
       }
       return 'undefined'
     }
-    if (isFunction(node)) return { callable: { fn: node, frame } }
-    if (node.type === 'VariableDeclarator' && !node.init && frame === parser
-      && node.id.type === 'Identifier' && variables.has(node.id.name)) return
-    if (node.type === 'VariableDeclarator')
-      return yield* assign(node.id, node.init ? yield* visit(node.init, frame) : 'undefined', frame)
-    if (node.type === 'MemberExpression') return yield* member(node, frame)
+    if (isFunction(node)) return { fn: node }
+    if (node.type === 'VariableDeclarator') {
+      if (node.init) assign(node.id, visit(node.init))
+      return
+    }
+    if (node.type === 'MemberExpression') {
+      const name = viteMember(node)
+      if (name === 'env') return env
+      if (name === 'glob') return 'glob'
+      const object = visit(node.object)
+      if (viteMember(node.object) === 'env' && !node.optional && !object) uncertain = true
+      if (object === 'missing-env' && !node.optional) required = true
+      const key = property(node.property, node.computed)
+      if (object === host && key != null && !host.fields.has(key) && hostWrites.has(key)) return
+      if (typeof object === 'object' && object.fields && key != null) return get(object.fields, key)
+      return
+    }
     if (node.type === 'ObjectExpression' || node.type === 'ArrayExpression') {
-      let fields: Map<string, Value> | undefined = new Map()
-      const parts = node.type === 'ObjectExpression' ? node.properties : node.elements
-      for (const [i, part] of parts.entries()) {
+      const fields = new Map<string, Value>()
+      for (const [i, part] of (node.type === 'ObjectExpression' ? node.properties : node.elements).entries()) {
         if (!part) continue
         if (part.type === 'SpreadElement') {
-          const spread = yield* visit(part.argument, frame)
-          if (typeof spread !== 'object' || !spread.fields) fields = undefined
-          else if (fields) for (const [key, value] of spread.fields)
-            fields.set(node.type === 'ArrayExpression' ? String(fields.size) : key, value)
-          continue
+          const spread = visit(part.argument)
+          if (typeof spread !== 'object' || !spread.fields) return
+          for (const [name, value] of spread.fields) fields.set(name, value)
+        } else {
+          const key = part.type === 'Property' ? property(part.key, part.computed) : String(i)
+          const value = visit(part.type === 'Property' ? part.value : part)
+          if (key != null) fields.set(key, value)
         }
-        if (part.type === 'Property' && part.computed) yield* visit(part.key, frame)
-        const key = part.type === 'Property' ? property(part.key, part.computed) : String(i)
-        const value = yield* visit(part.type === 'Property' ? part.value : part, frame)
-        if (key != null) fields?.set(key, value)
       }
       return { fields }
     }
     if (node.type === 'UnaryExpression') {
-      if (node.operator === 'delete' && node.argument.type === 'MemberExpression') {
-        yield* member(node.argument, frame, { value: 'undefined', remove: true })
-        return
-      }
-      yield* visit(node.argument, frame)
+      if (node.operator === 'delete') assign(node.argument, 'undefined')
+      else visit(node.argument)
       return node.operator === 'void' ? 'undefined' : undefined
     }
     if (node.type === 'AssignmentExpression') {
-      if (node.operator === '??=' || node.operator === '||=') {
-        const prior = yield* visit(node.left, frame)
-        if (typeof prior === 'object') return prior
-      }
-      const value = yield* visit(node.right, frame)
-      return yield* assign(node.left, ['=', '??=', '||='].includes(node.operator) ? value : undefined, frame)
+      if ((node.operator === '??=' || node.operator === '||=') && typeof visit(node.left) === 'object') return
+      const value = visit(node.right)
+      if (!suspended) assign(node.left, value)
+      return value
     }
     if (node.type === 'LogicalExpression') {
-      const left = yield* visit(node.left, frame)
-      if (node.operator === '&&' || typeof left === 'object') return left
-      // An unknown host value may use the local fallback. Do not require
-      // reads in a conditional operand unless we know it will run.
-      if (!left) return node.right.type === 'ObjectExpression' ? {} : node.right.type === 'Identifier' ? lookup(node.right, frame) : undefined
-      return yield* visit(node.right, frame)
+      const left = visit(node.left)
+      if (node.operator === '&&' || typeof left === 'object' || !left) return left
+      return visit(node.right)
     }
     if (node.type === 'ConditionalExpression' || node.type === 'IfStatement') {
-      const branch = condition(node.test, frame)
-      if (branch !== undefined) return yield* visit(branch ? node.consequent : node.alternate, frame)
-      yield* visit(node.test, frame)
+      const test = node.test
+      if (test.type === 'UnaryExpression' && test.operator === '!' && visit(test.argument))
+        return visit(node.consequent)
+      if (env === 'missing-env' && test.type === 'BinaryExpression' && (test.operator === '==' || test.operator === '===')) {
+        const missing = (left: AnyNode, right: AnyNode) => viteMember(left) === 'env'
+          ? right.type === 'Identifier' && visit(right) === 'undefined' || test.operator === '==' && right.type === 'Literal' && right.value === null
+          : left.type === 'UnaryExpression' && left.operator === 'typeof' && viteMember(left.argument) === 'env'
+            && right.type === 'Literal' && right.value === 'undefined'
+        if (missing(test.left, test.right) || missing(test.right, test.left)) return visit(node.consequent)
+      }
+      return visit(test)
+    }
+    if (node.type === 'TryStatement' && node.handler) return visit(node.finalizer)
+    if (node.type === 'AwaitExpression') {
+      visit(node.argument)
+      // A direct call runs its synchronous prefix. An unrelated await cannot
+      // prove when an initializer passed to a callback has (or hasn't) run.
+      if (!active.has(ast.script(node)) || calls.size && writes.has(ast.script(node))) suspended = true
+      else if (pendingConfig && env === 'missing-env') env = undefined
       return
     }
-    if (node.type === 'TryStatement' && node.handler) return yield* visit(node.finalizer, frame)
-    if (node.type === 'AwaitExpression') {
-      const operand = yield* visit(node.argument, frame)
-      yield operand
-      return typeof operand === 'object' && operand.task ? operand.task.result : operand
-    }
     if (node.type === 'CallExpression' || node.type === 'NewExpression') {
-      const callee = yield* visit(node.callee, frame)
+      const callee = visit(node.callee)
       if (callee === 'glob' && node.type === 'CallExpression' && !node.optional) required = true
-      const args: Value[] = []
-      for (const arg of node.arguments) {
-        const value = yield* visit(arg.type === 'SpreadElement' ? arg.argument : arg, frame)
-        if (arg.type === 'SpreadElement' && typeof value === 'object' && value.fields) args.push(...value.fields.values())
-        else args.push(value)
-      }
-      if (node.type === 'NewExpression' && global(node.callee, 'Promise')) {
-        // The executor runs immediately. A later timer cannot complete before
-        // the current queue of immediate continuations.
-        const task: Task = { waiting: [] }
-        yield* invoke(args[0], frame, [{ resolve: task }])
-        if (task.waiting) external.push(task)
-        return { task }
-      }
+      const args = node.arguments.map(visit)
       if (args[0] === host && node.callee.type === 'MemberExpression' && global(node.callee.object, 'Object')
         && property(node.callee.property, node.callee.computed) === 'assign') {
         for (const source of args.slice(1)) if (typeof source === 'object' && source.fields)
-          for (const [key, value] of source.fields) host.fields.set(key, value)
-        return host
+          for (const [name, value] of source.fields) host.fields.set(name, value)
       }
-      if (node.callee.type === 'MemberExpression' && global(node.callee.object, 'Promise')) {
-        const method = property(node.callee.property, node.callee.computed)
-        if (method === 'reject') return { task: { result: 'rejected' } }
-        if (method === 'resolve') return typeof args[0] === 'object' && args[0].task ? args[0] : { task: { result: args.length ? args[0] : 'undefined' } }
-        if (method === 'all' || method === 'allSettled') {
-          const input = args[0]
-          if (typeof input !== 'object' || !input.fields?.size) return
-          const task: Task = { waiting: [] }
-          let pending = input.fields.size
-          for (const item of input.fields.values()) after(item, () => { if (!--pending) settle(task) })
-          return { task }
-        }
-      }
-      return yield* invoke(callee, frame, args)
+      const fn = typeof callee === 'object' && callee.fn
+      if (args.some(arg => typeof arg === 'object' && arg.fn && writers.has(arg.fn))) pendingConfig = true
+      if (!fn || fn.generator || calls.has(fn) || suspended) return
+      if (fn.async && writers.has(fn)) pendingConfig = true
+      calls.add(fn)
+      fn.params.forEach((param, i) => assign(param, i < args.length ? args[i] : 'undefined'))
+      const result = visit(fn.body)
+      calls.delete(fn)
+      suspended = false
+      return fn.async ? undefined : result
     }
     for (const child of Object.values(node)) {
-      if (Array.isArray(child)) { for (const item of child) if (item?.type) yield* visit(item, frame) }
-      else if (child?.type) yield* visit(child, frame)
+      if (Array.isArray(child)) { for (const item of child) if (item?.type) visit(item) }
+      else if (child?.type) visit(child)
     }
   }
-
   for (const script of inputs) {
     env = 'missing-env'
-    required = false
-    start(visit(script.root, script.module ? { slots: new Map(), outer: parser } : parser))
-    if (active.has(script)) {
-      // An awaited initializer can finish for its own consumer. Later scripts
-      // cannot assume it finished before their synchronous startup.
-      const synchronous = host.fields
-      if ((ready.length || external.length) && inputs.length > 1) host.fields = new Map(synchronous)
-      while (!required && (ready.length || external.length)) {
-        if (ready.length) ready.shift()!()
-        else settle(external.shift()!)
-      }
-      if (required) return true
-      host.fields = synchronous
-    }
-    ready.length = external.length = 0
+    required = suspended = pendingConfig = false
+    visit(script.root)
+    if (active.has(script) && required) return true
   }
+  const warning = '网页依赖动态配置的 import.meta.env，无法确认启动时是否已加载。请断网试开，若缺少环境值，请使用「导出离线网页」构建 Vite 项目。'
+  if (uncertain && warnings && !warnings.includes(warning)) warnings.push(warning)
   return false
 }
 

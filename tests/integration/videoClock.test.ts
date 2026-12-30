@@ -95,3 +95,21 @@ it('decodes the requested video position without emitting mix changes for intern
   ])
   await page.close()
 })
+
+it('advances once at the end of an autoplaying video, without a pause from the decoder', async () => {
+  const video = await readFile('tests/fixtures/r18CommonTasks/materials/motion.webm')
+  const page = await pageWithClock(`
+    <video id="v" muted autoplay src="data:video/webm;base64,${video.toString('base64')}"></video>
+    <script>
+      window.events = []
+      for (const type of ['playing', 'timeupdate', 'pause', 'ended']) v.addEventListener(type, () => {
+        if (type !== 'timeupdate' || v.ended) events.push(type)
+      })
+    </script>`)
+  await page.evaluate(videoClockFrame(0))
+  await page.evaluate(videoClockFrame(.1))
+  expect(await page.evaluate('events')).toEqual(['playing'])
+  await page.evaluate(videoClockFrame(3))
+  expect(await page.evaluate('events')).toEqual(['playing', 'timeupdate', 'pause', 'ended'])
+  await page.close()
+})

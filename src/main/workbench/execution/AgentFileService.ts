@@ -876,8 +876,11 @@ export class AgentFileService implements AgentFilePort {
     }
     const input = officeContentSchemas[name].parse(raw), filename = scope.paths[0]!
     const known = await observedEntry(this.officeBindings.get(context.runId), filename)
+    const card = this.officeCards.get(context.runId)
+    const restricted = card?.restrictToSelection || input.onlySelection
+    const selection = restricted ? card?.selection : undefined
     if (name === 'office.acceptCandidate') {
-      const candidate = officeContentSchemas[name].parse(raw), card = this.officeCards.get(context.runId)
+      const candidate = officeContentSchemas[name].parse(raw)
       const job = resolveJobArtifactSource(candidate.source)?.job
       const inputs = job && this.officeInputs.get(context.runId)?.get(job)
       let original: FieldObservation | undefined
@@ -888,11 +891,10 @@ export class AgentFileService implements AgentFilePort {
       const { binding, bytes } = original
       if (candidate.expectedVersion && candidate.expectedVersion !== binding.fileVersion)
         throw new Error('候选的实际原稿与指定版本不符，未覆盖当前稿。')
-      const restricted = card?.restrictToSelection || candidate.onlySelection
-      if (restricted && !card?.selection) throw new Error('候选缺少可证明的冻结选区')
+      if (restricted && !selection) throw new Error('候选缺少可证明的冻结选区')
       const result = await service.acceptFileCandidate(binding, candidateBytes, candidate.content ?? { format: officeFormat(filename) },
         { assertActive: context.assertActive, expectedVersion: binding.fileVersion, observedBytes: bytes,
-          actor: 'ai', operationId, historyGroup: context.runId, ...(restricted ? { selection: card!.selection } : {}) })
+          actor: 'ai', operationId, historyGroup: context.runId, selection })
       return writeOutcome(result, false, false, binding)
     }
     // Workspace copies label the same disk digest that Office bindings store bare.
@@ -903,13 +905,12 @@ export class AgentFileService implements AgentFilePort {
       ? await this.bindOfficeForRun(context.runId, service, filename) : undefined
     const binding = observed?.binding ?? (expectedVersion ? current! : known!.latest)
     const editContext = { assertActive: context.assertActive, expectedVersion, observedBytes: observed?.bytes,
-      actor: 'ai' as const, operationId, historyGroup: context.runId }
-    const card = this.officeCards.get(context.runId)
+      actor: 'ai' as const, operationId, historyGroup: context.runId, selection }
     let result
     if (name === 'office.deepEdit') {
       const edit = officeContentSchemas[name].parse(raw)
       const content = resolveOfficeObjectEdit(edit.content, observed)
-      if (content.format === 'pptx' && card && (card.restrictToSelection || edit.onlySelection))
+      if (content.format === 'pptx' && card && restricted)
         bindOfficeCardEdit(card, { name, input: { ...edit, content } }, true)
       result = await service.editObject(binding, content, editContext)
     } else {
@@ -924,7 +925,7 @@ export class AgentFileService implements AgentFilePort {
         return { ...outcome, data: { ...outcome.data as object, links: { conflicts, notices, ...(range && { cells: range.cells }) } } }
       }
       const content = await resolveOfficeEdit(edit.content, observed?.slides, readImage)
-      if (content.format === 'pptx' && card && (card.restrictToSelection || edit.onlySelection))
+      if (content.format === 'pptx' && card && restricted)
         bindOfficeCardEdit(card, { name, input: { ...edit, content } }, true)
       result = await service.edit(binding, { ...content, operation: 'edit' }, editContext)
     }

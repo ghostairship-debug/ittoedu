@@ -366,31 +366,35 @@ export function replaceParagraphs(body: Element, paragraphs: Element[], text: st
   const lines = text.split('\n')
   const { edits, moves } = paragraphEdits(original, lines, i => hasLink(paragraphs[i]))
   const soft = original.some(value => value.includes('\n'))
-  // Whole paragraphs keep their own XML and actions. Once these moves are
-  // known, only their remaining gaps may be rearranged at line granularity.
-  if (!moves.size && edits.length && soft && moveIntactLines(paragraphs, lines)) return true
   const changes = edits.map(edit => {
-    const changed = paragraphs.slice(edit.first, edit.end)
-    if (changed.some(paragraph => descendants(paragraph, NS.drawing, 'fld').length)) throw new Error('目标含幻灯片自动域，不能用普通文本替换')
-    // The panel presents both soft breaks and paragraph boundaries as newlines.
-    const count = edit.limit - edit.line
+    const changed = paragraphs.slice(edit.first, edit.end), count = edit.limit - edit.line
     const keepBreaks = count === changed.reduce((total, p) => total + 1 + children(p, NS.drawing, 'br').length, 0)
-    if (!keepBreaks && singleParagraph && count > changed.length) throw new Error('段落局部修改不能增加段落；请修改整个文本形状')
-    if (changed.slice(count).some(p => descendants(p, '*', '*').some(protectedContent)))
-      throw new Error('要删除的段落含引用、链接或扩展内容，请先处理这些段落。')
-    return { ...edit, keepBreaks }
+    return { ...edit, changed, count, keepBreaks }
   })
-  // Move the original XML nodes before filling the gaps. Work backwards so
-  // the next paragraph is already in its final slot when we insert before it.
-  if (moves.size) {
-    const previous = paragraphs.slice()
-    for (let i = paragraphs.length - 1; i >= 0; i--) {
-      const source = moves.get(i)
-      if (source === undefined) continue
-      paragraphs[i] = previous[source]
+  const ordered = moves.size ? paragraphs.map((p, i) => paragraphs[moves.get(i) ?? i]) : paragraphs
+  function moveParagraphs() {
+    // Work backwards so the next XML node is already in its final slot.
+    for (let i = ordered.length - 1; i >= 0; i--) {
+      if (ordered[i] === paragraphs[i]) continue
+      paragraphs[i] = ordered[i]
       body.insertBefore(paragraphs[i], paragraphs[i + 1] ?? null)
     }
   }
+
+  // Move whole paragraphs with their formatting if the edited gaps still fit.
+  // Otherwise resolve the full visible order across the original breaks.
+  const aligned = changes.every(edit => edit.keepBreaks)
+  if (soft && changes.length && moveIntactLines(aligned ? ordered : paragraphs, lines)) {
+    if (aligned) moveParagraphs()
+    return true
+  }
+  for (const { changed, count, keepBreaks } of changes) {
+    if (changed.some(paragraph => descendants(paragraph, NS.drawing, 'fld').length)) throw new Error('目标含幻灯片自动域，不能用普通文本替换')
+    if (!keepBreaks && singleParagraph && count > changed.length) throw new Error('段落局部修改不能增加段落；请修改整个文本形状')
+    if (changed.slice(count).some(p => descendants(p, '*', '*').some(protectedContent)))
+      throw new Error('要删除的段落含引用、链接或扩展内容，请先处理这些段落。')
+  }
+  moveParagraphs()
   for (const edit of changes.reverse()) {
     const { first, limit, keepBreaks } = edit
     let { end, line } = edit

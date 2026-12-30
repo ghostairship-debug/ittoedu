@@ -35,6 +35,21 @@ it('keeps the authored base and target for links and forms when embedding an ima
   } finally { window.close() }
 })
 
+it('keeps a self-referencing base on the renamed reader without losing the window or query', async () => {
+  const text = `<base target="answers" href="./index.html?lang=en&amp;n=2">
+    <form action="#answer"><button>submit</button></form><img src="card.svg">`
+  const closure = await captureHtmlClosure({ html: text, portableData: true,
+    siblingFiles: new Map([['card.svg', Buffer.from(svg('card'))]]) })
+  const bytes = await preparePortableHtml({ filename: 'index.html', text, closure })
+  const { window } = new JSDOM(bytes, { url: 'file:///offline/lesson.html' })
+  try {
+    const doc = window.document
+    expect(doc.forms[0].action).toBe('file:///offline/lesson.html?lang=en&n=2#answer')
+    expect(doc.querySelector('base')!.target).toBe('answers')
+    expect(doc.images[0].src).toBe(url('card'))
+  } finally { window.close() }
+})
+
 it('uses the open SVG when a new picture joins a dynamic directory during editing', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dynamic-svg-'))
   const host = new DocumentHostService(join(root, 'journal'))

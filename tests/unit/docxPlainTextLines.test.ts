@@ -29,6 +29,19 @@ describe('Plain Word text edits with line breaks', () => {
       .toMatchObject([{ text: 'Answer', hyperlink: 'https://example.org/' + remaining }])
   })
 
+  it('does not reattach a deleted link to a label formed by adjacent text', async () => {
+    const { bytes } = await applyOfficeContent(undefined, { format: 'docx', operation: 'create', blocks: [
+      { type: 'paragraph', text: '课前｜前测｜测验' },
+    ] })
+    const saved = await applyOfficeContent(bytes, { format: 'docx', operation: 'edit', edits: [
+      { type: 'hyperlink', index: 0, from: 3, to: 5, url: 'https://example.org/pretest' },
+      { type: 'replaceText', oldText: '｜前测｜', text: '' },
+    ] })
+    expect(inspect(saved.bytes).paragraphs[0].text).toBe('课前测验')
+    const reopened = new OfficePackage(saved.bytes)
+    expect(descendants(reopened.xml(reopened.main()), NS.word, 'hyperlink')).toHaveLength(0)
+  })
+
   it.each(['paragraph', 'replaceText'] as const)('keeps inline links when rewriting both sides via %s', async type => {
     const created = await applyOfficeContent(undefined, { format: 'docx', operation: 'create', blocks: [
       { type: 'paragraph', text: 'See Reading now' },

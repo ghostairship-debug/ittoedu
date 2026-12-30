@@ -215,6 +215,9 @@ export const publishedCells = object({ ...workbook, cells: z.array(cell).min(1),
   // A frozen grant retains only its own contribution to a trial. The trial
   // sheet is unique within this workbook even when a transfer replaces ids.
   frozenReports: z.array(object({ sheet: id, key: cell, cell })).optional(),
+  // A placed table follows structural edits. Detached web readers retain
+  // the original keys. Only positions that moved or disappeared need a map.
+  frozenView: object({ sheet: id, cells: z.record(cell, cell.nullable()) }).optional(),
   // A later snapshot may reuse a previously frozen address and even its value.
   snapshot: z.int().positive().optional(),
   frozen: z.record(cell, scalar).optional() })

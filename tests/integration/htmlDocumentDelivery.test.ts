@@ -38,11 +38,12 @@ it.each([
   ['versions', 'iframe'], ['alias', 'iframe'], ['versions', 'download'], ['alias', 'child link'],
   ['versions', 'form action'], ['alias', 'button formaction'], ['versions', 'input formaction'],
   ['versions', 'literal ampersand'], ['versions', 'template base'], ['versions', 'empty href'],
-  ['versions', 'inherited base'],
+  ['versions', 'inherited base'], ['\u3000versions', 'wide download'], ['versions', 'meta refresh'],
 ])('keeps an earlier export through %s as a %s after reopening the source', async (folder, usage) => {
   const root = await mkdtemp(path.join(tmpdir(), 'html-reused-export-'))
   const workspaceRoot = path.join(root, 'workspace')
-  const versions = path.join(workspaceRoot, 'versions')
+  const directory = folder === 'alias' ? 'versions' : folder
+  const versions = path.join(workspaceRoot, directory)
   const entry = path.join(workspaceRoot, 'index.html')
   const filename = usage === 'literal ampersand' ? 'report&note.html' : 'show.html'
   const output = path.join(versions, filename)
@@ -52,11 +53,11 @@ it.each([
     const file = await host.agentFiles.execute({ runId, ...fileAccess }, 'file.open', { path: 'index.html' }, 'open')
     return gateway.completeOpenedDocument(runId, file.opened!, { selection: 'select' })
   }
-  const publish = (runId: string, target: string, destination = 'versions/' + filename) =>
+  const publish = (runId: string, target: string, destination = directory + '/' + filename) =>
     gateway.execute(runId, destination, { name: 'document.export', input: { target, destination } })
   try {
     await mkdir(versions, { recursive: true })
-    if (folder !== 'versions') await symlink(versions, path.join(workspaceRoot, folder), 'junction')
+    if (folder !== directory) await symlink(versions, path.join(workspaceRoot, folder), 'junction')
     await writeFile(entry, '<!doctype html><h1>First edition</h1>')
     const first = await open('first')
     expect(await publish('first', first.target)).toMatchObject({ kind: 'read', data: { status: 'written' } })
@@ -65,6 +66,8 @@ it.each([
 
     let link = `<iframe src="${folder}/show.html"></iframe>`
     if (usage === 'download') link = '<a href="versions/show.html" download>Download previous edition</a>'
+    if (usage === 'wide download') link = '<a href="&#x3000;versions/show.html" download>Previous edition</a>'
+    if (usage === 'meta refresh') link = '<meta http-equiv="refresh" content="0;url=versions/show.html"><p>Previous edition</p>'
     if (usage === 'form action') link = '<form action="versions/show.html"><button>Previous edition</button></form>'
     if (usage === 'button formaction') link = '<form><button formaction="alias/show.html#first">Previous edition</button></form>'
     if (usage === 'input formaction') link = '<form><input type="submit" formaction="versions/show.html" value="Previous edition"></form>'

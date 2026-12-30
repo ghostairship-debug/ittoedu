@@ -212,22 +212,26 @@ function installVideoClock(observeAudio: typeof observeNewAudio) {
       notify(this)
     } }
   })
-  function nativePlay(event: Event) {
+  function playbackEvent(event: Event) {
     const element = event.target
     if (!event.isTrusted || !(element instanceof HTMLMediaElement)) return
-    event.stopImmediatePropagation()
-    nativePause.call(element)
-    if (!track(element).autoplay) void element.play()
+    if (event.type === 'play') {
+      event.stopImmediatePropagation()
+      nativePause.call(element)
+      if (!track(element).autoplay) void element.play()
+      return
+    }
+    // Decoder pauses and the final seek must not repeat the clock's events.
+    // Keep ordinary time updates while playing or scrubbing.
+    const state = tracked(element)
+    if (state && (event.type !== 'timeupdate' || state.ended)) event.stopImmediatePropagation()
   }
-  document.addEventListener('play', nativePlay, true)
-  observeAudio(element => {
-    element.addEventListener('play', nativePlay, true)
-    // The native decoder is stopped above. Only the clock's playback
-    // transitions belong to the author's timeline.
-    for (const name of ['playing', 'pause']) element.addEventListener(name, event => {
-      if (event.isTrusted && tracked(element)) event.stopImmediatePropagation()
-    }, true)
-  })
+  function observePlayback(source: EventTarget) {
+    for (const name of ['play', 'playing', 'timeupdate', 'pause', 'ended'])
+      source.addEventListener(name, playbackEvent, true)
+  }
+  observePlayback(document)
+  observeAudio(observePlayback)
 
   function waitFor(video: HTMLVideoElement, event: string) {
     return new Promise<void>(resolve => {

@@ -45,6 +45,7 @@ async function sourceBinding(source: MutationSource, binding: DocumentBinding): 
 /** Relocate an existing identity only through the exact formal file-operation source. */
 export function relocatedDocumentPath(action: WorkspaceMutationAction, filename: string): string | undefined {
   if (action.kind !== 'rename' && action.kind !== 'move') return
+  if (action.partialMoveFiles && !action.partialMoveFiles.includes(filename)) return
   const source = action.sources[0]
   if (!source) return
   if (source.kind === 'file' ? filename !== source.resolvedPath && !source.priorSpellings?.includes(filename)
@@ -192,14 +193,23 @@ export class DocumentFileCoordinator {
     }
     const sourceIdentity = await physicalIdentity(source.resolvedPath)
     if (action.kind !== 'trash' && !sourceIdentity) throw new Error('文件移动源身份无法确认，文件未移动')
+    const filename = this.filename(action.operationId, source.resolvedPath)
+    const performRecorded = async (intent: BindingIntent) => {
+      await this.record(filename, intent)
+      const result = await perform()
+      // Repair only a proven partial move, never re-infer it from which copy
+      // happens to match the old content after an external save.
+      if (result.status === 'partial' && action.partialMoveFiles?.length) await this.record(filename, intent)
+      else if (result.status !== 'success' && (result.status !== 'partial' || action.partialMoveFiles))
+        await fs.rm(filename, { force: true })
+      return result
+    }
     const affected = await this.states(source)
     const performWithoutBindings = async () => {
       if (action.kind === 'trash' || !sourceIdentity) return perform()
-      const filename = this.filename(action.operationId, source.resolvedPath)
       const intent: BindingIntent = { schemaVersion: 1, operationId: action.operationId, source: source.resolvedPath,
         ...(action.target ? { target: action.target.resolvedPath } : {}), kind: action.kind as BindingIntent['kind'], action, sourceIdentity, entries: [] }
-      await this.record(filename, intent)
-      const result = await perform()
+      const result = await performRecorded(intent)
       if (result.status === 'success' && intent.target) {
         try {
           const targetIdentity = await physicalIdentity(intent.target)
@@ -210,7 +220,6 @@ export class DocumentFileCoordinator {
             message: `文件已移动，但目标身份记录未完成：${error instanceof Error ? error.message : String(error)}` } }
         }
       }
-      if (result.status !== 'success' && result.status !== 'partial') await fs.rm(filename, { force: true })
       return result
     }
     if (!affected.length) return performWithoutBindings()
@@ -234,20 +243,11 @@ export class DocumentFileCoordinator {
       const intent: BindingIntent = { schemaVersion: 1, operationId: action.operationId, source: source.resolvedPath,
         ...(action.target ? { target: action.target.resolvedPath } : {}), kind: action.kind as BindingIntent['kind'], action, entries,
         ...(sourceIdentity ? { sourceIdentity } : {}) }
-      const filename = this.filename(action.operationId, source.resolvedPath)
-      await this.record(filename, intent)
-      const result = await perform()
-      if (result.status !== 'success' && result.status !== 'partial') { await fs.rm(filename, { force: true }); return result }
-      const choices = await Promise.all(entries.map(async entry => {
-        if (result.status === 'success') return 'after' as const
-        if (await exists(entry.before.path)) return 'before' as const
-        if (entry.after.kind === 'file' && await exists(entry.after.path)) return 'after' as const
-        return 'unknown' as const
-      }))
+      const result = await performRecorded(intent)
+      if (result.status !== 'success') return result
       // On a journal failure leave the intent in place. WorkspaceFiles rolls back
       // reversible movement; repairBindings follows the actual physical outcome.
-      for (const [index, entry] of entries.entries()) {
-        if (choices[index] !== 'after') continue
+      for (const entry of entries) {
         const lease = leases.get(entry.documentId)
         if (lease) await lease.rebind(entry.after)
         else {
@@ -279,7 +279,9 @@ export class DocumentFileCoordinator {
         !['rename', 'move', 'trash'].includes(intent.kind) || (intent.target !== undefined && !path.isAbsolute(intent.target))) throw new Error('文件绑定恢复记录无效')
       const pending = new Set<number>()
       const exactName = process.platform === 'win32' && intent.kind === 'rename' && intent.action?.sources[0]?.kind === 'file'
+      const partial = intent.action?.partialMoveFiles
       const choices = await Promise.all(intent.entries.map(async entry => {
+        if (partial) return partial.includes(entry.before.path) ? 'after' : 'before'
         const source = await physicalIdentity(entry.before.path, exactName)
         const target = entry.after.kind === 'file' ? await physicalIdentity(entry.after.path, exactName) : null
         const atSource = source !== null, atTarget = target !== null
@@ -292,8 +294,7 @@ export class DocumentFileCoordinator {
           : targetOriginal && !sourceOriginal || targetVersion && !sourceVersion ? 'after' as const
             : atSource && atTarget || entry.fileIdentity && (atSource || atTarget) ? 'unknown' as const
               : atSource ? 'before' as const : intent!.kind === 'trash' || atTarget ? 'after' as const : 'unknown' as const
-        return { atSource, atTarget,
-          physical }
+        return physical
       }))
       const live = intent.entries.map(entry => entry.documentId).filter(id => this.registry.has(id))
       const bindings = intent.entries.flatMap(entry => [entry.before, ...(entry.after.kind === 'file' ? [entry.after] : [])])
@@ -307,7 +308,7 @@ export class DocumentFileCoordinator {
               candidate === entry.before && intent!.action?.sources[0]?.priorSpellings?.includes(current.path))
             : current.kind === 'untitled' && current.suggestedName === candidate.suggestedName)
           if (!matches(entry.before) && !matches(entry.after)) continue // A later Save As owns this binding now.
-          const choice = choices[index]!.physical
+          const choice = choices[index]!
           if (choice === 'unknown') { pending.add(index); continue } // Keep only still-owned unresolved bindings.
           const binding = choice === 'after' ? entry.after : entry.before
           if (lease) await lease.rebind(binding)
@@ -315,8 +316,8 @@ export class DocumentFileCoordinator {
         }
       })
       if (pending.size) throw new Error('文件位置尚未确认，已保留相关路径与恢复稿；其他文件可继续使用')
-      let moved = choices.some(choice => choice.physical === 'after')
-      if (!intent.entries.length && intent.sourceIdentity && intent.target) {
+      let moved = partial ? partial.length > 0 : choices.includes('after')
+      if (!partial && !intent.entries.length && intent.sourceIdentity && intent.target) {
         const sourceMatches = await physicalIdentity(intent.source, exactName) === intent.sourceIdentity
         const targetMatches = await physicalIdentity(intent.target, exactName) === (intent.targetIdentity ?? intent.sourceIdentity)
         if (sourceMatches === targetMatches) throw new Error('文件移动身份尚未确认，已保留相关路径与恢复稿')

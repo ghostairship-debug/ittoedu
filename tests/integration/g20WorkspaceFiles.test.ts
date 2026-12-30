@@ -265,11 +265,14 @@ describe('G20 S09 controlled workspace files', () => {
     expect(await fs.readdir(folder)).toEqual(action === 'rename' ? [] : ['note.txt'])
   })
 
-  it.each(['source', 'target'] as const)('keeps both files if the %s changes during cross-workspace verification', async side => {
+  it.each(['source', 'target'] as const)('keeps both files if the %s changes during cross-volume verification', async side => {
     const root = await temporaryRoot('g20-files-source-'), destination = await temporaryRoot('g20-files-target-')
     const original = path.join(root, 'note.txt'), target = path.join(destination, 'note.txt')
     await fs.writeFile(original, 'Disk')
-    const files = new WorkspaceFiles()
+    const files = new WorkspaceFiles({ fileOperations: { rename: async (from, _to, perform) => {
+      if (from === original) throw systemError('EXDEV')
+      await perform()
+    } } })
     const { workspaceId, rootEntryId } = await files.registerRoot(root)
     const { entries } = await files.listChildren({ workspaceId, directoryEntryId: rootEntryId })
     const other = await files.registerRoot(destination)
@@ -646,13 +649,64 @@ describe('G20 S09 controlled workspace files', () => {
     })
   })
 
-  it('verifies cross-volume directory copies before deletion, reports partial deletion, and rolls back coordination failure', async () => {
+  it('moves a directory across roots on one volume without a second exposed copy or a delete', async () => {
+    const root = await temporaryRoot('g20-root-move-'), destination = await temporaryRoot('g20-root-target-')
+    const source = path.join(root, 'course'), target = path.join(destination, 'course')
+    await fs.mkdir(source)
+    await fs.writeFile(path.join(source, 'lesson.md'), 'Original')
+    const files = new WorkspaceFiles({ fileOperations: {
+      rename: async (_from, to, perform) => {
+        await perform()
+        if (to !== target) return
+        // A second editor can immediately save a different lesson at the old location.
+        await fs.mkdir(source)
+        await fs.writeFile(path.join(source, 'lesson.md'), 'New')
+      },
+    } })
+    const original = await fs.stat(source, { bigint: true })
+    const { workspaceId, rootEntryId } = await files.registerRoot(root)
+    const other = await files.registerRoot(destination)
+    const folder = accessible((await files.listChildren({ workspaceId, directoryEntryId: rootEntryId })).entries, 'course')
+    const lesson = accessible((await files.listChildren({ workspaceId, directoryEntryId: folder.entryId })).entries, 'lesson.md')
+    const result = await files.move({ operationId: 'move-course', workspaceId, sourceEntryIds: [folder.entryId],
+      targetWorkspaceId: other.workspaceId, targetDirectoryId: other.rootEntryId })
+    expect(result.status).toBe('success')
+    expect((await fs.stat(target, { bigint: true })).ino).toBe(original.ino)
+    expect(await fs.readFile(path.join(source, 'lesson.md'), 'utf8')).toBe('New')
+    const moved = await files.resolveEntry(other.workspaceId, lesson.entryId)
+    expect(moved.resolvedPath).toBe(path.join(target, 'lesson.md'))
+    expect(await fs.readFile(moved.resolvedPath, 'utf8')).toBe('Original')
+  })
+
+  it('leaves both folders and reports a partial move when a cross-volume source cannot be recycled', async () => {
+    const root = await temporaryRoot('g20-safe-copy-'), source = path.join(root, 'course')
+    await fs.mkdir(source)
+    await fs.mkdir(path.join(root, 'dest'))
+    await fs.writeFile(path.join(source, 'lesson.md'), 'Original')
+    const files = new WorkspaceFiles({ fileOperations: { rename: async (from, _to, perform) => {
+      if (from === source) throw systemError('EXDEV')
+      await perform()
+    } } })
+    const { workspaceId, rootEntryId } = await files.registerRoot(root)
+    const { entries } = await files.listChildren({ workspaceId, directoryEntryId: rootEntryId })
+    const folder = accessible(entries, 'course')
+    expect(await files.move({ operationId: 'no-recycle', workspaceId, sourceEntryIds: [folder.entryId],
+      targetDirectoryId: accessible(entries, 'dest').entryId })).toMatchObject({
+      status: 'partial', items: [{ error: { code: 'source-delete-failed' } }],
+    })
+    expect((await files.resolveEntry(workspaceId, folder.entryId)).resolvedPath).toBe(source)
+    for (const location of [source, path.join(root, 'dest', 'course')])
+      expect(await fs.readFile(path.join(location, 'lesson.md'), 'utf8')).toBe('Original')
+  })
+
+  it('verifies cross-volume directory copies before recycling, reports partial deletion, and rolls back coordination failure', async () => {
     const root = await temporaryRoot('g20-files-move-')
     await fs.mkdir(path.join(root, 'target'))
     await fs.mkdir(path.join(root, 'course', 'nested'), { recursive: true })
     await fs.writeFile(path.join(root, 'course', 'nested', '内容.md'), '完整内容')
     const exdevSource = path.join(root, 'course')
     const files = new WorkspaceFiles({
+      trashItem: source => fs.rename(source, path.join(root, 'recycled')),
       fileOperations: {
         rename: async (source, _target, perform) => {
           if (source === exdevSource) throw systemError('EXDEV')
@@ -672,6 +726,7 @@ describe('G20 S09 controlled workspace files', () => {
       sourceEntryIds: [courseId], targetDirectoryId: targetId })
     expect(moved.status).toBe('success')
     await expect(fs.access(exdevSource)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await fs.readFile(path.join(root, 'recycled', 'nested', '内容.md'), 'utf8')).toBe('完整内容')
     expect(await fs.readFile(path.join(root, 'target', 'course', 'nested', '内容.md'), 'utf8')).toBe('完整内容')
     const movedContent = path.join(root, 'target', 'course', 'nested', '内容.md')
     await fs.rm(movedContent)

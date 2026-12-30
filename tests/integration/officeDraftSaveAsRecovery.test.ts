@@ -51,6 +51,56 @@ async function openedDraft(location: 'workspace' | 'selected-file' = 'workspace'
   return { home, root, source, office, binding, saveAs }
 }
 
+it('reloads the changed PowerPoint original after Save As fails on the completed filename', async () => {
+  const { root } = await workspace()
+  const source = join(root, 'source.pptx'), target = join(root, 'target.pptx')
+  const slides = async (title: string) => (await applyOfficeContent(undefined, { format: 'pptx', operation: 'create', slides: [{ title }] })).bytes
+  const title = (bytes: Uint8Array) => {
+    const result = inspectOfficeContent(bytes, 'pptx')
+    if (result.format !== 'pptx') throw new Error('expected a presentation')
+    return result.slides[0].shapes.find(shape => shape.name === 'title')?.text
+  }
+  await fs.writeFile(source, await slides('Opened'))
+  await fs.writeFile(target, await slides('Existing target'))
+  const { binding } = await readPptxPreview({ type: 'pptx-preview.open', path: source, draft: true })
+  await fs.writeFile(source, await slides('New edition'))
+  desktop.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: join(root, 'target') })
+  await expect(saveFileArtifactAs({} as never, { kind: 'office', binding, openPaths: [source] })).rejects.toThrow()
+  const reloaded = await readPptxPreview({ type: 'pptx-preview.reload', binding })
+  expect(title(reloaded.bytes)).toBe('New edition')
+  expect(reloaded.draftDirty).toBe(false)
+  expect(title(await fs.readFile(target))).toBe('Existing target')
+})
+
+it('keeps an undone recovered Word draft when the original was replaced externally', async () => {
+  const { home, root, source } = await openedDraft()
+  const restart = async () => {
+    await desktop.host!.artifacts.preserveOfficeDrafts()
+    await desktop.host!.artifacts.releaseOfficeDrafts(false, true)
+    desktop.host = new DocumentHostService(join(home, 'owner'))
+    await authorizeWorkspaceFilesRoot(root)
+  }
+  const open = async () => (await operateOfficeDocument({ type: 'office-document.open', path: source, draft: true }))!
+  await restart()
+  await fs.writeFile(source, await word('External replacement'))
+  const recovered = await open()
+  checkText(recovered.bytes, 'Unsaved draft')
+  const undone = (await operateOfficeDocument({ type: 'office-document.undo', binding: recovered.binding }))!
+  checkText(undone.bytes, 'Original')
+  expect(undone.draftDirty).toBe(true)
+  await expect(operateOfficeDocument({ type: 'office-document.save', binding: undone.binding })).rejects.toThrow('不能覆盖')
+  await expect(operateOfficeDocument({ type: 'office-document.close', path: source, discard: false })).rejects.toThrow('未保存')
+  await restart()
+  const reopened = await open()
+  checkText(reopened.bytes, 'Original')
+  expect(reopened).toMatchObject({ draftDirty: true, history: { redoDepth: 1 } })
+  const copy = join(root, 'rescued.docx')
+  desktop.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: copy })
+  await saveFileArtifactAs({} as never, { kind: 'office', binding: reopened.binding, openPaths: [source] })
+  checkText(await fs.readFile(copy), 'Original')
+  checkText(await fs.readFile(source), 'External replacement')
+})
+
 it.runIf(process.platform === 'win32')('saves the edited Word copy at K.docx without writing back to K.docx', async () => {
   const { root, host } = await workspace()
   const source = join(root, 'K.docx'), target = join(root, 'K.docx')

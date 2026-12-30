@@ -1,5 +1,7 @@
 import { tokenizer } from 'acorn'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
+import { escapeHtmlAttribute } from '../../../shared/html/htmlSourceEscaping'
+import { baseAttribute, localReference } from '../../../shared/html/v2/glxLocalReference'
 import { portablePrograms } from '../../../shared/html/modules/portablePrograms'
 import { compileDelivery } from '../../../core/delivery'
 import { minify } from '../../../core/delivery/html'
@@ -70,6 +72,15 @@ export async function preparePortableHtml(group: ArtifactGroupInput | OfflineDoc
   const profile = options.readerProfile
   const reader = offline && profile !== 'uncompressed'
   const finish = async (html: string) => {
+    // The reader may be renamed. A base pointing to the entry itself must
+    // follow it, while a base naming another page still owns relative links.
+    if (/<base\b/i.test(html)) {
+      const base = baseAttribute(scanHtmlSource(html).tokens)
+      if (base?.decodedValue && localReference(group.filename, base.decodedValue) === group.filename) {
+        const suffix = base.decodedValue.replace(/^[^?#]*/, '')
+        html = html.slice(0, base.span.start) + 'href="' + escapeHtmlAttribute(suffix, '"') + '"' + html.slice(base.span.end)
+      }
+    }
     if (!reader) {
       if (html.includes(HTML_AUTHORING_DATA_ID) && Object.keys(readHtmlAuthoringRecords(html)).length)
         warnings.push('旧手改记录仍在文件中，未转写到正文的内容不会在独立网页中显示。')

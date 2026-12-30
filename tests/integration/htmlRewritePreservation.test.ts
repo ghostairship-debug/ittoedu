@@ -578,6 +578,22 @@ it.each(['merge', 'conflict'])('keeps an unsaved native hand edit on a file.writ
   expect(await readFile(path, 'utf8')).toBe(original)
 })
 
+it('keeps the edited number on disk when an earlier file.write changes its sign', async () => {
+  const input = '<!doctype html><input id="score" type="number" value="-20"><p>Score</p>'
+  const { host, path, context } = await fixture(input)
+  const { documentId, epoch, revision } = await host.open(path)
+  const session = host.registry.get(documentId), human = input.replace('-20', '-80')
+  await host.tools.beginRun({ runId: context.runId, actor: 'agent', documents: [{ documentId, writable: [{ kind: 'document' }] }] })
+  await host.agentFiles.execute(context, 'file.read', { path, view: 'author' }, randomUUID())
+  await session.execute({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: human } } })
+  await expect(host.agentFiles.execute({ ...context, sourceBasis: () => revision }, 'file.write',
+    { path, mode: 'replace', content: input.replace('-20', '20') }, randomUUID())).rejects.toThrow(/同处已修改/)
+  expect(sourceOf(session.read())).toBe(human)
+  await host.internalAPI.save(documentId)
+  expect(await readFile(path, 'utf8')).toBe(human)
+})
+
 it('retains a competing manual source edit when an author patches the earlier text', async () => {
   const { host, path, context } = await fixture(original)
   const { documentId, epoch, revision } = await host.open(path)

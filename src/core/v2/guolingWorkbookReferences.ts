@@ -94,6 +94,22 @@ export function trackWorkbookReferences(bindings: ProjectData['bindings'], path:
       // Keep the recorded addresses and values exactly as detached.
       const next = { ...item }
       trackOrigin(item, next)
+      if ('cells' in next && !next.pages) {
+        // Only whole-project grants can supply a placed table. Apply its
+        // coordinate changes without rewriting a frozen script or trial.
+        const sheet = next.frozenView?.sheet ?? next.sheet
+        const name = shiftEmbeddedWorkbookRef({ sheet, range: '' }, edits)?.sheet ?? sheet
+        const cells = { ...next.frozenView?.cells }
+        for (const cell of next.cells) {
+          const at = cells[cell]
+          if (at === null) continue
+          const moved = shiftEmbeddedWorkbookRef({ sheet, range: at ?? cell }, edits)
+          if (moved?.range === cell) delete cells[cell]
+          else cells[cell] = moved?.range ?? null
+        }
+        if (name !== next.sheet || Object.keys(cells).length) next.frozenView = { sheet: name, cells }
+        else delete next.frozenView
+      }
       return [next]
     }
     // A reader can keep its original sheet name across several physical

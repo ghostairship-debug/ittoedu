@@ -17,11 +17,11 @@ vi.mock('electron', () => ({ app: { isPackaged: false }, dialog: {} }))
 const path = 'scores.xlsx', sheet = 'Scores'
 const trial = { id: 'test', path, sheet, input: 'B2', outputs: ['C2'], minimum: 20, maximum: 21 }
 
-async function sortedScores(page?: string) {
+async function sortedScores(page?: string, cells = ['B2', 'C2', 'B3', 'C3']) {
   const { bytes } = await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx',
     sheets: [{ name: sheet, rows: [['Student', 'Input', 'Output'], ['Tom', 12, 14], ['May', 21, 23]] }] })
   const h = await glxOfficeSession({ [path]: bytes, ...(page && { [page]: '<p>试算</p>' }) }, {
-    links: [], publicCells: [{ path, sheet, cells: ['B2', 'C2', 'B3', 'C3'], ...(page && { pages: [page] }) }],
+    links: [], publicCells: [{ path, sheet, cells, ...(page && { pages: [page] }) }],
   })
   await h.edit(path, [
     { type: 'sortRange', sheet, range: 'A1:C3', column: 2, direction: 'desc', header: true },
@@ -280,6 +280,54 @@ it('preserves existing same-name slots when overlapping grants are frozen togeth
   await check('restored.glx', [86, 99])
 }, 20000)
 
+it('restores the teacher’s frozen input even after publishing a new value to everyone', async () => {
+  const teacher = 'teacher.html', student = 'student.html'
+  const h = await glxOfficeSession({ [path]: await scoreBook(), [teacher]: '<p>Teacher</p>', [student]: '<p>Student</p>' }, {
+    links: [], publicCells: [{ path, sheet, cells: ['B2'], pages: [teacher] }], trials: [scoreTrial],
+  })
+  const bind = (bindings: ReturnType<typeof h.snapshot>['bindings']) => operateGlx(h.host, undefined!, {
+    documentId: h.documentId, epoch: h.epoch, baseRevision: h.session.revision, type: 'bindings', bindings,
+  })
+  const { data } = await executeGlxOffice(h.session, 'office.inspect', { path, freezeWorkbook: true }, { nativeEditor: true })
+  await bind({ ...h.snapshot().bindings, ...data.frozenWorkbook })
+  await h.edit(path, [{ sheet, cell: 'B2', value: 96 }])
+  const current = h.snapshot().bindings
+  current.publicCells!.push({ path, sheet, cells: ['B2'] })
+  await bind(current)
+  const sheets = await precomputeWorkbook(await h.save(), workbook)
+  for (const [page, value] of [[teacher, 85], [student, 96]] as const) {
+    const view = Function('window', workbookScript(sheets, page) + 'return window.workbook')({}).sheet(sheet)
+    expect([view.cell('B2'), view.original, view.restore().B2]).toEqual([value, value, value])
+    expect(view.trial({ B2: 90 })).toEqual({ B2: 90 })
+  }
+})
+
+it('moves the frozen score with its placed table after an insert, preserving the script address', async () => {
+  const h = await glxOfficeSession({ [path]: await scoreBook() }, {
+    links: [], publicCells: [{ path, sheet, cells: ['B2', 'B3'] }],
+  })
+  const project = h.snapshot()
+  project.canvas.blocks.push({ id: 'table', pageId: 'start', path, shared: true, frame: { x: 0, y: 0, w: 320, h: 200, z: 0 },
+    officeView: { format: 'xlsx', sheet, range: 'B2' } })
+  await h.session.commit(project, h.session.revision)
+  const { data } = await executeGlxOffice(h.session, 'office.inspect', { path, freezeWorkbook: true }, { nativeEditor: true })
+  await operateGlx(h.host, undefined!, { documentId: h.documentId, epoch: h.epoch, baseRevision: h.session.revision,
+    type: 'bindings', bindings: { ...h.snapshot().bindings, ...data.frozenWorkbook } })
+  const check = async (address: string, file: string) => {
+    const saved = await h.save(file)
+    const reader = Function('window', workbookScript(await precomputeWorkbook(saved, workbook)) + 'return window.workbook')({}).sheet(sheet)
+    expect([reader.cell('B2'), reader.cell('B3')]).toEqual([85, 98])
+    const { window } = new JSDOM((await compileDelivery(saved, { workbook })).html)
+    try {
+      expect([...window.document.querySelectorAll<HTMLTableCellElement>('table.workbook td[title]')].map(c => [c.title, c.textContent]))
+        .toEqual([[address, '85']])
+    } finally { window.close() }
+  }
+  await check('B2', 'fixed.glx')
+  await h.edit(path, [{ type: 'insertRows', sheet, index: 2, count: 1 }, { sheet, cell: 'B3', value: 96 }])
+  await check('B3', 'moved.glx')
+})
+
 it('restores separate fixed and live page readings after freezing a whole workbook and sorting its source', async () => {
   const fixed = 'fixed.html', live = 'live.html', may = 'may.html', other = 'other.html'
   const h = await glxOfficeSession({ [path]: await scoreBook(), [fixed]: '<p>Fixed</p>',
@@ -499,6 +547,33 @@ it('keeps a manually configured trial and its later chart on the selected record
   expect(await display()).toEqual(['B2 = 21', 'B2 21', 'C2 23'])
   expect(manual.bindings.trials).toEqual([{ ...trial, aliases: { B2: 'B3', C2: 'C3' } }])
 }, 45000)
+
+it.each(['B3', 'C3'])('reserves the unplotted trial output %s without publishing its actual value', async extra => {
+  const h = await sortedScores('teacher.html', ['B3', 'C3'])
+  const bind = (bindings: ReturnType<typeof h.snapshot>['bindings']) => operateGlx(h.host, undefined!, {
+    documentId: h.documentId, epoch: h.epoch, baseRevision: h.session.revision, type: 'bindings', bindings,
+  })
+  await bind({ ...h.snapshot().bindings, trials: [{ ...trial, outputs: [extra, 'C2'] }] })
+  const shared = h.snapshot().bindings
+  delete shared.publicCells![0].pages
+  await bind(shared)
+  const { saved, file } = await insertTrial(h)
+  await compileDelivery(saved, { workbook })
+  const script = workbookScript(await precomputeWorkbook(saved, workbook, file), file)
+  const { window } = new JSDOM('<script>' + script + '</script>' + saved.files[file], { runScripts: 'dangerously' })
+  onTestFinished(() => window.close())
+  const doc = window.document, slider = doc.querySelector<HTMLInputElement>('input[type=range]')!
+  const display = () => ['B3', 'C3'].map(key => doc.getElementById('reading-' + key)!.textContent)
+  expect(display()).toEqual(['B2 21', 'C2 23'])
+  slider.value = '20'
+  slider.dispatchEvent(new window.Event('input'))
+  expect(display()).toEqual(['B2 20', 'C2 22'])
+  doc.querySelector<HTMLButtonElement>('.chart-tools button')!.click()
+  expect(display()).toEqual(['B2 21', 'C2 23'])
+  const reader = window.workbook.sheet(sheet)
+  expect(reader.restore()).toEqual({ B3: 21, C3: 23 })
+  expect(() => reader.cell(extra === 'B3' ? 'B2' : 'C2')).toThrow('未开放')
+}, 30000)
 
 it('repairs a saved trial without script keys on insertion while keeping the original global readings', async () => {
   const h = await sortedScores()

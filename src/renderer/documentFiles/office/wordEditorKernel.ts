@@ -1,4 +1,4 @@
-import { Fragment, Slice } from 'prosemirror-model'
+import { DOMSerializer, Fragment, Slice } from 'prosemirror-model'
 import { EditorState, Plugin, Selection, TextSelection } from 'prosemirror-state'
 import { EditorView } from 'prosemirror-view'
 import { baseKeymap, splitBlock, toggleMark } from 'prosemirror-commands'
@@ -81,11 +81,17 @@ export function createWordEditor(element: HTMLElement, inspection: WordInspectio
     'Mod-Enter': () => { if (!options.insertPageBreak) return false; options.insertPageBreak(); return true },
   }), keymap(baseKeymap), ...tableResize.plugins, tableEditing(), wordImagePlugin({ select: options.selectImage, resize: options.resizeImage, editable: () => editable }), ...(options.pagination ? [wordPagination(options.pagination)] : [])]
   const state = (document: ReturnType<typeof toWordEditorDocument>, selection?: Selection) => EditorState.create({ schema: wordEditorSchema, doc: document, selection, plugins })
+  // A bookmark name only identifies a destination inside its own document.
+  const clipboardOrigin = crypto.randomUUID()
+  const { nodes, marks } = DOMSerializer.fromSchema(wordEditorSchema)
   const view = new EditorView(element, {
+    clipboardSerializer: new DOMSerializer(nodes, { ...marks, hyperlink: (mark, inline) =>
+      mark.attrs.href.startsWith('#') ? ['span', { 'data-hyperlink': mark.attrs.href, 'data-word-origin': clipboardOrigin }, 0]
+        : marks.hyperlink(mark, inline) }),
     state: state(toWordEditorDocument(inspection)), editable: () => editable,
     attributes: { class: 'office-word-prosemirror', 'aria-label': 'Word 正文输入区', 'data-word-kernel': 'prosemirror' },
     transformPastedHTML(html) {
-      const normalized = normalizeWordClipboardHtml(html)
+      const normalized = normalizeWordClipboardHtml(html, clipboardOrigin)
       pendingHtmlPaste = normalized
       return normalized.html
     },

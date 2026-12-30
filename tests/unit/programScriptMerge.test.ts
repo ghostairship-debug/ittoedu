@@ -16,6 +16,8 @@ describe('returning a program copy', () => {
   it.each([
     ['quiz.js', 'const score=-20; const other=10', '-20', '-80', '20'],
     ['index.html', '<script>document.title=-20</script>', '-20', '-80', '20'],
+    ['index.html', '<input type="number" value="-20">', '-20', '-80', '20'],
+    ['index.html', '<input type="number" value="10">', '10', '-10', '10.5'],
     ['theme.css', '.answer{color:#fababc}', '#fababc', '#00babc', '#faba55'],
     ['theme.css', '.answer{color:rgb(var(--r),30,40)}', 'rgb(var(--r),30,40)', 'rgb(var(--r),31,40)', 'rgb(var(--r),30,42)'],
     ['index.html', '<p style="color:#fababc">Answer</p>', '#fababc', '#00babc', '#faba55'],

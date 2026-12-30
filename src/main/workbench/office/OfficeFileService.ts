@@ -18,7 +18,7 @@ import { xlsxAxisChange } from '../../../shared/workbench/xlsxReferenceSyntax'
 import { validateOfficeCandidate } from './officeCandidate'
 import { OfficeDraftMergeConflict } from './officeDraftMergeError'
 import type { ArtifactHistoryMetadata, ArtifactHistorySnapshot, OfficeDraftRecovery } from '../FileArtifactHistory'
-import { advanceOfficeDraft, appendWorkbookEdits, assertOfficeDraft, assertOfficeDraftSession, closeOfficeDraft, findOfficeDraft, mergedWorkbookEdits,
+import { advanceOfficeDraft, appendWorkbookEdits, assertOfficeDraft, assertOfficeDraftSession, closeOfficeDraft, findOfficeDraft, mergedWorkbookEdits, retainsWorkbookSelection,
   OfficeDraftUpdatedError, officeDraftSession, openOfficeDraft, readOfficeDraftObservation, type OfficeDraft, type OfficeDraftChange } from './OfficeDrafts'
 
 export interface OfficeFileContext {
@@ -26,6 +26,8 @@ export interface OfficeFileContext {
   expectedVersion?: string
   /** Main retains the bytes read at this exact issued binding for an in-flight edit. */
   observedBytes?: Uint8Array
+  /** The frozen selection for a confined edit, including a returned file candidate. */
+  selection?: OfficeCardTarget['selection']
   /** Supplied by the frozen task owner; checked again at the physical commit. */
   assertActive?(): void
   /** Trusted entry point supplies actor/label; the format request cannot impersonate a human edit. */
@@ -235,7 +237,7 @@ export class OfficeFileService {
     return this.readWorking(binding, context)
   }
   private async recordDraft(draft: OfficeDraft, binding: FileArtifactBinding, before: Uint8Array, after: Uint8Array,
-    context: OfficeFileContext, { liveRefresh, workbookEdits }: Pick<OfficeDraftChange, 'liveRefresh' | 'workbookEdits'> = {}): Promise<FileArtifactBinding> {
+    context: OfficeFileContext, { liveRefresh, workbookEdits, partialSorts }: Pick<OfficeDraftChange, 'liveRefresh' | 'workbookEdits' | 'partialSorts'> = {}): Promise<FileArtifactBinding> {
     const historyGroup = context.actor === 'human' ? undefined : context.historyGroup
     const previous = draft.past.at(-1)
     const entry: OfficeHistoryEntry = { id: context.operationId ?? randomUUID(), actor: context.actor ?? 'ai',
@@ -255,15 +257,16 @@ export class OfficeFileService {
     draft.branchOffset = draft.offset
     if (historyGroup && previous?.historyGroup === historyGroup && !draft.future.length) {
       previous.after = after
+      if (partialSorts) (previous.partialSorts ??= []).push(...partialSorts)
       if (previous.workbookEdits !== undefined || workbookEdits !== undefined)
         previous.workbookEdits = appendWorkbookEdits(previous.workbookEdits, workbookEdits)
     } else {
       draft.past.push({ before, after, entry, ...persisted, ...(historyGroup ? { historyGroup } : {}), ...(liveRefresh ? { liveRefresh } : {}),
-        ...(workbookEdits !== undefined && { workbookEdits }),
+        ...(workbookEdits !== undefined && { workbookEdits }), ...(partialSorts && { partialSorts }),
         ...(persisted && path.extname(binding.path).toLowerCase() === '.xlsx' && { extendsHead: true }) })
     }
     draft.future = []
-    advanceOfficeDraft(this.host.artifacts, draft, after, !Buffer.from(draft.original!).equals(after))
+    advanceOfficeDraft(this.host.artifacts, draft, after)
     const accepted = draft.binding
     this.host.artifacts.notifyOfficeDraft?.(binding, accepted)
     return accepted
@@ -337,15 +340,8 @@ export class OfficeFileService {
     let copied = false
     let savedPath: string | undefined
     try {
-      // Save As copies the opened draft, even when an external edit prevents
-      // saving in place. Refresh the file binding, never the draft's baseVersion.
+      // Copy the held draft without adopting a disk revision the editor never loaded.
       const fromDraft = fileEntryKey(target) !== fileEntryKey(binding.path)
-      if (fromDraft) {
-        try { draft.base = await artifacts.bind(binding.path) }
-        catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-        }
-      }
       const saved = await artifacts.saveCopy(fromDraft ? draft.binding : draft.base, target, bytes, overwrite)
       const sameTarget = fileEntryKey(saved.path) === fileEntryKey(draft.binding.path)
       if (!sameTarget) openOfficeDraft(artifacts, saved)
@@ -513,6 +509,9 @@ export class OfficeFileService {
       // A transfer reads a rectangular source as well as writing its target. A
       // three-way merge cannot prove that copied cells and dependencies stayed current.
       if (requireUnchangedVersion && (binding.fileVersion !== latest.fileVersion || binding.bindingVersion !== latest.bindingVersion)) throw this.staleRangeTransfer()
+      if (binding.fileVersion !== latest.fileVersion && context.selection?.format === 'xlsx'
+        && !retainsWorkbookSelection(draft, original, context.selection))
+        throw new Error('表格选区已变化。请重新选中要修改的单元格。')
       try {
         const current = draft.bytes ?? await this.readWorking(latest, context)
         const refresh = binding.fileVersion !== latest.fileVersion && context.actor === 'human' && format !== 'xlsx'
@@ -524,6 +523,7 @@ export class OfficeFileService {
         assertOfficeDraft(this.host.artifacts, draft, latest); this.active(context)
         const unchanged = Buffer.from(current).equals(result.bytes)
         const accepted = unchanged ? latest : await this.recordDraft(draft, latest, current, result.bytes, context, {
+          partialSorts: prepared.partialSorts,
           workbookEdits: binding.fileVersion === latest.fileVersion ? workbookEdits : mergedWorkbookEdits(draft, original, workbookEdits),
         })
         return { status: 'draft', binding: accepted, inspection, diagnostics: result.diagnostics, observedBytes: result.bytes, applied: !unchanged,
@@ -536,7 +536,7 @@ export class OfficeFileService {
   }
   /** Editor bytes are candidates, never a second physical save path. */
   async acceptFileCandidate(binding: FileArtifactBinding, bytes: Uint8Array, plan: OfficeCandidatePlan,
-    context: OfficeFileContext & { selection?: OfficeCardTarget['selection'] }): Promise<OfficeFileResult> {
+    context: OfficeFileContext): Promise<OfficeFileResult> {
     this.active(context)
     if (!context.operationId || !context.observedBytes || context.expectedVersion !== binding.fileVersion)
       throw new Error('AI 候选须绑定已观察的原件版本与操作身份')
@@ -631,7 +631,7 @@ export class OfficeFileService {
     if (draft) {
       if (draft.saveOutcomeUnknown) throw new Error('上次保存结果待确认，请重新载入原件。')
       assertOfficeDraft(this.host.artifacts, draft, binding)
-      const original = draft.original ?? await this.readWorking(binding, context)
+      if (!draft.original) await this.readWorking(binding, context)
       const source = action === 'undo' ? draft.past : draft.future, destination = action === 'undo' ? draft.future : draft.past
       const change = action === 'undo' || draft.offset === draft.branchOffset ? source.at(-1) : undefined
       if (action === 'redo' && !change && draft.past.length) throw new Error('没有可重做的草稿修改')
@@ -645,7 +645,7 @@ export class OfficeFileService {
       assertOfficeDraft(this.host.artifacts, draft, binding); this.active(context)
       if (change) { source.pop(); destination.push(change) }
       draft.offset = offset
-      advanceOfficeDraft(this.host.artifacts, draft, bytes, !Buffer.from(original).equals(bytes))
+      advanceOfficeDraft(this.host.artifacts, draft, bytes)
       this.host.artifacts.notifyOfficeDraft?.(binding, draft.binding)
       return { status: 'draft', binding: draft.binding, inspection, diagnostics: [] }
     }

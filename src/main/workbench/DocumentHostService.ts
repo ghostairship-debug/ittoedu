@@ -209,7 +209,7 @@ export class DocumentHostService {
               ? { markdown: { source: snapshot.model.source, resources: copyModel.resources } } : {}) })
         }
         const media = await this.mediaCopyPreparer?.(source, kind) ?? []
-        if (media.length) captured.push(...await this.artifacts.captureCopyContent(source, kind, media))
+        captured.push(...await this.artifacts.captureCopyContent(source, kind, media))
         return captured
       } })
     this.artifacts = new FileArtifactService(this, path.join(directory, 'artifact-history'))

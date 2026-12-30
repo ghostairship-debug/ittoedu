@@ -174,15 +174,25 @@ export class FileArtifactService {
     return this.host.fileCoordinator.withFileAccess(() => this.readBound(binding, signal))
   }
   /** Called by WorkspaceFiles' current-copy owner while its file-operation lock is held. */
-  async captureCopyContent(source: string, kind: 'file' | 'directory', drafts: readonly MediaFileDraftInput[]) {
+  async captureCopyContent(source: string, kind: 'file' | 'directory', media: readonly MediaFileDraftInput[]) {
     const captured = []
-    for (const draft of drafts) {
+    const copyPath = async (filename: string) => {
+      if (kind === 'file') return await refersToFileEntry(filename, path.resolve(source)) ? '' : undefined
+      const relative = path.relative(source, filename)
+      return relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative) ? undefined : relative
+    }
+    // Office edits already hold complete working bytes in Main, independent of renderer media gestures.
+    for (const { binding, dirty, bytes } of officeDrafts(this).values()) {
+      if (!dirty || !bytes) continue
+      const relativePath = await copyPath(binding.path)
+      if (relativePath !== undefined) captured.push({ sourcePath: binding.path, relativePath, bytes })
+    }
+    for (const draft of media) {
       const binding = this.resolveBinding(draft.binding)
-      const relative = path.relative(source, binding.path)
-      if (kind === 'file' ? !await refersToFileEntry(binding.path, path.resolve(source))
-        : relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) continue
+      const relativePath = await copyPath(binding.path)
+      if (relativePath === undefined) continue
       const content = await prepareMediaFileContent(await this.readBound(binding), draft.operations)
-      captured.push({ sourcePath: binding.path, relativePath: kind === 'file' ? '' : relative, bytes: content.bytes })
+      captured.push({ sourcePath: binding.path, relativePath, bytes: content.bytes })
     }
     return captured
   }

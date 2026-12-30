@@ -880,6 +880,8 @@ export class DocumentFileSession {
   async resolveConflictHunk(id: string, choice: 'local' | 'remote', customText?: string) {
     const selected = this.state.conflictHunks.find(item => item.id === id)
     if (!selected || selected.resolution !== null) return
+    // A queued click only confirms the manual input visible at that click.
+    const selectedDraft = this.state.conflictDrafts[id]
     while (this.comparisonAck) await this.comparisonAck.catch(() => undefined)
     let plan = this.conflictPlan
     if (!plan) return
@@ -892,8 +894,8 @@ export class DocumentFileSession {
     }
     // The same range can now contain a different answer on either side.
     const hunk = plan.conflicts.find(item => item.id === id)
-    if (!hunk || hunk.resolution !== null || hunk.base !== selected.base
-      || hunk.local !== selected.local || hunk.remote !== selected.remote) return
+    if (this.state.conflictDrafts[id] !== selectedDraft || !hunk || hunk.resolution !== null
+      || hunk.base !== selected.base || hunk.local !== selected.local || hunk.remote !== selected.remote) return
     hunk.resolution = customText ?? hunk[choice]
     const conflictDrafts = { ...this.state.conflictDrafts }; delete conflictDrafts[id]
     const remaining = plan.conflicts.filter(item => item.resolution === null)

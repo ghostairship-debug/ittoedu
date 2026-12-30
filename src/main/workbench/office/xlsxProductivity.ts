@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
+import type { XlsxMovements } from '../../../shared/workbench/officeFiles'
 import { planXlsxProductivity, type SheetEdit, type XlsxPrimitiveEdit, type XlsxProductivityEdit } from '../../../shared/workbench/xlsxProductivity'
-import type { WorkbookStructureEdit } from '../../../shared/workbench/workbookStructure'
 import { OfficeDraftMergeConflict } from './officeDraftMergeError'
 import { NS, type OfficePackage } from './officePackage'
 import { editXlsx, inspectXlsx, recalculateXlsx, sheets } from './xlsxContent'
@@ -15,8 +15,8 @@ const replacementTargets = (edits: XlsxPrimitiveEdit[]) => new Map(
 )
 
 async function plan(pkg: OfficePackage, batch: XlsxPrimitiveEdit[], edit: XlsxProductivityEdit, deletedSheetIds: Set<number>,
-  workbookMoves?: WorkbookStructureEdit[]) {
-  if (batch.length) editXlsx(pkg, { format: 'xlsx', operation: 'edit', edits: batch }, deletedSheetIds, workbookMoves)
+  changes?: XlsxMovements) {
+  if (batch.length) editXlsx(pkg, { format: 'xlsx', operation: 'edit', edits: batch }, deletedSheetIds, changes)
   if (edit.type === 'crossSummary') {
     // Imported formula caches can already be stale before the first edit.
     const source = sheets(pkg).find(sheet => sheet.name === edit.sheet && !sheet.state)
@@ -28,13 +28,13 @@ async function plan(pkg: OfficePackage, batch: XlsxPrimitiveEdit[], edit: XlsxPr
 /** Expand each command at its position in the batch. During a rebase both packages
  * are scratch copies. Only the existing Office merger publishes changes. */
 export async function applyXlsxEdits(pkg: OfficePackage, edits: SheetEdit[], latest?: OfficePackage,
-  workbookMoves?: WorkbookStructureEdit[]) {
+  changes?: XlsxMovements) {
   let batch: XlsxPrimitiveEdit[] = [], lastCommand = -1
   // Readers see one final snapshot, even when productivity commands split the edits.
   const deletedSheetIds = new Set<number>(), latestDeletedSheetIds = new Set<number>()
   for (const [index, edit] of edits.entries()) {
     if (!isProductivity(edit)) { batch.push(edit); continue }
-    const expanded = await plan(pkg, batch, edit, deletedSheetIds, workbookMoves)
+    const expanded = await plan(pkg, batch, edit, deletedSheetIds, changes)
     if (latest) {
       const location = edit.type === 'crossSummary' ? `${edit.sheet}!${edit.range}` : edit.sheets === 'all' ? '工作簿' : edit.sheets.join('、')
       let current
@@ -48,6 +48,6 @@ export async function applyXlsxEdits(pkg: OfficePackage, edits: SheetEdit[], lat
     lastCommand = index
     batch = expanded
   }
-  if (!latest && batch.length) editXlsx(pkg, { format: 'xlsx', operation: 'edit', edits: batch }, deletedSheetIds, workbookMoves)
+  if (!latest && batch.length) editXlsx(pkg, { format: 'xlsx', operation: 'edit', edits: batch }, deletedSheetIds, changes)
   return lastCommand < 0 ? undefined : edits.slice(0, lastCommand + 1)
 }

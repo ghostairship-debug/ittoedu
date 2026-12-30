@@ -603,25 +603,27 @@ export class WorkspaceFiles {
         if (!fileRename) throw error
         return { result: publicFailure(error, base) }
       }
-      if (workspaceId === target.workspaceId) {
-        try {
-          const entry = this.entry(workspaceId, source.entryId)
-          const origin = { identity: entry.identity, rename: fileRename ? entry : undefined }
-          beforeCommit?.()
-          await this.renamePath(source.resolvedPath, target.resolvedPath, source.kind, origin)
-          return {
-            result: { ...base, status: 'success', entryId: source.entryId },
-            commit: fileRename ? undefined : () => this.moveRememberedTree(workspaceId, source.resolvedPath, target.resolvedPath),
-            rollback: () => this.renamePath(target.resolvedPath, source.resolvedPath, source.kind, origin),
-          }
-        } catch (error) {
-          // A definite refusal retires the binding intent. A missing acknowledgement
-          // must still escape so recovery can locate the original without replay.
-          if (fileRename &&
-              (error instanceof DocumentSaveFailure && error.publication === 'not-published' ||
-               error instanceof WorkspaceFilesError && ['same-name-conflict', 'entry-changed'].includes(error.code)))
+      // Workspace roots are permissions, not volume boundaries. On one volume
+      // move the original tree in one rename, including between authorized roots.
+      try {
+        const entry = this.entry(workspaceId, source.entryId)
+        const origin = { identity: entry.identity, rename: fileRename ? entry : undefined }
+        beforeCommit?.()
+        await this.renamePath(source.resolvedPath, target.resolvedPath, source.kind, origin)
+        return {
+          result: { ...base, status: 'success', entryId: source.entryId },
+          commit: fileRename ? undefined : () => this.moveRememberedTree(workspaceId, source.resolvedPath, target.resolvedPath, undefined, target.workspaceId),
+          rollback: () => this.renamePath(target.resolvedPath, source.resolvedPath, source.kind, origin),
+        }
+      } catch (error) {
+        // A missing acknowledgement must escape so recovery can locate the
+        // original without replay. Only a definite EXDEV needs a copy.
+        if (error instanceof DocumentSaveFailure && error.publication === 'unknown') throw error
+        if (errorCode(error) !== 'EXDEV' || fileRename && error instanceof DocumentSaveFailure) {
+          if (error instanceof DocumentSaveFailure ||
+              error instanceof WorkspaceFilesError && ['same-name-conflict', 'entry-changed'].includes(error.code))
             return { result: publicFailure(error, base) }
-          if (errorCode(error) !== 'EXDEV') throw error
+          throw error
         }
       }
       const { verifiedSource, published } = await this.copyVerified(source.resolvedPath, target.resolvedPath, source.kind, operationId, beforeCommit)
@@ -637,10 +639,22 @@ export class WorkspaceFiles {
       } catch (error) {
         const known = workspaceError(error, 'source-delete-failed')
         const changed = known.code === 'source-changed-after-copy' || known.code === 'target-changed-after-copy'
+        // Failure before retirement means *nothing* moved. If recycling stopped
+        // partway, identify the missing originals still present at the target.
+        const moved: string[] = action.partialMoveFiles = []
+        if (!changed && source.kind === 'directory' && this.dependencies.trashItem) {
+          for (const item of published) {
+            if (item.kind !== 'file' || !item.identity) continue
+            const original = path.join(source.resolvedPath, item.relative)
+            if (!await fs.lstat(original).then(() => false, isMissing)) continue
+            const current = await fs.lstat(path.join(target.resolvedPath, item.relative), { bigint: true }).catch(() => null)
+            if (current && this.fileIdentity(current) === item.identity) moved.push(original)
+          }
+        }
         const copied = known.code === 'target-changed-after-copy' ? undefined : await this.issueEntry(target.workspaceId, target.resolvedPath)
         return { result: { ...base, status: 'partial', entryId: copied?.entryId,
           error: changed ? { code: known.code, message: known.message }
-            : { code: 'source-delete-failed', message: `副本已验证，但源项未删除：${known.message}` } } }
+            : { code: 'source-delete-failed', message: `副本已验证，但源项未完全移走：${known.message}` } } }
       }
       return {
         result: { ...base, status: 'success', entryId: source.entryId },
@@ -832,7 +846,12 @@ export class WorkspaceFiles {
     if (!current || JSON.stringify(current) !== JSON.stringify(verifiedSource.map(({ hash: _, ...entry }) => entry)))
       throw new WorkspaceFilesError('source-changed-after-copy', '副本已验证，但源项在删除前发生变化；原件未删除，请检查两份内容')
     beforeCommit?.()
-    await this.removePath(source)
+    // A final scan cannot protect a directory from concurrent writes. Recycle
+    // the original as one item; never recursively delete the live source.
+    if (this.dependencies.trashItem) return this.dependencies.trashItem(source)
+    if (verifiedSource[0]?.kind === 'directory')
+      throw new WorkspaceFilesError('trash-unavailable', '系统回收站不可用，已保留原目录')
+    await (this.dependencies.fileOperations?.remove ?? fs.unlink)(source)
   }
 
   private async copyVerified(source: string, target: string, kind: WorkspaceEntryKind, operationId: string, beforeCommit?: () => void) {

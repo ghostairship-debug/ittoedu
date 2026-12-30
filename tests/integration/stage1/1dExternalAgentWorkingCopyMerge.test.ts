@@ -202,6 +202,43 @@ describe('外接 Agent 持有一个不可变基稿和独立标准文件目录', 
     expect(plan.apply([{ id, choice: 'returned' }]).project.files[path]).toBe(roster(batchReturned ? 'B' : 'C', 'B', 'After'))
   })
 
+  it.each(['B', 'C'])('选择一人的去向时仍保留另一人转入同组的独立修改 %s', room => {
+    const project = draft().snapshot(), path = 'groups.json'
+    const ann = { id: 42, name: 'Ann' }, bob = { id: 43, name: 'Bob' }
+    const jim = { id: 44, name: 'Jim', score: 10 }, updated = { ...jim, score: 11 }
+    const sheet = (data: object) => JSON.stringify(data, null, room === 'B' ? 2 : 0)
+    const base = sheet({ A: [ann], B: [jim], C: [], D: [bob] })
+    const single = sheet({ A: [], B: [updated, ann], C: [], D: [bob] })
+    const second = room === 'B' ? [bob] : [], third = room === 'C' ? [bob] : []
+    const both = sheet({ A: [], B: [jim, ...second], C: [ann, ...third], D: [] })
+    const returned = sheet({ A: [], B: [updated, ...second], C: [ann, ...third], D: [] })
+    const merged = sheet({ A: [], B: [updated, ann, ...second], C: third, D: [] })
+    for (const [local, incoming] of [[single, both], [both, single]]) {
+      project.files[path] = local
+      const plan = prepareExternalMerge({ project, sessionId: 'rooms', revision: 1, automatic: true,
+        base: { [path]: base }, incoming: { [path]: incoming } })
+      expect(plan.review.items).toMatchObject([{ kind: 'conflict', suggested: 'defer' }])
+      const id = plan.review.items[0]!.id
+      expect(plan.apply([{ id, choice: 'local' }]).project.files[path]).toBe(local === single ? merged : returned)
+      expect(plan.apply([{ id, choice: 'returned' }]).project.files[path]).toBe(incoming === single ? merged : returned)
+    }
+  })
+
+  it.each([0, 50])('同号学员对调时不把一人的成绩合到另一人身上，两种选择均保留标题 %s', score => {
+    const project = draft().snapshot(), path = 'groups.json'
+    const ann = { id: 1, name: 'Ann', score: 0 }, bob = { id: 1, name: 'Bob', score: 0 }
+    const base = JSON.stringify({ A: [ann], B: [bob], title: 'Before' })
+    const local = base.replace('"score":0', '"score":95')
+    const incoming = JSON.stringify({ A: [bob], B: [{ ...ann, score }], title: 'After' })
+    project.files[path] = local
+    const plan = prepareExternalMerge({ project, sessionId: 'rooms', revision: 1, automatic: true,
+      base: { [path]: base }, incoming: { [path]: incoming } })
+    expect(plan.review.items).toMatchObject([{ kind: 'conflict', suggested: 'defer' }])
+    const id = plan.review.items[0]!.id
+    expect(plan.apply([{ id, choice: 'local' }]).project.files[path]).toBe(local.replace('Before', 'After'))
+    expect(plan.apply([{ id, choice: 'returned' }]).project.files[path]).toBe(incoming)
+  })
+
   it('JSON 不同学员各自调组时仍能合入', () => {
     const project = draft().snapshot(), path = 'groups.json'
     const ann = { id: 42, name: 'Ann' }, bill = { id: 43, name: 'Bill' }

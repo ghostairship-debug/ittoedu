@@ -43,7 +43,7 @@ async function commit(bytes: Uint8Array, f: ReturnType<typeof fixture>) {
 }
 describe('Word hyperlink round trip', () => {
   const old = 'https://example.com/A', updated = 'https://example.com/B', other = 'https://example.com/guide'
-  it.each(['typing at the left edge', 'cut and paste'])('keeps a native bookmark jump after %s', async action => {
+  async function readingJump(destination: string) {
     const pkg = new OfficePackage(await documentBytes('Reading')), doc = pkg.xml(pkg.main())
     const paragraphs = descendants(body(pkg), NS.word, 'p'), target = paragraphs.at(-1)!
     const link = doc.createElementNS(NS.word, 'w:hyperlink')
@@ -53,8 +53,30 @@ describe('Word hyperlink round trip', () => {
     start.setAttributeNS(NS.word, 'w:id', '7'); start.setAttributeNS(NS.word, 'w:name', 'ReadTarget')
     end.setAttributeNS(NS.word, 'w:id', '7')
     target.insertBefore(start, children(target, NS.word, 'r')[0]); target.appendChild(end)
+    descendants(target, NS.word, 't')[0].textContent = destination
     pkg.write(pkg.main())
-    const bytes = pkg.save(), f = fixture(inspect(bytes)), { view } = f.editor
+    return pkg.save()
+  }
+
+  it('pastes text without rebinding a bookmark to a same-named target in a different document', async () => {
+    const source = fixture(inspect(await readingJump('Reading answers')))
+    const bytes = await readingJump('Math grades'), target = fixture(inspect(bytes))
+    const data = new Map<string, string>()
+    const clipboardData = { clearData: () => data.clear(), setData: (type: string, value: string) => data.set(type, value),
+      getData: (type: string) => data.get(type) ?? '' }
+    select(source, 1)
+    fireEvent.copy(source.editor.view.dom, { clipboardData })
+    select(target, 0)
+    fireEvent.paste(target.editor.view.dom, { clipboardData })
+    const saved = await commit(bytes, target)
+    const [copied, original] = inspect(saved.bytes).paragraphs
+    expect(copied.text).toBe('Reading')
+    expect(copied.runs?.some(run => run.hyperlink)).toBe(false)
+    expect(original.runs?.find(run => run.text)?.hyperlink).toBe('#ReadTarget')
+  })
+
+  it.each(['typing at the left edge', 'cut and paste'])('keeps a native bookmark jump after %s', async action => {
+    const bytes = await readingJump('Reading answers'), f = fixture(inspect(bytes)), { view } = f.editor
     if (action === 'cut and paste') {
       const data = new Map<string, string>()
       const clipboardData = { clearData: () => data.clear(), setData: (type: string, value: string) => data.set(type, value),

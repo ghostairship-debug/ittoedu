@@ -1,9 +1,9 @@
 import path from 'node:path'
 import { strToU8 } from 'fflate'
 import { children, descendants, NS, OfficePackage, textOf } from './officePackage'
-import type { OfficeCalculation, OfficeCellValue, OfficeContentInspection, OfficeDiagnostic, OfficeRequest } from '../../../shared/workbench/officeFiles'
+import type { OfficeCalculation, OfficeCellValue, OfficeContentInspection, OfficeDiagnostic, OfficeRequest, XlsxMovements } from '../../../shared/workbench/officeFiles'
 import type { XlsxPrimitiveEdit } from '../../../shared/workbench/xlsxProductivity'
-import { isWorkbookStructureCommand, type RowPermutation, type WorkbookStructureEdit } from '../../../shared/workbench/workbookStructure'
+import { isWorkbookStructureCommand, type RowPermutation } from '../../../shared/workbench/workbookStructure'
 import type { EmbeddedWorkbookResult } from '../../../shared/workbench/embeddedWorkbook'
 import { calculateXlsxHeadless, mapXlsxFunctionNames, xlsxFutureFunctionName } from './xlsxHeadlessCalculation'
 import type { XlsxCalculationSheet } from '../../../core/office/xlsxCalculation'
@@ -452,7 +452,7 @@ function applyRangeStyle(pkg: OfficePackage, sheet: Sheet, edit: Extract<XlsxEdi
   }
   if (writer.added) updateDimension(sheet)
 }
-function sortCells(pkg: OfficePackage, sheet: Sheet, edit: Extract<XlsxEdit, { type: 'sortRange' }>, workbookMoves?: WorkbookStructureEdit[]) {
+function sortCells(pkg: OfficePackage, sheet: Sheet, edit: Extract<XlsxEdit, { type: 'sortRange' }>, changes?: XlsxMovements) {
   assertSheetOperation(sheet, 'sort')
   const range = checkedRange(edit.range), start = range.first.row + (edit.header ? 1 : 0)
   if (edit.column < range.first.column || edit.column > range.last.column) throw new Error('排序列必须位于所选范围内。')
@@ -472,18 +472,18 @@ function sortCells(pkg: OfficePackage, sheet: Sheet, edit: Extract<XlsxEdit, { t
     const comparison = typeof av === 'number' && typeof bv === 'number' ? av - bv : collator.compare(String(av ?? ''), String(bv ?? ''))
     return comparison ? (edit.direction === 'asc' ? comparison : -comparison) : a - b
   })
-  // Use the order just computed (including ties). Sorting part of a contiguous
-  // table edits individual fields, not record identities. Separate blocks stay put.
-  if (workbookMoves) {
+  // Both kinds of sort move the selected cells. Only a complete table sort moves record links.
+  if (changes) {
     const partial = cells.some(cell => {
       const { row, column } = address(cell.getAttribute('r') ?? '')
       return row >= range.first.row && row <= range.last.row &&
         (column === range.first.column - 1 || column === range.last.column + 1) && cell.hasChildNodes()
     })
-    if (!partial) {
-      const moves: RowPermutation['rows'] = []
-      rows.forEach((from, i) => { if (from !== start + i) moves.push([from, start + i]) })
-      if (moves.length) workbookMoves.push({ type: 'rowPermutation', sheet: sheet.name, rows: moves,
+    const moves: RowPermutation['rows'] = []
+    rows.forEach((from, i) => { if (from !== start + i) moves.push([from, start + i]) })
+    if (moves.length) {
+      const target = partial ? (changes.partialSorts ??= []) : changes.workbookMoves
+      target.push({ type: 'rowPermutation', sheet: sheet.name, rows: moves,
         columns: [range.first.column, range.last.column] })
     }
   }
@@ -692,16 +692,16 @@ function editCells(pkg: OfficePackage, sheet: Sheet, edits: readonly Extract<Xls
 }
 
 export function editXlsx(pkg: OfficePackage, request: Omit<OfficeRequest<'xlsx', 'edit'>, 'edits'> & { edits: XlsxPrimitiveEdit[] },
-  deletedSheetIds = new Set<number>(), workbookMoves?: WorkbookStructureEdit[]) {
+  deletedSheetIds = new Set<number>(), changes?: XlsxMovements) {
   for (let index = 0; index < request.edits.length; index++) {
     const edit = request.edits[index]
     // Capture structure and computed permutations in their actual execution order.
-    if (workbookMoves && isWorkbookStructureCommand(edit)) workbookMoves.push(edit)
+    if (changes && isWorkbookStructureCommand(edit)) changes.workbookMoves.push(edit)
     const allSheets = sheets(pkg)
     if ('type' in edit) {
       if (edit.type === 'rangeTransfer') {
         const move = transferXlsxRange(pkg, edit)
-        if (move) workbookMoves?.push(move)
+        if (move) changes?.workbookMoves.push(move)
         continue
       }
       if (edit.type === 'chartAdd') {
@@ -737,7 +737,7 @@ export function editXlsx(pkg: OfficePackage, request: Omit<OfficeRequest<'xlsx',
         }
         if (edit.type === 'mergeCells' || edit.type === 'unmergeCells') mergeCells(sheet, edit.range, edit.type === 'mergeCells')
         if (edit.type === 'rangeStyle') applyRangeStyle(pkg, sheet, edit)
-        if (edit.type === 'sortRange') sortCells(pkg, sheet, edit, workbookMoves)
+        if (edit.type === 'sortRange') sortCells(pkg, sheet, edit, changes)
         if (edit.type === 'autoFilter') setAutoFilter(pkg, sheet, edit)
         pkg.write(sheet.part); continue
       }

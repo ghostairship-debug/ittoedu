@@ -34,6 +34,7 @@ function replace(container: Element, replacement: string, start = 0, length = te
   if (/\t/.test(replacement)) throw new Error('普通文字替换不支持制表符，请改用空格或表格。')
   const texts = descendants(container, NS.word, 't')
   if (!texts.length) { replaceTextRange(container, NS.word, start, length, replacement); return }
+  const touchedLinks = new Set<Element>()
   let offset = 0, inserted = false
   const end = start + length
   for (let index = 0; index < texts.length; index++) {
@@ -43,10 +44,13 @@ function replace(container: Element, replacement: string, start = 0, length = te
       const prefix = original.slice(0, Math.max(0, start - offset)), suffix = original.slice(Math.max(0, end - offset))
       node.textContent = prefix + (inserted ? '' : replacement) + suffix
       node.setAttribute('xml:space', 'preserve'); inserted = true
+      const link = node.parentNode?.parentNode as Element | null
+      if (link?.localName === 'hyperlink') touchedLinks.add(link)
     }
     offset = finish
   }
   if (!inserted) throw new Error('文本位置不存在。')
+  for (const link of touchedLinks) unwrapClearedLink(container, link)
 }
 
 function wordElement(xml: Document, name: string, value?: string): Element {
@@ -158,13 +162,14 @@ function rewriteParagraphLinks(paragraph: Element, text: string, range?: { start
   if (range) {
     // A phrase supplies its own offsets. Only its runs may trade places,
     // and only complete links are candidates for a move.
-    const selected: Element[] = []
+    const selected: Element[] = [], replacement = text
     let offset = 0
     for (const run of runs) {
       const value = textOf(run, NS.word), start = offset
       offset += value.length
       if (offset <= range.start || start >= range.end) continue
-      if (run.localName === 'hyperlink' && (start < range.start || offset > range.end)) return false
+      // Text outside the selected phrase cannot recreate a deleted label.
+      if (run.localName === 'hyperlink' && (start < range.start || offset > range.end || !replacement.includes(value))) return false
       if (start < range.start) text = value.slice(0, range.start - start) + text
       if (offset > range.end) text += value.slice(range.end - start)
       selected.push(run)

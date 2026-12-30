@@ -180,13 +180,16 @@ export function planProgramScriptMerge(base: string, local: string, remote: stri
   const groups = programDataDeclarations(ast, undefined, true)
   // The matching record logic owns its rows. In surrounding script, two
   // authors changing one literal must not synthesize a third value.
-  const values = opaque
+  const values: { from: number; to: number; includeBoundaryInsertions?: boolean }[] = opaque
   for (const token of tokens) {
     const { start, end } = token.span
     if (token.rawKind === 'style') for (const range of stylesheetValues(base.slice(start, end), start)) values.push(range)
-    for (const attr of token.attributes ?? []) if (attr.name === 'style' && attr.valueSpan) {
+    for (const attr of token.attributes ?? []) {
+      if (!attr.valueSpan) continue
       const { start, end } = attr.valueSpan
-      for (const range of styleValues(base.slice(start, end), start)) values.push(range)
+      if (attr.name === 'style') for (const range of styleValues(base.slice(start, end), start)) values.push(range)
+      // Unlike an expression, an input value owns both edges (e.g. adding a sign or a fraction).
+      if (token.name === 'input' && attr.name === 'value') values.push({ from: start, to: end, includeBoundaryInsertions: true })
     }
   }
   for (const node of ast.nodes) {
@@ -210,8 +213,8 @@ export function planProgramScriptMerge(base: string, local: string, remote: stri
   function between(start: number, end: number, mine: string, theirs: string) {
     const spans = []
     for (; cursor < values.length && values[cursor].from < end; cursor++) {
-      const { from, to } = values[cursor]
-      if (from >= start && to <= end) spans.push({ from: from - start, to: to - start })
+      const { from, to, includeBoundaryInsertions } = values[cursor]
+      if (from >= start && to <= end) spans.push({ from: from - start, to: to - start, includeBoundaryInsertions })
     }
     return planDocumentSourceMerge(base.slice(start, end), mine, theirs, spans)
   }
