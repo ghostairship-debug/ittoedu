@@ -76,7 +76,9 @@ it('sends a normal continuation of a partial task with its frozen GLX block sele
   expect(vi.mocked(api.send).mock.calls[0]![0]).toMatchObject({ documents: [reference] })
   expect(captureDocuments).toHaveBeenCalledWith(true, false)
   expect(captureDocuments).not.toHaveBeenCalledWith(true, true)
-  expect(prepareSend).toHaveBeenCalledWith([expect.objectContaining({ ...reference, pinned: true, referenceId: 'ref' })], [])
+  // The original selection belongs to this draft. The legacy record did not
+  // ask to keep it pinned for future messages.
+  expect(prepareSend).toHaveBeenCalledWith([expect.objectContaining({ ...reference, pinned: false, referenceId: 'ref' })], [])
 })
 
 it('continues a connection failure with the original GLX block selection instead of treating restored scope as a new draft', async () => {

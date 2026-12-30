@@ -5,6 +5,7 @@ import { useXlsxChartSources } from '../documentFiles/html/useXlsxChartSources'
 import { HtmlImageResults } from '../documentFiles/html/HtmlImageResults'
 import { serializeTsv } from '../documentFiles/office/xlsxGridModel'
 import { captureFileContext, refreshFileContextVersions, fileFocusReference, fileReferenceIdentity, fileReferenceLabel, fileReferenceLocation, fileScopeOptions, type FileReferenceChoice } from './composerFileReferences'
+import { replaceHeldDocumentScope, resolveFileScope } from './composerReferenceScope'
 import type { ExecutionFileReference } from '../../shared/workbench/fileContext'
 import { AcpAgentSelector, AcpConfigurationPicker, AcpPermissionRequests, AcpSetupNotice, findAcpConfigurationControl } from '../components/AcpAgentSelector'
 import { acpReadOnly, type AcpHostSnapshot } from '../../shared/workbench/acp'
@@ -20,7 +21,7 @@ import { studioDraftReferences, studioReferenceChoices } from './studioDraftRefe
 import { proposedStoryboard } from '../../shared/workbench/storyboardChat'
 import { dispatchRevealInExplorer } from './revealInExplorer'
 import { useDismissableDetails } from '../ui/useDismissableDetails'
-import { type ConversationRecord } from '../../shared/workbench/conversations'
+import { originalMessageTarget, type ConversationRecord, type DraftTarget } from '../../shared/workbench/conversations'
 import { parseExecutionCommand, type ExecutionRunRecord, type ExecutionContentOutput } from '../../shared/workbench/execution'
 import { readRunDisplay, type ExecutionRunDisplay, captureRendererTiming, disclosedExecutionSettings, executionSelectionTargetSchema, glxFocusLabel, glxPageSelections, type ExecutionDesktopAPI, type ExecutionDocumentReference, type ExecutionSendInput, type ExecutionSubmissionMode, type ExecutionSubmissionRecord } from '../../shared/workbench/executionDesktop'
 import { HTML_DRAFT_COMMIT_ITEM_ID, emptyExecutionProjection, foldExecutionEvents, type ExecutionEvent, type ExecutionProjection } from '../../shared/workbench/executionEvents'
@@ -160,7 +161,8 @@ function restoredOverCapture(record: ConversationRecord, reserved: readonly { nu
 const restoredDocuments = (conversation: ConversationRecord): ExecutionDocumentReference[] => conversation.frozenContextRefs.map(value => ({
   documentId: value.documentId, epoch: value.epoch, revision: value.revision,
   ...(value.selection?.length ? { selection: value.selection as ExecutionDocumentReference['selection'] } : {}),
-  ...(value.selection?.length && { glxSelection: glxPageSelections(value)[0] }),
+  ...((value.glxSelection || value.selection?.length) && { glxSelection: value.glxSelection ?? glxPageSelections(value)[0] }),
+  ...(value.canvasPoint && { canvasPoint: value.canvasPoint }),
   ...(value.htmlFocus && { htmlFocus: value.htmlFocus }),
   writable: (value.writeScope ?? []).flatMap<ExecutionDocumentReference['writable'][number]>(scope => {
     if (scope.kind === 'document') return [{ kind: 'document' as const }]
@@ -377,7 +379,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [draft, setDraft] = useState('')
   const [documents, setDocuments] = useState<ExecutionDocumentReference[]>([])
   const [filePins, setFilePins] = useState<ExecutionFileReference[]>([])
-  const filePinsRef = useRef<ExecutionFileReference[]>([]), filePinsByConversation = useRef(new Map<string, ExecutionFileReference[]>())
+  const filePinsRef = useRef<ExecutionFileReference[]>([])
   const [referenceTurn, setReferenceTurn] = useState(0)
   const removedFileAutomatic = useRef(new Set<string>())
   const [attachments, setAttachments] = useState<InputAttachmentReference[]>([])
@@ -542,10 +544,14 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [fileScope, setFileScope] = useState<{ version: number; choice: FileReferenceChoice }>()
   const activeScope = fileScope?.version === fileFocusVersion ? fileScope.choice : undefined
 
-  // Restoring a message suspends automatic targeting for that draft, even while another chat is visible.
-  const withdrawnByConversation = useRef(new Map<string, { file?: ExecutionFileReference }>())
-  const withdrawn = active ? withdrawnByConversation.current.get(active.conversationId) : undefined
-  const captureFiles = () => captureFileContext(officeFocus.capture(), filePinsRef.current, removedFileAutomatic.current, withdrawn, activeScope)
+  // A held input can deliberately have no target. Its file and document
+  // references must never be replenished independently from different tabs.
+  const heldTarget = useRef<{ kind: NonNullable<DraftTarget['held']>; file?: ExecutionFileReference } | undefined>(undefined)
+  const drafting = Boolean(draft.trim() || attachments.some(item => item.region))
+  const heldDraft = !!heldTarget.current || documents.some(isGlxReference) && drafting
+  const withdrawn = heldTarget.current?.kind === 'withdrawn'
+  const heldFiles = (refs: ExecutionDocumentReference[]) => heldTarget.current ?? (drafting && refs.some(ref => !ref.pinned && isGlxReference(ref)) ? {} : undefined)
+  const captureFiles = () => captureFileContext(officeFocus.capture(), filePinsRef.current, removedFileAutomatic.current, heldFiles(documentsRef.current), activeScope)
   const openFiles = useMemo(() => officeFocus.capture(), [fileFocusVersion])
   const currentFile = openFiles.find(file => file.active)
   const excel = useXlsxChartSources()
@@ -556,7 +562,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     catch { return [] }
   }, [excel, selectedRange, plusOpen, popup])
   const currentFileScopes = currentFile && !currentFile.documentId ? fileScopeOptions(currentFile.path, currentFile) : undefined
-  const fileReferences = captureFileContext(openFiles, filePins, removedFileAutomatic.current, withdrawn, activeScope).references
+  const fileReferences = captureFileContext(openFiles, filePins, removedFileAutomatic.current, heldFiles(documents), activeScope).references
   const setDraftReferences = (conversationId: string, refs: ExecutionDocumentReference[]) => {
     documentsRef.current = refs; setDocuments(refs)
     documentsByConversation.current.set(conversationId, refs)
@@ -566,10 +572,10 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const beginNextInput = (consumed = false) => {
     regionDraft.current?.close()
     setIgnoredTimeline(undefined)
+    heldTarget.current = undefined
     followScope.current = undefined; setFileScope(undefined)
     removedAutomatic.current.clear(); removedFileAutomatic.current.clear(); setReferenceTurn(value => value + 1)
     if (!consumed) return
-    if (activeRef.current) withdrawnByConversation.current.delete(activeRef.current.conversationId)
     const remaining = documentsRef.current.filter(value => !isRegionLocation(value))
     if (remaining.length === documentsRef.current.length) return
     documentsRef.current = remaining; setDocuments(remaining)
@@ -579,8 +585,17 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   }
   const updateFilePins = (next: ExecutionFileReference[]) => {
     filePinsRef.current = next; setFilePins(next)
-    const id = activeRef.current?.conversationId
-    if (id) filePinsByConversation.current.set(id, next)
+  }
+  const restoreTarget = (target?: DraftTarget) => {
+    const files = target?.files ?? []
+    heldTarget.current = target?.held ? { kind: target.held, file: files.find(file => !file.pinned) } : undefined
+    updateFilePins(files.filter(file => file.pinned))
+  }
+  const restoreHeldInput = (record: ConversationRecord) => {
+    if (!record.draftTarget?.held || (!record.inputDraft && !record.inputAttachments.length)) return false
+    restoreTarget(record.draftTarget)
+    setDraftReferences(record.conversationId, restoredDocuments(record))
+    return true
   }
 
   useEffect(() => { activeRef.current = active }, [active])
@@ -677,10 +692,13 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   }, [active?.conversationId, busy])
 
   const applyConversation = async (conversation: ConversationRecord, intent?: ReturnType<typeof captureSwitch>) => {
-    const remembered = documentsByConversation.current.get(conversation.conversationId)
     // A recovered draft may deliberately have no target, or retain a withdrawn message's original target.
-    const held = withdrawnByConversation.current.has(conversation.conversationId)
-    let restored = (remembered ?? restoredDocuments(conversation)).filter(reference => held || reference.pinned)
+    const held = conversation.draftTarget?.held
+    const remembered = held ? undefined : documentsByConversation.current.get(conversation.conversationId)
+    // Older GLX drafts already recorded their starting selection and write scope.
+    const glxDraft = !conversation.draftTarget && (conversation.inputDraft.trim() || conversation.inputAttachments.some(item => item.region))
+    let restored = (remembered ?? restoredDocuments(conversation)).filter(reference =>
+      held || reference.pinned || glxDraft && isGlxReference(reference))
     // Only the selected conversation needs its pinned sessions. Resolve them
     // before badges and the send barrier read the current session identity.
     if (!remembered && api?.prepareDocuments && restored.some(ref => ref.pinned && !ref.selection?.length)) {
@@ -702,8 +720,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     }
     pendingFocus.current = intent ?? null
     setActive(conversation); activeRef.current = conversation
-    updateFilePins(filePinsByConversation.current.get(conversation.conversationId) ?? [])
     beginNextInput()
+    restoreTarget(conversation.draftTarget)
     const pending = pendingRegions(conversation)
     const keepCapture = pending && restoredOverCapture(conversation, pending.pending)
     const text = keepCapture ? pending.props.text : conversation.inputDraft
@@ -730,8 +748,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
 
   useEffect(() => {
     const ticket = ++generation.current
+    submittingRef.current = false; sendingDraft.current = null
     documentsByConversation.current.clear()
-    withdrawnByConversation.current.clear()
+    restoreTarget()
     composerSelections.current.clear(); pendingFocus.current = null
     activeRef.current = null; draftRef.current = ''; documentsRef.current = []; attachmentsRef.current = []; contextFrozenRef.current = false
     setWorkspaceId(''); setConversations([]); setActive(null); setDraft(''); setDocuments([]); setCurrentDocuments([]); setAttachments([]); setSubmissions([]); setUserHistoryOffsets({})
@@ -754,7 +773,6 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
 
   // A GLX draft retains the view it was started from. The foreground view
   // still drives cards and the explicit "use current selection" action.
-  const drafting = Boolean(draft.trim() || attachments.some(item => item.region))
   useEffect(() => {
     const selected = activeRef.current
     if (!selected) return
@@ -770,7 +788,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       }
       const automatic = automaticComposerReferences(captured, followScope.current)
       elementCards.setFocus(captured[0]?.documentId ?? null, captured[0] ? glxPageSelections(captured[0])[0]?.pageId ?? null : null, captured)
-      if (withdrawnByConversation.current.has(selected.conversationId)) return documentsRef.current
+      if (heldTarget.current) return documentsRef.current
       if ((draftRef.current.trim() || attachmentsRef.current.some(item => item.region)) &&
         documentsRef.current.some(isGlxReference)) return documentsRef.current
       const refs = mergeAutomaticReferences(documentsRef.current, automatic, removedAutomatic.current)
@@ -812,6 +830,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       // An empty editor can be an unsaved deletion. Restore only into an unchanged empty draft.
       if (!previous.inputDraft && draftRef.current === previous.inputDraft && latest.inputDraft) {
         setDraft(latest.inputDraft); draftRef.current = latest.inputDraft
+        restoreHeldInput(latest)
       }
     }).catch(() => undefined) }
     void api.acp({ action: 'status', ...identity }).then(result => { if (live) setAcpState(current => current ?? result.snapshot) })
@@ -1080,7 +1099,10 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
               if (!hasLocalDraft) {
                 setDraft(latest.inputDraft); draftRef.current = latest.inputDraft
                 setAttachments(latest.inputAttachments); attachmentsRef.current = latest.inputAttachments
-                if (latest.inputDraft || latest.inputAttachments.length) {
+                const draftChanged = latest.inputDraft !== activeNow.inputDraft || !sameAttachments(latest.inputAttachments, activeNow.inputAttachments)
+                  || canonicalJSON(latest.draftTarget) !== canonicalJSON(activeNow.draftTarget)
+                  || !sameDocuments(restoredDocuments(latest), restoredDocuments(activeNow))
+                if (draftChanged && (latest.inputDraft || latest.inputAttachments.length) && !restoreHeldInput(latest)) {
                   const following = documentsRef.current.filter(reference => !reference.pinned)
                   setDraftReferences(conversationId, mergeAutomaticReferences(restoredDocuments(latest), following))
                 }
@@ -1568,11 +1590,13 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const matchesComposer = (sent: ExecutionSendInput | ExecutionSubmissionRecord) =>
     activeRef.current?.workspaceId === sent.workspaceId && activeRef.current.conversationId === sent.conversationId &&
     draftRef.current === sent.text && sameAttachments(attachmentsRef.current, sent.attachments ?? [])
-  const persist = (documentOverride?: ExecutionDocumentReference[]) => {
+  const persist = (documentOverride?: ExecutionDocumentReference[], held = heldTarget.current?.kind) => {
     const ticket = generation.current
     const selected = activeRef.current
     const localDraft = draftRef.current
     const inputAttachments = [...attachmentsRef.current]
+    const hasInput = !!(localDraft.trim() || inputAttachments.length)
+    const files = captureFiles().references.filter(file => file.pinned || held || hasInput)
     // This whole draft includes all previous attachment changes seen here.
     if (selected) clearPendingAttachments(selected)
     // Capture this at blur. Main may have consumed this draft by the time the queued read returns.
@@ -1583,14 +1607,19 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (!api || !selected) return selected
       const captured = await (capture ?? Promise.resolve(fallbackReferences))
       const refs = documentOverride ?? (ticket === generation.current && captured.length > 0 ? captured : fallbackReferences)
+      // A following target is live while typing. On re-entry, the foreground
+      // selection may already belong to another conversation or workspace.
+      const kind = held ?? (hasInput && (refs.some(ref => !ref.pinned) || files.some(file => !file.pinned)) ? 'draft' : undefined)
+      const draftTarget: DraftTarget | undefined = kind || files.length ? { held: kind, files } : undefined
       const base = await api.conversation(selected.workspaceId, selected.conversationId) ?? selected
       if (alreadySending) return base
       // A blur during an unknown ACP ACK must not put the accepted input back into the composer record.
       const pending = readPendingAcp(selected)
       if (pending?.text === localDraft && inputAttachments.length === 0) return base
-      if (localDraft === base.inputDraft && sameAttachments(inputAttachments, base.inputAttachments) && sameDocuments(refs, restoredDocuments(base))) return base
+      if (localDraft === base.inputDraft && sameAttachments(inputAttachments, base.inputAttachments) && sameDocuments(refs, restoredDocuments(base))
+        && canonicalJSON(draftTarget) === canonicalJSON(base.draftTarget)) return base
       const write = (base: ConversationRecord) => api.draft({ workspaceId: base.workspaceId, conversationId: base.conversationId,
-        expectedRevision: base.revision, text: localDraft, documents: refs, attachments: inputAttachments })
+        expectedRevision: base.revision, text: localDraft, documents: refs, attachments: inputAttachments, ...(draftTarget && { draftTarget }) })
       // Main also writes this record after a task ends (its reply, a restored input, the next queued run). The unsaved
       // composer stays the newer teacher draft, so it is saved once more on the latest record instead of failing every later save.
       const saved = await write(base).catch(async error => {
@@ -1642,7 +1671,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           attachmentDraftChange(current, item.previous, item.next), replaced ? [] : base.inputAttachments)
         return api.draft({ workspaceId: owner.workspaceId, conversationId: owner.conversationId,
           expectedRevision: base.revision, text: ownerDraft?.text ?? source.inputDraft,
-          documents: ownerDraft?.documents ?? restoredDocuments(source), attachments })
+          documents: ownerDraft?.documents ?? restoredDocuments(source), attachments, ...(source.draftTarget && { draftTarget: source.draftTarget }) })
       }
       const saved = await write(latest).catch(async failure => {
         if (!isExecutionInputError(failure, 'conversation-draft-changed')) throw failure
@@ -1745,7 +1774,6 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       await api.deleteConversation({ workspaceId: latest.workspaceId, conversationId: latest.conversationId, expectedRevision: latest.revision })
       if (ticket !== generation.current) return
       documentsByConversation.current.delete(conversation.conversationId)
-      withdrawnByConversation.current.delete(conversation.conversationId)
       composerSelections.current.delete(conversation.conversationId)
       clearPendingAttachments(conversation)
       setAttachmentOwners(owners => owners.filter(owner => owner.conversation.conversationId !== conversation.conversationId))
@@ -1783,6 +1811,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const frozen = documentsRef.current.some(reference => reference.pinned)
         setContextFrozen(frozen); contextFrozenRef.current = frozen
       }
+      // A fast failure may have restored the original draft before the
+      // send result arrived. Apply that decision after consuming the turn.
+      restoreHeldInput(result.conversation)
     }
     if (result.run) setRun(result.run)
     revealSubmission(result.submission)
@@ -1804,9 +1835,14 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     forgetPendingAcp(pending)
     return Boolean(accepted)
   }
+  const finishSubmission = (ticket: number) => {
+    if (ticket !== generation.current) return
+    sendingDraft.current = null; submittingRef.current = false; setBusy(false)
+  }
   const confirmAcpSubmission = async () => {
     const current = activeRef.current, pending = current && readPendingAcp(current)
     if (!pending || !api?.acp || submittingRef.current) return
+    const ticket = generation.current
     submittingRef.current = true; setBusy(true); setError('')
     try {
       // Waits for the original Main acceptance attempt, without preparing documents or sending a prompt.
@@ -1814,12 +1850,13 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         conversationId: pending.conversationId, submissionId: pending.submissionId })
       const accepted = applyAcpAcknowledgement(pending, result)
       if (!accepted && activeRef.current?.conversationId === pending.conversationId) setError('原提交未被接收，输入已保留；核对后可以发送。')
-    } catch (failure) { setError(failure instanceof Error ? failure.message : '原提交仍无法确认，请稍后继续核对。') }
-    finally { submittingRef.current = false; setBusy(false) }
+    } catch (failure) { if (ticket === generation.current) setError(failure instanceof Error ? failure.message : '原提交仍无法确认，请稍后继续核对。') }
+    finally { finishSubmission(ticket) }
   }
   const submitAcp = async () => {
     const current = activeRef.current
     if (!current || !api?.sendAcp || submittingRef.current || bridgePending) return
+    const ticket = generation.current
     if (readPendingAcp(current)) { setError('请先核对原提交，避免重复执行。'); return }
     if (acpState?.phase !== 'ready') { setError('所选 Agent 尚未就绪，请先连接或完成原生认证。'); return }
     if (attachmentsRef.current.length) { setError('当前原生 Agent 接入先支持文字与果铃文档引用；附件已保留，可切回果铃内置发送。'); return }
@@ -1838,8 +1875,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       const result = await api.sendAcp({ ...pending, expectedRevision: persisted.revision,
         documents: documentsForPermission(references, toolGrant), permission: toolGrant, fileContext: refreshFileContextVersions(fileCapture, officeFocus.capture()) })
       applyAcpAcknowledgement(pending, result)
-    } catch (failure) { setError(failure instanceof Error ? failure.message : '原生 Agent 消息未确认，请核对原提交；当前输入保留。') }
-    finally { submittingRef.current = false; setBusy(false) }
+    } catch (failure) { if (ticket === generation.current) setError(failure instanceof Error ? failure.message : '原生 Agent 消息未确认，请核对原提交；当前输入保留。') }
+    finally { finishSubmission(ticket) }
   }
   const submit = async (mode: ExecutionSubmissionMode = 'queue', options: {
     retry?: ExecutionSubmissionRecord; continueRun?: DisplayedRun; contentOutput?: ExecutionContentOutput; studioPlan?: StudioPlan
@@ -1848,6 +1885,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const clicked = !retry ? captureRendererTiming() : undefined
     const selected = activeRef.current
     if (!api || !selected || submittingRef.current || attachmentBusy || !retry && !continueRun && !studioPlan && !draftRef.current.trim() && attachmentsRef.current.length === 0) return
+    // The submission belongs to its original conversation. After a root
+    // change Main keeps its result, while this composer owns a different draft.
+    const ticket = generation.current
+    const stillSelected = () => ticket === generation.current && activeRef.current?.workspaceId === selected.workspaceId
+      && activeRef.current.conversationId === selected.conversationId
     // Keep the selected pages reachable while a visual edit runs. The compact
     // status still opens the full transcript on demand.
     if (surface?.mode !== 'home' && !attachmentsRef.current.some(isDraftRegion)) surface?.expand()
@@ -1918,7 +1960,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         // any other text or attachment is a newer teacher draft and must stay untouched.
         const consumable = (text: string, attachments: readonly InputAttachmentReference[]) =>
           (!text || text === source.text) && (attachments.length === 0 || sameAttachments(attachments, source.attachments))
-        // Office pins live only in this window. After restart the original submission owns the frozen references.
+        // A continuation still uses the original submission's frozen references.
         const originalPins = (source.fileContext?.references ?? []).filter(reference => reference.pinned)
         const conflictingPins = filePinsRef.current.length > 0
           && JSON.stringify(filePinsRef.current.map(fileReferenceIdentity)) !== JSON.stringify(originalPins.map(fileReferenceIdentity))
@@ -1988,9 +2030,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         request.disclosedSettings = disclosedExecutionSettings(shownSettings)
         setSettings(shownSettings)
       }
-      if (activeRef.current?.conversationId !== selected.conversationId || activeRef.current.workspaceId !== selected.workspaceId) {
-        setError('会话已切换，消息没有发送；原草稿仍保留。'); return
-      }
+      if (!stillSelected()) return
       if (!retry) {
         const now = Date.now()
         mergeSubmissions({ submissionId: request.submissionId, workspaceId: request.workspaceId, conversationId: request.conversationId,
@@ -2019,29 +2059,33 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         // Refused before acceptance: Main wrote this conversation after this view last read it (a reply, the next queued run).
         // The same payload is sent once more on that revision only when the stored draft is exactly this payload; any other
         // stored draft stays for the teacher to check, and the next send starts from the latest record.
-        if (!isExecutionInputError(failure, 'conversation-draft-changed')) throw failure
+        if (!stillSelected() || !isExecutionInputError(failure, 'conversation-draft-changed')) throw failure
         const latest = await api.conversation(sent.workspaceId, sent.conversationId).catch(() => null)
-        if (!latest || latest.revision === sent.expectedRevision) throw failure
-        if (activeRef.current?.conversationId === latest.conversationId) {
-          setConversations(value => updateConversation(value, latest)); setActive(latest); activeRef.current = latest
-        }
+        if (!stillSelected() || !latest || latest.revision === sent.expectedRevision) throw failure
+        setConversations(value => updateConversation(value, latest)); setActive(latest); activeRef.current = latest
         if (latest.inputDraft !== sent.text || !sameAttachments(latest.inputAttachments, sent.attachments ?? [])) throw failure
         const { clientTiming: _clientTiming, ...again } = sent
         return api.send({ ...again, expectedRevision: latest.revision })
       })
+      if (!stillSelected()) return
       applySendResult(result, retry)
       if (result.submission.state === 'failed') setError(result.submission.failure?.message ?? '消息未启动，输入和附件已恢复。')
     } catch (failure) {
+      if (!stillSelected()) return
       let known: ExecutionSubmissionRecord | null = null, lookedUp = false
       if (request) try { known = await api.submission({ workspaceId: request.workspaceId, conversationId: request.conversationId, submissionId: request.submissionId }); lookedUp = true } catch { /* keep the exact local pending card */ }
+      if (!stillSelected()) return
       if (known) {
         mergeSubmissions(known)
         const latest = await api.conversation(known.workspaceId, known.conversationId).catch(() => null)
+        if (!stillSelected()) return
         if (latest) { setConversations(value => updateConversation(value, latest)); setActive(latest); activeRef.current = latest }
         if (known.state === 'accepted' || known.state === 'queued') {
           if (!retry || matchesComposer(retry)) {
-            setDraft(''); draftRef.current = ''; setAttachments([]); attachmentsRef.current = []
             beginNextInput(true)
+            const restored = latest && restoreHeldInput(latest) ? latest : undefined
+            draftRef.current = restored?.inputDraft ?? ''; setDraft(draftRef.current)
+            attachmentsRef.current = restored?.inputAttachments ?? []; setAttachments(attachmentsRef.current)
           }
           revealSubmission(known)
         }
@@ -2072,7 +2116,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             : { code: 'ack-unconfirmed', message: '未确认执行器是否收到；输入和附件仍保留，可用同一提交再次确认。' } })
         setError(failure instanceof Error ? failure.message : '消息状态未确认；输入和附件仍保留。')
       } else setError(failure instanceof Error ? failure.message : '消息尚未发送；草稿已保留。')
-    } finally { sendingDraft.current = null; submittingRef.current = false; setBusy(false) }
+    } finally { finishSubmission(ticket) }
   }
   const contextualHandler = useRef<(request: ContextualEditRequest) => void>(() => {})
   contextualHandler.current = request => {
@@ -2138,6 +2182,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       let refs: ExecutionDocumentReference[]
       if (replaceStale) {
         const keep = documentsRef.current.filter(ref => ref.pinned && !documentReferenceIssues[ref.documentId])
+        heldTarget.current = undefined
         removedAutomatic.current.clear()
         followScope.current = requireSelection ? undefined : { documentId: captured[0]!.documentId, choice: 'file' }
         refs = mergeAutomaticReferences(keep, added.map(ref => ({ ...ref, pinned: false })))
@@ -2167,18 +2212,17 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   }
   const switchFileScope = (reference: ExecutionFileReference, choice: FileReferenceChoice) => {
     if (busy || !activeRef.current) return
-    const focused = officeFocus.current()
-    const current = focused && focusPathKey(focused.path) === focusPathKey(reference.path) ? focused : undefined
-    const next = choice === 'file'
-      ? { ...reference, scope: 'file' as const, focus: undefined }
-      : fileFocusReference(current, choice, reference.pinned)
+    const next = resolveFileScope(reference, officeFocus.current(), choice)
     if (!next) { setError('请先在该文件中选择要引用的位置。'); return }
+    const oldIdentity = fileReferenceIdentity(reference), newIdentity = fileReferenceIdentity(next)
+    const held = heldTarget.current
+    if (held?.file && fileReferenceIdentity(held.file) === oldIdentity)
+      heldTarget.current = { ...held, file: { ...next, pinned: false } }
     if (!reference.pinned) {
-      removedFileAutomatic.current.delete(fileReferenceIdentity(next))
+      removedFileAutomatic.current.delete(newIdentity)
       setFileScope({ version: fileFocusVersion, choice })
       return
     }
-    const oldIdentity = fileReferenceIdentity(reference), newIdentity = fileReferenceIdentity(next)
     updateFilePins([...filePinsRef.current.filter(value => {
       const identity = fileReferenceIdentity(value)
       return identity !== oldIdentity && identity !== newIdentity
@@ -2189,8 +2233,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const owner = activeRef.current
     if (busy || !owner) return
     if (!reference.pinned) {
-      followScope.current = { documentId: reference.documentId, choice }
-      const next = mergeAutomaticReferences(documentsRef.current, automaticComposerReferences(currentDocuments, followScope.current))
+      followScope.current = heldDraft ? undefined : { documentId: reference.documentId, choice }
+      const next = heldDraft ? replaceHeldDocumentScope(documentsRef.current, reference, target)
+        : mergeAutomaticReferences(documentsRef.current, automaticComposerReferences(currentDocuments, followScope.current))
       setDraftReferences(owner.conversationId, next)
       void persist(next).catch(() => setError('引用草稿未保存，请重试。'))
       return
@@ -2210,7 +2255,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     if (busy || !owner) return
     removedAutomatic.current.clear()
     followScope.current = undefined
-    withdrawnByConversation.current.delete(owner.conversationId)
+    heldTarget.current = undefined
+    removedFileAutomatic.current.clear()
+    setFileScope(undefined)
     const next = mergeAutomaticReferences(clearPins ? [] : documentsRef.current, automaticComposerReferences(currentDocuments))
     setDraftReferences(owner.conversationId, next)
     void persist(next).catch(() => setError('引用草稿未保存，请重试。'))
@@ -2235,7 +2282,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         // not attach B on the next refresh of that same editor focus.
         for (const reference of currentContext) removedIds.add(referenceIdentity(reference))
       }
-      await persist(remaining)
+      const hold = heldTarget.current?.kind ?? (!remaining.length || removed.some(value => !value.pinned) ? 'draft' : undefined)
+      await persist(remaining, hold)
+      if (hold && !heldTarget.current) heldTarget.current = { kind: hold, file: captureFiles().references.find(file => !file.pinned) }
       for (const id of removedIds) removedAutomatic.current.add(id)
       setDraftReferences(selected.conversationId, remaining)
       setSubmissions(value => value.filter(item => item.conversationId !== selected.conversationId || item.failure?.code !== 'document-session-changed'))
@@ -2268,16 +2317,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     setDraft(submission.text); draftRef.current = submission.text
     setAttachments(submission.attachments); attachmentsRef.current = submission.attachments
     beginNextInput()
-    const files = submission.fileContext?.references ?? []
     // Restoring a cancelled request must not silently pick the editor's new target.
-    if (closedBeforeSend(submission)) {
-      withdrawnByConversation.current.set(submission.conversationId, {})
-      setExpandedClosed(undefined)
-    } else if (submission.state === 'queued') {
-      withdrawnByConversation.current.set(submission.conversationId, { file: files.find(file => !file.pinned) })
-    } else withdrawnByConversation.current.delete(submission.conversationId)
+    const closed = closedBeforeSend(submission)
+    if (closed) setExpandedClosed(undefined)
+    restoreTarget(originalMessageTarget(closed ? undefined : submission.fileContext))
     setDraftReferences(submission.conversationId, submission.documents)
-    updateFilePins(files.filter(reference => reference.pinned))
     setPendingRestore(null)
     composerRef.current?.focus()
   }
@@ -2610,11 +2654,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         <button type="button" className="primary-button" onClick={() => { setSettingsEntry('default'); setSettingsOpen(true) }}>连接模型</button>
       </div>
     ) : undefined
-  const heldDraft = !!withdrawn || documents.some(isGlxReference) && drafting
-  const changedFocus = heldDraft && currentContext.length > 0 && currentContext.some(reference =>
+  const liveFile = currentFile && !currentFile.documentId ? fileFocusReference(currentFile) : undefined
+  const changedFocus = heldDraft && (liveFile && !fileReferences.some(file => fileReferenceIdentity(file) === fileReferenceIdentity(liveFile))
+    || currentContext.some(reference =>
     !documents.some(value => value.documentId === reference.documentId && value.epoch === reference.epoch && value.revision === reference.revision
       && (referenceIdentity(value) === referenceIdentity(reference) && canonicalJSON(value.canvasPoint) === canonicalJSON(reference.canvasPoint)
-        || !value.selection && !glxFocusLabel(reference) && reference.glxSelection && canonicalJSON(value.glxSelection) === canonicalJSON(reference.glxSelection))))
+        || !value.selection && !glxFocusLabel(reference) && reference.glxSelection && canonicalJSON(value.glxSelection) === canonicalJSON(reference.glxSelection)))))
   const referenceDetails = <>
     {changedFocus && <button type="button" disabled={busy} onClick={() => applyCurrentSelection()}>改用当前选择</button>}
     {contextFrozen && documents.some(isGlxReference) && <button type="button" disabled={busy} onClick={() => applyCurrentSelection(true)}>清空并恢复跟随</button>}
@@ -2636,7 +2681,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const identity = fileReferenceIdentity(value), name = value.path.split(/[\\/]/).at(-1) ?? value.path
         const focused = currentFile && focusPathKey(currentFile.path) === focusPathKey(value.path) ? currentFile : undefined
         return <div className="execution-assistant__chip" key={identity} data-pinned={value.pinned}>
-          {!value.pinned && <small>{withdrawn ? '原消息' : '跟随'}</small>}
+          {!value.pinned && <small>{withdrawn ? '原消息' : heldFiles(documents) ? '起草时' : '跟随'}</small>}
           <ReferenceFilename name={name} path={value.path} />
           <ReferenceScopePicker name={name} path={value.path} label={fileReferenceLabel(value)} location={fileReferenceLocation(value)}
             caption={value.scope === 'object' && value.focus?.page !== undefined && value.focus.shapeIds?.length === 1 && !value.focus.tableCells?.length
@@ -2646,10 +2691,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             onClick={() => updateFilePins(value.pinned ? filePinsRef.current.filter(item => fileReferenceIdentity(item) !== identity)
               : [...filePinsRef.current, { ...value, pinned: true }])}><Pin size={13} /><span>{value.pinned ? '已固定' : '固定'}</span></button>
           <button type="button" aria-label={`移除文件引用 ${name}`} title="仅移除本次输入的引用" disabled={busy} onClick={() => {
-            // The withdrawn draft outlives the current focus. Keep it held without the removed file.
-            if (active && withdrawn?.file && fileReferenceIdentity(withdrawn.file) === identity)
-              withdrawnByConversation.current.set(active.conversationId, {})
-            else removedFileAutomatic.current.add(identity)
+            const held = heldTarget.current
+            if (!value.pinned || held?.file && fileReferenceIdentity(held.file) === identity
+              || !held && liveFile && fileReferenceIdentity(liveFile) === identity)
+              heldTarget.current = { kind: held?.kind ?? 'draft' }
+            removedFileAutomatic.current.add(identity)
             updateFilePins(filePinsRef.current.filter(item => fileReferenceIdentity(item) !== identity))
             setReferenceTurn(turn => turn + 1)
           }}><X size={13} /></button>

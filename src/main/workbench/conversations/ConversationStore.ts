@@ -4,6 +4,7 @@ import path from 'node:path'
 import { inputAttachmentIdentity, inputAttachmentReferenceSchema } from '../../../shared/workbench/attachments'
 import {
   CONVERSATION_STORE_SCHEMA_VERSION,
+  draftTargetSchema,
   type ConversationDeletionPorts,
   type ConversationElementScope,
   type ConversationHome,
@@ -64,6 +65,7 @@ function validConversation(value: unknown, conversationId: string): value is Con
     && Array.isArray(item.messages) && item.messages.every(validMessage) && new Set(item.messages.map(message => message.messageId)).size === item.messages.length
     && Array.isArray(item.attachmentIds) && uniqueIds(item.attachmentIds) && validRunIndex(item.runIndex)
     && validText(item.inputDraft) && Array.isArray(item.frozenContextRefs) && item.frozenContextRefs.every(validContextRef)
+    && (item.draftTarget === undefined || draftTargetSchema.safeParse(item.draftTarget).success)
     && Array.isArray(item.inputAttachments) && item.inputAttachments.every(ref => inputAttachmentReferenceSchema.safeParse(ref).success)
     && new Set(item.inputAttachments.map(inputAttachmentIdentity)).size === item.inputAttachments.length
     && new Set(item.frozenContextRefs.map(reference => reference.contextRefId)).size === item.frozenContextRefs.length
@@ -241,7 +243,7 @@ export class ConversationStore {
       const state = await this.readState(), previous = this.conversation(state, input.workspaceId, input.conversationId)
       this.assertExpected(previous.revision, input.expectedRevision)
       const patch = clone(input.patch)
-      const knownPatchKeys = ['title', 'messages', 'attachmentIds', 'runIndex', 'inputDraft', 'inputAttachments', 'frozenContextRefs']
+      const knownPatchKeys = ['title', 'messages', 'attachmentIds', 'runIndex', 'inputDraft', 'inputAttachments', 'frozenContextRefs', 'draftTarget']
       if (Object.keys(patch).some(key => !knownPatchKeys.includes(key))) throw new TypeError('会话更新包含未声明字段')
       const next: ConversationRecord = {
         ...previous,
@@ -249,7 +251,7 @@ export class ConversationStore {
         ...(patch.messages !== undefined ? { messages: patch.messages } : {}),
         ...(patch.attachmentIds !== undefined ? { attachmentIds: patch.attachmentIds } : {}),
         ...(patch.runIndex !== undefined ? { runIndex: patch.runIndex } : {}),
-        ...(patch.inputDraft !== undefined ? { inputDraft: patch.inputDraft } : {}),
+        ...(patch.inputDraft !== undefined ? { inputDraft: patch.inputDraft, draftTarget: patch.draftTarget } : {}),
         ...(patch.inputAttachments !== undefined ? { inputAttachments: patch.inputAttachments } : {}),
         ...(patch.frozenContextRefs !== undefined ? { frozenContextRefs: patch.frozenContextRefs } : {}),
         revision: previous.revision + 1, updatedAt: this.now(),

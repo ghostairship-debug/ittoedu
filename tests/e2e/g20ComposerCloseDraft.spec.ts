@@ -23,7 +23,7 @@ test('main assistant keeps its focused unsent draft through normal window close 
     apps.push({ app: first.app, process: first.app.process() })
     facts.firstRuntime = first.capture
     await chooseM23Workspace(first.app, first.page, fixture.workspace)
-    const composer = first.page.getByLabel('给创作助手发消息', { exact: true })
+    const composer = first.page.getByLabel('给果铃AI发消息', { exact: true })
     await expect(composer).toBeEnabled()
     const conversationId = await first.page.evaluate(async workspace => {
       const opened = await window.desktopAPI.execution!.workspace(workspace)
@@ -42,7 +42,13 @@ test('main assistant keeps its focused unsent draft through normal window close 
 
     // Do not blur the composer or call the draft API: close must preserve its current local state.
     const process = first.app.process()
-    await first.app.evaluate(({ BrowserWindow }) => {
+    await first.app.evaluate(({ BrowserWindow, dialog }) => {
+      dialog.showMessageBox = (async (...args: unknown[]) => {
+        const options = args.at(-1) as { buttons: string[] }
+        const response = options.buttons.indexOf('退出')
+        if (response < 0) throw new Error('关闭时遇到未预期的提示 ' + options.buttons.join('、'))
+        return { response, checkboxChecked: false }
+      }) as typeof dialog.showMessageBox
       setTimeout(() => BrowserWindow.getAllWindows()[0]?.close(), 0)
     })
     await expect.poll(() => process.exitCode !== null || process.signalCode !== null,
@@ -55,7 +61,7 @@ test('main assistant keeps its focused unsent draft through normal window close 
     apps.push({ app: reopened.app, process: reopened.app.process() })
     facts.reopenedRuntime = reopened.capture
     await chooseM23Workspace(reopened.app, reopened.page, fixture.workspace)
-    const restoredComposer = reopened.page.getByLabel('给创作助手发消息', { exact: true })
+    const restoredComposer = reopened.page.getByLabel('给果铃AI发消息', { exact: true })
     await expect(restoredComposer).toBeEnabled()
     facts.restoredValue = await restoredComposer.inputValue()
     facts.storedAfterRestart = storedConversation(conversationId!)

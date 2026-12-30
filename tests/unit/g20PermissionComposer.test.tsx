@@ -564,8 +564,8 @@ it.each([true, false])('keeps a withdrawn sheet choice across chats (removed: %s
   const service = api([], {
     send, workspace: async () => ({ workspace, conversations: [...records.values()] }),
     conversation: async (_, id) => records.get(id) ?? null,
-    draft: async ({ conversationId, text, expectedRevision }) => {
-      const saved = { ...records.get(conversationId)!, inputDraft: text, revision: expectedRevision + 1 }
+    draft: async ({ conversationId, text, expectedRevision, draftTarget }) => {
+      const saved = { ...records.get(conversationId)!, inputDraft: text, draftTarget, revision: expectedRevision + 1 }
       records.set(conversationId, saved)
       return saved
     },

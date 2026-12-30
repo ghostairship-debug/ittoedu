@@ -163,7 +163,7 @@ function executionFixture(initial: ConversationRecord[]) {
     draft: vi.fn(async (input: Parameters<ExecutionDesktopAPI['draft']>[0]) => {
       const current = state.get(input.conversationId)!
       if (current.revision !== input.expectedRevision) throw new Error('stale')
-      const saved: ConversationRecord = { ...current, inputDraft: input.text, inputAttachments: input.attachments ?? [], revision: current.revision + 1,
+      const saved: ConversationRecord = { ...current, inputDraft: input.text, draftTarget: input.draftTarget, inputAttachments: input.attachments ?? [], revision: current.revision + 1,
         frozenContextRefs: input.documents.map((value, index) => ({ contextRefId: `ref-${index}`, documentId: value.documentId,
           epoch: value.epoch, revision: value.revision, writeScope: value.writable })) }
       state.set(saved.conversationId, saved); return structuredClone(saved)
@@ -1640,6 +1640,7 @@ it('M07-T07/S10-T05 freezes the exact send without a service notice, pins the sh
   fireEvent.click(screen.getByRole('button', { name: '会话 B' }))
   await waitFor(() => expect(screen.getByRole('button', { name: '会话 B' })).toHaveAttribute('aria-current', 'page'))
   expect(api.draft).toHaveBeenCalledWith({ workspaceId: 'workspace', conversationId: 'a', expectedRevision: 1,
+    draftTarget: { held: 'draft', files: [] },
     text: '保留这份草稿', documents: [{ documentId: 'document-a', epoch: 'epoch', revision: 3, writable: [{ kind: 'document' }], referenceId: 'document-a:file', pinned: false, displayLabel: '文档' }], attachments: [] })
   fireEvent.click(screen.getByRole('button', { name: '会话 A' }))
   await waitFor(() => expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('保留这份草稿'))

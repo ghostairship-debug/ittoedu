@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { executionFileReferenceSchema, type ExecutionFileContext } from './fileContext'
 
 /** A conversation preference; permission and task scope remain independent. */
 export const executionAdvancementModeSchema = z.enum(['automatic', 'stepwise'])
@@ -42,6 +43,8 @@ export interface FrozenConversationContextRef {
   /** Read-only context; never an implied grant to write the selected objects. */
   selection?: import('./tools').ToolTarget[]
   htmlFocus?: import('./executionDesktop').HtmlFocus
+  glxSelection?: import('./executionDesktop').ExecutionDocumentReference['glxSelection']
+  canvasPoint?: import('./executionDesktop').ExecutionDocumentReference['canvasPoint']
   writeScope?: import('./tools').ToolTarget[]
   /** Draft reference identity and pin choice; neither changes authority. */
   referenceId?: string
@@ -92,6 +95,19 @@ export function validConversationElement(value: unknown): value is ConversationE
     && typeof item.label === 'string' && item.label.length > 0
 }
 
+// Only the chosen references travel with the draft. Open tabs, permissions
+// and other live execution context are captured afresh at send time.
+export const draftTargetSchema = z.strictObject({
+  held: z.enum(['draft', 'withdrawn']).optional(),
+  files: z.array(executionFileReferenceSchema),
+})
+export type DraftTarget = z.infer<typeof draftTargetSchema>
+export function originalMessageTarget(context?: ExecutionFileContext): DraftTarget {
+  // Embedded Office context is prepared from the GLX reference. It must
+  // not turn into a separate ordinary file when the user edits the draft.
+  return { held: 'withdrawn', files: context?.references.filter(ref => ref.path !== context.officeCard?.path) ?? [] }
+}
+
 export interface ConversationRecord {
   conversationId: string
   workspaceId: string
@@ -100,6 +116,7 @@ export interface ConversationRecord {
   attachmentIds: string[]
   runIndex: ConversationRunIndex
   inputDraft: string
+  draftTarget?: DraftTarget
   inputAttachments: import('./attachments').InputAttachmentReference[]
   frozenContextRefs: FrozenConversationContextRef[]
   advancementMode?: ExecutionAdvancementMode
@@ -153,6 +170,7 @@ export interface ConversationPatch {
   attachmentIds?: string[]
   runIndex?: ConversationRunIndex
   inputDraft?: string
+  draftTarget?: DraftTarget
   inputAttachments?: import('./attachments').InputAttachmentReference[]
   frozenContextRefs?: FrozenConversationContextRef[]
 }

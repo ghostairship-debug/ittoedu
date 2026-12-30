@@ -12,7 +12,7 @@ import path from 'node:path'
 import { promises as fs } from 'node:fs'
 import { executionDesktopRequestSchema, executionDocumentReferenceSchema, executionContentOutputSchema, executionSelectionTargetSchema, glxFocusLabel, matchesDisclosedSelection, type ConversationHomeInput, type ExecutionDocumentReference, type ExecutionSendInput, type ExecutionSendResult, type ExecutionSubmissionRecord, type RendererTimingStamp } from '../../../shared/workbench/executionDesktop'
 import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
-import type { ConversationMessage, ConversationRecord } from '../../../shared/workbench/conversations'
+import { originalMessageTarget, type ConversationMessage, type ConversationRecord } from '../../../shared/workbench/conversations'
 import { userMessageWindow } from '../../../shared/workbench/executionUserMessageWindow'
 import type { ExecutionTimelineViewInput } from '../../../shared/workbench/executionDesktop'
 import type { ToolTarget } from '../../../shared/workbench/tools'
@@ -706,6 +706,8 @@ export class ExecutionDesktopService {
       return { contextRefId: document.referenceId ?? document.documentId, documentId: document.documentId,
         ...(binding?.kind === 'file' && { pinnedPath: binding.path }),
         ...(document.htmlFocus && { htmlFocus: document.htmlFocus }),
+        ...(document.glxSelection && { glxSelection: document.glxSelection }),
+        ...(document.canvasPoint && { canvasPoint: document.canvasPoint }),
         ...(document.referenceId ? { referenceId: document.referenceId } : {}), ...(document.pinned !== undefined ? { pinned: document.pinned } : {}),
         ...(document.displayLabel ? { displayLabel: document.displayLabel } : {}), epoch: document.epoch, revision: document.revision, writeScope: document.writable, ...(document.selection?.length ? { selection: document.selection } : {}) }
     })
@@ -1084,7 +1086,8 @@ export class ExecutionDesktopService {
     if (record.runId && current.runIndex.builtinRunIds.at(-1) !== record.runId) return
     if (current.inputDraft || current.inputAttachments.length) return
     await this.conversations.updateConversation({ workspaceId: record.workspaceId, conversationId: record.conversationId, expectedRevision: current.revision,
-      patch: { inputDraft: record.text, inputAttachments: record.attachments, frozenContextRefs: this.refs(record.documents) } })
+      patch: { inputDraft: record.text, inputAttachments: record.attachments, frozenContextRefs: this.refs(record.documents),
+        draftTarget: originalMessageTarget(record.fileContext) } })
   }
   private async startSubmission(record: StoredExecutionSubmission, continuation = record.continuation, pageReply?: PageReply): Promise<StoredExecutionSubmission> {
     if (!await this.builtinAgentSelected(record.conversationId)) throw refused('当前已选择原生 Agent；内置排队消息保留，切回后可继续')
@@ -1754,7 +1757,8 @@ export class ExecutionDesktopService {
             } else await this.attachments.readRepresentation(ref.attachmentId, ref.representationId, snapshot)
           }
           // An older revision is the same refusal as at send time; its fixed reason lets the composer re-read and save again.
-          return this.conversations.updateConversation({ ...input, patch: { inputDraft: input.text, inputAttachments: input.attachments, frozenContextRefs: this.refs(input.documents) } })
+          return this.conversations.updateConversation({ ...input, patch: { inputDraft: input.text, inputAttachments: input.attachments,
+            frozenContextRefs: this.refs(input.documents), draftTarget: input.draftTarget } })
             .catch(error => { throw error instanceof ConversationStoreError && error.code === 'revision-conflict' ? executionInputError('conversation-draft-changed', error) : error })
         }))
         case 'rename-conversation': return await this.serial(input.conversationId, () => this.conversations.updateConversation({ ...input, patch: { title: input.title } }))

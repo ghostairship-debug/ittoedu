@@ -52,6 +52,36 @@ async function waitUntil(read: () => Promise<boolean>) {
 }
 
 describe('durable execution submissions', () => {
+  it('restores the original unpinned sheet after failure without reusing open tabs or resending', async () => {
+    const fetch = vi.fn(async () => new Response('not authorized', { status: 401 }))
+    const { service, directory, documents, conversation, identity, open } = await fixture(fetch)
+    const filename = path.join(directory, 'A.xlsx')
+    await fs.writeFile(filename, 'original')
+    const binding = await documents.artifacts.bind(filename)
+    const focus = { sheet: 'S1', range: 'B2' }
+    const references = [{ ...binding, scope: 'range' as const, pinned: false, focus }]
+    const text = '只检查这个单元格'
+    try {
+      const draft = await service.operate({ type: 'draft', ...identity, expectedRevision: conversation.revision, text,
+        documents: [], draftTarget: { held: 'draft', files: references } }) as ConversationRecord
+      expect(draft.draftTarget).toEqual({ held: 'draft', files: references })
+      const result = await service.operate({ type: 'send', ...identity, submissionId: crypto.randomUUID(),
+        expectedRevision: draft.revision, text, documents: [], permission: 'read-only',
+        fileContext: { references, openFiles: [{ ...binding, format: 'xlsx', active: true, focus }] } }) as ExecutionSendResult
+      expect((await service.engine.wait(result.run!.runId)).status).toBe('failed')
+      await waitUntil(async () => (await service.operate({ type: 'conversation', ...identity }) as ConversationRecord).inputDraft === text)
+    } finally { await service.shutdown() }
+    const reopened = open()
+    try {
+      const recovered = await reopened.operate({ type: 'conversation', ...identity }) as ConversationRecord
+      expect(recovered.draftTarget).toEqual({ held: 'withdrawn', files: references })
+      const cleared = await reopened.operate({ type: 'draft', ...identity, expectedRevision: recovered.revision,
+        text: '', documents: [] }) as ConversationRecord
+      expect(cleared.draftTarget).toBeUndefined()
+      expect(fetch).toHaveBeenCalledOnce()
+    } finally { await reopened.shutdown() }
+  })
+
   it('keeps a text region in the queued submission but only normal pins in the next draft', async () => {
     const { service, directory, documents, conversation, identity } = await fixture(async () => completed(1))
     try {
