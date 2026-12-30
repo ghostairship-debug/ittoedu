@@ -34,21 +34,16 @@ const pageSchema = z.object({
 const course = z.object({
   title:z.string(), pages:z.array(pageSchema).min(1),
   theme:z.enum(['field','chalk','studio','press']).optional(), nav:z.enum(routes).optional(),
-  lab:labSchema.optional(), css:z.string().optional(), script:z.string().optional(),
+  lab:labSchema.describe('测量序列自动绘图，拖动读数、逐点播放，任意两点记 A/B 算差值，跨任务保留。').optional(),
+  css:z.string().optional(), script:z.string().optional(),
 })
 
 // One content contract for every teaching intent. A custom manuscript goes
 // back through the normal HTML / split-project path without a second turn.
 export function courseSubmission(flow: CourseFlow, to: string, project = false) {
-  // The selected activity leads with its data. Its controls are provided
-  // by the host, even if the original request also describes the final file.
-  const fields = flow === 'lab' ? z.object({
-    lab:labSchema.describe('自动绘图、拖动读数、逐点播放，任意两点记 A/B 和计算差值，跨任务保留。').optional(),
-    ...course.omit({lab:true}).shape,
-  }) : course
-  const form = project ? fields.extend({
+  const form = project ? course.extend({
     pages:course.shape.pages.describe('整套自制工程可放在唯一场景的 main，每件以独立一行 <<<file 相对路径>>> 开头，入口 '+to),
-  }) : fields
+  }) : course
   const { $schema, ...schema } = z.toJSONSchema(form)
   return {
     tool:{
@@ -108,6 +103,7 @@ export function composeCourse(input:z.infer<typeof course>, flow:CourseFlow, to:
   const body = pages.map((_,i) => scene(pages,i,i === predict,recipes[i]!)).join('\n\n')
   const preset = choosePreset(flow,input)
   const theme = input.theme ?? preset.theme
+  const bench = input.lab && (nav === 'linear' || nav === 'sections' || nav === 'deck' || nav === 'lab')
   const surfaces = [routeSurface(nav,pages)]
   if (input.lab) surfaces.push(labSurface(input.lab))
   if (nav === 'quest') surfaces.push(questSurface)
@@ -127,7 +123,7 @@ export function composeCourse(input:z.infer<typeof course>, flow:CourseFlow, to:
 <title>${title}</title>
 ${project ? '<link rel="stylesheet" href="lesson.css">' : '<style>'+css.replace(/<\/style/gi,'<\\/style')+'</style>'}
 </head>
-<body data-course="${flow}" data-nav="${nav}" data-preset="${preset.id}">
+<body data-course="${flow}" data-nav="${nav}" data-preset="${preset.id}"${bench ? ' data-bench' : ''}>
 <header class="c-top">${classic ? '<button data-act="menu">☰ 目录</button>' : home ? '<button data-act="home">'+home+'</button>' : ''}<strong>${title}</strong><button data-act="reference" hidden></button>${classic ? '' : '<button data-act="restart">重新开课</button>'}</header>
 ${surfaces.map(s => s.html).join('\n')}
 <main class="c-deck">

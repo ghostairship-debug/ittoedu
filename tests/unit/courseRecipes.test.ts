@@ -22,6 +22,19 @@ it('uses structure and author overrides rather than the subject or words in a ti
   expect(chooseRecipe({main:'甲',steps:['乙'],choices:[{}]},'sections').stepsWithScene).toBe(true)
 })
 
+it('mounts the same measurement surface independently from classroom navigation', () => {
+  const lab = {axis:'时刻',values:[0,1],series:[{label:'测量值',values:[2,3]}]}
+  const input = {title:'实验',pages:[{title:'观察'},{title:'讨论'}],lab}
+  for (const flow of ['sections','linear'] as const) {
+    const author = courseSubmission(flow,'index.html')
+    const html = assembled(author.body(JSON.stringify(input)))[0]!.body
+    expect(html).toContain('data-nav="'+flow+'"')
+    expect(html).toContain('data-bench>')
+    expect(html).toContain('data-values="2,3"')
+    expect(String(html).includes('aria-label="教学板块"')).toBe(flow==='sections')
+  }
+})
+
 it('keeps hundreds of local alternatives out of the author interface and only ships selected styles', () => {
   const tool = () => courseSubmission('sections','index.html')
   const before = tool().tool

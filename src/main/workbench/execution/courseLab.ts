@@ -77,15 +77,17 @@ const labStyle = `
 .c-lab th:nth-child(even) i{border-radius:0;transform:rotate(45deg)}
 .c-lab button[data-pin]:hover,.c-lab button[data-pin].held{background:#e3ecd8;border-color:var(--pencil)}
 @media(min-width:901px){
-  body[data-nav="lab"]:has(>.c-lab){display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);grid-template-rows:auto 1fr auto;column-gap:4vw;padding-inline:var(--edge)}
-  body[data-nav="lab"]:has(>.c-lab)>:is(.c-top,.c-nav){grid-column:1/-1;margin-inline:calc(0px - var(--edge))}
-  body[data-nav="lab"]>.c-lab{width:100%;margin-block:1em;align-self:start;position:sticky;top:1em}
-  body[data-nav="lab"]:has(>.c-lab)>.c-deck{padding:1.5em 0;align-self:center}
-  [data-nav="lab"] .c-heading{max-width:none}
-  [data-nav="lab"] .c-heading h1{font-size:clamp(27px,2.75vw,54px)}
-  [data-nav="lab"] .c-body{display:flex;flex-direction:column;align-items:stretch;gap:.85em}
-  [data-nav="lab"] .c-task{border:0;padding:0}
-  [data-nav="lab"] .c-task::before{display:none}
+  body[data-bench]{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);grid-template-rows:auto 1fr auto;column-gap:4vw;padding-inline:var(--edge)}
+  body[data-bench]:has(>.c-chapters){grid-template-rows:auto auto 1fr auto}
+  body[data-bench]>:is(.c-top,.c-chapters,.c-nav){grid-column:1/-1;margin-inline:calc(0px - var(--edge))}
+  body[data-bench]:has(>.c-chapters) .lab-plot{height:clamp(164px,26svh,345px)}
+  body[data-bench]>.c-lab{width:100%;margin-block:.75em;align-self:start;position:sticky;top:1em}
+  body[data-bench]>.c-deck{padding:1.5em 0;align-self:center}
+  [data-bench] .c-heading{max-width:none}
+  [data-bench] .c-heading h1{font-size:clamp(27px,2.75vw,54px)}
+  [data-bench] .c-body{display:flex;flex-direction:column;align-items:stretch;gap:.85em}
+  [data-bench] .c-task{border:0;padding:0}
+  [data-bench] .c-task::before{display:none}
 }
 @media(max-width:900px){
   .c-lab{padding:.52em .62em;margin:.6em auto .8em}
@@ -98,9 +100,9 @@ const labStyle = `
   .c-lab :is(td,th){padding:.06em .22em}
   .c-lab th:first-child button{min-width:4.05em}
   .c-lab table{font-size:.9em}
-  [data-nav="lab"]>.c-top [data-act="restart"]{background:var(--paper)}
-  [data-nav="lab"] .c-task:only-child{border:0;padding:0}
-  [data-nav="lab"] .c-body{gap:.6em;justify-content:flex-start}
+  [data-bench]>.c-top [data-act="restart"]{background:var(--paper)}
+  [data-bench] .c-task:only-child{border:0;padding:0}
+  [data-bench] .c-body{gap:.6em;justify-content:flex-start}
 }
 @media(max-width:375px){.c-lab header svg{display:none}}
 `
