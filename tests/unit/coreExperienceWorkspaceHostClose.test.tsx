@@ -72,7 +72,7 @@ function cardCloseFixture() {
   const f = executionFixture()
   type Prepare = (ids: string[], finalize?: boolean) => Promise<{ ready: boolean }>
   let preserve!: Prepare, save!: Prepare
-  let discard!: (ids: string[]) => Promise<boolean>
+  let discard!: (ids?: string[]) => Promise<boolean>
   Object.defineProperty(window, 'desktopAPI', { configurable: true, value: {
     lesson: {}, workspaceFiles: {}, lessonFiles: {}, documents: { subscribe: () => () => {} }, execution: f.execution,
     setDirtyState: async () => {},
@@ -97,7 +97,7 @@ function cardCloseFixture() {
       return true
     },
   })
-  return { f, open, close, save }
+  return { f, open, close, save, discard }
 }
 
 it('keeps an unfolded HTML card draft when closing its tab, without saving other tabs or sending', async () => {
@@ -122,8 +122,10 @@ it('keeps an unfolded HTML card draft when closing its tab, without saving other
   }
 })
 
-it('discards only page changes and keeps the revised card draft even after a failed close', async () => {
-  const { f, open, close } = cardCloseFixture()
+it.each(['tab', 'window'])('discards page changes but keeps the revised card draft when closing the %s, even after a failed close', async scope => {
+  const { f, open, close, discard } = cardCloseFixture()
+  // Main sends no document IDs when the whole window is closing.
+  const discardChanges = () => scope === 'window' ? discard() : close('page', 'discard')
   try {
     const key = open('page')
     elementCards.setDraft(key, '旧要求')
@@ -133,11 +135,12 @@ it('discards only page changes and keeps the revised card draft even after a fai
     elementCards.reveal(key)
     elementCards.setDraft(key, '新要求')
     f.api.draft.mockRejectedValueOnce(new Error('草稿写入失败'))
-    await act(async () => { expect(await close('page', 'discard')).toBe(false) })
+    await act(async () => { expect(await discardChanges()).toBe(false) })
     expect(elementCards.view(key)?.draft).toBe('新要求')
-    await act(async () => { expect(await close('page', 'discard')).toBe(true) })
+    await act(async () => { expect(await discardChanges()).toBe(true) })
     expect((await f.api.conversation('workspace', conversationId))?.inputDraft).toBe('新要求')
     expect(f.api.send).not.toHaveBeenCalled()
+    if (scope === 'window') expect(inputOwners.preserveAll).not.toHaveBeenCalled()
   } finally {
     elementCards.forgetDocument('page')
     elementCards.setWorkspace(null)

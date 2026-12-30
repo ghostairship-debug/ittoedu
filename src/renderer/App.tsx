@@ -85,6 +85,12 @@ export default function App() {
       api.onRequestDiscardAndClose?.(async ids => {
         if (!lessonShell.current) return false
         lessonShell.current.suspendForClose(ids)
+        // A window discard applies to documents. Keep independent AI card input.
+        // A scoped discard is the explicit escape from a failed tab input.
+        if (!ids) {
+          try { await elementCards.flushDrafts() }
+          catch (error) { report(error); return false }
+        }
         return true
       }),
       api.onRequestResumeClose?.(ids => {
