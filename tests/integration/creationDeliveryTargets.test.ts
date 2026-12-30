@@ -72,6 +72,60 @@ it.each(['a', 'b'])('keeps both failed file.save targets until each is saved, re
   expect(executionExitDecision(record)).toMatchObject({ status: 'completed', remaining: [] })
 })
 
+it('does not settle a rejected refresh with a save made before the disk conflict', () => {
+  const version = { ...source, currentRevision: 2, dirty: false }
+  const saved = tool('file.save', 'before', {}, { ...version, path: 'C:/out/source.html', status: 'saved', savedRevision: 2 })
+  const rejected = tool('file.save', 'conflict', {}, null)
+  rejected.effectTargets = [{ ...source, target: { kind: 'document' } }]
+  rejected.result = { kind: 'error', code: 'delivery-rejected', message: '磁盘文件已更改', data: { ...version, status: 'rejected' } }
+  const record = run(saved, rejected)
+  record.currentDocuments = { lesson: { epoch: source.epoch, revision: 2, dirty: false, filePath: 'C:/out/source.html' } }
+  expect(executionExitDecision(record)).toMatchObject({ status: 'continue', remaining: [{ name: 'project.save', status: 'unsaved' }] })
+  record.tools.push({ ...saved, callId: 'retry' })
+  expect(executionExitDecision(record)).toMatchObject({ status: 'completed', remaining: [] })
+})
+
+it('retains only the latest refusal per requested copy after saving in place', () => {
+  const version = { ...source, currentRevision: 2, dirty: false }
+  const saved = tool('file.save', 'stored', {}, { ...version, path: 'source.html', status: 'saved', savedRevision: 2 })
+  const rejected = (id: string, destination: string) => {
+    const attempt = tool('file.save', id, { destination }, null)
+    attempt.effectTargets = [{ ...source, target: { kind: 'document' } }]
+    attempt.result = { kind: 'error', code: 'delivery-rejected', message: '目标已存在', data: { ...version, status: 'rejected' } }
+    return attempt
+  }
+  const record = run(rejected('first', 'A.html'), rejected('other', 'b.html'), rejected('retry', 'C:/out/a.html'), saved)
+  expect(executionCompletionIssues(record).map(issue => issue.callId).sort()).toEqual(['other', 'retry'])
+})
+
+it.each(['partial', 'interrupted', 'stopped'] as const)('keeps written originals and exports visible when a later step ends %s', status => {
+  const saved = tool('file.save', 'saved', {}, { ...source, path: 'C:/out/source.html', status: 'saved',
+    currentRevision: 1, savedRevision: 1, dirty: false })
+  const record = run(saved, tool('file.patch', 'edit', {}, { path: 'C:/out/lesson.js', saved: true }),
+    tool('file.write', 'temporary', {}, { path: 'C:/out/assembly.js', saved: true, purpose: 'assembly' }),
+    output('offline.html', 1), output('preview.html', 1, { status: 'generated' }))
+  record.status = status
+  const summary = runEndSummary(record)
+  expect(summary).toContain('此前写入“C:/out/source.html”')
+  expect(summary).toContain('此前写入“C:/out/lesson.js”')
+  expect(summary).toContain('此前写入“C:/out/offline.html”')
+  expect(summary).not.toContain('assembly.js')
+  expect(summary).not.toContain('此前写入“C:/out/preview.html”')
+})
+
+it('keeps the earlier written file and distinguishes a refused refresh when the run stops', () => {
+  const rejected = output('home.html', 2)
+  rejected.result = { kind: 'error', code: 'delivery-rejected', message: '目标已变化', data: {
+    ...source, status: 'rejected', format: 'html-offline', currentRevision: 2, destinationConflict: true,
+  } }
+  const record = run(output('home.html', 1), rejected)
+  record.status = 'stopped'
+  expect(runEndSummary(record)).toContain('此前写入“C:/out/home.html”，后续写入被拒')
+  record.tools.push({ ...output('home.html', 2), callId: 'retry' })
+  expect(runEndSummary(record)).toContain('此前写入“C:/out/home.html”')
+  expect(runEndSummary(record)).not.toContain('被拒')
+})
+
 it('reports a rejected extra destination separately from the saved original', () => {
   const version = { ...source, currentRevision: 2, dirty: false }
   const save = tool('file.save', 'stored', {}, { ...version, status: 'saved', savedRevision: 2, path: 'source.html' })

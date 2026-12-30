@@ -140,6 +140,7 @@ function modelRouteLabel(route: ModelRoute, alternatives: ModelRoute[], display:
   return detail ? detail + (display === 'panel' ? '\n' : ' · ') + route.model : route.model
 }
 const updateConversation = (list: ConversationRecord[], next: ConversationRecord) => list.map(value => value.conversationId === next.conversationId ? next : value)
+const attachmentDraftError = '原会话的附件草稿未保存，请返回该会话重试。'
 type AttachmentOwner = {
   conversation: ConversationRecord
   directory?: string
@@ -520,6 +521,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [attachmentOwners, setAttachmentOwners] = useState<AttachmentOwner[]>([])
   const attachmentBusy = regionBusy || attachmentOwners.some(owner => owner.preparing && owner.conversation.conversationId === active?.conversationId)
   const pendingAttachments = useRef(new Set<{ owner: ConversationRecord; previous: readonly InputAttachmentReference[]; next: InputAttachmentReference[] }>())
+  const pendingFor = (conversation: ConversationRecord) => [...pendingAttachments.current].filter(({ owner }) =>
+    owner.workspaceId === conversation.workspaceId && owner.conversationId === conversation.conversationId)
+  const clearPendingAttachments = (conversation: ConversationRecord) => {
+    for (const change of pendingFor(conversation)) pendingAttachments.current.delete(change)
+  }
   const contextFrozenRef = useRef(false)
   const persistQueue = useRef<Promise<unknown>>(Promise.resolve())
   const submittingRef = useRef(false), composingRef = useRef(false)
@@ -696,11 +702,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     let pictures = keepCapture ? [...pending.props.attachments] : conversation.inputAttachments
     // Intake may finish while the target or its pinned documents are being read.
     // Publish those changes before the first blur can capture the new composer.
-    for (const change of pendingAttachments.current) {
-      if (change.owner.workspaceId !== conversation.workspaceId || change.owner.conversationId !== conversation.conversationId) continue
+    for (const change of pendingFor(conversation))
       pictures = attachmentDraftChange(pictures, change.previous, change.next)
-      pendingAttachments.current.delete(change)
-    }
     setDraft(text); draftRef.current = text
     setAttachments(pictures); attachmentsRef.current = pictures
     setRun(null); setSubmissions([]); setProjection(emptyExecutionProjection(conversation.conversationId)); setTimelinePage(null); timelinePageRef.current = null; setError('')
@@ -1561,6 +1564,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const selected = activeRef.current
     const localDraft = draftRef.current
     const inputAttachments = [...attachmentsRef.current]
+    // This whole draft includes all previous attachment changes seen here.
+    if (selected) clearPendingAttachments(selected)
     // Capture this at blur. Main may have consumed this draft by the time the queued read returns.
     const alreadySending = sendingDraft.current && matchesComposer(sendingDraft.current)
     const fallbackReferences = [...documentsRef.current]
@@ -1603,19 +1608,32 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       attachmentsRef.current = value; setAttachments(value)
     }
     const ownerDraft = isActive() ? { text: draftRef.current, documents: [...documentsRef.current], attachments: [...attachmentsRef.current] } : null
-    const change = { owner, previous, next }
-    if (!ownerDraft) pendingAttachments.current.add(change)
+    // Intake can still finish on the departing conversation after its blur
+    // captured the draft. Keep that change until it is saved or superseded.
+    if (ownerDraft) clearPendingAttachments(owner)
+    const change = ownerDraft ? { owner, previous: owner.inputAttachments, next: ownerDraft.attachments } : { owner, previous, next }
+    pendingAttachments.current.add(change)
+    let included = [change]
     // Use the same draft queue and Main CAS as ordinary text saves; the completion carries its original owner.
     const task = persistQueue.current.then(async () => {
       if (!api) return
+      // Earlier failures still belong to this draft. Stop at this intake:
+      // later siblings must keep their own pending changes until their turn.
+      if (!ownerDraft && pendingAttachments.current.has(change)) {
+        const queued = pendingFor(owner)
+        included = queued.slice(0, queued.indexOf(change) + 1)
+      }
       const latest = await api.conversation(owner.workspaceId, owner.conversationId)
       if (!latest) return // Deleted conversations are never recreated or redirected.
       const write = (base: ConversationRecord) => {
-        const replaced = !ownerDraft && !previous.length && restoredOverCapture(base, next.filter(isDraftRegion).map(ref => ref.region))
+        const first = included[0]!
+        const replaced = !ownerDraft && !first.previous.length && restoredOverCapture(base, first.next.filter(isDraftRegion).map(ref => ref.region))
+        const source = replaced ? first.owner : base
+        const attachments = ownerDraft?.attachments ?? included.reduce((current, item) =>
+          attachmentDraftChange(current, item.previous, item.next), replaced ? [] : base.inputAttachments)
         return api.draft({ workspaceId: owner.workspaceId, conversationId: owner.conversationId,
-          expectedRevision: base.revision, text: ownerDraft?.text ?? (replaced ? owner.inputDraft : base.inputDraft),
-          documents: ownerDraft?.documents ?? restoredDocuments(replaced ? owner : base),
-          attachments: ownerDraft?.attachments ?? (replaced ? next : attachmentDraftChange(base.inputAttachments, previous, next)) })
+          expectedRevision: base.revision, text: ownerDraft?.text ?? source.inputDraft,
+          documents: ownerDraft?.documents ?? restoredDocuments(source), attachments })
       }
       const saved = await write(latest).catch(async failure => {
         if (!isExecutionInputError(failure, 'conversation-draft-changed')) throw failure
@@ -1625,20 +1643,22 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       })
       if (!saved) return
       setConversations(value => updateConversation(value, saved))
-      if (isActive()) {
-        // A change already displayed on activation must not undo a subsequent removal.
-        if (pendingAttachments.current.delete(change)) {
-          const value = attachmentDraftChange(attachmentsRef.current, previous, next)
-          attachmentsRef.current = value; setAttachments(value)
-        }
-        setActive(saved); activeRef.current = saved
-      }
+      // Activation already applied these changes. A late acknowledgement
+      // must not undo a subsequent removal or role change.
+      if (isActive()) { setActive(saved); activeRef.current = saved }
     })
     updateAttachmentOwner(owner.conversationId, item => item && {
       ...item, saving: task, value: attachmentDraftChange(item.value, previous, next),
     })
-    persistQueue.current = task.catch(() => { setError('原会话的附件草稿未保存，请返回该会话重试。') }).finally(() => {
-      pendingAttachments.current.delete(change)
+    // A failed background write leaves the snapshot in this conversation's
+    // pending changes. Reopening it applies the change to the latest draft.
+    persistQueue.current = task.then(
+      () => {
+        for (const item of included) pendingAttachments.current.delete(item)
+        if (!pendingAttachments.current.size) setError(message => message === attachmentDraftError ? '' : message)
+      },
+      () => { setError(attachmentDraftError) },
+    ).finally(() => {
       updateAttachmentOwner(owner.conversationId, item => item?.saving === task ? { ...item, saving: undefined } : item)
     })
   }
@@ -1717,6 +1737,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (ticket !== generation.current) return
       documentsByConversation.current.delete(conversation.conversationId)
       composerSelections.current.delete(conversation.conversationId)
+      clearPendingAttachments(conversation)
       setAttachmentOwners(owners => owners.filter(owner => owner.conversation.conversationId !== conversation.conversationId))
       setUserHistoryOffsets(value => {
         const next = { ...value }

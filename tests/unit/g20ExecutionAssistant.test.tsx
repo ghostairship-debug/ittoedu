@@ -371,13 +371,15 @@ it.each(['active', 'away', 'returned'])('keeps a new capture separate from the o
   } finally { capture.mockRestore() }
 })
 
-async function switchDuringIntake() {
+async function switchDuringIntake(pair = false) {
   const { api, state } = executionFixture([conversation('a', '原会话', '原稿'), conversation('b', '另一会话', '另一稿'), conversation('c', '第三会话', '第三稿')])
   const snapshot = { id: 'snap', name: '材料.txt', gaps: [], source: { kind: 'drop' }, representations: [{ id: 'text', kind: 'text' }] }
-  const incoming = deferred<typeof snapshot>()
+  const second = { ...snapshot, id: 'second', name: '附件二.txt' }
+  const incoming = deferred<typeof snapshot>(), later = deferred<typeof snapshot>()
   const listeners = new Set<unknown>()
   const attachments = {
-    receive: vi.fn(() => incoming.promise), snapshot: vi.fn(async () => snapshot), cancel: vi.fn(async () => {}),
+    receive: vi.fn(({ name }: { name: string }) => name === second.name ? later.promise : incoming.promise),
+    snapshot: vi.fn(async (id: string) => id === second.id ? second : snapshot), cancel: vi.fn(async () => {}),
     subscribeProgress: (listener: unknown) => { listeners.add(listener); return () => listeners.delete(listener) },
   }
   vi.stubGlobal('desktopAPI', { attachments })
@@ -385,12 +387,14 @@ async function switchDuringIntake() {
   const input = () => screen.getByRole('textbox', { name: '给果铃AI发消息' })
   const select = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
   await waitFor(() => expect(input()).toHaveValue('原稿'))
-  fireEvent.drop(input(), { dataTransfer: { files: [new File(['材料'], '材料.txt')], getData: () => '' } })
-  await waitFor(() => expect(attachments.receive).toHaveBeenCalled())
+  const files = [new File(['材料'], snapshot.name)]
+  if (pair) files.push(new File(['附件二'], second.name))
+  fireEvent.drop(input(), { dataTransfer: { files, getData: () => '' } })
+  await waitFor(() => expect(attachments.receive).toHaveBeenCalledTimes(files.length))
   select('另一会话')
   await waitFor(() => expect(input()).toHaveValue('另一稿'))
   const finish = () => act(async () => incoming.resolve(snapshot))
-  return { api, state, view, input, select, finish, listeners, attachments }
+  return { api, state, view, input, select, finish, listeners, attachments, finishSecond: () => act(async () => later.resolve(second)) }
 }
 
 it('opens the target after intake queued during the departing draft save and keeps the attachment on blur', async () => {
@@ -434,6 +438,47 @@ it('merges intake during the target read before blur and preserves edits made be
   await waitFor(() => expect(state.get('a')).toMatchObject({ inputDraft: '正在修改', inputAttachments: [{ attachmentId: 'snap', role: 'target' }] }))
   expect(screen.getByLabelText('材料.txt用途')).toHaveValue('target')
   expect(state.get('b')!.inputAttachments).toEqual([])
+})
+
+it('persists failed background intake before its next sibling without reversing their order', async () => {
+  const { api, state, select, finish, finishSecond } = await switchDuringIntake(true)
+  vi.mocked(api.draft).mockRejectedValueOnce(new Error('写入中断'))
+  await finish()
+  expect(state.get('a')!.inputAttachments).toEqual([])
+  await finishSecond()
+  expect(state.get('a')!.inputAttachments.map(ref => ref.attachmentId)).toEqual(['snap', 'second'])
+  expect(screen.queryByText('原会话的附件草稿未保存，请返回该会话重试。')).toBeNull()
+  expect(state.get('b')!.inputAttachments).toEqual([])
+  select('原会话')
+  await screen.findByLabelText('移除附件 材料.txt')
+  expect(screen.getAllByLabelText(/\.txt用途$/).map(field => field.getAttribute('aria-label')))
+    .toEqual(['材料.txt用途', '附件二.txt用途'])
+})
+
+it.each(['away', 'leaving'])('keeps a background attachment available in its original draft after a failed draft write (%s)', async mode => {
+  const { api, state, input, select, finish } = await switchDuringIntake()
+  vi.mocked(api.draft).mockRejectedValueOnce(new Error('写入中断'))
+  if (mode === 'leaving') {
+    select('原会话')
+    await waitFor(() => expect(input()).toHaveValue('原稿'))
+    const leaving = deferred<void>(), read = vi.mocked(api.conversation).getMockImplementation()!
+    vi.mocked(api.conversation).mockImplementationOnce(async (space, id) => { await leaving.promise; return read(space, id) })
+    select('另一会话')
+    await finish()
+    await act(async () => leaving.resolve())
+    await waitFor(() => expect(input()).toHaveValue('另一稿'))
+  } else {
+    await finish()
+    expect(await screen.findByText('原会话的附件草稿未保存，请返回该会话重试。')).toBeVisible()
+  }
+  expect(state.get('a')!.inputAttachments).toEqual([])
+  select('原会话')
+  await waitFor(() => expect(input()).toHaveValue('原稿'))
+  expect(await screen.findByLabelText('移除附件 材料.txt')).toBeVisible()
+  fireEvent.change(input(), { target: { value: '补充说明' } })
+  fireEvent.blur(input())
+  await waitFor(() => expect(state.get('a')).toMatchObject({ inputDraft: '补充说明', inputAttachments: [{ attachmentId: 'snap' }] }))
+  expect(state.get('b')).toMatchObject({ inputDraft: '另一稿', inputAttachments: [] })
 })
 
 it('retains only busy background composers through the last draft write, then reopens from the saved record', async () => {

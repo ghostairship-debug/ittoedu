@@ -1005,32 +1005,39 @@ function deliveryCompletionIssues(record: SettledExecutionRun): ExecutionComplet
   for(const publication of publications.values())if(publication.status!=='written')
     issues.push({name:publication.tool.call.name,status:'unverified',callId:publication.tool.callId,receiptCallId:publication.tool.callId,
       requestId:publication.tool.requestId,message:publication.path+' 的指定来源版本尚未确认实际写入'})
-  const saveRequests=record.tools.filter(tool=>['file.save','project.save'].includes(tool.call.name)&&!artifactSave(tool)&&!currentSave(saveFact(tool.call.name,tool.result))&&!savedSelection(tool)
-    ||terminalDelivery(tool)&&deliveryInput(tool)!==null&&!deliveryInput(tool)?.format)
-  const saves=record.tools.flatMap((tool,index)=>{
-    const fact=saveFact(tool.call.name,tool.result)
-    return fact?[{tool,index,fact}]:[]
-  })
-  const requiredSaves=new Map<string,ExecutionToolRecord>()
-  for(const request of saveRequests) {
-    const alternate = resolvedSaveAs(record, request, saves)
-    if (!alternate) {
-      const destination = deliveryInput(request)?.destination
-      const target = typeof destination === 'string' ? deliveryPath(record, destination) : undefined
-      requiredSaves.set(JSON.stringify([deliveryDocument(record,request), target]),request)
-    }
-    else if (!alternate.settled) issues.push({ name: 'project.save', status: 'unsaved', documentId: alternate.saved.documentId,
-      callId: request.callId, receiptCallId: request.callId, requestId: request.requestId,
-      message: `当前稿已保存到 ${alternate.saved.path}，另存目标 ${alternate.destination} 被拒，未写入。` })
-  }
-  for(const request of requiredSaves.values()){
+  const saves: RecordedSave[] = []
+  const requiredSaves = new Map<string, { request: SettledExecutionTool; index: number; documentId?: string; target?: string; bound: boolean }>()
+  for (const [index, request] of record.tools.entries()) {
+    const fact = saveFact(request.call.name, request.result)
+    if (fact) saves.push({ tool: request, index, fact })
+    const input = deliveryInput(request)
+    const ordinary = ['file.save', 'project.save'].includes(request.call.name) && !artifactSave(request)
+      && !currentSave(fact) && !savedSelection(request)
+    if (!ordinary && !(terminalDelivery(request) && input && !input.format)) continue
     const documentId = deliveryDocument(record, request)
-    const input=deliveryInput(request)
-    const target=typeof input?.destination==='string'?deliveryPath(record,input.destination):undefined
-    const actual=saves.findLast(({fact})=>documentId!==undefined&&deliveryDocumentId(record,fact.documentId)===documentId
+    const target = typeof input?.destination === 'string' ? deliveryPath(record, input.destination) : undefined
+    const key = JSON.stringify([documentId, target])
+    // Report the latest attempt once. Ordinary retries cannot withdraw a previously bound destination.
+    const bound = terminalDelivery(request) || request.origin === 'host' || !!requiredSaves.get(key)?.bound
+    requiredSaves.set(key, { request, index, documentId, target, bound })
+  }
+  for (const { request, index, documentId, target, bound } of requiredSaves.values()) {
+    const alternate = !bound && resolvedSaveAs(record, request, saves)
+    if (alternate) {
+      if (!alternate.settled) issues.push({ name: 'project.save', status: 'unsaved', documentId: alternate.saved.documentId,
+        savedPath: alternate.saved.path,
+        callId: request.callId, receiptCallId: request.callId, requestId: request.requestId,
+        message: `当前稿已保存到 ${alternate.saved.path}，另存目标 ${alternate.destination} 被拒，未写入。` })
+      continue
+    }
+    const input = deliveryInput(request)
+    // A published revision may still have been replaced on disk before a rejected refresh.
+    const rejected = request.result?.kind === 'error' && request.result.code === 'delivery-rejected'
+    const actual=saves.findLast(({fact,index: savedAt})=>(!rejected || savedAt > index)
+      &&documentId!==undefined&&deliveryDocumentId(record,fact.documentId)===documentId
       &&(!target||typeof fact.path==='string'&&deliveryPath(record,fact.path)===target))?.fact
     const current=documentId?(record as SettledExecutionRun).currentDocuments?.[documentId]:undefined
-    if (['file.save', 'project.save'].includes(request.call.name) && record.tools.slice(record.tools.indexOf(request) + 1).some(tool => {
+    if (['file.save', 'project.save'].includes(request.call.name) && record.tools.slice(index + 1).some(tool => {
       const adopted = adoptedDiskFact(tool)
       return adopted && deliveryDocumentId(record, adopted.documentId) === documentId
     })) continue
@@ -1105,6 +1112,8 @@ export interface ExecutionCompletionIssue {
   code?: string
   requestId?: string; receiptCallId?: string
   documentId?: string
+  /** A confirmed in-place save already reported alongside a rejected copy. */
+  savedPath?: string
   job?: string; kind?: 'image' | 'compute' | 'delegation'
 }
 
@@ -1332,22 +1341,33 @@ export function executionCompletionIssues(record: ExecutionRunRecord): Execution
   return issues
 }
 
-/** Show what was refused and what was written without claiming that an
- * alternate destination fulfilled the user's request for another path. */
-function deliveryRetrySummary(record: ExecutionRunRecord) {
-  const results = new Map<string, string>()
+/** An interrupted turn can lack a final reply. Keep the actual files visible
+ * without promoting a generated preview or a temporary assembly to delivery. */
+function deliveryReceiptSummary(record: ExecutionRunRecord, alreadyReported?: string) {
+  const retriesOnly = record.status === 'completed'
+  const results = new Map<string, { file: string; refused: boolean }>()
   for (const tool of record.tools) {
+    if (tool.state !== 'returned' || tool.notInvokedReason) continue
     const refused = rejectedExport(tool)?.destination ?? rejectedSaveAs(tool)?.destination
     if (refused) {
-      results.set(deliveryPath(record, refused), `“${refused}”未写入（被拒）`)
-    } else if (results.size) {
+      const key = deliveryPath(record, refused)
+      const prior = results.get(key)
+      if (retriesOnly) results.set(key, { file: refused, refused: true })
+      else if (prior) prior.refused = true
+    } else if (!retriesOnly || results.size) {
       const exported = exportFact(tool.call.name, tool.result)
-      const saved = saveFact(tool.call.name, tool.result)
-      const file = currentExport(exported) ? exported?.path : currentSave(saved) ? saved?.path : undefined
-      if (file) results.set(deliveryPath(record, file), `已写入“${file}”`)
+      const saved = persistedFilePath(tool)
+      const files = exported && (currentExport(exported) || writtenCompanion(record, tool))
+        ? exportPaths(exported) : saved ? [saved] : []
+      for (const file of files) results.set(deliveryPath(record, file), { file, refused: false })
     }
   }
-  return [...results.values()].join('；')
+  if (alreadyReported) results.delete(deliveryPath(record, alreadyReported))
+  // The event redactor treats adjacent, unspaced local paths as a single path.
+  return [...results.values()].map(({ file, refused }) => {
+    if (retriesOnly) return refused ? `“${file}”未写入（被拒）` : `已写入“${file}”`
+    return `此前写入“${file}”` + (refused ? '，后续写入被拒' : '')
+  }).join('； ')
 }
 
 /** Only receipt-backed facts are summarized; scratch cleanup is not a new task failure. */
@@ -1367,15 +1387,19 @@ export function runEndSummary(record: ExecutionRunRecord): string | undefined {
   const auditWarnings=executionAuditWarnings(record)
   const auditWarning=auditWarnings.length?'中间操作警告 '+auditWarnings.length+' 项，完整失败与诊断已保留在运行记录':undefined
   if (record.status === 'completed') return [record.failure?.message, diagnosticWarning, noteWarning,
-    auditWarning && deliveryRetrySummary(record), auditWarning].filter(Boolean).join('；') || undefined
+    auditWarning && deliveryReceiptSummary(record), auditWarning].filter(Boolean).join('；') || undefined
   const parts: string[] = []
+  let reportedPath: string | undefined
   if (record.remainingGoal?.length) parts.push('剩余工作：' + record.remainingGoal.join('；'))
   if (record.status === 'stopped') parts.push('任务已停止')
   else if (record.failure?.message) parts.push(record.failure.message.replace(/。$/, ''))
   else if (record.status === 'partial') {
-    const message = executionCompletionIssues(record).at(-1)?.message
-    if (message) parts.push(message.replace(/。$/, ''))
+    const issue = executionCompletionIssues(record).at(-1)
+    if (issue) parts.push(issue.message.replace(/。$/, ''))
+    reportedPath = issue?.savedPath
   }
+  const written = deliveryReceiptSummary(record, reportedPath)
+  if (written) parts.push(written)
   const directApplied = record.tools.filter(tool => tool.call.name !== 'build.import'
     && committedFact(tool.call.name, tool.result)?.status === 'applied').length
   const importApplied = record.tools.filter(tool => tool.call.name === 'build.import'
