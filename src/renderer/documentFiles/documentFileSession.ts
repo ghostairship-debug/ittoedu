@@ -639,13 +639,24 @@ export class DocumentFileSession {
   private showMerge(local: SourceCandidate, observation: DocumentFileObservation, previous?: DocumentSourceMerge) {
     if (!observation.model || !isSourceDocumentModel(observation.model)) throw new Error('磁盘文件格式已改变')
     const disk: OpenDocumentResult = { ref: this.ref, source: observation.model.source, version: { contentVersion: observation.version!, attachments: [] }, diagnostics: [] }
-    const plan = planDocumentSourceMerge(this.diskSource!, local.localSource, disk.source)
-    // Choices already accepted into the current draft survive an unrelated
-    // edit. A changed answer at the same location needs a fresh choice.
-    if (previous) for (const hunk of plan.conflicts) {
-      if (previous.conflicts.some(old => old.id === hunk.id && old.resolution === hunk.local && old.remote === hunk.remote))
-        hunk.resolution = hunk.local
+    // Compare an accepted answer as one range, even when the author only
+    // kept part of a longer replacement. A new edit there needs a fresh choice.
+    const choices = previous && previous.base === this.diskSource ? previous.conflicts.filter(hunk => hunk.resolution !== null) : []
+    const plan = planDocumentSourceMerge(this.diskSource!, local.localSource, disk.source, choices)
+    for (const old of choices) {
+      const hunk = plan.conflicts.find(item => item.id === old.id)
+      if (hunk) {
+        if (hunk.local === old.resolution && hunk.remote === old.remote) hunk.resolution = hunk.local
+      } else if (old.resolution === old.base) {
+        // Restoring the original leaves no local diff. The disk edits in
+        // this range were explicitly declined, even on subsequent card undos.
+        const inside = plan.edits.filter(edit => old.from <= edit.from && edit.to <= old.to)
+        if (!inside.length || !inside.every(edit => edit.remoteOnly)) continue
+        plan.edits = plan.edits.filter(edit => !inside.includes(edit))
+        plan.conflicts.push({ ...old, local: old.base })
+      }
     }
+    if (choices.length) plan.conflicts.sort((a, b) => a.from - b.from)
     this.conflictPlan = plan
     this.conflictCandidate = local
     this.update({ conflict: disk, conflictHunks: plan.conflicts.filter(hunk => hunk.resolution === null), source: mergedDocumentSource(plan), dirty: true })

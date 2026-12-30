@@ -97,7 +97,7 @@ it('respects a keep-local decision made while the foreground check drains the cu
   expect(await fs.readFile(filename, 'utf8')).toBe('单价 1\n数量 2')
 })
 
-it('keeps a card undo on another line through partial and final conflict choices', async () => {
+it.each(['before any choice', 'after manually restoring the original'])('keeps a card undo on another line %s', async timing => {
   const { filename, host, view } = await fixture('北门\n观察\n白鹭\n行程\n铅笔')
   const local = '东门\n观察\n野鸭\n行程\n铅笔'
   view.edit(local)
@@ -118,10 +118,19 @@ it('keeps a card undo on another line through partial and final conflict choices
   await vi.waitFor(() => expect(view.getSnapshot().conflictHunks).toHaveLength(2))
   view.setActive(false)
   const [gate, bird] = view.getSnapshot().conflictHunks
+  const manual = timing === 'after manually restoring the original'
+  if (manual) {
+    view.setConflictDraft(gate!.id, '北')
+    await view.resolveConflictHunk(gate!.id, 'local', '北')
+    expect(view.committedDocument?.model).toMatchObject({ source: '北门\n观察\n野鸭\n行程\n彩笔' })
+  }
   expect((await card.revert('submission', 'undo')).status).toBe('applied')
-  expect(view.committedDocument?.model).toMatchObject({ source: local })
-  await view.resolveConflictHunk(gate!.id, 'remote')
-  expect(view.committedDocument?.model).toMatchObject({ source: '西门\n观察\n野鸭\n行程\n铅笔' })
+  if (!manual) {
+    expect(view.committedDocument?.model).toMatchObject({ source: local })
+    await view.resolveConflictHunk(gate!.id, 'remote')
+  }
+  const expected = (manual ? '北门' : '西门') + '\n观察\n野鸭\n行程\n铅笔'
+  expect(view.committedDocument?.model).toMatchObject({ source: expected })
   await view.resolveConflictHunk(bird!.id, 'local')
-  expect(await fs.readFile(filename, 'utf8')).toBe('西门\n观察\n野鸭\n行程\n铅笔')
+  expect(await fs.readFile(filename, 'utf8')).toBe(expected)
 })
