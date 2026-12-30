@@ -12,7 +12,8 @@ type Patch = HtmlSpan & { text: string }
 /** Element IDs changed by one page edit. A null target means the element was removed. */
 export type DOMPageChanges = Map<string, string | null>
 type Element = HtmlElementIndexEntry
-type Page = { id: string; title: string; copyId?: string; copyIssue?: string; deleteIssue?: string }
+export type DOMPageInactive = { hidden: boolean; display: boolean; marker?: string }
+type Page = { id: string; title: string; copyId?: string; copyIssue?: string; deleteIssue?: string; inactive?: DOMPageInactive }
 type Kind = 'sections' | 'slide' | 'reveal' | 'tab'
 type Program = { ast: Syntax; selector: string; active?: string; inactive?: 'hidden' | 'aria-hidden' | 'display'
   fixed: boolean; setter: boolean }
@@ -242,6 +243,17 @@ export function domPagePlan(source: string, labels?: readonly string[], program?
     if (values.length < 2 || active.length !== 1) return []
     return [{ key, index:active[0], values }]
   })
+
+  // The same slot flags used when moving or copying a page distinguish a
+  // temporary inactive page from hidden content inside it.
+  if (kind !== 'reveal' && !navigation) {
+    const shown = flags.find(flag => flag.key === 'hidden')
+    pages.forEach((page, i) => {
+      const hidden = !!shown && i !== shown.index, display = byDisplay && i !== visible[0]
+      const missing = i !== position ? marker : undefined
+      if (hidden || display || missing) page.inactive = { hidden, display, marker: missing }
+    })
+  }
 
   function edit(change: ProgramRouteEdit, elementsChanged?: DOMPageChanges) {
     if (orderIssue) return

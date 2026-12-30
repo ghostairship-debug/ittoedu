@@ -1,5 +1,5 @@
 import { inspectCollectionPages, applyCollectionPageEdit } from '../../shared/html/htmlCollectionPages'
-import { inspectDOMPages, applyDOMPageEdit, type DOMPageChanges } from '../../shared/html/htmlDOMPages'
+import { inspectDOMPages, applyDOMPageEdit, type DOMPageChanges, type DOMPageInactive } from '../../shared/html/htmlDOMPages'
 import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { nativeFrameSource } from '../../shared/html/nativeFrameSource'
 import type { Syntax } from '../../shared/html/programRouteSyntax'
@@ -14,6 +14,7 @@ type Page = {
   title: string
   /** Transient location in the native document. Never persisted to the deck. */
   sourceRange?: {from:number;to:number}
+  inactive?: DOMPageInactive
   fields?: ProgramRoutes['pages'][number]['fields']
   copyId?: string
   copyIssue?: string

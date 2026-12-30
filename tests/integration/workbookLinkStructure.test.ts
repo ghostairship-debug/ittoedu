@@ -6,7 +6,7 @@ import { projectEmbeddedOffice as embeddedOffice } from '../../src/main/workbenc
 import { projectEmbeddedWorkbook as run } from '../../src/main/workbench/office/embeddedWorkbookProjection'
 import { ProjectEditSession } from '../../src/core/v2/projectEdit'
 import { buildToc } from '../../src/core/v2/guolingProject'
-import { recordReadings } from '../../src/core/v2/guolingLinkageTargets'
+import { recordReadings, textTarget } from '../../src/core/v2/guolingLinkageTargets'
 import { sharedPageImport } from '../../src/core/v2/sharedPageImport'
 import { sharedPageSource } from '../../src/core/v2/sharedPageSource'
 import { executeGlxOffice } from '../../src/main/workbench/glx/GlxOffice'
@@ -227,6 +227,50 @@ it.each(['slide', 'program'])('keeps direct fields on a copied %s in one HTML fi
   expect(final.files[page]).toContain('<output id="count-copy-2">实报 31 人</output>')
   expect(final.files[page]).toContain('<output id="count-copy">22</output>')
 }, 30000)
+
+it.each([
+  ['hidden', '', ''],
+  ['style="display:none"', '<script>let pos=0;function show(n){pos=n;document.querySelectorAll("section").forEach((p,i)=>{' +
+    'p.style.display=i===pos?"grid":"none"})}function advance(){show(pos+1)}</script>', ''],
+  ['', '', '<style>.slide:not(.active){display:none}</style>'],
+])('updates a linked slide and its inactive copy (%s) before and after reopening', async (inactive, script, style) => {
+  const { initial } = await originals()
+  const page = 'index.html'
+  const html = style + '<main><section class="slide active"><h2>甲</h2><output id="count">25</output></section>' +
+    '<section class="slide" ' + inactive + '><h2>乙</h2></section></main>' + script
+  const pages = sharedPageImport({ id: 'start', path: page, title: '报名', width: 800, height: 600 }, html)!
+  expect(pages[0].view?.kind).toBe(script ? 'program' : 'slide')
+  const scope = await glxOfficeSession({ [path]: initial.bytes, [page]: html,
+    '.guoling/deck.json': JSON.stringify({ pages, toc: buildToc(pages) }) }, { links: [
+      { id: 'b', from: { path, sheet, field: 'C3' }, to: { path: page, field: 'count' } },
+    ] })
+  const { operations } = duplicatePages(scope.snapshot(), ['start'])
+  await applyProjectEditToSession(scope.owner, { operationId: 'copy', expectedRevision: scope.session.revision, operations }, { actor: 'human' })
+  await scope.edit(path, [{ sheet, cell: 'C3', value: 27 }])
+  const cold = new ProjectEditSession(await scope.save())
+  expect(cold.snapshot().files[page]).toContain('<output id="count-copy">27</output>')
+  await executeGlxOffice(cold, 'office.edit', { path, content: { format: 'xlsx', edits: [
+    { sheet, cell: 'C3', value: 31 },
+  ] } }, { expectedRevision: cold.revision })
+  const final = cold.snapshot().files[page] as string
+  expect(final).toContain('<output id="count">31</output>')
+  expect(final).toMatch(/<section class="slide"[^>]*><h2>甲<\/h2><output id="count-copy">31<\/output>/)
+  if (inactive) expect(final).toMatch(/<section [^>]*(?:hidden|display:\s*none)[^>]*><h2>甲<\/h2>/)
+  const concealed = final.replace('<output id="count-copy"', '<output hidden id="count-copy"')
+  expect(() => textTarget(page, 'count-copy', concealed)).toThrow('无法唯一定位')
+  expect(() => textTarget(page, 'count-copy', '<style>#count-copy{display:none}</style>' + final)).toThrow('无法唯一定位')
+}, 30000)
+
+it.each([
+  '.slide:nth-child(2){display:none}',
+  '.slide:not(.active){display:none}.slide:nth-of-type(2){opacity:0}',
+  '.slide:not(.active){display:none}.slide.active:nth-child(2){visibility:hidden}',
+  '.slide:not(.active){display:none;opacity:0}',
+])('rejects a slide still hidden by its position after activation (%s)', style => {
+  const html = '<style>' + style + '</style><main><section class="slide active">甲</section>' +
+    '<section class="slide">乙<output id="count">25</output></section><section class="slide">丙</section></main>'
+  expect(() => textTarget('index.html', 'count', html)).toThrow('无法唯一定位')
+})
 
 it('keeps the linked record on a copied program page without disturbing another list with the same key', async () => {
   const { initial } = await originals()

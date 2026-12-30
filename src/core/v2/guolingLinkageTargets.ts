@@ -1,5 +1,5 @@
 import { parseExpressionAt, type AnyNode } from 'acorn'
-import { selectAll } from 'css-select'
+import { is, selectAll } from 'css-select'
 import { parse } from 'parse5'
 import { adapter, type Htmlparser2TreeAdapterMap as DOM } from 'parse5-htmlparser2-tree-adapter'
 import { LinkageConflictError } from '../office/linkage/model'
@@ -12,6 +12,7 @@ import { property, scripts, string, syntax } from '../../shared/html/programRout
 import { documentWrites, textReplacement } from '../../shared/html/v2/documentWrites'
 import { htmlOwner, localReference } from '../../shared/html/v2/glxLocalReference'
 import { pathKey } from './projectPaths'
+import { sharedPageSource } from './sharedPageSource'
 
 type TextSpan = { start: number; end: number; current: string | number; encode(value: string | number): string }
 type ReadingSpan = TextSpan & { key: string }
@@ -89,9 +90,11 @@ function page(path: string, source: string, files: ProjectData['files']) {
   return { select, resolve }
 }
 
-const hides = (css: string) =>
-  /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|opacity\s*:\s*[+-]?(?:0+(?:\.0+)?|\.0+)%?)\s*(?:!\s*important\s*)?(?:;|$)/i
-    .test(css.replace(/\/\*[\s\S]*?\*\//g, ''))
+function hides(css: string, ignoreDisplay = false) {
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, '')
+  return !ignoreDisplay && /(?:^|;)\s*display\s*:\s*none\s*(?:!\s*important\s*)?(?:;|$)/i.test(clean) ||
+    /(?:^|;)\s*(?:visibility\s*:\s*(?:hidden|collapse)|opacity\s*:\s*[+-]?(?:0+(?:\.0+)?|\.0+)%?)\s*(?:!\s*important\s*)?(?:;|$)/i.test(clean)
+}
 
 export function screenMedia(query = '') {
   const items = query.trim().replace(/^@media\s*/i, '').split(',').map(item => item.trim())
@@ -111,7 +114,8 @@ export function textTarget(path: string, field: string, source: string, badge?: 
   if (!svg && !/\.html?$/i.test(path)) throw new Error('不支持的联动目标 ' + path)
   const { select, resolve } = page(path, source, files), ids = select('[id]')
   const hits = ids.filter(n => n.attribs.id === field), groups = ids.filter(n => n.attribs.id === badge)
-  const hidden = new Set(select('[hidden]')), visited = new Set<string>()
+  const concealed = new Set<Element>(), undisplayed = new Set<Element>(), visited = new Set<string>()
+  const hidingRules = new Set<string>()
   function load(url: string, parent?: string) {
     const file = resolve(url, parent)
     if (!file || visited.has(file) || typeof files[file] !== 'string') return
@@ -122,7 +126,12 @@ export function textTarget(path: string, field: string, source: string, badge?: 
     for (const { reference, conditions } of cssImportReferences(css)) if (screenMedia(conditions) !== 'never') load(reference, parent)
     for (const { selector, declarations, context } of styleRules(css)) {
       if (!hides(declarations) || context.some(rule => screenMedia(rule) === 'never')) continue
-      try { for (const node of select(selector)) hidden.add(node) }
+      try {
+        const matches = select(selector)
+        const targets = hides(declarations, true) ? concealed : undisplayed
+        for (const node of matches) targets.add(node)
+        hidingRules.add(selector)
+      }
       catch { /* Unsupported selectors do not establish a match. */ }
     }
   }
@@ -136,9 +145,28 @@ export function textTarget(path: string, field: string, source: string, badge?: 
     let root: Element | undefined
     for (let el: DOM['node'] | null = node; el && adapter.isElementNode(el); el = el.parent) {
       const a = el.attribs
-      if (el === exclude || hidden.has(el) || hides(a.style ?? '') ||
+      if (el === exclude || concealed.has(el) ||
           ['display', 'visibility', 'opacity'].some(key => a[key] && hides(key + ':' + a[key])) ||
           el.namespace === svgNamespace && /^(defs|symbol|clipPath|mask|pattern|marker|foreignObject|metadata|title|desc)$/.test(el.name)) return
+      if (undisplayed.has(el) || a.hidden !== undefined || hides(a.style ?? '')) {
+        // Only the page root's own navigation flags are temporary. Continue
+        // checking the field, its ancestors and any other visibility rules.
+        const offset = el.sourceCodeLocation?.startOffset
+        const inactive = !svg && !badge && offset !== undefined
+          ? sharedPageSource(source)?.pages.find(p => p.id === '@' + offset)?.inactive : undefined
+        if (!inactive || a.hidden !== undefined && !inactive.hidden || hides(a.style ?? '', inactive.display)) return
+        if (hidingRules.size) {
+          const active = { ...a }
+          if (inactive.hidden) delete active.hidden
+          if (inactive.marker) active.class = (a.class ?? '') + ' ' + inactive.marker
+          // Positional selectors need the original sibling identity. Activation
+          // can also introduce a match that wasn't present on the inactive page.
+          el.attribs = active
+          try {
+            for (const rule of hidingRules) if (is<DOM['node'], Element>(el, rule)) return
+          } finally { el.attribs = a }
+        }
+      }
       if (el.name === 'svg' && el.namespace === svgNamespace) root ??= el
     }
     return node.namespace === svgNamespace ? root : node
