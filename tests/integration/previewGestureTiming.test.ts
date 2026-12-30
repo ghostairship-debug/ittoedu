@@ -11,6 +11,18 @@ function gate() {
   return { open, wait }
 }
 
+it('sends the native Enter character exactly once on press and none on release', async () => {
+  const events: unknown[] = []
+  await runPreviewGesture({ action: 'holdKey', code: 'Enter', durationMs: 1 }, new AbortController().signal, {
+    check() {},
+    async send(method, event) { events.push([method, event.type, event.key, event.text]) },
+  })
+  expect(events).toEqual([
+    ['Input.dispatchKeyEvent', 'keyDown', 'Enter', '\r'],
+    ['Input.dispatchKeyEvent', 'keyUp', 'Enter', undefined],
+  ])
+})
+
 it.each([false, true])('finishes the gesture without waiting for an unusable late frame (late=%s)', async late => {
   const capture = gate(), released = gate()
   let count = 0, complete = false

@@ -37,8 +37,12 @@ export async function runPreviewGesture(gesture: ViewGesture, signal: AbortSigna
   const touch = gesture.action === 'drag' && (gesture.pointer === 'touch' || !!extraPoint)
   let paired = false
   let point: Point | undefined = path[0]
+  // Chromium needs the carriage return on keyDown for Enter's native
+  // default action, including the page's own preventDefault handling.
+  const press = (event: ReturnType<typeof keyEvent>) => port.send('Input.dispatchKeyEvent',
+    { ...event, type: 'keyDown', ...(event.code === 'Enter' && { text: '\r' }) })
   async function dispatch(phase: 'start' | 'move' | 'end' | 'cancel') {
-    if (key) return port.send('Input.dispatchKeyEvent', { ...key, type: phase === 'start' ? 'keyDown' : 'keyUp' })
+    if (key) return phase === 'start' ? press(key) : port.send('Input.dispatchKeyEvent', { ...key, type: 'keyUp' })
     if (touch) return port.send('Input.dispatchTouchEvent', {
       type: { start: 'touchStart', move: 'touchMove', end: 'touchEnd', cancel: 'touchCancel' }[phase],
       touchPoints: phase === 'start' || phase === 'move'
@@ -80,7 +84,7 @@ export async function runPreviewGesture(gesture: ViewGesture, signal: AbortSigna
       }
       if (!paired && ms >= pairAt) {
         paired = true
-        if (extraKey) await wait(port.send('Input.dispatchKeyEvent', { ...extraKey, type: 'keyDown' }))
+        if (extraKey) await wait(press(extraKey))
         else await wait(dispatch('start'))
         continue
       }
