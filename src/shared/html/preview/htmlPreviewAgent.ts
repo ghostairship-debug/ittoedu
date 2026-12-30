@@ -945,7 +945,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   }
   // A region brush operates on a still photograph, even while the page runs.
   // Keep ordinary inspection live and drop only a photograph's obsolete hit.
-  let regionPhoto: string | undefined
+  let regionPhoto: { id: string; checked: Element[] } | undefined
   const observer = new MutationObserver(records => {
     regionPhoto = undefined
     // Root classes and head styles (including a stylesheet's media switch)
@@ -1656,11 +1656,17 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (message.type === 'html-preview.inspect-points' && visible) {
       if (typeof message.requestId !== 'string' || !Array.isArray(message.points) || message.points.length > HTML_PREVIEW_TARGET_MAX) return
       if (message.regionPhoto) {
-        if (!message.points.length) regionPhoto = message.regionPhoto
+        // Assigning input.checked can switch a CSS carousel without a DOM mutation or an event.
+        if (!message.points.length) regionPhoto = { id: message.regionPhoto, checked: [...doc.querySelectorAll('input:checked')] }
+        else if (regionPhoto?.id === message.regionPhoto) {
+          const current = doc.querySelectorAll('input:checked')
+          if (regionPhoto.checked.length !== current.length || regionPhoto.checked.some((input, i) => input !== current[i]))
+            regionPhoto = undefined
+        }
         // CSS and Web Animations can move another layer under the brush without a DOM write.
         if (regionPhoto && doc.getAnimations?.().some(animation => animation.playState === 'running')) regionPhoto = undefined
       }
-      const probes = !message.points.length || message.regionPhoto && message.regionPhoto !== regionPhoto
+      const probes = !message.points.length || message.regionPhoto && message.regionPhoto !== regionPhoto?.id
         ? [] : inspect(message.points, message.includeAncestors === true, message.includeLayers === true)
       send({ event: 'element-probes', requestId: message.requestId, probes })
       return

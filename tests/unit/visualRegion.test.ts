@@ -18,7 +18,7 @@ describe('visual citations', () => {
     Object.defineProperties(frame, { clientWidth: { value: 400 }, clientHeight: { value: 260 },
       offsetWidth: { value: 400 }, offsetHeight: { value: 260 } })
     frame.parentElement!.getBoundingClientRect = frame.getBoundingClientRect = () => new DOMRect(0, 0, 400, 260)
-    const source = '<button>第一张</button><button hidden>第二张</button>'
+    const source = '<input hidden type="checkbox"><button>第一张</button><button hidden>第二张</button>'
     doc.head.innerHTML = '<style>html[data-slide="1"] button:first-of-type{display:block}html[data-slide="1"] button:nth-of-type(2){display:none}</style>'
     doc.body.innerHTML = source
     const [first, second] = doc.querySelectorAll('button')
@@ -64,6 +64,23 @@ describe('visual citations', () => {
       await prepareRegionTargets(anchors)
       expect((await read())[0]).toEqual(next)
       doc.head.querySelector('style')!.media = 'print'
+      expect(await read()).toMatchObject([{ kind: 'html', id: 'viewport' }])
+
+      // A carousel can move by changing a property alone, without an attribute mutation or input event.
+      const slide = doc.querySelector('input')!
+      first.hidden = false
+      const hidden = 'input:checked ~ button:first-of-type, input:not(:checked) ~ button:last-of-type'
+      doc.head.innerHTML = '<style>' + hidden + '{display:none}</style>'
+      doc.elementFromPoint = () => [first, second].find(button => !button.matches(hidden)) ?? null
+      await Promise.resolve()
+      await prepareRegionTargets(anchors)
+      expect((await read())[0]).toEqual(hit)
+      slide.checked = true
+      expect(doc.elementFromPoint(25, 25)).toBe(second)
+      expect(await read()).toMatchObject([{ kind: 'html', id: 'viewport' }])
+      await prepareRegionTargets(anchors)
+      expect((await read())[0]).toEqual(next)
+      slide.checked = false
       expect(await read()).toMatchObject([{ kind: 'html', id: 'viewport' }])
     } finally {
       clear(); broker.dispose(); dispose(); childPost.mockRestore(); parentPost.mockRestore(); root.remove()
