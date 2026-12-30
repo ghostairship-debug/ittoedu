@@ -7,6 +7,41 @@ import { ObservationImageStore } from '../../src/main/workbench/observation/Obse
 import { ViewObservationService } from '../../src/main/workbench/observation/ViewObservationService'
 import type { ObservationResult } from '../../src/shared/workbench/toolPorts'
 
+it('does not start a published preview when cancellation arrived during the document read', async () => {
+  const { snapshot, projectId } = glxObservationFixture('取消读取中的试用')
+  const cancel = new AbortController()
+  const observeInteractive = vi.fn(async (): Promise<never> => { throw new Error('started a preview after cancellation') })
+  const service = new ViewObservationService({
+    snapshot: async () => { cancel.abort(); return snapshot },
+    images: new ObservationImageStore(), observeInteractive, captureIsolated: vi.fn(),
+  })
+  await expect(service.observe({ runId: 'run', requestId: 'read', projectId, locationId: 'start',
+    documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, signal: cancel.signal }))
+    .rejects.toThrow('观察已取消')
+  expect(observeInteractive).not.toHaveBeenCalled()
+})
+
+it('retires both images when a frozen clip is cancelled during the last write', async () => {
+  const { snapshot } = glxObservationFixture('冻结候选局部截图')
+  const images = new ObservationImageStore(), put = images.put.bind(images)
+  const cancel = new AbortController(), resources: string[] = []
+  const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#123456' } }).png().toBuffer()
+  vi.spyOn(images, 'put').mockImplementation(async (...args) => {
+    const image = await put(...args)
+    resources.push(image.resourceId)
+    if (image.width === 4) cancel.abort()
+    return image
+  })
+  const service = new ViewObservationService({ images, snapshot: vi.fn(),
+    captureIsolated: async ({ identity }) => ({ identity, width: 8, height: 8, png, structure: [], diagnostics: [] }) })
+  try {
+    await expect(service.observeFrozen({ runId: 'run', requestId: 'crop', snapshot, locationId: 'start',
+      clip: { x: 1, y: 1, width: 4, height: 4 }, signal: cancel.signal })).rejects.toThrow('观察已取消')
+    expect(resources).toHaveLength(2)
+    for (const id of resources) await expect(images.read('run', id)).rejects.toThrow('不存在')
+  } finally { await service.stopRun('run') }
+})
+
 it('discards only undelivered interactive captures on invalid clips, stale revisions and cancellation', async () => {
   const { snapshot, projectId } = glxObservationFixture('交互观察回收')
   const input = { runId: 'run', requestId: 'full', documentId: snapshot.documentId, epoch: snapshot.epoch,
@@ -16,12 +51,14 @@ it('discards only undelivered interactive captures on invalid clips, stale revis
   const put = vi.spyOn(images, 'put')
   const cancel = new AbortController()
   let afterCrop: 'stale' | 'cancel' = 'stale'
+  let heads = 0
   const service = new ViewObservationService({
     images, snapshot: async () => snapshot,
     captureIsolated: async () => { throw new Error('Unexpected isolated capture') },
     observeInteractive: async ({ identity, runId }) => ({ identity, source: 'isolated-published', structure: [], diagnostics: [],
       coverage: { width: 8, height: 8 }, image: await images.put(runId, png, 8, 8) }),
     currentIdentity: async () => {
+      heads++
       const cropped = put.mock.calls.at(-1)?.[2] === 4
       const revision = cropped && afterCrop === 'stale' ? snapshot.revision + 1 : snapshot.revision
       if (cropped && afterCrop === 'cancel') cancel.abort()
@@ -30,6 +67,7 @@ it('discards only undelivered interactive captures on invalid clips, stale revis
   })
   try {
     const first = await service.observe(input)
+    expect(heads).toBe(1) // A full frame needs only the final version check.
     const clip = { x: 1, y: 1, width: 4, height: 4 }
     await expect(service.observe({ ...input, requestId: 'invalid', clip: { ...clip, x: 10 } })).rejects.toThrow('当前viewport')
     await expect(service.observe({ ...input, requestId: 'stale', clip })).rejects.toThrow('观察目标已改变')

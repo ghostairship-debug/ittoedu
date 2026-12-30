@@ -8,8 +8,71 @@ import * as inline from '../../src/renderer/glx/useGlxInline'
 import type { LessonDocumentEditorHandle } from '../../src/renderer/lessonWorkspace/controller/useDocumentTabsController'
 import type { DocumentHostAPI } from '../../src/shared/workbench/desktop'
 import type { DocumentHostEvent, DocumentSnapshot } from '../../src/shared/workbench/document'
+import { glxObservationFixture } from '../helpers/glxObservationFixture'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+async function historyWorkspace(drafts: DocumentSnapshot[]) {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.stubGlobal('desktopAPI', { glx: async () => 'about:blank' })
+  let snapshot = drafts[0]
+  let emit: (event: DocumentHostEvent) => void
+  const api: Partial<DocumentHostAPI> = {
+    read: async () => snapshot, subscribe(listener) { emit = listener; return () => {} },
+    async dispatch({ operationId, documentId }) {
+      const beforeRevision = snapshot.revision
+      snapshot = drafts[beforeRevision + 1]
+      emit({ type: 'changed', snapshot, operationId })
+      return { status: 'applied', operationId, documentId, beforeRevision, revision: snapshot.revision, persistence: 'recoverable' }
+    },
+  }
+  const ref = createRef<LessonDocumentEditorHandle>()
+  const { container } = render(<GlxWorkspace ref={ref} active documentId={snapshot.documentId}
+    api={api as DocumentHostAPI} onDirtyChange={() => {}} />)
+  const undo = await screen.findByTitle('撤销')
+  return { container, ref, undo }
+}
+
+it('keeps the assistant page references aligned with the rail when undo removes selected pages', async () => {
+  const { container, ref, undo } = await historyWorkspace([['a', 'b', 'c', 'd'], ['a', 'b', 'd'], ['a', 'b']].map((ids, revision) => ({
+    ...glxObservationFixture('讲义', ids).snapshot, revision, undoDepth: 2 - revision,
+  })))
+  const rail = (id: string) => container.querySelector<HTMLButtonElement>(`.glx-rail-page[data-page-id="${id}"]`)!
+  fireEvent.click(rail('b'))
+  fireEvent.click(rail('d'), { shiftKey: true })
+  expect(ref.current?.glxSelectedPages?.()).toEqual(['b', 'c', 'd'])
+  await act(async () => { fireEvent.click(undo) })
+  expect(rail('c')).toBeNull()
+  expect(ref.current?.glxSelectedPages?.()).toEqual(['b', 'd'])
+  await act(async () => { fireEvent.click(undo) })
+  expect(rail('a')).toHaveAttribute('aria-current', 'page')
+  expect(rail('b')).toHaveAttribute('aria-pressed', 'false')
+  expect(ref.current?.glxSelectedPages?.()).toEqual([])
+})
+
+it('stops referencing and copying a layer when undo removes it from the current scene', async () => {
+  const { container, ref, undo } = await historyWorkspace([true, false].map((visible, revision) => ({
+    ...glxObservationFixture('分步', ['start'], project => {
+      project.files['card.html'] = '<h1>第二步</h1>'
+      project.canvas.blocks.push({ id: 'card', path: 'card.html', pageId: 'start', shared: true,
+        frame: { x: 0, y: 0, w: 100, h: 50, z: 1 } })
+      project.canvas.states.push({ id: 'step', pageId: 'start', name: '开场', initial: true, visibleBlockIds: visible ? ['card'] : [] })
+    }).snapshot, revision, undoDepth: 1 - revision,
+  })))
+  const layer = () => container.querySelector<HTMLButtonElement>('[data-layer-id="card"] button')!
+  const copy = () => {
+    const setData = vi.fn()
+    fireEvent.copy(container.querySelector('.glx-surface-viewport')!, { clipboardData: { setData } })
+    return setData
+  }
+  fireEvent.click(layer())
+  expect(ref.current?.glxSelection?.()?.blockIds).toEqual(['card'])
+  expect(copy()).toHaveBeenCalled()
+  await act(async () => { fireEvent.click(undo) })
+  expect(layer()).toBeDisabled()
+  expect(ref.current?.glxSelection?.()?.blockIds).toEqual([])
+  expect(copy()).not.toHaveBeenCalled()
+})
 
 it.each([
   { order: 'event first', fallback: false, newer: false },

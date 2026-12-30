@@ -9,6 +9,7 @@ import { textChangePreview, type ChangeReviewAvailability, type ChangeReviewEntr
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import type { DocumentHostService } from '../DocumentHostService'
 import { createTextDriver } from '../../../core/drivers/TextDriver'
+import { AgentFileOutcomeUnknown } from '../../../core/tools/AgentFileTools'
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { prepareGlxRollback, rollbackDetails } from '../execution/GlxChangeTracker'
@@ -231,6 +232,8 @@ export class ExecutionChangeReviewService {
         }
         if (!this.matchesAfter(current, capture.after) || this.isOpen(capture.path)) {
           entry.availability = 'conflict'; entry.reason = '当前文件已改变或已由编辑器打开'
+        } else if (capture.name === 'office.save' && capture.before.kind === 'binary') {
+          entry.reason = '将从 Office 历史撤销本任务最后一组连续修改，保留此前的手改。'
         }
       } catch { entry.availability = 'conflict'; entry.reason = '当前文件已不存在或不可读取' }
       if (before && !entry.preview) entry.previewUnavailable = true
@@ -285,6 +288,25 @@ export class ExecutionChangeReviewService {
     const filename = capture.path
     this.assertAuthority(filename, authority)
     if (!capture.after) return { entryId, status: 'unavailable', message: '缺少提交后版本证据' }
+    // Saving an open draft publishes earlier human edits too. Only the Office
+    // history knows the boundary before this run's edits. Copies are new files.
+    if (capture.name === 'office.save' && capture.before.kind === 'binary') {
+      const artifacts = this.host.artifacts
+      try {
+        const binding = await artifacts.bind(filename)
+        const history = await artifacts.history(binding)
+        if (binding.fileVersion !== capture.after.version || history.headGroup !== capture.runId || history.entries.at(-1)?.actor !== 'ai')
+          return { entryId, status: 'conflict', message: '本任务的修改已不在 Office 历史顶部，未覆盖当前文件' }
+        await artifacts.moveHistory(binding, 'undo', undefined, () => {
+          if (this.isOpen(filename)) throw new Error('文件已在编辑器中打开，请使用文档历史回退')
+          authority.assertActive?.()
+        })
+        return { entryId, status: 'reverted', message: '已撤销本任务最后一组 Office 修改并保存', saved: true }
+      } catch (error) {
+        return { entryId, status: error instanceof AgentFileOutcomeUnknown ? 'unknown' : 'conflict',
+          message: error instanceof Error ? error.message : '无法确认 Office 历史，请打开原件核对' }
+      }
+    }
     return this.host.fileCoordinator.withFileOperation(async () => {
       await this.host.assertFileAvailable(filename)
       if (this.isOpen(filename)) return { entryId, status: 'conflict', message: '文件已在编辑器中打开，请使用文档历史回退' }

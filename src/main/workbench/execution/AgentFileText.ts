@@ -228,6 +228,10 @@ export class AgentFileText {
       data.nextCursor = nextCursor
     }
     context.assertActive?.()
+    // An ordinary HTML author view may be the complete disk text. Decoded frames
+    // and views with omitted playback records are not whole raw reads.
+    if (!current.snapshot && !offset && !truncated && text === current.source)
+      this.rememberDiskSource(context.runId, filename, current.version, current.source)
     return { data }
   }
 
@@ -413,7 +417,8 @@ export class AgentFileText {
         ...(snapshot.binding.kind === 'file' && snapshot.binding.version && { beforeDiskVersion: snapshot.binding.version }),
         beforeVersion: current.version, ...(result.status === 'applied' || result.status === 'unchanged'
           ? { afterVersion: sourceDocumentVersion(snapshot, result.revision) } : {}),
-        ...(receipt.advisories?.length ? { advisories: receipt.advisories } : {}), saved: false, dirty: true } }
+        ...(receipt.advisories?.length ? { advisories: receipt.advisories } : {}), saved: false,
+        dirty: committed?.dirty ?? (result.status === 'unchanged' ? snapshot.dirty : true) } }
     }
     const html = /\.html?$/i.test(filename)
     if (current.source === next) return { savedHtml: html ? next : undefined,

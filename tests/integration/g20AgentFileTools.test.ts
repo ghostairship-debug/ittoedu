@@ -516,6 +516,25 @@ it('M27 file read, versioned replace and unique patch preserve UTF-8 BOM, emoji 
     .resolves.toMatchObject({ data: { operation: { status: 'failed' } } })
 })
 
+it('rebases a complete author-view disk read without overwriting a later hand edit', async () => {
+  const h = await fixture(), filename = path.join(h.workspace, 'lesson', 'signup.html')
+  const address = process.platform === 'win32' ? path.join(h.workspace, 'LESSON', 'Signup.HTML') : filename
+  const source = '<h1>周五</h1><p>原署名</p>'
+  await writeFile(filename, source)
+  const result = await h.files.execute({ ...h.context, preferHtmlAuthorSource: true }, 'file.read', { path: address }, 'read-author')
+  expect(result.data).toMatchObject({ view: 'author', text: source, truncated: false })
+  const { version } = result.data as { version: string }
+  const context = { ...h.context, sourceBasis: () => ({ diskVersion: version }) }
+  const hand = source.replace('原署名', '手改署名')
+  await writeFile(filename, hand)
+  const patch = (oldText: string, newText: string) =>
+    h.files.execute(context, 'file.patch', { path: filename, oldText, newText }, 'update-' + oldText)
+  await expect(patch('原署名', '新署名')).rejects.toThrow()
+  expect(await readFile(filename, 'utf8')).toBe(hand)
+  expect((await patch('周五', '周六')).data).toMatchObject({ status: 'written', saved: true })
+  expect(await readFile(filename, 'utf8')).toBe('<h1>周六</h1><p>手改署名</p>')
+})
+
 it('plans file.patch edits on one disk version and leaves no partial output after a late mismatch or overlap', async () => {
   const h = await fixture(), filename = path.join(h.workspace, 'edits.js')
   const source = '\ufeffa😀\r\nb\r\nkeep\r\nkeep'
@@ -729,6 +748,26 @@ it('reads current material by path and keeps paging the version already delivere
   const external = path.join(h.outside, 'external.md')
   await host.open(external)
   expect(await material({ path: external })).toMatchObject({ kind: 'error', code: 'file-not-authorized' })
+})
+
+it('reports the actual draft state when an opened source operation leaves the saved text unchanged', async () => {
+  const h = await fixture(), filename = path.join(h.workspace, 'lesson', 'existing.md')
+  const snapshot = await h.host.open(filename)
+  await h.host.tools.beginRun({ runId: h.context.runId, actor: 'agent', documents: [{ documentId: snapshot.documentId,
+    writable: [{ kind: 'document' }] }] })
+  try {
+    const result = await h.files.execute(h.context, 'file.write', { mode: 'replace', path: filename, content: '正文' }, 'same-text')
+    expect(await h.host.internalAPI.read(snapshot.documentId)).toMatchObject({ dirty: false, undoDepth: 0 })
+    expect(result.data).toMatchObject({ status: 'unchanged', dirty: false })
+    const replace = (content: string, id: string) =>
+      h.files.execute(h.context, 'file.write', { mode: 'replace', path: filename, content }, id)
+    expect((await replace('新稿', 'change')).data).toMatchObject({ status: 'applied', dirty: true })
+    expect((await replace('新稿', 'repeat')).data).toMatchObject({ status: 'unchanged', dirty: true })
+    const reverted = await replace('正文', 'restore')
+    const current = await h.host.internalAPI.read(snapshot.documentId)
+    expect(reverted.data).toMatchObject({ status: 'applied', dirty: current.dirty })
+    expect(await readFile(filename, 'utf8')).toBe('正文')
+  } finally { await h.host.tools.stop(h.context.runId) }
 })
 
 it('M27 an opened dirty file stays under DocumentSession and selected targets do not widen', async () => {

@@ -43,14 +43,18 @@ export async function reviewStudioPages({ record, signal, store, sources, bindin
     const slots = bindings.get(id)
     if (!slots || (!site && !state.definition.nodes.some(n => n.id === id && n.kind === 'worker' && n.singlePass))) continue
     const save = record.tools.find(t => t.callId === state.nodes[node.id]?.callId)
-    const receipt = save?.result
-    if (!save || receipt?.kind !== 'read') {
+    const sealed = save?.result
+    if (!save || sealed?.kind !== 'read') {
       const detail = product.file + ' 的保存回执不可用，尚未检查。'
       details.push(detail)
       remaining.push(detail)
       continue
     }
-    const data = receipt.data as { path: string; version: string; status: string }
+    // The original receipt is shared with a completed checkpoint. Register,
+    // inspect and settle the page on the same new receipt in the live run.
+    const data = { ...sealed.data as { path: string; version: string; status: string } }
+    const receipt = { ...sealed, data }
+    save.result = receipt
     const result = workflowOutputValue(state, id, sources) as { data?: { pageSteps?: unknown[]; snapshot?: { pageSteps?: unknown[] } } }
     const steps = (result?.data?.snapshot ?? result?.data)?.pageSteps
     let verdict: ReturnType<typeof pageVerdict> = { status: 'partial', interaction: steps ? 'not_dispatched' : 'not_requested',

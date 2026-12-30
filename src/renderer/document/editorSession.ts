@@ -602,6 +602,7 @@ export function createLayoutEditor(element: HTMLElement, initial: LayoutEditorOp
       if (startingComposition && !observingDomChange && isFlowCompositionPreparation(view.state, transaction)) return
       transaction = preserveFlowTextTransaction(view.state, transaction)
       const applied = view.state.applyTransaction(transaction)
+      if (!applied.transactions.length) return // A protected preview rejected this edit.
       const changed = applied.transactions.some(item => item.docChanged)
       const textBlocks = changed ? editorTextChangeBlockIds(applied.transactions) : []
       const state = changed && textBlocks === undefined ? identifyEditorState(applied.state) : applied.state
@@ -612,13 +613,15 @@ export function createLayoutEditor(element: HTMLElement, initial: LayoutEditorOp
       for (const item of applied.transactions) bilateralDecorations = bilateralDecorations.map(item.mapping, item.doc)
       mapBookmarks(applied.transactions); applyState(state)
       if (changed) bilateralLayout?.invalidate()
-      if (transaction.docChanged && (!composing || transaction.getMeta('preparedResources'))) {
-         const prepared=transaction.getMeta('preparedResources')
-         if(initial.presentation==='flow'&&textBlocks!==undefined&&!prepared&&view.hasFocus()){
-           // Paint stays synchronous; coalesce only ordinary typing's mechanical author commits.
-           if(publishTimer===null)publishTimer=setTimeout(()=>{publishTimer=null;if(!view.isDestroyed&&!composing)publish()},50)
-         }else publish(prepared)
-       }
+      const prepared = transaction.getMeta('preparedResources')
+      // Claim resources with the applied edit, but publish composed text only at compositionend.
+      if (changed && prepared) prepared.claim()
+      if (changed && !composing) {
+        if(initial.presentation==='flow'&&textBlocks!==undefined&&!prepared&&view.hasFocus()){
+          // Paint stays synchronous; coalesce only ordinary typing's mechanical author commits.
+          if(publishTimer===null)publishTimer=setTimeout(()=>{publishTimer=null;if(!view.isDestroyed&&!composing)publish()},50)
+        }else publish()
+      }
       else if (transaction.selectionSet && !transaction.docChanged) boundary()
       // Decoration refreshes and preview-owned caret relocation must not become
       // manual AI context. Inspect appended transactions too: applyTransaction
@@ -631,6 +634,7 @@ export function createLayoutEditor(element: HTMLElement, initial: LayoutEditorOp
       }
     },
   })
+  publishedDocument = view.state.doc
   const observer = (view as unknown as { domObserver: {
     forceFlush(): void; flush(): void; stop(): void; start(): void
     handleDOMChange(from: number, to: number, typeOver: boolean, added: globalThis.Node[]): void
@@ -720,28 +724,32 @@ export function createLayoutEditor(element: HTMLElement, initial: LayoutEditorOp
   }
   async function pastePrepared(payload: { slice: unknown; resources: MarkdownDocument['resources']; context?: unknown }, identity: 'copy' | 'move', insertAt?: number) {
     const targetState = view.state, targetOptions = options; const revision = targetOptions.revision
-    let port: DocumentClipboardResourcePort<unknown> | undefined
-    let prepared: Awaited<ReturnType<typeof prepareDocumentClipboard>> | undefined
-    let claimed = false
     try {
-      port = targetOptions.clipboardResourcePort!(payload.context)
+      const port = targetOptions.clipboardResourcePort!(payload.context)
       const slice = Slice.fromJSON(schema, payload.slice)
       const source = { content: fromEditorDocument(schema.nodes.doc.create(null, slice.content)), resources: payload.resources, identity }
-      prepared = await prepareDocumentClipboard(source, targetOptions.document.resources, port)
-      if (view.isDestroyed || !view.state.doc.eq(targetState.doc) || !view.state.selection.eq(targetState.selection) || options.revision !== revision) {
-        await port.discard(prepared.prepared)
-        targetOptions.diagnostic('粘贴目标已改变，素材未应用；请在需要的位置重新粘贴。')
-        return
-      }
-      const assets = new Map(options.document.resources.assets.map(asset => [asset.assetId, asset])); prepared.document.resources.assets.forEach(asset => assets.set(asset.assetId, asset))
-      const components = new Map(options.document.resources.components.map(component => [documentComponentKey(component), component])); prepared.document.resources.components.forEach(component => components.set(documentComponentKey(component), component))
-      options = { ...options, document: { ...options.document, resources: { assets: [...assets.values()], components: [...components.values()] } } }
-      const fragment = toEditorDocument(prepared.document.content).content
-      const transaction = (insertAt === undefined ? flowSelectionTransaction(view.state).replaceSelection(new Slice(fragment, slice.openStart, slice.openEnd)) : view.state.tr.replaceRange(insertAt, insertAt, new Slice(fragment, slice.openStart, slice.openEnd)))
-        .setMeta('preparedResources', { value: prepared.prepared, discard: () => port!.discard(prepared!.prepared), claim: () => { claimed = true } })
-      pendingCut = null
-      view.dispatch(transaction)
-    } catch (error) { if (prepared && !claimed) await port?.discard(prepared.prepared); targetOptions.diagnostic(error instanceof Error ? error.message : String(error)) }
+      const { document, prepared } = await prepareDocumentClipboard(source, targetOptions.document.resources, port)
+      const discard = () => port.discard(prepared)
+      let claimed = false
+      try {
+        if (view.isDestroyed || !view.state.doc.eq(targetState.doc) || !view.state.selection.eq(targetState.selection) || options.revision !== revision) {
+          targetOptions.diagnostic('粘贴目标已改变，素材未应用；请在需要的位置重新粘贴。')
+          return
+        }
+        const fragment = new Slice(toEditorDocument(document.content).content, slice.openStart, slice.openEnd)
+        const transaction = insertAt === undefined ? flowSelectionTransaction(view.state).replaceSelection(fragment) : view.state.tr.replaceRange(insertAt, insertAt, fragment)
+        view.dispatch(transaction.setMeta('preparedResources', { claim() {
+          const assets = new Map(options.document.resources.assets.map(asset => [asset.assetId, asset]))
+          document.resources.assets.forEach(asset => assets.set(asset.assetId, asset))
+          const components = new Map(options.document.resources.components.map(component => [documentComponentKey(component), component]))
+          document.resources.components.forEach(component => components.set(documentComponentKey(component), component))
+          options = { ...options, document: { ...options.document, resources: { assets: [...assets.values()], components: [...components.values()] } } }
+          draftSession.prepare({ value: prepared, discard })
+          claimed = true
+          pendingCut = null
+        } }))
+      } finally { if (!claimed) await discard() }
+    } catch (error) { targetOptions.diagnostic(error instanceof Error ? error.message : String(error)) }
   }
   function objectView(node: import('prosemirror-model').Node, editableSlots: boolean, owner: EditorView, getPos: () => number | undefined) {
     let block = { ...node.attrs.data, id: node.attrs.id } as DocumentBlock
@@ -890,11 +898,10 @@ export function createLayoutEditor(element: HTMLElement, initial: LayoutEditorOp
     if (cut) { boundary(); if(!clearCells(view.state,view.dispatch))view.dispatch(flowSelectionTransaction(view.state).deleteSelection()) }
     return true
   }
-  function publish(prepared?: { value: unknown; discard(): Promise<void>; claim?(): void }) {
+  function publish() {
     clearPublishTimer()
-    if (prepared) { prepared.claim?.(); draftSession.prepare(prepared) }
     try {
-      if (!prepared && view.state.doc === publishedDocument) return
+      if (view.state.doc === publishedDocument) return
       const content = fromEditorDocument(view.state.doc)
       if (JSON.stringify(content) === JSON.stringify(draftSession.document.content)) {
         publishedDocument = view.state.doc; pendingTextBlocks = new Set(); return
@@ -911,7 +918,7 @@ export function createLayoutEditor(element: HTMLElement, initial: LayoutEditorOp
       const owner = options
       const result = draftSession.publish(document, { operationId: crypto.randomUUID(), historyGroup: group, source: 'layout',
         ...(pendingTextBlocks ? { changedBlockIds: [...pendingTextBlocks] } : {}),
-        rangeProjection: projectDocumentRanges(content), ...(prepared ? { preparedResources: prepared.value } : {}) }, owner.change)
+        rangeProjection: projectDocumentRanges(content) }, owner.change)
       publishedDocument = view.state.doc; pendingTextBlocks = new Set()
       if (result instanceof Promise) void result.catch(error => owner.diagnostic(error instanceof Error ? error.message : String(error)))
     } catch (error) { options.diagnostic(error instanceof Error ? error.message : String(error)) }
@@ -1045,6 +1052,7 @@ export function createLayoutEditor(element: HTMLElement, initial: LayoutEditorOp
         transaction.setMeta('canonicalUpdate', true)
         bilateralDecorations = bilateralDecorations.map(transaction.mapping, transaction.doc)
         mapBookmarks([transaction]); applyState(view.state.apply(transaction))
+        publishedDocument = view.state.doc
         if (closed) restoreTextSelection(kept)
         reselect(kept)
       }

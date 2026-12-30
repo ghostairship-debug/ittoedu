@@ -10,6 +10,7 @@ import { TextSelection } from 'prosemirror-state'
 import { Slice } from 'prosemirror-model'
 import { splitBlock, joinBackward } from 'prosemirror-commands'
 import { createLayoutEditor } from '@/renderer/document/editorSession'
+import { layoutPreviewKey, layoutPreviewPlugin } from '@/renderer/document/editPreviewWidgets'
 import { fromEditorDocument, toEditorDocument, editorPositionToPoint, renewEditorIdentities } from '@/renderer/document/documentAdapter'
 import type { DocumentContent } from '@/shared/document/content'
 import { emptyDocumentResources } from '@/shared/document/resources'
@@ -260,7 +261,50 @@ describe('sharedDocumentEditor', () => {
     await Promise.resolve()
     expect(editor.change).not.toHaveBeenCalled()
   })
-  it.each([false, true])('prepares cross-owner resource paste and discards when editor changed: %s', async stale => {
+  it('delegates undo after an external refresh without committing a projection as a new edit', () => {
+    const editor = mount(), { view, change, undo, redo, diagnostic } = editor
+    try {
+      editor.update({ document: { content: { blocks: content.blocks.slice(0, -1) }, resources: emptyDocumentResources() },
+        revision: '2', change, undo, redo, diagnostic })
+      expect(view.state.doc.textContent).not.toContain('表头')
+      view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }))
+      expect(undo).toHaveBeenCalledOnce()
+      expect(change).not.toHaveBeenCalled()
+    } finally { editor.cleanup() }
+  })
+  it('releases a paste blocked by the active preview and delivers the next attachment on its own', async () => {
+    const element = document.createElement('div'); document.body.append(element)
+    const change = vi.fn(), blocked = vi.fn(), discard = vi.fn(async () => {})
+    const editor = createLayoutEditor(element, { document: { content, resources: emptyDocumentResources() }, revision: '1',
+      change, diagnostic: vi.fn(), undo() {}, redo() {}, projectionPlugins: [layoutPreviewPlugin(blocked)],
+      clipboardResourcePort: context => ({ discard, prepareResources: async () => ({
+        resources: { assets: [{ assetId: 'pasted-image', source: { kind: 'project' } }], components: [] },
+        assetIds: { image: 'pasted-image' }, components: [], prepared: context,
+      }) }),
+    })
+    const { view } = editor
+    const source = toEditorDocument({ blocks: [{ id: 'media', type: 'media', mediaKind: 'image', assetId: 'image', layout: 'content-width' }] })
+    const paste = async (context: string) => {
+      const data = JSON.stringify({ editorId: 'other', context, slice: new Slice(source.content, 0, 0).toJSON(),
+        resources: { assets: [{ assetId: 'image', source: { kind: 'project' } }], components: [] } })
+      view.someProp('handlePaste', handle => handle(view, { clipboardData: { getData: () => data } } as unknown as ClipboardEvent, Slice.empty))
+      await editor.drain()
+    }
+    try {
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, 3))
+        .setMeta(layoutPreviewKey, { editId: 'edit', from: 1, to: 3, value: '进行中', cancel() {} }))
+      await paste('blocked')
+      expect(blocked).toHaveBeenCalledOnce()
+      expect(change).not.toHaveBeenCalled()
+      view.dispatch(view.state.tr.setMeta(layoutPreviewKey, null))
+      await paste('applied')
+      expect(change).toHaveBeenCalledOnce()
+      expect(change.mock.calls[0][1]).toMatchObject({ preparedResources: 'applied', preparedResourceBatches: ['applied'] })
+      expect(discard).toHaveBeenCalledExactlyOnceWith('blocked')
+    } finally { editor.destroy(); element.remove() }
+  })
+  it.each(['current', 'stale', 'composing'])('prepares cross-owner resource paste for a %s target', async target => {
+    const stale = target === 'stale'
     const element = document.createElement('div'); document.body.append(element)
     const change = vi.fn(); const diagnostic = vi.fn(); const discard = vi.fn(async () => {})
     let finish!: () => void
@@ -272,7 +316,13 @@ describe('sharedDocumentEditor', () => {
     editor.view.someProp('handlePaste', fn => fn(editor.view, { clipboardData: { getData: () => payload } } as unknown as ClipboardEvent, Slice.empty))
     expect(change).not.toHaveBeenCalled()
     if (stale) editor.view.dispatch(editor.view.state.tr.insertText('新', 1))
+    if (target === 'composing') editor.view.dom.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
     finish()
+    if (target === 'composing') {
+      await vi.waitFor(() => expect(editor.view.dom.querySelector('.document-media')).toBeTruthy())
+      expect(change).not.toHaveBeenCalled()
+      editor.view.dom.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+    }
     await vi.waitFor(() => stale ? expect(discard).toHaveBeenCalledWith(handle) : expect(change).toHaveBeenCalledOnce())
     if (!stale) {
       expect(change.mock.calls[0][1].preparedResources).toBe(handle)

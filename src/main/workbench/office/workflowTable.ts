@@ -159,5 +159,7 @@ export function prepareWorkflowTable(source: string | RecordSheet, request = '')
     return { format: 'xlsx', operation: 'create', sheets: tables.map(table =>
       createSheet(table, Object.hasOwn(specs, table.name) ? specs[table.name] : undefined)) }
   }
-  return { schema, create, rows: Array.isArray(data) ? tables[0].records : undefined }
+  // A named single table is just as unambiguous as a bare array. Never
+  // choose one of several sheets on behalf of a page or site author.
+  return { schema, create, rows: tables.length === 1 ? tables[0].records : undefined }
 }

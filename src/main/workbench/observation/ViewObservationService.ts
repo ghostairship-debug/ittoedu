@@ -56,6 +56,15 @@ export class ViewObservationService implements ObservationServicePort {
     await this.options.images.clearRun(runId)
   }
 
+  private assertActive(runId: string, signal?: AbortSignal) {
+    if (signal?.aborted || this.stopped.has(runId)) throw new Error('观察已取消')
+  }
+
+  private async discardUndelivered(runId: string, original?: string, cropped?: string) {
+    if (original) await this.options.images.discard(runId, original)
+    if (cropped && cropped !== original) await this.options.images.discard(runId, cropped)
+  }
+
   /** Ordinary frozen pixels use a one-use preview. Only a host-bound interactive
    * checker selects its own persistent runtime; neither reads the live document. */
   observeFrozen(input: FrozenViewObservationInput & { detail?: never }): Promise<ObservationResult>
@@ -77,17 +86,15 @@ export class ViewObservationService implements ObservationServicePort {
     let captures = this.frozenCaptures.get(input.runId)
     if (!captures) { captures = new Set(); this.frozenCaptures.set(input.runId, captures) }
     captures.add(entry)
-    let image: ObservationResult['image'] | undefined, delivered = false
-    const active = () => {
-      if (controller.signal.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
-    }
+    let original: string | undefined, cropped: string | undefined, delivered = false
+    const active = () => this.assertActive(input.runId, controller.signal)
     try {
       active()
       if (frozenCandidate) {
         if (!this.options.observeInteractive) throw new Error('当前宿主没有冻结候选的可操作观察载体')
         const observation = await this.options.observeInteractive({ runId: input.runId, identity, snapshot,
           projectId: target.projectId, frozenCandidate, viewport: input.viewport, detail: input.detail, signal: controller.signal })
-        image = observation.image
+        original = observation.image?.resourceId
         active()
         if (observation.source !== 'isolated-published'
           || !sameFrozenCandidateObservation(observation.frozenCandidate, frozenCandidate)
@@ -96,7 +103,7 @@ export class ViewObservationService implements ObservationServicePort {
           || input.stateId !== undefined && (observation.identity.stateId ?? null) !== input.stateId)
           throw new Error('冻结操作会话的画面与原候选或范围身份不符')
         const result = await this.crop(input.runId, observation, input.clip, controller.signal)
-        image = result.image
+        cropped = result.image?.resourceId
         active()
         delivered = true
         return result
@@ -104,7 +111,8 @@ export class ViewObservationService implements ObservationServicePort {
       const capture = await this.options.captureIsolated({ identity, snapshot, viewport: input.viewport, signal: controller.signal })
       active()
       if (!sameObservationIdentity(capture.identity, identity)) throw new Error('冻结捕获画面的身份与候选不一致')
-      image = await this.options.images.put(input.runId, capture.png, capture.width, capture.height)
+      const image = await this.options.images.put(input.runId, capture.png, capture.width, capture.height)
+      original = image.resourceId
       active()
       const result: ObservationResult = { source: 'isolated-published', identity,
         coverage: { width: capture.width, height: capture.height,
@@ -114,14 +122,14 @@ export class ViewObservationService implements ObservationServicePort {
         ...(capture.runtimeDiagnostics ? { runtimeDiagnostics: capture.runtimeDiagnostics } : {}),
         ...(capture.navigation ? { navigation: capture.navigation } : {}),
         ...(capture.renderedContent ? { renderedContent: capture.renderedContent } : {}), image }
-      const cropped = await this.crop(input.runId, result, input.clip, controller.signal, capture.png)
-      image = cropped.image
+      const output = await this.crop(input.runId, result, input.clip, controller.signal, capture.png)
+      cropped = output.image?.resourceId
       active()
       delivered = true
-      return cropped
+      return output
     } finally {
       input.signal?.removeEventListener('abort', cancel)
-      try { if (image && !delivered) await this.options.images.discard(input.runId, image.resourceId) }
+      try { if (!delivered) await this.discardUndelivered(input.runId, original, cropped) }
       finally {
         captures.delete(entry)
         if (!captures.size && this.frozenCaptures.get(input.runId) === captures) this.frozenCaptures.delete(input.runId)
@@ -144,15 +152,14 @@ export class ViewObservationService implements ObservationServicePort {
       revision: input.revision, locationId: input.locationId,
       ...(input.stateId === undefined ? {} : { stateId: input.stateId }),
       ...(input.viewGeneration === undefined ? {} : { viewGeneration: input.viewGeneration }) }
-    if (input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
+    const active = () => this.assertActive(input.runId, input.signal)
+    active()
     const snapshot = await this.options.snapshot(input.documentId)
+    active()
     assertFresh(snapshot, identity, input.projectId)
     if (identity.stateId === undefined) identity.stateId = glxObservationTarget(snapshot, { pageId: identity.locationId })!.stateId
     let original: string | undefined, cropped: string | undefined
     let delivered = false
-    const active = () => {
-      if (input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
-    }
     try {
       let observation: PageObservationResult, png: Uint8Array | undefined
       if (this.options.observeInteractive) {
@@ -169,6 +176,7 @@ export class ViewObservationService implements ObservationServicePort {
         // A missing generation cannot prove the mounted host belongs to this view.
         if (!input.viewport && identity.viewGeneration && this.options.captureLive) {
           const candidate = await this.options.captureLive({ identity, signal: input.signal })
+          active()
           if (candidate && sameObservationIdentity(candidate.identity, identity)) { capture = candidate; source = 'live' }
         }
         if (!capture) capture = await this.options.captureIsolated({ identity, snapshot: structuredClone(snapshot), viewport: input.viewport, signal: input.signal })
@@ -187,19 +195,19 @@ export class ViewObservationService implements ObservationServicePort {
           ...(capture.navigation ? { navigation: capture.navigation } : {}),
           ...(capture.renderedContent ? { renderedContent: capture.renderedContent } : {}), image }
       }
-      await this.assertCurrent(identity, input.projectId)
-      const result = await this.crop(input.runId, observation, input.clip, input.signal, png)
-      cropped = result.image?.resourceId
-      active()
+      if (input.clip) {
+        await this.assertCurrent(identity, input.projectId)
+        active()
+        observation = await this.crop(input.runId, observation, input.clip, input.signal, png)
+        cropped = observation.image?.resourceId
+        active()
+      }
       await this.assertCurrent(identity, input.projectId)
       active()
       delivered = true
-      return result
+      return observation
     } finally {
-      if (!delivered) {
-        if (original) await this.options.images.discard(input.runId, original)
-        if (cropped && cropped !== original) await this.options.images.discard(input.runId, cropped)
-      }
+      if (!delivered) await this.discardUndelivered(input.runId, original, cropped)
     }
   }
 
@@ -217,13 +225,14 @@ export class ViewObservationService implements ObservationServicePort {
       height: Math.min(requested.y + requested.height, viewport.height) - topEdge }
     const originalImage = observation.image
     const originalBytes = capturedBytes ?? (await this.options.images.read(runId, originalImage.resourceId)).bytes
+    this.assertActive(runId, signal)
     const scale = { x: originalImage.width / viewport.width, y: originalImage.height / viewport.height }
     const left = Math.floor(clip.x * scale.x), top = Math.floor(clip.y * scale.y)
     const width = Math.min(originalImage.width, Math.ceil((clip.x + clip.width) * scale.x)) - left
     const height = Math.min(originalImage.height, Math.ceil((clip.y + clip.height) * scale.y)) - top
     const capturedClip = { x: left / scale.x, y: top / scale.y, width: width / scale.x, height: height / scale.y }
     const bytes = await getImageDecoder()(originalBytes).extract({ left, top, width, height }).png().toBuffer()
-    if (signal?.aborted || this.stopped.has(runId)) throw new Error('观察已取消')
+    this.assertActive(runId, signal)
     // Handles continue to address the original page. Cropping never remaps or
     // synthesizes an action point; only controls intersecting the clip are shown.
     const elements = observation.elements?.filter(({ rect }) => rect.x < capturedClip.x + capturedClip.width && rect.y < capturedClip.y + capturedClip.height

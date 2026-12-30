@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { act, cleanup, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { DocumentSession } from '../../src/core/documents/DocumentSession'
 import { TextDriver } from '../../src/core/drivers/TextDriver'
+import type { DocumentPersistence } from '../../src/shared/workbench/document'
 import { HtmlDocumentEditor } from '../../src/renderer/documentFiles/html/HtmlDocumentEditor'
 
 afterEach(async () => {
@@ -62,6 +63,60 @@ it.each(['script', 'entry'])('reloads once for a reconciled open script and its 
   await waitFor(() => expect(frame).toHaveAttribute('src', 'courseware-preview://load-2.app/index.html'))
   if (first === 'script') await act(async () => updateEntry())
   expect(loads).toEqual([original, merged])
+})
+
+it.each(['discard', 'save-as', 'save', 'undo'] as const)('retires a loaded script draft from the combined save without changing the page reference (%s)', async action => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const driver = new TextDriver(), load = (source: string) => driver.load(new TextEncoder().encode(source))
+  const path = '/site/main.js', original = 'const n=1', draft = 'const n=2'
+  const file = (path: string) => ({ kind: 'file' as const, path, version: 'disk', bindingVersion: 1 })
+  const persistence: DocumentPersistence = { async append() {}, async save({ binding }) {
+    if (binding.kind !== 'file') throw new Error('Expected file')
+    return { ...binding, version: 'draft' }
+  } }
+  const script = await DocumentSession.create({ documentId: 'script', epoch: 'script-epoch', model: load(original),
+    saved: true, binding: file(path) }, driver, persistence)
+  await script.execute({ documentId: script.documentId, epoch: 'script-epoch', baseRevision: 0, actor: 'human',
+    operationId: 'edit', mutation: { type: 'command', command: { type: 'markdown.replace', source: draft } } })
+  const source = '<script src="main.js"></script>'
+  const entry = await DocumentSession.create({ documentId: 'page', epoch: 'epoch', model: load(source),
+    saved: true, binding: file('/site/index.html') }, driver, persistence)
+  const pending = vi.fn(), loads: string[] = []
+  let closed = false
+  const workspaceFiles = async ({ type }: { type: string }) => {
+    if (type !== 'html-preview.open') return { released: true }
+    const current = closed ? null : script.read()
+    const opened = current?.binding.kind === 'file' && current.binding.path === path ? current : null
+    loads.push(opened?.model.source ?? original)
+    const loadId = 'load-' + loads.length
+    return { leaseId: loadId, loadId, documentId: 'page', epoch: 'epoch', revision: 0, bindingVersion: 1,
+      url: 'courseware-preview://' + loadId + '.app/index.html',
+      localScripts: [{ name: 'main.js', path, version: opened?.model.source === draft ? 'draft' : 'disk' }],
+      openScripts: opened ? [{ name: 'main.js', documentId: opened.documentId, epoch: opened.epoch, revision: opened.revision,
+        source: opened.model.source, dirty: opened.dirty, undoDepth: opened.undoDepth, redoDepth: opened.redoDepth }] : [] }
+  }
+  const subscribe = (listener: Parameters<DocumentSession['subscribe']>[0]) => closed ? () => {} : script.subscribe(listener)
+  vi.stubGlobal('desktopAPI', { workspaceFiles, documents: { subscribe, readAuthoringDrafts: async () => null } })
+  const view = render(<HtmlDocumentEditor committed={entry.read()} tabId="tab" source={source}
+    onDraft={() => {}} onUndo={() => {}} onRedo={() => {}} onPendingScriptsChange={pending} />)
+  const frame = await view.findByTitle('HTML 预览')
+  expect(pending).toHaveBeenLastCalledWith(['main.js'])
+  await act(async () => {
+    if (action === 'discard') closed = await script.close({ discardDirty: true })
+    else if (action === 'undo') await script.execute({ documentId: script.documentId, epoch: 'script-epoch', baseRevision: 1,
+      actor: 'human', operationId: 'undo', mutation: { type: 'undo' } })
+    else await script.save(action === 'save-as' ? file('/site/copy.js') : undefined)
+  })
+  expect(pending).toHaveBeenLastCalledWith([])
+  expect(loads).toEqual([draft])
+  if (action === 'save') {
+    expect(view.queryByText(/预览仍在运行/)).toBeNull()
+  } else {
+    fireEvent.click(view.getByRole('button', { name: '重载并采用当前稿' }))
+    await waitFor(() => expect(frame).toHaveAttribute('src', 'courseware-preview://load-2.app/index.html'))
+    expect(loads).toEqual([draft, original])
+  }
+  expect(entry.read().model.source).toBe(source)
 })
 
 it('refreshes a hidden page when its data changes, ignoring a different file with the same name', async () => {

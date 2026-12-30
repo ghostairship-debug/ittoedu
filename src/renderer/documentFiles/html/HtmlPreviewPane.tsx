@@ -22,7 +22,7 @@ import { htmlPreviewBindingVersion } from '../../../shared/workbench/htmlPreview
 import { HtmlLightEditOverlay } from './HtmlLightEditOverlay'
 import { HtmlChangesDialog } from './HtmlChangesDialog'
 import { hasHtmlChanges } from './htmlOriginalChanges'
-import { commitHtmlSource } from './commitHtmlSource'
+import { commitHtmlSource, type EditedModule, type OpenScript } from './commitHtmlSource'
 import { htmlViewportPoints, probeLabel, registerHtmlInspection, resolveHtmlProbe } from './htmlRegionTargets'
 import { HtmlElementInspector, prepareHtmlSourceCard } from './HtmlElementInspector'
 import { openTextCard, type CardTargetView } from '../../workbench/elementCards/ElementTextCards'
@@ -33,7 +33,6 @@ import './htmlPreview.css'
 import { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 import { commitProgramEdit, programModules } from './htmlProgramSources'
 import { editInlineViteText } from './HtmlJsxTextEditor'
-import type { EditedModule } from './commitHtmlSource'
 import { programTextReader, type ProgramTextChoice, type ProgramTextHit } from '../../../shared/html/programTextBindings'
 import { LocalAuthorTransformGesture, type FreeResizeHandle } from '../../../shared/html/authorTransform'
 import { frameToSpaceMatrix, transformPoint } from '../../../shared/affineGeometry'
@@ -132,12 +131,13 @@ export interface HtmlPreviewPaneProps {
   onTargetChange?(target: HtmlEditingTarget | null): void
   onOpenDocument?(path: string): Promise<void>
   onModuleEdit?(module: EditedModule): void
+  onScriptUpdate?(before: OpenScript, after: OpenScript): void
   onRevealSource?(address: HtmlSourceAddress): void
 }
 
 /** Keeps one sandbox frame mounted across canonical text revisions. */
 export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analysis: providedAnalysis, viewPosition, insertedFigure, textDrafts, onInlineDraftChange, onInlineHistoryChange, programInput, onUndo, onRedo, onSave, active = true, toolbarLeading,
-  pendingSourceDraft = false, preserveTextDrafts, onReloadRequest, reloadIssue, entryUpdate, target, onTargetChange, onOpenDocument, onModuleEdit, onRevealSource, sourceOpen }: HtmlPreviewPaneProps) {
+  pendingSourceDraft = false, preserveTextDrafts, onReloadRequest, reloadIssue, entryUpdate, target, onTargetChange, onOpenDocument, onModuleEdit, onScriptUpdate, onRevealSource, sourceOpen }: HtmlPreviewPaneProps) {
   const retainedDrafts = useSyncExternalStore(textDrafts.subscribe, textDrafts.read)
   const moreMenu = useRef<HTMLDetailsElement>(null)
   useDismissableDetails(moreMenu)
@@ -187,7 +187,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   const [stale, setStale] = useState(false)
   // A saved script does not invalidate the live entry. Keep its state even while
   // this tab is hidden, and distinguish save completion from edits/access changes.
-  const [scriptChanges, setScriptChanges] = useState<Array<{ loadId: string; name: string }>>([])
+  const [scriptChanges, setScriptChanges] = useState<Array<{ loadId: string; name: string; status: string }>>([])
   const [editedModule, setEditedModule] = useState<{ path: string; name: string }>()
   const dependencyOwners = useRef(new Map<string, string>())
   useEffect(() => {
@@ -200,14 +200,38 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       if (opened.dirty) drafts.add(opened.documentId)
     }
     const saving = new Set<string>()
+    const openedScripts = new Map(lease.openScripts?.map(script => [script.documentId, script]))
+    const scriptNotice = (name: string, status: string | null) => setScriptChanges(current => {
+      const others = current.filter(item => item.loadId !== loadId || item.name !== name)
+      return status ? [...others, { loadId, name, status }] : others
+    })
     return (documents ?? window.desktopAPI?.documents)?.subscribe(event => {
-      if (event.type === 'closed') {
-        if (drafts.delete(event.documentId)) setStale(true)
-        saving.delete(event.documentId)
-        for (const [name, id] of owners) if (id === event.documentId) owners.delete(name)
+      const head = event.type === 'closed' ? event : event.type === 'changed' ? event.snapshot : event.head
+      const loaded = openedScripts.get(head.documentId)
+      if (loaded?.epoch === head.epoch) {
+        const file = localScripts?.find(item => item.name === loaded.name)
+        // Keep the source actually running in this frame, but retire save and
+        // history actions once its session leaves the page's referenced path.
+        if (!('binding' in head) || head.binding.kind !== 'file' || !file || !sameWorkspacePath(file.path, head.binding.path)) {
+          openedScripts.delete(head.documentId)
+          owners.delete(loaded.name)
+          onScriptUpdate?.(loaded, { ...loaded, dirty: false, undoDepth: 0, redoDepth: 0 })
+          if (loaded.dirty) scriptNotice(loaded.name, event.type === 'closed' ? '的草稿已关闭' : '已另存，网页仍引用原文件')
+        } else if (loaded.dirty && !head.dirty && !head.saving && !head.saveError && head.revision >= loaded.revision) {
+          // Undo can return to the saved file without a save event.
+          const newer = head.revision > loaded.revision
+          const clean = { ...loaded, dirty: false, ...(newer && { undoDepth: 0, redoDepth: 0 }) }
+          openedScripts.set(head.documentId, clean)
+          onScriptUpdate?.(loaded, clean)
+          if (newer && !saving.has(head.documentId) && head.binding.version !== file.version) scriptNotice(loaded.name, '当前稿已变化')
+        }
+      }
+      if (!('binding' in head)) {
+        if (drafts.delete(head.documentId)) setStale(true)
+        saving.delete(head.documentId)
+        for (const [name, id] of owners) if (id === head.documentId) owners.delete(name)
         return
       }
-      const head = event.type === 'changed' ? event.snapshot : event.head
       const { binding } = head
       const data = localData?.find(item => binding.kind === 'file' && sameWorkspacePath(item.path, binding.path))
       if (data) {
@@ -233,19 +257,17 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       owners.set(script.name, head.documentId)
       // Disk reconciliation has no dispatch operationId. Its accepted revision
       // can include unsaved edits absent from the HTML owner's disk snapshot.
-      if (event.type !== 'state' && (head.undoHead?.actor === 'agent' && head.undoHead.operationId === event.operationId
+      if (event.type !== 'state' && event.type !== 'closed' && (head.undoHead?.actor === 'agent' && head.undoHead.operationId === event.operationId
         || head.undoHead?.actor === 'external' && !event.operationId)) {
-        const loaded = lease.openScripts?.find(item => item.documentId === head.documentId && item.epoch === head.epoch)
-        if (!loaded || loaded.revision < head.revision) setStale(true)
+        if (loaded?.epoch !== head.epoch || loaded.revision < head.revision) setStale(true)
         return
       }
       if (!saving.delete(head.documentId) || head.saveError) return
-      setScriptChanges(current => {
-        const others = current.filter(item => item.loadId !== loadId || item.name !== script.name)
-        return binding.version === script.version ? others : [...others, { loadId, name: script.name }]
-      })
+      scriptNotice(script.name, binding.version !== script.version ? '已保存' : null)
     })
-  }, [documents, lease.loadId, lease.localScripts, lease.localData, lease.openScripts, lease.development?.running])
+    // Script status changes belong to this load. Re-subscribing on every
+    // save would restore closed owners and lose other in-flight saves.
+  }, [documents, lease.loadId, lease.localScripts, lease.localData, lease.development?.running, onScriptUpdate])
   const [frameReady, setFrameReady] = useState(false)
   const [modePending, setModePending] = useState(false)
   const [modeIssue, setModeIssue] = useState<string | null>(null)
@@ -1342,7 +1364,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       源码已从其他编辑入口变化。<button type="button" onClick={refreshPreservingView}>刷新预览</button>
     </div>}
     {scriptChanges.length > 0 && <div role="status" className="html-preview-pane__notice">
-      {scriptChanges.map(item => item.name).join('、')} 已保存，预览仍在运行旧版脚本。
+      {scriptChanges.map(item => item.name + ' ' + item.status).join('、')}，预览仍在运行旧版脚本。
       重新加载会重置页面内的计数、输入等运行状态，也可稍后从“更多”重载。
       <button type="button" onClick={refreshPreservingView}>重载并采用当前稿</button>
     </div>}

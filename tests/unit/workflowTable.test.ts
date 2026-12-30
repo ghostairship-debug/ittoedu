@@ -18,6 +18,14 @@ function reopen(bytes: Uint8Array) {
   return result.sheets
 }
 
+it('offers a single named dataset to page authors without guessing between sheets', () => {
+  const 目录 = [{ 编号: '001', 数量: 0 }, { 编号: '002', 数量: 2 }]
+  const single = prepareWorkflowTable(JSON.stringify({ 目录 }))
+  expect(single.rows).toEqual(目录)
+  expect(single.create({}).sheets[0].name).toBe('目录')
+  expect(prepareWorkflowTable(JSON.stringify({ 目录, 另一表: 目录 })).rows).toBeUndefined()
+})
+
 it('exposes only column layout, writes an editable workbook and preserves relative and fixed references on recalculation', async () => {
   const table = prepareWorkflowTable(JSON.stringify({
     目录: [{ 系数: 1.5 }],

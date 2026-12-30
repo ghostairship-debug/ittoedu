@@ -228,13 +228,20 @@ const menuSite = {
       list: { 价格: '元' }, detail: { 价格: '元' }, search: ['菜名'] } },
 }
 
-it('links only the four selected dishes and keeps private records out of all published source', async () => {
-  const { workspaceRoot, saved, reports } = await run('publish', menuSite)
+it.each(['flat', 'named'] as const)('links only the four selected dishes and keeps private records out of all published source (%s)', async shape => {
+  const { ended, workspaceRoot, saved, reports } = await run('publish', shape === 'flat' ? menuSite
+    : { ...menuSite, source: JSON.stringify({ 菜单: menu }) })
   const dishes = menu.filter(row => row.素食)
   const files = dishes.map(row => row.编号 + '.html')
   expect(saved.slice(0, -1).sort()).toEqual([...files].sort())
   expect(saved.at(-1)).toBe('index.html')
   expect(reports).toEqual([expect.stringContaining('已保存 index.html 和 4 个独立内页')])
+  const saves = ended.tools.filter(tool => tool.call.name === 'file.save')
+  for (const destination of [files[0], 'index.html']) {
+    const save = saves.find(tool => (tool.call.input as { destination: string }).destination === destination)
+    expect(save?.result).toMatchObject({ kind: 'read', data: { status: 'written', pageInspection: { status: expect.any(String) },
+      pageReview: { status: expect.any(String) } } })
+  }
   const index = await readFile(join(workspaceRoot, 'index.html'), 'utf8')
   const details = await Promise.all(files.map(file => readFile(join(workspaceRoot, file), 'utf8')))
   for (const html of [index, ...details]) expect(html).not.toMatch(/烤鱼|烤鸭|羊肉|fish\.html|duck\.html|lamb\.html|内部|备注/)

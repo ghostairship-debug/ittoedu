@@ -10,7 +10,7 @@ import { useHtmlDevelopmentService } from './HtmlDevelopmentService'
 import { useHtmlPortableExport } from './HtmlPortableExport'
 import { HtmlTableChart } from './HtmlTableChart'
 import { hasAnimationControls, hasAnimationStyles, setAnimationControls } from './htmlAnimationControls'
-import { commitHtmlSource, currentScript, type EditedModule } from './commitHtmlSource'
+import { commitHtmlSource, currentScript, type EditedModule, type OpenScript } from './commitHtmlSource'
 import { HtmlTextDrafts } from './htmlTextDrafts'
 import { htmlTargetNode, type HtmlEditingTarget, type HtmlSourceSelection } from './htmlEditingTarget'
 import { HtmlSourceAnalysis } from './htmlSourceAnalysis'
@@ -75,14 +75,13 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
         modules.delete(head.documentId)
         modulesChanged()
       }
-      if (!('dirty' in head) || head.dirty || head.saving || head.saveError) return
-      const saved = previewLease?.openScripts?.find(script => script.documentId === head.documentId
-        && script.epoch === head.epoch && script.revision === head.revision && script.dirty)
-      if (saved) setLease(existing => existing?.openScripts?.includes(saved)
-        ? { ...existing, openScripts: existing.openScripts.map(script => script === saved ? { ...script, dirty: false } : script) }
-        : existing)
     })
-  }, [documents, previewLease?.openScripts, modules])
+  }, [documents, modules])
+  const updateScript = useCallback((before: OpenScript, after: OpenScript) => {
+    setLease(existing => existing?.openScripts?.includes(before)
+      ? { ...existing, openScripts: existing.openScripts.map(script => script === before ? after : script) }
+      : existing)
+  }, [])
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [viewIssue, setViewIssue] = useState<string | null>(null)
   const [recoveryIssue, setRecoveryIssue] = useState<string | null>(null)
@@ -370,6 +369,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
         onInlineDraftChange={setInlineDraftId} onInlineHistoryChange={onInlineHistoryChange} programInput={programInput}
         sourceOpen={active && mode === 'source'}
         onModuleEdit={edited => { modules.set(edited.documentId, edited); modulesChanged() }}
+        onScriptUpdate={updateScript}
         onRevealSource={address => { selectTarget({ revision, source: address }); setViewIssue(null); setMode('source') }}
         onUndo={onUndo} onRedo={onRedo} onSave={onSave} toolbarLeading={viewControls}
         pendingSourceDraft={source !== committedSource} onReloadRequest={() => reloadPreview.current?.()}

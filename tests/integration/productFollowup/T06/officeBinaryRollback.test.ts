@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { expect, it } from 'vitest'
 import { DocumentHostService } from '../../../../src/main/workbench/DocumentHostService'
+import { AgentFileService } from '../../../../src/main/workbench/execution/AgentFileService'
 import { OfficeFileService } from '../../../../src/main/workbench/office/OfficeFileService'
 import { applyOfficeContent, inspectOfficeContent } from '../../../../src/main/workbench/office/OfficeContentService'
 import { ExecutionChangeReviewService } from '../../../../src/main/workbench/review/ExecutionChangeReviewService'
@@ -52,6 +53,52 @@ it('reviews a real DOCX edit as saved binary content, restores the original para
     const untouched = inspectOfficeContent(await fs.readFile(created.binding.path), 'docx')
     if (untouched.format !== 'docx') throw new Error('Expected DOCX')
     expect(untouched.paragraphs[0].text).toBe('Later human paragraph')
+  } finally {
+    if (!path.resolve(directory).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('Unsafe fixture cleanup')
+    await fs.rm(directory, { recursive: true, force: true })
+  }
+}, 20_000)
+
+it('undoes the saved AI step after closing a shared DOCX draft, retaining the teacher’s unsaved edits and allowing redo', async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'T06-office-draft-'))
+  try {
+    const workspace = path.join(directory, 'workspace'); await fs.mkdir(workspace)
+    const owner = path.join(directory, 'documents'), reviews = path.join(directory, 'review')
+    const host = new DocumentHostService(owner), files = new AgentFileService(host), office = new OfficeFileService(host)
+    const review = new ExecutionChangeReviewService(host, reviews), filename = path.join(workspace, 'lesson.docx')
+    const context = { runId: 'office-run', workspaceRoot: workspace, permission: 'workspace' as const }
+    const original = await applyOfficeContent(undefined, { format: 'docx', operation: 'create',
+      blocks: [{ type: 'paragraph', text: 'Title' }, { type: 'paragraph', text: 'Old note' }] })
+    await fs.writeFile(filename, original.bytes)
+    const draft = await office.bindWorking(filename, true)
+    await office.edit(draft, { format: 'docx', operation: 'edit', edits: [{ type: 'paragraph', index: 1, text: 'Teacher note' }] },
+      { actor: 'human' })
+    const file = { path: 'lesson.docx' }
+    await files.executeOffice(context, 'office.inspect', file, 'inspect')
+    await files.executeOffice(context, 'office.edit', { ...file, content: { format: 'docx',
+      edits: [{ type: 'paragraph', index: 0, text: 'AI title' }] } }, 'edit')
+    const callId = 'save', name = 'office.save', input = { ...file, action: 'original' }
+    const { paths } = await files.preflightOffice(context, name, input)
+    await review.prepareFileMutation({ runId: context.runId, callId, name, paths, toolInput: input })
+    const { data } = await files.executeOffice(context, name, input, callId)
+    const tool: ExecutionToolRecord = { callId, providerCallId: callId, requestId: 'request', call: { name, input },
+      state: 'returned', result: { kind: 'read', data } }
+    await review.completeFileMutation({ runId: context.runId, callId, result: tool.result! })
+    const record = run(workspace, tool)
+    const paragraphs = async () => {
+      const content = inspectOfficeContent(await fs.readFile(filename), 'docx')
+      if (content.format !== 'docx') throw new Error('Expected DOCX')
+      return content.paragraphs.map(paragraph => paragraph.text)
+    }
+    expect(await paragraphs()).toEqual(['AI title', 'Teacher note'])
+    expect((await review.inspect(record)).entries[0]).toMatchObject({ availability: 'conflict' })
+    await office.closeWorking(filename, false)
+    const cold = new DocumentHostService(owner), reopened = new ExecutionChangeReviewService(cold, reviews)
+    expect((await reopened.inspect(record)).entries[0]).toMatchObject({ availability: 'ready' })
+    expect(await reopened.rollback(record, callId, context)).toMatchObject({ status: 'reverted', saved: true })
+    expect(await paragraphs()).toEqual(['Title', 'Teacher note'])
+    await cold.artifacts.moveHistory(await cold.artifacts.bind(filename), 'redo')
+    expect(await paragraphs()).toEqual(['AI title', 'Teacher note'])
   } finally {
     if (!path.resolve(directory).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('Unsafe fixture cleanup')
     await fs.rm(directory, { recursive: true, force: true })
