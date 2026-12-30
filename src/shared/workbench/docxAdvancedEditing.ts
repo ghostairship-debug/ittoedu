@@ -45,7 +45,7 @@ export const docxAdvancedEditSchema = z.union([
     .refine(edit => edit.alt !== undefined || edit.width !== undefined || edit.height !== undefined, '请提供尺寸或替代文字')
     .describe('调整行内图片尺寸（毫米）或替代文字。省略属性保持不变。'),
   z.object({ type: z.literal('moveImage'), image: index, direction: z.enum(['up', 'down']) }),
-  z.object({ type: z.literal('hyperlink'), index, from: index, to: index, url: z.string().max(2048).regex(/^(?:https?:\/\/|mailto:)[^\s]+$/i).nullable() }).refine(edit => edit.to > edit.from, '请选择链接文字范围'),
+  z.object({ type: z.literal('hyperlink'), index, from: index, to: index, url: z.string().max(2048).regex(/^(?:(?:https?:\/\/|mailto:)[^\s]+|#[^\s#]+)$/i).nullable() }).refine(edit => edit.to > edit.from, '请选择链接文字范围'),
   z.object({ type: z.literal('insertTable'), after: z.number().int().min(-1), rows: z.number().int().min(1).max(50), columns: z.number().int().min(1).max(20) }),
   z.object({ type: z.literal('tableRowHeight'), table: index, row: index,
     minHeightMm: z.number().min(0).max(558.8).describe('本行内容区最小高度（毫米），0 恢复自动行高。印刷高度另加上下内边距。'),

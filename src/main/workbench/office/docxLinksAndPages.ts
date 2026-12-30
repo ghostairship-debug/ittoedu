@@ -10,7 +10,11 @@ export function readDocxHyperlink(pkg: OfficePackage, run: Element): string | un
   while (parent && parent.localName !== 'p') {
     if (parent.namespaceURI === NS.word && parent.localName === 'hyperlink') {
       const id = parent.getAttributeNS(NS.officeRelationship, 'id'), path = relPath(pkg)
-      if (!id || !pkg.parts[path]) return undefined
+      if (!id) {
+        const anchor = parent.getAttributeNS(NS.word, 'anchor')
+        return anchor && !/[\s#]/.test(anchor) ? '#' + anchor : undefined
+      }
+      if (!pkg.parts[path]) return undefined
       const relation = descendants(pkg.xml(path), NS.relationship, 'Relationship').find(item => item.getAttribute('Id') === id && item.getAttribute('Type')?.endsWith('/hyperlink') && item.getAttribute('TargetMode') === 'External')
       const url = relation?.getAttribute('Target') ?? undefined
       return url && /^(https?:\/\/|mailto:)[^\s]+$/i.test(url) ? url : undefined
@@ -62,12 +66,25 @@ export function applyDocxHyperlink(pkg: OfficePackage, paragraph: Element, from:
     const parent = run.parentNode as Element
     if (parent !== paragraph && !paragraphLink(paragraph, parent)) throw docxEditError('链接范围包含受保护的嵌套结构，原件已保留。')
   }
-  const id = url ? linkRelation(pkg, url) : null, xml = paragraph.ownerDocument
-  const wrap = (run: Element) => { if (!id) return run; const link = xml.createElementNS(NS.word, 'w:hyperlink'); link.setAttributeNS(NS.officeRelationship, 'r:id', id); link.setAttributeNS(NS.word, 'w:history', '1'); link.appendChild(run); return link }
+  const xml = paragraph.ownerDocument
+  const anchor = url?.startsWith('#') ? url.slice(1) : undefined
+  // A clipboard fragment can come from another document. Only bind a local
+  // jump if the destination really exists here, never as an external URL.
+  const bookmark = anchor && descendants(xml, NS.word, 'bookmarkStart').some(node => node.getAttributeNS(NS.word, 'name') === anchor)
+  const id = url && !anchor ? linkRelation(pkg, url) : null
+  const wrap = (run: Element) => {
+    if (!id && !bookmark) return run
+    const link = xml.createElementNS(NS.word, 'w:hyperlink')
+    if (id) link.setAttributeNS(NS.officeRelationship, 'r:id', id)
+    else link.setAttributeNS(NS.word, 'w:anchor', anchor!)
+    link.setAttributeNS(NS.word, 'w:history', '1')
+    link.appendChild(run)
+    return link
+  }
   for (const child of [...Array.from(paragraph.childNodes)]) {
     if (child.nodeType !== 1) continue
     const node = child as Element
-    if (node.localName === 'r' && selected.has(node) && id) {
+    if (node.localName === 'r' && selected.has(node) && (id || bookmark)) {
       const marker = xml.createComment('link-position'); paragraph.insertBefore(marker, node); paragraph.insertBefore(wrap(node), marker); paragraph.removeChild(marker)
     } else if (node.localName === 'hyperlink' && descendants(node, NS.word, 'r').some(run => selected.has(run))) {
       let retained: Element | null = null

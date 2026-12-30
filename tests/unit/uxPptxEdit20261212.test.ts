@@ -15,6 +15,36 @@ async function editAndReopen(deck: PptxGenJS, text: string, paragraph?: number) 
 }
 
 it.each([
+  { type: 'text', text: 'Practice | Reading', slides: [3, 2] },
+  { type: 'replacePhrase', text: 'See Reading | Practice today', slides: [2, 3] },
+] as const)('keeps each inline jump on just its own label with $type', async ({ type, text, slides }) => {
+  const deck = new PptxGenJS()
+  deck.addSlide().addText([
+    { text: 'Reading', options: { hyperlink: { slide: 2 }, bold: true } },
+    { text: ' | ' },
+    { text: 'Practice', options: { hyperlink: { slide: 3 }, italic: true } },
+  ], { x: 1, y: 1, w: 6, h: 2 })
+  deck.addSlide()
+  deck.addSlide()
+  const bytes = await deck.write({ outputType: 'uint8array' })
+  if (!(bytes instanceof Uint8Array)) throw new Error('Expected PPTX bytes')
+  const { part, partVersion, shapes } = inspectPptx(new OfficePackage(bytes)).slides[0]
+  const target = { slide: 0, part, partVersion, shapeId: shapes[0].shapeId }
+  const saved = await applyOfficeContent(bytes, { format: 'pptx', operation: 'edit', edits: [
+    type === 'text' ? { type, ...target, text } : { type, ...target, from: 'Reading | Practice', to: text },
+  ] })
+  const reopened = new OfficePackage(saved.bytes), shape = inspectPptx(reopened).slides[0].shapes[0]
+  expect(shape.text).toBe(text)
+  const links = descendants(reopened.xml(part), NS.drawing, 'hlinkClick')
+  expect(links.map(link => [
+    textOf(link.parentNode!.parentNode as Element, NS.drawing),
+    reopened.relationships(part).get(link.getAttributeNS(NS.officeRelationship, 'id')!),
+  ])).toEqual(slides.map(slide => [slide === 2 ? 'Reading' : 'Practice', `ppt/slides/slide${slide}.xml`]))
+  expect(shape.runs[0].find(run => run.text === 'Reading')?.style.bold).toBe(true)
+  expect(shape.runs[0].find(run => run.text === 'Practice')?.style.italic).toBe(true)
+})
+
+it.each([
   { scope: 'whole shape', paragraph: undefined, prefix: '前往', label: '下一页', detail: '更新说明' },
   { scope: 'one paragraph', paragraph: 0, prefix: '前往', label: '第 2 页', detail: '查看说明' },
   { scope: 'both sides of the jump', paragraph: undefined, prefix: '请转到', label: '下一页', detail: '核对答案' },

@@ -19,6 +19,17 @@ function shape(content: string) {
   }
 }
 
+it('moves jumps when the selected phrase covers complete soft lines within a paragraph', () => {
+  const { body, text, change } = shape('<a:p><a:r><a:t>Intro</a:t></a:r><a:br/>' +
+    '<a:r><a:rPr><a:hlinkClick r:id="rId2"/></a:rPr><a:t>Reading</a:t></a:r><a:br/>' +
+    '<a:r><a:rPr><a:hlinkClick r:id="rId3"/></a:rPr><a:t>Practice</a:t></a:r><a:br/>' +
+    '<a:r><a:t>Finish</a:t></a:r></a:p>')
+  expect(change('Reading\nPractice', 'Practice\nReading')).toBe(true)
+  expect(text()).toBe('Intro\nPractice\nReading\nFinish')
+  expect(descendants(body, NS.drawing, 'hlinkClick').map(link => link.getAttributeNS(NS.officeRelationship, 'id')))
+    .toEqual(['rId3', 'rId2'])
+})
+
 it('inherits paragraph and run styles without duplicating actions, cell bindings or unknown extensions', () => {
   const { body, paragraphs, text } = shape(`<a:p>
     <a:pPr algn="r"><a:defRPr><a:hlinkMouseOver r:id="rId8"/></a:defRPr></a:pPr>

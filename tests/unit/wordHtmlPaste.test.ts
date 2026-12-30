@@ -43,6 +43,42 @@ async function commit(bytes: Uint8Array, f: ReturnType<typeof fixture>) {
 }
 describe('Word hyperlink round trip', () => {
   const old = 'https://example.com/A', updated = 'https://example.com/B', other = 'https://example.com/guide'
+  it.each(['typing at the left edge', 'cut and paste'])('keeps a native bookmark jump after %s', async action => {
+    const pkg = new OfficePackage(await documentBytes('Reading')), doc = pkg.xml(pkg.main())
+    const paragraphs = descendants(body(pkg), NS.word, 'p'), target = paragraphs.at(-1)!
+    const link = doc.createElementNS(NS.word, 'w:hyperlink')
+    link.setAttributeNS(NS.word, 'w:anchor', 'ReadTarget')
+    paragraphs[1].appendChild(link).appendChild(children(paragraphs[1], NS.word, 'r')[0])
+    const start = doc.createElementNS(NS.word, 'w:bookmarkStart'), end = doc.createElementNS(NS.word, 'w:bookmarkEnd')
+    start.setAttributeNS(NS.word, 'w:id', '7'); start.setAttributeNS(NS.word, 'w:name', 'ReadTarget')
+    end.setAttributeNS(NS.word, 'w:id', '7')
+    target.insertBefore(start, children(target, NS.word, 'r')[0]); target.appendChild(end)
+    pkg.write(pkg.main())
+    const bytes = pkg.save(), f = fixture(inspect(bytes)), { view } = f.editor
+    if (action === 'cut and paste') {
+      const data = new Map<string, string>()
+      const clipboardData = { clearData: () => data.clear(), setData: (type: string, value: string) => data.set(type, value),
+        getData: (type: string) => data.get(type) ?? '' }
+      select(f, 1)
+      fireEvent.cut(view.dom, { clipboardData })
+      select(f, 0, 0, 9)
+      fireEvent.paste(view.dom, { clipboardData })
+    } else {
+      select(f, 1, 0, 0)
+      view.dispatch(view.state.tr.insertText('new '))
+    }
+    expect(f.error).not.toHaveBeenCalled()
+    const edits = f.changed.mock.calls.flatMap(([batch]) => batch)
+    const saved = await applyOfficeContent(bytes, { format: 'docx', operation: 'edit', edits })
+    const result = inspect(saved.bytes).paragraphs
+    expect(result.slice(0, 2).map(p => p.text)).toEqual(action === 'cut and paste' ? ['Reading first', ''] : ['Preserved first', 'new Reading'])
+    const reopened = body(new OfficePackage(saved.bytes)), anchors = descendants(reopened, NS.word, 'hyperlink')
+    expect(anchors.map(a => [a.textContent, a.getAttributeNS(NS.word, 'anchor'), a.hasAttributeNS(NS.officeRelationship, 'id')]))
+      .toEqual([['Reading', 'ReadTarget', false]])
+    expect(descendants(reopened, NS.word, 'bookmarkStart')[0].getAttributeNS(NS.word, 'name')).toBe('ReadTarget')
+    expect(result.flatMap(p => p.runs?.filter(run => run.hyperlink))).toMatchObject([{ text: 'Reading', hyperlink: '#ReadTarget' }])
+  })
+
   it('keeps a mail link without a preset recipient when cut and pasted into another paragraph', async () => {
     const url = 'mailto:?subject=OldNotice&body=Room%201'
     const { bytes } = await applyOfficeContent(await documentBytes(''), { format: 'docx', operation: 'edit', edits: [

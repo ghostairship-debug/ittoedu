@@ -44,7 +44,9 @@ export function readWordHtmlFontSize(value: string) {
 export function readWordHtmlHyperlink(value: string | null): string | undefined {
   if (!value) return undefined
   const url = value.trim()
-  if (url.length > 2048 || /[\u0000-\u0020\u007f]/.test(url) || !/^(?:https?:\/\/|mailto:)/i.test(url)) return undefined
+  if (url.length > 2048 || /[\u0000-\u0020\u007f]/.test(url)) return undefined
+  if (/^#[^\s#]+$/.test(url)) return url
+  if (!/^(?:https?:\/\/|mailto:)/i.test(url)) return undefined
   try {
     const parsed = new URL(url)
     if (parsed.protocol === 'mailto:') return parsed.pathname || parsed.search ? url : undefined
@@ -124,7 +126,7 @@ export function normalizeWordClipboardHtml(html: string): { html: string; error?
     const listAttributes = ['start', 'type', 'reversed', 'value'].flatMap(name => element.hasAttribute(name) ? [[name, element.getAttribute(name)!]] : [])
     for (const attribute of Array.from(element.attributes)) element.removeAttribute(attribute.name)
     if (style.getAttribute('style')) element.setAttribute('style', style.getAttribute('style')!)
-    if (href && element.tagName === 'A') element.setAttribute('href', href)
+    if (href && element.tagName === 'A' && !href.startsWith('#')) element.setAttribute('href', href)
     if (href && element.tagName === 'SPAN') element.setAttribute('data-hyperlink', href)
     if (/^(UL|OL|LI)$/.test(element.tagName)) for (const [name, value] of listAttributes) element.setAttribute(name, value)
   }

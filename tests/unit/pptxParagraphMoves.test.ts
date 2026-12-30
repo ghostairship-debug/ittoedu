@@ -58,6 +58,41 @@ it('moves styled links with their lines inside a single paragraph', async () => 
   expect(shape.runs[0].at(-1)!.style.bold).toBe(true)
 })
 
+it('moves an intact jump with a renamed sibling across a soft break', async () => {
+  const { links } = await reorder([['Phonics', 2], ['Reading', 3]], ['Reading\nPhonics I'], [1])
+  expect(links).toEqual([['Reading', 'ppt/slides/slide3.xml'], ['Phonics I', 'ppt/slides/slide2.xml']])
+})
+
+it.each([
+  { title: true, linked: true },
+  { title: false, linked: false },
+])('keeps whole lesson paragraphs when a different paragraph reorders soft lines (%s)', async ({ title, linked }) => {
+  const intro: Row[] = title ? [['Answers']] : []
+  const { shape, links } = await reorder([
+    ...intro, ['Phonics'], ['Answers', 2], ['Reading'], ['Answers', linked ? 3 : undefined], ['Warmup'], ['Recap'],
+  ], [...(title ? ['Answers'] : []), 'Reading\nAnswers', 'Phonics\nAnswers', 'Recap\nWarmup'],
+  [1, 3, 5].map(i => i + intro.length))
+  expect(shape.paragraphs).toEqual([...(title ? ['Answers'] : []), 'Reading\nAnswers', 'Phonics\nAnswers', 'Recap\nWarmup'])
+  expect(shape.runs[intro.length + 1].at(-1)?.style.bold).toBe(true)
+  expect(links).toEqual([...(linked ? [['Answers', 'ppt/slides/slide3.xml']] : []), ['Answers', 'ppt/slides/slide2.xml']])
+})
+
+it('moves a linked and an unlinked answer with their lessons inside a single paragraph', async () => {
+  const { shape, links } = await reorder([
+    ['Phonics'], ['Answers', 2], ['Reading'], ['Answers'],
+  ], ['Reading\nAnswers\nPhonics\nAnswers'], [1, 2, 3])
+  expect(links).toEqual([['Answers', 'ppt/slides/slide2.xml']])
+  expect(shape.runs[0].at(-1)?.style.bold).toBe(true)
+})
+
+it('can rename the menu while reordering its soft lines, including a jump to the current slide', async () => {
+  const { shape, links } = await reorder([
+    ['Menu'], ['Home', 1], ['Reading', 3],
+  ], ['Reading menu\nReading\nHome'], [1, 2])
+  expect(shape.paragraphs).toEqual(['Reading menu\nReading\nHome'])
+  expect(links).toEqual([['Reading', 'ppt/slides/slide3.xml'], ['Home', 'ppt/slides/slide1.xml']])
+})
+
 it.each([
   { softBefore: [1, 2, 3, 4], expected: ['Course\nReading\nAnswers\nPhonics\nAnswers'] },
   { softBefore: [1], expected: ['Course\nReading', 'Answers', 'Phonics', 'Answers'] },

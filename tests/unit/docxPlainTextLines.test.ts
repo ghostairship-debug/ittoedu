@@ -11,6 +11,36 @@ function inspect(bytes: Uint8Array) {
 }
 
 describe('Plain Word text edits with line breaks', () => {
+  it.each(['paragraph', 'replaceText'] as const)('keeps inline links when rewriting both sides via %s', async type => {
+    const created = await applyOfficeContent(undefined, { format: 'docx', operation: 'create', blocks: [
+      { type: 'paragraph', text: 'See Reading now' },
+      { type: 'paragraph', text: 'Reading | Practice' },
+    ] })
+    const pkg = new OfficePackage(created.bytes), doc = pkg.xml(pkg.main())
+    const menu = descendants(doc, NS.word, 'p')[1]
+    const start = doc.createElementNS(NS.word, 'w:bookmarkStart'), end = doc.createElementNS(NS.word, 'w:bookmarkEnd')
+    start.setAttributeNS(NS.word, 'w:name', 'Menu'); start.setAttributeNS(NS.word, 'w:id', '3')
+    end.setAttributeNS(NS.word, 'w:id', '3')
+    menu.insertBefore(start, descendants(menu, NS.word, 'r')[0]); menu.appendChild(end)
+    pkg.write(pkg.main())
+    const url = 'https://example.org/read', other = 'https://example.org/practice'
+    const saved = await applyOfficeContent(pkg.save(), { format: 'docx', operation: 'edit', edits: [
+      { type: 'hyperlink', index: 0, from: 4, to: 11, url },
+      { type: 'hyperlink', index: 1, from: 0, to: 7, url },
+      { type: 'hyperlink', index: 1, from: 10, to: 18, url: other },
+      type === 'paragraph' ? { type, index: 0, text: 'Try Reading soon' } : { type, oldText: 'See Reading now', text: 'Try Reading soon' },
+      type === 'paragraph' ? { type, index: 1, text: 'Try Practice and Reading' } : { type, oldText: 'Reading | Practice', text: 'Try Practice and Reading' },
+    ] })
+    const { paragraphs } = inspect(saved.bytes)
+    expect(paragraphs.map(p => p.text)).toEqual(['Try Reading soon', 'Try Practice and Reading'])
+    expect(paragraphs.map(p => p.runs?.filter(r => r.hyperlink).map(r => [r.text, r.hyperlink])))
+      .toEqual([[['Reading', url]], [['Practice', other], ['Reading', url]]])
+    const reopened = new OfficePackage(saved.bytes)
+    const markers = descendants(reopened.xml(reopened.main()), NS.word, '*')
+      .filter(n => ['hyperlink', 'bookmarkStart', 'bookmarkEnd'].includes(n.localName))
+    expect(markers.map(n => n.localName)).toEqual(['hyperlink', 'bookmarkStart', 'hyperlink', 'hyperlink', 'bookmarkEnd'])
+  })
+
   it('keeps paragraph references unique after Enter and a paste spanning two original paragraphs', async () => {
     const original = await applyOfficeContent(undefined, { format: 'docx', operation: 'create', blocks: [
       { type: 'paragraph', text: '周五出发' }, { type: 'paragraph', text: '东门集合' },

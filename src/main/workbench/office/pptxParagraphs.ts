@@ -1,4 +1,5 @@
 import { children, descendants, NS, replaceTextRange, textOf } from './officePackage'
+import { rewriteAroundLinks } from './inlineLinks'
 
 function* paragraphFragments(paragraph: Element) {
   for (const node of descendants(paragraph, NS.drawing, '*')) {
@@ -46,6 +47,11 @@ function replaceRuns(runs: Element[], text: string): void {
   applyRunChanges(runChanges(spans, text))
 }
 
+function replaceLinkedRuns(runs: Element[], text: string) {
+  return runs.length > 1 && rewriteAroundLinks(runs, NS.drawing, text, hasLink,
+    (group, value) => replaceRuns(children(group, NS.drawing, 'r'), value))
+}
+
 /** Match the exact text exposed by inspection. Edit only overlapping run slices
  * so a match at a style boundary never inherits the preceding run's link. */
 export function replacePptxPhrase(body: Element, paragraphs: Element[], from: string, to: string): boolean {
@@ -74,13 +80,27 @@ export function replacePptxPhrase(body: Element, paragraphs: Element[], from: st
       left += piece.length + 1
     })
   }
-  const changes = lines.flatMap((spans, i) => {
+  const changes = lines.map((spans, i) => {
     if (!spans.length && replacements[i]) throw new Error('PPT 局部替换不能在空白行插入文字，请用整段文本修改')
     return runChanges(spans, replacements[i])
   })
-  if (changes.some(({ run }) => run.localName !== 'r')) throw new Error('PPT 原文包含自动域，不能替换自动域内容')
+  if (changes.flat().some(({ run }) => run.localName !== 'r')) throw new Error('PPT 原文包含自动域，不能替换自动域内容')
+  const end = start + from.length
+  if (lines.length > 1 && (!start || original[start - 1] === '\n') && (end === original.length || original[end] === '\n')
+    && lines.some(spans => spans.some(({ run }) => hasLink(run)))
+    && moveIntactLines(paragraphs, replacements, original.slice(0, start).split('\n').length - 1)) return true
   // A literal newline inside a:t can put two slices in the same run.
-  applyRunChanges(changes.reverse())
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const spans = lines[i]
+    if (!changes[i].length) continue
+    if (spans.length > 1 && spans.every(({ run }) => run.localName === 'r' && !textOf(run, NS.drawing).includes('\n'))) {
+      const first = spans[0], last = spans.at(-1)!
+      const prefix = textOf(first.run, NS.drawing).slice(0, first.start)
+      const suffix = textOf(last.run, NS.drawing).slice(last.start + last.text.length)
+      if (replaceLinkedRuns(spans.map(span => span.run), prefix + replacements[i] + suffix)) continue
+    }
+    applyRunChanges(changes[i].reverse())
+  }
   return true
 }
 
@@ -95,6 +115,7 @@ function replaceLine(paragraph: Element, runs: Element[], before: Element | null
   // Match only labels unique in both texts. Repeated labels can point to different slides.
   const original = runs.map(run => textOf(run, NS.drawing)).join('')
   if (original === text) return
+  if (replaceLinkedRuns(runs, text)) return
   let start = 0
   for (let index = 1; index < runs.length - 1; index++) {
     if (index === start || !descendants(runs[index], NS.drawing, 'hlinkClick').length) continue
@@ -206,7 +227,9 @@ function gapsBetweenMatches(span: ParagraphEdit, matches: ParagraphMatch[], move
 // An action can move across another action even when one of the labels repeats.
 function actionMatches(hasAction: (index: number) => boolean, original: string[], lines: string[], span: ParagraphEdit, prefix: number): ParagraphMatch[] {
   const intact = [...intactParagraphs(original, lines, span, true)]
-  const linked = intact.filter(({ indices }) => indices.every(hasAction))
+  // Some lessons have a button while others use the same label as plain
+  // text. Both occurrences occupy a slot in the section permutation.
+  const linked = intact.filter(({ indices }) => indices.some(hasAction))
   if (!linked.some(({ indices }) => indices.length > 1)) return []
 
   const unique = new Map<number, number>()
@@ -288,26 +311,49 @@ function hasLink(node: Element) {
 // A reorder inside a paragraph can look like a text replacement. Reuse the
 // section matching on visible lines, keeping the original breaks and paragraph
 // properties in place. Move all runs together, including any unlinked suffix.
-function moveIntactLines(paragraphs: Element[], lines: string[]) {
-  const rows: { paragraph: Element; runs: Element[]; before: Element | null }[] = []
+function moveIntactLines(paragraphs: Element[], lines: string[], firstLine?: number) {
+  const all: { paragraph: Element; runs: Element[]; before: Element | null }[] = []
   for (const paragraph of paragraphs) {
     let runs: Element[] = []
     for (const node of children(paragraph, NS.drawing, '*')) {
       if (node.localName === 'r' || node.localName === 'fld') runs.push(node)
       if (node.localName === 'br') {
-        rows.push({ paragraph, runs, before: node })
+        all.push({ paragraph, runs, before: node })
         runs = []
       }
     }
-    rows.push({ paragraph, runs, before: children(paragraph, NS.drawing, 'endParaRPr')[0] ?? null })
+    all.push({ paragraph, runs, before: children(paragraph, NS.drawing, 'endParaRPr')[0] ?? null })
   }
+  const rows = firstLine === undefined ? all : all.slice(firstLine, firstLine + lines.length)
+  if (firstLine !== undefined && all.some(row => row.runs.some(run => textOf(run, NS.drawing).includes('\n')))) return false
   if (rows.length !== lines.length) return false
   const original = rows.map(row => row.runs.map(run => textOf(run, NS.drawing)).join(''))
-  const { moves } = paragraphEdits(original, lines, i => rows[i].runs.some(hasLink))
-  if (!moves.size || lines.some((line, i) => original[moves.get(i) ?? i] !== line)) return false
-  for (const [i, source] of moves) {
+  const { moves, edits } = paragraphEdits(original, lines, i => rows[i].runs.some(hasLink))
+  const order = rows.map((_, i) => moves.get(i) ?? i)
+  // In a same-size reorder, one deleted slot and one inserted slot leave
+  // exactly one possible owner for a renamed line. Keep the other matches.
+  if (edits.length === 2) {
+    const removed = edits.find(e => e.end === e.first + 1 && e.limit === e.line)
+    const added = edits.find(e => e.first === e.end && e.limit === e.line + 1)
+    if (removed && added) order.splice(added.line, 0, ...order.splice(removed.first, 1))
+  }
+  if (order.every((source, i) => source === i)) return false
+  const changed: number[] = []
+  for (const [i, line] of lines.entries()) {
+    const source = order[i]
+    if (original[source] === line) continue
+    if (rows[source].runs.some(run => run.localName === 'fld')) return false
+    changed.push(i)
+  }
+  if (changed.length > 1 && changed.some(i => i !== order[i] || rows[i].runs.some(hasLink))) return false
+  for (const [i, source] of order.entries()) {
+    if (source === i) continue
     const { paragraph, before } = rows[i]
     for (const run of rows[source].runs) paragraph.insertBefore(run, before)
+  }
+  for (const i of changed) {
+    const { paragraph, before } = rows[i]
+    replaceLine(paragraph, rows[order[i]].runs, before, lines[i])
   }
   return true
 }
@@ -319,7 +365,10 @@ export function replaceParagraphs(body: Element, paragraphs: Element[], text: st
   if (original.join('\n') === text) return false
   const lines = text.split('\n')
   const { edits, moves } = paragraphEdits(original, lines, i => hasLink(paragraphs[i]))
-  if (edits.length && original.some(value => value.includes('\n')) && moveIntactLines(paragraphs, lines)) return true
+  const soft = original.some(value => value.includes('\n'))
+  // Whole paragraphs keep their own XML and actions. Once these moves are
+  // known, only their remaining gaps may be rearranged at line granularity.
+  if (!moves.size && edits.length && soft && moveIntactLines(paragraphs, lines)) return true
   const changes = edits.map(edit => {
     const changed = paragraphs.slice(edit.first, edit.end)
     if (changed.some(paragraph => descendants(paragraph, NS.drawing, 'fld').length)) throw new Error('目标含幻灯片自动域，不能用普通文本替换')
@@ -345,6 +394,7 @@ export function replaceParagraphs(body: Element, paragraphs: Element[], text: st
   for (const edit of changes.reverse()) {
     const { first, limit, keepBreaks } = edit
     let { end, line } = edit
+    if (moves.size && soft && keepBreaks && moveIntactLines(paragraphs.slice(first, end), lines.slice(line, limit))) continue
     const retained = first + limit - line
     if (retained < end) {
       for (const extra of paragraphs.splice(retained, end - retained)) body.removeChild(extra)

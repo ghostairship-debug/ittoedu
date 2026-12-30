@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { strToU8 } from 'fflate'
 import { children, descendants, NS, OfficePackage, replaceTextRange, textOf } from './officePackage'
+import { rewriteAroundLinks } from './inlineLinks'
 import type { DocxBodyBlock, DocxParagraphStyle, DocxTextStyle, OfficeContentInspection, OfficeRequest } from '../../../shared/workbench/officeFiles'
 import { docxTextStyleKeys } from '../../../shared/workbench/docxFormatting'
 import { applyDocxParagraphFormatting, applyDocxRunStyle, readDocxNumbering, readDocxParagraphFormatting, readDocxRunStyle } from './docxDirectFormatting'
@@ -169,6 +170,13 @@ function replaceParagraph(paragraph: Element, text: string) {
       paragraph.parentNode!.insertBefore(next, paragraph.nextSibling)
     }
     return
+  }
+  if (children(paragraph, NS.word, 'hyperlink').length) {
+    // A bookmark enclosing the entire text stays in place. The range
+    // check in rewriteAroundLinks still excludes any intervening marker.
+    const runs = children(paragraph, NS.word, '*').filter(node => !['pPr', 'bookmarkStart', 'bookmarkEnd'].includes(node.localName))
+    if (runs.every(node => node.localName === 'r' ? plainTextRun(node) : plainTextLink(paragraph, node))
+      && rewriteAroundLinks(runs, NS.word, text, node => node.localName === 'hyperlink', replaceParagraph)) return
   }
   let start = 0, end = 0
   while (start < original.length && start < text.length && original[start] === text[start]) start++
@@ -474,7 +482,7 @@ export function editDocx(pkg: OfficePackage, request: OfficeRequest<'docx', 'edi
       })
       if (matches.length !== 1) throw new Error(`Word 替换目标须唯一，当前匹配 ${matches.length} 处；请使用段落位置`)
       const { paragraph, index: start } = matches[0]
-      if (/[\r\n]/.test(edit.text)) {
+      if (/[\r\n]/.test(edit.text) || children(paragraph, NS.word, 'hyperlink').length) {
         const original = textOf(paragraph, NS.word)
         replaceParagraph(paragraph, original.slice(0, start) + edit.text + original.slice(start + edit.oldText.length))
       } else if (edit.oldText !== edit.text) replace(paragraph, edit.text, start, edit.oldText.length)
