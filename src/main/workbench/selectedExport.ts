@@ -23,7 +23,7 @@ export function htmlNavigationPaths(entry: string, html: string, files: Readonly
       ? new URL('.' + reference, root) : new URL(reference, base)
   }
   function collect(source: string, page: URL) {
-    if (!/\b(?:href|srcdoc|action|formaction)\s*=/i.test(source)) return
+    // A bare href in srcdoc inherits the enclosing base just like href="".
     const { tokens } = scanHtmlSource(source)
     let base = page
     // Links can be activated from templates, but a base inside a template

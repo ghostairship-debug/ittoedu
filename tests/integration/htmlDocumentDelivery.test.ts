@@ -38,6 +38,7 @@ it.each([
   ['versions', 'iframe'], ['alias', 'iframe'], ['versions', 'download'], ['alias', 'child link'],
   ['versions', 'form action'], ['alias', 'button formaction'], ['versions', 'input formaction'],
   ['versions', 'literal ampersand'], ['versions', 'template base'], ['versions', 'empty href'],
+  ['versions', 'inherited base'],
 ])('keeps an earlier export through %s as a %s after reopening the source', async (folder, usage) => {
   const root = await mkdtemp(path.join(tmpdir(), 'html-reused-export-'))
   const workspaceRoot = path.join(root, 'workspace')
@@ -69,6 +70,7 @@ it.each([
     if (usage === 'input formaction') link = '<form><input type="submit" formaction="versions/show.html" value="Previous edition"></form>'
     if (usage === 'literal ampersand') link = '<a href="versions/report&note.html" download>Previous edition</a>'
     if (usage === 'template base') link = '<template><base href="archive/"></template><a href="versions/show.html">Previous edition</a>'
+    if (usage === 'inherited base') link = `<base href="versions/show.html"><iframe srcdoc="<a href download>Previous edition</a>"></iframe>`
     if (usage === 'empty href') link = '<base href="versions/show.html"><a href="" download="old.html">Previous edition</a>'
     if (usage === 'child link') {
       await mkdir(path.join(workspaceRoot, 'pages'))
