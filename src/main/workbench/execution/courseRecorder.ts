@@ -1,7 +1,7 @@
 import type { z } from 'zod'
 import { escapeHtmlText as text } from '../../../shared/html/htmlSourceEscaping'
 import type { labSchema } from './courseLab'
-import { meterMarkup, meterScript, meterStyle } from './courseMeter'
+import { meterSurface } from './courseMeter'
 import { plotMarkup, plotScript, plotStyle } from './coursePlot'
 import { comparator } from './courseComparator'
 import { vessels } from './courseVessels'
@@ -35,6 +35,10 @@ export function canRecord(lab: Lab) {
     unit(labels[0]!) === unit(labels[1]!)
 }
 
+export function isCelsius(lab: Lab) {
+  return headingsFor(lab).every(h=>/(?:℃|°C|摄氏度)[）)]?$/.test(h.trim()))
+}
+
 export function observationPages() {
   return [
     {title:'两条线，怎样变？',main:'从起点看起，找一找两条线什么时候靠得最近。'},
@@ -52,19 +56,23 @@ const finishes = {
   chalk:'body[data-preset=instrument]{--display:"KaiTi",cursive;background:radial-gradient(ellipse at 20% 30%,#315a4d,#14382f)}.r-case{background:linear-gradient(150deg,#35614e,#163731);border-color:#53381d}.r-index{font-family:var(--display)}',
 }
 
-export function recorderSurface(lab: Lab, guided: boolean, theme: keyof typeof finishes = 'field') {
+export function recorderSurface(
+  lab: Lab, guided: boolean, theme: keyof typeof finishes = 'field',
+  junior?: {html: string; css: string; script: string},
+) {
+  const meter = meterSurface(!!junior)
   const setting = lab.scene
   const axis=lab.axisUnit?.trim() && !/[／/（(]/.test(lab.axis) ? lab.axis+' / '+lab.axisUnit.trim() : lab.axis
   const headings=[axis,...headingsFor(lab)]
-  const celsius=headings.slice(1).every(h=>/(?:℃|°C|摄氏度)[）)]?$/.test(h.trim()))
-  const art = !guided ? null : Array.isArray(setting) && celsius ? vessels(setting.map(lid=>lid==='covered'))
+  const celsius=isCelsius(lab)
+  const art = !guided || junior ? null : Array.isArray(setting) && celsius ? vessels(setting.map(lid=>lid==='covered'))
     : setting==='landscape' ? landscape() : setting==='press' ? press() : comparator()
   const source = '<table><thead><tr>'+headings.map(k=>'<th>'+text(k)+'</th>').join('')+'</tr></thead><tbody>\n'
     +lab.values.map((v,i)=>'<tr><th>'+v+'</th>'+lab.series.map(s=>'<td>'+s.values[i]+'</td>').join('')+'</tr>').join('\n')
     +'\n</tbody></table>'
   return {
     html:`<aside class="r-case" aria-label="双轨记录仪"${guided ? ' data-guided' : ''}${lab.forecast ? ' data-forecast' : ''}>
-      <div class="r-rack">${meterMarkup()}</div>
+      <div class="r-rack">${meter.html}</div>
       <div class="r-window"><div class="instrument-plot">${plotMarkup()}</div></div>
       <div class="r-console">
         <button class="r-play" aria-label="逐点播放">▶</button>
@@ -74,7 +82,7 @@ export function recorderSurface(lab: Lab, guided: boolean, theme: keyof typeof f
       </div>
     </aside>
     <section class="r-notes" aria-label="课堂证据">
-      ${art ? '<div class="r-scene" aria-hidden="true">'+art.html+'</div>' : ''}
+      ${art || junior ? '<div class="r-scene" aria-hidden="true">'+(art?.html ?? '')+'</div>' : ''}
       <div class="r-work"></div>
       <div class="r-receipt"></div>
     </section>
@@ -83,9 +91,9 @@ export function recorderSurface(lab: Lab, guided: boolean, theme: keyof typeof f
       <div class="r-stubs"></div>
       <h3>原始读数</h3>
       ${source}
-    </dialog>`,
-    css:[recorderStyle,meterStyle,plotStyle,finishes[theme],guided ? fieldNotes : lab.forecast ? forecastDock : '',art?.css].join('\n'),
-    script:';(() => {\n'+meterScript+'\n;'+plotScript+'\n;'+(art?.script??'')+'\n;'+recorderScript+'\n})();',
+    </dialog>${junior?.html ?? ''}`,
+    css:[recorderStyle,meter.css,plotStyle,finishes[theme],guided ? fieldNotes : lab.forecast ? forecastDock : '',art?.css,junior?.css].join('\n'),
+    script:';(() => {\n'+[meter.script,plotScript,art?.script,recorderScript,junior?.script].filter(Boolean).join('\n;')+'\n})();',
   }
 }
 
@@ -144,6 +152,7 @@ body[data-preset=instrument] .c-top button:hover,body[data-preset=instrument] .c
 .r-window{flex:1;display:flex;min-height:225px;border:2px solid #00171d;border-radius:6px;box-shadow:0 1px #d4ead379,inset 0 2px 5px #0007;background:#fff4d9;overflow:hidden}
 .instrument-plot{flex:1;min-width:0;position:relative}
 .r-covered .r-rack{position:relative}.r-covered .r-rack:after{content:"先在图上读数，再揭开表盘核对";position:absolute;inset:0;background:#15383d;color:#fcf2d0;border:2px dashed #eecf8d;display:grid;place-items:center;z-index:2}.r-work tbody tr{cursor:pointer}.r-console,.r-knob{display:flex;gap:.65em;align-items:stretch}
+body[data-stageview=touch] .r-covered .r-rack:after{content:"先读曲线，再揭开核对";background:#daefff;color:#143b5a;border:2px dashed #2b5b71;border-radius:1em}
 .r-console{align-items:center;justify-content:center;padding:.38em 0 .2em}
 .r-console button{min-height:2.65em;flex:none;padding:.4em .82em;border-radius:.35em;font-size:.95em;line-height:1.25;font-weight:700;border:1px solid #171c17;
  color:#183940;background:linear-gradient(#fff8de,#dfd6bb);box-shadow:inset 0 2px #fff9,0 3px #96896c,0 6px 7px #001a21}
@@ -243,6 +252,7 @@ body[data-preset=instrument] .c-task{padding:0;border:none;font-size:.98em}
 `
 
 const recorderScript = `
+let onObservation
 const $ = s => document.querySelector(s)
 const rack = $('.r-case'), notes = $('.r-notes'), work = $('.r-work'), ticket = $('.r-receipt')
 const book = $('.r-archive'), grid = book.querySelector('table'), guided = rack.hasAttribute('data-guided')
@@ -399,7 +409,7 @@ function endpoints(el,c){
 }
 function alignButton(el){
   if(masked)return
-  if(aligned)append(el,'p','表盘显示实测值。曲线从 0 起算，负数表示减少。')
+  if(aligned)append(el,'p',(onObservation?'上方数字':'表盘')+'显示实测值。曲线从 0 起算，负数表示减少。')
   const toggle=btn(el,aligned?'还原曲线':'把起点对齐',()=>{
     stop();aligned=!aligned
     read(cursor)
@@ -560,7 +570,8 @@ function updateWork(){
     if(stage===0){
       opening.textContent=masked?'补上最后一笔':guesses?'和实测比一比':openingTitle
     }
-    next.textContent=[masked?'读已知点 →':'动手读数 →','选一段比较 →','作出判断 →',masked?'回到预测':'翻看记录簿'][stage]
+    const first = masked ? '读已知点 →' : onObservation && !guesses ? '去看曲线 →' : '动手读数 →'
+    next.textContent=[first,'选一段比较 →','作出判断 →',masked?'回到预测':'翻看记录簿'][stage]
     notes.dataset.stage=stage
     rack.dataset.stage=stage
     notes.dataset.mode=masked?'forecast':guesses&&stage===0?'review':'lesson'
@@ -602,7 +613,8 @@ function updateWork(){
     if(!hideMeters && timed){
       const question=btn(ticket,'能判断先后吗？',()=>{question.remove();inferFromSamples()})
     }
-    btn(ticket,hideMeters?'揭开表盘':'遮住表盘，试读曲线',()=>{
+    const meterName = onObservation ? '读数' : '表盘'
+    btn(ticket,hideMeters?'揭开'+meterName:'遮住'+meterName+'，试读曲线',()=>{
       stop();hideMeters=!hideMeters
       rack.classList.toggle('r-covered',hideMeters)
       $('.r-rack').setAttribute('aria-hidden',String(hideMeters))
@@ -645,6 +657,7 @@ function stop(){
   notes.classList.remove('r-running')
   const watch=$('.r-watch');if(watch)watch.textContent='播放变化'
   play.textContent='▶';play.setAttribute('aria-label','逐点播放')
+  onObservation?.()
 }
 function toggle(){
   if(timer)return stop()
@@ -652,6 +665,7 @@ function toggle(){
   const watch=$('.r-watch');if(watch)watch.textContent='暂停'
   play.textContent='Ⅱ';play.setAttribute('aria-label','暂停')
   timer=setInterval(()=>{read(cursor+1);if(cursor===limit())stop()},1060)
+  onObservation?.()
 }
 function seek(i,pin){
   stop()
@@ -672,7 +686,7 @@ function read(i){
   const values=series.map(col=>col[cursor])
   const [base,top]=masked ? visibleScale : fullScale
   setMeters(labels,values,base,top)
-  if(scene)illustrate(values,base,top,(ticks[cursor]-ticks[0])/(ticks[last]-ticks[0]),timeOfDay?ticks[cursor]:undefined)
+  if(scene && typeof illustrate==='function')illustrate(values,base,top,(ticks[cursor]-ticks[0])/(ticks[last]-ticks[0]),timeOfDay?ticks[cursor]:undefined)
   renderPlot(cursor,a,b,aligned,masked,(!guided || courseAt===0) && guesses?.some(Number.isFinite)?guesses:null)
   showCursor()
   if(guided&&courseAt===1){
@@ -680,6 +694,7 @@ function read(i){
     if(clock && clock.textContent!==tag(keys[0])+'　'+val(cursor))updateWork()
     work.querySelectorAll('.r-num').forEach((node,j)=>node.textContent=hideMeters?'？':fmt(series[j][cursor])+suffix(labels[j]))
   }
+  onObservation?.()
 }
 const visibleScale=limits(last)
 const fullScale=limits(last+1)

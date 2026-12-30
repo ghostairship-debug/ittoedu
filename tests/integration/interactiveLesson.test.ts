@@ -148,7 +148,7 @@ it('builds a named section course in a single author turn without a catalog look
     [job,{name:'composeCourse',input}][i-1] ?? '已交付。', undefined,true,classroom().preview,true)
   expect((await send('做一个可以从两个环节任选开始的互动课堂。')).status).toBe('completed')
   expect(requests).toHaveLength(3)
-  expect(requests.map(r=>r.selection.parameters?.tool_choice)).toEqual([undefined,'required',undefined])
+  expect(requests.map(r=>r.selection.parameters?.tool_choice)).toEqual([undefined,undefined,undefined])
   const html = await readFile(join(workspaceRoot,'index.html'),'utf8')
   expect(html).toContain('<button data-to="2">说说看</button>')
   expect(html).not.toContain('<dialog class="c-menu"')
@@ -208,7 +208,7 @@ it.each([true,false])('keeps a custom project with a preface when the author opt
 })
 
 it('lets authors opt out after selection and bypasses layouts for unselected work', async () => {
-  for (const layout of ['course','inquiry',undefined]) {
+  for (const layout of ['course','lab','inquiry',undefined]) {
     const job = {name:'produce',input:{action:'create',to:'index.html',layout}}
     const result = layout === 'inquiry' ? {name:'fillInquiry',input:{fullPage:source}}
       : layout === 'course' ? {name:'composeCourse',input:{title:'自制',pages:[{title:'折纸',main:source}]}} : source
@@ -216,6 +216,7 @@ it('lets authors opt out after selection and bypasses layouts for unselected wor
     const run = await send('按我的设计自制一份折纸互动网页。')
     expect(run.status).toBe('completed')
     expect(await readFile(join(workspaceRoot,'index.html'),'utf8')).toBe(source)
+    if (layout === 'lab') expect(requests[1].selection.parameters?.tool_choice).toBeUndefined()
     if (!layout) expect(requests[1].tools?.length ?? 0).toBe(0)
   }
 })

@@ -4,16 +4,21 @@ import { escapeHtmlText as text } from '../../../shared/html/htmlSourceEscaping'
 export type Surface = {html:string;css:string;script:string}
 
 // One chapter declaration covers all following activities up to the next one.
-export function chapters(pages: {title:string;chapter?:string}[]) {
+export function chapterEntries(pages: {title:string;chapter?:string}[]) {
   const grouped = pages.some(p => p.chapter?.trim())
-  const items: string[] = []
+  const items: {index:number;name:string}[] = []
   let previous = ''
   for (const [i,page] of pages.entries()) {
     const name = page.chapter?.trim() || (!grouped || !i ? page.title : '')
     if (!name || grouped && name === previous) continue
     previous = name
-    items.push('<button data-to="'+i+'">'+text(name)+'</button>')
+    items.push({index:i,name})
   }
+  return items
+}
+
+export function chapters(pages: {title:string;chapter?:string}[]) {
+  const items = chapterEntries(pages).map(({index,name}) => '<button data-to="'+index+'">'+text(name)+'</button>')
   return '<nav aria-label="教学板块" class="c-chapters">'+items.join('')+'</nav>'
 }
 

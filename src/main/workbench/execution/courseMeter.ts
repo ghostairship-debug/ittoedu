@@ -13,8 +13,7 @@ function movement(id: string, tint: string) {
       <circle r="6" fill="#19272a"/><circle r="5.1" fill="url(#${id}-steel)"/>
       <path d="M-4 0H4" stroke="#374343" stroke-width="1.8"/><path d="M-4 1H4" stroke="#fff8e2" stroke-width=".6"/>
     </g>`).join('')
-  return `<div class="meter-channel" style="--meter-color:${tint}">
-    <svg class="meter-dial" viewBox="0 0 212 128" aria-hidden="true">
+  return `<svg class="meter-dial" viewBox="0 0 212 128" aria-hidden="true">
       <defs>
         <linearGradient id="${id}-steel" x2=".12" y2="1">
           <stop stop-color="#fef9de"/><stop offset=".28" stop-color="#bbbcb1"/>
@@ -53,29 +52,25 @@ function movement(id: string, tint: string) {
       <path d="M12 26L26 12H186L200 26V43Q118 39 12 89Z" fill="#fff" opacity=".14"/>
       <path d="M12 26L26 12H149L71 116H30L106 12H95L24 114L12 102Z" fill="url(#${id}-shine)" opacity=".64"/>
       <path d="M13 27L27 13H186L199 26" stroke="#fffef2" stroke-width="1.5" opacity=".6" fill="none"/>
-    </svg>
+    </svg>`
+}
+
+function meterMarkup(digital: boolean): string {
+  const channel = (id: string, tint: string) => `<div class="meter-channel" style="--meter-color:${tint}">
+    ${digital ? '' : movement(id, tint)}
     <div class="meter-readout"><div class="meter-label"></div>
       <div class="meter-value"><b>—</b><span></span></div>
     </div>
   </div>`
+  return `<div class="instrument-meters">${channel('gauge-a', '#006d73')}${channel('gauge-b', '#cb482c')}</div>`
 }
 
-export function meterMarkup(): string {
-  return `<div class="instrument-meters">${movement('gauge-a', '#006d73')}${movement('gauge-b', '#cb482c')}</div>`
-}
-
-export const meterStyle = `
+const meterStyle = `
 .instrument-meters{
   display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3%;container-type:inline-size;
   color:#fff7db;text-shadow:0 1px 1px #051e22;font:600 16px/1.2 "Bahnschrift","Microsoft YaHei",sans-serif
 }
 .instrument-meters .meter-channel{display:grid;align-items:center;grid-template-columns:59% minmax(0,1fr);gap:4%}
-.instrument-meters .meter-dial{display:block;width:100%;height:auto;filter:drop-shadow(0 2px 2px #00191ec2);text-shadow:none}
-.instrument-meters .meter-scale{font:600 13px "Bahnschrift",Arial,sans-serif}
-.instrument-meters .meter-hand{transform-origin:106px 101px;transform:rotate(-72deg)}
-@media(prefers-reduced-motion:no-preference){
-  .instrument-meters .meter-hand{transition:transform .52s cubic-bezier(.2,.84,.25,1.115)}
-}
 .instrument-meters .meter-readout{min-width:0}
 .instrument-meters .meter-label{font-size:clamp(13px,2.45cqw,24px);letter-spacing:.04em;overflow-wrap:anywhere;text-wrap:balance}
 .instrument-meters .meter-label::before{
@@ -91,7 +86,6 @@ export const meterStyle = `
 .instrument-meters .meter-value span{font-size:.44em;color:#e9e7cf}
 @container(max-width:510px){
   .instrument-meters .meter-channel{grid-template-columns:100%;gap:5px}
-  .instrument-meters .meter-dial{width:min(100%,164px);margin:auto}
   .instrument-meters .meter-readout{display:flex;align-items:center;justify-content:center;gap:.4em;flex-wrap:wrap}
   .instrument-meters .meter-label{font-size:clamp(12px,3.6cqw,16px)}
   .instrument-meters .meter-value{font-size:min(7.2cqw,36cqw / var(--meter-width,3));margin:0}
@@ -99,20 +93,19 @@ export const meterStyle = `
 }
 `
 
-export const meterScript = String.raw`
-function setMeters(labels, values, min, max) {
-  const channels = document.querySelectorAll('.instrument-meters .meter-channel')
-  channels.forEach((channel, index) => {
-    const label = labels[index] || ''
-    const value = values[index]
-    const parts = label.match(/^(.*?)\s*(?:[／/]\s*(.+)|[（(]([^）)]+)[）)])\s*$/)
-    const unit = parts ? (parts[2] || parts[3]).trim() : ''
-    const digits = Number.isFinite(value) ? String(value) : '—'
-    channel.querySelector('.meter-label').textContent = parts ? parts[1].trim() : label
-    const readout = channel.querySelector('.meter-value')
-    readout.querySelector('b').textContent = digits
-    readout.querySelector('span').textContent = unit
-    readout.style.setProperty('--meter-width', digits.length * .57 + unit.length * .44 + .2)
+const dialStyle = `
+.instrument-meters .meter-dial{display:block;width:100%;height:auto;filter:drop-shadow(0 2px 2px #00191ec2);text-shadow:none}
+.instrument-meters .meter-scale{font:600 13px "Bahnschrift",Arial,sans-serif}
+.instrument-meters .meter-hand{transform-origin:106px 101px;transform:rotate(-72deg)}
+@media(prefers-reduced-motion:no-preference){
+  .instrument-meters .meter-hand{transition:transform .52s cubic-bezier(.2,.84,.25,1.115)}
+}
+@container(max-width:510px){
+  .instrument-meters .meter-dial{width:min(100%,164px);margin:auto}
+}
+`
+
+const moveHands = `
     const scale = channel.querySelector('.meter-scale')
     const range = min + ':' + max
     if (scale.dataset.range !== range) {
@@ -126,7 +119,26 @@ function setMeters(labels, values, min, max) {
     const proportion = max > min ? (value - min) / (max - min) : .5
     const hand = channel.querySelector('.meter-hand')
     hand.style.visibility = Number.isFinite(value) ? '' : 'hidden'
-    hand.style.transform = 'rotate(' + (144 * Math.max(0, Math.min(1, proportion)) - 72) + 'deg)'
+    hand.style.transform = 'rotate(' + (144 * Math.max(0, Math.min(1, proportion)) - 72) + 'deg)'`
+
+export function meterSurface(digital = false) {
+  const script = String.raw`
+function setMeters(labels, values, min, max) {
+  const channels = document.querySelectorAll('.instrument-meters .meter-channel')
+  channels.forEach((channel, index) => {
+    const label = labels[index] || ''
+    const value = values[index]
+    const parts = label.match(/^(.*?)\s*(?:[／/]\s*(.+)|[（(]([^）)]+)[）)])\s*$/)
+    const unit = parts ? (parts[2] || parts[3]).trim() : ''
+    const digits = Number.isFinite(value) ? String(value) : '—'
+    channel.querySelector('.meter-label').textContent = parts ? parts[1].trim() : label
+    const readout = channel.querySelector('.meter-value')
+    readout.querySelector('b').textContent = digits
+    readout.querySelector('span').textContent = unit
+    readout.style.setProperty('--meter-width', digits.length * .57 + unit.length * .44 + .2)
+${digital ? '' : moveHands}
   })
 }
 `
+  return { html:meterMarkup(digital), css:meterStyle+(digital?'':dialStyle), script }
+}

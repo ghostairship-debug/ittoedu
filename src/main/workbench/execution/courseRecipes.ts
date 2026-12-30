@@ -39,6 +39,8 @@ function pageFacts(page: Material, nav: Route) {
   return {
     nav, choices, order, steps, task, picture, scene: !!source,
     compare: !!page.compare, paths: !!page.paths,
+    textPair: !!page.compare && !!source && [source,page.compare].every(s =>
+      !/<(?:img|picture|video|svg|canvas|iframe|object)\b/i.test(s) && !!s.replace(/<[^>]+>/g,'').trim()),
     aside: !!page.aside,
     quote: /^<blockquote\b/i.test(source),
     table: /<table\b/i.test(source),
@@ -65,7 +67,16 @@ export const pageRecipes: Recipe[] = [
   {id:'balance', when:{task:true,brief:true,scene:true,many:true}, css:`
 [data-frame=balance] .c-body{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr)}`},
   {id:'evidence', when:{scene:true,task:true,steps:true},stepsWithScene:true},
-  {id:'swipe', when:{compare:true,scene:true,task:false}, css:`
+  {id:'parallel', when:{compare:true,scene:true,textPair:true}, css:`
+[data-frame=parallel] .c-body{grid-template-columns:minmax(0,2.35fr) minmax(0,1fr)}
+.c-parallel{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13em),1fr));gap:1em}
+.c-parallel>div{min-width:0;overflow:auto;border-block-start:3px solid var(--accent);padding:.6em 0}
+.c-parallel>div+div{border-color:var(--muted)}
+.c-parallel+.c-tools{justify-content:center;flex-wrap:wrap}
+.c-parallel+.c-tools button[aria-pressed=true]{background:var(--accent);color:var(--paper)}
+@media(prefers-reduced-motion:no-preference){.c-parallel>div:not([hidden]){animation:read-in .32s ease-out}}
+@keyframes read-in{from{opacity:.2;transform:translateY(.4em)}}`},
+  {id:'swipe', when:{compare:true,scene:true,task:false,textPair:false}, css:`
 [data-frame=swipe] .c-body{grid-template-columns:minmax(0,1.55fr) minmax(0,1fr)}`},
   {id:'stack', when:{nav:'lab'},css:`
 [data-frame=stack] .c-body{display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:1em}
@@ -137,12 +148,12 @@ body[data-preset=theatre] .c-step{text-align:left}
 
 // Match the active teaching environment first. Never rank by title keywords
 // or by the order in which files happened to be loaded.
-function select<T extends {nav:Route;instrument?:boolean}, V extends {id:string;when:Partial<T>}>(facts:T, catalog:V[], fallback:V) {
+function select<T extends {nav:Route;instrument?:boolean;compare?:boolean}, V extends {id:string;when:Partial<T>}>(facts:T, catalog:V[], fallback:V) {
   let best = fallback, score = -1
   for (const item of catalog) {
     const keys = Object.keys(item.when) as (keyof T)[]
     if (!keys.every(k => facts[k] === item.when[k])) continue
-    const weight = keys.length + (item.when.instrument ? 2 : item.when.nav ? 1 : 0) * Object.keys(facts).length
+    const weight = keys.length + (item.when.instrument ? 2 : item.when.nav || item.when.compare ? 1 : 0) * Object.keys(facts).length
     if (weight > score || weight === score && item.id < best.id) {
       best = item
       score = weight

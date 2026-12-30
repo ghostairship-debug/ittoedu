@@ -144,3 +144,55 @@ it('keeps custom styling, scripts and nested scene paths when composing a course
   expect(parts[1]!.body).toContain(args.css)
   expect(parts[2]!.body).toContain(args.script)
 })
+
+it('combines one manuscript with different stages without rewriting its navigation or custom media', () => {
+  const pages = [{title:'甲',chapter:'东',order:['a','b']},{title:'乙',chapter:'西'}]
+  const render=(args:object)=>String(assembled(courseSubmission('course','index.html').body(JSON.stringify({
+    title:'出发',pages,grade:2,setting:'coast',...args,
+  })))[0]!.body)
+  expect(render({})).toContain('data-look="pop" data-stageview="landmarks"')
+  expect(render({nav:'linear',grade:8})).toContain('data-look="paper" data-stageview="panorama"')
+  const packs=render({group:{total:11,size:3},script:'window.keep=true'})
+  expect(packs).toContain('window.keep=true')
+  expect(packs).toContain('data-stageview="manipulate"')
+  expect(packs).not.toContain('class="coast"')
+  expect(render({setting:undefined,group:{total:11,size:0}})).toContain('data-stageview="plain"')
+  for (const override of [{theme:'chalk'},{script:'window.keep=true'},{pages:[{title:'图',main:'<canvas></canvas>'}]}])
+    expect(render({setting:undefined,...override})).not.toContain('data-stageview=')
+})
+
+it('keeps a single measurement table and defers to explicit forecasting or other scales', () => {
+  const data = {axis:'分钟',values:[1,2,3],scene:['covered','open'],
+    series:[{label:'甲',values:[15,12,7]},{label:'乙',values:[15,10,6]}]}
+  const build=(grade:number,args:object={})=>String(assembled(courseSubmission('lab','index.html').body(
+    JSON.stringify({title:'比较',grade,lab:{...data,...args}})))[0]!.body)
+  const touch = build(4)
+  expect(touch).toContain('data-stageview="touch"')
+  expect(touch.match(/<table>/g)).toHaveLength(1)
+  for (const other of [build(9),build(4,{forecast:true}),build(4,{valueUnit:'℉'})])
+    expect(other).not.toContain('data-stageview="touch"')
+})
+
+it('retains an explicit setting together with an existing theme and local controls', () => {
+  const build = (setting?:string) => String(assembled(courseSubmission('linear','index.html').body(JSON.stringify({
+    title:'朗读',theme:'press',setting,css:'article{color:#182538}',script:'window.note=1',
+    pages:[{title:'一',main:'<article>朗读</article>'},{title:'二',main:'<button>改读</button>'}],
+  })))[0]!.body)
+  const mixed = build('library')
+  expect(mixed).toContain('data-look="press" data-stageview="inset"')
+  expect(mixed).toContain('class="bookroom"')
+  expect(mixed).toContain('window.note=1')
+  expect(mixed).toContain('<button>改读</button>')
+  expect(build()).not.toContain('data-stageview=')
+})
+
+it('shows complete text comparisons and ships the image slider only for artwork or explicit swipe', () => {
+  const render = (main:string,compare:string,frame?:string) => String(assembled(courseSubmission('reading','index.html').body(
+    JSON.stringify({title:'比较',pages:[{title:'同读',main,compare,frame}]})))[0]!.body)
+  const pair = render('<p>甲</p>','<blockquote>乙</blockquote>')
+  expect(pair).toContain('class="c-parallel"')
+  expect(pair).not.toContain('function split(value)')
+  expect(pair).not.toContain('const progress = activity')
+  expect(render('<svg></svg>','<svg></svg>')).toContain('class="c-divider"')
+  expect(render('甲','乙','swipe')).toContain('function split(value)')
+})

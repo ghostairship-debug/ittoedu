@@ -4623,9 +4623,9 @@ export class ExecutionEngine {
       '以上是这版原件已取得的画面。补证时直接核对。若无需再改，给出随稿说明并交空数组 []，不再写入。' })
     const tools = reader ? [reader.tool] : []
     if (submission) tools.push(submission.tool)
-    // Layout was already chosen by produce. Scope the response format to this
-    // author only, leaving ordinary turns and plain text continuation untouched.
-    const form = submission && ['openai-chat', 'openai-responses', 'chatgpt-responses'].includes(effectiveModelProtocol(selection))
+    // A whole-course author can hand in a manuscript or a complete custom
+    // lesson in this same turn. The single-question form has its own fullPage.
+    const form = submission && job.layout === 'inquiry' && ['openai-chat', 'openai-responses', 'chatgpt-responses'].includes(effectiveModelProtocol(selection))
       && (selection.parameters?.tool_choice ?? 'auto') === 'auto'
       ? { ...selection, parameters: { ...selection.parameters, tool_choice: 'required' } } : selection
     const parts: ProjectPart[] = []

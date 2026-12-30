@@ -5,9 +5,14 @@ export function activityMarkup(page: {
   compare?: string
   choices?: { html: string, correct?: boolean, feedback?: string }[]
   order?: string[]
-}, predict: boolean): { scene: string, task: string } {
+}, predict: boolean, parallel = false): { scene: string, task: string } {
   const { main = '', compare, choices, order } = page
-  const scene = compare ? `<div class="c-compare">
+  const scene = compare && parallel ? `<div class="c-parallel"><div>${main}</div><div>${compare}</div></div>
+    <div class="c-tools" role="group" aria-label="选择对读内容">
+      <button type="button" aria-pressed="false">只读一</button>
+      <button type="button" aria-pressed="true">对读</button>
+      <button type="button" aria-pressed="false">只读二</button>
+    </div>` : compare ? `<div class="c-compare">
     <div class="c-pair">
       <div class="c-before">${main}</div>
       <div class="c-after">${compare}</div>
@@ -49,7 +54,7 @@ export function activityMarkup(page: {
   return { scene, task }
 }
 
-export const activityScript = `
+const commonScript = `
 const courseAnswers = new WeakMap()
 function readAnswers(slide, onlyGuess) {
   return Array.from(slide.querySelectorAll(onlyGuess ? '[data-predict]' : '.c-activity'))
@@ -63,6 +68,18 @@ function cue(node, frames, duration = 230) {
   }
 }
 
+`
+const parallelScript = `
+for (const spread of document.querySelectorAll('[data-frame=parallel] .c-parallel')) {
+  const buttons = spread.nextElementSibling.querySelectorAll('button')
+  buttons.forEach((button,i) => button.onclick = () => {
+    spread.children[0].hidden = i === 2
+    spread.children[1].hidden = i === 0
+    for (const b of buttons) b.setAttribute('aria-pressed',String(b === button))
+  })
+}
+`
+const swipeScript = `
 for (const compare of document.querySelectorAll('section.slide .c-compare')) {
   const pair = compare.querySelector('.c-pair')
   const handle = pair.querySelector('.c-divider')
@@ -108,6 +125,8 @@ for (const compare of document.querySelectorAll('section.slide .c-compare')) {
   split(50)
 }
 
+`
+const taskScript = `
 for (const activity of document.querySelectorAll('section.slide .c-activity')) {
   const slide = activity.closest('section.slide')
   const reset = activity.querySelector('.c-reset')
@@ -239,6 +258,10 @@ for (const activity of document.querySelectorAll('section.slide .c-activity')) {
   restart()
 }
 `
+
+export function activityScript(tasks:boolean, swipe:boolean, parallel:boolean) {
+  return commonScript + (swipe ? swipeScript : '') + (parallel ? parallelScript : '') + (tasks ? taskScript : '')
+}
 
 export const activityStyle = `
 .c-activity,.c-items,.c-compare{display:grid;gap:.5em;min-width:0}
