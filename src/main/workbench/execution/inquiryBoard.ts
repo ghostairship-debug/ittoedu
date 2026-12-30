@@ -48,7 +48,7 @@ body[data-layout=inquiry]::before{
 :where(header small){color:var(--sky);letter-spacing:.08em}
 :where(h1,h2,h3,strong){font-weight:normal}
 :where(h1){
-  position:relative;font:normal clamp(36px,min(4.65vw,7.7svh),84px)/1.17 "STXinwei","KaiTi","Kaiti SC",var(--hand);
+  position:relative;font:normal clamp(36px,min(4.65vw,7.7svh,87vw / var(--title-length)),84px)/1.17 "STXinwei","KaiTi","Kaiti SC",var(--hand);
   letter-spacing:.03em;color:var(--yellow);text-wrap:balance;transform:rotate(-1deg);
   padding-bottom:.29em;mask-image:var(--grain);-webkit-text-stroke:.018em currentColor
 }
@@ -75,6 +75,10 @@ body[data-layout=inquiry]::before{
   mask:${bulb} center/100% 100%;transform:rotate(-12deg)
 }
 :where(aside>p){color:#e0f2e9;font-size:.93em}
+:where(body>aside:not(:has(h2)))::after{
+  content:"";order:-1;width:1.6em;height:1.8em;background:var(--yellow);
+  mask:${bulb} center/100% 100%;transform:rotate(-12deg)
+}
 :where(aside>output){display:block;color:var(--sky);font-size:.95em}
 :where(aside>output:empty),[hidden]{display:none}
 :where(blockquote){font-size:clamp(29px,min(3.3vw,5.5svh),58px);line-height:1.82;letter-spacing:.11em;mask-image:var(--grain)}
@@ -104,16 +108,17 @@ body[data-layout=inquiry]::before{
 :where(:focus-visible){outline:3px dashed var(--sky);outline-offset:3px}
 @media(max-width:860px){
   body[data-layout=inquiry]{grid-template-columns:100%;font-size:clamp(19px,4.7vw,25px);
-    padding:4svh 6vw max(18vw,90px);gap:3.4svh}
+    padding:4svh 6vw max(18vw,90px);gap:2.6svh}
   body[data-layout=inquiry]::before{border-image-width:14vw 35vw 17vw 19vw}
   :where(header){width:76%;padding-left:4%}
   :where(header)::before{top:4svh;width:5vw}
-  :where(h1){font-size:clamp(28px,6.8vw,43px)}
+  :where(h1){font-size:clamp(23px,min(7.2vw,150vw / var(--title-length)),43px)}
   :where(body>main){min-height:0}
   :where(main>svg,figure>svg){max-height:38svh}
-  :where(body:has(>main)>aside){grid-column:1;min-height:0;padding:3.3svh 0 0;gap:.44em}
+  :where(body:has(>main)>aside){grid-column:1;min-height:0;padding:2.5svh 0 0;gap:.44em}
   :where(body:has(>main)>aside)::before{width:100%;height:4px;mask:${underline} center/100% 100%}
   :where(aside>h2:first-child){font-size:1.16em}
+  :where(body>aside:not(:has(h2)))::after{display:none}
   :where(table){font-size:1em}
   :where(blockquote){font-size:clamp(25px,6.4vw,35px);line-height:1.65}
 }
@@ -142,29 +147,48 @@ export const choiceStyle = `
   color:var(--result);background:var(--correction) right .25em center/1.45em 1.2em no-repeat
 }
 :where([data-feedback]:not(button)[aria-pressed=true]){outline:3px solid var(--result);outline-offset:3px}
-:where(main:has(>button[data-feedback] svg)){flex-flow:row wrap;align-items:center;align-content:center}
-:where(main button[data-feedback]:has(svg)){flex:1 1 25%;flex-direction:column;min-width:0;gap:.32em;padding:5px;mask-image:var(--grain)}
-:where(main button[data-feedback]:has(svg))::after{left:calc(50% - .8em);top:5px}
-:where(main button[data-feedback]:has(svg)[aria-pressed=true]){background-position:calc(50% + 1.6em) .15em}
-:where(main button[data-feedback] svg){width:100%;height:auto}
-:where(main:has(>button[data-feedback] svg)>:not(button)){flex-basis:100%}
+:where(main:has(>button[data-feedback] :is(svg,img))){flex-flow:row wrap;align-items:center;align-content:center}
+:where(main button[data-feedback]:has(svg,img)){
+  flex:1 1 25%;flex-direction:column;min-width:0;gap:.32em;padding:5px;
+  mask-image:linear-gradient(#0009,#0009),var(--grain)
+}
+:where(main button[data-feedback]:has(svg,img))::after{left:calc(50% - .8em);top:5px}
+:where(main button[data-feedback]:has(svg,img)[aria-pressed=true]){background-position:calc(50% + 1.6em) .15em}
+:where(main button[data-feedback]:has(svg,img):has(>p,>figcaption,>span)){
+  color:var(--result,var(--sky));background-position:right .25em top .18em;background-size:1.05em 1em
+}
+:where(main button[data-feedback]:has(svg,img):has(>p,>figcaption,>span))::before,
+:where(main button[data-feedback]:has(svg,img):has(>p,>figcaption,>span))::after{content:none}
+:where(main button[data-feedback] :is(svg,img)){width:100%;height:auto;object-fit:contain}
+:where(main:has(>button[data-feedback] :is(svg,img))>:not(button)){flex-basis:100%}
 [data-inquiry-review]:not([hidden]){
-  display:grid;grid-template-columns:1fr auto;align-items:start;gap:4px 12px;color:var(--result);
+  color:var(--result);
   font-size:.93em;line-height:1.42;padding-top:.56em;position:relative
 }
 [data-inquiry-review]::before{content:"";position:absolute;top:0;left:0;width:100%;height:5px;background:#fbffe28c;mask:${underline} center/100% 100%}
-[data-inquiry-review] output{display:grid;gap:.18em;min-width:0;grid-column:1/-1}
+[data-inquiry-review] output{display:grid;gap:.18em;min-width:0}
 [data-inquiry-review] strong{font-size:1.14em;color:inherit;padding-right:4em;min-height:42px}
 [data-inquiry-review] span{color:var(--ink)}
 [data-inquiry-review] button{padding:.25em .4em;color:var(--sky);font-size:.94em;border:0;position:absolute;right:0;top:.35em}
 [data-inquiry-review] button::after{content:"";position:absolute;bottom:0;left:0;width:100%;height:.45em;background:currentColor;mask:${sweep} center/100% 100%}
 @media(max-width:860px){
-  :where(main>button[data-feedback]:has(svg)[aria-pressed=true]){background-size:1em .9em;background-position:calc(50% + 1.31em) .4em}
   [data-inquiry-review]:not([hidden]){
     position:sticky;bottom:0;z-index:2;max-height:36svh;overflow:auto;
     background:var(--board) center/220% auto;padding:.75em 6vw max(.65em,env(safe-area-inset-bottom));margin:0 -6vw
   }
   [data-inquiry-review]::before{left:6vw;width:88%}
   [data-inquiry-review] button{right:6vw}
+}
+@media(max-width:600px){
+  :where(main:has(>button[data-feedback] :is(svg,img))){gap:.25em}
+  :where(main>button[data-feedback]:has(svg,img)){
+    flex-basis:100%;flex-direction:row;justify-content:center;gap:.7em;position:relative;padding:0
+  }
+  :where(main>button[data-feedback]:has(svg,img))::before{position:absolute;left:.7em}
+  :where(main>button[data-feedback]:has(svg,img))::after{left:.7em;top:calc(50% - .8em)}
+  :where(main>button[data-feedback] :is(svg,img)){width:62%;max-height:12svh}
+  :where(main>button[data-feedback]:has(svg,img):has(>p,>figcaption,>span)){padding-right:2em;font-size:.91em}
+  :where(main>button[data-feedback]>:is(p,figcaption,span)){flex:1;text-align:center}
+  :where(main>button[data-feedback]:has(svg,img)[aria-pressed=true]){background-position:right .65em center}
 }
 `

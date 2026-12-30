@@ -125,15 +125,15 @@ export function composeInquiry(source: string) {
   }
   if (htmlDocumentKind(source) === 'document') return source
   const { tokens } = scanHtmlSource(source)
-  const title = escapeHtmlText(htmlPageTitle(source, tokens))
+  const title = htmlPageTitle(source, tokens)
   const choices = tokens.some(t => t.kind === 'start-tag' && t.attributes?.some(a => a.name === 'data-feedback'))
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${title}</title>
-<style>${boardStyle}${choices ? choiceStyle : ''}</style>
+<title>${escapeHtmlText(title)}</title>
+<style>:root{--title-length:${Math.max(1, Array.from(title).length)}}${boardStyle}${choices ? choiceStyle : ''}</style>
 </head>
 <body data-layout="inquiry">
 ${source}${choices ? choiceControl : ''}
