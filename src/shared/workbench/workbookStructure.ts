@@ -41,11 +41,15 @@ export function reverseWorkbookEdits(edits: readonly WorkbookStructureEdit[]): W
   })
 }
 
+function rowMoveKey(edit: RowPermutation) {
+  return JSON.stringify([edit.rows, 'columns' in edit ? edit.columns : edit.fixed])
+}
+
 function sameEdit(a: WorkbookStructureEdit, b: WorkbookStructureEdit) {
   if (a.type === 'columnPermutation' && b.type === 'columnPermutation')
     return a.sheet === b.sheet && JSON.stringify(a.columns) === JSON.stringify(b.columns)
   if (a.type === 'rowPermutation' && b.type === 'rowPermutation')
-    return a.sheet === b.sheet && JSON.stringify([a.rows, a.fixed]) === JSON.stringify([b.rows, b.fixed])
+    return a.sheet === b.sheet && rowMoveKey(a) === rowMoveKey(b)
   return a.type === b.type && (!('sheet' in a) || 'sheet' in b && a.sheet === b.sheet)
     && (!('name' in a) || 'name' in b && a.name === b.name)
     && (!('index' in a) || 'index' in b && a.index === b.index && a.count === b.count)

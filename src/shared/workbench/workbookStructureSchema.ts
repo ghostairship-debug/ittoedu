@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { position } from './xlsxCoordinates'
+import { position, XLSX_COLUMN_LIMIT } from './xlsxCoordinates'
 
 export const embeddedWorkbookOriginSchema = z.strictObject({
   projectId: z.string().min(1), assetId: z.string().min(1), name: z.string().min(1),
@@ -19,11 +19,17 @@ function permutation<T>(pairs: [T, T][]) {
   const from = new Set(pairs.map(([a]) => a)), to = new Set(pairs.map(([, b]) => b))
   return from.size === pairs.length && to.size === pairs.length && pairs.every(([a]) => to.has(a))
 }
-export const rowPermutationSchema = z.strictObject({
+const rowMove = {
   type: z.literal('rowPermutation'), sheet: z.string(),
   rows: z.array(z.tuple([z.number().int().min(1).max(1048576), z.number().int().min(1).max(1048576)])),
-  fixed: z.array(z.string().regex(/^[A-Z]{1,3}$/)),
-}).refine(({ rows }) => permutation(rows))
+}
+const columnIndex = z.number().int().min(1).max(XLSX_COLUMN_LIMIT)
+export const rowPermutationSchema = z.union([
+  // A range sort knows its inclusive column bounds, even across empty cells.
+  z.strictObject({ ...rowMove, columns: z.tuple([columnIndex, columnIndex]).refine(([first, last]) => first <= last) }),
+  // Earlier journals and externally matched records list stationary columns.
+  z.strictObject({ ...rowMove, fixed: z.array(z.string().regex(/^[A-Z]{1,3}$/)) }),
+]).refine(({ rows }) => permutation(rows))
 const column = z.string().regex(/^[A-Z]{1,3}$/).refine(name => !!position(name + '1'))
 export const columnPermutationSchema = z.strictObject({
   type: z.literal('columnPermutation'), sheet: z.string(),

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { OfficeDocumentSnapshot } from './officeDocument'
 import { officeEditContentSchema, type OfficeContentInspection, type OfficeEditContent } from './officeFiles'
+import { position } from './xlsxCoordinates'
 import { shiftA1Range, xlsxAxisChange } from './xlsxReferenceSyntax'
 import { xlsxTrialSeriesRequest, type XlsxTrialSelection, type XlsxTrialSeries } from './xlsxTrialSeries'
 
@@ -64,7 +65,11 @@ export function shiftEmbeddedWorkbookRef(source: Source, content: WorkbookRefere
       if (edit.type === 'columnPermutation') {
         const column = edit.columns.find(([from]) => from === cell[1])
         if (column) range = column[1] + cell[2]
-      } else if (!edit.fixed.includes(cell[1])) {
+      } else {
+        if ('columns' in edit) {
+          const column = position(range)?.column
+          if (!column || column < edit.columns[0] || column > edit.columns[1]) continue
+        } else if (edit.fixed.includes(cell[1])) continue
         const row = edit.rows.find(([from]) => from === Number(cell[2]))
         if (row) range = cell[1] + row[1]
       }

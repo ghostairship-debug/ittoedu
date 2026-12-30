@@ -7,6 +7,8 @@ import { fillRange, rangeBetween, translateFormula } from '../../src/renderer/do
 import type { OfficeCellValue, OfficeEditContent } from '../../src/shared/workbench/officeFiles'
 import { shiftFormulaReferences } from '../../src/main/workbench/office/xlsxFormulaReferences'
 import { projectEmbeddedWorkbook } from '../../src/main/workbench/office/embeddedWorkbookProjection'
+import { shiftEmbeddedWorkbookRef } from '../../src/shared/workbench/embeddedWorkbook'
+import { rowPermutationSchema } from '../../src/shared/workbench/workbookStructureSchema'
 
 const inspect = (bytes: Uint8Array) => { const view = inspectOfficeContent(bytes, 'xlsx'); if (view.format !== 'xlsx') throw new Error('Expected XLSX'); return view.sheets[0] }
 const edits = (bytes: Uint8Array, edits: Extract<OfficeEditContent, { format: 'xlsx' }>['edits']) => applyOfficeContent(bytes, { format: 'xlsx', operation: 'edit', edits })
@@ -58,9 +60,19 @@ describe('Excel daily range operations preserve package semantics', () => {
       { type: 'sortRange', sheet: 'Data', range, column: 2, direction: 'asc', header: true },
     ] } })
     const { workbookMoves, snapshot } = await sort('A1:B4')
-    expect(workbookMoves).toEqual([{ type: 'rowPermutation', sheet: 'Data', rows: [[3, 2], [4, 3], [2, 4]], fixed: expect.arrayContaining(['D']) }])
+    expect(workbookMoves).toHaveLength(1)
+    expect(rowPermutationSchema.parse(workbookMoves?.[0])).toEqual({
+      type: 'rowPermutation', sheet: 'Data', rows: [[3, 2], [4, 3], [2, 4]], columns: [1, 2],
+    })
     expect(snapshot.inspection.sheets[0].cells.filter(c => /^[AD][234]$/.test(c.cell)).map(c => c.value)).toEqual(['乙', 1, '丙', 2, '甲', 3])
     expect((await sort('B1:B4')).workbookMoves).toBeUndefined()
+  })
+
+  it('keeps reading earlier sort histories that identify stationary columns', () => {
+    const move = rowPermutationSchema.parse({ type: 'rowPermutation', sheet: 'Data', rows: [[2, 3], [3, 2]], fixed: ['D'] })
+    const shifted = (range: string) => shiftEmbeddedWorkbookRef({ sheet: 'Data', range }, { format: 'xlsx', edits: [move] })
+    expect(shifted('B2')?.range).toBe('B3')
+    expect(shifted('D2')?.range).toBe('D2')
   })
 
   it('sorts values and their cell styles together inside the selected rectangle, retaining the header and outside data', async () => {

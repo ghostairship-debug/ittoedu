@@ -475,19 +475,16 @@ function sortCells(pkg: OfficePackage, sheet: Sheet, edit: Extract<XlsxEdit, { t
   // Use the order just computed (including ties). Sorting part of a contiguous
   // table edits individual fields, not record identities. Separate blocks stay put.
   if (workbookMoves) {
-    const fixed = new Set<number>()
-    let complete = true
-    for (const cell of cells) {
+    const partial = cells.some(cell => {
       const { row, column } = address(cell.getAttribute('r') ?? '')
-      if (column >= range.first.column && column <= range.last.column) continue
-      fixed.add(column)
-      if (row >= range.first.row && row <= range.last.row &&
-        (column === range.first.column - 1 || column === range.last.column + 1) && cell.hasChildNodes()) complete = false
-    }
-    if (complete) {
+      return row >= range.first.row && row <= range.last.row &&
+        (column === range.first.column - 1 || column === range.last.column + 1) && cell.hasChildNodes()
+    })
+    if (!partial) {
       const moves: RowPermutation['rows'] = []
       rows.forEach((from, i) => { if (from !== start + i) moves.push([from, start + i]) })
-      if (moves.length) workbookMoves.push({ type: 'rowPermutation', sheet: sheet.name, rows: moves, fixed: [...fixed].map(columnLabel) })
+      if (moves.length) workbookMoves.push({ type: 'rowPermutation', sheet: sheet.name, rows: moves,
+        columns: [range.first.column, range.last.column] })
     }
   }
   for (const cell of source) cell.parentNode!.removeChild(cell)
