@@ -6,7 +6,7 @@ import type {} from '@univerjs/sheets-formula/facade'
 
 import type { XlsxCalculator, XlsxCalculatedCell, XlsxCalculationIssue, XlsxScalar } from '../../../core/office/xlsxCalculation'
 import { cellName } from '../../../shared/workbench/xlsxCoordinates'
-import { parseA1Range } from '../../../shared/workbench/xlsxReferenceSyntax'
+import { parseA1Range, rewriteXlsxReferences } from '../../../shared/workbench/xlsxReferenceSyntax'
 
 const excelErrors = new Set(['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#SPILL!', '#CALC!', '#GETTING_DATA'])
 // This adapter intentionally projects calculation data, not file-system identity,
@@ -21,21 +21,29 @@ export function formulaCode(formula: string): string {
     text.startsWith('"') ? ' ' : text.includes('[') ? '[]' : text.includes(':') ? "'' : ''" : "''")
 }
 
-// The engine accepts Data!A1:Data!A2. Exempt only proven same-sheet
-// endpoints from the 3-D check, keeping the spelling used by FORMULATEXT.
-function rangeCheckCode(formula: string, sheets: ReadonlyMap<string, string>, owner?: string) {
-  if (!formula.includes(':') || !formula.includes('!')) return formulaCode(formula)
-  const sheetKey = (name: string) => (name.startsWith("'") ? name.slice(1, -1).replaceAll("''", "'") : name).toLowerCase()
+const sheetKey = (name: string) => (name.startsWith("'") ? name.slice(1, -1).replaceAll("''", "'") : name).toLowerCase()
+
+// The engine cannot read repeated qualifiers on whole axes. Give preflight
+// and calculation the same single-qualifier form, only for proven peers.
+function normalizeSheetRanges(formula: string, sheets: ReadonlyMap<string, string>, owner?: string) {
+  if (!formula.includes(':') || !formula.includes('!')) return formula
   const ranges = /"(?:[^"]|"")*"|(?<![#\]!\p{L}\p{N}_.$])(?:('(?:[^']|'')*'|[\p{L}\p{N}_.]+)!)?([A-Za-z0-9$]+)\s*:\s*('(?:[^']|'')*'|[\p{L}\p{N}_.]+)!([A-Za-z0-9$]+)(?![!\p{L}\p{N}_.$(])|'(?:[^']|'')*'/gu
-  return formulaCode(formula.replace(ranges, (token, left: string | undefined, from: string, right: string, to: string) => {
+  return formula.replace(ranges, (token, left: string | undefined, from: string, right: string, to: string) => {
     if (!right || !parseA1Range(from + ':' + to)) return token
     // A bare first token might itself be the start sheet of a 3-D range.
     if (!left && sheets.has(from.toLowerCase())) return token
     const sheet = sheetKey(right)
     if (!sheets.has(sheet) || sheet !== (left ? sheetKey(left) : owner?.toLowerCase())) return token
-    return (left ? left + '!' : '') + from + ':' + to
-  }))
+    return (left ?? right) + '!' + from + ':' + to
+  })
 }
+
+// A cross-sheet Totals!Amount can otherwise bind to the workbook's Amount.
+// Resolve local names before registration, keeping each sheet's scope private
+// to this calculation. Quoted text, function calls and cell ranges stay intact.
+const scopedKey = (sheet: string, name: string) => sheet.toLowerCase() + '\0' + name.toLowerCase()
+const nameToken = /"(?:[^"]|"")*"|(?<![#\]!\p{L}\p{N}_.$\\])(?:('(?:[^']|'')*'|[\p{L}\p{N}_.]+)!)?(?:\$?[A-Za-z]{1,3}\s*:\s*\$?[A-Za-z]{1,3}(?![\p{L}\p{N}_.$\\!])|([\p{L}_\\][\p{L}\p{N}_.\\]*)(?![\p{L}\p{N}_.$\\!]|\s*\())|'(?:[^']|'')*'/gu
+
 /** Excel requires a future-function name immediately followed by "(". Leave
  * unmatched tokens intact, including spaces that denote range intersection. */
 export function mapXlsxFunctionNames(formula: string, rewrite: (name: string) => string | undefined): string {
@@ -45,8 +53,13 @@ export function mapXlsxFunctionNames(formula: string, rewrite: (name: string) =>
 export function xlsxFutureFunctionName(name: string): string | undefined {
   return /^_xlfn\.(?:_xlws\.)?(.+)$/i.exec(name)?.[1]
 }
-function calculationFormula(formula: string, sheetNames: ReadonlyMap<string, string>): string {
-  const source = mapXlsxFunctionNames(formula.replace(/^=/, ''), xlsxFutureFunctionName)
+function calculationFormula(formula: string, sheetNames: ReadonlyMap<string, string>, localNames: ReadonlyMap<string, string>, owner?: string): string {
+  const ranges = normalizeSheetRanges(formula.replace(/^=/, ''), sheetNames, owner)
+  let source = mapXlsxFunctionNames(ranges, xlsxFutureFunctionName)
+  if (localNames.size) source = source.replace(nameToken, (token, label: string | undefined, name: string | undefined) => {
+    const sheet = label ? sheetKey(label) : owner
+    return name && sheet ? localNames.get(scopedKey(sheet, name)) ?? token : token
+  })
   if (!source.includes('!')) return source
   // Excel ignores sheet name case, while Univer looks up the exact label.
   // Only adapt qualifiers in this projection, leaving string literals intact.
@@ -59,6 +72,7 @@ const key = (sheet: string, row: number, column: number) => `${sheet}:${row}:${c
 // These functions consume or expose names as text. Keep the translation local
 // to this workbook's executors, after the formula has evaluated its arguments.
 function adaptSheetNames(functions: IFunctionService, names: ReadonlyMap<string, string>,
+  localNames: ReadonlyMap<string, string>, sheetById: ReadonlyMap<string, string>,
   originals?: ReadonlyMap<string, string>) {
   const { StringValueObject, ArrayValueObject, BaseReferenceObject, NumberValueObject, ErrorValueObject, ErrorType } =
     require('@univerjs/engine-formula') as typeof import('@univerjs/engine-formula')
@@ -73,7 +87,11 @@ function adaptSheetNames(functions: IFunctionService, names: ReadonlyMap<string,
       if (cell instanceof StringValueObject) {
         const value = cell.getValue()
         const sheet = /^(?:'(?:[^']|'')*'|[^'!]+)(?=!)/.exec(value)?.[0]
-        if (sheet) {
+        // The name may come from a cell, not a string literal in the formula.
+        const owner = sheet ? sheetKey(sheet) : this.subUnitId && sheetById.get(this.subUnitId)
+        const local = owner && localNames.get(scopedKey(owner, sheet ? value.slice(sheet.length + 1) : value))
+        if (local) address = StringValueObject.create(local)
+        else if (sheet) {
           // An unresolved sheet can otherwise read this sheet's same cell.
           const label = names.get(sheet.toLowerCase())
           if (!label) return ErrorValueObject.create(ErrorType.REF)
@@ -152,7 +170,14 @@ export const calculateXlsxHeadless: XlsxCalculator = async (input, options) => {
     const data: Record<string, Partial<import('@univerjs/core').IWorksheetData>> = {}
     const sheetNames = new Map<string, string>()
     const quote = (name: string) => "'" + name.replaceAll("'", "''") + "'"
-    const originals = input.sheets.some(sheet => sheet.name.includes('!')) ? new Map<string, string>() : undefined
+    const originals = new Map<string, string>()
+    const sheetById = new Map(input.sheets.map(sheet => [sheet.id, sheet.name]))
+    const localNames = new Map<string, string>()
+    for (const [i, item] of input.names.entries()) {
+      const owner = item.sheetId && sheetById.get(item.sheetId)
+      if (owner && !/^_xlnm\./i.test(item.name))
+        localNames.set(scopedKey(owner, item.name), '_local_' + unitId.slice(-12) + '_' + i)
+    }
     for (const [i, { name }] of input.sheets.entries()) {
       // Univer splits even quoted labels at '!'. A backslash is illegal in
       // Excel sheet names, so this private label cannot shadow another sheet.
@@ -164,10 +189,12 @@ export const calculateXlsxHeadless: XlsxCalculator = async (input, options) => {
       const cellData: Record<number, Record<number, import('@univerjs/core').ICellData>> = {}
       for (const cell of sheet.cells) {
         const row = cellData[cell.row - 1] ??= {}
-        if (originals && cell.formula?.includes('!'))
-          originals.set(key(sheet.id, cell.row - 1, cell.column - 1), '=' + cell.formula.replace(/^=/, ''))
-        row[cell.column - 1] = cell.formula !== undefined ? { f: '=' + calculationFormula(cell.formula, sheetNames) }
-          : { v: cell.value, ...(typeof cell.value === 'number' ? { t: CellValueType.NUMBER }
+        if (cell.formula !== undefined) {
+          const f = '=' + calculationFormula(cell.formula, sheetNames, localNames, sheet.name)
+          const original = '=' + cell.formula.replace(/^=/, '')
+          if (f !== original) originals.set(key(sheet.id, cell.row - 1, cell.column - 1), original)
+          row[cell.column - 1] = { f }
+        } else row[cell.column - 1] = { v: cell.value, ...(typeof cell.value === 'number' ? { t: CellValueType.NUMBER }
             : typeof cell.value === 'boolean' ? { t: CellValueType.BOOLEAN } : { t: typeof cell.value === 'string' && excelErrors.has(cell.value) && !cell.error ? CellValueType.FORCE_STRING : CellValueType.STRING }) }
       }
       data[sheet.id] = { id: sheet.id, name: sheetNames.get(sheet.name.toLowerCase())!, rowCount: 1048576, columnCount: 16384, cellData,
@@ -179,9 +206,9 @@ export const calculateXlsxHeadless: XlsxCalculator = async (input, options) => {
     const filteredRows = new Map(input.sheets.map(sheet => [sheet.id, new Set((sheet.filteredRows ?? []).map(row => row - 1))]))
     injector.get(ISheetRowFilteredService).register((unit, sheet, row) => unit === unitId && (filteredRows.get(sheet)?.has(row) ?? false))
     const functions = injector.get(IFunctionService)
-    adaptSheetNames(functions, sheetNames, originals)
+    adaptSheetNames(functions, sheetNames, localNames, sheetById, originals.size ? originals : undefined)
     function preflight(formula: string, location: string, owner?: string) {
-      const code = rangeCheckCode(formula, sheetNames, owner)
+      const code = formulaCode(normalizeSheetRanges(formula, sheetNames, owner))
       if (/:\s*(?:''|[^\s\\/*+\-^&=<>%:,;()\[\]{}"'!]+)!/.test(code))
         issues.push({ location, code: 'formula-reference-not-supported', message: '保留原公式：当前计算路径不能可靠计算三维或跨表双端点引用。' })
       if (/[\[\]{}]/.test(code)) issues.push({ location, code: 'formula-reference-not-supported', message: '保留原公式：当前计算路径不支持外部、结构化或数组引用。' })
@@ -205,9 +232,19 @@ export const calculateXlsxHeadless: XlsxCalculator = async (input, options) => {
       const item = input.names[index]
       // Excel's print/filter names are metadata, not user formula definitions.
       if (/^_xlnm\./i.test(item.name)) continue
-      preflight(item.formula, `名称 ${item.name}`, item.sheetId && input.sheets.find(sheet => sheet.id === item.sheetId)?.name)
-      names.registerDefinedName(unitId, { id: `name-${index}`, name: item.name,
-        formulaOrRefString: calculationFormula(item.formula, sheetNames), ...(item.sheetId ? { localSheetId: item.sheetId } : {}) })
+      const owner = item.sheetId && sheetById.get(item.sheetId)
+      preflight(item.formula, `名称 ${item.name}`, owner)
+      if (issues.length !== localIssues) continue
+      let formulaOrRefString = calculationFormula(item.formula, sheetNames, localNames, owner)
+      if (owner) {
+        // A local definition can combine bare references and explicit ranges.
+        // Qualify only its own cells before exposing the private alias.
+        const prefix = quote(sheetNames.get(owner.toLowerCase())!) + '!'
+        formulaOrRefString = rewriteXlsxReferences(formulaOrRefString, 'copy',
+          ({ source }, sheet) => sheet ? source : prefix + source)
+      }
+      const name = owner ? localNames.get(scopedKey(owner, item.name))! : item.name
+      names.registerDefinedName(unitId, { id: `name-${index}`, name, formulaOrRefString })
     }
     // A name can affect every worksheet. For a cell-local issue only, let
     // Univer calculate the independent branches. Mask the formula in this
