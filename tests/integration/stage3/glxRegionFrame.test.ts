@@ -58,7 +58,7 @@ const source = `<!doctype html><style>
   body{margin:0} input{height:20px} #dialog{width:300px;height:180px;overflow:auto;background:white}
   #dialog div{height:42px;line-height:42px} #title{color:#235e65;font-weight:700}
   #legend{color:#806052;font-weight:400} #overlay{position:absolute;inset:0;opacity:0;pointer-events:none}
-  input:placeholder-shown ~ #dialog #title{visibility:hidden}
+  input:placeholder-shown ~ #dialog #title, input:out-of-range ~ #dialog #title{visibility:hidden}
 </style><body><input placeholder="请输入"><div id="dialog" role="dialog">
   <div>滚动区开头</div><div id="title">经营标题</div><div id="gap">笔画间隙</div><div id="legend">渠道图例</div>
   <div>余量</div><div>底部</div>
@@ -135,6 +135,17 @@ it('只取同一现场的前景文字和样式，滚动、旋转、输入及换�
   await stale()
   await freeze()
   expect(await ids(points)).toContain('#title')
+  // Empty and out-of-range are both invalid, but CSS can distinguish them.
+  await frame.locator('input').evaluate(el => {
+    el.removeAttribute('placeholder')
+    Object.assign(el, { type: 'number', required: true, min: '1', max: '5', value: '' })
+  })
+  await freeze()
+  expect(await ids(points)).toContain('#title')
+  await frame.locator('input').evaluate(el => { (el as HTMLInputElement).value = '9' })
+  await stale()
+  await frame.locator('input').evaluate(el => { Object.assign(el, { type: 'text', value: '临时输入' }) })
+  await freeze()
   await frame.locator('input').evaluate(el => el.dispatchEvent(new Event('input')))
   await stale()
   await freeze()
