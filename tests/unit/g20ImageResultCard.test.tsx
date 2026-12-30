@@ -82,6 +82,47 @@ it.each(['再加两只白鹭', '调亮海面'])('retains the unsubmitted image e
   expect(edit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ resourceId: 'image', prompt: '调亮海面' }))
 })
 
+it('returns to the chosen image and its unsent draft after switching conversations, without sending it', async () => {
+  const view = readyView('workspace:fixture')
+  view.job.resources.push({ ...view.job.resources[0], resourceId: 'second' })
+  const api: ImageResultsDesktopAPI = { read: async source => ({ ...view, ...source }), list: async () => [],
+    edit: vi.fn(async () => view), subscribe: () => () => {}, preview: vi.fn(), apply: vi.fn(), stop: vi.fn() }
+  const timeline = (conversationId: string) => <ExecutionTimeline workspaceId="workspace" imageResults={api} projection={{
+    conversationId, cursor: 1, items: [{ runId: 'run', taskId: 'task', itemId: 'art',
+      source: 'builtin', type: 'image', time: 1, sequence: 1, content: [], data: { jobId: 'job' } }],
+  }} />
+  const { container, rerender } = render(timeline('first'))
+  const openCard = async () => {
+    const details = container.querySelector<HTMLDetailsElement>('.execution-timeline__card--image > details')!
+    if (!details.open) act(() => { details.open = true; fireEvent(details, new Event('toggle')) })
+    return screen.findByLabelText('继续编辑图片')
+  }
+  const first = await openCard()
+  fireEvent.change(screen.getByLabelText('图片'), { target: { value: 'second' } })
+  fireEvent.change(first, { target: { value: '只让第二张图的河水变亮' } })
+  rerender(timeline('other'))
+  const other = await openCard()
+  expect(other).toHaveValue('')
+  fireEvent.change(other, { target: { value: '江面再宽一点' } })
+  rerender(timeline('first'))
+  expect(await openCard()).toHaveValue('只让第二张图的河水变亮')
+  expect(screen.getByLabelText('图片')).toHaveValue('second')
+  rerender(timeline('other'))
+  expect(await openCard()).toHaveValue('江面再宽一点')
+  expect(screen.getByLabelText('图片')).toHaveValue('image')
+  expect(api.edit).not.toHaveBeenCalled()
+
+  fireEvent.click(screen.getByRole('button', { name: '发送图片编辑请求' }))
+  await waitFor(() => expect(screen.getByLabelText('继续编辑图片')).toHaveValue(''))
+  rerender(timeline('first'))
+  expect(await openCard()).toHaveValue('只让第二张图的河水变亮')
+  rerender(timeline('other'))
+  expect(await openCard()).toHaveValue('')
+  expect(api.edit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    conversationId: 'other', resourceId: 'image', prompt: '江面再宽一点',
+  }))
+})
+
 it('only reads and watches insertion targets when a result has an image to apply', async () => {
   const ready = readyView('workspace:fixture')
   let result: ImageResultView = { ...ready, job: { ...ready.job, status: 'running', resources: [] } }

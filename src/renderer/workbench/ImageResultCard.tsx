@@ -24,8 +24,10 @@ function parseFrame(values: Record<'x' | 'y' | 'width' | 'height', string>): Ima
   const frame = { x: Number(values.x), y: Number(values.y), width: Number(values.width), height: Number(values.height) }
   return Object.values(frame).every(Number.isFinite) && frame.width > 0 && frame.height > 0 ? frame : null
 }
-export function ImageResultCard({ api, owner, refreshVersion, documents = window.desktopAPI?.documents, onEditingChange }: {
+export type ImageEditDrafts = Map<string, { resourceId: string; prompt: string }>
+export function ImageResultCard({ api, owner, refreshVersion, documents = window.desktopAPI?.documents, drafts, onEditingChange }: {
   api: ImageResultsDesktopAPI; owner: ImageResultOwner; refreshVersion?: number; documents?: DocumentHostAPI
+  drafts?: ImageEditDrafts
   onEditingChange?(active: boolean): void
 }) {
   const [view, setView] = useState<ImageResultView>(), [error, setError] = useState(''), [busy, setBusy] = useState(false)
@@ -36,14 +38,21 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
   const readOpenedTarget = useRef<((id: string) => void) | null>(null)
   const [destination, setDestination] = useState<{ documentId: string; epoch: string }>()
   const [pageId, setPageId] = useState(''), [blockId, setBlockId] = useState('')
-  const [resourceId, setResourceId] = useState(''), [preview, setPreview] = useState<string>(), [prompt, setPrompt] = useState('')
+  const identity = JSON.stringify(owner)
+  const [resourceId, setResourceId] = useState(() => drafts?.get(identity)?.resourceId ?? '')
+  const [prompt, setPrompt] = useState(() => drafts?.get(identity)?.prompt ?? ''), [preview, setPreview] = useState<string>()
   const [frameValues, setFrameValues] = useState({ x: '', y: '', width: '', height: '' })
   const retryApply = useRef<Parameters<ImageResultsDesktopAPI['apply']>[0] | null>(null)
   const retryEdit = useRef<{ input: Parameters<ImageResultsDesktopAPI['edit']>[0]; changed: boolean } | null>(null)
   const previewGeneration = useRef(0)
   const [retryKind, setRetryKind] = useState<'apply' | 'edit' | null>(null)
   useSyncExternalStore(workbenchSelection.subscribe, workbenchSelection.readVersion)
-  const identity = JSON.stringify(owner)
+  // The conversation can unmount while the user checks another chat. Only keep unsent text.
+  useEffect(() => {
+    if (!drafts) return
+    if (prompt && resourceId && (!retryEdit.current || retryEdit.current.changed)) drafts.set(identity, { resourceId, prompt })
+    else drafts.delete(identity)
+  }, [identity, drafts, resourceId, prompt, retryKind])
   useEffect(() => {
     let alive = true
     const refresh = () => { void api.read(owner).then(value => { if (alive) { setReadError(''); setView(value); setResourceId(current => value.job.resources.some(item => item.resourceId === current) ? current : value.job.resources[0]?.resourceId ?? '') } }).catch(cause => { if (alive) setReadError(cause instanceof Error && cause.message ? cause.message : '暂时无法读取图片成果。') }) }

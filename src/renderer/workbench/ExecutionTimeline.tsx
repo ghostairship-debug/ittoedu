@@ -10,7 +10,7 @@ import './executionTimeline.css'
 import type { ExecutionRunRecord } from '../../shared/workbench/execution'
 import { ExecutionPreviewFacts } from './ExecutionPreviewFacts'
 import type { ImageResultsDesktopAPI } from '../../shared/workbench/imageResultsDesktop'
-import { ImageResultCard } from './ImageResultCard'
+import { ImageResultCard, type ImageEditDrafts } from './ImageResultCard'
 import { WorkspaceImageThumbnail } from '../documentFiles/html/HtmlImageResults'
 import type { ConversationMessage } from '../../shared/workbench/conversations'
 import { type ExecutionRunDisplay, captureRendererTiming, type RendererTimingStamp } from '../../shared/workbench/executionDesktop'
@@ -313,7 +313,8 @@ function EditorLink({ documentId, file, label, location, title, onLocateDocument
     {failed && <DismissibleError message={file ? '无法打开这份文件，请检查它是否已关闭。' : '无法打开这份草稿，请检查它是否已关闭。'} onDismiss={() => setFailed(false)} />}
   </>
 }
-const TimelineItemCard = memo(function TimelineItemCard({ item, draftSubtitle, conversationId, facts, ended, endStatus, parentLabel, runCommitSequence, readBlob, readBody, onLocateDocument, onOpenSavedFile, onOpenHtmlReply, imageResults, workspaceId, expanded, onExpanded, snapshotVersion, delegation }: Omit<ExecutionTimelineProps, 'projection'> & {
+const TimelineItemCard = memo(function TimelineItemCard({ item, draftSubtitle, conversationId, facts, ended, endStatus, parentLabel, runCommitSequence, readBlob, readBody, onLocateDocument, onOpenSavedFile, onOpenHtmlReply, imageResults, workspaceId, imageDrafts, expanded, onExpanded, snapshotVersion, delegation }: Omit<ExecutionTimelineProps, 'projection'> & {
+  imageDrafts: ImageEditDrafts
   item: DisplayItem; draftSubtitle?: string; expanded: boolean; onExpanded(open: boolean): void; conversationId: string; readBody?: ReadBody; snapshotVersion?: object
   facts: Pick<ExecutionTimelineItemFact, 'documentId' | 'application' | 'save'>; ended: boolean; endStatus?: string; parentLabel?: string; runCommitSequence?: number
 }) {
@@ -358,7 +359,8 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, draftSubtitle, c
   const body = <>
     {nativeImage && imageResults?.readChoice && <WorkspaceImageThumbnail source={nativeImage} read={imageResults.readChoice} alt="原生 Agent 返回图片" />}
     {item.type === 'image' && item.data.jobId && imageResults && workspaceId && conversationId
-      ? <ImageResultCard key={item.data.jobId} api={imageResults} refreshVersion={runCommitSequence} onEditingChange={setEditingImage}
+      ? <ImageResultCard key={JSON.stringify([workspaceId, item.data.jobId])} api={imageResults} drafts={imageDrafts}
+        refreshVersion={runCommitSequence} onEditingChange={setEditingImage}
         owner={{ workspaceId, conversationId, runId: item.runId, jobId: item.data.jobId }} />
       : <ItemContent item={item} readBlob={readBlob} readBody={readBody} snapshotVersion={snapshotVersion} onOpenHtmlReply={onOpenHtmlReply} />}
     {item.data.webSources?.length ? <ul aria-label="搜索来源">{item.data.webSources.map(source =>
@@ -432,12 +434,14 @@ const TimelineItemCard = memo(function TimelineItemCard({ item, draftSubtitle, c
   && previous.onLocateDocument === next.onLocateDocument
   && previous.onOpenSavedFile === next.onOpenSavedFile
   && previous.onOpenHtmlReply === next.onOpenHtmlReply
+  && previous.imageDrafts === next.imageDrafts
   && previous.imageResults === next.imageResults
   && previous.workspaceId === next.workspaceId
   && (!isExecutionDelegationItem(next.item) || previous.delegation === next.delegation))
 
 export interface ExecutionTimelineReadingState {
   range: { start: number; end: number }; expanded: Set<string>; following: boolean; top: number
+  imageDrafts?: ImageEditDrafts
   anchorKey?: string; groups?: Record<string, ExecutionTimelineGroupRange>
 }
 type ReadingState = ExecutionTimelineReadingState
@@ -577,6 +581,7 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
   const [groupPages, setGroupPages] = useState<Map<string, { page: ExecutionTimelineGroupPage; epoch: object }>>(() => new Map())
   const [busy, setBusy] = useState(false), [error, setError] = useState('')
   const saved = readings.get(page.conversationId)
+  const [imageDrafts] = useState<ImageEditDrafts>(() => saved?.imageDrafts ?? new Map())
   const [expanded, setExpanded] = useState<Set<string>>(() => saved?.expanded ?? new Set()), [following, setFollowing] = useState(saved?.following ?? true)
   const [localSearchOpen, setLocalSearchOpen] = useState(false)
   const region = useRef<HTMLElement>(null), scroller = useRef<HTMLElement | null>(null), follow = useRef(saved?.following ?? true)
@@ -600,8 +605,9 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
   useEffect(() => { ++ticket.current; setBusy(false); setError('') }, [groupEpoch])
   useEffect(() => () => { ++ticket.current; readings.set(pageRef.current.conversationId, {
     range: { start: pageRef.current.start, end: pageRef.current.end }, expanded: expandedRef.current, following: followingRef.current, top: top.current,
+    ...(imageDrafts.size > 0 && { imageDrafts }),
     anchorKey: pageRef.current.anchorKey, groups: groupRanges.current,
-  }) }, [readings])
+  }) }, [readings, imageDrafts])
   const visibleEntries = useMemo(() => page.entries.map(entry => {
     const cached = entry.kind === 'tools' ? groupPages.get(entry.key) : undefined
     return cached?.page.cursor === page.cursor && cached.epoch === groupEpoch ? cached.page : entry
@@ -825,6 +831,7 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
       parentLabel={fact.parent ? readableExecutionData(fact.parent.label || titles[fact.parent.type]) : undefined} runCommitSequence={fact.runCommitSequence}
       readBlob={readBlob} readBody={control.readBody} onLocateDocument={onLocateDocument} onOpenSavedFile={listedFiles?.has(item.itemId) ? undefined : onOpenSavedFile}
       onOpenHtmlReply={answer ? onOpenHtmlReply : undefined}
+      imageDrafts={imageDrafts}
       imageResults={imageResults} workspaceId={workspaceId} expanded={expanded.has(key)} onExpanded={open => toggle(key, open)} snapshotVersion={snapshotVersion}
       delegation={isExecutionDelegationItem(item) ? delegation : undefined} />
   }
