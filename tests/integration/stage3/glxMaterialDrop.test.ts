@@ -1,11 +1,14 @@
 // @vitest-environment node
+import { randomUUID } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { build } from 'esbuild'
 import { expect, it, vi } from 'vitest'
 import { operateGlx } from '../../../src/main/workbench/glx/GlxDesktopService'
+import { WorkspaceFilesDesktopService } from '../../../src/main/workbench/workspaceFilesDesktopService'
 import { compileDelivery } from '../../../src/core/delivery'
 import { webLens } from '../../../src/shared/workbench/glxLens'
+import type { WorkspaceFilesChange } from '../../../src/shared/workbench/workspaceFiles'
 import type { ProjectEditInput } from '../../../src/core/v2/projectEdit'
 import { glxOfficeSession, projectModel, roster } from '../../helpers/glxOfficeSession'
 import { wavFixture } from '../../helpers/glxMediaResources'
@@ -21,7 +24,12 @@ import { useGlxImageDrop } from './src/renderer/glx/useGlxImageDrop'
 import { GlxMaterialsDialog } from './src/renderer/glx/GlxMaterialsDialog'
 import { checkGlxCutDestination, useGlxClipboard, finishGlxCut } from './src/renderer/glx/useGlxClipboard'
 function decode(text) { return JSON.parse(text, (key, value) => value?.data && value.type === 'Buffer' ? Uint8Array.from(value.data) : value) }
-window.desktopAPI = { glx: async input => decode(await window.host(input.files ? { ...input, files: input.files.map(f=>f.name) } : input)) }
+const fileListeners = new Set()
+window.onFiles = event => fileListeners.forEach(listener => listener(event))
+window.desktopAPI = {
+  onWorkspaceFilesChanged(listener) { fileListeners.add(listener); return () => fileListeners.delete(listener) },
+  glx: async input => decode(await window.host(input.files ? { ...input, files: input.files.map(f=>f.name) } : input))
+}
 function Editor() {
   const [all, update] = useState(decode(window.initial))
   const [tab, open] = useState(0)
@@ -61,7 +69,7 @@ function Editor() {
 createRoot(document.querySelector('#editor')).render(<Editor/>)
 `
 
-it.each(['撤销后重做', '关闭不保存', '保存后关闭', '撤销保存后重做再放弃', '重开删除保存', '另存重开删除放弃'])('缩放后混拖网页、声音和表格，跨稿剪切后接收方%s', async action => {
+it.each(['撤销后重做', '关闭不保存', '保存后关闭', '撤销保存后重做再放弃', '重开删除保存', '改名重开删除保存', '另存重开删除放弃'])('缩放后混拖网页、声音和表格，跨稿剪切后接收方%s', async action => {
   const target = await glxOfficeSession({ 'start.html': '<p>接收</p>', 'extra.txt':'补充' })
   const { host, root } = target
   const source = await host.createGlx(projectModel({ 'start.html': '<p>来源</p>' }))
@@ -136,7 +144,25 @@ it.each(['撤销后重做', '关闭不保存', '保存后关闭', '撤销保存�
       await refresh(encode(lastView))
     }
     if (action.includes('重开')) {
-      const file = join(root, '工程.glx')
+      let file = join(root, '工程.glx')
+      if (action.startsWith('改名')) {
+        const tree = new WorkspaceFilesDesktopService(host.files)
+        const { workspaceId, rootEntryId } = await tree.authorizeRoot(root)
+        const changes: WorkspaceFilesChange[] = []
+        tree.subscribe(event => changes.push(event))
+        const list = await tree.operate({ type: 'list', workspaceId, directoryEntryId: rootEntryId })
+        const item = list.entries.find(entry => entry.name === '工程.glx')
+        if (item?.status !== 'accessible') throw Error('找不到接收工程')
+        const name = '改名后.glx'
+        expect(await tree.operate({ type: 'rename', workspaceId, sourceEntryId: item.entryId,
+          operationId: randomUUID(), name })).toMatchObject({ status: 'success' })
+        tree.dispose()
+        await page.evaluate(events => {
+          const api = window as typeof window & { onFiles(event: WorkspaceFilesChange): void }
+          events.forEach(event => api.onFiles(event))
+        }, changes)
+        file = join(root, name)
+      }
       const open = async (path = file) => {
         const next = await host.open(path)
         await refresh(encode(next))
@@ -155,7 +181,7 @@ it.each(['撤销后重做', '关闭不保存', '保存后关闭', '撤销保存�
       await page.getByText('来源', { exact: true }).click()
       await page.getByText(/接收工程未保留全部对象/).waitFor()
       await page.getByText('目标', { exact: true }).click()
-      if (action === '重开删除保存') await refresh(encode(await host.saveGlx(opened.documentId)))
+      if (action.endsWith('删除保存')) await refresh(encode(await host.saveGlx(opened.documentId)))
       const last = host.registry.get(opened.documentId).read()
       await host.closeIdleDocument(opened.documentId, last, true, () => false)
       await refresh('closed')

@@ -144,7 +144,8 @@ export class WorkspaceFilesDesktopService {
         ...(workspaceId === input.workspaceId ? [from] : []),
         ...(workspaceId === targetWorkspaceId && to ? [to] : []),
       ])
-      for (const listener of this.listeners) listener({ workspaceId, changedPaths, ...(announce && { relocations: moves }) })
+      for (const listener of this.listeners) listener({ workspaceId, changedPaths,
+        ...(announce && { resolvedRoot: sourceRoot.resolvedPath, relocations: moves }) })
     }
     return outcome
   }

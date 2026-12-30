@@ -6,6 +6,7 @@ import { duplicatePlacements } from '../../core/v2/placementCopies'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
 import type { GlxDocumentScope } from '../../shared/workbench/glxDesktop'
+import { movedWorkspaceSourcePath } from '../../shared/workbench/workspaceFiles'
 import { sameWorkspacePath } from '../../shared/workspaceIdentity'
 import { isEditorTextInputEvent } from '../editing/inputFocus'
 import { prepareArtwork } from './GlxInsertMenu'
@@ -43,6 +44,7 @@ type Ticket = Copy & {
   destinationMissing?: boolean
 }
 let copied: Ticket | undefined
+let stopFollowingCut: (() => void) | undefined
 const delivery = new EventTarget()
 
 /** The receiving project has committed its own history entry. Only the author
@@ -57,7 +59,17 @@ export function finishGlxCut(source: GlxClipboardSource, received?: Omit<GlxClip
   let destination: Copy | undefined
   if (received?.blockIds.length) {
     const { title, placements, ...source } = received
-    destination = { token: copied.token, title, placements, source, count: 0, received: {} }
+    const receipt: NonNullable<Copy['received']> = {}
+    destination = { token: copied.token, title, placements, source, count: 0, received: receipt }
+    // The receiving tab can be closed when a file or its folder is renamed.
+    // Follow the confirmed move, never a Save As copy with matching block IDs.
+    const subscribe = window.desktopAPI?.onWorkspaceFilesChanged ?? window.desktopAPI?.workspaceFiles?.subscribe
+    stopFollowingCut = subscribe?.(({ resolvedRoot, relocations }) => {
+      if (!receipt.path || !resolvedRoot || !relocations?.length) return
+      const root = resolvedRoot.replace(/[\\/]$/, '') + '/'
+      const moves = relocations.map(({ from, to }) => ({ from: root + from, to: root + to }))
+      receipt.path = movedWorkspaceSourcePath(receipt.path, moves) ?? receipt.path
+    })
   }
   copied = { ...copied, transferred: true, destination }
   delivery.dispatchEvent(new Event('complete'))
@@ -224,6 +236,8 @@ export function useGlxClipboard(props: Props) {
       event.clipboardData.setData(mime, token)
       event.preventDefault()
       event.stopPropagation()
+      stopFollowingCut?.()
+      stopFollowingCut = undefined
       copied = { token, source, title: page.title, placements: JSON.stringify(originals), count: 0 }
       at.current = undefined
       setNotice(cut ? { ticket: copied } : undefined)

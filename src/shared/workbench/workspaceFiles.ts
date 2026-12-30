@@ -139,6 +139,8 @@ export interface WorkspaceFilesChange {
   workspaceId: string
   /** Root-relative changed entries; absent means the watcher could not identify the affected path. */
   changedPaths?: readonly string[]
+  /** The resolved base for confirmed relocations, even if the active workspace changed. */
+  resolvedRoot?: string
   relocations?: readonly WorkspaceSourceMove[]
 }
 export interface WorkspaceFilesAPI {
