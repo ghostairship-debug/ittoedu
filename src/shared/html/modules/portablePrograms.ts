@@ -37,8 +37,13 @@ function scriptUrl(code: string) {
 // Use one native module identity per original URL. The import map preserves
 // shared evaluation and cycles, including entries in different script tags.
 // Workers have no access to the page's import map, so their imports use URLs.
-export function portableModuleMap(graph: WebModuleGraph, aliases?: Map<string, string>) {
-  const names = new Map(Object.keys(graph.modules).map((path, i) => [path, 'reader-m' + i]))
+export function portableModuleMap(graph: WebModuleGraph, aliases?: Map<string, string>, bindings?: Readonly<Record<string, string>>) {
+  // A reopened reader can mix its original import map with new local scripts.
+  let index = 0
+  const names = new Map(Object.keys(graph.modules).map(path => {
+    while (bindings && Object.hasOwn(bindings, 'reader-m' + index)) index++
+    return [path, 'reader-m' + index++] as const
+  }))
   for (const [alias, path] of aliases ?? []) names.set(path, alias)
   const workers = new Map<string, string>()
   const pending = new Set<string>()
@@ -77,8 +82,8 @@ export async function portablePrograms(html: string, modules: Record<string, str
   classicImports?: Record<string, Record<string, string>>) {
   if (!modules && !/data-cw-(?:defer|async)|data-guoling-classic-source/i.test(html)) return html
   let graph: WebModuleGraph | undefined
+  const prepared = modules && webModuleCompilationInput({ html, modules, moduleOverrides }, classicImports)
   if (modules) {
-    const prepared = webModuleCompilationInput({ html, modules, moduleOverrides }, classicImports)
     if (!prepared) throw unavailable('未找到本地 ES 模块的执行入口。')
     const result = await compile(prepared.input)
     if (result.status !== 'ready') throw unavailable(result.diagnostics.map(item => item.message).join('；'))
@@ -93,7 +98,8 @@ export async function portablePrograms(html: string, modules: Record<string, str
       const path = local?.entries[documentPath ? documentPath + ':' + name : name]
       if (path) aliases.set(name, path)
     }
-    const map = local && Object.keys(local.entries).length ? portableModuleMap(local, aliases) : undefined
+    const map = local && Object.keys(local.entries).length
+      ? portableModuleMap(local, aliases, prepared?.documentContexts[documentPath]?.bindings) : undefined
     const edits: Edit[] = []
     const pending: Promise<void>[] = []
     let scriptIndex = 0, frameIndex = 0, insertAt: number | undefined

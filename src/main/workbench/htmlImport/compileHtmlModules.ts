@@ -1,4 +1,4 @@
-import { changesMetaUrl, isMetaUrl } from '../../../shared/html/modules/moduleMetadata'
+import { changesMetaUrl, isMetaUrl, localJsonImportEdits } from '../../../shared/html/modules/moduleMetadata'
 import { parse, tokenizer } from 'acorn'
 import { createWebModuleResolver, localModulePath } from '../../../shared/html/modules/moduleGraph'
 import type { ModuleCompilationInput, ModuleCompilationResult, ModuleCompilationDiagnostic, CompiledJavaScriptModule } from '../../../shared/html/modules/contracts'
@@ -11,41 +11,6 @@ import { csvModule, loadRuntimeEsbuild, sourceLoader } from '../../../core/deliv
 type AstNode = { type: string; start: number; end: number; [name: string]: unknown }
 const pathname = (value: string) => value.split(/[?#]/, 1)[0]!
 const resolveModuleReference = createWebModuleResolver({ URL, decodeURI })
-
-// Match only a single literal attribute. In particular, dynamic import options
-// may have getters, spreads or other effects that must still run in the browser.
-function soleAttribute(properties: AstNode[], name: string) {
-  const property = properties[0]
-  if (properties.length !== 1 || !property || property.computed ||
-      (property.type !== 'ImportAttribute' && (property.type !== 'Property' || property.kind !== 'init'))) return
-  const key = property.key as AstNode
-  if ((key.type === 'Identifier' ? key.name : key.value) === name) return property.value as AstNode
-}
-
-function jsonAttribute(node: AstNode) {
-  let attributes = node.attributes as AstNode[] | undefined
-  if (node.type === 'ImportExpression') {
-    const options = node.options as AstNode | null
-    if (options?.type !== 'ObjectExpression') return false
-    const withOptions = soleAttribute(options.properties as AstNode[], 'with')
-    if (withOptions?.type !== 'ObjectExpression') return false
-    attributes = withOptions.properties as AstNode[]
-  }
-  const type = attributes && soleAttribute(attributes, 'type')
-  return type?.type === 'Literal' && type.value === 'json'
-}
-
-// Serialized only for local JSON requests whose options run in the browser.
-// Read getters inside import() so a thrown getter still rejects its promise.
-function localJsonOptions(options: { with?: object }) {
-  if (options === null || typeof options !== 'object' && typeof options !== 'function') return options
-  return { get with() {
-    const attributes = options.with
-    if (attributes == null || typeof attributes !== 'object' && typeof attributes !== 'function') return attributes
-    const intrinsic = ({}).constructor as ObjectConstructor
-    return intrinsic.fromEntries(intrinsic.entries(attributes).filter(([key, value]) => key !== 'type' || value !== 'json'))
-  } }
-}
 
 /** Transpile supplied local HTML modules without bundling or running them. Native ESM owns evaluation. */
 export async function compileHtmlModules(input: ModuleCompilationInput): Promise<ModuleCompilationResult> {
@@ -154,13 +119,7 @@ export async function compileHtmlModules(input: ModuleCompilationInput): Promise
           const source = node.source as AstNode
           const target = source.type === 'Literal' && typeof source.value === 'string' && resolveImport(source.value)
           if (target && sourceLoader(target) === 'json' && Object.hasOwn(input.files, pathname(target))) {
-            if (jsonAttribute(node)) {
-              metadata.push({ start: source.end, end: node.end, value: options ? ')' : ';' })
-              return
-            }
-            if (options) metadata.push(
-              { start: options.start, end: options.start, value: `(${localJsonOptions.toString()})((` },
-              { start: options.end, end: options.end, value: '))' })
+            metadata.push(...localJsonImportEdits(node))
           }
         }
         if (!mutable && node.type === 'NewExpression' && (node.callee as AstNode)?.type === 'Identifier' && (node.callee as AstNode).name === 'URL' && isMetaUrl((node.arguments as AstNode[])[1])) {

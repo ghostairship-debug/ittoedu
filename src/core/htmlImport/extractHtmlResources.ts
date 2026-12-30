@@ -1,6 +1,7 @@
 import { fetchDataMime, moduleUrlLiteral as staticModuleUrl, staticDataFetch, staticString } from './staticDataFetch'
 import { extensionOf, imageDirectoryEntries, mediaTypeForPath } from './resourceMedia'
 import { childModuleDocumentPath } from '../../shared/html/modules/modulePath'
+import { localJsonImportEdits } from '../../shared/html/modules/moduleMetadata'
 import { resolveRelative, resolveResourcePath, resolveSitePath } from '../../shared/html/resourcePath'
 import { parseHtmlStartTag, readHtmlRawText, scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { parseHtmlSourceDocument } from '../../shared/html/htmlSourceParser'
@@ -62,7 +63,8 @@ type Sink = {
   cssStack: Set<string>
   htmlStack: Set<string>
   domElements: Map<string, Usage>
-  moduleAliases: Map<string, string | EmbeddedModule>
+  /** An undefined binding reserves the name until the parser reaches its map. */
+  moduleAliases: Map<string, string | EmbeddedModule | undefined>
   localReferences: Set<string>
   csvImports?: Set<string>
   classicImports?: Map<string, Map<string, string>>
@@ -1036,9 +1038,15 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
             const documents = sink.classicImports ??= new Map()
             const imports = documents.get(document) ?? new Map<string, string>()
             documents.set(document, imports)
-            const name = imports.get(url) ?? 'reader-import-' + imports.size
-            imports.set(url, name)
+            let name = imports.get(url)
+            if (!name) {
+              name = 'reader-import-' + imports.size
+              while (sink.moduleAliases.has(name)) name = '_' + name
+              imports.set(url, name)
+            }
             writeString(source, name)
+            if (node.options && extensionOf(key) === 'json' && sink.modules.has(key))
+              localJsonImportEdits(node).forEach(addEdit)
           }
         }
       } else {
@@ -1388,7 +1396,7 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
   sink.workbookResponse = false
   sink.domElements = new Map(); sink.moduleAliases = new Map()
   const framePaths = new Map<number, string>()
-  const importMaps = new Set<number>(), bound = new Set<string>()
+  const importMaps = new Map<number, Record<string, unknown>>(), bound = new Set<string>()
   const metadata = (node: DefaultTreeAdapterTypes.Node): void => {
     if ('tagName' in node) {
       if (node.tagName === 'iframe' && documentPath !== undefined && node.sourceCodeLocation)
@@ -1398,8 +1406,17 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
       const id = node.attrs.find(attribute => attribute.name === 'id')?.value
       if (id) sink.domElements.set(id, sink.domElements.has(id) ? 'unknown' : ['img', 'image', 'feimage'].includes(node.tagName.toLowerCase()) ? 'image' : ['audio', 'video'].includes(node.tagName.toLowerCase()) ? 'media' : 'unknown')
       if (node.tagName === 'script' && node.sourceCodeLocation && node.namespaceURI === 'http://www.w3.org/1999/xhtml'
-        && node.attrs.find(attribute => attribute.name === 'type')?.value.trim().toLowerCase() === 'importmap')
-        importMaps.add(node.sourceCodeLocation.startOffset)
+        && node.attrs.find(attribute => attribute.name === 'type')?.value.trim().toLowerCase() === 'importmap'
+        && !node.attrs.some(attribute => attribute.name === 'src')) {
+        // A new button can precede the original reader's map. Reserve names
+        // now without making a later map active for an earlier script.
+        try {
+          const body = node.childNodes.map(child => child.nodeName === '#text' ? (child as DefaultTreeAdapterTypes.TextNode).value : '').join('')
+          const imports = JSON.parse(body).imports ?? {}
+          importMaps.set(node.sourceCodeLocation.startOffset, imports)
+          for (const name of Object.keys(imports)) sink.moduleAliases.set(name, undefined)
+        } catch { addDiagnostic(sink, 'warning', 'importmap-parse', '本地模块别名表无法解析，原文已保留') }
+      }
     }
     if ('childNodes' in node) node.childNodes.forEach(metadata)
   }
@@ -1563,18 +1580,14 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
       let inlined = false
       // Only a preceding, parser-active map can supply an embedded module.
       // Later maps cannot replace a binding that the browser already has.
-      if (!src && importMaps.has(tagStart)) {
-        try {
-          const map = JSON.parse(body)
-          for (const [alias, target] of Object.entries(map.imports ?? {})) {
-            if (bound.has(alias)) continue
-            bound.add(alias)
-            if (typeof target !== 'string') continue
-            const key = resolveResourcePath(baseDir, target)
-            if (key) sink.moduleAliases.set(alias, key)
-            else if (/^data:/i.test(target)) sink.moduleAliases.set(alias, { embedded: target })
-          }
-        } catch { addDiagnostic(sink, 'warning', 'importmap-parse', '本地模块别名表无法解析，原文已保留') }
+      const imports = importMaps.get(tagStart)
+      if (imports) for (const [alias, target] of Object.entries(imports)) {
+        if (bound.has(alias)) continue
+        bound.add(alias)
+        if (typeof target !== 'string') continue
+        const key = resolveResourcePath(baseDir, target)
+        if (key) sink.moduleAliases.set(alias, key)
+        else if (/^data:/i.test(target)) sink.moduleAliases.set(alias, { embedded: target })
       }
       if (javascriptKind(attributeBy(tag.attrs, 'type')?.rawValue ?? null) === 'module' && baseDir) {
         const existing = attributeBy(tag.attrs, MODULE_BASE_ATTRIBUTE)

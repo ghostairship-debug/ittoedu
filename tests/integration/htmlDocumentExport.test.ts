@@ -157,9 +157,17 @@ it('keeps classic dynamic imports and module buttons working after a cold reopen
   await closeTestDocuments(host)
   host = new DocumentHostService(path.join(root, 'reopened'))
   const reopened = await host.open(destination)
-  const updated = await edit(reopened, (await fs.readFile(destination, 'utf8')).replace('>普通<', '>改后<'))
+  const original = (await fs.readFile(destination, 'utf8')).replace('>普通<', '>改后<')
+  await fs.writeFile(path.join(root, 'new.json'), '{"label":"新数据"}')
+  // New imports on either side of the original map must not shadow its buttons.
+  const updated = await edit(reopened,
+    `<button onclick="import('./new.json',{with:{type:'json'}}).then(m=>document.title=m.default.label)">新读</button>`
+    + original + '<button id="extra">新写</button><script type="module">'
+    + 'import data from "./new.json" with {type:"json"};'
+    + 'document.querySelector("#extra").onclick=()=>document.title=data.label+"已读"</script>')
   dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: second })
   expect(await exportHtmlDocument(parent, host, request(updated))).toMatchObject({ path: second })
+  await fs.unlink(path.join(root, 'new.json'))
   const browser = await launchTestChromium()
   try {
     const page = await browser.newPage({ offline: true })
@@ -172,6 +180,8 @@ it('keeps classic dynamic imports and module buttons working after a cold reopen
     await page.goto(pathToFileURL(second).href)
     await check('改后', '经典入口')
     await check('模块', '模块入口')
+    await check('新读', '新数据')
+    await check('新写', '新数据已读')
   } finally { await browser.close() }
 })
 

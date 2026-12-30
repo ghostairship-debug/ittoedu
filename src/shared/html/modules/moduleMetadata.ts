@@ -17,6 +17,53 @@ const writesMetaUrl = (target: Node | undefined): boolean => {
   return false
 }
 
+// Match only a single literal attribute. In particular, dynamic import options
+// may have getters, spreads or other effects that must still run in the browser.
+function soleAttribute(properties: Node[], name: string) {
+  const property = properties[0]
+  if (properties.length !== 1 || !property || property.computed ||
+      (property.type !== 'ImportAttribute' && (property.type !== 'Property' || property.kind !== 'init'))) return
+  const key = property.key as Node
+  if ((key.type === 'Identifier' ? key.name : key.value) === name) return property.value as Node
+}
+
+function jsonAttribute(node: Node) {
+  let attributes = node.attributes as Node[] | undefined
+  if (node.type === 'ImportExpression') {
+    const options = node.options as Node | null
+    if (options?.type !== 'ObjectExpression') return false
+    const withOptions = soleAttribute(options.properties as Node[], 'with')
+    if (withOptions?.type !== 'ObjectExpression') return false
+    attributes = withOptions.properties as Node[]
+  }
+  const type = attributes && soleAttribute(attributes, 'type')
+  return type?.type === 'Literal' && type.value === 'json'
+}
+
+// Serialized only for local JSON requests whose options run in the browser.
+// Read getters inside import() so a thrown getter still rejects its promise.
+function localJsonOptions(options: { with?: object }) {
+  if (options === null || typeof options !== 'object' && typeof options !== 'function') return options
+  return { get with() {
+    const attributes = options.with
+    if (attributes == null || typeof attributes !== 'object' && typeof attributes !== 'function') return attributes
+    const intrinsic = ({}).constructor as ObjectConstructor
+    return intrinsic.fromEntries(intrinsic.entries(attributes).filter(([key, value]) => key !== 'type' || value !== 'json'))
+  } }
+}
+
+/** Both classic import() and module imports consume local JSON as compiled JS. */
+export function localJsonImportEdits(node: Node) {
+  const options = node.type === 'ImportExpression' ? node.options as Node | null : undefined
+  if (jsonAttribute(node)) return options
+    ? [{ start: options.start, end: options.end, value: '{}' }]
+    : [{ start: (node.source as Node).end, end: node.end, value: ';' }]
+  return options ? [
+    { start: options.start, end: options.start, value: `(${localJsonOptions.toString()})((` },
+    { start: options.end, end: options.end, value: '))' },
+  ] : []
+}
+
 /** Assigning to import.meta.url gives the author control of relative URL resolution. */
 export function changesMetaUrl(node: Node) {
   if (['AssignmentExpression', 'ForInStatement', 'ForOfStatement'].includes(node.type)) return writesMetaUrl(node.left as Node)
