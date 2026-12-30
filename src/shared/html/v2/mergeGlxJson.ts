@@ -21,7 +21,16 @@ function scalarKey(item: JsonValue) {
   if (!Number.isSafeInteger(Number(exponent)) || !Number.isSafeInteger(power)) return text
   return significant + (power ? 'e' + power : '')
 }
-const slotValue = (item: JsonValue) => scalarKey(item) ?? raw(item)
+
+// Compare moved records by their contents. Preserve array order and exact
+// numbers, and use this key only for detecting duplicate moves, never output.
+function slotValue(item: JsonValue): string {
+  const parts = jsonMembers(item)
+  if (!parts) return scalarKey(item) ?? raw(item)
+  const child = (key: string) => slotValue(parts.fields.get(key)!)
+  if (item.node.type === 'ArrayExpression') return '[' + parts.keys.map(child).join(',') + ']'
+  return '{' + parts.keys.sort().map(key => JSON.stringify(key) + ':' + child(key)).join(',') + '}'
+}
 
 // Match object members by key and records by an explicit ID. Never infer a
 // destination from a repeated number or caption. Keep all original spelling.

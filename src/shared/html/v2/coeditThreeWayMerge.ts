@@ -78,7 +78,7 @@ function preservesWhitespace(node: Html.Element) {
     || /(?:^|;)\s*white-space\s*:\s*(?:pre|break-spaces|preserve)\b/i.test(attr(element, 'style') ?? ''))
 }
 
-function businessAttribute({ name, value }: Html.Element['attrs'][number]) {
+export function businessAttribute({ name, value }: { name: string; value: string }) {
   return /^data-(?:id|key|item|item-id|card-id|page-id|block-id|slug|code|uuid|row-id|entry-id)$/.test(name)
     && value.trim() !== '' && value !== 'true' && value !== 'false'
 }

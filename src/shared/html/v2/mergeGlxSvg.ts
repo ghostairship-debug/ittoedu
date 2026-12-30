@@ -1,20 +1,27 @@
 import { documentSourceEdits, planDocumentSourceMerge, type DocumentSourceMerge } from '../../document/sourceMerge'
 import { indexHtmlElements, scanHtmlSource, type HtmlSourceToken } from '../htmlSourceScanner'
-import { mergeCoeditHtml } from './coeditThreeWayMerge'
+import { businessAttribute, mergeCoeditHtml } from './coeditThreeWayMerge'
 
 function markers(source: string, tokens: readonly HtmlSourceToken[]) {
   const keys: string[] = []
   const labels: string[] = []
+  const business = new Map<string, number>()
   for (const token of tokens) {
     if (token.kind === 'text') {
       const value = source.slice(token.span.start, token.span.end)
       if (value.trim()) labels.push(value)
     }
     if (token.kind !== 'start-tag') continue
-    const id = token.attributes?.find(a => a.name === 'id')?.decodedValue
+    const attrs = token.attributes ?? []
+    const id = attrs.find(a => a.name === 'id')?.decodedValue
+    for (const { name, decodedValue: value } of attrs) {
+      if (!value || !businessAttribute({ name, value })) continue
+      const key = name + ':' + value
+      business.set(key, business.has(key) ? -1 : keys.length)
+    }
     keys.push(id ? '#' + id : source.slice(token.span.start, token.span.end))
   }
-  return { keys, labels }
+  return { keys, labels, business }
 }
 
 // An inserted label can share the old tag's prefix (including fill="red").
@@ -34,8 +41,13 @@ function attributeMerge(base: string, tokens: readonly HtmlSourceToken[], edited
       const { full, parent } = elements[index]
       const owners = []
       for (let i = parent; i !== null; i = elements[i].parent) {
-        const { startTag, id } = elements[i]
-        owners.push(id ? '#' + id : source.slice(startTag.start, startTag.end))
+        const owner = elements[i]
+        const tag = source.slice(owner.startTag.start, owner.startTag.end)
+        // The same opening tag on sibling groups does not identify the
+        // original parent, even when the label itself still occurs once.
+        if (!owner.id && positions.get(tag) === -1 && elements.some(other => other !== owner &&
+          other.parent === owner.parent && source.slice(other.startTag.start, other.startTag.end) === tag)) return
+        owners.push(owner.id ? '#' + owner.id : tag)
       }
       return { start: full.start, element: source.slice(full.start, full.end), owners: JSON.stringify(owners) }
     }
@@ -66,20 +78,24 @@ export function planSvgMerge(base: string, human: string, external: string): Doc
   const original = markers(base, tokens)
   original.keys.forEach((key, i) => positions.set(key, positions.has(key) ? -1 : i))
   function moved(source: string) {
-    const { keys, labels } = markers(source, scanHtmlSource(source).tokens)
-    // A new label may take over a previous tag, with the original caption
-    // now elsewhere. Adding a shape alone does not move any caption.
-    if (labels.length !== original.labels.length) {
-      const retained = new Set(labels)
-      if (original.labels.some((label, i) => label !== labels[i] && retained.has(label))) return true
+    const { keys, labels, business } = markers(source, scanHtmlSource(source).tokens)
+    // Check every unique key: data-item may stay with the display position
+    // while data-key moves with the label. Repeated keys prove neither.
+    for (const [key, i] of original.business) {
+      if (i >= 0 && business.get(key) !== i) return true
     }
+    // A caption can move while another is replaced, even at equal length.
+    // A repeated caption that merely stayed in place is not a move.
+    const arrived = new Set(labels.length === original.labels.length
+      ? labels.filter((label, i) => label !== original.labels[i]) : labels)
+    if (original.labels.some((label, i) => label !== labels[i] && arrived.has(label))) return true
     let previous = -1, shifted = false
     for (const [i, key] of keys.entries()) {
       const index = positions.get(key)
       if (index === undefined || index < 0) continue
       if (index <= previous) return true
       if (index !== i) {
-        if (key.startsWith('#')) return true
+        if (key.startsWith('#') || keys.length === original.keys.length) return true
         shifted = true
       }
       previous = index

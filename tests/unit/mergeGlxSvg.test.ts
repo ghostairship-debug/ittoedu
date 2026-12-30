@@ -20,6 +20,32 @@ it('uses the known id when a neighbour moves and changes its attributes', () => 
   expect(mergeGlxSource('map.svg', base, base.replace('1">A', '1">B'), remote)).toBeUndefined()
 })
 
+it.each(['data-key', 'data-id', 'data-item="station" data-key'])('keeps an edited caption with its %s when both coordinates change', key => {
+  const svg = (first: string, x: number, second: string, y: number) =>
+    `<svg><text ${key}="${first}" x="${x}">Entry</text><text ${key}="${second}" x="${y}">Entry</text></svg>`
+  const base = svg('north', 12, 'west', 54), moved = svg('west', 14, 'north', 52)
+  const edit = base.replace('Entry', 'North')
+  const expected = moved.replace('52">Entry', '52">North')
+  expect(mergeGlxSource('map.svg', base, edit, moved)).toBe(expected)
+  expect(mergeGlxSource('map.svg', base, moved, edit)).toBe(expected)
+})
+
+it('falls back to the original tag when a business attribute is shared by both labels', () => {
+  const a = '<text data-item="station" x="12">Entry</text>', b = a.replace('12', '54')
+  const base = '<svg>' + a + b + '</svg>', moved = '<svg>' + b + a + '</svg>'
+  const edit = base.replace('Entry', 'North'), expected = moved.replace('12">Entry', '12">North')
+  expect(mergeGlxSource('map.svg', base, edit, moved)).toBe(expected)
+  expect(mergeGlxSource('map.svg', base, moved, edit)).toBe(expected)
+})
+
+it('asks when a key follows the display slot and another follows the original record', () => {
+  const svg = (first: string, second: string) =>
+    `<svg><text data-item="first" data-key="${first}">Entry</text><text data-item="second" data-key="${second}">Entry</text></svg>`
+  const base = svg('north', 'west'), moved = svg('west', 'north'), edit = base.replace('Entry', 'North')
+  expect(mergeGlxSource('map.svg', base, edit, moved)).toBeUndefined()
+  expect(mergeGlxSource('map.svg', base, moved, edit)).toBeUndefined()
+})
+
 it.each([true, false])('follows a unique SVG tag without an id when a neighbour moves and changes (external move %s)', incoming => {
   const base = '<svg><text x="12">入口</text><text x="54">入口</text></svg>'
   const edit = base.replace('入口', '北门')
@@ -60,6 +86,12 @@ it.each([
     '<text fill="red" x="12">Street</text><text x="54">School</text><text fill="red" x="18">Home</text>'],
   ['<g id="home"><text fill="red">Home</text></g><g id="school"></g>',
     '<g id="home"></g><g id="school"><text fill="red">Home</text></g>'],
+  ['<text fill="red" x="12">Home</text><text x="54">School</text>',
+    '<text fill="red" x="12">Street</text><text fill="red" x="18">Home</text>'],
+  ['<text fill="red" x="12">Home</text><text x="54">Home</text>',
+    '<text fill="red" x="12">Street</text><text x="54">Home</text><text x="55">Shop</text>'],
+  ['<g><title>North</title><path id="n"/><text fill="red">Entry</text></g><g><title>West</title><path id="w"/></g>',
+    '<g><title>North</title><path id="n"/></g><g><title>West</title><path id="w"/><text fill="red">Entry</text></g>'],
 ])('does not recolor a replacement label using the original opening tag %s', (before, after) => {
   const base = '<svg>' + before + '</svg>'
   const incoming = '<svg>' + after + '</svg>'

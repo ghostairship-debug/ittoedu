@@ -19,6 +19,31 @@ it('keeps independent slot edits even when both authors also corrected one value
   expect(mergeGlxSource('prices.json', '[1,2,3]', '[4,5,3]', '[1,5,6]')).toBe('[4,5,6]')
 })
 
+it.each([
+  '{"name": "Alice", "scores": [10, 12]}',
+  '{"scores":[10,12],"name":"Alice"}',
+  '{"name":"Alice","scores":[1e1,12.0]}',
+])('asks once when two moves would duplicate a reformatted record %s', moved => {
+  const record = '{"name":"Alice","scores":[10,12]}'
+  const base = `{"seats":[${record},null,null],"room":"A"}`
+  const second = `{"seats":[null,${record},null],"room":"A"}`
+  const third = `{"seats":[null,null,${moved}],"room":"B"}`
+  for (const [mine, theirs] of [[second, third], [third, second]]) {
+    expect(mergeGlxSource('seats.json', base, mine, theirs)).toBeUndefined()
+    const plan = planGlxSourceMerge('seats.json', base, mine, theirs)
+    expect(plan.conflicts).toMatchObject([{ label: 'JSON · seats' }])
+    expect(mergedDocumentSource(plan)).toBe(mine.replace('"A"', '"B"'))
+    plan.conflicts[0]!.resolution = plan.conflicts[0]!.remote
+    expect(mergedDocumentSource(plan)).toBe(theirs.replace('"A"', '"B"'))
+  }
+})
+
+it('distinguishes exact nested values while keeping independent slot changes', () => {
+  const a = '{"n":1934567890123456780}', b = '{"n":1934567890123456781}'
+  expect(mergeGlxSource('rows.json', `[${a},null,null]`, `[null,${a},null]`, `[null,null,${b}]`))
+    .toBe(`[null,${a},${b}]`)
+})
+
 it('matches equivalent record ids without rewriting the returned spelling', () => {
   const base = '[{"id":"A"}]'
   const local = '[{"id":"B","qty":9},{"id":"A"}]'
