@@ -4,7 +4,7 @@ import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { DocumentHostService } from '../DocumentHostService'
 import { portableHtmlWarnings, preparePortableHtml } from '../htmlImport/preparePortableHtml'
 import { captureHtmlClosure } from '../htmlImport/readHtmlClosure'
-import { readViteExportProject } from '../htmlImport/viteExport'
+import { readViteExportProject, usesViteTransforms } from '../htmlImport/viteExport'
 import { sourceResourceFiles } from '../documentSourceResources'
 
 /** Use the same current document and local dependency capture as manual
@@ -30,7 +30,9 @@ export async function buildHtmlDocumentDelivery(host: DocumentHostService, snaps
       } }) }
   // Only the interactive exporter can ask the author to run the project.
   // A single-file grant does not cover the neighbouring manifest.
-  if (inRoot && binding.kind === 'file' && await readViteExportProject(binding.path, captured.closure))
+  if (binding.kind === 'file' && (inRoot
+    ? await readViteExportProject(binding.path, captured.closure)
+    : path.basename(binding.path).toLowerCase() === 'index.html' && usesViteTransforms(captured.closure, 'single-file')))
     throw new Error('这个网页需要 Vite 构建，尚未导出。请在网页标签中点击“导出离线网页”，确认构建或选择已有构建。')
   const warnings = portableHtmlWarnings(captured.closure)
   const bytes = await preparePortableHtml(captured, warnings, options)

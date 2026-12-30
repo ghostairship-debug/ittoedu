@@ -34,7 +34,10 @@ function deliveryHost(root: string, workspaceRoot: string) {
   return { host, gateway, fileAccess }
 }
 
-it('directs Vite transforms to the interactive exporter before document.export writes an unusable page', async () => {
+it.each([
+  '<script type="module" src="./app.js"></script>',
+  '<script>import("./app.js")</script>',
+])('directs Vite transforms from %s to the interactive exporter before document.export writes an unusable page', async script => {
   const root = await mkdtemp(path.join(tmpdir(), 'vite-delivery-'))
   const workspaceRoot = path.join(root, 'workspace')
   await mkdir(workspaceRoot)
@@ -42,7 +45,7 @@ it('directs Vite transforms to the interactive exporter before document.export w
   const runId = 'vite-export'
   try {
     await writeFile(path.join(workspaceRoot, 'package.json'), JSON.stringify({ scripts: { dev: 'vite', build: 'vite build' } }))
-    await writeFile(path.join(workspaceRoot, 'index.html'), '<main></main><script type="module" src="./app.js"></script>')
+    await writeFile(path.join(workspaceRoot, 'index.html'), '<main></main>' + script)
     await writeFile(path.join(workspaceRoot, 'app.js'), 'document.querySelector("main").textContent = import.meta.env.MODE')
     await gateway.beginRun({ runId, actor: 'agent', documents: [], fileAccess })
     const file = await host.agentFiles.execute({ runId, ...fileAccess }, 'file.open', { path: 'index.html' }, 'open')
@@ -57,6 +60,35 @@ it('directs Vite transforms to the interactive exporter before document.export w
     await rm(root, { recursive: true, force: true, maxRetries: 5 })
   }
 }, 25_000)
+
+it('detects a required Vite runtime with only a single-file grant and keeps ordinary fallback code portable', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'vite-single-file-'))
+  const workspaceRoot = path.join(root, 'workspace')
+  const filename = path.join(root, 'index.html')
+  const access = { runId: 'single-page', permission: 'workspace' as const, workspaceRoot, boundPaths: [filename] }
+  try {
+    await mkdir(workspaceRoot)
+    await writeFile(filename, '<main></main><script type="module">document.querySelector("main").textContent=import.meta.env.MODE</script>')
+    const host = new DocumentHostService(path.join(root, 'documents'))
+    const { documentId, epoch, revision } = await host.open(filename)
+    const current = () => host.internalAPI.read(documentId)
+    await expect(buildHtmlDocumentDelivery(host, await current(), access)).rejects.toThrow(/Vite.*导出离线网页/)
+    const source = `<main>%MODE%</main><script type="module">
+      document.title=import.meta.env?.MODE ?? "import.meta.env.MODE"
+      document.body.dataset.mode=(import.meta.env && import.meta.env.MODE) || "portable"
+      document.body.dataset.name=import.meta.env ? import.meta.env.VITE_NAME : "offline"
+    </script>`
+    await host.internalAPI.dispatch({ actor: 'human', documentId, epoch, operationId: 'fallback', baseRevision: revision,
+      mutation: { type: 'command', command: { type: 'markdown.replace', source } } })
+    const result = await buildHtmlDocumentDelivery(host, await current(), access)
+    const html = new TextDecoder().decode(result.bytes)
+    expect(html).toContain('%MODE%')
+    expect(html).toContain('portable')
+    expect(html).toContain('offline')
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
 
 it('exports an opened HTML draft with its picture through the ordinary document target, preserving the source', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'html-delivery-'))

@@ -6,7 +6,7 @@ import { UserFacingError } from '../../../shared/errors'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { webModuleCompilationInput } from '../../../shared/html/modules/moduleGraph'
 import { parseSourceSyntax, type SourceSyntaxNode } from '../../../shared/html/modules/sourceSyntax'
-import type { HtmlModuleDocument } from '../../../shared/html/modules/contracts'
+import type { ExtractHtmlResourcesResult } from '../../../core/htmlImport/types'
 import type { HtmlDocumentExportRequest } from '../../../shared/workbench/htmlDocumentExport'
 import type { DocumentHostService } from '../DocumentHostService'
 import { readViteDevScript } from '../htmlPreview/localDevelopment'
@@ -19,34 +19,52 @@ export interface HtmlBuildControl {
   started(): void
 }
 
+function viteMember(value: unknown) {
+  const node = value as SourceSyntaxNode | undefined
+  if (node?.type !== 'MemberExpression') return
+  const owner = node.object as SourceSyntaxNode, property = node.property as SourceSyntaxNode
+  const key = node.computed ? property.value : property.name
+  if (owner.type === 'MetaProperty' && (owner.meta as SourceSyntaxNode).name === 'import'
+    && (key === 'env' || key === 'glob')) return key
+}
+
 // These Vite expressions are valid JavaScript even without the build, but the
 // browser's import.meta does not supply them. Inspect executable module syntax
 // only; a comment or example in an ordinary page must not request a build.
-export function usesViteTransforms(document: HtmlModuleDocument) {
+export function usesViteTransforms(document: ExtractHtmlResourcesResult, scope: 'project' | 'single-file' = 'project') {
   // Vite also substitutes HTML environment constants without a module entry.
   const htmlEnv = /%(?:MODE|BASE_URL|PROD|DEV|SSR|VITE_[\w.-]+)%/
-  if (htmlEnv.test(document.html) && scanHtmlSource(document.html).tokens.some(token =>
+  if (scope === 'project' && htmlEnv.test(document.html) && scanHtmlSource(document.html).tokens.some(token =>
     token.kind !== 'comment' && htmlEnv.test(document.html.slice(token.span.start, token.span.end)))) return true
   const candidate = (text: string) => text.includes('import') && text.includes('meta') && /\b(env|glob)\b/.test(text)
   if (!candidate(document.html) && !Object.values(document.modules ?? {}).some(candidate)) return false
-  const graph = webModuleCompilationInput(document)
-  function visit(value: unknown): boolean {
-    if (Array.isArray(value)) return value.some(visit)
+  // Match portablePrograms: import() in a classic script can be the only entry.
+  const graph = webModuleCompilationInput(document, document.classicImports)
+  function visit(value: unknown, parent?: SourceSyntaxNode): boolean {
+    if (Array.isArray(value)) return value.some(item => visit(item, parent))
     if (!value || typeof value !== 'object' || !('type' in value)) return false
     const node = value as SourceSyntaxNode
-    if (node.type === 'MemberExpression') {
-      const owner = node.object as SourceSyntaxNode, property = node.property as SourceSyntaxNode
-      const key = node.computed ? property.value : property.name
-      if (owner.type === 'MetaProperty' && (owner.meta as SourceSyntaxNode).name === 'import'
-        && (key === 'env' || key === 'glob')) return true
+    const key = viteMember(node)
+    if (scope === 'single-file') {
+      // A browser can use a fallback when the page checks for Vite first.
+      if (node.type === 'LogicalExpression' && node.operator === '&&' && viteMember(node.left)) return false
+      if ((node.type === 'ConditionalExpression' || node.type === 'IfStatement') && viteMember(node.test))
+        return visit(node.alternate, node)
+      if (key) {
+        if (!parent || parent.optional) return false
+        return key === 'env' ? parent.type === 'MemberExpression' && parent.object === node
+          : parent.type === 'CallExpression' && parent.callee === node
+      }
+    } else if (key) {
+      return true
     }
-    return Object.values(node).some(visit)
+    return Object.values(node).some(child => visit(child, node))
   }
   return !!graph && Object.values(graph.input.files).some(text => candidate(text) && visit(parseSourceSyntax(text)))
 }
 
 /** Both export paths recognize the same project without executing its scripts. */
-export async function readViteExportProject(sourcePath: string | undefined, requiredTransforms?: HtmlModuleDocument) {
+export async function readViteExportProject(sourcePath: string | undefined, requiredTransforms?: ExtractHtmlResourcesResult) {
   if (!sourcePath || path.basename(sourcePath).toLowerCase() !== 'index.html') return
   if (requiredTransforms && !usesViteTransforms(requiredTransforms)) return
   const root = path.dirname(sourcePath)
