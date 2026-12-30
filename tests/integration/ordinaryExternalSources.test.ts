@@ -44,12 +44,12 @@ const hit = { title: '公开来源', url, sourceId: 'result-1' }
 type Step = { name: string; input: unknown }
 type Steps = (Step | Step[] | ((request: ModelRequest) => Step))[]
 type Approval = (engine: ExecutionEngine, runId: string, callId: string) => Promise<unknown>
-async function run(steps: Steps | ((root: string) => { actions: Steps; images: HostToolServices['images']; jobs: HostJobService }),
+async function run(steps: Steps | ((root: string, host: DocumentHostService) => { actions: Steps; images?: HostToolServices['images']; jobs?: HostJobService }),
   deny = false, professional = false, configured = true, desktop = false, onApproval?: Approval) {
   const root = await mkdtemp(join(tmpdir(), 'ordinary-external-'))
   onTestFinished(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
-  const { actions, images, jobs } = typeof steps === 'function' ? steps(root) : { actions: steps, images: undefined, jobs: undefined }
   const host = new DocumentHostService(join(root, 'journal'))
+  const { actions, images, jobs } = typeof steps === 'function' ? steps(root, host) : { actions: steps, images: undefined, jobs: undefined }
   const search = vi.fn(async () => ({ status: 'results', results: [hit] }))
   const open = vi.fn(async () => ({ status: 'opened', text: '离线网页替身', source: hit }))
   const generate = vi.fn(async () => { throw new Error('不应重复发送图片作业') })
@@ -188,29 +188,52 @@ it('waits for one generated image and delivers a standalone page on the next req
   expect(JSON.stringify([f.packets, f.record.messages, f.record.tools])).not.toContain(f.bytes.toString('base64'))
 })
 
-it('keeps the original save receipt and persists the final page review on the same write', async () => {
+it.each([false, true])('keeps the original save receipt and persists the final page review on the same write (late hand edit=%s)', async handEdit => {
   const save = ExecutionRunStore.prototype.save
   let beforeReview: unknown
-  const checkpoint = vi.spyOn(ExecutionRunStore.prototype, 'save').mockImplementation(function (this: ExecutionRunStore, record, options) {
-    if (record.tools.some(tool => tool.call.name === 'view.observe'))
-      beforeReview ??= record.tools.find(tool => tool.call.name === 'file.write')?.result
-    return save.call(this, record, options)
+  let editAfterCapture: () => void
+  const checkpoint = vi.spyOn(ExecutionRunStore.prototype, 'save').mockImplementation(async function (this: ExecutionRunStore, record, options) {
+    const previewed = !beforeReview && record.tools.some(tool => tool.call.name === 'view.observe' && tool.state === 'returned')
+    if (previewed) beforeReview = record.tools.find(tool => tool.call.name === 'file.write')?.result
+    await save.call(this, record, options)
+    if (previewed && handEdit) editAfterCapture()
   })
   onTestFinished(() => { checkpoint.mockRestore() })
-  const { record, root } = await run([{ name: 'file.write', input: {
-    path: 'index.html', mode: 'create', content: '<!doctype html><html><body>海岸</body></html>', finish: true,
-  } }])
+  const original = '<!doctype html><html><body>海岸</body></html>'
+  const changed = original.replace('海岸', '手工补充的海岸线')
+  const { record, root, host } = await run((folder, owner) => {
+    editAfterCapture = () => {
+      // Let the preview read its exact source. The teacher types before the delivery recheck.
+      const session = owner.registry.findOpenFile(join(folder, 'index.html'))!
+      const drain = session.drain.bind(session)
+      vi.spyOn(session, 'drain').mockImplementationOnce(async () => {
+        const current = await drain()
+        await owner.internalAPI.dispatch({ documentId: current.documentId, epoch: current.epoch,
+          baseRevision: current.revision, actor: 'human', operationId: 'edit-after-preview',
+          mutation: { type: 'command', command: { type: 'markdown.replace', source: changed } } })
+        return current
+      })
+    }
+    return { actions: [{ name: 'file.write', input: { path: 'index.html', mode: 'create', content: original, finish: true } }] }
+  })
   const [write, preview] = record.tools
-  expect(record.status).toBe('completed')
+  expect(record.status).toBe(handEdit ? 'partial' : 'completed')
   expect(beforeReview).toMatchObject({ data: { saved: true, timing: { firstSaveAt: write.receiptTime } } })
   expect(beforeReview).not.toHaveProperty('data.effectiveDraft')
   const reviewed = { data: {
-    effectiveDraft: { callId: write.callId, path: join(root, 'index.html'), status: 'verified' },
-    timing: { firstSaveAt: write.receiptTime, firstPreviewAt: preview.receiptTime, firstPassedAt: expect.any(Number) },
+    effectiveDraft: { callId: write.callId, path: join(root, 'index.html'), status: handEdit ? 'stale' : 'verified' },
+    timing: { firstSaveAt: write.receiptTime, firstPreviewAt: preview.receiptTime, ...(!handEdit && { firstPassedAt: expect.any(Number) }) },
   } }
-  expect(write.result).toMatchObject(reviewed)
   const reopened = await new ExecutionRunStore(join(root, 'runs')).read(record.runId)
-  expect(reopened?.tools.find(tool => tool.callId === write.callId)?.result).toMatchObject(reviewed)
+  for (const result of [write.result, reopened?.tools.find(tool => tool.callId === write.callId)?.result]) {
+    expect(result).toMatchObject(reviewed)
+    if (handEdit) expect((result as { data: { timing: { firstPassedAt?: number } } }).data.timing.firstPassedAt).toBeUndefined()
+  }
+  if (handEdit) {
+    const filename = join(root, 'index.html')
+    expect(host.registry.findOpenFile(filename)?.read()).toMatchObject({ dirty: true, model: { source: changed } })
+    expect(await readFile(filename, 'utf8')).toBe(original)
+  }
 })
 
 function delayedApproval(decision: 'steering' | 'stopped' | 'allow'): Approval {

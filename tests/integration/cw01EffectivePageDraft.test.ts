@@ -6,7 +6,6 @@ import { createAndReviewPage, pageDraftPreview } from '../../src/main/workbench/
 import { htmlEditReceipt } from '../../src/main/workbench/execution/htmlEditEvidence'
 import { pageVerdict } from '../../src/main/workbench/execution/pageDelivery'
 import { inlinePageImages } from '../../src/main/workbench/images/imageResultSources'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { EffectivePageDraftStore, pageDeliveryTimingBreakdown, referencedArtworkStages, resolveEffectivePageDraft,
   unresolvedPageResources } from '../../src/main/workbench/execution/effectivePageDraft'
 
@@ -173,33 +172,6 @@ it.each([false, true])('F binds a version only with a matching original (availab
   expect(pageVerdict(outcome.inspection!).status).toBe(available ? 'passed' : 'partial')
   expect(outcome.effectiveDraft?.status).toBe(available ? 'verified' : 'unresolved')
   if (!available) expect(outcome.timing.firstPassedAt).toBeUndefined()
-})
-
-it('R2 B04 withholds a passing write receipt when a hand edit arrives before delivery', async () => {
-  const write = { callId: 'w', requestId: 'r', state: 'returned', startedAt: 5, receiptTime: 10,
-    call: { name: 'file.write', input: { mode: 'create', path, content: original.source } },
-    result: read({ saved: true, path, identity }) }
-  const preview = { callId: 'preview', requestId: 'r', state: 'returned', startedAt: 15, receiptTime: 20,
-    call: { name: 'view.observe', input: { path } }, result: read(frame()) }
-  const record = { status: 'running', input: { documents: [] }, tools: [write, preview], requests: [], messages: [] }
-  const active = { record, pageDrafts: new EffectivePageDraftStore(), pageWaits: [], tools: [{ name: 'view.observe' }] }
-  let dirty = false
-  const engine = Object.assign(Object.create(ExecutionEngine.prototype), {
-    options: {},
-    now: () => 25, executeHost: async () => preview, currentPage: async () => ({ ...original, dirty }),
-    settlementRecord: async () => record, event: async () => {},
-  })
-  const inspection = await engine.inspectWrittenPage(active, [write], 0)
-  expect(pageVerdict(inspection).status).toBe('passed')
-  const data = (write.result as { data: { effectiveDraft?: { status: string }; timing?: { firstPassedAt?: number } } }).data
-  expect.soft(data.timing?.firstPassedAt).toBeUndefined()
-  expect.soft(data.effectiveDraft?.status).not.toBe('verified')
-  dirty = true
-  expect(await engine.finishPage(active, [write], inspection, false)).toBe(true)
-  expect(record.status).toBe('partial')
-  expect(data.timing).toMatchObject({ firstPreviewAt: 20 })
-  expect.soft(data.timing?.firstPassedAt).toBeUndefined()
-  expect(data.effectiveDraft?.status).toBe('stale')
 })
 
 it('R2 N01 never infers an image rewrite from a matching change in prose', () => {
