@@ -44,8 +44,7 @@ it('offers the inquiry layout and saves the author fragment and script in a stan
   expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
   expect(requests[0].tools?.find(t => t.name === 'produce')?.inputSchema).toHaveProperty('properties.layout')
   const author = requests[1].messages.map(m => m.content).join('\n')
-  for (const tag of ['header', 'main', 'aside']) expect(author).toContain(tag)
-  expect(requests[1].messages.find(m => m.role === 'system')?.content).toContain('只交正文片段')
+  expect(requests[1].tools?.map(t => t.name)).toEqual(['fillInquiry'])
   expect(requests[1].messages.find(m => m.role === 'user')?.content).toBe('制作向光性互动课件。')
   expect(author).not.toContain('新建 "lesson.html"')
   const html = await readFile(join(workspaceRoot, inquiry.to), 'utf8')
@@ -68,7 +67,7 @@ it('ships point-and-explain controls only for opt-in objects, without sending th
     [{ name: 'produce', input: inquiry }, pick][i - 1] ?? '已保存。', undefined, true, classroom().preview, true)
   const run = await send('创作一个有讲解的点选课件。')
   expect(run.status).toBe('completed')
-  const instructions = requests[1].messages.map(m => m.content).join('\n')
+  const instructions = JSON.stringify(requests[1])
   expect(instructions).toContain('data-right')
   expect(instructions).not.toContain('data-inquiry-review')
   const html = await readFile(join(workspaceRoot, inquiry.to), 'utf8')
@@ -80,6 +79,21 @@ it('ships point-and-explain controls only for opt-in objects, without sending th
   const independent = productionParts(custom, inquiry, workspaceRoot)[0]?.body
   expect(independent).toContain(custom)
   expect(independent).not.toContain('data-inquiry-review')
+})
+
+it('assembles the selected lesson from one terminal content response and no runtime prompt', async () => {
+  const input = { title: 'A < B', main: '<button data-wrong="再看">甲</button><button data-right="对">乙</button>',
+    aside: '<h2>哪个更大？</h2>', css: 'main{gap:8px}' }
+  const { send, requests, workspaceRoot } = await creationWorkspace(i =>
+    [{ name: 'produce', input: inquiry }, { name: 'fillInquiry', input }][i - 1] ?? '已保存。', undefined, true, classroom().preview, true)
+  const run = await send('制作互动课件。')
+  expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
+  expect(requests).toHaveLength(3)
+  const html = await readFile(join(workspaceRoot, inquiry.to), 'utf8')
+  expect(html).toContain('<h1>A &lt; B</h1>')
+  expect(html).toContain('<main>' + input.main + '</main>')
+  expect(html).toContain('<style>' + input.css + '</style>')
+  expect(html).toContain('<div data-inquiry-review')
 })
 
 it('applies the inquiry layout only to the declared project entry', () => {

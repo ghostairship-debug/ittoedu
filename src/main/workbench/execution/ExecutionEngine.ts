@@ -4614,7 +4614,7 @@ export class ExecutionEngine {
   private async authorProduction(active: ActiveRun, selection: ModelSelection, job: Production, steering: number) {
     const { record } = active
     const root = record.input.workspaceRoot!
-    const { messages, reader, versions, motion, version, images, selectedPage, indexCompanion } = await productionInput(active, this.options.files!, job, active.tools, {
+    const { messages, reader, submission, versions, motion, version, images, selectedPage, indexCompanion } = await productionInput(active, this.options.files!, job, active.tools, {
       last: active.lastSourceEdit, canSample: !!this.options.samplePageFrames,
       materials: this.options.materials, pageResources: active.copySource?.resources,
     })
@@ -4622,6 +4622,7 @@ export class ExecutionEngine {
     if (evidence) messages.push(evidence.message, { role: 'user', content:
       '以上是这版原件已取得的画面。补证时直接核对。若无需再改，给出随稿说明并交空数组 []，不再写入。' })
     const tools = reader ? [reader.tool] : []
+    if (submission) tools.push(submission.tool)
     const parts: ProjectPart[] = []
     let note: string | undefined
     const current = async () => {
@@ -4667,7 +4668,10 @@ export class ExecutionEngine {
         continuation = undefined
       }
       const event = node.completed
-      if (event?.toolCalls.length) {
+      const call = event?.toolCalls.length === 1 && event.toolCalls[0]
+      if (call && submission && call.name === submission.tool.name) {
+        response = submission.body(call.argumentsText)
+      } else if (event?.toolCalls.length) {
         if (!reader || event.toolCalls.some(t => t.name !== reader.tool.name))
           throw new Error('本次作者仅能使用已提供的读取能力。')
         const results = await Promise.all(event.toolCalls.map(async t => {

@@ -1,11 +1,34 @@
+import { z } from 'zod'
+import type { ModelJsonObject, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import { htmlDocumentKind } from '../../../shared/html/documentKind'
 import { htmlPageTitle, replyCodeBlocks } from '../../../shared/html/htmlReplyCandidates'
 import { escapeHtmlText } from '../../../shared/html/htmlSourceEscaping'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 
-export const inquiryManuscript = '软件已负责入口页的离线装配和同屏排版。只交正文片段 <header><h1>课题</h1></header><main>画面</main><aside>任务</aside>。'
-  + '单题点选只给按钮或图形写 data-right="讲解" 或 data-wrong="提示"，判题、改选、重来已内置。'
-  + '可附样式及其他互动脚本。指定设计或不适配时可交完整网页。'
+const selection = '单题点选给按钮或图形写 data-right="讲解" 或 data-wrong="提示"，判题、改选和重来已内置。'
+const fields = z.object({
+  title: z.string(), main: z.string(), aside: z.string(), css: z.string().optional(), script: z.string().optional(),
+})
+const { $schema, ...schema } = z.toJSONSchema(fields)
+
+// A terminal author response, not another turn or a tool that can write files.
+export const inquirySubmission = {
+  tool: {
+    name: 'fillInquiry', inputSchema: schema as ModelJsonObject,
+    description: '交同屏探究正文，即完成创作。title 写课题，main 和 aside 分别写画面和任务的 HTML 内容。'
+      + selection + '可补专属样式与其他互动脚本。',
+  } satisfies ModelToolDefinition,
+  body(args: string) {
+    const { title, main, aside, css, script } = fields.parse(JSON.parse(args))
+    return '<header><h1>' + escapeHtmlText(title) + '</h1></header>\n<main>' + main + '</main>\n<aside>' + aside + '</aside>'
+      + (css ? '\n<style>' + css + '</style>' : '') + (script ? '\n<script>' + script + '</script>' : '')
+  },
+}
+
+export function inquiryManuscript(project?: boolean) {
+  return (project ? '入口交 <header>课题</header><main>画面</main><aside>任务</aside> 及专属样式和脚本。' + selection
+    : '用 fillInquiry 交正文，软件组装独立网页。') + '指定设计或不适配时可直接交完整网页。'
+}
 
 // Use low specificity so a lesson can restyle any part without knowing the template.
 const style = `
