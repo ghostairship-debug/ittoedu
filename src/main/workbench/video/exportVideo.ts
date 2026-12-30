@@ -134,7 +134,7 @@ export async function samplePageFrames(host: DocumentHostService, snapshot: Docu
 }
 
 type Report = (progress: number, message: string) => void
-async function render(win: BrowserWindow, rect: Electron.Rectangle, input: VideoExportRequest, picture: string, audio: string,
+async function renderPicture(win: BrowserWindow, rect: Electron.Rectangle, input: VideoExportRequest, picture: string,
   signal: AbortSignal, report: Report, warnings: Set<string>, glx: boolean) {
   const { width, height, mode, duration, fps } = input
   const realtime = mode === 'realtime'
@@ -190,11 +190,16 @@ async function render(win: BrowserWindow, rect: Electron.Rectangle, input: Video
     }
     report(0.91, '正在完成视频编码…')
   })
-  if (!input.audio) return false
-  report(0.94, '正在合成作品声音…')
-  const plan = await writeVideoAudio(contents.mainFrame.framesInSubtree, audio, duration, signal, startedAt)
-  for (const warning of plan.warnings) warnings.add(warning)
-  return plan.audio
+  return startedAt
+}
+
+// Cancellation can coincide with an unconfirmed publication. Always show both
+// possible locations, including the generated filename after a collision.
+class UnconfirmedVideoPublication extends UserFacingError {
+  constructor(target: string, candidate: string) {
+    super('视频导出结果待确认', '未能确认目标视频是否已写入。',
+      '请先检查 ' + target + '。若未写入，请检查 ' + candidate + '，可将临时文件的扩展名改为 ' + path.extname(target) + ' 后播放。')
+  }
 }
 
 async function publishVideo(candidate: string, target: string, selected: string | undefined, signal: AbortSignal, realtime: boolean) {
@@ -204,7 +209,7 @@ async function publishVideo(candidate: string, target: string, selected: string 
     return target
   } catch (error) {
     retain = error instanceof DocumentSaveFailure && error.publication === 'unknown'
-    if (retain) throw error
+    if (retain) throw new UnconfirmedVideoPublication(target, candidate)
     signal.throwIfAborted()
     const conflict = (error as NodeJS.ErrnoException).code === 'EEXIST'
     if (!realtime) {
@@ -222,7 +227,7 @@ async function publishVideo(candidate: string, target: string, selected: string 
       retain = false
       return recovered
     } catch (failure) {
-      if (failure instanceof DocumentSaveFailure && failure.publication === 'unknown') throw failure
+      if (failure instanceof DocumentSaveFailure && failure.publication === 'unknown') throw new UnconfirmedVideoPublication(recovered, candidate)
       throw new UserFacingError('实时录制已保留', '目标文件已变化，未覆盖。无法自动另存本次录制。', recovery)
     }
   } finally { if (!retain && (selected === undefined || realtime)) await fs.rm(candidate, { force: true }).catch(() => {}) }
@@ -232,7 +237,9 @@ export async function exportVideo(parent: BrowserWindow, host: DocumentHostServi
   controller: AbortController, send: (update: VideoExportProgress) => void) {
   const { signal } = controller
   const report: Report = (progress, message) => send({ requestId: input.requestId, progress, message })
+  const realtime = input.mode === 'realtime'
   let temporary: string | undefined
+  let take: { file: string; silent: boolean; discard: string[] } | undefined
   try {
     const snapshot = await host.registry.get(input.documentId).drain()
     const { binding, revision, epoch } = snapshot
@@ -265,7 +272,16 @@ export async function exportVideo(parent: BrowserWindow, host: DocumentHostServi
         const glx = isGlxV2Model(snapshot.model)
         const rect = await configure(win, input, glx)
         await load()
-        const sound = await render(win, rect, input, picture, audio, signal, report, warnings, glx)
+        const startedAt = await renderPicture(win, rect, input, picture, signal, report, warnings, glx)
+        // Only a successful encoder exit proves picture is independently playable.
+        if (realtime) take = { file: picture, silent: true, discard: [audio, movie] }
+        let sound = false
+        if (input.audio) {
+          report(0.94, '正在合成作品声音…')
+          const plan = await writeVideoAudio(win.webContents.mainFrame.framesInSubtree, audio, input.duration, signal, startedAt)
+          for (const warning of plan.warnings) warnings.add(warning)
+          sound = plan.audio
+        }
         for (const issue of issues) warnings.add(issue)
         return sound
       } finally {
@@ -274,31 +290,32 @@ export async function exportVideo(parent: BrowserWindow, host: DocumentHostServi
       }
     })
     report(0.98, '正在写入视频文件…')
-    if (hasAudio) await muxVideo(input, picture, audio, movie, signal)
+    if (hasAudio) {
+      await muxVideo(input, picture, audio, movie, signal)
+      if (realtime) take = { file: movie, silent: false, discard: [picture, audio] }
+    }
     signal.throwIfAborted()
-    const realtime = input.mode === 'realtime'
     const encoded = hasAudio ? movie : picture
     // A live take cannot be rendered again. Stage it beside the destination so
     // even an overwrite conflict can use no-replace publication without copying.
     let candidate = encoded
     if (selected === undefined || realtime) {
       candidate = path.join(path.dirname(filePath), '.guoling-video-' + randomUUID() + '.tmp')
-      try { await fs.rename(encoded, candidate) }
-      catch (error) {
-        if (!realtime || signal.aborted) throw error
-        temporary = undefined
-        for (const part of [picture, audio]) if (part !== encoded) await fs.rm(part, { force: true }).catch(() => {})
-        throw new UserFacingError('实时录制待取回', '未能将成片移至保存位置。', '请打开 ' + encoded)
-      }
+      await fs.rename(encoded, candidate)
     }
+    take = undefined // The publication path now owns the completed file.
     const saved = await publishVideo(candidate, filePath, selected, signal, realtime)
     if (saved !== filePath) warnings.add('录制期间目标文件发生变化，未覆盖。本次录制已另存到同一目录。')
     return { path: saved, warning: [...warnings].join(' ') || undefined }
   } catch (error) {
-    if (error instanceof DocumentSaveFailure && error.publication === 'unknown')
-      throw new UserFacingError('视频导出结果待确认', '未能确认目标视频是否已写入。',
-        '请先检查目标视频和同目录下的 .guoling-video-*.tmp 临时文件。', { cause: error })
+    if (error instanceof UnconfirmedVideoPublication) throw error
     if (signal.aborted) return null
+    if (take) {
+      temporary = undefined
+      for (const part of take.discard) await fs.rm(part, { force: true }).catch(() => {})
+      throw new UserFacingError('实时录制待取回', error instanceof Error ? error.message : '视频导出未完成。',
+        (take.silent ? '已保留无声画面，请打开 ' : '已保留成片，请打开 ') + take.file)
+    }
     if (error instanceof UserFacingError) throw error
     throw new UserFacingError('视频导出失败', error instanceof Error ? error.message : '无法生成视频。',
       '请检查本地素材和保存位置后重试。', { cause: error })
