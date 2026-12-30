@@ -21,7 +21,7 @@ import type { DocumentTabsController, LessonDocumentEditorHandle } from '../less
 import { documentSaveLabel, draftSaveFailure } from '../lessonWorkspace/view/WorkspaceDocumentStatus'
 import { captureSelection, workbenchSelection } from '../workbench/SelectionContextController'
 import { GlxMaterialsDialog } from './GlxMaterialsDialog'
-import { useGlxClipboard, finishGlxCut, type GlxClipboardSource } from './useGlxClipboard'
+import { checkGlxCutDestination, useGlxClipboard, finishGlxCut, type GlxClipboardSource } from './useGlxClipboard'
 import { GlxTransferDialog } from './GlxTransferDialog'
 import { GlxExternal } from './GlxExternal'
 import { useGlxPresenter } from './GlxPresenter'
@@ -592,7 +592,12 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     const owner = crypto.randomUUID()
     let attached = true
     const stop = api.subscribe(event => {
-      if (event.type === 'closed') return
+      if (event.type === 'closed') {
+        const last = latest.current
+        if (last?.snapshot.documentId === event.documentId && last.snapshot.epoch === event.epoch)
+          checkGlxCutDestination(last.snapshot, last.project, true)
+        return
+      }
       const header = event.type === 'changed' ? event.snapshot : event.head
       if (header.documentId !== documentId) return
       const current = latest.current?.snapshot

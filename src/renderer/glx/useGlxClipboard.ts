@@ -33,7 +33,13 @@ type Props = {
 // until a successful move. Never reconstruct a cut command from pasted text.
 const mime = 'application/x-guoling-placements'
 type Copy = { token: string; source: GlxClipboardSource; title: string; placements: string; count: number }
-type Ticket = Copy & { transferred?: boolean; destination?: Copy }
+type Ticket = Copy & {
+  transferred?: boolean
+  destination?: Copy
+  destinationMissing?: boolean
+  destinationClosed?: boolean
+  receivedFileVersion?: string
+}
 let copied: Ticket | undefined
 const delivery = new EventTarget()
 
@@ -52,6 +58,31 @@ export function finishGlxCut(source: GlxClipboardSource, received?: Omit<GlxClip
     destination = { token: copied.token, title, placements, source, count: 0 }
   }
   copied = { ...copied, transferred: true, destination }
+  delivery.dispatchEvent(new Event('complete'))
+}
+
+// Undo or discarding an unsaved paste invalidates the offer in the source
+// tab. A redo of the same placements can restore that offer.
+export function checkGlxCutDestination(snapshot: DocumentSnapshot, project: ProjectData, closed = false) {
+  const target = copied?.destination?.source
+  if (!copied || !target || copied.destinationClosed || snapshot.documentId !== target.documentId ||
+    snapshot.epoch !== target.epoch || snapshot.revision < target.baseRevision) return
+  // The tab can render its last draft once more between the close event
+  // and unmount. That draft no longer describes the receiving file.
+  if (closed) copied.destinationClosed = true
+  const version = snapshot.binding.kind === 'file' ? snapshot.binding.version : null
+  let missing: boolean
+  if (closed && snapshot.dirty) {
+    // Discarding edits leaves the last saved file, which can itself be
+    // a save of the project with the paste undone.
+    missing = !version || copied.receivedFileVersion !== version
+  } else {
+    const present = new Set(project.canvas.blocks.map(block => block.id))
+    missing = target.blockIds.some(id => !present.has(id))
+    if (!snapshot.dirty) copied.receivedFileVersion = !missing && version || undefined
+  }
+  if (missing === !!copied.destinationMissing) return
+  copied = { ...copied, destinationMissing: missing }
   delivery.dispatchEvent(new Event('complete'))
 }
 
@@ -140,6 +171,9 @@ export function useGlxClipboard(props: Props) {
   const pending = useRef(false)
   const at = useRef<{ pageId: string; x: number; y: number } | undefined>(undefined)
   useLayoutEffect(() => { at.current = undefined }, [active, pageId, stateId, snapshot?.epoch])
+  useLayoutEffect(() => {
+    if (snapshot && project) checkGlxCutDestination(snapshot, project)
+  }, [project, snapshot])
   useLayoutEffect(() => {
     const receiveTransfer = () => {
       if (copied?.source.cut && copied.source.documentId === snapshot?.documentId) setNotice({ ticket: copied })
@@ -239,7 +273,7 @@ export function useGlxClipboard(props: Props) {
   const { ticket, error } = notice
   const { source, title } = ticket
   const locate = onLocate && project.deck.pages.some(p => p.id === source.pageId)
-  const keep = ticket.transferred && keepReason(project, snapshot, source)
+  const keep = ticket.transferred && (ticket.destinationMissing ? '接收工程未保留全部对象。' : keepReason(project, snapshot, source))
   const dismiss = () => {
     if (ticket === copied && source.cut) copied = ticket.destination
     setNotice(undefined)
