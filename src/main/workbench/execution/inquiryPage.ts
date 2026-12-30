@@ -2,13 +2,15 @@ import { z } from 'zod'
 import type { ModelJsonObject, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import { htmlDocumentKind } from '../../../shared/html/documentKind'
 import { htmlPageTitle, replyCodeBlocks } from '../../../shared/html/htmlReplyCandidates'
-import { escapeHtmlText } from '../../../shared/html/htmlSourceEscaping'
+import { escapeHtmlAttribute, escapeHtmlText } from '../../../shared/html/htmlSourceEscaping'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { boardStyle, choiceStyle } from './inquiryBoard'
 
 const selection = '单题点选给每个按钮或图形写 data-feedback="本项讲解"，仅正确项加 data-correct="true"。判题、改选和重来已内置。'
 const fields = z.object({
-  title: z.string(), main: z.string(), aside: z.string(), css: z.string().optional(), script: z.string().optional(),
+  title: z.string(), main: z.string(), aside: z.string(),
+  choices: z.array(z.object({ html: z.string(), correct: z.boolean(), feedback: z.string() })).optional(),
+  css: z.string().optional(), script: z.string().optional(),
 })
 // Keep earlier submissions readable. New authors only supply lesson material.
 const { $schema, ...schema } = z.toJSONSchema(fields.omit({ css: true }))
@@ -17,12 +19,18 @@ const { $schema, ...schema } = z.toJSONSchema(fields.omit({ css: true }))
 export const inquirySubmission = {
   tool: {
     name: 'fillInquiry', inputSchema: schema as ModelJsonObject,
-    description: '交稿即完成。title 写课题，main 写图文，aside 写问题和操作，均由深绿黑板统一排版。用无样式 HTML，特殊互动可补 script。'
-      + selection,
+    description: '交稿即完成。title 课题，main 图文，aside 问题。用无样式 HTML。单题点选交 choices，html 只写选项文字或图。深绿黑板自动排版、编号、讲评和重来。特殊互动可补 script。',
   } satisfies ModelToolDefinition,
   body(args: string) {
-    const { title, main, aside, css, script } = fields.parse(JSON.parse(args))
-    return '<header><h1>' + escapeHtmlText(title) + '</h1></header>\n<main>' + main + '</main>\n<aside>' + aside + '</aside>'
+    const { title, main, aside, choices, css, script } = fields.parse(JSON.parse(args))
+    const options = choices?.map(({ html, feedback, correct }) =>
+      '<button type="button" data-feedback="' + escapeHtmlAttribute(feedback, '"')
+        + '" data-correct="' + correct + '">' + html + '</button>').join('\n') ?? ''
+    // The pictures themselves are the activity. Text answers accompany the question.
+    const inScene = !main.trim() || /<(?:img|svg)\b/i.test(options)
+    return '<header><h1>' + escapeHtmlText(title) + '</h1></header>'
+      + '\n<main>' + main + (inScene ? options : '') + '</main>'
+      + '\n<aside>' + aside + (inScene ? '' : options) + '</aside>'
       + (css ? '\n<style>' + css + '</style>' : '') + (script ? '\n<script>' + script + '</script>' : '')
   },
 }
@@ -41,6 +49,8 @@ const choiceControl = `
 (() => {
   const review = document.querySelector('[data-inquiry-review]')
   const choices = document.querySelectorAll('[data-feedback]')
+  const isAnswer = item => item.dataset.correct === 'true' || item.dataset.correct === ''
+  const graded = Array.from(choices).some(isAnswer)
   const panel = document.querySelector('body > aside')
   const verdict = review.querySelector('strong')
   const explanation = review.querySelector('span')
@@ -65,9 +75,9 @@ const choiceControl = `
       return
     }
     item.setAttribute('aria-pressed', 'true')
-    const right = item.dataset.correct === 'true' || item.dataset.correct === ''
-    item.dataset.verdict = review.dataset.verdict = right ? 'right' : 'wrong'
-    verdict.textContent = right ? '✓  答对了' : '×  再试一次'
+    const right = isAnswer(item)
+    item.dataset.verdict = review.dataset.verdict = !graded ? 'note' : right ? 'right' : 'wrong'
+    verdict.textContent = !graded ? '讲解' : right ? '✓  答对了' : '×  再试一次'
     explanation.textContent = item.dataset.feedback
     review.scrollTop = 0
     if (compact.matches) {
@@ -116,8 +126,7 @@ export function composeInquiry(source: string) {
   if (htmlDocumentKind(source) === 'document') return source
   const { tokens } = scanHtmlSource(source)
   const title = escapeHtmlText(htmlPageTitle(source, tokens))
-  const choices = tokens.some(t => t.kind === 'start-tag' && t.attributes?.some(a => a.name === 'data-feedback')
-    && t.attributes.some(a => a.name === 'data-correct'))
+  const choices = tokens.some(t => t.kind === 'start-tag' && t.attributes?.some(a => a.name === 'data-feedback'))
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
