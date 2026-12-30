@@ -53,7 +53,7 @@ const trial = choice.extend({ trial: choice.shape.lesson })
 const { $schema, ...inputSchema } = z.toJSONSchema(trial.omit({ lesson: true }))
 export const productionTool: ModelToolDefinition = {
   name: 'produce', inputSchema: inputSchema as ModelJsonObject,
-  description: '委托创作工作流。create 新作，edit 修改，repair 定点返修。单页只用 to 给相对路径。新建互动课件未指定设计且适合画面与任务同屏时，可选 layout:"inquiry" 自动排版并支持点选讲评。仅用户委托你实测成品时给 trial:true。分件工程给 project:true、to 给入口，另交独立页时 offline 给该页路径。自动传原委托、固定材料和当前目标，无需先读。sources 可指定采用的材料路径。issue 仅补作者未知的前文、已定位的位置或新发现的问题，勿抄原文或复述要求。交稿后主会话看回执答复。单独调用。',
+  description: '委托创作工作流。create 新作，edit 修改，repair 定点返修。单页只用 to 给相对路径。新建互动课件未指定设计且适合画面与任务同屏时，可选 layout:"inquiry" 用手绘黑板自动排版、点选讲评。仅用户委托你实测成品时给 trial:true。分件工程给 project:true、to 给入口，另交独立页时 offline 给该页路径。自动传原委托、固定材料和当前目标，无需先读。sources 可指定采用的材料路径。issue 仅补作者未知的前文、已定位的位置或新发现的问题，勿抄原文或复述要求。交稿后主会话看回执答复。单独调用。',
 }
 export const exportCopyTool: ModelToolDefinition = {
   name: 'exportCopy', inputSchema: { type: 'object', properties: {}, additionalProperties: false },

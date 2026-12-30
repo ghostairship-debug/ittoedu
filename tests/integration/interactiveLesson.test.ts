@@ -45,11 +45,16 @@ it('offers the inquiry layout and saves the author fragment and script in a stan
   expect(requests[0].tools?.find(t => t.name === 'produce')?.inputSchema).toHaveProperty('properties.layout')
   const author = requests[1].messages.map(m => m.content).join('\n')
   expect(requests[1].tools?.map(t => t.name)).toEqual(['fillInquiry'])
+  const schema = requests[1].tools?.[0]?.inputSchema
+  expect(schema).not.toHaveProperty('properties.css')
+  expect(schema).toHaveProperty('properties.script')
+  expect(JSON.stringify(requests[1])).not.toContain('data:image/webp')
   expect(requests[1].messages.find(m => m.role === 'user')?.content).toBe('制作向光性互动课件。')
   expect(author).not.toContain('新建 "lesson.html"')
   const html = await readFile(join(workspaceRoot, inquiry.to), 'utf8')
   expect(html).toMatch(/<!doctype html>/i)
   expect(html).toContain('data-layout="inquiry"')
+  expect(html).toContain('data:image/webp;base64,')
   expect(html).toContain(activity)
 })
 
