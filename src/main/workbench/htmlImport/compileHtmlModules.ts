@@ -35,6 +35,18 @@ function jsonAttribute(node: AstNode) {
   return type?.type === 'Literal' && type.value === 'json'
 }
 
+// Serialized only for local JSON requests whose options run in the browser.
+// Read getters inside import() so a thrown getter still rejects its promise.
+function localJsonOptions(options: { with?: object }) {
+  if (options === null || typeof options !== 'object' && typeof options !== 'function') return options
+  return { get with() {
+    const attributes = options.with
+    if (attributes == null || typeof attributes !== 'object' && typeof attributes !== 'function') return attributes
+    const intrinsic = ({}).constructor as ObjectConstructor
+    return intrinsic.fromEntries(intrinsic.entries(attributes).filter(([key, value]) => key !== 'type' || value !== 'json'))
+  } }
+}
+
 /** Transpile supplied local HTML modules without bundling or running them. Native ESM owns evaluation. */
 export async function compileHtmlModules(input: ModuleCompilationInput): Promise<ModuleCompilationResult> {
   const modules: Record<string, CompiledJavaScriptModule> = {}, diagnostics: ModuleCompilationDiagnostic[] = []
@@ -137,12 +149,18 @@ export async function compileHtmlModules(input: ModuleCompilationInput): Promise
       const visitMetadata = (node: AstNode): void => {
         // The local JSON loader emits ESM. Drop its JSON-only request before
         // computing import offsets, leaving external and missing modules alone.
-        if (node.source && jsonAttribute(node)) {
+        const options = node.type === 'ImportExpression' ? node.options as AstNode | null : undefined
+        if (node.source && (options || (node.attributes as AstNode[] | undefined)?.length)) {
           const source = node.source as AstNode
           const target = source.type === 'Literal' && typeof source.value === 'string' && resolveImport(source.value)
           if (target && sourceLoader(target) === 'json' && Object.hasOwn(input.files, pathname(target))) {
-            metadata.push({ start: source.end, end: node.end, value: node.type === 'ImportExpression' ? ')' : ';' })
-            return
+            if (jsonAttribute(node)) {
+              metadata.push({ start: source.end, end: node.end, value: options ? ')' : ';' })
+              return
+            }
+            if (options) metadata.push(
+              { start: options.start, end: options.start, value: `(${localJsonOptions.toString()})((` },
+              { start: options.end, end: options.end, value: '))' })
           }
         }
         if (!mutable && node.type === 'NewExpression' && (node.callee as AstNode)?.type === 'Identifier' && (node.callee as AstNode).name === 'URL' && isMetaUrl((node.arguments as AstNode[])[1])) {
@@ -162,7 +180,7 @@ export async function compileHtmlModules(input: ModuleCompilationInput): Promise
         }
       }
       visitMetadata(tree)
-      for (const span of metadata.sort((a, b) => b.start - a.start)) code = code.slice(0, span.start) + span.value + code.slice(span.end)
+      for (const span of metadata.sort((a, b) => b.start - a.start || b.end - a.end)) code = code.slice(0, span.start) + span.value + code.slice(span.end)
       // ESM cycles can call a hoisted export before this module evaluates. The
       // var has no initializer, so it neither adds TDZ nor resets an early write.
       if (mutable) {

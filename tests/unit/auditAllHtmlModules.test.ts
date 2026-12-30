@@ -65,6 +65,29 @@ it('leaves native JSON imports and nonliteral import options intact', async () =
   expect(code).toContain('readType()')
 })
 
+it('loads a local JSON module offline with shared dynamic options and reads its getters only once', async () => {
+  const text = '<body><script type="module" src="./main.js"></script>'
+  const main = `import original from "./data.json" with { type: "json" };
+    let reads = 0;
+    const options = { get with() { ++reads; return { get type() { ++reads; return "json" } } } };
+    try {
+      const loaded = await import("./data.json", options);
+      const rejection = await import("./data.json", { get with() { throw new Error("stopped") } }).catch(e => e.message);
+      const invalid = await import("./data.json", { with: { type: "other" } }).catch(() => "rejected");
+      document.body.dataset.result = [loaded.default.answer, original === loaded.default, reads, rejection, invalid].join("/");
+    } catch (error) { document.body.dataset.result = error.message }`
+  const closure = extractHtmlResources({ html: text, siblingFiles: new Map([
+    ['main.js', bytes(main)], ['data.json', bytes('{"answer":42}')],
+  ]) })
+  const html = await preparePortableHtml({ filename: 'index.html', text, closure })
+  const page = await browser.newPage({ offline: true })
+  try {
+    await page.setContent(new TextDecoder().decode(html))
+    await page.waitForFunction(() => !!document.body.dataset.result, null, { timeout: 3000 })
+    expect(await page.locator('body').getAttribute('data-result')).toBe('42/true/2/stopped/rejected')
+  } finally { await page.close() }
+})
+
 describe('R39/R41/R42/R87 native source counterexamples', () => {
   it('recognizes a module type written with an HTML character reference', () => {
     const prepared = webModuleCompilationInput({ html: '<script type="m&#111;dule">export const answer = 42</script>' })

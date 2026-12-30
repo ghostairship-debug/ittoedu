@@ -9,6 +9,7 @@ import { DocumentHostService } from '../../src/main/workbench/DocumentHostServic
 import { JournalBindingIndex } from '../../src/main/workbench/JournalBindingIndex'
 import { closeDocumentFlow } from '../../src/main/workbench/documentCloseFlow'
 import { createGlxProjectSession, modelToProjectData } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
+import { importGlxMedia } from '../../src/main/workbench/media/glxMedia'
 import { closeTestDocuments } from '../helpers/closeTestDocuments'
 
 const title = '听见这座城'
@@ -16,7 +17,7 @@ const title = '听见这座城'
 async function fixture(untitled = false) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'glx-history-'))
   const file = path.join(directory, '改编稿.glx'), recovery = path.join(directory, 'recovery')
-  const host = new DocumentHostService(recovery)
+  let host = new DocumentHostService(recovery)
   onTestFinished(async () => {
     await closeTestDocuments(host)
     await fs.rm(directory, { recursive: true, force: true, maxRetries: 3 })
@@ -37,7 +38,12 @@ async function fixture(untitled = false) {
     }
     return session.read()
   }
-  return { host, documentId, file, recovery, session, apply }
+  const restart = async () => {
+    await host.glx(documentId).close(false)
+    host = new DocumentHostService(recovery)
+    return host
+  }
+  return { host, documentId, file, recovery, session, apply, restart }
 }
 
 async function legacyIndex(directory: string, documentId: string, revision: number, savedRevision: number) {
@@ -139,4 +145,39 @@ it('recognizes a late save on return to its history point, never by stack depth 
   expect(await apply('undo')).toMatchObject({ revision: 10, dirty: false })
   await host.operate({ type: 'close', documentId })
   expect(host.registry.has(documentId)).toBe(false)
+}, 30_000)
+
+it('另存发布期间新增的媒体保留在当前稿，退出恢复后仍能另存含原件的副本', async () => {
+  const { host, documentId, session, apply, file, restart } = await fixture()
+  const original = path.resolve('tests/fixtures/r18CommonTasks/materials/motion.webm')
+  const target = path.join(path.dirname(file), '另存.glx')
+  const driver = host.glx(documentId)
+  let resume!: () => void, published!: () => void
+  const pending = new Promise<void>(resolve => { resume = resolve })
+  const writing = new Promise<void>(resolve => { published = resolve })
+  const persist = driver.saveContainer.bind(driver)
+  const hold = vi.spyOn(driver, 'saveContainer').mockImplementationOnce(async (...args) => {
+    const saved = await persist(...args)
+    published()
+    await pending
+    return saved
+  })
+  const latest = await apply({ title: '另存时的名称' })
+  const saving = host.saveGlx(documentId, target)
+  try {
+    await Promise.race([writing, saving.then(() => { throw new Error('GLX save bypassed the driver') })])
+    await importGlxMedia(session, original, { epoch: latest.epoch, baseRevision: latest.revision, pageId: 'start' })
+  } finally { resume(); hold.mockRestore() }
+  expect(await saving).toMatchObject({ revision: 2, dirty: true })
+  expect(modelToProjectData(await readGlxModel(target)).canvas.blocks).toHaveLength(0)
+  expect(modelToProjectData(await readGlxModel(file)).manifest.title).toBe(title)
+  const cold = await restart()
+  const restored = await cold.restoreGlx(documentId)
+  expect(restored.dirty).toBe(true)
+  const copy = path.join(path.dirname(file), '独立.glx')
+  await cold.glx(documentId).writeIndependentCopy(copy, restored.model)
+  const opened = await cold.open(copy)
+  const id = modelToProjectData(opened.model).canvas.blocks[0].path
+  const ref = opened.model.resources.glx!.media[id]
+  expect(await cold.glx(opened.documentId).container!.readChunk(ref.storageRef, 0)).toEqual(await fs.readFile(original))
 }, 30_000)

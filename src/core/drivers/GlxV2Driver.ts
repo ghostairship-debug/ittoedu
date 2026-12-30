@@ -321,23 +321,30 @@ export class GlxV2Driver implements DocumentDriver {
     const old = this.container
     const retained = new Set<GlxContainer>()
     const obsolete = new Set<GlxContainer>()
+    const published = new Map(Object.values(media).map(ref => [ref.storageRef, ref.digest]))
+    const retainImports = async () => {
+      for (const source of this.retained) {
+        if (obsolete.has(source)) continue
+        const missing = [...source.entries.values()].filter(entry => published.get(entry.id) !== entry.digest)
+        if (missing.length && key === this.key) continue
+        for (const entry of missing) retained.add(await this.keepMedia(source, entry.id, key))
+        obsolete.add(source)
+      }
+    }
     let release: Awaited<ReturnType<GlxContainer['pauseReads']>> | undefined
+    const rollback = async () => {
+      try { await release?.() } finally { await this.removeStaged(retained) }
+    }
     try {
       const saved = await (persistence as DocumentPersistence & ContainerPersistence).saveContainer({
         ...input, bytes: new Uint8Array(), writeContainer: async temporary => {
           stats = await writeGlx(temporary, key, this.entries(model), old, { revision, media })
-          const published = new Map(Object.values(media).map(ref => [ref.storageRef, ref.digest]))
           // A removed blob can still be restored by Undo. Retain just its encrypted
           // blocks, never a second copy of an unchanged 150 MiB video.
           if (old) for (const ref of Object.values(old.meta?.media ?? {})) {
             if (published.get(ref.storageRef) !== ref.digest) retained.add(await this.keepMedia(old, ref.storageRef, key))
           }
-          for (const source of this.retained) {
-            const missing = [...source.entries.values()].filter(entry => published.get(entry.id) !== entry.digest)
-            if (missing.length && key === this.key) continue
-            for (const entry of missing) retained.add(await this.keepMedia(source, entry.id, key))
-            obsolete.add(source)
-          }
+          await retainImports()
           // Windows cannot atomically replace the target while this reader
           // holds it. Range requests wait here until publication or rollback.
           if (old && (!saveAs || sameWorkspacePath(old.path, binding.path))) release = await old.pauseReads()
@@ -350,6 +357,16 @@ export class GlxV2Driver implements DocumentDriver {
         throw new GlxError('authentication-failed', '已发布的 GLX 工程再次改变')
       }
       return { binding: saved, adopt: async () => {
+        // Imports accepted during publication belong to the newer draft.
+        // The session queue is held here, so catch up before rebinding recovery.
+        if (key !== this.key) {
+          try { await retainImports() }
+          catch (error) {
+            await next.close().catch(() => undefined)
+            await rollback()
+            throw error
+          }
+        }
         this.container = next
         this.hasPublishedFile = true
         this.currentKey = key
@@ -364,7 +381,7 @@ export class GlxV2Driver implements DocumentDriver {
         return await this.removeStaged(obsolete) ? [] : ['GLX 已保存，部分旧加密媒体暂存将在关闭时继续清理']
       } }
     } catch (error) {
-      try { await release?.() } finally { await this.removeStaged(retained) }
+      await rollback()
       throw error
     }
   }
