@@ -68,6 +68,57 @@ async function readSheet(cssAxes: typeof splitCssAxes, index: number, flow: bool
       const front = doc.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)
       return !!front && !element.contains(front) && !front.contains(element)
     }
+    // A mask can cover only the answer at one edge. Test where it actually
+    // overlaps the photo, using Chromium's paint order rather than DOM order.
+    const paints = (css: CSSStyleDeclaration) => css.visibility === 'visible' && css.opacity !== '0'
+      && (css.backgroundImage !== 'none' || !/^rgba\(.*?, 0\)$/.test(css.backgroundColor))
+    type Surface = { node: Element; bounds: DOMRect; style: CSSStyleDeclaration; pseudo?: boolean }
+    let backgrounds: Surface[] | undefined
+    function paintedSurfaces() {
+      const surfaces: Surface[] = []
+      for (const node of [root, ...root.querySelectorAll('*')]) {
+        const style = win.getComputedStyle(node)
+        if (style.display === 'none' || style.opacity === '0') continue
+        if (paints(style)) surfaces.push({ node, bounds: node.getBoundingClientRect(), style })
+        if (!(node instanceof win.HTMLElement)) continue
+        for (const pseudo of ['::before', '::after']) {
+          const css = win.getComputedStyle(node, pseudo)
+          if (css.content === 'none' || css.content === 'normal' || css.display === 'none' || !paints(css)) continue
+          const outer = node.getBoundingClientRect()
+          const sx = outer.width / node.offsetWidth, sy = outer.height / node.offsetHeight
+          const bounds = new DOMRect(outer.x + (node.clientLeft + parseFloat(css.left)) * sx,
+            outer.y + (node.clientTop + parseFloat(css.top)) * sy, parseFloat(css.width) * sx, parseFloat(css.height) * sy)
+          surfaces.push({ node, bounds, style: css, pseudo: true })
+        }
+      }
+      return surfaces
+    }
+    function masked(img: HTMLImageElement, bounds: DOMRect) {
+      backgrounds ??= paintedSurfaces()
+      let hits: HTMLStyleElement | undefined
+      const inFront = (node: Element, area: DOMRect, style: CSSStyleDeclaration) => {
+        const x = Math.max(bounds.left, area.left, 0), right = Math.min(bounds.right, area.right, win.innerWidth)
+        const y = Math.max(bounds.top, area.top, 0), bottom = Math.min(bounds.bottom, area.bottom, win.innerHeight)
+        // In-flow pseudo-elements may still have "auto" insets.
+        if (!(right > x && bottom > y)) return false
+        // Decorative covers often let clicks pass through. Temporarily make
+        // them hit-testable, without changing layout or the captured slide.
+        if (!hits && (style.pointerEvents === 'none' || win.getComputedStyle(img).pointerEvents === 'none')) {
+          hits = doc.createElement('style')
+          hits.textContent = '*, *::before, *::after { pointer-events: auto !important }'
+          doc.head.append(hits)
+        }
+        const stack = doc.elementsFromPoint((x + right) / 2, (y + bottom) / 2)
+        const i = stack.indexOf(node)
+        return i >= 0 && stack.indexOf(img) > i
+      }
+      try {
+        // Chromium identifies a pseudo-element by its originating element.
+        // Its host's normal background, behind the image, must not count.
+        return backgrounds.some(({ node, bounds: area, style, pseudo }) =>
+          (pseudo || !node.contains(img)) && inFront(node, area, style))
+      } finally { hits?.remove() }
+    }
     const center = (bounds: DOMRect) => view.transformPoint({ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 })
     const rect = (bounds: DOMRect): Box => {
       const point = center(bounds)
@@ -78,6 +129,21 @@ async function readSheet(cssAxes: typeof splitCssAxes, index: number, flow: bool
     const fits = (box: Box, clip: Box) => box.x >= clip.x - 1 && box.y >= clip.y - 1 &&
       box.x + box.w <= clip.x + clip.w + 1 && box.y + box.h <= clip.y + clip.h + 1
     type PictureWindow = { node: HTMLElement; axes: DOMMatrixReadOnly; bounds: DOMRect; style: CSSStyleDeclaration }
+    // Browser rectangles already include all translations. Keep the linear
+    // transform for the image and every ancestor, including table rows.
+    function transformed(axes: DOMMatrixReadOnly, css: CSSStyleDeclaration) {
+      if (css.rotate && css.rotate !== 'none') axes = axes.rotate(parseFloat(css.rotate))
+      if (css.scale && css.scale !== 'none') {
+        const [x, y = x] = css.scale.split(' ').map(Number)
+        axes = axes.scale(x, y)
+      }
+      if (css.transform !== 'none') {
+        const t = new DOMMatrixReadOnly(css.transform)
+        if (!flow && !t.is2D) return
+        axes = axes.multiply(new DOMMatrixReadOnly([t.a, t.b, t.c, t.d, 0, 0]))
+      }
+      return axes
+    }
     function tableRows(table: HTMLTableElement, clip: Box, block: string, axes: DOMMatrixReadOnly, windows: PictureWindow[]) {
       const hidden = (node: Element) => {
         const style = win.getComputedStyle(node)
@@ -143,7 +209,11 @@ async function readSheet(cssAxes: typeof splitCssAxes, index: number, flow: bool
               // innerText omits pictures but includes fully transparent answers.
               const mixed = cell.childElementCount && [...cell.querySelectorAll('*')].some(child =>
                 child.localName === 'img' || child.localName === 'iframe' || win.getComputedStyle(child).opacity === '0')
-              if (mixed) walk(cell, clip, block, axes, { runs }, windows)
+              if (mixed) {
+                const group = row.parentElement!
+                const rowGroup = group === table ? axes : transformed(axes, win.getComputedStyle(group))!
+                walk(cell, clip, block, transformed(rowGroup, win.getComputedStyle(row))!, { runs }, windows)
+              }
               else runs.push(cell.innerText)
             }
             cells.push({ columnSpan, rowSpan: visibleBefore[end] - visibleBefore[index], runs })
@@ -176,19 +246,10 @@ async function readSheet(cssAxes: typeof splitCssAxes, index: number, flow: bool
       const block = element.getAttribute('data-block') || parent
       const label = (block || '页面') + (element.id ? ' / #' + element.id : '')
       const bounds = element.getBoundingClientRect(), box = rect(bounds)
-      // Browser rectangles already include all translations. Only the linear
-      // part of the transform is needed to recover orientation and scale.
       const parentAxes = axes
-      if (css.rotate && css.rotate !== 'none') axes = axes.rotate(parseFloat(css.rotate))
-      if (css.scale && css.scale !== 'none') {
-        const [x, y = x] = css.scale.split(' ').map(Number)
-        axes = axes.scale(x, y)
-      }
-      if (css.transform !== 'none') {
-        const t = new DOMMatrixReadOnly(css.transform)
-        axes = axes.multiply(new DOMMatrixReadOnly([t.a, t.b, t.c, t.d, 0, 0]))
-        if (!flow && !t.is2D) { warnings.add(label + '的三维区域已合入底图'); return }
-      }
+      const next = transformed(axes, css)
+      if (!next) { warnings.add(label + '的三维区域已合入底图'); return }
+      axes = next
       const projection = view.multiply(axes)
       const sx = Math.hypot(projection.a, projection.b), sy = Math.hypot(projection.c, projection.d)
       if (!sx || !sy) return
@@ -196,8 +257,9 @@ async function readSheet(cssAxes: typeof splitCssAxes, index: number, flow: bool
       const rotate = angle < .001 || angle > 359.999 ? undefined : angle
       // Non-replaced inline boxes have no overflow window. In particular a
       // span's clientWidth can be zero while its inline image is fully drawn.
-      const clips = css.display !== 'inline' && css.display !== 'contents' && css.overflow !== 'visible'
-      if (clips && tag !== 'img' && (!flow || element !== root && ['hidden', 'clip'].includes(css.overflow)))
+      const overflow = [css.overflowX, css.overflowY]
+      const clips = css.display !== 'inline' && css.display !== 'contents' && overflow.some(axis => axis !== 'visible')
+      if (clips && tag !== 'img' && (!flow || element !== root && overflow.some(axis => axis === 'hidden' || axis === 'clip')))
         windows = [...windows, { node: element as HTMLElement, axes, bounds, style: css }]
       if (!flow) {
         if (projection.a * projection.d - projection.b * projection.c < 0 ||
@@ -206,7 +268,8 @@ async function readSheet(cssAxes: typeof splitCssAxes, index: number, flow: bool
           warnings.add(label + '的变形、裁剪或特效区域已合入底图')
           return
         }
-        if (clips) clip = intersect(clip, box)
+        if (clips) clip = intersect(clip, { ...(css.overflowX === 'visible' ? { x: clip.x, w: clip.w } : { x: box.x, w: box.w }),
+          ...(css.overflowY === 'visible' ? { y: clip.y, h: clip.h } : { y: box.y, h: box.h }) })
         if (clip.w <= 0 || clip.h <= 0) return
       }
       if (tag === 'iframe') {
@@ -265,9 +328,9 @@ async function readSheet(cssAxes: typeof splitCssAxes, index: number, flow: bool
       }
       if (tag === 'img') {
         const img = element as HTMLImageElement
-        if (!box.w || !box.h || !img.naturalWidth || !img.naturalHeight || covered(element, bounds)) return
+        if (!box.w || !box.h || !img.naturalWidth || !img.naturalHeight) return
         const title = img.alt || img.title || label
-        if (!flow && (rotate && !fits(box, clip) || css.boxShadow !== 'none' ||
+        if (!flow && (covered(element, bounds) || masked(img, bounds) || rotate && !fits(box, clip) || css.boxShadow !== 'none' ||
             img.clientWidth !== img.offsetWidth || img.clientHeight !== img.offsetHeight ||
             [css.paddingLeft, css.paddingRight, css.paddingTop, css.paddingBottom].some(v => parseFloat(v)))) {
           warnings.add(title + '的图片样式保留在底图中')
@@ -303,7 +366,12 @@ async function readSheet(cssAxes: typeof splitCssAxes, index: number, flow: bool
           if (flow && css.position === 'fixed') windows = []
           if (flow && css.position === 'absolute') windows = windows.filter(frame => frame.node.contains(img.offsetParent))
           let space = view
-          if (flow) space = (windows.at(-1)?.axes ?? parentAxes).inverse()
+          if (flow) {
+            // Reflow at local size without inverting an ancestor's reflection.
+            // A second flip on the image can then cancel the first naturally.
+            const local = view.multiply(windows.at(-1)?.axes ?? parentAxes)
+            space = new DOMMatrixReadOnly().scale(1 / Math.hypot(local.a, local.c), 1 / Math.hypot(local.b, local.d)).multiply(view)
+          }
           else if (rotate) {
             const point = center(bounds)
             space = new DOMMatrixReadOnly().translate(point.x, point.y).rotate(-rotate).translate(-point.x, -point.y).multiply(view)
@@ -324,7 +392,19 @@ async function readSheet(cssAxes: typeof splitCssAxes, index: number, flow: bool
           if (!flow && rotate) crop.rotate = rotate
           const masks = windows.map(frame => {
             const { node } = frame
-            const mask = geometry(node, frame.axes, frame.bounds, node.clientWidth, node.clientHeight)
+            let mask = geometry(node, frame.axes, frame.bounds, node.clientWidth, node.clientHeight)
+            const openX = frame.style.overflowX === 'visible', openY = frame.style.overflowY === 'visible'
+            if (openX || openY) {
+              // A single clipped axis leaves the other open. Extend that axis
+              // to the picture's bounds in the ancestor's own coordinates.
+              const inverse = mask.matrix.inverse()
+              const corners = [crop.x, crop.x + crop.w].flatMap(x =>
+                [crop.y, crop.y + crop.h].map(y => inverse.transformPoint({ x, y })))
+              const minX = Math.min(...corners.map(p => p.x)), minY = Math.min(...corners.map(p => p.y))
+              mask = geometry(node, frame.axes, frame.bounds,
+                openX ? Math.max(...corners.map(p => p.x)) - minX : node.clientWidth,
+                openY ? Math.max(...corners.map(p => p.y)) - minY : node.clientHeight, openX ? minX : 0, openY ? minY : 0)
+            }
             if (flow || !rotate) crop = intersect(crop, mask.box)
             return { ...mask, style: frame.style }
           })
@@ -345,7 +425,7 @@ async function readSheet(cssAxes: typeof splitCssAxes, index: number, flow: bool
             ctx.save()
             ctx.transform(t.a, t.b, t.c, t.d, t.e, t.f)
             ctx.beginPath()
-            if (style.borderRadius === '0px') ctx.rect(0, 0, width, height)
+            if (style.borderRadius === '0px' || style.overflowX === 'visible' || style.overflowY === 'visible') ctx.rect(0, 0, width, height)
             else ctx.roundRect(0, 0, width, height, corners.map(value => {
               const [rx, ry = rx] = cssAxes(value)
               return { x: radius(rx, width), y: radius(ry, height) }

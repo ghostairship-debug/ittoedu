@@ -244,6 +244,82 @@ it('preserves inline, natural-size and mirrored pictures in Word as seen on the 
   } finally { await browser.close() }
 }, 15000)
 
+it('preserves inherited flips and one-axis crops inside and outside Word tables', async () => {
+  const { project } = glxObservationFixture('镜像与裁切')
+  const plan = glxPrintPlan(project, { type: 'print', output: 'docx', paper: 'A4', landscape: false, fit: 'contain' })
+  const png = await sharp({ create: { width: 100, height: 100, channels: 3, background: 'blue' } })
+    .extend({ right: 100, background: 'red' }).png().toBuffer()
+  const picture = (flip = false) => `<img class="${flip ? 'flip' : ''}" src="data:image/png;base64,${png.toString('base64')}">`
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true })
+    await page.setContent(`<style>img{display:block}.flip{transform:scaleX(-1)}section{width:200px;height:100px}
+      .cut{width:100px;overflow-x:hidden}</style><article>
+      <section class="flip">${picture()}</section><section class="flip">${picture(true)}</section>
+      <section class="cut">${picture()}</section>
+      <section style="width:100px;overflow-y:clip">${picture()}</section>
+      <section style="height:50px;width:100px;overflow-x:clip">${picture()}</section>
+      <table><tr class="flip"><td>${picture()}</td><td class="flip">${picture()}</td></tr>
+        <tr><td><section class="cut">${picture()}</section></td></tr></table></article>`)
+    const result = await glxOfficeOutput(plan, 'docx', {
+      read: script => page.evaluate(script), capture: async () => { throw new Error('Unexpected slide capture') },
+    })
+    const pkg = new OfficePackage(result.bytes), part = 'word/document.xml'
+    const links = pkg.relationships(part), xml = pkg.xml(part)
+    const images = await Promise.all(descendants(xml, NS.drawing, 'blip').map(async picture => {
+      const bytes = pkg.parts[links.get(picture.getAttribute('r:embed')!)!]
+      const { width, height } = await sharp(bytes).metadata()
+      const { left, right } = await pictureSamples(bytes)
+      return [width, height, left, right]
+    }))
+    const red = [255, 0, 0, 255], blue = [0, 0, 255, 255]
+    const normal = [200, 100, blue, red], flipped = [200, 100, red, blue], cropped = [100, 100, blue, blue]
+    expect(images).toEqual([flipped, normal, cropped, normal, cropped, flipped, normal, cropped])
+    expect(result.warnings).toEqual([])
+  } finally { await browser.close() }
+}, 15000)
+
+it('keeps only masked photos in the PowerPoint background and preserves uncovered pictures as objects', async () => {
+  const { project } = glxObservationFixture('局部遮挡')
+  const plan = glxPrintPlan(project, { type: 'print', output: 'pptx', paper: 'A4', landscape: true, fit: 'contain' })
+  const png = await sharp({ create: { width: 100, height: 100, channels: 3, background: 'blue' } })
+    .extend({ right: 100, background: 'red' }).png().toBuffer()
+  const picture = (label: string) => `<img alt="${label}" src="data:image/png;base64,${png.toString('base64')}">`
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true, viewport: { width: 640, height: 360 } })
+    await page.setContent(`<style>body{margin:0}article{width:640px;height:360px}
+      section{position:absolute;left:40px;width:200px;height:100px}img{display:block;object-fit:none}
+      .cover{position:absolute;left:120px;top:-4px;width:140px;height:108px;background:white}
+      .pseudo .cover{background:transparent}.pseudo .cover::after{content:"";position:absolute;inset:0;background:white}
+      .answer::after{content:"";position:absolute;inset:0 0 0 60%;background:white;pointer-events:none}
+      .clear img{position:relative}.clear::after{content:'图注';background:white}
+      </style><article>
+      <section style="top:10px">${picture('同级遮挡')}<div class="cover"></div></section>
+      <section style="top:120px" class="answer">${picture('父级遮挡')}</section>
+      <section style="top:10px;left:340px" class="pseudo">${picture('同级伪元素')}<div class="cover"></div></section>
+      <section class="clear" style="top:230px"><div class="cover"></div>${picture('未遮挡')}</section>
+      </article>`)
+    const result = await glxOfficeOutput(plan, 'pptx', {
+      read: script => page.evaluate(script),
+      capture: (width, height) => page.screenshot({ clip: { x: 0, y: 0, width, height } }),
+    })
+    const pkg = new OfficePackage(result.bytes), part = 'ppt/slides/slide1.xml', xml = pkg.xml(part)
+    const pictures = descendants(xml, NS.slide, 'pic')
+    expect(pictures).toHaveLength(1)
+    expect(descendants(pictures[0], NS.slide, 'cNvPr')[0].getAttribute('name')).toBe('未遮挡')
+    const background = descendants(descendants(xml, NS.slide, 'bg')[0], NS.drawing, 'blip')[0]
+    const data = pkg.parts[pkg.relationships(part).get(background.getAttribute('r:embed')!)!]
+    for (const [left, top] of [[40, 10], [40, 120], [340, 10]]) {
+      const area = await sharp(data).extract({ left, top, width: 200, height: 100 }).png().toBuffer()
+      const samples = await pictureSamples(area)
+      expect(samples.left).toEqual([0, 0, 255, 255])
+      expect(samples.right).toEqual([255, 255, 255, 255])
+    }
+    for (const label of ['同级遮挡', '父级遮挡', '同级伪元素']) expect(result.warnings.join()).toContain(label + '的图片样式保留在底图中')
+  } finally { await browser.close() }
+}, 15000)
+
 it('clips editable PowerPoint pictures at rounded image, parent and ancestor edges', async () => {
   const { project } = glxObservationFixture('圆形观察窗')
   const plan = glxPrintPlan(project, { type: 'print', output: 'pptx', paper: 'A4', landscape: true, fit: 'contain' })
