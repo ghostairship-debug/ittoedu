@@ -464,11 +464,12 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
       if (after && (before.checked !== after.checked || before.pressed !== after.pressed))
         facts.controlChange = { before, after }
     }
-    const writtenControl = step.action === 'input' && step.expect && 'value' in step.expect && step.expect.value === step.value
-      && selected?.value !== undefined && selected.value !== step.value ? sameTarget : undefined
+    const writtenValue = step.action === 'input' ? receipt.resolvedOptionValue ?? step.value : undefined
+    const writtenControl = writtenValue !== undefined && step.expect && 'value' in step.expect && step.expect.value === writtenValue
+      && selected?.value !== undefined && selected.value !== writtenValue ? sameTarget : undefined
     let checked = step.expect ? checkExpected(step.expect, outcome, observed, writtenControl)
-      : step.action === 'input' && receipt.goal === 'achieved'
-        ? implicitInputResult(step.value, visibleElements(outcome).find(sameTarget)) : undefined
+      : writtenValue !== undefined && receipt.goal === 'achieved'
+        ? implicitInputResult(writtenValue, visibleElements(outcome).find(sameTarget)) : undefined
     if (step.expect && checked?.status === 'matched') {
       const beforeObservation = observed ?? ('locationId' in step.expect && before ? { identity: before } : undefined)
       if (!beforeObservation) checked = { ...checked, status: 'unverified', reason: 'missing-before' }

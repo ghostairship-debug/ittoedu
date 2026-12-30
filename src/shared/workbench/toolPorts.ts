@@ -287,6 +287,8 @@ export interface ActionReceiptFacts {
   dispatch: 'not_dispatched' | 'dispatched'
   /** Whether the desktop port sent the trusted input, when directly observed. */
   trustedInputDispatched?: boolean
+  /** Native value when the requested input was an unambiguous select label. */
+  resolvedOptionValue?: string
   /** Input down to release, plus samples relative to down. The final image can follow release. */
   motion?: { durationMs: number; frames: { atMs: number; image: ObservationImageResource }[]
     during?: { atMs: number; text: string[] } }

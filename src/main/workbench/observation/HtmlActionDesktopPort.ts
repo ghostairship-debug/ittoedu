@@ -524,6 +524,10 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
     for (const geometry of [...chain].reverse()) { localPoint.x = (localPoint.x - geometry.x) / geometry.scaleX; localPoint.y = (localPoint.y - geometry.y) / geometry.scaleY }
     const checked = await entry.frame.executeJavaScript(htmlActionScript({ ...input, point: localPoint })) as HtmlPageActionResult
     if (!checked?.applied) return { ...checked, applied: false, trustedInputDispatched: false }
+    // Subsequent focus and retention checks use the native value. Leave the
+    // caller's text untouched in the operation journal.
+    if (input.type === 'input' && checked.resolvedOptionValue !== undefined)
+      input = { ...input, value: checked.resolvedOptionValue }
     let currentFrame = entry.frame, currentPoint = localPoint
     while (currentFrame.parent) {
       const geometry = await ownerGeometry(currentFrame, currentPoint)
@@ -715,6 +719,7 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
       }
       if (!reloadedFrame) frameFor(context, frameToken)
       return { applied: true, point: checked.point, rect: checked.rect, trustedInputDispatched: true,
+        ...(checked.resolvedOptionValue !== undefined && { resolvedOptionValue: checked.resolvedOptionValue }),
         ...(start && { motion: { startedAt, durationMs: Math.round(performance.now() - startedAt), frames: [{ atMs: 0, capture: start }] } }),
         ...(reloadedFrame ? { reloadedFrame } : {}), ...(inputOutcome ? { inputOutcome } : {}) }
     } finally {

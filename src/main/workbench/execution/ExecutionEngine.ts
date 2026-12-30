@@ -7466,7 +7466,9 @@ export class ExecutionEngine {
         // job result implies a request to discover or reorder tools.
         if (pageDraft && pageDraft.steering !== userSteeringCount(record, true)) pageDraft = undefined
         const receipt = returned && returned.steering === userSteeringCount(record) && !active.exploration ? returned : undefined
-        const tools = receipt?.final ? [] : receipt?.copy ? [exportCopyTool] : receipt ? (active.entryMenu ?? []).filter(t => ['produce', 'read', 'write', 'file.read', 'file.grep', 'file.patch', LOAD_TOOLS].includes(t.name))
+        const tools = receipt?.final ? [] : receipt?.copy ? [exportCopyTool] : receipt ? (active.entryMenu ?? []).filter(t =>
+          ['produce', 'read', 'write', 'file.read', 'file.grep', 'file.patch', LOAD_TOOLS].includes(t.name)
+          || receipt.lessonPage && t.name === 'local.run')
           : active.exploration ? explorationMenu(active.tools)
           : active.professional && !active.ordinary ? await active.professional.refresh(active)
           : active.showCatalog && active.pageReview ? active.tools.map(tool => tool.name === 'file.patch'
@@ -7476,13 +7478,19 @@ export class ExecutionEngine {
           const trial = authorRun(active.tools, receipt.lessonPage.path)
           if (trial) tools.push(trial)
         }
-        const context = receipt ? this.preparePayload(record.input.selection, [
+        // The short handoff bypasses prepareContext. Project its observation
+        // frames the same way, keeping the originals in the run for inspection.
+        const tail = receipt && record.messages.slice(receipt.index)
+        const context = receipt && tail ? this.preparePayload(record.input.selection, [
           { role: 'system', content: receipt.copy
             ? '旧交付文件未覆盖。可另存时直接调用 exportCopy。用户只允许原位更新或禁止另存时，简短说明冲突。'
             : receipt.final ? '依据回执说明实际交付位置和原文件保留情况。未确认写入就说明尚未交付。'
             : '前序写入已执行，以下回执为实际执行结果；对照原要求和本次回执判断结果。已确认完成的修改不要重复调用写入工具，已确认的局改无需重读，办齐就简短交付，别漏答用户要的说明。只说实际验证过的结果。缺关键事实只补取该项，明确缺件或实质错误才定点修正。不要例行巡检、重做或润色。' },
           { role: 'user', content: [record.input.instruction, ...record.steering?.filter(t => !t.senderRunId && t.appliedAt !== undefined).map(t => t.text) ?? []].join('\n') },
-          ...record.messages.slice(receipt.index),
+          ...needsVisualAssistance(record.input) ? projectImagesForTextModel(tail, active.ordinary)
+            : await active.modelImages.project(tail, {
+              runId: record.runId, originals: record.messages, signal: active.controller.signal,
+            }),
         ], tools, { key: 'conversation:' + active.affinityConversationId + ':main' })
           : await this.prepareContext(active, tools, currentDocuments)
         const workingMessages = context.messages
@@ -8747,7 +8755,7 @@ export class ExecutionEngine {
         const executed = await executeBatch(batch)
         // Keep the submitted lesson and the actual student actions together.
         // The calls still run through the normal action service exactly once.
-        if (returned && (returned.copy || !batch.calls.every(t => executed.reused.has(t) || isHandoffLookup(t.call)
+        if (returned && (returned.copy || !batch.calls.every(t => executed.reused.has(t) || isHandoffLookup(t.call, !!returned?.lessonPage)
           || returned?.lessonPage && (t.call.name === 'view.check' || t.call.name === 'view.observe'
             || t.call.name === 'run' && t.result?.kind === 'error' && t.result.code === 'invalid-tool-arguments')))) {
           // A new operation ends the read-only review of the anchored manuscript.

@@ -7,7 +7,7 @@ import type { HostToolServices } from '../../src/core/tools/HostToolServices'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
 
 const source = '<!doctype html><meta charset="utf-8"><button>预测</button><!--AUTHOR_ONLY-->'
-const create = { name: 'produce', input: { action: 'create', to: 'lesson.html', lesson: true } }
+const create = { name: 'produce', input: { action: 'create', to: 'lesson.html', trial: true } }
 const tryIt = { name: 'run', input: { detail: 'state', input: [
   { target: '预测' }, { target: '揭晓', expect: '叶片朝光弯曲' },
 ] } }
@@ -85,6 +85,21 @@ it('allows a trial before repair and keeps the old observation distinct in the s
   expect(await readFile(join(workspaceRoot, 'lesson.html'), 'utf8')).toBe(source.replace('AUTHOR_ONLY', '改好'))
 })
 
+it('uses the existing page directly before a local change and keeps the new controls available', async () => {
+  const { actions, preview } = classroom()
+  const first = { name: 'run', input: { page: 'lesson.html', detail: 'state', input: [{ target: '预测' }] } }
+  const patch = { name: 'write', input: { to: 'lesson.html', body: [{ old: 'AUTHOR_ONLY', text: '改好' }] } }
+  const second = { name: 'run', input: { page: 'lesson.html', detail: 'state', input: [{ target: '揭晓' }] } }
+  const { send, requests, workspaceRoot } = await creationWorkspace(i => [first, patch, second][i - 1] ?? '已试。',
+    undefined, true, preview, true)
+  await writeFile(join(workspaceRoot, 'lesson.html'), source)
+  const run = await send('先试 lesson.html，再修正说明并揭晓。')
+  expect(requests[0].tools?.map(t => t.name)).toContain('run')
+  expect(actions).toEqual(['step-0', 'step-1'])
+  expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
+  expect(await readFile(join(workspaceRoot, 'lesson.html'), 'utf8')).toBe(source.replace('AUTHOR_ONLY', '改好'))
+})
+
 it('does not rehearse a lesson or request a second review without an action', async () => {
   const { actions, preview } = classroom()
   const { send, requests } = await creationWorkspace(i => [create, source][i - 1] ?? '已保存。', undefined, true, preview, true)
@@ -98,14 +113,17 @@ it('does not rehearse a lesson or request a second review without an action', as
 it('reloads only the rehearsed lesson on request and passes back the newly observed state', async () => {
   const { actions, preview } = classroom()
   const request = { name: 'run', input: { reload: true, detail: 'state' } }
-  const { send, requests, workspaceRoot } = await creationWorkspace(i => [create, source, tryIt, request][i - 1]
-    ?? '读回了观察单。', undefined, true, preview, true)
+  const lookup = { name: 'tools.load', input: { names: ['local.run'] } }
+  const { send, requests, workspaceRoot } = await creationWorkspace(i => [create, source, tryIt, lookup, request][i - 1]
+    ?? '读回了观察单。', undefined, true, preview, true, undefined, async () => { throw Error('discovery only') })
   const run = await send('做一份互动课件，试完刷新预览，看是否读回观察单。')
   expect(run.tools.filter(t => t.call.name === 'view.check').map(t => t.call.input))
     .toMatchObject([{ steps: [{ action: 'click' }, { action: 'click' }] },
       { path: join(workspaceRoot, 'lesson.html'), reload: true, detail: 'state' }])
   expect(actions).toEqual(['step-0', 'step-1'])
-  expect(JSON.stringify(requests[4]?.messages)).toContain('重读到已交的观察单')
+  expect(requests[4]?.tools?.map(t => t.name)).toEqual(expect.arrayContaining(['run', 'local.run']))
+  expect(run.tools.some(t => t.call.name === 'local.run')).toBe(false)
+  expect(JSON.stringify(requests[5]?.messages)).toContain('重读到已交的观察单')
   expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
 })
 

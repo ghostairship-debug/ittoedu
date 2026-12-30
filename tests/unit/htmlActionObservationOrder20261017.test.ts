@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { beforeEach, expect, it, vi } from 'vitest'
 import { JSDOM } from 'jsdom'
+import { executeViewCheck } from '../../src/core/tools/ViewActionTools'
 import { htmlActionScript, type HtmlPageState } from '../../src/main/workbench/observation/HtmlActionPageScript'
 import type { PublishedActionAutomationContext } from '../../src/main/workbench/observation/HtmlActionDesktopPort'
 
@@ -12,6 +13,37 @@ vi.mock('../../src/main/workbench/observation/captureFramePaint', () => ({
 import { HtmlActionDesktopPort } from '../../src/main/workbench/observation/HtmlActionDesktopPort'
 
 beforeEach(() => { current.painted = false; current.order = [] })
+
+it('prefers native values and resolves only an exact, unambiguous enabled option label', () => {
+  const { window } = new JSDOM(`<select aria-label="Size">
+    <option value="s">m</option><option value="m" label="Medium">Other</option>
+    <option disabled value="m">Medium</option><optgroup disabled><option value="l">Medium</option></optgroup>
+    <option value="x">Large</option><option value="y">Large</option>
+    <option value="z">Small</option><option value="z">Tiny</option></select>`, { runScripts: 'outside-only' })
+  try {
+    window.Element.prototype.getBoundingClientRect = () => new window.DOMRect(10, 12, 100, 40)
+    window.document.elementFromPoint = () => window.document.querySelector('select')!
+    const state = window.eval(htmlActionScript({ type: 'observe' })) as HtmlPageState
+    const { path, fingerprint } = state.elements.find(e => e.tag === 'select')!
+    const prepare = (value: string) => window.eval(htmlActionScript({ type: 'input', path, fingerprint, value }))
+    expect(prepare('m')).toMatchObject({ applied: true, selectIndex: 1 })
+    expect(prepare('Medium')).toMatchObject({ applied: true, selectIndex: 1, resolvedOptionValue: 'm' })
+    for (const value of ['Med', 'Other', 'Large', 'Small'])
+      expect(prepare(value)).toMatchObject({ applied: false, reason: 'invalid-option' })
+  } finally { window.close() }
+})
+
+it('checks the retained native select value without rewriting an explicit expectation', async () => {
+  const target = { label: 'Size' }
+  const elements = (value: string) => [{ ...target, handle: 'field', tag: 'select', role: '', editable: true, value }]
+  const check = (expected?: string) => executeViewCheck({ steps: [{ action: 'input', target, value: 'Medium',
+    ...(expected && { expect: { ...target, value: expected } }) }] },
+    async () => ({ kind: 'read', data: { elements: elements('s') } }),
+    async () => ({ kind: 'read', data: { elements: elements('m'), actionReceipt: {
+      application: 'applied', observation: 'complete', goal: 'achieved', resolvedOptionValue: 'm' } } }), () => null)
+  await expect(check()).resolves.toMatchObject({ data: { check: { status: 'passed' } } })
+  await expect(check('Medium')).resolves.toMatchObject({ data: { check: { status: 'failed' } } })
+})
 
 it.each(['retained', 'reset', 'replaced'] as const)('stops trusted keys and measures a redrawn select after change (%s)', async mode => {
   const { window } = new JSDOM('<label for="size">大小</label><select id="size"><option>小</option><option>大</option></select>',

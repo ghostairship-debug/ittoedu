@@ -927,6 +927,7 @@ export class HtmlActionService {
             observedTarget: { locationId: session.identity.locationId, stateId: session.identity.stateId } } : {}) }))
         facts.application = result.applied ? 'applied' : 'not_applied'
         if (result.trustedInputDispatched !== undefined) facts.trustedInputDispatched = result.trustedInputDispatched
+        if (result.resolvedOptionValue !== undefined) facts.resolvedOptionValue = result.resolvedOptionValue
         if (result.point) facts.hitPoint = result.point
         if (result.rect) facts.targetRect = result.rect
         if (!result.applied) {

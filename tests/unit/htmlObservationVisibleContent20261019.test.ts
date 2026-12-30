@@ -153,6 +153,39 @@ it('does not reveal collapsed, hidden, restricted or clipped fields', () => {
   expect(evaluate({ type: 'locate', label: '数据', action: 'input' })).toEqual([])
 })
 
+it('omits zero-area CSS clips until revealed and still reports covered controls', () => {
+  const { window, evaluate } = fixture(`<a href="#main" style="position:absolute;clip:rect(0px,0px,0px,0px)">跳到正文</a>
+    <div style="position:fixed;clip:rect(2px,30px,2px,0px)"><button aria-label="返回">返回</button></div>
+    <button style="position:absolute;clip:rect(0px,80px,20px,0px)" data-rect="10,10,80,20">下一步</button>
+    <div id="cover"></div>`)
+  const { document } = window
+  document.elementFromPoint = () => document.getElementById('cover')
+  const state = evaluate({ type: 'observe', scrollTargets: true })
+  expect(state.elements.map(e => e.label)).toEqual(['下一步'])
+  expect(state.observationIssues).toMatchObject([{ kind: 'control-center-covered', target: '下一步' }])
+  expect(state.scrollTargets).toBeUndefined()
+  expect(evaluate({ type: 'locate', label: '返回', action: 'click' })).toEqual([])
+  const link = document.querySelector('a')!
+  link.style.clip = 'auto'
+  document.elementFromPoint = () => link
+  expect(evaluate().elements.find(e => e.tag === 'a')).toMatchObject({ label: '跳到正文', interactive: true })
+})
+
+it('locates a clipped native choice through its visible label and reads the live checked state', () => {
+  const clip = 'position:absolute;clip:rect(0px,0px,0px,0px)'
+  const { window, evaluate } = fixture(`<label><input type="radio" style="${clip}" checked>甲组</label>
+    <div style="${clip}"><input type="checkbox" id="detail"></div><label for="detail">显示详情</label>`)
+  const choices = () => evaluate().elements.filter(e => e.interactive)
+  expect(choices()).toMatchObject([
+    { tag: 'label', label: '甲组', controlState: { checked: true } },
+    { tag: 'label', label: '显示详情', controlState: { checked: false } },
+  ])
+  for (const { label, path } of choices())
+    expect(evaluate({ type: 'locate', label, action: 'click' })).toMatchObject([{ tag: 'label', path }])
+  window.document.querySelector<HTMLLabelElement>('label[for]')!.click()
+  expect(choices()[1]?.controlState?.checked).toBe(true)
+})
+
 it('reports unique visible text owners and controls without ancestor, hidden or source text duplication', () => {
   const f = fixture(`<main><section><article>
     <h1>Visible <span style="display:none">HIDDEN_DISPLAY</span>heading</h1>

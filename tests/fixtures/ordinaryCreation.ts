@@ -59,6 +59,7 @@ export async function creationWorkspace(
   htmlActions?: HostToolServices['htmlActions'],
   delivery = false,
   samplePageFrames?: ExecutionEngineOptions['samplePageFrames'],
+  prepareLocal?: NonNullable<HostToolServices['delegation']>['prepareLocal'],
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'general-creation-'))
   const workspaceRoot = join(dir, 'workspace')
@@ -130,6 +131,7 @@ export async function creationWorkspace(
       },
     },
     delegation: {
+      prepareLocal,
       availability: () => ({ ready: false, reason: 'fixture' }), nativeAvailable: () => delegation.nativeAvailable(),
       startManaged: input => delegation.startManaged(input), startNative: input => delegation.startNative(input),
       readArtifact: (...args) => delegation.readArtifact(...args), cancel: (...args) => delegation.cancel(...args),

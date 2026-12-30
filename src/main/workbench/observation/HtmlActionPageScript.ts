@@ -77,6 +77,7 @@ export type HtmlPageOperation =
   | { type: 'input'; path: number[]; fingerprint: string; value: string; frameToken?: string; frameProcessId?: number; point?: { x: number; y: number }; requireFocus?: boolean; expectedIdentity?: string }
 
 export type HtmlPageActionResult = { applied: boolean; reason?: string; point?: { x: number; y: number }; rect?: HtmlPageElement['rect']; selectIndex?: number;
+  resolvedOptionValue?: string;
   blockedBy?: string;
   blocker?: PreviewHitBlocker;
   trustedInputDispatched?: boolean;
@@ -269,6 +270,9 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     const style = getComputedStyle(input)
     if (style.opacity === '0' || style.display === 'none' || style.visibility === 'hidden' || style.pointerEvents === 'none')
       return input
+    for (let node: Element | null = input; node && node !== element; node = layoutParent(node)) {
+      if (emptyClip(node === input ? style : getComputedStyle(node))) return input
+    }
   }
   function readControlState(element: Element): ObservedControlState | undefined {
     element = choiceForLabel(element) ?? element
@@ -348,6 +352,14 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     const left = box.left + clientLeft * sx, top = box.top + clientTop * sy
     return { left, top, right: left + clientWidth * sx, bottom: top + clientHeight * sy }
   }
+  // Legacy CSS clip leaves layout boxes intact. A zero-area rect paints
+  // neither the positioned box nor its descendants, even after scrolling.
+  const emptyClip = (style: CSSStyleDeclaration) => {
+    if ((style.position !== 'absolute' && style.position !== 'fixed') || style.display === 'contents') return false
+    if (!style.clip.startsWith('rect(')) return false
+    const [top, right, bottom, left] = style.clip.slice(5, -1).split(',').map(edge => parseFloat(edge))
+    return right <= left || bottom <= top
+  }
   const visibleRectOf = (element: Element) => {
     const rect = element.getBoundingClientRect()
     let left = Math.max(0, rect.left), top = Math.max(0, rect.top)
@@ -358,7 +370,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     }
     for (let parent: Element | null = element; parent; parent = layoutParent(parent)) {
       const style = getComputedStyle(parent)
-      if (style.visibility === 'hidden' || style.display === 'none') return null
+      if (style.visibility === 'hidden' || style.display === 'none' || emptyClip(style)) return null
       // A contents ancestor has no box, so its zero rect cannot clip children.
       if (parent === element || style.display === 'contents') continue
       const clip = overflowRect(parent, element)
@@ -408,11 +420,21 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
       || element instanceof HTMLInputElement && element.readOnly || element instanceof HTMLTextAreaElement && element.readOnly))
       return { applied: false, reason: 'not-editable' }
     let selectIndex: number | undefined
+    let resolvedOptionValue: string | undefined
     let range: { min: number; max: number; step: number } | undefined
     let dateParts: string[] | undefined
     if (input.type === 'input' && element instanceof HTMLSelectElement) {
-      selectIndex = Array.from(element.options).filter(option => !option.disabled && !option.closest('optgroup:disabled')).findIndex(option => option.value === input.value)
-      if (selectIndex < 0) return { applied: false, reason: 'invalid-option' }
+      const available = Array.from(element.options).filter(option => !option.disabled && !option.closest('optgroup:disabled'))
+      selectIndex = available.findIndex(option => option.value === input.value)
+      // Preserve native value lookup. An exact display label is usable only
+      // when both the name and its value identify the same single option.
+      if (selectIndex < 0) {
+        const matches = available.filter(option => option.label === input.value)
+        if (matches.length !== 1 || available.some(option => option !== matches[0] && option.value === matches[0]!.value))
+          return { applied: false, reason: 'invalid-option' }
+        resolvedOptionValue = matches[0]!.value
+        selectIndex = available.indexOf(matches[0]!)
+      }
     }
     if (input.type === 'input' && element instanceof HTMLInputElement && element.type === 'range') {
       range = { min: Number(element.min || 0), max: Number(element.max || 100), step: element.step === 'any' ? 1 : Number(element.step || 1) }
@@ -462,6 +484,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
       value: element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement ? element.value : element.textContent ?? '',
       ...(element instanceof HTMLInputElement ? { inputType: element.type } : {}), ...(range ? { range } : {}),
       ...(dateParts ? { dateParts } : {}),
+      ...(resolvedOptionValue !== undefined && { resolvedOptionValue }),
       ...(selectIndex !== undefined ? { selectIndex } : {}) }
   }
   const pageRoot = document.body?.querySelector(':scope > main') ?? document.body
@@ -515,7 +538,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
       const style = getComputedStyle(node)
       if (node.matches('[hidden],[inert],[aria-hidden="true" i]') || hiddenDetailsContent(node)
         || style.opacity === '0' || style.display === 'none' || style.contentVisibility === 'hidden'
-        || style.visibility === 'hidden' || style.visibility === 'collapse') return false
+        || style.visibility === 'hidden' || style.visibility === 'collapse' || emptyClip(style)) return false
       if (node === element || style.display === 'contents' || node === document.body && bodyOverflowAtViewport && node !== document.scrollingElement) continue
       const viewport = node === document.scrollingElement
       const { overflowX, overflowY } = viewport && bodyOverflowAtViewport && document.body ? getComputedStyle(document.body) : style
@@ -587,7 +610,7 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
     if (visibility === 'hidden' || visibility === 'collapse') return null
     for (let parent: Element | null = element; parent; parent = layoutParent(parent)) {
       const style = getComputedStyle(parent)
-      if (style.display === 'none' || style.opacity === '0' || style.contentVisibility === 'hidden' || hiddenDetailsContent(parent)) return null
+      if (style.display === 'none' || style.opacity === '0' || style.contentVisibility === 'hidden' || hiddenDetailsContent(parent) || emptyClip(style)) return null
       if (style.display === 'contents') continue
       const clip = overflowRect(parent, element)
       if (/(hidden|clip|scroll|auto)/.test(style.overflowX)) { left = Math.max(left, clip.left); right = Math.min(right, clip.right) }

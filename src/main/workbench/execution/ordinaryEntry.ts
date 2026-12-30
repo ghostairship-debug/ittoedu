@@ -98,10 +98,11 @@ function discoveryNames(input: unknown): string[] {
 }
 
 // A compact read is already resolved to its file operation at admission.
-export function isHandoffLookup({ name, input }: { name: string; input: unknown }) {
+export function isHandoffLookup({ name, input }: { name: string; input: unknown }, trial = false) {
   if (name !== generalEntry.name) return name === 'file.list' || name === 'file.read' || name === 'file.grep' || name === 'read'
   const names = discoveryNames(input)
-  return names.length > 0 && names.every(n => n === 'file.read' || n === 'file.grep')
+  // Discovering a local command doesn't execute it or replace the bound preview.
+  return names.length > 0 && names.every(n => n === 'file.read' || n === 'file.grep' || trial && n === 'local.run')
 }
 
 export function loadOrdinaryTools(active: OrdinaryMenu, input: unknown) {
@@ -286,6 +287,7 @@ export async function prepareOrdinaryEntry(context: Entry) {
     const write = authorWrite(tools)
     const run = authorRun(tools)
     const existing = check && (context.singlePage || companion || unbound && !context.blank)
+    const directTrial = existing && unbound && !supplied
     if (run) tools.push(run)
     const extensions = namedExtensions(tools)
     if (run) extensions.description += '实操用 run。'
@@ -294,11 +296,11 @@ export async function prepareOrdinaryEntry(context: Entry) {
     const produce = imageNote ? { ...productionTool, description: productionTool.description + imageNote } : productionTool
     entryMenu = [produce, authorRead(tools), write && { ...write, description:
       (target?.html ? '修改当前网页省略 to。' + pageEditLayout : '') + '局改 body 给 [{old,text}]，可多处。新文件给相对路径 to 和原文 body。末件可随正文给 finish:true 和 note。还要实操则不结束，试完直接答复。' },
-      ...method ? [method] : [], extensions]
+      ...directTrial && run ? [run] : [], ...method ? [method] : [], extensions]
       .filter((t): t is ModelToolDefinition => !!t)
     if (guidance?.role === 'system' && typeof guidance.content === 'string')
       guidance.content = guidance.content.replace(DELIVERY_GUIDANCE, '') + '\n' + productionGuide
-        + (existing ? '用户要求改前实测时，先用 tools.load 加载 run 试原稿，再修改。不要写回旧稿补测。' : '')
+        + (existing ? '用户要求改前实测时，先用' + (directTrial ? '' : ' tools.load 加载') + ' run 试原稿，再修改。不要写回旧稿补测。' : '')
   } else if (compactAuthor && guidance?.role === 'system' && typeof guidance.content === 'string')
     guidance.content += '\n讨论直接答。资料齐就用 write 交原件，可分批。按委托需要才读旧稿。保存、装配、试运行和所选离线交付由宿主办理。'
   else if (page && supplied && guidance?.role === 'system' && typeof guidance.content === 'string')

@@ -117,7 +117,7 @@ it('creates originals, exports once, then reads and revises a linked script in t
   expect(initial.status, JSON.stringify([initial.failure, initial.remainingGoal, initial.tools])).toBe('completed')
   expect(requests).toHaveLength(3)
   expect(requests[0].tools?.map(t => t.name)).toContain('produce')
-  expect(requests[1].tools?.map(t => t.name)).toEqual(['read'])
+  expect(requests[1].tools ?? []).toHaveLength(0)
   expect(initial.tools.some(t => t.call.name === 'file.read')).toBe(false)
   handoff(requests[2], output)
   expect(initial.tools.filter(t => t.call.name === 'document.export').map(t => t.result))
