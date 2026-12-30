@@ -144,15 +144,52 @@ function formattedParagraph(previous: Element, text: string) {
   return paragraph
 }
 
-export function replaceParagraphs(body: Element, paragraphs: Element[], text: string, singleParagraph: boolean): boolean {
-  if (!paragraphs.length) throw new Error('PPT 目标没有可编辑文本段落')
-  const original = paragraphs.map(paragraphText)
-  text = text.replace(/\r\n/g, '\n')
-  if (original.join('\n') === text) return false
-  const lines = text.split('\n')
+type ParagraphEdit = { first: number; end: number; line: number; limit: number }
+
+function positionsOf(values: string[], start: number, end: number) {
+  const positions = new Map<string, number[]>()
+  for (let i = start; i < end; i++) {
+    const group = positions.get(values[i])
+    if (group) group.push(i)
+    else positions.set(values[i], [i])
+  }
+  return positions
+}
+
+function splitEdits(original: string[], lines: string[], span: ParagraphEdit, allowRepeated: boolean, moves: Map<number, number>) {
+  let { first, end, line, limit } = span
+  if (first === end || line === limit) return [span]
+  const matches: { source: number; at: number; length: number }[] = []
+  const before = positionsOf(original, first, end), after = positionsOf(lines, line, limit)
+  for (const [text, indices] of before) {
+    if (!text || !allowRepeated && indices.length > 1) continue
+    const block = text.split('\n')
+    const targets = after.get(block[0])
+    if (targets?.length !== indices.length || !targets.every(at => at + block.length <= limit
+      && block.every((part, n) => lines[at + n] === part))) continue
+    indices.forEach((source, n) => matches.push({ source, at: targets[n], length: block.length }))
+  }
+  // An intact paragraph that changed position keeps its own runs and actions.
+  // Reserve the original slots so gaps can still be edited in source coordinates.
+  const slots = matches.map(match => match.source).sort((a, b) => a - b)
+  matches.sort((a, b) => a.at - b.at)
+  if (matches.some((match, i) => i > 0 && match.at < matches[i - 1].at + matches[i - 1].length)) return [span]
+  const edits: ParagraphEdit[] = []
+  for (const [n, match] of matches.entries()) {
+    const i = slots[n]
+    if (match.source !== i) moves.set(i, match.source)
+    if (first < i || line < match.at) edits.push({ first, end: i, line, limit: match.at })
+    first = i + 1
+    line = match.at + match.length
+  }
+  if (first < end || line < limit) edits.push({ first, end, line, limit })
+  return edits
+}
+
+function paragraphEdits(original: string[], lines: string[]) {
   // Preserve intact paragraphs on either side of the edit, including their
   // actions and bindings. A new line above a chart value must not inherit it.
-  let first = 0, end = paragraphs.length, line = 0, limit = lines.length
+  let first = 0, end = original.length, line = 0, limit = lines.length
   while (first < end) {
     const block = original[first].split('\n')
     if (!block.every((value, i) => value === lines[line + i])) break
@@ -166,35 +203,69 @@ export function replaceParagraphs(body: Element, paragraphs: Element[], text: st
     end--
     limit = start
   }
-  const changed = paragraphs.slice(first, end)
-  if (changed.some(paragraph => descendants(paragraph, NS.drawing, 'fld').length)) throw new Error('目标含幻灯片自动域，不能用普通文本替换')
-  // The panel presents both soft breaks and paragraph boundaries as newlines.
-  const count = limit - line
-  const keepBreaks = count === changed.reduce((total, p) => total + 1 + children(p, NS.drawing, 'br').length, 0)
-  if (!keepBreaks && singleParagraph && count > changed.length) throw new Error('段落局部修改不能增加段落；请修改整个文本形状')
-  if (count < changed.length) {
+  // Keep unique paragraphs first. Within each gap only pair repeated labels
+  // if every occurrence survives in order, never across an intact question.
+  const moves = new Map<number, number>()
+  const edits = splitEdits(original, lines, { first, end, line, limit }, false, moves)
+    .flatMap(gap => splitEdits(original, lines, gap, true, moves))
+  return { edits, moves }
+}
+
+export function replaceParagraphs(body: Element, paragraphs: Element[], text: string, singleParagraph: boolean): boolean {
+  if (!paragraphs.length) throw new Error('PPT 目标没有可编辑文本段落')
+  const original = paragraphs.map(paragraphText)
+  text = text.replace(/\r\n/g, '\n')
+  if (original.join('\n') === text) return false
+  const lines = text.split('\n')
+  const { edits, moves } = paragraphEdits(original, lines)
+  const changes = edits.map(edit => {
+    const changed = paragraphs.slice(edit.first, edit.end)
+    if (changed.some(paragraph => descendants(paragraph, NS.drawing, 'fld').length)) throw new Error('目标含幻灯片自动域，不能用普通文本替换')
+    // The panel presents both soft breaks and paragraph boundaries as newlines.
+    const count = edit.limit - edit.line
+    const keepBreaks = count === changed.reduce((total, p) => total + 1 + children(p, NS.drawing, 'br').length, 0)
+    if (!keepBreaks && singleParagraph && count > changed.length) throw new Error('段落局部修改不能增加段落；请修改整个文本形状')
     if (changed.slice(count).some(p => descendants(p, '*', '*').some(protectedContent)))
       throw new Error('要删除的段落含引用、链接或扩展内容，请先处理这些段落。')
-    for (const extra of paragraphs.splice(first + count, changed.length - count)) body.removeChild(extra)
-    end = first + count
-  }
-  for (let i = first; i < end; i++) {
-    const paragraph = paragraphs[i]
-    let runs: Element[] = []
-    for (const node of children(paragraph, NS.drawing, '*')) {
-      if (node.localName === 'r') runs.push(node)
-      if (node.localName === 'br') {
-        if (!keepBreaks) { paragraph.removeChild(node); continue }
-        replaceLine(paragraph, runs, node, lines[line++])
-        runs = []
-      }
+    return { ...edit, keepBreaks }
+  })
+  // Move the original XML nodes before filling the gaps. Work backwards so
+  // the next paragraph is already in its final slot when we insert before it.
+  if (moves.size) {
+    const previous = paragraphs.slice()
+    for (let i = paragraphs.length - 1; i >= 0; i--) {
+      const source = moves.get(i)
+      if (source === undefined) continue
+      paragraphs[i] = previous[source]
+      body.insertBefore(paragraphs[i], paragraphs[i + 1] ?? null)
     }
-    replaceLine(paragraph, runs, children(paragraph, NS.drawing, 'endParaRPr')[0] ?? null, lines[line++] ?? '')
   }
-  while (line < limit) {
-    const paragraph = formattedParagraph(paragraphs[end - 1] ?? paragraphs[0], lines[line++])
-    body.insertBefore(paragraph, paragraphs[end] ?? null)
-    paragraphs.splice(end++, 0, paragraph)
+  for (const edit of changes.reverse()) {
+    const { first, limit, keepBreaks } = edit
+    let { end, line } = edit
+    const retained = first + limit - line
+    if (retained < end) {
+      for (const extra of paragraphs.splice(retained, end - retained)) body.removeChild(extra)
+      end = retained
+    }
+    for (let i = first; i < end; i++) {
+      const paragraph = paragraphs[i]
+      let runs: Element[] = []
+      for (const node of children(paragraph, NS.drawing, '*')) {
+        if (node.localName === 'r') runs.push(node)
+        if (node.localName === 'br') {
+          if (!keepBreaks) { paragraph.removeChild(node); continue }
+          replaceLine(paragraph, runs, node, lines[line++])
+          runs = []
+        }
+      }
+      replaceLine(paragraph, runs, children(paragraph, NS.drawing, 'endParaRPr')[0] ?? null, lines[line++] ?? '')
+    }
+    while (line < limit) {
+      const paragraph = formattedParagraph(paragraphs[end - 1] ?? paragraphs[0], lines[line++])
+      body.insertBefore(paragraph, paragraphs[end] ?? null)
+      paragraphs.splice(end++, 0, paragraph)
+    }
   }
   return true
 }

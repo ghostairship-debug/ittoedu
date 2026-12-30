@@ -42,6 +42,70 @@ it.each([
   expect(reopened.relationships(part).get(jumps[0].getAttributeNS(NS.officeRelationship, 'id')!)).toBe('ppt/slides/slide2.xml')
 })
 
+it('keeps the answer jump on its intact paragraph when inserting a prompt and editing the final line', async () => {
+  const deck = new PptxGenJS()
+  deck.addSlide().addText([
+    { text: '练习题', options: { breakLine: true } },
+    { text: '查看答案', options: { hyperlink: { slide: 2 }, bold: true, breakLine: true } },
+    { text: '讨论时间 3 分钟', options: { italic: true } },
+  ], { x: 1, y: 1, w: 7, h: 4 })
+  deck.addSlide().addText('答案：B。', { x: 1, y: 1, w: 5, h: 1 })
+  const text = '练习题\n请独立作答\n查看答案\n讨论时间 5 分钟'
+  const { reopened, part } = await editAndReopen(deck, text)
+  const shape = inspectPptx(reopened).slides[0].shapes[0]
+  expect(shape.paragraphs).toEqual(text.split('\n'))
+  const jumps = descendants(reopened.xml(part), NS.drawing, 'hlinkClick')
+  expect(jumps).toHaveLength(1)
+  expect(textOf(jumps[0].parentNode!.parentNode as Element, NS.drawing)).toBe('查看答案')
+  expect(reopened.relationships(part).get(jumps[0].getAttributeNS(NS.officeRelationship, 'id')!)).toBe('ppt/slides/slide2.xml')
+  expect(shape.runs[2][0].style.bold).toBe(true)
+  expect(shape.runs[3][0].style.italic).toBe(true)
+})
+
+it.each(['', '第二题'])('retains both answer targets around an optional question "%s" during a multi-line edit', async question => {
+  const deck = new PptxGenJS()
+  const answer = (slide: number) => ({ text: '查看答案', options: { hyperlink: { slide }, breakLine: true } })
+  deck.addSlide().addText([
+    { text: '第一题', options: { breakLine: true } }, answer(2),
+    ...(question ? [{ text: question, options: { breakLine: true } }] : []), answer(3),
+    { text: '讨论时间 3 分钟' },
+  ], { x: 1, y: 1, w: 7, h: 4 })
+  deck.addSlide()
+  deck.addSlide()
+  const lines = ['第一题', '请独立作答', '查看答案', question, '查看答案', '讨论时间 5 分钟'].filter(Boolean)
+  const { reopened, part } = await editAndReopen(deck, lines.join('\n'))
+  expect(inspectPptx(reopened).slides[0].shapes[0].paragraphs).toEqual(lines)
+  const targets = descendants(reopened.xml(part), NS.drawing, 'hlinkClick').map(link => ({
+    label: textOf(link.parentNode!.parentNode as Element, NS.drawing),
+    target: reopened.relationships(part).get(link.getAttributeNS(NS.officeRelationship, 'id')!),
+  }))
+  expect(targets).toEqual([
+    { label: '查看答案', target: 'ppt/slides/slide2.xml' },
+    { label: '查看答案', target: 'ppt/slides/slide3.xml' },
+  ])
+})
+
+it('moves intact paragraphs with their own slide targets and formatting when swapping answers', async () => {
+  const deck = new PptxGenJS()
+  deck.addSlide().addText([
+    { text: '练习题', options: { breakLine: true } },
+    { text: '答案 A', options: { hyperlink: { slide: 2 }, bold: true, breakLine: true } },
+    { text: '答案 B', options: { hyperlink: { slide: 3 }, italic: true, breakLine: true } },
+    { text: '讨论时间 3 分钟' },
+  ], { x: 1, y: 1, w: 7, h: 4 })
+  deck.addSlide()
+  deck.addSlide()
+  const text = '练习题\n答案 B\n答案 A\n讨论时间 3 分钟'
+  const { reopened, part } = await editAndReopen(deck, text)
+  const shape = inspectPptx(reopened).slides[0].shapes[0]
+  expect(shape.text).toBe(text)
+  expect(shape.runs[1][0].style.italic).toBe(true)
+  expect(shape.runs[2][0].style.bold).toBe(true)
+  expect(descendants(reopened.xml(part), NS.drawing, 'hlinkClick').map(link =>
+    reopened.relationships(part).get(link.getAttributeNS(NS.officeRelationship, 'id')!)))
+    .toEqual(['ppt/slides/slide3.xml', 'ppt/slides/slide2.xml'])
+})
+
 it('keeps the second jump when the first identically labelled jump is deleted', async () => {
   const deck = new PptxGenJS()
   deck.addSlide().addText([
