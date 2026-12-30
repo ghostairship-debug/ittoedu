@@ -38,8 +38,7 @@ const match = (t: GlxMotionTrack, path: EditorHit['path']) => t.path.length === 
   t.path.every((part, i) => part.index === path[i].index && part.name === path[i].name && part.id === path[i].id)
 const endOf = (track: GlxMotionTrack) => (track.delay ?? 0) + (track.duration ?? 0) *
   (track.iterations === Infinity ? 1 : track.iterations ?? 1)
-const clockTick = .000001
-function stopTime(track: GlxMotionTrack, percent: number, time: number) {
+function stopPosition(track: GlxMotionTrack, percent: number, time: number): { time: number; endpoint?: number } {
   const duration = track.duration ?? 0, delay = track.delay ?? track.previewDelay ?? 0
   const count = track.iterations === Infinity ? 1 : track.iterations ?? 1
   const lap = duration ? clamp(Math.floor((time - delay) / duration), 0, Math.ceil(count) - 1) : 0
@@ -49,13 +48,13 @@ function stopTime(track: GlxMotionTrack, percent: number, time: number) {
   if (offset === 1 && duration > 0 && count >= 1) {
     // At a repeat boundary the browser samples the next lap's start.
     // Alternating laps share that pose, other directions need the true end.
-    if (track.direction?.startsWith('alternate') && lap + 1 < count) return delay + (lap + 1) * duration
+    if (track.direction?.startsWith('alternate') && lap + 1 < count) return { time: delay + (lap + 1) * duration }
     if (track.iterations !== Infinity && Number.isInteger(count) && (track.fill === 'both' || track.fill === 'forwards'))
-      return delay + count * duration
+      return { time: delay + count * duration }
     // With no held end, stay one browser clock tick inside a complete lap.
-    return delay + Math.min(lap + 1, Math.floor(count)) * duration - Math.min(clockTick, duration / 2)
+    return { time: delay + Math.min(lap + 1, Math.floor(count)) * duration - Math.min(.000001, duration / 2), endpoint: percent }
   }
-  return delay + (lap + offset) * duration
+  return { time: delay + (lap + offset) * duration }
 }
 const properties = { translate: '位移', opacity: '透明度', rotate: '旋转', scale: '缩放', transform: '变换',
   color: '文字颜色', 'background-color': '背景色', filter: '滤镜', 'offset-distance': '路径进度',
@@ -291,18 +290,19 @@ export function GlxMotionTimeline({ source, motionFiles, hit, pageId, getFrame, 
       setDraw(!stay && at === undefined && !!track.curve?.canvas && !!track.curve.d)
       applyTo('one')
       if (!stay) player.stop()
-      if (at !== undefined) pendingSeek.current = stopTime(track, at, group.includes(track) ? player.position : 0)
+      if (at !== undefined) pendingSeek.current = stopPosition(track, at, group.includes(track) ? player.position : 0).time
     }
-    else if (at !== undefined && !draw) player.seek(stopTime(track, at, player.position))
+    else if (at !== undefined && !draw) player.seek(stopPosition(track, at, player.position).time)
   }
   function positionActor(track: GlxMotionTrack, value: number, translate?: string) {
     if (blocked) return
-    // Retiming or a fractional lap can leave the playhead far from the
-    // selected stop. Only undo the single-tick endpoint offset in stopTime.
-    const at = track === selected && (selectedStop === 0 || selectedStop === 100) && track.duration &&
-      Math.round(Math.abs(value - selectedStop) / 100 * track.duration / clockTick) <= 1
-      ? selectedStop : posePercent(track, value)
-    changeTrack(track)
+    // WAAPI progress includes easing. Identify the one-tick offset by its
+    // actual seek time, and keep that endpoint selected for subsequent drags.
+    const stop = track === selected && (selectedStop === 0 || selectedStop === 100)
+      ? stopPosition(track, selectedStop, player.position) : undefined
+    const endpoint = stop?.time === player.position ? stop.endpoint : undefined
+    const at = endpoint ?? posePercent(track, value)
+    if (endpoint === undefined) changeTrack(track)
     if (translate === undefined) return
     if (!track.editableFrames) return report('此轨的关键帧由程序控制，请在原件中调整。')
     const existing = track.frames.find(row => row.percent === at)
@@ -312,7 +312,7 @@ export function GlxMotionTimeline({ source, motionFiles, hit, pageId, getFrame, 
   }
   function focusStop(n?: number) {
     selectStop(n)
-    if (n !== undefined && selected) player.place(stopTime(selected, n, player.position))
+    if (n !== undefined && selected) player.place(stopPosition(selected, n, player.position).time)
   }
   function updateFrame(change: FrameEdit) {
     if (!selected) return

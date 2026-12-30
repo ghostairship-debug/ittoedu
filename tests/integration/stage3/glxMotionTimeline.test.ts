@@ -141,6 +141,55 @@ it('drags the sampled pose after retiming, reversing or stopping partway through
   } finally { await browser.close() }
 }, 20_000)
 
+it('keeps the chosen loop endpoint through repeated drags and WAAPI easing', async () => {
+  const bundle = await build({ stdin: { contents: host, loader: 'tsx', resolveDir: process.cwd() }, outdir: 'memory',
+    write: false, bundle: true, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' } })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ viewport: { width: 900, height: 650 }, offline: true })
+    page.setDefaultTimeout(3000)
+    const source = `<!doctype html><style>
+      div { position:absolute; left:60px; width:64px; height:40px }
+      #fast { top:40px; animation:loop .1s linear infinite }
+      @keyframes loop { from{translate:0px} to{translate:240px} }
+      #ball { top:140px }
+    </style><div id="fast">甲</div><div id="ball">乙</div><script>
+      document.getElementById('ball').animate({translate:['0px','240px']},
+        {duration:1000,iterations:Infinity,easing:'linear(0, 0 90%, 1)'})
+    </script>`
+    const preview = source + '<script>' + glxEditorBridgeScript(source) + '</script>'
+    const { path } = glxMotionTracks(source)[0]
+    const hit = { path, box: path, translate: 'none', inverse: [1, 0, 0, 1], rect: { x: 60, y: 40, width: 64, height: 40 } }
+    await page.setContent('<style>main{height:100vh;display:flex}body{margin:0}iframe{width:100%;height:100%;border:0}</style><main></main>')
+    await page.evaluate(init => { Object.assign(window, init) }, { source, hit, preview, writes: 0 })
+    await page.addStyleTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.css'))!.text })
+    await page.addScriptTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.js'))!.text })
+    const doc = page.frameLocator('iframe')
+    await doc.locator('#fast').waitFor()
+    await page.getByRole('button', { name: '动画时间轴' }).click()
+    for (const [i, id] of ['#fast', '#ball'].entries()) {
+      const actor = doc.locator(id)
+      const position = () => actor.evaluate(el => Math.round(el.getBoundingClientRect().x))
+      await page.locator('.glx-time-row').nth(i).locator('.glx-time-diamond').last().click()
+      await page.getByLabel('拖动预演对象调整当前帧').waitFor()
+      await expect.poll(position).toBe(300)
+      for (let n = 1; n <= 2; n++) {
+        const box = (await actor.boundingBox())!
+        await page.mouse.move(box.x + 9, box.y + 15)
+        await page.mouse.down()
+        await page.mouse.move(box.x + 39, box.y + 35)
+        await page.mouse.up()
+        await expect.poll(() => page.evaluate(() => Reflect.get(window, 'writes'))).toBe(i * 2 + n)
+        await expect.poll(position).toBe(300 + 30 * n)
+        const track = glxMotionTracks(await page.evaluate(() => Reflect.get(window, 'source')))[i]
+        expect.soft(track.frames.map(f => f.percent)).toEqual([0, 100])
+        expect.soft(track.frames.at(-1)?.values.translate?.split(' ').map(v => Math.round(parseFloat(v))))
+          .toEqual([240 + 30 * n, 20 * n])
+      }
+    }
+  } finally { await browser.close() }
+}, 20_000)
+
 it('drags a second actor on a paused frame, keeps the sampled pose after writing and resumes from that time', async () => {
   const bundle = await build({ stdin: { contents: host, loader: 'tsx', resolveDir: process.cwd() }, outdir: 'memory',
     write: false, bundle: true, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' } })
