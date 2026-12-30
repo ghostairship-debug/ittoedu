@@ -1,5 +1,6 @@
 import { publishNewFile, publicationIdentity } from './publishNewFile'
 import { serializeExport } from './selectedExport'
+import type { ExportTargetVersion } from './delivery/DocumentDeliveryService'
 import { DocumentSaveFailure } from '../../shared/workbench/documentSave'
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
@@ -101,12 +102,15 @@ export async function resolveExportDestination(
 }
 
 /** The byte writer alone knows whether the publication syscall was entered. */
-async function publishExport(filename: string, bytes: Uint8Array | AsyncIterable<Uint8Array>, expectedVersion: string | undefined,
+async function publishExport(filename: string, bytes: Uint8Array | AsyncIterable<Uint8Array>, expected: ExportTargetVersion | undefined,
   signal?: AbortSignal, prepared?: (identity: string | null, sha256: string) => Promise<void>): Promise<{ fileVersion: string }> {
   const temporary = path.join(path.dirname(filename), `.${path.basename(filename)}.${randomUUID()}.tmp`)
   let enteringPublication = false, published = false, retain = false
   const check = async () => {
-    if (expectedVersion !== undefined && (await workbenchExportWriter.inspect(filename))?.fileVersion !== expectedVersion)
+    if (!expected) return
+    const current = await workbenchExportWriter.inspect(filename)
+    if (current?.fileVersion !== expected.fileVersion
+      || expected.publicationIdentity != null && current.publicationIdentity !== expected.publicationIdentity)
       throw Object.assign(new Error('导出目标已改变；原文件保留，请重新核对'), { code: 'export-version-conflict' })
   }
   try {
@@ -128,7 +132,7 @@ async function publishExport(filename: string, bytes: Uint8Array | AsyncIterable
     await prepared?.(await publicationIdentity(temporary), fileVersion)
     await check(); signal?.throwIfAborted()
     enteringPublication = true
-    if (expectedVersion === undefined) await publishNewFile(temporary, filename)
+    if (!expected) await publishNewFile(temporary, filename)
     else await fs.rename(temporary, filename)
     published = true
     return { fileVersion }
@@ -145,13 +149,13 @@ async function publishExport(filename: string, bytes: Uint8Array | AsyncIterable
 }
 
 export const workbenchExportWriter = {
-  async writeStream(filename: string, chunks: AsyncIterable<Uint8Array>, expectedVersion: string | undefined, signal?: AbortSignal,
+  async writeStream(filename: string, chunks: AsyncIterable<Uint8Array>, expected: ExportTargetVersion | undefined, signal?: AbortSignal,
     prepared?: (identity: string | null, sha256: string) => Promise<void>): Promise<{ fileVersion: string }> {
-    return serializeExport(filename, () => publishExport(filename, chunks, expectedVersion, signal, prepared))
+    return serializeExport(filename, () => publishExport(filename, chunks, expected, signal, prepared))
   },
-  async replaceExisting(filename: string, bytes: Uint8Array, expectedVersion: string, signal?: AbortSignal,
+  async replaceExisting(filename: string, bytes: Uint8Array, expected: ExportTargetVersion, signal?: AbortSignal,
     prepared?: (identity: string | null) => Promise<void>): Promise<{ fileVersion: string }> {
-    return serializeExport(filename, () => publishExport(filename, bytes, expectedVersion, signal, prepared))
+    return serializeExport(filename, () => publishExport(filename, bytes, expected, signal, prepared))
   },
   async inspect(filename: string): Promise<{ fileVersion: string; sha256: string; publicationIdentity: string | null } | null> {
     let stat

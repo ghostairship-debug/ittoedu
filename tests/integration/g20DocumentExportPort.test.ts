@@ -176,7 +176,7 @@ it('updates explicitly named exports of the current document across UI tasks, re
   await fs.writeFile(filename, '<html>human</html>')
   expect(await service.export({ ...base, destination: filename, runId: 'after-human', operationId: 'human', requestDigest: 'human' })).toMatchObject({ status: 'rejected' })
   expect(await fs.readFile(filename, 'utf8')).toBe('<html>human</html>')
-  const version = (await workbenchExportWriter.inspect(filename))!.fileVersion
+  const version = (await workbenchExportWriter.inspect(filename))!
   const controller = new AbortController(); controller.abort()
   await expect(workbenchExportWriter.replaceExisting(filename, Buffer.from('bad'), version, controller.signal)).rejects.toThrow()
   expect(await fs.readFile(filename, 'utf8')).toBe('<html>human</html>')

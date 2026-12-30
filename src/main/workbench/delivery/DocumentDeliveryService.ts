@@ -15,6 +15,9 @@ import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { DocumentDeliveryServicePort, ExportFormat, ExportReceipt, SaveReceipt } from '../../../shared/workbench/toolPorts'
 import { DocumentDeliveryOperationStore, type DeliveryOperationRecord } from './DocumentDeliveryOperationStore'
 
+/** The same inspected file must survive from ownership verification to publication. */
+export interface ExportTargetVersion { fileVersion: string; sha256: string; publicationIdentity?: string | null }
+
 export interface DocumentDeliveryServiceOptions {
   documents: {
     read(documentId: string): Promise<DocumentSnapshot>
@@ -38,10 +41,10 @@ export interface DocumentDeliveryServiceOptions {
   writer: {
     /** Must reject an existing destination and atomically publish complete bytes. */
     writeNew(filename: string, bytes: Uint8Array, signal?: AbortSignal, prepared?: (identity: string | null) => Promise<void>): Promise<{ fileVersion: string }>
-    writeStream?(filename: string, chunks: AsyncIterable<Uint8Array>, expectedVersion: string | undefined, signal?: AbortSignal,
+    writeStream?(filename: string, chunks: AsyncIterable<Uint8Array>, expected: ExportTargetVersion | undefined, signal?: AbortSignal,
       prepared?: (identity: string | null, sha256: string) => Promise<void>): Promise<{ fileVersion: string }>
-    inspect(filename: string): Promise<{ fileVersion: string; sha256: string; publicationIdentity?: string | null } | null>
-    replaceExisting?(filename: string, bytes: Uint8Array, expectedVersion: string, signal?: AbortSignal, prepared?: (identity: string | null) => Promise<void>): Promise<{ fileVersion: string }>
+    inspect(filename: string): Promise<ExportTargetVersion | null>
+    replaceExisting?(filename: string, bytes: Uint8Array, expected: ExportTargetVersion, signal?: AbortSignal, prepared?: (identity: string | null) => Promise<void>): Promise<{ fileVersion: string }>
   }
   withFileOperation?<T>(work: () => Promise<T>): Promise<T>
   assertExportTarget?(filename: string): Promise<void>
@@ -282,11 +285,11 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
           if (reader && archive) {
             if (!this.options.writer.writeStream) throw new Error('流式网页包导出服务尚未连接')
             writing = true
-            return this.options.writer.writeStream(filename, reader.archive(), existing?.fileVersion, signal, prepared)
+            return this.options.writer.writeStream(filename, reader.archive(), existing ?? undefined, signal, prepared)
           }
           writing = true
           return existing
-            ? this.options.writer.replaceExisting!(filename, bytes, existing.fileVersion, signal, prepared)
+            ? this.options.writer.replaceExisting!(filename, bytes, existing, signal, prepared)
             : this.options.writer.writeNew(filename, bytes, signal, prepared)
         }
         const result = reader && !archive ? (await reader.withMedia(filename, publish)).result : await publish()
@@ -301,7 +304,7 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
       if (error instanceof DocumentDeliveryOutcomeUnknown || writing && !(error instanceof DocumentSaveFailure && error.publication === 'not-published'))
         throw error instanceof DocumentDeliveryOutcomeUnknown ? error : new DocumentDeliveryOutcomeUnknown(error)
       const receipt = failedExport(input, error instanceof Error ? error.message : String(error))
-      if (destinationConflict) receipt.destinationConflict = true
+      if (destinationConflict || error instanceof DocumentSaveFailure && error.code === 'export-version-conflict') receipt.destinationConflict = true
       await this.options.operations.patch(input.runId, input.operationId, { status: 'failed', receipt })
       return receipt
     }
