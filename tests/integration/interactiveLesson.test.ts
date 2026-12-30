@@ -45,6 +45,8 @@ it('offers the inquiry layout and saves the author fragment and script in a stan
   expect(requests[0].tools?.find(t => t.name === 'produce')?.inputSchema).toHaveProperty('properties.layout')
   const author = requests[1].messages.map(m => m.content).join('\n')
   for (const tag of ['header', 'main', 'aside']) expect(author).toContain(tag)
+  expect(author).toContain('填写 "lesson.html" 已排版的 body')
+  expect(author).not.toContain('新建 "lesson.html"')
   const html = await readFile(join(workspaceRoot, inquiry.to), 'utf8')
   expect(html).toMatch(/<!doctype html>/i)
   expect(html).toContain('data-layout="inquiry"')
@@ -65,6 +67,12 @@ it('applies the inquiry layout only to the declared project entry', () => {
   expect(parts[0]).toEqual({ to: 'other.html', body: activity })
   expect(parts[1]?.body).toContain('data-layout="inquiry"')
   expect(parts[1]?.body).toContain(activity)
+})
+
+it('recognizes the authored page or fragment inside a single delivery fence before layout', () => {
+  const deliver = (html: string) => productionParts('\n```html\r\n' + html + '\r\n```\n', inquiry, resolve('.'))[0]?.body
+  expect(deliver(source)).toBe(source)
+  expect(deliver(activity)).toBe(productionParts(activity, inquiry, resolve('.'))[0]?.body)
 })
 
 it('keeps the saved lesson in the short handoff through actual student input', async () => {

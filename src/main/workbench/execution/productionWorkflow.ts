@@ -18,7 +18,7 @@ import { captureHtmlDirectoryClosure } from '../htmlImport/readHtmlClosure'
 import { inlineSourceImport, pinnedSourceFiles, selectedSourceMessage, type SourcePreview } from './sourceContext'
 import { editFormat, projectAuthorGuide, projectParts, productionChanges, type ProjectPart } from './productionProject'
 import { productionOutline, productionReader } from './productionRead'
-import { composeInquiry, inquiryGuide } from './inquiryPage'
+import { composeInquiry, inquiryTarget } from './inquiryPage'
 import { rootContainsOnly } from './ordinaryContext'
 import { resolveAuthorWrite } from './authorWrite'
 import { parseOrdinaryInput } from '../../../core/tools/ordinaryInput'
@@ -188,7 +188,7 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
     ? productionReader(run, files, tools, versions, editing ? job.to : undefined) : undefined
   const directory = job.project && await reader?.directory()
   const project = job.project && projectAuthorGuide(editing, job.to, job.offline)
-  const layout = usesInquiry(job) ? inquiryGuide : ''
+  const inquiry = usesInquiry(job)
   if (long && current && reader && original) {
     const { file, text, version } = original
     const recent = sameVersionContext(file, version, text, last)
@@ -207,8 +207,7 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
       + (reader ? '引用仅供定位。缺原文可用 read 扩读，已知的多处范围或查找同轮并读，材料足够就交稿。' : '')
       + (project || (editing
         ? '以当前稿为准。只返回 ' + editFormat + '只改必要内容，保留存档兼容及其他功能。'
-        : layout ? '' : '只返回完整文件原文，不附代码围栏。'))
-      + layout
+        : inquiry ? '' : '只返回完整文件原文，不附代码围栏。'))
       + (editing && !job.project && /\.html?$/i.test(job.to) ? pageEditLayout : '')
       + (job.project && job.offline ? '使用本地标准 HTML、CSS 和 JS 原件，随入口以相对路径静态引用脚本和样式。独立页要断网运行，避免依赖服务器、运行时请求或额外构建。' : '')
       + (!editing && !job.project && /\.html?$/i.test(job.to) && sources.some(file => /\.(csv|txt)$/i.test(file))
@@ -218,7 +217,8 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
       + (motion ? '图是选取时的局部，按原文辨认实例。需复看改后自动播放的动作时，在上述标签加 frames="秒,秒,秒" 指定片中时刻（0–30 秒，最多 5 帧）。保存后会交给你核对。静态修改省略。' : '')
       + (job.action === 'repair' ? '本次仅修复已指出的问题。' : '') },
     { role: 'user', content: [input.instruction, ...record.steering?.filter(t => !t.senderRunId && t.appliedAt !== undefined).map(t => t.text) ?? [],
-      (editing ? '修改当前稿 ' : '新建 ') + JSON.stringify(job.to), job.issue].filter(Boolean).join('\n') },
+      inquiry ? inquiryTarget(job.to) : (editing ? '修改当前稿 ' : '新建 ') + JSON.stringify(job.to),
+      job.issue].filter(Boolean).join('\n') },
   ]
   // Use the compiler's order and paired labels, including the frozen region metadata.
   // Referenced uploads and workspace paths have distinct identities and grants.

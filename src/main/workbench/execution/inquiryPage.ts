@@ -1,8 +1,12 @@
 import { htmlDocumentKind } from '../../../shared/html/documentKind'
-import { htmlPageTitle } from '../../../shared/html/htmlReplyCandidates'
+import { htmlPageTitle, replyCodeBlocks } from '../../../shared/html/htmlReplyCandidates'
 import { escapeHtmlText } from '../../../shared/html/htmlSourceEscaping'
 
-export const inquiryGuide = '同屏探究由软件装配。入口交原生片段 <header><small>短眉题</small><h1>课题</h1></header><main>主画面</main><aside><h2>任务</h2>操作与反馈</aside> 及自写的 style、script。宽屏左右约 1.7:1，窄屏上下。已配按钮、.primary、[aria-pressed=true]、output，可改 --accent。若委托有明确设计或版式不合适，直接交完整 HTML 自由创作。'
+export function inquiryTarget(file: string) {
+  return '填写 ' + JSON.stringify(file) + ' 已排版的 body。软件负责整页、左右 1.7:1、手机上下、按钮、.primary、[aria-pressed=true] 和 output。'
+    + '交正文片段 <header><small>眉题</small><h1>课题</h1></header><main>主画面</main><aside>任务与操作</aside> 及专属 style、script，可改 --accent。'
+    + '指定设计或不适配时可直接交完整网页。'
+}
 
 // Only presentation lives here. All lesson state and markup stay in the editable file.
 const style = `
@@ -74,6 +78,12 @@ const style = `
 `
 
 export function composeInquiry(source: string) {
+  // Unwrap only a lone transport fence. A complete page still opts out of the layout.
+  const block = replyCodeBlocks(source).next()
+  if (!block.done && /^(?:html?)?$/i.test(block.value.language)
+    && !source.slice(0, block.value.start).trim() && !source.slice(block.value.end).trim()) {
+    source = block.value.source
+  }
   if (htmlDocumentKind(source) === 'document') return source
   const title = escapeHtmlText(htmlPageTitle(source))
   return `<!doctype html>
