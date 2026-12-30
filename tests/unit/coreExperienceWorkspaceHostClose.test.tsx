@@ -72,22 +72,30 @@ function cardCloseFixture() {
   const f = executionFixture()
   type Prepare = (ids: string[], finalize?: boolean) => Promise<{ ready: boolean }>
   let preserve!: Prepare, save!: Prepare
+  let discard!: (ids: string[]) => Promise<boolean>
   Object.defineProperty(window, 'desktopAPI', { configurable: true, value: {
     lesson: {}, workspaceFiles: {}, lessonFiles: {}, documents: { subscribe: () => () => {} }, execution: f.execution,
     setDirtyState: async () => {},
     onRequestPreserveAndClose(handler: Prepare) { preserve = handler; return () => {} },
     onRequestSaveAndClose(handler: Prepare) { save = handler; return () => {} },
+    onRequestDiscardAndClose(handler: typeof discard) { discard = handler; return () => {} },
   } })
   render(<App />)
   elementCards.setWorkspace('workspace')
   const open = (documentId: string, index = 0) => elementCards.openHtmlLocation('标题', { documentId, epoch: 'epoch', revision: 1,
     htmlFocus: { page: { index, count: 2, title: '练习' } } }, { left: 40, top: 80 })
-  const close = (documentId: string) => closeDocumentFlow({
-    read: async () => ({ documentId, epoch: 'epoch', revision: 1, dirty: false,
+  const close = (documentId: string, choice?: 'discard' | 'discardOnly') => closeDocumentFlow({
+    discardOnly: choice === 'discardOnly',
+    read: async () => ({ documentId, epoch: 'epoch', revision: 1, dirty: !!choice,
       binding: { kind: 'file', path: '/' + documentId + '.html', version: 'v1', bindingVersion: 1 } }),
-    hasTaskReferences: () => false, chooseDirty: async () => 'cancel', save: async () => null,
-    prepareRenderer: async (mode, finalize) => (await (mode === 'preserve' ? preserve : save)([documentId], finalize)).ready,
-    closeIfIdle: async () => { elementCards.forgetDocument(documentId); return true },
+    hasTaskReferences: () => false, chooseDirty: async () => choice ? 'discard' : 'cancel', save: async () => null,
+    prepareRenderer: async (mode, finalize) => mode === 'discard' ? discard([documentId])
+      : (await (mode === 'preserve' ? preserve : save)([documentId], finalize)).ready,
+    closeIfIdle: async (_, discardDirty) => {
+      expect(discardDirty).toBe(!!choice)
+      elementCards.forgetDocument(documentId)
+      return true
+    },
   })
   return { f, open, close, save }
 }
@@ -110,6 +118,41 @@ it('keeps an unfolded HTML card draft when closing its tab, without saving other
   } finally {
     elementCards.forgetDocument('first')
     elementCards.forgetDocument('second')
+    elementCards.setWorkspace(null)
+  }
+})
+
+it('discards only page changes and keeps the revised card draft even after a failed close', async () => {
+  const { f, open, close } = cardCloseFixture()
+  try {
+    const key = open('page')
+    elementCards.setDraft(key, '旧要求')
+    elementCards.dismiss(key)
+    await elementCards.flushDrafts(['page'])
+    const { conversationId } = f.api.draft.mock.calls[0]![0]
+    elementCards.reveal(key)
+    elementCards.setDraft(key, '新要求')
+    f.api.draft.mockRejectedValueOnce(new Error('草稿写入失败'))
+    await act(async () => { expect(await close('page', 'discard')).toBe(false) })
+    expect(elementCards.view(key)?.draft).toBe('新要求')
+    await act(async () => { expect(await close('page', 'discard')).toBe(true) })
+    expect((await f.api.conversation('workspace', conversationId))?.inputDraft).toBe('新要求')
+    expect(f.api.send).not.toHaveBeenCalled()
+  } finally {
+    elementCards.forgetDocument('page')
+    elementCards.setWorkspace(null)
+  }
+})
+
+it('still releases explicitly discarded failed inputs without retrying preservation', async () => {
+  const { f, open, close } = cardCloseFixture()
+  try {
+    elementCards.setDraft(open('failed'), '无法保全的输入')
+    await act(async () => { expect(await close('failed', 'discardOnly')).toBe(true) })
+    expect(inputOwners.preserveAll).not.toHaveBeenCalled()
+    expect(f.api.draft).not.toHaveBeenCalled()
+  } finally {
+    elementCards.forgetDocument('failed')
     elementCards.setWorkspace(null)
   }
 })

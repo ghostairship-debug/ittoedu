@@ -39,7 +39,10 @@ export async function closeDocumentFlow(ports: DocumentClosePorts): Promise<bool
   // A task can attach while the save dialog is open. The view can still be
   // released with recovery, but an explicit discard must not target that run's draft.
   if (ports.hasTaskReferences()) return !discard && await ports.prepareRenderer?.('preserve', true) !== false
-  if (await ports.prepareRenderer?.(discard ? 'discard' : 'save', true) === false) return false
+  // Discarding the page still preserves its independent, unsent card drafts.
+  // Only the explicit escape from failed input skips renderer preservation.
+  const preparation = ports.discardOnly ? 'discard' : discard ? 'preserve' : 'save'
+  if (await ports.prepareRenderer?.(preparation, true) === false) return false
   if (ports.hasTaskReferences()) return !discard
   if (!discard) {
     const current = await ports.read()
