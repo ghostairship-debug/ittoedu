@@ -164,6 +164,16 @@ function matchesUpstream(upstream: NonNullable<ExternalState['upstream']>, saved
     : saved.documentId === upstream.documentId && saved.epoch === upstream.epoch
 }
 
+export function upstreamOriginal(project: ProjectData, upstream: NonNullable<ExternalState['upstream']>) {
+  if (project.manifest.projectId !== upstream.projectId) throw new Error('来源工程已改变，请重新指定原件。')
+  const { sourcePath } = upstream
+  if (Object.hasOwn(project.files, sourcePath)) return project.files[sourcePath]!
+  // parseProject guarantees a single file per logical GLX path.
+  const key = pathKey(sourcePath)
+  const actual = Object.keys(project.files).find(path => pathKey(path) === key)
+  return actual === undefined ? undefined : project.files[actual]
+}
+
 let externalSaveSeq = 0
 
 export async function followSource(owner: DocumentSession, state: ExternalState, saved?: DocumentSnapshot, deferredSeq?: number, incomingSeq?: number) {
@@ -186,13 +196,11 @@ export async function followSource(owner: DocumentSession, state: ExternalState,
       let value: Originals[string] | undefined
       if (upstream) {
         if (!saved || !matchesUpstream(upstream, saved)) return
-        const source = modelToProjectData(saved.model)
-        if (source.manifest.projectId !== upstream.projectId) throw new Error('来源工程已改变，请重新指定工作簿。')
+        value = upstreamOriginal(modelToProjectData(saved.model), upstream)
         if (!upstream.filename && saved.binding.kind === 'file') {
           upstream.filename = saved.binding.path
           await persistExternal(owner, state)
         }
-        value = source.files[upstream.sourcePath]
       } else value = decodeExternalFile(info.sourcePath!, await readFile(info.origin))
       if (value === undefined) throw new Error('来源原件已移除，请重新选择。')
       const snapshot = await owner.drain()

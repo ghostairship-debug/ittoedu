@@ -146,19 +146,40 @@ function formattedParagraph(previous: Element, text: string) {
 
 export function replaceParagraphs(body: Element, paragraphs: Element[], text: string, singleParagraph: boolean): boolean {
   if (!paragraphs.length) throw new Error('PPT 目标没有可编辑文本段落')
-  if (paragraphs.map(paragraphText).join('\n') === text.replace(/\r\n/g, '\n')) return false
-  if (paragraphs.some(paragraph => descendants(paragraph, NS.drawing, 'fld').length)) throw new Error('目标含幻灯片自动域，不能用普通文本替换')
-  const lines = text.split(/\r?\n/)
-  // The panel presents both soft breaks and paragraph boundaries as newlines.
-  const keepBreaks = lines.length === paragraphs.reduce((total, p) => total + 1 + children(p, NS.drawing, 'br').length, 0)
-  if (!keepBreaks && singleParagraph && lines.length > paragraphs.length) throw new Error('段落局部修改不能增加段落；请修改整个文本形状')
-  if (!keepBreaks && !singleParagraph && lines.length < paragraphs.length) {
-    if (paragraphs.slice(lines.length).some(p => descendants(p, '*', '*').some(protectedContent)))
-      throw new Error('要删除的段落含引用、链接或扩展内容，请先处理这些段落。')
-    for (const extra of paragraphs.splice(lines.length)) body.removeChild(extra)
+  const original = paragraphs.map(paragraphText)
+  text = text.replace(/\r\n/g, '\n')
+  if (original.join('\n') === text) return false
+  const lines = text.split('\n')
+  // Preserve intact paragraphs on either side of the edit, including their
+  // actions and bindings. A new line above a chart value must not inherit it.
+  let first = 0, end = paragraphs.length, line = 0, limit = lines.length
+  while (first < end) {
+    const block = original[first].split('\n')
+    if (!block.every((value, i) => value === lines[line + i])) break
+    first++
+    line += block.length
   }
-  let line = 0
-  for (const paragraph of paragraphs) {
+  while (first < end) {
+    const block = original[end - 1].split('\n')
+    const start = limit - block.length
+    if (start < line || !block.every((value, i) => value === lines[start + i])) break
+    end--
+    limit = start
+  }
+  const changed = paragraphs.slice(first, end)
+  if (changed.some(paragraph => descendants(paragraph, NS.drawing, 'fld').length)) throw new Error('目标含幻灯片自动域，不能用普通文本替换')
+  // The panel presents both soft breaks and paragraph boundaries as newlines.
+  const count = limit - line
+  const keepBreaks = count === changed.reduce((total, p) => total + 1 + children(p, NS.drawing, 'br').length, 0)
+  if (!keepBreaks && singleParagraph && count > changed.length) throw new Error('段落局部修改不能增加段落；请修改整个文本形状')
+  if (count < changed.length) {
+    if (changed.slice(count).some(p => descendants(p, '*', '*').some(protectedContent)))
+      throw new Error('要删除的段落含引用、链接或扩展内容，请先处理这些段落。')
+    for (const extra of paragraphs.splice(first + count, changed.length - count)) body.removeChild(extra)
+    end = first + count
+  }
+  for (let i = first; i < end; i++) {
+    const paragraph = paragraphs[i]
     let runs: Element[] = []
     for (const node of children(paragraph, NS.drawing, '*')) {
       if (node.localName === 'r') runs.push(node)
@@ -170,10 +191,10 @@ export function replaceParagraphs(body: Element, paragraphs: Element[], text: st
     }
     replaceLine(paragraph, runs, children(paragraph, NS.drawing, 'endParaRPr')[0] ?? null, lines[line++] ?? '')
   }
-  while (line < lines.length) {
-    const paragraph = formattedParagraph(paragraphs[paragraphs.length - 1], lines[line++])
-    body.appendChild(paragraph)
-    paragraphs.push(paragraph)
+  while (line < limit) {
+    const paragraph = formattedParagraph(paragraphs[end - 1] ?? paragraphs[0], lines[line++])
+    body.insertBefore(paragraph, paragraphs[end] ?? null)
+    paragraphs.splice(end++, 0, paragraph)
   }
   return true
 }

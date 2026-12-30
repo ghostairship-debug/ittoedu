@@ -380,6 +380,7 @@ export function analyzeRouteSyntax(ast: Syntax, labels: ActionLabels, includeCyc
     return step === -1 || step === 0 || step === 1
   }
   const candidates: { cursor: string; drives: boolean; plan: RoutePlan }[] = []
+  const cycles: RoutePlan[] = []
   for (const list of arrays) {
     const identity = ref(list.id)
     if (!identity) continue
@@ -619,7 +620,9 @@ export function analyzeRouteSyntax(ast: Syntax, labels: ActionLabels, includeCyc
       // Cycling a setting (e.g. a theme or a brush) also uses modulo
       // arithmetic. For anonymous rows require more than a one-way cycle
       // whose consumers only extract values from individual properties.
-      if (!includeCycles && identityField === undefined && !records.tuples && !fixed.length && drives && movements.size === 1 &&
+      const plan = { cursor, name: source(list.id), pageReads,
+        ordinalUses, fixed, conditions, pinned, pages, orderIssue: issue, structureIssue, lastIndex }
+      if (identityField === undefined && !records.tuples && !fixed.length && drives && movements.size === 1 &&
           writes.length === 1 && writes[0].type === 'AssignmentExpression' &&
           writes[0].right.type === 'BinaryExpression' && writes[0].right.operator === '%' &&
           pageReads.every(read => {
@@ -628,9 +631,9 @@ export function analyzeRouteSyntax(ast: Syntax, labels: ActionLabels, includeCyc
             if (use?.type !== 'VariableDeclarator') return false
             const alias = ref(use.id)
             return !!alias && nodes.every(n => n === use.id || ref(n) !== alias || parent(n)?.type === 'MemberExpression')
-          })) continue
-      candidates.push({ cursor, drives, plan: { cursor, name: source(list.id), pageReads,
-        ordinalUses, fixed, conditions, pinned, pages, orderIssue: issue, structureIssue, lastIndex } })
+          })) {
+        if (includeCycles) cycles.push(plan)
+      } else candidates.push({ cursor, drives, plan })
     }
   }
   // A companion column may also contain unique strings or records. Reading
@@ -639,6 +642,9 @@ export function analyzeRouteSyntax(ast: Syntax, labels: ActionLabels, includeCyc
   const bound = new Set(candidates.filter(c => c.drives).map(c => c.cursor))
   const plans = candidates.filter(c => c.drives || !bound.has(c.cursor)).map(c => c.plan)
   plans.push(...dispatchRoutes(ast))
+  // An anonymous cycle can supply a caption when there is no page route.
+  // It must not hide the route already shown in the page panel.
+  if (!plans.length) plans.push(...cycles)
   return plans.length === 1 ? { ...plans[0], ast } : undefined
 }
 

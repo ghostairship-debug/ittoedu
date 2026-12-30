@@ -178,6 +178,26 @@ describe('Office input preparation before AI submission', () => {
     expect(hook.result.current.tabs.find(tab => tab.id === first.id)?.dirty).toBe(true)
     expect(hook.result.current.activeTab).toBe(first.id)
   })
+  it('does not send the old original when a captured Office tab switches to a saved copy during preparation', async () => {
+    const copy = opened('D:/copy.docx')
+    const { result } = await fixture(async () => ({ kind: 'office', snapshot: copy }))
+    const [first, second] = result.current.tabs
+    let finish!: () => void, started!: () => void
+    const waiting = new Promise<void>(resolve => { finish = resolve })
+    const entered = new Promise<void>(resolve => { started = resolve })
+    act(() => {
+      result.current.officeEditorRef(second.id)({ flush: async () => { started(); await waiting; return true } })
+    })
+    await act(async () => {
+      const preparing = result.current.prepareOfficeFiles([first.path, second.path])
+      await entered
+      expect(await result.current.saveOfficeAs(first.id)).toBe(true)
+      finish()
+      expect(await preparing).toBe(false)
+    })
+    expect(result.current.tabs[0]).toMatchObject({ id: first.id, path: copy.binding.path })
+    expect(result.current.activeTab).toBe(second.id)
+  })
 })
 
 it('drains input before Save As and keeps the same Office tab bound to the returned copy', async () => {

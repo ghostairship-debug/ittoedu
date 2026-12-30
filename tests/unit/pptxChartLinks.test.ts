@@ -45,6 +45,28 @@ it('keeps an appended copy of a linked number literal unless the writer explicit
   await expect(linked.edit([{ ...title, text: '只留第一行' }])).rejects.toThrow(/引用/)
 })
 
+it('keeps the original chart fields when inserting or removing an explanation above them', async () => {
+  const made = await applyOfficeContent(undefined, { ...deck, slides: [deck.slides[0], {
+    title: '读数', body: ['实到人数', '总计 {{A.sum}}'], notes: '补充说明\n最高 {{A.maxLabel}}',
+  }] })
+  const a = read(made.bytes)
+  const body = { type: 'text', slide: 1, shapeId: a.shape('body').shapeId }
+  const added = read((await a.edit([{ ...body, text: '实到人数\n含补报\n总计 5' }])).bytes)
+  const updated = await added.edit([added.update(1, 8)], 'linked')
+  expect(updated.diagnostics).toEqual([])
+  const b = read(updated.bytes)
+  expect(b.shape('body').text).toBe('实到人数\n含补报\n总计 13')
+  const shortened = read((await b.edit([
+    { ...body, text: '实到人数\n总计 13' },
+    { type: 'notes', slide: 1, text: '最高 乙' },
+  ])).bytes)
+  const refreshed = await shortened.edit([shortened.update(1, 1)], 'linked')
+  expect(refreshed.diagnostics).toEqual([])
+  const c = read(refreshed.bytes)
+  expect(c.shape('body').text).toBe('实到人数\n总计 6')
+  expect(c.slide.notes).toBe('最高 甲')
+})
+
 it('shortens the whole shape and table cell to one paragraph before binding and refreshing', async () => {
   const made = await applyOfficeContent(undefined, { ...deck, slides: [deck.slides[0], {
     title: '读数', body: ['旧值', '说明'], table: { rows: [['项目', '数值'], ['总计', '旧值']] },

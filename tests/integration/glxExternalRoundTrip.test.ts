@@ -64,6 +64,21 @@ it('returns a complete ZIP, resolves the changed title separately from the image
   expect((await h.history('undo')).files).toEqual(before.files)
 })
 
+it('keeps a separate returned copy when another file in the same return takes its default name', async () => {
+  const local = '<h1>手改标题</h1>', incoming = '<h1>外改标题</h1>', extra = '<h1>讲评</h1>'
+  const h = await glxOfficeSession({ [page]: local })
+  const base = originals(h.snapshot())
+  const state = installExternalSession(h.owner, { origin: '回件.zip', linked: false, version: 'current' }, base)
+  const review = compareExternal(state, h.owner.read(), { ...base, [page]: incoming, 'index-外改.html': extra })
+  const id = review.items.find(row => row.path === page)!.id
+  await expect(applyExternal(h.owner, state, h.owner.read(), review.reviewId, [
+    { id, choice: 'copy', path: 'INDEX-外改.html' },
+  ])).rejects.toThrow('另存路径已有文件')
+  await applyExternal(h.owner, state, h.owner.read(), review.reviewId, [{ id, choice: 'copy' }])
+  expect((await h.save()).files).toEqual({ [page]: local, 'index-外改.html': extra, 'index-外改-2.html': incoming })
+  expect((await h.history('undo')).files).toEqual({ [page]: local })
+})
+
 it('reopens a scoped ZIP baseline, retains a pending return and preserves both branches without unrelated files', async () => {
   const text = '<link rel="stylesheet" href="css/style.css"><h1>原标题</h1>\n<footer>原落款</footer>\n<script type="module" src="start.js"></script>'
   const h = await programSession({ [page]: text, 'css/style.css': 'body {background:url(../wall.png)}',
@@ -315,6 +330,16 @@ it('remembers the selected upstream project after both files reopen, respecting 
   expect(inspectOfficeContent(downstream.snapshot().files[path] as Uint8Array, 'xlsx')).toMatchObject({
     sheets: [{}, { cells: expect.arrayContaining([expect.objectContaining({ cell: 'B2', value: 61 })]) }],
   })
+  const changed = source.snapshot()
+  delete changed.files[chosen]
+  changed.files[chosen.toUpperCase()] = (await editWorkbook(book, 62, 43)).bytes
+  await source.commit(changed, source.revision)
+  await h.host.saveGlx(id)
+  expect(inspectOfficeContent(downstream.snapshot().files[path] as Uint8Array, 'xlsx')).toMatchObject({
+    sheets: [{}, { cells: expect.arrayContaining([expect.objectContaining({ cell: 'B2', value: 62 })]) }],
+  })
+  const refreshed = await operateGlxExternal(null!, h.host, target, target.read(), { action: 'refresh', sessionId })
+  expect(refreshed.review?.items).toEqual([])
   await operateGlxExternal(null!, h.host, target, target.read(), { action: 'unlink', sessionId })
   await h.host.saveGlx(target.documentId)
   await closeTestDocuments(h.host)

@@ -11,7 +11,7 @@ import type { DocumentSession } from '../../../core/documents/DocumentSession'
 import type { DocumentSnapshot, MediaBlobRef } from '../../../shared/workbench/document'
 import type { GlxExternalCommand, GlxExternalResult } from '../../../shared/workbench/glxExternal'
 import type { DocumentHostService } from '../DocumentHostService'
-import { compareExternal, decodeExternalFile } from './GlxExternal'
+import { compareExternal, decodeExternalFile, upstreamOriginal } from './GlxExternal'
 import { externalSessions, installExternalSession, type ExternalState } from './glxExternalSession'
 import { persistExternal, retainedMedia } from './glxExternalHistory'
 import { originals, originalBytes, type Originals } from './glxExternalMerge'
@@ -164,9 +164,9 @@ export async function externalFiles(window: BrowserWindow, host: DocumentHostSer
     const current = await other.drain()
     if (!upstream.filename && current.epoch !== upstream.epoch) throw new Error('来源工程已重新打开，请核对工作簿后重连。')
     const project = modelToProjectData(readVersion(other, current, command.action === 'link' ? version : 'saved'))
-    if (project.manifest.projectId !== upstream.projectId || !Object.hasOwn(project.files, upstream.sourcePath)
-      || extname(sourcePath).toLowerCase() !== extname(upstream.sourcePath).toLowerCase()) throw new Error('所选上游原件已变化或格式不同。')
-    incoming = { [sourcePath]: project.files[upstream.sourcePath]! }
+    const value = upstreamOriginal(project, upstream)
+    if (value === undefined || extname(sourcePath).toLowerCase() !== extname(upstream.sourcePath).toLowerCase()) throw new Error('所选上游原件已变化或格式不同。')
+    incoming = { [sourcePath]: value }
   } else {
     if (command.action !== 'refresh') {
       const { dialog } = await import('electron')

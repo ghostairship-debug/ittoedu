@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { descendants, NS, OfficePackage } from '../../src/main/workbench/office/officePackage'
+import { wordSources } from '../../src/shared/workbench/wordSources'
 
 function inspect(bytes: Uint8Array) {
   const result = inspectOfficeContent(bytes, 'docx')
@@ -10,6 +11,36 @@ function inspect(bytes: Uint8Array) {
 }
 
 describe('Plain Word text edits with line breaks', () => {
+  it('keeps paragraph references unique after Enter and a paste spanning two original paragraphs', async () => {
+    const original = await applyOfficeContent(undefined, { format: 'docx', operation: 'create', blocks: [
+      { type: 'paragraph', text: '周五出发' }, { type: 'paragraph', text: '东门集合' },
+    ] })
+    const pkg = new OfficePackage(original.bytes), xml = pkg.xml(pkg.main())
+    const word14 = 'http://schemas.microsoft.com/office/word/2010/wordml'
+    descendants(xml, NS.word, 'p').forEach((p, index) => {
+      p.setAttributeNS(word14, 'w14:paraId', '11AB345' + index)
+      p.setAttributeNS(word14, 'w14:textId', '22AB345' + index)
+    })
+    pkg.write(pkg.main())
+    const split = await applyOfficeContent(pkg.save(), { format: 'docx', operation: 'edit', edits: [{
+      type: 'replaceRange', start: { paragraph: 0, offset: 2 }, end: { paragraph: 0, offset: 2 },
+      paragraphs: [{ runs: [] }, { runs: [] }],
+    }] })
+    const first = { kind: 'paragraph' as const, paraId: '11AB3450' }
+    expect(wordSources(inspect(split.bytes)).value(first)).toBe('周五')
+
+    const pasted = await applyOfficeContent(split.bytes, { format: 'docx', operation: 'edit', edits: [{
+      type: 'replaceRange', start: { paragraph: 0, offset: 2 }, end: { paragraph: 2, offset: 2 },
+      paragraphs: [{ runs: [] }, { runs: [{ text: '上午' }] }, { runs: [{ text: '南门' }] }],
+    }] })
+    const reopened = inspect(pasted.bytes), sources = wordSources(reopened)
+    expect(reopened.paragraphs.map(p => p.text)).toEqual(['周五', '上午', '南门集合'])
+    expect(sources.value(first)).toBe('周五')
+    expect(sources.value({ kind: 'paragraph', paraId: '11AB3451' })).toBe('南门集合')
+    const saved = new OfficePackage(pasted.bytes)
+    expect(descendants(saved.xml(saved.main()), NS.word, 'p')[1].hasAttributeNS(word14, 'textId')).toBe(false)
+  })
+
   it('keeps later paragraph addresses, original styles and one leading page break when adding answer lines', async () => {
     const original = await applyOfficeContent(undefined, { format: 'docx', operation: 'create', blocks: [
       { type: 'paragraph', pageBreakBefore: true, alignment: 'center', runs: [

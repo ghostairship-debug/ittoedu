@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { pane, report } from '../helpers/htmlSelectionPane'
 import { readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { applyProgramRouteEdit, inspectProgramRoutes } from '../../src/shared/html/programRoutes'
 import { mountHtmlPreviewAgent } from '../../src/shared/html/preview/htmlPreviewAgent'
 import { HtmlPreviewController } from '../../src/renderer/documentFiles/html/htmlPreviewController'
 import { installHtmlFrameAuthoring } from '../../src/shared/html/htmlFrameAuthoring'
@@ -128,6 +129,35 @@ it('selects without input, edits only on explicit edit intent and Escape retains
     expect(test.view.getByLabelText('HTML 对象选框')).toBeTruthy()
     expect(test.posted.mock.calls.map(call => call[0]).at(-1)).toMatchObject({ type: 'html-preview.selection', handle: 'title', editing: false })
     expect(test.session.read().undoDepth).toBe(0)
+  } finally { test.restore() }
+})
+
+it('edits the same page title from a click and the page panel alongside an independent theme cycle', async () => {
+  const source = `<p id="title"></p><script>
+    const pages = [{id:"a", title:"Hello"}, {id:"b", title:"Finish"}]
+    let pos = 0
+    function draw() { document.getElementById("title").textContent = pages[pos].title }
+    function advance() { pos = (pos + 1) % pages.length; draw() }
+    const themes = [{name:"Hello", color:"gray"}, {name:"Night", color:"black"}]
+    let theme = 0
+    function paint() { document.body.style.color = themes[theme].color }
+    function switchTheme() { theme = (theme + 1) % themes.length; paint() }
+    draw(); paint()
+  </script>`
+  const page = inspectProgramRoutes(source)!.pages[0]
+  expect(page.id).toBe('a')
+  const updated = source.replace('title:"Hello"', 'title:"Welcome"')
+  expect(applyProgramRouteEdit(source, { kind: 'field', id: page.id, key: 'title', value: 'Welcome' })).toBe(updated)
+  const test = await pane(false, source)
+  try {
+    Object.assign(window.desktopAPI, { documents: { dispatch: test.session.execute.bind(test.session) } })
+    await test.receive({ event: 'targets', intent: 'edit', targets: [{ ...report, scriptCreated: true }] })
+    const input = test.view.getByRole('textbox', { name: '编辑此处文字' })
+    input.textContent = 'Welcome'
+    fireEvent.input(input)
+    await act(async () => { fireEvent.keyDown(input, { key: 'Escape' }) })
+    await waitFor(() => expect(test.session.read().undoDepth).toBe(1))
+    expect(test.session.read().model).toMatchObject({ source: updated })
   } finally { test.restore() }
 })
 

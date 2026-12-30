@@ -16,6 +16,7 @@ import { planKeyedMerge } from './keyedWorkbookMerge'
 export type Originals = ProjectData['files']
 type Content = Originals[string]
 type Choice = GlxExternalDecision['choice']
+type Copy = { path: string; target?: string; content: Content }
 type KeyedMerge = ReturnType<typeof planKeyedMerge>
 export type MergedBooks = Map<string, { local: Uint8Array; incoming: Uint8Array; merge: KeyedMerge }>
 export const originalBytes = (value: Content) => typeof value === 'string' ? Buffer.from(value) : value
@@ -135,6 +136,22 @@ function remap(data: ProjectData, before: string, after: string) {
   }
 }
 
+// Reserve the accepted files and explicit destinations before choosing any
+// automatic names. ZIP entry order must not decide which original survives.
+function addCopies(files: Originals, copies: Copy[]) {
+  if (!copies.length) return
+  const taken = new Set(Object.keys(files).map(pathKey))
+  for (const { path, target, content } of copies.sort((a, b) => Number(!!b.target) - Number(!!a.target))) {
+    const { dir, name, ext } = posix.parse(path)
+    let copy = target ?? posix.join(dir, name + '-外改' + ext)
+    if (!target) for (let n = 2; taken.has(pathKey(copy)); n++) copy = posix.join(dir, name + '-外改-' + n + ext)
+    assertSourcePath(copy)
+    if (taken.has(pathKey(copy))) throw new Error('另存路径已有文件：' + copy)
+    files[copy] = content
+    taken.add(pathKey(copy))
+  }
+}
+
 export function prepareExternalMerge(input: {
   sessionId: string; revision: number; project: ProjectData; sourcePath?: string; base?: Originals; incoming: Originals; automatic?: boolean
 }) {
@@ -143,7 +160,7 @@ export function prepareExternalMerge(input: {
   const review: GlxExternalReview = { sessionId, revision, reviewId: randomUUID(), items: [], dependencies: [] }
   const renamed = renamedPaths(base, incoming), displaced = new Set(renamed.values())
   const steps: Array<(files: Originals, choices: Map<string, GlxExternalDecision>, pending: Set<string>,
-    moves: Map<string, string>, mergedBooks: MergedBooks) => void> = []
+    moves: Map<string, string>, mergedBooks: MergedBooks) => Copy | undefined> = []
   for (const path of new Set([...Object.keys(incoming), ...Object.keys(base)])) {
     if (displaced.has(path)) continue
     const previousPath = renamed.get(path), originalPath = previousPath ?? path
@@ -203,16 +220,7 @@ export function prepareExternalMerge(input: {
       const decisions: GlxExternalDecision[] = rows.map(row => choices.get(row.id) ?? { id: row.id, choice: row.suggested })
       if (decisions.some(d => d.choice === 'defer')) { pending.add(path); pending.add(originalPath); return }
       const first = decisions[0]!
-      if (first.choice === 'copy' && returned !== undefined) {
-        const { dir, name, ext } = posix.parse(path)
-        let copy = first.path ?? posix.join(dir, name + '-外改' + ext)
-        const taken = (value: string) => Object.keys(files).some(key => pathKey(key) === pathKey(value))
-        if (!first.path) for (let n = 2; taken(copy); n++) copy = posix.join(dir, name + '-外改-' + n + ext)
-        assertSourcePath(copy)
-        if (taken(copy)) throw new Error('另存路径已有文件：' + copy)
-        files[copy] = returned
-        return
-      }
+      if (first.choice === 'copy' && returned !== undefined) return { path, target: first.path, content: returned }
       if (rows[0]!.field && resolve) files[path] = resolve(decisions.map(item => item.choice))
       else if (first.choice === 'local') return
       else if (first.choice === 'merged' && merged !== undefined)
@@ -235,7 +243,12 @@ export function prepareExternalMerge(input: {
       throw new Error('合回选择已失效，请重新对照。')
     const files = originals(project), pending = new Set<string>(), moves = new Map<string, string>()
     const mergedBooks: MergedBooks = new Map()
-    for (const step of steps) step(files, choices, pending, moves, mergedBooks)
+    const copies: Copy[] = []
+    for (const step of steps) {
+      const copy = step(files, choices, pending, moves, mergedBooks)
+      if (copy) copies.push(copy)
+    }
+    addCopies(files, copies)
     const documents: Record<string, string> = {}
     for (const path of Object.keys(files)) if (path.startsWith('.guoling/')) {
       if (typeof files[path] !== 'string') throw new Error('工程关系文件不是有效文本：' + path)

@@ -881,15 +881,15 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     const selected = new Set(paths.map(normalized))
     // Freeze file identities before waiting: a later tab click must neither skip
     // a captured Office draft nor add the newly focused file to this submission.
-    const ids = tabsRef.current.filter(tab => selected.has(normalized(tab.path))
-      && (tab.kind === 'presentation' || tab.kind === 'word' || tab.kind === 'spreadsheet')).map(tab => tab.id)
-    for (const id of ids) if (!await drainOfficeInputs(id, background)) return false
+    const captured = tabsRef.current.filter(tab => isOfficeTab(tab) && selected.has(normalized(tab.path)))
+    for (const { id } of captured) if (!await drainOfficeInputs(id, background)) return false
     // Earlier files remain editable while a later file is saving. Refuse this
     // submission if a captured draft changed again; do not silently send an
     // older disk version or loop while the user is still typing.
-    for (const id of ids) {
+    for (const { id, path } of captured) {
       const tab = tabsRef.current.find(item => item.id === id)
-      if (!tab) return false
+      // Save As keeps the tab id, but the original path no longer owns this draft.
+      if (!tab || normalized(tab.path) !== normalized(path)) return false
       if (tab.officeInputDirty || tab.officePending || officeMutations.current.has(id)) {
         if (!background) setActiveTab(id)
         return false

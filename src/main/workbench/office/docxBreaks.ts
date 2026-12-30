@@ -64,8 +64,6 @@ export function insertDocxBreak(body: Element, edit: Extract<DocxAdvancedEdit, {
     checkSection(section)
   }
   const following = split(paragraph, edit.offset)
-  // A fresh paragraph has no inherited editing identity.
-  for (const name of ['paraId', 'textId']) following.removeAttributeNS('http://schemas.microsoft.com/office/word/2010/wordml', name)
   body.insertBefore(following, paragraph.nextSibling)
   if (edit.kind === 'page') { pageBefore(following, true); return }
   if (!section!.parentNode) body.appendChild(section!)

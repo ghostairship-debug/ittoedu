@@ -164,7 +164,6 @@ function replaceParagraph(paragraph: Element, text: string) {
     for (let i = lines.length - 1; i > 0; i--) {
       offset -= lines[i].length
       const next = splitParagraph(paragraph, offset)
-      for (const name of ['paraId', 'textId']) next.removeAttributeNS('http://schemas.microsoft.com/office/word/2010/wordml', name)
       const properties = children(next, NS.word, 'pPr')[0]
       if (properties) for (const page of children(properties, NS.word, 'pageBreakBefore')) properties.removeChild(page)
       paragraph.parentNode!.insertBefore(next, paragraph.nextSibling)
@@ -283,9 +282,14 @@ function replaceInlineRange(paragraph: Element, from: number, to: number, runs: 
   const parent = anchor?.parentNode ?? paragraph
   for (const run of styledRuns(paragraph, runs, template)) parent.insertBefore(run, anchor ?? null)
 }
-function splitParagraph(paragraph: Element, offset: number): Element {
-  const right = paragraph.cloneNode(false) as Element, properties = children(paragraph, NS.word, 'pPr')[0]
-  if (properties) right.appendChild(properties.cloneNode(true))
+function copyParagraphShell(paragraph: Element, retainIdentity = false): Element {
+  const copy = paragraph.cloneNode(false) as Element, properties = children(paragraph, NS.word, 'pPr')[0]
+  if (!retainIdentity) for (const name of ['paraId', 'textId']) copy.removeAttributeNS('http://schemas.microsoft.com/office/word/2010/wordml', name)
+  if (properties) copy.appendChild(properties.cloneNode(true))
+  return copy
+}
+function splitParagraph(paragraph: Element, offset: number, retainIdentity = false): Element {
+  const right = copyParagraphShell(paragraph, retainIdentity)
   let at = 0
   for (const run of children(paragraph, NS.word, 'r')) {
     const length = textOf(run, NS.word).length
@@ -312,7 +316,9 @@ function replaceRange(pkg: OfficePackage, paragraphs: Element[], edit: WordRepla
   const siblings = Array.from(parent.childNodes).filter((node): node is Element => node.nodeType === 1)
   if (siblings.indexOf(last) - siblings.indexOf(first) !== selected.length - 1) throw new Error('段落之间含原件对象，不能跨对象合并正文。')
   const template = insertionRun(first, edit.start.offset, first !== last || edit.start.offset < edit.end.offset)?.cloneNode(true) as Element | undefined
-  const after = last.nextSibling, tail = splitParagraph(last, edit.end.offset)
+  // Across paragraphs the tail replaces the original last paragraph. Within
+  // one paragraph only the surviving prefix owns its Word reference.
+  const after = last.nextSibling, tail = splitParagraph(last, edit.end.offset, first !== last)
   splitParagraph(first, edit.start.offset)
   for (const paragraph of selected.slice(1)) parent.removeChild(paragraph)
   for (const run of styledRuns(first, edit.paragraphs[0].runs, template)) first.appendChild(run)
@@ -322,8 +328,7 @@ function replaceRange(pkg: OfficePackage, paragraphs: Element[], edit: WordRepla
     return
   }
   for (let index = 1; index < edit.paragraphs.length; index++) {
-    const fragment = edit.paragraphs[index], paragraph = index === edit.paragraphs.length - 1 ? tail : first.cloneNode(false) as Element
-    if (paragraph !== tail) { const properties = children(first, NS.word, 'pPr')[0]; if (properties) paragraph.appendChild(properties.cloneNode(true)) }
+    const fragment = edit.paragraphs[index], paragraph = index === edit.paragraphs.length - 1 ? tail : copyParagraphShell(first)
     const before = children(paragraph, NS.word, 'r')[0] ?? null
     for (const run of styledRuns(paragraph, fragment.runs, template)) paragraph.insertBefore(run, before)
     if (fragment.style) applyParagraphStyle(pkg, paragraph, fragment.style)
