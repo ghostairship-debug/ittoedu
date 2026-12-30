@@ -12,6 +12,24 @@ export function glxConflictExcerpt(human: string, proposal: string) {
     truncated: start > 0 || Math.max(human.length, proposal.length) > end }
 }
 
+/** Both the automatic checkout and the per-field review use the same conflict ranges. */
+export function planGlxSourceMerge(path: string, base: string, human: string, external: string) {
+  const html = /\.html?$/i.test(path)
+  if (html || /\.[cm]?js$/i.test(path)) return planProgramScriptMerge(base, human, external, html ? 'html' : 'module')
+  const fields = []
+  if (/\.json$/i.test(path)) {
+    // Keep quoted strings (including escapes) and individual scalars intact without reserializing the source.
+    for (const match of base.matchAll(/"(?:\\.|[^"\\])*"|[^"{}[\],:\s]+/g))
+      fields.push({ from: match.index, to: match.index + match[0].length })
+  } else if (/\.svg$/i.test(path)) {
+    for (const { kind, rawKind, span } of scanHtmlSource(base).tokens) {
+      if ((kind === 'text' || rawKind === 'rcdata') && base.slice(span.start, span.end).trim())
+        fields.push({ from: span.start, to: span.end, includeBoundaryInsertions: true })
+    }
+  }
+  return planDocumentSourceMerge(base, human, external, fields)
+}
+
 export function mergeGlxSource(path: string, base: string, human: string, external: string) {
   const html = /\.html?$/i.test(path)
   if (html) {
@@ -38,8 +56,6 @@ export function mergeGlxSource(path: string, base: string, human: string, extern
     }
   }
   // Ordinary source edits (including scripts) need no element mapping.
-  const plan = html || /\.[cm]?js$/i.test(path)
-    ? planProgramScriptMerge(base, human, external, html ? 'html' : 'module')
-    : planDocumentSourceMerge(base, human, external)
+  const plan = planGlxSourceMerge(path, base, human, external)
   if (!plan.conflicts.length) return mergedDocumentSource(plan)
 }

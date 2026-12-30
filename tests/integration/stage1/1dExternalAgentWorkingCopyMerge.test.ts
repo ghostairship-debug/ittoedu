@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { ProjectEditSession } from '../../../src/core/v2/projectEdit'
 import { GlxWorkingCopyBridge } from '../../../src/main/workbench/external/GlxWorkingCopyBridge'
 import { ExternalMcpService, type ExternalMcpServiceOptions } from '../../../src/main/workbench/external/ExternalMcpService'
+import { prepareExternalMerge } from '../../../src/main/workbench/glx/glxExternalMerge'
 
 const html = '<h1 id="title">未存标题</h1><p id="body">原文</p>'
 const original = 'originals/票房.xlsx'
@@ -79,6 +80,55 @@ describe('外接 Agent 持有一个不可变基稿和独立标准文件目录', 
       ]))
       expect(result.pending).toContainEqual({ path: 'app.js', external: 'run(77)' })
       expect(session.snapshot()).toEqual(human)
+    } finally { await copy.release() }
+  })
+
+  it.each([
+    ['map.svg', '<svg><text>北京</text><text>上海</text></svg>', '南京', '北海'],
+    ['map.svg', '<svg><text><tspan>北京</tspan></text><text>上海</text></svg>', '老北京', '北京站'],
+    ['cities.json', '[{"city":"北京","next":"上海"}]', '南京', '北海'],
+    ['cities.json', JSON.stringify({ card: { label: JSON.stringify({ city: '北京' }) }, next: '上海' }), '南京', '北海'],
+  ])('不把同一字段的两处修改拼成第三个地名，核对时可单选并保留其他改动 %s %s', async (path, base, local, remote) => {
+    const session = draft(), next = session.snapshot()
+    next.files[path] = base
+    session.commit(next, session.revision)
+    const copy = await GlxWorkingCopyBridge.materialize(session)
+    const human = base.replace('北京', local)
+    const external = base.replace('北京', remote).replace('上海', '杭州')
+    try {
+      next.files[path] = human
+      session.commit(next, session.revision)
+      await writeFile(join(copy.root, path), external)
+      expect(await copy.merge()).toMatchObject({ status: 'conflict', conflicts: [{ path, base, human, external, reason: 'same-field' }] })
+      expect(session.snapshot().files[path]).toBe(human)
+      const plan = prepareExternalMerge({ project: session.snapshot(), sessionId: 'cities', revision: session.revision,
+        base: { [path]: base }, incoming: { [path]: external } })
+      expect(plan.review.items).toMatchObject([{ path, kind: 'conflict', local: expect.stringContaining(local), returned: expect.stringContaining(remote) }])
+      const id = plan.review.items[0]!.id
+      expect(plan.apply([{ id, choice: 'local' }]).project.files[path]).toBe(human.replace('上海', '杭州'))
+      expect(plan.apply([{ id, choice: 'returned' }]).project.files[path]).toBe(external)
+    } finally { await copy.release() }
+  })
+
+  it('同文件的不同图层文字、样式与 JSON 字段可以同时改，撤销回到手稿', async () => {
+    const session = draft(), next = session.snapshot()
+    const svg = '<svg><text>北京</text><text>上海</text></svg>'
+    const json = JSON.stringify({ city: '北京', note: '目的地"上海"' })
+    Object.assign(next.files, { 'map.svg': svg, 'cities.json': json })
+    session.commit(next, session.revision)
+    const copy = await GlxWorkingCopyBridge.materialize(session)
+    try {
+      next.files['map.svg'] = svg.replace('北京', '南京')
+      next.files['cities.json'] = json.replace('北京', '南京')
+      session.commit(next, session.revision)
+      const external = svg.replace('<text>', '<text fill="teal">').replace('上海', '杭州')
+      await writeFile(join(copy.root, 'map.svg'), external)
+      await writeFile(join(copy.root, 'cities.json'), json.replace('上海', '杭州'))
+      expect((await copy.merge()).status).toBe('applied')
+      expect(session.snapshot().files).toMatchObject({ 'map.svg': external.replace('北京', '南京'),
+        'cities.json': json.replace('北京', '南京').replace('上海', '杭州') })
+      expect(session.undo()).toBe(true)
+      expect(session.snapshot()).toEqual(next)
     } finally { await copy.release() }
   })
 
@@ -167,10 +217,11 @@ it('受管 ACP 仅在明确成功后回流，停止撤权不提交临时改动',
     expect(task.workingCopyRunId).toBe(run)
     expect(task.capabilityContext).toContain('project.edit')
     const { root, project } = JSON.parse(task.capabilityContext.split('\n')[1]!)
-    if (original) {
-      expect(project).toMatchObject({ originals: [original], contexts: [] })
-      expect(project).not.toHaveProperty('pageId')
-    } else expect(project.pageId).toBe('home')
+    expect(project).not.toHaveProperty('pageId')
+    if (original) expect(project).toMatchObject({ originals: [original], contexts: [] })
+    else expect(project).toEqual({ revision: doc.revision, pages: [
+      { id: 'home', title: 'home', path: 'home.html' }, { id: 'other', title: 'other', path: 'other.html' },
+    ] })
     return root as string
   }
   try {

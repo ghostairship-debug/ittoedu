@@ -2,10 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { posix } from 'node:path'
 import { parseProject, projectDocumentSchemas, serializeProjectDocuments, type ProjectData } from '../../../core/v2/guolingProject'
 import { assertSourcePath, pathKey } from '../../../core/v2/projectPaths'
-import { mergedDocumentSource, planDocumentSourceMerge } from '../../../shared/document/sourceMerge'
+import { mergedDocumentSource } from '../../../shared/document/sourceMerge'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
-import { planProgramScriptMerge } from '../../../shared/html/programScriptMerge'
-import { mergeGlxSource } from '../../../shared/html/v2/mergeGlxSource'
+import { mergeGlxSource, planGlxSourceMerge } from '../../../shared/html/v2/mergeGlxSource'
 import { moduleImportReferences } from '../../../shared/runtime/moduleImportReferences'
 import type { GlxExternalDecision, GlxExternalItem, GlxExternalReview } from '../../../shared/workbench/glxExternal'
 import { mergeOfficeDraft, mergeReturnedPptx, returnedPptxObjects, type OfficeValueResolver } from '../office/officeDraftMerge'
@@ -76,10 +75,7 @@ function officeMerge(path: string, base: Uint8Array, local: Uint8Array, incoming
 function textMerge(path: string, base: string, local: string, incoming: string) {
   const text = mergeGlxSource(path, base, local, incoming)
   if (text !== undefined) return { merged: text, conflicts: [], resolve: () => text }
-  const html = /\.html?$/i.test(path)
-  const plan = html || /\.[cm]?js$/i.test(path)
-    ? planProgramScriptMerge(base, local, incoming, html ? 'html' : 'module')
-    : planDocumentSourceMerge(base, local, incoming)
+  const plan = planGlxSourceMerge(path, base, local, incoming)
   if (!plan.conflicts.length) throw new Error('原件结构已改变，不能可靠定位同一处修改')
   const conflicts = plan.conflicts.map(hunk => ({
     field: hunk.label || '第 ' + (base.slice(0, hunk.from).split('\n').length) + ' 行 · ' + hunk.contextBefore.slice(-30),

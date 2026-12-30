@@ -246,7 +246,7 @@ function mergeEdits(base: string, next: string): SourceEdit[] {
 
 // Changing separate digits of one value must not synthesize a third number.
 // Keep the precise edits for replay and widen only the comparison ranges.
-type SourceAtoms = readonly { from: number; to: number }[]
+type SourceAtoms = readonly { from: number; to: number; includeBoundaryInsertions?: boolean }[]
 function mergeRanges(base: string, edits: SourceEdit[], atoms: SourceAtoms) {
   let first = 0
   const numbers = base.matchAll(/\d+(?:\.\d+)?/g)
@@ -263,12 +263,14 @@ function mergeRanges(base: string, edits: SourceEdit[], atoms: SourceAtoms) {
       if (end >= edit.to) break
       number = numbers.next().value
     }
-    // Parsed values are ordered by source position. An insertion inside
-    // one value belongs to it, an insertion beside it does not.
-    while (first < atoms.length && atoms[first].to <= edit.from) first++
-    for (let i = first; i < atoms.length && atoms[i].from < edit.to; i++) {
-      from = Math.min(from, atoms[i].from)
-      to = Math.max(to, atoms[i].to)
+    // A quoted literal includes its delimiters. A bare text node instead
+    // owns insertions at either edge, but not edits of the adjacent tags.
+    while (first < atoms.length && atoms[first].to < edit.from) first++
+    for (let i = first; i < atoms.length && atoms[i].from <= edit.to; i++) {
+      const atom = atoms[i]
+      if ((atom.to === edit.from || atom.from === edit.to) && !(atom.includeBoundaryInsertions && edit.from === edit.to)) continue
+      from = Math.min(from, atom.from)
+      to = Math.max(to, atom.to)
     }
     return { ...edit, range: { from, to, text: edit.text } }
   })
