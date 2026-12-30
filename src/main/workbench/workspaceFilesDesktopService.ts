@@ -122,7 +122,8 @@ export class WorkspaceFilesDesktopService {
         if (item.status === 'success' && targetWorkspaceId === input.workspaceId && from !== to) moves.push({ from, to })
       }
     }
-    if (!changes.length || (!this.relocateConversationHomes && !moves.length)) return result
+    const notifySource = input.type === 'trash' || moves.length > 0
+    if (!changes.length || (!this.relocateConversationHomes && !notifySource)) return result
     let outcome = result
     try {
       await this.relocateConversationHomes?.({ workspaceId: input.workspaceId, sourceRoot: sourceRoot.resolvedPath,
@@ -136,7 +137,7 @@ export class WorkspaceFilesDesktopService {
     }
     // The physical move stands even if the conversation index needs repair.
     // A later repair should refresh the rail without replaying source moves.
-    const announce = moves.length > 0 && !this.reportedMoves.has(result)
+    const announce = notifySource && !this.reportedMoves.has(result)
     if (announce) this.reportedMoves.add(result)
     if (!announce && (outcome !== result || !this.relocateConversationHomes)) return outcome
     for (const workspaceId of new Set([input.workspaceId, targetWorkspaceId])) {
@@ -145,7 +146,8 @@ export class WorkspaceFilesDesktopService {
         ...(workspaceId === targetWorkspaceId && to ? [to] : []),
       ])
       for (const listener of this.listeners) listener({ workspaceId, changedPaths,
-        ...(announce && { resolvedRoot: sourceRoot.resolvedPath, relocations: moves }) })
+        ...(announce && { resolvedRoot: sourceRoot.resolvedPath,
+          ...(input.type === 'trash' ? { trashedPaths: changes.map(({ from }) => from) } : { relocations: moves }) }) })
     }
     return outcome
   }

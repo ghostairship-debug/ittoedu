@@ -142,6 +142,8 @@ export interface WorkspaceFilesChange {
   /** The resolved base for confirmed relocations, even if the active workspace changed. */
   resolvedRoot?: string
   relocations?: readonly WorkspaceSourceMove[]
+  /** Root-relative files or directories confirmed removed by a trash operation. */
+  trashedPaths?: readonly string[]
 }
 export interface WorkspaceFilesAPI {
   subscribe?(listener: (event: WorkspaceFilesChange) => void): () => void

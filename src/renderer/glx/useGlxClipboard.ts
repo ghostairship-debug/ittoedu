@@ -7,7 +7,7 @@ import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
 import type { GlxDocumentScope } from '../../shared/workbench/glxDesktop'
 import { movedWorkspaceSourcePath } from '../../shared/workbench/workspaceFiles'
-import { sameWorkspacePath } from '../../shared/workspaceIdentity'
+import { normalizeWorkspacePath, sameWorkspacePath } from '../../shared/workspaceIdentity'
 import { isEditorTextInputEvent } from '../editing/inputFocus'
 import { prepareArtwork } from './GlxInsertMenu'
 import { surfaceLocalPoint, surfaceRotation, turn, visualBounds } from './glxSurfaceGeometry'
@@ -64,11 +64,23 @@ export function finishGlxCut(source: GlxClipboardSource, received?: Omit<GlxClip
     // The receiving tab can be closed when a file or its folder is renamed.
     // Follow the confirmed move, never a Save As copy with matching block IDs.
     const subscribe = window.desktopAPI?.onWorkspaceFilesChanged ?? window.desktopAPI?.workspaceFiles?.subscribe
-    stopFollowingCut = subscribe?.(({ resolvedRoot, relocations }) => {
-      if (!receipt.path || !resolvedRoot || !relocations?.length) return
+    stopFollowingCut = subscribe?.(({ resolvedRoot, relocations, trashedPaths }) => {
+      if (!receipt.path || !resolvedRoot) return
       const root = resolvedRoot.replace(/[\\/]$/, '') + '/'
-      const moves = relocations.map(({ from, to }) => ({ from: root + from, to: root + to }))
-      receipt.path = movedWorkspaceSourcePath(receipt.path, moves) ?? receipt.path
+      if (relocations?.length) {
+        const moves = relocations.map(({ from, to }) => ({ from: root + from, to: root + to }))
+        receipt.path = movedWorkspaceSourcePath(receipt.path, moves) ?? receipt.path
+      }
+      if (!receipt.closed || !trashedPaths?.length) return
+      const file = normalizeWorkspacePath(receipt.path)
+      if (trashedPaths.some(path => {
+        const removed = normalizeWorkspacePath(root + path)
+        return file === removed || file.startsWith(removed + '/')
+      })) {
+        // A new file at this address cannot vouch for the old transfer.
+        receipt.path = receipt.savedVersion = undefined
+        setDestinationMissing(receipt, true)
+      }
     })
   }
   copied = { ...copied, transferred: true, destination }
@@ -106,7 +118,11 @@ export function checkGlxCutDestination(snapshot: DocumentSnapshot, project: Proj
       received.savedVersion = !missing && file?.version || undefined
     }
   }
-  if (missing === !!copied.destinationMissing) return
+  setDestinationMissing(received, missing)
+}
+
+function setDestinationMissing(receipt: NonNullable<Copy['received']>, missing: boolean) {
+  if (!copied || (copied.destination ?? copied).received !== receipt || missing === !!copied.destinationMissing) return
   copied = { ...copied, destinationMissing: missing }
   delivery.dispatchEvent(new Event('complete'))
 }
