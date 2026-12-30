@@ -23,7 +23,7 @@ export function composeStage(input:CourseInput, flow:CourseFlow, nav:Route, guid
   const look = theme === 'pop' || theme === 'paper' ? theme : undefined
   const explicit = look || setting || group
   if (theme && !explicit || pages.some(p => p.paths)) return
-  if (!explicit && (input.script || input.css || pages.some(p => p.frame))) return
+  if (!explicit && input.script) return
   if (lab) {
     if (guided && nav === 'lab' && Array.isArray(lab.scene) && !lab.forecast && lab.values.length <= 8 &&
         (look ? look === 'pop' : grade && grade <= 6) && isCelsius(lab) &&
@@ -34,7 +34,8 @@ export function composeStage(input:CourseInput, flow:CourseFlow, nav:Route, guid
   if (!look && !grade && !setting && !group) return
   const copy = pages.map(p => [p.main,p.aside,p.compare,...p.steps??[],...p.order??[],
     ...p.choices?.map(c => c.html)??[]].join(''))
-  if (!explicit && copy.some(s => /<(?:picture|svg|img|canvas|video|iframe|script|style|form|button|input|select|textarea)\b/i.test(s))) return
+  const illustrated = copy.some(s => /<(?:picture|svg|img|video)\b/i.test(s))
+  if (!explicit && copy.some(s => /<(?:canvas|iframe|script|style|form|button|input|select|textarea)\b/i.test(s))) return
 
   const reading = flow === 'reading' || pages.some(p => /^\s*<blockquote\b/i.test(p.main ?? ''))
   const ink = theme ?? (grade ? grade <= 3 || grade <= 6 && !reading ? 'pop' : 'paper' : group ? 'pop' : 'paper')
@@ -44,8 +45,8 @@ export function composeStage(input:CourseInput, flow:CourseFlow, nav:Route, guid
   // whereas a specific location always comes from the author.
   const scene = setting ?? (reading && grade ? 'library' : undefined)
   const wide = pages.some(p => p.compare) || copy.some(s => /<table\b/i.test(s) || s.replace(/<[^>]+>/g,'').length > 185)
-  if (!scene || wide && !setting) return frame(ink,'plain')
-  const inset = setting && (wide || input.css || input.script)
+  if (!scene || illustrated && !setting) return frame(ink,'plain')
+  const inset = wide || illustrated || input.css || input.script || pages.some(p => p.frame)
   if (scene === 'coast') {
     const chapters = nav === 'sections' ? chapterEntries(pages) : []
     if (chapters.length >= 2 && chapters.length <= 3 && chapters.every(c => [...c.name].length <= 8))

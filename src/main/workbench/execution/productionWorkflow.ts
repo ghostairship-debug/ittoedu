@@ -19,6 +19,7 @@ import { inlineSourceImport, pinnedSourceFiles, selectedSourceMessage, type Sour
 import { editFormat, projectAuthorGuide, projectParts, productionChanges, type ProjectPart } from './productionProject'
 import { productionOutline, productionReader } from './productionRead'
 import { composeInquiry, inquiryManuscript, inquirySubmission } from './inquiryPage'
+import { replyCodeBlocks } from '../../../shared/html/htmlReplyCandidates'
 import { courseSubmission } from './coursePage'
 import { courseFlows } from './courseRecipes'
 import { rootContainsOnly } from './ordinaryContext'
@@ -34,8 +35,8 @@ const choice = z.strictObject({
 })
 export type Production = z.infer<typeof choice>
 
-function usesInquiry(job: Production) {
-  return job.action === 'create' && job.layout === 'inquiry' && /\.html?$/i.test(job.to)
+function lessonLayout(job: Production) {
+  return job.action === 'create' && /\.html?$/i.test(job.to) ? job.layout : undefined
 }
 
 // A whole, writable script or stylesheet can be the open part of a lesson.
@@ -200,9 +201,9 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
   const reader = job.project && !complete || long || focus.length || framed
     ? productionReader(run, files, tools, versions, editing ? job.to : undefined) : undefined
   const directory = job.project && await reader?.directory()
-  const inquiry = usesInquiry(job)
-  const course = job.action === 'create' && job.layout && job.layout !== 'inquiry' && /\.html?$/i.test(job.to)
-    ? courseSubmission(job.layout, job.to, job.project) : undefined
+  const layout = lessonLayout(job)
+  const inquiry = layout === 'inquiry'
+  const course = layout && layout !== 'inquiry' ? courseSubmission(layout, job.to, job.project) : undefined
   const submission = course ?? (inquiry && !job.project ? inquirySubmission : undefined)
   const project = job.project && !course && projectAuthorGuide(editing, job.to, job.offline)
   if (long && current && reader && original) {
@@ -370,12 +371,26 @@ export function unpackProduction(text: string) {
       ? [...new Set(seconds)].sort((a, b) => a - b) : seconds && [] }
 }
 
+function lessonSource(source: string) {
+  // Unwrap only a lone transport fence. A complete page still opts out of the layout.
+  const block = replyCodeBlocks(source).next()
+  if (!block.done && /^(?:html?)?$/i.test(block.value.language)
+    && !source.slice(0, block.value.start).trim() && !source.slice(block.value.end).trim()) {
+    return block.value.source
+  }
+  return source
+}
+
 export function productionParts(body: string, job: Production, root: string): ProjectPart[] {
   const parts = job.project ? projectParts(body, root, job.action !== 'create', job.offline)
     : [{ to: job.to, body: job.action === 'create' ? body : productionChanges(body) }]
-  if (usesInquiry(job)) {
+  const layout = lessonLayout(job)
+  if (layout) {
     const entry = parts.find(part => !path.relative(path.resolve(root, job.to), path.resolve(root, part.to)))
-    if (entry && typeof entry.body === 'string') entry.body = composeInquiry(entry.body)
+    if (entry && typeof entry.body === 'string') {
+      const source = lessonSource(entry.body)
+      entry.body = layout === 'inquiry' ? composeInquiry(source) : source
+    }
   }
   return parts
 }

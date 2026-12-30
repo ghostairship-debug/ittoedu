@@ -28,6 +28,7 @@ body[data-course] [hidden]{display:none!important}
 .c-body :where(h3){font-size:1.12em}
 .c-scene,.c-task,.c-steps{display:flex;flex-direction:column;gap:.7em;min-width:0}
 .c-task{padding:.6em 0 .6em 2.8vw;border-left:1px solid var(--line)}
+.c-scene:has(>br){display:block}
 .c-scene:only-child{width:min(100%,1100px);justify-self:center}
 .c-body :where(img,video,svg,canvas,input,select,textarea){max-width:100%}
 :where(.c-scene>svg,.c-scene>img,.c-scene>figure>svg,.c-scene>figure>img,.c-pair svg,.c-pair img){

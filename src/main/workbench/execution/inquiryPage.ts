@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { ModelJsonObject, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import { htmlDocumentKind } from '../../../shared/html/documentKind'
-import { htmlPageTitle, replyCodeBlocks } from '../../../shared/html/htmlReplyCandidates'
+import { htmlPageTitle } from '../../../shared/html/htmlReplyCandidates'
 import { escapeHtmlAttribute, escapeHtmlText } from '../../../shared/html/htmlSourceEscaping'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { boardStyle, choiceStyle } from './inquiryBoard'
@@ -120,12 +120,6 @@ const choiceControl = `
 </script>`
 
 export function composeInquiry(source: string) {
-  // Unwrap only a lone transport fence. A complete page still opts out of the layout.
-  const block = replyCodeBlocks(source).next()
-  if (!block.done && /^(?:html?)?$/i.test(block.value.language)
-    && !source.slice(0, block.value.start).trim() && !source.slice(block.value.end).trim()) {
-    source = block.value.source
-  }
   if (htmlDocumentKind(source) === 'document') return source
   const { tokens } = scanHtmlSource(source)
   const title = htmlPageTitle(source, tokens)

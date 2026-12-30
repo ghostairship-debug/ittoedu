@@ -53,9 +53,19 @@ if (classic) for (const [index, slide] of pages.entries()) {
 function example() {
   return pages.slice(0,courseAt).findLastIndex(page => steps(page).length > 0)
 }
+// A reading can start with a question or cover. Prefer a marked passage,
+// otherwise offer the fullest uninterrupted reading, excluding activities.
+const passage = flow === 'reading' ? pages.reduce((best, page, index) => {
+  const scene = page.querySelector('.c-scene')
+  if (!scene || page.querySelector('.c-activity,.c-steps,.c-tools')) return best
+  const quoted = !!scene.querySelector('blockquote')
+  const length = scene.textContent.trim().length
+  if (!length || (!quoted && best.quoted) || (quoted === best.quoted && length <= best.length)) return best
+  return {index, quoted, length}
+}, {index:0, quoted:false, length:0}).index : -1
 function reference() {
   if (resume != null) return '返回课堂'
-  if (flow === 'reading' && courseAt > 0) return '回看原文'
+  if (flow === 'reading' && courseAt > passage) return '回看原文'
   if (flow === 'practice' && example() >= 0) return '回看例题'
   if (flow === 'explore' && predict && courseAt > pages.indexOf(predict)) return '最初的猜想'
   return ''
@@ -129,7 +139,7 @@ function returnFromReference() {
 ref.onclick = () => {
   if (resume != null) return returnFromReference()
   if (flow === 'explore') return showRecord(true)
-  const target = flow === 'reading' ? 0 : example()
+  const target = flow === 'reading' ? passage : example()
   if (target < 0) return
   resume = { from:courseAt, target, top:window.scrollY }
   courseGo(target)

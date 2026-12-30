@@ -24,6 +24,10 @@ const html = `
 
 const css = `
 [data-nav=quest].q-map-open .c-deck{padding:0}
+body[data-preset=instrument].q-map-open{display:block;padding:0}
+body[data-preset=instrument].q-map-open .c-deck{margin:0;box-shadow:none}
+body[data-preset=instrument].q-map-open :is(.r-case,.r-notes),
+body[data-preset=instrument].q-map-open .c-deck:before,
 [data-nav=quest].q-map-open .slide.active > :not(.q-map),
 [data-nav=quest].q-map-open :is(.c-nav,.c-top,.c-lab),
 [data-nav=quest] :is(.c-progress,.c-count,.c-kicker),
@@ -83,6 +87,7 @@ const css = `
   border:1px solid #83befc;border-radius:50%;box-shadow:0 4px 12px #08154476
 }
 .q-station[data-won] .q-orb:after{content:"★";color:#653616;background:var(--gold);border-color:#fff3aa;box-shadow:0 0 18px #ffc135ac}
+.q-station[data-read] .q-orb:after{content:"✓";color:#fff;background:#147582}
 .q-routes{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
 .q-routes path{fill:none;stroke:#749ecd;stroke-width:2;stroke-dasharray:4 9;stroke-linecap:round}
 .q-routes path[data-lit]{stroke:#ffe094;stroke-dasharray:none;filter:drop-shadow(0 0 5px #ff9508)}
@@ -169,14 +174,17 @@ const script = `
   }
   const confirmed = new Set()
   const tasks = pages.map(slide => slide.querySelectorAll('.c-activity'))
+  // Reading a page lets the class move on. Only an activity can award a star.
+  const reading = i => !tasks[i].length && !pages[i].courseComplete
   function complete(slide,i) {
     if (step(slide)) return false
-    if (!tasks[i].length) return confirmed.has(i)
+    if (reading(i)) return confirmed.has(i)
+    if (slide.courseComplete && !slide.courseComplete()) return false
     const answers = readAnswers(slide,false)
     // An initial prediction is a commitment, not a graded answer. Students
     // can change their minds later without losing credit for predicting.
     return answers.length === tasks[i].length &&
-      answers.every((a,j) => a.correct !== false || tasks[i][j].hasAttribute('data-predict'))
+      answers.every((a,j) => !a.partial && (a.correct !== false || tasks[i][j].hasAttribute('data-predict')))
   }
   function visit(i) {
     document.body.classList.remove('q-map-open')
@@ -207,7 +215,7 @@ const script = `
       const path = document.createElementNS('http://www.w3.org/2000/svg','path')
       const m = (a+x)/2
       path.setAttribute('d','M'+x+' '+y+' C'+m+' '+y+' '+m+' '+b+' '+a+' '+b)
-      path.toggleAttribute('data-lit',nodes[i-1].hasAttribute('data-won') && nodes[i].hasAttribute('data-won'))
+      path.toggleAttribute('data-lit',nodes[i-1].matches('[data-won],[data-read]') && nodes[i].matches('[data-won],[data-read]'))
       track.append(path)
     }
     const [x,y,h] = points[last]
@@ -220,23 +228,24 @@ const script = `
     const all = n === nodes.length
     document.body.classList.toggle('q-cleared',all)
     map.querySelector('h1').textContent = document.querySelector('.c-top strong').textContent
-    map.querySelector('p').textContent = all ? '全线点亮！点击星球重访，或回看航行记录。' : '任选星球，完成任务收集星星。'
-    map.querySelector('.q-score').textContent = '★ ' + n + ' / ' + nodes.length
+    map.querySelector('p').textContent = all ? '已走遍所有站点。点击星球重访，或回看航行记录。' : '任选星球，答题集星，读完打勾。'
+    map.querySelector('.q-score').textContent = '进度 ' + n + ' / ' + nodes.length
     map.querySelector('.q-replay').textContent = all ? '再飞一次' : '重新开课'
     nodes.forEach((node,i) => {
       node.lastElementChild.textContent = title(pages[i])
-      node.toggleAttribute('data-won',won[i])
-      node.setAttribute('aria-label',title(pages[i]) + (won[i] ? '，已点亮' : '，待完成'))
+      node.toggleAttribute('data-won',won[i] && !reading(i))
+      node.toggleAttribute('data-read',won[i] && reading(i))
+      node.setAttribute('aria-label',title(pages[i]) + (won[i] ? reading(i) ? '，已阅读' : '，已点亮' : '，待完成'))
     })
     back.disabled = false
     back.textContent = '← 任务地图'
     const prev = state.textContent
-    state.textContent = won[courseAt] ? '★ 已点亮' : '☆ 待完成'
+    state.textContent = reading(courseAt) ? won[courseAt] ? '✓ 已阅读' : '待阅读' : won[courseAt] ? '★ 已点亮' : '☆ 待完成'
     if (!reduced.matches && state.textContent !== prev && won[courseAt])
       state.animate({transform:['scale(.8)','scale(1.22)','none']},460)
     if (!step(pages[courseAt])) {
       const failed = pages[courseAt].querySelector('.c-feedback[data-result=wrong]')
-      next.textContent = won[courseAt] ? (all ? '查看成果' : '下一站 →') : (tasks[courseAt].length ? failed ? '再试一次' : '前往作答' : '确认完成')
+      next.textContent = won[courseAt] ? (all ? '查看成果' : '下一站 →') : reading(courseAt) ? '确认已读' : failed ? '再试一次' : '前往作答'
     }
     if (map.offsetWidth) route()
   }
@@ -244,6 +253,7 @@ const script = `
     // Keep the real active scene as the presentation host while viewing its map.
     pages[courseAt].append(map)
     document.body.classList.add('q-map-open')
+    document.dispatchEvent(new Event('course-map'))
     refresh()
     window.scrollTo(0,0)
     if (document.activeElement?.matches(':focus-visible')) nodes[last].focus({preventScroll:true})
@@ -259,9 +269,9 @@ const script = `
   window.courseBackRoute = openMap
   window.courseNextRoute = () => {
     if (map.offsetWidth) { visit(last); return true }
-    if (!tasks[courseAt].length) { confirmed.add(courseAt); refresh() }
+    if (reading(courseAt)) { confirmed.add(courseAt); refresh() }
     if (!complete(pages[courseAt],courseAt)) {
-      const task = pages[courseAt].querySelector('.c-activity:has([data-result=wrong]),.c-activity:has(.c-feedback[hidden])')
+      const task = pages[courseAt].querySelector('.c-activity:has([data-result=wrong]),.c-activity:has(.c-feedback[hidden])') || document.querySelector('.r-notes')
       task?.scrollIntoView({block:'center'})
       task?.querySelector('button:enabled')?.focus({preventScroll:true})
       return true

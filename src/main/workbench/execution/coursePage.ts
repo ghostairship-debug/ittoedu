@@ -4,7 +4,8 @@ import type { ModelJsonObject, ModelToolDefinition } from '../../../shared/workb
 import { htmlDocumentKind } from '../../../shared/html/documentKind'
 import { escapeHtmlText as text } from '../../../shared/html/htmlSourceEscaping'
 import type { ProjectPart } from './productionProject'
-import { activityMarkup, activityScript, activityStyle } from './courseActivity'
+import { activityMarkup, activityAssets, selection } from './courseActivity'
+import { revealStyle, revealScript } from './courseReveal'
 import { courseCursor, courseNavigation } from './courseNavigation'
 import { courseStyle } from './courseStyle'
 import { composeStage, legibility } from './courseComposition'
@@ -18,18 +19,20 @@ import { questSurface } from './courseQuest'
 import { dossierSurface } from './courseDossier'
 
 const guide: Record<CourseFlow,string> = {
-  explore:'先记录首题初猜，末尾讲评。', reading:'可随时返回首页原文。', practice:'可回看最近的分步例题。',
+  explore:'先记录首题初猜，末尾讲评。', reading:'可回看引文。', practice:'可回看最近的分步例题。',
   course:'', sections:'板块首项写 chapter 名，自动生成选讲入口，跨板块续讲和保留作答。', linear:'依次推进，无跳页。',
   story:'每项一幕，main 台词，aside 情景，paths 的键为选项、值为目标幕标题，空对象收束。内置回退和重演。',
   lab:'', dossier:'各项为可收藏、对照的线索，末项作判定。',
   quest:'每项为可选的地图任务，答对点亮，改错撤星。',
 }
 
+const option = z.object({html:z.string(),correct:z.boolean().optional(),feedback:z.string().optional()})
 const pageSchema = z.object({
   title:z.string(), main:z.string().optional(), aside:z.string().optional(),
   steps:z.array(z.string()).optional(), compare:z.string().optional(),
-  order:z.array(z.string()).optional(),
-  choices:z.array(z.object({html:z.string(),correct:z.boolean().optional(),feedback:z.string().optional()})).optional(),
+  order:z.array(z.string()).optional(), pick:z.enum(['multi','inline','check']).optional(),
+  minCorrect:z.number().optional().catch(undefined),
+  choices:z.array(option).optional(),
   chapter:z.string().optional(), paths:z.record(z.string(),z.string()).optional(),
   frame:z.string().optional(),
 })
@@ -39,7 +42,7 @@ const course = z.object({
   theme:z.enum(['field','chalk','studio','press','pop','paper']).optional(), nav:z.enum(routes).optional(),
   setting:z.enum(['coast','mountain','library']).optional().catch(undefined),
   group:z.object({total:z.number().int().min(2).max(40),size:z.number().int().min(2).max(10),unit:z.string().optional()})
-    .describe('等量分组实物操作，总数和每组数。').optional().catch(undefined),
+    .describe('等量分组').optional().catch(undefined),
   lab:labSchema.describe('测量序列自动绘图，拖动读数、逐点播放，任意两点记 A/B 算差值，跨任务保留。').optional(),
   css:z.string().optional(), script:z.string().optional(),
 })
@@ -50,26 +53,40 @@ export type CourseInput = z.infer<typeof course>
 // back through the normal HTML / split-project path without a second turn.
 export function courseSubmission(flow: CourseFlow, to: string, project = false) {
   const measurement = flow === 'lab'
-  const pages = project ? course.shape.pages.describe('整套自制工程可放在唯一场景的 main，每件以独立一行 <<<file 相对路径>>> 开头，入口 '+to) : course.shape.pages
+  // Keep optional art direction out of the teaching manuscript. Earlier flat
+  // submissions and rich option fragments remain valid at the import boundary.
+  const choice = option.omit({html:true}).extend({label:z.string()})
+  const manuscript = z.array(pageSchema.extend({choices:z.array(choice).optional()})).min(1)
+  const pages = project ? manuscript.describe('整套自制工程可放在唯一场景的 main，每件以独立一行 <<<file 相对路径>>> 开头，入口 '+to) : manuscript
+  const {title, grade, theme, css, script, setting} = course.shape
   const specialized = flow === 'dossier' || flow === 'quest' || flow === 'story'
-  const ordinary = course.extend({pages,lab:labSchema.omit({scene:true,forecast:true,axisUnit:true,valueUnit:true}).optional()})
-  const originalTheme = z.enum(['field','chalk','studio','press']).optional()
+  // The production call already selected navigation. A custom nav still wins.
+  const custom = z.object({theme, css, script, ...(specialized || measurement ? {} : {setting})})
   const form = measurement ? z.object({
-    title:course.shape.title, grade:course.shape.grade, lab:labSchema,
-    custom:course.omit({title:true,lab:true,grade:true,group:true,setting:true}).extend({pages:pages.optional(),theme:originalTheme}).optional().describe('可选改编。提供 pages 会取代内置教学活动，样式和脚本可单独改。'),
-  }) : specialized ? ordinary.omit({grade:true,setting:true,group:true}).extend({theme:originalTheme}) : ordinary
+    title, grade, lab:labSchema,
+    custom:custom.extend({pages:pages.optional(),nav:course.shape.nav}).optional().describe('提供 pages 会取代内置教学活动。'),
+  }) : z.object({
+    title, ...(specialized ? {} : {grade}), pages,
+    ...(specialized ? {} : {group:course.shape.group}),
+    lab:labSchema.omit({scene:true,forecast:true,axisUnit:true,valueUnit:true}).optional(),
+    custom:custom.optional(),
+  })
   const { $schema, ...schema } = z.toJSONSchema(form,{io:'input'})
   return {
     tool:{
       name:measurement?'recordExperiment':'composeCourse', inputSchema:schema as ModelJsonObject,
       description:measurement ? '双组数据自动生成动态实物、曲线读数、区间变化、随选段判答与改答、等长挑战和回放。'
-        : guide[flow] + '按场景填教学稿。'
-        + 'main、aside 填图文，可自定 HTML。steps 逐步揭示，compare 对照 main，choices 单选可改答，不评分省 correct，order 给正确顺序。',
+        : guide[flow] + '可写 HTML。steps 分步，compare 对照 main，order 正序。choices 单选即评，pick 依次为多选、原文圈选、确认单选。',
     } satisfies ModelToolDefinition,
     body(args:string) {
       const raw = JSON.parse(args)
-      const data = measurement && raw?.custom ? {...raw,...raw.custom} : raw
+      const data = raw?.custom ? {...raw,...raw.custom} : raw
       if (typeof data?.source === 'string' && data.source.trim()) return data.source as string
+      if (Array.isArray(data?.pages)) for (const page of data.pages) {
+        if (Array.isArray(page?.choices)) for (const item of page.choices) {
+          if (item && typeof item === 'object') item.html ??= item.label
+        }
+      }
       // Earlier measurement drafts used one field for either axis.
       if (measurement && typeof data?.lab?.unit === 'string') {
         const unit=data.lab.unit.trim()
@@ -91,7 +108,7 @@ export function courseSubmission(flow: CourseFlow, to: string, project = false) 
         if (htmlDocumentKind(only.main) === 'document') return project ? '<<<file '+to+'>>>\n'+only.main : only.main
       }
       const steps = pages.flatMap((p,i) => p.steps?.length ? [i+1] : [])
-      const predict = flow === 'explore' ? pages.findIndex(p => p.choices?.length) : -1
+      const predict = flow === 'explore' ? pages.findIndex(p => p.choices?.length && !selection(p)) : -1
       const note = [
         !guided && input.lab?.forecast && supportsBench(nav) && canRecord(input.lab) && input.lab.values.length>2 && '自编课页配双轨记录仪，末次读数已隐藏，用“提交预测并揭晓”核对',
         guided && ('双轨记录仪，'+(input.lab?.forecast?'先预测末点再揭晓，':'')+'拖读、A/B 算式、随区间改答与回放共用原数据'),
@@ -106,7 +123,7 @@ export function courseSubmission(flow: CourseFlow, to: string, project = false) 
 }
 
 function supportsBench(nav: ReturnType<typeof resolveRoute>) {
-  return nav === 'linear' || nav === 'sections' || nav === 'deck' || nav === 'lab'
+  return nav === 'quest' || nav === 'linear' || nav === 'sections' || nav === 'deck' || nav === 'lab'
 }
 
 function scene(pages:z.infer<typeof pageSchema>[], i:number, predict:boolean, recipe:Recipe) {
@@ -128,9 +145,7 @@ ${activity ? '<div class="c-task">' + activity + '</div>' : ''}
 export function composeCourse(input:z.infer<typeof course>, flow:CourseFlow, to:string, project:boolean, guided=false): ProjectPart[] {
   const { pages } = input
   const title = text(input.title)
-  const predict = flow === 'explore' ? pages.findIndex(p => p.choices?.length) : -1
-  const tasks = pages.some(p => p.choices?.length || p.order?.length)
-  const interactive = tasks || pages.some(p => p.compare)
+  const predict = flow === 'explore' ? pages.findIndex(p => p.choices?.length && !selection(p)) : -1
   const nav = resolveRoute(flow,input)
   const classic = nav === 'deck'
   const recipes = pages.map(p => chooseRecipe(p,nav))
@@ -145,15 +160,20 @@ export function composeCourse(input:z.infer<typeof course>, flow:CourseFlow, to:
   if (input.css && !input.lab && supportsBench(nav)) surfaces.push(legibility)
   if (input.lab) surfaces.push(instrument ? recorderSurface(input.lab,guided,original,design?.surface) : labSurface(input.lab))
   else if (design) surfaces.push(design.surface)
+  if (pages.some(p => p.steps?.length)) surfaces.push({html:'',css:revealStyle,script:revealScript})
   if (nav === 'quest') surfaces.push(questSurface)
   if (nav === 'dossier') surfaces.push(dossierSurface)
-  const css = [courseStyle, interactive ? activityStyle : '', ...new Set(recipes.map(r => r.css)),
+  const activity = activityAssets({
+    single:pages.some(p => p.choices?.length && !selection(p)),
+    pick:pages.some(p => p.choices?.length && selection(p)),
+    order:pages.some(p => p.order?.length),
+    swipe:pages.some((p,i)=>p.compare && recipes[i]!.id !== 'parallel'),
+    parallel:recipes.some(r=>r.id === 'parallel'),
+  })
+  const css = [courseStyle, activity.css, ...new Set(recipes.map(r => r.css)),
     (design && !original) || instrument || theme === 'press' ? '' : courseThemes[theme], ...surfaces.map(s => s.css),
     (!design || original) && !instrument && theme === 'press' ? pressStyle : '', preset.css, input.css].join('\n')
-  const activities = interactive ? activityScript(tasks,
-    pages.some((p,i)=>p.compare && recipes[i]!.id !== 'parallel'),
-    recipes.some(r=>r.id === 'parallel')) : 'function readAnswers() {return []}\n'
-  const script = ';(() => {\n' + activities
+  const script = ';(() => {\n' + activity.script
     + courseNavigation + '\n;' + surfaces.map(s => s.script).join('\n;')
     + '\n;' + (instrument || design ? '' : courseMotion(theme === 'press' ? 'field' : theme,!input.script && /<svg\b/i.test(body))) + '\n})();\n' + (input.script ?? '')
   const home = nav === 'quest' ? '任务地图' : nav === 'dossier' ? '调查桌' : ''

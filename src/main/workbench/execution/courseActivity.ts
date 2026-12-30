@@ -1,9 +1,23 @@
+import { orderScript, orderStyle } from './courseOrder'
+import { pickScript, pickStyle } from './coursePick'
 import { escapeHtmlAttribute, escapeHtmlText } from '../../../shared/html/htmlSourceEscaping'
 
-export function activityMarkup(page: {
+type Options = {
+  pick?: 'multi' | 'inline' | 'check'
+  minCorrect?: number
+  choices?: { html:string, correct?:boolean, feedback?:string }[]
+}
+
+export function selection(page:Options) {
+  if (page.pick) return page.pick
+  const choices = page.choices ?? []
+  const keys = choices.filter(c => c.correct).length
+  return keys > 1 && keys < choices.length ? 'multi' : undefined
+}
+
+export function activityMarkup(page: Options & {
   main?: string
   compare?: string
-  choices?: { html: string, correct?: boolean, feedback?: string }[]
   order?: string[]
 }, predict: boolean, parallel = false): { scene: string, task: string } {
   const { main = '', compare, choices, order } = page
@@ -29,19 +43,24 @@ export function activityMarkup(page: {
   const review = '<output class="c-feedback" aria-live="polite" aria-atomic="true" hidden><strong></strong><span></span></output>'
   let task = ''
   if (choices?.length) {
+    const mode = selection(page)
+    const count = page.minCorrect ?? 0
+    const minimum = mode && mode !== 'check' && Number.isInteger(count) && count > 0 && count <= choices.filter(c => c.correct).length
+      ? ' data-min-correct="'+count+'"' : ''
+    const submit = mode ? '<button type="button" class="c-submit" disabled>核对</button>' : ''
     const options = choices.map(({ html, correct, feedback }, i) =>
       `<button type="button" class="c-option" aria-pressed="false" data-correct="${correct === true}" data-feedback="${escapeHtmlAttribute(feedback ?? '', '"')}">`
       + `<span class="c-index">${String.fromCharCode(65 + i)}</span><span class="c-label">${html}</span></button>`)
-    task = `<div class="c-activity"${predict ? ' data-predict' : ''}>
+    task = `<div class="c-activity"${minimum}${mode ? ' data-pick="'+mode+'"' : predict ? ' data-predict' : ''}>
       <div class="c-items">${options.join('\n')}</div>
-      <div class="c-tools"><span>${predict ? '先选一个，记下最初的猜想' : '单选 · 可改选'}</span>${reset}</div>
+      <div class="c-tools"><span>${predict ? '先选一个，记下最初的猜想' : '单选 · 可改选'}</span>${reset}${submit}</div>
       ${review}
     </div>`
   }
   if (order?.length) {
     const tiles = order.map(text => '<button type="button" class="c-tile" aria-pressed="false">'
       + `<span class="c-index"></span><span class="c-label">${escapeHtmlText(text)}</span></button>`)
-    task += `<div class="c-activity">
+    task += `<div class="c-activity" data-sequence>
       <div class="c-order-progress" aria-live="polite"></div>
       <div class="c-items" hidden>${tiles.join('\n')}</div>
       <div class="c-tools">
@@ -156,13 +175,22 @@ for (const activity of document.querySelectorAll('section.slide .c-activity')) {
     courseAnswers.set(activity, answer)
     review.dataset.result = answer.correct ? 'right' : 'wrong'
     if (item) item.dataset.result = review.dataset.result
-    cue(item?.querySelector('.c-index') ?? progress, answer.correct
+    cue(item?.querySelector('.c-index') ?? progress ?? activity.querySelector('.c-submit'), answer.correct
       ? {transform:['scale(.91)','scale(1.07)','scale(1)']}
       : {transform:['translateX(0)','translateX(-.23em)','translateX(.17em)','translateX(0)']})
     show(answer.correct ? '✓ 答对了' : '再想一想', answer.feedback)
     if (!answer.correct) slide.dispatchEvent(new CustomEvent('course-wrong', { bubbles: true }))
   }
   const check = activity.querySelector('.c-check')
+`
+const optionScript = `
+  function optionText(option) {
+    const body = option.querySelector('.c-label')
+    return body.innerText?.trim() || body.querySelector('[aria-label]')?.getAttribute('aria-label')
+      || body.querySelector('img')?.alt || body.querySelector('title')?.textContent || body.textContent.trim()
+  }
+`
+const singleScript = `
   if (!check) {
     const graded = new Set(buttons.map(b => b.dataset.correct)).size > 1
     reset.addEventListener('click', () => {
@@ -177,9 +205,7 @@ for (const activity of document.querySelectorAll('section.slide .c-activity')) {
       reset.disabled = false
       for (const button of buttons) button.setAttribute('aria-pressed', String(button === option))
       const letter = option.querySelector('.c-index').textContent
-      const body = option.querySelector('.c-label')
-      const text = body.innerText?.trim() || body.querySelector('[aria-label]')?.getAttribute('aria-label')
-        || body.querySelector('img')?.alt || body.querySelector('title')?.textContent || body.textContent.trim()
+      const text = optionText(option)
       const answer = { label: (letter + ' ' + text).trim(), feedback: option.dataset.feedback, correct: graded ? option.dataset.correct === 'true' : undefined }
       if (activity.hasAttribute('data-predict')) {
         if (!courseAnswers.get(activity)) courseAnswers.set(activity, answer)
@@ -194,76 +220,23 @@ for (const activity of document.querySelectorAll('section.slide .c-activity')) {
     continue
   }
 
-  const undo = activity.querySelector('.c-undo')
-  const picked = []
-  const label = button => button.querySelector('.c-label').textContent
-  // Move the actual destination word. There is no flying copy to clean up on undo.
-  function moveWord(from, to) {
-    const start = from.getBoundingClientRect()
-    cue(from)
-    if (from.parentNode === progress) from.remove()
-    else progress.append(to)
-    refreshOrder()
-    const end = to.getBoundingClientRect()
-    const dx = start.left - end.left + (start.width - end.width) / 2
-    const dy = start.top - end.top + (start.height - end.height) / 2
-    cue(to, {transform:['translate(' + dx + 'px,' + dy + 'px)', 'translate(0,0)'], zIndex:['2','2']}, 310)
-  }
-  function refreshOrder() {
-    courseAnswers.delete(activity)
-    clearReview()
-    cue(progress)
-    delete progress.dataset.result
-    if (!picked.length) progress.textContent = '按顺序逐个点选'
-    for (const button of buttons) {
-      const position = picked.indexOf(button) + 1
-      button.disabled = !!position
-      button.setAttribute('aria-pressed', String(!!position))
-      button.querySelector('.c-index').textContent = position || ''
-    }
-    undo.disabled = reset.disabled = !picked.length
-    check.disabled = picked.length !== buttons.length
-    changed()
-  }
-  function restart() {
-    picked.length = 0
-    for (const button of buttons) cue(button.querySelector('.c-label'))
-    const mixed = buttons.slice()
-    for (let i = mixed.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1))
-      ;[mixed[i], mixed[j]] = [mixed[j], mixed[i]]
-    }
-    if (mixed.every((item, i) => label(item) === label(buttons[i]))) mixed.push(mixed.shift())
-    items.append(...mixed)
-    items.hidden = false
-    refreshOrder()
-  }
-  for (const button of buttons) button.addEventListener('click', () => {
-    if (!picked.length) progress.replaceChildren()
-    picked.push(button)
-    const word = document.createElement('span')
-    word.textContent = label(button)
-    moveWord(button.querySelector('.c-label'), word)
-  })
-  undo.addEventListener('click', () => moveWord(progress.lastElementChild, picked.pop().querySelector('.c-label')))
-  reset.addEventListener('click', restart)
-  check.addEventListener('click', () => {
-    const miss = picked.findIndex((item, i) => label(item) !== label(buttons[i]))
-    progress.dataset.result = miss < 0 ? 'right' : 'wrong'
-    grade({
-      label: picked.map(label).join(' → '), correct: miss < 0,
-      feedback: miss < 0 ? '顺序完全正确。' : '从第 ' + (miss + 1) + ' 步再想想，可以撤回重排。'
-    }, picked[miss])
-  })
-  restart()
-}
 `
 
-export function activityScript(tasks:boolean, swipe:boolean, parallel:boolean) {
-  return commonScript + (swipe ? swipeScript : '') + (parallel ? parallelScript : '') + (tasks ? taskScript : '')
+export function activityAssets({single, pick, order, swipe, parallel}: {
+  single:boolean; pick:boolean; order:boolean; swipe:boolean; parallel:boolean
+}) {
+  const tasks = single || pick || order
+  const script = [
+    tasks || swipe ? commonScript : 'function readAnswers() {return []}',
+    parallel && parallelScript, swipe && swipeScript,
+    tasks && taskScript, (single || pick) && optionScript,
+    pick && pickScript, single && singleScript, order && orderScript, tasks && '}',
+  ].filter(Boolean).join('\n')
+  const css = [commonStyle, swipe && swipeStyle, pick && pickStyle, order && orderStyle].filter(Boolean).join('\n')
+  return {script, css: tasks || swipe || parallel ? css : ''}
 }
 
-export const activityStyle = `
+const commonStyle = `
 .c-activity,.c-items,.c-compare{display:grid;gap:.5em;min-width:0}
 .c-activity [hidden]{display:none}
 :where(.c-activity,.c-tools) button{
@@ -290,22 +263,16 @@ export const activityStyle = `
 .c-tools span{flex:1}
 .c-tools .c-check{margin-left:auto;background:var(--accent);border-color:var(--accent);color:var(--paper)}
 .c-tools button:disabled{opacity:.48;cursor:default}
-.c-tile:disabled{cursor:default;opacity:1}
-.c-tile .c-label{justify-self:start;max-width:100%}
-.c-tile:disabled .c-label{opacity:.88}
-.c-tile .c-label,.c-order-progress>span{position:relative;pointer-events:none}
 .c-activity .c-feedback{animation:none}
 .c-feedback{display:block;padding:.55em .8em;border-left:.2em solid var(--tone);line-height:1.5}
 .c-feedback strong{color:var(--tone);margin-right:.55em}
-.c-order-progress{
-  display:flex;flex-wrap:wrap;align-items:center;gap:.35em;min-height:2.15em;
-  font-size:.9em;color:var(--muted);counter-reset:position
+@media(hover:hover){.c-activity button:enabled:hover,.c-tools button:enabled:hover{border-color:var(--accent)}}
+@media(prefers-reduced-motion:no-preference){
+  .c-activity button,.c-tools button{transition:background-color .14s,border-color .14s}
 }
-.c-order-progress>span{
-  counter-increment:position;max-width:100%;padding:.18em .46em;border-radius:.35em;
-  background:var(--paper);border:1px solid var(--tone,var(--accent));color:var(--ink);z-index:1
-}
-.c-order-progress>span::before{content:counter(position) " · ";font-weight:bold;color:var(--tone,var(--accent))}
+`
+
+const swipeStyle = `
 .c-pair{display:grid;grid-template-columns:minmax(0,1fr);align-items:center;position:relative;overflow:hidden}
 .c-before,.c-after{grid-area:1 / 1;min-width:0}
 .c-before{clip-path:inset(0 calc(100% - var(--split,50%)) 0 0)}
@@ -321,8 +288,4 @@ export const activityStyle = `
   background:var(--accent);color:var(--paper);border:2px solid var(--paper);border-radius:50%
 }
 .c-compare input[type=range]{flex:1;min-width:0;margin:0;height:44px;accent-color:var(--accent);cursor:ew-resize}
-@media(hover:hover){.c-activity button:enabled:hover,.c-tools button:enabled:hover{border-color:var(--accent)}}
-@media(prefers-reduced-motion:no-preference){
-  .c-activity button,.c-tools button{transition:background-color .14s,border-color .14s}
-}
 `

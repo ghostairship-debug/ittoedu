@@ -306,7 +306,11 @@ $('.r-knob small').textContent=keys[0]
 $('.c-deck').append(notes)
 if (guided) {
   for(let i=0;i<4;i++) pages[i].querySelector('.c-kicker').textContent='实验手记　/　'+steps[i]
-  if (!document.querySelector('.c-chapters') && mode!=='linear' && mode!=='deck') {
+  if (mode==='quest') {
+    // Use the instrument's live result. Moving either mark revokes a stale verdict.
+    pages[2].courseComplete=()=>!!compare(a,b)
+    pages[3].courseComplete=()=>!!proof && answer===compare(a,b)?.truth
+  } else if (!document.querySelector('.c-chapters') && mode!=='linear' && mode!=='deck') {
     const nav=append($('.c-nav'),'nav',null,'r-index')
     nav.setAttribute('aria-label','实验环节')
     $('.c-nav').insertBefore(nav,next)
@@ -571,7 +575,8 @@ function updateWork(){
       opening.textContent=masked?'补上最后一笔':guesses?'和实测比一比':openingTitle
     }
     const first = masked ? '读已知点 →' : onObservation && !guesses ? '去看曲线 →' : '动手读数 →'
-    next.textContent=[first,'选一段比较 →','作出判断 →',masked?'回到预测':'翻看记录簿'][stage]
+    if(mode==='quest')document.dispatchEvent(new Event('course-answer'))
+    else next.textContent=[first,'选一段比较 →','作出判断 →',masked?'回到预测':'翻看记录簿'][stage]
     notes.dataset.stage=stage
     rack.dataset.stage=stage
     notes.dataset.mode=masked?'forecast':guesses&&stage===0?'review':'lesson'
@@ -717,7 +722,9 @@ saveA.onclick=()=>mark('A');saveB.onclick=()=>mark('B');$('.r-clear').onclick=cl
 document.addEventListener('course-enter',()=>{
   stop();challenge=null;hideMeters=false;aligned=false;rack.classList.remove('r-covered');$('.r-rack').removeAttribute('aria-hidden');read(cursor);updateWork()
 })
-if(guided){
+if(mode==='quest'){
+  document.addEventListener('course-map',stop)
+}else if(guided){
   window.courseNextRoute=()=>{
     if(courseAt!==pages.length-1)return false
     if(masked)courseGo(0);else if(answer!=null)storeInterval();else showBook()

@@ -118,7 +118,7 @@ it('assembles an editable multi-page course and exports the same activities with
   const input = {title:'光影',theme:'studio',pages:[
     {title:'猜一猜',main:'<p>朝哪里移动？</p>',choices:[{html:'左',correct:true,feedback:'看光源'}]},
     {title:'自己试',main:'<input type="range" id="lamp">',steps:['从左起','向右移']},
-    {title:'说一说',main:'<textarea></textarea>'},
+    {title:'说一说',main:'<textarea></textarea>',pick:'check',choices:[{label:'不变'},{label:'改变',correct:true}]},
   ],script:'document.getElementById("lamp").oninput = e => e.target.title=e.target.value'}
   const {send,requests,workspaceRoot} = await creationWorkspace(i =>
     [job,{name:'composeCourse',input}][i-1] ?? '已交付。', undefined, true, classroom().preview, true)
@@ -134,6 +134,8 @@ it('assembles an editable multi-page course and exports the same activities with
   expect(await readFile(join(workspaceRoot,'source/lesson.js'),'utf8')).toContain(input.script)
   const offline = await readFile(join(workspaceRoot,'lesson.html'),'utf8')
   expect(offline).toContain('向右移')
+  expect(offline).toContain('data-pick="check"')
+  expect(offline).toContain('class="c-submit"')
   expect(offline).not.toContain('src="lesson.js"')
 })
 
@@ -224,6 +226,11 @@ it('lets authors opt out after selection and bypasses layouts for unselected wor
 it('recognizes the authored page or fragment inside a single delivery fence before layout', () => {
   const deliver = (html: string) => productionParts('\n```html\r\n' + html + '\r\n```\n', inquiry, resolve('.'))[0]?.body
   expect(deliver(source)).toBe(source)
+  const wrapped = '\n```html\r\n' + source + '\r\n```\n'
+  const course = {...inquiry,layout:'reading' as const}
+  expect(productionParts(wrapped,course,resolve('.'))[0]?.body).toBe(source)
+  const comment = '保留原文' + wrapped
+  expect(productionParts(comment,course,resolve('.'))[0]?.body).toBe(comment)
   expect(deliver(activity)).toBe(productionParts(activity, inquiry, resolve('.'))[0]?.body)
 })
 

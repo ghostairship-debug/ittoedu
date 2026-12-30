@@ -196,3 +196,30 @@ it('shows complete text comparisons and ships the image slider only for artwork 
   expect(render('<svg></svg>','<svg></svg>')).toContain('class="c-divider"')
   expect(render('甲','乙','swipe')).toContain('function split(value)')
 })
+
+it('keeps art direction optional and assembles only the requested activities', () => {
+  const tool = courseSubmission('practice','index.html')
+  const form = tool.tool.inputSchema
+  expect(form.required).toEqual(['title','pages'])
+  expect(form).not.toHaveProperty('properties.theme')
+  expect(form).toHaveProperty('properties.custom.properties.script')
+  const build = (pages:object[],custom?:object) => String(assembled(tool.body(JSON.stringify({title:'课程',grade:2,pages,custom})))[0]!.body)
+  const choices = [{label:'甲',correct:true},{label:'乙'},{label:'丙',correct:true}]
+  const auto = build([{title:'选',choices}],{css:'.mark{color:red}'})
+  expect(auto).toContain('data-look="pop"')
+  expect(auto).toContain('data-pick="multi"')
+  expect(auto).not.toContain('function refreshOrder')
+  expect(build([{title:'圈',choices,pick:'inline',minCorrect:1}])).toContain('data-min-correct="1"')
+  expect(build([{title:'选',choices,minCorrect:4}])).not.toContain('data-min-correct=')
+  const manual = build([{title:'圈',main:'甲乙丙',choices,pick:'inline'},{title:'排',order:['甲','乙']}],
+    {nav:'linear',script:'window.mine = 1',theme:'studio'})
+  expect(manual).toContain('data-pick="inline"')
+  expect(manual).toContain('data-nav="linear"')
+  expect(manual).toContain('window.mine = 1')
+  expect(manual).toContain('function refreshOrder')
+  expect(manual).not.toContain('function split(value)')
+  const simple = build([{title:'读',main:'<div>读一读</div>'}])
+  expect(simple).not.toContain('function circleWords')
+  for (const html of [simple,manual,auto]) for (const script of html.matchAll(/<script>([\s\S]*?)<\/script>/g))
+    expect(() => new Function(script[1]!)).not.toThrow()
+})
