@@ -2,6 +2,32 @@ import { expect, it } from 'vitest'
 import { mergeGlxSource, planGlxSourceMerge } from '../../src/shared/html/v2/mergeGlxSource'
 import { mergedDocumentSource } from '../../src/shared/document/sourceMerge'
 
+it.each([
+  ['<text fill="rgb(255,0,0)">Sales</text>', 'rgb(255,0,0)', 'rgb(0,0,0)', 'rgb(255,0,255)'],
+  ['<text fill="#aabbcc">Sales</text>', '#aabbcc', '#ddbbcc', '#aabbee'],
+  ['<path stroke="#ff0000"/>', '#ff0000', '#bb0000', '#ff00aa'],
+  ['<text style="fill:#aabbcc;stroke:#334455">Sales</text>', '#aabbcc', '#ddbbcc', '#aabbee'],
+  ['<style>.sales{fill:rgb(var(--r),30,40)}</style>', 'rgb(var(--r),30,40)', 'rgb(var(--r),31,40)', 'rgb(var(--r),30,42)'],
+])('keeps a single SVG paint intact and allows either choice in %s', (mark, paint, first, second) => {
+  const base = '<svg><g aria-label="Recent">' + mark + '</g><text>May</text></svg>'
+  for (const [mine, incoming] of [[first, second], [second, first]]) {
+    const local = base.replace(paint, mine), remote = base.replace(paint, incoming).replace('May', 'June')
+    expect(mergeGlxSource('map.svg', base, local, remote)).toBeUndefined()
+    const plan = planGlxSourceMerge('map.svg', base, local, remote)
+    expect(plan.conflicts).toMatchObject([{ base: paint, local: mine, remote: incoming }])
+    expect(mergedDocumentSource(plan)).toBe(local.replace('May', 'June'))
+    plan.conflicts[0]!.resolution = incoming
+    expect(mergedDocumentSource(plan)).toBe(remote)
+  }
+})
+
+it('combines separate paints and coordinates on the same and different SVG objects', () => {
+  const base = '<svg><rect x="12" fill="#aabbcc" stroke="#ff0000"/><text fill="#aabbcc">Sales</text></svg>'
+  const local = base.replace('#aabbcc', '#ddbbcc')
+  const remote = base.replace('12', '25').replace('#ff0000', '#005599').replace('#aabbcc">', '#aabbee">')
+  expect(mergeGlxSource('map.svg', base, local, remote)).toBe(remote.replace('#aabbcc', '#ddbbcc'))
+})
+
 it.each([true, false])('keeps an edited SVG label on the same element after reordering (external move %s)', incoming => {
   const a = '<text id="north" x="12">入口</text>'
   const b = '<text id="west" x="54">入口</text>'

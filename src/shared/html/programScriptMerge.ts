@@ -127,7 +127,7 @@ function mergeRows(base: Rows, local: Rows, remote: Rows, competing: Set<string>
 
 // Keep the sign and unit with the dimension, and each paint with its own
 // components. Ignore numbers in identifiers, comments, strings and URLs.
-function styleValues(declarations: string, offset: number) {
+export function styleValues(declarations: string, offset: number) {
   const ranges = []
   const tokens = /\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\\.|(\b(?:url|rgba?|hsla?|hwb|(?:ok)?l(?:ab|ch)|color)\()|([()])|(#[\da-f]{3,4}(?![\w-])|#[\da-f]{6}(?:[\da-f]{2})?(?![\w-])|(?<![\w.#-])[+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?(?:[a-z]+|%)?)/gi
   let depth = 0, paint = -1
@@ -147,7 +147,7 @@ function styleValues(declarations: string, offset: number) {
   return ranges
 }
 
-function stylesheetValues(source: string, offset = 0) {
+export function stylesheetValues(source: string, offset = 0) {
   return styleRules(source, offset).flatMap(rule => styleValues(rule.declarations, rule.address.from))
 }
 

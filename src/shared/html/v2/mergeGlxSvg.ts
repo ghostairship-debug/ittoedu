@@ -1,6 +1,11 @@
 import { documentSourceEdits, planDocumentSourceMerge, type DocumentSourceMerge } from '../../document/sourceMerge'
 import { indexHtmlElements, scanHtmlSource, type HtmlSourceToken } from '../htmlSourceScanner'
+import { stylesheetValues, styleValues } from '../programScriptMerge'
 import { businessAttribute, mergeCoeditHtml, svgGroupLabels } from './coeditThreeWayMerge'
+
+// Each presentation attribute supplies one paint. Inline styles and style
+// sheets can supply several independent values on the same element.
+const paints = new Set(['fill', 'stroke', 'color', 'stop-color', 'flood-color', 'lighting-color'])
 
 function markers(source: string, tokens: readonly HtmlSourceToken[]) {
   const keys: string[] = []
@@ -121,9 +126,17 @@ export function planSvgMerge(base: string, human: string, external: string): Doc
     return planDocumentSourceMerge(base, human, external, [{ from: 0, to: base.length, includeBoundaryInsertions: true }])
   }
   const fields = []
-  for (const { kind, rawKind, span } of tokens) {
+  for (const { kind, rawKind, span, attributes } of tokens) {
     if ((kind === 'text' || rawKind === 'rcdata') && base.slice(span.start, span.end).trim())
       fields.push({ from: span.start, to: span.end, includeBoundaryInsertions: true })
+    if (rawKind === 'style')
+      for (const range of stylesheetValues(base.slice(span.start, span.end), span.start)) fields.push(range)
+    for (const { name, valueSpan } of attributes ?? []) {
+      if (!valueSpan) continue
+      const { start, end } = valueSpan
+      if (paints.has(name)) fields.push({ from: start, to: end })
+      else if (name === 'style') for (const range of styleValues(base.slice(start, end), start)) fields.push(range)
+    }
   }
   return planDocumentSourceMerge(base, human, external, fields)
 }
