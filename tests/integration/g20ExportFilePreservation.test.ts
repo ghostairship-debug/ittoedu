@@ -3,10 +3,40 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import type { BrowserWindow } from 'electron'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import type { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { exportHtmlDocument } from '../../src/main/workbench/htmlImport/exportHtmlDocument'
 const dialog = vi.hoisted(() => ({ showSaveDialog: vi.fn() }))
 vi.mock('electron', () => ({ dialog }))
 import { writeHtmlFile, writeBinaryExportFile, writeWebPackageFile } from '../../src/main/fileDialogs'
+
+it.each(['created', 'edited', 'cancelled'])('protects the HTML target while staging the export (%s)', async mode => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'html-export-target-'))
+  onTestFinished(() => fs.rm(root, { recursive: true, force: true }))
+  const filename = path.join(root, 'page.html')
+  if (mode !== 'created') await fs.writeFile(filename, 'original')
+  dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: filename })
+  const controller = new AbortController(), text = '<h1>export</h1>'
+  const host = {
+    registry: { listIdentities: () => [] },
+    captureHtmlExport: async () => ({ filename: 'source.html', text,
+      closure: { html: text, localReferences: [], diagnostics: [], remoteReferences: [] } }),
+  } as unknown as DocumentHostService
+  const write = fs.writeFile
+  const staging = vi.spyOn(fs, 'writeFile').mockImplementationOnce(async (...args) => {
+    await write(...args)
+    if (mode === 'cancelled') controller.abort()
+    else await write(filename, 'other version', { flag: mode === 'created' ? 'wx' : 'w' })
+  })
+  onTestFinished(() => { staging.mockRestore() })
+  const result = exportHtmlDocument({} as BrowserWindow, host, { type: 'html-document', documentId: 'doc',
+    epoch: 'one', revision: 1, bindingVersion: null, readerProfile: 'uncompressed' }, { signal: controller.signal, started() {} })
+  if (mode === 'cancelled') await expect(result).resolves.toBeNull()
+  else await expect(result).rejects.toMatchObject({ code: 'HTML_EXPORT_TARGET_EXISTS' })
+  expect(await fs.readFile(filename, 'utf8')).toBe(mode === 'cancelled' ? 'original' : 'other version')
+  expect(await fs.readdir(root)).toEqual(['page.html'])
+})
+
 it('retains existing export files on native cancel or failed atomic replace, cleans temporary bytes and replaces only complete output', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-export-files-'))
   try {

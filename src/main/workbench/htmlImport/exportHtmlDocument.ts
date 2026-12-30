@@ -41,7 +41,7 @@ export async function exportHtmlDocument(window: BrowserWindow, documents: Docum
     for (const name of closure.siblingFiles.keys()) sourcePaths.push(path.resolve(path.dirname(build?.entry ?? sourcePath), name))
   }
   const result = await writeHtmlFile(window, path.parse(filename).name + ' - 离线.html', {
-    bytes, sourcePaths, existingBuildRoot: build?.existingBuildRoot,
+    bytes, sourcePaths, existingBuildRoot: build?.existingBuildRoot, signal: control?.signal,
   }, sourcePath)
   if (!result) return null
   if (build) warnings.unshift(build.status)

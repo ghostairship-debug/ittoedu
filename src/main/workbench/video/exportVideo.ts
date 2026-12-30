@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { lstat, mkdtemp, rename, rm } from 'node:fs/promises'
+import { mkdtemp, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { app, dialog, screen, type BrowserWindow, type WebContents } from 'electron'
@@ -11,9 +11,7 @@ import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
 import type { VideoExportProgress, VideoExportRequest } from '../../../shared/workbench/videoExport'
 import { shouldShowApplicationWindows } from '../../windowVisibility'
 import type { DocumentHostService } from '../DocumentHostService'
-import { documentFileStamp } from '../documentJournal'
-import { publishNewFile } from '../publishNewFile'
-import { serializeExport } from '../workbenchDeliveryAdapters'
+import { publishSelectedExport, selectedExportStamp } from '../selectedExport'
 import { videoAudioSource, writeVideoAudio } from './videoAudio'
 import { videoClockFrame, videoClockSource } from './videoClock'
 import { encodeVideo, muxVideo } from './videoEncoder'
@@ -75,8 +73,10 @@ async function sample(contents: WebContents, seconds: number, warnings: Set<stri
     }
   }
   const time = await advance(main)
+  // A child can mount its own frames during this step. Give them their
+  // zero tick before painting the current frame, including plain HTML.
   const stepped = new Set([main])
-  do {
+  for (;;) {
     if (glx) await main.executeJavaScript(`(async () => {
       const page = document.querySelector('body > section[data-page]:not([hidden])')
       if (page && [...page.querySelectorAll('iframe[data-view]')].some(frame =>
@@ -87,7 +87,7 @@ async function sample(contents: WebContents, seconds: number, warnings: Set<stri
     if (!children.length) break
     children.forEach(frame => stepped.add(frame))
     await Promise.all(children.map(advance))
-  } while (glx)
+  }
   if (paint) await main.executeJavaScript("window[Symbol.for('guoling.export.clock')].paint()")
   return time
 }
@@ -196,41 +196,20 @@ async function render(win: BrowserWindow, rect: Electron.Rectangle, input: Video
   return plan.audio
 }
 
-async function videoTargetStamp(filename: string) {
+async function publishVideo(encoded: string, target: string, selected: string | undefined, signal: AbortSignal) {
+  // publishNewFile requires a sibling. Moving the completed movie on its
+  // own volume avoids a second copy even for a large recording.
+  const candidate = selected === undefined ? path.join(path.dirname(target), '.guoling-video-' + randomUUID() + '.tmp') : encoded
+  if (candidate !== encoded) await rename(encoded, candidate)
+  let retain = false
   try {
-    const stat = await lstat(filename, { bigint: true })
-    if (!stat.isFile()) throw new Error('视频导出目标不是普通文件，请另选保存位置。')
-    return documentFileStamp(stat)
+    await publishSelectedExport(candidate, target, selected, signal)
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-  }
-}
-
-// The picker confirms only the file present before encoding. Serialize the
-// final check and publication with other workbench exports to this path.
-function publishVideo(encoded: string, target: string, selected: string | undefined, signal: AbortSignal) {
-  return serializeExport(target, async () => {
-    const changed = () => new UserFacingError('视频导出失败', '编码期间目标文件发生变化，未覆盖。', '请核对文件或选择新文件名。')
-    signal.throwIfAborted()
-    if (selected !== undefined) {
-      if (await videoTargetStamp(target) !== selected) throw changed()
-      signal.throwIfAborted()
-      return rename(encoded, target)
-    }
-    // publishNewFile requires a sibling. Move the completed video on its
-    // own volume so even large recordings need no second copy.
-    const candidate = path.join(path.dirname(target), '.guoling-video-' + randomUUID() + '.tmp')
-    await rename(encoded, candidate)
-    let retain = false
-    try {
-      signal.throwIfAborted()
-      await publishNewFile(candidate, target)
-    } catch (error) {
-      retain = error instanceof DocumentSaveFailure && error.publication === 'unknown'
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw changed()
-      throw error
-    } finally { if (!retain) await rm(candidate, { force: true }).catch(() => {}) }
-  })
+    retain = error instanceof DocumentSaveFailure && error.publication === 'unknown'
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST')
+      throw new UserFacingError('视频导出失败', '编码期间目标文件发生变化，未覆盖。', '请核对文件或选择新文件名。')
+    throw error
+  } finally { if (!retain && candidate !== encoded) await rm(candidate, { force: true }).catch(() => {}) }
 }
 
 export async function exportVideo(parent: BrowserWindow, host: DocumentHostService, input: VideoExportRequest,
@@ -254,7 +233,7 @@ export async function exportVideo(parent: BrowserWindow, host: DocumentHostServi
     })
     if (canceled || !filePath || signal.aborted) return null
     if (path.extname(filePath).toLowerCase() !== ext) throw new Error('保存文件名应以 ' + ext + ' 结尾。')
-    const selected = await videoTargetStamp(filePath)
+    const selected = await selectedExportStamp(filePath)
     report(0.02, '正在载入当前稿和本地素材…')
     // Publish on the same volume, only after a complete encode and audio mux.
     temporary = await mkdtemp(path.join(path.dirname(filePath), '.guoling-video-'))

@@ -1,4 +1,5 @@
 import { publishNewFile, publicationIdentity } from './publishNewFile'
+import { serializeExport } from './selectedExport'
 import { DocumentSaveFailure } from '../../shared/workbench/documentSave'
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
@@ -97,15 +98,6 @@ export async function resolveExportDestination(
     }
   }
   return authorizedPath(desired, scope)
-}
-
-const exportWrites = new Map<string, Promise<unknown>>()
-export function serializeExport<T>(filename: string, work: () => Promise<T>): Promise<T> {
-  const key = process.platform === 'win32' ? path.resolve(filename).toLowerCase() : path.resolve(filename)
-  const next = (exportWrites.get(key) ?? Promise.resolve()).catch(() => undefined).then(work)
-  exportWrites.set(key, next)
-  void next.finally(() => { if (exportWrites.get(key) === next) exportWrites.delete(key) }).catch(() => undefined)
-  return next
 }
 
 /** The byte writer alone knows whether the publication syscall was entered. */

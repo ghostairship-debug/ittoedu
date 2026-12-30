@@ -1,5 +1,5 @@
 import type { originalImageExtensions } from '../shared/document/fileResourceMime'
-import { publishNewFile } from './workbench/publishNewFile'
+import { publishSelectedExport, selectedExportStamp } from './workbench/selectedExport'
 import { DocumentSaveFailure } from '../shared/workbench/documentSave'
 import crypto from 'node:crypto'
 import path from 'node:path'
@@ -222,7 +222,7 @@ async function selectFileBatch<T extends OpenBinaryFileResult>(
   }
 }
 
-async function atomicWrite(filePath: string, data: Uint8Array | string, overwriteConfirmed = true): Promise<void> {
+async function atomicWrite(filePath: string, data: Uint8Array | string, selected: string | undefined, signal?: AbortSignal): Promise<void> {
   const directory = path.dirname(filePath)
   const temporaryPath = path.join(
     directory,
@@ -230,9 +230,10 @@ async function atomicWrite(filePath: string, data: Uint8Array | string, overwrit
   )
 
   try {
+    signal?.throwIfAborted()
     await fs.writeFile(temporaryPath, data, { flag: 'wx' })
-    if (overwriteConfirmed) await fs.rename(temporaryPath, filePath)
-    else { await publishNewFile(temporaryPath, filePath); await fs.unlink(temporaryPath).catch(() => undefined) }
+    await publishSelectedExport(temporaryPath, filePath, selected, signal)
+    if (selected === undefined) await fs.unlink(temporaryPath).catch(() => undefined)
   } catch (error) {
     if (!(error instanceof DocumentSaveFailure && error.publication === 'unknown')) await fs.unlink(temporaryPath).catch(() => undefined)
     throw error
@@ -417,20 +418,22 @@ function suggestedExportPath(suggestedName: string, extension: string, projectPa
 export async function writeHtmlFile(
   window: BrowserWindow,
   suggestedName: string,
-  html: string | { bytes: Uint8Array; sourcePaths: string[]; existingBuildRoot?: string },
+  html: string | { bytes: Uint8Array; sourcePaths: string[]; existingBuildRoot?: string; signal?: AbortSignal },
   projectPath?: string,
 ): Promise<{ path: string } | null> {
   const offline = typeof html !== 'string'
+  const signal = offline ? html.signal : undefined
   const result = await dialog.showSaveDialog(window, {
     title: offline ? '导出离线网页' : '导出单 HTML',
     defaultPath: suggestedExportPath(suggestedName, '.html', projectPath),
     filters: [{ name: 'HTML 文件', extensions: offline ? ['html', 'htm'] : ['html'] }],
     properties: ['showOverwriteConfirmation', 'dontAddToRecent'],
   })
-  if (result.canceled || !result.filePath) return null
+  if (result.canceled || !result.filePath || signal?.aborted) return null
 
   try {
     const targetPath = offline && /\.htm$/i.test(result.filePath) ? result.filePath : ensureExtension(result.filePath, '.html')
+    const selected = await selectedExportStamp(targetPath, result.filePath)
     if (offline) {
       const target = await fs.realpath(targetPath).catch(async error => {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
@@ -444,12 +447,16 @@ export async function writeHtmlFile(
         throw new DesktopOperationError('HTML_EXPORT_SOURCE', '未能导出离线网页',
           '导出文件不能覆盖原网页、它引用的文件或正在编辑的文档。', '请选择其他文件名。')
     }
-    await atomicWrite(targetPath, offline ? html.bytes : html, !offline || targetPath === result.filePath)
+    await atomicWrite(targetPath, offline ? html.bytes : html, selected, signal)
     return { path: targetPath }
   } catch (error) {
+    if (signal?.aborted && error === signal.reason) return null
     if (error instanceof DesktopOperationError) throw error
+    if (error instanceof DocumentSaveFailure && error.publication === 'unknown')
+      throw new DesktopOperationError('HTML_EXPORT_UNCONFIRMED', '网页导出结果待确认', '未能确认目标网页是否已写入。',
+        '请先检查目标网页和同目录下的临时文件。', { cause: error })
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new DesktopOperationError(
-      'HTML_EXPORT_TARGET_EXISTS', '未能导出离线网页', '补全扩展名后的文件已存在。', '请重新选择要覆盖的文件或使用新文件名。')
+      'HTML_EXPORT_TARGET_EXISTS', '未能导出网页', '目标文件已存在或发生变化，未覆盖。', '请重新选择要覆盖的文件或使用新文件名。')
     throw new DesktopOperationError(
       'HTML_EXPORT_FAILED',
       'HTML 导出失败',
@@ -476,7 +483,7 @@ export async function extractOfficeFile(window: BrowserWindow, format: 'docx' | 
   })
   if (result.canceled || !result.filePath) return false
   const target = ensureExtension(result.filePath, extension)
-  await atomicWrite(target, bytes, target === result.filePath)
+  await atomicWrite(target, bytes, await selectedExportStamp(target, result.filePath))
   return true
 }
 
@@ -513,11 +520,11 @@ export async function writeWebPackageFile(
 
   const targetPath = ensureExtension(result.filePath, '.zip')
   try {
-    await atomicWrite(targetPath, bytes, targetPath === result.filePath)
+    await atomicWrite(targetPath, bytes, await selectedExportStamp(targetPath, result.filePath))
     return { path: targetPath }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new DesktopOperationError(
-      'WEB_PACKAGE_TARGET_EXISTS', '网页包导出失败', '补全扩展名后的文件已存在。', '请重新选择要覆盖的文件或使用新文件名。')
+      'WEB_PACKAGE_TARGET_EXISTS', '网页包导出失败', '目标文件已存在或发生变化，未覆盖。', '请重新选择要覆盖的文件或使用新文件名。')
     throw new DesktopOperationError(
       'WEB_PACKAGE_EXPORT_FAILED',
       '网页包导出失败',
@@ -573,11 +580,13 @@ export async function writeBinaryExportFile(
   signal?.throwIfAborted()
   const targetPath = ensureExtension(result.filePath, `.${extension}`)
   try {
-    await atomicWrite(targetPath, bytes, targetPath === result.filePath)
+    const selected = await selectedExportStamp(targetPath, result.filePath)
+    if (signal?.aborted) return null
+    await atomicWrite(targetPath, bytes, selected)
     return { path: targetPath }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new DesktopOperationError(
-      'BINARY_EXPORT_TARGET_EXISTS', '文件导出失败', '补全扩展名后的文件已存在。', '请重新选择要覆盖的文件或使用新文件名。')
+      'BINARY_EXPORT_TARGET_EXISTS', '文件导出失败', '目标文件已存在或发生变化，未覆盖。', '请重新选择要覆盖的文件或使用新文件名。')
     throw new DesktopOperationError(
       'BINARY_EXPORT_FAILED',
       '文件导出失败',

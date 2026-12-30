@@ -7,6 +7,7 @@ import { chooseM20Workspace } from './helpers/g20M20Harness'
 import { m23Snapshot, openM23Html } from './helpers/g20M23Harness'
 import { filesFixture, openProject, withFiles, type Desktop } from './helpers/glxDesktopFiles'
 import { writeCanvas } from './helpers/glxLiveCanvas'
+import { escapeHtmlAttribute } from '../../src/shared/html/htmlSourceEscaping'
 
 const sunrise = readFileSync(join(__dirname, '../fixtures/video-export/sunrise.html'), 'utf8')
 const pixelsPerFrame = 160 * 90
@@ -124,6 +125,27 @@ test('HTML 逐帧 MP4 包含未保存标题和定时声音，导出后仍可撤�
     await expect(heading).toHaveText('初稿')
   })
   checkSunrise(file)
+})
+
+test('子页在逐帧回调中挂载的孙页也从当前帧开始计时', async ({}, info) => {
+  const fixture = filesFixture(info), name = '嵌套动画.html', file = info.outputPath('nested.mp4')
+  const scene = (body: string) => '<template><iframe style="width:100vw;height:100vh;border:0" srcdoc="' +
+    escapeHtmlAttribute(body, '"') + '"></iframe></template>' +
+    '<script>setTimeout(() => document.body.append(document.querySelector("template").content.cloneNode(true)), 250)</script>'
+  const leaf = '<body style="background:blue"><script>requestAnimationFrame(function draw(t) {' +
+    'if (t >= 250) document.body.style.background = "gold"; else requestAnimationFrame(draw)})</script>'
+  writeFileSync(join(fixture.workspace, name), '<body data-video-stage style="margin:0">' +
+    scene('<body style="margin:0">' + scene(leaf)))
+  await withFiles(fixture, async desktop => {
+    await chooseM20Workspace(desktop.app, desktop.page, fixture.workspace)
+    await openM23Html(desktop.page, name)
+    await exportMovie(desktop, file)
+  })
+  // At 24 fps the two insertions land on frames 6 and 12, then gold on 18.
+  const pixel = frames(file, false)
+  expect(pixel(17, 80, 45)[2]).toBeGreaterThan(230)
+  expect(pixel(18, 80, 45)[0]).toBeGreaterThan(230)
+  expect(pixel(18, 80, 45)[2]).toBeLessThan(20)
 })
 
 test('GLX 逐帧 WebM 保留页面脚本、CSS 和声音', async ({}, info) => {
