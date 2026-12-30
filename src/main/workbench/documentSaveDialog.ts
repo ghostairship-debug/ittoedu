@@ -23,7 +23,9 @@ export async function saveDocumentWithDialog(
   if (!saveAs && current.binding.kind === 'file') return documents.saveToPath(documentId, undefined, false, undefined, undefined, passphrase)
   const currentName = current.binding.kind === 'file' ? current.binding.path : current.binding.suggestedName
   const isHtml = current.kind === 'text' && /\.html?$/i.test(currentName)
-  const extension = project ? 'glx' : current.kind === 'markdown' ? 'md' : isHtml ? /\.htm$/i.test(currentName) ? 'htm' : 'html' : 'txt'
+  const originalExtension = path.extname(currentName).slice(1)
+  const extension = project ? 'glx' : (current.binding.kind === 'file' || isHtml) && originalExtension
+    ? originalExtension : current.kind === 'markdown' ? 'md' : 'txt'
   let defaultPath: string
   if (current.binding.kind === 'file') defaultPath = project ? nativeProjectFilename(current.binding.path) : current.binding.path
   else {

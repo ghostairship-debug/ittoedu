@@ -1,4 +1,7 @@
 // @vitest-environment node
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import sharp from 'sharp'
 import { ImageFileEditSession, editImageFile } from '../../src/main/workbench/mediaFiles/imageFileEditing'
@@ -21,6 +24,35 @@ const crop: MediaFileOperation = { type: 'image.crop', rectangle: { x: 0, y: 0, 
 async function pixels(bytes: Uint8Array) { return sharp(bytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true }) }
 
 describe('live image draft lossless-prefix reuse', () => {
+  it('keeps pixel-aligned selections exact when previewing, saving and reopening a crop', async ({ onTestFinished }) => {
+    const root = await mkdtemp(join(tmpdir(), 'crop-'))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const binding = { path: join(root, 'draft.png'), fileVersion: '1', bindingVersion: 1 }
+    const file = sharp({ create: { width: 100, height: 100, channels: 4, background: 'black' } })
+    const patch = { create: { width: 26, height: 26, channels: 4 as const, background: 'white' } }
+    await file.composite([{ input: patch, left: 29, top: 29 }]).png().toFile(binding.path)
+    const service = new MediaFilesService({
+      read: current => readFile(current.path),
+      replace: async (current, bytes) => { await writeFile(current.path, bytes); return { ...current, fileVersion: '2' } },
+    })
+    const start = 29 / 100, size = 55 / 100 - start
+    const rectangle = { x: start, y: start, width: size, height: size }
+    const mosaic = await service.preview(binding, [{ type: 'image.mosaic-region', rectangles: [rectangle], block: 32 }])
+    const middle = 4 * (40 * 100 + 40)
+    expect((await pixels(mosaic.content.bytes)).data[middle]).toBe(255)
+    const place = await service.preview(binding, [{ type: 'image.place', rectangle, fit: 'fill', opacity: 1, bytes: await source() }])
+    expect((await pixels(place.content.bytes)).data[4 * (28 * 100 + 28)]).toBe(0)
+    const fractional = await service.preview(binding, [{ type: 'image.crop', rectangle: { ...rectangle, x: 0.2875, width: 0.265 } }])
+    expect(fractional.content).toMatchObject({ width: 28, height: 26 })
+    const edits = [{ type: 'image.crop' as const, rectangle }]
+    const preview = await service.preview(binding, edits)
+    expect(preview.content).toMatchObject({ width: 26, height: 26 })
+    expect((await service.open(binding)).content).toMatchObject({ width: 100, height: 100 })
+    const saved = await service.save(binding, edits)
+    expect(saved.content).toMatchObject({ width: 26, height: 26 })
+    expect((await pixels(saved.content.bytes)).data.every(channel => channel === 255)).toBe(true)
+  })
+
   it('retains the relocated binding when an earlier preview completes without replaying its gesture', async () => {
     const binding = { path: 'D:/old/image.png', fileVersion: 'same-file', bindingVersion: 1 }
     const moved = { ...binding, path: 'D:/new/image.png', bindingVersion: 2 }

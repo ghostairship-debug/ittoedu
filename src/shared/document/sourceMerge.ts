@@ -8,24 +8,32 @@ export interface SourceRangeChange { from: number; to: number; inserted: number 
 export function sourceEditsFromChanges(base: string, next: string, changes: readonly SourceRangeChange[]): SourceEdit[] | undefined {
   type Piece = { from: number; to: number } | { inserted: number }
   const length = (piece: Piece) => 'inserted' in piece ? piece.inserted : piece.to - piece.from
-  let pieces: Piece[] = base.length ? [{ from: 0, to: base.length }] : []
+  const pieces: Piece[] = base.length ? [{ from: 0, to: base.length }] : []
   let currentLength = base.length
-  const slice = (from: number, to: number): Piece[] => {
-    const selected: Piece[] = []
-    let offset = 0
-    for (const piece of pieces) {
-      const size = length(piece), start = Math.max(from, offset), end = Math.min(to, offset + size)
-      if (start < end) selected.push('inserted' in piece ? { inserted: end - start }
-        : { from: piece.from + start - offset, to: piece.from + end - offset })
-      offset += size
-      if (offset >= to) break
+  // Keep the boundary nearest the last edit. Ordered batches walk their
+  // original intervals once instead of rebuilding both sides for every edit.
+  let index = 0, start = 0
+  function split(at: number): number {
+    while (start > at) start -= length(pieces[--index]!)
+    while (start < at) {
+      const piece = pieces[index]!, size = length(piece), cut = at - start
+      if (cut < size) {
+        if ('inserted' in piece) pieces.splice(index, 1, { inserted: cut }, { inserted: size - cut })
+        else pieces.splice(index, 1, { from: piece.from, to: piece.from + cut }, { from: piece.from + cut, to: piece.to })
+      }
+      start += Math.min(size, cut)
+      index++
     }
-    return selected
+    return index
   }
   for (const change of changes) {
     if (![change.from, change.to, change.inserted].every(Number.isSafeInteger)
       || change.from < 0 || change.to < change.from || change.to > currentLength || change.inserted < 0) return
-    pieces = [...slice(0, change.from), ...(change.inserted ? [{ inserted: change.inserted }] : []), ...slice(change.to, currentLength)]
+    const begin = split(change.from), end = split(change.to)
+    if (change.inserted) pieces.splice(begin, end - begin, { inserted: change.inserted })
+    else pieces.splice(begin, end - begin)
+    index = begin
+    start = change.from
     currentLength += change.inserted - (change.to - change.from)
     if (!Number.isSafeInteger(currentLength)) return
   }

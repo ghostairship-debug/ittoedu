@@ -458,7 +458,7 @@ it('offers system opening without replacing the HTML import action', () => {
   expect(explorerContextCommands({ blocked: null, selected: 1, externalFile: false, clipboard: 0 }, ports).some(item => item.id === 'file.open-external')).toBe(false)
 })
 
-it.each(['page.html', 'page.htm', 'notes.txt'])('Save As keeps the current text extension for %s', async name => {
+it.each(['page.html', 'page.htm', 'notes.txt', 'main.js', 'theme.css', 'data.csv'])('Save As keeps the current text extension for %s', async name => {
   const filename = `/lesson/${name}`
   const snapshot = { model: { kind: 'text', source: '', resources: { assets: {}, components: {} } }, binding: { kind: 'file', path: filename, version: 'v1', bindingVersion: 1 } } as DocumentSnapshot
   const saveToPath = vi.fn().mockResolvedValue(snapshot)

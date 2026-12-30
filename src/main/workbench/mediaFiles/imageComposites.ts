@@ -5,6 +5,17 @@ import type { MediaFileOperation } from '../../../shared/workbench/mediaFiles'
 type Placement = Extract<MediaFileOperation, { type: 'image.place' }>
 type Mosaic = Extract<MediaFileOperation, { type: 'image.mosaic' | 'image.mosaic-region' }>
 
+// A normalized drag can decode 29px as 28.999999999999996px. Snap only
+// roundoff at integer boundaries, keeping genuinely partial pixels covered.
+export function pixelBounds(width: number, height: number, x0: number, y0: number, x1: number, y1: number) {
+  const snap = (value: number, size: number) =>
+    Math.abs(value - Math.round(value)) <= 2 * Number.EPSILON * size ? Math.round(value) : value
+  const left = Math.max(0, Math.min(width - 1, Math.floor(snap(x0, width))))
+  const top = Math.max(0, Math.min(height - 1, Math.floor(snap(y0, height))))
+  return { left, top, width: Math.max(1, Math.min(width, Math.ceil(snap(x1, width))) - left),
+    height: Math.max(1, Math.min(height, Math.ceil(snap(y1, height))) - top) }
+}
+
 export async function placeImage(op: Placement, box: { width: number; height: number; left: number; top: number }) {
   const { width, height, left, top } = box
   // Never resolve a new path or decode markup as an overlay. Bytes belong to the draft.
@@ -30,17 +41,16 @@ export async function placeImage(op: Placement, box: { width: number; height: nu
 export async function mosaicPatch(working: Buffer, width: number, height: number, op: Mosaic) {
   const sharp = getImageDecoder()
   const stroke = op.type === 'image.mosaic' ? Math.max(1, op.strokeWidth * Math.min(width, height)) : 0, radius = stroke / 2
-  let left = width, right = 0, top = height, bottom = 0
+  let x0 = width, x1 = 0, y0 = height, y1 = 0
   if (op.type === 'image.mosaic-region') for (const rect of op.rectangles) {
-    left = Math.min(left, rect.x * width); right = Math.max(right, (rect.x + rect.width) * width)
-    top = Math.min(top, rect.y * height); bottom = Math.max(bottom, (rect.y + rect.height) * height)
+    x0 = Math.min(x0, rect.x * width); x1 = Math.max(x1, (rect.x + rect.width) * width)
+    y0 = Math.min(y0, rect.y * height); y1 = Math.max(y1, (rect.y + rect.height) * height)
   }
   else for (const { x, y } of op.points) {
-    left = Math.min(left, x * width - radius); right = Math.max(right, x * width + radius)
-    top = Math.min(top, y * height - radius); bottom = Math.max(bottom, y * height + radius)
+    x0 = Math.min(x0, x * width - radius); x1 = Math.max(x1, x * width + radius)
+    y0 = Math.min(y0, y * height - radius); y1 = Math.max(y1, y * height + radius)
   }
-  left = Math.max(0, Math.floor(left)); top = Math.max(0, Math.floor(top))
-  const w = Math.min(width, Math.ceil(right)) - left, h = Math.min(height, Math.ceil(bottom)) - top
+  const { left, top, width: w, height: h } = pixelBounds(width, height, x0, y0, x1, y1)
   const mini = await sharp(working).extract({ left, top, width: w, height: h })
     .resize(Math.max(1, Math.round(w / op.block)), Math.max(1, Math.round(h / op.block)), { fit: 'fill' }).png().toBuffer()
   let shape: string

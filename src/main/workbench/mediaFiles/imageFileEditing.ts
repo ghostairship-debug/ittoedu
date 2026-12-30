@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import { mosaicPatch, placeImage } from './imageComposites'
+import { mosaicPatch, pixelBounds, placeImage } from './imageComposites'
 import { getImageDecoder } from '../imageDecoder'
 import { imageDerivativeTraits } from '../../../shared/imageDerivative'
 import { maxEditedImagePixels, type MediaFileContent, type MediaFileOperation, type MediaRectangle } from '../../../shared/workbench/mediaFiles'
@@ -22,10 +22,8 @@ export async function inspectImageFile(bytes: Uint8Array): Promise<Extract<Media
     editable, ...(!editable ? { editReason: animated ? '此图片包含多帧，目前仅查看；编辑不会把动画静默变成静态图。' : '此图片目前支持查看，原格式编辑尚未接入。' } : {}) }
 }
 
-function crop(rectangle: MediaRectangle, width: number, height: number) {
-  const left = Math.min(width - 1, Math.floor(rectangle.x * width)), top = Math.min(height - 1, Math.floor(rectangle.y * height))
-  return { left, top, width: Math.min(width, Math.ceil((rectangle.x + rectangle.width) * width)) - left,
-    height: Math.min(height, Math.ceil((rectangle.y + rectangle.height) * height)) - top }
+function crop(rect: MediaRectangle, width: number, height: number) {
+  return pixelBounds(width, height, rect.x * width, rect.y * height, (rect.x + rect.width) * width, (rect.y + rect.height) * height)
 }
 
 /** Select by pixel centres, including masks projected from a rotated frame. */
