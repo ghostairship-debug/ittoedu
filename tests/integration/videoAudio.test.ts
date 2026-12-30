@@ -76,6 +76,41 @@ it('keeps a cloned child soundtrack up to its removal without duplicating later 
   level(1.3, .0625)
 }, 15_000)
 
+it('keeps a scene removed before its first step within its actual time on screen', async () => {
+  const browser = await launchTestChromium()
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage()
+  await page.addInitScript({ content: videoClockSource() + ';' + videoAudioSource(1) })
+  await page.goto('data:text/html,<body>')
+  // Only the parent ticks. One scene leaves immediately, another plays for 250 ms.
+  for (const start of [.25, .5]) {
+    await page.evaluate(videoClockFrame(start, 0))
+    await page.evaluate(async ({ instant, src }) => {
+      const frame = document.createElement('iframe')
+      const loaded = new Promise<void>(resolve => frame.onload = () => resolve())
+      frame.srcdoc = `<audio src="${src}"></audio><script>
+        document.querySelector('audio').play()
+        const context = new AudioContext(), pulse = context.createConstantSource()
+        pulse.offset.value = .125
+        pulse.connect(context.destination)
+        pulse.start()
+      </script>`
+      document.body.append(frame)
+      await loaded
+      if (instant) frame.remove()
+      else setTimeout(() => frame.remove(), 250)
+    }, { instant: start === .25, src: wav() })
+  }
+  await page.evaluate(videoClockFrame(.75))
+  expect(page.frames()).toHaveLength(1)
+  const level = await render([page], 1)
+  level(.1, 0)
+  level(.4, 0)
+  level(.51, .375)
+  level(.74, .375)
+  level(.8, 0)
+}, 15_000)
+
 it('renders a late scene’s Web Audio up to the cut even after its frame is gone', async () => {
   const browser = await launchTestChromium()
   onTestFinished(() => browser.close())

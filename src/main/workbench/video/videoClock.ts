@@ -7,6 +7,13 @@ function installVideoClock() {
   const realTimeout = window.setTimeout.bind(window)
   const realClear = window.clearTimeout.bind(window)
   const epoch = Date.now()
+  // A short-lived scene can leave before its first step. Its audio still
+  // starts at the mount time on the surviving document's timeline.
+  let mountedAt = 0
+  if (window.top && window.top !== window) {
+    try { mountedAt = Reflect.get(window.top, key)?.time ?? 0 }
+    catch { /* Cross-origin frames have no shared clock. */ }
+  }
   let origin: number | undefined
   let now = 0
   let lastFrame = -1
@@ -262,7 +269,7 @@ function installVideoClock() {
     return { time: now / 1000, pendingMedia }
   }
   Reflect.set(window, key, {
-    get offset() { return origin ?? 0 },
+    get offset() { return origin ?? mountedAt },
     get time() { return now / 1000 },
     now: () => now,
     // The first native callback runs before Chromium paints. Wait through
