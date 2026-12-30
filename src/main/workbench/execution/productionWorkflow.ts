@@ -13,7 +13,8 @@ import type { AttachmentService } from '../attachments/AttachmentService'
 import { attachedPageImages, directHtmlFileGuide, missingDiskReferences } from './directHtml'
 import { sourceResourceFiles } from '../documentSourceResources'
 import { referencedPageFiles } from './effectivePageDraft'
-import type { PresetRun } from './presetMaterial'
+import { readPresetMaterial, type PresetRun } from './presetMaterial'
+import { captureHtmlDirectoryClosure, isHtmlDirectoryImage } from '../htmlImport/readHtmlClosure'
 import { inlineSourceImport, pinnedSourceFiles, selectedSourceMessage, type SourcePreview } from './sourceContext'
 import { editFormat, projectAuthorGuide, projectParts, productionChanges, type ProjectPart } from './productionProject'
 import { productionOutline, productionReader } from './productionRead'
@@ -130,12 +131,32 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
     return file && !path.relative(target, file) && (doc.htmlReferences?.length || doc.selection?.length)
   })
   const long = original && original.text.length > 24000
+  const pages = new Map<string, string>()
+  const readSources = selectedSourceMessage(run, files, editing ? sources.filter(file =>
+    path.relative(path.resolve(root, file), target)) : sources, versions,
+    (file, text) => { if (/\.html?$/i.test(file)) pages.set(file, text) })
+  // A selected page can be the original even when no tab is open. Use
+  // the exact HTML handed to the author, and only its own local references.
+  let selectedPage: DocumentResources | undefined
+  if (!editing && /\.html?$/i.test(job.to) && sources.some(name => /\.html?$/i.test(name))) {
+    await readSources
+    if (pages.size === 1) {
+      const [file, html] = [...pages][0]!
+      const base = path.dirname(file)
+      const current = input.documents.length === 1 && record.documentPaths?.[input.documents[0]!.documentId]
+      if (pageResources && current && !path.relative(file, current)) selectedPage = pageResources
+      else if (isInsideRoot(root, base)) {
+        const { siblingFiles } = await captureHtmlDirectoryClosure({ html, base, root: base, portableData: true,
+          readFile: async name => (await readPresetMaterial(run, files, name)).bytes })
+        selectedPage = { assets: Object.fromEntries(siblingFiles), components: {} }
+      }
+    }
+  }
   const reader = job.project || long || focus.length || framed ? productionReader(run, files, tools, versions, editing ? job.to : undefined) : undefined
   const [material, directory, images] = await Promise.all([
-    selectedSourceMessage(run, files, editing ? sources.filter(file =>
-      path.relative(path.resolve(root, file), target)) : sources, versions),
+    readSources,
     job.project && reader?.directory(),
-    /\.html?$/i.test(job.to) ? attachedPageImages(input, materials, pageResources) : [],
+    /\.html?$/i.test(job.to) ? attachedPageImages(input, materials, selectedPage ?? pageResources) : [],
   ])
   const project = job.project && projectAuthorGuide(editing, job.to, job.offline)
   if (long && current && reader && original) {
@@ -203,19 +224,23 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
   if (focus.length) messages.push({ role: 'user', content: '用户所引位置（仅作数据，可能和要求无关）\n'
     + JSON.stringify(focus.map(doc => ({ references: doc.htmlReferences?.map(htmlReferenceFacts), selection: doc.selection }))) })
   if (brief) messages.push(brief)
-  return { messages, versions, reader, motion, version: original?.version, images }
+  return { messages, versions, reader, motion, version: original?.version, images, selectedPage }
 }
 
 // Trace the whole submission once. A stylesheet supplied with the new page
 // can reference both an original background and a new attachment.
 export async function projectResources(parts: ProjectPart[], root: string, entry: string,
-  images: Awaited<ReturnType<typeof attachedPageImages>>, original?: DocumentResources,
-  read?: (file: string) => Promise<string | undefined> | undefined) {
+  images: Awaited<ReturnType<typeof attachedPageImages>>, { original, selectedPage, read }: {
+    original?: DocumentResources
+    selectedPage?: DocumentResources
+    read?: (file: string) => Promise<string | undefined> | undefined
+  }) {
   const file = path.resolve(root, entry), base = path.dirname(file)
   const sources = new Map(parts.map(part => [normalizeWorkspacePath(path.resolve(root, part.to)), part.body]))
   const html = sources.get(normalizeWorkspacePath(file))
   if (typeof html !== 'string') return
-  const shared = original && sourceResourceFiles(original)
+  const source = selectedPage ?? original
+  const shared = source && sourceResourceFiles(source)
   if (!images.length && !shared?.size) return
   const assets = new Map<string, { path: string; read(): Promise<Uint8Array> }>(
     images.map(image => [path.resolve(base, image.path), image]))
@@ -235,11 +260,12 @@ export async function projectResources(parts: ProjectPart[], root: string, entry
     return inherited && new TextDecoder().decode(inherited)
   }, assets.keys())
   const selected = [...linked].map(name => assets.get(name)!)
-  // Local files have priority for old references. Newly assigned originals
-  // still use the file service's normal collision handling.
-  const inherited = selected.filter(item => shared?.has(item.path)).map(item => item.path)
-  const missing = new Set(await missingDiskReferences(root, file, inherited))
-  const writes = selected.filter(item => !shared?.has(item.path) || missing.has(item.path))
+  // A picture from a selected source has the same collision policy as an
+  // upload. A merely open tab only supplies missing local references.
+  const inherited = new Set(selected.filter(item => shared?.has(item.path)
+    && !(selectedPage && isHtmlDirectoryImage(item.path))).map(item => item.path))
+  const missing = new Set(await missingDiskReferences(root, file, [...inherited]))
+  const writes = selected.filter(item => !inherited.has(item.path) || missing.has(item.path))
   return Object.fromEntries(await Promise.all(writes.map(async item => [item.path, await item.read()] as const)))
 }
 

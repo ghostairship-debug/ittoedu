@@ -4586,7 +4586,7 @@ export class ExecutionEngine {
   private async authorProduction(active: ActiveRun, selection: ModelSelection, job: Production, steering: number) {
     const { record } = active
     const root = record.input.workspaceRoot!
-    const { messages, reader, versions, motion, version, images } = await productionInput(active, this.options.files!, job, active.tools, {
+    const { messages, reader, versions, motion, version, images, selectedPage } = await productionInput(active, this.options.files!, job, active.tools, {
       last: active.lastSourceEdit, canSample: !!this.options.samplePageFrames,
       materials: this.options.materials, pageResources: active.copySource?.resources,
     })
@@ -4658,13 +4658,13 @@ export class ExecutionEngine {
         // just the image cannot tell which behaviour a changed parameter controls.
         const motionCheck = motion && draft.frames ? { seconds: draft.frames,
           messages: [...messages.slice(1).filter(m => m !== evidence?.message), event!.assistant] } : undefined
-        const operations = productionOperations(parts, job, root, active.tools, versions, !job.project && !!images.length)
+        const operations = productionOperations(parts, job, root, active.tools, versions, !job.project && (!!images.length || !!selectedPage))
         const projectAssets = job.project && job.action === 'create' && /\.html?$/i.test(job.to)
-          ? await projectResources(parts, root, job.to, images, active.copySource?.resources, file =>
-            this.options.files?.pageSource?.({ runId: record.runId, workspaceRoot: root, permission: active.permission,
-              assertActive: () => active.controller.signal.throwIfAborted() }, file).then(item => item.source).catch(() => undefined))
+          ? await projectResources(parts, root, job.to, images, { original: active.copySource?.resources, selectedPage,
+            read: file => this.options.files?.pageSource?.({ runId: record.runId, workspaceRoot: root, permission: active.permission,
+              assertActive: () => active.controller.signal.throwIfAborted() }, file).then(item => item.source).catch(() => undefined) })
           : undefined
-        return { operations, versions, note, motionCheck, projectAssets }
+        return { operations, versions, note, motionCheck, projectAssets, selectedPage }
       }
       messages.push(event!.assistant, { role: 'user', content: '已收到前批原件。只续交其余文件，勿重复前批。' })
     }
@@ -5203,10 +5203,11 @@ export class ExecutionEngine {
   }
 
   private async execute(active: ActiveRun, tool: ExecutionToolRecord, precomputed?: ToolResult,
-    { preparedWorkflowSources, historyGroup, glxFiles, unresolvedRefs, authorVersion, projectAssets, steeringAtDispatch = userSteeringCount(active.record) }: {
+    { preparedWorkflowSources, historyGroup, glxFiles, unresolvedRefs, authorVersion, projectAssets, selectedPage, steeringAtDispatch = userSteeringCount(active.record) }: {
       unresolvedRefs?: string[]
       authorVersion?: string
       projectAssets?: DocumentResources['assets']
+      selectedPage?: DocumentResources
       steeringAtDispatch?: number; preparedWorkflowSources?: readonly PreparedTaskSource[]; historyGroup?: string
       glxFiles?: import('../../../core/v2/guolingProject').ProjectData['files'] } = {}): Promise<void> {
     const { record } = active
@@ -5330,7 +5331,7 @@ export class ExecutionEngine {
           const directory = path.dirname(filePreflight.paths[0]!)
           filePreflight.paths.push(...Object.keys(projectAssets).map(name => path.resolve(directory, name)))
         }
-        if (html && active.copySource && original) htmlCopyFrom = record.documentPaths?.[original.documentId]
+        if (html && !selectedPage && active.copySource && original) htmlCopyFrom = record.documentPaths?.[original.documentId]
       }
       // This is the user's decision to keep the input, not an attempted
       // delivery. Don't open an approval or a change review for that file.
@@ -5727,7 +5728,7 @@ export class ExecutionEngine {
                 tool.call, originalCopy?.source, unresolvedRefs,
                 pageSource && (async filename => (await pageSource(fileScope, filename)).source),
                 { materials: this.options.materials, assigned: active.delegatedWriteCallIds?.has(tool.callId),
-                  original: htmlCopyFrom ? active.copySource?.resources : undefined })
+                  original: htmlCopyFrom ? active.copySource?.resources : undefined, selectedPage })
               const copy = delivery?.inlined ? { ...originalCopy, source: delivery.source! } : originalCopy
               const glxDraft = name === 'file.write' && tool.origin === 'host' && record.workflow
                 ? await glxWorkflowDraft(record, tool, await this.workflowSources(record), this.options.gateway) : undefined
@@ -7925,7 +7926,9 @@ export class ExecutionEngine {
                 if (!author || limited || completed.toolCalls.length !== 1 || !ordinaryCreation()
                   || !this.options.files || active.permission === 'read-only') throw new Error('请单独启动一次已授权的制作工作流。')
                 const chosen = productionChoice(input, root, active.tools)
-                if (chosen.offline && chosen.action !== 'create') {
+                // Bind a new entry from its actual write receipt, never from the open source page.
+                if (chosen.offline && chosen.action === 'create') deliveryTarget = undefined
+                else if (chosen.offline) {
                   deliveryTarget = await this.createdDeliveryTarget(active, {}, chosen.to)
                   if (!deliveryTarget?.html) throw new Error('未确认工程网页入口，请核对路径。')
                 }
@@ -8218,7 +8221,7 @@ export class ExecutionEngine {
           ? returned.receipts : undefined
         const reused = new Set<ExecutionToolRecord>()
         let inspection: PageInspection | undefined
-        const authorFiles = new Map<string, { authorVersion?: string; projectAssets?: DocumentResources['assets'] }>()
+        const authorFiles = new Map<string, { authorVersion?: string; projectAssets?: DocumentResources['assets']; selectedPage?: DocumentResources }>()
         const parallelReads = new Set(calls.filter(tool => tool.state === 'pending'
           && !record.input.fileContext?.officeCard
           && ['read', 'inspect', 'listChildren', 'skills.list', 'skills.read'].includes(tool.call.name)))
@@ -8298,7 +8301,8 @@ export class ExecutionEngine {
                   if (i) { calls.push(part); record.tools.push(part); batch.authorWrites.add(callId) }
                   ;(active.delegatedWriteCallIds ??= new Set()).add(callId)
                   authorFiles.set(callId, { authorVersion: operation.authorVersion,
-                    projectAssets: operation.main ? result.projectAssets : undefined })
+                    projectAssets: operation.main ? result.projectAssets : undefined,
+                    selectedPage: operation.main ? result.selectedPage : undefined })
                 }
                 if (job.offline) {
                   batch.deliveryEntry = job.to

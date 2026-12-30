@@ -32,10 +32,10 @@ function hasFrozenImageMaterial(record: ExecutionRunRecord) {
   } catch { return false }
 }
 
-type PageImages = { materials?: AttachmentService; assigned?: boolean; original?: DocumentResources }
+type PageImages = { materials?: AttachmentService; assigned?: boolean; original?: DocumentResources; selectedPage?: DocumentResources }
 async function standaloneHtmlSource(root: string, file: string, html: string,
   attachments: Awaited<ReturnType<typeof attachedPageImages>> = [], images?: PageImages) {
-  let original: Map<string, Uint8Array> | undefined
+  let original = images?.selectedPage && sourceResourceFiles(images.selectedPage)
   const selectedImages = new Map(attachments.map(image => [image.path, image]))
   const readRelative = async (reference: string) => {
     if (!isHtmlDirectoryImage(reference)) return
@@ -46,6 +46,7 @@ async function standaloneHtmlSource(root: string, file: string, html: string,
     // For ordinary writes keep existing workspace references authoritative.
     const selected = selectedImages.get(reference)
     if (images?.assigned && selected) return selected.read()
+    if (images?.selectedPage && original?.has(reference)) return original.get(reference)
     const relative = path.relative(root, target).split(path.sep).join('/')
     const filename = await resourcePath(root, relative, { rejectSymlinks: true })
     try { return await readFile(filename) }
@@ -59,7 +60,9 @@ async function standaloneHtmlSource(root: string, file: string, html: string,
       throw error
     }
   }
-  const closure = await captureHtmlClosure({ html, portableData: true, readRelative,
+  // Keep linked scripts and styles from the selected page with its images.
+  // The closure includes only references used by the new manuscript.
+  const closure = await captureHtmlClosure({ html, portableData: true, readRelative, siblingFiles: original,
     readRelativeDirectory: async directory => {
       // A script can select a picture by name. Supply only the page's own
       // candidates, never every file in a same-named workspace directory.
@@ -93,7 +96,7 @@ export async function prepareHtmlDelivery(record: ExecutionRunRecord, inlinedHtm
   let inlined = false
   const inlineHtmlImages = inline && root && !unresolvedRefs?.length ? async (filename: string, html: string) => {
     const packed = await standaloneHtmlSource(root, filename, html,
-      await attachedPageImages(record.input, images?.materials, images?.original), images)
+      await attachedPageImages(record.input, images?.materials, images?.selectedPage ?? images?.original), images)
     inlined ||= packed !== html
     return packed
   } : undefined
