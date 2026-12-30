@@ -4587,7 +4587,7 @@ export class ExecutionEngine {
   private async authorProduction(active: ActiveRun, selection: ModelSelection, job: Production, steering: number) {
     const { record } = active
     const root = record.input.workspaceRoot!
-    const { messages, reader, versions, motion, version, images, selectedPage } = await productionInput(active, this.options.files!, job, active.tools, {
+    const { messages, reader, versions, motion, version, images, selectedPage, indexCompanion } = await productionInput(active, this.options.files!, job, active.tools, {
       last: active.lastSourceEdit, canSample: !!this.options.samplePageFrames,
       materials: this.options.materials, pageResources: active.copySource?.resources,
     })
@@ -4602,10 +4602,18 @@ export class ExecutionEngine {
       return !active.stopped && !active.controller.signal.aborted && userSteeringCount(record) === steering
     }
     let continuation: ReturnType<typeof continueManuscript>
+    const inputLimit = modelContextBudget(selection).inputTokens
+    let first = true
     while (await current()) {
       const node: AuthorTurn = { tools: continuation ? [] : tools }
-      const context = this.preparePayload(selection, messages, node.tools, { key: 'conversation:' + active.affinityConversationId + ':author' })
-      if (context.tokens > modelContextBudget(selection).inputTokens)
+      const prepare = () => this.preparePayload(selection, messages, node.tools, { key: 'conversation:' + active.affinityConversationId + ':author' })
+      let context = prepare()
+      if (first && indexCompanion && context.tokens > inputLimit) {
+        indexCompanion()
+        context = prepare()
+      }
+      first = false
+      if (context.tokens > inputLimit)
         throw new Error('原件超出作者输入范围，请缩小选材或定向读取后局改。')
       let response = await this.requestText(active, selection, context, 'file-author', node)
       if (!await current()) return

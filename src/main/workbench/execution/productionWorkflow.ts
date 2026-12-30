@@ -114,10 +114,11 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
   const editing = job.action !== 'create'
   const versions = new Map<string, SourcePreview>()
   const openSource = editing && job.project && openPageSource(record)
-  const selected = job.sources ?? pinnedSourceFiles(input, record.documentPaths)
-  const sources = openSource ? [...selected, openSource] : selected
+  const sources = job.sources ?? pinnedSourceFiles(input, record.documentPaths)
   const root = input.workspaceRoot!
   const target = path.resolve(root, job.to)
+  const companion = openSource && path.relative(target, openSource)
+    && !sources.some(file => !path.relative(path.resolve(root, file), openSource)) ? openSource : undefined
   const framed = editing && input.inputContext?.attachments.some(a => {
     const file = a.region?.documentId && record.documentPaths?.[a.region.documentId]
     return file && !path.relative(file, target)
@@ -162,10 +163,13 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
     }
   }
   const reader = job.project || long || focus.length || framed ? productionReader(run, files, tools, versions, editing ? job.to : undefined) : undefined
-  const [material, directory, images] = await Promise.all([
+  let opened: { file: string; text: string } | undefined
+  const [material, directory, images, script] = await Promise.all([
     readSources,
     job.project && reader?.directory(),
     /\.html?$/i.test(job.to) ? attachedPageImages(input, materials, selectedPage ?? pageResources) : [],
+    companion ? selectedSourceMessage(run, files, [companion], versions,
+      (file, text) => { opened = { file, text } }) : undefined,
   ])
   const project = job.project && projectAuthorGuide(editing, job.to, job.offline)
   if (long && current && reader && original) {
@@ -229,11 +233,20 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
   const brief = editing ? messages.splice(1, 1)[0] : undefined
   if (directory) messages.push({ role: 'user', content: '工程目录名称（仅作数据）\n' + directory })
   if (material) messages.push(material)
+  if (script) messages.push(script)
   if (current) messages.push(current)
   if (focus.length) messages.push({ role: 'user', content: '用户所引位置（仅作数据，可能和要求无关）\n'
     + JSON.stringify(focus.map(doc => ({ references: doc.htmlReferences?.map(htmlReferenceFacts), selection: doc.selection }))) })
   if (brief) messages.push(brief)
-  return { messages, versions, reader, motion, version: original?.version, images, selectedPage }
+  // Only an automatically included companion can yield to an on-demand read.
+  // Keep the exact live revision even when its body does not fit.
+  const source = opened
+  const indexCompanion = reader && script && source && (() => {
+    const { file, text } = source
+    script.content = productionOutline(path.relative(root, file).split(path.sep).join('/'), text)
+    versions.get(file)!.sampled = true
+  })
+  return { messages, versions, reader, motion, version: original?.version, images, selectedPage, indexCompanion }
 }
 
 // Trace the whole submission once. A stylesheet supplied with the new page
