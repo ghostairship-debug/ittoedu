@@ -3,7 +3,6 @@ import type { TransformOptions } from 'esbuild'
 import { parse } from 'acorn'
 import { decodeHTMLAttribute } from 'entities'
 import { browserCompatibilityTarget } from '../../shared/browser/browserCompatibility'
-import { fileResourceMime } from '../../shared/document/fileResourceMime'
 import { csvModule, loadRuntimeEsbuild, sourceLoader } from './esbuildRuntime'
 import type { WebModuleGraph } from '../../shared/html/modules/moduleGraph'
 import { portableModuleMap } from '../../shared/html/modules/portablePrograms'
@@ -25,6 +24,7 @@ import { htmlSourceLocation } from '../v2/htmlLocation'
 import { legacyConsumerId, legacyRuleScript } from '../../shared/html/v2/legacyReplay'
 import { publicReadings } from './workbook'
 import { fetchDataMime } from '../htmlImport/staticDataFetch'
+import { mediaTypeForPath } from '../htmlImport/resourceMedia'
 import { dynamicImageResolver } from '../htmlImport/extractHtmlResources'
 import { classicTableImports, glxImportMapBindings, glxScriptResources, glxSitePath, hasWorkbookSnapshot } from '../v2/glxSitePath'
 
@@ -116,7 +116,7 @@ export type ResolveMedia = (path: string) => { url: string; mime: string }
 export function inlineMedia(project: ProjectData, path: string) {
   const bytes = project.files[path]
   if (!(bytes instanceof Uint8Array) || project.manifest.media?.includes(path)) return
-  const mime = fileResourceMime(path)
+  const mime = mediaTypeForPath(path)
   if (/^(audio|video)\//.test(mime)) return { mime, url: 'data:' + mime + ';base64,' + Buffer.from(bytes).toString('base64') }
 }
 

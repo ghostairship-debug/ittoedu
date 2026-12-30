@@ -46,12 +46,12 @@ type ScriptAsset = { start: number; end: number } & (
 export function glxScriptResources(code: string, files: ProjectData['files'],
   context: { owner: string; workbookResponse: boolean; module: boolean }) {
   if (!code.includes('fetch') && !code.includes('Audio') &&
-    (!code.includes('src') || !(code.includes('Image') || code.includes('createElement')))) return
+    (!code.includes('src') || !/Image|createElement|getElementById|querySelector/.test(code))) return
   const root = parseSourceSyntax(code)
   if (!root) return
   const proof = analyzeJavaScriptClosure(root)
   const assets: ScriptAsset[] = []
-  for (const [{ start, end }, reference] of proof.mediaSources) {
+  for (const sources of [proof.mediaSources, proof.domSources]) for (const [{ start, end }, reference] of sources) {
     if (resolveResourcePath('', reference) && /^(audio|video)\//.test(mediaTypeForPath(reference)))
       assets.push({ start, end, reference })
   }

@@ -26,6 +26,8 @@ export interface JavaScriptClosureProof {
   localUrlPrefix(node: JsNode): string | undefined
   imageSources: Map<JsNode, { reference: string } | { directory: string }>
   mediaSources: Map<JsNode, string>
+  /** A document lookup proves a DOM receiver, but not its element type. */
+  domSources: Map<JsNode, string>
   auditedNode(node: JsNode): boolean
   styleReceiver(node: JsNode): boolean
   dataReceiver(node: JsNode): boolean
@@ -569,9 +571,10 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
   // prefix, filenames, similarly named records, or a user-defined Image.
   const imageSources: JavaScriptClosureProof['imageSources'] = new Map()
   const mediaSources: JavaScriptClosureProof['mediaSources'] = new Map()
-  const rememberMedia = (value?: JsNode) => {
+  const domSources: JavaScriptClosureProof['domSources'] = new Map()
+  const rememberSource = (sources: Map<JsNode, string>, value?: JsNode) => {
     const reference = value && staticKey(value)
-    if (value && reference) mediaSources.set(value, reference)
+    if (value && reference) sources.set(value, reference)
   }
   for (const write of writes) {
     if (write.type !== 'AssignmentExpression' || write.operator !== '=' || inLibrary(write)) continue
@@ -585,10 +588,12 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     if (!callee) continue
     const object = callee.object as JsNode | undefined
     const constructor = init.type === 'NewExpression' && callee.type === 'Identifier' && !bindingOf(callee) ? callee.name : undefined
-    const tag = init.type === 'CallExpression' && object?.type === 'Identifier' && object.name === 'document' && !bindingOf(object)
-      && memberName(callee) === 'createElement' ? (init.arguments as JsNode[])[0]?.value : undefined
+    const method = init.type === 'CallExpression' && object?.type === 'Identifier' && object.name === 'document' && !bindingOf(object)
+      ? memberName(callee) : undefined
+    const tag = method === 'createElement' ? (init.arguments as JsNode[])[0]?.value : undefined
     const value = write.right as JsNode
-    if (constructor === 'Audio' || tag === 'audio' || tag === 'video') rememberMedia(value)
+    if (constructor === 'Audio' || tag === 'audio' || tag === 'video') rememberSource(mediaSources, value)
+    if (method === 'getElementById' || method === 'querySelector') rememberSource(domSources, value)
     if (constructor !== 'Image' && tag !== 'img') continue
     const reference = staticKey(value)
     if (reference !== undefined) imageSources.set(value, { reference })
@@ -1037,7 +1042,7 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     }
     const name = node.type === 'MemberExpression' ? memberName(node) : node.type === 'Identifier' && !bindingOf(node) ? String(node.name) : undefined
     if (name === 'Audio' && node.type === 'Identifier' && parent.type === 'NewExpression' && parent.callee === node)
-      rememberMedia((parent.arguments as JsNode[])[0])
+      rememberSource(mediaSources, (parent.arguments as JsNode[])[0])
     if (node.type === 'MemberExpression' && node.computed && name === undefined
       && !dataReceiver(node.object as JsNode)
       && !scalarRead(node, parent)
@@ -1104,6 +1109,7 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     localUrlPrefix,
     imageSources,
     mediaSources,
+    domSources,
     auditedNode: node => !!audited && !frameworkError && inLibrary(node),
     internalSink(node) {
       if (!audited || frameworkError) return UNKNOWN_PROOF
