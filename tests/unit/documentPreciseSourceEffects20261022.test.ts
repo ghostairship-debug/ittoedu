@@ -44,7 +44,8 @@ it('retains distant accepted source ranges, group Undo/Redo and every receipt th
   let durable!: DurableDocumentState
   const persistence = { async append(state: DurableDocumentState) { durable = state }, async save(): Promise<never> { throw new Error('No file save in the source effect fixture') } }
   const driver = new TextDriver(), session = await DocumentSession.create({ documentId: 'source-ranges', epoch: 'live', saved: true,
-    binding: { kind: 'untitled', suggestedName: 'work.html' }, model: { kind: 'text', source: before, resources: { assets: {}, components: {} } } }, driver, persistence)
+    binding: { kind: 'untitled', suggestedName: 'work.html' }, model: { kind: 'text', source: before,
+      resources: { assets: { 'figure.png': Uint8Array.of(7, 8) }, components: {} } } }, driver, persistence)
   const first: SourceEdit[] = [{ from: 0, to: original.length, text: '\uFEFFnew-records🖋️e\u0301\r\n' },
     { from: before.length - 'old-consumer'.length, to: before.length, text: 'upgraded-consumer' }]
   const after = apply(before, first)
@@ -78,7 +79,21 @@ it('retains distant accepted source ranges, group Undo/Redo and every receipt th
   if (recovered.type !== 'checkpoint') throw new Error('Expected checkpoint')
   const cold = await DocumentSession.restore(recovered.value, 'cold', driver, persistence)
   expect(cold.read().revision).toBe(4)
-  expect(cold.committedChangesSince(0)).toHaveLength(4)
+  const changes = cold.committedChangesSince(0)
+  expect(changes).toHaveLength(4)
+  const change = changes[0]!
+  expect(change.sourceChange).toEqual({ kind: 'changed', before, after })
+  change.before!.resources.assets['figure.png']![0] = 99
+  change.after!.source = 'caller edit'
+  change.result.revision = 99
+  change.textChanges!.source[0]!.from = -1
+  if (change.sourceChange?.kind === 'changed') change.sourceChange.before = 'caller edit'
+  const fresh = cold.committedChangesSince(0)[0]!
+  expect(fresh.result.revision).toBe(1)
+  expect(fresh.textChanges!.source[0]!.from).toBe(first[1]!.from)
+  expect(fresh.before!.resources.assets['figure.png']![0]).toBe(7)
+  expect(fresh.after!.source).toBe(after)
+  expect(fresh.sourceChange).toEqual({ kind: 'changed', before, after })
   expect(cold.readRevision(1)?.model).toMatchObject({ kind: 'text', source: after })
   expect(cold.readRevision(2)?.model).toMatchObject({ kind: 'text', source: latest })
   const source = cold.read().model

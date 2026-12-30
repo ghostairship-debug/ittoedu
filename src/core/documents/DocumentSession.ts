@@ -592,7 +592,18 @@ export class DocumentSession {
       return [{ ...metadata, ...pair, sourceChange: materializedSource, result }]
     })
     if (next !== this.state.revision) throw new Error('原修改的历史已改变，请重新选择')
-    return structuredClone(changes)
+    // Keep immutable source strings out of the clone. Each edit also names
+    // them in sourceChange, so cloning the whole chain copies four full texts
+    // per keystroke. Clone mutable data together to retain shared resources.
+    const detached = structuredClone(changes.map(({ before, after, sourceChange: _source, ...receipt }) =>
+      ({ receipt, before: before?.resources, after: after?.resources })))
+    return changes.map(({ before, after, sourceChange }, index) => {
+      const data = detached[index]!
+      return { ...data.receipt,
+        ...(before && { before: { ...before, resources: data.before! } }),
+        ...(after && { after: { ...after, resources: data.after! } }),
+        sourceChange: sourceChange && { ...sourceChange } }
+    })
   }
 
   /** Rebuild source pairs only when a continuation needs them; receipts retain the exact small edits. */
