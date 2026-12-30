@@ -1,4 +1,4 @@
-import { tokenizer } from 'acorn'
+import { parse as parseScript, tokenizer } from 'acorn'
 import { parse, type DefaultTreeAdapterTypes } from 'parse5'
 import type { HtmlModuleDocument, ModuleCompilationInput, ModuleCompilationResult } from './contracts'
 import { childModuleDocumentPath } from './modulePath'
@@ -9,18 +9,36 @@ type Edit = { start: number; end: number; value: string }
 
 const quote = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
 
+const classicMarkers = ['data-cw-defer', 'data-cw-async', 'data-guoling-classic-source', 'data-guoling-classic-url']
+
+function classicScriptUrl(source: string, path: string) {
+  // Keep the executable data URL in the markup for reopening. Only this
+  // script element reports the original URL, even through a saved alias.
+  let first
+  try {
+    first = parseScript(source, { ecmaVersion: 'latest', allowHashBang: true }).body
+      .find(statement => statement.type !== 'ExpressionStatement' || statement.directive === undefined)
+  } catch { return source } // Leave syntax supported only by the delivery compiler intact.
+  if (!first) return source
+  const url = JSON.stringify(new URL(path, 'https://guoling.local/').href)
+  // Insert after directives without wrapping top-level declarations.
+  const restore = `this.Object.defineProperty(this.document.currentScript,"src",{configurable:true,get(){return ${url}},set(value){delete this.src;this.src=value}});\n`
+  return source.slice(0, first.start) + restore + source.slice(first.start)
+}
+
 /** Import keeps some external scripts inline. Restore the same classic
  * script and parser timing for both Blob playback and editable files. */
 export function capturedClassicScript(attrs: Record<string, string>, body: string) {
-  if (!['data-cw-defer', 'data-cw-async', 'data-guoling-classic-source'].some(key => Object.hasOwn(attrs, key))) return
+  if (!classicMarkers.some(key => Object.hasOwn(attrs, key))) return
   const type = (attrs.type ?? (attrs.language ? `text/${attrs.language}` : 'text/javascript')).trim().toLowerCase()
   if (type && !/^(?:(?:application|text)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/.test(type)) return
   const source: string = Object.hasOwn(attrs, 'data-guoling-classic-source') ? JSON.parse(attrs['data-guoling-classic-source']) : body
-  const retained = Object.entries(attrs).filter(([name]) => !['src', 'data-cw-defer', 'data-cw-async', 'data-guoling-classic-source'].includes(name))
+  const retained = Object.entries(attrs).filter(([name]) => name !== 'src' && !classicMarkers.includes(name))
     .map(([name, value]) => ` ${name}="${quote(value)}"`).join('')
   const defer = Object.hasOwn(attrs, 'data-cw-defer') && !Object.hasOwn(attrs, 'defer') ? ' defer' : ''
   const async = Object.hasOwn(attrs, 'data-cw-async') && !Object.hasOwn(attrs, 'async') ? ' async' : ''
-  return { source, opening: `<script${retained}${defer}${async} src="` }
+  const path = attrs['data-guoling-classic-url']
+  return { source: path ? classicScriptUrl(source, path) : source, opening: `<script${retained}${defer}${async} src="` }
 }
 
 function apply(source: string, edits: Edit[]) {
@@ -80,7 +98,7 @@ export async function portablePrograms(html: string, modules: Record<string, str
   compile: CompileWebProgram, unavailable: (reason: string) => Error = reason => new Error(reason),
   minifyClassic?: (code: string) => Promise<string>, moduleOverrides?: HtmlModuleDocument['moduleOverrides'],
   classicImports?: Record<string, Record<string, string>>) {
-  if (!modules && !/data-cw-(?:defer|async)|data-guoling-classic-source/i.test(html)) return html
+  if (!modules && !/data-cw-(?:defer|async)|data-guoling-classic-(?:source|url)/i.test(html)) return html
   let graph: WebModuleGraph | undefined
   const prepared = modules && webModuleCompilationInput({ html, modules, moduleOverrides }, classicImports)
   if (modules) {

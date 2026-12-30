@@ -10,6 +10,7 @@ import { csvModule, loadRuntimeEsbuild, sourceLoader } from '../../../core/deliv
 
 type AstNode = { type: string; start: number; end: number; [name: string]: unknown }
 const pathname = (value: string) => value.split(/[?#]/, 1)[0]!
+const isImportMeta = (node: AstNode) => node.type === 'MetaProperty' && (node.meta as AstNode).name === 'import'
 const resolveModuleReference = createWebModuleResolver({ URL, decodeURI })
 
 /** Transpile supplied local HTML modules without bundling or running them. Native ESM owns evaluation. */
@@ -98,8 +99,12 @@ export async function compileHtmlModules(input: ModuleCompilationInput): Promise
       const moduleUrls = new Set<string>()
       const tree = parse(code, { ecmaVersion: 'latest', sourceType: 'module' }) as unknown as AstNode
       const identifiers = new Set<string>()
-      let mutable = false
+      let mutable = false, sharedMeta = false
       const inspect = (node: AstNode): void => {
+        // A direct .url read can stay a literal. A destructuring pattern or
+        // alias observes the same metadata object as all other reads.
+        if (isMetaUrl(node)) return
+        sharedMeta ||= isImportMeta(node)
         if (node.type === 'Identifier') identifiers.add(node.name as string)
         mutable ||= changesMetaUrl(node)
         for (const child of Object.values(node)) {
@@ -111,6 +116,7 @@ export async function compileHtmlModules(input: ModuleCompilationInput): Promise
       let index = 0
       while (identifiers.has(`__guoling_meta_url_cell${index}`) || identifiers.has(`__guoling_meta_url_get${index}`)) index++
       const cell = `__guoling_meta_url_cell${index}`, getter = `__guoling_meta_url_get${index}`
+      const originalUrl = JSON.stringify(new URL(name, 'https://guoling.local/').href)
       const visitMetadata = (node: AstNode): void => {
         // The local JSON loader emits ESM. Drop its JSON-only request before
         // computing import offsets, leaving external and missing modules alone.
@@ -131,8 +137,12 @@ export async function compileHtmlModules(input: ModuleCompilationInput): Promise
           }
           if (!reference) diagnostics.push({ stage: 'compile', severity: 'warning', file: name, message: '动态模块相对 URL 保留源基址；其运行时目标无法静态投影，原源码已保留' })
         }
-        if (isMetaUrl(node)) metadata.push({ start: node.start, end: node.end,
-          value: mutable ? `${getter}().url` : JSON.stringify(new URL(name, 'https://guoling.local/').href) })
+        if (isMetaUrl(node)) {
+          metadata.push({ start: node.start, end: node.end,
+            value: mutable || sharedMeta ? `${getter}().url` : originalUrl })
+          return
+        }
+        if (isImportMeta(node)) metadata.push({ start: node.start, end: node.end, value: `(${getter}())` })
         for (const child of Object.values(node)) {
           if (Array.isArray(child)) child.forEach(value => { if (value && typeof value === 'object' && 'type' in value) visitMetadata(value as AstNode) })
           else if (child && typeof child === 'object' && 'type' in child) visitMetadata(child as AstNode)
@@ -142,9 +152,13 @@ export async function compileHtmlModules(input: ModuleCompilationInput): Promise
       for (const span of metadata.sort((a, b) => b.start - a.start || b.end - a.end)) code = code.slice(0, span.start) + span.value + code.slice(span.end)
       // ESM cycles can call a hoisted export before this module evaluates. The
       // var has no initializer, so it neither adds TDZ nor resets an early write.
-      if (mutable) {
+      if (mutable || sharedMeta) {
         const insertion = (tree.body as AstNode[])[0]!.start
-        const declarations = `var ${cell};function ${getter}(){return ${cell} ||= {__proto__:null,url:${JSON.stringify(new URL(name, 'https://guoling.local/').href)}}}\n`
+        // Preserve host-provided members and writes through an alias.
+        const initialize = sharedMeta
+          ? `if(!${cell}){${cell}=import.meta;${cell}.url=${originalUrl}}return ${cell}`
+          : `return ${cell} ||= {__proto__:null,url:${originalUrl}}`
+        const declarations = `var ${cell};function ${getter}(){${initialize}}\n`
         code = code.slice(0, insertion) + declarations + code.slice(insertion)
       }
       const imports: CompiledJavaScriptModule['imports'] = []

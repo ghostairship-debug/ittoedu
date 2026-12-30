@@ -27,7 +27,7 @@ function buttons(html: string) {
       const name = moduleImportReferences(button.getAttribute('onclick')!)[0]!.reference!
       const url = imports.get(name)!
       expect(url).toMatch(/^data:text\/javascript/)
-      return { name, url, html: button.outerHTML }
+      return { name, url, html: button.outerHTML, imports }
     })
   } finally { window.close() }
 }
@@ -39,6 +39,37 @@ it('preserves query and fragment identities when two buttons use aliases of one 
   const html = await reader(source, { 'lesson.js': 'const u=new URL(import.meta.url); export const label=u.searchParams.get("class")+u.hash' })
   const labels = await Promise.all(buttons(html).map(async ({ url }) => (await import(/* @vite-ignore */ url)).label))
   expect(labels).toEqual(['1#a', '2#b'])
+})
+
+it('keeps destructured and aliased metadata on the selected lesson after reopening', async () => {
+  const source = '<button onclick="import(\'./lesson.js?class=2#b\')">二班</button>'
+  const first = await reader(source, {
+    'lesson.js': `const { url } = import.meta, meta = import.meta
+      export const original = [url, meta.url, import.meta.url]
+      meta.url = 'https://example.test/next'
+      export const after = import.meta.url`,
+  })
+  const reopened = await reader(first, {})
+  const { url } = buttons(reopened)[0]!
+  const lesson = await import(/* @vite-ignore */ url)
+  expect(lesson.original).toEqual(Array(3).fill('https://guoling.local/lesson.js?class=2#b'))
+  expect(lesson.after).toBe('https://example.test/next')
+})
+
+it.each([false, true])('resolves a button module’s imports at the child page base (same name in parent: %s)', async sameName => {
+  const root = sameName ? '<script type="module">import "./facts.js"</script>' : ''
+  const html = await reader(root + '<iframe src="parts/chapter.html"></iframe>', {
+    ...(sameName && { 'facts.js': 'export const mark = "一班"' }),
+    'parts/chapter.html': '<script type="importmap">{"imports":{"lesson":"./lesson.js","facts":"./facts.js"}}</script>'
+      + '<button onclick="import(\'lesson\').then(m=>document.title=m.mark)">查看二班</button>',
+    'parts/lesson.js': 'export { mark } from "facts"',
+    'parts/facts.js': 'export const mark = "二班"',
+  })
+  const frame = JSDOM.fragment(html).querySelector('iframe')!.getAttribute('srcdoc')!
+  const { url, imports } = buttons(frame)[0]!
+  const lesson = decodeURIComponent(url.slice(url.indexOf(',') + 1).split('#')[0]!)
+  const facts = moduleImportReferences(lesson)[0]!.reference!
+  expect((await import(/* @vite-ignore */ imports.get(facts)!)).mark).toBe('二班')
 })
 
 it('reopens a copied button before its map and shares one JSON module across equivalent URL spellings', async () => {

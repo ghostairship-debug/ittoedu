@@ -1603,7 +1603,7 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
         // have unresolved dependencies at this earlier script position.
         sink.moduleAliases.set(alias, typeof target === 'object' ? { embedded: target.embedded } : target)
       }
-      if (javascriptKind(attributeBy(tag.attrs, 'type')?.rawValue ?? null) === 'module' && baseDir) {
+      if (baseDir && (importMaps.has(tagStart) || javascriptKind(attributeBy(tag.attrs, 'type')?.rawValue ?? null) === 'module')) {
         const existing = attributeBy(tag.attrs, MODULE_BASE_ATTRIBUTE)
         if (existing) { existing.value = baseDir; existing.changed = true }
         else tag.attrs.push({ name: MODULE_BASE_ATTRIBUTE, rawName: MODULE_BASE_ATTRIBUTE, hasValue: true, quote: '"', rawValue: '', value: baseDir, changed: true, drop: false })
@@ -1626,6 +1626,10 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
           const preparedSource = scriptKind === 'other'
             ? source
             : rewriteJavaScript(source, scriptKind === 'module' ? 'module' : 'script', base, sink, siblings, `第 ${scriptNumber} 个 <script>（${key}）`)
+          if (scriptKind === 'script' && preparedSource.includes('currentScript')) tag.attrs.push({
+            name: 'data-guoling-classic-url', rawName: 'data-guoling-classic-url', hasValue: true, quote: '"', rawValue: '',
+            value: localModulePath(decoded, baseDir ? baseDir + '/__document.html' : '', true) ?? decoded, changed: true, drop: false,
+          })
           body = neutralizeScriptClose(preparedSource)
           if (scriptKind === 'script' && /<\/script/i.test(preparedSource)) {
             tag.attrs.push({ name: 'data-guoling-classic-source', rawName: 'data-guoling-classic-source', hasValue: true, quote: '"', rawValue: '', value: JSON.stringify(preparedSource), changed: true, drop: false }); body = ''

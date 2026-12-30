@@ -509,12 +509,14 @@ export function webModuleCompilationInput(data: HtmlModuleDocument, classicImpor
       const index = scriptIndex++
       const entryKey = documentPath ? `${documentPath}:${index}` : String(index)
       const type = node.attrs.find(item => item.name === 'type')?.value.trim().toLowerCase()
-      if (type === 'module') {
-        keys.push(entryKey)
+      if (type === 'module' || type === 'importmap') {
         const base = node.attrs.find(item => item.name === 'data-guoling-module-base')?.value ?? documentBase
         const importer = base ? `${base}/__document.html` : ''
-        // When a page becomes srcdoc, its module tags retain the document directory shared by its import maps.
+        // A frame can load its entire graph from a button, with no module tag.
+        // The map retains the document base even after conversion to srcdoc.
         mapImporter ||= importer
+        if (type === 'importmap') return
+        keys.push(entryKey)
         const src = node.attrs.find(item => item.name === 'src')?.value
         if (src !== undefined) {
           const path = localModulePath(src, importer, true)
