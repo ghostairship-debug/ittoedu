@@ -33,7 +33,12 @@ export interface AttachmentActions {
   canAdd: boolean
   canReference: boolean
 }
-type ComposerJob = IntakeJob & { retrying?: boolean; pasteIssueId?: symbol; draft?: { onReady(name: string): void; resolve(): void; reject(reason: unknown): void } }
+type ComposerJob = IntakeJob & {
+  retrying?: boolean
+  pasteIssueId?: symbol
+  batch?: { index: number; completed: Map<string, number> }
+  draft?: { onReady(name: string): void; resolve(): void; reject(reason: unknown): void }
+}
 const references = (snapshot: AttachmentSnapshot): InputAttachmentReference[] => snapshot.representations.map(representation => {
   // A picked UTF-8 file already is the user's material. Leave delivery
   // implicit until the host knows the model window. A linked page remains
@@ -189,7 +194,7 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     return () => { active = false }
   }, [api, ids, snapshotReads])
   const apply = (next: InputAttachmentReference[]) => { const previous = current.current; current.current = next; change.current(next, previous) }
-  const append = (snapshot: AttachmentSnapshot, { region, retrying }: ComposerJob) => {
+  const append = (snapshot: AttachmentSnapshot, { region, retrying, batch }: ComposerJob) => {
     // The user may have picked the repaired file again before retrying its earlier failure.
     if (retrying && snapshot.source.kind === 'file' && snapshot.source.pathHint && current.current.some(ref => {
       const existing = snapshots[ref.attachmentId]
@@ -197,7 +202,13 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
         && existing.digest === snapshot.digest
     })) return
     setSnapshots(previous => ({ ...previous, [snapshot.id]: snapshot }))
-    apply([...current.current, ...references(snapshot).map(ref => region ? { ...ref, region } : ref)])
+    const additions = references(snapshot).map(ref => region ? { ...ref, region } : ref)
+    // Later files may already be visible. Insert before the first such file
+    // still in this draft, without waiting for the slowest read.
+    const at = batch ? current.current.findIndex(ref => (batch.completed.get(ref.attachmentId) ?? -1) > batch.index) : -1
+    batch?.completed.set(snapshot.id, batch.index)
+    apply(at < 0 ? [...current.current, ...additions]
+      : [...current.current.slice(0, at), ...additions, ...current.current.slice(at)])
   }
   // A drop or paste is already committed by the user. Its file grants can arrive
   // independently, without ending another operation's extraction or busy state.
@@ -269,6 +280,10 @@ export function AttachmentComposer({ api = window.desktopAPI?.attachments, value
     if (disabled || !api || !live.current) {
       for (const job of newJobs) job.draft?.reject(new Error('当前无法添加附件，请重新选择。'))
       return
+    }
+    if (newJobs.length > 1) {
+      const completed = new Map<string, number>()
+      newJobs.forEach((job, index) => { job.batch = { index, completed } })
     }
     updateJobs(jobs => [...jobs, ...newJobs])
     pump()

@@ -4,20 +4,20 @@ export function applyDocumentAcceptedChange(model: DocumentModel, change: Docume
   if (change.kind === 'replace') return direction === 'forward' ? change.after : change.before
   const resources = direction === 'forward' ? change.afterResources : change.beforeResources
   if (!isSourceDocumentModel(model) || model.kind !== change.documentKind) throw new Error('已接受源文变化与文档类型不一致')
-  let source = model.source
-  let offset = 0
-  const located = change.edits.map(edit => {
+  // Accepted ranges are ordered in the original source. Read each gap once.
+  // On undo, the input is the revised text, shifted by all preceding changes.
+  let source = '', cursor = 0, offset = 0
+  for (const edit of change.edits) {
     const at = edit.from + offset
-    offset += edit.text.length - edit.removed.length
-    return { ...edit, at }
-  })
-  const edits = direction === 'forward' ? located : located.reverse()
-  for (const edit of edits) {
     const removed = direction === 'forward' ? edit.removed : edit.text
     const text = direction === 'forward' ? edit.text : edit.removed
-    if (!Number.isSafeInteger(edit.from) || edit.from < 0 || source.slice(edit.at, edit.at + removed.length) !== removed) throw new Error('已接受源文变化无法还原当前版本')
-    source = source.slice(0, edit.at) + text + source.slice(edit.at + removed.length)
+    if (!Number.isSafeInteger(at) || at < cursor || at > model.source.length || model.source.slice(at, at + removed.length) !== removed)
+      throw new Error('已接受源文变化无法还原当前版本')
+    source += model.source.slice(cursor, at) + text
+    cursor = at + removed.length
+    if (direction === 'inverse') offset += edit.text.length - edit.removed.length
   }
+  source += model.source.slice(cursor)
   return { kind: model.kind, source, resources }
 }
 

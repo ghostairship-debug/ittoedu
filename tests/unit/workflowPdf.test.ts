@@ -1,7 +1,9 @@
 // @vitest-environment node
+import path from 'node:path'
 import { expect, it } from 'vitest'
-import { decodePDFRawStream, degrees, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRawStream, StandardFonts } from 'pdf-lib'
+import { decodePDFRawStream, degrees, PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRawStream, StandardFonts } from 'pdf-lib'
 import { prepareWorkflowPdf } from '../../src/main/workbench/mediaFiles/workflowPdf'
+import { editPdfFile } from '../../src/main/workbench/mediaFiles/pdfFileEditing'
 import { renderProofImages } from '../../src/main/workbench/office/officeProofImages'
 
 async function registration() {
@@ -46,6 +48,67 @@ it('orders original pages by one-based source references and preserves searchabl
   expect(index.schema).toContain('第2页 Packing')
   await expect(job.create('{}')).rejects.toThrow('主稿或选页')
   await expect(job.create(JSON.stringify({ append: [[input.name, 3]] }))).rejects.toThrow('超出')
+})
+
+it('adds a highlight to just one page of a template with shared empty annotation lists', async () => {
+  const guide = await PDFDocument.create()
+  const list = guide.context.register(guide.context.obj([]))
+  for (const page of [guide.addPage(), guide.addPage()]) page.node.set(PDFName.Annots, list)
+  const result = await editPdfFile(await guide.save(), [{
+    type: 'pdf.highlight', page: 1, rectangle: { x: 0.1, y: 0.2, width: 0.6, height: 0.1 }, color: '#ffff00',
+  }])
+  const reopened = await PDFDocument.load(result.bytes)
+  expect(reopened.getPages().map(page => page.node.Annots()?.size())).toEqual([0, 1])
+})
+
+it('keeps appendix bounds and live page links when the form has inherited crop and rotation', async () => {
+  const form = await registration()
+  const parent = form.catalog.Pages()
+  parent.set(PDFName.of('CropBox'), form.context.obj([10, 20, 290, 300]))
+  parent.set(PDFName.of('Rotate'), form.context.obj(90))
+  const guide = await PDFDocument.create()
+  const contents = guide.addPage([450, 350]), target = guide.addPage([350, 540])
+  // Optimized PDF templates can share an indirect contents array.
+  const streams = guide.context.register(guide.context.obj([]))
+  for (const p of [contents, target]) p.node.set(PDFName.Contents, streams)
+  contents.node.addAnnot(guide.context.register(guide.context.obj({
+    Type: 'Annot', Subtype: 'Link', Rect: [10, 15, 100, 30], P: contents.ref, Dest: [target.ref, 'Fit'],
+  })))
+  const job = await prepareWorkflowPdf([
+    { name: 'form.pdf', bytes: await form.save() },
+    { name: 'guide.pdf', bytes: await guide.save() },
+  ], { indexPages: false })
+  const result = await job.create(JSON.stringify({ base: 'form.pdf', fill: { customer: 'Mira' },
+    append: [['guide.pdf', 2], ['guide.pdf', 1], ['guide.pdf', 2]], footer: { from: 3, text: 'Guide {n}' } }))
+  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const task = getDocument({ data: Uint8Array.from(result),
+    standardFontDataUrl: path.dirname(require.resolve('pdfjs-dist/package.json')) + '/standard_fonts/' })
+  try {
+    const pdf = await task.promise
+    const page = await pdf.getPage(4)
+    expect(page.view).toEqual([0, 0, 450, 350])
+    expect(page.rotate).toBe(0)
+    const [link] = await page.getAnnotations()
+    expect(await pdf.getPageIndex(link.dest[0])).toBe(2)
+    const labels = async (n: number) => (await (await pdf.getPage(n)).getTextContent()).items
+      .map(item => 'str' in item ? item.str : '').join('')
+    expect(await labels(3)).toBe('Guide 1')
+    expect(await labels(4)).toBe('Guide 2')
+    expect(await labels(5)).toBe('Guide 3')
+  } finally { await task.destroy() }
+  const reopened = await PDFDocument.load(result)
+  expect(reopened.getForm().getTextField('customer').getText()).toBe('Mira')
+  const index = reopened.getPage(3)
+  expect(index.node.Annots()!.lookup(0, PDFDict).get(PDFName.of('P'))).toEqual(index.ref)
+
+  const repeated = await job.create(JSON.stringify({ append: [['guide.pdf', 1], ['guide.pdf', 1], ['guide.pdf', 2]] }))
+  const pages = (await PDFDocument.load(repeated)).getPages()
+  expect(pages[0].ref).not.toEqual(pages[1].ref)
+  for (const page of pages.slice(0, 2)) {
+    const link = page.node.Annots()!.lookup(0, PDFDict)
+    expect(link.get(PDFName.of('P'))).toEqual(page.ref)
+    expect(link.lookup(PDFName.of('Dest'), PDFArray).get(0)).toEqual(pages[2].ref)
+  }
 })
 
 it('reopens the filled form with the new printed value, unmodified reference and correct checkbox appearance', async () => {

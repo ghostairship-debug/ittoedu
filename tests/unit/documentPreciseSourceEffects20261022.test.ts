@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { DocumentSession } from '../../src/core/documents/DocumentSession'
 import { TextDriver } from '../../src/core/drivers/TextDriver'
-import { createDocumentAcceptedChange } from '../../src/core/documents/documentStateEffects'
+import { applyDocumentAcceptedChange, createDocumentAcceptedChange } from '../../src/core/documents/documentStateEffects'
 import { DocumentJournalCodec, DocumentJournalDecoder } from '../../src/main/workbench/documentJournalCodec'
 import { sourceEditsFromChanges, type SourceEdit, type SourceRangeChange } from '../../src/shared/document/sourceMerge'
 import type { DurableDocumentState } from '../../src/shared/workbench/document'
@@ -24,6 +24,19 @@ it('keeps the normal lossless replacement when range facts omit another actual s
   const effect = createDocumentAcceptedChange({ kind: 'text', source: 'abc', resources }, { kind: 'text', source: 'aXY', resources }, undefined,
     [{ from: 1, to: 2, inserted: 1 }])
   expect(effect).toMatchObject({ kind: 'source', edits: [{ from: 1, removed: 'bc', text: 'XY' }] })
+})
+
+it('applies and undoes mixed adjacent edits in the original coordinate space', () => {
+  const resources = { assets: {}, components: {} }
+  const before = { kind: 'text' as const, source: 'A📖BC尾', resources }
+  const after = { ...before, source: '引言BC!终' }
+  const effect = createDocumentAcceptedChange(before, after, [
+    { from: 0, to: 1, text: '' }, { from: 1, to: 3, text: '引言' },
+    { from: 5, to: 5, text: '!' }, { from: 5, to: 6, text: '终' },
+  ])
+  expect(applyDocumentAcceptedChange(before, effect, 'forward')).toEqual(after)
+  expect(applyDocumentAcceptedChange(after, effect, 'inverse')).toEqual(before)
+  expect(() => applyDocumentAcceptedChange({ ...after, source: '引言BC?终' }, effect, 'inverse')).toThrow('无法还原当前版本')
 })
 
 it('retains distant accepted source ranges, group Undo/Redo and every receipt through a cold checkpoint', async () => {

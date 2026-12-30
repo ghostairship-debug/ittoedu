@@ -55,29 +55,25 @@ function extract(source: ProjectData, request: GlxTransferRequest, remap?: Map<s
 /** Cross-project reuse and editable ZIPs share the same source dependency graph. */
 export function originalDependencies(draft: ProjectData, roots: Set<string>, includeBooks = true) {
   const { bindings } = draft
-  const files = deliveryFiles(draft, roots)
-  const books = new Set<string>()
+  const selected = deliveryFiles(draft, roots)
+  // Inspect the full chain even for a detached copy. The transfer dialog
+  // needs to offer the source Word document and its workbook before consent.
+  const files = new Set(selected)
   for (const file of files) {
-    for (const { from, to } of bindings.links) {
-      if (to.path !== file) continue
-      if (/\.xlsx$/i.test(from.path)) books.add(from.path)
-      if (includeBooks) files.add(from.path)
-    }
+    for (const { from, to } of bindings.links) if (to.path === file) files.add(from.path)
   }
   const html = [...files].filter(f => /\.html?$/i.test(f))
   for (const view of [...bindings.publicCells ?? [], ...bindings.trials ?? []]) {
     if (!html.some(f => !view.pages || view.pages.includes(f))) continue
-    if (!('frozen' in view && view.frozen)) {
-      books.add(view.path)
-      if (includeBooks) files.add(view.path)
-    }
+    if (!('frozen' in view && view.frozen)) files.add(view.path)
   }
-  return { files, books, html }
+  const linked = [...files].filter(path => !selected.has(path))
+  return { files: includeBooks ? files : selected, linked, html }
 }
 
 export function transferSummary(source: ProjectData, request: GlxTransferRequest) {
-  const { draft, issues, files, books } = extract(source, request)
-  return { files: [...files], books: [...books], blockIds: draft.canvas.blocks.map(b => b.id), routes: issues }
+  const { draft, issues, files, linked } = extract(source, request)
+  return { files: [...files], linked, blockIds: draft.canvas.blocks.map(b => b.id), routes: issues }
 }
 
 // Re-project only the selected originals, including their adapted exits.

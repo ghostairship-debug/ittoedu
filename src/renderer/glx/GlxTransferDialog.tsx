@@ -159,9 +159,7 @@ function Transfer({ project, snapshot, source, initial, pageId, point, stateId, 
   const preview = useMemo(() => {
     if (!request.pages?.length && !request.source.blockIds.length) return
     try {
-      const plain = transferSummary(source, { ...request, includeBooks: false })
-      const books = plain.books.filter(path => !plain.files.includes(path))
-      return { summary: request.includeBooks ? transferSummary(source, request) : plain, books }
+      return { summary: transferSummary(source, request) }
     }
     catch (e) { return { error: explain(e) } }
   }, [source, request])
@@ -260,10 +258,11 @@ function Transfer({ project, snapshot, source, initial, pageId, point, stateId, 
             <button type="button" aria-label={'移除 ' + name(id)} onClick={() => change([id], false)}><X size={14}/></button>
           </li>)}</ol> : <p>{blocks.filter(b => visible.includes(b.id)).map(nameOf).join('、')}</p>}
           {!!additional.length && <p>同时带入锚框或拖入目标　{blocks.filter(b => additional.includes(b.id)).map(nameOf).join('、')}</p>}
-          {!!preview?.books?.length && <label className="glx-transfer-books">
+          {!!summary.linked.length && <label className="glx-transfer-books">
             <input type="checkbox" checked={withBooks} onChange={e => include(e.target.checked)}/>
-            <span>带上关联工作簿<small>{preview.books.join('、')}</small>
-              <small>{withBooks ? '副本中的读数关联到新表。' : '不带表时，公开读数保留当前值。'}</small></span>
+            <span>{summary.linked.every(path => /\.xlsx$/i.test(path)) ? '带上关联工作簿' : '带上关联原件'}
+              <small>{summary.linked.join('、')}</small>
+              <small>{withBooks ? '复制完整文件，在副本内继续联动。' : '不带来源文件时，保留当前值。'}</small></span>
           </label>}
           {!!targets.size && <strong>范围外的跳转 · {targets.size}</strong>}
           {[...targets].map(([id, labels]) => <label key={id} className="glx-transfer-redirect">

@@ -12,6 +12,7 @@ import { createGlxProjectSession } from '../../../src/main/workbench/glx/GlxV2Pr
 import type { GlxExternalCommand } from '../../../src/shared/workbench/glxExternal'
 import { transferGlx } from '../../../src/main/workbench/glx/GlxTransfer'
 import { desktopGlxMedia } from '../../../src/main/workbench/media/GlxMediaRangeProtocol'
+import { applyOfficeContent, inspectOfficeContent } from '../../../src/main/workbench/office/OfficeContentService'
 import { closeTestDocuments } from '../../helpers/closeTestDocuments'
 import { glxOfficeSession, projectModel, roster, workbook } from '../../helpers/glxOfficeSession'
 
@@ -128,6 +129,33 @@ it('lets a copied HTML reading follow only the copied workbook while a value-onl
   }
   expect(values).toEqual(['42', '73'])
 }, 20000)
+
+it('copies an unplaced Word and its workbook only on request and keeps the imported slide linked', async () => {
+  const word = await applyOfficeContent(undefined, { operation: 'create', format: 'docx', blocks: [{ type: 'paragraph', text: '待定人' }] })
+  const slide = await applyOfficeContent(undefined, { operation: 'create', format: 'pptx', slides: [{ title: '待填' }] })
+  const source = await glxOfficeSession({ '原件.xlsx': await roster(), '通知.docx': word.bytes, '投影.pptx': slide.bytes })
+  const count = await source.bind('通知.docx', '待定', { path: '原件.xlsx', sheet: '原表', cell: 'B2', mode: 'live' })
+  await source.bind('投影.pptx', '待填', { kind: 'docx', path: '通知.docx', target: { kind: 'field', id: count.id }, mode: 'live' })
+  const current = source.snapshot()
+  current.canvas.blocks.push(block('slide', '投影.pptx', 10))
+  await source.session.commit(current, source.session.revision)
+  const destination = await glxOfficeSession({ 'index.html': '<p>目标</p>' })
+  const copy = (includeBooks: boolean) => transferGlx(source.owner, destination.owner, scope(destination), {
+    source: { ...scope(source), pageId: 'start', blockIds: ['slide'] }, pageId: 'start', includeBooks,
+  })
+  await copy(false)
+  expect(Object.keys(destination.snapshot().files).filter(path => /\.(xlsx|docx)$/.test(path))).toEqual([])
+  await copy(true)
+  await closeTestDocuments(source.host)
+  const book = Object.keys(destination.snapshot().files).find(path => path.endsWith('原件.xlsx'))!
+  await destination.edit(book, [{ sheet: '原表', cell: 'B2', value: 73 }])
+  const saved = await destination.save()
+  expect(saved.canvas.blocks.map(({ path }) => {
+    const deck = inspectOfficeContent(saved.files[path] as Uint8Array, 'pptx')
+    if (deck.format !== 'pptx') throw new Error('需要 PPT 视图')
+    return deck.slides[0].shapes.find(shape => shape.text)?.text
+  })).toEqual(['42人', '73人'])
+}, 30000)
 
 it('reviews a copied original on request, preserving local edits and adapting new relative dependencies', async () => {
   const h = await glxOfficeSession({ 'index.html': '<p>目标</p>' })

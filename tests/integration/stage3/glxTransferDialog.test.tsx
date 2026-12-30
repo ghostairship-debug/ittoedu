@@ -10,7 +10,7 @@ import type { DocumentSnapshot } from '../../../src/shared/workbench/document'
 
 afterEach(cleanup)
 
-function setup(cut = false) {
+function setup(cut = false, configure?: (source: ProjectData) => void) {
   const pages = ['开场', '推导', '结论'].map((title, i) => ({
     id: 's' + i, title, path: i + '.html', width: 640, height: 360,
   }))
@@ -37,6 +37,7 @@ function setup(cut = false) {
     deck: { pages: target, toc: buildToc(target) }, canvas: { blocks: [], cameras: [], states: [] },
     bindings: { links: [] }, files: { '0.html': '<p>目标页</p>' },
   }
+  configure?.(source)
   const model = projectDataToGlxModel(source, { kind: 'text', source: '',
     resources: { glx: { media: {} }, assets: {}, components: {} } })
   const snapshot: DocumentSnapshot = {
@@ -52,6 +53,27 @@ function setup(cut = false) {
   const user = userEvent.setup()
   return { user, onApply, onClose, source, project }
 }
+
+it('单独取用 PPT 也能看到间接引用的工作簿和 Word，勾选后一起带入', async () => {
+  const { user, onApply } = setup(false, source => {
+    source.canvas.blocks.push({ ...source.canvas.blocks[0], id: 'show', name: '投影', groupId: undefined, path: 'show.pptx' })
+    source.files['show.pptx'] = new Uint8Array([1])
+    source.files['report.docx'] = new Uint8Array([2])
+    source.bindings.links.push(
+      { id: 'count', from: { path: 'book.xlsx', sheet: '进度', field: 'B2' }, to: { path: 'report.docx', field: 'count' } },
+      { id: 'report', from: { path: 'report.docx', field: 'count', wordTarget: { kind: 'field', id: 'count' } },
+        to: { path: 'show.pptx', field: 'onScreen' } },
+    )
+  })
+  await user.click(await screen.findByRole('checkbox', { name: /投影/ }))
+  const include = screen.getByRole('checkbox', { name: /带上关联原件/ })
+  expect(include).not.toBeChecked()
+  expect(include).toHaveAccessibleName(/report\.docx.*book\.xlsx/)
+  await user.click(include)
+  expect(screen.getByText(/附带文件与来源中的使用处/)).toHaveTextContent('3')
+  await user.click(screen.getByRole('button', { name: '放入对象副本' }))
+  expect(onApply.mock.calls[0][0]).toMatchObject({ includeBooks: true, source: { blockIds: ['show'] } })
+})
 
 it('选组合展示拖入落点、文件使用处和带表选择，明确替换工程外去向后才能带入', async () => {
   const { user, onApply, source, project } = setup()

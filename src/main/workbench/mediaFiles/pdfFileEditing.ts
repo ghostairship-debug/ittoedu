@@ -13,8 +13,8 @@ export function visiblePdfBox(page: PDFPage): { x: number; y: number; width: num
     ? { x: left, y: bottom, width: right - left, height: top - bottom }
     : media
 }
-export function movePdfPageInPlace(document: PDFDocument, from: number, to: number, page: PDFPage = document.getPage(from)): void {
-  if (from === to) return
+export function preservePdfPageAttributes(page: PDFPage): void {
+  const document = page.doc
   // Materialize effective page-tree attributes (including default rotation 0
   // and MediaBox fallback for CropBox) before reparenting so moving into a
   // different /Pages node never changes rotation, crop, or inherited resources.
@@ -34,8 +34,21 @@ export function movePdfPageInPlace(document: PDFDocument, from: number, to: numb
     const rotate = page.node.getInheritableAttribute(PDFName.of('Rotate'))
     page.node.set(PDFName.of('Rotate'), rotate ? (rotate instanceof PDFRef ? rotate : rotate.clone(document.context)) : PDFNumber.of(0))
   }
+}
+export function movePdfPageInPlace(document: PDFDocument, from: number, to: number, page: PDFPage = document.getPage(from)): void {
+  if (from === to) return
+  preservePdfPageAttributes(page)
   document.removePage(from)
   document.insertPage(to, page)
+}
+// pdf-lib mutates these arrays in place when normalizing and writing a page.
+// Templates can share the indirect arrays, but each new mark belongs to one page.
+export function preparePdfPageEdit(page: PDFPage): void {
+  for (const key of [PDFName.Contents, PDFName.Annots]) {
+    if (!(page.node.get(key) instanceof PDFRef)) continue
+    const entries = page.node.lookup(key)
+    if (entries instanceof PDFArray) page.node.set(key, entries.clone())
+  }
 }
 function removePageWidgets(document: PDFDocument, page: PDFPage): void {
   const annots = page.node.Annots()
@@ -154,6 +167,7 @@ function annotate(document: PDFDocument, page: PDFPage, operation: Extract<Media
     C: color, F: 4, Contents: PDFHexString.fromText(''),
     ...(ink ? { InkList: [coordinates], BS: { W: strokeWidth } } : { QuadPoints: coordinates, CA: 0.35 }),
   })
+  preparePdfPageEdit(page)
   page.node.addAnnot(document.context.register(annotation))
 }
 

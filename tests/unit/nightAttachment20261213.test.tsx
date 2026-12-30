@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AttachmentComposer } from '../../src/renderer/workbench/attachments/AttachmentComposer'
+import { attachmentDraftChange } from '../../src/renderer/workbench/attachments/attachmentDraftChange'
 import type { AttachmentSnapshot, InputAttachmentReference } from '../../src/shared/workbench/attachments'
 import type { AttachmentsDesktopAPI } from '../../src/shared/workbench/attachmentsDesktop'
 
@@ -52,6 +53,31 @@ it('keeps the second workspace drop while the first awaits file access, even aft
   expect(screen.getByText('first.txt')).toBeTruthy()
   expect(screen.getByText('second.txt')).toBeTruthy()
   expect(busy).toHaveBeenLastCalledWith(false)
+})
+
+it('keeps a single paste in clipboard order when the first file finishes last', async () => {
+  let finish!: () => void
+  const first = new Promise<void>(resolve => { finish = resolve })
+  const api = { receive: async ({ name }: { name: string }) => {
+    if (name === 'first.txt') await first
+    return snapshot(name.slice(0, -4))
+  } } as unknown as AttachmentsDesktopAPI
+  function Conversation() {
+    const [refs, setRefs] = useState<InputAttachmentReference[]>([])
+    return <AttachmentComposer api={api} value={refs} onChange={(next, previous) => {
+      setRefs(current => attachmentDraftChange(current, previous, next))
+    }}><textarea aria-label="草稿" data-attachment-paste-target /></AttachmentComposer>
+  }
+  render(<Conversation />)
+  fireEvent.paste(screen.getByLabelText('草稿'), {
+    clipboardData: { files: ['first', 'second'].map(id => new File([id], id + '.txt')), getData: () => '' },
+  })
+  const ready = await screen.findByLabelText('second.txt用途')
+  fireEvent.change(ready, { target: { value: 'target' } })
+  await act(async () => { finish() })
+  expect(screen.getAllByLabelText(/\.txt用途$/).map(field => field.getAttribute('aria-label')))
+    .toEqual(['first.txt用途', 'second.txt用途'])
+  expect(screen.getByLabelText('second.txt用途')).toHaveValue('target')
 })
 
 it('keeps both readable images and native text when one embedded clipboard image is corrupt', async () => {

@@ -1,6 +1,6 @@
-import { degrees, PDFCheckBox, PDFDocument, PDFTextField, StandardFonts } from 'pdf-lib'
+import { degrees, PDFArray, PDFCheckBox, PDFDict, PDFDocument, PDFName, PDFObjectCopier, PDFPage, PDFPageLeaf, PDFTextField, StandardFonts } from 'pdf-lib'
 import { z } from 'zod'
-import { movePdfPageInPlace, pdfPagePoint, visiblePdfBox } from './pdfFileEditing'
+import { movePdfPageInPlace, pdfPagePoint, preparePdfPageEdit, preservePdfPageAttributes, visiblePdfBox } from './pdfFileEditing'
 import { inspectWorkflowPdf } from './workflowPdfSource'
 
 export const workflowPdfInstruction = [
@@ -77,6 +77,7 @@ async function applyChanges(doc: PDFDocument, { fill, title, footer }: Plan) {
     const units = measure(text, footerFont)
     const size = Math.min(11, width * 0.9 / units)
     const [x, y] = pdfPagePoint(page, { x: (1 - units * size / width) / 2, y: 1 - Math.min(20 / height, 0.1) })
+    preparePdfPageEdit(page)
     page.drawText(text, { x, y, size, font: footerFont, rotate: degrees(angle) })
   }
 }
@@ -88,6 +89,29 @@ function reorder(doc: PDFDocument, pages: Plan['append']) {
   for (const [to, [, n]] of pages.entries()) {
     const page = original[n - 1], from = doc.getPages().indexOf(page)
     if (from !== to) movePdfPageInPlace(doc, from, to, page)
+  }
+}
+
+// A second copy of an index can point at a second chapter that wasn't
+// appended. Prefer its own chapter when present, otherwise use the first.
+function reconnectRepeatedLinks(page: PDFPage, count: number, batch: PDFObjectCopier[]) {
+  const annotations = page.node.Annots()
+  for (let i = 0; annotations && i < annotations.size(); i++) {
+    const annotation = annotations.lookup(i)
+    if (!(annotation instanceof PDFDict) || annotation.lookup(PDFName.of('Subtype')) !== PDFName.of('Link')) continue
+    const action = annotation.lookup(PDFName.of('A'))
+    const destination = action instanceof PDFDict && action.lookup(PDFName.of('S')) === PDFName.of('GoTo')
+      ? action.lookup(PDFName.of('D')) : annotation.lookup(PDFName.of('Dest'))
+    if (!(destination instanceof PDFArray)) continue
+    // Each copier retains the mapping from source arrays to their output objects.
+    const first = batch[0].copy(destination)
+    const target = first.lookup(0)
+    if (!(target instanceof PDFPageLeaf) || !target.Parent()) continue
+    for (let n = 1; n < count; n++) {
+      const link = batch[n].copy(destination)
+      const peer = link.lookup(0)
+      if (peer instanceof PDFPageLeaf && !peer.Parent()) link.set(0, first.get(0))
+    }
   }
 }
 
@@ -123,11 +147,27 @@ export async function prepareWorkflowPdf(inputs: readonly { name: string; bytes:
     const fullReorder = !plan.base && first && plan.append.length === sources.get(first)!.count
       && plan.append.every(([name]) => name === first) && new Set(plan.append.map(([, n]) => n)).size === plan.append.length
     const doc = fullReorder ? await open(first) : plan.base ? await open(plan.base) : await PDFDocument.create()
+    // Copy page references, not detached page nodes. Link destinations and
+    // annotation owners must resolve to the pages inserted in the output.
+    // A repeated copy needs its own objects for page-specific edits/footers.
+    const copiers = new Map<PDFDocument, PDFObjectCopier[]>()
+    const copies = new Map<PDFPage, number>()
     if (fullReorder) reorder(doc, plan.append)
     else for (const [name, n] of plan.append) {
       if (sources.get(name)!.hasForm) throw new Error('含表单的原稿须整体保留为主稿，不能单独复制其页面。')
-      const [copy] = await doc.copyPages(await open(name), [n - 1])
+      const source = await open(name), page = source.getPage(n - 1)
+      const batch = copiers.get(source) ?? []
+      copiers.set(source, batch)
+      const index = copies.get(page) ?? 0
+      copies.set(page, index + 1)
+      const copier = batch[index] ??= PDFObjectCopier.for(source.context, doc.context)
+      const ref = copier.copy(page.ref)
+      const copy = PDFPage.of(doc.context.lookup(ref) as PDFPageLeaf, ref, doc)
+      preservePdfPageAttributes(copy)
       doc.addPage(copy)
+    }
+    for (const [page, count] of copies) {
+      if (count > 1) reconnectRepeatedLinks(page, count, copiers.get(page.doc)!)
     }
     await applyChanges(doc, plan)
     const bytes = await doc.save({ addDefaultPage: false, updateFieldAppearances: false })

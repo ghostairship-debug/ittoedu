@@ -24,5 +24,13 @@ export function attachmentDraftChange(current: readonly InputAttachmentReference
     }
     return [canonicalJSON(original) === canonicalJSON(ref) ? changed : ref]
   })
-  return orderRegionReferences(removed ? result : result.concat(additions))
+  if (!removed && additions.length) {
+    // Intake inserts one snapshot at a time. Keep all its representations
+    // together before the next surviving sibling, even across a draft save.
+    const anchor = next.slice(next.indexOf(additions[additions.length - 1]) + 1).find(ref => existing.has(key(ref)))
+    const index = anchor ? result.findIndex(ref => key(ref) === key(anchor)) : -1
+    if (index >= 0) result.splice(index, 0, ...additions)
+    else return orderRegionReferences(result.concat(additions))
+  }
+  return orderRegionReferences(result)
 }
