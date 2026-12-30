@@ -54,9 +54,19 @@ export async function prepareDocumentWindowClose(ports: DocumentClosePorts): Pro
     if (decision === 'discard') {
       if (!await ports.prepareRenderer('discard', ids)) return false
       await ports.stopWriters?.(ids)
+      await ports.drain()
       if (ports.cancelled?.()) return false
       if (!ports.discard) throw new Error('当前窗口未接通放弃未保存更改')
-      return ports.discard(snapshots)
+      // A background edit can land while the dialog is open. Check the
+      // entire set before discarding even the first tab.
+      const confirmed = new Map(snapshots.map(snapshot => [snapshot.documentId, snapshot]))
+      const current = ports.list()
+      const changed = current.find(snapshot => {
+        const prior = confirmed.get(snapshot.documentId)
+        return !prior || prior.epoch !== snapshot.epoch || prior.revision !== snapshot.revision
+      })
+      if (changed) { await blocked(changed.documentId, 'changed'); return false }
+      return ports.discard(current)
     }
     await ports.stopWriters?.(ids)
     if (ports.cancelled?.()) return false

@@ -222,7 +222,7 @@ export async function createMainWindow(
     let closeSaveDirectory: SaveDirectoryContext | undefined
     const recoveryPorts = {
       list: () => documentHost().registry.list(),
-      drain: async () => { await Promise.all(documentHost().registry.list().map(snapshot => documentHost().registry.get(snapshot.documentId).drain())) },
+      drain: async () => { await Promise.all(documentHost().registry.listIdentities().map(snapshot => documentHost().registry.get(snapshot.documentId).drainIdentity())) },
       withWriteBarrier: <T>(ids: readonly string[], work: () => Promise<T>) => documentHost().tools.withWriteTaskBarrier(ids, work),
       stopWriters: async (ids: readonly string[]) => {
         if (!ids.length) return
@@ -263,13 +263,10 @@ export async function createMainWindow(
           save: documentId => saveDocumentWithDialog(window, documentHost(), documentId, false, closeSaveDirectory),
           discard: async snapshots => {
             for (const expected of snapshots) {
-              if (closing.controller.signal.aborted) return false
-              const current = await documentHost().registry.get(expected.documentId).drain()
               await closing.recoveryPrompt
               if (closing.controller.signal.aborted) return false
-              if (current.epoch !== expected.epoch) throw new Error('关闭期间文档已重新打开，未放弃新的文档')
-              await documentHost().operate({ type: 'close', documentId: current.documentId, discardDirty: true,
-                expected: { epoch: current.epoch, revision: current.revision } })
+              await documentHost().operate({ type: 'close', documentId: expected.documentId, discardDirty: true,
+                expected: { epoch: expected.epoch, revision: expected.revision } })
             }
             return !closing.controller.signal.aborted
           },

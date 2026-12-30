@@ -42,8 +42,7 @@ async function fixture() {
     discard: async snapshots => {
       order.push('discard-main')
       for (const snapshot of snapshots) {
-        const current = await host.registry.get(snapshot.documentId).drain()
-        await host.operate({ type: 'close', documentId: snapshot.documentId, discardDirty: true, expected: { epoch: snapshot.epoch, revision: current.revision } })
+        await host.operate({ type: 'close', documentId: snapshot.documentId, discardDirty: true, expected: { epoch: snapshot.epoch, revision: snapshot.revision } })
       }
       return true
     },
@@ -72,6 +71,23 @@ describe('Mixed window close with unresolved input', () => {
     const restoredCourse = await cold.internalAPI.restore(f.course.documentId)
     expect(await cold.readAuthoringDrafts(restoredCourse.documentId)).toMatchObject({ advanced: [{ payload: '{' }], properties: [{ raw: '-' }] })
     expect(await fs.readFile(path.join(f.root, 'notes.txt'), 'utf8')).toBe('original notes.txt')
+  })
+  it('keeps all tabs open if another draft changes while the discard prompt is up', async () => {
+    const f = await fixture()
+    const latest = f.host.registry.list().at(-1)!
+    f.ports.confirm = async () => {
+      const result = await f.host.internalAPI.dispatch({ documentId: latest.documentId, epoch: latest.epoch,
+        baseRevision: latest.revision, operationId: 'edit-during-confirmation', actor: 'human',
+        mutation: { type: 'command', command: { type: 'markdown.replace', source: '确认期间到达的新稿' } } })
+      expect(result.status).toBe('applied')
+      return 'discard'
+    }
+    f.ports.onBlocked = vi.fn()
+    expect(await prepareDocumentWindowClose(f.ports)).toBe(false)
+    expect(f.ports.onBlocked).toHaveBeenCalledWith(latest.documentId, 'changed')
+    expect(f.host.registry.list()).toHaveLength(4)
+    expect(f.host.registry.get(latest.documentId).read()).toMatchObject({ dirty: true, model: { source: '确认期间到达的新稿' } })
+    expect(f.order).not.toContain('discard-main')
   })
   it('discards formal recovery after suspension while preserving unresolved raw input', async () => {
     const f = await fixture()
