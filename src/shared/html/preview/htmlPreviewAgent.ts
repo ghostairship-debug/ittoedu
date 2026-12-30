@@ -948,12 +948,10 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   let regionPhoto: string | undefined
   const observer = new MutationObserver(records => {
     regionPhoto = undefined
-    // Root classes can change the visible slide without editing its body.
-    // Keep these signals out of the editor's body discovery.
-    if (records.some(record => record.target === doc.documentElement)) {
-      records = records.filter(record => record.target !== doc.documentElement)
-      if (!records.length) return
-    }
+    // Root classes and head styles (including a stylesheet's media switch)
+    // can change the slide without a body edit. Only discover body changes.
+    records = records.filter(record => doc.body?.contains(record.target))
+    if (!records.length) return
     refreshPage(records)
     if (projection.active()) tracking.withoutTracking(() => projection.remount(records))
     // Keep the first value, even after several page switches. A script can
@@ -972,8 +970,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     if (roots.length) { pruneDisconnected(); scheduleDiscovery(true, roots); diagnostics.layoutChanged() }
   })
-  observer.observe(doc.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeOldValue: true })
-  observer.observe(doc.documentElement, { attributes: true })
+  observer.observe(doc.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeOldValue: true })
   const onViewportChange = () => {
     regionPhoto = undefined
     viewportChanged = true

@@ -56,6 +56,15 @@ describe('visual citations', () => {
       doc.documentElement.dataset.slide = '1'
       expect(doc.elementFromPoint(25, 25)).toBe(first)
       expect(await read()).toMatchObject([{ kind: 'html', id: 'viewport' }])
+      await prepareRegionTargets(anchors)
+      expect((await read())[0]).toEqual(hit)
+      doc.head.querySelector('style')!.textContent = 'button:first-of-type{display:none}'
+      expect(doc.elementFromPoint(25, 25)).toBe(second)
+      expect(await read()).toMatchObject([{ kind: 'html', id: 'viewport' }])
+      await prepareRegionTargets(anchors)
+      expect((await read())[0]).toEqual(next)
+      doc.head.querySelector('style')!.media = 'print'
+      expect(await read()).toMatchObject([{ kind: 'html', id: 'viewport' }])
     } finally {
       clear(); broker.dispose(); dispose(); childPost.mockRestore(); parentPost.mockRestore(); root.remove()
     }
