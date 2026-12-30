@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { readingOrder } from '../delivery/workbook'
+import { publicReadings } from '../delivery/workbook'
 import { gestureVariableUses } from '../../shared/html/v2/glxGesture'
 import { backgroundForPage, blockOnPage, buildToc, id, pageRequirements, parseProject, projectPageRequirements, type ProjectData } from './guolingProject'
 import { deliveryFiles } from './glxDeliveryFiles'
@@ -98,25 +98,44 @@ export function addReadings(from: ProjectData['bindings'], target: ProjectData['
   }
   for (const moved of from.workbookMoves ?? []) if (files.has(moved.path))
     (target.workbookMoves ??= []).push({ ...moved, path: rename(moved.path) })
-  // sheet(name, occurrence) must see the source's books before the recipient's
-  // global ones, even if a source book only offers a trial. Preserve nested
-  // transfers in order without granting any additional cells or pages.
+  // Copy the page's actual reader order. Several ranges and a trial can
+  // share one slot, even if they came from different transfers.
   const rows = [...from.publicCells ?? [], ...from.trials ?? []]
+  if (!rows.length) return
+  type Row = (typeof rows)[number]
+  const ranks = new Map<string, Map<Row, number>>()
+  const trialNames = new Map<Row, string>()
+  for (const page of html) {
+    const views = publicReadings({ bindings: from }, page)
+    const order = new Map<Row, number>()
+    views.forEach((view, index) => {
+      const rank = views.length + 1 - index
+      for (const row of view.publicCells) order.set(row, rank)
+      if (view.trial) {
+        order.set(view.trial, rank)
+        // A global trial can acquire a different inferred name when narrowed
+        // to the copied pages. Preserve even a name equal to the physical tab.
+        trialNames.set(view.trial, view.name)
+      }
+    })
+    ranks.set(page, order)
+  }
   // freezeReadings returns detached rows in their original order, per kind.
   let reading = 0, trial = 0
   for (const source of rows) {
     const visible = html.filter(path => !source.pages || source.pages.includes(path))
     if (!visible.length) continue
     const pages = visible.map(rename)
-    // Lift every source rank (-1, 0, ...) above local rows on the new pages only.
-    const transferOrder = Object.fromEntries(visible.map((page, i) => [pages[i], readingOrder(source.transferOrder, page) + 2]))
+    // A shadowed chart keeps its original scope below the visible readers.
+    const transferOrder = Object.fromEntries(visible.map((page, i) => [pages[i], ranks.get(page)!.get(source) ?? 1]))
     const view = files.has(source.path) ? source : 'cells' in source
       ? detached?.publicCells?.[reading++] : detached?.trials?.[trial++]
     if (!view || view.path !== source.path || view.sheet !== source.sheet)
       throw new Error('复制前未取得 ' + source.sheet + ' 的当前读数。')
     const path = rename(view.path)
     if ('cells' in view) (target.publicCells ??= []).push({ ...view, path, pages, transferOrder })
-    else (target.trials ??= []).push({ ...view, id: newId(view.id), path, pages, transferOrder })
+    else (target.trials ??= []).push({ ...view, id: newId(view.id), path, pages, transferOrder,
+      sheetAlias: trialNames.get(source) ?? view.sheetAlias ?? view.sheet })
   }
 }
 

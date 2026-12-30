@@ -5,6 +5,7 @@ import { ArrowRight, Calculator, Link2, Plus, Sheet, Trash2, X } from 'lucide-re
 import { nanoid } from 'nanoid'
 import { updatedBindingSource, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
+import { publicReadings } from '../../core/delivery/workbook'
 import { recordReadings, textTarget } from '../../core/v2/guolingLinkageTargets'
 import type { GlxOfficeData } from '../../shared/workbench/glxOffice'
 import { displayCell, readCell } from '../../shared/workbench/officeCellValue'
@@ -148,6 +149,10 @@ function useProjection(inspect: Props['inspect'], project: ProjectData, path: st
   return state?.project === project && state.path === path && state.word === word ? state : undefined
 }
 
+function readingOrigin(item: Trial | PublicCells, path: string, sheet: string) {
+  return item.path === path && item.sheet === sheet ? item.readingOrigin : undefined
+}
+
 function aliasInfo(item: Trial | PublicCells | undefined, path: string, sheet: string, cells: string[], retain = false) {
   if (item && (item.frozen || retain)) {
     // Keep every address that the copied program already reads. The new
@@ -162,11 +167,13 @@ function aliasInfo(item: Trial | PublicCells | undefined, path: string, sheet: s
     }
     const sheetAlias = item.sheetAlias ?? item.sheet
     const aliases = Object.fromEntries([...mapping].filter(([cell, key]) => cell !== key))
-    return { ...(sheetAlias !== sheet && { sheetAlias }), ...(Object.keys(aliases).length && { aliases }) }
+    return { readingOrigin: readingOrigin(item, path, sheet),
+      ...(sheetAlias !== sheet && { sheetAlias }), ...(Object.keys(aliases).length && { aliases }) }
   }
   if (!item || item.path !== path || item.sheet !== sheet) return {}
   const aliases = Object.fromEntries(Object.entries(item.aliases ?? {}).filter(([key]) => cells.includes(key)))
-  return { ...(item.sheetAlias && { sheetAlias: item.sheetAlias }), ...(Object.keys(aliases).length && { aliases }) }
+  return { readingOrigin: item.readingOrigin,
+    ...(item.sheetAlias && { sheetAlias: item.sheetAlias }), ...(Object.keys(aliases).length && { aliases }) }
 }
 
 // Keep the fixed readings and the independent trial in the same reader sheet.
@@ -174,7 +181,7 @@ function aliasInfo(item: Trial | PublicCells | undefined, path: string, sheet: s
 function reconnectSheet(bindings: Bindings, previous: PublicCells | Trial, path: string, sheet: string) {
   function move<T extends PublicCells | Trial>(row: T) {
     if (!row.frozen || row.path !== previous.path || row.sheet !== previous.sheet) return row
-    return { ...row, path, sheet, sheetAlias: row.sheetAlias ?? row.sheet }
+    return { ...row, path, sheet, readingOrigin: readingOrigin(row, path, sheet), sheetAlias: row.sheetAlias ?? row.sheet }
   }
   return { ...bindings, publicCells: bindings.publicCells?.map(move), trials: bindings.trials?.map(move) }
 }
@@ -356,8 +363,11 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
           const linked = (row.pages ?? open.pages ?? web).filter(page => {
             if (open.pages && !open.pages.includes(page)) return false
             const html = files[page]
-            return typeof html === 'string' && allChartSettings(html).some(({ value }) => value.trial &&
+            if (typeof html !== 'string') return false
+            const matches = allChartSettings(html).some(({ value }) => value.trial &&
               (open.figureId ? value.figureId === open.figureId : !value.figureId && value.sheet === (open.sheetAlias ?? open.sheet)))
+            // Copies can share a program. Move only the trial that reads this publication.
+            return matches && (!open.figureId || publicReadings(project, page).some(view => view.publicCells.includes(open)))
           })
           if (!linked.length) return row
           if (!row.pages || linked.length !== row.pages.length)

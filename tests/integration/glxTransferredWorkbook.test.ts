@@ -11,6 +11,7 @@ import { applyOfficeContent } from '../../src/main/workbench/office/OfficeConten
 import { bindingAtPoint } from '../../src/renderer/glx/GlxBindingsHtml'
 import { figureDefaults, figurePlacement } from '../../src/renderer/glx/glxDataFigure'
 import type { EditorHit } from '../../src/renderer/glx/glxSourceEditing'
+import { resourceContentSha256 } from '../../src/shared/resourceContent'
 import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { glxOfficeSession, workbook } from '../helpers/glxOfficeSession'
 
@@ -18,7 +19,8 @@ vi.mock('electron', () => ({ app: { isPackaged: false }, dialog: {} }))
 
 const sheet = 'Scores', path = 'scores.xlsx'
 const trial = { id: 'test', path, sheet, input: 'B2', outputs: ['C2'], minimum: 1, maximum: 9 }
-const scope = (h: Awaited<ReturnType<typeof glxOfficeSession>>) =>
+type Session = Awaited<ReturnType<typeof glxOfficeSession>>
+const scope = (h: Session) =>
   ({ documentId: h.documentId, epoch: h.epoch, baseRevision: h.session.revision })
 const book = async (value: number, result: number) => (await applyOfficeContent(undefined, {
   operation: 'create', format: 'xlsx', sheets: [{ name: sheet, rows: [
@@ -29,6 +31,93 @@ async function play(project: ProjectData, programPath: string) {
   const { html } = await compileDelivery(projectDelivery(project, { programPath }), { workbook })
   return new JSDOM(html, { runScripts: 'dangerously' }).window
 }
+
+async function copyStart(source: Session, destination: Session) {
+  await transferGlx(source.owner, destination.owner, scope(destination), {
+    source: { ...scope(source), pageId: 'start', blockIds: [] }, pageId: 'start', pages: ['start'], includeBooks: true,
+  })
+  await closeTestDocuments(source.host)
+}
+
+async function cutScore(pages?: string[]) {
+  const { bytes } = await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx', sheets: [
+    { name: sheet, rows: [['ID', 'Score'], [1, 85]] }, { name: 'Archive', rows: [['Record']] },
+  ] })
+  const source = await glxOfficeSession({ [path]: bytes, 'index.html': '<main>Report</main>' }, {
+    links: [], publicCells: [{ path, sheet, cells: ['B2'], pages }],
+  })
+  await source.edit(path, [{ type: 'rangeTransfer', mode: 'cut', sheet, range: 'B2', targetSheet: 'Archive',
+    targetCell: 'D4', sourceVersion: resourceContentSha256(source.bytes(path)) }])
+  return source
+}
+
+it('keeps a global trial under its source name when its new page also has a local sheet alias', async () => {
+  const source = await cutScore(['index.html'])
+  const bindings = source.snapshot().bindings
+  bindings.trials = [{ id: 'global', path, sheet: 'Archive', input: 'D4', outputs: ['D4'], minimum: 83, maximum: 88 }]
+  await operateGlx(source.host, undefined!, { ...scope(source), type: 'bindings', bindings })
+  async function check(project: ProjectData, entry: string) {
+    const page = await play(project, entry)
+    try {
+      expect(page.workbook.sheet(sheet).cell('B2')).toBe(85)
+      expect(page.workbook.sheet('Archive').trial({ D4: 86 })).toEqual({ D4: 86 })
+    } finally { page.close() }
+  }
+  await check(source.snapshot(), 'index.html')
+  const destination = await glxOfficeSession({ 'index.html': '<main>Recipient</main>' })
+  await copyStart(source, destination)
+  const saved = await destination.save()
+  await check(saved, saved.deck.pages.find(p => p.id !== 'start')!.path)
+}, 45000)
+
+it('keeps both original reader slots ahead of the recipient after a cut and reuse of the same address', async () => {
+  const source = await cutScore()
+  await source.edit(path, [{ sheet, cell: 'A2', value: 37 }, { sheet, cell: 'B2', value: 42 }])
+  const bindings = source.snapshot().bindings
+  bindings.publicCells!.push({ path, sheet, cells: ['A2', 'B2'] })
+  await operateGlx(source.host, undefined!, { ...scope(source), type: 'bindings', bindings })
+  const original = await play(source.snapshot(), 'index.html')
+  try { expect(original.workbook.sheet(sheet, 1).cell('A2')).toBe(37) } finally { original.close() }
+  const localBook = await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx', sheets: [
+    { name: sheet, rows: [['ID', 'Score'], [28, 66]] },
+  ] })
+  const destination = await glxOfficeSession({ 'Y.xlsx': localBook.bytes, 'index.html': '<main>Recipient</main>' }, {
+    links: [], publicCells: [{ path: 'Y.xlsx', sheet, cells: ['A2', 'B2'] }],
+  })
+  await copyStart(source, destination)
+  const saved = await destination.save()
+  const copied = saved.deck.pages.find(p => p.id !== 'start')!
+  const page = await play(saved, copied.path)
+  try {
+    expect(page.workbook.sheet(sheet, 1).cell('A2')).toBe(37)
+    expect([0, 1, 2].map(i => page.workbook.sheet(sheet, i).cell('B2'))).toEqual([85, 42, 66])
+    expect(publicReadings(saved, copied.path).find(view => view.name === sheet && view.occurrence === 1)?.path)
+      .toBe(saved.bindings.publicCells!.find(row => row.pages?.includes(copied.path))?.path)
+  } finally { page.close() }
+}, 45000)
+
+it('keeps the home page reader when another range on the same transferred sheet is opened to all pages', async () => {
+  const source = await glxOfficeSession({ [path]: await book(2, 6), 'index.html': '<main>Imported</main>' }, {
+    links: [], publicCells: [{ path, sheet, cells: ['B2'] }],
+  })
+  const destination = await glxOfficeSession({ [path]: await book(8, 56), 'index.html': '<main>Recipient</main>' })
+  await copyStart(source, destination)
+  const bindings = destination.snapshot().bindings
+  const imported = bindings.publicCells![0]
+  bindings.publicCells!.push({ path: imported.path, sheet, cells: ['C2'], pages: ['index.html'] }, { path, sheet, cells: ['C2'] })
+  for (const expanded of [false, true]) {
+    if (expanded) delete imported.pages
+    await operateGlx(destination.host, undefined!, { ...scope(destination), type: 'bindings', bindings })
+    const project = expanded ? await destination.save() : destination.snapshot()
+    const page = await play(project, 'index.html')
+    try {
+      const first = page.workbook.sheet(sheet)
+      expect([first.cell('C2'), page.workbook.sheet(sheet, 1).cell('C2')]).toEqual([6, 56])
+      if (expanded) expect(first.cell('B2')).toBe(2)
+      else expect(() => first.cell('B2')).toThrow('未开放单元格')
+    } finally { page.close() }
+  }
+}, 45000)
 
 it.each(['cells', 'trial'])('keeps each page on its own Scores when another sheet is published (%s)', async mode => {
   const other = 'Y.xlsx', local = 'X.xlsx'
@@ -75,6 +164,21 @@ it.each(['cells', 'trial'])('keeps each page on its own Scores when another shee
       expect(page.workbook.sheet('Info').cell('C2')).toBe(99)
       expect(publicReadings(saved, entry).find(view => view.name === sheet && view.occurrence === 0)?.path)
         .toBe(entry === 'index.html' ? local : row.path)
+    } finally { page.close() }
+  }
+  if (mode === 'cells') {
+    // The page's second reader now combines a transferred range and a local trial.
+    // A second transfer must preserve their single slot ahead of the next recipient.
+    const third = await glxOfficeSession({ [local]: await book(9, 81), 'index.html': '<main>Third</main>' }, {
+      links: [], publicCells: [{ path: local, sheet, cells: ['C2'] }],
+    })
+    await copyStart(destination, third)
+    const reopened = await third.save()
+    const page = await play(reopened, reopened.deck.pages.find(p => p.id !== 'start')!.path)
+    try {
+      expect([0, 1, 2].map(i => page.workbook.sheet(sheet, i).cell('C2'))).toEqual([56, 6, 81])
+      expect(page.workbook.sheet(sheet, 1).trial({ B2: 3 }).C2).toBe(6)
+      expect(() => page.workbook.sheet(sheet, 1).cell('B2')).toThrow('未开放单元格')
     } finally { page.close() }
   }
 }, 45000)

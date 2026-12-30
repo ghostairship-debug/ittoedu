@@ -1,5 +1,6 @@
 import { DOMParser } from '@xmldom/xmldom'
 import { strFromU8, unzipSync } from 'fflate'
+import { readerOrigins, retainFrozenReports, trialPlacements, trialReaderName } from '../delivery/workbook'
 import { LinkageConflictError } from '../office/linkage/model'
 import { cellName, position, rangeContains } from '../../shared/workbench/xlsxCoordinates'
 import { parseXlsxSelectionRange } from '../../shared/workbench/xlsxSelection'
@@ -75,8 +76,26 @@ export function trackWorkbookReferences(bindings: ProjectData['bindings'], path:
   }
   if (edits.format !== 'xlsx' || !edits.edits.length) return references
   type Reading = NonNullable<typeof bindings.publicCells>[number] | NonNullable<typeof bindings.trials>[number]
+  const origin = readerOrigins(bindings)
+  function trackOrigin(item: Reading, next: Reading, group = item.readingOrigin?.group) {
+    // The owning sheet follows a rename, but a cut only moves its cells.
+    // Resolve older publications against the history before this edit.
+    const name = 'cells' in item ? item.sheetAlias ?? item.sheet : trialReaderName(bindings, item)
+    const before = item.readingOrigin?.sheet ?? origin(path, name, item.sheet)
+    const sheet = shiftEmbeddedWorkbookRef({ sheet: before, range: '' }, edits)?.sheet ?? before
+    if (item.frozen && sheet === before) return
+    if (sheet !== next.sheet || group) next.readingOrigin = { sheet, ...(group && { group }) }
+    else delete next.readingOrigin
+  }
   function relocate<T extends Reading>(item: T): T[] {
-    if (item.path !== path || item.frozen) return [item]
+    if (item.path !== path) return [item]
+    if (item.frozen) {
+      // A frozen range or trial still belongs to its reader after a rename.
+      // Keep the recorded addresses and values exactly as detached.
+      const next = { ...item }
+      trackOrigin(item, next)
+      return [next]
+    }
     // A reader can keep its original sheet name across several physical
     // worksheets. A generated chart or trial still has one editable source.
     const groups = new Map<string, { cells: string[]; origins: Map<string, string>; aliases: Record<string, string> }>()
@@ -99,17 +118,48 @@ export function trackWorkbookReferences(bindings: ProjectData['bindings'], path:
       if (current !== original) aliases[current] = original
       moved.push(current)
     }
+    // Keep all fragments in one reader even when only one of their keys
+    // distinguishes this range from an earlier publication of the same name.
+    const group = item.readingOrigin?.group ?? (groups.size > 1 ? crypto.randomUUID() : undefined)
     return [...groups].map(([sheet, { cells, aliases }]) => {
       const next = { ...item, sheet }
       if ('cells' in next) next.cells = cells
       else [next.input, ...next.outputs] = cells
+      trackOrigin(item, next, group)
       if (Object.keys(aliases).length) next.aliases = aliases
       else delete next.aliases
       if (sheet !== item.sheet) next.sheetAlias ??= item.sheet
       return groups.size > 1 ? structuredClone(next) : next
     })
   }
-  if (bindings.publicCells) bindings.publicCells = bindings.publicCells.flatMap(item => relocate(item))
-  if (bindings.trials) bindings.trials = bindings.trials.flatMap(item => relocate(item))
+  retainFrozenReports(bindings, path)
+  const publicCells = bindings.publicCells?.flatMap(item => relocate(item))
+  const updated = { ...bindings, publicCells }
+  if (bindings.trials) bindings.trials = bindings.trials.map(item => {
+    const [next] = relocate(item)
+    if (item.path === path && item.frozen) {
+      // For an old trial use its physical grants before this edit. A new
+      // worksheet can immediately reuse the old name and addresses.
+      const points = item.frozen.placements ?? trialPlacements(bindings, item, item.frozen.cells)
+      if (!points) return next
+      // Fixed publications carry their own relationship. Always move the
+      // live address, even if the last live grant was just withdrawn.
+      const placements = { ...points }
+      for (const [key, point] of Object.entries(placements)) {
+        if (!point) continue
+        const moved = shiftEmbeddedWorkbookRef({ sheet: point.sheet, range: point.cell }, edits, 'field')
+        placements[key] = moved ? { sheet: moved.sheet, cell: moved.range } : null
+      }
+      return { ...next, frozen: { ...item.frozen, placements } }
+    }
+    // A cut into an existing trial's output can bring another sheet's
+    // publication with it. Only a newly added trial inherits that name.
+    if (next !== item && !item.frozen && !item.sheetAlias) {
+      const name = trialReaderName(bindings, item)
+      if (trialReaderName(updated, next) !== name) next.sheetAlias = name
+    }
+    return next
+  })
+  if (publicCells) bindings.publicCells = publicCells
   return references
 }

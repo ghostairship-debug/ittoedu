@@ -1,4 +1,4 @@
-import { freezeTrial, precomputeWorkbook, type WorkbookAdapter } from '../../../core/delivery/workbook'
+import { freezeTrial, precomputeWorkbook, retainFrozenReports, type WorkbookAdapter } from '../../../core/delivery/workbook'
 import { randomUUID } from 'node:crypto'
 import { addReadings } from '../../../core/v2/glxTransfer'
 import type { ProjectEditInput } from '../../../core/v2/projectEdit'
@@ -25,12 +25,14 @@ export async function freezeWorkbookReadings(project: ProjectData, path: string)
     for (const row of live) {
       const values = readings.get(path)?.find(view => view.placement.name === row.sheet)?.placement.cells
       if (!values) throw new Error('无法保留读数 ' + path + ' · ' + row.sheet)
+      delete row.frozenReports
       row.frozen = Object.fromEntries(row.cells.map(cell => [cell, values[cell]]))
     }
   }
   for (const trial of trials) {
     if (trial.path === path && !trial.frozen) trial.frozen = await freezeTrial(project, path, trial.id, adapter)
   }
+  retainFrozenReports({ links: [], publicCells, trials }, path)
   return { publicCells, trials }
 }
 
@@ -100,9 +102,11 @@ export async function freezeReadings(source: ProjectData, pages: string[], paths
       const values = sheets.pages?.get(row.pages[0])?.get(row.path)
         ?.find(view => view.placement.name === row.sheet)?.placement.cells
       if (!values) throw new Error('无法保留读数 ' + row.path + ' · ' + row.sheet)
+      delete row.frozenReports
       row.frozen = Object.fromEntries(row.cells.map(cell => [cell, values[cell]]))
     }
   }
   for (const trial of trials) trial.frozen ??= await freezeTrial(copy, trial.path, trial.id, adapter)
+  retainFrozenReports(copy.bindings)
   return copy
 }

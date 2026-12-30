@@ -33,7 +33,7 @@ export interface GlxOfficeData {
     notices: string[]
   }
   trial?: XlsxTrialResult
-  frozenTrial?: { cells: Record<string, Scalar | null>; columns: Record<string, (Scalar | null)[]> }
+  frozenTrial?: NonNullable<ProjectData['bindings']['trials']>[number]['frozen']
   frozenWorkbook?: Pick<ProjectData['bindings'], 'publicCells' | 'trials'>
   matches?: ReturnType<typeof findXlsxMatches>
   links?: Awaited<ReturnType<ReturnType<typeof guolingFields>['inspect']>>

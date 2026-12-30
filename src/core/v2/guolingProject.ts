@@ -204,11 +204,17 @@ export function updatedBindingSource(previous: BindingSource | undefined, next: 
 }
 const bookPath = sourcePath.regex(/\.xlsx$/i)
 const workbook = { path: bookPath, sheet: id, sheetAlias: id.optional(), aliases: z.record(cell, cell).optional(),
+  // A cut can move a range away from its original reader or split it
+  // across sheets. Neither operation allocates a new script lookup slot.
+  readingOrigin: object({ sheet: id, group: id.optional() }).optional(),
   transferOrder: z.union([z.record(sourcePath, z.int().positive()), z.int().nonnegative()]).optional(),
   pages: z.array(sourcePath).optional().describe('Allowed web source files. Omit for all, [] for none.') }
 const scalar = z.union([z.string(), z.number(), z.boolean(), z.null()])
 const movement = z.union([...workbookStructureOperations.map(schema => schema.strict()), rowPermutationSchema, columnPermutationSchema, rangeMoveSchema])
 export const publishedCells = object({ ...workbook, cells: z.array(cell).min(1), figureId: id.optional(),
+  // A frozen grant retains only its own contribution to a trial. The trial
+  // sheet is unique within this workbook even when a transfer replaces ids.
+  frozenReports: z.array(object({ sheet: id, key: cell, cell })).optional(),
   frozen: z.record(cell, scalar).optional() })
 const scheduleField = { field: id, column: id, badge: id.optional() }
 export const bindingsSchema = object({
@@ -226,7 +232,9 @@ export const bindingsSchema = object({
   trials: z.array(object({
     id, ...workbook, input: cell, minimum: z.int(), maximum: z.int(), outputs: z.array(cell).min(1),
     initial: z.int().optional(),
-    frozen: object({ cells: z.record(cell, scalar), columns: z.record(cell, z.array(scalar)) }).optional(),
+    frozen: object({ cells: z.record(cell, scalar), columns: z.record(cell, z.array(scalar)),
+      // A series can be global while the current record is only shown on one page.
+      placements: z.record(cell, object({ sheet: id, cell }).nullable()).optional() }).optional(),
   }).refine(t => t.minimum <= t.maximum, 'invalid-trial-range')
     .refine(t => t.initial === undefined || t.minimum <= t.initial && t.initial <= t.maximum, '试算开场值超出允许范围')).optional(),
 })

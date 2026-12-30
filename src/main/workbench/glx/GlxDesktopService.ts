@@ -4,7 +4,7 @@ import { access } from 'node:fs/promises'
 import { forgetRecentProject, listRecentProjects, rememberRecentProject } from '../../projectPersistence'
 import { z } from 'zod'
 import { createGlxModel } from '../../../core/drivers/GlxV2Driver'
-import { readingAliases, trialReadings } from '../../../core/delivery/workbook'
+import { readingAliases, trialReaderName, trialReadings } from '../../../core/delivery/workbook'
 import { documentDigest } from '../../../core/documents/documentDigest'
 import { bitmapEditSource, prepareGlxBitmap, prepareGlxImage, prepareGlxImageDisplay } from '../../../core/v2/glxImage'
 import { modelToProjectData, projectDataToGlxModel } from '../../../core/v2/glxDocumentModel'
@@ -343,7 +343,10 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
           else {
             // An older manual trial may lack the script keys resolved by the
             // chart. Keep the user's range, initial value and existing keys.
-            if (!active.frozen && trial.aliases) active.aliases = { ...trial.aliases, ...active.aliases }
+            if (!active.frozen) {
+              if (trial.aliases) active.aliases = { ...trial.aliases, ...active.aliases }
+              if (trial.sheetAlias && !active.sheetAlias) active.sheetAlias = trial.sheetAlias
+            }
             if (active.pages && !active.pages.includes(path)) active.pages.push(path)
           }
         }
@@ -369,8 +372,19 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
           previous.outputs.every((key, i) => key === trial.outputs[i])) continue
         const rows = trialReadings(input.bindings, trial)
         if (!rows.length) continue
+        const name = trialReaderName(input.bindings, trial)
+        if (name !== trial.sheet) trial.sheetAlias = name
         const aliases = readingAliases(rows, [trial.input, ...trial.outputs], trial)
         if (Object.keys(aliases).length) trial.aliases = aliases
+        if (!trial.readingOrigin) {
+          // Several renamed sheets may share a script name. Follow the
+          // published input's unique owner, never its range group.
+          const key = aliases[trial.input] ?? trial.input
+          const origins = new Set(rows.filter(row => (row.sheetAlias ?? row.sheet) === name && row.cells.includes(trial.input)
+            && (row.aliases?.[trial.input] ?? trial.input) === key).map(row => row.readingOrigin?.sheet))
+          const [sheet] = origins
+          if (sheet && origins.size === 1) trial.readingOrigin = { sheet }
+        }
       }
       data.bindings = input.bindings
     }

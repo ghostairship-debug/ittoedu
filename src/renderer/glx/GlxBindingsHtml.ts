@@ -46,8 +46,9 @@ export function bindingAtPoint(project: ProjectData, path: string, hit: EditorHi
       const reading = source.cell
       const views = publicReadings(project, path)
       const figureId = 'figureId' in source && source.figureId
-      const rows = figureId ? views.flatMap(view => view.publicCells).filter(row => row.figureId === figureId)
-        : views.find(row => row.name === source.sheet && row.occurrence === source.occurrence)?.publicCells
+      const view = views.find(row => figureId ? row.publicCells.some(item => item.figureId === figureId)
+        : row.name === source.sheet && row.occurrence === source.occurrence)
+      const rows = figureId ? view?.publicCells.filter(row => row.figureId === figureId) : view?.publicCells
       const item = rows?.find(row => row.cells.some(cell => (row.aliases?.[cell] ?? cell) === reading))
       const cell = item?.cells.find(key => (item.aliases?.[key] ?? key) === reading)
       if (item && cell) return { mode: 'publicCells', sourcePath: item.path, sheet: item.sheet, range: cell,

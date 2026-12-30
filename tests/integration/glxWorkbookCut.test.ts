@@ -9,7 +9,7 @@ import { bindingAtPoint } from '../../src/renderer/glx/GlxBindingsHtml'
 import { figureDefaults, figurePlacement } from '../../src/renderer/glx/glxDataFigure'
 import type { EditorHit } from '../../src/renderer/glx/glxSourceEditing'
 import { resourceContentSha256 } from '../../src/shared/resourceContent'
-import { glxOfficeSession, workbook } from '../helpers/glxOfficeSession'
+import { glxOfficeSession, openReadings, workbook } from '../helpers/glxOfficeSession'
 
 vi.mock('electron', () => ({ app: { isPackaged: false }, dialog: {} }))
 
@@ -90,7 +90,7 @@ it('keeps both reader names, page scope and physical addresses when only one pub
   await h.edit(path, [{ sheet, cell: 'B2', value: 42 }, { sheet: archive, cell: 'D4', value: 88 }])
   const saved = await h.save()
   const sheets = await precomputeWorkbook(saved, workbook)
-  const reader = (page?: string) => Function('window', workbookScript(sheets, page) + 'return window.workbook')({})
+  const reader = (page?: string, source = sheets) => Function('window', workbookScript(source, page) + 'return window.workbook')({})
   expect(reader(file).sheet(sheet).cell('A2')).toBe('Tom')
   expect(reader(file).sheet(sheet).cell('B2')).toBe(88)
   expect(reader(file).sheet(archive).cell('A1')).toBe('Archive')
@@ -101,6 +101,170 @@ it('keeps both reader names, page scope and physical addresses when only one pub
   ])
   const hit = { path: [{ name: 'output', id: 'score' }] } as unknown as EditorHit
   expect(bindingAtPoint(saved, file, hit)).toMatchObject({ sourcePath: path, sheet: archive, range: 'D4' })
+  for (const [from, name] of [[sheet, 'Roster'], ['Roster', sheet]]) {
+    await h.edit(path, [{ type: 'sheetRename', sheet: from, name }])
+    const scores = reader(file, await precomputeWorkbook(h.snapshot(), workbook)).sheet(sheet)
+    expect([scores.cell('A2'), scores.cell('B2')]).toEqual(['Tom', 88])
+  }
+}, 30000)
+
+it('keeps both existing trials when a published cell is cut into a blank output of the other sheet', async () => {
+  const { bytes } = await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx', sheets: [
+    { name: sheet, rows: [['Student', 'Input', 'Output'], [37, 85, 89]] },
+    { name: archive, rows: [['Student', 'Input', 'Output'], [22, 84, 41]] },
+  ] })
+  const trial = { path, input: 'B2', minimum: 84, maximum: 86 }
+  const h = await glxOfficeSession({ [path]: bytes }, {
+    links: [], publicCells: [{ path, sheet, cells: ['A2', 'B2', 'C2'] }],
+    trials: [{ ...trial, id: 'live', sheet, outputs: ['C2'] },
+      { ...trial, id: 'archived', sheet: archive, outputs: ['C2', 'D4'] }],
+  })
+  await h.edit(path, [{ type: 'rangeTransfer', mode: 'cut', sheet, range: 'A2', targetSheet: archive,
+    targetCell: 'D4', sourceVersion: resourceContentSha256(h.bytes(path)) }])
+  const reader = await openReadings(await h.save())
+  expect(reader.sheet(sheet).trial({ B2: 85 })).toEqual({ C2: 89 })
+  expect(reader.sheet(archive).trial({ B2: 85 })).toEqual({ C2: 41, D4: 37 })
+  expect(reader.sheet(sheet).cell('A2')).toBe(37)
+  expect(reader.sheet(sheet).cell('B2')).toBe(85)
+  expect(() => reader.sheet(archive).cell('D4')).toThrow('未开放')
+}, 30000)
+
+it('keeps distinct trial outputs when two reader names use B2 on the same destination sheet', async () => {
+  const { bytes } = await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx', sheets: [
+    { name: sheet, rows: [['Student', 'Score'], ['Tom', 85]] },
+    { name: archive, rows: [['Student', 'Score'], ['May', 42]] },
+  ] })
+  const h = await glxOfficeSession({ [path]: bytes }, {
+    links: [], publicCells: [{ path, sheet, cells: ['B2'] }, { path, sheet: archive, cells: ['B2'] }],
+  })
+  await h.edit(path, [{ sheet: archive, cell: 'E4', value: 2 }])
+  await h.edit(path, [{ type: 'rangeTransfer', mode: 'cut', sheet, range: 'B2', targetSheet: archive,
+    targetCell: 'D4', sourceVersion: resourceContentSha256(h.bytes(path)) }])
+  const trial = { id: 'compare', path, sheet: archive, input: 'E4', outputs: ['B2', 'D4'], minimum: 1, maximum: 3 }
+  await operateGlx(h.host, undefined!, { documentId: h.documentId, epoch: h.epoch,
+    baseRevision: h.session.revision, type: 'bindings', bindings: { ...h.snapshot().bindings, trials: [trial] } })
+  const saved = await h.save()
+  const grants = saved.bindings.publicCells!
+  for (const publicCells of [grants, [...grants].reverse()]) {
+    const project = { ...saved, bindings: { ...saved.bindings, publicCells } }
+    const script = workbookScript(await precomputeWorkbook(project, workbook))
+    const reader = Function('window', script + 'return window.workbook')({})
+    const reported = { B2: 42, D4: 85 }
+    expect(reader.sheet(archive).trial({ E4: 2 })).toEqual(reported)
+    expect(reader.sheet(archive).restore()).toEqual(reported)
+    expect((await freezeTrial(project, path, trial.id, workbook)).cells).toEqual(reported)
+    expect(reader.sheet(sheet).cell('B2')).toBe(85)
+    expect(reader.sheet(archive).cell('B2')).toBe(42)
+  }
+}, 30000)
+
+it('retains the reused range reader for its stationary cell through a second cut, undo and reopen', async () => {
+  const file = 'report.html'
+  const html = '<output id="new"></output><script>document.getElementById("new").textContent=workbook.sheet("Scores",1).cell("A2")</script>'
+  const { bytes } = await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx', sheets: [
+    { name: sheet, rows: [['Student', 'Score'], [37, 85]] }, { name: archive, rows: [['Archive']] },
+  ] })
+  const h = await glxOfficeSession({ [path]: bytes, [file]: html }, {
+    links: [], publicCells: [{ path, sheet, cells: ['B2'] }],
+  })
+  const cut = (targetCell: string) => h.edit(path, [{ type: 'rangeTransfer', mode: 'cut', sheet, range: 'B2',
+    targetSheet: archive, targetCell, sourceVersion: resourceContentSha256(h.bytes(path)) }])
+  await cut('D4')
+  await h.edit(path, [{ sheet, cell: 'B2', value: 42 }])
+  const bindings = h.snapshot().bindings
+  bindings.publicCells!.push({ path, sheet, cells: ['A2', 'B2'] })
+  await operateGlx(h.host, undefined!, { documentId: h.documentId, epoch: h.epoch,
+    baseRevision: h.session.revision, type: 'bindings', bindings })
+  const check = async (project: ProjectData) => {
+    const reader = await openReadings(project)
+    expect(reader.sheet(sheet).cell('B2')).toBe(85)
+    expect(reader.sheet(sheet, 1).cell('A2')).toBe(37)
+    expect(reader.sheet(sheet, 1).cell('B2')).toBe(42)
+    const hit = { path: [{ name: 'output', id: 'new' }] } as unknown as EditorHit
+    expect(bindingAtPoint(project, file, hit)).toMatchObject({ sourcePath: path, sheet, range: 'A2' })
+  }
+  await check(h.snapshot())
+  await cut('D5')
+  await check(await h.history('undo'))
+  await h.history('redo')
+  await check(await h.save())
+}, 30000)
+
+async function detachTrial(h: Awaited<ReturnType<typeof glxOfficeSession>>, id: string) {
+  const project = h.snapshot()
+  const trial = project.bindings.trials!.find(row => row.id === id)!
+  trial.frozen = await freezeTrial(project, path, id, workbook)
+  await operateGlx(h.host, undefined!, { documentId: h.documentId, epoch: h.epoch,
+    baseRevision: h.session.revision, type: 'bindings', bindings: project.bindings })
+  return trial.frozen
+}
+
+it('keeps a detached trial without prior origin metadata with its live reader on rename', async () => {
+  const { bytes } = await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx', sheets: [
+    { name: sheet, rows: [['Student', 'Score'], ['Tom', 42]] },
+  ] })
+  const trial = { id: 'manual', path, sheet, input: 'B2', outputs: ['B2'], minimum: 41, maximum: 43 }
+  const h = await glxOfficeSession({ [path]: bytes }, {
+    links: [], publicCells: [{ path, sheet, cells: ['B2'] }], trials: [trial],
+  })
+  const frozen = await detachTrial(h, trial.id)
+  expect(frozen.placements).toBeUndefined()
+  expect(h.snapshot().bindings.trials![0].readingOrigin).toBeUndefined()
+  await h.edit(path, [{ type: 'sheetRename', sheet, name: archive }, { sheet: archive, cell: 'B2', value: 43 }])
+  const saved = await h.save()
+  const reader = (await openReadings(saved)).sheet(sheet)
+  expect(reader.cell('B2')).toBe(43)
+  expect(reader.original).toBe(42)
+  expect(reader.trial({ B2: 41 })).toEqual({ B2: 41 })
+  expect(saved.bindings.trials![0].frozen).toEqual(frozen)
+}, 30000)
+
+it('keeps successive sheets reusing a renamed tab separate even for disjoint published cells', async () => {
+  const file = 'report.html'
+  const html = '<output id="new"></output><script>document.getElementById("new").textContent=workbook.sheet("Scores",1).cell("C2")</script>'
+  const { bytes } = await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx', sheets: [
+    { name: sheet, rows: [['Student', 'Score'], ['Tom', 85]] },
+  ] })
+  const h = await glxOfficeSession({ [path]: bytes, [file]: html }, {
+    links: [], publicCells: [{ path, sheet, cells: ['B2'] }],
+  })
+  for (const [name, cells] of [[archive, { C2: 42, C3: 44 }], ['Second', { D2: 19 }]] as const) {
+    await h.edit(path, [{ type: 'sheetRename', sheet, name }, { type: 'sheetAdd', name: sheet },
+      ...Object.entries(cells).map(([cell, value]) => ({ sheet, cell, value }))])
+    const bindings = h.snapshot().bindings
+    bindings.publicCells!.push({ path, sheet, cells: Object.keys(cells) })
+    await operateGlx(h.host, undefined!, { documentId: h.documentId, epoch: h.epoch,
+      baseRevision: h.session.revision, type: 'bindings', bindings })
+  }
+  const check = async (project: ProjectData, source: string, range: string) => {
+    const reader = await openReadings(project)
+    expect(reader.sheet(sheet).cell('B2')).toBe(85)
+    expect(reader.sheet(sheet, 1).cell('C2')).toBe(42)
+    expect(reader.sheet(sheet, 1).cell('C3')).toBe(44)
+    expect(reader.sheet(sheet, 2).cell('D2')).toBe(19)
+    expect(() => reader.sheet(sheet).cell('C2')).toThrow('未开放')
+    const hit = { path: [{ name: 'output', id: 'new' }] } as unknown as EditorHit
+    expect(bindingAtPoint(project, file, hit)).toMatchObject({ sourcePath: path, sheet: source, range })
+  }
+  await check(h.snapshot(), 'Second', 'C2')
+  await h.edit(path, [{ type: 'rangeTransfer', mode: 'cut', sheet: 'Second', range: 'C2', targetSheet: archive,
+    targetCell: 'E4', sourceVersion: resourceContentSha256(h.bytes(path)) }])
+  await check(h.snapshot(), archive, 'E4')
+  const trial = { id: 'manual', path, sheet: archive, input: 'E4', outputs: ['E4'], minimum: 41, maximum: 43 }
+  await operateGlx(h.host, undefined!, { documentId: h.documentId, epoch: h.epoch,
+    baseRevision: h.session.revision, type: 'bindings', bindings: { ...h.snapshot().bindings, trials: [trial] } })
+  const frozen = await detachTrial(h, trial.id)
+  expect(frozen).toEqual({ cells: { C2: 42 }, columns: { C2: [41, 42, 43] } })
+  expect((await openReadings(h.snapshot())).sheet(sheet, 1).trial({ C2: 43 })).toEqual({ C2: 43 })
+  await h.edit(path, [{ type: 'sheetRename', sheet: 'Second', name: 'Roster' }])
+  const saved = await h.save()
+  await check(saved, archive, 'E4')
+  const reader = await openReadings(saved)
+  expect(reader.sheet(sheet, 1).trial({ C2: 43 })).toEqual({ C2: 43 })
+  expect(reader.sheet(sheet, 1).original).toBe(42)
+  expect(reader.sheet(sheet).trial).toBeUndefined()
+  expect(reader.sheet(sheet, 2).trial).toBeUndefined()
+  expect(saved.bindings.trials![0].frozen).toEqual(frozen)
 }, 30000)
 
 it.each([false, true])('uses the moved cells for a later trial, regardless of grant order (reverse=%s)', async reverse => {
