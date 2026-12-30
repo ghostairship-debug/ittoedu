@@ -2646,7 +2646,10 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             onClick={() => updateFilePins(value.pinned ? filePinsRef.current.filter(item => fileReferenceIdentity(item) !== identity)
               : [...filePinsRef.current, { ...value, pinned: true }])}><Pin size={13} /><span>{value.pinned ? '已固定' : '固定'}</span></button>
           <button type="button" aria-label={`移除文件引用 ${name}`} title="仅移除本次输入的引用" disabled={busy} onClick={() => {
-            removedFileAutomatic.current.add(identity)
+            // The withdrawn draft outlives the current focus. Keep it held without the removed file.
+            if (active && withdrawn?.file && fileReferenceIdentity(withdrawn.file) === identity)
+              withdrawnByConversation.current.set(active.conversationId, {})
+            else removedFileAutomatic.current.add(identity)
             updateFilePins(filePinsRef.current.filter(item => fileReferenceIdentity(item) !== identity))
             setReferenceTurn(turn => turn + 1)
           }}><X size={13} /></button>

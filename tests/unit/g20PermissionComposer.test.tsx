@@ -550,6 +550,53 @@ it('withdraws the original page for this message only, then follows the open pag
   expect(screen.queryByLabelText('切换引用范围：讲义.pptx，第 3 页')).toBeNull()
 })
 
+it.each([true, false])('keeps a withdrawn sheet choice across chats (removed: %s)', async removed => {
+  const path = 'C:/workspace/old.xlsx'
+  const pending: ExecutionSubmissionRecord = { ...queued, fileContext: {
+    openFiles: [], references: [{ path, scope: 'sheet', focus: { sheet: 'S1' }, pinned: false }],
+  } }
+  const other = { ...conversation, conversationId: 'c2', title: '另一会话', inputDraft: '其他草稿' }
+  const records = new Map([[conversation.conversationId, conversation], [other.conversationId, other]])
+  let waiting = [pending]
+  const send = vi.fn<ExecutionDesktopAPI['send']>(async input => ({
+    conversation: structuredClone(conversation), submission: { ...queued, submissionId: input.submissionId },
+  }))
+  const service = api([], {
+    send, workspace: async () => ({ workspace, conversations: [...records.values()] }),
+    conversation: async (_, id) => records.get(id) ?? null,
+    draft: async ({ conversationId, text, expectedRevision }) => {
+      const saved = { ...records.get(conversationId)!, inputDraft: text, revision: expectedRevision + 1 }
+      records.set(conversationId, saved)
+      return saved
+    },
+    submissions: async () => waiting,
+    deleteSubmission: async () => { waiting = []; return { ...pending, state: 'cancelled' } },
+  })
+  const captureDocuments = async () => [{
+    documentId: 'glx', epoch: 'e', revision: 1, writable: [{ kind: 'document' as const }],
+    selection: [{ kind: 'course-instance' as const, surfaceId: 'A', instanceId: 'one' }],
+  }]
+  render(<ExecutionAssistant root="C:/workspace" api={service} settingsAPI={settingsAPI()}
+    captureDocuments={captureDocuments} prepareSend={vi.fn(async () => true)} />)
+  fireEvent.click(await screen.findByRole('button', { name: '撤回编辑' }))
+  const remove = await screen.findByRole('button', { name: '移除文件引用 old.xlsx' })
+  if (removed) {
+    fireEvent.click(remove)
+    expect(remove).not.toBeInTheDocument()
+  }
+  const side = within(screen.getByRole('complementary', { name: '会话列表' }))
+  fireEvent.click(side.getByRole('button', { name: other.title }))
+  await screen.findByDisplayValue(other.inputDraft)
+  fireEvent.click(side.getByRole('button', { name: conversation.title }))
+  await screen.findByDisplayValue(queued.text)
+  expect(!!screen.queryByRole('button', { name: '移除文件引用 old.xlsx' })).toBe(!removed)
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(send).toHaveBeenCalledOnce())
+  const request = send.mock.calls[0]![0]
+  expect(request.documents).toEqual([])
+  expect(request.fileContext?.references).toEqual(removed ? [] : pending.fileContext?.references)
+})
+
 it('keeps the queue intact while files for another draft are being added', async () => {
   let finish!: () => void
   const select = vi.fn(() => new Promise<never[]>(resolve => { finish = () => resolve([]) }))
