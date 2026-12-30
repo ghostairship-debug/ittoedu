@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { ProjectData } from '../../core/v2/guolingProject'
+import type { Visit } from '../../shared/workbench/glxJourney'
 
 type Page = ProjectData['deck']['pages'][number]
 type View = NonNullable<Page['view']>
@@ -35,7 +36,7 @@ export function usePageSessions(pages: Page[] | undefined, current: Page | undef
 }
 
 export type PageTurn = { follow?: boolean; relative?: 1 | -1; finish?(ok: boolean): void }
-export type PageVisit = PageTurn & { id: string; from?: string }
+export type PageVisit = PageTurn & { id: string; from?: Visit }
 export type SharedPage = {
   view: View
   visit?: PageVisit
@@ -123,7 +124,7 @@ export function useSharedPage(frame: RefObject<HTMLIFrameElement | null>, ready:
         })
         // On a relative turn a program can already have moved to this
         // view before an interposed page got the focus. Don't run it twice.
-        if (accepted && visit?.from !== pageId && (view.index > 0 || advanced.current === view.index) && view.kind !== 'menu')
+        if (accepted && visit?.from?.pageId !== pageId && (view.index > 0 || advanced.current === view.index) && view.kind !== 'menu')
           ask('glx.view.current', i => i === view.index ? confirm() : show())
         else show()
       }

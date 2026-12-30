@@ -12,6 +12,7 @@ import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import type { DocumentHostAPI } from '../../shared/workbench/desktop'
 import type { DocumentSnapshot, DocumentSnapshotHead } from '../../shared/workbench/document'
 import type { GlxDocumentScope, GlxImportSource } from '../../shared/workbench/glxDesktop'
+import type { Visit } from '../../shared/workbench/glxJourney'
 import { isGlxImage } from '../../shared/workbench/glxImageDisplay'
 import { editorShortcut } from '../../shared/editorShortcuts'
 import { HTML_AUTHORING_DATA_ID, readHtmlAuthoringRecords, refreshHtmlAuthoringConsumer } from '../../shared/html/htmlAuthoringRecords'
@@ -76,7 +77,6 @@ type FindCommand = { label: string; run(query?: string): void }
 type SourceChange = { path: string; before?: string; after: string }
 type SourceRange = { from: number; to: number }
 type Focus = { path: string; originPageId?: string; textSource?: boolean; sourceRange?: SourceRange; size?: { width: number; height: number }; point?: Hit; blockId?: string; liveHost?: HTMLDivElement; ownerPageId?: string }
-type Paused = { pageId: string; cameraId?: string; stateId?: string }
 type View = { snapshot: DocumentSnapshot; project: ProjectData }
 type SaveTarget = { saveAs: boolean; project?: { locked: boolean } }
 type Frame = GlxDocumentScope & { path: string; pageId: string; blockId?: string }
@@ -206,7 +206,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const [suspended, suspend] = useState(false)
   const [preview, setPreview] = useState(false)
   const [previewRun, setPreviewRun] = useState(0)
-  const [paused, setPaused] = useState<Paused>()
+  const [paused, setPaused] = useState<Visit>()
   const [deepPlay, setDeepPlay] = useState(false)
   const [picked, setPicked] = useState<GlxInlineHit>()
   const [behaviorMode, setBehaviorMode] = useState<BehaviorMode>()
@@ -253,8 +253,6 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     const available = new Set(pages.map(p => p.id))
     return pageSelection.filter(id => available.has(id))
   }, [pageSelection, pageId, pages])
-  const currentPageId = useRef(pageId)
-  currentPageId.current = pageId
   const retainedNotice = useMemo(() => {
     if (!project || !page) return
     let count = 0
@@ -267,6 +265,8 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     if (count) return '本页有 ' + count + ' 处旧手改尚未写入正文，仍保留在原稿中。预览和读者网页仅显示已转写的内容。'
   }, [page, project])
   const { stateId, scene, showAllLayers, onAllLayers, visibleInScene } = useGlxScene(project, pageId, preview)
+  const currentPage = useRef<Visit | undefined>(undefined)
+  currentPage.current = pageId ? { pageId, stateId, cameraId } : undefined
   const layers = useMemo(() => project && pageId ? pageLayers(project, pageId, stateId, showAllLayers) : undefined,
     [project, pageId, stateId, showAllLayers])
   const ids = useMemo(() => blockSelection.filter(id => layers?.visibleIds.has(id)), [blockSelection, layers])
@@ -521,7 +521,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     [preview, paused])
   useEffect(() => () => visit?.finish?.(false), [visit])
   const onPage = useCallback((id: string, turn?: PageTurn) => {
-    const from = currentPageId.current
+    const from = currentPage.current?.pageId
     const pages = latest.current?.project.deck.pages
     const target = pages?.find(p => p.id === id)
     const source = turn?.relative && pages?.find(p => p.id === from)
@@ -539,7 +539,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       callback?.(ok)
     }
     if (!target?.view) finish(true)
-    setVisit({ id, from, follow: turn?.follow, relative, finish })
+    setVisit({ id, from: currentPage.current, follow: turn?.follow, relative, finish })
     // The original editor temporarily owns the live canvas frame. An
     // in-document turn moves that ownership too, without moving the DOM.
     if (target?.view && turn?.follow) setFocus(open => {
@@ -785,7 +785,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     return {
       view: item.view, visit: visible ? visit : undefined,
       changed(index, relative) {
-        if (!visible || currentPageId.current !== item.id) return
+        if (!visible || currentPage.current?.pageId !== item.id) return
         const target = pageFromView(pages!, item, index, preview ? relative : undefined)
         if (target && target.id !== item.id) {
           const arrived = target.view?.index === index && sessionKey(target) === sessionKey(item)
@@ -793,12 +793,19 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         } else updateInnerView(n => n + 1)
       },
       refused(index) {
-        if (!visible || currentPageId.current !== item.id) return
+        if (!visible || currentPage.current?.pageId !== item.id) return
         const actual = index === undefined ? undefined : pageFromView(pages!, item, index)
-        const previous = pages!.find(p => p.id === visit?.from)
+        const origin = visit?.id === item.id ? visit.from : undefined
+        const previous = pages!.find(p => p.id === origin?.pageId)
         const other = previous && sessionKey(previous) !== sessionKey(item)
         const fallback = other ? previous : actual ?? previous ?? pages!.find(p => sessionKey(p) === sessionKey(item) && p.view?.index === 0)
         if (fallback && fallback.id !== item.id) onPage(fallback.id, { follow: !other })
+        // A refused visit never left the original step or camera. Restore the
+        // trial's view without replaying the action that led to it.
+        if (preview && origin && fallback?.id === origin.pageId) {
+          scene(origin.stateId)
+          camera(origin.cameraId)
+        }
         reportNavigation('网页未进入“' + item.title + '”。请先在试运行中完成原网页要求的操作，再选择此页。')
       },
     }

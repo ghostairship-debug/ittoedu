@@ -174,6 +174,32 @@ it('共享网页只装入一次，页带、试运行和混排往返保留输入�
   expect(errors).toEqual([])
 }, 40_000)
 
+it('试运行跳转被网页拒绝时保留原页的讲解步骤和特写镜头', async () => {
+  const row = (id:string, index:number) => ({ id, path:'gallery.html', width:800, height:460, title:id,
+    view:{ group:'gallery', kind:'tab', index } })
+  const pages = [{ id:'note', path:'note.html', width:800, height:460, title:'说明' }, row('first', 0), row('locked', 1)]
+  const states = [{id:'intro', name:'提示', pageId:'note', initial:true}, {id:'answer', name:'答案', pageId:'note'}]
+  const cameras = [{id:'detail', name:'特写', pageId:'note', viewport:{x:0,y:0,w:560,h:320}}]
+  const { page, current, command, errors } = await workspace(createGlxModel({ title:'讲解', files:{
+    'note.html':Buffer.from('<button data-state="answer">揭晓</button><button data-camera="detail">特写</button><button data-jump="locked">看下页</button>'),
+    'gallery.html':Buffer.from('<nav role="tablist"><button role="tab" aria-selected="true">开场</button><button role="tab" aria-selected="false" disabled>待解锁</button></nav>'),
+    '.guoling/deck.json':Buffer.from(JSON.stringify({pages, toc:[{pageIds:pages.map(p=>p.id)}]})),
+    '.guoling/canvas.json':Buffer.from(JSON.stringify({blocks:[],states,cameras})),
+  }}))
+  await command('试运行')
+  await current.getByText('揭晓').click()
+  await page.locator('.glx-workspace[data-state-id="answer"]').waitFor()
+  await current.getByText('特写').click()
+  const world = page.locator('.glx-page-session:not([hidden]) .glx-surface-world')
+  await expect.poll(() => world.getAttribute('data-camera-id')).toBe('detail')
+  await current.getByText('看下页').press('Enter')
+  await page.getByText(/网页未进入/).waitFor()
+  await page.locator('.glx-workspace[data-active-page="note"]').waitFor()
+  expect([await page.locator('.glx-workspace').getAttribute('data-state-id'), await world.getAttribute('data-camera-id')])
+    .toEqual(['answer', 'detail'])
+  expect(errors).toEqual([])
+}, 40_000)
+
 it('两组程序交错推进时不重放，显式跳转、GLX 条件、网页拒绝和历史均按真实落点', async () => {
   const html=`<!doctype html><header></header><main></main><input>
 <button id="forward">站内下一步</button><button id="jump">站内直达</button><button id="back">返回来处</button>
