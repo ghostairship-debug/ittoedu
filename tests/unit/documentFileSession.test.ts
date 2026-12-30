@@ -262,6 +262,33 @@ describe('Markdown projection on the main document owner', () => {
     expect(f.session.getSnapshot()).toMatchObject({ conflict: null, dirty: false })
     expect(await fs.readFile(f.filename, 'utf8')).toBe('东门\n观察\n灰雁和野鸭\n行程\n彩笔')
   })
+  it.each(['another line', 'the same answer', 'while typing the next answer'])(
+    'rechecks a manually restored original when the disk changes %s', async change => {
+      const f = await fixture('N Gate\nDate\nRobin\nVisit\nPen', 'route.txt')
+      f.session.edit('E Gate\nDate\nDuck\nVisit\nPen')
+      await f.session.drain()
+      await fs.writeFile(f.filename, 'W Gate\nDate\nCrow\nVisit\nPen')
+      await observeNow(f)
+      const [gate, bird] = f.session.getSnapshot().conflictHunks
+      f.session.setConflictDraft(gate!.id, 'N')
+      await f.session.resolveConflictHunk(gate!.id, 'local', 'N')
+      const changedGate = change === 'the same answer'
+      const manual = change === 'while typing the next answer' ? 'Duck and Owl' : undefined
+      if (manual) f.session.setConflictDraft(bird!.id, manual)
+      const newer = (changedGate ? 'S' : 'W') + ' Gate\nDate\nCrow\nVisit\nPencil'
+      await fs.writeFile(f.filename, newer)
+      await observeNow(f)
+      expect(f.session.getSnapshot().source).toMatch(/^N Gate/)
+      await f.session.resolveConflictHunk(bird!.id, 'local', manual)
+      if (changedGate) {
+        expect(await fs.readFile(f.filename, 'utf8')).toBe(newer)
+        expect(f.session.getSnapshot().conflictHunks).toMatchObject([{ local: 'N', remote: 'S' }])
+        await f.session.resolveConflictHunk(gate!.id, 'remote')
+      }
+      expect(f.session.getSnapshot().conflict).toBeNull()
+      if (manual) expect(await f.session.flush()).toBe(true)
+      expect(await fs.readFile(f.filename, 'utf8')).toBe((changedGate ? 'S' : 'N') + ' Gate\nDate\n' + (manual ?? 'Duck') + '\nVisit\nPencil')
+    })
   it('compares the manual choice against an actual subsequent edit before writing', async () => {
     const f = await fixture('白鹭', '鸟.txt')
     f.session.edit('野鸭'); await f.session.drain()

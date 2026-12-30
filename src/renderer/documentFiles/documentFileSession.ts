@@ -4,7 +4,7 @@ import { isSourceDocumentModel, type DocumentSnapshot } from '../../shared/workb
 import { TextDriver } from '../../core/drivers/TextDriver'
 import { markdownRefPath, markdownSnapshotDocument } from '../../shared/workbench/markdownFileAdapter'
 import { DocumentAckUnknownError, DocumentBlockedInputError, DocumentProjection } from '../documents/DocumentProjection'
-import { documentSourceEdits, mergedDocumentSource, planDocumentSourceMerge, type DocumentConflictHunk, type DocumentSourceMerge, type SourceEdit } from './documentSourceMerge'
+import { documentSourceEdits, mergedDocumentSource, planDocumentSourceMerge, planSourceEditMerge, type DocumentConflictHunk, type DocumentSourceMerge, type SourceEdit } from './documentSourceMerge'
 import { documentRelativePathSchema } from '../../shared/document/resources'
 import { markdownResourceReferences } from '../../shared/document/markdownResourceReferences'
 import { fileResourceMime } from '../../shared/document/fileResourceMime'
@@ -636,27 +636,28 @@ export class DocumentFileSession {
     else if (capture?.documentId === saved.documentId && capture.epoch === saved.epoch) this.diskSource = capture.source
     this.observation = undefined
   }
-  private showMerge(local: SourceCandidate, observation: DocumentFileObservation, previous?: DocumentSourceMerge) {
+  private showMerge(local: SourceCandidate, observation: DocumentFileObservation) {
     if (!observation.model || !isSourceDocumentModel(observation.model)) throw new Error('磁盘文件格式已改变')
     const disk: OpenDocumentResult = { ref: this.ref, source: observation.model.source, version: { contentVersion: observation.version!, attachments: [] }, diagnostics: [] }
     // Compare an accepted answer as one range, even when the author only
     // kept part of a longer replacement. A new edit there needs a fresh choice.
+    const previous = this.conflictPlan
     const choices = previous && previous.base === this.diskSource ? previous.conflicts.filter(hunk => hunk.resolution !== null) : []
     const plan = planDocumentSourceMerge(this.diskSource!, local.localSource, disk.source, choices)
+    // Restoring the original leaves no local diff. Compare that explicit
+    // answer with the latest disk edits, including replacements spanning it.
+    const restored = choices.filter(hunk => hunk.resolution === hunk.base)
+      .map(({ from, to, base }) => ({ from, to, text: base }))
+    if (restored.length) {
+      const compared = planSourceEditMerge(plan.base, restored, plan.edits.filter(edit => edit.remoteOnly))
+      plan.edits = [...plan.edits.filter(edit => !edit.remoteOnly), ...compared.edits.filter(edit => edit.remoteOnly)]
+      plan.conflicts.push(...compared.conflicts)
+      plan.conflicts.sort((a, b) => a.from - b.from)
+    }
     for (const old of choices) {
       const hunk = plan.conflicts.find(item => item.id === old.id)
-      if (hunk) {
-        if (hunk.local === old.resolution && hunk.remote === old.remote) hunk.resolution = hunk.local
-      } else if (old.resolution === old.base) {
-        // Restoring the original leaves no local diff. The disk edits in
-        // this range were explicitly declined, even on subsequent card undos.
-        const inside = plan.edits.filter(edit => old.from <= edit.from && edit.to <= old.to)
-        if (!inside.length || !inside.every(edit => edit.remoteOnly)) continue
-        plan.edits = plan.edits.filter(edit => !inside.includes(edit))
-        plan.conflicts.push({ ...old, local: old.base })
-      }
+      if (hunk && hunk.local === old.resolution && hunk.remote === old.remote) hunk.resolution = hunk.local
     }
-    if (choices.length) plan.conflicts.sort((a, b) => a.from - b.from)
     this.conflictPlan = plan
     this.conflictCandidate = local
     this.update({ conflict: disk, conflictHunks: plan.conflicts.filter(hunk => hunk.resolution === null), source: mergedDocumentSource(plan), dirty: true })
@@ -771,7 +772,7 @@ export class DocumentFileSession {
     }
     const plan = this.showMerge(candidate, observation)
     await this.restoreConflictDrafts()
-    if (!plan.conflicts.length && !this.state.composing) { await this.reconcile('local', { ...candidate, source: mergedDocumentSource(plan) }, observation, generation); this.schedule() }
+    if (!plan.conflicts.some(hunk => hunk.resolution === null) && !this.state.composing) { await this.reconcile('local', { ...candidate, source: mergedDocumentSource(plan) }, observation, generation); this.schedule() }
   }
   private async reconcile(choice: 'disk' | 'local', candidate: SourceCandidate, observation = this.observation, generation?: number): Promise<boolean> {
     if (!this.projection || !observation) throw new Error('请先重新读取磁盘版本')
@@ -786,7 +787,7 @@ export class DocumentFileSession {
       const rebased = selected === undefined ? null : rebaseHistorySource(candidate.localSource, current.model.source, selected)
       if (rebased === null) {
         const plan = this.showMerge({ revision: current.revision, localSource: current.model.source }, observation)
-        if (plan.conflicts.length) return false
+        if (plan.conflicts.some(hunk => hunk.resolution === null)) return false
         source = mergedDocumentSource(plan)
       } else source = rebased
       choice = 'local'
@@ -826,7 +827,7 @@ export class DocumentFileSession {
       && current && isSourceDocumentModel(current.model) && current.model.source !== this.conflictCandidate.localSource) {
       // A card can undo a change while the conflict panel stays open.
       // Apply the choice to the latest draft, never submit the old preview.
-      plan = this.showMerge({ revision: current.revision, localSource: current.model.source }, this.observation, plan)
+      plan = this.showMerge({ revision: current.revision, localSource: current.model.source }, this.observation)
       const fresh = plan.conflicts.find(item => item.id === id)
       if (!fresh || fresh.resolution !== null || fresh.local !== hunk.local || fresh.remote !== hunk.remote) return
       hunk = fresh
@@ -869,8 +870,7 @@ export class DocumentFileSession {
     } catch (error) { this.fail(error); return }
     if (!remaining.length && this.deferredObservation) {
       const observation = this.deferredObservation; this.deferredObservation = undefined
-      this.conflictPlan = null; this.conflictCandidate = null
-      this.update({ conflict: null, conflictHunks: [], conflictOrigin: undefined })
+      // Let observe compare the confirmed answers before retiring this plan.
       const binding = this.committedDocument?.binding
       try {
         await this.observe(observation)
