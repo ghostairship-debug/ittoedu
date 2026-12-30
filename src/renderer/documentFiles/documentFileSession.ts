@@ -24,20 +24,21 @@ function restoredAnswers(value: SourceConflictRecovery, base: string): SourceAns
     if (data?.kind !== restoredAnswerKind || !Array.isArray(data.ranges) || data.ranges.length !== value.hunks.length) return
     const answers: SourceAnswer[] = []
     for (const [index, { id, text }] of value.hunks.entries()) {
-      const { from, to, remote } = data.ranges[index]
+      // Older records stored only answers that exactly restored the original.
+      const { from, to, remote, original = text } = data.ranges[index]
       if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || from > to || to > base.length ||
-        typeof remote !== 'string' || base.slice(from, to) !== text) return
+        typeof remote !== 'string' || base.slice(from, to) !== original) return
       answers.push({ id, from, to, text, remote })
     }
     return answers
   } catch { return }
 }
 
-function compareSource(base: string, local: string, remote: string, restored: SourceAnswer[], prior: SourceAnswer[] = []) {
-  const choices = [...restored, ...prior].sort((a, b) => a.from - b.from)
+function compareSource(base: string, local: string, remote: string, choices: SourceAnswer[]) {
   const plan = planDocumentSourceMerge(base, local, remote, choices)
   // Returning to the original leaves no local diff. Keep this explicit answer
   // separate from the current disk comparison, which can change at every poll.
+  const restored = choices.filter(answer => answer.text === base.slice(answer.from, answer.to))
   if (restored.length) {
     const compared = planSourceEditMerge(base, restored, plan.edits.filter(edit => edit.remoteOnly))
     plan.edits = [...plan.edits.filter(edit => !edit.remoteOnly), ...compared.edits.filter(edit => edit.remoteOnly)]
@@ -146,6 +147,7 @@ export class DocumentFileSession {
   private sourceChangeHints?: { source: string; changes: Array<{ from: number; to: number; inserted: number }> }
   private conflictCandidate: SourceCandidate | null = null
   private conflictDraftTail: Promise<void> = Promise.resolve()
+  private answerAck?: Promise<void>
   private sourceConflictCandidates: SourceConflictCandidate[] = []
   private deferredObservation?: DocumentFileObservation
   private saveCapture?: { documentId: string; epoch: string; revision: number; source: string }
@@ -685,12 +687,9 @@ export class DocumentFileSession {
     const disk: OpenDocumentResult = { ref: this.ref, source: observation.model.source, version: { contentVersion: observation.version!, attachments: [] }, diagnostics: [] }
     // Compare an accepted answer as one range, even when the author only
     // kept part of a longer replacement. A new edit there needs a fresh choice.
-    const previous = this.conflictPlan
-    const prior = previous?.base === this.diskSource ? previous?.conflicts.flatMap(({ id, from, to, base, remote, resolution }) =>
-      resolution !== null && resolution !== base ? [{ id, from, to, remote, text: resolution }] : []) : undefined
     const kept = this.conflictCandidate?.restored
     const restored = kept?.base === this.diskSource ? kept : undefined
-    const plan = compareSource(this.diskSource!, local.localSource, disk.source, restored?.answers ?? [], prior)
+    const plan = compareSource(this.diskSource!, local.localSource, disk.source, restored?.answers ?? [])
     this.conflictPlan = plan
     this.conflictCandidate = { ...local, restored }
     this.update({ conflict: disk, conflictHunks: plan.conflicts.filter(hunk => hunk.resolution === null), source: mergedDocumentSource(plan), dirty: true })
@@ -779,6 +778,7 @@ export class DocumentFileSession {
     return true
   }
   private async observe(observation: DocumentFileObservation, generation = this.watchGeneration) {
+    while (this.answerAck) await this.answerAck.catch(() => undefined)
     if (this.disposed || this.closeSuspended || this.savingAs || generation !== this.watchGeneration || !this.projection) return
     const current = this.projection.read().committed!
     // A disk publication preceding its own ACK is still owned by this save.
@@ -869,6 +869,7 @@ export class DocumentFileSession {
     catch (error) { this.fail(error) }
   }
   async resolveConflictHunk(id: string, choice: 'local' | 'remote', customText?: string) {
+    while (this.answerAck) await this.answerAck.catch(() => undefined)
     let plan = this.conflictPlan, hunk = plan?.conflicts.find(item => item.id === id)
     if (!plan || !hunk || hunk.resolution !== null) return
     const current = this.committedDocument
@@ -911,17 +912,21 @@ export class DocumentFileSession {
     // comparison is pending. A disk-only edit may be withdrawn at any poll.
     const source = mergedDocumentSource({ ...plan, edits: plan.edits.filter(edit => !edit.remoteOnly) })
     this.update({ source: remaining.length ? preview : source, conflictHunks: remaining, conflictDrafts })
-    try {
-      await this.submit(source)
+    const { from, to, remote, resolution: text } = hunk
+    // The choice spans a draft update and a recovery write. Closing during
+    // the first one must wait for the second, even if the field is now empty.
+    const ack = this.submit(source).then(async () => {
       const confirmed = await this.projection!.drain()
-      const { from, to, remote, base } = hunk
       const answers = (this.conflictCandidate?.restored?.answers ?? []).filter(answer =>
         !(from < answer.to && answer.from < to || from === answer.from && to === answer.to))
-      if (hunk.resolution === base) answers.push({ id, from, to, text: base, remote })
+      answers.push({ id, from, to, text, remote })
       this.conflictCandidate = { revision: confirmed.revision, localSource: source,
-        restored: answers.length ? { base: plan.base, answers: answers.sort((a, b) => a.from - b.from) } : undefined }
+        restored: { base: plan.base, answers: answers.sort((a, b) => a.from - b.from) } }
       await this.persistConflictDrafts()
-    } catch (error) { this.fail(error); return }
+    })
+    this.answerAck = ack
+    try { await ack } catch (error) { this.fail(error); return }
+    finally { if (this.answerAck === ack) this.answerAck = undefined }
     if (!remaining.length && this.deferredObservation) {
       const observation = this.deferredObservation; this.deferredObservation = undefined
       // Let observe compare the confirmed answers before retiring this plan.
@@ -974,7 +979,9 @@ export class DocumentFileSession {
       diskVersion: observation?.version ?? null, ...(baseline === undefined ? {} : { conflictBaseline: baseline }), hunks: drafts }] : []
     if (answers.length && candidate && current.binding.kind === 'file') sourceConflicts.push({
       documentId: current.documentId, epoch: current.epoch, source: candidate.localSource, diskVersion: current.binding.version,
-      conflictBaseline: JSON.stringify({ kind: restoredAnswerKind, ranges: answers.map(({ from, to, remote }) => ({ from, to, remote })) }),
+      conflictBaseline: JSON.stringify({ kind: restoredAnswerKind, ranges: answers.map(({ from, to, remote }) => ({
+        from, to, remote, original: candidate.restored!.base.slice(from, to),
+      })) }),
       hunks: answers.map(({ id, text }) => ({ id, text })),
     })
     if (this.sourceInputRecovery) sourceConflicts.push({ documentId: current.documentId, epoch: current.epoch,
@@ -987,6 +994,8 @@ export class DocumentFileSession {
     return this.conflictDraftTail
   }
   async preserveDraft(mode: 'save' | 'preserve' = 'preserve'): Promise<boolean> {
+    // More than one choice can already be queued behind the same input.
+    while (this.answerAck) await this.answerAck.catch(() => undefined)
     // Main owns file saving. Its save decision needs confirmed authoring input,
     // whereas preserving recovery can keep raw input outside the document.
     if (mode === 'save') return this.confirmInput(false)

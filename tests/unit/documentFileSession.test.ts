@@ -364,6 +364,61 @@ describe('Markdown projection on the main document owner', () => {
     expect(await fs.readFile(f.filename, 'utf8')).toBe(gate + '门\n观察\n野鸭')
     expect(await restarted.documents.readAuthoringDrafts(view.documentId!)).toBeNull()
   })
+  it.each([false, true])('keeps a partly restored answer intact after the disk briefly agrees with the original (reopen %s)', async reopen => {
+    const f = await fixture('白鹭\n观察\n北门', '计划.txt')
+    f.session.edit('野鸭\n观察\n东门'); await f.session.drain()
+    await fs.writeFile(f.filename, '灰雁\n观察\n西门'); await observeNow(f)
+    const [bird, gate] = f.session.getSnapshot().conflictHunks
+    f.session.setConflictDraft(bird!.id, '白鸭')
+    await f.session.resolveConflictHunk(bird!.id, 'local', '白鸭')
+    await fs.writeFile(f.filename, '白鹭\n观察\n西门'); await observeNow(f)
+    expect(f.session.getSnapshot().conflictHunks.map(h => h.id)).toEqual([gate!.id])
+    if (reopen) {
+      expect(await f.session.preserveAndClose()).toBe(true)
+      const restarted = hosts.track(createMarkdownTestHost(f.journal))
+      f.documents = restarted.documents
+      f.session = new DocumentFileSession(f.ref, { ...f.port, documents: f.documents })
+      views.push(f.session); await f.session.open()
+    }
+    const latest = '黑鹭\n观察\n西门'
+    await fs.writeFile(f.filename, latest); await observeNow(f)
+    await f.session.resolveConflictHunk(gate!.id, 'local')
+    expect(await fs.readFile(f.filename, 'utf8')).toBe(latest)
+    expect(f.session.getSnapshot().conflictHunks).toMatchObject([{ local: '白鸭', remote: '黑鹭' }])
+    await f.session.resolveConflictHunk(bird!.id, 'local')
+    expect(await fs.readFile(f.filename, 'utf8')).toBe('白鸭\n观察\n东门')
+  })
+  it.each([false, true])('waits for the latest hand-picked answer before closing (queued %s)', async queued => {
+    const f = await fixture('北门\n观察\n白鹭\n行程\n铅笔', '计划.txt')
+    f.session.edit('东门\n观察\n野鸭\n行程\n钢笔'); await f.session.drain()
+    await fs.writeFile(f.filename, '西门\n观察\n灰雁\n行程\n彩笔'); await observeNow(f)
+    const [gate, bird, pen] = f.session.getSnapshot().conflictHunks
+    f.session.setConflictDraft(gate!.id, '北')
+    expect(await f.session.preserveDraft()).toBe(true)
+    let release!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    const dispatch = f.documents.dispatch
+    vi.spyOn(f.documents, 'dispatch').mockImplementationOnce(async (...args) => { await pending; return dispatch(...args) })
+    const persist = f.documents.writeAuthoringDrafts
+    const writes = vi.spyOn(f.documents, 'writeAuthoringDrafts')
+    if (queued) writes.mockImplementationOnce(persist)
+    writes.mockRejectedValue(new Error('答案还未保留'))
+    const previous = queued && f.session.resolveConflictHunk(pen!.id, 'local', '毛')
+    const resolving = f.session.resolveConflictHunk(gate!.id, 'local', '北')
+    const closing = f.session.preserveAndClose()
+    release()
+    expect(await closing).toBe(false)
+    await previous; await resolving
+    writes.mockRestore()
+    expect(await f.session.preserveAndClose()).toBe(true)
+    const restarted = hosts.track(createMarkdownTestHost(f.journal))
+    const view = new DocumentFileSession(f.ref, { ...f.port, documents: restarted.documents })
+    views.push(view); await view.open()
+    expect(view.getSnapshot().conflictHunks.map(h => h.id)).toEqual(queued ? [bird!.id] : [bird!.id, pen!.id])
+    if (!queued) await view.resolveConflictHunk(pen!.id, 'local', '毛')
+    await view.resolveConflictHunk(bird!.id, 'local')
+    expect(await fs.readFile(f.filename, 'utf8')).toBe('北门\n观察\n野鸭\n行程\n毛笔')
+  })
   it('compares the manual choice against an actual subsequent edit before writing', async () => {
     const f = await fixture('白鹭', '鸟.txt')
     f.session.edit('野鸭'); await f.session.drain()
