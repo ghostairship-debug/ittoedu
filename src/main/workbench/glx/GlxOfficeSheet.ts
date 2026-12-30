@@ -250,8 +250,13 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
         return
       }
       if (flow && tag === 'table') {
-        const rows = tableRows(element as HTMLTableElement)
+        const table = element as HTMLTableElement
+        const caption = table.caption
+        const below = caption && win.getComputedStyle(caption).captionSide === 'bottom'
+        if (caption && !below) walk(caption, clip, block, axes)
+        const rows = tableRows(table)
         if (rows.length) items.push({ kind: 'table', rows })
+        if (caption && below) walk(caption, clip, block, axes)
         return
       }
       if (tag === 'img') {
@@ -356,7 +361,7 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
           const point = center(local)
           Object.assign(bounds, { x: point.x - w / 2, y: point.y - h / 2, w, h, rotate })
         }
-        const group = element.closest('h1,h2,h3,h4,h5,h6,p,li,div,article,blockquote,section,body') ?? element
+        const group = element.closest('h1,h2,h3,h4,h5,h6,p,li,div,article,blockquote,section,caption,body') ?? element
         if (!groups.has(group)) groups.set(group, nextParagraph++)
         items.push({ kind: 'text', text: flow ? text : text.trim(), paragraph: groups.get(group)!,
           heading: /^h[1-6]$/.test(group.localName) ? Number(group.localName[1]) : 0, box: bounds,

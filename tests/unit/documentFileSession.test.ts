@@ -168,6 +168,32 @@ describe('Markdown projection on the main document owner', () => {
     } finally { stop() }
   })
 
+  it.each([true, false])('saves the next edit to the copy only after Save As succeeds (%s)', async confirmed => {
+    const f = await fixture('原稿')
+    const target = path.join(f.root, 'copy.md')
+    f.session.edit('第一稿')
+    let start!: () => void, finish!: () => void
+    const started = new Promise<void>(resolve => { start = resolve })
+    const waiting = new Promise<void>(resolve => { finish = resolve })
+    const dialog = vi.spyOn(f.documents, 'saveWithDialog').mockImplementation(async id => {
+      const snapshot = confirmed ? await f.documents.save(id, target) : null
+      start()
+      await waiting
+      return snapshot
+    })
+    const copy = f.session.saveAs()
+    await started
+    f.session.edit('第二稿')
+    const save = f.session.flush()
+    finish()
+    expect(await copy).toBe(confirmed)
+    expect(await save).toBe(confirmed)
+    expect(dialog).toHaveBeenCalledOnce()
+    expect(await fs.readFile(f.filename, 'utf8')).toBe('原稿')
+    if (confirmed) expect(await fs.readFile(target, 'utf8')).toBe('第二稿')
+    expect(f.session.getSnapshot()).toMatchObject({ source: '第二稿', dirty: !confirmed })
+  })
+
   it('keeps the Save As ACK source as base when the new location is externally edited before its observation', async () => {
     const f = await fixture('A\nB\nC')
     f.session.edit('A\nB saved\nC'); await f.session.drain()

@@ -506,8 +506,8 @@ export class DocumentFileSession {
   }
   flush(): Promise<boolean> {
     if (this.disposed || this.closeSuspended) return Promise.resolve(false)
-    if (this.savingAs) return this.savingAs
-    if (this.pending) return this.pending.then(saved => saved && this.state.dirty ? this.flush() : saved && !this.state.error)
+    const previous = this.savingAs ?? this.pending
+    if (previous) return previous.then(saved => saved && this.state.dirty ? this.flush() : saved && !this.state.error)
     clearTimeout(this.timer)
     clearTimeout(this.watchTimer); this.watchTimer = undefined
     ++this.watchGeneration

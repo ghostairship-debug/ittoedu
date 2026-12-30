@@ -13,21 +13,23 @@ import { HtmlActionDesktopPort } from '../../src/main/workbench/observation/Html
 
 beforeEach(() => { current.painted = false; current.order = [] })
 
-it.each(['hide', 'replace', 'move', 'cover', 'drag', 'frame', 'deep'] as const)(
+it.each(['hide', 'replace', 'hover', 'miss', 'cover', 'drag', 'drag-move', 'drag-time', 'frame', 'deep'] as const)(
   'checks the observed button at press time after pointerenter (%s)', async mode => {
     const depth = mode === 'deep' ? 65 : 0
     const { window } = new JSDOM('<button id="lower">底层</button>' + '<div>'.repeat(depth)
       + '<button id="upper">上层</button>' + '</div>'.repeat(depth), { runScripts: 'outside-only' })
     try {
       const upper = window.document.getElementById('upper')!, lower = window.document.getElementById('lower')!
-      let covered = false, x = 10, frameX = 0
-      window.Element.prototype.getBoundingClientRect = () => new window.DOMRect(x, 12, 100, 40)
+      let covered = false, x = 10, y = 12, frameX = 0, recheckedAt = 0
+      window.Element.prototype.getBoundingClientRect = () => new window.DOMRect(x, y, 100, 40)
       window.document.elementFromPoint = () => upper.hidden || covered ? lower : window.document.getElementById('upper')
       upper.addEventListener('pointerenter', () => {
         if (mode === 'hide' || mode === 'drag') upper.hidden = true
         if (mode === 'replace') upper.replaceWith(upper.cloneNode(true))
         if (mode === 'cover') covered = true
-        if (mode === 'move') x += 10 // The old point still falls inside the moved button.
+        if (mode === 'hover') y -= 2 // :hover { transform: translateY(-2px) }
+        if (mode === 'miss') x += 110
+        if (mode === 'drag-move') x += 10 // The old point still falls inside, but the path has shifted.
         if (mode === 'frame') frameX = 150
       })
       const clicks: string[] = [], events: string[] = []
@@ -37,15 +39,18 @@ it.each(['hide', 'replace', 'move', 'cover', 'drag', 'frame', 'deep'] as const)(
       const { path, fingerprint } = state.elements.find(e => e.label === '上层')!
       const frame = { processId: 1, frameToken: 'root', url: 'courseware-editor://app/main.html', detached: false,
         isDestroyed: () => false, executeJavaScript: async (script: string) => {
+          if (mode === 'drag-time' && events.length === 1) recheckedAt = performance.now()
           if (script.startsWith('window["__htmlOwner_')) return { x: frameX, y: 0, scaleX: 1, scaleY: 1,
             viewportWidth: 300, viewportHeight: 150, clip: { x: frameX, y: 0, width: 300, height: 150 }, visible: true }
           if (!script.includes('__htmlOwner_')) return window.eval(script)
         } }
       if (mode === 'frame') Object.assign(frame, { frames: [{ ...frame, frameToken: 'child', parent: frame, frames: [] }] })
+      const presses: number[][] = []
       current.contents = { mainFrame: frame, isDestroyed: () => false, on: vi.fn(), off: vi.fn(),
         beginFrameSubscription: vi.fn(), endFrameSubscription: vi.fn(),
         debugger: { isAttached: () => true, sendCommand: async (_method: string, event: { type: string; x: number; y: number }) => {
           events.push(event.type)
+          if (event.type === 'mousePressed') presses.push([event.x, event.y])
           const target = window.document.elementFromPoint(event.x, event.y) as HTMLElement
           if (event.type === 'mouseMoved') target.dispatchEvent(new window.Event('pointerenter'))
           if (event.type === 'mouseReleased') target.click()
@@ -55,11 +60,17 @@ it.each(['hide', 'replace', 'move', 'cover', 'drag', 'frame', 'deep'] as const)(
         identity: { documentId: 'doc', epoch: 'epoch', revision: 1, projectId: 'project', locationId: 'page' } }
       const result = await new HtmlActionDesktopPort().act(context, 'root', { type: 'click', path, fingerprint,
         ...(mode === 'frame' && { frameToken: 'child', frameProcessId: 1 }),
-        gesture: mode === 'drag' ? { action: 'drag', path: [{ x: 30, y: 20 }, { x: 80, y: 20 }], durationMs: 50 } : undefined,
+        gesture: mode.startsWith('drag') ? { action: 'drag', path: [{ x: 30, y: 20 }, { x: 80, y: 20 }], durationMs: 50 } : undefined,
       }, undefined, { visual: false })
-      if (mode === 'deep') {
-        expect(path.length).toBeGreaterThan(64)
-        expect(result.applied).toBe(true)
+      if (mode === 'drag-time') {
+        expect(recheckedAt).toBeGreaterThan(0)
+        expect(result.motion!.startedAt).toBeGreaterThanOrEqual(recheckedAt)
+        expect(presses).toEqual([[30, 20]])
+        expect(events.at(-1)).toBe('mouseReleased')
+      } else if (mode === 'deep' || mode === 'hover') {
+        if (mode === 'deep') expect(path.length).toBeGreaterThan(64)
+        expect(result).toMatchObject({ applied: true, trustedInputDispatched: true, rect: { x, y } })
+        expect(presses).toEqual([[60, 32]])
         expect(events).toEqual(['mouseMoved', 'mousePressed', 'mouseReleased'])
         expect(clicks).toEqual(['upper'])
       } else {

@@ -24,7 +24,12 @@ function nameIndex(bytes: Uint8Array) {
     const formula = valid.length === 1 ? valid[0].textContent ?? '' : ''
     const match = /^\s*=?\s*(?:'((?:[^'\[\]:]|'')+)'|([\p{L}\p{N}_.]+))!\s*([\w$]+(?:\s*:\s*[\w$]+)?)\s*$/u.exec(formula)
     if (!match) throw new LinkageConflictError('无法定位 Excel 具名区域 ' + field)
-    return { sheet: match[1]?.replaceAll("''", "'") ?? match[2], area: parseXlsxSelectionRange(match[3].replace(/\s/g, '')) }
+    // Excel accepts different casing in a formula. Structural moves and
+    // inspection both use the sheet label as stored by this workbook.
+    const label = match[1]?.replaceAll("''", "'") ?? match[2]
+    const matches = sheets.includes(label) ? [label] : sheets.filter(name => name?.toUpperCase() === label.toUpperCase())
+    if (matches.length !== 1 || !matches[0]) throw new LinkageConflictError('无法定位 Excel 具名区域的工作表 ' + label)
+    return { sheet: matches[0], area: parseXlsxSelectionRange(match[3].replace(/\s/g, '')) }
   }
 }
 

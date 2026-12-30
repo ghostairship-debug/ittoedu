@@ -855,6 +855,27 @@ it.each([
   }
 }, 20000)
 
+it('uses the workbook’s actual sheet spelling for named readings across edits and cold reopen', async () => {
+  async function book(value: number, row: number) {
+    const workbook = new ExcelJS.Workbook()
+    workbook.addWorksheet('Data').getCell('A' + row).value = value
+    workbook.definedNames.add('data!$A$' + row, 'Count')
+    return new Uint8Array(await workbook.xlsx.writeBuffer())
+  }
+  const second = 'other.xlsx', html = '<h1>手改标题</h1><b id="first">7</b><b id="second">8</b>'
+  const h = await glxOfficeSession({ [page]: html, [path]: await book(7, 1), [second]: await book(8, 1) }, {
+    links: [path, second].map((path, i) => ({ id: path, from: { path, field: 'Count' }, to: { path: page, field: i ? 'second' : 'first' } })),
+  })
+  await h.edit(path, [{ type: 'insertRows', sheet: 'Data', index: 1, count: 1 }, { sheet: 'Data', cell: 'A2', value: 12 }])
+  expect(h.snapshot().files[page]).toBe(html.replace('>7<', '>12<'))
+  const file = join(h.root, 'readings.glx')
+  await h.host.saveGlx(h.documentId, file)
+  await h.host.operate({ type: 'close', documentId: h.documentId })
+  const opened = await h.host.open(file), owner = h.host.registry.get(opened.documentId)
+  await replace(owner, await book(23, 2))
+  expect(modelToProjectData(owner.read().model).files[page]).toBe(html.replace('>7<', '>23<'))
+}, 20000)
+
 it('B3-2a follows the original G2 through a named range extension from G2:H2 to E2:H2', async () => {
   const book = (incoming: boolean) => xlsx([incoming ? a2 : a, b], sheet => {
     sheet.getCell('F2').value = { formula: 'D2', result: 17 }

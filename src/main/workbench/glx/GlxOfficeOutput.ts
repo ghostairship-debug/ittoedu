@@ -1,4 +1,5 @@
 import type PptxGenJS from 'pptxgenjs'
+import type { IRunOptions } from 'docx'
 import type { glxPrintPlan } from './GlxPrint'
 import { glxOfficeSheetScript, type OfficeSheet } from './GlxOfficeSheet'
 
@@ -71,6 +72,8 @@ async function handout(plan: Plan, read: (index: number) => Promise<OfficeSheet>
   const landscape = plan.width > plan.height
   const children: InstanceType<typeof word.Paragraph | typeof word.Table>[] = []
   const headings = [undefined, word.HeadingLevel.HEADING_1, word.HeadingLevel.HEADING_2, word.HeadingLevel.HEADING_3]
+  const textRuns = (value: string, style?: IRunOptions) => value.split('\n').map((text, i) =>
+    new word.TextRun({ ...style, text, break: i ? 1 : undefined }))
   for (const [index] of plan.sheets.entries()) {
     const sheet = await read(index)
     if (!sheet.items.length) { warnings.push('第 ' + (index + 1) + ' 张未找到可提取的讲义内容。'); continue }
@@ -85,7 +88,7 @@ async function handout(plan: Plan, read: (index: number) => Promise<OfficeSheet>
         if (item.paragraph !== paragraph) flush()
         paragraph = item.paragraph
         heading = item.heading
-        for (const [i, text] of item.text.split('\n').entries()) runs.push(new word.TextRun({ text, break: i ? 1 : undefined,
+        runs.push(...textRuns(item.text, {
           underline: item.underline ? {} : undefined, strike: item.strike,
           bold: item.bold, italics: item.italic, font: item.font, size: Math.round(Math.min(30, Math.max(10, item.size * .75)) * 2) }))
       } else if (item.kind === 'image') {
@@ -100,7 +103,7 @@ async function handout(plan: Plan, read: (index: number) => Promise<OfficeSheet>
           // docx inserts the matching vMerge continuations at their grid columns.
           rows: item.rows.map(row => new word.TableRow({ children: row.map(({ text, rowSpan, columnSpan }) =>
             new word.TableCell({ rowSpan, columnSpan: columnSpan > 1 ? columnSpan : undefined,
-              children: [new word.Paragraph(text)] })) })) }))
+              children: [new word.Paragraph({ children: textRuns(text) })] })) })) }))
       }
     }
     flush()

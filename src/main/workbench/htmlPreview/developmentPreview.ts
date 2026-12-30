@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { indexHtmlElements } from '../../../shared/html/htmlSourceScanner'
 import { cssImportReferences } from '../../../shared/composition/projectReferences'
+import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { HtmlResourceSource } from '../../../core/htmlImport/types'
 import { isGlb } from '../mediaFiles/glbFileEditing'
 import { resolveHtmlPreviewResource } from './htmlPreviewResources'
@@ -74,7 +75,9 @@ export async function developmentResource(session: LocalDevelopment, pathname: s
 export async function refreshDevelopmentStyles(session: LocalDevelopment, names: Set<string>, sources: ProjectSource[]) {
   const root = session.previewRoot
   if (!session.status.currentDraft || session.starting) throw new Error('请先启动当前稿预览。')
-  const drafts = new Map(sources.map(item => [item.name.split(path.sep).join('/'), item.source]))
+  // Keep Vite's URL spelling for requests, but select the draft by the host file's identity.
+  const drafts = new Map(sources.map(item => [normalizeWorkspacePath(path.join(session.root, item.name)), item]))
+  const usedDrafts = new Set<ProjectSource>()
   // Vite folds @import into the requesting stylesheet. The frame only has
   // style elements for those roots, never for their private dependencies.
   const sheets = new Map<string, { file: string; source: string; previous: string; imports: string[] }>()
@@ -84,7 +87,9 @@ export async function refreshDevelopmentStyles(session: LocalDevelopment, names:
     const original = await resolveHtmlPreviewResource(session.root, name)
     if (!file && !original && !names.has(name)) continue // package or Vite alias
     if (!file || !original) throw new Error('样式文件已移动，请刷新当前稿。')
-    const source = drafts.get(name) ?? await fs.readFile(original, 'utf8')
+    const draft = drafts.get(normalizeWorkspacePath(original))
+    if (draft) usedDrafts.add(draft)
+    const source = draft?.source ?? await fs.readFile(original, 'utf8')
     const previous = await fs.readFile(file, 'utf8')
     const imports: string[] = []
     for (const { reference } of cssImportReferences(source)) {
@@ -124,7 +129,7 @@ export async function refreshDevelopmentStyles(session: LocalDevelopment, names:
       await Promise.allSettled(changes.map(([, { file, previous }]) => fs.writeFile(file, previous)))
     throw error
   }
-  const styleInputs = sources.filter(item => sheets.has(item.name.split(path.sep).join('/')))
+  const styleInputs = sources.filter(item => usedDrafts.has(item))
     .map(({ documentId, epoch, revision }) => ({ documentId, epoch, revision }))
   return { styles: updates, styleInputs }
 }

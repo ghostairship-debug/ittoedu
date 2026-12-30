@@ -61,6 +61,8 @@ it('keeps the current preview entry and modules together until an explicit draft
   let step = 5
   let color = 'red'
   let accent = '#63325a'
+  // The spelling used by @import may differ from the open editor's filename on Windows.
+  const palette = process.platform === 'win32' ? 'Palette.css' : 'palette.css'
   let allowReload = true
   const snapshot = () => state(step)
   const preview = new HtmlPreviewService({
@@ -69,7 +71,7 @@ it('keeps the current preview entry and modules together until an explicit draft
       const { model } = snapshot()
       if (model.kind !== 'text') throw new Error('expected text')
       return [{ documentId: 'doc', epoch: 'e', name: 'index.html', source: model.source, revision: step, dirty: true },
-        { documentId: 'theme.css', epoch: 'e', name: 'theme.css', source: '@import "./palette.css";body{color:' + color + '}', revision: step, dirty: true },
+        { documentId: 'theme.css', epoch: 'e', name: 'theme.css', source: '@import "./' + palette + '";body{color:' + color + '}', revision: step, dirty: true },
         { documentId: 'palette.css', epoch: 'e', name: 'palette.css', source: ':root{--probe-accent:' + accent + '}', revision: step, dirty: true },
         { documentId: 'step.ts', epoch: 'e', name: 'step.ts', source: `export const step: number = ${step}`, revision: step, dirty: true }]
     },

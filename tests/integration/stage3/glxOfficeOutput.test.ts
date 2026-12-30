@@ -62,6 +62,27 @@ it('preserves merged handout columns and rendered separators between formatted r
   } finally { await browser.close() }
 }, 15000)
 
+it('keeps live table captions in reading order and emits Word breaks inside cells', async () => {
+  const { project } = glxObservationFixture('讲义表注')
+  const plan = glxPrintPlan(project, { type: 'print', output: 'docx', paper: 'A4', landscape: false, fit: 'contain' })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true })
+    await page.setContent(`<article>
+      <table><caption>第一轮</caption><tr><td>甲组<br>12 人</td></tr></table>
+      <table><caption style="caption-side:bottom">第二轮</caption><tr><td>乙组</td></tr></table>
+      <script>document.querySelector('caption').textContent = '本轮结果'</script>
+    </article>`)
+    const result = await glxOfficeOutput(plan, 'docx', {
+      read: script => page.evaluate(script), capture: async () => { throw new Error('Unexpected slide capture') },
+    })
+    const xml = new OfficePackage(result.bytes).xml('word/document.xml')
+    const paragraphs = descendants(xml, NS.word, 'p')
+    expect(paragraphs.map(p => textOf(p, NS.word))).toEqual(['本轮结果', '甲组12 人', '乙组', '第二轮'])
+    expect(descendants(paragraphs[1], NS.word, 'br')).toHaveLength(1)
+  } finally { await browser.close() }
+}, 15000)
+
 it('preserves a visible merged heading whose spanned body cells use visibility:hidden', async () => {
   const { project } = glxObservationFixture('可见合并表头')
   const plan = glxPrintPlan(project, { type: 'print', output: 'docx', paper: 'A4', landscape: false, fit: 'contain' })

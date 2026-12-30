@@ -519,12 +519,11 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
     const localPoint = { ...point }
     for (const geometry of [...chain].reverse()) { localPoint.x = (localPoint.x - geometry.x) / geometry.scaleX; localPoint.y = (localPoint.y - geometry.y) / geometry.scaleY }
     const hitScript = htmlActionScript({ ...input, point: localPoint })
-    const checkHit = async (beforeHover?: HtmlPageActionResult): Promise<HtmlPageActionResult> => {
+    const checkHit = async (): Promise<HtmlPageActionResult> => {
       if (entry.frame.detached || entry.frame.isDestroyed() || input.frameToken &&
           (entry.frame.frameToken !== input.frameToken || entry.frame.processId !== input.frameProcessId)) return blocked('stale-element')
       const hit = await entry.frame.executeJavaScript(hitScript) as HtmlPageActionResult
       if (!hit?.applied) return { ...hit, applied: false, trustedInputDispatched: false }
-      if (beforeHover && (hit.rect?.x !== beforeHover.rect?.x || hit.rect?.y !== beforeHover.rect?.y)) return blocked('stale-element')
       let currentFrame = entry.frame, currentPoint = localPoint
       while (currentFrame.parent) {
         const geometry = await ownerGeometry(currentFrame, currentPoint)
@@ -606,7 +605,6 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
         const interrupt = () => blur.abort(new Error('预览焦点发生变化，已中止持续输入'))
         contents.on('blur', interrupt)
         let rejectedHit: HtmlPageActionResult | undefined
-        let mousePressed = false
         try {
           const signal = options.signal ? AbortSignal.any([options.signal, blur.signal]) : blur.signal
           const motion = await this.whilePainting(context, frameToken, signal, true, deadline =>
@@ -617,19 +615,17 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
                 if (!isCurrent() || entry.frame.detached || entry.frame.isDestroyed() || keyboard && !focused())
                   throw new Error('预览、目标或焦点发生变化，已中止持续输入')
               },
+              beforeMousePress: async () => {
+                // A drag owns a path relative to the original start, even
+                // when the moving handle would still cover the same point.
+                const hit = await deadline.wait('gesture-hit', checkHit)
+                if (!hit.applied) rejectedHit = hit
+                else if (hit.rect?.x !== checked.rect?.x || hit.rect?.y !== checked.rect?.y) rejectedHit = blocked('stale-element')
+                if (rejectedHit) throw new Error('拖动目标已变化')
+              },
               // Release bypasses the stop check. The same session that received
               // the press must be told to lift, even on cancellation.
-              send: async (method, params) => {
-                if (params.type === 'mousePressed') {
-                  const hit = await checkHit(checked)
-                  if (!hit.applied) { rejectedHit = hit; throw new Error('拖动目标已变化') }
-                  deadline.check('gesture')
-                  if (!isCurrent()) throw new Error('HTML 观察已停止')
-                  mousePressed = true
-                }
-                if (params.type === 'mouseReleased' && !mousePressed) return
-                return contents.debugger.sendCommand(method, params, mouseSession)
-              },
+              send: (method, params) => contents.debugger.sendCommand(method, params, mouseSession),
               sample: async () => {
                 const clip = visibleLocalRect({ frame: entry.frame, chain })
                 return entry.frame.executeJavaScript(`${htmlActionScript({ type: 'observe', clip, textOnly: true })}.structure`) as Promise<string[]>
@@ -647,7 +643,9 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
       }
       const mouse = { x: point.x, y: point.y }
       await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...mouse }, mouseSession)
-      const hovered = await checkHit(checked)
+      // An element click has no prescribed local offset. A hover transform
+      // is fine if the original point still hits the same live control.
+      const hovered = await checkHit()
       if (!hovered.applied) return hovered
       options.signal?.throwIfAborted()
       // A synchronous reload can start before mouseReleased is acknowledged.
@@ -723,7 +721,7 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
           inputOutcome = { status: 'value-mismatch', requestedValue: input.value, actualValue: actual.value ?? '' }
       }
       if (!reloadedFrame) frameFor(context, frameToken)
-      return { applied: true, point: checked.point, rect: checked.rect, trustedInputDispatched: true,
+      return { applied: true, point: hovered.point, rect: hovered.rect, trustedInputDispatched: true,
         ...(start && { motion: { startedAt, durationMs: Math.round(performance.now() - startedAt), frames: [{ atMs: 0, capture: start }] } }),
         ...(reloadedFrame ? { reloadedFrame } : {}), ...(inputOutcome ? { inputOutcome } : {}) }
     } finally {

@@ -21,6 +21,7 @@ function keyEvent(code: string) {
 // press and release in this one operation. Never wait on a screenshot to lift.
 export async function runPreviewGesture(gesture: ViewGesture, signal: AbortSignal, port: {
   check(): void
+  beforeMousePress?(): Promise<void>
   send(method: string, params: Record<string, unknown>): Promise<unknown>
   start?: HtmlActionCapture
   capture?(): Promise<HtmlActionCapture>
@@ -54,6 +55,12 @@ export async function runPreviewGesture(gesture: ViewGesture, signal: AbortSigna
   if (!key && !touch) await port.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
   const start = port.start ?? await port.capture?.().catch(() => undefined)
   check()
+  // Hit testing can outlast a short drag. Only start the gesture clock
+  // and take responsibility for releasing after the press is ready.
+  if (!key && !touch && port.beforeMousePress) {
+    await port.beforeMousePress()
+    check()
+  }
   const startedAt = performance.now()
   if (start) frames.push({ atMs: 0, capture: start })
   const elapsed = () => Math.round(performance.now() - startedAt)
