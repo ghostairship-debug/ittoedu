@@ -7338,12 +7338,17 @@ export class ExecutionEngine {
     const verdict = pageVerdict(inspection)
     const draft = page.callId ? active.pageDrafts.get(page.callId) : undefined
     const changed = await this.pageChanged(active, page)
+    settleInspection(inspection, draft, changed ? 'stale' : verdict.status)
+    // The save checkpoint sealed a copy. Publish the reviewed receipt on that
+    // same write without changing the snapshot taken before the preview.
+    if (draft?.receipt?.kind === 'read' && inspection.effectiveDraft?.callId === draft.callId) {
+      const write = record.tools.findLast(tool => tool.callId === draft.callId)
+      if (write?.call.name === 'file.write') write.result = immutableRunBranch(draft.receipt)
+    }
     if (continuing || runningExecutionJobs(record).length) {
       if (verdict.status === 'failed') page.priorFailure = verdict.detail
-      settleInspection(inspection, draft, changed ? 'stale' : verdict.status)
       return
     }
-    settleInspection(inspection, draft, changed ? 'stale' : verdict.status)
     const detail = changed ? '页面版本已变或未能核实，已保留当前稿，结果未验。' : verdict.detail
     return { detail, pending: changed || verdict.status !== 'passed' ? [detail] : [] }
   }

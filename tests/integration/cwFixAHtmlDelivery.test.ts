@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { launchTestChromium } from '../helpers/launchTestChromium'
+import { useChromiumReader } from '../helpers/useChromiumReader'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
 import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
@@ -191,16 +191,6 @@ it('uses measured SVG rectangles even without local x/y and ignores decorative c
   date.parentElement!.setAttribute('style', 'opacity:0')
   expect(await check()).toContainEqual({ kind: 'clipped-text', target: '2027-01-16' })
 })
-
-async function useChromiumReader() {
-  const browser = await launchTestChromium()
-  const frame = await browser.newPage()
-  const check = vi.spyOn(reader, 'withGlxReaderWindow').mockImplementation(async (html, _, script, use) => {
-    await frame.setContent(html)
-    return use(null!, await frame.evaluate(script), [])
-  })
-  onTestFinished(async () => { check.mockRestore(); await browser.close() })
-}
 
 // Execute the inspection script against a fixed layout and decode the saved PNG.
 // Browser layout is covered separately below.

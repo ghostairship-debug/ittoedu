@@ -161,24 +161,56 @@ it('does not complete a missing illustration when no artwork was delivered or sa
 })
 
 it('waits for one generated image and delivers a standalone page on the next request without polling or sending pixels', async () => {
+  const { useChromiumReader } = await import('../helpers/useChromiumReader')
+  await useChromiumReader()
   const page = (src: string) => `<!doctype html><html><body><img src="${src}" alt="海岸线"></body></html>`
   const f = await runWithImage([create, request => {
     const receipt = JSON.parse(String(request.messages.findLast(m => m.role === 'tool')?.content)).data
-    return { name: 'file.write', input: { path: 'index.html', mode: 'create', content: page(receipt.resources[0].htmlSource) } }
+    return { name: 'file.write', input: { path: 'index.html', mode: 'create', content: page(receipt.resources[0].htmlSource), finish: true } }
   }])
   expect(f.waitForResult).toBe(true)
   expect(f.record.status, JSON.stringify(f.record.tools.filter(t => t.result?.kind === 'error'))).toBe('completed')
-  expect(f.packets).toHaveLength(2)
+  // Two author requests create the image and page. The last request answers the user from the host receipt.
+  expect(f.packets).toHaveLength(3)
+  const reply = f.packets[2].messages.at(-1)?.content
+  expect(reply).toContain('工作流回执')
+  expect(reply).toContain(join(f.root, 'index.html'))
+  expect(reply).toContain('网页预览加载成功')
   expect(f.record.tools.filter(t => t.origin !== 'host').map(t => t.call.name)).toEqual(['image.generate', 'file.write'])
   expect(f.record.tools[0].result).toMatchObject({ kind: 'read', data: { status: 'ready', resources: [{ htmlSource: expect.stringMatching(/^cw-result:/) }] } })
   expect(await readFile(join(f.root, 'index.html'), 'utf8')).toBe(page(f.data))
   const [image, write, preview] = f.record.tools
-  expect(write.result).toMatchObject({ data: { timing: { firstSaveAt: write.receiptTime,
-    firstPreviewAt: preview.receiptTime, authorizationWaitMs: expect.any(Number), assetDurationMs: expect.any(Number),
+  expect(write.result).toMatchObject({ data: { pageInspection: { status: 'passed', visibleImages: 1 }, timing: {
+    firstSaveAt: write.receiptTime, firstPreviewAt: preview.receiptTime, authorizationWaitMs: expect.any(Number), assetDurationMs: expect.any(Number),
     firstPassedAt: expect.any(Number) }, effectiveDraft: { status: 'verified' } } })
   const { timing } = (write.result as { data: { timing: { authorizationWaitMs: number; assetDurationMs: number } } }).data
   expect(timing.authorizationWaitMs + timing.assetDurationMs).toBe(image.receiptTime! - image.startedAt!)
   expect(JSON.stringify([f.packets, f.record.messages, f.record.tools])).not.toContain(f.bytes.toString('base64'))
+})
+
+it('keeps the original save receipt and persists the final page review on the same write', async () => {
+  const save = ExecutionRunStore.prototype.save
+  let beforeReview: unknown
+  const checkpoint = vi.spyOn(ExecutionRunStore.prototype, 'save').mockImplementation(function (this: ExecutionRunStore, record, options) {
+    if (record.tools.some(tool => tool.call.name === 'view.observe'))
+      beforeReview ??= record.tools.find(tool => tool.call.name === 'file.write')?.result
+    return save.call(this, record, options)
+  })
+  onTestFinished(() => { checkpoint.mockRestore() })
+  const { record, root } = await run([{ name: 'file.write', input: {
+    path: 'index.html', mode: 'create', content: '<!doctype html><html><body>海岸</body></html>', finish: true,
+  } }])
+  const [write, preview] = record.tools
+  expect(record.status).toBe('completed')
+  expect(beforeReview).toMatchObject({ data: { saved: true, timing: { firstSaveAt: write.receiptTime } } })
+  expect(beforeReview).not.toHaveProperty('data.effectiveDraft')
+  const reviewed = { data: {
+    effectiveDraft: { callId: write.callId, path: join(root, 'index.html'), status: 'verified' },
+    timing: { firstSaveAt: write.receiptTime, firstPreviewAt: preview.receiptTime, firstPassedAt: expect.any(Number) },
+  } }
+  expect(write.result).toMatchObject(reviewed)
+  const reopened = await new ExecutionRunStore(join(root, 'runs')).read(record.runId)
+  expect(reopened?.tools.find(tool => tool.callId === write.callId)?.result).toMatchObject(reviewed)
 })
 
 function delayedApproval(decision: 'steering' | 'stopped' | 'allow'): Approval {
