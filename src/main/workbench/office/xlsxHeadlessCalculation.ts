@@ -26,8 +26,13 @@ export function mapXlsxFunctionNames(formula: string, rewrite: (name: string) =>
 export function xlsxFutureFunctionName(name: string): string | undefined {
   return /^_xlfn\.(?:_xlws\.)?(.+)$/i.exec(name)?.[1]
 }
-function calculationFormula(formula: string): string {
-  return mapXlsxFunctionNames(formula, xlsxFutureFunctionName)
+function calculationFormula(formula: string, sheetNames: ReadonlyMap<string, string>): string {
+  const source = mapXlsxFunctionNames(formula.replace(/^=/, ''), xlsxFutureFunctionName)
+  if (!source.includes('!')) return source
+  // Excel ignores sheet name case, while Univer looks up the exact label.
+  // Only adapt qualifiers in this projection, leaving string literals intact.
+  return source.replace(/"(?:[^"]|"")*"|('(?:[^']|'')*'|(?<![#\]\p{L}\p{N}_.])[\p{L}\p{N}_.]+)(?=!)/gu,
+    (token, sheet: string | undefined) => sheet ? sheetNames.get(sheet.toLowerCase()) ?? token : token)
 }
 
 /** Only an in-memory calculation projection crosses this boundary. The result is
@@ -55,11 +60,17 @@ export const calculateXlsxHeadless: XlsxCalculator = async (input, options) => {
     const api = FUniver.newAPI(univer)
     const unitId = `office-calc-${randomUUID()}`
     const data: Record<string, Partial<import('@univerjs/core').IWorksheetData>> = {}
+    const sheetNames = new Map<string, string>()
+    for (const { name } of input.sheets) {
+      const quoted = "'" + name.replaceAll("'", "''") + "'"
+      sheetNames.set(name.toLowerCase(), name)
+      sheetNames.set(quoted.toLowerCase(), quoted)
+    }
     for (const sheet of input.sheets) {
       const cellData: Record<number, Record<number, import('@univerjs/core').ICellData>> = {}
       for (const cell of sheet.cells) {
         const row = cellData[cell.row - 1] ??= {}
-        row[cell.column - 1] = cell.formula !== undefined ? { f: '=' + calculationFormula(cell.formula.replace(/^=/, '')) }
+        row[cell.column - 1] = cell.formula !== undefined ? { f: '=' + calculationFormula(cell.formula, sheetNames) }
           : { v: cell.value, ...(typeof cell.value === 'number' ? { t: CellValueType.NUMBER }
             : typeof cell.value === 'boolean' ? { t: CellValueType.BOOLEAN } : { t: typeof cell.value === 'string' && excelErrors.has(cell.value) && !cell.error ? CellValueType.FORCE_STRING : CellValueType.STRING }) }
       }
@@ -98,7 +109,7 @@ export const calculateXlsxHeadless: XlsxCalculator = async (input, options) => {
       if (/^_xlnm\./i.test(item.name)) continue
       preflight(item.formula, `名称 ${item.name}`)
       names.registerDefinedName(unitId, { id: `name-${index}`, name: item.name,
-        formulaOrRefString: calculationFormula(item.formula.replace(/^=/, '')), ...(item.sheetId ? { localSheetId: item.sheetId } : {}) })
+        formulaOrRefString: calculationFormula(item.formula, sheetNames), ...(item.sheetId ? { localSheetId: item.sheetId } : {}) })
     }
     // A name can affect every worksheet. For a cell-local issue only, let
     // Univer calculate the independent branches. Mask the formula in this
