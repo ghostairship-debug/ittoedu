@@ -35,6 +35,39 @@ it('still combines a fill change with an unrelated SVG insertion', () => {
   expect(mergeGlxSource('map.svg', base, base.replace('red', 'blue'), inserted)).toBe(inserted.replace('red', 'blue'))
 })
 
+it('allows independent edits to a stationary label when appending a shape', () => {
+  const base = '<svg><text id="home" fill="red" x="12">Home</text></svg>'
+  const remote = base.replace('12', '18').replace('</svg>', '<circle r="1"/></svg>')
+  expect(mergeGlxSource('map.svg', base, base.replace('red', 'blue'), remote)).toBe(remote.replace('red', 'blue'))
+})
+
+it.each([
+  ['<circle r="1"/>', 'x="12" fill="red"'],
+  ['<text x="83">Title</text>', 'x="12" fill="red"'],
+  ['<text fill="red" x="18">Street</text>', 'fill="red" x="12"'],
+])('keeps independent fill and coordinate edits after inserting %s', (tag, attrs) => {
+  const base = '<svg><text ' + attrs + '>Home</text><text x="54">School</text></svg>'
+  const local = base.replace('red', 'blue')
+  const insert = (source: string) => source.replace('<svg>', '<svg>' + tag).replace('54', '56')
+  const incoming = insert(base)
+  const expected = insert(local)
+  expect(mergeGlxSource('map.svg', base, local, incoming)).toBe(expected)
+  expect(mergeGlxSource('map.svg', base, incoming, local)).toBe(expected)
+})
+
+it.each([
+  ['<text fill="red" x="12">Home</text><text x="54">School</text>',
+    '<text fill="red" x="12">Street</text><text x="54">School</text><text fill="red" x="18">Home</text>'],
+  ['<g id="home"><text fill="red">Home</text></g><g id="school"></g>',
+    '<g id="home"></g><g id="school"><text fill="red">Home</text></g>'],
+])('does not recolor a replacement label using the original opening tag %s', (before, after) => {
+  const base = '<svg>' + before + '</svg>'
+  const incoming = '<svg>' + after + '</svg>'
+  const local = base.replace('red', 'blue')
+  expect(mergeGlxSource('map.svg', base, local, incoming)).toBeUndefined()
+  expect(mergeGlxSource('map.svg', base, incoming, local)).toBeUndefined()
+})
+
 it('does not silently transfer an edit when another SVG label has taken its place', () => {
   const base = '<svg><text id="a">入口</text><text id="b">入口</text></svg>'
   const human = base.replace('入口', '北门')
