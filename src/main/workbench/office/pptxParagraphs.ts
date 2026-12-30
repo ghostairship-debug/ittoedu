@@ -186,6 +186,53 @@ function splitEdits(original: string[], lines: string[], span: ParagraphEdit, al
   return edits
 }
 
+// Repeated action labels can stay on exactly the same rows while their
+// questions trade places. Only move complete pairs when the preceding
+// paragraphs identify a permutation. Renumbering is not such a permutation.
+function alignedLabels(original: string[], lines: string[], moves: Map<number, number>) {
+  const fixed = new Set<number>()
+  if (original.length !== lines.length || original.some(text => text.includes('\n'))) return fixed
+  const before = positionsOf(original, 0, original.length)
+  const after = positionsOf(lines, 0, lines.length)
+  const groups = [...before].filter(([label, rows]) => label && rows.length > 1
+    && after.get(label)?.length === rows.length && rows.every(i => lines[i] === label))
+  if (!groups.length) return fixed
+  // Distinct paragraphs can still trade places across the fixed labels.
+  // A closed sequence of unique rows is a move, an open one can be a rename.
+  const next = new Map<number, number>()
+  for (const [text, rows] of before) {
+    const targets = after.get(text)
+    if (text && rows.length === 1 && targets?.length === 1 && rows[0] !== targets[0]) next.set(targets[0], rows[0])
+  }
+  const titles = new Map<number, number>()
+  for (const start of next.keys()) {
+    const chain = new Map<number, number>()
+    let row = start
+    while (next.has(row)) {
+      const source = next.get(row)!
+      chain.set(row, source)
+      next.delete(row)
+      row = source
+    }
+    if (row !== start) continue
+    for (const [at, source] of chain) {
+      fixed.add(at)
+      titles.set(at, source)
+    }
+  }
+  for (const [at, source] of titles) moves.set(at, source)
+  for (const [label, rows] of groups) {
+    for (const row of rows) fixed.add(row)
+    // If only one side has a corresponding title, retain the original order.
+    if (rows.some(row => original[(titles.get(row - 1) ?? row - 1) + 1] !== label)) continue
+    for (const row of rows) {
+      const source = titles.get(row - 1)
+      if (source !== undefined) moves.set(row, source + 1)
+    }
+  }
+  return fixed
+}
+
 function paragraphEdits(original: string[], lines: string[]) {
   // Preserve intact paragraphs on either side of the edit, including their
   // actions and bindings. A new line above a chart value must not inherit it.
@@ -206,7 +253,15 @@ function paragraphEdits(original: string[], lines: string[]) {
   // Keep unique paragraphs first. Within each gap only pair repeated labels
   // if every occurrence survives in order, never across an intact question.
   const moves = new Map<number, number>()
-  const edits = splitEdits(original, lines, { first, end, line, limit }, false, moves)
+  const fixed = alignedLabels(original, lines, moves)
+  const gaps: ParagraphEdit[] = []
+  for (let i = first; i < end && fixed.size; i++) {
+    if (!fixed.has(i)) continue
+    if (i > first) gaps.push({ first, end: i, line, limit: i })
+    first = line = i + 1
+  }
+  gaps.push({ first, end, line, limit })
+  const edits = gaps.flatMap(gap => splitEdits(original, lines, gap, false, moves))
     .flatMap(gap => splitEdits(original, lines, gap, true, moves))
   return { edits, moves }
 }

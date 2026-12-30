@@ -85,6 +85,31 @@ it.each(['', '第二题'])('retains both answer targets around an optional quest
   ])
 })
 
+it.each([
+  { operation: 'renumbering', labels: ['第2课', '第3课', '第4课'], slides: [2, 3] },
+  { operation: 'swapping complete lessons', labels: ['第2课', '第1课'], slides: [3, 2] },
+])('preserves repeated handout links when $operation in a whole text object', async ({ labels, slides }) => {
+  const deck = new PptxGenJS()
+  const lesson = (text: string, slide: number) => [
+    { text, options: { breakLine: true } },
+    { text: '查看讲义', options: { hyperlink: { slide }, breakLine: true, bold: slide === 2 } },
+  ]
+  deck.addSlide().addText([
+    ...lesson('第1课', 2), ...lesson('第2课', 3),
+    ...(labels[2] ? [{ text: '第3课', options: { breakLine: true } }, { text: '复习' }] : []),
+  ], { x: 1, y: 1, w: 7, h: 5 })
+  deck.addSlide()
+  deck.addSlide()
+  const lines = [labels[0], '查看讲义', labels[1], '查看讲义', ...(labels[2] ? [labels[2], '复习'] : [])]
+  const { reopened, part } = await editAndReopen(deck, lines.join('\n'))
+  const shape = inspectPptx(reopened).slides[0].shapes[0]
+  expect(shape.paragraphs).toEqual(lines)
+  expect(shape.runs[slides.indexOf(2) * 2 + 1][0].style.bold).toBe(true)
+  expect(descendants(reopened.xml(part), NS.drawing, 'hlinkClick').map(link =>
+    reopened.relationships(part).get(link.getAttributeNS(NS.officeRelationship, 'id')!)))
+    .toEqual(slides.map(slide => `ppt/slides/slide${slide}.xml`))
+})
+
 it('moves intact paragraphs with their own slide targets and formatting when swapping answers', async () => {
   const deck = new PptxGenJS()
   deck.addSlide().addText([
