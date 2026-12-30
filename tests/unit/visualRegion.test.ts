@@ -126,6 +126,22 @@ describe('visual citations', () => {
       await prepareRegionTargets(anchors)
       slide.value = '43'
       expect((await read())[0]).toEqual(next)
+
+      // A required, unchecked box stays :invalid across the change.
+      // A combined selector would see the same element both times.
+      slide.type = 'checkbox'
+      slide.checked = false
+      const hiddenByMixed = 'input:indeterminate ~ button:first-of-type, input:not(:indeterminate) ~ button:last-of-type'
+      doc.head.innerHTML = '<style>' + hiddenByMixed + '{display:none}</style>'
+      doc.elementFromPoint = () => [first, second].find(button => !button.matches(hiddenByMixed)) ?? null
+      await Promise.resolve()
+      await prepareRegionTargets(anchors)
+      expect((await read())[0]).toEqual(hit)
+      expect(slide.matches(':invalid:not(:checked)')).toBe(true)
+      slide.indeterminate = true
+      expect(slide.matches(':invalid:not(:checked)')).toBe(true)
+      expect(doc.elementFromPoint(25, 25)).toBe(second)
+      expect(await read()).toMatchObject([{ kind: 'html', id: 'viewport' }])
     } finally {
       clear(); broker.dispose(); dispose(); childPost.mockRestore(); parentPost.mockRestore(); root.remove()
     }

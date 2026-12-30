@@ -58,7 +58,8 @@ const source = `<!doctype html><style>
   body{margin:0} input{height:20px} #dialog{width:300px;height:180px;overflow:auto;background:white}
   #dialog div{height:42px;line-height:42px} #title{color:#235e65;font-weight:700}
   #legend{color:#806052;font-weight:400} #overlay{position:absolute;inset:0;opacity:0;pointer-events:none}
-</style><body><input><div id="dialog" role="dialog">
+  input:placeholder-shown ~ #dialog #title{visibility:hidden}
+</style><body><input placeholder="请输入"><div id="dialog" role="dialog">
   <div>滚动区开头</div><div id="title">经营标题</div><div id="gap">笔画间隙</div><div id="legend">渠道图例</div>
   <div>余量</div><div>底部</div>
 </div><div id="overlay">隐形遮挡</div></body>`
@@ -127,6 +128,13 @@ it('只取同一现场的前景文字和样式，滚动、旋转、输入及换�
   await page.locator('iframe[title="glass.html"]').waitFor({ state: 'detached' })
   await freeze()
   const stale = async () => expect((await probe(points)).candidates).toEqual([expect.objectContaining({ id: 'front', role: 'candidate' })])
+  // A script can switch what is visible without firing input or changing attributes.
+  await frame.locator('input').evaluate(el => { (el as HTMLInputElement).value = '' })
+  await stale()
+  await frame.locator('input').evaluate(el => { (el as HTMLInputElement).value = '临时输入' })
+  await stale()
+  await freeze()
+  expect(await ids(points)).toContain('#title')
   await frame.locator('input').evaluate(el => el.dispatchEvent(new Event('input')))
   await stale()
   await freeze()

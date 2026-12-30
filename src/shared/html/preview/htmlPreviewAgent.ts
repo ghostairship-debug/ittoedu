@@ -13,6 +13,7 @@ import {
 } from './contracts'
 import { patchPlacedImage } from './patchPlacedImage'
 import { imageFrame } from './imageFrame'
+import { observeRegionFormState } from './regionFormState'
 import { paragraphInput as describeParagraph, textGroup, type TextGroupCache } from './textGroup'
 import { insideMarquee, startMarquee, visualObject, type ObjectHit, type VisibleObject } from './objectSelection'
 import { interactionFrame } from './interactionFrame'
@@ -945,10 +946,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   }
   // A region brush operates on a still photograph, even while the page runs.
   // Keep ordinary inspection live and drop only a photograph's obsolete hit.
-  // Scripted selections and form autofill can switch CSS panels without
-  // mutating attributes or firing events. Compare states, not field values.
-  const formState = () => [':checked', ':invalid'].map(selector => [...doc.querySelectorAll(selector)])
-  let regionPhoto: { id: string; states: Element[][] } | undefined
+  let regionPhoto: { id: string; current: () => boolean } | undefined
   const observer = new MutationObserver(records => {
     regionPhoto = undefined
     // Root classes and head styles (including a stylesheet's media switch)
@@ -1659,12 +1657,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (message.type === 'html-preview.inspect-points' && visible) {
       if (typeof message.requestId !== 'string' || !Array.isArray(message.points) || message.points.length > HTML_PREVIEW_TARGET_MAX) return
       if (message.regionPhoto) {
-        if (message.startPhoto && !message.points.length) regionPhoto = { id: message.regionPhoto, states: formState() }
-        else if (regionPhoto?.id === message.regionPhoto) {
-          const current = formState()
-          if (regionPhoto.states.some((nodes, i) => nodes.length !== current[i].length || nodes.some((node, j) => node !== current[i][j])))
-            regionPhoto = undefined
-        }
+        if (message.startPhoto && !message.points.length) regionPhoto = { id: message.regionPhoto, current: observeRegionFormState(doc) }
+        else if (regionPhoto?.id === message.regionPhoto && !regionPhoto.current()) regionPhoto = undefined
         // CSS and Web Animations can move another layer under the brush without a DOM write.
         if (regionPhoto && doc.getAnimations?.().some(animation => animation.playState === 'running')) regionPhoto = undefined
       }

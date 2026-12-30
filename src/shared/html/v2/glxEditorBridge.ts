@@ -4,6 +4,7 @@ import { liveTarget, liveReactRecord } from '../liveTarget'
 import { scopeLiveStyles } from '../liveStyleScope'
 import { componentPaintStack } from '../preview/paintHit'
 import { imageFrame } from '../preview/imageFrame'
+import { observeRegionFormState } from '../preview/regionFormState'
 import { mapSrcsetUrls } from '../responsiveImage'
 import { createHtmlProjection } from '../htmlFrameAuthoring'
 import { syncReadAloud } from '../syncReadAloud'
@@ -146,12 +147,13 @@ export function glxEditorBridgeScript(html = '', canvasRows = false, localScript
         }
         watcher.observe(document.documentElement, { subtree: true, attributes: true, characterData: true, childList: true });
         for (const type of events) addEventListener(type, release, true);
-        photo = { token: m.token, release };
+        photo = { token: m.token, release, current: (${observeRegionFormState.toString()})(document) };
         return reply([]);
       }
       if (!photo || photo.token !== m.token) return reply();
       if (m.action === 'release') return photo.release();
       if (!editable() || !Array.isArray(m.points)) return reply();
+      if (!photo.current()) { photo.release(); return reply(); }
       const hits = [];
       for (const point of m.points) {
         activate({ x: point.x, y: point.y, request: m.request, hover: true, region: true }, hit => hits.push(hit));
