@@ -104,11 +104,36 @@ function installVideoClock() {
   const media = new Map<HTMLMediaElement, {
     playing: boolean, position: number, at: number, ended: boolean, autoplay: boolean
   }>()
+  // Changing src or explicitly reloading ends the old clip, even for a
+  // detached Audio. A queued native 'emptied' event can arrive after play()
+  // on the new source, so consume authored changes before the next action.
+  function resetSource(element: HTMLMediaElement) {
+    const state = media.get(element)
+    if (!state) return
+    const wasPlaying = state.playing
+    state.playing = state.ended = state.autoplay = false
+    state.position = 0
+    if (wasPlaying) notify(element)
+  }
+  function sourceChanges(records: MutationRecord[]) {
+    for (const record of records) resetSource(record.target as HTMLMediaElement)
+  }
+  const sources = new MutationObserver(sourceChanges)
+  const nativeLoad = proto.load
+  proto.load = function () {
+    nativeLoad.call(this)
+    resetSource(this)
+  }
+  function tracked(element: HTMLMediaElement) {
+    sourceChanges(sources.takeRecords())
+    return media.get(element)
+  }
   function track(element: HTMLMediaElement) {
-    let state = media.get(element)
+    let state = tracked(element)
     if (!state) {
       state = { playing: false, position: time.get!.call(element), at: now, ended: false, autoplay: false }
       media.set(element, state)
+      sources.observe(element, { attributeFilter: ['src'] })
     }
     return state
   }
@@ -150,17 +175,17 @@ function installVideoClock() {
   }
   Object.defineProperties(proto, {
     paused: { ...paused, get(this: HTMLMediaElement) {
-      const state = media.get(this)
+      const state = tracked(this)
       return state ? !state.playing : paused.get!.call(this)
     } },
     ended: { ...ended, get(this: HTMLMediaElement) {
-      return media.get(this)?.ended ?? ended.get!.call(this)
+      return tracked(this)?.ended ?? ended.get!.call(this)
     } },
     currentTime: { ...time, get(this: HTMLMediaElement) {
       return media.has(this) ? position(this) : time.get!.call(this)
     }, set(this: HTMLMediaElement, value: number) {
-      time.set!.call(this, value)
       const state = track(this)
+      time.set!.call(this, value)
       state.position = time.get!.call(this)
       state.ended = false
       notify(this)

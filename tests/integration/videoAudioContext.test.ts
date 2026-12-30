@@ -11,7 +11,7 @@ it('steps the original Web Audio graph on the visual clock, including delayed st
     const page = await browser.newPage()
     const result = await page.evaluate(async install => {
       let time = 0
-      const capture = (eval(install) as typeof captureContexts)(() => time, true, 0.2)
+      const capture = (eval(install) as typeof captureContexts)(() => time, { offset: 0 }, 0.2)
       await capture.step(time = 0.02)
       const context = new AudioContext({ sampleRate: 48000 })
       const gain = context.createGain()
@@ -53,7 +53,7 @@ it('samples the live output of a page context and identifies media routed throug
     const page = await browser.newPage()
     const result = await page.evaluate(async install => {
       const now = () => performance.now() / 1000
-      const capture = (eval(install) as typeof captureContexts)(now, false, 1)
+      const capture = (eval(install) as typeof captureContexts)(now, undefined, 1)
       const context = new AudioContext()
       const media = new Audio()
       context.createMediaElementSource(media).connect(context.destination)

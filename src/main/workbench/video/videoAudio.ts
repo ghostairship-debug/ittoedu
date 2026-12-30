@@ -24,7 +24,7 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
   const clock = globals[Symbol.for('guoling.export.clock')] as { time: number; offset: number } | undefined
   const now = () => clock ? clock.time : performance.now() / 1000
   const host = topAudio()
-  const contexts = (host?.capture ?? capture)(now, !!clock, duration, window)
+  const contexts = (host?.capture ?? capture)(now, clock, duration, window)
   const departed: ReturnType<typeof contexts.finish>[] = []
   const { warnings } = contexts
   const clips: Clip[] = []
@@ -78,7 +78,9 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
   }
   function* recordedMedia() {
     for (const { element, ...clip } of events) {
-      if (element && contexts.routed.has(element)) continue
+      // Web Audio takes over only from the instant the element is routed.
+      const routedAt = element && contexts.routed.get(element)
+      if (routedAt !== undefined) clip.end = Math.min(clip.end, routedAt)
       // A silent video has no audio stream and decodeAudioData rejects it.
       if (element instanceof HTMLAudioElement || element && Reflect.get(element, 'webkitAudioDecodedByteCount'))
         clip.expectAudio = true
@@ -172,7 +174,7 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
       if (!property?.set) continue
       Object.defineProperty(HTMLMediaElement.prototype, key, { ...property, set(value) {
         property.set!.call(this, value)
-        if (playing.has(this)) observe(this, true)
+        if (playing.has(this)) observe(this, !this.paused)
       } })
     }
   } else {

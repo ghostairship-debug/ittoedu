@@ -1,9 +1,10 @@
 // Installed in the export document before its own scripts. This function is
 // serialized into the page, so all runtime dependencies must remain local.
-export function captureContexts(now: () => number, stepped: boolean, duration: number, target = window) {
+export function captureContexts(now: () => number, clock: { readonly offset: number } | undefined,
+  duration: number, target = window) {
   type Clip = { time: number, buffer: AudioBuffer }
   const warnings = new Set<string>()
-  const routed = new WeakSet<HTMLMediaElement>()
+  const routed = new WeakMap<HTMLMediaElement, number>()
   const clips: Clip[] = []
   const tracks = new Set<{ step(time: number): Promise<void>, finish(time: number): Promise<void> }>()
   const steppedContexts = new WeakSet<OfflineAudioContext>()
@@ -32,7 +33,9 @@ export function captureContexts(now: () => number, stepped: boolean, duration: n
   function offline(options?: AudioContextOptions) {
     const time = now()
     const rate = options?.sampleRate || 48000
-    const length = Math.max(1, Math.ceil((duration - time) * rate))
+    // The frame runs on local time. Reserve only its part of the movie,
+    // including when a scene creates the graph before its first step.
+    const length = Math.max(1, Math.ceil((duration - clock!.offset - time) * rate))
     if (!reserve(length)) return new NativeContext(options)
     // In a same-origin scene this factory belongs to the surviving document.
     // Its offline renderer can complete after the scene's window is gone.
@@ -147,7 +150,7 @@ export function captureContexts(now: () => number, stepped: boolean, duration: n
     const createSource = context.createMediaElementSource.bind(context)
     context.createMediaElementSource = media => {
       const source = createSource(media)
-      routed.add(media)
+      routed.set(media, now())
       return source
     }
     Object.defineProperty(context, 'destination', { get: destination })
@@ -157,20 +160,20 @@ export function captureContexts(now: () => number, stepped: boolean, duration: n
   if (NativeContext) {
     target.AudioContext = new Proxy(NativeContext, {
       get(target, key, receiver) {
-        if (stepped && key === Symbol.hasInstance)
+        if (clock && key === Symbol.hasInstance)
           return (value: OfflineAudioContext) => steppedContexts.has(value) || value instanceof target
         return Reflect.get(target, key, receiver)
       },
       construct(target, args, type) {
-        return stepped ? offline(args[0]) : live(Reflect.construct(target, args, type))
+        return clock ? offline(args[0]) : live(Reflect.construct(target, args, type))
       }
     })
     if (target.MediaElementAudioSourceNode) {
       target.MediaElementAudioSourceNode = new Proxy(target.MediaElementAudioSourceNode, {
         construct(target, args, type) {
-          if (stepped) return mediaSource(args[0], args[1].mediaElement)
+          if (clock) return mediaSource(args[0], args[1].mediaElement)
           const node = Reflect.construct(target, args, type)
-          routed.add(node.mediaElement)
+          routed.set(node.mediaElement, now())
           return node
         }
       })

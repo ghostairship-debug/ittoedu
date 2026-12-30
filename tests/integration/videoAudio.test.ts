@@ -11,7 +11,7 @@ import { launchTestChromium } from '../helpers/launchTestChromium'
 
 // A one-second mono WAV with two different DC levels. The change at half
 // a second distinguishes a resumed/seeked sample from a restarted source.
-function wav() {
+function wav(first = 8192, second = 16384) {
   const bytes = Buffer.alloc(44 + 96000)
   bytes.write('RIFF')
   bytes.writeUInt32LE(bytes.length - 8, 4)
@@ -25,7 +25,7 @@ function wav() {
   bytes.writeUInt16LE(16, 34)
   bytes.write('data', 36)
   bytes.writeUInt32LE(96000, 40)
-  for (let i = 0; i < 48000; i++) bytes.writeInt16LE(i < 24000 ? 8192 : 16384, 44 + 2 * i)
+  for (let i = 0; i < 48000; i++) bytes.writeInt16LE(i < 24000 ? first : second, 44 + 2 * i)
   return 'data:audio/wav;base64,' + bytes.toString('base64')
 }
 
@@ -222,6 +222,124 @@ it('mixes autoplay and a later frame with programmatic seek, mute, pause, loop a
   level(1.04, .5)
   level(1.23, .25)
   level(1.28, 0)
+}, 15_000)
+
+it.each(['playing', 'paused'])('starts a replacement soundtrack at zero when the previous one was %s', async state => {
+  const browser = await launchTestChromium()
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage()
+  await page.evaluate(videoClockSource())
+  await page.evaluate(videoAudioSource(1.4))
+  await page.evaluate(({ a, b, state }) => {
+    const audio = new Audio(a)
+    audio.play()
+    setTimeout(() => audio.play(), 300)
+    setTimeout(() => {
+      if (state === 'paused') audio.pause()
+      audio.src = b
+      audio.play()
+    }, 600)
+    setTimeout(() => audio.pause(), 1200)
+  }, { a: wav(), b: wav(-8192, -16384), state })
+  await page.evaluate(videoClockFrame(0))
+  await page.evaluate(videoClockFrame(1.4))
+  const level = await render([page], 1.4)
+  level(.55, .5) // repeated play() without a source change must not restart
+  level(.65, -.25)
+  level(1.15, -.5)
+  level(1.25, 0)
+}, 15_000)
+
+it('resets on load and source changes but honors an immediate seek into the new audio', async () => {
+  const browser = await launchTestChromium()
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage()
+  await page.evaluate(videoClockSource())
+  await page.evaluate(videoAudioSource(1))
+  await page.evaluate(({ a, b }) => {
+    const audio = new Audio(a)
+    audio.play()
+    setTimeout(() => {
+      audio.setAttribute('src', b)
+      audio.currentTime = .6
+      audio.play()
+    }, 200)
+    setTimeout(() => { audio.load(); audio.play() }, 400)
+    setTimeout(() => { audio.src = a }, 600)
+    setTimeout(() => audio.play(), 800)
+  }, { a: wav(), b: wav(-8192, -16384) })
+  await page.evaluate(videoClockFrame(0))
+  await page.evaluate(videoClockFrame(1))
+  const level = await render([page], 1)
+  level(.1, .25)
+  level(.3, -.5)
+  level(.5, -.25)
+  level(.7, 0)
+  level(.9, .25)
+}, 15_000)
+
+it('keeps real-time media before the switch to Web Audio and stops direct sound at the switch', async () => {
+  const browser = await launchTestChromium({ args: ['--autoplay-policy=no-user-gesture-required'] })
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage()
+  await page.evaluate(videoAudioSource(2))
+  const { start, second, routed } = await page.evaluate(async src => {
+    const delay = () => new Promise(resolve => setTimeout(resolve, 120))
+    const context = new AudioContext()
+    const silence = context.createGain()
+    silence.gain.value = 0
+    silence.connect(context.destination)
+    const a = new Audio(src), b = new Audio(src)
+    await a.play()
+    const start = Date.now()
+    await delay()
+    const paused = new Promise(resolve => a.onpause = resolve)
+    a.pause()
+    await paused
+    context.createMediaElementSource(a).connect(silence)
+    await b.play()
+    const second = (Date.now() - start) / 1000
+    await delay()
+    new MediaElementAudioSourceNode(context, { mediaElement: b }).connect(silence)
+    const routed = (Date.now() - start) / 1000
+    await delay()
+    b.pause()
+    return { start, second, routed }
+  }, wav())
+  const level = await render([page], routed + .1, start)
+  level(.04, .25)
+  level(second + .04, .25)
+  level(routed + .04, 0)
+}, 15_000)
+
+it('budgets only the remaining movie for a Web Audio graph created in a late scene', async () => {
+  const browser = await launchTestChromium()
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage()
+  await page.addInitScript({ content: videoClockSource() + ';' + videoAudioSource(720) })
+  await page.goto('data:text/html,<body>')
+  await page.evaluate(videoClockFrame(710, 0))
+  await page.evaluate(async () => {
+    const frame = document.createElement('iframe')
+    const loaded = new Promise<void>(resolve => frame.onload = () => resolve())
+    frame.srcdoc = `<script>
+      const context = new AudioContext(), pulse = context.createConstantSource()
+      pulse.offset.value = .125
+      pulse.connect(context.destination)
+      pulse.start(.1)
+    </script>`
+    document.body.append(frame)
+    await loaded
+  })
+  const scene = page.frames()[1]
+  await scene.evaluate(videoClockFrame(710))
+  await scene.evaluate(videoClockFrame(710.2))
+  // Read just the interesting interval of the PCM, not a 720-second file.
+  const audio = "window[Symbol.for('guoling.export.audio')]"
+  expect(await scene.evaluate(audio + '.finish()')).toEqual({ audio: true, warnings: [] })
+  const bytes = Buffer.from(await scene.evaluate(audio + '.read(710 * 48000, 9600)') as string, 'base64')
+  expect(bytes.readFloatLE(2400 * 8)).toBe(0)
+  expect(bytes.readFloatLE(7200 * 8)).toBe(.125)
 }, 15_000)
 
 it('aligns real-time playback of detached Audio with recording start and pause', async () => {
