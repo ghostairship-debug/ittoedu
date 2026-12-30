@@ -214,6 +214,22 @@ describe('G20 S09 controlled workspace files', () => {
     expect(await fs.readFile(path.join(recycled, 'nested.md'), 'utf8')).toBe('one')
   })
 
+  it('keeps a late same-name file during ordinary desktop creation without extra flags', async () => {
+    const root = await temporaryRoot('g20-files-late-')
+    const files = new WorkspaceFiles()
+    const workspace = await files.registerRoot(root)
+    const target = path.join(root, 'note.md')
+    const write = fs.writeFile.bind(fs)
+    vi.spyOn(fs, 'writeFile').mockImplementation(async (...args) => {
+      await write(...args)
+      if (path.basename(String(args[0])).startsWith('.note.md.g20-')) await write(target, 'Other editor', { flag: 'wx' })
+    })
+    const created = await files.createFile({ operationId: 'create-note', workspaceId: workspace.workspaceId,
+      targetDirectoryId: workspace.rootEntryId, name: 'note.md', format: 'markdown', bytes: Buffer.from('New note') })
+    expect(created.items[0]?.error?.code).toBe('same-name-conflict')
+    expect(await fs.readFile(target, 'utf8')).toBe('Other editor')
+  })
+
   it('uses main-issued handles for paged create/rename/copy and replays operation IDs without overwriting', async () => {
     const root = await temporaryRoot('g20-files-basic-')
     const actions: WorkspaceMutationAction[] = []

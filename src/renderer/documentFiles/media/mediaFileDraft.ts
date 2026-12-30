@@ -62,11 +62,13 @@ export class MediaFileDraft {
   }
   async undo() {
     if (!this.state.operations.length || this.state.busy === 'save' || this.state.busy === 'reload') return
-    await this.render(this.state.operations.slice(0, -1), [...this.state.redo, this.state.operations.at(-1)!])
+    const { operations, redo, previewReady } = this.state
+    await this.render(operations.slice(0, -1), [...redo, operations.at(-1)!], previewReady ? { operations, redo } : undefined)
   }
   async redo() {
     if (!this.state.redo.length || this.state.busy) return
-    await this.render([...this.state.operations, this.state.redo.at(-1)!], this.state.redo.slice(0, -1))
+    const { operations, redo, previewReady } = this.state
+    await this.render([...operations, redo.at(-1)!], redo.slice(0, -1), previewReady ? { operations, redo } : undefined)
   }
   async save(asCopy = false): Promise<MediaFileSnapshot | null> {
     if (this.state.busy || !this.state.previewReady || (!asCopy && !this.state.operations.length)) return null

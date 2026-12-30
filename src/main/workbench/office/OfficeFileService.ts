@@ -56,7 +56,7 @@ export interface OfficeFileResult {
 }
 export interface OfficeFileHost {
   artifacts: {
-    bind(path: string): Promise<FileArtifactBinding>
+    bind(path: string, selectedStamp?: string, published?: Uint8Array): Promise<FileArtifactBinding>
     read(binding: FileArtifactBinding, signal?: AbortSignal): Promise<Uint8Array>
     replace(binding: FileArtifactBinding, bytes: Uint8Array, signal?: AbortSignal, beforeCommit?: () => void, metadata?: ArtifactHistoryMetadata): Promise<FileArtifactBinding>
     saveCopy?(source: FileArtifactBinding, target: string, bytes: Uint8Array, overwrite?: FileArtifactBinding): Promise<FileArtifactBinding>
@@ -316,11 +316,12 @@ export class OfficeFileService {
       this.host.artifacts.notifyOfficeDraft?.(binding, binding, true)
       return draft.base
     }
-    const created = await this.publishNewFile({ ...destination, exclusive: true }, draft.bytes, () => {
+    const bytes = draft.bytes
+    const created = await this.publishNewFile(destination, bytes, () => {
       this.active(context)
       assertOfficeDraft(this.host.artifacts, draft, binding)
     })
-    try { return await this.host.artifacts.bind(created.targetPath) }
+    try { return await this.host.artifacts.bind(created.targetPath, undefined, bytes) }
     catch (cause) {
       throw new AgentFileOutcomeUnknown(`Office 副本已写入，但回读结果未确认，请先检查目标文件：${cause instanceof Error ? cause.message : String(cause)}`)
     }
@@ -338,7 +339,7 @@ export class OfficeFileService {
     try {
       // Save As copies the opened draft, even when an external edit prevents
       // saving in place. Refresh the file binding, never the draft's baseVersion.
-      const fromDraft = draft.dirty && !sameWorkspacePath(target, binding.path)
+      const fromDraft = !sameWorkspacePath(target, binding.path)
       if (fromDraft) {
         try { draft.base = await artifacts.bind(binding.path) }
         catch (error) {
@@ -405,7 +406,7 @@ export class OfficeFileService {
     const created = await this.publishNewFile(destination, prepared.bytes, () => this.active(context))
     let snapshot
     try {
-      snapshot = await this.readPublished(await this.host.artifacts.bind(created.targetPath), request.format)
+      snapshot = await this.readPublished(await this.host.artifacts.bind(created.targetPath, undefined, prepared.bytes), request.format)
     } catch (cause) {
       throw new AgentFileOutcomeUnknown(`Office 文件已创建，但回读结果未确认；请先读取原件，不要重复新建：${cause instanceof Error ? cause.message : String(cause)}`)
     }

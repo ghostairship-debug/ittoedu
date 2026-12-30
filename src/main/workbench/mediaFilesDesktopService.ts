@@ -17,8 +17,9 @@ export async function operateMediaFiles(request: MediaFilesRequest): Promise<Med
     return service.open(await host.artifacts.bind(entry.resolvedPath))
   }
   if (input.type === 'media-file.open-path') return service.open(await host.artifacts.bind(await assertAuthorizedWorkspacePath(input.path)))
-  const binding = host.artifacts.resolveBinding(input.binding)
-  await assertAuthorizedWorkspacePath(binding.path)
+  const held = input.type === 'media-file.preview' && service.hasImage(input.binding)
+  const binding = held ? input.binding : host.artifacts.resolveBinding(input.binding)
+  await assertAuthorizedWorkspacePath(binding.path, held ? 'held-draft' : undefined)
   if (input.type === 'media-file.reload') return service.open(await host.artifacts.bind(binding.path))
   if (input.type === 'media-file.preview') return service.preview(binding, input.operations)
   return service.save(binding, input.operations)

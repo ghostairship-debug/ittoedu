@@ -30,7 +30,7 @@ export function relocatedDocumentPath(action: WorkspaceMutationAction, filename:
 export class DocumentFileCoordinator {
   private readonly access = new FileAccessQueue()
   private readonly relocationListeners = new Set<(action: WorkspaceMutationAction) => Promise<void>>()
-  private readonly relocationChecks = new Set<(action: WorkspaceMutationAction) => Promise<void>>()
+  private readonly targetChecks = new Set<(action: WorkspaceMutationAction) => Promise<void>>()
   /** Acknowledged disk-write versions, not source bytes or another document authority. */
   private readonly sourceWrites = new Map<string, { bases: Set<string>; version: string }>()
   private readonly sourceWriteListeners = new Set<(filename: string) => void>()
@@ -50,9 +50,9 @@ export class DocumentFileCoordinator {
     this.relocationListeners.add(listener)
     return () => { this.relocationListeners.delete(listener) }
   }
-  subscribeRelocationChecks(check: (action: WorkspaceMutationAction) => Promise<void>): () => void {
-    this.relocationChecks.add(check)
-    return () => { this.relocationChecks.delete(check) }
+  subscribeTargetChecks(check: (action: WorkspaceMutationAction) => Promise<void>): () => void {
+    this.targetChecks.add(check)
+    return () => { this.targetChecks.delete(check) }
   }
 
   subscribeSourceWrites(listener: (filename: string) => void): () => void {
@@ -148,10 +148,11 @@ export class DocumentFileCoordinator {
     const paths = [...action.sources.map(source => source.resolvedPath), ...(action.target ? [action.target.resolvedPath] : [])]
     this.assertResolved(paths)
     await this.journal.assertAvailable(paths)
+    if (action.kind === 'create-file' || action.kind === 'copy' || action.kind === 'rename' || action.kind === 'move')
+      for (const check of this.targetChecks) await check(action)
     if (action.kind !== 'rename' && action.kind !== 'move' && action.kind !== 'trash') return perform()
     const source = action.sources[0]
     if (!source) throw new Error('文件操作缺少源句柄')
-    if (action.kind === 'rename' || action.kind === 'move') for (const check of this.relocationChecks) await check(action)
     const sourceIdentity = await physicalIdentity(source.resolvedPath)
     if (action.kind !== 'trash' && !sourceIdentity) throw new Error('文件移动源身份无法确认，文件未移动')
     const affected = (await this.states(source.resolvedPath, source.kind === 'directory')).filter(state => state.binding.kind === 'file' &&

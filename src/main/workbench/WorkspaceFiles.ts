@@ -365,19 +365,19 @@ export class WorkspaceFiles {
           if (resources)
             attachments = await prepareSourceAttachments(target.resolvedDirectoryPath, target.resolvedPath, resources, beforeCommit)
           beforeCommit?.()
-          // rename can replace a file that appeared after requireAvailableTarget.
-          if (input.exclusive) {
-            try { await fs.link(temporary, target.resolvedPath) }
-            catch (error) {
-              if (!['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'ENOSYS'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
-              beforeCommit?.()
-              await fs.copyFile(temporary, target.resolvedPath, constants.COPYFILE_EXCL)
-            }
-            await fs.rm(temporary, { force: true }).catch(() => {})
-          } else await this.renamePath(temporary, target.resolvedPath)
+          // createFile never authorizes a replacement. A file can appear
+          // after requireAvailableTarget, even for an ordinary desktop create.
+          try { await fs.link(temporary, target.resolvedPath) }
+          catch (error) {
+            if (!['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'ENOSYS'].includes(errorCode(error) ?? '')) throw error
+            beforeCommit?.()
+            await fs.copyFile(temporary, target.resolvedPath, constants.COPYFILE_EXCL)
+          }
+          await fs.rm(temporary, { force: true }).catch(() => {})
         } catch (error) {
           await fs.rm(temporary, { force: true }).catch(() => {})
           await attachments?.rollback()
+          if (errorCode(error) === 'EEXIST') throw new WorkspaceFilesError('same-name-conflict', '目标已存在，默认不覆盖')
           throw error
         }
         const entry = await this.provisionalEntry(input.workspaceId, target.resolvedPath, 'file')

@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { deserialize, serialize } from 'node:v8'
+import { UserFacingError } from '../../shared/errors'
 import type { OfficeHistoryEntry, OfficeHistorySnapshot } from '../../shared/workbench/officeFiles'
 import { reverseWorkbookEdits, type WorkbookChanges, type WorkbookStructureEdit } from '../../shared/workbench/workbookStructure'
 
@@ -152,6 +153,13 @@ export class FileArtifactHistory {
   }
   /** A vacant filesystem destination can still belong to an unsaved prior draft. */
   async assertNoOfficeDraftAt(destination: string, directory: boolean): Promise<void> {
+    if (!directory) {
+      // The record may hold a large workbook and its undo history. Only its
+      // presence matters when checking a single selected destination.
+      try { await fs.stat(this.filename(destination) + '.office-draft') }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error }
+      throw new UserFacingError('目标位置已被占用', '目标文件有待恢复的 Office 草稿。', '请先打开目标文件处理草稿，或选择新文件名。')
+    }
     let names: string[]
     try { names = await fs.readdir(this.directory) }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error }
@@ -159,7 +167,7 @@ export class FileArtifactHistory {
       const value = deserialize(await fs.readFile(path.join(this.directory, name))) as { path?: unknown }
       if (typeof value?.path !== 'string' || !path.isAbsolute(value.path)) throw new Error('Office 恢复稿路径记录损坏；已保留恢复稿')
       const relative = path.relative(canonical(destination), canonical(value.path))
-      if (relative === '' || directory && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+      if (relative === '' || relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
         throw new Error(`目标位置存在尚未处理的 Office 恢复稿，文件未移动：${value.path}`)
     }
   }

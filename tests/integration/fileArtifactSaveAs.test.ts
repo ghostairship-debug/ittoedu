@@ -209,16 +209,17 @@ async function pixels(filename: string) {
 }
 const rotate = { type: 'image.rotate', degrees: 90 } as const
 
-async function rotatedDraft() {
+async function rotatedDraft(original?: Uint8Array) {
   const { directory, host } = await workspace()
   const source = path.join(directory, 'original.png')
-  await fs.writeFile(source, await photo('blue'))
+  await fs.writeFile(source, original ?? await photo('blue'))
   const binding = await host.artifacts.bind(source)
   const media = host.artifacts.media
   let error: unknown
   const failure = (cause: unknown): never => { error = cause; throw cause }
   const draft = new MediaFileDraft(await media.open(binding), {
     preview: (key, operations) => media.preview(key, operations),
+    release: key => media.release(key),
     reload: key => media.open(key),
     save: (key, operations) => media.save(key, operations).catch(failure),
     saveAs: async (binding, operations) => {
@@ -230,6 +231,46 @@ async function rotatedDraft() {
   expect(draft.read().preview.content).toMatchObject({ width: 40, height: 80 })
   return { directory, host, source, binding, draft, lastError: () => error }
 }
+
+it('keeps the moved image session and undoes the flip on the opened pixels after an external change', async () => {
+  const original = await sharp(await photo('blue')).composite([{ input: await photo('lime', 80, 20), top: 20, left: 0 }]).png().toBuffer()
+  const { host, directory, draft } = await rotatedDraft(original)
+  const folder = await host.files.registerRoot(directory)
+  const entries = await host.files.listChildren({ workspaceId: folder.workspaceId, directoryEntryId: folder.rootEntryId })
+  const entry = entries.entries.find(row => row.name === 'original.png')
+  if (entry?.status !== 'accessible') throw Error('Missing test image')
+  const updated = host.artifacts.subscribeBindings(event => draft.rebind(event.binding))
+  const rename = await host.files.rename({ workspaceId: folder.workspaceId, operationId: 'move-image',
+    sourceEntryId: entry.entryId, name: 'renamed.png' })
+  updated()
+  expect(rename.status).toBe('success')
+  const source = path.join(directory, 'renamed.png'), target = path.join(directory, 'copy.png')
+  expect(draft.read().base.binding.path).toBe(source)
+  await fs.writeFile(source, await photo('red'))
+  await draft.apply({ type: 'image.flip', direction: 'horizontal' })
+  expect(draft.read().operations).toHaveLength(2)
+  await draft.undo()
+  expect(draft.read()).toMatchObject({ operations: [rotate], previewReady: true, error: null })
+  desktop.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target })
+  expect(await draft.save(true)).toMatchObject({ binding: { path: target } })
+  expect(await pixels(source)).toEqual([80, 40, 255, 0, 0])
+  expect(await pixels(target)).toEqual([40, 80, 0, 255, 0])
+})
+
+it('can still save the displayed preview after a competing edit at original-save acknowledgement', async () => {
+  const { host, directory, source, draft, lastError } = await rotatedDraft()
+  const changed = vi.spyOn(host.files, 'acknowledgeDocumentSave').mockImplementationOnce(async () => {
+    await fs.writeFile(source, await photo('red'))
+    return false
+  })
+  try { expect(await draft.save()).toBeNull() } finally { changed.mockRestore() }
+  expect(lastError()).toBeInstanceOf(AgentFileOutcomeUnknown)
+  const target = path.join(directory, 'rescued.png')
+  desktop.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target })
+  expect(await draft.save(true)).toMatchObject({ binding: { path: target } })
+  expect(await pixels(target)).toEqual([40, 80, 0, 0, 255])
+  expect(await pixels(source)).toEqual([80, 40, 255, 0, 0])
+})
 
 it.each(['changes', 'moves'])('rescues only the authorized image preview after the original %s', async mode => {
   const { directory, host, source, binding, draft, lastError } = await rotatedDraft()

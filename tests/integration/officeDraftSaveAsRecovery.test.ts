@@ -51,6 +51,51 @@ async function openedDraft(location: 'workspace' | 'selected-file' = 'workspace'
   return { home, root, source, office, binding, saveAs }
 }
 
+it('reserves an absent target for its active and retained Word draft', async () => {
+  const { root, home, host } = await workspace()
+  const source = join(root, 'source.docx'), target = join(root, 'target.docx'), moved = join(root, 'moved.docx')
+  const office = new OfficeFileService(host)
+  await fs.writeFile(target, await word('Target'))
+  await office.edit(await office.bindWorking(target, true), { format: 'docx', operation: 'edit',
+    edits: [{ type: 'paragraph', index: 0, text: 'Recovered target' }] })
+  await fs.rename(target, moved)
+  await fs.writeFile(source, await word('Source'))
+  const task = await office.edit(await office.bindWorking(source, true), { format: 'docx', operation: 'edit',
+    edits: [{ type: 'paragraph', index: 0, text: 'Source edits' }] })
+  const folder = await host.files.registerRoot(root)
+  const copy = (operationId: string) => office.saveTaskDraft(task.binding, { operationId, workspaceId: folder.workspaceId,
+    targetDirectoryId: folder.rootEntryId, name: 'target.docx' }, {})
+  await expect(copy('active')).rejects.toThrow('已打开')
+  await office.closeWorking(source, true)
+  await host.artifacts.preserveOfficeDrafts()
+  await host.artifacts.releaseOfficeDrafts(false, true)
+  const current = await office.bindWorking(source, true)
+  desktop.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target })
+  await expect(saveFileArtifactAs({} as never, { kind: 'office', binding: current, openPaths: [source] }))
+    .rejects.toMatchObject({ message: expect.stringContaining('待恢复') })
+  await expect(fs.stat(target)).rejects.toMatchObject({ code: 'ENOENT' })
+  await fs.rename(moved, target)
+  const cold = new OfficeFileService(new DocumentHostService(join(home, 'owner')))
+  checkText(await cold.readWorking(await cold.bindWorking(target, true)), 'Recovered target')
+}, 20_000)
+
+it('undoes an edit and saves a clean copy of a moved original', async () => {
+  const { root } = await workspace()
+  const source = join(root, 'original.docx'), moved = join(root, 'moved.docx'), copy = join(root, 'copy.docx')
+  await fs.writeFile(source, await word('Original'))
+  const opened = await operateOfficeDocument({ type: 'office-document.open', path: source, draft: true })
+  const edited = await operateOfficeDocument({ type: 'office-document.edit', binding: opened!.binding,
+    content: { format: 'docx', edits: [{ type: 'paragraph', index: 0, text: 'Revision' }] } })
+  await fs.rename(source, moved)
+  const undone = await operateOfficeDocument({ type: 'office-document.undo', binding: edited!.binding })
+  expect(undone).toMatchObject({ draftDirty: false, history: { redoDepth: 1 } })
+  desktop.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: copy })
+  await saveFileArtifactAs({} as never, { kind: 'office', binding: undone!.binding, openPaths: [source] })
+  checkText(await fs.readFile(copy), 'Original')
+  checkText(await fs.readFile(moved), 'Original')
+  await expect(fs.stat(source)).rejects.toMatchObject({ code: 'ENOENT' })
+}, 20_000)
+
 it.each(['xlsx', 'pptx'] as const)('flushes a pending %s edit after an external move before Save As', async format => {
   const { root } = await workspace()
   const source = join(root, 'original.' + format), moved = join(root, 'moved.' + format), copy = join(root, 'copy.' + format)

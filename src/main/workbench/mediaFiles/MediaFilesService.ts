@@ -46,6 +46,16 @@ export class MediaFilesService {
     const resolved = path.resolve(binding.path)
     return JSON.stringify([process.platform === 'win32' ? resolved.toLowerCase() : resolved, binding.fileVersion, binding.bindingVersion])
   }
+  /** The workspace has already verified that the moved file is the same version. */
+  relocate(before: FileArtifactBinding, binding: FileArtifactBinding) {
+    const previous = this.key(before), editor = this.images.get(previous)
+    if (!editor) return
+    this.images.delete(previous)
+    this.images.set(this.key(binding), editor)
+  }
+  hasImage(binding: FileArtifactBinding) {
+    return this.images.has(this.key(binding))
+  }
   release(binding: FileArtifactBinding): void {
     const key = this.key(binding)
     this.versions.set(key, (this.versions.get(key) ?? 0) + 1)
@@ -61,6 +71,14 @@ export class MediaFilesService {
   async preview(binding: FileArtifactBinding, operations: readonly MediaFileOperation[], signal?: AbortSignal): Promise<MediaFileSnapshot> {
     signal?.throwIfAborted()
     const key = this.key(binding)
+    // Undo, redo and subsequent gestures operate on the opened pixels. A
+    // fresh open and an in-place save still check the physical source.
+    const held = operations.length && this.images.get(key)
+    if (held) {
+      const content = await held.prepare(operations.map(op => mediaFileOperationSchema.parse(op)), signal)
+      signal?.throwIfAborted()
+      return { binding, content }
+    }
     const version = this.versions.get(key) ?? 0
     const bytes = await this.owner.read(binding, signal)
     let transient: ImageFileEditSession | undefined
@@ -86,8 +104,9 @@ export class MediaFilesService {
     if (!operations.length) return prepared
     signal?.throwIfAborted()
     const saved = await this.owner.replace(prepared.binding, prepared.content.bytes, signal)
-    this.release(binding)
     // Reopen the actual published file. Preview bytes alone never count as a save.
-    return this.open(saved, signal)
+    const snapshot = await this.open(saved, signal)
+    this.release(binding)
+    return snapshot
   }
 }

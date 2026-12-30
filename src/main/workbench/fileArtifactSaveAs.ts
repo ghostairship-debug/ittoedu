@@ -10,6 +10,7 @@ import { validateWorkspaceEntryName } from './WorkspaceFiles'
 import { OfficeFileService } from './office/OfficeFileService'
 import { operateOfficeDocument } from './officeDocumentDesktopService'
 import { readPptxPreview } from './officePreviewDesktopService'
+import { prepareMediaFileContent } from './mediaFiles/MediaFilesService'
 
 const pathKey = (filename: string) => process.platform === 'win32' ? path.resolve(filename).toLowerCase() : path.resolve(filename)
 const invalidTarget = (message: string, suggestion = '请换一个文件名或位置。当前修改已保留。') =>
@@ -20,9 +21,9 @@ export async function saveFileArtifactAs(window: BrowserWindow, input: FileArtif
   const office = new OfficeFileService(host)
   const source = input.kind === 'office'
     ? { ...input.binding, path: office.verifyDraftTarget(input.binding) }
-    : artifacts.resolveBinding(input.binding)
+    : artifacts.media.hasImage(input.binding) ? input.binding : artifacts.resolveBinding(input.binding)
   const image = input.kind === 'media' ? artifacts.media.preparedImage(source, input.operations) : undefined
-  const held = input.kind === 'office' ? office.isDraftDirty(source.path) : !!image
+  const held = input.kind === 'office' ? office.holdsDraftBytes(input.binding) : !!image
   await assertAuthorizedWorkspacePath(source.path, held ? 'held-draft' : undefined)
   const extension = path.extname(source.path).toLowerCase()
   if (!extension || input.kind === 'office' && !['.docx', '.xlsx', '.pptx'].includes(extension)) throw invalidTarget('此文件格式不支持另存。', '当前修改已保留。')
@@ -49,10 +50,10 @@ export async function saveFileArtifactAs(window: BrowserWindow, input: FileArtif
   if (pathKey(source.path) === targetKey) throw invalidTarget('所选文件就是原件。')
   if (input.openPaths.some(open => pathKey(open) === targetKey)) throw invalidTarget('目标文件已在工作台打开。')
   const overwrite = selected === undefined ? undefined : await artifacts.bind(target, selected)
-  if (input.kind === 'office' && overwrite && await artifacts.readOfficeDraft(overwrite))
-    throw invalidTarget('目标文件有待恢复的 Office 草稿。', '请先打开目标文件处理草稿，或选择新文件名。')
   if (input.kind === 'media') {
-    const bytes = image ?? (await artifacts.media.preview(source, input.operations)).content.bytes
+    // Only a matching prepared preview can survive an external replacement.
+    // A different request still needs the original version on disk.
+    const bytes = image ?? (await prepareMediaFileContent(await artifacts.read(source), input.operations)).bytes
     const saved = await artifacts.saveCopy(source, target, bytes, overwrite, input.operations)
     const snapshot = await artifacts.media.open(saved)
     artifacts.media.release(source)

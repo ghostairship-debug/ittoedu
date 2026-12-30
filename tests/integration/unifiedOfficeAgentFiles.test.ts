@@ -52,6 +52,38 @@ function deferred() {
 }
 
 describe('Office agent file authority and observed versions', () => {
+  it('does not replace a document created while office.create is preparing the file', async () => {
+    const { files, context, workspace } = await fixture()
+    const name = 'entrant.docx', target = path.join(workspace, name)
+    const external = await fs.readFile(path.join(workspace, 'lesson.docx'))
+    const write = fs.writeFile.bind(fs)
+    vi.spyOn(fs, 'writeFile').mockImplementation(async (...args) => {
+      await write(...args)
+      if (path.basename(String(args[0])).startsWith('.entrant.docx.g20-')) await write(target, external, { flag: 'wx' })
+    })
+    await expect(files.executeOffice(context, 'office.create', { name,
+      content: { format: 'docx', blocks: [{ type: 'paragraph', text: 'New' }] } }, 'create-while-busy'))
+      .rejects.toMatchObject({ code: 'same-name-conflict' })
+    expect(inspectOfficeContent(await fs.readFile(target), 'docx')).toMatchObject({ paragraphs: [{ text: 'Before' }] })
+  })
+
+  it.each(['create', 'copy'])('does not acknowledge a replacement after office %s', async action => {
+    const { files, context, workspace, file, office, filename, disk } = await editedDraft()
+    const name = 'published.docx', target = path.join(workspace, name)
+    const link = fs.link.bind(fs)
+    vi.spyOn(fs, 'link').mockImplementation(async (from, to) => {
+      await link(from, to)
+      if (to === target) await fs.copyFile(filename, target)
+    })
+    const saving = action === 'create'
+      ? files.executeOffice(context, 'office.create', { name,
+        content: { format: 'docx', blocks: [{ type: 'paragraph', text: 'New' }] } }, 'create-replaced')
+      : files.executeOffice(context, 'office.save', { ...file, action: 'copy', destination: name }, 'copy-replaced')
+    await expect(saving).rejects.toMatchObject({ code: 'tool-outcome-unknown' })
+    expect(await disk(target)).toMatchObject({ paragraphs: [{ text: 'Before' }] })
+    expect(office.isDraftDirty(filename)).toBe(true)
+  }, 15_000)
+
   it('office.save settles a two-sheet XLSX draft only after its values reach disk', async () => {
     const { files, context, workspace, host } = await fixture(), office = new OfficeFileService(host)
     const file = { path: '点位.xlsx' }, filename = path.join(workspace, file.path)
