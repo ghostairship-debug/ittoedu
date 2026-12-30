@@ -38,19 +38,39 @@ export function productionReader(run: PresetRead, files: AgentFileService, tools
     conversationHome: input.conversationHome, conversationHomeRoot: input.conversationHomeRoot }
   const cursors = new Map<string, ModelToolCall>()
   const relative = (file: string) => path.relative(root, file).split(path.sep).join('/') || '.'
-  function remember(file: string, version: string, sampled: boolean, offset?: number, text?: string, toEnd = false, lastPage = false) {
+  function remember(file: string, version: string, offset?: number, text?: string, toEnd = false, total?: number) {
     file = sourceVersionKey(versions, file)
-    const preview = versions.get(file) ?? { version, sampled }
+    const preview = versions.get(file) ?? { version, sampled: true }
     versions.set(file, preview)
     if (offset === undefined || text === undefined) return
-    // A narrower excerpt cannot advance a whole-file patch basis. Reading
-    // exactly [0, length) does cover it, without claiming future appends.
-    if (!preview.sampled && sampled && !(offset === 0 && lastPage)) return
-    const kept = (preview.ranges ?? []).filter(range => range.submitted || range.offset < offset
-      || !lastPage && range.offset + range.text.length > offset + text.length)
-    if (!kept.length || !sampled || offset === 0 && lastPage) preview.version = version
-    preview.sampled = sampled
-    if (sampled) kept.push({ offset, text, toEnd })
+    // Adjacent pages of one revision can jointly replace an older excerpt.
+    // Never splice across a hand edit or a previously submitted part.
+    const page = { version, offset, text, toEnd }
+    let end = offset + text.length
+    const other = (preview.ranges ?? []).filter(range => {
+      const until = range.offset + range.text.length
+      if (range.submitted || range.version !== version || until < page.offset || range.offset > end) return true
+      if (range.offset < page.offset) {
+        page.text = range.text.slice(0, page.offset - range.offset) + page.text
+        page.offset = range.offset
+      }
+      if (until > end) {
+        page.text += range.text.slice(end - range.offset)
+        end = until
+      }
+      page.toEnd ||= range.toEnd
+      return false
+    })
+    const lastPage = page.toEnd || end === total
+    const complete = page.offset === 0 && lastPage
+    const kept = other.filter(range => range.submitted || range.offset < page.offset
+      || !lastPage && range.offset + range.text.length > end)
+    if (complete || preview.sampled && kept.every(range => range.submitted || range.version === version))
+      preview.version = version
+    // A bounded first read does not cover future appends. Repeating the
+    // same characters cannot narrow a whole original already supplied.
+    if (complete && (!preview.sampled || page.toEnd)) preview.sampled = false
+    else kept.push(page)
     if (kept.length) preview.ranges = kept
     else delete preview.ranges
   }
@@ -80,7 +100,7 @@ export function productionReader(run: PresetRead, files: AgentFileService, tools
     if (page.matches) {
       // A directory search locates candidates. A search of one selected
       // file delivers these exact passages, not the whole file.
-      for (const m of page.matches) remember(m.path, m.version, true,
+      for (const m of page.matches) remember(m.path, m.version,
         m.path === page.path ? m.excerptOffset : undefined, m.excerpt)
       const overview = grepOverview(page)
       const matches = overview && overview.excerpts.length < page.matches.length
@@ -93,7 +113,7 @@ export function productionReader(run: PresetRead, files: AgentFileService, tools
     }
     if (typeof page.text !== 'string' || !page.version) throw new Error('未取得原文。')
     const toEnd = !next && (limit === undefined || page.text.length < limit)
-    remember(page.path, page.version, !!page.offset || !toEnd, page.offset ?? 0, page.text, toEnd, !next)
+    remember(page.path, page.version, page.offset ?? 0, page.text, toEnd, page.total)
     return title + ' [' + page.offset + ',' + ((page.offset ?? 0) + page.text.length) + ')/' + page.total + '\n' + page.text + more
   }
   async function read(input: unknown): Promise<string> {

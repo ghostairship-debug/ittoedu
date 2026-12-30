@@ -18,6 +18,56 @@ const page = (notice: string) => '<<<file index.html>>>\n<!doctype html><link re
   + notice + '</h1>\n<<<more>>>'
 const css = '<<<file styles.css>>>\nh1 { font-size: 18px }'
 
+it('keeps the end of a selected whole notice after rereading its exact characters', async () => {
+  const original = 'OPEN\nHall'
+  const work = await noticeWorkspace(async turn => {
+    if (turn === 1) return { name: 'produce', input: {
+      action: 'create', to: 'index.html', sources: ['notice.txt'], project: true, offline: 'show.html',
+    } }
+    if (turn === 2) return { name: 'read', input: { from: 'notice.txt', range: [0, original.length] } }
+    if (turn === 3) return page('OPEN in Hall')
+    if (turn === 4) {
+      await writeFile(notice, original + '\nCANCELLED')
+      return css
+    }
+    return '已核对交付回执。'
+  })
+  const notice = join(work.workspaceRoot, 'notice.txt')
+  await writeFile(notice, original)
+  const run = await work.send('按完整通知制作课程页 index.html 和独立网页 show.html。')
+  for (const turn of [1, 2]) expect(work.requests[turn]?.messages.at(-1)?.content).toContain(original)
+  expect(run.status).toBe('partial')
+  expect(run.tools.some(t => t.result?.kind === 'error' && t.result.code === 'pinned-source-changed')).toBe(true)
+  expect(await readdir(work.workspaceRoot)).toEqual(['notice.txt'])
+})
+
+it('replaces an unsubmitted excerpt spanning two pages of a new notice', async () => {
+  const work = await noticeWorkspace(async (turn, request) => {
+    if (turn === 1) return { name: 'produce', input: { action: 'create', to: 'index.html', project: true, offline: 'show.html' } }
+    if (turn === 2) return { name: 'read', input: { from: 'notice.txt', range: [2, 7] } }
+    if (turn === 3) {
+      await writeFile(notice, 'STOP\nLoft')
+      return { name: 'read', input: { from: 'notice.txt', range: [0, 5] } }
+    }
+    if (turn === 4) {
+      const cursor = /nextCursor=([^\s]+)/.exec(String(request.messages.at(-1)?.content))?.[1]
+      return { name: 'read', input: { from: cursor } }
+    }
+    if (turn === 5) return page('STOP in Loft')
+    if (turn === 6) return css
+    return '已核对交付回执。'
+  })
+  const notice = join(work.workspaceRoot, 'notice.txt')
+  await writeFile(notice, 'OPEN\nHall')
+  const run = await work.send('根据 notice.txt 最新通知制作 index.html 和独立网页 show.html。')
+  expect(work.requests[2]?.messages.at(-1)?.content).toContain('EN\nHa')
+  expect(work.requests[3]?.messages.at(-1)?.content).toContain('STOP\n')
+  expect(work.requests[4]?.messages.at(-1)?.content).toContain('Loft')
+  expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
+  for (const file of ['index.html', 'show.html'])
+    expect(await readFile(join(work.workspaceRoot, file), 'utf8')).toContain('<h1>STOP in Loft</h1>')
+})
+
 it.each(['before', 'after', 'resubmit'])('binds pinned text to submitted project batches (%s)', async timing => {
   const old = '明天上午开课', current = '临时停课'
   const work = await noticeWorkspace(async turn => {
