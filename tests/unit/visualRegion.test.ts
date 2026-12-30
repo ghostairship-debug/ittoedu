@@ -108,6 +108,24 @@ describe('visual citations', () => {
       expect(await read()).toMatchObject([{ kind: 'html', id: 'viewport' }])
       await prepareRegionTargets(anchors)
       expect((await read())[0]).toEqual(next)
+
+      // Async answer restoration can change :valid without dispatching input.
+      slide.type = 'text'
+      slide.required = true
+      slide.value = ''
+      const hiddenByValidity = 'input:valid ~ button:first-of-type, input:invalid ~ button:last-of-type'
+      doc.head.innerHTML = '<style>' + hiddenByValidity + '{display:none}</style>'
+      doc.elementFromPoint = () => [first, second].find(button => !button.matches(hiddenByValidity)) ?? null
+      await Promise.resolve()
+      await prepareRegionTargets(anchors)
+      await checkHtmlRegionTargets(anchors)
+      expect((await read())[0]).toEqual(hit)
+      slide.value = '42'
+      expect(doc.elementFromPoint(25, 25)).toBe(second)
+      expect(await read()).toMatchObject([{ kind: 'html', id: 'viewport' }])
+      await prepareRegionTargets(anchors)
+      slide.value = '43'
+      expect((await read())[0]).toEqual(next)
     } finally {
       clear(); broker.dispose(); dispose(); childPost.mockRestore(); parentPost.mockRestore(); root.remove()
     }
