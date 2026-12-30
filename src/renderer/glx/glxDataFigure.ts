@@ -180,18 +180,47 @@ export function figurePlacement(project: ProjectData, pageId: string, stateId: s
   config: DataFigure, trial?: Trial) {
   const page = project.deck.pages.find(p => p.id === pageId)
   if (!page) throw new Error('目标页已改变。')
-  const rows = publicReadings(project)
-  const current = rows.find(row => row.path === path && row.sheet === sheet)
-  const name = current?.name ?? sheet
-  const occurrence = current?.occurrence ?? rows.filter(row => row.name === name).length
   const cells = [...new Set([...config.grid.flat(), ...(trial ? [trial.input, ...trial.outputs] : [])])]
-  const html = '<!doctype html><meta charset="utf-8"><style>body{margin:0}</style>' + dataFigure({ ...config, sheet:name, occurrence })
+  // A book already exposing another sheet can precede other books with
+  // the same sheet name. Resolve the new chart in the reader's actual order.
+  const series = trial ?? project.bindings.trials?.find(row => row.path === path && row.sheet === sheet && !row.pages)
+  const selection = { path, sheet, cells, sheetAlias: series?.sheetAlias }
+  const bindings = { ...project.bindings, publicCells: [...project.bindings.publicCells ?? [], selection] }
+  const { name, occurrence, publicCells } = publicReadings({ bindings }).find(row => row.path === path && row.sheet === sheet)!
+  // The selection uses physical addresses. Earlier pages keep their original
+  // script keys when the corresponding records move during a sort.
+  const published = new Map<string, string>()
+  for (const row of publicCells) {
+    if (row === selection) continue
+    for (const cell of row.cells) published.set(cell, row.aliases?.[cell] ?? cell)
+  }
+  for (const [cell, key] of Object.entries(series?.aliases ?? {})) published.set(cell, key)
+  const occupied = new Map([...published].map(([cell, key]) => [key, cell]))
+  const aliases: Record<string, string> = {}
+  for (const cell of cells) {
+    let key = published.get(cell)
+    if (!key) {
+      // A newly selected B2 may already name the record now at B3. Follow
+      // that chain to its unused key without changing any existing reader.
+      key = cell
+      while (occupied.has(key)) key = occupied.get(key)!
+    }
+    if (key !== cell) aliases[cell] = key
+  }
+  const names = (keys: string[]) => {
+    const moved = keys.filter(key => aliases[key])
+    return { ...(name !== sheet && { sheetAlias: name }),
+      ...(moved.length > 0 && { aliases: Object.fromEntries(moved.map(key => [key, aliases[key]])) }) }
+  }
+  const grid = config.grid.map(row => row.map(cell => aliases[cell] ?? cell))
+  const html = '<!doctype html><meta charset="utf-8"><style>body{margin:0}</style>' + dataFigure({ ...config, grid, sheet:name, occurrence })
   const { block } = prepareArtwork(project, page, { html, height: config.trial ? 365 : 315 })
   block.path = 'figures/' + block.id + '.html'
   block.name = config.trial ? '试算' : config.type === 'value' ? '读数' : '图表'
-  const sources: GlxSourceChange[] = [{ path: block.path, after: html, trial }]
+  const sources: GlxSourceChange[] = [{ path: block.path, after: html,
+    trial: trial && { ...trial, ...names([trial.input, ...trial.outputs]) } }]
   const operations = [
-    { op: 'workbook.publish' as const, path, sheet, cells, pages: [block.path] },
+    { op: 'workbook.publish' as const, path, sheet, cells, pages: [block.path], ...names(cells) },
     { op: 'block.place' as const, block },
   ]
   const state = project.canvas.states.find(s => s.pageId === pageId && (stateId ? s.id === stateId : s.initial))

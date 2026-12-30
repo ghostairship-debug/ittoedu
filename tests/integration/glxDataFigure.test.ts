@@ -7,11 +7,58 @@ import { executeGlxOffice } from '../../src/main/workbench/glx/GlxOffice'
 import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { bindingAtPoint } from '../../src/renderer/glx/GlxBindingsHtml'
 import type { EditorHit } from '../../src/renderer/glx/glxSourceEditing'
-import { figureDefaults, figurePlacement, workbookGrid } from '../../src/renderer/glx/glxDataFigure'
+import { chartSettings, figureDefaults, figurePlacement, workbookGrid } from '../../src/renderer/glx/glxDataFigure'
 import { glxOfficeSession, workbook } from '../helpers/glxOfficeSession'
 import { launchTestChromium } from '../helpers/launchTestChromium'
 
 vi.mock('electron', () => ({ app: { isPackaged: false }, dialog: {} }))
+
+it('inserts a chart from the chosen workbook when another book already exposes the same sheet name', async () => {
+  const path = 'a.xlsx', other = 'b.xlsx', sheet = 'Scores'
+  const a = await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx',
+    sheets: [{ name: 'Other', rows: [[1]] }, { name: sheet, rows: [[85]] }] })
+  const b = await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx', sheets: [{ name: sheet, rows: [[98]] }] })
+  const h = await glxOfficeSession({ [path]: a.bytes, [other]: b.bytes }, { links: [], publicCells: [
+    { path, sheet: 'Other', cells: ['A1'] }, { path: other, sheet, cells: ['A1'] },
+  ] })
+  const placed = figurePlacement(h.snapshot(), 'start', undefined, path, sheet, figureDefaults([['A1']], false))
+  await operateGlx(h.host, undefined!, { documentId: h.documentId, epoch: h.epoch,
+    baseRevision: h.session.revision, type: 'sources', changes: placed.sources, operations: placed.operations })
+  const file = placed.sources[0].path
+  const hit = { readingIds: ['reading-A1'], path: [] } as unknown as EditorHit
+  expect(bindingAtPoint(h.snapshot(), file, hit)).toMatchObject({ sourcePath: path, sheet, range: 'A1' })
+})
+
+it('inserts a chart from the selected cells after sorting without changing earlier public readings', async () => {
+  const path = 'scores.xlsx', sheet = 'Scores'
+  const { bytes } = await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx',
+    sheets: [{ name: sheet, rows: [['Student', 'Score'], ['Tom', 85], ['May', 98]] }] })
+  const h = await glxOfficeSession({ [path]: bytes }, {
+    links: [], publicCells: [{ path, sheet, cells: ['A2', 'B2', 'B3'] }],
+  })
+  await h.edit(path, [
+    { type: 'sortRange', sheet, range: 'A1:B3', column: 2, direction: 'desc', header: true },
+    { type: 'rangeStyle', sheet, range: 'A1:B1', style: { bold: true } },
+  ])
+  const { inspection } = await h.read(path)
+  if (inspection?.format !== 'xlsx') throw new Error('Expected XLSX')
+  const { grid, header } = workbookGrid(inspection.sheets[0], 'A2:B3')
+  const placed = figurePlacement(h.snapshot(), 'start', undefined, path, sheet, { ...figureDefaults(grid, header), trial: true },
+    { id: 'check', path, sheet, input: 'B3', outputs: ['B2'], minimum: 85, maximum: 86 })
+  await operateGlx(h.host, undefined!, { documentId: h.documentId, epoch: h.epoch,
+    baseRevision: h.session.revision, type: 'sources', changes: placed.sources, operations: placed.operations })
+  const saved = await h.save()
+  const file = placed.sources[0].path
+  const config = chartSettings(saved.files[file] as string)!.value
+  const readings = await precomputeWorkbook(saved, workbook)
+  expect(readings.get(path)![0].cells).toEqual({ A2: 'Tom', B2: 85, B3: 98 })
+  const chart = readings.pages!.get(file)!.get(path)![0]
+  expect(config.grid.map(row => row.map(key => chart.cells[key]))).toEqual([['May', 98], ['Tom', 85]])
+  expect(chart.series?.input).toBe(config.grid[1][1])
+  expect(chart.series?.columns[config.grid[0][1]]).toEqual([98, 98])
+  const hit = { readingIds: ['reading-' + config.grid[0][0]], path: [] } as unknown as EditorHit
+  expect(bindingAtPoint(saved, file, hit)).toMatchObject({ sourcePath: path, sheet, range: 'A2' })
+}, 20000)
 
 it('opens a real worksheet range as a live chart, reverses the origin, trials and restores the reported value offline', async () => {
   const path = '营收.xlsx', sheet = '本周'
