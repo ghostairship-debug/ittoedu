@@ -52,6 +52,19 @@ function deferred() {
 }
 
 describe('Office agent file authority and observed versions', () => {
+  it.runIf(process.platform === 'win32')('keeps separate observations for K.docx and K.docx with identical contents', async () => {
+    const { files, context, workspace } = await fixture()
+    const latin = path.join(workspace, 'K.docx'), kelvin = path.join(workspace, 'K.docx')
+    await fs.rename(path.join(workspace, 'lesson.docx'), latin)
+    await fs.copyFile(latin, kelvin)
+    await files.executeOffice(context, 'office.inspect', { path: latin }, 'read-latin')
+    await files.executeOffice(context, 'office.inspect', { path: kelvin }, 'read-kelvin')
+    const edit = await files.executeOffice(context, 'office.edit', { path: 'k.docx', content: editedContent }, 'edit-latin')
+    expect(edit.data).toMatchObject({ saved: true, path: latin })
+    expect(inspectOfficeContent(await fs.readFile(latin), 'docx')).toMatchObject({ paragraphs: [{ text: 'After' }] })
+    expect(inspectOfficeContent(await fs.readFile(kelvin), 'docx')).toMatchObject({ paragraphs: [{ text: 'Before' }] })
+  })
+
   it('does not replace a document created while office.create is preparing the file', async () => {
     const { files, context, workspace } = await fixture()
     const name = 'entrant.docx', target = path.join(workspace, name)

@@ -168,7 +168,7 @@ export class DocumentFileSession {
     const view = this.projection?.read(), current = view?.committed
     if (this.disposed || !current || !isSourceDocumentModel(current.model)) return
     if (current.binding.kind === 'file'
-      && markdownRefPath(this.currentRef).replace(/\\/g, '/').toLowerCase() !== current.binding.path.replace(/\\/g, '/').toLowerCase()) {
+      && markdownRefPath(this.currentRef).replace(/\\/g, '/') !== current.binding.path.replace(/\\/g, '/')) {
       this.currentRef = { kind: 'file', path: current.binding.path }
     }
     const shown = view.draft ?? current.model

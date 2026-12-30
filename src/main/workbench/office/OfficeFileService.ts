@@ -4,7 +4,7 @@ import { Buffer } from 'node:buffer'
 import { UserFacingError } from '../../../shared/errors'
 import type { FileArtifactBinding } from '../../../shared/workbench/mediaFiles'
 import type { WorkspaceOperationResult } from '../../../shared/workbench/workspaceFiles'
-import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
+import { fileEntryKey } from '../fileEntry'
 import { WorkspaceFilesError, validateWorkspaceEntryName } from '../WorkspaceFiles'
 import { AgentFileOutcomeUnknown } from '../../../core/tools/AgentFileTools'
 import { applyOfficeContentOffThread, applyOfficeFieldsOffThread, applyOfficeObjectEditOffThread, inspectOfficeContentOffThread, mergeOfficeDraftOffThread, prepareOfficeFileCandidateOffThread } from './officeContentWorker'
@@ -339,7 +339,7 @@ export class OfficeFileService {
     try {
       // Save As copies the opened draft, even when an external edit prevents
       // saving in place. Refresh the file binding, never the draft's baseVersion.
-      const fromDraft = !sameWorkspacePath(target, binding.path)
+      const fromDraft = fileEntryKey(target) !== fileEntryKey(binding.path)
       if (fromDraft) {
         try { draft.base = await artifacts.bind(binding.path) }
         catch (error) {
@@ -347,7 +347,7 @@ export class OfficeFileService {
         }
       }
       const saved = await artifacts.saveCopy(fromDraft ? draft.binding : draft.base, target, bytes, overwrite)
-      const sameTarget = sameWorkspacePath(saved.path, draft.binding.path)
+      const sameTarget = fileEntryKey(saved.path) === fileEntryKey(draft.binding.path)
       if (!sameTarget) openOfficeDraft(artifacts, saved)
       let snapshot: T
       try { snapshot = await openSaved(saved) }
@@ -359,7 +359,7 @@ export class OfficeFileService {
       return snapshot
     } finally {
       draft.saving = false
-      if (copied && savedPath && !sameWorkspacePath(savedPath, draft.binding.path)) closeOfficeDraft(artifacts, draft.binding.path)
+      if (copied && savedPath && fileEntryKey(savedPath) !== fileEntryKey(draft.binding.path)) closeOfficeDraft(artifacts, draft.binding.path)
     }
   }
   async inspect(binding: FileArtifactBinding, format: OfficeFormat, context: OfficeFileContext = {},

@@ -51,6 +51,31 @@ async function openedDraft(location: 'workspace' | 'selected-file' = 'workspace'
   return { home, root, source, office, binding, saveAs }
 }
 
+it.runIf(process.platform === 'win32')('saves the edited Word copy at K.docx without writing back to K.docx', async () => {
+  const { root, host } = await workspace()
+  const source = join(root, 'K.docx'), target = join(root, 'K.docx')
+  const office = new OfficeFileService(host)
+  await fs.writeFile(source, await word('Original'))
+  const { binding } = await office.edit(await office.bindWorking(source, true), { format: 'docx', operation: 'edit',
+    edits: [{ type: 'paragraph', index: 0, text: 'Copy only' }] })
+  desktop.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target })
+  const saved = await saveFileArtifactAs({} as never, { kind: 'office', binding, openPaths: [source] })
+  expect(saved).toMatchObject({ kind: 'office', snapshot: { binding: { path: target }, draftDirty: false } })
+  checkText(await fs.readFile(source), 'Original')
+  checkText(await fs.readFile(target), 'Copy only')
+})
+
+it.runIf(process.platform === 'win32')('honors a confirmed overwrite after the closed target changed case', async () => {
+  const { root, saveAs, source } = await openedDraft()
+  const prior = join(root, 'Before.docx'), target = join(root, 'before.docx')
+  await fs.writeFile(prior, await word('Old version'))
+  await desktop.host!.artifacts.bind(prior)
+  await fs.rename(prior, target)
+  expect(await saveAs(target)).toMatchObject({ kind: 'office', snapshot: { draftDirty: false } })
+  checkText(await fs.readFile(target), 'Unsaved draft')
+  checkText(await fs.readFile(source), 'Original')
+})
+
 it('reserves an absent target for its active and retained Word draft', async () => {
   const { root, home, host } = await workspace()
   const source = join(root, 'source.docx'), target = join(root, 'target.docx'), moved = join(root, 'moved.docx')

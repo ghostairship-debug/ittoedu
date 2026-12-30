@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { promises as fs } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { serialize } from 'node:v8'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
@@ -30,6 +32,93 @@ async function fixture() {
   await fs.writeFile(source, original)
   return { root, workspace, owner, source, target, original }
 }
+it.runIf(process.platform === 'win32')('keeps two identically seeded Office drafts separate across a rename and a restart', async () => {
+  const f = await fixture()
+  try {
+    const latin = path.join(f.workspace, 'K.docx'), kelvin = path.join(f.workspace, 'K.docx')
+    await fs.rename(f.source, latin)
+    await fs.copyFile(latin, kelvin)
+    const host = new DocumentHostService(f.owner), office = new OfficeFileService(host)
+    for (const [filename, text] of [[latin, 'alpha'], [kelvin, 'beta']]) {
+      const binding = await office.bindWorking(filename, true)
+      expect(binding.path).toBe(filename)
+      await office.edit(binding, { format: 'docx', operation: 'edit', edits: [{ type: 'paragraph', index: 0, text }] })
+    }
+    await host.artifacts.preserveOfficeDrafts()
+    await host.artifacts.releaseOfficeDrafts(false, true)
+    const cold = new DocumentHostService(f.owner)
+    const { workspaceId, rootEntryId } = await cold.files.registerRoot(f.workspace)
+    const list = await cold.files.listChildren({ workspaceId, directoryEntryId: rootEntryId })
+    const entry = list.entries.find(item => item.name === 'K.docx')
+    if (entry?.status !== 'accessible') throw new Error('missing source')
+    expect((await cold.files.rename({ operationId: 'rename', workspaceId, sourceEntryId: entry.entryId, name: 'target.docx' })).status).toBe('success')
+    const history = new FileArtifactHistory(path.join(f.owner, 'artifact-history'))
+    expect(body((await history.readOfficeDraft(latin))!.bytes)).toBe('alpha')
+    expect(body((await history.readOfficeDraft(f.target))!.bytes)).toBe('beta')
+    expect(body(await fs.readFile(latin))).toBe('original')
+    expect(body(await fs.readFile(f.target))).toBe('original')
+  } finally { await fs.rm(f.root, { recursive: true, force: true }) }
+})
+
+it.runIf(process.platform === 'win32')('reuses the same live and retained Word draft after an external case change', async () => {
+  const f = await fixture()
+  try {
+    const host = new DocumentHostService(f.owner), office = new OfficeFileService(host)
+    const { binding } = await office.edit(await office.bindWorking(f.source, true), { format: 'docx', operation: 'edit',
+      edits: [{ type: 'paragraph', index: 0, text: 'unsaved' }] })
+    await host.artifacts.preserveOfficeDrafts()
+    const renamed = path.join(f.workspace, 'Source.docx')
+    await fs.rename(f.source, renamed)
+    expect(await office.bindWorking(renamed, true)).toEqual(binding)
+    await host.artifacts.releaseOfficeDrafts(false, true)
+    const cold = new OfficeFileService(new DocumentHostService(f.owner))
+    expect(body(await cold.readWorking(await cold.bindWorking(renamed, true)))).toBe('unsaved')
+    expect(body(await fs.readFile(renamed))).toBe('original')
+  } finally { await fs.rm(f.root, { recursive: true, force: true }) }
+})
+
+it.runIf(process.platform === 'win32')('keeps a pre-upgrade recovery draft with its recorded owner when a folded neighbor is edited', async () => {
+  const f = await fixture()
+  try {
+    const latin = path.join(f.workspace, 'K.docx'), kelvin = path.join(f.workspace, 'K.docx')
+    const draft = { baseVersion: 'legacy', original: f.original, bytes: f.original, offset: 0, branchOffset: 0, past: [], future: [] }
+    const name = createHash('sha256').update(latin.toLowerCase()).digest('hex') + '.json.office-draft'
+    await fs.mkdir(f.owner)
+    await fs.writeFile(path.join(f.owner, name), serialize({ version: 1, path: latin, ...draft }))
+    const history = new FileArtifactHistory(f.owner)
+    expect(await history.readOfficeDraft(kelvin)).toBeUndefined()
+    await history.persistOfficeDraft(kelvin, { ...draft, baseVersion: 'new' })
+    expect((await history.readOfficeDraft(kelvin))?.baseVersion).toBe('new')
+    await history.removeOfficeDraft(kelvin)
+    expect((await history.readOfficeDraft(latin))?.baseVersion).toBe('legacy')
+  } finally { await fs.rm(f.root, { recursive: true, force: true }) }
+})
+
+it.runIf(process.platform === 'win32')('recovers a pre-upgrade history and draft recorded with different spellings of the same file', async () => {
+  const f = await fixture()
+  try {
+    const directory = path.join(f.owner, 'artifact-history')
+    await fs.mkdir(directory, { recursive: true })
+    const prior = path.join(f.workspace, 'Source.docx')
+    const name = path.join(directory, createHash('sha256').update(prior.toLowerCase()).digest('hex') + '.json')
+    const head = createHash('sha256').update(f.original).digest('hex')
+    const edited = (await applyOfficeContent(f.original, { format: 'docx', operation: 'edit',
+      edits: [{ type: 'paragraph', index: 0, text: 'unsaved' }] })).bytes
+    await fs.writeFile(name, JSON.stringify({ version: 1, path: prior, head, future: [], past: [
+      { id: 'saved', label: 'Saved', actor: 'human', at: 'then', before: head, after: head }] }))
+    await fs.writeFile(name + '.office-draft', serialize({ version: 1, path: f.source, baseVersion: head,
+      original: f.original, bytes: edited, offset: 0, branchOffset: 0, past: [], future: [] }))
+    const host = new DocumentHostService(f.owner), office = new OfficeFileService(host)
+    const binding = await office.bindWorking(f.source, true)
+    expect(body(await office.readWorking(binding))).toBe('unsaved')
+    expect((await host.artifacts.history(office.baseBinding(binding))).undoDepth).toBe(1)
+    expect((await rename(host, f.workspace)).status).toBe('success')
+    const history = new FileArtifactHistory(directory)
+    expect(body((await history.readOfficeDraft(f.target))!.bytes)).toBe('unsaved')
+    expect((await history.snapshot(f.target, f.original)).undoDepth).toBe(1)
+  } finally { await fs.rm(f.root, { recursive: true, force: true }) }
+})
+
 it('blocks a move to a vacant path with another file’s recovery draft', async () => {
   const f = await fixture()
   try {

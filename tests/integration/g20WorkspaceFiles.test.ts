@@ -11,6 +11,7 @@ import {
   type WorkspaceMutationAction,
 } from '../../src/main/workbench/WorkspaceFiles'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import * as publisher from '../../src/main/workbench/publishNewFile'
 
 const hosts = testDocumentHosts()
 const roots: string[] = []
@@ -352,6 +353,120 @@ describe('G20 S09 controlled workspace files', () => {
       if (rollback) expect(result.items[0]?.error?.code).toBe('coordination-rolled-back')
       expect((await files.resolveEntry(workspaceId, sourceEntryId)).resolvedPath).toBe(to)
     } finally { watcher.close() }
+  })
+
+  it.each([false, true])('keeps both handles when the vacated name is saved and listed before the rename returns (rollback: %s)', async rollback => {
+    const root = await temporaryRoot('g20-rename-refresh-')
+    const a = path.join(root, 'old.txt'), b = path.join(root, 'new.txt')
+    const [vacated, selected] = rollback ? [b, a] : [a, b]
+    await fs.writeFile(a, 'first')
+    await fs.writeFile(b, 'previous occupant')
+    let during: WorkspaceListItem[] = []
+    const files = new WorkspaceFiles({
+      fileOperations: { async rename(from, _to, perform) {
+        await perform()
+        if (from !== vacated) return
+        await fs.writeFile(from, 'second', { flag: 'wx' })
+        during = await list()
+      } },
+      aroundMutation: async (_action, perform) => {
+        const result = await perform()
+        if (!rollback) return result
+        await list()
+        throw new Error('binding commit failed')
+      },
+    })
+    const { workspaceId, rootEntryId } = await files.registerRoot(root)
+    async function list() { return (await files.listChildren({ workspaceId, directoryEntryId: rootEntryId })).entries }
+    const before = await list()
+    const sourceEntryId = accessible(before, 'old.txt').entryId
+    const staleId = accessible(before, 'new.txt').entryId
+    await fs.unlink(b)
+    const result = await files.rename({ operationId: 'refresh', workspaceId, sourceEntryId, name: 'new.txt' })
+    if (rollback) expect(result.items[0]?.error?.code).toBe('coordination-rolled-back')
+    else expect(result).toMatchObject({ status: 'success', items: [{ entryId: sourceEntryId }] })
+    const otherId = accessible(during, path.basename(vacated)).entryId
+    expect(otherId).not.toBe(sourceEntryId)
+    expect(accessible(during, path.basename(selected)).entryId).toBe(sourceEntryId)
+    await expect(files.resolveEntry(workspaceId, staleId)).rejects.toMatchObject({ code: 'unknown-entry' })
+    expect((await files.resolveEntry(workspaceId, sourceEntryId)).resolvedPath).toBe(selected)
+    expect((await files.resolveEntry(workspaceId, otherId)).resolvedPath).toBe(vacated)
+    expect(await list()).toEqual(during)
+    expect(await fs.readFile(vacated, 'utf8')).toBe('second')
+    expect(await fs.readFile(selected, 'utf8')).toBe('first')
+  })
+
+  it('does not let a delayed listing discard the handle for a new save at the vacated name', async () => {
+    const root = await temporaryRoot('g20-rename-delayed-')
+    const a = path.join(root, 'old.txt'), b = path.join(root, 'new.txt')
+    await fs.writeFile(a, 'first')
+    const files = new WorkspaceFiles()
+    const { workspaceId, rootEntryId } = await files.registerRoot(root)
+    const list = () => files.listChildren({ workspaceId, directoryEntryId: rootEntryId })
+    const sourceEntryId = accessible((await list()).entries, 'old.txt').entryId
+    let resume!: () => void, ready!: () => void
+    const gate = new Promise<void>(resolve => { resume = resolve })
+    const inspected = new Promise<void>(resolve => { ready = resolve })
+    const lstat = fs.lstat.bind(fs)
+    const pending = vi.spyOn(fs, 'lstat').mockImplementation(async (...args) => {
+      const stat = await lstat(...args)
+      if (args[0] === a) {
+        pending.mockRestore()
+        ready()
+        await gate
+      }
+      return stat
+    })
+    const delayed = list()
+    await inspected
+    const result = await files.rename({ operationId: 'rename-delayed', workspaceId, sourceEntryId, name: 'new.txt' })
+    expect(result.status).toBe('success')
+    await fs.writeFile(a, 'second', { flag: 'wx' })
+    const otherId = accessible((await list()).entries, 'old.txt').entryId
+    resume()
+    await delayed
+    expect((await files.resolveEntry(workspaceId, otherId)).resolvedPath).toBe(a)
+    expect((await files.resolveEntry(workspaceId, sourceEntryId)).resolvedPath).toBe(b)
+  })
+
+  it.runIf(process.platform === 'win32').each(['native reply', 'original lookup'])('keeps a newly listed hard link independent across a delayed %s', async delay => {
+    const root = await temporaryRoot('g20-rename-neighbor-')
+    const old = path.join(root, 'old.txt'), other = path.join(root, 'other')
+    await fs.mkdir(other)
+    await fs.writeFile(old, 'selected')
+    await fs.link(old, path.join(other, 'alias.txt'))
+    const files = new WorkspaceFiles()
+    const { workspaceId, rootEntryId } = await files.registerRoot(root)
+    const { entries } = await files.listChildren({ workspaceId, directoryEntryId: rootEntryId })
+    const sourceEntryId = accessible(entries, 'old.txt').entryId
+    const directoryEntryId = accessible(entries, 'other').entryId
+    const readAlias = async () => accessible((await files.listChildren({ workspaceId, directoryEntryId })).entries, 'alias.txt').entryId
+    const rename = () => files.rename({ workspaceId, operationId: 'rename', sourceEntryId, name: 'new.txt' })
+    let aliasId = ''
+    if (delay === 'native reply') {
+      const native = publisher.renameOriginalFile
+      vi.spyOn(publisher, 'renameOriginalFile').mockImplementationOnce(async (...args) => {
+        await native(...args)
+        aliasId = await readAlias()
+      })
+      expect((await rename()).status).toBe('success')
+    } else {
+      const lstat = fs.lstat.bind(fs)
+      const lookup = vi.spyOn(fs, 'lstat').mockImplementation(async (...args) => {
+        if (args[0] === old && !args[1]) {
+          lookup.mockRestore()
+          await rename()
+        }
+        return lstat(...args)
+      })
+      aliasId = await readAlias()
+    }
+    expect(aliasId).not.toBe(sourceEntryId)
+    expect((await files.resolveEntry(workspaceId, sourceEntryId)).resolvedPath).toBe(path.join(root, 'new.txt'))
+    expect((await files.resolveEntry(workspaceId, aliasId)).resolvedPath).toBe(path.join(other, 'alias.txt'))
+    expect((await files.rename({ workspaceId, operationId: 'alias', sourceEntryId: aliasId, name: 'again.txt' })).status).toBe('success')
+    expect(await fs.readdir(other)).toEqual(['again.txt'])
+    expect(await fs.readFile(path.join(root, 'new.txt'), 'utf8')).toBe('selected')
   })
 
   it.runIf(process.platform === 'win32')('rejects a substituted original without blocking a new selection after refresh', async () => {

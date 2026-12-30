@@ -4,7 +4,8 @@ import path from 'node:path'
 import type { DocumentBinding, DurableDocumentState } from '../../shared/workbench/document'
 import type { DocumentRegistry } from '../../core/documents/DocumentRegistry'
 import type { createDocumentJournal } from './documentJournal'
-import { refersToFileEntry, type WorkspaceAroundMutation, type WorkspaceMutationAction } from './WorkspaceFiles'
+import type { WorkspaceAroundMutation, WorkspaceMutationAction } from './WorkspaceFiles'
+import { fileEntryKey, refersToFileEntry } from './fileEntry'
 import { FileAccessQueue } from './FileAccessQueue'
 import { readDocumentFileVersion, readVersionedBinaryDocument } from './documentJournal'
 
@@ -91,7 +92,7 @@ export class DocumentFileCoordinator {
     const normalize = (value: string) => value.replace(/^sha256:/, '')
     const before = normalize(beforeVersion), after = normalize(afterVersion)
     if (!/^[a-f0-9]{64}$/.test(before) || !/^[a-f0-9]{64}$/.test(after)) return
-    const filenameKey = key(filename), previous = this.sourceWrites.get(filenameKey)
+    const filenameKey = fileEntryKey(filename), previous = this.sourceWrites.get(filenameKey)
     const bases = previous?.version === before ? new Set(previous.bases) : new Set<string>()
     bases.add(before)
     this.sourceWrites.set(filenameKey, { bases, version: after })
@@ -102,7 +103,7 @@ export class DocumentFileCoordinator {
 
   /** Save/copy already holds the file-access lease. Unknown external edits never replace held bytes. */
   async acknowledgedSource(filename: string, heldVersion: string): Promise<Uint8Array | undefined> {
-    const written = this.sourceWrites.get(key(filename))
+    const written = this.sourceWrites.get(fileEntryKey(filename))
     if (!written?.bases.has(heldVersion.replace(/^sha256:/, ''))) return undefined
     try {
       const stat = await fs.lstat(filename)
@@ -181,6 +182,14 @@ export class DocumentFileCoordinator {
     if (action.kind !== 'rename' && action.kind !== 'move' && action.kind !== 'trash') return perform()
     const source = action.sources[0]
     if (!source) throw new Error('文件操作缺少源句柄')
+    // Existing entries keep the filesystem's own collision result. A vacant
+    // name can still be reserved by an open draft whose original disappeared.
+    if (source.kind === 'file' && action.target && this.registry.size && !await exists(action.target.resolvedPath)) {
+      for (const { binding } of this.registry.listIdentities()) {
+        if (binding.kind === 'file' && await refersToFileEntry(binding.path, action.target.resolvedPath, true))
+          throw new Error('文件目标已由其他文档占用')
+      }
+    }
     const sourceIdentity = await physicalIdentity(source.resolvedPath)
     if (action.kind !== 'trash' && !sourceIdentity) throw new Error('文件移动源身份无法确认，文件未移动')
     const affected = await this.states(source)
@@ -294,7 +303,8 @@ export class DocumentFileCoordinator {
           const state = lease ? null : await this.journal.recover(entry.documentId)
           const current = lease?.read().binding ?? state?.binding
           const matches = (candidate: DocumentBinding) => current?.kind === candidate.kind && (candidate.kind === 'file'
-            ? current.kind === 'file' && current.bindingVersion === candidate.bindingVersion && key(current.path) === key(candidate.path)
+            ? current.kind === 'file' && current.bindingVersion === candidate.bindingVersion && (current.path === candidate.path ||
+              candidate === entry.before && intent!.action?.sources[0]?.priorSpellings?.includes(current.path))
             : current.kind === 'untitled' && current.suggestedName === candidate.suggestedName)
           if (!matches(entry.before) && !matches(entry.after)) continue // A later Save As owns this binding now.
           const choice = choices[index]!.physical

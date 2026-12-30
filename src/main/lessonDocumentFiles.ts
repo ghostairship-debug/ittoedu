@@ -9,6 +9,7 @@ import { markdownRefPath, markdownSnapshotDocument, markdownSnapshotVersion } fr
 import { parseDocumentMarkdown } from '../shared/document/markdown'
 import { resolveFileDocumentImage } from '../shared/document/fileImageReference'
 import { fileResourceMime } from '../shared/document/fileResourceMime'
+import { currentFileSpelling, fileEntryKey, refersToFileEntry } from './workbench/fileEntry'
 
 const hash = (data: string) => createHash('sha256').update(data).digest('hex')
 const same = (a: DocumentFileVersion | null, b: DocumentFileVersion | null) => JSON.stringify(a) === JSON.stringify(b)
@@ -24,7 +25,6 @@ export function createLessonDocumentFiles(options: LessonDocumentFilesOptions) {
   const documents = options.documents
   const queues = new Map<string, Promise<unknown>>()
   const key = (ref: DocumentFileRef) => hash(documentRefKey(ref))
-  const pathKey = (filename: string) => process.platform === 'win32' ? path.resolve(filename).toLowerCase() : path.resolve(filename)
   function serial<T>(ref: DocumentFileRef, action: () => Promise<T>): Promise<T> {
     const id = key(ref), next = (queues.get(id) ?? Promise.resolve()).catch(() => {}).then(action)
     queues.set(id, next)
@@ -34,7 +34,7 @@ export function createLessonDocumentFiles(options: LessonDocumentFilesOptions) {
   async function snapshot(ref: DocumentFileRef, create = false): Promise<DocumentSnapshot> {
     await options.validateTarget(ref)
     if (ref.kind === 'lesson') documentRelativePathSchema.parse(ref.relativePath)
-    const filename = path.resolve(markdownRefPath(ref))
+    const filename = await currentFileSpelling(fileEntryKey(markdownRefPath(ref)))
     if (ref.kind === 'lesson') {
       const root = await fs.realpath(ref.lessonDirectory)
       let ancestor = filename
@@ -46,12 +46,20 @@ export function createLessonDocumentFiles(options: LessonDocumentFilesOptions) {
         } catch (error) { if (!absent(error)) throw error; ancestor = path.dirname(ancestor) }
       }
     }
-    const matches = (value: Pick<DocumentSnapshot, 'binding'>) => value.binding.kind === 'file' && pathKey(value.binding.path) === pathKey(filename)
-    const live = (await documents.list()).find(matches)
-    if (live) {
-      const current = await documents.read(live.documentId)
-      if (current.binding.kind === 'file' && !current.dirty) {
+    async function findEntry<T extends Pick<DocumentSnapshot, 'binding'>>(entries: T[]) {
+      for (const entry of entries) {
+        if (entry.binding.kind === 'file' && await refersToFileEntry(entry.binding.path, filename)) return entry
+      }
+    }
+    const live = await findEntry(await documents.list())
+    const candidate = live ?? await findEntry(await documents.recoverySummaries!())
+    if (candidate) {
+      const current = live ? await documents.read(candidate.documentId) : await documents.restore(candidate.documentId)
+      // Save As can rebind the same document ID without changing its content.
+      if (current.binding.kind !== 'file' || !await refersToFileEntry(current.binding.path, filename)) throw new Error('文件位置已改变，请重新读取')
+      if (live && !current.dirty) {
         const observed = await documents.observeFile(current.documentId)
+        if (observed.bindingVersion !== current.binding.bindingVersion) throw new Error('文件位置已改变，请重新读取')
         if (observed.version !== current.binding.version) {
           if (!observed.model) throw Object.assign(new Error('磁盘文件已删除'), { code: 'ENOENT' })
           return documents.reconcileFile({ documentId: current.documentId, epoch: current.epoch, baseRevision: current.revision,
@@ -60,8 +68,6 @@ export function createLessonDocumentFiles(options: LessonDocumentFilesOptions) {
       }
       return current
     }
-    const recovery = (await documents.recoverySummaries!()).find(matches)
-    if (recovery) return documents.restore(recovery.documentId)
     try { return await documents.open(filename) }
     catch (error) {
       if (!create || !absent(error)) throw error

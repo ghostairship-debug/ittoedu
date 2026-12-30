@@ -35,6 +35,7 @@ import { DocumentToolGateway, type DocumentToolGatewayOptions } from '../../core
 import type { OfficeRenderer } from '../../core/office/linkage'
 import { readUtf8File } from './readUtf8File'
 import { WorkspaceFiles, type WorkspaceFilesDependencies } from './WorkspaceFiles'
+import { currentFileSpelling, fileEntryKey, refersToFileEntry, saveTargetPath } from './fileEntry'
 import { DocumentFileCoordinator } from './DocumentFileCoordinator'
 import { FileArtifactService } from './FileArtifactService'
 import { prepareImageResource } from './admittedImageResource'
@@ -47,10 +48,6 @@ import { DocumentInputRecovery } from './DocumentInputRecovery'
 import type { MediaFileDraftInput } from '../../shared/workbench/mediaFiles'
 import type { ExecutionFileReference } from '../../shared/workbench/fileContext'
 import { matchesSavedDocument } from './execution/savedDocumentBinding'
-
-function canonicalKey(filename: string): string {
-  return process.platform === 'win32' ? filename.toLowerCase() : filename
-}
 
 // Bind text files to the exact bytes the decoder receives. Markdown's version
 // also covers attachments, and container drivers own their own streaming IO.
@@ -127,7 +124,7 @@ export class DocumentHostService {
         }
       },
       onBindingRecovered: state => this.refreshInputBinding(state) })
-    this.registry = new DocumentRegistry({ persistence: this.journal, drivers: this.drivers, createId: randomUUID, bindingKey: binding => canonicalKey(binding.path) })
+    this.registry = new DocumentRegistry({ persistence: this.journal, drivers: this.drivers, createId: randomUUID, bindingKey: binding => fileEntryKey(binding.path) })
     const currentSource = (filename: string) => this.currentSource(filename)
     const runFiles = (fileAccess: Parameters<NonNullable<DocumentToolGatewayOptions['resolveFilePath']>>[1], runId: string) => {
       if (!fileAccess?.workspaceRoot) throw new Error('读取文件需要本任务的工作空间范围')
@@ -166,11 +163,12 @@ export class DocumentHostService {
     this.fileCoordinator.subscribeRelocations(action => this.inputs.relocate(action))
     this.files = new WorkspaceFiles({ ...fileDependencies, aroundMutation: this.fileCoordinator.aroundMutation,
       readOpenGlx: async filename => {
-        const session = this.registry.findOpenFile(filename)
+        const bound = await this.boundPath(filename)
+        const session = this.registry.findOpenFile(bound)
         if (!session?.glx) return
         await this.prepareDocumentInput(session.documentId)
         const snapshot = await session.drain()
-        if (this.registry.findOpenFile(filename) !== session) throw new Error('读取期间工程位置已改变，请重新选择来源')
+        if (this.registry.findOpenFile(bound) !== session) throw new Error('读取期间工程位置已改变，请重新选择来源')
         const { modelToProjectData } = await import('./glx/GlxV2ProjectAdapter.js')
         return { snapshot: () => modelToProjectData(snapshot.model) }
       },
@@ -182,11 +180,11 @@ export class DocumentHostService {
         for (const observed of this.registry.listIdentities()) {
           if (observed.binding.kind !== 'file') continue
           const relative = path.relative(source, observed.binding.path)
-          if (kind === 'file' ? canonicalKey(source) !== canonicalKey(observed.binding.path)
+          if (kind === 'file' ? !await refersToFileEntry(observed.binding.path, source)
             : relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) continue
           await this.prepareDocumentInput(observed.documentId)
           const snapshot = await this.registry.get(observed.documentId).drain()
-          if (snapshot.binding.kind !== 'file' || canonicalKey(snapshot.binding.path) !== canonicalKey(observed.binding.path)) throw new Error('复制期间当前稿文件位置已变化')
+          if (snapshot.binding.kind !== 'file' || snapshot.binding.path !== observed.binding.path) throw new Error('复制期间当前稿文件位置已变化')
           if (snapshot.model.resources.glx) {
             if (!snapshot.dirty) continue
             const session = this.registry.get(snapshot.documentId)
@@ -428,7 +426,7 @@ export class DocumentHostService {
     if (drafts.length > 1) throw new Error('此' + label + '有多个打开的当前稿，请确认要使用的版本。')
     const draft = drafts[0]
     const binding = draft ? this.artifacts.resolveBinding(draft.binding) : await this.artifacts.bind(filename)
-    if (canonicalKey(binding.path) !== canonicalKey(filename)
+    if (!await refersToFileEntry(binding.path, await currentFileSpelling(filename))
       || (expected?.fileVersion !== undefined && expected.fileVersion !== binding.fileVersion)
       || (expected?.bindingVersion !== undefined && expected.bindingVersion !== binding.bindingVersion))
       throw new Error('引用的' + label + '位置或版本已改变，请重新选择。')
@@ -449,17 +447,36 @@ export class DocumentHostService {
     return options?.refresh ? this.refreshCleanSource(snapshot, options.assertActive) : snapshot
   }
 
+  // Open and Save As receive the current directory spelling. A live binding may
+  // predate an external change of case. Keep its owner until a formal rebind.
+  private async boundPath(resolved: string, reserveVacant = false): Promise<string> {
+    if (process.platform !== 'win32' || this.registry.findOpenFile(resolved)) return resolved
+    for (const { binding } of this.registry.listIdentities()) {
+      if (binding.kind === 'file' && await refersToFileEntry(binding.path, resolved, reserveVacant)) return binding.path
+    }
+    return resolved
+  }
+
+  private async restoreBinding(state: Pick<DocumentSnapshot, 'binding'>) {
+    if (state.binding.kind !== 'file') return
+    const resolved = await currentFileSpelling(state.binding.path)
+    state.binding = { ...state.binding, path: await this.boundPath(resolved, true) }
+  }
+
   /** Authorization precedes this lookup; the current document remains usable when its disk path is absent. */
   async readOpenedTaskInput(filename: string): Promise<DocumentSnapshot | undefined> {
-    const observed = this.registry.listIdentities().find(snapshot => snapshot.binding.kind === 'file'
-      && canonicalKey(snapshot.binding.path) === canonicalKey(filename))
-    if (!observed) return undefined
+    let session = this.registry.findOpenFile(filename)
+    if (!session && process.platform === 'win32' && this.registry.size) {
+      session = this.registry.findOpenFile(await this.boundPath(await currentFileSpelling(filename)))
+    }
+    if (!session) return
+    const observed = session.readIdentity()
     // The task input freezer projects a GLX snapshot into its own members.
     // Ordinary source reads filter out GLX above and never consume its manifest as text.
     await this.prepareDocumentInput(observed.documentId)
     const snapshot = await this.registry.get(observed.documentId).drain()
-    if (snapshot.epoch !== observed.epoch || snapshot.binding.kind !== 'file'
-      || canonicalKey(snapshot.binding.path) !== canonicalKey(filename)) throw new Error('读取期间打开源文件的绑定已改变，请重新观察')
+    if (snapshot.epoch !== observed.epoch || snapshot.binding.kind !== 'file' || observed.binding.kind !== 'file'
+      || snapshot.binding.path !== observed.binding.path) throw new Error('读取期间打开源文件的绑定已改变，请重新观察')
     return snapshot
   }
 
@@ -553,6 +570,7 @@ export class DocumentHostService {
           ? path.basename(recoverySource.path) : recoverySource.suggestedName }
         state.savedRevision = null
       }
+      await this.restoreBinding(state)
       const restored = this.attach(await this.registry.restore(state, () => GlxV2Driver.restore(state, this.glxWorkspace, recoverySource)))
       await this.refreshInputBinding(restored)
       return restored
@@ -568,7 +586,7 @@ export class DocumentHostService {
   restorePinnedSource(documentId: string, root: string, pinnedPath?: string) {
     return this.fileCoordinator.withFileAccess(async () => {
       const sameFile = (binding: DocumentSnapshot['binding']) => binding.kind === 'file'
-        && isInsideRoot(root, binding.path) && (pinnedPath ? canonicalKey(binding.path) === canonicalKey(pinnedPath)
+        && isInsideRoot(root, binding.path) && (pinnedPath ? fileEntryKey(binding.path) === fileEntryKey(pinnedPath)
           : binding.bindingVersion === 1)
       if (this.registry.has(documentId)) {
         const session = this.registry.get(documentId), current = await session.drainIdentity()
@@ -579,8 +597,9 @@ export class DocumentHostService {
       if (!state || state.model.resources.glx || state.binding.kind !== 'file' || !sameFile(state.binding)
         || await this.inputs.hasStoredInput(documentId)) return
       const { path: file, version } = state.binding
-      if (canonicalKey(await fs.realpath(file)) !== canonicalKey(file)
+      if (!await refersToFileEntry(file, await fs.realpath(file))
         || await readDocumentFileVersion(file, state.model.kind) !== version) return
+      await this.restoreBinding(state)
       const session = await this.registry.restore(state)
       const restored = this.attach(session)
       if (restored.dirty) this.detachTab(documentId)
@@ -659,7 +678,7 @@ export class DocumentHostService {
   } | undefined> {
     const session = this.registry.get(documentId), previous = this.htmlDiskObservations.get(session)
     if (!previous || previous.model.kind !== 'text' || previous.model.source !== source
-      || canonicalKey(path.dirname(previous.path)) !== canonicalKey(rootRealPath)
+      || fileEntryKey(path.dirname(previous.path)) !== fileEntryKey(rootRealPath)
       || !await this.unchangedDiskObservation(previous, false)) return
     return { sources: previous.sources.map(value => ({ ...value })), dependencies: new Map(previous.dependencies),
       ...(previous.csvImports && { csvImports: [...previous.csvImports] }) }
@@ -670,7 +689,7 @@ export class DocumentHostService {
     // Opening healthy existing bytes does not authorize disk mutations through an unknown old binding.
     this.fileCoordinator.assertResolved([canonical], [], true)
     await this.journal.assertAvailable([canonical], [], true)
-    const current = this.registry.findOpenFile(canonical)
+    const current = this.registry.findOpenFile(await this.boundPath(canonical))
     if (current) {
       if (current.glx?.encryption === 'passphrase') await unlockGlxKey(current.glx.key.header, passphrase)
       if (attachTab) this.attachTab(current.documentId)
@@ -773,7 +792,7 @@ export class DocumentHostService {
     }
     const baseSource = session.readSavedSource()
     const previous = this.htmlDiskObservations.get(session)
-    if (previous && canonicalKey(previous.path) === canonicalKey(snapshot.binding.path)
+    if (previous && previous.path === snapshot.binding.path
       && await this.unchangedDiskObservation(previous, strong)) {
       if (!previous.dependenciesChanged && reusableVersion === previous.version && previous.version === snapshot.binding.version)
         return { bindingVersion: snapshot.binding.bindingVersion, version: previous.version, model: null }
@@ -956,7 +975,7 @@ export class DocumentHostService {
     // operations. Carry that version (including absence) to the journal's
     // publication check. A normal save still uses the document's own binding.
     const selected = overwriteConfirmed && filename && path.isAbsolute(filename)
-      && (initial.binding.kind !== 'file' || canonicalKey(filename) !== canonicalKey(initial.binding.path)) ? filename : undefined
+      && (initial.binding.kind !== 'file' || fileEntryKey(filename) !== fileEntryKey(initial.binding.path)) ? filename : undefined
     return (selected ? readDocumentFileVersion(selected, initial.kind).then(save) : save()).catch(error => {
       this.pendingSourceSaveObservations.delete(session)
       error = error instanceof DocumentSaveFailure ? error : new DocumentSaveFailure(enteredSession ? 'unknown' : 'not-published', error)
@@ -980,9 +999,9 @@ export class DocumentHostService {
     await this.journal.assertAvailable(paths, [documentId])
     if (!filename) return this.registry.save(documentId, undefined, observer, saveIdentity, passphrase)
     if (!path.isAbsolute(filename)) throw new Error('保存路径必须是绝对路径')
-    const canonical = path.join(await fs.realpath(path.dirname(filename)), path.basename(filename))
+    const canonical = await this.boundPath(await saveTargetPath(filename), true)
     if (this.registry.get(documentId).glx ? !/\.glx$/i.test(canonical) : this.kind(canonical) !== current.kind) throw new Error('另存格式与文档不一致')
-    if (current.binding.kind === 'file' && canonicalKey(canonical) === canonicalKey(current.binding.path)) return this.registry.save(documentId, undefined, observer, saveIdentity, passphrase)
+    if (current.binding.kind === 'file' && canonical === current.binding.path) return this.registry.save(documentId, undefined, observer, saveIdentity, passphrase)
     const version = confirmedVersion === undefined ? await readDocumentFileVersion(canonical, current.kind) : confirmedVersion
     if (version !== null && confirmedVersion === undefined) throw new Error('另存目标已存在，请选择新文件名')
     return this.registry.save(documentId, { kind: 'file', path: canonical, version, bindingVersion: current.binding.kind === 'file' ? current.binding.bindingVersion + 1 : 1 }, observer, saveIdentity, passphrase)
@@ -992,7 +1011,7 @@ export class DocumentHostService {
     const failure = (message: string) => new DesktopOperationError('DOCUMENT_RENAME_FAILED', '重命名未完成', message, '原稿保留；请核对名称或刷新后重试。')
     const original = await this.internalAPI.read(input.documentId)
     if (original.epoch !== input.epoch) throw failure('文档已关闭或重开，请重新重命名')
-    const oldName = original.binding.kind === 'file' ? path.basename(original.binding.path) : original.binding.suggestedName
+    const oldName = original.binding.kind === 'file' ? path.basename(await currentFileSpelling(original.binding.path)) : original.binding.suggestedName
     if (path.extname(input.name).toLowerCase() !== path.extname(oldName).toLowerCase()) throw failure('重命名请保留原文件扩展名')
     if (original.binding.kind === 'untitled') return this.fileCoordinator.withFileAccess(() => this.registry.get(input.documentId).withFileLease(async lease => {
       const current = lease.read()
@@ -1013,7 +1032,7 @@ export class DocumentHostService {
     const result = await this.files.rename({ workspaceId: root.workspaceId, operationId: randomUUID(), sourceEntryId: entryId, name: input.name }, () => {
       // Already in FileService's exclusive queue. Read synchronously to avoid a nested shared lock.
       const current = this.registry.get(input.documentId).read()
-      if (current.epoch !== input.epoch || current.binding.kind !== 'file' || canonicalKey(current.binding.path) !== canonicalKey(sourcePath))
+      if (current.epoch !== input.epoch || current.binding.kind !== 'file' || current.binding.path !== sourcePath)
         throw failure('文档绑定已改变，请重新重命名')
     })
     const failedItem = result.items.find(item => item.status !== 'success')
@@ -1150,6 +1169,7 @@ export class DocumentHostService {
             ? path.basename(state.binding.path) : state.binding.suggestedName }
           state.savedRevision = null
         }
+        await this.restoreBinding(state)
         const restored = this.attach(await this.registry.restore(state, state.model.resources.glx
           ? () => GlxV2Driver.restore(state, this.glxWorkspace, recoverySource) : undefined))
         await this.refreshInputBinding(restored)

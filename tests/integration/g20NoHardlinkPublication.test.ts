@@ -5,6 +5,7 @@ import os from 'node:os'
 import { afterEach, expect, it, vi } from 'vitest'
 import { moveNewFile, publishNewFile } from '../../src/main/workbench/publishNewFile'
 import { workbenchExportWriter } from '../../src/main/workbench/workbenchDeliveryAdapters'
+import { WorkspaceFiles } from '../../src/main/workbench/WorkspaceFiles'
 
 const roots: string[] = []
 afterEach(async () => { vi.restoreAllMocks(); for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true }) })
@@ -23,6 +24,33 @@ it.runIf(process.platform === 'win32')('uses the real native same-directory no-r
   await expect(moveNewFile(f.source, f.target, false)).rejects.toMatchObject({ publication: 'not-published', code: 'EEXIST' })
   expect(await fs.readFile(f.target, 'utf8')).toBe('complete UTF-8 甲😀')
   expect(await fs.readFile(f.source, 'utf8')).toBe('another complete candidate')
+})
+it.runIf(process.platform === 'win32')('renames long Windows paths both ways and never rolls back over a new file', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-long-rename-')); roots.push(root)
+  const directory = path.join(root, '课件目录'.repeat(20))
+  const short = '课件.md', long = '讲义'.repeat(85) + '.md'
+  const source = path.join(directory, short), target = path.join(directory, long)
+  await fs.mkdir(directory)
+  await fs.writeFile(source, 'selected')
+  const files = new WorkspaceFiles({ aroundMutation: async (action, perform) => {
+    const result = await perform()
+    if (action.operationId === 'forward' || result.status !== 'success') return result
+    if (action.operationId === 'occupied') await fs.writeFile(target, 'another editor', { flag: 'wx' })
+    throw new Error('binding commit failed')
+  } })
+  const { workspaceId, rootEntryId } = await files.registerRoot(directory)
+  const { entries } = await files.listChildren({ workspaceId, directoryEntryId: rootEntryId })
+  const entry = entries[0]
+  if (entry?.status !== 'accessible') throw new Error('missing source')
+  const rename = (operationId: string, name: string) => files.rename({ operationId, workspaceId, sourceEntryId: entry.entryId, name })
+  expect((await rename('forward', long)).status).toBe('success')
+  expect((await files.resolveEntry(workspaceId, entry.entryId)).resolvedPath).toBe(target)
+  expect((await rename('rollback', short)).items[0]?.error?.code).toBe('coordination-rolled-back')
+  expect(await fs.readFile(target, 'utf8')).toBe('selected')
+  await expect(fs.stat(source)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await rename('occupied', short)).toMatchObject({ status: 'partial', items: [{ error: { code: 'rollback-failed' } }] })
+  expect(await fs.readFile(source, 'utf8')).toBe('selected')
+  expect(await fs.readFile(target, 'utf8')).toBe('another editor')
 })
 it.runIf(process.platform === 'win32')('routes an unsupported hard-link through a verified alternate primitive without replacing another target', async () => {
   const f = await fixture()

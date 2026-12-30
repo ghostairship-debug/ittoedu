@@ -4,6 +4,7 @@ import { AgentFileOutcomeUnknown } from '../../core/tools/AgentFileTools'
 import { DesktopOperationError } from '../errors'
 import type { FileArtifactSaveAsRequest, FileArtifactSaveAsResult } from '../../shared/workbench/fileArtifactSaveAs'
 import { documentHost } from './documentHost'
+import { currentFileSpelling, refersToFileEntry } from './fileEntry'
 import { selectedExportStamp } from './selectedExport'
 import { assertAuthorizedWorkspacePath } from './workspaceFilesDesktopService'
 import { validateWorkspaceEntryName } from './WorkspaceFiles'
@@ -12,7 +13,6 @@ import { operateOfficeDocument } from './officeDocumentDesktopService'
 import { readPptxPreview } from './officePreviewDesktopService'
 import { prepareMediaFileContent } from './mediaFiles/MediaFilesService'
 
-const pathKey = (filename: string) => process.platform === 'win32' ? path.resolve(filename).toLowerCase() : path.resolve(filename)
 const invalidTarget = (message: string, suggestion = '请换一个文件名或位置。当前修改已保留。') =>
   new DesktopOperationError('FILE_ARTIFACT_SAVE_AS_FAILED', '另存为未完成', message, suggestion)
 
@@ -45,10 +45,11 @@ export async function saveFileArtifactAs(window: BrowserWindow, input: FileArtif
   const directory = await assertAuthorizedWorkspacePath(path.dirname(result.filePath)).catch(() => {
     throw invalidTarget('所选文件夹不可用。', '请在已授权的工作空间内选择其他文件夹。')
   })
-  const target = path.join(directory, filename)
-  const targetKey = pathKey(target)
-  if (pathKey(source.path) === targetKey) throw invalidTarget('所选文件就是原件。')
-  if (input.openPaths.some(open => pathKey(open) === targetKey)) throw invalidTarget('目标文件已在工作台打开。')
+  const target = await currentFileSpelling(path.join(directory, filename))
+  if (await refersToFileEntry(source.path, target, true)) throw invalidTarget('所选文件就是原件。')
+  for (const open of input.openPaths) {
+    if (await refersToFileEntry(path.resolve(open), target, true)) throw invalidTarget('目标文件已在工作台打开。')
+  }
   const overwrite = selected === undefined ? undefined : await artifacts.bind(target, selected)
   if (input.kind === 'media') {
     // Only a matching prepared preview can survive an external replacement.

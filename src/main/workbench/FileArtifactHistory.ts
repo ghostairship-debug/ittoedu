@@ -3,6 +3,7 @@ import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { deserialize, serialize } from 'node:v8'
 import { UserFacingError } from '../../shared/errors'
+import { currentFileSpelling, fileEntryKey as canonical, refersToFileEntry } from './fileEntry'
 import type { OfficeHistoryEntry, OfficeHistorySnapshot } from '../../shared/workbench/officeFiles'
 import { reverseWorkbookEdits, type WorkbookChanges, type WorkbookStructureEdit } from '../../shared/workbench/workbookStructure'
 
@@ -53,7 +54,8 @@ interface HistoryRecord {
   workbookBase?: { version: string; steps: { step: number; id: string }[] }
 }
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
-const canonical = (filename: string) => process.platform === 'win32' ? path.resolve(filename).toLowerCase() : path.resolve(filename)
+const pathDigest = (value: string) => createHash('sha256').update(value).digest('hex')
+const activeRecord = /^[a-f0-9]{64}(?:-[a-f0-9]{64})?\.json(?:\.office-draft)?$/
 const validHash = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
 
 function workbookSteps(record: HistoryRecord): WorkbookStep[] {
@@ -131,15 +133,49 @@ function movements(steps: WorkbookStep[], from: string[], to: string, head: stri
 /** Journals the existing binary file owner's accepted writes; it never writes user files. */
 export class FileArtifactHistory {
   constructor(private readonly directory: string) {}
-  private filename(filename: string): string {
-    return path.join(this.directory, `${createHash('sha256').update(canonical(filename)).digest('hex')}.json`)
+  // Only inspect the matching name group on a cold open or a move. The
+  // lowercase prefix locates candidates, never authorizes a recovery.
+  async storedSpelling(resolved: string, kind: 'history' | 'draft' | 'target'): Promise<string | undefined> {
+    if (process.platform !== 'win32' || !/\.(docx|xlsx|pptx)$/i.test(resolved)) return
+    const group = pathDigest(canonical(resolved).toLowerCase()), exact = group + '-' + pathDigest(canonical(resolved))
+    let names: string[]
+    try { names = await fs.readdir(this.directory) }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error }
+    for (const name of names) {
+      if (!name.startsWith(group) || !activeRecord.test(name)) continue
+      const draft = name.endsWith('.office-draft')
+      if (draft !== (kind !== 'history')) continue
+      if (name.startsWith(exact)) return resolved
+      const bytes = await fs.readFile(path.join(this.directory, name))
+      const record = draft ? deserialize(bytes) : JSON.parse(bytes.toString('utf8'))
+      if (await refersToFileEntry(record.path, resolved, kind === 'target')) return record.path
+    }
+  }
+  // The saved edit and the unsaved draft may straddle an external case
+  // change. Resolve each by its own recorded spelling, never by its neighbor.
+  async draftPath(filename: string) {
+    return await this.storedSpelling(await currentFileSpelling(filename), 'draft') ?? filename
+  }
+  private async filename(filename: string, draft = false): Promise<string> {
+    const key = canonical(filename)
+    const slot = (value: string) => path.join(this.directory, value + (draft ? '.json.office-draft' : '.json'))
+    if (process.platform !== 'win32') return slot(pathDigest(key))
+    // Older releases used one lowercased slot. Keep it only for its recorded
+    // owner. New slots are disjoint even if the new path is already lowercase.
+    const group = pathDigest(key.toLowerCase()), legacy = slot(group)
+    try {
+      const bytes = await fs.readFile(legacy)
+      const record = draft ? deserialize(bytes) : JSON.parse(bytes.toString('utf8'))
+      if (canonical(record.path) === key) return legacy
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+    return slot(group + '-' + pathDigest(key))
   }
   async persistOfficeDraft(filename: string, draft: OfficeDraftRecovery): Promise<void> {
-    await this.atomic(this.filename(filename) + '.office-draft', serialize({ version: 1, path: filename, ...draft }))
+    await this.atomic(await this.filename(filename, true), serialize({ version: 1, path: filename, ...draft }))
   }
   async readOfficeDraft(filename: string): Promise<OfficeDraftRecovery | undefined> {
     try {
-      const record = deserialize(await fs.readFile(this.filename(filename) + '.office-draft')) as OfficeDraftRecovery & { version: number; path: string }
+      const record = deserialize(await fs.readFile(await this.filename(filename, true))) as OfficeDraftRecovery & { version: number; path: string }
       if (record.version !== 1 || canonical(record.path) !== canonical(filename)
         || typeof record.baseVersion !== 'string' || !(record.original instanceof Uint8Array) || !(record.bytes instanceof Uint8Array)
         || !Number.isSafeInteger(record.offset) || !Number.isSafeInteger(record.branchOffset)
@@ -149,21 +185,20 @@ export class FileArtifactHistory {
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
   }
   async removeOfficeDraft(filename: string): Promise<void> {
-    await fs.rm(this.filename(filename) + '.office-draft', { force: true })
+    await fs.rm(await this.filename(filename, true), { force: true })
   }
   /** A vacant filesystem destination can still belong to an unsaved prior draft. */
   async assertNoOfficeDraftAt(destination: string, directory: boolean): Promise<void> {
     if (!directory) {
-      // The record may hold a large workbook and its undo history. Only its
-      // presence matters when checking a single selected destination.
-      try { await fs.stat(this.filename(destination) + '.office-draft') }
+      const reserved = await this.storedSpelling(destination, 'target') ?? destination
+      try { await fs.stat(await this.filename(reserved, true)) }
       catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error }
       throw new UserFacingError('目标位置已被占用', '目标文件有待恢复的 Office 草稿。', '请先打开目标文件处理草稿，或选择新文件名。')
     }
     let names: string[]
     try { names = await fs.readdir(this.directory) }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error }
-    for (const name of names.filter(value => /^[a-f0-9]{64}\.json\.office-draft$/.test(value))) {
+    for (const name of names.filter(value => activeRecord.test(value) && value.endsWith('.office-draft'))) {
       const value = deserialize(await fs.readFile(path.join(this.directory, name))) as { path?: unknown }
       if (typeof value?.path !== 'string' || !path.isAbsolute(value.path)) throw new Error('Office 恢复稿路径记录损坏；已保留恢复稿')
       const relative = path.relative(canonical(destination), canonical(value.path))
@@ -185,7 +220,7 @@ export class FileArtifactHistory {
     } finally { await fs.rm(temporary, { force: true }).catch(() => {}) }
   }
   private async write(record: HistoryRecord): Promise<void> {
-    await this.atomic(this.filename(record.path), JSON.stringify(record))
+    await this.atomic(await this.filename(record.path), JSON.stringify(record))
   }
   private async put(bytes: Uint8Array): Promise<string> {
     const hash = digest(bytes), filename = this.blob(hash)
@@ -236,7 +271,7 @@ export class FileArtifactHistory {
     const sources = [...new Set(from.filter(version => validHash(version) && version !== to))]
     if (!sources.length || !validHash(to) || !/\.xlsx$/i.test(filename)) return
     let record: HistoryRecord
-    try { record = this.validate(JSON.parse(await fs.readFile(this.filename(filename), 'utf8')), filename) }
+    try { record = this.validate(JSON.parse(await fs.readFile(await this.filename(filename), 'utf8')), filename) }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error }
     const published = record.pending?.after === to ? record.pending.workbook : undefined
     if (!published?.length && !record.workbook) return
@@ -245,7 +280,7 @@ export class FileArtifactHistory {
   }
   private async read(filename: string, bytes: Uint8Array): Promise<HistoryRecord> {
     let record: HistoryRecord
-    try { record = this.validate(JSON.parse(await fs.readFile(this.filename(filename), 'utf8')), filename) }
+    try { record = this.validate(JSON.parse(await fs.readFile(await this.filename(filename), 'utf8')), filename) }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       return { version: 1, path: filename, head: digest(bytes), past: [], future: [] }
@@ -283,7 +318,7 @@ export class FileArtifactHistory {
     const workbook: WorkbookStep[] | undefined = /\.xlsx$/i.test(filename) ? [] : undefined
     if (record.head !== beforeHash) {
       // An external edit starts a new branch; retain the old record and all its content snapshots.
-      await this.atomic(`${this.filename(filename)}.branch-${randomUUID()}`, JSON.stringify(record))
+      await this.atomic(`${await this.filename(filename)}.branch-${randomUUID()}`, JSON.stringify(record))
       // The external step is already on disk even if our candidate is cancelled.
       record = { version: 1, path: filename, head: beforeHash, past: [], future: [],
         ...(workbook && { workbook: [...workbookSteps(record), { before: record.head, after: beforeHash }],
@@ -366,7 +401,7 @@ export class FileArtifactHistory {
   /** The physical owner calls this only after a known pre-publication failure. */
   async cancelPrepared(filename: string, token: string | undefined): Promise<void> {
     if (!token) return
-    const record = this.validate(JSON.parse(await fs.readFile(this.filename(filename), 'utf8')), filename)
+    const record = this.validate(JSON.parse(await fs.readFile(await this.filename(filename), 'utf8')), filename)
     if (record.pending?.token !== token) return
     delete record.pending
     await this.write(record)
@@ -378,7 +413,7 @@ export class FileArtifactHistory {
   async relocate(before: string, after: string): Promise<void> {
     if (canonical(before) === canonical(after)) return
     let record: HistoryRecord | undefined
-    try { record = this.validate(JSON.parse(await fs.readFile(this.filename(before), 'utf8')), before) }
+    try { record = this.validate(JSON.parse(await fs.readFile(await this.filename(before), 'utf8')), before) }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
     const draft = await this.readOfficeDraft(before)
     if (!record && !draft) return
@@ -392,11 +427,11 @@ export class FileArtifactHistory {
       if (previous) await this.atomic(`${destination}.branch-${randomUUID()}`, previous)
     }
     if (record) {
-      await preserveDestination(this.filename(after))
+      await preserveDestination(await this.filename(after))
       await this.write({ ...record, path: after })
     }
     if (draft) {
-      const destination = this.filename(after) + '.office-draft'
+      const destination = await this.filename(after, true)
       const intended = serialize({ version: 1, path: after, ...draft })
       let previous: Buffer | undefined
       try { previous = await fs.readFile(destination) }
@@ -405,7 +440,7 @@ export class FileArtifactHistory {
       if (!previous) await this.atomic(destination, intended)
     }
     // Keep both source records until every destination record is durable.
-    if (record) await fs.rm(this.filename(before), { force: true })
+    if (record) await fs.rm(await this.filename(before), { force: true })
     if (draft) await this.removeOfficeDraft(before)
   }
   /** Relocations also cover documents not opened since the last application restart. */
@@ -414,7 +449,7 @@ export class FileArtifactHistory {
     try { entries = await fs.readdir(this.directory) }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error }
     const paths = new Set<string>()
-    for (const name of entries.filter(name => /^[a-f0-9]{64}\.json(?:\.office-draft)?$/.test(name))) {
+    for (const name of entries.filter(name => activeRecord.test(name))) {
       const bytes = await fs.readFile(path.join(this.directory, name))
       const value: unknown = name.endsWith('.office-draft') ? deserialize(bytes) : JSON.parse(bytes.toString('utf8'))
       if (!value || typeof value !== 'object' || typeof (value as HistoryRecord).path !== 'string') throw new Error('文件历史路径记录损坏；已保留历史')

@@ -14,6 +14,7 @@ import { markdownReferences } from './documentSourceResources'
 import { documentOperationDigest } from '../../core/documents/documentDigest'
 import { prepareMarkdownMoveResources, prepareSourceAttachments } from './markdownMoveResources'
 import { publishNewFile, renameOriginalFile } from './publishNewFile'
+import { fileEntryKey, refersToFileEntry } from './fileEntry'
 
 export type WorkspaceAroundMutation = (
   action: WorkspaceMutationAction,
@@ -115,15 +116,6 @@ function isMissing(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && (error as { code?: unknown }).code === 'ENOENT'
 }
 
-/** An earlier spelling may still point to this entry after an external case
- * change. Only the filesystem can distinguish that from a different name. */
-export async function refersToFileEntry(filename: string, resolvedPath: string): Promise<boolean> {
-  if (filename === resolvedPath) return true
-  if (process.platform !== 'win32' || filename.toLowerCase() !== resolvedPath.toLowerCase()) return false
-  try { return (await fs.lstat(filename)).isFile() && await fs.realpath(filename) === resolvedPath }
-  catch (error) { if (isMissing(error)) return false; throw error }
-}
-
 function errorCode(error: unknown): string | undefined {
   return typeof error === 'object' && error !== null && 'code' in error && typeof (error as { code?: unknown }).code === 'string'
     ? (error as { code: string }).code : undefined
@@ -175,6 +167,7 @@ export class WorkspaceFiles {
   private readonly entries = new Map<string, EntryRecord>()
   private readonly entriesByPath = new Map<string, string>()
   private readonly entriesByIdentity = new Map<string, Set<string>>()
+  private readonly renamingFiles = new Map<string, Promise<void>>()
   private readonly replay = new Map<string, ReplayRecord>()
   private readonly directoryListings = new Map<string, DirectoryListing>()
   private readonly directoryListingFlights = new Map<string, { workspaceId: string; resolvedPath: string; invalidated: boolean; task: Promise<DirectoryListing> }>()
@@ -298,12 +291,17 @@ export class WorkspaceFiles {
 
   async resolveEntry(workspaceId: string, entryId: string): Promise<ResolvedWorkspaceEntry> {
     const record = this.entry(workspaceId, entryId)
-    const resolvedPath = await fs.realpath(record.resolvedPath).catch(error => {
-      if (isMissing(error)) throw new WorkspaceFilesError('entry-missing', '文件项已不存在', { cause: error })
-      throw error
-    })
-    this.assertContained(workspaceId, resolvedPath)
-    const stat = await fs.lstat(record.resolvedPath, { bigint: true })
+    const current = await fs.realpath(record.resolvedPath).then(async resolvedPath => {
+      this.assertContained(workspaceId, resolvedPath)
+      return { resolvedPath, stat: await fs.lstat(record.resolvedPath, { bigint: true }) }
+    }).catch(error => { if (!isMissing(error)) throw error })
+    const pending = this.renamingFiles.get(this.entryPathKey(workspaceId, record.resolvedPath))
+    if (pending || this.entry(workspaceId, entryId).resolvedPath !== record.resolvedPath) {
+      await pending?.catch(() => {})
+      return this.resolveEntry(workspaceId, entryId)
+    }
+    if (!current) throw new WorkspaceFilesError('entry-missing', '文件项已不存在')
+    const { resolvedPath, stat } = current
     const kind = this.kindOf(stat)
     const identity = this.fileIdentity(stat)
     if (this.pathKey(resolvedPath) !== this.pathKey(record.resolvedPath) || kind !== record.kind
@@ -607,13 +605,14 @@ export class WorkspaceFiles {
       }
       if (workspaceId === target.workspaceId) {
         try {
-          const identity = this.entry(workspaceId, source.entryId).identity
+          const entry = this.entry(workspaceId, source.entryId)
+          const origin = { identity: entry.identity, rename: fileRename ? entry : undefined }
           beforeCommit?.()
-          await this.renamePath(source.resolvedPath, target.resolvedPath, source.kind, { identity })
+          await this.renamePath(source.resolvedPath, target.resolvedPath, source.kind, origin)
           return {
             result: { ...base, status: 'success', entryId: source.entryId },
-            commit: () => this.moveRememberedTree(workspaceId, source.resolvedPath, target.resolvedPath),
-            rollback: () => this.renamePath(target.resolvedPath, source.resolvedPath, source.kind, { identity }),
+            commit: fileRename ? undefined : () => this.moveRememberedTree(workspaceId, source.resolvedPath, target.resolvedPath),
+            rollback: () => this.renamePath(target.resolvedPath, source.resolvedPath, source.kind, origin),
           }
         } catch (error) {
           // A definite refusal retires the binding intent. A missing acknowledgement
@@ -736,10 +735,30 @@ export class WorkspaceFiles {
     }
   }
 
+  // A watcher can see the OS rename before the native call returns. Publish the
+  // selected handle with that call in either direction, before any binding hooks.
+  // Only readers at its two endpoints wait, never the hooks themselves.
+  private async renameFileEntry(entry: EntryRecord, source: string, target: string, perform: () => Promise<void>) {
+    const from = this.entryPathKey(entry.workspaceId, source), to = this.entryPathKey(entry.workspaceId, target)
+    const pending = perform().then(() => {
+      // The destination was vacant. A prior occupant's stale selection must
+      // never share the path index with the newly arrived original.
+      if (this.entriesByPath.has(to)) this.forgetTree(entry.workspaceId, target)
+      this.remember({ ...entry, resolvedPath: target })
+      this.invalidateDirectoryListings(entry.workspaceId, path.dirname(target))
+    })
+    this.renamingFiles.set(from, pending)
+    this.renamingFiles.set(to, pending)
+    try { await pending } finally {
+      this.renamingFiles.delete(from)
+      this.renamingFiles.delete(to)
+    }
+  }
+
   // Staged files are siblings of the target. Direct moves may cross a volume,
   // in which case renameOrMove takes the verified-copy path instead.
-  private async renamePath(source: string, target: string, kind: WorkspaceEntryKind, origin: 'staged' | { identity?: string }): Promise<void> {
-    const perform = async () => {
+  private async renamePath(source: string, target: string, kind: WorkspaceEntryKind, origin: 'staged' | { identity?: string; rename?: EntryRecord }): Promise<void> {
+    const publish = async () => {
       if (kind === 'file' && origin !== 'staged' && process.platform === 'win32') {
         if (!origin.identity) throw new WorkspaceFilesError('entry-changed', '无法核实待移动的原件，文件未移动')
         return renameOriginalFile(source, target, origin.identity)
@@ -778,6 +797,8 @@ export class WorkspaceFiles {
       }
     }
     try {
+      const entry = origin !== 'staged' && origin.rename
+      const perform = entry ? () => this.renameFileEntry(entry, source, target, publish) : publish
       const inject = this.dependencies.fileOperations?.rename
       if (inject) await inject(source, target, perform)
       else await perform()
@@ -1009,25 +1030,43 @@ export class WorkspaceFiles {
     const resolvedPath = knownResolvedPath ?? await fs.realpath(candidate)
     this.assertContained(workspaceId, resolvedPath)
     const key = this.entryPathKey(workspaceId, resolvedPath)
+    const pending = this.renamingFiles.get(key)
+    if (pending) {
+      await pending.catch(() => {})
+      return this.issueEntry(workspaceId, candidate)
+    }
     const stat = knownStat ?? await fs.lstat(candidate, { bigint: true })
     const kind = knownKind ?? this.kindOf(stat)
     const identity = this.fileIdentity(stat)
     const existingId = this.entriesByPath.get(key)
     const existing = existingId ? this.entry(workspaceId, existingId) : undefined
     if (existing && existing.identity === identity) return existing
+    // A batched stat can predate a rename and a fresh save at the old name.
+    // Resolve a conflict against the current entry before retiring its handle.
+    if (knownStat && kind === 'file' && (existing || identity && this.entriesByIdentity.has(this.identityKey(workspaceId, identity))))
+      return this.issueEntry(workspaceId, candidate)
     // A watcher may discover a physical rename before the application performed it.
     // Keep its handle, including descendants of a renamed directory, so UI selection
     // and expansion continue to refer to the same item. A hard link still present at
     // the old path is a distinct tree item and must receive its own handle.
     if (identity) {
+      // A missing name may be in the middle of our own rename. An independent
+      // hard link must not borrow that handle or wait on its native reply.
+      const available = (entry: EntryRecord) => this.entries.get(entry.entryId) === entry &&
+        !this.renamingFiles.has(this.entryPathKey(workspaceId, entry.resolvedPath))
       const matches = [...(this.entriesByIdentity.get(this.identityKey(workspaceId, identity)) ?? [])]
         .map(entryId => this.entry(workspaceId, entryId)).filter(entry => entry.kind === kind)
       const relocated: EntryRecord[] = []
       for (const entry of matches) {
+        if (!available(entry)) continue
         if (await fs.lstat(entry.resolvedPath).then(() => false, isMissing) ||
             kind === 'file' && await refersToFileEntry(entry.resolvedPath, resolvedPath)) relocated.push(entry)
       }
-      if (relocated.length === 1) {
+      // Another listing or a completed rename can change either endpoint
+      // during those lookups. Never rebind from a stale observation.
+      if (this.entriesByPath.get(key) !== existingId || this.renamingFiles.has(key) || existing && !available(existing))
+        return this.issueEntry(workspaceId, candidate)
+      if (relocated.length === 1 && available(relocated[0]!)) {
         const previous = relocated[0]!
         if (existing && existing.entryId !== previous.entryId) this.forgetTree(workspaceId, resolvedPath)
         if (kind === 'directory') this.moveRememberedTree(workspaceId, previous.resolvedPath, resolvedPath)
@@ -1158,7 +1197,7 @@ export class WorkspaceFiles {
     return process.platform === 'win32' ? normalized.toLocaleLowerCase('en-US') : normalized
   }
 
-  private entryPathKey(workspaceId: string, resolvedPath: string): string { return `${workspaceId}\u0000${resolvedPath}` }
+  private entryPathKey(workspaceId: string, resolvedPath: string): string { return `${workspaceId}\u0000${fileEntryKey(resolvedPath)}` }
   private identityKey(workspaceId: string, identity: string): string { return `${workspaceId}\u0000${identity}` }
 
   private temporarySibling(target: string, operationId: string): string {

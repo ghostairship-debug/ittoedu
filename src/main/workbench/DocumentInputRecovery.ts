@@ -5,7 +5,8 @@ import { z } from 'zod'
 import { documentDigest } from '../../core/documents/documentDigest'
 import { getGlxKey, GlxLockedError, isGlxDocument, protectGlxJson, readGlxJson } from '../../core/glx/auxiliary'
 import type { GlxKey } from '../../core/glx/crypto'
-import { flowDocumentRecoverySchema, normalizedFlowRecoveryPath } from '../../shared/flowDocumentRecovery'
+import { flowDocumentRecoverySchema } from '../../shared/flowDocumentRecovery'
+import { fileEntryKey, refersToFileEntry } from './fileEntry'
 import { authoringDraftRecoverySchema, authoringDraftWriteSchema, authoringRecoveryRecordSchema,
   type AuthoringDraftRecovery, type AuthoringDraftWrite, type AuthoringRecoveryClaim } from '../../shared/workbench/desktop'
 import type { DocumentKind, DocumentSnapshot, DocumentSnapshotHead } from '../../shared/workbench/document'
@@ -25,7 +26,6 @@ const envelopeSchema = z.object({ schemaVersion: z.literal(2), documentId: z.str
 type Envelope = z.infer<typeof envelopeSchema>
 type StoredRecord = Envelope['records'][number]
 const absent = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
-const canonicalPath = (value: string) => normalizedFlowRecoveryPath(value)
 const contentDigest = (kind: StoredRecord['kind'], value: StoredRecord['value']) => {
   const stable = { ...value } as Record<string, unknown>
   delete stable.documentId; delete stable.epoch; delete stable.documentEpoch; delete stable.projectPath
@@ -80,10 +80,15 @@ export class DocumentInputRecovery {
   /** Cross-owner discovery/consumption stays consistent; ordinary publications do not take this queue. */
   private candidates<T>(owner: Owner, action: (envelopes: Envelope[]) => Promise<T>): Promise<T> {
     return this.maintain(async () => {
-      const found = (await this.envelopes()).filter(envelope => this.matches(owner, envelope))
+      const matching = async (records: (Envelope | null)[]) => {
+        const result: Envelope[] = []
+        for (const record of records) if (record && await this.matches(owner, record)) result.push(record)
+        return result
+      }
+      const found = await matching(await this.envelopes())
       return this.serial(this.publications, [owner.documentId, ...found.map(envelope => envelope.documentId)], async () => {
         const current = await Promise.all(found.map(envelope => this.load(this.filename(envelope.documentId))))
-        return action(current.filter((envelope): envelope is Envelope => !!envelope && this.matches(owner, envelope)))
+        return action(await matching(current))
       })
     })
   }
@@ -128,15 +133,15 @@ export class DocumentInputRecovery {
     }
     return found
   }
-  private matches(owner: Owner, envelope: Envelope): boolean {
+  private async matches(owner: Owner, envelope: Envelope): Promise<boolean> {
     const key = this.protectedInputs.get(envelope)
     // A matching pathname alone cannot attach a protected GLX input to a
     // replacement file, a plaintext document, or a previous format's draft.
     if (key && envelope.documentId !== owner.documentId && key.header.fileId !== getGlxKey(owner.documentId)?.header.fileId) return false
     if (!!key !== isGlxDocument(owner.documentId)) return false
     if (envelope.documentId === owner.documentId) return true
-    return owner.binding.kind === 'file' && envelope.binding.kind === 'file'
-      && canonicalPath(owner.binding.path) === canonicalPath(envelope.binding.path) && envelope.kind === ownerKind(owner)
+    if (owner.binding.kind !== 'file' || envelope.binding.kind !== 'file' || envelope.kind !== ownerKind(owner)) return false
+    return refersToFileEntry(envelope.binding.path, owner.binding.path)
   }
   /** Only single-file inputs predate protected GLX storage. */
   private async migrate(owner: Owner): Promise<void> {
@@ -285,7 +290,7 @@ export class DocumentInputRecovery {
           else if (action.kind === 'trash' && action.sources.some(source => {
             const relative = path.relative(source.resolvedPath, before.path)
             return source.kind === 'directory' ? relative === '' || relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
-              : canonicalPath(source.resolvedPath) === canonicalPath(before.path)
+              : fileEntryKey(source.resolvedPath) === fileEntryKey(before.path)
           })) await this.publish({ ...envelope, binding: { kind: 'untitled', suggestedName: path.basename(before.path) } }, envelope)
         })
       }

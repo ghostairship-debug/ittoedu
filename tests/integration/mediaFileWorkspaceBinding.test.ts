@@ -67,6 +67,21 @@ it.each(process.platform === 'win32' ? ['picture.png', 'Picture.png'] : ['pictur
   expect(h.host.registry.list()).toHaveLength(0)
 })
 
+it.runIf(process.platform === 'win32')('saves a rotation only to the selected entry when K.png and K.png start identical', async () => {
+  const h = await fixture()
+  const first = path.join(h.directory, 'K.png'), second = path.join(h.directory, 'K.png')
+  const bytes = await sharp({ create: { width: 30, height: 10, channels: 3, background: '#ffffff' } }).png().toBuffer()
+  await fs.writeFile(first, bytes)
+  await fs.writeFile(second, bytes, { flag: 'wx' })
+  const original = await h.open(first), draft = await h.open(second)
+  await draft.apply({ type: 'image.rotate', degrees: 90 })
+  const saved = await draft.save()
+  expect(saved?.binding.path).toBe(second)
+  expect(original.read().base.binding.path).toBe(first)
+  expect(await sharp(first).metadata()).toMatchObject({ width: 30, height: 10 })
+  expect(await sharp(second).metadata()).toMatchObject({ width: 10, height: 30 })
+})
+
 it('rebinds an open PDF inside a moved directory and retains its unsaved edit for save and reload', async () => {
   const h = await fixture()
   await fs.mkdir(path.join(h.directory, 'lesson')); await fs.mkdir(path.join(h.directory, 'destination'))

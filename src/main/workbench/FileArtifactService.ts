@@ -8,6 +8,7 @@ import type { DocumentHostService } from './DocumentHostService'
 import { documentFileStamp, readDocumentFileVersion } from './documentJournal'
 import { AgentFileOutcomeUnknown } from '../../core/tools/AgentFileTools'
 import { captureSourceSpelling, relocatedDocumentPath } from './DocumentFileCoordinator'
+import { fileEntryKey, refersToFileEntry, saveTargetPath } from './fileEntry'
 import { prepareMediaFileContent, MediaFilesService } from './mediaFiles/MediaFilesService'
 import { FileArtifactHistory, type ArtifactHistoryMetadata, type ArtifactHistorySnapshot, type OfficeDraftRecovery } from './FileArtifactHistory'
 import { findOfficeDraft, officeDrafts, relocateOfficeDraft } from './office/OfficeDrafts'
@@ -35,10 +36,12 @@ export class FileArtifactService {
     host.fileCoordinator.subscribeTargetChecks?.(async action => {
       const source = action.sources[0], target = action.target?.resolvedPath
       if (source?.kind === 'file' && (action.kind === 'rename' || action.kind === 'move')) {
-        const binding = this.bindings.get(this.key(source.resolvedPath))
-        if (binding) await captureSourceSpelling(source, binding.path)
+        await captureSourceSpelling(source, await this.boundPath(source.resolvedPath))
+        const retained = await this.histories?.storedSpelling(source.resolvedPath, 'draft')
+        if (retained) await captureSourceSpelling(source, retained)
       }
-      if (!target || source && this.key(path.resolve(source.resolvedPath)) === this.key(path.resolve(target))) return
+      if (!target || (source?.kind === 'file' ? await refersToFileEntry(target, source.resolvedPath)
+        : source && path.relative(source.resolvedPath, target) === '')) return
       await this.assertOfficeTarget(target, source?.kind === 'directory')
     })
     host.fileCoordinator.subscribeRelocations(async action => {
@@ -62,7 +65,12 @@ export class FileArtifactService {
     this.bindingListeners.add(listener)
     return () => { this.bindingListeners.delete(listener) }
   }
-  private key(filename: string): string { return process.platform === 'win32' ? filename.toLowerCase() : filename }
+  private readonly key = fileEntryKey
+  private async boundPath(resolved: string) {
+    if (process.platform !== 'win32' || this.bindings.has(this.key(resolved))) return resolved
+    for (const prior of this.bindings.keys()) if (await refersToFileEntry(prior, resolved)) return prior
+    return await this.histories?.storedSpelling(resolved, 'history') ?? resolved
+  }
   private token(binding: FileArtifactBinding): string { return JSON.stringify([this.key(binding.path), binding.fileVersion, binding.bindingVersion]) }
   /** Only a binding actually issued by this owner follows a formal workspace relocation. */
   resolveBinding(binding: FileArtifactBinding): FileArtifactBinding {
@@ -73,7 +81,7 @@ export class FileArtifactService {
   private async ordinary(filename: string): Promise<string> {
     const resolved = await fs.realpath(filename)
     const stat = await fs.lstat(filename)
-    if (!stat.isFile() || stat.isSymbolicLink() || this.key(resolved) !== this.key(path.resolve(filename))) throw new Error('文件位置已改变，请重新打开')
+    if (!stat.isFile() || stat.isSymbolicLink() || !await refersToFileEntry(path.resolve(filename), resolved)) throw new Error('文件位置已改变，请重新打开')
     await this.host.assertFileAvailable(resolved)
     return resolved
   }
@@ -81,7 +89,7 @@ export class FileArtifactService {
     return this.host.fileCoordinator.withFileAccess(() => this.bindCurrent(filename, selectedStamp, published))
   }
   private async bindCurrent(filename: string, selectedStamp?: string, published?: Uint8Array): Promise<FileArtifactBinding> {
-    const resolved = await this.ordinary(filename)
+    const resolved = await this.boundPath(await this.ordinary(filename))
     const fileVersion = await readDocumentFileVersion(resolved, 'text')
     if (!fileVersion) throw new Error('文件已不存在')
     if (published) assertPublishedVersion(fileVersion, published)
@@ -98,11 +106,12 @@ export class FileArtifactService {
    * Check the resolved destination inside the same file operation as publication. */
   private async assertOfficeTarget(target: string, directory = false) {
     if (!directory && !/\.(docx|xlsx|pptx)$/i.test(target)) return
-    const occupied = directory ? [...officeDrafts(this).keys()].some(filename => {
+    for (const filename of officeDrafts(this).keys()) {
       const relative = path.relative(target, filename)
-      return !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep)
-    }) : findOfficeDraft(this, target)
-    if (occupied) throw new UserFacingError('目标位置已被占用', '目标位置有已打开的 Office 文件。', '请选择不同的、未打开的目标文件。')
+      if (directory ? !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep)
+        : await refersToFileEntry(filename, target, true))
+        throw new UserFacingError('目标位置已被占用', '目标位置有已打开的 Office 文件。', '请选择不同的、未打开的目标文件。')
+    }
     await this.histories?.assertNoOfficeDraftAt(target, directory)
   }
   /** Publish an explicit native-dialog copy, leaving the source binding alone. */
@@ -116,13 +125,16 @@ export class FileArtifactService {
         : draft?.saving && draft.binding === source ? draft.bytes : undefined
       if (held === bytes) await this.host.assertFileAvailable(source.path)
       else await this.assertBinding(source)
-      if (this.key(source.path) === this.key(target)) throw new Error('请选择不同的、未打开的目标文件。')
+      const selectedParent = path.dirname(target)
+      target = await saveTargetPath(target)
+      if (path.relative(selectedParent, path.dirname(target)) !== '') throw new Error('目标文件夹位置已改变，请重新选择。')
+      if (await refersToFileEntry(source.path, target)) throw new Error('请选择不同的、未打开的目标文件。')
       await this.host.assertFileAvailable(target)
       await this.assertOfficeTarget(target)
       const directory = path.dirname(target)
       if (this.key(await fs.realpath(directory)) !== this.key(directory)) throw new Error('目标文件夹位置已改变，请重新选择。')
       if (overwrite) {
-        if (this.key(overwrite.path) !== this.key(target)) throw new Error('实际目标与覆盖确认不一致。')
+        if (!await refersToFileEntry(overwrite.path, target)) throw new Error('实际目标与覆盖确认不一致。')
         return this.replaceBound(overwrite, bytes)
       }
       const temporary = path.join(directory, `.${path.basename(target)}.${randomUUID()}.tmp`)
@@ -167,7 +179,7 @@ export class FileArtifactService {
     for (const draft of drafts) {
       const binding = this.resolveBinding(draft.binding)
       const relative = path.relative(source, binding.path)
-      if (kind === 'file' ? this.key(path.resolve(source)) !== this.key(binding.path)
+      if (kind === 'file' ? !await refersToFileEntry(binding.path, path.resolve(source))
         : relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) continue
       const content = await prepareMediaFileContent(await this.readBound(binding), draft.operations)
       captured.push({ sourcePath: binding.path, relativePath: kind === 'file' ? '' : relative, bytes: content.bytes })
@@ -211,7 +223,8 @@ export class FileArtifactService {
       if (!draft.dirty || !draft.original || !draft.bytes) continue
       const binding = draft.binding
       const previousRecovery = draft.recoveryBinding
-      await this.historyOwner(draft.base).persistOfficeDraft(draft.base.path, {
+      const history = this.historyOwner(draft.base)
+      await history.persistOfficeDraft(await history.draftPath(draft.base.path), {
         baseVersion: draft.baseVersion, original: draft.original, bytes: draft.bytes,
         offset: draft.offset, branchOffset: draft.branchOffset, past: draft.past, future: draft.future,
       })
@@ -222,10 +235,12 @@ export class FileArtifactService {
     }
   }
   async readOfficeDraft(binding: FileArtifactBinding): Promise<OfficeDraftRecovery | undefined> {
-    return this.historyOwner(binding).readOfficeDraft(binding.path)
+    const history = this.historyOwner(binding)
+    return history.readOfficeDraft(await history.draftPath(binding.path))
   }
   async removeOfficeDraft(binding: FileArtifactBinding): Promise<void> {
-    await this.historyOwner(binding).removeOfficeDraft(binding.path)
+    const history = this.historyOwner(binding)
+    await history.removeOfficeDraft(await history.draftPath(binding.path))
   }
   async releaseOfficeDrafts(discard: boolean, preserved: boolean): Promise<void> {
     const drafts = officeDrafts(this)

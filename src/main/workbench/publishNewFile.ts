@@ -31,7 +31,7 @@ async function runFileHelper(args: string[]) {
 
 /** Rename only the selected original, including on rollback. No path-based retry. */
 export async function renameOriginalFile(source: string, target: string, identity: string): Promise<void> {
-  const reply = await runFileHelper([source, target, 'rename-original', identity])
+  const reply = await runFileHelper([path.toNamespacedPath(source), path.toNamespacedPath(target), 'rename-original', identity])
   if (reply.status === 'published') return
   if (reply.status !== 'changed' && reply.status !== 'rejected')
     throw new DocumentSaveFailure('unknown', new Error('文件改名结果未确认，请检查原位置和目标位置'))

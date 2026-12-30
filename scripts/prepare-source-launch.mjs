@@ -116,6 +116,8 @@ function runScript(script, root) {
   })
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  prepareSourceLaunch(repository, runScript, process.argv.length > 2 ? process.argv.slice(2) : undefined)
+  const requested = process.argv.slice(2)
+  const targets = process.platform === 'win32' ? requested : requested.filter(name => name !== 'publish')
+  if (!requested.length || targets.length) prepareSourceLaunch(repository, runScript, requested.length ? targets : undefined)
     .catch(error => { console.error(error.message); process.exitCode = 1 })
 }

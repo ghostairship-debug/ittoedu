@@ -194,6 +194,21 @@ describe('Markdown projection on the main document owner', () => {
     expect(f.session.getSnapshot()).toMatchObject({ source: '第二稿', dirty: !confirmed })
   })
 
+  it.runIf(process.platform === 'win32')('follows the confirmed Save As binding from K.md to K.md without changing an earlier task ref', async () => {
+    const f = await fixture('原稿', 'K.md')
+    const original = f.session.ref
+    const target = path.join(f.root, 'K.md')
+    await fs.writeFile(target, '副本', { flag: 'wx' })
+    f.session.edit('另存稿')
+    vi.spyOn(f.documents, 'saveWithDialog').mockImplementation(id => f.host.saveToPath(id, target, true))
+    expect(await f.session.saveAs()).toBe(true)
+    expect(f.session.ref).toEqual({ kind: 'file', path: target })
+    expect(f.session.getSnapshot().disk?.ref).toEqual(f.session.ref)
+    expect(original).toEqual({ kind: 'file', path: f.filename })
+    expect(await fs.readFile(f.filename, 'utf8')).toBe('原稿')
+    expect(await fs.readFile(target, 'utf8')).toBe('另存稿')
+  })
+
   it('keeps the Save As ACK source as base when the new location is externally edited before its observation', async () => {
     const f = await fixture('A\nB\nC')
     f.session.edit('A\nB saved\nC'); await f.session.drain()

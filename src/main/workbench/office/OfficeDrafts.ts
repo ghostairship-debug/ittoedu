@@ -1,4 +1,4 @@
-import path from 'node:path'
+import { fileEntryKey as key } from '../fileEntry'
 import { randomUUID } from 'node:crypto'
 import type { FileArtifactBinding } from '../../../shared/workbench/mediaFiles'
 import type { OfficeFieldEdit } from '../../../shared/workbench/officeFields'
@@ -47,7 +47,6 @@ export function mergedWorkbookEdits(draft: OfficeDraft, original: Uint8Array, ed
   return cursor === original ? edits : null
 }
 
-const key = (filename: string) => process.platform === 'win32' ? path.normalize(filename).toLowerCase() : path.normalize(filename)
 const same = (a: FileArtifactBinding, b: FileArtifactBinding) =>
   key(a.path) === key(b.path) && a.fileVersion === b.fileVersion && a.bindingVersion === b.bindingVersion
 const owners = new WeakMap<object, Map<string, OfficeDraft>>()

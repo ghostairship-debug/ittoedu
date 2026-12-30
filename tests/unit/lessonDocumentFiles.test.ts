@@ -35,6 +35,39 @@ describe('lessonDocumentFiles real disk', () => {
     await fs.rm(resolved, { recursive: true, force: true })
   })
   const save = (source: string, expectedVersion: Awaited<ReturnType<typeof files.openDocument>>['version'] | null = null, operationId = source) => files.saveDocument({ ref, source, expectedVersion, operationId, attachments: [] })
+  it.runIf(process.platform === 'win32')('keeps K.md and K.md separate when opening, saving and restoring drafts through lesson files', async () => {
+    const first = { kind: 'file' as const, path: path.join(lessonDirectory, 'K.md') }
+    const second = { kind: 'file' as const, path: path.join(lessonDirectory, 'K.md') }
+    await fs.writeFile(first.path, '原件')
+    await fs.writeFile(second.path, '副本', { flag: 'wx' })
+    const view = openFiles()
+    const original = await view.openDocument(first)
+    await view.preserveDraft(first, '未存稿', original.version)
+    const copy = await view.openDocument(second)
+    expect(copy.source).toBe('副本')
+    expect((await view.saveDocument({ ref: second, expectedVersion: copy.version, source: '已改副本', operationId: 'save-copy', attachments: [] })).status).toBe('saved')
+    expect(await fs.readFile(first.path, 'utf8')).toBe('原件')
+    expect(await fs.readFile(second.path, 'utf8')).toBe('已改副本')
+    const restarted = openFiles()
+    expect((await restarted.openDocument(second)).source).toBe('已改副本')
+    expect((await restarted.openDocument({ kind: 'file', path: path.join(lessonDirectory, 'k.md') })).source).toBe('未存稿')
+  })
+  it('does not dispatch to a document rebound by Save As between listing and reading', async () => {
+    await save('原稿')
+    const version = (await files.openDocument(ref)).version
+    const target = path.join(lessonDirectory, 'copy.md')
+    const list = files.documents.list.bind(files.documents)
+    vi.spyOn(files.documents, 'list').mockImplementationOnce(async () => {
+      const before = await list()
+      await files.documents.save(before[0]!.documentId, target)
+      return before
+    })
+    const dispatch = vi.spyOn(files.documents, 'dispatch')
+    expect(await save('仅原件', version)).toMatchObject({ status: 'failed', message: '文件位置已改变，请重新读取' })
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(await fs.readFile(path.join(lessonDirectory, 'plan.md'), 'utf8')).toBe('原稿')
+    expect(await fs.readFile(target, 'utf8')).toBe('原稿')
+  })
   it('opens the target recovery without decoding unrelated recovery models', async () => {
     await save('磁盘稿')
     const disk = await files.openDocument(ref)

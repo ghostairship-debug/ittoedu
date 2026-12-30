@@ -1,4 +1,5 @@
 import { publishNewFile, publicationIdentity } from './publishNewFile'
+import { fileEntryKey } from './fileEntry'
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
@@ -83,7 +84,7 @@ function pendingSave(state: Pick<DurableDocumentState, 'epoch' | 'revision' | 's
   const newBinding = state.binding.kind === 'untitled'
     ? intent.targetBinding.bindingVersion === 1
     : intent.targetBinding.bindingVersion === state.binding.bindingVersion + 1
-      && fileKey(intent.targetBinding.path) !== fileKey(state.binding.path)
+      && fileEntryKey(intent.targetBinding.path) !== fileEntryKey(state.binding.path)
   return state.savedRevision !== intent.revision || newBinding
 }
 
