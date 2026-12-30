@@ -214,7 +214,7 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
       + (!editing && !job.project && /\.html?$/i.test(job.to) && sources.some(file => /\.(csv|txt)$/i.test(file))
         ? inlineSourceImport : '')
       + (editing ? '涉及行为联动时，随稿简述关键实现与保留原有行为的依据，不声称已实测。' : '')
-      + '随稿说明和用户另要的答复（如改哪里）仅在正文前单独一行写 <delivery-note>简短说明</delivery-note>，不要写入作品界面。无说明省略。'
+      + (inquiry && !job.project ? '' : '随稿说明和用户另要的答复（如改哪里）仅在正文前单独一行写 <delivery-note>简短说明</delivery-note>，不要写入作品界面。无说明省略。')
       + (motion ? '图是选取时的局部，按原文辨认实例。需复看改后自动播放的动作时，在上述标签加 frames="秒,秒,秒" 指定片中时刻（0–30 秒，最多 5 帧）。保存后会交给你核对。静态修改省略。' : '')
       + (job.action === 'repair' ? '本次仅修复已指出的问题。' : '') },
     { role: 'user', content: [input.instruction, ...record.steering?.filter(t => !t.senderRunId && t.appliedAt !== undefined).map(t => t.text) ?? [],

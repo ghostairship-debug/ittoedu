@@ -28,8 +28,8 @@ export const inquirySubmission = {
 }
 
 export function inquiryManuscript(project?: boolean) {
-  return (project ? '入口交 <header>课题</header><main>画面</main><aside>任务</aside> 及必要脚本。' + selection
-    : '用 fillInquiry 交正文。') + '软件组装手绘黑板。指定设计或不适配时可直接交完整网页。'
+  return project ? '软件组装手绘黑板，入口交 <header>课题</header><main>画面</main><aside>任务</aside> 及必要脚本。' + selection
+    : '用 fillInquiry 交教学内容，软件负责黑板设计和交付。'
 }
 
 const choiceControl = `

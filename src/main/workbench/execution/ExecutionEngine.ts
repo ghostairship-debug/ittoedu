@@ -4623,6 +4623,11 @@ export class ExecutionEngine {
       '以上是这版原件已取得的画面。补证时直接核对。若无需再改，给出随稿说明并交空数组 []，不再写入。' })
     const tools = reader ? [reader.tool] : []
     if (submission) tools.push(submission.tool)
+    // Layout was already chosen by produce. Scope the response format to this
+    // author only, leaving ordinary turns and plain text continuation untouched.
+    const form = submission && ['openai-chat', 'openai-responses', 'chatgpt-responses'].includes(effectiveModelProtocol(selection))
+      && (selection.parameters?.tool_choice ?? 'auto') === 'auto'
+      ? { ...selection, parameters: { ...selection.parameters, tool_choice: 'required' } } : selection
     const parts: ProjectPart[] = []
     let note: string | undefined
     const current = async () => {
@@ -4634,7 +4639,8 @@ export class ExecutionEngine {
     let first = true
     while (await current()) {
       const node: AuthorTurn = { tools: continuation ? [] : tools }
-      const prepare = () => this.preparePayload(selection, messages, node.tools, { key: 'conversation:' + active.affinityConversationId + ':author' })
+      const author = continuation ? selection : form
+      const prepare = () => this.preparePayload(author, messages, node.tools, { key: 'conversation:' + active.affinityConversationId + ':author' })
       let context = prepare()
       if (first && indexCompanion && context.tokens > inputLimit) {
         indexCompanion()
@@ -4643,7 +4649,7 @@ export class ExecutionEngine {
       first = false
       if (context.tokens > inputLimit)
         throw new Error('原件超出作者输入范围，请缩小选材或定向读取后局改。')
-      let response = await this.requestText(active, selection, context, 'file-author', node)
+      let response = await this.requestText(active, author, context, 'file-author', node)
       if (!await current()) return
       if (node.interrupted) {
         // The failed request stays failed. Ask once for text only, never replay a tool or a write.

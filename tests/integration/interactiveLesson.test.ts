@@ -94,6 +94,8 @@ it('assembles the selected lesson from one terminal content response and no runt
   const run = await send('制作互动课件。')
   expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
   expect(requests).toHaveLength(3)
+  expect(requests.map(r => r.selection.parameters?.tool_choice)).toEqual([undefined, 'required', undefined])
+  expect(JSON.stringify(requests[1])).not.toContain('delivery-note')
   const html = await readFile(join(workspaceRoot, inquiry.to), 'utf8')
   expect(html).toContain('<h1>A &lt; B</h1>')
   expect(html).toContain('<main>' + input.main + '</main>')
