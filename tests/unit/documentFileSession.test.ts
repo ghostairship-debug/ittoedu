@@ -289,7 +289,7 @@ describe('Markdown projection on the main document owner', () => {
       if (manual) expect(await f.session.flush()).toBe(true)
       expect(await fs.readFile(f.filename, 'utf8')).toBe((changedGate ? 'S' : 'N') + ' Gate\nDate\n' + (manual ?? 'Duck') + '\nVisit\nPencil')
     })
-  it('keeps a restored answer when one disk poll agrees before the next one changes it', async () => {
+  it.each(['one poll agrees', 'another line changes', 'the file temporarily moves', 'the draft reopens', 'the draft reopens after a failed write'])('keeps a restored answer when %s', async change => {
     const f = await fixture('北门\n观察\n白鹭\n行程\n铅笔', '计划.txt')
     f.session.edit('东门\n观察\n野鸭\n行程\n铅笔')
     await f.session.drain()
@@ -297,18 +297,72 @@ describe('Markdown projection on the main document owner', () => {
     await observeNow(f)
     const [gate, bird] = f.session.getSnapshot().conflictHunks
     f.session.setConflictDraft(gate!.id, '北')
+    const failRecovery = change === 'the draft reopens after a failed write'
+    if (failRecovery) {
+      expect(await f.session.preserveDraft()).toBe(true)
+      vi.spyOn(f.documents, 'writeAuthoringDrafts')
+        .mockRejectedValueOnce(new Error('合并选择未保存'))
+        .mockRejectedValueOnce(new Error('关闭时仍未保存'))
+    }
     await f.session.resolveConflictHunk(gate!.id, 'local', '北')
-    await fs.writeFile(f.filename, '北门\n观察\n灰雁\n行程\n铅笔')
-    await observeNow(f)
-    expect(f.session.getSnapshot().conflictHunks.map(hunk => hunk.id)).toEqual([bird!.id])
+    if (change === 'the draft reopens' || failRecovery) {
+      const epoch = f.session.committedDocument!.epoch
+      if (failRecovery) expect(await f.session.preserveAndClose()).toBe(false)
+      expect(await f.session.preserveAndClose()).toBe(true)
+      const restarted = hosts.track(createMarkdownTestHost(f.journal))
+      const view = new DocumentFileSession(f.ref, { ...f.port, documents: restarted.documents })
+      views.push(view); await view.open()
+      expect(view.committedDocument!.epoch).not.toBe(epoch)
+      expect(view.getSnapshot()).toMatchObject({ recovery: true, conflictHunks: [{ id: bird!.id }] })
+      await view.resolveConflictHunk(bird!.id, 'local')
+      expect(await fs.readFile(f.filename, 'utf8')).toBe('北门\n观察\n野鸭\n行程\n铅笔')
+      expect(await restarted.documents.readAuthoringDrafts(view.documentId!)).toBeNull()
+      return
+    }
     const latest = '南门\n观察\n灰雁\n行程\n彩笔'
-    await fs.writeFile(f.filename, latest)
+    if (change === 'the file temporarily moves') {
+      const moved = path.join(f.root, '移走.txt')
+      await fs.rename(f.filename, moved)
+      await observeNow(f)
+      expect(f.session.getSnapshot().conflict).toBe('deleted')
+      await fs.writeFile(moved, latest)
+      await fs.rename(moved, f.filename)
+    } else {
+      const agrees = change === 'one poll agrees'
+      await fs.writeFile(f.filename, (agrees ? '北' : '南') + '门\n观察\n灰雁\n行程\n铅笔')
+      await observeNow(f)
+      expect(f.session.getSnapshot().conflictHunks.map(hunk => hunk.id)).toEqual(agrees ? [bird!.id] : [gate!.id, bird!.id])
+      await fs.writeFile(f.filename, latest)
+    }
     await observeNow(f)
+    expect.soft(f.session.getSnapshot().conflictHunks.map(hunk => hunk.id)).toEqual([gate!.id, bird!.id])
     await f.session.resolveConflictHunk(bird!.id, 'local')
-    expect(f.session.getSnapshot().conflictHunks).toMatchObject([{ local: '北', remote: '南' }])
     expect(await fs.readFile(f.filename, 'utf8')).toBe(latest)
+    expect(f.session.getSnapshot().conflictHunks).toMatchObject([{ local: '北', remote: '南' }])
     await f.session.resolveConflictHunk(gate!.id, 'local')
     expect(await fs.readFile(f.filename, 'utf8')).toBe('北门\n观察\n野鸭\n行程\n彩笔')
+  })
+  it.each(['南', '西'])('retires a restored answer when disk reverts before reopening and later changes to %s', async gate => {
+    const original = '北门\n观察\n白鹭'
+    const f = await fixture(original, '计划.txt')
+    f.session.edit('东门\n观察\n野鸭')
+    await f.session.drain()
+    await fs.writeFile(f.filename, '西门\n观察\n灰雁')
+    await observeNow(f)
+    const [entrance, bird] = f.session.getSnapshot().conflictHunks
+    await f.session.resolveConflictHunk(entrance!.id, 'local', '北')
+    expect(await f.session.preserveAndClose()).toBe(true)
+    await fs.writeFile(f.filename, original)
+    const restarted = hosts.track(createMarkdownTestHost(f.journal))
+    const view = new DocumentFileSession(f.ref, { ...f.port, documents: restarted.documents })
+    views.push(view); await view.open()
+    expect(view.getSnapshot()).toMatchObject({ recovery: true, conflict: null })
+    await fs.writeFile(f.filename, gate + '门\n观察\n灰雁')
+    await observeNow({ ...f, session: view, documents: restarted.documents })
+    expect.soft(view.getSnapshot().conflictHunks.map(hunk => hunk.id)).toEqual([bird!.id])
+    await view.resolveConflictHunk(bird!.id, 'local')
+    expect(await fs.readFile(f.filename, 'utf8')).toBe(gate + '门\n观察\n野鸭')
+    expect(await restarted.documents.readAuthoringDrafts(view.documentId!)).toBeNull()
   })
   it('compares the manual choice against an actual subsequent edit before writing', async () => {
     const f = await fixture('白鹭', '鸟.txt')

@@ -10,11 +10,46 @@ import { markdownResourceReferences } from '../../shared/document/markdownResour
 import { fileResourceMime } from '../../shared/document/fileResourceMime'
 
 type PendingAttachment = { relativePath: string; bytes: Uint8Array }
-type SourceCandidate = { revision: number; localSource: string; source?: string }
+type SourceAnswer = SourceEdit & { id: string; remote: string }
+type SourceCandidate = { revision: number; localSource: string; source?: string; restored?: { base: string; answers: SourceAnswer[] } }
 type SourceConflictCandidate = { value: SourceConflictRecovery; records: AuthoringRecoveryClaim[] }
 type SourceInputFailure = { operationId: string; outcome: 'rejected' | 'unknown' | 'unsubmitted'; source?: string }
 type SourceInputRecovery = { baseSource: string; failures: SourceInputFailure[] }
 const sourceInputRecoveryKind = 'source-input-v1'
+const restoredAnswerKind = 'restored-source-v1'
+function restoredAnswers(value: SourceConflictRecovery, base: string): SourceAnswer[] | undefined {
+  if (!value.hunks.length || !value.conflictBaseline) return
+  try {
+    const data = JSON.parse(value.conflictBaseline)
+    if (data?.kind !== restoredAnswerKind || !Array.isArray(data.ranges) || data.ranges.length !== value.hunks.length) return
+    const answers: SourceAnswer[] = []
+    for (const [index, { id, text }] of value.hunks.entries()) {
+      const { from, to, remote } = data.ranges[index]
+      if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || from > to || to > base.length ||
+        typeof remote !== 'string' || base.slice(from, to) !== text) return
+      answers.push({ id, from, to, text, remote })
+    }
+    return answers
+  } catch { return }
+}
+
+function compareSource(base: string, local: string, remote: string, restored: SourceAnswer[], prior: SourceAnswer[] = []) {
+  const choices = [...restored, ...prior].sort((a, b) => a.from - b.from)
+  const plan = planDocumentSourceMerge(base, local, remote, choices)
+  // Returning to the original leaves no local diff. Keep this explicit answer
+  // separate from the current disk comparison, which can change at every poll.
+  if (restored.length) {
+    const compared = planSourceEditMerge(base, restored, plan.edits.filter(edit => edit.remoteOnly))
+    plan.edits = [...plan.edits.filter(edit => !edit.remoteOnly), ...compared.edits.filter(edit => edit.remoteOnly)]
+    plan.conflicts.push(...compared.conflicts)
+    plan.conflicts.sort((a, b) => a.from - b.from)
+  }
+  for (const answer of choices) {
+    const hunk = plan.conflicts.find(item => item.id === answer.id)
+    if (hunk && hunk.local === answer.text && hunk.remote === answer.remote) hunk.resolution = hunk.local
+  }
+  return plan
+}
 function sourceInputRecord(value: SourceConflictRecovery): { source: string; failures: SourceInputFailure[] } | undefined {
   if (value.hunks.length !== 1 || value.hunks[0]?.id !== sourceInputRecoveryKind || !value.conflictBaseline) return
   try {
@@ -202,6 +237,7 @@ export class DocumentFileSession {
       ? clean.baseSource
       : snapshot.binding.kind === 'file' && observation.version === snapshot.binding.version && observation.model && isSourceDocumentModel(observation.model)
         ? observation.model.source : undefined)
+    await this.restoreAnswers(current)
     await this.observe(observation)
     await this.restoreConflictDrafts()
     this.poll()
@@ -570,8 +606,7 @@ export class DocumentFileSession {
       })
       if (!saved) return false
       this.receiveSavedSource(saved)
-      this.conflictPlan = null
-      this.conflictCandidate = null
+      this.clearDiskComparison()
       this.observation = undefined
       this.update({ conflict: null, conflictHunks: [], recovery: false, error: null })
       await this.projection!.drain()
@@ -636,45 +671,52 @@ export class DocumentFileSession {
     else if (capture?.documentId === saved.documentId && capture.epoch === saved.epoch) this.diskSource = capture.source
     this.observation = undefined
   }
+  private clearDiskComparison() {
+    const claimed = this.conflictCandidate?.restored
+    this.conflictPlan = null
+    this.conflictCandidate = null
+    // Disk convergence and Save As can finish the comparison without another
+    // click in the conflict panel. Retire its answer from recovery as well.
+    if (claimed && !Object.keys(this.state.conflictDrafts).length)
+      void this.persistConflictDrafts().catch(error => this.fail(error))
+  }
   private showMerge(local: SourceCandidate, observation: DocumentFileObservation) {
     if (!observation.model || !isSourceDocumentModel(observation.model)) throw new Error('磁盘文件格式已改变')
     const disk: OpenDocumentResult = { ref: this.ref, source: observation.model.source, version: { contentVersion: observation.version!, attachments: [] }, diagnostics: [] }
     // Compare an accepted answer as one range, even when the author only
     // kept part of a longer replacement. A new edit there needs a fresh choice.
     const previous = this.conflictPlan
-    const choices = previous && previous.base === this.diskSource ? previous.conflicts.filter(hunk => hunk.resolution !== null) : []
-    const plan = planDocumentSourceMerge(this.diskSource!, local.localSource, disk.source, choices)
-    // Restoring the original leaves no local diff. Compare that explicit
-    // answer with the latest disk edits, including replacements spanning it.
-    const restored = choices.filter(hunk => hunk.resolution === hunk.base)
-      .map(({ from, to, base }) => ({ from, to, text: base }))
-    if (restored.length) {
-      const compared = planSourceEditMerge(plan.base, restored, plan.edits.filter(edit => edit.remoteOnly))
-      plan.edits = [...plan.edits.filter(edit => !edit.remoteOnly), ...compared.edits.filter(edit => edit.remoteOnly)]
-      plan.conflicts.push(...compared.conflicts)
-    }
-    for (const old of choices) {
-      const hunk = plan.conflicts.find(item => item.id === old.id)
-      if (hunk) {
-        if (hunk.local === old.resolution && hunk.remote === old.remote) hunk.resolution = hunk.local
-      } else if (old.resolution === old.base) {
-        // A poll can briefly agree with the restored text while another
-        // choice is pending. Keep that answer unless a new edit took its place.
-        const overlaps = ({ from, to }: Pick<SourceEdit, 'from' | 'to'>) =>
-          from < old.to && old.from < to || from === old.from && to === old.to
-        if (!plan.edits.some(overlaps) && !plan.conflicts.some(overlaps))
-          plan.conflicts.push({ ...old, local: old.base })
-      }
-    }
-    if (restored.length) plan.conflicts.sort((a, b) => a.from - b.from)
+    const prior = previous?.base === this.diskSource ? previous?.conflicts.flatMap(({ id, from, to, base, remote, resolution }) =>
+      resolution !== null && resolution !== base ? [{ id, from, to, remote, text: resolution }] : []) : undefined
+    const kept = this.conflictCandidate?.restored
+    const restored = kept?.base === this.diskSource ? kept : undefined
+    const plan = compareSource(this.diskSource!, local.localSource, disk.source, restored?.answers ?? [], prior)
     this.conflictPlan = plan
-    this.conflictCandidate = local
+    this.conflictCandidate = { ...local, restored }
     this.update({ conflict: disk, conflictHunks: plan.conflicts.filter(hunk => hunk.resolution === null), source: mergedDocumentSource(plan), dirty: true })
     return plan
   }
   private showRetainedSourceConflicts() {
     this.update({ retainedSourceConflicts: this.sourceConflictCandidates.map(candidate => candidate.value),
       ...(this.sourceConflictCandidates.length ? { error: '手动合并恢复稿尚未匹配当前源文、磁盘版本及冲突基线，原文已保留，请比较后继续。' } : {}) })
+  }
+  private async restoreAnswers(current: DocumentSnapshot) {
+    const base = this.diskSource
+    if (base === undefined || current.binding.kind !== 'file' || !isSourceDocumentModel(current.model)) return
+    const version = current.binding.version, source = current.model.source
+    const matches = this.sourceConflictCandidates.flatMap(candidate => {
+      const { value } = candidate
+      if (value.source !== source || value.diskVersion !== version) return []
+      const answers = restoredAnswers(value, base)
+      return answers ? [{ candidate, answers }] : []
+    })
+    if (matches.length !== 1 || this.disposed) return
+    const { candidate, answers } = matches[0]!
+    if (candidate.records.length) await this.documents.claimAuthoringDrafts?.(current.documentId, current.epoch, candidate.records)
+    this.conflictCandidate = { revision: current.revision, localSource: source, restored: { base, answers } }
+    this.sourceConflictCandidates = this.sourceConflictCandidates.filter(value => value !== candidate)
+    this.showRetainedSourceConflicts()
+    if (!this.sourceConflictCandidates.length) this.update({ error: null })
   }
   private async restoreSourceInput(): Promise<void> {
     const current = this.committedDocument
@@ -728,10 +770,9 @@ export class DocumentFileSession {
     if (current.binding.kind !== 'file' || observation.version !== current.binding.version || observation.dependenciesChanged) return false
     if (observation.model && isSourceDocumentModel(observation.model)) this.diskSource = observation.model.source
     this.observation = observation
-    if (!this.sourceInputRecovery && (this.conflictPlan || (observation.version !== null && this.state.conflict === 'deleted'))) {
+    if (!this.sourceInputRecovery && (this.conflictPlan || this.conflictCandidate?.restored || (observation.version !== null && this.state.conflict === 'deleted'))) {
       this.deferredObservation = undefined
-      this.conflictPlan = null
-      this.conflictCandidate = null
+      this.clearDiskComparison()
       this.update({ conflict: null, conflictHunks: [], conflictOrigin: undefined })
       this.project()
     }
@@ -803,8 +844,7 @@ export class DocumentFileSession {
     }
     await this.documents.reconcileFile({ documentId: current.documentId, epoch: current.epoch, baseRevision: current.revision,
       bindingVersion: observation.bindingVersion, version: observation.version, choice, ...(source === undefined ? {} : { source }) })
-    this.conflictPlan = null
-    this.conflictCandidate = null
+    this.clearDiskComparison()
     this.diskSource = observation.model && isSourceDocumentModel(observation.model) ? observation.model.source : ''
     this.update({ conflict: null, conflictHunks: [], recovery: false, error: null })
     await this.projection.drain()
@@ -874,7 +914,12 @@ export class DocumentFileSession {
     try {
       await this.submit(source)
       const confirmed = await this.projection!.drain()
-      this.conflictCandidate = { revision: confirmed.revision, localSource: source }
+      const { from, to, remote, base } = hunk
+      const answers = (this.conflictCandidate?.restored?.answers ?? []).filter(answer =>
+        !(from < answer.to && answer.from < to || from === answer.from && to === answer.to))
+      if (hunk.resolution === base) answers.push({ id, from, to, text: base, remote })
+      this.conflictCandidate = { revision: confirmed.revision, localSource: source,
+        restored: answers.length ? { base: plan.base, answers: answers.sort((a, b) => a.from - b.from) } : undefined }
       await this.persistConflictDrafts()
     } catch (error) { this.fail(error); return }
     if (!remaining.length && this.deferredObservation) {
@@ -921,18 +966,25 @@ export class DocumentFileSession {
     if (!current) return Promise.resolve()
     const drafts = Object.entries(this.state.conflictDrafts).map(([id, text]) => ({ id, text }))
     const source = this.state.source, observation = this.observation
-    const baseline = this.diskSource !== undefined && observation?.model && isSourceDocumentModel(observation.model)
-      ? conflictBaseline(planDocumentSourceMerge(this.diskSource, source, observation.model.source)) : undefined
+    const candidate = this.conflictCandidate
+    const answers = candidate?.restored?.answers ?? []
+    const baseline = drafts.length && this.diskSource !== undefined && observation?.model && isSourceDocumentModel(observation.model)
+      ? conflictBaseline(compareSource(this.diskSource, source, observation.model.source, answers)) : undefined
     const sourceConflicts: SourceConflictRecovery[] = drafts.length ? [{ documentId: current.documentId, epoch: current.epoch, source,
       diskVersion: observation?.version ?? null, ...(baseline === undefined ? {} : { conflictBaseline: baseline }), hunks: drafts }] : []
+    if (answers.length && candidate && current.binding.kind === 'file') sourceConflicts.push({
+      documentId: current.documentId, epoch: current.epoch, source: candidate.localSource, diskVersion: current.binding.version,
+      conflictBaseline: JSON.stringify({ kind: restoredAnswerKind, ranges: answers.map(({ from, to, remote }) => ({ from, to, remote })) }),
+      hunks: answers.map(({ id, text }) => ({ id, text })),
+    })
     if (this.sourceInputRecovery) sourceConflicts.push({ documentId: current.documentId, epoch: current.epoch,
       source: this.sourceInputRecovery.baseSource, diskVersion: current.binding.kind === 'file' ? current.binding.version : null,
       conflictBaseline: JSON.stringify({ kind: sourceInputRecoveryKind, failures: this.sourceInputRecovery.failures.map(({ operationId, outcome }) => ({ operationId, outcome })) }),
       hunks: [{ id: sourceInputRecoveryKind, text: this.localSource }] })
     const input = { retainedRecords: this.sourceConflictCandidates.flatMap(candidate => candidate.records), sourceConflicts }
-    const write = this.conflictDraftTail.then(() => this.documents.writeAuthoringDrafts(current.documentId, input, current.epoch))
-    this.conflictDraftTail = write.catch(() => undefined)
-    return write
+    this.conflictDraftTail = this.conflictDraftTail.catch(() => undefined)
+      .then(() => this.documents.writeAuthoringDrafts(current.documentId, input, current.epoch))
+    return this.conflictDraftTail
   }
   async preserveDraft(mode: 'save' | 'preserve' = 'preserve'): Promise<boolean> {
     // Main owns file saving. Its save decision needs confirmed authoring input,
@@ -947,10 +999,10 @@ export class DocumentFileSession {
         if (this.pendingAttachments.size) throw new Error('正文原稿已保留，新增素材尚未提交，请保留当前窗口后重试')
         return true
       }
-      // The tail serializes writes and deliberately catches rejection. It is
-      // not evidence that the current manual raw has reached durable storage.
+      // Even when the input box is empty, the last write may have failed to
+      // record an accepted answer or clear an obsolete one. Retry before close.
       if (Object.keys(this.state.conflictDrafts).length) await this.persistConflictDrafts()
-      else await this.conflictDraftTail
+      else await this.conflictDraftTail.catch(() => this.persistConflictDrafts())
       const visible = this.projection.read().draft ?? this.projection.read().committed!.model
       // Each accepted choice already has its own input ACK. Closing or
       // cancelling must not promote the rest of the comparison to a user edit.
