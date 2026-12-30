@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { captureRegionFrame } from '../../src/renderer/workbench/regions/captureRegionFrame'
 import { maskBounds, maskSamples, selectionBounds, type Mask } from '../../src/renderer/workbench/regions/regionGeometry'
-import { freezeRegionTargets, prepareRegionTargets, resolveRegionTargets } from '../../src/renderer/workbench/regions/regionTargets'
+import { checkHtmlRegionTargets, freezeRegionTargets, prepareRegionTargets, resolveRegionTargets } from '../../src/renderer/workbench/regions/regionTargets'
 import { HtmlPreviewController } from '../../src/renderer/documentFiles/html/htmlPreviewController'
 import { registerHtmlInspection } from '../../src/renderer/documentFiles/html/htmlRegionTargets'
 import { HtmlSourceAnalysis } from '../../src/shared/html/htmlSourceAnalysis'
@@ -18,7 +18,8 @@ describe('visual citations', () => {
     Object.defineProperties(frame, { clientWidth: { value: 400 }, clientHeight: { value: 260 },
       offsetWidth: { value: 400 }, offsetHeight: { value: 260 } })
     frame.parentElement!.getBoundingClientRect = frame.getBoundingClientRect = () => new DOMRect(0, 0, 400, 260)
-    const source = '<input hidden type="checkbox"><button>第一张</button><button hidden>第二张</button>'
+    const source = '<input hidden type="checkbox"><select hidden><option>A</option><option>B</option></select>' +
+      '<button>第一张</button><button hidden>第二张</button>'
     doc.head.innerHTML = '<style>html[data-slide="1"] button:first-of-type{display:block}html[data-slide="1"] button:nth-of-type(2){display:none}</style>'
     doc.body.innerHTML = source
     const [first, second] = doc.querySelectorAll('button')
@@ -82,6 +83,31 @@ describe('visual citations', () => {
       expect((await read())[0]).toEqual(next)
       slide.checked = false
       expect(await read()).toMatchObject([{ kind: 'html', id: 'viewport' }])
+
+      // The captured frame can differ from both preparation and the later
+      // brush stroke. Returning to the original view must not rearm a photo.
+      await prepareRegionTargets(anchors)
+      slide.checked = true
+      await checkHtmlRegionTargets(anchors)
+      expect(doc.elementFromPoint(25, 25)).toBe(second)
+      slide.checked = false
+      await checkHtmlRegionTargets(anchors)
+      expect(await read()).toMatchObject([{ kind: 'html', id: 'viewport' }])
+
+      const menu = doc.querySelector('select')!
+      const hiddenByOption = 'select:has(option:last-child:checked) ~ button:first-of-type, select:has(option:first-child:checked) ~ button:last-of-type'
+      doc.head.innerHTML = '<style>' + hiddenByOption + '{display:none}</style>'
+      doc.elementFromPoint = () => [first, second].find(button => !button.matches(hiddenByOption)) ?? null
+      await Promise.resolve()
+      await prepareRegionTargets(anchors)
+      await checkHtmlRegionTargets(anchors)
+      await checkHtmlRegionTargets(anchors)
+      expect((await read())[0]).toEqual(hit)
+      menu.selectedIndex = 1
+      expect(doc.elementFromPoint(25, 25)).toBe(second)
+      expect(await read()).toMatchObject([{ kind: 'html', id: 'viewport' }])
+      await prepareRegionTargets(anchors)
+      expect((await read())[0]).toEqual(next)
     } finally {
       clear(); broker.dispose(); dispose(); childPost.mockRestore(); parentPost.mockRestore(); root.remove()
     }

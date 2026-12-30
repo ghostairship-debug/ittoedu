@@ -1656,10 +1656,11 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (message.type === 'html-preview.inspect-points' && visible) {
       if (typeof message.requestId !== 'string' || !Array.isArray(message.points) || message.points.length > HTML_PREVIEW_TARGET_MAX) return
       if (message.regionPhoto) {
-        // Assigning input.checked can switch a CSS carousel without a DOM mutation or an event.
-        if (!message.points.length) regionPhoto = { id: message.regionPhoto, checked: [...doc.querySelectorAll('input:checked')] }
+        // Scripted radio, checkbox and option changes can switch CSS panels
+        // without a mutation or an event. Keep element identities, not values.
+        if (message.startPhoto && !message.points.length) regionPhoto = { id: message.regionPhoto, checked: [...doc.querySelectorAll(':checked')] }
         else if (regionPhoto?.id === message.regionPhoto) {
-          const current = doc.querySelectorAll('input:checked')
+          const current = doc.querySelectorAll(':checked')
           if (regionPhoto.checked.length !== current.length || regionPhoto.checked.some((input, i) => input !== current[i]))
             regionPhoto = undefined
         }

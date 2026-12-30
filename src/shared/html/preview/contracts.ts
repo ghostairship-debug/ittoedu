@@ -194,8 +194,9 @@ export type HtmlAnimationCommand = {
 export type HtmlPointProbeRequest = {
   type: 'html-preview.inspect-points'; loadId: string; requestId: string
   points: Array<{ x: number; y: number }>; includeAncestors: boolean; includeLayers?: boolean
-  /** Empty points mark the view before capture. Later points must belong to that same view. */
+  /** Only the initial request starts a photo. Later checks must never rearm an obsolete one. */
   regionPhoto?: string
+  startPhoto?: boolean
 }
 
 /** A generated call site observed inside the preview. Only Main can map it to an actual project file. */

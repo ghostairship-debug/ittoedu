@@ -1,7 +1,7 @@
 import type { ExecutionDocumentReference } from '../../../shared/workbench/executionDesktop'
 import type { VisualRegion } from '../../../shared/workbench/visualRegion'
 import { officeFocus } from '../officeFocus'
-import { freezeRegionTargets, prepareRegionTargets, releaseRegionTargets } from './regionTargets'
+import { checkHtmlRegionTargets, freezeRegionTargets, prepareRegionTargets, releaseRegionTargets } from './regionTargets'
 import { intersection } from './regionGeometry'
 
 export function visibleTab() {
@@ -69,8 +69,12 @@ export async function captureRegionFrame(documents: readonly ExecutionDocumentRe
     await prepareRegionTargets(anchors)
     // Give transient author controls a paint to disappear without moving focus.
     await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    // A carousel may advance while the controls disappear, then return to its
+    // initial state before the user draws. Check against the captured frame.
+    await checkHtmlRegionTargets(anchors)
     if (!sameView()) throw new Error('当前画面已切换，请重新框选。')
     const { dataUrl, capturedAt } = await capture(bounds)
+    await checkHtmlRegionTargets(anchors)
     const image = new Image()
     image.src = dataUrl
     await image.decode()

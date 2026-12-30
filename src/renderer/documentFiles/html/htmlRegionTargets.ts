@@ -115,8 +115,11 @@ export async function prepareHtmlRegion(frame: HTMLIFrameElement) {
   const owner = owners.get(frame)
   if (!owner) return
   const regionPhoto = await owner.broker.prepareRegion()
-  if (regionPhoto) return (points: Point[]) => owners.get(frame) === owner
-    ? inspectHtmlPreview(frame, points, regionPhoto) : Promise.resolve([])
+  if (regionPhoto) return {
+    check: async () => owners.get(frame) === owner && owner.broker.checkRegion(regionPhoto),
+    inspect: (points: Point[]) => owners.get(frame) === owner
+      ? inspectHtmlPreview(frame, points, regionPhoto) : Promise.resolve([]),
+  }
 }
 
 export async function inspectHtmlPreview(frame: HTMLIFrameElement, points: Point[], regionPhoto?: string): Promise<Array<{

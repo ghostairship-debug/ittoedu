@@ -238,14 +238,17 @@ export class HtmlPreviewController {
   }
   async prepareRegion() {
     const regionPhoto = crypto.randomUUID()
-    if (await this.requestInspection([], false, false, regionPhoto)) return regionPhoto
+    if (await this.requestInspection([], false, false, regionPhoto, true)) return regionPhoto
+  }
+  async checkRegion(regionPhoto: string) {
+    return !!await this.requestInspection([], false, false, regionPhoto)
   }
   async inspect(points: HtmlPointProbeRequest['points'], includeAncestors: boolean, includeLayers = false, regionPhoto?: string) {
     if (!points.length) return []
     return await this.requestInspection(points, includeAncestors, includeLayers, regionPhoto) ?? []
   }
   private requestInspection(points: HtmlPointProbeRequest['points'], includeAncestors: boolean, includeLayers: boolean,
-    regionPhoto?: string): Promise<HtmlElementProbe[] | undefined> {
+    regionPhoto?: string, startPhoto?: boolean): Promise<HtmlElementProbe[] | undefined> {
     if (!this.active || !this.visible || this.reloading || !this.iframe.contentWindow) return Promise.resolve(undefined)
     const revision = this.revision, requestId = crypto.randomUUID()
     return new Promise(resolve => {
@@ -257,7 +260,7 @@ export class HtmlPreviewController {
       const timer = window.setTimeout(() => finish(), 1000)
       this.inspections.set(requestId, finish)
       this.iframe.contentWindow?.postMessage({ type: 'html-preview.inspect-points', loadId: this.lease.loadId,
-        requestId, points: points.slice(0, HTML_PREVIEW_TARGET_MAX), includeAncestors, includeLayers, regionPhoto } satisfies HtmlPointProbeRequest, '*')
+        requestId, points: points.slice(0, HTML_PREVIEW_TARGET_MAX), includeAncestors, includeLayers, regionPhoto, startPhoto } satisfies HtmlPointProbeRequest, '*')
     })
   }
   private cancelInspections(): void { for (const finish of this.inspections.values()) finish() }
