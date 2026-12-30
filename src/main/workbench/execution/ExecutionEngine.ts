@@ -4651,6 +4651,7 @@ export class ExecutionEngine {
           request.failure = failure
           const brokenStream = failure.kind === 'transport' || failure.kind === 'timeout'
             || (failure.kind === 'protocol' && ['chatgpt-stream-truncated', 'responses-stream-truncated', 'incomplete-stream'].includes(failure.code))
+          if (manuscript !== undefined) manuscript = event.interruptedText ?? manuscript
           if (node && manuscript?.trim() && !active.controller.signal.aborted && brokenStream
             && !event.outputEnded && failure.providerCode !== 'content_filter') {
             request.authorDraft = manuscript

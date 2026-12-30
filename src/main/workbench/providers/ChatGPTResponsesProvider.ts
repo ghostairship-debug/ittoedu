@@ -224,7 +224,15 @@ class ResponsesProvider implements ModelProvider {
     let response: Response | undefined, providerRequestId: string | undefined
     let lastEventType: ModelTransportDiagnostic['lastEventType']
     let sawFramedEvent = false, outputEnded = false
-    const endedText = new Set<unknown>()
+    const endedText = new Set<unknown>(), commentary = new Set<unknown>()
+    // Keep the visible stream in arrival order. An item's phase may arrive
+    // only at output_item.done, after its deltas were already displayed.
+    const preview: { index: unknown; text: string }[] = []
+    const appendPreview = (index: unknown, delta: string) => {
+      const last = preview.at(-1)
+      if (last && last.index === index) last.text += delta
+      else preview.push({ index, text: delta })
+    }
     try {
       const request = input
       let credential: Credential
@@ -290,12 +298,11 @@ class ResponsesProvider implements ModelProvider {
       // and can differ from the requested model after backend routing.
       const headerModel = response.headers.get('openai-model')
       if (headerModel !== null && !text(headerModel)) throw new ProtocolError()
-      let responseId = '', streamModel: string | undefined, previewCombined = '', completed = false, lengthTerminated = false
+      let responseId = '', streamModel: string | undefined, completed = false, lengthTerminated = false
       const toolPreviews = new Map<number, { id: string; name: string; arguments: string; toolIndex: number }>()
       const argumentDones = new Map<number, string>()
       const doneItems = new Map<number, ModelJsonObject>()
       const doneItemIds = new Set<string>()
-      const commentary = new Set<unknown>()
       let nextDoneIndex = 0
       let lastActivity = -Infinity
       for await (const data of serverSentEvents(response.body, { yieldActivity: true, onBytes: () => stamp('firstBodyReadAt') })) {
@@ -337,21 +344,22 @@ class ResponsesProvider implements ModelProvider {
             yield event({ type: 'response.started', responseId, ...(providerRequestId ? { providerRequestId } : {}), ...(headerModel || streamModel ? { actualModel: headerModel || streamModel } : {}) })
           } else if (responseId !== native.id) throw new ProtocolError()
         }
-        if (chunk.type === 'response.output_item.added' && object(chunk.item)
-          && chunk.item.type === 'message' && chunk.item.phase === 'commentary') commentary.add(chunk.output_index)
+        const outputIndex = chunk.output_index ?? nextDoneIndex
+        if ((chunk.type === 'response.output_item.added' || chunk.type === 'response.output_item.done') && object(chunk.item)
+          && chunk.item.type === 'message' && chunk.item.phase === 'commentary') commentary.add(outputIndex)
         if (chunk.type === 'response.refusal.done') outputEnded = true
-        if (chunk.type === 'response.output_text.done' && !commentary.has(chunk.output_index)) endedText.add(chunk.output_index)
+        if (chunk.type === 'response.output_text.done' && !commentary.has(outputIndex)) endedText.add(outputIndex)
         if (chunk.type === 'response.output_text.delta' || chunk.type === 'response.reasoning_summary_text.delta') {
           if (!responseId || typeof chunk.delta !== 'string') throw new ProtocolError()
           if (chunk.type === 'response.output_text.delta') {
-            previewCombined += chunk.delta
+            appendPreview(outputIndex, chunk.delta)
             yield event({ type: 'text.delta', text: chunk.delta,
-              ...(commentary.has(chunk.output_index) && { nonDelivery: 'commentary' as const }) })
+              ...(commentary.has(outputIndex) && { nonDelivery: 'commentary' as const }) })
           } else yield event({ type: 'reasoning.delta', text: chunk.delta })
         }
         if (chunk.type === 'response.refusal.delta') {
           if (!responseId || typeof chunk.delta !== 'string') throw new ProtocolError()
-          previewCombined += chunk.delta
+          appendPreview(outputIndex, chunk.delta)
           yield event({ type: 'text.delta', text: chunk.delta, nonDelivery: 'refusal' })
         }
         if (chunk.type === 'response.output_item.added' && object(chunk.item) && chunk.item.type === 'function_call') {
@@ -383,10 +391,8 @@ class ResponsesProvider implements ModelProvider {
         if (chunk.type === 'response.output_item.done') {
           if (!object(chunk.item)) throw new ProtocolError()
           const item = chunk.item
-          // Some streams first identify commentary on the completed item,
-          // after its text part has already closed.
           if (item.type === 'message') {
-            if (item.phase === 'commentary' || commentary.has(chunk.output_index)) endedText.delete(chunk.output_index)
+            if (commentary.has(outputIndex)) endedText.delete(outputIndex)
             else outputEnded = true
           }
           const previewIndexes = item.type === 'function_call' && text(item.call_id)
@@ -443,6 +449,7 @@ class ResponsesProvider implements ModelProvider {
               calls.push({ id: item.call_id, name: prepared.names.get(item.name) ?? item.name, argumentsText: item.arguments })
             }
           }
+          const previewCombined = preview.map(part => part.text).join('')
           if (!lengthTerminated && previewCombined && content !== previewCombined || !lengthTerminated && [...toolPreviews.values()].some(call => !seen.has(call.id))
             || !lengthTerminated && [...argumentDones.keys()].some(index => output[index]?.type !== 'function_call')) throw new ProtocolError()
           if (lengthTerminated && !content) content = previewCombined
@@ -491,7 +498,8 @@ class ResponsesProvider implements ModelProvider {
         : rejection ? rejection.message
         : attempted ? `${providerLabel} ${problem}，结果未知，未自动重发。请先核对已完成的操作。`
         : `${providerLabel} 请求未发送。`
-      yield event({ type: 'response.failed', ...((outputEnded || endedText.size > 0) && { outputEnded: true as const }),
+      yield event({ type: 'response.failed', ...(outputEnded || endedText.size > 0 ? { outputEnded: true as const }
+        : commentary.size ? { interruptedText: preview.filter(part => !commentary.has(part.index)).map(part => part.text).join('') } : {}),
         failure: { ...(providerFailure?.failure ?? {}), ...(providerRequestId ? { providerRequestId } : {}),
         ...(filtered ? { providerCode: 'content_filter' } : {}),
         ...(providerFailure ? { httpStatus: 200 } : {}), outcome, kind, code: providerFailure?.failure?.code ?? failureCode(code), message,

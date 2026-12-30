@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { readFile, readdir } from 'node:fs/promises'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { OpenAIChatProvider, serializeModelRequest } from '../../src/main/workbench/providers/OpenAIChatProvider'
 import { ChatGPTResponsesProvider, OpenAIResponsesProvider, CHATGPT_RESPONSES_BASE_URL, serializeChatGPTResponsesRequest, serializeOpenAIResponsesRequest } from '../../src/main/workbench/providers/ChatGPTResponsesProvider'
@@ -252,14 +254,17 @@ describe('provider stop details', () => {
     expect(events.at(-1)).toMatchObject({ type: 'response.failed', outputEnded: true, failure: { kind: 'transport', outcome: 'unknown' } })
   })
 
-  it.each([false, true])('does not end output when only output_item.done identifies commentary (added=%s)', async added => {
+  it.each([false, true])('continues only the body when output_item.done identifies commentary late (body=%s)', async body => {
+    const prefix = '<!doctype html><meta charset=utf-8><h1>正文很长，足够保留四十八个字符。'
+    const suffix = '交稿结束。</h1>'
     const fetch = transport([
       { type: 'response.created', response: { id: 'one' } },
-      ...(added ? [{ type: 'response.output_item.added', output_index: 0, item: { type: 'message' } },
-        { type: 'response.output_text.done', output_index: 0, text: '说明' }] : []),
+      ...(body ? [{ type: 'response.output_item.added', output_index: 0, item: { type: 'message' } }] : []),
+      { type: 'response.output_text.delta', output_index: 0, delta: '说明' },
+      { type: 'response.output_text.done', output_index: 0, text: '说明' },
       { type: 'response.output_item.done', output_index: 0, item: { type: 'message', phase: 'commentary', role: 'assistant',
         content: [{ type: 'output_text', text: '说明' }] } },
-      { type: 'response.output_text.delta', output_index: 1, delta: '正文' },
+      ...(body ? [{ type: 'response.output_text.delta', output_index: 1, delta: prefix }] : []),
     ])
     const events: ModelEvent[] = []
     const provider = new OpenAIResponsesProvider({ fetch, credentialResolver: async () => 'fixture' })
@@ -267,6 +272,19 @@ describe('provider stop details', () => {
     const last = events.at(-1)
     expect(last).toMatchObject({ type: 'response.failed', failure: { kind: 'protocol', code: 'responses-stream-truncated' } })
     expect(last?.type === 'response.failed' && !!last.outputEnded).toBe(false)
+    expect(events).toContainEqual(expect.objectContaining({ type: 'text.delta', text: '说明' }))
+    const work = await creationWorkspace((turn, req) => {
+      if (turn === 1) return { name: 'produce', input: { action: 'create', to: 'index.html' } }
+      if (turn === 2) return { events: events.map(event => ({ ...event, requestId: req.requestId })) }
+      return turn === 3 ? prefix.slice(-48) + suffix : '已交稿'
+    }, undefined, true)
+    Object.assign(work.provider, { retrySafety: 'pure-generation' })
+    const run = await work.send('生成网页 index.html')
+    const author = run.requests.filter(r => r.kind === 'file-author')
+    expect(author).toHaveLength(body ? 2 : 1)
+    expect(author[0].authorDraft).toBe(body ? prefix : undefined)
+    if (body) expect(await readFile(join(work.workspaceRoot, 'index.html'), 'utf8')).toBe(prefix + suffix)
+    else expect(await readdir(work.workspaceRoot)).toEqual([])
   })
 
   it.each([false, true])('preserves streamed refusal before output text in one message (length=%s)', async length => {

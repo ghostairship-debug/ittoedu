@@ -150,7 +150,9 @@ export type ModelEvent = { requestId: string; sequence: number } & (
       toolCalls: readonly { id: string; name: string; argumentsText: string }[];
       finishReason: string; finishDetails?: ModelFinishDetails; usage?: ModelUsage; nativeResponse: ModelJsonObject }
   /** The provider may have ended or refused the text before losing its final envelope. */
-  | { type: 'response.failed'; failure: ModelFailure; outputEnded?: true }
+  | { type: 'response.failed'; failure: ModelFailure; outputEnded?: true
+      /** Replaces streamed text when an item was identified as commentary late. An empty string means no body. */
+      interruptedText?: string }
 )
 /** Optional host accounting on the already constructed adapter JSON body. */
 export interface ModelPreparationOptions { measurePayload(body: unknown): number }
