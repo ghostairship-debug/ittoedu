@@ -2,8 +2,9 @@
 import { getEventListeners } from 'node:events'
 import { Worker } from 'node:worker_threads'
 import { afterEach, expect, it, vi } from 'vitest'
-import { inspectOfficeContentOffThread, inspectOfficeFieldsOffThread, projectEmbeddedOfficeOffThread,
+import { applyOfficeContentOffThread, inspectOfficeContentOffThread, inspectOfficeFieldsOffThread, projectEmbeddedOfficeOffThread,
   projectEmbeddedWorkbookOffThread } from '../../src/main/workbench/office/officeContentWorker'
+import { createPptx } from '../../src/main/workbench/office/pptxContent'
 import { embeddedWorkbookCell } from '../../src/shared/workbench/embeddedWorkbook'
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
@@ -12,6 +13,22 @@ function observeWorkers() {
   const post = vi.spyOn(Worker.prototype, 'postMessage')
   return () => post.mock.contexts.at(-1) as Worker
 }
+
+it('shares the inspected presentation worker across edits without retaining the edited document', async () => {
+  const original = await createPptx({ format: 'pptx', operation: 'create', slides: [{ title: '原题' }] })
+  const lastWorker = observeWorkers()
+  const title = async (bytes: Uint8Array) => {
+    const result = await inspectOfficeContentOffThread(bytes, 'pptx')
+    return result.format === 'pptx' && result.slides[0].shapes.find(shape => shape.name === 'title')?.text
+  }
+  expect(await title(original)).toBe('原题')
+  const worker = lastWorker()
+  const edited = await applyOfficeContentOffThread(original, { format: 'pptx', operation: 'edit',
+    edits: [{ type: 'text', slide: 0, shape: 'title', text: '讨论题' }] })
+  expect(lastWorker()).toBe(worker)
+  expect(await title(edited.bytes)).toBe('讨论题')
+  expect(await title(original)).toBe('原题')
+}, 20000)
 
 it('reuses a serial worker, isolates workbook revisions and retires after the last idle interval', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })

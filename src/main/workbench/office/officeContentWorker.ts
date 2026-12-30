@@ -107,8 +107,10 @@ function run<T>(request: OfficeContentWorkerRequest, signal?: AbortSignal): Prom
   // independent import, compiler and publication jobs on one-shot workers.
   const reuse = request.type === 'embeddedWorkbook' ? !request.request.selection
     : request.type === 'embeddedOffice' || request.type === 'inspectFields' || request.type === 'applyFields' || request.type === 'inspect'
-      // Sequential workbook edits share loaded modules. Each calculation still creates and disposes its own Univer instance.
-      || request.type === 'apply' && request.request.format === 'xlsx' && request.request.operation === 'edit'
+      // Sequential edits share modules with inspection. Each request opens its
+      // own original bytes, and workbook calculations own their Univer instance.
+      || request.type === 'apply' && request.request.operation === 'edit'
+        && (request.request.format === 'xlsx' || request.request.format === 'pptx')
   return new Promise((resolve, reject) => {
     const slot = acquire(reuse)
     const finish = (complete: () => void, keep = false) => {
