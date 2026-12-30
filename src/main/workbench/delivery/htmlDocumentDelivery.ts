@@ -6,6 +6,7 @@ import { portableHtmlWarnings, preparePortableHtml } from '../htmlImport/prepare
 import { captureHtmlClosure } from '../htmlImport/readHtmlClosure'
 import { readViteExportProject, usesViteTransforms } from '../htmlImport/viteExport'
 import { sourceResourceFiles } from '../documentSourceResources'
+import { htmlNavigationPaths } from '../selectedExport'
 
 /** Use the same current document and local dependency capture as manual
  * export. A grant to a single external file gives no access to neighbours.
@@ -57,5 +58,6 @@ export async function buildHtmlDocumentDelivery(host: DocumentHostService, snaps
     return true
   }
   const sourcePaths = base ? Array.from(files.keys(), name => path.resolve(base, name)) : []
-  return { bytes, warnings, offlineHtml, matchesSavedSources, sourcePaths }
+  const navigationPaths = binding.kind === 'file' ? htmlNavigationPaths(binding.path, captured.text, files) : []
+  return { bytes, warnings, offlineHtml, matchesSavedSources, sourcePaths, navigationPaths }
 }

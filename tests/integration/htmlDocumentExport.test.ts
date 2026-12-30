@@ -284,6 +284,24 @@ it('honors native cancel and prevents exporting over the source or embedded HTML
   expect(await fs.readFile(nested, 'utf8')).toBe('<p>原件</p>')
 })
 
+it('protects local navigation in srcdoc without blocking new files or unrelated replacements', async () => {
+  const source = path.join(root, 'page.html'), old = path.join(root, 'old.html')
+  const fresh = path.join(root, 'future.html')
+  await fs.writeFile(old, '<p>First edition</p>')
+  await fs.writeFile(destination, '<p>Replace me</p>')
+  await fs.writeFile(source, `<iframe srcdoc='<a href="old.html#first">Previous</a>'></iframe>
+    <a href="future.html">Next</a><a href="https://example.org/copy.html">Web</a>
+    <script>const example = '<a href="copy.html">Demo</a>'</script>`)
+  const input = request(await host.open(source))
+  dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: old })
+  await expect(exportHtmlDocument(parent, host, input)).rejects.toThrow('不能覆盖')
+  expect(await fs.readFile(old, 'utf8')).toContain('First edition')
+  dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: fresh })
+  expect(await exportHtmlDocument(parent, host, input)).toMatchObject({ path: fresh })
+  expect(await exportHtmlDocument(parent, host, input)).toMatchObject({ path: destination })
+  expect(await fs.readFile(destination, 'utf8')).toContain('Previous')
+})
+
 it.each(['units', 'lessons'])('protects a Vite child referenced through %s as well as the selected build', async folder => {
   const units = path.join(root, 'units')
   await fs.mkdir(units)

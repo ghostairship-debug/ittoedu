@@ -38,7 +38,8 @@ export interface DocumentDeliveryServiceOptions {
   /** null leaves a generated artifact in the receipt without claiming disk delivery. */
   resolveExportDestination(input: { runId: string; snapshot: DocumentSnapshot; requested?: string; format: ExportFormat; suggestedName: string }): Promise<string | null>
   buildHtml?(runId: string, snapshot: DocumentSnapshot, options?: { readerProfile?: 'safe' | 'enhanced'; signal?: AbortSignal }):
-    Promise<{ bytes: Uint8Array; warnings: readonly string[]; offlineHtml?: string; matchesSavedSources?: () => boolean; sourcePaths?: readonly string[] }>
+    Promise<{ bytes: Uint8Array; warnings: readonly string[]; offlineHtml?: string; matchesSavedSources?: () => boolean
+      sourcePaths?: readonly string[]; navigationPaths?: readonly string[] }>
   writer: {
     /** Must reject an existing destination and atomically publish complete bytes. */
     writeNew(filename: string, bytes: Uint8Array, signal?: AbortSignal, prepared?: (identity: string | null) => Promise<void>): Promise<{ fileVersion: string }>
@@ -202,7 +203,7 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
         throw new Error('未能取得已选的工程修订，未导出其他版本。')
       let bytes: Uint8Array, warnings: readonly string[]
       let matchesSavedSources: (() => boolean) | undefined, offlineHtml: string | undefined
-      let sourcePaths: readonly string[] | undefined
+      let sourcePaths: readonly string[] | undefined, navigationPaths: readonly string[] | undefined
       let reader: Awaited<ReturnType<typeof prepareGlxReader>> | undefined
       const archive = input.format === 'web-package'
       const readerProfile = input.options?.readerProfile
@@ -229,6 +230,7 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
         offlineHtml = built.offlineHtml
         matchesSavedSources = built.matchesSavedSources
         sourcePaths = built.sourcePaths
+        navigationPaths = built.navigationPaths
       }
       const current = await this.options.documents.read(input.documentId)
       if (current.epoch !== snapshot.epoch || documentDigest(current.binding) !== documentDigest(snapshot.binding))
@@ -259,8 +261,8 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
         await this.options.assertExportTarget?.(filename)
         const existing = await this.options.writer.inspect(filename)
         if (input.reuseDestination && !existing) throw new Error('原交付文件已不存在，未另建文件。')
-        // A previous export may now be a child of the document being exported.
-        if (sourcePaths?.length && await matchesHtmlSource(filename, sourcePaths, !!existing)) {
+        // A previous export may now be embedded or linked by the document.
+        if (sourcePaths && await matchesHtmlSource(filename, sourcePaths, !!existing, navigationPaths)) {
           destinationConflict = true
           throw new Error('离线网页不能覆盖原稿引用的文件，请另选文件名。')
         }

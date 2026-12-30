@@ -34,7 +34,9 @@ function deliveryHost(root: string, workspaceRoot: string) {
   return { host, gateway, fileAccess }
 }
 
-it.each(['versions', 'alias'])('keeps an earlier export used as an iframe through %s after reopening the source', async folder => {
+it.each([
+  ['versions', 'iframe'], ['alias', 'iframe'], ['versions', 'download'], ['alias', 'child link'],
+])('keeps an earlier export through %s as a %s after reopening the source', async (folder, usage) => {
   const root = await mkdtemp(path.join(tmpdir(), 'html-reused-export-'))
   const workspaceRoot = path.join(root, 'workspace')
   const versions = path.join(workspaceRoot, 'versions')
@@ -57,7 +59,15 @@ it.each(['versions', 'alias'])('keeps an earlier export used as an iframe throug
     await gateway.stop('first')
     await host.operate({ type: 'close', documentId: first.documentId })
 
-    await writeFile(entry, `<!doctype html><h1>Second edition</h1><iframe src="${folder}/show.html"></iframe>`)
+    let link = `<iframe src="${folder}/show.html"></iframe>`
+    if (usage === 'download') link = '<a href="versions/show.html" download>Download previous edition</a>'
+    if (usage === 'child link') {
+      await mkdir(path.join(workspaceRoot, 'pages'))
+      await writeFile(path.join(workspaceRoot, 'pages', 'menu.html'),
+        `<a href="sh%6fw.html?v=1#intro">Previous edition</a><base href="../${folder}/">`)
+      link = '<iframe src="pages/menu.html"></iframe>'
+    }
+    await writeFile(entry, '<!doctype html><h1>Second edition</h1>' + link)
     const current = await open('current')
     expect(current.documentId).not.toBe(first.documentId)
     expect(await publish('current', current.target)).toMatchObject({
@@ -68,10 +78,24 @@ it.each(['versions', 'alias'])('keeps an earlier export used as an iframe throug
     expect(child).not.toContain('Second edition')
     expect(await publish('current', current.target, 'new.html')).toMatchObject({ kind: 'read', data: { status: 'written' } })
     const copy = await readFile(path.join(workspaceRoot, 'new.html'), 'utf8')
-    expect(copy).toContain('First edition')
+    if (usage === 'iframe') expect(copy).toContain('First edition')
+    else {
+      expect(copy).not.toContain('First edition')
+      expect(copy).toMatch(/previous edition/i)
+    }
     expect(copy).toContain('Second edition')
+    if (usage === 'download') {
+      await gateway.stop('current')
+      await host.operate({ type: 'close', documentId: current.documentId })
+      // The same spelling under a remote base no longer points to our local export.
+      await writeFile(entry, '<h1>Third edition</h1><base href="https://example.org/"><a href="versions/show.html">Online</a>')
+      const removed = await open('removed')
+      expect(await publish('removed', removed.target)).toMatchObject({ kind: 'read', data: { status: 'written' } })
+      expect(await readFile(output, 'utf8')).toContain('Third edition')
+    }
   } finally {
     await gateway.stop('current')
+    if (usage === 'download') await gateway.stop('removed')
     await rm(root, { recursive: true, force: true, maxRetries: 5 })
   }
 }, 25_000)

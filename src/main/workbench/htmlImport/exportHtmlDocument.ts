@@ -6,10 +6,12 @@ import { writeHtmlFile } from '../../fileDialogs'
 import type { DocumentHostService } from '../DocumentHostService'
 import { captureViteExport, usesViteTransforms, type HtmlBuildControl } from './viteExport'
 import { portableHtmlWarnings, preparePortableHtml } from './preparePortableHtml'
+import { htmlNavigationPaths } from '../selectedExport'
 
 export async function exportHtmlDocument(window: BrowserWindow, documents: DocumentHostService,
   input: HtmlDocumentExportRequest, control?: HtmlBuildControl) {
   const sourcePaths: string[] = []
+  const navigationPaths: string[] = []
   const capture = async (build?: string, frozenEntry?: string) => {
     const page = await documents.captureHtmlExport(input, build, frozenEntry).catch(error => {
       throw new UserFacingError('未能读取网页当前稿', error instanceof Error ? error.message : '文档不可用。', '请确认网页及所需文件仍可用后重试。')
@@ -20,6 +22,7 @@ export async function exportHtmlDocument(window: BrowserWindow, documents: Docum
     if (entry) {
       sourcePaths.push(entry)
       for (const name of page.closure.siblingFiles.keys()) sourcePaths.push(path.resolve(path.dirname(entry), name))
+      navigationPaths.push(...htmlNavigationPaths(entry, page.text, page.closure.siblingFiles))
     }
     return page
   }
@@ -47,7 +50,7 @@ export async function exportHtmlDocument(window: BrowserWindow, documents: Docum
   const { filename, sourcePath, closure } = captured
   for (const { binding } of documents.registry.listIdentities()) if (binding.kind === 'file') sourcePaths.push(binding.path)
   const result = await writeHtmlFile(window, path.parse(filename).name + ' - 离线.html', {
-    bytes, sourcePaths, existingBuildRoot: build?.existingBuildRoot, signal: control?.signal,
+    bytes, sourcePaths, navigationPaths, existingBuildRoot: build?.existingBuildRoot, signal: control?.signal,
   }, sourcePath)
   if (!result) return null
   if (build) warnings.unshift(build.status)

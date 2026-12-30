@@ -413,7 +413,7 @@ function suggestedExportPath(suggestedName: string, extension: string, projectPa
 export async function writeHtmlFile(
   window: BrowserWindow,
   suggestedName: string,
-  html: string | { bytes: Uint8Array; sourcePaths: string[]; existingBuildRoot?: string; signal?: AbortSignal },
+  html: string | { bytes: Uint8Array; sourcePaths: string[]; navigationPaths?: string[]; existingBuildRoot?: string; signal?: AbortSignal },
   projectPath?: string,
 ): Promise<{ path: string } | null> {
   const offline = typeof html !== 'string'
@@ -438,7 +438,7 @@ export async function writeHtmlFile(
         && await fs.stat(target).then(() => true, error => { if (error.code !== 'ENOENT') throw error; return false }))
         throw new DesktopOperationError('HTML_EXPORT_SOURCE', '未能导出离线网页',
           '不能覆盖原构建目录中的文件。', '请另选文件名或保存到其他位置。')
-      if (await matchesHtmlSource(target, html.sourcePaths, selected !== undefined))
+      if (await matchesHtmlSource(target, html.sourcePaths, selected !== undefined, html.navigationPaths))
         throw new DesktopOperationError('HTML_EXPORT_SOURCE', '未能导出离线网页',
           '导出文件不能覆盖原网页、它引用的文件或正在编辑的文档。', '请选择其他文件名。')
     }

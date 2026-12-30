@@ -1,5 +1,8 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
+import { decodeHtmlSource } from '../../shared/html/sourceEncoding'
 import { documentFileStamp } from './documentJournal'
 import { publishNewFile } from './publishNewFile'
 
@@ -8,8 +11,51 @@ export function canonicalExportPath(value: string): string {
   return process.platform === 'win32' ? resolved.toLocaleLowerCase('en-US') : resolved
 }
 
+/** Navigation (including download links) stays in the page. It is not a request
+ * to load or embed the linked files, but they must survive a re-export. */
+export function htmlNavigationPaths(entry: string, html: string, files: ReadonlyMap<string, Uint8Array>) {
+  const paths = new Set<string>()
+  const root = pathToFileURL(entry)
+  function resolve(reference: string, base: URL) {
+    // Root-relative links in a local site use the entry directory.
+    return base.protocol === 'file:' && /^\/(?!\/)/.test(reference)
+      ? new URL('.' + reference, root) : new URL(reference, base)
+  }
+  function collect(source: string, page: URL) {
+    if (!/\b(?:href|srcdoc)\s*=/i.test(source)) return
+    const { tokens } = scanHtmlSource(source)
+    let base = page
+    for (const tag of tokens) {
+      if (tag.name !== 'base') continue
+      const href = tag.attributes?.find(attr => attr.name === 'href')
+      if (!href) continue
+      try { base = resolve(href.decodedValue?.trim() ?? '', page) } catch { /* use the document URL */ }
+      break
+    }
+    for (const tag of tokens) {
+      if (tag.name === 'iframe') {
+        const child = tag.attributes?.find(attr => attr.name === 'srcdoc')?.decodedValue
+        if (child) collect(child, base)
+      }
+      if (tag.name !== 'a' && tag.name !== 'area') continue
+      const href = tag.attributes?.find(attr => attr.name === 'href' || attr.name === 'xlink:href')?.decodedValue?.trim()
+      if (!href) continue
+      try {
+        const url = resolve(href, base)
+        if (url.protocol === 'file:' && !url.host) paths.add(fileURLToPath(url))
+      } catch { /* Keep invalid links as authored. */ }
+    }
+  }
+  collect(html, root)
+  for (const [name, bytes] of files) if (/\.html?$/i.test(name))
+    collect(decodeHtmlSource(bytes).text, pathToFileURL(path.resolve(path.dirname(entry), name)))
+  return [...paths]
+}
+
 /** Both exporters resolve the destination directory before checking the captured source paths. */
-export async function matchesHtmlSource(target: string, sources: readonly string[], replacing: boolean) {
+export async function matchesHtmlSource(target: string, sources: readonly string[], replacing: boolean, navigation?: readonly string[]) {
+  // A link may legitimately point to the new file being created.
+  if (replacing && navigation?.length) sources = [...sources, ...navigation]
   const key = canonicalExportPath(target)
   if (sources.some(source => canonicalExportPath(source) === key)) return true
   // References retain their URL spelling, including directory junctions.
