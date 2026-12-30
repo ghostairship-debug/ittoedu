@@ -48,7 +48,7 @@ function sample(source: string, list: ArrayExpression) {
 
 /** Project selected source into the prompt only. A parse failure never hides the original. */
 export function sourceExcerpt(file: string, source: string) {
-  if (!/\.[cm]?[jt]s$/i.test(file) || source.length < 1600) return source
+  if (!/\.[cm]?[jt]s$/i.test(file) || source.length < 1600 || !/\bexport\b/.test(source)) return source
   let program
   try {
     program = parse(source, { sourceType: 'module', attachComment: false, plugins: ['typescript'] }).program
