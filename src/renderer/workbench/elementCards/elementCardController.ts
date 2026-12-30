@@ -482,17 +482,24 @@ export class ElementCardController {
     // save knows which card should display that error.
     void this.preserveDrafts([card]).catch(() => undefined)
   }
-  /** Window exit preserves unsent input in the existing conversation store, without sending or clearing it. */
-  flushDrafts(): Promise<void> {
-    return this.preserveDrafts(this.cards.values())
+  /** Preserve only the closing tab's cards, or all cards on window exit. */
+  flushDrafts(ids?: readonly string[]): Promise<void> {
+    if (!ids) return this.preserveDrafts(this.cards.values())
+    const cards = [...this.cards.values()].filter(card => ids.includes(card.documentId))
+    return cards.length ? this.preserveDrafts(cards) : Promise.resolve()
   }
   private preserveDrafts(cards: Iterable<CardRecord>): Promise<void> {
     for (const card of cards) this.pendingPreservation.add(card)
     if (this.preserving) return this.preserving
+    const settled = new Map<CardRecord, Pick<CardRecord, 'draft' | 'attachments' | 'references'>>()
+    const remember = (card: CardRecord) => {
+      settled.set(card, { draft: card.draft, attachments: card.attachments, references: card.references })
+    }
     const preserve = async (card: CardRecord) => {
+      settled.delete(card)
       await card.sending
-      if (this.cards.get(card.key) !== card || card.closing ||
-        !card.draft && !card.attachments.length && !card.references?.length && !card.conversation?.inputDraft && !card.conversation?.inputAttachments.length) return
+      if (this.cards.get(card.key) !== card || card.closing) return
+      if (!card.draft && !card.attachments.length && !card.references?.length && !card.conversation?.inputDraft && !card.conversation?.inputAttachments.length) return remember(card)
       const api = this.ports.execution(), workspaceId = card.workspaceId ?? this.workspace?.workspaceId
       if (!api || !workspaceId) throw new Error('AI 卡草稿尚未保存：执行服务或工作空间尚未就绪。')
       if (!card.conversation) {
@@ -524,20 +531,20 @@ export class ElementCardController {
             && JSON.stringify(ref.selection) === JSON.stringify(document.selection) && JSON.stringify(ref.writeScope) === JSON.stringify(document.writable)
         })
         if (current.inputDraft === card.draft && references === card.references && sameContext && sameAttachments(current.inputAttachments, card.attachments)) {
-          card.conversation = current; return
+          card.conversation = current; return remember(card)
         }
         try {
           const { draft, attachments } = card
           card.conversation = await api.draft({ workspaceId, conversationId: current.conversationId,
             expectedRevision: current.revision, text: draft, documents, attachments })
-          if (draft === card.draft && attachments === card.attachments && references === card.references) return
+          if (draft === card.draft && attachments === card.attachments && references === card.references) return remember(card)
         } catch (error) {
           if (!isExecutionInputError(error, 'conversation-draft-changed') || attempt >= 3) throw error
         }
       }
     }
-    // A late screenshot can arrive after its own card has already settled while
-    // another card is still saving. Drain those changes before releasing the caller.
+    // A visible card can still receive text or a screenshot after its own save
+    // while another card is pending. Only revisit cards whose inputs changed.
     this.preserving = (async () => {
       let failure: PromiseRejectedResult | undefined
       try {
@@ -555,6 +562,10 @@ export class ElementCardController {
             return saved
           }))
           failure ??= results.find(result => result.status === 'rejected')
+          for (const [card, saved] of settled) {
+            if (card.draft !== saved.draft || card.attachments !== saved.attachments || card.references !== saved.references)
+              this.pendingPreservation.add(card)
+          }
         } while (this.pendingPreservation.size)
         if (failure) throw failure.reason
       } finally { this.preserving = undefined }

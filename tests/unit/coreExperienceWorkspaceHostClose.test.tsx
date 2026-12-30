@@ -1,6 +1,10 @@
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import App from '../../src/renderer/App'
+import { closeDocumentFlow } from '../../src/main/workbench/documentCloseFlow'
+import { elementCards } from '../../src/renderer/workbench/elementCards/elementCardController'
+import { ElementAiCard } from '../../src/renderer/workbench/elementCards/ElementAiCard'
+import { executionFixture } from '../helpers/elementCardFixture'
 import type { LessonWorkspaceShellHandle, LessonWorkspaceShellProps } from '../../src/renderer/lessonWorkspace/LessonWorkspaceShell'
 
 const inputOwners = vi.hoisted(() => ({
@@ -62,4 +66,85 @@ it('returns a close preparation result through the actual outer Handle and forwa
   expect(inputOwners.preserveDraft).toHaveBeenCalledOnce()
   expect(inputOwners.preserveDraft.mock.invocationCallOrder[0]).toBeLessThan(inputOwners.preserveAll.mock.invocationCallOrder[1])
   expect(document.querySelector('.workspace-host-error')).toBeNull()
+})
+
+function cardCloseFixture() {
+  const f = executionFixture()
+  type Prepare = (ids: string[], finalize?: boolean) => Promise<{ ready: boolean }>
+  let preserve!: Prepare, save!: Prepare
+  Object.defineProperty(window, 'desktopAPI', { configurable: true, value: {
+    lesson: {}, workspaceFiles: {}, lessonFiles: {}, documents: { subscribe: () => () => {} }, execution: f.execution,
+    setDirtyState: async () => {},
+    onRequestPreserveAndClose(handler: Prepare) { preserve = handler; return () => {} },
+    onRequestSaveAndClose(handler: Prepare) { save = handler; return () => {} },
+  } })
+  render(<App />)
+  elementCards.setWorkspace('workspace')
+  const open = (documentId: string, index = 0) => elementCards.openHtmlLocation('标题', { documentId, epoch: 'epoch', revision: 1,
+    htmlFocus: { page: { index, count: 2, title: '练习' } } }, { left: 40, top: 80 })
+  const close = (documentId: string) => closeDocumentFlow({
+    read: async () => ({ documentId, epoch: 'epoch', revision: 1, dirty: false,
+      binding: { kind: 'file', path: '/' + documentId + '.html', version: 'v1', bindingVersion: 1 } }),
+    hasTaskReferences: () => false, chooseDirty: async () => 'cancel', save: async () => null,
+    prepareRenderer: async (mode, finalize) => (await (mode === 'preserve' ? preserve : save)([documentId], finalize)).ready,
+    closeIfIdle: async () => { elementCards.forgetDocument(documentId); return true },
+  })
+  return { f, open, close, save }
+}
+
+it('keeps an unfolded HTML card draft when closing its tab, without saving other tabs or sending', async () => {
+  const { f, open, close } = cardCloseFixture()
+  try {
+    const first = open('first'), second = open('second')
+    elementCards.setDraft(first, '把标题加粗')
+    elementCards.setDraft(second, '保留第二页的说明')
+    await act(async () => { expect(await close('first')).toBe(true) })
+    expect(f.api.draft).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      text: '把标题加粗', documents: [expect.objectContaining({ documentId: 'first', revision: 1 })],
+    }))
+    expect(elementCards.view(second)?.draft).toBe('保留第二页的说明')
+    f.api.draft.mockRejectedValueOnce(new Error('草稿写入失败'))
+    await act(async () => { expect(await close('second')).toBe(false) })
+    expect(elementCards.view(second)?.draft).toBe('保留第二页的说明')
+    expect(f.api.send).not.toHaveBeenCalled()
+  } finally {
+    elementCards.forgetDocument('first')
+    elementCards.forgetDocument('second')
+    elementCards.setWorkspace(null)
+  }
+})
+
+it.each(['editor', 'other card'])('keeps typing in a visible HTML card while the %s finishes closing', async waiting => {
+  const { f, open, save } = cardCloseFixture()
+  const id = 'late-input'
+  const other = waiting === 'other card' ? open(id) : undefined
+  const key = open(id, 1)
+  if (other) {
+    await elementCards.flushDrafts()
+    elementCards.setDraft(other, '保留另一张卡')
+  }
+  elementCards.setDraft(key, '早先输入')
+  const view = render(<ElementAiCard cardKey={key} onClose={() => {}} />)
+  let release!: () => void
+  const paused = new Promise<void>(resolve => { release = resolve })
+  const write = f.api.draft.getMockImplementation()!
+  if (waiting === 'editor') inputOwners.preserveAll.mockImplementationOnce(async () => { await paused; return true })
+  else f.api.draft.mockImplementationOnce(async input => { await paused; return write(input) })
+  try {
+    let pending!: ReturnType<typeof save>
+    await act(async () => { pending = save([id], true) })
+    if (other) expect((await f.api.conversation('workspace', 'c2'))?.inputDraft).toBe('早先输入')
+    const input = view.getByLabelText('AI 修改要求')
+    expect(input).toBeEnabled()
+    fireEvent.change(input, { target: { value: '关闭时刚输入' } })
+    expect(elementCards.view(key)?.draft).toBe('关闭时刚输入')
+    await act(async () => { release(); expect(await pending).toMatchObject({ ready: true }) })
+    expect(f.api.draft.mock.calls.at(-1)?.[0].text).toBe('关闭时刚输入')
+    expect(f.api.send).not.toHaveBeenCalled()
+  } finally {
+    release()
+    view.unmount()
+    elementCards.forgetDocument(id)
+    elementCards.setWorkspace(null)
+  }
 })

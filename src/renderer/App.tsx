@@ -63,8 +63,12 @@ export default function App() {
       const current = () => preparing.current.get(key) === attempt && lessonShell.current === shell
       if (!ids) shell.suspendForClose(undefined, 'office')
       try {
-        if (!ids) await elementCards.flushDrafts()
-        const ready = current() && await shell.preserveAll(mode, ids, finalize ? current : undefined) && current()
+        if (!ids && !finalize) await elementCards.flushDrafts()
+        // Cards remain editable while the document inputs settle. Main recovers
+        // their unsent drafts from the conversations once the document closes.
+        const prepared = current() && await shell.preserveAll(mode, ids, finalize ? current : undefined)
+        if (prepared && finalize && current()) await elementCards.flushDrafts(ids)
+        const ready = prepared && current()
         return { ready, dirty: shell.hasDirtyInputs(ids),
           ...(ready && saveDirectory.current ? { suggestedDirectory: saveDirectory.current } : {}) }
       } catch (error) {
