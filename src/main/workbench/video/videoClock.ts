@@ -1,6 +1,18 @@
+// Autoplay of a detached new Audio(url) bypasses both the document's event
+// listeners and the play() method. The recorder installs one observer per mode.
+export function observeNewAudio(watch: (element: HTMLAudioElement) => void) {
+  window.Audio = new Proxy(window.Audio, {
+    construct(target, args, type) {
+      const element = Reflect.construct(target, args, type)
+      watch(element)
+      return element
+    }
+  })
+}
+
 // This function runs in the page's main world before the first author script.
 // Keep it self-contained. Only the isolated, frame-by-frame exporter installs it.
-function installVideoClock() {
+function installVideoClock(observeAudio: typeof observeNewAudio) {
   const key = Symbol.for('guoling.export.clock')
   if (Reflect.get(window, key)) return
   const realFrame = window.requestAnimationFrame.bind(window)
@@ -102,7 +114,7 @@ function installVideoClock() {
   const paused = Object.getOwnPropertyDescriptor(proto, 'paused')!
   const ended = Object.getOwnPropertyDescriptor(proto, 'ended')!
   const media = new Map<HTMLMediaElement, {
-    playing: boolean, position: number, at: number, ended: boolean, autoplay: boolean
+    playing: boolean, position: number, at: number, ended: boolean, autoplay: boolean, finishing?: boolean
   }>()
   // Changing src or explicitly reloading ends the old clip, even for a
   // detached Audio. A queued native 'emptied' event can arrive after play()
@@ -111,7 +123,7 @@ function installVideoClock() {
     const state = media.get(element)
     if (!state) return
     const wasPlaying = state.playing
-    state.playing = state.ended = state.autoplay = false
+    state.playing = state.ended = state.autoplay = state.finishing = false
     state.position = 0
     if (wasPlaying) notify(element)
   }
@@ -150,6 +162,10 @@ function installVideoClock() {
       playing: state.playing, position: state.position, rate: element.playbackRate
     })
   }
+  function notifyPlaying(element: HTMLMediaElement) {
+    element.dispatchEvent(new Event('play'))
+    element.dispatchEvent(new Event('playing'))
+  }
   proto.play = async function () {
     const state = track(this)
     nativePause.call(this)
@@ -160,8 +176,7 @@ function installVideoClock() {
     state.ended = false
     if (this.readyState === 0 && this.preload === 'none') this.preload = 'auto'
     notify(this)
-    this.dispatchEvent(new Event('play'))
-    this.dispatchEvent(new Event('playing'))
+    if (!state.finishing) notifyPlaying(this)
   }
   proto.pause = function () {
     const state = track(this)
@@ -197,12 +212,22 @@ function installVideoClock() {
       notify(this)
     } }
   })
-  document.addEventListener('play', event => {
+  function nativePlay(event: Event) {
     const element = event.target
     if (!event.isTrusted || !(element instanceof HTMLMediaElement)) return
+    event.stopImmediatePropagation()
     nativePause.call(element)
     if (!track(element).autoplay) void element.play()
-  }, true)
+  }
+  document.addEventListener('play', nativePlay, true)
+  observeAudio(element => {
+    element.addEventListener('play', nativePlay, true)
+    // The native decoder is stopped above. Only the clock's playback
+    // transitions belong to the author's timeline.
+    for (const name of ['playing', 'pause']) element.addEventListener(name, event => {
+      if (event.isTrusted && tracked(element)) event.stopImmediatePropagation()
+    }, true)
+  })
 
   function waitFor(video: HTMLVideoElement, event: string) {
     return new Promise<void>(resolve => {
@@ -239,12 +264,16 @@ function installVideoClock() {
     state.playing = false
     state.ended = true
     notify(element)
-    // A listener can seek, replay or replace the clip. Don't send the old
-    // clip's remaining events to the new playback.
+    // Seeking or replaying in onpause doesn't cancel the pending ended.
+    // Replacing or reloading the source, however, cancels the old events.
+    state.finishing = true
     for (const event of ['timeupdate', 'pause', 'ended']) {
-      if (!track(element).ended) break
+      if (!track(element).finishing) return
       element.dispatchEvent(new Event(event))
     }
+    if (!track(element).finishing) return
+    state.finishing = false
+    if (state.playing) notifyPlaying(element)
   }
   async function sampleMedia() {
     document.querySelectorAll<HTMLMediaElement>('video[autoplay],audio[autoplay]').forEach(element => {
@@ -358,7 +387,7 @@ function installVideoClock() {
 }
 
 export function videoClockSource(): string {
-  return `((__name) => (${installVideoClock.toString()})())(fn => fn)`
+  return `((__name) => (${installVideoClock})(${observeNewAudio}))(fn => fn)`
 }
 
 export function videoClockFrame(seconds: number, startSeconds?: number): string {

@@ -3,6 +3,7 @@ import type { WebFrameMain } from 'electron'
 import type { VideoAudio } from '../../../shared/html/videoAudio'
 import { connectVideoAudio } from '../../../shared/html/videoAudioRuntime'
 import { captureContexts } from './audioContextCapture'
+import { observeNewAudio } from './videoClock'
 
 const sampleRate = 48_000
 const exporter = "window[Symbol.for('guoling.export.audio')]"
@@ -19,7 +20,7 @@ type AudioPlan = { audio: boolean; warnings: string[] }
 // Installed before the authored scripts, only in the isolated export window.
 // All times are relative to this frame until the recording's origin is known.
 function installAudio(capture: typeof captureContexts, duration: number, sampleRate: number,
-  connect: typeof connectVideoAudio) {
+  connect: typeof connectVideoAudio, observeAudio: typeof observeNewAudio) {
   const globals = window as unknown as Record<symbol, unknown>
   const clock = globals[Symbol.for('guoling.export.clock')] as { time: number; offset: number } | undefined
   const now = () => clock ? clock.time : performance.now() / 1000
@@ -195,15 +196,7 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
     document.addEventListener('playing', e => {
       if (e.target instanceof HTMLMediaElement) watch(e.target)
     }, true)
-    // A detached new Audio(url) can start via autoplay alone. Its events
-    // never reach the document and the browser doesn't call our play hook.
-    window.Audio = new Proxy(window.Audio, {
-      construct(target, args, type) {
-        const element = Reflect.construct(target, args, type)
-        watch(element)
-        return element
-      }
-    })
+    observeAudio(watch)
     const play = HTMLMediaElement.prototype.play
     HTMLMediaElement.prototype.play = function() {
       watch(this)
@@ -278,7 +271,7 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
 }
 
 export function videoAudioSource(duration: number) {
-  return `((__name) => (${installAudio})(${captureContexts}, ${duration}, ${sampleRate}, ${connectVideoAudio}))(fn => fn)`
+  return `((__name) => (${installAudio})(${captureContexts}, ${duration}, ${sampleRate}, ${connectVideoAudio}, ${observeNewAudio}))(fn => fn)`
 }
 
 /** Interleaved stereo f32le for FFmpeg. Only the export's own frames contribute. */

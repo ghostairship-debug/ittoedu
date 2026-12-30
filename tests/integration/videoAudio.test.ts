@@ -72,6 +72,70 @@ it.each([false, true])('replays a clip that ended between frames before the next
   level(1.05, .25)
 }, 15_000)
 
+it('retains a pending ended after a pause handler rewinds or replays, but not after a source change', async () => {
+  const browser = await launchTestChromium({ args: ['--mute-audio'] })
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage()
+  await page.evaluate(videoClockSource())
+  await page.evaluate(async ({ intro, replacement }) => {
+    await Promise.all(['rewind', 'replay', 'replace'].map(async action => {
+      const voice = new Audio(intro)
+      const output = document.body.appendChild(document.createElement('output'))
+      output.id = action
+      await new Promise<void>(resolve => voice.onloadedmetadata = () => resolve())
+      voice.onplaying = () => { output.textContent += 'playing ' }
+      voice.onpause = () => {
+        output.textContent += 'pause '
+        if (action === 'rewind') voice.currentTime = 0
+        else {
+          if (action === 'replace') voice.src = replacement
+          void voice.play()
+        }
+      }
+      voice.onended = () => { output.textContent += 'ended ' }
+      await voice.play()
+    }))
+  }, { intro: wav(8192, 8192, .12), replacement: wav() })
+  await page.evaluate(videoClockFrame(.16, 0))
+  expect(await page.locator('#rewind').textContent()).toBe('playing pause ended ')
+  expect(await page.locator('#replay').textContent()).toBe('playing pause ended playing ')
+  expect(await page.locator('#replace').textContent()).toBe('playing pause playing ')
+}, 15_000)
+
+it('records detached autoplay once on the stepped clock and respects explicit pause', async () => {
+  const browser = await launchTestChromium({ args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio'] })
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage()
+  await page.addInitScript({ content: videoClockSource() + ';' + videoAudioSource(.6) })
+  await page.goto('data:text/html,<body>')
+  await page.evaluate(async src => {
+    const silent = new Audio(src)
+    const stopped = new Audio(src)
+    stopped.autoplay = true
+    stopped.pause()
+    const voice = new Audio(src)
+    const started = new Promise<void>(resolve => {
+      voice.onplaying = () => {
+        document.body.textContent += 'playing '
+        resolve()
+      }
+    })
+    voice.onpause = () => { document.body.textContent += 'pause ' }
+    voice.autoplay = true
+    await started
+    setTimeout(() => {
+      voice.pause()
+      if (!silent.paused || !stopped.paused) document.body.textContent += 'unexpected '
+    }, 360)
+  }, wav(8192, 8192))
+  for (let i = 0; i < 15; i++) await page.evaluate(videoClockFrame(i / 25))
+  expect(await page.locator('body').textContent()).toBe('playing pause ')
+  const level = await render([page], .6)
+  level(.1, .25)
+  level(.35, .25)
+  level(.4, 0)
+}, 15_000)
+
 it('finishes a late child cue before a parent timer can pause it within the same video frame', async () => {
   const browser = await launchTestChromium({ args: ['--mute-audio'] })
   onTestFinished(() => browser.close())
