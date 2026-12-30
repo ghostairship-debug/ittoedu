@@ -5,15 +5,17 @@ import sharp from 'sharp'
 import { expect, it } from 'vitest'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
 
-it('inserts a newly selected photo into the live lesson without changing its older namesake', async () => {
+it.each([false, true])('inserts a new photo without changing its older namesake (project %s)', async project => {
   const before = '<p>待补图</p>'
   const original = '<!doctype html><meta charset=utf-8><h1>实验</h1><img src="assets/器材.png">' + before
   const current = original.replace('实验', '三班手改')
   const f = await creationWorkspace((turn, request) => {
-    if (turn === 1) return { name: 'produce', input: { action: 'edit', lesson: true, to: 'index.html' } }
+    if (turn === 1) return { name: 'produce', input: { action: 'edit', lesson: true, to: 'index.html',
+      ...(project && { project, offline: 'show.html' }) } }
     if (turn === 2) {
       const supplied = JSON.stringify(request.messages).match(/cw-result:[a-zA-Z0-9%_.-]+/)?.[0] ?? 'assets/器材.png'
-      return JSON.stringify([{ old: before, text: '<img alt="新器材" src="' + supplied + '">' }])
+      return (project ? '<<<patch index.html>>>\n' : '')
+        + JSON.stringify([{ old: before, text: '<img alt="新器材" src="' + supplied + '">' }])
     }
     return '已补图。'
   }, undefined, true, undefined, true)
@@ -37,4 +39,9 @@ it('inserts a newly selected photo into the live lesson without changing its old
   expect(html).toContain('<img src="assets/器材.png">')
   expect(html).toContain('src="data:image/png;base64,' + bytes.toString('base64') + '"')
   expect(html).not.toContain('cw-result:')
+  if (project) {
+    const offline = await readFile(join(f.workspaceRoot, 'show.html'), 'utf8')
+    expect(offline).toContain(bytes.toString('base64'))
+    expect(offline).toContain((await readFile(join(folder, '器材.png'))).toString('base64'))
+  }
 })

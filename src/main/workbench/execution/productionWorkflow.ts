@@ -135,7 +135,7 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
     selectedSourceMessage(run, files, editing ? sources.filter(file =>
       path.relative(path.resolve(root, file), target)) : sources, versions),
     job.project && reader?.directory(),
-    (!editing || !job.project) && /\.html?$/i.test(job.to) ? attachedPageImages(input, materials, pageResources) : [],
+    /\.html?$/i.test(job.to) ? attachedPageImages(input, materials, pageResources) : [],
   ])
   const project = job.project && projectAuthorGuide(editing, job.to, job.offline)
   if (long && current && reader && original) {
@@ -192,8 +192,8 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
     })
     if (images.length) parts.push({ type: 'text', text: directHtmlFileGuide(editing
       ? images.map(({ name, htmlSource }) => ({ name, path: htmlSource })) : images)
-      + (job.project ? '\n相对入口引用上述图片路径，软件会把引用的原图随入口存为普通文件，无需另交图片。'
-        : '\n要用原图时直接把上述地址写在 HTML 图片位置，软件会内嵌到单页。') })
+      + (job.project && !editing ? '\n相对入口引用上述图片路径，软件会把引用的原图随入口存为普通文件，无需另交图片。'
+        : '\n要用原图时把上述地址写在 HTML 图片位置，软件会内嵌到该页。') })
     messages.push({ role: 'user', content: parts })
   }
   const brief = editing ? messages.splice(1, 1)[0] : undefined

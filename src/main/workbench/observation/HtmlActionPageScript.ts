@@ -756,16 +756,29 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
   if (textByOwner.has(document.body)) candidates.push(document.body)
   candidates.sort((a, b) => Number(isControl(b)) - Number(isControl(a)))
   const observationIssues: PreviewObservationIssue[] = []
-  const controls = new Map<Element, { label: string; role: string; x: number; y: number }>()
+  const controls = new Map<Element, { label: string; role: string; x: number; y: number; hit?: Element | null }>()
   const visibleModals: Element[] = []
   const scrollTargets: NonNullable<HtmlPageState['scrollTargets']> = []
-  function suggestScroll(element: Element) {
-    if (input.type !== 'observe' || !input.scrollTargets || scrollTargets.length >= 12
+  function suggestScroll(element: Element, pinned = false) {
+    if (input.type !== 'observe' || !input.scrollTargets || (!pinned && scrollTargets.length >= 12)
       || !isControl(element) || !reachable(element)) return
     const label = explicitName(element) || referencedName(element)
     const within = groupName(element)
-    if (label && label.length <= 300 && (!within || within.length <= 300))
-      scrollTargets.push({ label, role: controlRole(element) || element.localName, ...(within && { within }) })
+    if (!label || label.length > 300 || within && within.length > 300) return
+    const target = { label, role: controlRole(element) || element.localName, ...(within && { within }) }
+    if (pinned) scrollTargets.unshift(target)
+    else scrollTargets.push(target)
+    if (scrollTargets.length > 12) scrollTargets.pop()
+    return true
+  }
+  function pinnedOver(hit: Element, element: Element, rect: NonNullable<ReturnType<typeof observationRect>>) {
+    for (let node: Element | null = hit; node && !within(element, node); node = layoutParent(node)) {
+      const position = getComputedStyle(node).position
+      if (position !== 'sticky' && position !== 'fixed') continue
+      const box = node.getBoundingClientRect()
+      if (box.left <= rect.left && box.right >= rect.right && box.top <= rect.top && box.bottom >= rect.bottom) return true
+    }
+    return false
   }
   let matchedElements = 0
   for (const element of candidates) {
@@ -798,14 +811,20 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
       observationIssues.push({ kind: 'clipped-text', target: (label || text).slice(0, 120) })
     const width = rect.right - rect.left, height = rect.bottom - rect.top
     const interactive = interactiveControl(element, role)
-    if (interactive && !label) suggestScroll(element)
     if (interactive && box.width > 0 && box.height > 0) {
-      controls.set(element, { label: label.slice(0, 120) || tag, role: role || tag, x: rect.left + width / 2, y: rect.top + height / 2 })
       const visibleFraction = width * height / (box.width * box.height)
+      const scrollable = visibleFraction < 1 && scrollableClip(element, box, rect)
+      const x = rect.left + width / 2, y = rect.top + height / 2
+      const hit = input.scrollTargets && scrollable && typeof document.elementFromPoint === 'function' ? hitAt(x, y) : undefined
+      controls.set(element, { label: label.slice(0, 120) || tag, role: role || tag, x, y, hit })
       // The control can still be visible after its whole caption is clipped.
       // Identify that geometry by tag without reading hidden text.
       if (observationIssues.length < 8 && visibleFraction < 0.8) observationIssues.push({ kind: 'clipped-control', target: label.slice(0, 120) || tag,
-        visibleFraction: Math.round(100 * visibleFraction) / 100, ...(scrollableClip(element, box, rect) && { scrollable: true }) })
+        visibleFraction: Math.round(100 * visibleFraction) / 100, ...(scrollable && { scrollable: true }) })
+      // The visible slice is entirely under a pinned bar and the centre
+      // actually hit it. Resolve by name after scrolling, before any input.
+      if (hit && !hitBelongsTo(hit, element) && pinnedOver(hit, element, rect) && suggestScroll(element, true)) continue
+      if (!label) suggestScroll(element)
     }
     matchedElements += 1
     const within = interactive ? groupName(element) : undefined
@@ -822,9 +841,9 @@ export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (an
   // another part of a control is clickable. Never actuate it to check.
   // A list of clipped captions must not hide a real hit on a different control.
   const hitIssues: PreviewObservationIssue[] = []
-  for (const [element, { label, role, x, y }] of controls) {
+  for (const [element, { label, role, x, y, hit: sampled }] of controls) {
     if (hitIssues.length >= 8 || !document.elementFromPoint) break
-    const hit = hitAt(x, y)
+    const hit = sampled === undefined ? hitAt(x, y) : sampled
     if (!hit || hitBelongsTo(hit, element)) continue
     let other: Element | null = hit
     while (other && !controls.has(other)) other = parentOf(other)
