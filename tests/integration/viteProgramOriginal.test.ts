@@ -57,6 +57,50 @@ it('follows Vite entry modules, transitive imports and CSS beyond conventional r
   expect((await capture()).version).not.toBe(first.version)
 })
 
+it('captures Vite module URL assets and worker dependencies from the selected revision', async () => {
+  const files = new Map(Object.entries({
+    'site/index.html': '<script type="module" src="/app/main.ts"></script>',
+    'site/package.json': '{"scripts":{"build":"vite build"}}',
+    'site/app/main.ts': `const logo = new URL("../art/blue%20logo.svg#icon", import.meta.url)
+      new Worker(new URL("./draw.ts", import.meta.url), { type: "module" })
+      new SharedWorker(new URL("./shared.ts", import.meta.url), { type: "module" })
+      const download = new URL("./download.ts", import.meta.url)
+      function preview(Worker) { return new Worker(new URL("./example.ts", import.meta.url)) }
+      function local(URL) { return new URL("../art/other.svg", import.meta.url) }`,
+    'site/app/draw.ts': 'import "./palette"',
+    'site/app/palette.ts': 'import { Color } from "three"; export const color = new Color("blue")',
+    'site/app/shared.ts': 'import "@kit/messaging/client"',
+    'site/app/download.ts': 'import "download-only"',
+    'site/app/example.ts': 'import "example-only"',
+    'site/src/unused.ts': 'new Worker(new URL("./old.ts", import.meta.url))',
+    'site/src/old.ts': 'import "unused-only"',
+    'site/art/blue logo.svg': '<svg/>',
+  }))
+  const paths = [...files.keys(), 'site/art/other.svg', 'site/app/unused.ts']
+  const capture = () => readVersionProgramFiles({ paths, read: async name => Buffer.from(files.get(name)!) }, 'site/index.html')
+  const first = await capture()
+  expect(first.paths).toEqual([...files.keys()].slice(1).sort())
+  expect(first.imports?.sort()).toEqual(['@kit/messaging', 'three'])
+  files.set('site/art/blue logo.svg', '<svg><circle/></svg>')
+  expect((await capture()).version).not.toBe(first.version)
+})
+
+it('retains responsive and inline image dependencies without taking ordinary hyperlinks', async () => {
+  const files = new Map(Object.entries({
+    'site/index.html': `<script type="module">export {}</script>
+      <picture><source srcset="./art/mobile.webp 1x, ./art/large.webp 2x"><img srcset="/art/default.png 1x"></picture>
+      <div style="background:url('./art/tile.png')"></div>
+      <style>body { background-image: image-set("./art/wide.webp" 2x) }</style>
+      <svg><image href="./art/flag.svg#icon"/></svg><a href="./art/notes.html">Notes</a>`,
+    'site/package.json': '{"scripts":{"build":"vite build"}}',
+    'site/art/mobile.webp': 'mobile', 'site/art/large.webp': 'large', 'site/art/default.png': 'default',
+    'site/art/tile.png': 'tile', 'site/art/wide.webp': 'wide', 'site/art/flag.svg': '<svg/>',
+  }))
+  const paths = [...files.keys(), 'site/art/notes.html']
+  const result = await readVersionProgramFiles({ paths, read: async name => Buffer.from(files.get(name)!) }, 'site/index.html')
+  expect(result.paths).toEqual([...files.keys()].slice(1).sort())
+})
+
 it('collects real Vite glob imports and configured author files in the selected revision only', async () => {
   const files = new Map(Object.entries({
     'site/index.html': '<script type="module" src="/app/main.ts"></script>',
@@ -230,6 +274,10 @@ it('offers one offline locked build for an imported missing package and keeps th
     }
     files['src/main.ts'] = 'import type { Button } from "@kit/ui"'
     await unchanged() // The unused panel is still captured but is not part of this build.
+    files['src/main.ts'] = 'new Worker(new URL("./draw.ts", import.meta.url), { type: "module" })'
+    files['src/draw.ts'] = 'import "./panel"'
+    await expect(run(1)).rejects.toThrow('已取消构建')
+    expect(confirmBuild).toHaveBeenCalledWith(expect.objectContaining({ detail: expect.stringContaining('缺少 @kit/ui') }))
     files['src/main.ts'] = 'import "./panel"'
     files['package.json'] = JSON.stringify({ ...manifest, packageManager: 'pnpm@10' })
     await unchanged()

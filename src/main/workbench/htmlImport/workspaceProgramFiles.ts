@@ -6,6 +6,7 @@ import { modulePathname } from '../../../shared/html/modules/modulePath'
 import { cssImportReferences, cssUrlReferences } from '../../../shared/composition/projectReferences'
 import { documentRelativePathSchema } from '../../../shared/document/resources'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
+import { mapSrcsetUrls } from '../../../shared/html/responsiveImage'
 import { decodeHtmlSource } from '../../../shared/html/sourceEncoding'
 import type { RegisteredWorkspaceRoot } from '../../../shared/workbench/workspaceFiles'
 import type { WorkspaceFiles } from '../WorkspaceFiles'
@@ -104,12 +105,17 @@ async function viteInputs(base: string, source: ProgramSource, html: string, not
   const references = new Map<string, { modules: string[]; packages: string[] }>()
   async function scripts(file: string, text: string) {
     const globs: ProjectMatch[] = []
+    const assets: { url: string; worker: boolean }[] = []
     const imports = sourceImports(text, node => {
       const match = viteGlob(node, file, notices)
       if (match) globs.push(match)
-    })
+    }, (literal, _base, worker) => assets.push({ url: String(literal.value), worker }))
     const refs = references.get(file) ?? { modules: [], packages: [] }
     references.set(file, refs)
+    for (const { url, worker } of assets) {
+      const target = await follow(posix.dirname(file), url)
+      if (target && worker) refs.modules.push(target)
+    }
     for (const specifier of imports ?? []) {
       const name = /^(?:@[\w.-]+\/)?[\w-][\w.-]*(?=[/?#]|$)/.exec(specifier)?.[0]
       if (name) refs.packages.push(name)
@@ -121,12 +127,19 @@ async function viteInputs(base: string, source: ProgramSource, html: string, not
     for (const match of globs) await collect(match)
   }
   async function styles(folder: string, text: string) {
-    for (const { reference } of [...cssImportReferences(text), ...cssUrlReferences(text)]) await follow(folder, reference)
+    for (const { reference } of [...cssImportReferences(text), ...cssUrlReferences(text, true)]) await follow(folder, reference)
   }
   for (const token of scanHtmlSource(html).tokens) {
     if (token.kind === 'start-tag') {
       for (const attr of token.attributes ?? []) {
-        if (attr.decodedValue && (attr.name === 'src' || attr.name === 'poster' || token.name === 'link' && attr.name === 'href')) {
+        if (!attr.decodedValue) continue
+        if (attr.name === 'style') await styles('', attr.decodedValue)
+        else if (attr.name === 'srcset' && (token.name === 'img' || token.name === 'source')) {
+          const urls: string[] = []
+          mapSrcsetUrls(attr.decodedValue, url => { urls.push(url); return undefined })
+          for (const url of urls) await follow('', url)
+        } else if (attr.name === 'src' || attr.name === 'poster' || token.name === 'link' && attr.name === 'href'
+          || token.name === 'image' && (attr.name === 'href' || attr.name === 'xlink:href')) {
           const target = await follow('', attr.decodedValue)
           if (target && token.name === 'script' && attr.name === 'src') entryModules.add(target)
         }

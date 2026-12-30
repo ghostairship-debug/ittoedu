@@ -60,14 +60,14 @@ function bind(node: unknown, scope: Scope): void {
 /** Collect runtime imports. A local binding shadows require anywhere in its scope,
  * including calls before the declaration, so resolve those calls after the walk. */
 export function sourceImports(source: string, onCall?: (node: SourceSyntaxNode) => void,
-  onModuleAsset?: (literal: SourceSyntaxNode, base: SourceSyntaxNode) => void,
+  onModuleAsset?: (literal: SourceSyntaxNode, base: SourceSyntaxNode, worker: boolean) => void,
   onTypeReexport?: (node: SourceSyntaxNode) => void,
   onReference?: (literal: SourceSyntaxNode) => void): string[] | undefined {
   const root = parseSourceSyntax(source)
   if (!root) return undefined
   const imports: string[] = []
   const calls: { argument: unknown; scope: Scope }[] = []
-  const assets: { literal: SourceSyntaxNode; base: SourceSyntaxNode; scope: Scope }[] = []
+  const assets: { literal: SourceSyntaxNode; base: SourceSyntaxNode; scope: Scope; worker?: string }[] = []
   let mutable = false
   function reference(node: unknown) {
     if (syntaxNode(node) && typeof node.value === 'string') {
@@ -75,7 +75,7 @@ export function sourceImports(source: string, onCall?: (node: SourceSyntaxNode) 
       onReference?.(node)
     }
   }
-  function visit(node: SourceSyntaxNode, parent: Scope) {
+  function visit(node: SourceSyntaxNode, parent: Scope, owner?: SourceSyntaxNode) {
     if (node.declare === true) return
     if (node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration') bind(node.id, parent)
     const isFunction = ['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'].includes(node.type)
@@ -113,8 +113,12 @@ export function sourceImports(source: string, onCall?: (node: SourceSyntaxNode) 
       mutable ||= changesMetaUrl(node)
       if (node.type === 'NewExpression' && syntaxNode(node.callee) && node.callee.name === 'URL') {
         const [literal, base] = node.arguments as SourceSyntaxNode[]
-        if (literal?.type === 'Literal' && typeof literal.value === 'string' && isMetaUrl(base))
-          assets.push({ literal, base, scope })
+        if (literal?.type === 'Literal' && typeof literal.value === 'string' && isMetaUrl(base)) {
+          const caller = owner?.type === 'NewExpression' && (owner.arguments as unknown[])[0] === node
+            && syntaxNode(owner.callee) && owner.callee.type === 'Identifier' && owner.callee.name
+          const worker = caller === 'Worker' || caller === 'SharedWorker' ? caller : undefined
+          assets.push({ literal, base, scope, worker })
+        }
       }
     }
     if (node.type === 'CallExpression') {
@@ -124,8 +128,8 @@ export function sourceImports(source: string, onCall?: (node: SourceSyntaxNode) 
         calls.push({ argument: (node.arguments as unknown[])[0], scope })
     }
     for (const value of Object.values(node)) {
-      if (syntaxNode(value)) visit(value, scope)
-      else if (Array.isArray(value)) for (const child of value) if (syntaxNode(child)) visit(child, scope)
+      if (syntaxNode(value)) visit(value, scope, node)
+      else if (Array.isArray(value)) for (const child of value) if (syntaxNode(child)) visit(child, scope, node)
     }
   }
   visit(root, { functionScope: true, bindings: new Set() })
@@ -135,7 +139,8 @@ export function sourceImports(source: string, onCall?: (node: SourceSyntaxNode) 
   }
   for (const call of calls) if (!shadowed(call.scope, 'require')) reference(call.argument)
   if (onModuleAsset && !mutable) {
-    for (const asset of assets) if (!shadowed(asset.scope, 'URL')) onModuleAsset(asset.literal, asset.base)
+    for (const asset of assets) if (!shadowed(asset.scope, 'URL'))
+      onModuleAsset(asset.literal, asset.base, !!asset.worker && !shadowed(asset.scope, asset.worker))
   }
   return imports
 }
