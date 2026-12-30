@@ -388,6 +388,32 @@ describe('Markdown projection on the main document owner', () => {
     await f.session.resolveConflictHunk(bird!.id, 'local')
     expect(await fs.readFile(f.filename, 'utf8')).toBe('白鸭\n观察\n东门')
   })
+  it.each(['Ant', 'Fox'])('checks a queued answer against its visible conflict when disk now says %s', async latestBird => {
+    const f = await fixture('North\nSecond\nBird\nBudget: 100', 'trip.txt')
+    f.session.edit('East\nSecond\nCat\nBudget: 100'); await f.session.drain()
+    await fs.writeFile(f.filename, 'West\nSecond\nFox\nBudget: 100'); await observeNow(f)
+    const [gate, bird] = f.session.getSnapshot().conflictHunks
+    let release!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    const dispatch = f.documents.dispatch
+    vi.spyOn(f.documents, 'dispatch').mockImplementationOnce(async (...args) => { await pending; return dispatch(...args) })
+    const first = f.session.resolveConflictHunk(gate!.id, 'local')
+    const latest = ['West', 'Second', latestBird, 'Budget: 500'].join('\n')
+    await fs.writeFile(f.filename, latest)
+    const observed = await f.documents.observeFile(f.session.documentId!)
+    const incoming = (f.session as unknown as { observe(input: typeof observed): Promise<void> }).observe(observed)
+    expect(f.session.getSnapshot().conflictHunks).toMatchObject([{ local: 'Cat', remote: 'Fox' }])
+    const second = f.session.resolveConflictHunk(bird!.id, 'remote')
+    release()
+    await Promise.all([first, second, incoming])
+    if (latestBird !== 'Fox') {
+      expect(await fs.readFile(f.filename, 'utf8')).toBe(latest)
+      expect(f.session.getSnapshot().conflictHunks).toMatchObject([{ id: bird!.id, local: 'Cat', remote: 'Ant' }])
+      await f.session.resolveConflictHunk(bird!.id, 'remote')
+    }
+    expect(await fs.readFile(f.filename, 'utf8')).toBe(['East', 'Second', latestBird, 'Budget: 500'].join('\n'))
+    expect(f.session.getSnapshot()).toMatchObject({ conflictHunks: [], error: null })
+  })
   it.each([false, true])('waits for the latest hand-picked answer before closing (queued %s)', async queued => {
     const f = await fixture('北门\n观察\n白鹭\n行程\n铅笔', '计划.txt')
     f.session.edit('东门\n观察\n野鸭\n行程\n钢笔'); await f.session.drain()

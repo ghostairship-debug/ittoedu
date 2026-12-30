@@ -147,7 +147,7 @@ export class DocumentFileSession {
   private sourceChangeHints?: { source: string; changes: Array<{ from: number; to: number; inserted: number }> }
   private conflictCandidate: SourceCandidate | null = null
   private conflictDraftTail: Promise<void> = Promise.resolve()
-  private answerAck?: Promise<void>
+  private comparisonAck?: Promise<void>
   private sourceConflictCandidates: SourceConflictCandidate[] = []
   private deferredObservation?: DocumentFileObservation
   private saveCapture?: { documentId: string; epoch: string; revision: number; source: string }
@@ -778,7 +778,13 @@ export class DocumentFileSession {
     return true
   }
   private async observe(observation: DocumentFileObservation, generation = this.watchGeneration) {
-    while (this.answerAck) await this.answerAck.catch(() => undefined)
+    // Publish a disk version and its comparison together, between answers.
+    while (this.comparisonAck) await this.comparisonAck.catch(() => undefined)
+    const ack = this.compareDisk(observation, generation)
+    this.comparisonAck = ack
+    try { await ack } finally { this.comparisonAck = undefined }
+  }
+  private async compareDisk(observation: DocumentFileObservation, generation: number) {
     if (this.disposed || this.closeSuspended || this.savingAs || generation !== this.watchGeneration || !this.projection) return
     const current = this.projection.read().committed!
     // A disk publication preceding its own ACK is still owned by this save.
@@ -800,18 +806,21 @@ export class DocumentFileSession {
     // saving or changing the local draft. Compare against the host's pair.
     const base = observation.baseSource ?? this.diskSource
     if (this.observation?.version === observation.version && this.state.conflict && this.diskSource === base) return
-    this.diskSource = base
-    this.observation = observation
-
-    if (!observation.model) { this.conflictPlan = null; this.update({ conflict: 'deleted', dirty: true, conflictHunks: [] }); return }
+    if (!observation.model || this.state.composing) {
+      this.diskSource = base
+      this.observation = observation
+      if (!observation.model) { this.conflictPlan = null; this.update({ conflict: 'deleted', dirty: true, conflictHunks: [] }) }
+      return // Reconcile the final IME source, never a partial buffer.
+    }
     if (!isSourceDocumentModel(observation.model) || observation.model.kind !== current.model.kind) throw new Error('磁盘文件格式已改变')
-    if (this.state.composing) return // Reconcile the final IME source, never a partial buffer.
     const live = await this.projection.drain()
     if (this.disposed || this.closeSuspended || this.savingAs || generation !== this.watchGeneration) return
     if (live.binding.kind !== 'file' || live.binding.bindingVersion !== observation.bindingVersion) return
     // Keeping the local draft advances the disk version without a new edit.
     if (this.acceptedDisk(observation, live)) return
     if (!isSourceDocumentModel(live.model)) throw new Error('文档格式已改变')
+    this.diskSource = base
+    this.observation = observation
     const candidate = { revision: live.revision, localSource: this.state.composing ? this.localSource : live.model.source }
     if (!live.dirty && !this.state.composing) { await this.reconcile('disk', candidate, observation, generation); return }
     if (this.diskSource === undefined) {
@@ -869,19 +878,22 @@ export class DocumentFileSession {
     catch (error) { this.fail(error) }
   }
   async resolveConflictHunk(id: string, choice: 'local' | 'remote', customText?: string) {
-    while (this.answerAck) await this.answerAck.catch(() => undefined)
-    let plan = this.conflictPlan, hunk = plan?.conflicts.find(item => item.id === id)
-    if (!plan || !hunk || hunk.resolution !== null) return
+    const selected = this.state.conflictHunks.find(item => item.id === id)
+    if (!selected || selected.resolution !== null) return
+    while (this.comparisonAck) await this.comparisonAck.catch(() => undefined)
+    let plan = this.conflictPlan
+    if (!plan) return
     const current = this.committedDocument
     if (this.state.conflictOrigin !== 'session' && this.conflictCandidate && this.observation
       && current && isSourceDocumentModel(current.model) && current.model.source !== this.conflictCandidate.localSource) {
       // A card can undo a change while the conflict panel stays open.
       // Apply the choice to the latest draft, never submit the old preview.
       plan = this.showMerge({ revision: current.revision, localSource: current.model.source }, this.observation)
-      const fresh = plan.conflicts.find(item => item.id === id)
-      if (!fresh || fresh.resolution !== null || fresh.local !== hunk.local || fresh.remote !== hunk.remote) return
-      hunk = fresh
     }
+    // The same range can now contain a different answer on either side.
+    const hunk = plan.conflicts.find(item => item.id === id)
+    if (!hunk || hunk.resolution !== null || hunk.base !== selected.base
+      || hunk.local !== selected.local || hunk.remote !== selected.remote) return
     hunk.resolution = customText ?? hunk[choice]
     const conflictDrafts = { ...this.state.conflictDrafts }; delete conflictDrafts[id]
     const remaining = plan.conflicts.filter(item => item.resolution === null)
@@ -924,9 +936,9 @@ export class DocumentFileSession {
         restored: { base: plan.base, answers: answers.sort((a, b) => a.from - b.from) } }
       await this.persistConflictDrafts()
     })
-    this.answerAck = ack
+    this.comparisonAck = ack
     try { await ack } catch (error) { this.fail(error); return }
-    finally { if (this.answerAck === ack) this.answerAck = undefined }
+    finally { this.comparisonAck = undefined }
     if (!remaining.length && this.deferredObservation) {
       const observation = this.deferredObservation; this.deferredObservation = undefined
       // Let observe compare the confirmed answers before retiring this plan.
@@ -995,7 +1007,7 @@ export class DocumentFileSession {
   }
   async preserveDraft(mode: 'save' | 'preserve' = 'preserve'): Promise<boolean> {
     // More than one choice can already be queued behind the same input.
-    while (this.answerAck) await this.answerAck.catch(() => undefined)
+    while (this.comparisonAck) await this.comparisonAck.catch(() => undefined)
     // Main owns file saving. Its save decision needs confirmed authoring input,
     // whereas preserving recovery can keep raw input outside the document.
     if (mode === 'save') return this.confirmInput(false)
