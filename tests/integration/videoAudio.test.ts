@@ -3,16 +3,17 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WebFrameMain } from 'electron'
-import type { Page } from 'playwright'
+import type { Frame, Page } from 'playwright'
 import { expect, it, onTestFinished } from 'vitest'
 import { videoAudioSource, writeVideoAudio } from '../../src/main/workbench/video/videoAudio'
 import { videoClockFrame, videoClockSource } from '../../src/main/workbench/video/videoClock'
 import { launchTestChromium } from '../helpers/launchTestChromium'
 
-// A one-second mono WAV with two different DC levels. The change at half
-// a second distinguishes a resumed/seeked sample from a restarted source.
-function wav(first = 8192, second = 16384) {
-  const bytes = Buffer.alloc(44 + 96000)
+// The change of DC level halfway through this mono WAV distinguishes
+// a resumed/seeked sample from a restarted source.
+function wav(first = 8192, second = 16384, duration = 1) {
+  const samples = Math.round(48000 * duration)
+  const bytes = Buffer.alloc(44 + 2 * samples)
   bytes.write('RIFF')
   bytes.writeUInt32LE(bytes.length - 8, 4)
   bytes.write('WAVEfmt ', 8)
@@ -24,12 +25,12 @@ function wav(first = 8192, second = 16384) {
   bytes.writeUInt16LE(2, 32)
   bytes.writeUInt16LE(16, 34)
   bytes.write('data', 36)
-  bytes.writeUInt32LE(96000, 40)
-  for (let i = 0; i < 48000; i++) bytes.writeInt16LE(i < 24000 ? first : second, 44 + 2 * i)
+  bytes.writeUInt32LE(2 * samples, 40)
+  for (let i = 0; i < samples; i++) bytes.writeInt16LE(i < samples / 2 ? first : second, 44 + 2 * i)
   return 'data:audio/wav;base64,' + bytes.toString('base64')
 }
 
-async function render(pages: Page[], duration: number, start?: number) {
+async function render(pages: (Page | Frame)[], duration: number, start?: number) {
   const dir = await mkdtemp(join(tmpdir(), 'video-audio-'))
   onTestFinished(() => rm(dir, { recursive: true }))
   const path = join(dir, 'sound.f32le')
@@ -42,6 +43,71 @@ async function render(pages: Page[], duration: number, start?: number) {
     for (const channel of [0, 4]) expect(pcm.readFloatLE(index + channel), 't=' + second).toBeCloseTo(volume, 4)
   }
 }
+
+it.each([false, true])('replays a clip that ended between frames before the next timer (pause first: %s)', async pause => {
+  const browser = await launchTestChromium({ args: ['--mute-audio'] })
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage()
+  await page.evaluate(videoClockSource())
+  await page.evaluate(videoAudioSource(1.2))
+  await page.evaluate(async ({ src, pause }) => {
+    const audio = new Audio(src)
+    await new Promise<void>(resolve => audio.onloadedmetadata = () => resolve())
+    await audio.play()
+    setTimeout(() => {
+      if (pause) audio.pause()
+      audio.play()
+    }, 1000)
+  }, { src: wav(8192, 16384, .98), pause })
+  for (let i = 0; i < 30; i++) await page.evaluate(videoClockFrame(i / 25))
+  const level = await render([page], 1.2)
+  level(.97, .5)
+  level(.99, 0)
+  level(1.05, .25)
+}, 15_000)
+
+it('keeps short clips chained by ended in sync with a delayed child scene and its answer', async () => {
+  const browser = await launchTestChromium({ args: ['--mute-audio'] })
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage()
+  await page.addInitScript({ content: videoClockSource() + ';' + videoAudioSource(2.4) })
+  await page.goto('data:text/html,<body>')
+  await page.evaluate(videoClockFrame(.2, 0))
+  await page.evaluate(async () => {
+    const child = document.createElement('iframe')
+    const loaded = new Promise<void>(resolve => child.onload = () => resolve())
+    child.srcdoc = '<output hidden>42</output>'
+    document.body.append(child)
+    await loaded
+  })
+  const scene = page.frames()[1]
+  await scene.evaluate(async src => {
+    const audio = new Audio(src)
+    await new Promise<void>(resolve => audio.onloadedmetadata = () => resolve())
+    let count = 0
+    audio.onended = () => {
+      if (++count < 16) return void audio.play()
+      const answer = document.querySelector('output')!
+      answer.dataset.finishedAt = String(performance.now())
+      answer.hidden = false
+    }
+    setTimeout(() => audio.play(), 10)
+  }, wav(8192, 8192, .125))
+  // Start at .21 s, play 16 x .125 s. The answer appears on the first frame after 2.21 s.
+  const answer = scene.locator('output')
+  for (let i = 5; i < 60; i++) {
+    await page.evaluate(videoClockFrame(i / 25))
+    await scene.evaluate(videoClockFrame(i / 25))
+    if (i === 55) expect(await answer.isVisible()).toBe(false)
+    if (i === 56) expect.soft(await answer.isVisible()).toBe(true)
+  }
+  const level = await render([page, scene], 2.4)
+  level(.20, 0)
+  level(.35, .25)
+  level(2.20, .25)
+  level(2.30, 0)
+  expect(Number(await answer.getAttribute('data-finished-at'))).toBeCloseTo(2010)
+}, 15_000)
 
 it('keeps a cloned child soundtrack up to its removal without duplicating later audio', async () => {
   const browser = await launchTestChromium()

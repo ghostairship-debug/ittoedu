@@ -226,19 +226,29 @@ function installVideoClock() {
     else if (video.readyState < 2) await waitFor(video, 'loadeddata')
     return !video.seeking && video.readyState >= 2
   }
+  // A natural end can fall between picture frames. Recompute it from the
+  // current play/seek/rate anchor after each author callback.
+  function naturalEnd(element: HTMLMediaElement) {
+    const state = track(element)
+    if (!state.playing || element.loop || !(element.playbackRate > 0) || !(element.duration > state.position)) return Infinity
+    return state.at + (element.duration - state.position) * 1000 / element.playbackRate
+  }
+  function endMedia(element: HTMLMediaElement) {
+    const state = track(element)
+    state.position = element.duration
+    state.playing = false
+    state.ended = true
+    notify(element)
+    element.dispatchEvent(new Event('ended'))
+  }
   async function sampleMedia() {
     document.querySelectorAll<HTMLMediaElement>('video[autoplay],audio[autoplay]').forEach(element => {
       if (!track(element).autoplay) void element.play()
     })
     const seeks: Promise<boolean>[] = []
     for (const [element, state] of media) {
-      if (state.playing && !element.loop && position(element) >= element.duration) {
-        state.position = element.duration
-        state.playing = false
-        state.ended = true
-        notify(element)
-        element.dispatchEvent(new Event('ended'))
-      }
+      // Metadata or an explicit seek may have reached the end during this frame.
+      if (state.playing && !element.loop && position(element) >= element.duration) endMedia(element)
       if (element instanceof HTMLVideoElement && (element.currentSrc || element.src || element.querySelector('source'))) {
         seeks.push(seek(element))
       }
@@ -259,7 +269,7 @@ function installVideoClock() {
     // Avoid delaying timers by a whole frame after subtracting a late start.
     const target = Math.max(now, Math.round((seconds - origin) * 1e9) / 1e6)
     sampleAnimations()
-    while (timers.size) {
+    for (;;) {
       let id = -1
       let earliest = Infinity
       for (const [key, timer] of timers) {
@@ -268,12 +278,27 @@ function installVideoClock() {
           earliest = timer.due
         }
       }
-      const timer = timers.get(id)
-      if (!timer) break
-      if (timer.period) timer.due += timer.period
-      else timers.delete(id)
-      await advance(Math.min(earliest, target))
-      timer.callback()
+      // Deliver ended before a timer at the same instant. Its handler may
+      // replay this element, start another clip, or cancel the timer.
+      let ending: HTMLMediaElement | undefined
+      let due = Infinity
+      const limit = Math.min(earliest, target)
+      for (const [element, state] of media) {
+        if (!state.playing) continue
+        const at = naturalEnd(element)
+        if (at < due && at <= limit + 1e-6) { due = at; ending = element }
+      }
+      if (ending) {
+        await advance(Math.max(now, Math.min(due, limit)))
+        if (naturalEnd(ending) <= now + 1e-6) endMedia(ending)
+      } else {
+        const timer = timers.get(id)
+        if (!timer) break
+        if (timer.period) timer.due += timer.period
+        else timers.delete(id)
+        await advance(limit)
+        timer.callback()
+      }
       await Promise.resolve()
       sampleAnimations()
     }
