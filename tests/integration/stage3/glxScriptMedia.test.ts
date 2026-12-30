@@ -18,10 +18,16 @@ it('网页原件移走后，按钮声音、DOM 赋值与内嵌 FLAC 都从冷开
   const entry = join(site, 'index.html')
   await writeFile(entry, `
     <audio controls src="intro.wav"></audio><button>试听</button>
-    <audio controls id="bell"></audio><script>
+    <audio controls id="bell"></audio><audio controls id="chime"></audio><audio controls id="tone"></audio><script>
       const bell = document.getElementById('bell')
       bell.src = 'bell.wav'
-      function customLookup(document) { document.querySelector('#bell').src = 'keep-dom.wav' }
+      const chime = document.querySelector('#chime')
+      chime.setAttribute('src', 'chime.flac')
+      document.getElementById('tone').src = 'tone%2Eflac#t=0.01'
+      function customLookup(document) {
+        document.querySelector('#bell').src = 'keep-dom.wav'
+        document.getElementById('tone').setAttribute('src', 'keep-attribute.flac')
+      }
     </script><script src="js/button.js"></script>
   `)
   await writeFile(join(site, 'js/button.js'), `
@@ -36,7 +42,7 @@ it('网页原件移走后，按钮声音、DOM 赋值与内嵌 FLAC 都从冷开
   for (const name of ['intro.wav', 'touch.wav', 'next.wav', 'bell.wav']) await writeFile(join(site, name), wavFixture())
   // 20 ms of silent mono FLAC at 8 kHz, stored as an original rather than a streaming handle.
   const flac = 'ZkxhQwAAACIAoACgAAAAAAFVAfQA8AAAAAAAAAAAAAAAAAAAAAAAAAAAhAAADgYAAABmZm1wZWcAAAAA//hkCACfNwAAAEEt'
-  await writeFile(join(site, 'end.flac'), Buffer.from(flac, 'base64'))
+  for (const name of ['end.flac', 'chime.flac', 'tone.flac']) await writeFile(join(site, name), Buffer.from(flac, 'base64'))
   await insertGlxMaterials(draft.owner, [entry], { epoch: draft.epoch, pageId: 'start', baseRevision: draft.session.revision })
   await rename(site, site + '-moved')
   const project = await draft.save()
@@ -53,7 +59,13 @@ it('网页原件移走后，按钮声音、DOM 赋值与内嵌 FLAC 都从冷开
   const script = decodeURIComponent(html.match(/data:text\/javascript;charset=utf-8,([^"\\]+)/)![1])
   expect(script).toContain('keep.wav')
   expect(html).toContain('keep-dom.wav')
-  expect([...needed].some(name => name.endsWith('/end.flac'))).toBe(true)
+  expect(html).toContain('keep-attribute.flac')
+  for (const name of ['end.flac', 'chime.flac', 'tone.flac'])
+    expect([...needed].some(path => path.endsWith('/' + name)), name).toBe(true)
+  expect(html).not.toContain('chime.flac')
+  expect(html).not.toContain('tone%2Eflac')
+  expect(html.match(/data:audio\/flac;base64,/g)).toHaveLength(2)
+  expect(html).toContain('data:audio/flac;base64,' + flac + '#t=0.01')
   expect(script).toContain('data:audio/flac;base64,' + flac)
   expect(project.manifest.media).toHaveLength(4)
   for (const path of project.manifest.media!) {

@@ -52,7 +52,8 @@ export function glxScriptResources(code: string, files: ProjectData['files'],
   const proof = analyzeJavaScriptClosure(root)
   const assets: ScriptAsset[] = []
   for (const sources of [proof.mediaSources, proof.domSources]) for (const [{ start, end }, reference] of sources) {
-    if (resolveResourcePath('', reference) && /^(audio|video)\//.test(mediaTypeForPath(reference)))
+    const path = resolveResourcePath('', reference)
+    if (path && /^(audio|video)\//.test(mediaTypeForPath(path)))
       assets.push({ start, end, reference })
   }
   for (const [{ start, end }, source] of proof.imageSources) {

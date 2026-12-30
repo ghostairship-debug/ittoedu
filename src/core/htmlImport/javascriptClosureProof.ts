@@ -576,31 +576,31 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     const reference = value && staticKey(value)
     if (value && reference) sources.set(value, reference)
   }
-  for (const write of writes) {
-    if (write.type !== 'AssignmentExpression' || write.operator !== '=' || inLibrary(write)) continue
-    const left = write.left as JsNode
-    if (left.type !== 'MemberExpression' || memberName(left) !== 'src') continue
-    const receiver = left.object as JsNode
+  const bindSource = (receiver: JsNode, value: JsNode) => {
     const binding = bindingOf(receiver)
-    if (binding && (binding.duplicate || assignments.has(binding))) continue
+    if (binding && (binding.duplicate || assignments.has(binding))) return
     const init = binding?.initial ?? receiver
     const callee = init.callee as JsNode | undefined
-    if (!callee) continue
+    if (!callee) return
     const object = callee.object as JsNode | undefined
     const constructor = init.type === 'NewExpression' && callee.type === 'Identifier' && !bindingOf(callee) ? callee.name : undefined
     const method = init.type === 'CallExpression' && object?.type === 'Identifier' && object.name === 'document' && !bindingOf(object)
       ? memberName(callee) : undefined
     const tag = method === 'createElement' ? (init.arguments as JsNode[])[0]?.value : undefined
-    const value = write.right as JsNode
     if (constructor === 'Audio' || tag === 'audio' || tag === 'video') rememberSource(mediaSources, value)
     if (method === 'getElementById' || method === 'querySelector') rememberSource(domSources, value)
-    if (constructor !== 'Image' && tag !== 'img') continue
+    if (constructor !== 'Image' && tag !== 'img') return
     const reference = staticKey(value)
     if (reference !== undefined) imageSources.set(value, { reference })
     else {
       const directory = localUrlPrefix(value)
       if (directory) imageSources.set(value, { directory })
     }
+  }
+  for (const write of writes) {
+    if (write.type !== 'AssignmentExpression' || write.operator !== '=' || inLibrary(write)) continue
+    const left = write.left as JsNode
+    if (left.type === 'MemberExpression' && memberName(left) === 'src') bindSource(left.object as JsNode, write.right as JsNode)
   }
   const styleBindings = new Set<Binding>()
   const styleReceiver = (node: JsNode): boolean => (node.type === 'MemberExpression' && memberName(node) === 'style')
@@ -1043,6 +1043,10 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     const name = node.type === 'MemberExpression' ? memberName(node) : node.type === 'Identifier' && !bindingOf(node) ? String(node.name) : undefined
     if (name === 'Audio' && node.type === 'Identifier' && parent.type === 'NewExpression' && parent.callee === node)
       rememberSource(mediaSources, (parent.arguments as JsNode[])[0])
+    if (name === 'setAttribute' && node.type === 'MemberExpression' && parent.type === 'CallExpression' && parent.callee === node) {
+      const [attribute, value] = parent.arguments as JsNode[]
+      if (attribute && value && staticKey(attribute) === 'src') bindSource(node.object as JsNode, value)
+    }
     if (node.type === 'MemberExpression' && node.computed && name === undefined
       && !dataReceiver(node.object as JsNode)
       && !scalarRead(node, parent)
