@@ -5374,7 +5374,7 @@ export class ExecutionEngine {
       const priorOfficeEdits = record.tools.slice(0, record.tools.indexOf(tool))
         .filter(prior => ['office.edit', 'office.deepEdit', 'office.acceptCandidate'].includes(prior.call.name))
       const alreadyRestricted = officeCard.restrictToSelection || priorOfficeEdits.some(prior =>
-        (prior.call.input as { onlySelection?: boolean } | null)?.onlySelection === true)
+        !prior.officeSelectionForCall && (prior.call.input as { onlySelection?: boolean } | null)?.onlySelection === true)
       if (alreadyRestricted && !officeCardAuxiliaryAllowed(tool.call.name)) throw new Error('仅修改选区任务不能通过其他文件或文档写入工具绕过范围限制。')
       if (officeCard.separateBlockId && !officeCardAuxiliaryAllowed(tool.call.name))
         throw new Error('只改此处时，请使用 Office 编辑工具修改当前放置的副本。')
@@ -5403,7 +5403,10 @@ export class ExecutionEngine {
           if (tableCells && input.expectedVersion && input.expectedVersion !== expectedVersion)
             throw new Error('表格选区版本已变化。请重新选中要修改的单元格。')
           if (input.expectedVersion && input.expectedVersion !== expectedVersion) throw new Error('精确文字选区已变化。请核对原文字范围，避免覆盖其他输入。')
-          tool.call = { ...tool.call, input: { ...input, ...(restricted && { onlySelection: true }), expectedVersion } }
+          // Matrix coordinates come from the captured selection. Keep its movement
+          // check at the draft write without restricting later edits to these cells.
+          if (matrix && !officeCard.project && !restricted) tool.officeSelectionForCall = true
+          tool.call = { ...tool.call, input: { ...input, ...((restricted || tool.officeSelectionForCall) && { onlySelection: true }), expectedVersion } }
         }
       }
     } catch (error) { filePreflightError = officePreflightFailure(error, tool.call) }

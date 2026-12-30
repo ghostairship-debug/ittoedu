@@ -154,6 +154,8 @@ export interface ExecutionToolRecord {
   providerCallId: string
   requestId: string
   call: ModelToolCall
+  /** The host confined this matrix to its source selection for this call alone. */
+  officeSelectionForCall?: true
   state: 'pending' | 'executing' | 'returned'
   result?: ToolResult
   /** Actual tool dispatch, before any approval wait. */

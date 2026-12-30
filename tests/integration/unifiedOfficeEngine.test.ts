@@ -450,44 +450,62 @@ describe('Office references, editing cards and delegated Office operations', () 
       .toEqual([['A2', 'Mary'], ['B2', 32], ['A3', 'David'], ['B3', 42]])
   })
 
-  it.each(['cells', 'matrix', 'undo'])('protects the selected student when equal scores are sorted after inspection (%s)', async form => {
+  it.each([
+    { form: 'cells', locked: true, sort: 'students' },
+    { form: 'matrix', locked: true, sort: 'students' },
+    { form: 'cells', locked: true, sort: 'undo' },
+    { form: 'matrix', locked: false, sort: 'students' },
+    { form: 'matrix', locked: false, sort: 'unrelated' },
+    { form: 'matrix', locked: false, sort: 'none' },
+  ])('protects the selected student when equal scores are sorted after inspection ($form, locked=$locked, $sort)', async ({ form, locked, sort }) => {
     let filename = '', office: OfficeFileService, turn = 0
     const focus = { sheet: 'Budget', range: 'B2' }
+    const moved = sort === 'students'
     const model: ModelProvider = { async *stream(request) {
       if (++turn === 1) yield complete(request, 'inspect', 'office.inspect', { path: filename })
       else if (turn === 2) {
-        const sorted = await office.edit(await office.bindWorking(filename), { format: 'xlsx', operation: 'edit',
-          edits: [{ type: 'sortRange', sheet: focus.sheet, range: 'A1:B3', column: 1, direction: 'asc', header: true }] }, { actor: 'human' })
-        if (form === 'undo') await office.moveHistory(sorted.binding, 'undo')
+        if (sort !== 'none') {
+          const sorted = await office.edit(await office.bindWorking(filename), { format: 'xlsx', operation: 'edit',
+            edits: [{ type: 'sortRange', sheet: focus.sheet, range: sort === 'unrelated' ? 'C1:D3' : 'A1:B3',
+              column: sort === 'unrelated' ? 3 : 1, direction: 'asc', header: true }] }, { actor: 'human' })
+          if (sort === 'undo') await office.moveHistory(sorted.binding, 'undo')
+        }
         yield complete(request, 'edit', 'office.edit', { path: filename, content: { format: 'xlsx',
           edits: form === 'matrix' ? [[99]] : [{ sheet: focus.sheet, cell: 'B2', value: 99 }] } })
+      } else if (turn === 3 && !locked && !moved) {
+        yield complete(request, 'outside', 'office.edit', { path: filename, content: { format: 'xlsx',
+          edits: [{ sheet: focus.sheet, cell: 'C1', value: 'Team' }] } })
       } else yield complete(request)
     } }
     const f = await fixture(model)
     filename = path.join(f.lesson, 'scores.xlsx')
     office = new OfficeFileService(f.host)
     // A nonempty adjacent column makes A:B a local sort, which leaves the workbook's external links in place.
-    const rows = form === 'matrix' ? [['Student', 'Score', 'Group'], ['Mary', 42, 'X'], ['David', 42, 'Y']]
+    const rows = form === 'matrix' ? [['Student', 'Score', 'Group', 'Size'], ['Mary', 42, 'Y', 5], ['David', 42, 'X', 7]]
       : [['Student', 'Score'], ['Mary', 42], ['David', 42]]
     const original = await applyOfficeContent(undefined, { format: 'xlsx', operation: 'create', sheets: [{ name: focus.sheet, rows }] })
     await fs.writeFile(filename, original.bytes)
     const opened = await office.bindWorking(filename, true)
-    const run = await f.engine.start({ conversationId: 'conversation', taskId: 'selected-score', instruction: '仅将选中的分数改为 99',
+    const instruction = !locked && !moved ? '把选中的分数改为 99，再把 C1 改成 Team' : '把选中的分数改为 99'
+    const run = await f.engine.start({ conversationId: 'conversation', taskId: 'selected-score', instruction,
       documents: [], workspaceRoot: f.workspace, permission: 'workspace', selection, fileContext: {
         openFiles: [{ ...opened, name: 'scores.xlsx', format: 'xlsx', active: true, focus }],
         references: [{ ...opened, scope: 'range', pinned: true, focus }],
-        officeCard: { ...opened, restrictToSelection: true, selection: { format: 'xlsx', ...focus } },
+        officeCard: { ...opened, restrictToSelection: locked, selection: { format: 'xlsx', ...focus } },
       } })
     const result = await f.engine.wait(run.runId)
     const latest = await office.bindWorking(filename)
     const after = inspectOfficeContent(await office.readWorking(latest), 'xlsx')
     if (after.format !== 'xlsx') throw new Error('expected Excel')
     const values = Object.fromEntries(after.sheets[0].cells.map(({ cell, value }) => [cell, value]))
-    expect(values).toMatchObject(form === 'undo' ? { A2: 'Mary', B2: 99, A3: 'David', B3: 42 } : { A2: 'David', B2: 42, A3: 'Mary', B3: 42 })
-    if (form === 'matrix') expect(values).toMatchObject({ C2: 'X', C3: 'Y' })
-    expect(result.tools[1]?.result).toMatchObject(form === 'undo' ? { kind: 'read' } : { kind: 'error', message: expect.stringContaining('重新选中') })
-    expect((await office.history(latest)).undoDepth).toBe(1)
-  })
+    expect(values).toMatchObject(moved ? { A2: 'David', B2: 42, A3: 'Mary', B3: 42 } : { A2: 'Mary', B2: 99, A3: 'David', B3: 42 })
+    if (form === 'matrix') expect(values).toMatchObject(sort === 'unrelated' ? { C2: 'X', C3: 'Y' } : { C2: 'Y', C3: 'X' })
+    if (!locked && !moved) expect(values.C1).toBe('Team')
+    expect(result.tools[1]?.result).toMatchObject(moved ? { kind: 'error', message: expect.stringContaining('重新选中') } : { kind: 'read' })
+    expect((await office.history(latest)).undoDepth).toBe(sort === 'unrelated' ? 2 : 1)
+    await office.saveWorking(latest)
+    expect(inspectOfficeContent(await fs.readFile(filename), 'xlsx')).toMatchObject({ sheets: [{ cells: after.sheets[0].cells }] })
+  }, 20000)
 
   it('merges a neighboring human edit and lets the same AI task reread and resolve a real Office conflict', async () => {
     let turn = 0, filename = '', office: OfficeFileService

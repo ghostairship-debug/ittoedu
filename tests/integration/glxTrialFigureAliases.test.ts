@@ -7,6 +7,7 @@ import { operateGlx } from '../../src/main/workbench/glx/GlxDesktopService'
 import { executeGlxOffice } from '../../src/main/workbench/glx/GlxOffice'
 import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { bindingAtPoint } from '../../src/renderer/glx/GlxBindingsHtml'
+import { reconnectWorkbook } from '../../src/renderer/glx/GlxBindingsDialog'
 import type { EditorHit } from '../../src/renderer/glx/glxSourceEditing'
 import { chartSettings, dataFigure, figureDefaults, figurePlacement } from '../../src/renderer/glx/glxDataFigure'
 import { glxOfficeSession, workbook } from '../helpers/glxOfficeSession'
@@ -302,31 +303,47 @@ it('restores the teacher’s frozen input even after publishing a new value to e
   }
 })
 
-it('moves the frozen score with its placed table after an insert, preserving the script address', async () => {
+it.each(['insert', 'sort one grant', 'sort both grants'])('keeps the same score in the script and placed table through freeze and reconnect (%s)', async scenario => {
+  const both = scenario !== 'sort one grant', sorted = scenario !== 'insert'
   const h = await glxOfficeSession({ [path]: await scoreBook() }, {
-    links: [], publicCells: [{ path, sheet, cells: ['B2', 'B3'] }],
+    links: [], publicCells: [{ path, sheet, cells: both ? ['B2', 'B3'] : ['B2'] }],
+    ...(sorted && { trials: [{ ...scoreTrial, outputs: ['B2', 'C2'] }] }),
   })
   const project = h.snapshot()
   project.canvas.blocks.push({ id: 'table', pageId: 'start', path, shared: true, frame: { x: 0, y: 0, w: 320, h: 200, z: 0 },
     officeView: { format: 'xlsx', sheet, range: 'B2' } })
   await h.session.commit(project, h.session.revision)
   const { data } = await executeGlxOffice(h.session, 'office.inspect', { path, freezeWorkbook: true }, { nativeEditor: true })
-  await operateGlx(h.host, undefined!, { documentId: h.documentId, epoch: h.epoch, baseRevision: h.session.revision,
-    type: 'bindings', bindings: { ...h.snapshot().bindings, ...data.frozenWorkbook } })
-  const check = async (address: string, file: string) => {
+  const bind = (bindings: ReturnType<typeof h.snapshot>['bindings']) => operateGlx(h.host, undefined!, {
+    documentId: h.documentId, epoch: h.epoch, baseRevision: h.session.revision, type: 'bindings', bindings })
+  await bind({ ...h.snapshot().bindings, ...data.frozenWorkbook })
+  const check = async (address: string, file: string, score = 85) => {
     const saved = await h.save(file)
     const reader = Function('window', workbookScript(await precomputeWorkbook(saved, workbook)) + 'return window.workbook')({}).sheet(sheet)
-    expect([reader.cell('B2'), reader.cell('B3')]).toEqual([85, 98])
+    expect(reader.cell('B2')).toBe(score)
+    if (both) expect(reader.cell('B3')).toBe(98)
+    else expect(() => reader.cell('B3')).toThrow('未开放')
+    if (sorted) {
+      expect(reader.original).toBe(score)
+      expect(reader.trial({ B2: 90 })).toEqual({ B2: 90, C2: 2 })
+      expect(reader.restore()).toEqual({ B2: score })
+      expect(() => reader.cell('C2')).toThrow('未开放')
+    }
     const { window } = new JSDOM((await compileDelivery(saved, { workbook })).html)
     try {
       expect([...window.document.querySelectorAll<HTMLTableCellElement>('table.workbook td[title]')].map(c => [c.title, c.textContent]))
-        .toEqual([[address, '85']])
+        .toEqual([[address, String(score)]])
     } finally { window.close() }
+    return saved.bindings
   }
   await check('B2', 'fixed.glx')
-  await h.edit(path, [{ type: 'insertRows', sheet, index: 2, count: 1 }, { sheet, cell: 'B3', value: 96 }])
-  await check('B3', 'moved.glx')
-})
+  if (sorted) await h.edit(path, [sortScores])
+  else await h.edit(path, [{ type: 'insertRows', sheet, index: 2, count: 1 }])
+  await h.edit(path, [{ sheet, cell: 'B3', value: 96 }])
+  const moved = await check('B3', 'moved.glx')
+  await bind(reconnectWorkbook(moved, path))
+  await check('B3', 'live.glx', 96)
+}, 20000)
 
 it('restores separate fixed and live page readings after freezing a whole workbook and sorting its source', async () => {
   const fixed = 'fixed.html', live = 'live.html', may = 'may.html', other = 'other.html'

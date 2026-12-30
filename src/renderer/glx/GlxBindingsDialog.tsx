@@ -5,7 +5,7 @@ import { ArrowRight, Calculator, Link2, Plus, Sheet, Trash2, X } from 'lucide-re
 import { nanoid } from 'nanoid'
 import { updatedBindingSource, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
-import { publicReadings } from '../../core/delivery/workbook'
+import { publicReadings, trialReadings } from '../../core/delivery/workbook'
 import { linkedTextTarget, recordReadings } from '../../core/v2/guolingLinkageTargets'
 import type { GlxOfficeData } from '../../shared/workbench/glxOffice'
 import { displayCell, readCell } from '../../shared/workbench/officeCellValue'
@@ -175,6 +175,47 @@ function aliasInfo(item: Trial | PublicCells | undefined, path: string, sheet: s
     ...(item.sheetAlias && { sheetAlias: item.sheetAlias }), ...(Object.keys(aliases).length && { aliases }) }
 }
 
+/** Resume at the recorded physical positions, keeping the keys used by the web pages. */
+export function reconnectWorkbook(bindings: Bindings, path: string): Bindings {
+  function positionOf(row: PublicCells, cell: string) {
+    const current = row.frozenView?.cells[cell]
+    return current === null ? null : { sheet: row.frozenView?.sheet ?? row.sheet, cell: current ?? cell }
+  }
+  function trialPositions(row: Trial) {
+    const grants = trialReadings(bindings, row)
+    return [row.input, ...row.outputs].map(cell => {
+      // Unpublished trial cells track their own positions. Reported ones
+      // share the publication that supplied the value at freeze time.
+      const key = row.aliases?.[cell] ?? cell
+      const at = row.frozen?.placements?.[key]
+      if (at !== undefined) return at
+      const grant = grants.find(g => g.snapshot === row.frozen?.snapshot && g.cells.includes(cell))
+      return grant ? positionOf(grant, cell) : { sheet: row.sheet, cell }
+    })
+  }
+  function reconnect<T extends PublicCells | Trial>(row: T): T {
+    if (row.path !== path || !row.frozen) return row
+    const next = { ...row }
+    const points = 'cells' in row ? row.cells.map(cell => positionOf(row, cell)) : trialPositions(row)
+    const sheet = points[0]?.sheet ?? row.sheet
+    const cells = points.map(point => {
+      if (!point || point.sheet !== sheet) throw new Error('原单元格已删除或分属不同工作表，已保留固定值。请用“连接工作簿”重新选择。')
+      return point.cell
+    })
+    delete next.frozen
+    delete next.aliases
+    delete next.sheetAlias
+    if ('cells' in next) {
+      delete next.snapshot
+      delete next.frozenReports
+      delete next.frozenView
+      next.cells = cells
+    } else [next.input, ...next.outputs] = cells
+    return { ...next, sheet, ...aliasInfo(row, path, sheet, cells), readingOrigin: row.readingOrigin }
+  }
+  return { ...bindings, publicCells: bindings.publicCells?.map(reconnect), trials: bindings.trials?.map(reconnect) }
+}
+
 // Keep the fixed readings and the independent trial in the same reader sheet.
 // Otherwise connecting one range would renumber sheet(name, occurrence).
 function reconnectSheet(bindings: Bindings, previous: PublicCells | Trial, path: string, sheet: string) {
@@ -315,18 +356,7 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
   const detached = workbookRows.length > 0 && workbookRows.every(row => row.frozen)
   async function toggleWorkbook() {
     if (detached) {
-      function reconnect<T extends Trial | PublicCells>(row: T) {
-        if (row.path !== path) return row
-        const next = { ...row }
-        delete next.frozen
-        if ('cells' in next) {
-          delete next.snapshot
-          delete next.frozenReports
-          delete next.frozenView
-        }
-        return next
-      }
-      await onBindings({ ...bindings, publicCells: bindings.publicCells?.map(reconnect), trials: bindings.trials?.map(reconnect) })
+      await onBindings(reconnectWorkbook(bindings, path))
       return '已恢复这本工作簿的网页读数和试算。'
     }
     const data = await inspect({ path, freezeWorkbook: true })
