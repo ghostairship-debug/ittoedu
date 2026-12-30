@@ -228,23 +228,6 @@ export async function collectPageFiles(source: string, attachments: InputContext
     dataFiles.set(js, dataFiles.has(js) ? null : ref)
   }
   const missing = new Set<string>()
-  const results = new Map<string, Uint8Array>()
-  if (readImage) {
-    let next = 1
-    const rewrite = imageResultRewriter(async resource => {
-      const image = await readImage(resource).catch(error => {
-        if (error instanceof Error && error.name === 'AbortError') throw error
-        return null
-      })
-      const extension = image?.mimeType.match(/^image\/(png|jpeg|webp)$/)?.[1]
-      if (!image || !extension) { missing.add(resource); return }
-      let path: string
-      do { path = `assets/result-${next++}.${extension}` } while (files.has(path) || source.includes(path))
-      results.set(path, Uint8Array.from(image.bytes))
-      return path
-    })
-    source = await rewrite(source, 'html')
-  }
   // Resolve a named dependency only when this reply actually references it.
   // Older chat files never populate a directory or disambiguate a new upload.
   let history: Promise<NamedReferences> | undefined
@@ -258,7 +241,6 @@ export async function collectPageFiles(source: string, attachments: InputContext
     return (await history).get(name)
   }
   const readRelative = async (path: string) => {
-    if (results.has(path)) return results.get(path)
     const companion = companions.get(path)
     if (companion) return new TextEncoder().encode(companion.source)
     const name = path.replace(/^assets\//, '')
@@ -281,7 +263,10 @@ export async function collectPageFiles(source: string, attachments: InputContext
       missing.add(path)
     }
   }
-  const closure = await captureHtmlClosure({ html: source, extractResources: analyzeHtmlResources, readRelative,
+  // Resolve the original graph before naming results. A stylesheet or nested
+  // page can own a path absent from the entry. Handles aren't local files.
+  const original = readImage ? await imageResultRewriter(async () => '#')(source, 'html') : source
+  const closure = await captureHtmlClosure({ html: original, extractResources: analyzeHtmlResources, readRelative,
     readRelativeDirectory: async directory => {
       const images = new Map<string, Uint8Array>()
       for (const [path, bytes] of Object.entries(submitted?.assets ?? {})) {
@@ -293,6 +278,24 @@ export async function collectPageFiles(source: string, attachments: InputContext
       }
       return images
     } })
+  const results = new Map<string, Uint8Array>()
+  if (readImage && original !== source) {
+    const reserved = new Set([...files.keys(), ...closure.localReferences].map(path => path.toLowerCase()))
+    let next = 1
+    const rewrite = imageResultRewriter(async resource => {
+      const image = await readImage(resource).catch(error => {
+        if (error instanceof Error && error.name === 'AbortError') throw error
+        return null
+      })
+      const extension = image?.mimeType.match(/^image\/(png|jpeg|webp)$/)?.[1]
+      if (!image || !extension) { missing.add(resource); return }
+      let path: string
+      do { path = `assets/result-${next++}.${extension}` } while (reserved.has(path) || source.includes(path))
+      results.set(path, Uint8Array.from(image.bytes))
+      return path
+    })
+    source = await rewrite(source, 'html')
+  }
   for (const item of closure.diagnostics) if (item.reference &&
     (item.code === 'missing-relative-resource' || item.code === 'missing-relative-directory')) missing.add(item.reference)
   const syntaxErrors = closure.diagnostics
