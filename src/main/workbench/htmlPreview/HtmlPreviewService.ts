@@ -221,11 +221,10 @@ function projectCsvImports(html: string, lease: ActiveLease, files?: readonly st
   const first = scanHtmlSource(html).tokens.find(token => token.kind === 'start-tag' && token.name === 'script'
     && !token.attributes?.some(a => a.name === 'type' && a.decodedValue?.trim().toLowerCase() === 'importmap'))
   if (!first) return html
-  const imports = Object.fromEntries(files.flatMap((name, index) => {
+  const imports = Object.fromEntries(files.map((name, index) => {
     const file = name.split(/[?#]/, 1)[0]!
-    if (!lease.readDraftResource && !lease.public.localData?.some(item => item.name === file)) return []
     const url = htmlPreviewFileUrl(lease.token, file)
-    return [[new URL(url + name.slice(file.length)).href, url + '?csv=' + lease.token + '&id=' + index]]
+    return [new URL(url + name.slice(file.length)).href, url + '?csv=' + lease.token + '&id=' + index]
   }))
   const map = '<script type="importmap">' + JSON.stringify({ imports }).replaceAll('<', '\\u003c') + '</script>'
   return html.slice(0, first.span.start) + map + html.slice(first.span.start)

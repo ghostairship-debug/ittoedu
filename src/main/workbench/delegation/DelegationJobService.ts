@@ -96,7 +96,7 @@ export interface DelegationJobSnapshot {
   candidateComplete?: boolean
   childRunId?: string
   externalRunIds?: string[]
-  /** Durable native executor admission. False proves no child executor was entered; true is conservative after interruption. */
+  /** Durable executor admission. False proves no executor was entered; true is conservative after interruption. */
   executionStarted?: boolean
   /** Original owner code and executor boundary; optional for historical receipts. */
   failure?: { phase: 'preparation' | 'execution'; code: string }
@@ -1245,8 +1245,7 @@ export class DelegationJobService {
       const job: Stored = { version: 1, taskId: input.taskId, runId: input.runId, jobId: input.jobId, requestDigest,
         status: stopped ? 'cancelled' : 'preparing', terminal: stopped, stopped, goal: input.goal, createdAt: time, updatedAt: time,
         ...(stopped ? { reason: '此操作已取消，尚未启动子执行器；父任务的后续新操作仍可继续。' } : {}),
-        executionKind, billedAmount: null,
-        ...(['native', 'acp'].includes(executionKind) ? { executionStarted: false } : {}),
+        executionKind, executionStarted: false, billedAmount: null,
         ...(nativeAcceptance?.intent ? { nativeIntent: structuredClone(nativeAcceptance.intent),
           target: nativeAcceptance.intent.target, role: nativeAcceptance.intent.role } : {}),
         ...(nativeAcceptance?.acpIntent ? { acpIntent: structuredClone(nativeAcceptance.acpIntent), role: nativeAcceptance.acpIntent.role } : {}),
@@ -1458,7 +1457,7 @@ export class DelegationJobService {
       } catch (error) { job.status = 'unknown'; job.artifacts = []; job.reason = `ACP 原回执尚不能结算，未重新执行：${error instanceof Error ? error.message : String(error)}` }
       job.terminal = true; job.updatedAt = this.now().toISOString(); await this.save(job, messages); return
     }
-    if (job.executionStarted === false && (job.executionKind === 'native' || job.executionKind === 'acp')) {
+    if (job.executionStarted === false) {
       job.stopped ||= this.stoppedRuns.has(job.runId) || await this.operationCancelled(job.runId, job.jobId)
       job.status = job.stopped ? 'cancelled' : 'failed'
       job.reason = job.stopped ? '准备期间已取消，尚未启动子执行器。' : '宿主重启中断了作业准备，尚未启动子执行器。'
@@ -1547,9 +1546,10 @@ export class DelegationJobService {
       }
       const copyRoot = await prepare(active.controller.signal)
       active.controller.signal.throwIfAborted()
-      await this.update(jobId, job => { job.copyRoot = copyRoot; job.expectedArtifacts = input.expectedArtifacts;
-        if (!job.stopped) job.status = 'running'
-        if (active.kind === 'native' || active.kind === 'acp') job.executionStarted = true })
+      await this.update(jobId, job => {
+        job.copyRoot = copyRoot; job.expectedArtifacts = input.expectedArtifacts
+        if (!job.stopped && !active.controller.signal.aborted) { job.status = 'running'; job.executionStarted = true }
+      })
       active.controller.signal.throwIfAborted()
       executionStarted = true
       let queued = false
@@ -1568,11 +1568,12 @@ export class DelegationJobService {
         ? { artifacts: [], diagnostics: [] } : result.status === 'verified' && staged ? staged
           : await (active.snapshotMetrics ? active.snapshotMetrics.measure('sealing', seal) : seal())
       const settle = () => this.update(jobId, (job, messages) => {
-        job.reason = result!.reason.slice(0, 1000); job.artifacts = artifacts
+        job.reason = result!.reason.slice(0, 1000)
         if (result!.reason.length > 1000) messages.push(result!.reason)
         if (result!.diagnostic) messages.push(result!.diagnostic)
         for (const message of artifactDiagnostics) messages.push(message)
         job.stopped ||= active.controller.signal.aborted
+        job.artifacts = job.stopped ? [] : artifacts
         job.status = job.stopped
           ? result!.status === 'cancelled' || result!.status === 'verified' ? 'cancelled' : 'unknown'
           : result!.status === 'verified' ? 'ready' : result!.status

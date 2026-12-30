@@ -17,7 +17,9 @@ const invalidTarget = (message: string, suggestion = '请换一个文件名或�
 export async function saveFileArtifactAs(window: BrowserWindow, input: FileArtifactSaveAsRequest): Promise<FileArtifactSaveAsResult | null> {
   const host = documentHost(), artifacts = host.artifacts
   const office = new OfficeFileService(host)
-  const source = artifacts.resolveBinding(input.kind === 'office' ? office.baseBinding(input.binding) : input.binding)
+  const source = input.kind === 'office'
+    ? { ...input.binding, path: office.verifyDraftTarget(input.binding) }
+    : artifacts.resolveBinding(input.binding)
   await assertAuthorizedWorkspacePath(source.path)
   const extension = path.extname(source.path).toLowerCase()
   if (!extension || input.kind === 'office' && !['.docx', '.xlsx', '.pptx'].includes(extension)) throw invalidTarget('此文件格式不支持另存。', '当前修改已保留。')

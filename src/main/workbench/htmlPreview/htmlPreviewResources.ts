@@ -179,6 +179,15 @@ export function createHtmlPreviewResourceCollector(
       }
       collection ??= await collectResourceSources(source, root, current, extractResources)
       if (running?.promise === promise) {
+        // A reopened entry can load a newer module graph within the same lease.
+        // Its CSV bindings must use this capture, not the original list of data files.
+        if (collection !== previous && collection.csvImports) {
+          const { dependencies, csvImports } = collection
+          collection = { ...collection, csvImports: csvImports.filter(name => {
+            const version = dependencies.get(name.split(/[?#]/, 1)[0]!)
+            return version !== undefined && version !== 'missing'
+          }) }
+        }
         retained = { source, root, collection }
         opened?.files.clear()
         for (const [key, { filename, bytes }] of drafts) if (collection.dependencies.has(key)) opened?.files.set(filename, bytes)

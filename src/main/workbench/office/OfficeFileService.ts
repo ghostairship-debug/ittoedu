@@ -330,6 +330,9 @@ export class OfficeFileService {
     let copied = false
     let savedPath: string | undefined
     try {
+      // Save As copies the opened draft, even when an external edit prevents
+      // saving in place. Refresh the file binding, never the draft's baseVersion.
+      if (draft.dirty && !sameWorkspacePath(target, binding.path)) draft.base = await artifacts.bind(binding.path)
       const saved = await artifacts.saveCopy(draft.base, target, bytes, overwrite)
       const sameTarget = sameWorkspacePath(saved.path, draft.binding.path)
       if (!sameTarget) openOfficeDraft(artifacts, saved)

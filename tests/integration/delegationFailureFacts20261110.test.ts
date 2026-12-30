@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
+import { LocalToolRunner } from '../../src/main/workbench/delegation/LocalToolRunner'
 import type { NativeTaskRunner } from '../../src/main/workbench/delegation/NativeTaskRunner'
 import { createNativeTaskRequirementsSource } from '../../src/main/workbench/delegation/nativeTaskRequirements'
 
@@ -12,6 +13,72 @@ const roots: string[] = [], services: DelegationJobService[] = []
 afterEach(async () => {
   await Promise.all(services.splice(0).map(service => service.cancelRun('parent')))
   await Promise.all(roots.splice(0).map(root => fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })))
+})
+
+async function localPreview() {
+  const root = await fs.mkdtemp(path.join(tmpdir(), 'delegation-local-')); roots.push(root)
+  const localRunner = new LocalToolRunner()
+  vi.spyOn(localRunner, 'prepare').mockImplementation(async cwd => ({ cwd, executable: 'fixture', sandboxExecutable: 'fixture', args: [] }))
+  const run = vi.spyOn(localRunner, 'run').mockImplementation(async (taskId, { cwd }) => {
+    await fs.writeFile(path.join(cwd, 'answer.txt'), 'original')
+    return { taskId, status: 'verified', exitCode: 0, reason: 'finished', artifacts: [], externalChangesPossible: false }
+  })
+  const options = { directory: path.join(root, 'jobs'), copyRootBase: path.join(root, 'copies'), localRunner }
+  const service = new DelegationJobService(options); services.push(service)
+  const input = { runId: 'parent', jobId: 'local-job', taskId: 'task', intent: { command: 'fixture', outputs: ['answer.txt'] } }
+  await service.prepareLocal(input)
+  const reopen = async () => {
+    const directory = await fs.mkdtemp(path.join(root, 'interrupted-'))
+    await fs.cp(options.directory, directory, { recursive: true })
+    return new DelegationJobService({ ...options, directory })
+  }
+  return { service, input, run, reopen }
+}
+
+it('reports an interrupted local preview as never launched when approval was still pending', async () => {
+  const { input, reopen, run } = await localPreview()
+  expect(await (await reopen()).status(input.runId, input.jobId)).toMatchObject({ status: 'failed', terminal: true,
+    executionStarted: false, failure: { phase: 'preparation' } })
+  expect(run).not.toHaveBeenCalled()
+})
+
+it('does not advertise a local artifact stopped during sealing, including after reopening', async () => {
+  const { service, input, run, reopen } = await localPreview()
+  let entered!: () => void, release!: () => void
+  const sealing = new Promise<void>(resolve => { entered = resolve })
+  const resume = new Promise<void>(resolve => { release = resolve })
+  const seal = service['snapshotArtifactBytes'].bind(service)
+  service['snapshotArtifactBytes'] = async (...args) => {
+    const artifact = await seal(...args)
+    entered(); await resume
+    return artifact
+  }
+  service.authorizeLocal(input)
+  await service.startLocal(input)
+  await sealing
+  const stopped = await (async () => {
+    try {
+      expect(await (await reopen()).status(input.runId, input.jobId)).toMatchObject({ status: 'unknown', executionStarted: true, artifacts: [] })
+      return service.cancel(input.runId, input.jobId)
+    } finally { release() }
+  })()
+  expect(stopped).toMatchObject({ status: 'cancelled', terminal: true, stopped: true, exitCode: 0, artifacts: [] })
+  expect(await (await reopen()).status(input.runId, input.jobId)).toEqual(stopped)
+  await expect(service.readArtifact(input.runId, input.jobId, 'answer.txt')).rejects.toMatchObject({ code: 'artifact-not-ready' })
+  expect(run).toHaveBeenCalledOnce()
+})
+
+it('keeps a completed local artifact readable after a late stop and a change to the working copy', async () => {
+  const { service, input, run, reopen } = await localPreview()
+  service.authorizeLocal(input)
+  await service.startLocal(input)
+  const done = await service.wait(input.runId, input.jobId, 5000)
+  expect(done.status).toBe('ready')
+  await fs.writeFile(path.join(run.mock.calls[0]![1].cwd, 'answer.txt'), 'later change')
+  expect(await service.cancel(input.runId, input.jobId)).toEqual(done)
+  const { bytes } = await (await reopen()).readArtifact(input.runId, input.jobId, 'answer.txt')
+  expect(Buffer.from(bytes).toString()).toBe('original')
+  expect(run).toHaveBeenCalledOnce()
 })
 
 it.each(['native', 'acp'] as const)('settles only proven pre-execution interruptions for %s', async executionKind => {

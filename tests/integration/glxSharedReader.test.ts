@@ -1,5 +1,11 @@
 // @vitest-environment node
+import { mkdtemp, rmdir, unlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { expect, it } from 'vitest'
+import { createGlxBytes, createGlxModel, readGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData, projectDataToGlxModel } from '../../src/core/v2/glxDocumentModel'
 import { parseProject } from '../../src/core/v2/guolingProject'
 import { compileDelivery } from '../../src/core/delivery'
 import { launchTestChromium } from '../helpers/launchTestChromium'
@@ -126,6 +132,61 @@ it('restores saved progress only after the original program accepts entry', asyn
     expect(await page.evaluate(()=>(window as unknown as {reader:Reader}).reader.back())).toBe(false)
   } finally { await browser.close() }
 },20000)
+
+it('离线重开后，原程序拒绝恢复时，旧窗口不能覆盖其他窗口保存的进度', async () => {
+  const work = project(true)
+  const picture = '<img src="图例.svg" alt="图例">'
+  work.files['图例.svg'] = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="10"/></svg>'
+  work.files['play.html'] = html.replace('<input', picture + '<input')
+  work.files['note.html'] += picture
+  const model = projectDataToGlxModel(work, createGlxModel({ title: '折返' }))
+  const reopened = modelToProjectData(await readGlxModel(await createGlxBytes(model)))
+  const reader = await compileDelivery(reopened, { readerProgress: true })
+  const browser = await launchTestChromium()
+  const dir = await mkdtemp(join(tmpdir(), 'reader-session-'))
+  const file = join(dir, '折返.html')
+  try {
+    await writeFile(file, reader.html)
+    const context = await browser.newContext({ offline: true })
+    context.setDefaultTimeout(3500)
+    const open = async () => {
+      const page = await context.newPage()
+      await page.goto(pathToFileURL(file).href)
+      await page.waitForSelector('#progress button:enabled', { state: 'attached' })
+      return page
+    }
+    const [first, stale] = await Promise.all([open(), open()])
+    const current = first.frameLocator('section[data-page]:visible > iframe')
+    const width = () => current.getByAltText('图例').evaluate((image: HTMLImageElement) => image.naturalWidth)
+    await expect.poll(width).toBe(24)
+    await current.locator('#answer').fill('橙')
+    await current.locator('#next').click()
+    await first.locator('[data-page=break]:visible').waitFor()
+    await expect.poll(width).toBe(24)
+    await first.locator('#next').click()
+    await first.locator('[data-page=last]:visible').waitFor()
+    await first.locator('#progress summary').click()
+    await first.getByRole('button', { name: '保存进度' }).click()
+    await first.getByText('已保存到本机。').waitFor()
+    await stale.locator('#progress summary').click()
+    await stale.getByRole('button', { name: '恢复进度' }).click()
+    await stale.getByText('未能恢复进度', { exact: false }).waitFor()
+    await stale.getByRole('button', { name: '保存进度' }).click()
+    const status = stale.locator('#progress output')
+    await expect.poll(() => status.textContent()).not.toContain('未能恢复进度')
+    expect(await status.textContent()).toContain('其他窗口已更改进度')
+    await stale.frameLocator('[data-page=first] > iframe').locator('#answer').fill('梨')
+    await stale.getByRole('button', { name: '恢复进度' }).click()
+    await stale.locator('[data-page=last]:visible').waitFor()
+    await stale.locator('#progress summary').click()
+    await stale.getByRole('button', { name: '保存进度' }).click()
+    await stale.getByText('已保存到本机。').waitFor()
+  } finally {
+    await browser.close()
+    await unlink(file)
+    await rmdir(dir)
+  }
+}, 20000)
 
 it('preloads one frame per program, opens partial decks and prepares separate print surfaces', async () => {
   const all = project(false)

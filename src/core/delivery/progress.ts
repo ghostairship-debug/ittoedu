@@ -86,10 +86,12 @@ export function readerProgress(project: ProjectData, states: boolean, cameras: b
       ${gated ? 'for (const id of data.visited ?? []) journey.visited.add(id)' : ''}
       ${cameras ? 'return cameras.find(c => c.id === data.cameraId && c.pageId === data.pageId && !c.block?.hidden)' : ''}
     }
-    function resume(data) {
+    function resume({data, revision: savedRevision}) {
       if (!pageFor(data.pageId)) return tell('保存的页面已移除。可以清除旧进度。')
       busy(true)
       go(data.pageId,undefined,true,() => restorePosition(data)).then(ok => {
+        // A rejected turn leaves the old window on its previous progress.
+        if (ok) revision = savedRevision
         busy(false)
         tell(ok ? '已恢复本机进度。' : '未能恢复进度，请检查原网页的进入条件。')
       })
@@ -116,12 +118,12 @@ export function readerProgress(project: ProjectData, states: boolean, cameras: b
         tx.oncomplete = () => {
           busy(false)
           if (conflict) return tell('其他窗口已更改进度。请先恢复进度，再决定是否保存。')
+          if (action === restore && record.data) return resume(record)
           revision = record.revision
           if (action === clear) {
             ${exercises ? 'answers.clear()' : ''}
             tell('已清除本机进度。当前阅读位置保持不变。')
           } else if (!record.data) tell('本机还没有保存进度。')
-          else if (action === restore) resume(record.data)
           else tell(action === save ? '已保存到本机。' : '本机有进度，可恢复后继续阅读。')
         }
       } catch { unavailable() }

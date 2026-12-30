@@ -2,7 +2,9 @@
 import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { expect, it, onTestFinished } from 'vitest'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { PreviewNetworkPolicy } from '../../src/main/previewNetworkPolicy'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { HtmlPreviewService } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
@@ -176,6 +178,36 @@ it('tracks only referenced local data and reads its current open revision on ref
   expect(after.lease.localScripts).toBeUndefined()
   expect(await (await after.get('data/times.csv')).text()).toBe(source)
   expect(await fs.readFile(path, 'utf8')).toBe(original)
+})
+
+it('refreshes CSV module bindings after an unsaved script switches tables and exports the same draft offline', async () => {
+  const { file, open, edit } = await fixture()
+  await fs.writeFile(file('index.html'), '<body><script type="module" src="./main.js"></script>')
+  const script = 'import rows from "./old.csv";document.body.textContent=rows[0].name'
+  await fs.writeFile(file('main.js'), script)
+  await fs.writeFile(file('old.csv'), 'name\n旧表')
+  await fs.writeFile(file('new.csv'), 'name\n磁盘')
+  const { get, lease, capture } = await open()
+  const bindings = async () => JSON.parse(/<script type="importmap">(.*?)<\/script>/.exec(await (await get()).text())![1]).imports
+  expect(Object.keys(await bindings())).toEqual([new URL('old.csv', lease.url).href])
+  await edit('main.js', source => source.replace('old.csv', 'new.csv'))
+  await edit('new.csv', source => source.replace('磁盘', '新稿'))
+  const imports = await bindings()
+  const url = new URL('new.csv', lease.url).href
+  expect(Object.keys(imports)).toEqual([url])
+  expect(await (await get(imports[url])).text()).toContain('新稿')
+  expect(await (await get('new.csv')).text()).toBe('name\n新稿')
+  await fs.mkdir(file('reader'))
+  const standalone = file('reader/index.html')
+  await fs.writeFile(standalone, await preparePortableHtml(await capture()))
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true })
+    await page.goto(pathToFileURL(standalone).href)
+    await page.getByText('新稿', { exact: true }).waitFor({ timeout: 3000 })
+  } finally { await browser.close() }
+  expect(await fs.readFile(file('main.js'), 'utf8')).toBe(script)
+  expect(await fs.readFile(file('new.csv'), 'utf8')).toBe('name\n磁盘')
 })
 
 it('keeps fetch raw when two modules import the same edited table in preview', async () => {

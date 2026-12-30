@@ -61,6 +61,41 @@ it.each(['docx', 'xlsx', 'pptx'] as const)('copies the current %s draft and keep
   expect(JSON.stringify(inspectOfficeContent(await fs.readFile(source), format))).toContain('Original')
 }, 20_000)
 
+it('rescues the shared Office draft as a copy after a disk conflict without replacing the external original', async () => {
+  const { directory, host } = await workspace()
+  const source = path.join(directory, '通知.docx'), target = path.join(directory, '另存.docx')
+  const original = await applyOfficeContent(undefined, { format: 'docx', operation: 'create', blocks: [
+    { type: 'paragraph', text: '周一' }, { type: 'paragraph', text: '东门' },
+  ] })
+  await fs.writeFile(source, original.bytes)
+  const office = new OfficeFileService(host), opened = await office.bindWorking(source, true)
+  const human = await office.edit(opened, { format: 'docx', operation: 'edit', edits: [
+    { type: 'paragraph', index: 0, text: '周二' },
+  ] }, { actor: 'human' })
+  const draft = await office.edit(human.binding, { format: 'docx', operation: 'edit', edits: [
+    { type: 'paragraph', index: 1, text: '南门' },
+  ] }, { actor: 'ai' })
+  const external = await applyOfficeContent(original.bytes, { format: 'docx', operation: 'edit', edits: [
+    { type: 'paragraph', index: 0, text: '外部改为周三' },
+  ] })
+  await fs.writeFile(source, external.bytes)
+  await expect(office.saveWorking(draft.binding)).rejects.toThrow('磁盘文件已改变')
+  await host.artifacts.bind(source)
+  const request: FileArtifactSaveAsRequest = { kind: 'office', binding: draft.binding, openPaths: [source] }
+  // An existing file reached by adding the extension has no overwrite confirmation.
+  const occupied = path.join(directory, '已有文件')
+  await fs.writeFile(occupied + '.docx', original.bytes)
+  desktop.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: occupied })
+  await expect(saveFileArtifactAs({} as never, request)).rejects.toThrow()
+  expect(office.isDraftDirty(source)).toBe(true)
+  await expect(office.saveWorking(draft.binding)).rejects.toThrow('磁盘原件已改变')
+  desktop.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target })
+  const copy = await saveFileArtifactAs({} as never, request)
+  expect(copy).toMatchObject({ kind: 'office', snapshot: { binding: { path: target }, draftDirty: false } })
+  expect(inspectOfficeContent(await fs.readFile(target), 'docx')).toMatchObject({ paragraphs: [{ text: '周二' }, { text: '南门' }] })
+  expect(inspectOfficeContent(await fs.readFile(source), 'docx')).toMatchObject({ paragraphs: [{ text: '外部改为周三' }, { text: '东门' }] })
+}, 20_000)
+
 it('distinguishes the original, an open target and an incompatible extension before writing a copy', async () => {
   const { directory, host } = await workspace()
   const source = path.join(directory, '原图.png'), other = path.join(directory, '另一个窗口.png')
