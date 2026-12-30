@@ -62,27 +62,27 @@ it('leaves complete documents, unstyled fragments and edits under author control
 })
 
 it('ships point-and-explain controls only for opt-in objects, without sending the runtime to the author', async () => {
-  const pick = '<main><button data-wrong="再看一次">甲</button><button data-right="因为…">乙</button></main><aside>选一个</aside>'
+  const pick = '<main><button data-feedback="再看一次">甲</button><button data-correct="true" data-feedback="因为…">乙</button></main><aside>选一个</aside>'
   const { send, requests, workspaceRoot } = await creationWorkspace(i =>
     [{ name: 'produce', input: inquiry }, pick][i - 1] ?? '已保存。', undefined, true, classroom().preview, true)
   const run = await send('创作一个有讲解的点选课件。')
   expect(run.status).toBe('completed')
   const instructions = JSON.stringify(requests[1])
-  expect(instructions).toContain('data-right')
+  expect(instructions).toContain('data-feedback')
   expect(instructions).not.toContain('data-inquiry-review')
   const html = await readFile(join(workspaceRoot, inquiry.to), 'utf8')
   expect(html).toContain(pick)
   expect(html).toContain('<div data-inquiry-review')
   expect((html.match(/再看一次/g) ?? [])).toHaveLength(1)
   expect(productionParts(source + pick, inquiry, workspaceRoot)[0]?.body).toBe(source + pick)
-  const custom = activity + '<script>const example = \'<button data-right="yes">\'</script>'
+  const custom = activity + '<script>const example = \'<button data-correct="true" data-feedback="yes">\'</script>'
   const independent = productionParts(custom, inquiry, workspaceRoot)[0]?.body
   expect(independent).toContain(custom)
   expect(independent).not.toContain('data-inquiry-review')
 })
 
 it('assembles the selected lesson from one terminal content response and no runtime prompt', async () => {
-  const input = { title: 'A < B', main: '<button data-wrong="再看">甲</button><button data-right="对">乙</button>',
+  const input = { title: 'A < B', main: '<button data-correct="false" data-feedback="再看">甲</button><button data-correct="true" data-feedback="对">乙</button>',
     aside: '<h2>哪个更大？</h2>', css: 'main{gap:8px}' }
   const { send, requests, workspaceRoot } = await creationWorkspace(i =>
     [{ name: 'produce', input: inquiry }, { name: 'fillInquiry', input }][i - 1] ?? '已保存。', undefined, true, classroom().preview, true)

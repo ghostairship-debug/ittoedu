@@ -5,7 +5,7 @@ import { htmlPageTitle, replyCodeBlocks } from '../../../shared/html/htmlReplyCa
 import { escapeHtmlText } from '../../../shared/html/htmlSourceEscaping'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 
-const selection = '单题点选给按钮或图形写 data-right="讲解" 或 data-wrong="提示"，判题、改选和重来已内置。'
+const selection = '单题点选给每个按钮或图形写 data-feedback="本项讲解"，仅正确项加 data-correct="true"。判题、改选和重来已内置。'
 const fields = z.object({
   title: z.string(), main: z.string(), aside: z.string(), css: z.string().optional(), script: z.string().optional(),
 })
@@ -116,16 +116,17 @@ const style = `
 // Optional one-question interaction. The selected object is the sole source of its
 // explanation. No generated answer key, position mapping or external runtime.
 const choiceStyle = `
-:where([data-right],[data-wrong]){cursor:pointer;touch-action:manipulation}
-:where(aside>button:is([data-right],[data-wrong])){text-align:start;padding:.7em 1em}
-:where([data-right],[data-wrong]):focus-visible{outline:3px solid #2364c5;outline-offset:4px}
-:is([data-right],[data-wrong])[aria-pressed=true]{
+:where([data-feedback]){cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+:where(aside>button[data-feedback]){text-align:start;padding:.7em 1em}
+:where([data-feedback]):focus-visible{outline:3px solid #2364c5;outline-offset:4px}
+[data-feedback][aria-pressed=true]{
   outline:3px solid var(--result);outline-offset:2px;box-shadow:0 0 0 6px #fff
 }
-:where([data-right],[data-verdict=right]){--result:#086650;--tint:#e5f6ee}
-:where([data-wrong],[data-verdict=wrong]){--result:#9f3e17;--tint:#fff0e5}
-:where(button[data-right],button[data-wrong])[aria-pressed=true]{color:var(--result);background:var(--tint)}
+:where([data-verdict=right]){--result:#086650;--tint:#e5f6ee}
+:where([data-verdict=wrong]){--result:#9f3e17;--tint:#fff0e5}
+:where(button[data-feedback])[aria-pressed=true]{color:var(--result);background:var(--tint)}
 @media(min-width:861px){
+  :where(body>main:has([data-feedback])){align-self:start}
   :where(body>aside:has(>[data-inquiry-review])){
     background:linear-gradient(160deg,#fff 58%,var(--wash));padding:clamp(22px,2.45vw,36px)
   }
@@ -138,6 +139,12 @@ const choiceStyle = `
 [data-inquiry-review] output{display:grid;gap:.2em;min-width:0}
 [data-inquiry-review] span{color:var(--ink)}
 [data-inquiry-review] button{padding:.4em .6em;color:inherit;font-size:.9em}
+@media(max-width:860px){
+  [data-inquiry-review]:not([hidden]){
+    position:sticky;bottom:max(8px,env(safe-area-inset-bottom));z-index:2;max-height:36svh;overflow:auto;
+    box-shadow:0 5px 22px #14333829;border:1px solid color-mix(in srgb,var(--result) 25%,white)
+  }
+}
 `
 
 const choiceControl = `
@@ -148,14 +155,23 @@ const choiceControl = `
 <script>
 (() => {
   const review = document.querySelector('[data-inquiry-review]')
-  const choices = document.querySelectorAll('[data-right],[data-wrong]')
+  const choices = document.querySelectorAll('[data-feedback]')
   const panel = document.querySelector('body > aside')
   const verdict = review.querySelector('strong')
   const explanation = review.querySelector('span')
-  if (panel) panel.append(review)
+  // A long vertical scene can put the task panel a full screen below the choice.
+  const compact = matchMedia('(max-width:860px)')
+  function placeReview() {
+    (compact.matches || !panel ? document.body : panel).append(review)
+  }
+  placeReview()
+  compact.addEventListener('change', placeReview)
   let selected
   function select(item) {
-    if (selected) selected.setAttribute('aria-pressed', 'false')
+    if (selected) {
+      selected.setAttribute('aria-pressed', 'false')
+      delete selected.dataset.verdict
+    }
     selected = item
     review.hidden = !item
     if (!item) {
@@ -164,11 +180,15 @@ const choiceControl = `
       return
     }
     item.setAttribute('aria-pressed', 'true')
-    const right = item.hasAttribute('data-right')
-    review.dataset.verdict = right ? 'right' : 'wrong'
+    const right = item.dataset.correct === 'true' || item.dataset.correct === ''
+    item.dataset.verdict = review.dataset.verdict = right ? 'right' : 'wrong'
     verdict.textContent = right ? '✓  答对了' : '×  再试一次'
-    explanation.textContent = item.getAttribute(right ? 'data-right' : 'data-wrong')
-    review.scrollIntoView({block:'nearest'})
+    explanation.textContent = item.dataset.feedback
+    review.scrollTop = 0
+    if (compact.matches) {
+      const overlap = item.getBoundingClientRect().bottom + 10 - review.getBoundingClientRect().top
+      if (overlap > 0) window.scrollBy(0, overlap)
+    } else review.scrollIntoView({block:'nearest'})
   }
   for (const item of choices) {
     item.setAttribute('aria-pressed', 'false')
@@ -204,8 +224,8 @@ export function composeInquiry(source: string) {
   if (htmlDocumentKind(source) === 'document') return source
   const { tokens } = scanHtmlSource(source)
   const title = escapeHtmlText(htmlPageTitle(source, tokens))
-  const choices = tokens.some(t => t.kind === 'start-tag' &&
-    t.attributes?.some(a => a.name === 'data-right' || a.name === 'data-wrong'))
+  const choices = tokens.some(t => t.kind === 'start-tag' && t.attributes?.some(a => a.name === 'data-feedback')
+    && t.attributes.some(a => a.name === 'data-correct'))
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
