@@ -62,17 +62,17 @@ function bind(node: unknown, scope: Scope): void {
 export function sourceImports(source: string, onCall?: (node: SourceSyntaxNode) => void,
   onModuleAsset?: (literal: SourceSyntaxNode, base: SourceSyntaxNode, worker: boolean) => void,
   onTypeReexport?: (node: SourceSyntaxNode) => void,
-  onReference?: (literal: SourceSyntaxNode) => void): string[] | undefined {
+  onReference?: (literal: SourceSyntaxNode, dynamicImport?: SourceSyntaxNode) => void): string[] | undefined {
   const root = parseSourceSyntax(source)
   if (!root) return undefined
   const imports: string[] = []
   const calls: { argument: unknown; scope: Scope }[] = []
   const assets: { literal: SourceSyntaxNode; base: SourceSyntaxNode; scope: Scope; worker?: string }[] = []
   let mutable = false
-  function reference(node: unknown) {
+  function reference(node: unknown, dynamicImport?: SourceSyntaxNode) {
     if (syntaxNode(node) && typeof node.value === 'string') {
       imports.push(node.value)
-      onReference?.(node)
+      onReference?.(node, dynamicImport)
     }
   }
   function visit(node: SourceSyntaxNode, parent: Scope, owner?: SourceSyntaxNode) {
@@ -103,7 +103,7 @@ export function sourceImports(source: string, onCall?: (node: SourceSyntaxNode) 
       }
       reference(node.source)
     }
-    if (node.type === 'ImportExpression') reference(node.source)
+    if (node.type === 'ImportExpression') reference(node.source, node)
     if (node.type === 'TSImportEqualsDeclaration' && node.importKind !== 'type') {
       bind(node.id, scope)
       if (syntaxNode(node.moduleReference) && node.moduleReference.type === 'TSExternalModuleReference')

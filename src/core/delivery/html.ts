@@ -7,7 +7,7 @@ import { fileResourceMime } from '../../shared/document/fileResourceMime'
 import { csvModule, loadRuntimeEsbuild, sourceLoader } from './esbuildRuntime'
 import type { WebModuleGraph } from '../../shared/html/modules/moduleGraph'
 import { portableModuleMap } from '../../shared/html/modules/portablePrograms'
-import { sourceImports } from '../../shared/html/modules/sourceSyntax'
+import { sourceImports, type SourceSyntaxNode } from '../../shared/html/modules/sourceSyntax'
 import { markJsxRows } from '../../shared/html/modules/glxJsxRows'
 import { moduleSourceNames } from '../../shared/html/modules/modulePath'
 import { moduleImportReferences } from '../../shared/runtime/moduleImportReferences'
@@ -138,6 +138,16 @@ type ReaderDocument = { owner: string; workbookResponse: boolean }
 type ReaderEntry = { path: string; inline?: string; loader: 'js' | 'css'; suffix?: string; alias?: string }
 export type PreviewImageUrl = (path: string, mime: string, value: Uint8Array) => string | undefined
 
+// Serialized into the reader. Attribute getters run once, and failures reject
+// the import promise before the bundled JSON module is evaluated.
+async function importLocalJson(options: { with?: object }, load: () => Promise<unknown>) {
+  const attributes = options?.with
+  const fields = attributes && (({}).constructor as ObjectConstructor).entries(attributes)
+  if (!fields || fields.length !== 1 || fields[0]![0] !== 'type' || fields[0]![1] !== 'json')
+    throw new TypeError('JSON 模块需要 type 为 json 的导入属性')
+  return load()
+}
+
 export class ReaderSources {
   private readonly resolve
   readonly externalHosts = new Set<string>()
@@ -267,11 +277,19 @@ export class ReaderSources {
     return code
   }
 
+  private mappedModule(ref: string, map?: ReaderImportMap) {
+    if (!map || !Object.hasOwn(map.bindings, ref)) return
+    const target = map.bindings[ref]!
+    return /^data:/i.test(target) ? { path: target, external: true }
+      : { path: this.path(map.document, target), namespace: 'project' }
+  }
+
   // The bundled script runs from a data URL. Resolve static asset URLs against
   // the original module before bundling, keeping URL objects and authored code intact.
-  private moduleSource(path: string, code: string) {
+  private moduleSource(path: string, code: string, map?: ReaderImportMap) {
     const typed = /\.(?:[cm]?ts|tsx)$/i.test(path)
-    if (!(code.includes('URL') && code.includes('meta')) && !(typed && code.includes('export') && code.includes('type'))) return code
+    const importsJson = code.includes('import') && (!!map || /\.json/i.test(code))
+    if (!importsJson && !(code.includes('URL') && code.includes('meta')) && !(typed && code.includes('export') && code.includes('type'))) return code
     const edits: { from: number; to: number; value: string }[] = []
     sourceImports(code, undefined, (literal, base) => {
       const ref = literal.value as string
@@ -284,6 +302,19 @@ export class ReaderSources {
       // esbuild resolves "export { type X } from ..." before erasing it.
       // No runtime module exists for a declaration-only dependency.
       edits.push({ from: node.start, to: node.end, value: 'export {};' })
+    } : undefined, importsJson ? (literal, dynamic) => {
+      const options = dynamic?.options as SourceSyntaxNode | undefined
+      const ref = literal.value as string
+      if (!dynamic || !options) return
+      try {
+        const mapped = this.mappedModule(ref, map)
+        const target = mapped ? !mapped.external && mapped.path : local(ref) && this.path(path, ref, true)
+        if (!target || sourceLoader(target) !== 'json') return
+      } catch { return } // Keep optional requests for missing files catchable.
+      // esbuild leaves import('./data.json', options) relative to the generated
+      // data URL. Give it a static request while retaining the authored options.
+      edits.push({ from: dynamic.start, to: options.start, value: `(${importLocalJson.toString()})((` },
+        { from: options.end, to: dynamic.end, value: `),()=>import(${JSON.stringify(ref)},{with:{type:"json"}}))` })
     } : undefined)
     for (const edit of edits.sort((a, b) => b.from - a.from))
       code = code.slice(0, edit.from) + edit.value + code.slice(edit.to)
@@ -305,10 +336,9 @@ export class ReaderSources {
             return entry.inline === undefined ? { path: entry.path, namespace: 'project', suffix: entry.suffix }
               : { path: args.path, namespace: 'inline' }
           }
-          if (map && ['import-statement', 'dynamic-import'].includes(args.kind) && Object.hasOwn(map.bindings, args.path)) {
-            const target = map.bindings[args.path]
-            if (/^data:/i.test(target)) return { path: target, external: true }
-            return { path: this.path(map.document, target), namespace: 'project' }
+          if (['import-statement', 'dynamic-import'].includes(args.kind)) {
+            const mapped = this.mappedModule(args.path, map)
+            if (mapped) return mapped
           }
           if (!local(args.path)) {
             this.noteExternal(args.path)
@@ -321,7 +351,7 @@ export class ReaderSources {
         })
         api.onLoad({ filter: /.*/, namespace: 'inline' }, args => {
           const { path, inline, loader } = entries.get(Number(args.path))!
-          return { contents: loader === 'js' ? this.moduleSource(path, this.scriptResources(inline!, document, path)) : inline, loader }
+          return { contents: loader === 'js' ? this.moduleSource(path, this.scriptResources(inline!, document, path), map) : inline, loader }
         })
         api.onLoad({ filter: /.*/, namespace: 'project' }, args => {
           if (inlineAsset.test(args.path)) return { contents: this.asset(args.path), loader: 'text' }
@@ -330,7 +360,7 @@ export class ReaderSources {
           if (!loader) throw new Error('不支持的导入 ' + args.path)
           const original = this.text(args.path)
           const body = this.markTextOrigins ? markJsxRows(args.path, original) : original
-          return { contents: loader === 'css' || loader === 'json' ? body : this.moduleSource(args.path, this.scriptResources(body, document, args.path)), loader }
+          return { contents: loader === 'css' || loader === 'json' ? body : this.moduleSource(args.path, this.scriptResources(body, document, args.path), map), loader }
         })
       } }],
     })
