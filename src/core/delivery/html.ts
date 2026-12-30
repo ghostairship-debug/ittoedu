@@ -24,8 +24,8 @@ import { htmlSourceLocation } from '../v2/htmlLocation'
 import { legacyConsumerId, legacyRuleScript } from '../../shared/html/v2/legacyReplay'
 import { publicReadings } from './workbook'
 import { fetchDataMime } from '../htmlImport/staticDataFetch'
-import { mediaTypeForPath } from '../htmlImport/resourceMedia'
-import { dynamicImageResolver } from '../htmlImport/extractHtmlResources'
+import { mediaTypeForFile } from '../htmlImport/resourceMedia'
+import { dynamicImageResolver, resolvedUrlExpression } from '../htmlImport/extractHtmlResources'
 import { classicTableImports, glxImportMapBindings, glxScriptResources, glxSitePath, hasWorkbookSnapshot } from '../v2/glxSitePath'
 
 export const safeTransformOptions = Object.freeze({
@@ -116,7 +116,7 @@ export type ResolveMedia = (path: string) => { url: string; mime: string }
 export function inlineMedia(project: ProjectData, path: string) {
   const bytes = project.files[path]
   if (!(bytes instanceof Uint8Array) || project.manifest.media?.includes(path)) return
-  const mime = mediaTypeForPath(path)
+  const mime = mediaTypeForFile(path)
   if (/^(audio|video)\//.test(mime)) return { mime, url: 'data:' + mime + ';base64,' + Buffer.from(bytes).toString('base64') }
 }
 
@@ -268,19 +268,24 @@ export class ReaderSources {
     }
     for (const source of resources.assets) {
       const { start, end } = source
-      if ('reference' in source) {
-        const ref = source.reference
-        try { edits.push({ start, end, value: JSON.stringify(this.assetUrl(owner, ref)) }) }
-        catch (error) {
-          if (!(error instanceof SourcePathError) || error.reason !== 'missing-source') throw error
-          this.diagnostics.push('脚本资源未找到，保留原引用 ' + ref)
+      if ('reference' in source || 'choices' in source) {
+        const urls = new Map<string, string>()
+        for (const ref of 'reference' in source ? [source.reference] : source.choices) {
+          try { urls.set(ref, this.assetUrl(owner, ref)) }
+          catch (error) {
+            if (!(error instanceof SourcePathError) || error.reason !== 'missing-source') throw error
+            this.diagnostics.push('脚本资源未找到，保留原引用 ' + ref)
+          }
         }
+        if (urls.size) edits.push({ start, end, value: 'reference' in source
+          ? JSON.stringify(urls.get(source.reference))
+          : resolvedUrlExpression(code.slice(start, end), urls) })
         continue
       }
       const urls = new Map<string, string>()
       for (const { path, reference } of source.entries) urls.set(reference, this.asset(path))
       if (urls.size) edits.push({ start, end, value:
-        `(${dynamicImageResolver(urls)})(${code.slice(start, end)})` })
+        `(${dynamicImageResolver(urls, '', true)})(${code.slice(start, end)})` })
       else this.diagnostics.push('脚本图片目录中没有可用图片，保留原引用 ' + source.directory)
     }
     for (const edit of edits.sort((a, b) => b.start - a.start))
@@ -562,7 +567,7 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
       if (a === location?.base || editorAttribute.test(a.name)) replacement = ''
       else if (/^on[a-z]+$/i.test(a.name) && a.decodedValue && a.valueSpan) {
         const body = decodeHTMLAttribute(html.slice(a.valueSpan.start, a.valueSpan.end))
-        const lowered = await lowerClassicSource(body, true, !sources?.markTextOrigins)
+        const lowered = await lowerClassicSource(sources?.scriptResources(body, document) ?? body, true, !sources?.markTextOrigins)
         if (lowered !== body) replacement = a.name + '="' + escapeHtml(lowered).replaceAll('\r', '&#13;') + '"'
       } else if (a.name === 'srcdoc' && a.decodedValue) {
         replacement = 'srcdoc="' + escapeHtml(await compileHtml(a.decodedValue, owner, sources, childSetup, ancestors, '', diagnostics)) + '"'

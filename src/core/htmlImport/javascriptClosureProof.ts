@@ -25,9 +25,9 @@ export interface JavaScriptClosureProof {
   urlInput(node: JsNode): ClosureProof
   localUrlPrefix(node: JsNode): string | undefined
   imageSources: Map<JsNode, { reference: string } | { directory: string }>
-  mediaSources: Map<JsNode, string>
+  mediaSources: Map<JsNode, string | string[]>
   /** A document lookup proves a DOM receiver, but not its element type. */
-  domSources: Map<JsNode, string>
+  domSources: Map<JsNode, string | string[]>
   auditedNode(node: JsNode): boolean
   styleReceiver(node: JsNode): boolean
   dataReceiver(node: JsNode): boolean
@@ -281,6 +281,7 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     }
   }
   const assignments = new Map<Binding, JsNode[]>(), mutations = new Set<Binding>(), escaped = new Map<Binding, boolean>()
+  const memberArguments = new Set<Binding>()
   const objectAssigns = new Map<Binding, JsNode[]>()
   const rootBinding = (node: JsNode): Binding | undefined => node.type === 'MemberExpression' ? rootBinding(node.object as JsNode) : bindingOf(node)
   const isObjectAssign = (node: JsNode): boolean => {
@@ -308,6 +309,7 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
       const binding = rootBinding(argument)
       if (!binding) continue
       if (args[0] === argument && isObjectAssign(node)) objectAssigns.set(binding, [...(objectAssigns.get(binding) ?? []), node])
+      else if (argument.type === 'MemberExpression') memberArguments.add(binding)
       else escaped.set(binding, true)
     }
   }
@@ -413,7 +415,10 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
           }
         }
       }
-      if (result.kind === 'object' && escapes(binding)) return UNKNOWN
+      // Passing notes[i] to setAttribute cannot expose the table when all
+      // its members are strings. Passing the table itself still invalidates it.
+      if (result.kind === 'object' && (escapes(binding) || memberArguments.has(binding) &&
+        [...result.fields.values()].some(field => field.kind !== 'string'))) return UNKNOWN
       return result
     }
     if (node.type === 'MemberExpression') {
@@ -572,9 +577,19 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
   const imageSources: JavaScriptClosureProof['imageSources'] = new Map()
   const mediaSources: JavaScriptClosureProof['mediaSources'] = new Map()
   const domSources: JavaScriptClosureProof['domSources'] = new Map()
-  const rememberSource = (sources: Map<JsNode, string>, value?: JsNode) => {
-    const reference = value && staticKey(value)
-    if (value && reference) sources.set(value, reference)
+  const rememberSource = (sources: JavaScriptClosureProof['mediaSources'], value?: JsNode) => {
+    if (!value) return
+    const reference = staticKey(value)
+    if (reference !== undefined) sources.set(value, reference)
+    else {
+      // Preserve shared declarations and evaluate the author's selection once
+      // at the consumer, even for a table lookup or a conditional expression.
+      const proof = resourceProof(evaluate(value))
+      if (proof.kind === 'proven-resource') {
+        const choices = proof.literals.flatMap(literal => staticKey(literal) ?? [])
+        if (choices.length) sources.set(value, [...new Set(choices)])
+      }
+    }
   }
   const bindSource = (receiver: JsNode, value: JsNode) => {
     const binding = bindingOf(receiver)
@@ -586,8 +601,8 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     const constructor = init.type === 'NewExpression' && callee.type === 'Identifier' && !bindingOf(callee) ? callee.name : undefined
     const method = init.type === 'CallExpression' && object?.type === 'Identifier' && object.name === 'document' && !bindingOf(object)
       ? memberName(callee) : undefined
-    const tag = method === 'createElement' ? (init.arguments as JsNode[])[0]?.value : undefined
-    if (constructor === 'Audio' || tag === 'audio' || tag === 'video') rememberSource(mediaSources, value)
+    const tag = method === 'createElement' ? String((init.arguments as JsNode[])[0]?.value).toLowerCase() : undefined
+    if (constructor === 'Audio' || tag === 'audio' || tag === 'video' || tag === 'source') rememberSource(mediaSources, value)
     if (method === 'getElementById' || method === 'querySelector') rememberSource(domSources, value)
     if (constructor !== 'Image' && tag !== 'img') return
     const reference = staticKey(value)
@@ -1045,7 +1060,7 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
       rememberSource(mediaSources, (parent.arguments as JsNode[])[0])
     if (name === 'setAttribute' && node.type === 'MemberExpression' && parent.type === 'CallExpression' && parent.callee === node) {
       const [attribute, value] = parent.arguments as JsNode[]
-      if (attribute && value && staticKey(attribute) === 'src') bindSource(node.object as JsNode, value)
+      if (attribute && value && staticKey(attribute)?.toLowerCase() === 'src') bindSource(node.object as JsNode, value)
     }
     if (node.type === 'MemberExpression' && node.computed && name === undefined
       && !dataReceiver(node.object as JsNode)

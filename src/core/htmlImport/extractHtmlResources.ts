@@ -1,5 +1,5 @@
 import { fetchDataMime, moduleUrlLiteral as staticModuleUrl, staticDataFetch, staticString } from './staticDataFetch'
-import { extensionOf, imageDirectoryEntries, mediaTypeForPath } from './resourceMedia'
+import { extensionOf, imageDirectoryEntries, mediaTypeForFile, mediaTypeForPath } from './resourceMedia'
 import { childModuleDocumentPath } from '../../shared/html/modules/modulePath'
 import { localModulePath } from '../../shared/html/modules/moduleGraph'
 import { localJsonImportEdits } from '../../shared/html/modules/moduleMetadata'
@@ -258,9 +258,17 @@ const jsString = (value: string) => JSON.stringify(value).replace(/</g, '\\u003c
 
 /** Like static resource lookup, resolve a local path without its query and
  * carry the fragment onto the delivered URL. Leave an unknown URL intact. */
-export function dynamicImageResolver(urls: ReadonlyMap<string, string>, name = '') {
-  const cases = [...urls].map(([path, url]) => `case ${jsString(path)}:return ${jsString(url)}+fragment;`).join('')
-  return `function ${name}(url){if(typeof url!=="string")return url;const i=url.indexOf("#"),fragment=i<0?"":url.slice(i);switch(url.split(/[?#]/,1)[0]){${cases}default:return url;}}`
+export function dynamicImageResolver(urls: ReadonlyMap<string, string>, name = '', foldCase = false) {
+  // GLX uses pathKey for both names. Ordinary HTML can distinguish A and a.
+  const suffix = foldCase ? '.normalize().toUpperCase().normalize()' : ''
+  const cases = [...urls].map(([path, url]) =>
+    `case ${jsString(foldCase ? path.normalize().toUpperCase().normalize() : path)}:return ${jsString(url)}+fragment;`).join('')
+  return `function ${name}(url){if(typeof url!=="string")return url;const i=url.indexOf("#"),fragment=i<0?"":url.slice(i);switch(url.split(/[?#]/,1)[0]${suffix}){${cases}default:return url;}}`
+}
+
+export function resolvedUrlExpression(expression: string, replacements: ReadonlyMap<string, string>) {
+  const branches = [...replacements].map(([before, after]) => `__cwUrl===${jsString(before)}?${jsString(after)}:`).join('')
+  return `(__cwUrl=>${branches}__cwUrl)(${expression})`
 }
 
 export { resolveRelative, resolveResourcePath }
@@ -272,7 +280,7 @@ function rewriteRelative(reference: string, context: Context, baseDir: string, s
     addDiagnostic(sink, 'warning', 'missing-relative-resource', `找不到相对资源 ${clip(reference, 180)}，已保留引用作为待填位置`, key ?? reference)
     return { value: reference, changed: false }
   }
-  const mediaType = mediaTypeForPath(key)
+  const mediaType = mediaTypeForFile(key)
   if (!managedMediaType(mediaType)) {
     addDiagnostic(sink, 'warning', 'unmanaged-relative-resource', `本地资源 ${clip(reference, 120)} 的类型暂不能作为受管素材，已保留原引用；课件中无法解析该引用，请内联内容或改用受支持媒体`, reference)
     return { value: reference, changed: false }
@@ -877,11 +885,11 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
     const next = kind === 'css' ? rewriteCss(text, baseDir, sink, siblings, name) : transformHtml(text, sink, siblings, baseDir, true)
     writeString(value, next)
   }
-  const rewriteUrl = (url: string, name: string, usage: Usage): string => {
+  const rewriteUrl = (url: string, name: string, usage: Usage, base = baseDir): string => {
     if (!url.trim() || url.trim().startsWith('#')) return url
     if (name === 'srcset') return rewriteSrcset(url, baseDir, sink, siblings, usage)
     if (/^data:/i.test(url.trim())) return rewriteEmbedded(url, 'js-string', baseDir, sink, siblings, true)
-    return rewriteSingleUrl(url, 'js-string', baseDir, sink, siblings, false, usage).value
+    return rewriteSingleUrl(url, 'js-string', base, sink, siblings, false, usage).value
   }
   const moduleMediaUrl = (value: Node): boolean => {
     const first = moduleUrlLiteral(value)
@@ -889,9 +897,9 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
     const reference = staticString(first)
     if (reference === null) return false
     const relative = resolveResourcePath(baseDir, reference)
-    if (!relative || !managedMediaType(mediaTypeForPath(relative))) return false
+    if (!relative || !managedMediaType(mediaTypeForFile(relative))) return false
     if (handled.has(first)) return true
-    const mediaType = mediaTypeForPath(relative)
+    const mediaType = mediaTypeForFile(relative)
     const usage: Usage = mediaType.startsWith('image/') ? 'image' : mediaType.startsWith('font/') ? 'font' : 'media'
     // The constructor and its URL-object semantics stay intact; only its known local asset is bound.
     writeString(first, rewriteUrl(reference, 'URL', usage))
@@ -921,33 +929,35 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       return
     }
     const media = closureProof.mediaSources.get(value)
-    const reference = media ?? source?.reference
+    const dom = closureProof.domSources.get(value)
+    const reference = typeof media === 'string' ? media : source?.reference
     if (reference && resolveResourcePath('', reference)) {
       const result = rewriteSingleUrl(reference, 'js-string', sink.documentBase ?? baseDir, sink, siblings, false, media ? 'media' : 'image')
       if (result.changed) writeString(value, result.value)
       return
     }
-    const url = literalValue(value) ?? (value.type === 'Identifier' ? constants.get(String(value.name)) ?? null : null)
+    const base = media || dom ? sink.documentBase ?? baseDir : baseDir
+    const url = typeof dom === 'string' ? dom
+      : literalValue(value) ?? (value.type === 'Identifier' ? constants.get(String(value.name)) ?? null : null)
     if (url === null) {
       const proof = closureProof.urlInput(value)
       if (proof.kind === 'proven-resource') {
         const replacements = new Map<string, string>()
         for (const literal of proof.literals) {
           const before = literalValue(literal)!
-          const after = rewriteUrl(before, name, usage)
+          const after = rewriteUrl(before, name, usage, base)
           if (before !== after) replacements.set(before, after)
         }
         if (replacements.size) {
-          const branches = [...replacements].map(([before, after]) => `__cwUrl===${jsString(before)}?${jsString(after)}:`).join('')
           addEdit({ start: value.start, end: value.end,
-            value: `(__cwUrl=>${branches}__cwUrl)(${code.slice(value.start, value.end)})` })
+            value: resolvedUrlExpression(code.slice(value.start, value.end), replacements) })
           handled.add(value)
         }
         return
       }
       addDiagnostic(sink, 'warning', 'unsupported-dynamic-url-sink', `无法静态解析 ${name} 的资源地址`); return
     }
-    writeString(value, rewriteUrl(url, name, usage))
+    writeString(value, rewriteUrl(url, name, usage, base))
   }
   const visit = (node: Node) => {
     if (node.type === 'NewExpression' || node.type === 'MemberExpression') moduleMediaUrl(node)
@@ -1148,7 +1158,7 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       if (node.type === 'NewExpression' && name === 'Audio' && (node.arguments as Node[])[0]) urlSink((node.arguments as Node[])[0], 'Audio', declarations.has('Audio') ? 'unknown' : 'media')
       if (name === 'setAttribute') {
         const args = node.arguments as Node[]
-        const attribute = args[0] ? literalValue(args[0]) ?? (args[0].type === 'Identifier' ? constants.get(String(args[0].name)) ?? null : null) : null
+        const attribute = args[0] ? (literalValue(args[0]) ?? (args[0].type === 'Identifier' ? constants.get(String(args[0].name)) : undefined))?.toLowerCase() : undefined
         if (!attribute && !closureProof.auditedNode(node)) addDiagnostic(sink, 'warning', 'unsupported-dynamic-url-sink', '无法静态确定 setAttribute 的属性；保留原代码执行，运行时资源未静态收集')
         if (attribute && ['src', 'srcset', 'href', 'poster', 'data', 'action', 'formaction'].includes(attribute) && args[1]) urlSink(args[1], attribute, targetUsage(callee?.object as Node | undefined, attribute))
         if (attribute && (attribute === 'style' || CSS_RESOURCE_PROPERTIES.has(attribute)) && args[1]) embeddedSink(args[1], 'css', attribute)
@@ -1442,6 +1452,8 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
   metadata(parseHtmlSourceDocument(html))
   if (framePaths.size) sink.javascriptAnalysisCache ??= new Map()
   const parts: string[] = []
+  const classicScripts: { tag: StartTag; index: number; src: string }[] = []
+  let readsCurrentScript = false
   let i = 0
   let mediaParent: string | null = null
   let scriptNumber = 0
@@ -1626,10 +1638,10 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
           const preparedSource = scriptKind === 'other'
             ? source
             : rewriteJavaScript(source, scriptKind === 'module' ? 'module' : 'script', base, sink, siblings, `第 ${scriptNumber} 个 <script>（${key}）`)
-          if (scriptKind === 'script' && preparedSource.includes('currentScript')) tag.attrs.push({
-            name: 'data-guoling-classic-url', rawName: 'data-guoling-classic-url', hasValue: true, quote: '"', rawValue: '',
-            value: localModulePath(decoded, baseDir ? baseDir + '/__document.html' : '', true) ?? decoded, changed: true, drop: false,
-          })
+          if (scriptKind === 'script') {
+            readsCurrentScript ||= source.includes('currentScript')
+            classicScripts.push({ tag, index: parts.length, src: decoded })
+          }
           body = neutralizeScriptClose(preparedSource)
           if (scriptKind === 'script' && /<\/script/i.test(preparedSource)) {
             tag.attrs.push({ name: 'data-guoling-classic-source', rawName: 'data-guoling-classic-source', hasValue: true, quote: '"', rawValue: '', value: JSON.stringify(preparedSource), changed: true, drop: false }); body = ''
@@ -1651,6 +1663,7 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
       }
       if (!inlined && !src?.hasValue) {
         const baseKind = javascriptKind(attributeBy(tag.attrs, 'type')?.hasValue ? attributeBy(tag.attrs, 'type')!.rawValue : null)
+        if (baseKind === 'script') readsCurrentScript ||= body.includes('currentScript')
         body = neutralizeScriptClose(baseKind === 'other' || isHtmlTextReader(html, tagStart, raw.closeEnd)
           ? body
           : rewriteJavaScript(body, baseKind === 'module' ? 'module' : 'script', baseDir, sink, siblings, `第 ${scriptNumber} 个 <script>`, false,
@@ -1672,6 +1685,17 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
     }
     parts.push(tag.attrs.some(attribute => attribute.changed || attribute.drop) ? rebuildStart(tag, tag.selfClosing) : html.slice(tagStart, tag.end))
     i = tag.end
+  }
+  // A helper in a different script can inspect its caller's currentScript.
+  // Keep both the resolved URL and the authored attribute when they differ.
+  if (readsCurrentScript) for (const { tag, index, src } of classicScripts) {
+    const url = localModulePath(src, baseDir ? baseDir + '/__document.html' : '', true) ?? src
+    const mark = (name: string, value: string) => tag.attrs.push({
+      name, rawName: name, hasValue: true, quote: '"', rawValue: '', value, changed: true, drop: false,
+    })
+    mark('data-guoling-classic-url', url)
+    if (url !== src) mark('data-guoling-classic-src', src)
+    parts[index] = rebuildStart(tag, false)
   }
   sink.domElements = priorDom; sink.moduleAliases = priorAliases; sink.fetchBase = priorFetchBase; sink.documentBase = priorBase
   sink.workbookResponse = priorResponse

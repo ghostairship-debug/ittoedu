@@ -9,9 +9,9 @@ type Edit = { start: number; end: number; value: string }
 
 const quote = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
 
-const classicMarkers = ['data-cw-defer', 'data-cw-async', 'data-guoling-classic-source', 'data-guoling-classic-url']
+const classicMarkers = ['data-cw-defer', 'data-cw-async', 'data-guoling-classic-source', 'data-guoling-classic-url', 'data-guoling-classic-src']
 
-function classicScriptUrl(source: string, path: string) {
+function classicScriptUrl(source: string, path: string, attribute = path) {
   // Keep the executable data URL in the markup for reopening. Only this
   // script element reports the original URL, even through a saved alias.
   let first
@@ -22,7 +22,19 @@ function classicScriptUrl(source: string, path: string) {
   if (!first) return source
   const url = JSON.stringify(new URL(path, 'https://guoling.local/').href)
   // Insert after directives without wrapping top-level declarations.
-  const restore = `this.Object.defineProperty(this.document.currentScript,"src",{configurable:true,get(){return ${url}},set(value){delete this.src;this.src=value}});\n`
+  // Read through the native attribute again if the author replaces it later.
+  const restore = `;((script)=>{
+    const read=script.getAttribute, packed=read.call(script,"src");
+    this.Object.defineProperties(script,{
+      src:{configurable:true,
+        get(){if(read.call(this,"src")===packed)return ${url};delete this.src;return this.src},
+        set(value){delete this.src;this.src=value}},
+      getAttribute:{configurable:true,writable:true,value(name){
+        const value=read.call(this,name);
+        return this===script&&value===packed&&typeof name==="string"&&name.toLowerCase()==="src" ? ${JSON.stringify(attribute)} : value;
+      }}
+    });
+  })(this.document.currentScript);\n`
   return source.slice(0, first.start) + restore + source.slice(first.start)
 }
 
@@ -38,7 +50,7 @@ export function capturedClassicScript(attrs: Record<string, string>, body: strin
   const defer = Object.hasOwn(attrs, 'data-cw-defer') && !Object.hasOwn(attrs, 'defer') ? ' defer' : ''
   const async = Object.hasOwn(attrs, 'data-cw-async') && !Object.hasOwn(attrs, 'async') ? ' async' : ''
   const path = attrs['data-guoling-classic-url']
-  return { source: path ? classicScriptUrl(source, path) : source, opening: `<script${retained}${defer}${async} src="` }
+  return { source: path ? classicScriptUrl(source, path, attrs['data-guoling-classic-src']) : source, opening: `<script${retained}${defer}${async} src="` }
 }
 
 function apply(source: string, edits: Edit[]) {

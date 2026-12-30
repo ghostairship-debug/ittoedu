@@ -4,9 +4,10 @@ import { parseSourceSyntax } from '../../shared/html/modules/sourceSyntax'
 import { moduleImportReferences } from '../../shared/runtime/moduleImportReferences'
 import { resolveRelative, resolveResourcePath } from '../../shared/html/resourcePath'
 import { analyzeJavaScriptClosure } from '../htmlImport/javascriptClosureProof'
-import { imageDirectoryEntries, mediaTypeForPath } from '../htmlImport/resourceMedia'
+import { imageDirectoryEntries, mediaTypeForFile } from '../htmlImport/resourceMedia'
 import { staticDataFetches } from '../htmlImport/staticDataFetch'
 import type { ProjectData } from './guolingProject'
+import { pathKey } from './projectPaths'
 
 /** Root-relative URLs belong to the imported site, not another site's folder. */
 export function glxSitePath(owner: string, ref: string): string | undefined {
@@ -39,33 +40,41 @@ export function classicTableImports(code: string) {
 }
 
 type ScriptAsset = { start: number; end: number } & (
-  { reference: string } | { directory: string; entries: Iterable<{ reference: string; path: string }> }
+  { reference: string } | { choices: string[] } | { directory: string; entries: Iterable<{ reference: string; path: string }> }
 )
 
 /** The reader and the scoped project projection must agree about script dependencies. */
 export function glxScriptResources(code: string, files: ProjectData['files'],
   context: { owner: string; workbookResponse: boolean; module: boolean }) {
   if (!code.includes('fetch') && !code.includes('Audio') &&
-    (!code.includes('src') || !/Image|createElement|getElementById|querySelector/.test(code))) return
+    (!/src/i.test(code) || !/Image|createElement|getElementById|querySelector/.test(code))) return
   const root = parseSourceSyntax(code)
   if (!root) return
   const proof = analyzeJavaScriptClosure(root)
   const assets: ScriptAsset[] = []
-  for (const sources of [proof.mediaSources, proof.domSources]) for (const [{ start, end }, reference] of sources) {
+  const media = (reference: string) => {
     const path = resolveResourcePath('', reference)
-    if (path && /^(audio|video)\//.test(mediaTypeForPath(path)))
-      assets.push({ start, end, reference })
+    return path && /^(audio|video)\//.test(mediaTypeForFile(path))
+  }
+  for (const sources of [proof.mediaSources, proof.domSources]) for (const [{ start, end }, reference] of sources) {
+    if (typeof reference === 'string') {
+      if (media(reference)) assets.push({ start, end, reference })
+    } else {
+      const choices = reference.filter(media)
+      if (choices.length) assets.push({ start, end, choices })
+    }
   }
   for (const [{ start, end }, source] of proof.imageSources) {
     if ('reference' in source) {
       const { reference } = source
-      if (resolveResourcePath('', reference) && mediaTypeForPath(reference).startsWith('image/'))
+      const path = resolveResourcePath('', reference)
+      if (path && mediaTypeForFile(path).startsWith('image/'))
         assets.push({ start, end, reference })
     } else {
       const { directory } = source
       const base = context.owner.slice(0, context.owner.lastIndexOf('/') + 1)
       const folder = resolveRelative(base, directory)
-      if (folder) assets.push({ start, end, directory, entries: imageDirectoryEntries(Object.keys(files), folder, directory) })
+      if (folder) assets.push({ start, end, directory, entries: imageDirectoryEntries(Object.keys(files), folder, directory, pathKey) })
     }
   }
   return { assets, fetches: staticDataFetches(proof, context) }

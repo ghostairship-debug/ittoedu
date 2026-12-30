@@ -26,7 +26,7 @@ import { applyOfficeContentOffThread, inspectOfficeContentOffThread } from '../o
 import { blankOfficeContent } from '../office/blankOfficeContent'
 import type { DocumentHostService } from '../DocumentHostService'
 import { readGlxWorkbook, savedWorkspaceProject } from '../workspaceEmbeddedReferences'
-import { readHtmlClosure } from '../htmlImport/readHtmlClosure'
+import { readHtmlClosure, resolveSourceInputPath } from '../htmlImport/readHtmlClosure'
 import { compiledNativePage } from '../htmlImport/compiledNativePage'
 import { independentPages } from '../../../core/v2/independentPages'
 import { sharedPageImport } from '../../../core/v2/sharedPageImport'
@@ -61,13 +61,15 @@ type OriginalDraft = {
 async function webSource(filename: string, kind: 'page' | 'block', draft: OriginalDraft): Promise<Source> {
   const { host } = draft
   let { current, assets = new Map<string, Uint8Array>() } = draft
-  // A file chosen through the picker can also be open with unsaved edits.
-  const opened = !current && await host?.readOpenedSource(filename)
+  // An open document is bound to its real path, even if the picker reached it
+  // through a directory junction. Keep the selected name for the GLX original.
+  const entry = !current && host ? (await resolveSourceInputPath(filename)).filename : filename
+  const opened = !current && await host?.readOpenedSource(entry)
   if (opened && 'source' in opened.model) {
     current = /\.html?$/i.test(filename) ? encodePortableHtml(opened.model.source) : Buffer.from(opened.model.source)
     assets = sourceResourceFiles(opened.model.resources)
   }
-  const bytes = current ?? await readFile(filename)
+  const bytes = current ?? await readFile(entry)
   const markdown = /\.(?:md|markdown)$/i.test(filename)
   const { text } = decodeHtmlSource(bytes, !markdown)
   const name = path.basename(filename)
@@ -93,7 +95,7 @@ async function webSource(filename: string, kind: 'page' | 'block', draft: Origin
   const resolved = new Map<string, string>()
   // Keep the author's original HTML, CSS and scripts. Only use closure analysis
   // to discover local members under its realpath root. Media are never buffered.
-  const { siblingFiles } = await readHtmlClosure({ htmlPath: filename, sourceHtml, currentSource, portableData: true,
+  const { siblingFiles } = await readHtmlClosure({ htmlPath: entry, sourceHtml, currentSource, portableData: true,
     onResolve(relative, file) {
       resolved.set(relative, file)
       if (drafts.has(file)) {

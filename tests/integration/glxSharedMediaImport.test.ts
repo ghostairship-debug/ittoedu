@@ -3,6 +3,7 @@ import { mkdir, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promise
 import { join, posix } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { ReaderSources } from '../../src/core/delivery/html'
+import { projectDelivery } from '../../src/core/v2/glxDeliveryScope'
 import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { insertGlxMaterials } from '../../src/main/workbench/glx/GlxInsert'
@@ -11,6 +12,43 @@ import { wavFixture } from '../helpers/glxMediaResources'
 import { glxOfficeSession } from '../helpers/glxOfficeSession'
 
 vi.mock('electron', () => ({ app: {} }))
+
+it.runIf(process.platform === 'win32')('从目录联接入库时保留网页和动态 SVG 当前稿，归并大小写后仍能离线取图', async () => {
+  const draft = await glxOfficeSession({ 'start.html': '<h1>观察</h1>' })
+  const site = join(draft.root, 'site'), link = join(draft.root, 'linked')
+  const folder = join(site, 'paint'), html = join(site, 'title.html'), green = join(folder, 'green.svg')
+  const svg = (color: string) => '<svg xmlns="http://www.w3.org/2000/svg"><circle r="1" fill="' + color + '"/></svg>'
+  await mkdir(folder, { recursive: true })
+  await writeFile(html, '<h1>原文</h1>')
+  await writeFile(green, svg('gray'))
+  await writeFile(join(folder, 'Red.svg'), svg('red'))
+  await writeFile(join(site, 'gallery.html'), '<img src="paint/red.svg"><script src="paint.js"></script>')
+  await writeFile(join(site, 'paint.js'),
+    'window.paint = name => { const pic = new Image(); pic.src = "./PAINT/" + name + ".svg"; return pic.src }')
+  for (const [file, source] of [[html, '<h1>当前稿</h1>'], [green, svg('green')]]) {
+    const { documentId, epoch, revision } = await draft.host.open(file)
+    const result = await draft.host.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, actor: 'human',
+      operationId: 'edit-' + documentId, mutation: { type: 'command', command: { type: 'markdown.replace', source } } })
+    expect(result.status).toBe('applied')
+  }
+  await symlink(site, link, 'junction')
+  try {
+    await insertGlxMaterials(draft.owner, [join(link, 'title.html'), join(link, 'gallery.html')],
+      { epoch: draft.epoch, baseRevision: draft.session.revision, pageId: 'start', libraryOnly: true }, draft.host)
+  } finally { await unlink(link) }
+  const project = await draft.save()
+  const entry = (suffix: string) => Object.keys(project.files).find(name => name.endsWith('/' + suffix))!
+  expect.soft(project.files[entry('title.html')]).toMatch(/^\uFEFF?<h1>当前稿<\/h1>$/)
+  const owner = entry('gallery.html')
+  const reader = new ReaderSources(projectDelivery(project, { programPath: owner }))
+  const code = reader.scriptResources(reader.text(reader.path(owner, 'paint.js')), { owner, workbookResponse: false })
+  const window = {} as { paint(name: string): string }
+  Function('window', 'Image', code)(window, class {})
+  expect.soft(window.paint('Red')).toBe(reader.assetUrl(owner, 'paint/red.svg'))
+  expect.soft(window.paint('green')).toBe('data:image/svg+xml;base64,' + Buffer.from(svg('green')).toString('base64'))
+  expect(await readFile(html, 'utf8')).toBe('<h1>原文</h1>')
+  expect(await readFile(green, 'utf8')).toBe(svg('gray'))
+}, 20_000)
 
 it.runIf(process.platform === 'win32')('目录联接下视频与 SVG 混用大小写时，整批网页仍可入库并重开', async () => {
   const draft = await glxOfficeSession({ 'start.html': '<h1>观察记录</h1>' })

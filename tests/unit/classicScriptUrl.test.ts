@@ -32,3 +32,29 @@ it.each([false, true])('keeps each classic script URL and parser order when reop
     ])
   } finally { window.close() }
 })
+
+it('keeps the authored src for a shared classic helper before and after re-export', async () => {
+  const helper = `var results = []
+    function record() {
+      const script = document.currentScript
+      const url = new URL(script.src)
+      results.push([script.getAttribute('id'), script.getAttribute('SRC'), url.searchParams.get('class'), url.hash])
+    }`
+  const html = '<script src="helper.js"></script>'
+    + '<script id="plain" src="./scripts/lesson.js?v=1&amp;class=A%2BB#first"></script>'
+    + '<script defer id="later" src="scripts/lesson.js?class=C#second"></script>'
+  const packed = await pack(html, new Map([
+    ['helper.js', Buffer.from(helper)],
+    ['scripts/lesson.js', Buffer.from('record()')],
+  ]))
+  for (const text of [packed, await pack(packed)]) {
+    const { window } = new JSDOM(text, { url: 'file:///offline/lesson.html', runScripts: 'dangerously', resources: 'usable' })
+    try {
+      await new Promise<void>(resolve => window.addEventListener('load', () => resolve()))
+      expect(window.results).toEqual([
+        ['plain', './scripts/lesson.js?v=1&class=A%2BB#first', 'A+B', '#first'],
+        ['later', 'scripts/lesson.js?class=C#second', 'C', '#second'],
+      ])
+    } finally { window.close() }
+  }
+})

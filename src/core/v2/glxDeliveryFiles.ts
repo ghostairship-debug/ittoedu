@@ -54,6 +54,7 @@ export function deliveryFiles(project: ProjectData, roots: Set<string>, dependen
         follow(moduleAsset ? path : context.owner, reference, undefined, 'data')
       for (const asset of resources.assets) {
         if ('reference' in asset) follow(context.owner, asset.reference)
+        else if ('choices' in asset) for (const reference of asset.choices) follow(context.owner, reference)
         else for (const { path } of asset.entries) include(path)
       }
     }
@@ -83,6 +84,8 @@ export function deliveryFiles(project: ProjectData, roots: Set<string>, dependen
       const type = name === 'script' ? attr('type')?.split(';')[0].toLowerCase() : undefined
       const context = type === 'module' ? module : !type || /^(?:text|application)\/(?:java|ecma)script$/.test(type) ? classic : undefined
       if (style) css(owner, style)
+      for (const attr of token.attributes ?? [])
+        if (/^on[a-z]+$/i.test(attr.name) && attr.decodedValue) script(owner, attr.decodedValue, classic)
       if (poster) follow(owner, poster)
       if (name === 'iframe' && attr('srcdoc') !== undefined) document(owner, attr('srcdoc')!)
       else if (src && name === 'script' && context) follow(owner, src, context)

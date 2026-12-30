@@ -161,19 +161,26 @@ export async function captureHtmlDirectoryClosure(input: {
 } & Pick<ReadHtmlClosureInput, 'currentSource' | 'readFile' | 'onResolve' | 'javascriptAnalysisCache' | 'onJavaScriptAnalysis' | 'portableData'>): Promise<ReadHtmlClosureResult> {
   const { base, root } = input
   const readBytes = input.readFile ?? readFile
+  async function readSource(filename: string, missing?: unknown) {
+    const current = await input.currentSource?.(filename)
+    if (current !== undefined) return new TextEncoder().encode(current)
+    if (missing) throw missing
+    return readBytes(filename)
+  }
+  // SVG is the editable text format among the directory's image files.
+  const readImage = (file: string) => /\.svg$/i.test(file) ? readSource(file) : readBytes(file)
   return captureHtmlClosure({ html: input.html, portableData: input.portableData, javascriptAnalysisCache: input.javascriptAnalysisCache,
     onJavaScriptAnalysis: input.onJavaScriptAnalysis,
-    readRelativeDirectory: reference => readHtmlMediaDirectory(base, root, reference, readBytes, input.onResolve), readRelative: async reference => {
-    const filename = resolve(base, reference)
-    if (!confined(root, filename)) return undefined
-    const target = await resolveSourceInputPath(filename)
-    if (!confined(root, target.filename)) return undefined
-    const current = await input.currentSource?.(target.filename)
-    if (current === undefined && target.missing) throw target.missing
-    const bytes = current !== undefined ? new TextEncoder().encode(current) : await readBytes(target.filename)
-    input.onResolve?.(reference, target.filename)
-    return bytes
-  } })
+    readRelativeDirectory: reference => readHtmlMediaDirectory(base, root, reference, readImage, input.onResolve),
+    readRelative: async reference => {
+      const filename = resolve(base, reference)
+      if (!confined(root, filename)) return undefined
+      const target = await resolveSourceInputPath(filename)
+      if (!confined(root, target.filename)) return undefined
+      const bytes = await readSource(target.filename, target.missing)
+      input.onResolve?.(reference, target.filename)
+      return bytes
+    } })
 }
 
 export { validateHtmlImport }

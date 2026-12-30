@@ -9,11 +9,19 @@ const MEDIA_TYPES: Record<string, string> = {
   mjs: 'text/javascript', wasm: 'application/wasm', html: 'text/html', htm: 'text/html', ...fetchDataFormats,
 }
 
-export function extensionOf(reference: string): string {
-  const clean = reference.split(/[?#]/, 1)[0] ?? ''
-  const base = clean.split('/').pop() ?? ''
+function fileExtension(path: string): string {
+  const base = path.split('/').pop() ?? ''
   const dot = base.lastIndexOf('.')
   return dot <= 0 ? '' : base.slice(dot + 1).toLowerCase()
+}
+
+export function extensionOf(reference: string): string {
+  return fileExtension(reference.split(/[?#]/, 1)[0])
+}
+
+/** After URL resolution, e.g. C%234.flac names the file C#4.flac. */
+export function mediaTypeForFile(path: string): string {
+  return MEDIA_TYPES[fileExtension(path)] ?? 'application/octet-stream'
 }
 
 export function mediaTypeForPath(key: string): string {
@@ -21,10 +29,13 @@ export function mediaTypeForPath(key: string): string {
 }
 
 /** A proven dynamic image prefix can use immediate images, never subdirectories or other files. */
-export function* imageDirectoryEntries(paths: Iterable<string>, directory: string, prefix: string) {
+export function* imageDirectoryEntries(paths: Iterable<string>, directory: string, prefix: string,
+  directoryKey: (path: string) => string = path => path) {
+  const key = directoryKey(directory)
   for (const path of paths) {
-    if (!path.startsWith(directory + '/') || path.slice(directory.length + 1).includes('/')) continue
-    const mime = mediaTypeForPath(path)
-    if (mime.startsWith('image/')) yield { path, mime, reference: prefix + path.slice(directory.length + 1) }
+    const slash = path.lastIndexOf('/')
+    if (slash < 0 || directoryKey(path.slice(0, slash)) !== key) continue
+    const mime = mediaTypeForFile(path)
+    if (mime.startsWith('image/')) yield { path, mime, reference: prefix + path.slice(slash + 1) }
   }
 }
