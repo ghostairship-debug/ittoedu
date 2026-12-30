@@ -12,6 +12,17 @@ const model = (source: string) => ({ kind: 'text' as const, source, resources: {
 const binding = (name: string) => ({ kind: 'untitled' as const, suggestedName: name + '.html' })
 const save = (name: string, source: string) => prepareDocumentSave(model(source), binding(name))
 
+it('reuses resources for title and textarea edits but reads dependencies after a real closing tag', async () => {
+  const run = vi.spyOn(worker, 'analyzeHtmlResources')
+  const page = '<title>动画</title><textarea>学生答案</textarea><script>let score = 0</script>'
+  await save('rcdata', page)
+  const edited = page.replace('动画', '课件 &amp; 讲义').replace('学生答案', '第一次答案')
+  expect((await save('rcdata', edited)).model.source).toBe(edited)
+  expect(run).toHaveBeenCalledTimes(1)
+  const linked = edited.replace('第一次答案', '</textarea><img src="map.png"><textarea>')
+  expect((await save('rcdata', linked)).sourcePublication?.references).toContain('map.png')
+})
+
 it('reuses dependency facts across interleaved tabs, inert JSON, displayed record strings and human overlays', async () => {
   const run = vi.spyOn(worker, 'analyzeHtmlResources')
   const a = '<h1>Heading</h1><script type="application/json">{"caption":"old"}</script><script>const names=[{text:"First"},{text:`Second`}]</script>'

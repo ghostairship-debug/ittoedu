@@ -26,13 +26,15 @@ function dependencySource(source: string) {
         from = tokens[i + 4].span.end
         continue
       }
-    } else {
+    } else if (token.rawKind !== 'rcdata') {
       if (token.kind !== 'text') continue
       // A stray '<' followed by normalized text could form a new tag.
       if (source[start] === '<') return source
       const text = source.slice(start, end)
       if (!text.trim() || text.includes('&')) continue
     }
+    // The scanner delimits title and textarea bodies. The importer copies
+    // their text verbatim, so editing it cannot add a dependency.
     parts.push(source.slice(from, start), token.rawKind ? '{}' : 'x')
     from = end
   }
