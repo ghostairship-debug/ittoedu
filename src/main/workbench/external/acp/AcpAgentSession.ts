@@ -67,6 +67,8 @@ export interface AcpSessionOptions {
   onBeforeCancel?: (context: { sessionId?: string; reason: string }) => void | Promise<void>;
   beforeCancelTimeoutMs?: number;
   onSessionUpdate?: (event: { sessionId: string; update: JsonObject; replay: boolean }) => void;
+  /** No pending request can report an idle disconnect to the host. */
+  onIdleFailure?: () => void;
   requestTimeoutMs?: number;
   authenticationTimeoutMs?: number;
   cancellationTimeoutMs?: number;
@@ -672,12 +674,14 @@ export class AcpAgentSession {
   private send(message: RpcMessage): void { if (this.failure || this.phase === 'closed') return; try { this.options.transport.send(message); } catch (error) { this.fail(errorOf(error)); } }
   private fail(error: Error): Error {
     if (this.failure || this.phase === 'closed') return this.failure ?? error;
+    const idle = this.phase === 'ready';
     this.failure = error;
     const revoke = this.turn ? this.beforeCancel(this.turn, 'connection_failure') : Promise.resolve();
     if (this.phase !== 'closing') this.phase = 'failed';
     for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(error); }
     this.pending.clear();
     void revoke.catch(() => undefined).then(() => this.options.transport.close()).catch(() => undefined);
+    if (idle) this.options.onIdleFailure?.();
     return error;
   }
 

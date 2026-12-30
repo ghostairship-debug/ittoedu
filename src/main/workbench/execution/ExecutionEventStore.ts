@@ -1,6 +1,6 @@
 import { TimingTrace } from './TimingTrace'
 import { createHash, randomUUID } from 'node:crypto'
-import { promises as fs } from 'node:fs'
+import { promises as fs, type Stats } from 'node:fs'
 import path from 'node:path'
 import type { ImageJobTimingMark } from '../../../shared/workbench/images'
 import {
@@ -21,6 +21,7 @@ import { createExecutionCheckpointInWorker, restoreExecutionEventsInWorker } fro
 export { ExecutionEventStoreError } from './executionEventLog'
 
 const digest = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex')
+const segmentStamp = (stat: Stats) => `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
 const queues = new Map<string, Promise<unknown>>()
 const MAIN_CLOCK_INSTANCE = randomUUID()
@@ -282,7 +283,7 @@ export class ExecutionEventStore {
   }
   private async scan(conversationId: string, name: string, last: boolean): Promise<{ records: Stored[]; size: number }> {
     const filename = path.join(this.folder(conversationId), name)
-    const stat = await fs.stat(filename), stamp = `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`
+    const stamp = segmentStamp(await fs.stat(filename))
     const cached = this.pages.get(filename)
     if (cached?.stamp === stamp) { this.pages.delete(filename); this.pages.set(filename, cached); return cached }
     const bytes = await fs.readFile(filename)
@@ -294,7 +295,7 @@ export class ExecutionEventStore {
     }
     const current = await fs.stat(filename)
     this.pages.delete(filename)
-    this.pages.set(filename, { records, size: offset, stamp: `${current.size}:${current.mtimeMs}:${current.ctimeMs}` })
+    this.pages.set(filename, { records, size: offset, stamp: segmentStamp(current) })
     while (this.pages.size > 2) this.pages.delete(this.pages.keys().next().value!)
     return { records, size: offset }
   }
@@ -382,7 +383,7 @@ export class ExecutionEventStore {
       let segment = state.segments.at(-1)
       if (!segment || (segment.size > 0 && segment.size + encoded.length > this.segmentBytes)) segment = { name: `${String(pending[0]!.event.sequence).padStart(16, '0')}.events`, size: 0, first: pending[0]!.event.sequence, last: state.projection.cursor }
       const filename = path.join(this.folder(conversationId), segment.name), handle = await fs.open(filename, 'a+')
-      const before = (await handle.stat()).size
+      const initial = await handle.stat(), before = initial.size
       try { await handle.writeFile(encoded); await handle.sync() }
       catch (error) {
         try {
@@ -397,6 +398,17 @@ export class ExecutionEventStore {
       await syncDirectory(this.folder(conversationId))
       await syncDirectory(this.directory)
       segment.size = before + encoded.length; segment.last = plan.cursor
+      // Live cards page after each chunk. Extend only an already decoded, unchanged
+      // prefix, using the persisted JSON so a cold read returns the same fields.
+      const cached = this.pages.get(filename)
+      if (cached && cached.stamp === segmentStamp(initial)) {
+        const current = await fs.stat(filename).catch(() => undefined)
+        if (current?.size === segment.size) {
+          cached.records.push(...JSON.parse(payload.toString('utf8')) as Stored[])
+          cached.size = segment.size
+          cached.stamp = segmentStamp(current)
+        }
+      }
       if (state.segments.at(-1) !== segment) state.segments.push(segment)
       state.sourceBytes += encoded.length
       applyExecutionProjectionOwned(state.projection, plan)

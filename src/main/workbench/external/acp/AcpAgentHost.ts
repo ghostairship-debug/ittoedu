@@ -239,6 +239,9 @@ export class AcpAgentHost {
         ...this.options.sessionOptions,
         onBeforeCancel: ({ reason }) => createdBinding.revoke(reason),
         permissionPolicy: (request, signal) => this.requestPermission(request, signal),
+        onIdleFailure: () => {
+          if (this.activeUpdates === updateOwner && this.state.phase === 'ready') this.publish();
+        },
         onSessionUpdate: event => {
           if (this.activeUpdates !== updateOwner) return;
           this.state.configuration = acpConfigurationControls(this.session?.configuration ?? []);
@@ -558,5 +561,14 @@ export class AcpAgentHost {
     this.state.agents = this.state.agents.map(agent => agent.id === agentId ? { ...agent, readiness, detail } : agent);
   }
   private assertGeneration(generation: number): void { if (generation !== this.generation) throw new Error('Agent 会话已被停止或替换'); }
-  private publish(): void { this.options.onEvent?.({ type: 'state', snapshot: this.snapshot }); }
+  private publish(): void {
+    // An idle adapter can also exit while the host is settling a turn or preparing a replacement.
+    if (this.state.phase === 'ready' && this.session?.snapshot.phase === 'failed') {
+      this.state.phase = 'error';
+      this.state.nativeDiskAccess = false;
+      this.state.error = '本机 Agent 连接已中断，请重新连接后再发送。已接收的任务不会自动重发。';
+      this.setReadiness('error', this.state.error);
+    }
+    this.options.onEvent?.({ type: 'state', snapshot: this.snapshot });
+  }
 }

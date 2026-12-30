@@ -374,6 +374,40 @@ describe('ACP submission acceptance', () => {
     await f.controller.dispose();
   });
 
+  it('preserves an unaccepted draft when the native adapter exits while idle and resumes only on explicit reconnect', async () => {
+    const f = fixture(), methods: string[] = [], snapshots: AcpHostSnapshot[] = [];
+    let disconnect!: (error: Error) => void;
+    f.options.onSnapshot = snapshot => snapshots.push(snapshot);
+    f.options.createBinding = async ({ handoff }) => ({ cwd: process.cwd(), mcpServers: [], handoff,
+      activate: async () => {}, revoke: async () => {}, settle: async () => {}, dispose: async () => {} });
+    const controller = new AcpExecutionController(f.options);
+    controller.host['options'].discover = async () => ({ agents: [], launches: [{ id: 'claude', command: 'fixture', args: [] }] });
+    controller.host['options'].createTransport = () => {
+      let emit!: Parameters<AcpTransport['onMessage']>[0];
+      return { onMessage(listener) { emit = listener; return () => {}; },
+        onClose(listener) { disconnect = listener; return () => {}; }, close: async () => {},
+        send({ method, id }) {
+          methods.push(method!);
+          const result = method === 'initialize' ? { protocolVersion: 1, agentCapabilities: { loadSession: true } }
+            : method === 'session/prompt' ? { stopReason: 'end_turn' } : { sessionId: 'native-1' };
+          emit({ id, result });
+        } };
+    };
+    await controller.host.selectAgent('claude');
+    disconnect(new Error('adapter exited'));
+    await assert.rejects(controller.send(f.input), /尚未就绪/);
+    assert.equal(f.read().inputDraft, 'Work');
+    assert.deepEqual(f.read().messages, []);
+    assert.equal(snapshots.at(-1)?.phase, 'error');
+    assert.equal(snapshots.at(-1)?.nativeDiskAccess, false);
+    await controller.host.selectAgent('claude');
+    assert.deepEqual(methods, ['initialize', 'session/new', 'initialize', 'session/load']);
+    await controller.send(f.input); await controller['settlingTurn'];
+    assert.equal(methods.filter(method => method === 'session/prompt').length, 1);
+    assert.equal(f.read().messages[0].text, 'Work');
+    await controller.dispose();
+  });
+
   it('reopens the original v2 session after a failed turn and keeps its replay out of the next reply', async () => {
     const f = fixture(), sessionId = 'native-history', methods: string[] = [], prompts: unknown[] = [];
     f.options.createBinding = async ({ handoff }) => ({ cwd: process.cwd(), mcpServers: [], handoff,

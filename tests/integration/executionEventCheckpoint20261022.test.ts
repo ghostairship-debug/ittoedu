@@ -55,6 +55,28 @@ describe('derived execution checkpoints over the unchanged source log', () => {
       events: [{ sequence: 999 }], cursor: 999, hasMore: true })
   })
 
+  it('catches up a live element card without rereading the entire segment for each new reply chunk', async () => {
+    const { directory } = await fixture()
+    const store = new ExecutionEventStore({ directory })
+    const conversationId = 'conversation'
+    store.retain(conversationId, 'run:run')
+    await store.batchAppend(Array.from({ length: 1000 }, (_, index) => event(index)))
+    let { cursor } = await store.readPage({ conversationId, after: 999 })
+    const read = vi.spyOn(fs, 'readFile')
+    for (const text of ['第一', '步', '已', '保存']) {
+      const saved = await store.append({ ...event(cursor, { text }), itemId: 'reply', type: 'text' })
+      const page = await store.readPage({ conversationId, after: cursor, limit: 5000 })
+      expect(page.events).toEqual([saved])
+      cursor = page.cursor
+    }
+    expect(read.mock.calls.filter(([file]) => String(file).endsWith('.events'))).toHaveLength(0)
+    read.mockRestore()
+    const reopened = new ExecutionEventStore({ directory })
+    const page = await reopened.readPage({ conversationId, after: 999 })
+    expect(page.events.map(item => item.sequence)).toEqual([1000, 1001, 1002, 1003, 1004])
+    expect(page.events.map(item => item.data.text).join('')).toBe('第一步已保存')
+  })
+
   it('keeps the checkpoint and blob errors when temporary cleanup also fails', async () => {
     const { store } = await fixture()
     vi.spyOn(fs, 'rm').mockRejectedValue(new Error('cleanup'))
