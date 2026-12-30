@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, rename, rm } from 'node:fs/promises'
+import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { app, dialog, screen, type BrowserWindow, type WebContents } from 'electron'
@@ -11,6 +11,7 @@ import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
 import type { VideoExportProgress, VideoExportRequest } from '../../../shared/workbench/videoExport'
 import { shouldShowApplicationWindows } from '../../windowVisibility'
 import type { DocumentHostService } from '../DocumentHostService'
+import { publishNewFile } from '../publishNewFile'
 import { publishSelectedExport, selectedExportStamp } from '../selectedExport'
 import { videoAudioSource, writeVideoAudio } from './videoAudio'
 import { videoClockFrame, videoClockSource } from './videoClock'
@@ -196,20 +197,35 @@ async function render(win: BrowserWindow, rect: Electron.Rectangle, input: Video
   return plan.audio
 }
 
-async function publishVideo(encoded: string, target: string, selected: string | undefined, signal: AbortSignal) {
-  // publishNewFile requires a sibling. Moving the completed movie on its
-  // own volume avoids a second copy even for a large recording.
-  const candidate = selected === undefined ? path.join(path.dirname(target), '.guoling-video-' + randomUUID() + '.tmp') : encoded
-  if (candidate !== encoded) await rename(encoded, candidate)
+async function publishVideo(candidate: string, target: string, selected: string | undefined, signal: AbortSignal, realtime: boolean) {
   let retain = false
   try {
     await publishSelectedExport(candidate, target, selected, signal)
+    return target
   } catch (error) {
     retain = error instanceof DocumentSaveFailure && error.publication === 'unknown'
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST')
+    if (retain) throw error
+    signal.throwIfAborted()
+    const conflict = (error as NodeJS.ErrnoException).code === 'EEXIST'
+    if (!realtime) {
+      if (!conflict) throw error
       throw new UserFacingError('视频导出失败', '编码期间目标文件发生变化，未覆盖。', '请核对文件或选择新文件名。')
-    throw error
-  } finally { if (!retain && candidate !== encoded) await rm(candidate, { force: true }).catch(() => {}) }
+    }
+    // Only a confirmed collision permits another publication. For an occupied
+    // or inaccessible target keep this take in place for manual recovery.
+    retain = true
+    const recovery = '请将 ' + candidate + ' 的扩展名改为 ' + path.extname(target) + ' 后播放。'
+    if (!conflict) throw new UserFacingError('实时录制待取回', '请先核对目标视频。若未写入，可取回本次录制。', recovery)
+    const recovered = path.join(path.dirname(target), '实时录制-' + randomUUID() + path.extname(target))
+    try {
+      await publishNewFile(candidate, recovered)
+      retain = false
+      return recovered
+    } catch (failure) {
+      if (failure instanceof DocumentSaveFailure && failure.publication === 'unknown') throw failure
+      throw new UserFacingError('实时录制已保留', '目标文件已变化，未覆盖。无法自动另存本次录制。', recovery)
+    }
+  } finally { if (!retain && (selected === undefined || realtime)) await fs.rm(candidate, { force: true }).catch(() => {}) }
 }
 
 export async function exportVideo(parent: BrowserWindow, host: DocumentHostService, input: VideoExportRequest,
@@ -236,7 +252,7 @@ export async function exportVideo(parent: BrowserWindow, host: DocumentHostServi
     const selected = await selectedExportStamp(filePath)
     report(0.02, '正在载入当前稿和本地素材…')
     // Publish on the same volume, only after a complete encode and audio mux.
-    temporary = await mkdtemp(path.join(path.dirname(filePath), '.guoling-video-'))
+    temporary = await fs.mkdtemp(path.join(path.dirname(filePath), '.guoling-video-'))
     const picture = path.join(temporary, 'picture' + ext), audio = path.join(temporary, 'audio.pcm')
     const movie = path.join(temporary, 'movie' + ext)
     const warnings = new Set<string>()
@@ -260,8 +276,24 @@ export async function exportVideo(parent: BrowserWindow, host: DocumentHostServi
     report(0.98, '正在写入视频文件…')
     if (hasAudio) await muxVideo(input, picture, audio, movie, signal)
     signal.throwIfAborted()
-    await publishVideo(hasAudio ? movie : picture, filePath, selected, signal)
-    return { path: filePath, warning: [...warnings].join(' ') || undefined }
+    const realtime = input.mode === 'realtime'
+    const encoded = hasAudio ? movie : picture
+    // A live take cannot be rendered again. Stage it beside the destination so
+    // even an overwrite conflict can use no-replace publication without copying.
+    let candidate = encoded
+    if (selected === undefined || realtime) {
+      candidate = path.join(path.dirname(filePath), '.guoling-video-' + randomUUID() + '.tmp')
+      try { await fs.rename(encoded, candidate) }
+      catch (error) {
+        if (!realtime || signal.aborted) throw error
+        temporary = undefined
+        for (const part of [picture, audio]) if (part !== encoded) await fs.rm(part, { force: true }).catch(() => {})
+        throw new UserFacingError('实时录制待取回', '未能将成片移至保存位置。', '请打开 ' + encoded)
+      }
+    }
+    const saved = await publishVideo(candidate, filePath, selected, signal, realtime)
+    if (saved !== filePath) warnings.add('录制期间目标文件发生变化，未覆盖。本次录制已另存到同一目录。')
+    return { path: saved, warning: [...warnings].join(' ') || undefined }
   } catch (error) {
     if (error instanceof DocumentSaveFailure && error.publication === 'unknown')
       throw new UserFacingError('视频导出结果待确认', '未能确认目标视频是否已写入。',
@@ -271,6 +303,6 @@ export async function exportVideo(parent: BrowserWindow, host: DocumentHostServi
     throw new UserFacingError('视频导出失败', error instanceof Error ? error.message : '无法生成视频。',
       '请检查本地素材和保存位置后重试。', { cause: error })
   } finally {
-    if (temporary) await rm(temporary, { recursive: true, force: true, maxRetries: 3 }).catch(() => {})
+    if (temporary) await fs.rm(temporary, { recursive: true, force: true, maxRetries: 3 }).catch(() => {})
   }
 }

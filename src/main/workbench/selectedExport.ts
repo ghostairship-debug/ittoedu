@@ -12,16 +12,21 @@ export function serializeExport<T>(filename: string, work: () => Promise<T>): Pr
   return next
 }
 
-/** The picker can only confirm replacement at the exact path it returned. */
-export async function selectedExportStamp(target: string, pickedPath = target) {
-  if (pickedPath !== target) return
+async function exportStamp(target: string) {
   try {
     const stat = await fs.lstat(target, { bigint: true })
-    if (!stat.isFile()) throw new Error('导出目标不是普通文件，请另选保存位置。')
-    return documentFileStamp(stat)
+    return stat.isFile() ? documentFileStamp(stat) : null
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
+}
+
+/** The picker can only confirm replacement at the exact path it returned. */
+export async function selectedExportStamp(target: string, pickedPath = target) {
+  if (pickedPath !== target) return
+  const stamp = await exportStamp(target)
+  if (stamp === null) throw new Error('导出目标不是普通文件，请另选保存位置。')
+  return stamp
 }
 
 /** Only serialize the final check and publication, not encoding or staging. */
@@ -29,7 +34,7 @@ export function publishSelectedExport(candidate: string, target: string, selecte
   return serializeExport(target, async () => {
     signal?.throwIfAborted()
     if (selected === undefined) return publishNewFile(candidate, target)
-    if (await selectedExportStamp(target) !== selected)
+    if (await exportStamp(target) !== selected)
       throw Object.assign(new Error('导出期间目标文件发生变化，未覆盖。'), { code: 'EEXIST' })
     signal?.throwIfAborted()
     await fs.rename(candidate, target)
