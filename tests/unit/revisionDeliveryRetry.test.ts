@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
-import { executionExitDecision, runEndSummary } from '../../src/main/workbench/execution/executionOutcome'
+import { executionExitDecision, revisionDeliveryIssues, runEndSummary } from '../../src/main/workbench/execution/executionOutcome'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../src/shared/workbench/execution'
 
 const workspaceRoot = 'D:/lessons'
@@ -61,4 +61,62 @@ it('settles an initially unbound creation only after a matching entry is saved a
   expect(executionExitDecision(record).remaining).toContainEqual(expect.objectContaining({
     callId: first.callId, code: 'revision-delivery-pending',
   }))
+})
+
+it('accepts an existing entry as a creation retry only with its own saved patch and matching output', () => {
+  const path = 'index.html', file = workspaceRoot + '/' + path
+  const initial = tool('new', 'file.write', { path, mode: 'create' }, { path: file, saved: false })
+  initial.revisionDelivery = { path, destination }
+  const edit = tool('edit', 'file.patch', { path }, { path: file, saved: false, documentResult: {
+    status: 'applied', operationId: 'edit', beforeRevision: 1, revision: 2, documentId: page.documentId, persistence: 'recoverable',
+  } })
+  edit.revisionDelivery = { path: file, documentId: page.documentId, destination, members: [] }
+  const saved = tool('edit:deliver', 'file.save', {}, {
+    ...page, status: 'saved', savedRevision: 2, currentRevision: 2, dirty: false, path: file,
+  })
+  saved.origin = 'host'
+  saved.hostExpectedDocument = page
+  const output = exported('edit:export')
+  output.origin = 'host'
+  output.hostExpectedDocument = page
+  // Once the entry is bound, the missing export belongs to the repair.
+  const pending = (record: ExecutionRunRecord) => revisionDeliveryIssues(record).length > 0
+  expect(pending(run(initial, edit, output))).toBe(true)
+  expect(pending(run(initial, edit, saved))).toBe(true)
+  expect(pending(run(initial, edit, saved, exported('other', 'other.html')))).toBe(true)
+  expect(pending(run(initial, edit, saved, exported('other', destination, { ...page, documentId: 'a' })))).toBe(true)
+  expect(pending(run(initial, edit, saved, output))).toBe(false)
+  edit.revisionDelivery.path = 'other/index.html'
+  expect(pending(run(initial, edit, saved, output))).toBe(true)
+})
+
+it('requires a later action at the delivered version and observed dimensions after a same-batch failure', () => {
+  const viewport = { width: 600, height: 800 }, other = { width: 900, height: 800 }
+  const steps = ['开始', '提交'].map(label => ({ action: 'click', target: { label } }))
+  const input = { path: destination, steps }
+  const create = tool('new', 'file.write', { path: 'index.html' }, { saved: true, path: 'index.html' })
+  create.revisionDelivery = { documentId: page.documentId, path: 'index.html', destination, members: [],
+    check: { ...input, viewport, failedCallId: 'failed' } }
+  const output = exported('new:export')
+  output.origin = 'host'
+  output.hostExpectedDocument = page
+  if (output.result?.kind === 'read') output.result.data = { ...output.result.data as object, fileVersion: 'v2' }
+  const failed = tool('failed', 'view.check', { ...input, viewport }, null)
+  failed.result = { kind: 'error', code: 'observation-stale', message: '页面暂不可用' }
+  const action = (id: string, version: string, last?: typeof viewport, requested?: typeof viewport) =>
+    tool(id, 'view.check', { ...input, viewport: requested }, { reviewedFileVersion: version,
+      check: { status: 'passed', steps: steps.map(({ target }, index) => ({
+        index, target, viewport: index ? last : viewport, result: { kind: 'read', data: {} },
+      })) } })
+  const early = action('early', 'v2', viewport, viewport)
+  for (const call of [early, failed, output]) call.requestId = create.requestId
+  const record = run(create, early, failed, output)
+  expect(revisionDeliveryIssues(record)).toHaveLength(1)
+  for (const retry of [action('stale', 'v1', viewport), action('wrong size', 'v2', other),
+    action('unconfirmed', 'v2', undefined, viewport), action('different request', 'v2', viewport, other)]) {
+    record.tools.push(retry)
+    expect(revisionDeliveryIssues(record)).toHaveLength(1)
+  }
+  record.tools.push(action('verified', 'v2', viewport))
+  expect(revisionDeliveryIssues(record)).toEqual([])
 })

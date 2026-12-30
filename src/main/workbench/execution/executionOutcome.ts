@@ -904,6 +904,12 @@ function priorControl(record: ExecutionRunRecord, before: number, handle: string
   }
 }
 
+function coversViewport(wanted: ObservationViewport | undefined, requested: ObservationViewport | undefined,
+  observed: ObservationViewport | undefined) {
+  const matches = (size?: ObservationViewport) => size?.width === wanted?.width && size?.height === wanted?.height
+  return !wanted || (!requested || matches(requested)) && matches(observed)
+}
+
 function coversRevisionCheck(request: unknown, action: ViewCheckInput, receipt: ViewCheckReceipt, ownReview: boolean,
   record: ExecutionRunRecord, before: number, retry: ExecutionToolRecord) {
   const wanted = request as Partial<ViewCheckInput> | null
@@ -914,10 +920,13 @@ function coversRevisionCheck(request: unknown, action: ViewCheckInput, receipt: 
     if (!last || last.index !== action.steps.length - 1 || last.result.kind !== 'read'
       || !(last.result.data as Partial<ObservationResult> | null)?.image?.resourceId) return false
   }
+  // Omitting a size can reuse an existing viewport. The action receipt,
+  // including the viewport before each step, establishes which one was used.
+  if (wanted?.viewport && (!receipt.steps.length || receipt.steps.length !== action.steps.length
+    || receipt.steps.some(step => !coversViewport(wanted.viewport, action.viewport, step.viewport)))) return false
   if (ownReview) return true
   const same = (a: unknown, b: unknown) => JSON.stringify(stable(a)) === JSON.stringify(stable(b))
   if (!Array.isArray(wanted?.steps) || wanted.steps.length !== action.steps.length
-    || wanted.viewport && !same(wanted.viewport, action.viewport)
     || wanted.frames && !same(wanted.frames, action.frames)) return false
   return wanted.steps.every((step, i) => {
     if (!step?.target || typeof step.target !== 'object') return false
@@ -975,6 +984,24 @@ function orderDeferredChecks(record: ExecutionRunRecord, later: ExecutionToolRec
   }
 }
 
+// An existing entry can be repaired with a patch after create was refused.
+// Its open-document edit is recoverable, but only the save proves persistence.
+function retryEntryPath(record: ExecutionRunRecord, tool: ExecutionToolRecord, index: number) {
+  if (tool.call.name !== 'file.write' && tool.call.name !== 'file.patch') return
+  const file = persistedFilePath(tool)
+  if (file) return file
+  const edit = committedFact(tool.call.name, tool.result)
+  const path = tool.result?.kind === 'read' && (tool.result.data as { path?: string } | null)?.path
+  if (!path || !edit || edit.documentId !== tool.revisionDelivery?.documentId) return
+  const saved = record.tools.some((candidate, i) => {
+    if (i <= index || candidate.call.name !== 'file.save' || candidate.notInvokedReason) return false
+    const fact = saveFact(candidate.call.name, candidate.result)
+    return fact?.documentId === edit.documentId && currentSave(fact) && fact.savedRevision! >= edit.revision
+      && !!fact.path && deliveryPath(record, fact.path) === deliveryPath(record, path) && matchesSaveBinding(record, fact)
+  })
+  if (saved) return path
+}
+
 // A write may have been applied even when its requested follow-up was never
 // dispatched. Only later receipts can settle that intent, never a chat reply.
 export function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCompletionIssue[] {
@@ -987,8 +1014,8 @@ export function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCom
     const retry = !intent.documentId && intent.path && intent.destination && patch.call.name === 'file.write'
       ? record.tools.find((tool, i) => {
         const next = tool.revisionDelivery
-        if (i <= index || tool.notInvokedReason || tool.call.name !== 'file.write' || !next?.documentId || !next.destination) return false
-        const file = persistedFilePath(tool)
+        if (i <= index || tool.notInvokedReason || !next?.documentId || !next.destination) return false
+        const file = retryEntryPath(record, tool, i)
         return file && deliveryPath(record, file) === deliveryPath(record, intent.path)
           && deliveryPath(record, next.path) === deliveryPath(record, intent.path)
           && deliveryPath(record, next.destination) === deliveryPath(record, intent.destination!)
@@ -1028,7 +1055,14 @@ export function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCom
       if (edit) required.add(deliveryDocumentId(record, edit.documentId))
     }
     let exported = !destination && !intent.reuseDestination
-    let checks: unknown[] = intent.check === undefined ? [] : Array.isArray(intent.check) ? intent.check : [intent.check]
+    const requests: unknown[] = intent.check === undefined ? [] : Array.isArray(intent.check) ? intent.check : [intent.check]
+    // Deferred calls retain their original order relative to one another.
+    // Moving the export ahead of a success must not put it after a later error.
+    let checks = requests.map(request => {
+      const id = (request as { failedCallId?: string } | null)?.failedCallId
+      const after = id ? record.tools.findIndex(t => t.callId === id) : undefined
+      return { request, after }
+    })
     if (checks.length && destination) orderDeferredChecks(record, later, target, documentId)
     let exportedVersion: ExportReceipt['fileVersion']
     for (const tool of later) {
@@ -1057,14 +1091,17 @@ export function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCom
       if (!checks.length || !exported) continue
       // A passed action on a replacement at the same path is not a review
       // of the delivered page, even if the host scheduled it automatically.
-      if (exportedVersion && reviewedVersion(tool) !== exportedVersion) continue
+      if (exportedVersion && reviewedVersion(tool) !== exportedVersion || tool.observationFailure) continue
+      const reviewedAt = record.tools.indexOf(tool)
+      const tooEarly = (after?: number) => after !== undefined && (after < 0 || reviewedAt <= after)
       if (tool.call.name === 'view.observe' && tool.result?.kind === 'read' && !tool.observationFailure
         && exportedVersion && !required.size && deliveryObservation(tool.call.input)
         && deliveryPath(record, tool.call.input.path) === target) {
         const data = tool.result.data as ObservationResult
         const size = observedViewport(data)
-        checks = checks.filter(request => !deliveryObservation(request)
-          || request.viewport && (request.viewport.width !== size?.width || request.viewport.height !== size?.height)
+        const action = tool.call.input
+        checks = checks.filter(({ request, after }) => tooEarly(after) || !deliveryObservation(request)
+          || !coversViewport(request.viewport, action.viewport, size)
           || request.detail !== 'state' && !data.image?.resourceId)
         continue
       }
@@ -1082,7 +1119,8 @@ export function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCom
         } else if (!before || deliveryDocumentId(record, before.documentId) !== documentId
           || before.revision !== currentRevision(record, before.documentId, before.epoch)) continue
       }
-      checks = checks.filter(request => !coversRevisionCheck(request, action, check, ownReview && request === intent.check, record, index, tool))
+      checks = checks.filter(({ request, after }) => tooEarly(after)
+        || !coversRevisionCheck(request, action, check, ownReview && request === intent.check, record, after ?? index, tool))
     }
     if (required.size) missing.push('保存本批原件')
     if (!exported) missing.push('导出 ' + label)

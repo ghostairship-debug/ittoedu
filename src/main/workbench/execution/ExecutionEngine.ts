@@ -8359,6 +8359,7 @@ export class ExecutionEngine {
         let inspection: PageInspection | undefined
         const authorVersions = new Map<string, string>()
         const priorPages = batch.production && new Map(active.writtenPageSources)
+        let unchangedEntry: string | undefined
         const parallelReads = new Set(calls.filter(tool => tool.state === 'pending'
           && !record.input.fileContext?.officeCard
           && ['read', 'inspect', 'listChildren', 'skills.list', 'skills.read'].includes(tool.call.name)))
@@ -8428,6 +8429,9 @@ export class ExecutionEngine {
                   return
                 }
                 active.sourceVersions = result.versions
+                // An edit can update only the entry's script or stylesheet.
+                if (job.project && /\.html?$/i.test(job.to) && !result.operations.some(part => part.main))
+                  unchangedEntry = path.resolve(record.input.workspaceRoot!, job.to)
                 // Resolve all files before the first operation. The existing ordered
                 // scheduler owns every write, including the host's sibling records.
                 for (const [i, operation] of result.operations.entries()) {
@@ -8566,6 +8570,12 @@ export class ExecutionEngine {
             }
             if (!parallelReads.has(tool)) {
               await this.execute(active, tool, undefined, { historyGroup: patchGroup, steeringAtDispatch, authorVersion })
+              if (unchangedEntry && (persistedFilePath(tool) || committedFact(tool.call.name, tool.result)?.status === 'applied')) {
+                // The first confirmed member edit carries the whole submission.
+                // Preserve materials used by earlier edits to the same project.
+                rememberWrittenPageSources(active.writtenPageSources ??= new Map(), unchangedEntry, active.sourceVersions, true)
+                unchangedEntry = undefined
+              }
               if (productionPatch) {
                 acceptProductionPatch(active.sourceVersions, tool.result)
                 // Earlier pages in this submission share the same authorized edits.
@@ -8719,8 +8729,10 @@ export class ExecutionEngine {
               const intent = source?.revisionDelivery ?? output?.revisionDelivery
               if (intent) {
                 const prior = intent.check
-                intent.check = prior === undefined ? view.call.input
-                  : Array.isArray(prior) ? [...prior, view.call.input] : [prior, view.call.input]
+                // A matching observation made before this failure cannot clear it.
+                const failedRequest = { ...view.call.input as object, failedCallId: view.callId }
+                intent.check = prior === undefined ? failedRequest
+                  : Array.isArray(prior) ? [...prior, failedRequest] : [prior, failedRequest]
               } else if (viewError) view.observationFailure = { message: viewError.message }
             }
           }

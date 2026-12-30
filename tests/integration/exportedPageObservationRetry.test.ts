@@ -11,6 +11,59 @@ const write = (body: string) => ({ name: 'write', input: { to: 'index.html', off
 const observe = (page: string, width: number) => ({ name: 'run', input: { page, size: [width, 800], detail: 'state' } })
 const readResource = async () => { throw Error('State checks need no images') }
 
+it.each([600, 1280, undefined])('uses the observed action viewport when a retry omits size (actual width %s)', async width => {
+  const check = (sized: boolean) => ({ name: 'run', input: { page: 'show.html', detail: 'state',
+    ...(sized && { size: [600, 800] }), input: [{ target: '提交' }] } })
+  let failed = false, clicks = 0
+  const { send } = await creationWorkspace(turn => {
+    if (turn === 1) return [write('<!doctype html><button>提交</button>'), check(true)]
+    if (turn === 2) return check(false)
+    return '检查结束。'
+  }, undefined, false, { readResource, execute: async (_, { documentId, epoch, revision }, action) => {
+    if (!failed) { failed = true; throw Error('暂未载入页面') }
+    const click = action.name === 'html.click'
+    if (click) clicks++
+    return { source: 'isolated-html-preview', identity: { documentId, epoch, revision }, detail: 'state',
+      ...(width !== undefined && { viewport: { width, height: 800 } }), readyState: 'complete', errors: [],
+      elements: [{ handle: 'submit', tag: 'button', role: 'button', label: '提交' }],
+      ...(click && { actionReceipt: { dispatch: 'dispatched', application: 'applied', observation: 'complete' } }) }
+  } }, true)
+  const run = await send('导出 show.html，在 600 × 800 下点击提交。')
+  const retry = run.tools.filter(tool => tool.call.name === 'view.check')[1]!
+  expect(retry.call.input).not.toHaveProperty('viewport')
+  expect(clicks).toBe(1)
+  const step = (retry.result as { data: { check: { steps: { viewport?: { width: number } }[] } } }).data.check.steps[0]!
+  expect(step.viewport?.width).toBe(width)
+  expect(run.status, run.remainingGoal?.join('\n')).toBe(width === 600 ? 'completed' : 'partial')
+})
+
+it.each(['none', 'same batch', 'next turn'])('only a later observation can settle a failed post-submit view (retry %s)', async retry => {
+  let clicked = false, failed = false
+  const seen: string[] = []
+  const view = () => observe('show.html', 600)
+  const { send } = await creationWorkspace(turn => {
+    if (turn === 1) return [write('<!doctype html><button>提交</button>'), view(),
+      { name: 'run', input: { page: 'show.html', detail: 'state', input: [{ target: '提交' }] } },
+      view(), ...(retry === 'same batch' ? [view()] : [])]
+    if (turn === 2 && retry === 'next turn') return view()
+    return '检查结束。'
+  }, undefined, false, { readResource, execute: async (_, { documentId, epoch, revision }, action) => {
+    const viewport = (action.input as { viewport?: { width: number; height: number } }).viewport
+    if (action.name === 'html.observe' && viewport) seen.push(clicked ? 'after' : 'before')
+    if (action.name === 'html.observe' && clicked && !failed) { failed = true; throw Error('提交后观察暂不可用') }
+    const click = action.name === 'html.click'
+    if (click) clicked = true
+    return { source: 'isolated-html-preview', identity: { documentId, epoch, revision }, detail: 'state',
+      viewport: viewport ?? { width: 600, height: 800 }, readyState: 'complete', errors: [],
+      elements: [{ handle: 'submit', tag: 'button', role: 'button', label: '提交' }],
+      ...(click && { actionReceipt: { dispatch: 'dispatched', application: 'applied', observation: 'complete' } }) }
+  } }, true)
+  const run = await send('导出 show.html，检查 600 × 800 下的提交前后状态。')
+  expect(failed).toBe(true)
+  expect(seen).toEqual(retry === 'none' ? ['before', 'after'] : ['before', 'after', 'after'])
+  expect(run.status, run.remainingGoal?.join('\n')).toBe(retry === 'none' ? 'partial' : 'completed')
+})
+
 it.each([
   { finish: false, retry: undefined }, { finish: true, retry: 600 },
   { finish: false, retry: 600 }, { finish: true, retry: 1280 },

@@ -53,6 +53,26 @@ it.each(['submitted', 'superseded'])('checks a middle whole notice only when use
   }
 })
 
+it.each([false, true])('retains materials when only a project script changes (notice changed: %s)', async changed => {
+  const work = await noticeWorkspace(async turn => {
+    if (turn === 1) return { name: 'produce', input: {
+      action: 'edit', to: 'index.html', sources: ['notice.txt'], project: true, offline: 'show.html',
+    } }
+    if (turn === 2) return { name: 'read', input: { from: 'app.js' } }
+    if (turn === 3) return '<<<patch app.js>>>\n[{"old":"BEFORE","text":"OPEN"}]'
+    if (changed) await writeFile(notice, 'CLOSED')
+    return '已交付最新通知。'
+  })
+  const notice = join(work.workspaceRoot, 'notice.txt')
+  await writeFile(notice, 'OPEN')
+  await writeFile(join(work.workspaceRoot, 'index.html'), '<!doctype html><h1>Welcome</h1><script src="app.js"></script>')
+  await writeFile(join(work.workspaceRoot, 'app.js'), 'document.querySelector("h1").textContent="BEFORE"')
+  const run = await work.send('按 notice.txt 最新通知更新课程状态，导出 show.html。')
+  expect(await readFile(join(work.workspaceRoot, 'show.html'), 'utf8')).toContain('OPEN')
+  expect(run.status, JSON.stringify(run.remainingGoal)).toBe(changed ? 'partial' : 'completed')
+  if (changed) expect(run.remainingGoal).toContainEqual(expect.stringMatching(/notice\.txt.*index\.html/))
+})
+
 it.each(['theme', 'no material', 'new notice'])('tracks the notice across a later patch using %s', async mode => {
   const updated = mode === 'new notice'
   const work = await noticeWorkspace(async turn => {

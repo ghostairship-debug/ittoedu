@@ -38,6 +38,30 @@ function counterPreview(host: () => DocumentHostService, clicks: string[]): NonN
   }
 }
 
+it.each([false, true])('settles a refused new page only on a saved revision of that page and export (repaired %s)', async repair => {
+  const preview = counterPreview(() => host, [])
+  const create = (name: string) => ({ name: 'write', input: { to: name + '.html', offline: 'out-' + name + '.html',
+    body: '<!doctype html><h1>New page</h1>' } })
+  const { host, workspaceRoot, send } = await creationWorkspace(turn => {
+    if (turn === 1) return create('a')
+    if (turn === 2) return create('b')
+    if (repair && turn === 3) return { name: 'read', input: { from: 'a.html' } }
+    if (repair && turn === 4) return { name: 'write', input: { to: 'a.html', offline: 'out-a.html',
+      body: [{ old: 'Original', text: 'Corrected' }] } }
+    return '已交付。'
+  }, undefined, false, preview, true)
+  const entry = join(workspaceRoot, 'a.html'), output = join(workspaceRoot, 'out-a.html')
+  await writeFile(entry, '<!doctype html><h1>Original</h1>')
+  const run = await send('已有网页则修改，分别交付 a.html 和 b.html 对应的 out-a.html 和 out-b.html。')
+  expect(await readFile(join(workspaceRoot, 'out-b.html'), 'utf8')).toContain('New page')
+  expect(await readFile(entry, 'utf8')).toContain(repair ? 'Corrected' : 'Original')
+  if (repair) {
+    expect(run.tools.map(tool => tool.call.name)).toEqual(expect.arrayContaining(['file.patch', 'file.save']))
+    expect(await readFile(output, 'utf8')).toContain('Corrected')
+  } else await expect(readFile(output)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(run.status, run.remainingGoal?.join('\n')).toBe(repair ? 'completed' : 'partial')
+})
+
 it('settles the corrected export when its same-batch check was recorded before the export receipt', async () => {
   const clicks: string[] = []
   const preview = counterPreview(() => host, clicks)
