@@ -258,10 +258,9 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
         const img = element as HTMLImageElement
         if (!box.w || !box.h || !img.naturalWidth || !img.naturalHeight || covered(element, bounds)) return
         const title = img.alt || img.title || label
-        const position = css.objectPosition.split(' ')
         const corners = [css.borderTopLeftRadius, css.borderTopRightRadius, css.borderBottomRightRadius, css.borderBottomLeftRadius]
         if (!flow && (rotate && !fits(box, clip) || !['fill', 'contain', 'cover'].includes(css.objectFit) ||
-            css.boxShadow !== 'none' || position.length !== 2 || position.some(p => !/^-?[\d.]+%$/.test(p)) ||
+            css.boxShadow !== 'none' || !/^-?[\d.]+% -?[\d.]+%$/.test(css.objectPosition) ||
             corners.some(r => !/^[\d.]+(?:px|%)$/.test(r)) || img.clientWidth !== img.offsetWidth ||
             img.clientHeight !== img.offsetHeight || [css.paddingLeft, css.paddingRight, css.paddingTop, css.paddingBottom].some(v => parseFloat(v)))) {
           warnings.add(title + '的图片样式保留在底图中')
@@ -269,28 +268,38 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
         }
         try {
           const canvas = doc.createElement('canvas')
-          // A cover image can deliberately hide part of the original. Crop
-          // to its content box before embedding the pixels in the handout.
+          // A GLX crop moves the full image behind a fixed window. Use the
+          // window's local coordinates, independent of the print sheet zoom.
+          const parent = img.parentElement
+          const frame = flow && parent && img.offsetParent === parent && css.position === 'absolute'
+            && win.getComputedStyle(parent).overflow === 'hidden' ? parent : undefined
           const cover = css.objectFit === 'cover'
-          const iw = flow && cover ? img.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) : img.offsetWidth
-          const ih = flow && cover ? img.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom) : img.offsetHeight
+          const iw = frame ? parseFloat(css.width)
+            : flow && cover ? img.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) : img.offsetWidth
+          const ih = frame ? parseFloat(css.height)
+            : flow && cover ? img.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom) : img.offsetHeight
           if (iw <= 0 || ih <= 0) return
           let w = iw, h = ih, left = 0, top = 0
-          if (flow || css.objectFit !== 'fill') {
+          if (flow && !frame || css.objectFit !== 'fill') {
             const fit = cover ? Math.max : Math.min
             const ratio = fit(iw / img.naturalWidth, ih / img.naturalHeight)
             w = img.naturalWidth * ratio
             h = img.naturalHeight * ratio
-            if (!flow || cover) {
-              const inset = (value: string, gap: number) => value.endsWith('%') ? gap * parseFloat(value) / 100 : parseFloat(value)
-              left = inset(position[0], iw - w)
-              top = inset(position[1], ih - h)
-              if (position.length !== 2 || !Number.isFinite(left + top)) throw new Error('无法定位图片裁切区域')
+            if (!flow || cover || frame) {
+              // Position percentages refer to the available space, which is
+              // negative for cover. Let Chromium split calc() into its units.
+              const position = img.computedStyleMap().get('object-position') as CSSStyleValue & { x: CSSNumericValue; y: CSSNumericValue }
+              const inset = (value: CSSNumericValue, gap: number) => {
+                const terms = Array.from(value.toSum('px', 'percent').values) as CSSUnitValue[]
+                return terms.reduce((sum, part) => sum + part.value * (part.unit === 'percent' ? gap / 100 : 1), 0)
+              }
+              left = inset(position.x, iw - w)
+              top = inset(position.y, ih - h)
             }
           }
           if (flow) {
-            box.w = cover ? iw : w
-            box.h = cover ? ih : h
+            box.w = frame?.clientWidth ?? (cover ? iw : w)
+            box.h = frame?.clientHeight ?? (cover ? ih : h)
           } else if (rotate) {
             const point = center(bounds)
             Object.assign(box, { x: point.x - iw * sx / 2, y: point.y - ih * sy / 2, w: iw * sx, h: ih * sy, rotate })
@@ -306,6 +315,15 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
           ctx.scale(canvas.width / crop.w, canvas.height / crop.h)
           ctx.translate(box.x - crop.x, box.y - crop.y)
           ctx.scale(scaleX, scaleY)
+          if (frame) {
+            const [ox, oy] = css.transformOrigin.split(' ').map(parseFloat)
+            const t = new DOMMatrixReadOnly(css.transform === 'none' ? undefined : css.transform)
+            ctx.translate(parseFloat(css.left) + ox, parseFloat(css.top) + oy)
+            ctx.transform(t.a, t.b, t.c, t.d, t.e, t.f)
+            ctx.translate(-ox, -oy)
+            ctx.rect(0, 0, iw, ih)
+            ctx.clip()
+          }
           if (!flow && css.borderRadius !== '0px') {
             ctx.roundRect(0, 0, iw, ih, corners.map(r => r.endsWith('%')
               ? { x: iw * parseFloat(r) / 100, y: ih * parseFloat(r) / 100 } : parseFloat(r)))
