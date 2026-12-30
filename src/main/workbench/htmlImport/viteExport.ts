@@ -1,9 +1,11 @@
 import { dialog, type BrowserWindow } from 'electron'
+import type { AnyNode } from 'acorn'
 import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { UserFacingError } from '../../../shared/errors'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
+import { syntax, type Syntax } from '../../../shared/html/programRouteSyntax'
 import { webModuleCompilationInput } from '../../../shared/html/modules/moduleGraph'
 import { parseSourceSyntax, type SourceSyntaxNode } from '../../../shared/html/modules/sourceSyntax'
 import type { ExtractHtmlResourcesResult } from '../../../core/htmlImport/types'
@@ -41,7 +43,7 @@ export function usesViteTransforms(document: ExtractHtmlResourcesResult, scope: 
   // Match portablePrograms: import() in a classic script can be the only entry.
   const graph = webModuleCompilationInput(document, document.classicImports)
   return !!graph && Object.values(graph.input.files).some(text =>
-    candidate(text) && moduleUsesVite(parseSourceSyntax(text), scope === 'single-file'))
+    candidate(text) && moduleUsesVite(text, scope === 'single-file'))
 }
 
 function testsMissingEnv(test: SourceSyntaxNode) {
@@ -55,11 +57,14 @@ function testsMissingEnv(test: SourceSyntaxNode) {
   return matches(left, right) || matches(right, left)
 }
 
-function moduleUsesVite(program: SourceSyntaxNode | undefined, singleFile: boolean) {
+function moduleUsesVite(code: string, singleFile: boolean) {
+  const program = parseSourceSyntax(code)
   if (!program) return false
   // import.meta belongs to one module. A local default only protects reads
   // after its initializer, including reads in a function called afterwards.
   let suppliedEnv = false
+  let scopes: Syntax | undefined
+  const initializedObjects = new Set<AnyNode>()
   const bindings = new Map<unknown, SourceSyntaxNode>()
   if (singleFile) for (const item of program.body as SourceSyntaxNode[]) {
     const declaration = (item.declaration ?? item) as SourceSyntaxNode
@@ -93,18 +98,25 @@ function moduleUsesVite(program: SourceSyntaxNode | undefined, singleFile: boole
           let fallback = right
           while (fallback.type === 'LogicalExpression' && (fallback.operator === '??' || fallback.operator === '||'))
             fallback = fallback.right as SourceSyntaxNode
-          suppliedEnv = fallback.type === 'ObjectExpression' || moduleScope && fallback.type === 'Identifier'
-            && bindings.get(fallback.name)?.type === 'ObjectExpression'
+          suppliedEnv = fallback.type === 'ObjectExpression'
+          if (fallback.type === 'Identifier') {
+            // Resolve the actual const, including captured defaults and parameter shadowing.
+            scopes ??= syntax([{ root: program as unknown as AnyNode, code, offset: 0, module: true }])
+            const id = scopes.bindingAt(fallback as unknown as AnyNode, String(fallback.name))
+            suppliedEnv = !!id && initializedObjects.has(id)
+          }
           return false
         }
         if (moduleScope && left.type === 'Identifier') bindings.delete(left.name)
       }
       // Follow direct module calls only. A callback or a same-named local in
       // a nested scope does not establish that the module function ran.
-      if (moduleScope && node.type === 'VariableDeclarator') {
+      if (node.type === 'VariableDeclarator') {
         const id = node.id as SourceSyntaxNode, init = node.init as SourceSyntaxNode | undefined
-        if (id.type === 'Identifier' && (init?.type === 'FunctionExpression' || init?.type === 'ArrowFunctionExpression'
-          || parent?.kind === 'const' && init?.type === 'ObjectExpression')) bindings.set(id.name, init)
+        if (id.type === 'Identifier' && parent?.kind === 'const' && init?.type === 'ObjectExpression')
+          initializedObjects.add(id as unknown as AnyNode)
+        if (moduleScope && id.type === 'Identifier' && (init?.type === 'FunctionExpression' || init?.type === 'ArrowFunctionExpression'))
+          bindings.set(id.name, init)
       }
       if (node.type === 'CallExpression') {
         const callee = node.callee as SourceSyntaxNode

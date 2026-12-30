@@ -47,6 +47,7 @@ it.each([
   'const start = () => import.meta.env.MODE; export default start()',
   'function start({ MODE } = import.meta.env) { return MODE } export default start()',
   'import.meta.env ??= globalThis.APP_ENV; export default import.meta.env.MODE',
+  'const defaults = {}; function init(defaults) { import.meta.env ??= defaults; return import.meta.env.MODE } export default init()',
 ])('routes an unguarded single-file startup to Vite before delivery: %s', async code => {
   const url = 'data:text/javascript;charset=utf-8,' + encodeURIComponent(code)
   await expect(import(/* @vite-ignore */ url)).rejects.toThrow(/undefined/)
@@ -59,6 +60,8 @@ it.each([
 it.each([
   'import.meta.env ??= { MODE: "offline" }',
   'const defaults = { MODE: "offline" }; import.meta.env ??= defaults',
+  'function init() { const defaults = { MODE: "offline" }; import.meta.env ??= defaults } init()',
+  'const defaults = { MODE: "offline" }; function init() { import.meta.env ??= defaults } init()',
   'if (!import.meta.env) import.meta.env = { MODE: "offline" }',
   'if (import.meta.env == null) import.meta.env = { MODE: "offline" }',
   'if (typeof import.meta.env === "undefined") import.meta.env = { MODE: "offline" }',
