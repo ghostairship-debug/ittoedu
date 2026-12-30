@@ -43,6 +43,39 @@ async function render(pages: Page[], duration: number, start?: number) {
   }
 }
 
+it('keeps a cloned child soundtrack up to its removal without duplicating later audio', async () => {
+  const browser = await launchTestChromium()
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage()
+  const session = await page.context().newCDPSession(page)
+  await session.send('Page.enable')
+  await session.send('Page.addScriptToEvaluateOnNewDocument', { source: videoClockSource() + ';' + videoAudioSource(2) })
+  const src = wav()
+  const html = `<!doctype html><body>
+    <template><iframe srcdoc="<audio src='${src}'></audio><script>document.querySelector('audio').play()</script>"></iframe></template>
+    <audio id="after" src="${src}"></audio>
+    <script>
+      setTimeout(() => document.body.append(document.querySelector('template').content.cloneNode(true)), 250)
+      setTimeout(() => document.querySelector('iframe').remove(), 1000)
+      after.volume = .25
+      setTimeout(() => after.play(), 1200)
+      setTimeout(() => after.pause(), 1500)
+    </script>`
+  await page.goto('data:text/html,' + encodeURIComponent(html))
+  for (const t of [0, .25, .75, 1, 1.5]) {
+    await page.evaluate(videoClockFrame(t))
+    if (t === .25) await page.frameLocator('iframe').locator('audio').waitFor({ state: 'attached' })
+    for (const child of page.frames().slice(1)) await child.evaluate(videoClockFrame(t))
+  }
+  expect(page.frames()).toHaveLength(1)
+  const level = await render([page], 2)
+  level(.1, 0)
+  level(.32, .25)
+  level(.94, .5)
+  level(1.1, 0)
+  level(1.3, .0625)
+}, 15_000)
+
 it('mixes autoplay and a later frame with programmatic seek, mute, pause, loop and volume across PCM chunks', async () => {
   const browser = await launchTestChromium()
   onTestFinished(() => browser.close())

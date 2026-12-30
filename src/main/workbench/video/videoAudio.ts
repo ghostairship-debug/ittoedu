@@ -12,7 +12,7 @@ type Clip = {
   start: number; end: number; position: number; rate: number; loop: boolean; volume: number
   buffer: AudioBuffer; mix?: VideoAudio
 }
-type MediaClip = Omit<Clip, 'buffer'> & { element: HTMLMediaElement; src: string; narration?: boolean }
+type MediaClip = Omit<Clip, 'buffer'> & { element?: HTMLMediaElement; src: string; expectAudio?: boolean }
 type VideoMix = () => { audio: VideoAudio; time: number; rate: number }
 type AudioPlan = { audio: boolean; warnings: string[] }
 
@@ -57,6 +57,50 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
     return decoder.decodeAudioData(bytes).catch(() => undefined)
   }
 
+  // A stepped scene may disappear before mixdown. Decode in the surviving
+  // document while the scene's object URLs are still valid.
+  function topAudio() {
+    if (!clock || !window.top || window === window.top) return
+    try {
+      return Reflect.get(window.top, Symbol.for('guoling.export.audio')) as
+        { source: typeof source; keep: typeof keep } | undefined
+    } catch { return } // Sandboxed scenes keep their own recorder.
+  }
+  const host = topAudio()
+  function source(src: string): Promise<AudioBuffer | undefined> {
+    let buffer = sources.get(src)
+    if (!buffer) {
+      buffer = host ? host.source(src) : decode(src)
+      sources.set(src, buffer)
+    }
+    return buffer
+  }
+  function* recordedMedia() {
+    for (const { element, ...clip } of events) {
+      if (element && contexts.routed.has(element)) continue
+      // A silent video has no audio stream and decodeAudioData rejects it.
+      if (element instanceof HTMLAudioElement || element && Reflect.get(element, 'webkitAudioDecodedByteCount'))
+        clip.expectAudio = true
+      yield clip
+    }
+  }
+  function keep(removed: Omit<MediaClip, 'element'>[], offset: number) {
+    // The parent advances first, so its clock marks the actual cut. Clone
+    // plain data here to avoid retaining the detached frame or its elements.
+    const cut = now()
+    for (const clip of structuredClone(removed)) {
+      clip.start += offset
+      clip.end = Math.min(cut, clip.end + offset)
+      if (clip.start < clip.end) events.push(clip)
+    }
+  }
+  if (host && clock) window.addEventListener('pagehide', () => {
+    // A cloned iframe may already have hidden its initial blank document.
+    if (finished || !events.length) return
+    host.keep([...recordedMedia()], clock.offset)
+    finished = true
+  })
+
   // The stepped clock reports authored seeks, never the seeks it performs to
   // sample the video image. Muting splits a clip but does not pause playback.
   function media(element: HTMLMediaElement, state: Playback) {
@@ -82,7 +126,7 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
     // are forwarded to the main process or to FFmpeg.
     const group: MediaClip[] = []
     const add = (clip: MediaClip) => {
-      if (!sources.has(clip.src)) sources.set(clip.src, decode(clip.src))
+      void source(clip.src)
       events.push(clip)
       group.push(clip)
     }
@@ -95,7 +139,7 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
       // source-rate changes, including silent original videos.
       add({ start: start + Math.max(0, dub.start - edit.time) / edit.rate, end: Infinity,
         position: Math.max(0, edit.time - dub.start), rate: edit.rate, loop: false,
-        volume: element.volume * dub.volume, element, src: dub.src, narration: true })
+        volume: element.volume * dub.volume, element, src: dub.src, expectAudio: true })
     }
     active.set(element, group)
   }
@@ -158,13 +202,11 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
       clips.push({ start: time - origin, end: time - origin + buffer.duration,
         rate: 1, volume: 1, position: 0, loop: false, buffer })
     }
-    for (const { src, element, narration, ...clip } of events) {
-      if (clip.start >= end || clip.end <= Math.max(clip.start, origin) || contexts.routed.has(element)) continue
+    for (const { src, expectAudio, ...clip } of recordedMedia()) {
+      if (clip.start >= end || clip.end <= Math.max(clip.start, origin)) continue
       const buffer = await sources.get(src)
       if (!buffer) {
-        // A silent video has no audio stream and decodeAudioData rejects it.
-        if (narration || element instanceof HTMLAudioElement || Reflect.get(element, 'webkitAudioDecodedByteCount'))
-          warnings.add(unreadable)
+        if (expectAudio) warnings.add(unreadable)
         continue
       }
       if (!clip.loop && clip.position + Math.max(0, origin - clip.start) * clip.rate >= buffer.duration) continue
@@ -211,7 +253,7 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
     return btoa(binary)
   }
 
-  globals[Symbol.for('guoling.export.audio')] = { media, step: contexts.step, finish, read,
+  globals[Symbol.for('guoling.export.audio')] = { media, step: contexts.step, finish, read, source, keep,
     bindVideoMix: clock ? bindVideoMix : undefined }
 }
 
