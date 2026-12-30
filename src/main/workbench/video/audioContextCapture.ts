@@ -1,13 +1,13 @@
 // Installed in the export document before its own scripts. This function is
 // serialized into the page, so all runtime dependencies must remain local.
-export function captureContexts(now: () => number, stepped: boolean, duration: number) {
+export function captureContexts(now: () => number, stepped: boolean, duration: number, target = window) {
   type Clip = { time: number, buffer: AudioBuffer }
   const warnings = new Set<string>()
   const routed = new WeakSet<HTMLMediaElement>()
   const clips: Clip[] = []
   const tracks = new Set<{ step(time: number): Promise<void>, finish(time: number): Promise<void> }>()
   const steppedContexts = new WeakSet<OfflineAudioContext>()
-  const NativeContext = window.AudioContext
+  const NativeContext = target.AudioContext
   // A one-hour stereo render alone needs 1.38 GB at 48 kHz. Bound the
   // additional PCM held by this frame and keep the visual export usable.
   let remaining = 256 * 1024 * 1024 / (2 * Float32Array.BYTES_PER_ELEMENT)
@@ -34,6 +34,8 @@ export function captureContexts(now: () => number, stepped: boolean, duration: n
     const rate = options?.sampleRate || 48000
     const length = Math.max(1, Math.ceil((duration - time) * rate))
     if (!reserve(length)) return new NativeContext(options)
+    // In a same-origin scene this factory belongs to the surviving document.
+    // Its offline renderer can complete after the scene's window is gone.
     const context = new OfflineAudioContext(2, length, rate)
     steppedContexts.add(context)
     const output = context.destination
@@ -153,7 +155,7 @@ export function captureContexts(now: () => number, stepped: boolean, duration: n
   }
 
   if (NativeContext) {
-    window.AudioContext = new Proxy(NativeContext, {
+    target.AudioContext = new Proxy(NativeContext, {
       get(target, key, receiver) {
         if (stepped && key === Symbol.hasInstance)
           return (value: OfflineAudioContext) => steppedContexts.has(value) || value instanceof target
@@ -163,8 +165,8 @@ export function captureContexts(now: () => number, stepped: boolean, duration: n
         return stepped ? offline(args[0]) : live(Reflect.construct(target, args, type))
       }
     })
-    if (window.MediaElementAudioSourceNode) {
-      window.MediaElementAudioSourceNode = new Proxy(window.MediaElementAudioSourceNode, {
+    if (target.MediaElementAudioSourceNode) {
+      target.MediaElementAudioSourceNode = new Proxy(target.MediaElementAudioSourceNode, {
         construct(target, args, type) {
           if (stepped) return mediaSource(args[0], args[1].mediaElement)
           const node = Reflect.construct(target, args, type)
@@ -173,7 +175,7 @@ export function captureContexts(now: () => number, stepped: boolean, duration: n
         }
       })
     }
-    if (Reflect.get(window, 'webkitAudioContext')) Reflect.set(window, 'webkitAudioContext', window.AudioContext)
+    if (Reflect.get(target, 'webkitAudioContext')) Reflect.set(target, 'webkitAudioContext', target.AudioContext)
   }
   async function run(command: 'step' | 'finish', time: number) {
     await Promise.all(Array.from(tracks, async track => {
@@ -187,6 +189,7 @@ export function captureContexts(now: () => number, stepped: boolean, duration: n
   }
   return {
     warnings, routed,
+    get hasTracks() { return tracks.size > 0 || clips.length > 0 },
     step: (target: number) => run('step', target),
     async finish(endTime: number) {
       await run('finish', endTime)

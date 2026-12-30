@@ -76,6 +76,63 @@ it('keeps a cloned child soundtrack up to its removal without duplicating later 
   level(1.3, .0625)
 }, 15_000)
 
+it('renders a late scene’s Web Audio up to the cut even after its frame is gone', async () => {
+  const browser = await launchTestChromium()
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage()
+  await page.addInitScript({ content: videoClockSource() + ';' + videoAudioSource(2) })
+  await page.goto('data:text/html,' + encodeURIComponent(`<body>
+    <template><iframe srcdoc="<script>
+      const context = new AudioContext(), pulse = context.createConstantSource()
+      pulse.offset.value = .125
+      pulse.connect(context.destination)
+      pulse.start(.1)
+    </script>"></iframe></template>
+    <script>
+      setTimeout(() => document.body.append(document.querySelector('template').content.cloneNode(true)), 250)
+      setTimeout(() => document.querySelector('iframe').remove(), 1000)
+    </script>`))
+  for (const t of [0, .25, .75, 1]) {
+    await page.evaluate(videoClockFrame(t))
+    if (t === .25) await page.frameLocator('iframe').locator('body').waitFor({ state: 'attached' })
+    for (const child of page.frames().slice(1)) await child.evaluate(videoClockFrame(t))
+  }
+  expect(page.frames()).toHaveLength(1)
+  const level = await render([page], 2)
+  level(.32, 0)
+  level(.4, .125)
+  level(.98, .125)
+  level(1.02, 0)
+}, 15_000)
+
+it('aligns real-time audio from a later frame and stops it when the frame leaves', async () => {
+  const browser = await launchTestChromium({ args: ['--autoplay-policy=no-user-gesture-required'] })
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage()
+  await page.addInitScript({ content: videoAudioSource(2) })
+  await page.goto('data:text/html,<body>')
+  const { start, play, cut } = await page.evaluate(async url => {
+    const start = Date.now()
+    await new Promise(resolve => setTimeout(resolve, 100))
+    const frame = document.createElement('iframe')
+    const loaded = new Promise<void>(resolve => frame.onload = () => resolve())
+    frame.srcdoc = '<audio></audio>'
+    document.body.append(frame)
+    await loaded
+    const audio = frame.contentDocument!.querySelector('audio')!
+    audio.src = url
+    await audio.play()
+    const play = (Date.now() - start) / 1000
+    await new Promise(resolve => setTimeout(resolve, 100))
+    frame.remove()
+    return { start, play, cut: (Date.now() - start) / 1000 }
+  }, wav())
+  const level = await render([page], cut + .1, start)
+  level(.04, 0)
+  level(play + .04, .25)
+  level(cut + .04, 0)
+}, 15_000)
+
 it('mixes autoplay and a later frame with programmatic seek, mute, pause, loop and volume across PCM chunks', async () => {
   const browser = await launchTestChromium()
   onTestFinished(() => browser.close())

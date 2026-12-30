@@ -23,7 +23,9 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
   const globals = window as unknown as Record<symbol, unknown>
   const clock = globals[Symbol.for('guoling.export.clock')] as { time: number; offset: number } | undefined
   const now = () => clock ? clock.time : performance.now() / 1000
-  const contexts = capture(now, !!clock, duration)
+  const host = topAudio()
+  const contexts = (host?.capture ?? capture)(now, !!clock, duration, window)
+  const departed: ReturnType<typeof contexts.finish>[] = []
   const { warnings } = contexts
   const clips: Clip[] = []
   const events: MediaClip[] = []
@@ -57,16 +59,15 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
     return decoder.decodeAudioData(bytes).catch(() => undefined)
   }
 
-  // A stepped scene may disappear before mixdown. Decode in the surviving
+  // A scene may disappear before mixdown. Decode in the surviving
   // document while the scene's object URLs are still valid.
   function topAudio() {
-    if (!clock || !window.top || window === window.top) return
+    if (!window.top || window === window.top) return
     try {
       return Reflect.get(window.top, Symbol.for('guoling.export.audio')) as
-        { source: typeof source; keep: typeof keep } | undefined
+        { source: typeof source; keep: typeof keep; capture: typeof capture; timeOrigin: number } | undefined
     } catch { return } // Sandboxed scenes keep their own recorder.
   }
-  const host = topAudio()
   function source(src: string): Promise<AudioBuffer | undefined> {
     let buffer = sources.get(src)
     if (!buffer) {
@@ -84,7 +85,7 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
       yield clip
     }
   }
-  function keep(removed: Omit<MediaClip, 'element'>[], offset: number) {
+  function keep(removed: Omit<MediaClip, 'element'>[], tracks: ReturnType<typeof capture>, offset: number) {
     // The parent advances first, so its clock marks the actual cut. Clone
     // plain data here to avoid retaining the detached frame or its elements.
     const cut = now()
@@ -93,11 +94,17 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
       clip.end = Math.min(cut, clip.end + offset)
       if (clip.start < clip.end) events.push(clip)
     }
+    // pagehide cannot wait for the graph to finish. Start the render now
+    // and join it on the parent's clock just before mixing the final track.
+    departed.push(tracks.finish(cut - offset).then(buffers => {
+      for (const warning of tracks.warnings) warnings.add(warning)
+      return buffers.map(({ time, buffer }) => ({ time: time + offset, buffer }))
+    }))
   }
-  if (host && clock) window.addEventListener('pagehide', () => {
+  if (host) window.addEventListener('pagehide', () => {
     // A cloned iframe may already have hidden its initial blank document.
-    if (finished || !events.length) return
-    host.keep([...recordedMedia()], clock.offset)
+    if (finished || !events.length && !contexts.hasTracks && !warnings.size) return
+    host.keep([...recordedMedia()], contexts, clock?.offset ?? (performance.timeOrigin - host.timeOrigin) / 1000)
     finished = true
   })
 
@@ -196,8 +203,8 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
     finished = true
     const origin = clock ? -(clock.offset || 0) : (startedAt! - performance.timeOrigin) / 1000
     const end = origin + duration
-    const buffers = await contexts.finish(end)
-    for (const { time, buffer } of buffers) {
+    const buffers = await Promise.all([contexts.finish(end), ...departed])
+    for (const { time, buffer } of buffers.flat()) {
       if (time >= end || time + buffer.duration <= origin) continue
       clips.push({ start: time - origin, end: time - origin + buffer.duration,
         rate: 1, volume: 1, position: 0, loop: false, buffer })
@@ -254,6 +261,7 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
   }
 
   globals[Symbol.for('guoling.export.audio')] = { media, step: contexts.step, finish, read, source, keep,
+    capture, timeOrigin: performance.timeOrigin,
     bindVideoMix: clock ? bindVideoMix : undefined }
 }
 
