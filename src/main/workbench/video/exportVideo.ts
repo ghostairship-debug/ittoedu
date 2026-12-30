@@ -1,14 +1,19 @@
-import { mkdtemp, rename, rm } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { lstat, mkdtemp, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { app, dialog, screen, type BrowserWindow, type WebContents } from 'electron'
 import { isGlxV2Model } from '../../../core/drivers/GlxV2Driver'
 import { UserFacingError } from '../../../shared/errors'
+import { DocumentSaveFailure } from '../../../shared/workbench/documentSave'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
 import type { VideoExportProgress, VideoExportRequest } from '../../../shared/workbench/videoExport'
 import { shouldShowApplicationWindows } from '../../windowVisibility'
 import type { DocumentHostService } from '../DocumentHostService'
+import { documentFileStamp } from '../documentJournal'
+import { publishNewFile } from '../publishNewFile'
+import { serializeExport } from '../workbenchDeliveryAdapters'
 import { videoAudioSource, writeVideoAudio } from './videoAudio'
 import { videoClockFrame, videoClockSource } from './videoClock'
 import { encodeVideo, muxVideo } from './videoEncoder'
@@ -191,6 +196,43 @@ async function render(win: BrowserWindow, rect: Electron.Rectangle, input: Video
   return plan.audio
 }
 
+async function videoTargetStamp(filename: string) {
+  try {
+    const stat = await lstat(filename, { bigint: true })
+    if (!stat.isFile()) throw new Error('视频导出目标不是普通文件，请另选保存位置。')
+    return documentFileStamp(stat)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
+}
+
+// The picker confirms only the file present before encoding. Serialize the
+// final check and publication with other workbench exports to this path.
+function publishVideo(encoded: string, target: string, selected: string | undefined, signal: AbortSignal) {
+  return serializeExport(target, async () => {
+    const changed = () => new UserFacingError('视频导出失败', '编码期间目标文件发生变化，未覆盖。', '请核对文件或选择新文件名。')
+    signal.throwIfAborted()
+    if (selected !== undefined) {
+      if (await videoTargetStamp(target) !== selected) throw changed()
+      signal.throwIfAborted()
+      return rename(encoded, target)
+    }
+    // publishNewFile requires a sibling. Move the completed video on its
+    // own volume so even large recordings need no second copy.
+    const candidate = path.join(path.dirname(target), '.guoling-video-' + randomUUID() + '.tmp')
+    await rename(encoded, candidate)
+    let retain = false
+    try {
+      signal.throwIfAborted()
+      await publishNewFile(candidate, target)
+    } catch (error) {
+      retain = error instanceof DocumentSaveFailure && error.publication === 'unknown'
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw changed()
+      throw error
+    } finally { if (!retain) await rm(candidate, { force: true }).catch(() => {}) }
+  })
+}
+
 export async function exportVideo(parent: BrowserWindow, host: DocumentHostService, input: VideoExportRequest,
   controller: AbortController, send: (update: VideoExportProgress) => void) {
   const { signal } = controller
@@ -212,6 +254,7 @@ export async function exportVideo(parent: BrowserWindow, host: DocumentHostServi
     })
     if (canceled || !filePath || signal.aborted) return null
     if (path.extname(filePath).toLowerCase() !== ext) throw new Error('保存文件名应以 ' + ext + ' 结尾。')
+    const selected = await videoTargetStamp(filePath)
     report(0.02, '正在载入当前稿和本地素材…')
     // Publish on the same volume, only after a complete encode and audio mux.
     temporary = await mkdtemp(path.join(path.dirname(filePath), '.guoling-video-'))
@@ -238,9 +281,12 @@ export async function exportVideo(parent: BrowserWindow, host: DocumentHostServi
     report(0.98, '正在写入视频文件…')
     if (hasAudio) await muxVideo(input, picture, audio, movie, signal)
     signal.throwIfAborted()
-    await rename(hasAudio ? movie : picture, filePath)
+    await publishVideo(hasAudio ? movie : picture, filePath, selected, signal)
     return { path: filePath, warning: [...warnings].join(' ') || undefined }
   } catch (error) {
+    if (error instanceof DocumentSaveFailure && error.publication === 'unknown')
+      throw new UserFacingError('视频导出结果待确认', '未能确认目标视频是否已写入。',
+        '请先检查目标视频和同目录下的 .guoling-video-*.tmp 临时文件。', { cause: error })
     if (signal.aborted) return null
     if (error instanceof UserFacingError) throw error
     throw new UserFacingError('视频导出失败', error instanceof Error ? error.message : '无法生成视频。',

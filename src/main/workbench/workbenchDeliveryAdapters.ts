@@ -100,7 +100,7 @@ export async function resolveExportDestination(
 }
 
 const exportWrites = new Map<string, Promise<unknown>>()
-function serializeExport<T>(filename: string, work: () => Promise<T>): Promise<T> {
+export function serializeExport<T>(filename: string, work: () => Promise<T>): Promise<T> {
   const key = process.platform === 'win32' ? path.resolve(filename).toLowerCase() : path.resolve(filename)
   const next = (exportWrites.get(key) ?? Promise.resolve()).catch(() => undefined).then(work)
   exportWrites.set(key, next)
