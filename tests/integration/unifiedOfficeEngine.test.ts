@@ -415,6 +415,41 @@ describe('Office references, editing cards and delegated Office operations', () 
     expect(await read()).toMatchObject({ paragraphs: [{ text: 'Manual title' }, { text: 'Note' }] })
   })
 
+  it.each(['cells', 'matrix'])('keeps the captured Excel selection after a new row moves the selected student (%s)', async form => {
+    let filename = '', office: OfficeFileService, turn = 0
+    const model: ModelProvider = { async *stream(request) {
+      if (++turn === 1) {
+        await office.edit(await office.bindWorking(filename), { format: 'xlsx', operation: 'edit',
+          edits: [{ type: 'insertRows', sheet: 'Budget', index: 1, count: 1 }] }, { actor: 'human' })
+        yield complete(request, 'inspect', 'office.inspect', { path: filename })
+      } else if (turn === 2) {
+        const { fileVersion } = await office.bindWorking(filename)
+        expect(JSON.stringify(request.messages)).toContain(fileVersion)
+        yield complete(request, 'edit', 'office.edit', { path: filename, expectedVersion: fileVersion,
+          content: { format: 'xlsx', edits: form === 'matrix' ? [[99]] : [{ sheet: 'Budget', cell: 'B2', value: 99 }] } })
+      } else yield complete(request)
+    } }
+    const f = await fixture(model)
+    filename = path.join(f.lesson, 'scores.xlsx')
+    office = new OfficeFileService(f.host)
+    const original = await applyOfficeContent(undefined, { format: 'xlsx', operation: 'create',
+      sheets: [{ name: 'Budget', rows: [['Mary', 32], ['David', 42]] }] })
+    await fs.writeFile(filename, original.bytes)
+    const opened = await office.bindWorking(filename, true), focus = { sheet: 'Budget', range: 'B2' }
+    const run = await f.engine.start({ conversationId: 'conversation', taskId: 'selected-score', instruction: '仅将选中的分数改为 99',
+      documents: [], workspaceRoot: f.workspace, permission: 'workspace', selection, fileContext: {
+        openFiles: [{ ...opened, name: 'scores.xlsx', format: 'xlsx', active: true, focus }],
+        references: [{ ...opened, scope: 'range', pinned: true, focus }],
+        officeCard: { ...opened, restrictToSelection: true, selection: { format: 'xlsx', ...focus } },
+      } })
+    const result = await f.engine.wait(run.runId)
+    expect(result.tools[1]?.result).toMatchObject({ kind: 'error', code: 'office-selection', message: expect.stringContaining('重新选中') })
+    const after = inspectOfficeContent(await office.readWorking(await office.bindWorking(filename)), 'xlsx')
+    if (after.format !== 'xlsx') throw new Error('expected Excel')
+    expect(after.sheets[0]!.cells.map(({ cell, value }) => [cell, value]))
+      .toEqual([['A2', 'Mary'], ['B2', 32], ['A3', 'David'], ['B3', 42]])
+  })
+
   it('merges a neighboring human edit and lets the same AI task reread and resolve a real Office conflict', async () => {
     let turn = 0, filename = '', office: OfficeFileService
     let observedVersion = ''

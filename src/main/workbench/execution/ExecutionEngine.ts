@@ -5398,7 +5398,7 @@ export class ExecutionEngine {
             ? (lastScoped.result.data as { binding?: { fileVersion?: string } }).binding?.fileVersion : undefined
           // A newly observed revision may have inserted a row before the selected cells.
           // Only our own confined edit can advance their captured coordinates.
-          const tableCells = matrix || selection?.format === 'pptx' && selection.tableCells
+          const tableCells = selection?.format === 'xlsx' || selection?.format === 'pptx' && selection.tableCells
           const expectedVersion = (tableCells || officeCard.project ? previousVersion : stable ? input.expectedVersion ?? previousVersion : undefined) ?? officeCard.fileVersion
           if (tableCells && input.expectedVersion && input.expectedVersion !== expectedVersion)
             throw new Error('表格选区版本已变化。请重新选中要修改的单元格。')
