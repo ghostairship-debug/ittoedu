@@ -876,7 +876,6 @@ export class DocumentHostService {
       dirty, warnings: [...(proof.warnings ?? []), ...(dirty ? ['原操作已保存；之后的修改未由该操作保存'] : [])] }
   }
 
-  /** overwriteConfirmed is supplied only after the native dialog, never from renderer arguments. */
   async saveWithFact(documentId: string, filename?: string, saveIdentity?: DocumentSaveIdentity): Promise<{ snapshot: DocumentSnapshot; savedRevision: number; warnings: string[] }> {
     let savedRevision: number | undefined
     let warnings: string[] = []
@@ -925,9 +924,9 @@ export class DocumentHostService {
       }
       else { terminal = true; this.publishSave({ ...base, documentName, time: Date.now(), status: 'failed', revision: progress.revision, error: progress.error instanceof Error ? progress.error.message : String(progress.error) }) }
     }
-    return this.fileCoordinator.withFileAccess(async () => {
+    const save = (confirmedVersion?: string | null) => this.fileCoordinator.withFileAccess(async () => {
       let saved: DocumentSnapshot
-      try { saved = await this.saveFile(documentId, filename, overwriteConfirmed, observer, identity, passphrase) }
+      try { saved = await this.saveFile(documentId, filename, confirmedVersion, observer, identity, passphrase) }
       catch (error) {
         // The original Session/Registry save has exited before acquiring its file
         // lease. Query the same publication; never reissue an uncertain disk save.
@@ -952,7 +951,13 @@ export class DocumentHostService {
       }
       await this.refreshInputBinding(saved)
       return saved
-    }).catch(error => {
+    })
+    // The native dialog confirms the selected target before any queued file
+    // operations. Carry that version (including absence) to the journal's
+    // publication check. A normal save still uses the document's own binding.
+    const selected = overwriteConfirmed && filename && path.isAbsolute(filename)
+      && (initial.binding.kind !== 'file' || canonicalKey(filename) !== canonicalKey(initial.binding.path)) ? filename : undefined
+    return (selected ? readDocumentFileVersion(selected, initial.kind).then(save) : save()).catch(error => {
       this.pendingSourceSaveObservations.delete(session)
       error = error instanceof DocumentSaveFailure ? error : new DocumentSaveFailure(enteredSession ? 'unknown' : 'not-published', error)
       // Path/ownership preflight may fail before a session captures a save revision.
@@ -968,7 +973,7 @@ export class DocumentHostService {
       return saved
     })
   }
-  private async saveFile(documentId: string, filename?: string, overwriteConfirmed = false, observer?: DocumentSaveObserver, saveIdentity?: DocumentSaveIdentity, passphrase?: string | null): Promise<DocumentSnapshot> {
+  private async saveFile(documentId: string, filename?: string, confirmedVersion?: string | null, observer?: DocumentSaveObserver, saveIdentity?: DocumentSaveIdentity, passphrase?: string | null): Promise<DocumentSnapshot> {
     const current = this.registry.get(documentId).readIdentity()
     const paths = [...(filename ? [filename] : []), ...(current.binding.kind === 'file' ? [current.binding.path] : [])]
     this.fileCoordinator.assertResolved(paths, [documentId])
@@ -978,8 +983,8 @@ export class DocumentHostService {
     const canonical = path.join(await fs.realpath(path.dirname(filename)), path.basename(filename))
     if (this.registry.get(documentId).glx ? !/\.glx$/i.test(canonical) : this.kind(canonical) !== current.kind) throw new Error('另存格式与文档不一致')
     if (current.binding.kind === 'file' && canonicalKey(canonical) === canonicalKey(current.binding.path)) return this.registry.save(documentId, undefined, observer, saveIdentity, passphrase)
-    const version = await readDocumentFileVersion(canonical, current.kind)
-    if (version !== null && !overwriteConfirmed) throw new Error('另存目标已存在，请选择新文件名')
+    const version = confirmedVersion === undefined ? await readDocumentFileVersion(canonical, current.kind) : confirmedVersion
+    if (version !== null && confirmedVersion === undefined) throw new Error('另存目标已存在，请选择新文件名')
     return this.registry.save(documentId, { kind: 'file', path: canonical, version, bindingVersion: current.binding.kind === 'file' ? current.binding.bindingVersion + 1 : 1 }, observer, saveIdentity, passphrase)
   }
 
