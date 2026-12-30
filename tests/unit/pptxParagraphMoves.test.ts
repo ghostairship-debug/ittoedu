@@ -3,12 +3,12 @@ import PptxGenJS from 'pptxgenjs'
 import { strFromU8, strToU8 } from 'fflate'
 import { expect, it } from 'vitest'
 import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
-import { descendants, NS, OfficePackage, textOf } from '../../src/main/workbench/office/officePackage'
+import { children, descendants, NS, OfficePackage, textOf } from '../../src/main/workbench/office/officePackage'
 import { inspectPptx } from '../../src/main/workbench/office/pptxContent'
 
 type Row = [text: string, slide?: number]
 
-async function reorder(rows: Row[], lines: string[]) {
+async function reorder(rows: Row[], lines: string[], softBefore: number[] = []) {
   const deck = new PptxGenJS()
   deck.addSlide().addText(rows.map(([text, slide], i) => ({
     text: text.replaceAll('\n', '[br]'),
@@ -23,8 +23,23 @@ async function reorder(rows: Row[], lines: string[]) {
     const slide = 'ppt/slides/slide1.xml'
     source.setBinary(slide, strToU8(strFromU8(source.parts[slide]).replaceAll('[br]', '</a:t></a:r><a:br/><a:r><a:t>')))
   }
+  if (softBefore.length) {
+    // Keep each input line's real hyperlink and styling, with Shift+Enter between lines.
+    const part = 'ppt/slides/slide1.xml', xml = source.xml(part)
+    const paragraphs = descendants(xml, NS.drawing, 'p')
+    let owner = paragraphs[0]
+    for (const [i, paragraph] of paragraphs.entries()) {
+      if (!softBefore.includes(i)) { owner = paragraph; continue }
+      const end = children(owner, NS.drawing, 'endParaRPr')[0] ?? null
+      owner.insertBefore(xml.createElementNS(NS.drawing, 'a:br'), end)
+      for (const run of children(paragraph, NS.drawing, 'r')) owner.insertBefore(run, end)
+      paragraph.parentNode!.removeChild(paragraph)
+    }
+    source.write(part)
+  }
+  const input = source.save()
   const { part, partVersion, shapes } = inspectPptx(source).slides[0]
-  const saved = await applyOfficeContent(source.save(), { format: 'pptx', operation: 'edit', edits: [
+  const saved = await applyOfficeContent(input, { format: 'pptx', operation: 'edit', edits: [
     { type: 'text', slide: 0, part, partVersion, shapeId: shapes[0].shapeId, text: lines.join('\n') },
   ] })
   const pkg = new OfficePackage(saved.bytes)
@@ -36,6 +51,22 @@ async function reorder(rows: Row[], lines: string[]) {
   ])
   return { shape, links }
 }
+
+it('moves styled links with their lines inside a single paragraph', async () => {
+  const { shape, links } = await reorder([['Phonics', 2], ['Reading', 3]], ['Reading\nPhonics'], [1])
+  expect(links).toEqual([['Reading', 'ppt/slides/slide3.xml'], ['Phonics', 'ppt/slides/slide2.xml']])
+  expect(shape.runs[0].at(-1)!.style.bold).toBe(true)
+})
+
+it.each([
+  { softBefore: [1, 2, 3, 4], expected: ['Course\nReading\nAnswers\nPhonics\nAnswers'] },
+  { softBefore: [1], expected: ['Course\nReading', 'Answers', 'Phonics', 'Answers'] },
+])('keeps answer jumps with their questions across soft breaks at $softBefore', async ({ softBefore, expected }) => {
+  const { links } = await reorder([
+    ['Course'], ['Phonics'], ['Answers', 2], ['Reading'], ['Answers', 3],
+  ], expected, softBefore)
+  expect(links).toEqual([['Answers', 'ppt/slides/slide3.xml'], ['Answers', 'ppt/slides/slide2.xml']])
+})
 
 it('keeps each lesson jump on its own title when it crosses repeated schedule links', async () => {
   const { shape, links } = await reorder(

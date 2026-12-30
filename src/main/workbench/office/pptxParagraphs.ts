@@ -204,10 +204,9 @@ function gapsBetweenMatches(span: ParagraphEdit, matches: ParagraphMatch[], move
 
 // Keep intact paragraphs in their original XML slots before editing the gaps.
 // An action can move across another action even when one of the labels repeats.
-function actionMatches(paragraphs: Element[], original: string[], lines: string[], span: ParagraphEdit, prefix: number): ParagraphMatch[] {
+function actionMatches(hasAction: (index: number) => boolean, original: string[], lines: string[], span: ParagraphEdit, prefix: number): ParagraphMatch[] {
   const intact = [...intactParagraphs(original, lines, span, true)]
-  const linked = intact.filter(({ indices }) => indices.every(i =>
-    descendants(paragraphs[i], NS.drawing, '*').some(node => node.localName.startsWith('hlink'))))
+  const linked = intact.filter(({ indices }) => indices.every(hasAction))
   if (!linked.some(({ indices }) => indices.length > 1)) return []
 
   const unique = new Map<number, number>()
@@ -254,7 +253,7 @@ function actionMatches(paragraphs: Element[], original: string[], lines: string[
   return [...matches].map(([at, source]) => ({ at, source, length: original[source].split('\n').length }))
 }
 
-function paragraphEdits(paragraphs: Element[], original: string[], lines: string[]) {
+function paragraphEdits(original: string[], lines: string[], hasAction: (index: number) => boolean) {
   const moves = new Map<number, number>()
   const full = { first: 0, end: original.length, line: 0, limit: lines.length }
   // Preserve intact paragraphs on either side of the edit, including their
@@ -266,7 +265,7 @@ function paragraphEdits(paragraphs: Element[], original: string[], lines: string
     first++
     line += block.length
   }
-  const actions = actionMatches(paragraphs, original, lines, full, first)
+  const actions = actionMatches(hasAction, original, lines, full, first)
   while (!actions.length && first < end) {
     const block = original[end - 1].split('\n')
     const start = limit - block.length
@@ -282,13 +281,45 @@ function paragraphEdits(paragraphs: Element[], original: string[], lines: string
   return { edits, moves }
 }
 
+function hasLink(node: Element) {
+  return descendants(node, NS.drawing, '*').some(child => child.localName.startsWith('hlink'))
+}
+
+// A reorder inside a paragraph can look like a text replacement. Reuse the
+// section matching on visible lines, keeping the original breaks and paragraph
+// properties in place. Move all runs together, including any unlinked suffix.
+function moveIntactLines(paragraphs: Element[], lines: string[]) {
+  const rows: { paragraph: Element; runs: Element[]; before: Element | null }[] = []
+  for (const paragraph of paragraphs) {
+    let runs: Element[] = []
+    for (const node of children(paragraph, NS.drawing, '*')) {
+      if (node.localName === 'r' || node.localName === 'fld') runs.push(node)
+      if (node.localName === 'br') {
+        rows.push({ paragraph, runs, before: node })
+        runs = []
+      }
+    }
+    rows.push({ paragraph, runs, before: children(paragraph, NS.drawing, 'endParaRPr')[0] ?? null })
+  }
+  if (rows.length !== lines.length) return false
+  const original = rows.map(row => row.runs.map(run => textOf(run, NS.drawing)).join(''))
+  const { moves } = paragraphEdits(original, lines, i => rows[i].runs.some(hasLink))
+  if (!moves.size || lines.some((line, i) => original[moves.get(i) ?? i] !== line)) return false
+  for (const [i, source] of moves) {
+    const { paragraph, before } = rows[i]
+    for (const run of rows[source].runs) paragraph.insertBefore(run, before)
+  }
+  return true
+}
+
 export function replaceParagraphs(body: Element, paragraphs: Element[], text: string, singleParagraph: boolean): boolean {
   if (!paragraphs.length) throw new Error('PPT 目标没有可编辑文本段落')
   const original = paragraphs.map(paragraphText)
   text = text.replace(/\r\n/g, '\n')
   if (original.join('\n') === text) return false
   const lines = text.split('\n')
-  const { edits, moves } = paragraphEdits(paragraphs, original, lines)
+  const { edits, moves } = paragraphEdits(original, lines, i => hasLink(paragraphs[i]))
+  if (edits.length && original.some(value => value.includes('\n')) && moveIntactLines(paragraphs, lines)) return true
   const changes = edits.map(edit => {
     const changed = paragraphs.slice(edit.first, edit.end)
     if (changed.some(paragraph => descendants(paragraph, NS.drawing, 'fld').length)) throw new Error('目标含幻灯片自动域，不能用普通文本替换')
