@@ -7,6 +7,7 @@ import type { BrowserWindow } from 'electron'
 import { JSDOM } from 'jsdom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { buildHtmlDocumentDelivery } from '../../src/main/workbench/delivery/htmlDocumentDelivery'
 import { exportHtmlDocument } from '../../src/main/workbench/htmlImport/exportHtmlDocument'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import { htmlDocumentExportSchema } from '../../src/shared/workbench/htmlDocumentExport'
@@ -39,6 +40,43 @@ async function edit({ documentId, epoch, revision }: DocumentSnapshot, source: s
   expect(result.status).toBe('applied')
   return host.internalAPI.read(documentId)
 }
+
+it.each([
+  'const { MODE } = import.meta.env; export default MODE',
+  'function start() { return import.meta.env.MODE } start()',
+  'const start = () => import.meta.env.MODE; export default start()',
+  'function start({ MODE } = import.meta.env) { return MODE } export default start()',
+  'import.meta.env ??= globalThis.APP_ENV; export default import.meta.env.MODE',
+])('routes an unguarded single-file startup to Vite before delivery: %s', async code => {
+  const url = 'data:text/javascript;charset=utf-8,' + encodeURIComponent(code)
+  await expect(import(/* @vite-ignore */ url)).rejects.toThrow(/undefined/)
+  const file = path.join(root, 'index.html')
+  // One inline module's fallback cannot supply another module's import.meta.
+  await fs.writeFile(file, `<script type="module">import.meta.env ??= { MODE: 'offline' }</script><script type="module">${code}</script>`)
+  await expect(buildHtmlDocumentDelivery(host, await host.open(file))).rejects.toThrow(/Vite.*导出离线网页/)
+})
+
+it.each([
+  'import.meta.env ??= { MODE: "offline" }',
+  'const defaults = { MODE: "offline" }; import.meta.env ??= defaults',
+  'if (!import.meta.env) import.meta.env = { MODE: "offline" }',
+  'if (import.meta.env == null) import.meta.env = { MODE: "offline" }',
+  'if (typeof import.meta.env === "undefined") import.meta.env = { MODE: "offline" }',
+])('keeps a single-file startup portable with local defaults: %s', async fallback => {
+  const file = path.join(root, 'index.html')
+  const source = `<script type="module">
+    function start() { return import.meta.env.MODE }
+    ${fallback}
+    const { MODE } = import.meta.env
+    export default [MODE, import.meta.env.MODE, start()]
+  </script>`
+  await fs.writeFile(file, source)
+  const result = await buildHtmlDocumentDelivery(host, await host.open(file))
+  const html = new TextDecoder().decode(result.bytes)
+  const code = /<script type="module">([\s\S]*?)<\/script>/.exec(html)![1]!
+  const url = 'data:text/javascript;charset=utf-8,' + encodeURIComponent(code)
+  expect((await import(/* @vite-ignore */ url)).default).toEqual(['offline', 'offline', 'offline'])
+})
 
 it('exports the current interactive document with retained media, current open CSS and newly referenced scripts, without saving', async () => {
   const filename = path.join(root, 'page.html'), stylesheet = path.join(root, 'page.css')

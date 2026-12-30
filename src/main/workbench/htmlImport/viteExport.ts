@@ -40,20 +40,88 @@ export function usesViteTransforms(document: ExtractHtmlResourcesResult, scope: 
   if (!candidate(document.html) && !Object.values(document.modules ?? {}).some(candidate)) return false
   // Match portablePrograms: import() in a classic script can be the only entry.
   const graph = webModuleCompilationInput(document, document.classicImports)
-  function visit(value: unknown, parent?: SourceSyntaxNode): boolean {
-    if (Array.isArray(value)) return value.some(item => visit(item, parent))
+  return !!graph && Object.values(graph.input.files).some(text =>
+    candidate(text) && moduleUsesVite(parseSourceSyntax(text), scope === 'single-file'))
+}
+
+function testsMissingEnv(test: SourceSyntaxNode) {
+  if (test.type === 'UnaryExpression' && test.operator === '!') return viteMember(test.argument) === 'env'
+  if (test.type !== 'BinaryExpression' || test.operator !== '==' && test.operator !== '===') return false
+  const left = test.left as SourceSyntaxNode, right = test.right as SourceSyntaxNode
+  const matches = (value: SourceSyntaxNode, expected: SourceSyntaxNode) =>
+    viteMember(value) === 'env'
+      ? expected.type === 'Identifier' && expected.name === 'undefined' || test.operator === '==' && expected.value === null
+      : value.operator === 'typeof' && viteMember(value.argument) === 'env' && expected.value === 'undefined'
+  return matches(left, right) || matches(right, left)
+}
+
+function moduleUsesVite(program: SourceSyntaxNode | undefined, singleFile: boolean) {
+  if (!program) return false
+  // import.meta belongs to one module. A local default only protects reads
+  // after its initializer, including reads in a function called afterwards.
+  let suppliedEnv = false
+  const bindings = new Map<unknown, SourceSyntaxNode>()
+  if (singleFile) for (const item of program.body as SourceSyntaxNode[]) {
+    const declaration = (item.declaration ?? item) as SourceSyntaxNode
+    if (declaration.type === 'FunctionDeclaration' && declaration.id)
+      bindings.set((declaration.id as SourceSyntaxNode).name, declaration)
+  }
+  function visit(value: unknown, parent?: SourceSyntaxNode, moduleScope = false): boolean {
+    if (Array.isArray(value)) return value.some(item => visit(item, parent, moduleScope))
     if (!value || typeof value !== 'object' || !('type' in value)) return false
     const node = value as SourceSyntaxNode
     const key = viteMember(node)
-    if (scope === 'single-file') {
+    if (singleFile) {
       // Without the project, only a required evaluation can justify stopping
       // export. A condition always runs, its branches or a callback may not.
-      if (node.type === 'LogicalExpression') return visit(node.left, node)
-      if (node.type === 'ConditionalExpression' || node.type === 'IfStatement') return visit(node.test, node)
+      if (node.type === 'LogicalExpression') return visit(node.left, node, moduleScope)
+      if (node.type === 'ConditionalExpression' || node.type === 'IfStatement') {
+        const test = node.test as SourceSyntaxNode
+        if (!suppliedEnv && testsMissingEnv(test))
+          return visit(node.consequent, node, moduleScope)
+        return visit(test, node, moduleScope)
+      }
       if (node.type === 'TryStatement' && node.handler) return visit(node.finalizer, node)
-      if (node.type === 'FunctionDeclaration') return false
-      if (node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression')
-        return parent?.type === 'CallExpression' && parent.callee === node && !node.generator && visit(node.body, node)
+      if (node.type === 'UnaryExpression' && node.operator === 'delete' && viteMember(node.argument) === 'env') suppliedEnv = false
+      if (node.type === 'AssignmentExpression') {
+        const left = node.left as SourceSyntaxNode
+        if (viteMember(left) === 'env' && ['=', '??=', '||='].includes(String(node.operator))) {
+          const right = node.right as SourceSyntaxNode
+          if (suppliedEnv && node.operator !== '=') return false
+          if (visit(right, node, moduleScope)) return true
+          // Missing host data still selects the last fallback in a ?? or || chain.
+          let fallback = right
+          while (fallback.type === 'LogicalExpression' && (fallback.operator === '??' || fallback.operator === '||'))
+            fallback = fallback.right as SourceSyntaxNode
+          suppliedEnv = fallback.type === 'ObjectExpression' || moduleScope && fallback.type === 'Identifier'
+            && bindings.get(fallback.name)?.type === 'ObjectExpression'
+          return false
+        }
+        if (moduleScope && left.type === 'Identifier') bindings.delete(left.name)
+      }
+      // Follow direct module calls only. A callback or a same-named local in
+      // a nested scope does not establish that the module function ran.
+      if (moduleScope && node.type === 'VariableDeclarator') {
+        const id = node.id as SourceSyntaxNode, init = node.init as SourceSyntaxNode | undefined
+        if (id.type === 'Identifier' && (init?.type === 'FunctionExpression' || init?.type === 'ArrowFunctionExpression'
+          || parent?.kind === 'const' && init?.type === 'ObjectExpression')) bindings.set(id.name, init)
+      }
+      if (node.type === 'CallExpression') {
+        const callee = node.callee as SourceSyntaxNode
+        const fn = callee.type === 'Identifier' && moduleScope ? bindings.get(callee.name) : callee
+        if (fn && !fn.generator && ['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'].includes(fn.type)) {
+          const args = node.arguments as SourceSyntaxNode[]
+          if (visit(args, node, moduleScope)) return true
+          for (const [i, param] of (fn.params as SourceSyntaxNode[]).entries()) {
+            const arg = args[i]
+            if (arg?.type === 'SpreadElement') break
+            if (param.type === 'AssignmentPattern' && (!arg || arg.type === 'Identifier' && arg.name === 'undefined')
+              && visit(param.right, param)) return true
+          }
+          return visit(fn.body, fn)
+        }
+      }
+      if (node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression') return false
       if (node.type === 'BlockStatement') {
         // An early return may protect the rest of an immediately invoked body.
         for (const statement of node.body as SourceSyntaxNode[]) {
@@ -64,15 +132,18 @@ export function usesViteTransforms(document: ExtractHtmlResourcesResult, scope: 
       }
       if (key) {
         if (!parent || parent.optional) return false
-        return key === 'env' ? parent.type === 'MemberExpression' && parent.object === node
-          : parent.type === 'CallExpression' && parent.callee === node
+        if (key === 'glob') return parent.type === 'CallExpression' && parent.callee === node
+        if (suppliedEnv) return false
+        return parent.type === 'MemberExpression' && parent.object === node
+          || parent.type === 'VariableDeclarator' && (parent.id as SourceSyntaxNode).type === 'ObjectPattern'
+          || (parent.type === 'AssignmentExpression' || parent.type === 'AssignmentPattern') && (parent.left as SourceSyntaxNode).type === 'ObjectPattern'
       }
     } else if (key) {
       return true
     }
-    return Object.values(node).some(child => visit(child, node))
+    return Object.values(node).some(child => visit(child, node, moduleScope))
   }
-  return !!graph && Object.values(graph.input.files).some(text => candidate(text) && visit(parseSourceSyntax(text)))
+  return visit(program, undefined, singleFile)
 }
 
 /** Both export paths recognize the same project without executing its scripts. */
