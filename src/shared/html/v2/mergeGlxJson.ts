@@ -4,6 +4,25 @@ import { planDocumentSourceMerge, type DocumentSourceMerge } from '../../documen
 type JsonValue = { source: string; node: AnyNode }
 const raw = ({ source, node }: JsonValue) => source.slice(node.start, node.end)
 
+// Compare decimal spellings without rounding long IDs through a JS number.
+// Only the lookup key is normalized, never the author's source.
+function scalarKey(item: JsonValue) {
+  const { node } = item
+  if (node.type === 'Literal' && typeof node.value === 'string') return JSON.stringify(node.value)
+  const literal = node.type === 'UnaryExpression' && node.operator === '-' ? node.argument : node
+  if (literal.type !== 'Literal' || typeof literal.value !== 'number') return
+  const text = raw(item)
+  const [mantissa, exponent = '0'] = text.toLowerCase().split('e')
+  const [whole, fraction = ''] = mantissa.split('.')
+  const digits = (whole + fraction).replace(/^(-?)0+/, '$1')
+  if (!digits || digits === '-') return '0'
+  const significant = digits.replace(/0+$/, '')
+  const power = Number(exponent) + (digits.length - significant.length - fraction.length)
+  if (!Number.isSafeInteger(Number(exponent)) || !Number.isSafeInteger(power)) return text
+  return significant + (power ? 'e' + power : '')
+}
+const slotValue = (item: JsonValue) => scalarKey(item) ?? raw(item)
+
 // Match object members by key and records by an explicit ID. Never infer a
 // destination from a repeated number or caption. Keep all original spelling.
 function jsonMembers({ source, node }: JsonValue) {
@@ -20,10 +39,9 @@ function jsonMembers({ source, node }: JsonValue) {
     } else {
       const id = item.type === 'ObjectExpression' && item.properties.find(p =>
         p.type === 'Property' && p.key.type === 'Literal' && p.key.value === 'id')
-      if (id && id.type === 'Property' && (id.value.type === 'Literal' &&
-        (typeof id.value.value === 'string' || typeof id.value.value === 'number') ||
-        id.value.type === 'UnaryExpression' && id.value.operator === '-')) {
-        key = 'id:' + raw({ source, node: id.value })
+      const identity = id && id.type === 'Property' ? scalarKey({ source, node: id.value }) : undefined
+      if (identity !== undefined) {
+        key = 'id:' + identity
       } else {
         indexed = true
         key = '#' + fields.size
@@ -89,19 +107,27 @@ export function planJsonMerge(base: string, local: string, remote: string) {
         side.fields.has(key) && raw(side.fields.get(key)!) === raw(original.fields.get(key)!))) return ask()
     }
     let changedPositions = 0, sharedPosition = false
+    const moves = indexed && { displaced: new Set<string>(), local: new Set<string>(), remote: new Set<string>() }
     for (const [key, value] of original.fields) {
       const a = left.fields.get(key), c = right.fields.get(key)
       if (!a || !c) {
         if (a && raw(a) !== raw(value) || c && raw(c) !== raw(value)) return ask()
-      } else if (indexed && key.startsWith('#')) {
+      } else if (moves && key.startsWith('#')) {
         const mine = raw(a) !== raw(value), theirs = raw(c) !== raw(value)
         if (mine || theirs) changedPositions++
-        if (mine && theirs && raw(a) !== raw(c)) sharedPosition = true
+        if (mine && theirs) {
+          if (raw(a) !== raw(c)) sharedPosition = true
+          else moves.displaced.add(slotValue(value))
+        } else if (mine) moves.local.add(slotValue(a))
+        else if (theirs) moves.remote.add(slotValue(c))
       }
     }
     // With no record IDs, two edits confined to a single slot can still
     // merge by field. Multiple changed slots may instead describe a reorder.
     if (sharedPosition && changedPositions > 1) return ask()
+    // Both sides can clear the same slot and move its value to different
+    // destinations. Applying both moves would duplicate that value.
+    if (moves) for (const value of moves.displaced) if (moves.local.has(value) && moves.remote.has(value)) return ask()
     for (const [i, key] of layout.keys.entries()) {
       plan.base += layout.parts[i]
       const prev = original.fields.get(key), a = left.fields.get(key), c = right.fields.get(key)
