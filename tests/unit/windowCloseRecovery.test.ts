@@ -98,7 +98,7 @@ it('keeps input history in the focused preview, routes other shortcuts to the au
   const allowed = vi.mocked(isAllowedHtmlPreviewFrameUrl).mockImplementation(candidate => candidate === url)
   const press = (key: string) => {
     const preventDefault = vi.fn()
-    contents.emit('before-input-event', { preventDefault } as Electron.Event,
+    contents.emit('before-input-event', { preventDefault, get defaultPrevented() { return preventDefault.mock.calls.length > 0 } } satisfies Electron.Event,
       { key, type: 'keyDown', control: true } as Electron.Input)
     expect(preventDefault).toHaveBeenCalledOnce()
   }
