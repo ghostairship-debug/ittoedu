@@ -3,11 +3,9 @@ import { htmlPageTitle, replyCodeBlocks } from '../../../shared/html/htmlReplyCa
 import { escapeHtmlText } from '../../../shared/html/htmlSourceEscaping'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 
-export function inquiryTarget(file: string) {
-  return '填写 ' + JSON.stringify(file) + ' 已排版的 body：<header><h1>课题</h1></header><main>画面</main><aside>任务</aside>，手机上下。'
-    + '单题点选可在按钮或图形上写 data-right="讲解" 或 data-wrong="提示"，软件负责判定、改选和重来。'
-    + '可另写 style、script。指定设计或不适配时直接交整页。'
-}
+export const inquiryManuscript = '软件已负责入口页的离线装配和同屏排版。只交正文片段 <header><h1>课题</h1></header><main>画面</main><aside>任务</aside>。'
+  + '单题点选只给按钮或图形写 data-right="讲解" 或 data-wrong="提示"，判题、改选、重来已内置。'
+  + '可附样式及其他互动脚本。指定设计或不适配时可交完整网页。'
 
 // Use low specificity so a lesson can restyle any part without knowing the template.
 const style = `
