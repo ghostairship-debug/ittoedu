@@ -4,6 +4,7 @@ import { dispatchRoutes } from './programRouteDispatch'
 import { programViewTable } from './programViewTable'
 import { edgeComparison } from './programEdgeComparison'
 import { sectionRoutes } from './programSectionRoutes'
+import type { DOMPageChanges } from './htmlDOMPages'
 import { literal, routeSource, splice, type Patch } from './programRouteSource'
 import { scalar, type Scalar } from './programDataRows'
 
@@ -703,9 +704,10 @@ export function applyProgramRouteEdit(html: string, edit: ProgramRouteEdit, kind
 
 /** Resolve every target against one snapshot. When a page moves, edits to its
  * own fields and internal links move with the record, including fixed links. */
-export function applyProgramRouteEdits(html: string, edits: readonly ProgramRouteEdit[], kind: 'html' | 'module' = 'html', entryHtml?: string): string | undefined {
+export function applyProgramRouteEdits(html: string, edits: readonly ProgramRouteEdit[], kind: 'html' | 'module' = 'html',
+  entryHtml?: string, elementsChanged?: DOMPageChanges): string | undefined {
   const source = sourcePlan(html, kind, entryHtml, edits.length > 0 && edits.every(edit => edit.kind === 'field'))
-  if (source?.sections && edits.length === 1) return source.sections.edit(edits[0])
+  if (source?.sections && edits.length === 1) return source.sections.edit(edits[0], elementsChanged)
   const plan = source?.plan
   if (!plan || !edits.length) return
   const { orderIssue, pages, fixed, ast, conditions, pinned } = plan

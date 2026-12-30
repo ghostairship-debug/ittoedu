@@ -1,5 +1,5 @@
 import { inspectCollectionPages, applyCollectionPageEdit } from '../../shared/html/htmlCollectionPages'
-import { inspectDOMPages, applyDOMPageEdit } from '../../shared/html/htmlDOMPages'
+import { inspectDOMPages, applyDOMPageEdit, type DOMPageChanges } from '../../shared/html/htmlDOMPages'
 import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { nativeFrameSource } from '../../shared/html/nativeFrameSource'
 import type { Syntax } from '../../shared/html/programRouteSyntax'
@@ -26,13 +26,15 @@ export interface SharedPageSource {
   fixed: { key: string; label: string; target: string; pageId?: string }[]
   orderIssue?: string
   structureIssue?: string
-  update(edit: ProgramRouteEdit, redirect?: Record<string,string>): string | undefined
+  update(edit: ProgramRouteEdit, redirect?: Record<string,string>, elementsChanged?: DOMPageChanges): string | undefined
 }
 
-export function changeProgramPages(source: string, routes: ProgramRoutes, edit: ProgramRouteEdit, redirect: Record<string, string> = {}) {
-  if (edit.kind !== 'delete') return applyProgramRouteEdit(source, edit)
+export function changeProgramPages(source: string, routes: ProgramRoutes, edit: ProgramRouteEdit, redirect: Record<string, string> = {},
+  elementsChanged?: DOMPageChanges) {
+  const apply = () => applyProgramRouteEdits(source, [edit], 'html', undefined, elementsChanged)
+  if (edit.kind !== 'delete') return apply()
   const incoming = routes.fixed.filter(f => f.target === edit.id && f.pageId !== edit.id)
-  if (!incoming.length) return applyProgramRouteEdit(source, edit)
+  if (!incoming.length) return apply()
   const destination = (key: string) => redirect[key] ?? edit.redirect
   if (incoming.some(f => !destination(f.key))) return
   const before = applyProgramRouteEdits(source, incoming.map(f =>
@@ -93,7 +95,7 @@ function read(source: string): SharedPageSource | undefined {
   if (routes?.previewFunction) return {
     kind: 'program', pages: pageKeys(html, routes.pages), fixed: routes.fixed,
     orderIssue: routes.orderIssue, structureIssue: routes.structureIssue,
-    update: (edit, redirect) => wrap(changeProgramPages(html, routes, edit, redirect)),
+    update: (edit, redirect, changed) => wrap(changeProgramPages(html, routes, edit, redirect, changed)),
   }
   if (group && !group.requiresMount) return {
     ...group, pages: group.pages.map(page => ({...page, key: page.id})), fixed: group.fixed ?? [],
@@ -103,7 +105,7 @@ function read(source: string): SharedPageSource | undefined {
   if (!dom || dom.kind === 'sections') return
   return {
     kind: dom.kind, pages: pageKeys(html, dom.pages), fixed: [],
-    orderIssue: dom.orderIssue, update: edit => wrap(applyDOMPageEdit(html, edit, undefined, dom.kind)),
+    orderIssue: dom.orderIssue, update: (edit, _, changed) => wrap(applyDOMPageEdit(html, edit, undefined, dom.kind, changed)),
   }
 }
 

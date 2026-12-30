@@ -9,6 +9,8 @@ import { patchCompositionInlineStyle } from '../composition/inlineStyle'
 import type { ProgramRouteEdit } from './programRoutes'
 
 type Patch = HtmlSpan & { text: string }
+/** Element IDs changed by one page edit. A null target means the element was removed. */
+export type DOMPageChanges = Map<string, string | null>
 type Element = HtmlElementIndexEntry
 type Page = { id: string; title: string; copyId?: string; copyIssue?: string; deleteIssue?: string }
 type Kind = 'sections' | 'slide' | 'reveal' | 'tab'
@@ -241,7 +243,7 @@ export function domPagePlan(source: string, labels?: readonly string[], program?
     return [{ key, index:active[0], values }]
   })
 
-  function edit(change: ProgramRouteEdit) {
+  function edit(change: ProgramRouteEdit, elementsChanged?: DOMPageChanges) {
     if (orderIssue) return
     const pageIds = pages.map(page => page.id)
     const order = pages.map((_,i) => i)
@@ -391,6 +393,10 @@ export function domPagePlan(source: string, labels?: readonly string[], program?
     }
     const result = apply(source, patches)
     if (result === undefined) return
+    if (elementsChanged) {
+      for (const [id, next] of names) elementsChanged.set(id, next)
+      if (remove >= 0) for (const { id } of owned[remove]) if (id) elementsChanged.set(id, null)
+    }
     return remapLiveAddresses(result, address => {
       const { selector } = address
       const key = selector.match(/^#([\w\-\u0080-\uffff]+)/)?.[1]
@@ -426,6 +432,7 @@ export function inspectDOMPages(source: string, labels?: readonly string[], kind
   return domPagePlan(source, labels, undefined, kind)?.overview
 }
 
-export function applyDOMPageEdit(source: string, edit: ProgramRouteEdit, labels?: readonly string[], kind?: Kind) {
-  return domPagePlan(source, labels, undefined, kind)?.edit(edit)
+export function applyDOMPageEdit(source: string, edit: ProgramRouteEdit, labels?: readonly string[], kind?: Kind,
+  elementsChanged?: DOMPageChanges) {
+  return domPagePlan(source, labels, undefined, kind)?.edit(edit, elementsChanged)
 }

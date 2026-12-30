@@ -5,6 +5,10 @@ import { applyLinkagePlan, planOfficeField, planProgramCell, planWorkbookUnbindi
 import { projectEmbeddedOffice as embeddedOffice } from '../../src/main/workbench/office/embeddedOfficeProjection'
 import { projectEmbeddedWorkbook as run } from '../../src/main/workbench/office/embeddedWorkbookProjection'
 import { ProjectEditSession } from '../../src/core/v2/projectEdit'
+import { buildToc } from '../../src/core/v2/guolingProject'
+import { recordReadings } from '../../src/core/v2/guolingLinkageTargets'
+import { sharedPageImport } from '../../src/core/v2/sharedPageImport'
+import { sharedPageSource } from '../../src/core/v2/sharedPageSource'
 import { executeGlxOffice } from '../../src/main/workbench/glx/GlxOffice'
 import { separatePlacement } from '../../src/main/workbench/glx/GlxPlacedSource'
 import { applyProjectEditToSession } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
@@ -191,6 +195,62 @@ it('keeps live workbook fields on copied pages, private layers and a later detac
   const final = cold.snapshot()
   expect(final.bindings.links).toHaveLength(6)
   for (const item of [...final.deck.pages, ...final.canvas.blocks]) expect(final.files[item.path]).toBe(html(31))
+}, 30000)
+
+it.each(['slide', 'program'])('keeps direct fields on a copied %s in one HTML file after removing the original', async kind => {
+  const { initial } = await originals()
+  const html = '<main><section class="slide active"><h2>乙班</h2><output id="count">实报 25 人</output></section>' +
+    '<section class="slide"><h2>甲班</h2><output id="count-copy">21</output></section></main>' +
+    (kind === 'slide' ? '' : '<script>const nodes=document.querySelectorAll(".slide");let current=0;' +
+      'function go(n){nodes[current].classList.remove("active");current=n;nodes[current].classList.add("active")}' +
+      'function advance(){go(current+1)}</script>')
+  const page = 'index.html'
+  const pages = sharedPageImport({ id: 'start', path: page, title: '报名', width: 800, height: 600 }, html)!
+  expect(pages[0].view?.kind).toBe(kind)
+  const scope = await glxOfficeSession({ [path]: initial.bytes, [page]: html,
+    '.guoling/deck.json': JSON.stringify({ pages, toc: buildToc(pages) }) }, { links: [
+      { id: 'b', from: { path, sheet, field: 'C3' }, to: { path: page, field: 'count', prefix: '实报 ', suffix: ' 人' } },
+      { id: 'a', from: { path, sheet, field: 'C2' }, to: { path: page, field: 'count-copy' } },
+    ] })
+  const { operations } = duplicatePages(scope.snapshot(), ['start'])
+  await applyProjectEditToSession(scope.owner, { operationId: 'copy', expectedRevision: scope.session.revision, operations }, { actor: 'human' })
+  await scope.edit(path, [{ sheet, cell: 'C3', value: 27 }])
+  expect(scope.snapshot().files[page]).toContain('<output id="count-copy-2">实报 27 人</output>')
+  await applyProjectEditToSession(scope.owner, { operationId: 'remove', expectedRevision: scope.session.revision,
+    operations: [{ op: 'page.remove', pageId: 'start' }] }, { actor: 'human' })
+  const cold = new ProjectEditSession(await scope.save())
+  await executeGlxOffice(cold, 'office.edit', { path, content: { format: 'xlsx', edits: [
+    { sheet, cell: 'C3', value: 31 }, { sheet, cell: 'C2', value: 22 },
+  ] } }, { expectedRevision: cold.revision })
+  const final = cold.snapshot()
+  expect(final.bindings.links).toHaveLength(2)
+  expect(final.files[page]).toContain('<output id="count-copy-2">实报 31 人</output>')
+  expect(final.files[page]).toContain('<output id="count-copy">22</output>')
+}, 30000)
+
+it('keeps the linked record on a copied program page without disturbing another list with the same key', async () => {
+  const { initial } = await originals()
+  const page = 'index.html'
+  const html = '<script>const other=[{id:"x",count:18},{id:"y",count:21}];' +
+    'const stops=[{id:"x",title:"Sea",count:21},{id:"y",title:"Sky",count:25},{id:"z",title:"Sun",count:29}];' +
+    'let pos=0;function show(i){pos=i}function next(){show(pos+1)}function direct(){show(1)}' +
+    'function render(){return stops[pos].title+stops[pos].count}</script>'
+  const pages = sharedPageImport({ id: 'start', path: page, title: '报名', width: 800, height: 600 }, html)!
+  const field = (list: string, key: string) => '记录 · ' + list + ' · id:"' + key + '" · count'
+  const scope = await glxOfficeSession({ [path]: initial.bytes, [page]: html,
+    '.guoling/deck.json': JSON.stringify({ pages, toc: buildToc(pages) }) }, { links: [
+      { id: 'b', from: { path, sheet, field: 'C3' }, to: { path: page, field: field('stops', 'y') } },
+      { id: 'a', from: { path, sheet, field: 'C2' }, to: { path: page, field: field('other', 'y') } },
+    ] })
+  const pageId = pages[1].id, jump = sharedPageSource(html)!.fixed[0].key
+  const { operations, copies } = duplicatePages(scope.snapshot(), [pageId])
+  operations.push({ op: 'page.remove', pageId, redirect: { [jump]: copies[0] } })
+  await applyProjectEditToSession(scope.owner, { operationId: 'replace', expectedRevision: scope.session.revision, operations }, { actor: 'human' })
+  await scope.edit(path, [{ sheet, cell: 'C3', value: 31 }, { sheet, cell: 'C2', value: 22 }])
+  const saved = await scope.save()
+  const values = new Map(recordReadings(page, saved.files[page] as string).map(item => [item.key, item.current]))
+  expect(values.get(field('stops', 'y-copy'))).toBe(31)
+  expect(values.get(field('other', 'y'))).toBe(22)
 }, 30000)
 
 it('keeps a chosen caption separate from the program, a script and a second identical value', async () => {
