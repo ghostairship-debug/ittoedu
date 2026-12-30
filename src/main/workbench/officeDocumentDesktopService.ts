@@ -41,7 +41,8 @@ export async function operateOfficeDocument(request: OfficeDocumentRequest, hasT
     return
   }
   const filename = input.type === 'office-document.open' ? input.path : host.artifacts.resolveBinding(service.baseBinding(input.binding)).path
-  const authorized = await assertAuthorizedWorkspacePath(filename)
+  const held = input.type === 'office-document.edit' && service.holdsDraftBytes(input.binding)
+  const authorized = await assertAuthorizedWorkspacePath(filename, held ? 'held-draft' : undefined)
   const format = path.extname(authorized).slice(1).toLowerCase() as OfficeFormat
   if (format !== 'docx' && format !== 'xlsx') throw new Error('此编辑入口支持 DOCX、XLSX 原件')
   let diagnostics: OfficeDocumentSnapshot['diagnostics'], committed: FileArtifactBinding | undefined

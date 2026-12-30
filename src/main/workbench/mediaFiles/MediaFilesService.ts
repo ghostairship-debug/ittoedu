@@ -52,6 +52,9 @@ export class MediaFilesService {
     this.images.get(key)?.dispose()
     this.images.delete(key)
   }
+  preparedImage(binding: FileArtifactBinding, operations: readonly MediaFileOperation[]) {
+    return this.images.get(this.key(binding))?.preparedBytes(operations)
+  }
   async open(binding: FileArtifactBinding, signal?: AbortSignal): Promise<MediaFileSnapshot> {
     return this.preview(binding, [], signal)
   }

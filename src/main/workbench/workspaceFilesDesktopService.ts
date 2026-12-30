@@ -48,8 +48,13 @@ export class WorkspaceFilesDesktopService {
     this.previewHost = host
     this.showTouch = showTouch
   }
-  async assertAuthorizedPath(filename: string): Promise<string> {
-    const resolved = await fs.realpath(filename)
+  async assertAuthorizedPath(filename: string, source?: 'held-draft'): Promise<string> {
+    const resolved = await fs.realpath(filename).catch((error: NodeJS.ErrnoException) => {
+      // A verified in-memory draft retains its original authorized identity
+      // after an external move. Never use this fallback to open or write a file.
+      if (source === 'held-draft' && error.code === 'ENOENT') return path.resolve(filename)
+      throw error
+    })
     if (this.selectedFiles.has(pathKey(resolved))) return resolved
     if (![...this.authorized.values()].some(root => { const relative = path.relative(root.resolvedPath, resolved); return relative === '' || !relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative) })) throw new OutsideAuthorizedWorkspaceError()
     return resolved
@@ -302,7 +307,9 @@ async function service() {
 }
 export async function authorizeWorkspaceFilesRoot(directory: string) { return (await service()).authorizeRoot(directory) }
 export async function authorizeSelectedFile(filename: string) { return (await service()).authorizeSelectedFile(filename) }
-export async function assertAuthorizedWorkspacePath(filename: string) { return (await service()).assertAuthorizedPath(filename) }
+export async function assertAuthorizedWorkspacePath(filename: string, source?: 'held-draft') {
+  return (await service()).assertAuthorizedPath(filename, source)
+}
 export async function attachHtmlPreviewHost(host: HtmlPreviewHost, showTouch?: ShowTouch): Promise<void> {
   (await service()).attachHtmlPreview(host, showTouch)
 }

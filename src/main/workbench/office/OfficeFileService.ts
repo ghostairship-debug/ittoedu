@@ -170,6 +170,12 @@ export class OfficeFileService {
     return draft?.binding ?? base
   }
   isDraftDirty(filename: string): boolean { return this.draft(filename)?.dirty ?? false }
+  /** A pending editor input can use the opened original before the first
+   * edit makes the draft dirty. It must not trigger a fresh disk read. */
+  holdsDraftBytes(binding: FileArtifactBinding): boolean {
+    const draft = this.draft(binding.path)
+    return !!draft?.bytes && !draft.saving && readOfficeDraftObservation(draft, binding) === draft.bytes
+  }
   verifyDraftTarget(binding: FileArtifactBinding): string {
     const draft = this.draft(binding.path)
     if (!draft) throw new Error('目标 Office 文件已关闭，请重新打开并选择。')
@@ -332,8 +338,14 @@ export class OfficeFileService {
     try {
       // Save As copies the opened draft, even when an external edit prevents
       // saving in place. Refresh the file binding, never the draft's baseVersion.
-      if (draft.dirty && !sameWorkspacePath(target, binding.path)) draft.base = await artifacts.bind(binding.path)
-      const saved = await artifacts.saveCopy(draft.base, target, bytes, overwrite)
+      const fromDraft = draft.dirty && !sameWorkspacePath(target, binding.path)
+      if (fromDraft) {
+        try { draft.base = await artifacts.bind(binding.path) }
+        catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        }
+      }
+      const saved = await artifacts.saveCopy(fromDraft ? draft.binding : draft.base, target, bytes, overwrite)
       const sameTarget = sameWorkspacePath(saved.path, draft.binding.path)
       if (!sameTarget) openOfficeDraft(artifacts, saved)
       let snapshot: T

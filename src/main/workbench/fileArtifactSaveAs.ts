@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { dialog, type BrowserWindow } from 'electron'
+import { AgentFileOutcomeUnknown } from '../../core/tools/AgentFileTools'
 import { DesktopOperationError } from '../errors'
 import type { FileArtifactSaveAsRequest, FileArtifactSaveAsResult } from '../../shared/workbench/fileArtifactSaveAs'
 import { documentHost } from './documentHost'
@@ -20,7 +21,9 @@ export async function saveFileArtifactAs(window: BrowserWindow, input: FileArtif
   const source = input.kind === 'office'
     ? { ...input.binding, path: office.verifyDraftTarget(input.binding) }
     : artifacts.resolveBinding(input.binding)
-  await assertAuthorizedWorkspacePath(source.path)
+  const image = input.kind === 'media' ? artifacts.media.preparedImage(source, input.operations) : undefined
+  const held = input.kind === 'office' ? office.isDraftDirty(source.path) : !!image
+  await assertAuthorizedWorkspacePath(source.path, held ? 'held-draft' : undefined)
   const extension = path.extname(source.path).toLowerCase()
   if (!extension || input.kind === 'office' && !['.docx', '.xlsx', '.pptx'].includes(extension)) throw invalidTarget('此文件格式不支持另存。', '当前修改已保留。')
   const suggested = path.join(path.dirname(source.path), `${path.basename(source.path, path.extname(source.path))} - 副本${extension}`)
@@ -49,8 +52,8 @@ export async function saveFileArtifactAs(window: BrowserWindow, input: FileArtif
   if (input.kind === 'office' && overwrite && await artifacts.readOfficeDraft(overwrite))
     throw invalidTarget('目标文件有待恢复的 Office 草稿。', '请先打开目标文件处理草稿，或选择新文件名。')
   if (input.kind === 'media') {
-    const preview = await artifacts.media.preview(source, input.operations)
-    const saved = await artifacts.saveCopy(source, target, preview.content.bytes, overwrite)
+    const bytes = image ?? (await artifacts.media.preview(source, input.operations)).content.bytes
+    const saved = await artifacts.saveCopy(source, target, bytes, overwrite, input.operations)
     const snapshot = await artifacts.media.open(saved)
     artifacts.media.release(source)
     return { kind: 'media', snapshot }
@@ -60,6 +63,8 @@ export async function saveFileArtifactAs(window: BrowserWindow, input: FileArtif
       ? await readPptxPreview({ type: 'pptx-preview.open', path: saved.path, draft: true })
       : await operateOfficeDocument({ type: 'office-document.open', path: saved.path, draft: true })
     if (!opened) throw new DesktopOperationError('FILE_ARTIFACT_REOPEN_FAILED', '副本已写入', '工作台未能打开新副本。', '当前仍在编辑原稿，请先检查副本。')
+    if (office.baseBinding(opened.binding).fileVersion !== saved.fileVersion)
+      throw new AgentFileOutcomeUnknown('副本已写入，但重新打开时文件已改变。当前修改已保留，请先检查副本。')
     return opened
   })
   return { kind: 'office', snapshot }

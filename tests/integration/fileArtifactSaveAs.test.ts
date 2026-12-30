@@ -4,25 +4,29 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import sharp from 'sharp'
+import { AgentFileOutcomeUnknown } from '../../src/core/tools/AgentFileTools'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import * as journal from '../../src/main/workbench/documentJournal'
 import { saveFileArtifactAs } from '../../src/main/workbench/fileArtifactSaveAs'
 import { OfficeFileService } from '../../src/main/workbench/office/OfficeFileService'
 import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
+import { MediaFileDraft } from '../../src/renderer/documentFiles/media/mediaFileDraft'
 import type { OfficeContentRequest } from '../../src/shared/workbench/officeFiles'
 import type { FileArtifactSaveAsRequest } from '../../src/shared/workbench/fileArtifactSaveAs'
 import { makeGlb } from './fixtures/makeGlb'
 
 const desktop = vi.hoisted(() => ({
   host: undefined as DocumentHostService | undefined,
+  authorize: vi.fn<typeof import('../../src/main/workbench/workspaceFilesDesktopService').assertAuthorizedWorkspacePath>(filename => fs.realpath(filename)),
   showSaveDialog: vi.fn<() => Promise<{ canceled: boolean; filePath?: string }>>(),
 }))
 vi.mock('electron', () => ({ dialog: { showSaveDialog: desktop.showSaveDialog }, app: {}, net: {} }))
 vi.mock('../../src/main/workbench/documentHost', () => ({ documentHost: () => desktop.host }))
-vi.mock('../../src/main/workbench/workspaceFilesDesktopService', () => ({ assertAuthorizedWorkspacePath: (filename: string) => fs.realpath(filename) }))
+vi.mock('../../src/main/workbench/workspaceFilesDesktopService', () => ({ assertAuthorizedWorkspacePath: desktop.authorize }))
 const roots: string[] = []
 afterEach(async () => {
   desktop.showSaveDialog.mockReset()
+  desktop.authorize.mockReset()
   for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true })
 })
 
@@ -195,6 +199,96 @@ it('keeps an external replacement published during the last target version read'
     expect(replaced).toBe(true)
     expect(await sharp(target).metadata()).toMatchObject({ width: 120, height: 40 })
   } finally { reading.mockRestore(); staging.mockRestore() }
+})
+
+const photo = (background: string, width = 80, height = 40) =>
+  sharp({ create: { width, height, channels: 3, background } }).png().toBuffer()
+async function pixels(filename: string) {
+  const { info, data } = await sharp(await fs.readFile(filename)).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+  return [info.width, info.height, ...data.subarray(0, 3)]
+}
+const rotate = { type: 'image.rotate', degrees: 90 } as const
+
+async function rotatedDraft() {
+  const { directory, host } = await workspace()
+  const source = path.join(directory, 'original.png')
+  await fs.writeFile(source, await photo('blue'))
+  const binding = await host.artifacts.bind(source)
+  const media = host.artifacts.media
+  let error: unknown
+  const failure = (cause: unknown): never => { error = cause; throw cause }
+  const draft = new MediaFileDraft(await media.open(binding), {
+    preview: (key, operations) => media.preview(key, operations),
+    reload: key => media.open(key),
+    save: (key, operations) => media.save(key, operations).catch(failure),
+    saveAs: async (binding, operations) => {
+      const result = await saveFileArtifactAs({} as never, { kind: 'media', binding, operations: [...operations], openPaths: [source] }).catch(failure)
+      return result?.kind === 'media' ? result.snapshot : null
+    },
+  })
+  await draft.apply(rotate)
+  expect(draft.read().preview.content).toMatchObject({ width: 40, height: 80 })
+  return { directory, host, source, binding, draft, lastError: () => error }
+}
+
+it.each(['changes', 'moves'])('rescues only the authorized image preview after the original %s', async mode => {
+  const { directory, host, source, binding, draft, lastError } = await rotatedDraft()
+  const copies = path.join(directory, 'copies'), target = path.join(copies, 'C.png')
+  await fs.mkdir(copies)
+  const { WorkspaceFilesDesktopService } = await vi.importActual<typeof import('../../src/main/workbench/workspaceFilesDesktopService')>(
+    '../../src/main/workbench/workspaceFilesDesktopService')
+  const access = new WorkspaceFilesDesktopService(host.files)
+  await access.authorizeSelectedFile(source)
+  desktop.authorize.mockImplementation((...args) => access.assertAuthorizedPath(...args))
+  const moved = path.join(directory, 'moved.png')
+  if (mode === 'moves') await fs.rename(source, moved)
+  else await fs.writeFile(source, await photo('red'))
+  expect(await draft.save()).toBeNull()
+  expect(draft.captureCopyDraft().operations).toEqual([rotate])
+  desktop.showSaveDialog.mockResolvedValue({ canceled: false, filePath: target })
+  // Permission to open the original alone does not grant its directory.
+  expect(await draft.save(true)).toBeNull()
+  expect(lastError()).toMatchObject({ name: 'DesktopOperationError', message: '所选文件夹不可用。' })
+  await expect(fs.stat(target)).rejects.toMatchObject({ code: 'ENOENT' })
+  await access.authorizeRoot(copies)
+  await expect(access.assertAuthorizedPath(directory)).rejects.toThrow()
+  await expect(saveFileArtifactAs({} as never, { kind: 'media', binding, openPaths: [source],
+    operations: [{ type: 'image.flip', direction: 'horizontal' }] })).rejects.toThrow()
+  await expect(fs.stat(target)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await draft.save(true)).toMatchObject({ binding: { path: target } })
+  expect(draft.captureCopyDraft().operations).toEqual([])
+  expect(await pixels(target)).toEqual([40, 80, 0, 0, 255])
+  if (mode === 'moves') {
+    await expect(fs.stat(source)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await pixels(moved)).toEqual([80, 40, 0, 0, 255])
+  } else expect(await pixels(source)).toEqual([80, 40, 255, 0, 0])
+})
+
+it.each(['original', 'new', 'overwrite'])('retains the image draft if another editor replaces the %s file before readback', async mode => {
+  const { directory, source, binding, draft, lastError } = await rotatedDraft()
+  const target = mode === 'original' ? source : path.join(directory, 'C.png')
+  if (mode === 'overwrite') await fs.writeFile(target, await photo('white'))
+  if (mode !== 'original') desktop.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target })
+  const external = path.join(directory, 'external.png')
+  await fs.writeFile(external, await photo('red', 40, 80))
+  const method = mode === 'new' ? 'link' : 'rename'
+  const publish = fs[method].bind(fs), replace = fs.rename.bind(fs)
+  let published: number[] | undefined
+  const write = vi.spyOn(fs, method).mockImplementation(async (from, to) => {
+    await publish(from, to)
+    if (to === target) {
+      published = await pixels(target)
+      await replace(external, target)
+    }
+  })
+  try {
+    const result = await draft.save(mode !== 'original')
+    expect(published).toEqual([40, 80, 0, 0, 255])
+    expect(await pixels(target)).toEqual([40, 80, 255, 0, 0])
+    expect(result).toBeNull()
+    expect(lastError()).toBeInstanceOf(AgentFileOutcomeUnknown)
+    expect(draft.captureCopyDraft()).toEqual({ binding, operations: [rotate] })
+  } finally { write.mockRestore() }
 })
 
 it('copies an edited image at native size while leaving its source untouched', async () => {

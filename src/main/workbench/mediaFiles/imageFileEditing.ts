@@ -54,6 +54,14 @@ export class ImageFileEditSession {
   private generation = 0
   private disposed = false
   constructor(private bytes: Uint8Array | undefined, private output: 'original' | 'allow-png' = 'original') {}
+  /** Only the pixels already produced for these edits may outlive a disk conflict. */
+  preparedBytes(operations: readonly MediaFileOperation[]): Uint8Array | undefined {
+    if (!operations.length) return
+    const reset = operations.findLastIndex(op => op.type === 'image.restore')
+    const edits = reset < 0 ? operations : operations.slice(reset + 1)
+    if (!edits.length) return this.bytes
+    if (this.prefix && isDeepStrictEqual(this.prefix.operations, edits)) return this.prefix.content.bytes
+  }
   async prepare(operations: readonly MediaFileOperation[], signal?: AbortSignal): Promise<MediaFileContent> {
     if (this.disposed || !this.bytes) throw new Error('图片编辑已结束')
     const generation = ++this.generation

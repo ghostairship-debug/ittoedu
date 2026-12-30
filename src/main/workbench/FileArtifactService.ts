@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { UserFacingError } from '../../shared/errors'
 import type { FileArtifactBinding, MediaArtifactBindingChanged, MediaFileDraftInput } from '../../shared/workbench/mediaFiles'
 import type { WorkbookChanges } from '../../shared/workbench/workbookStructure'
@@ -14,6 +14,13 @@ import { findOfficeDraft, officeDrafts, relocateOfficeDraft } from './office/Off
 import { publishNewFile } from './publishNewFile'
 import { selectedExportStamp } from './selectedExport'
 import { DocumentSaveFailure } from '../../shared/workbench/documentSave'
+
+// The disk binding is the digest of the file. A successful publication can
+// already have been replaced by the time the first read opens its handle.
+function assertPublishedVersion(version: string, bytes: Uint8Array) {
+  if (version !== createHash('sha256').update(bytes).digest('hex'))
+    throw new Error('写入后文件已改变，当前修改已保留。')
+}
 
 /** Binary formats share the existing physical file owner, without a second document writer. */
 export class FileArtifactService {
@@ -69,10 +76,11 @@ export class FileArtifactService {
   async bind(filename: string, selectedStamp?: string): Promise<FileArtifactBinding> {
     return this.host.fileCoordinator.withFileAccess(() => this.bindCurrent(filename, selectedStamp))
   }
-  private async bindCurrent(filename: string, selectedStamp?: string): Promise<FileArtifactBinding> {
+  private async bindCurrent(filename: string, selectedStamp?: string, published?: Uint8Array): Promise<FileArtifactBinding> {
     const resolved = await this.ordinary(filename)
     const fileVersion = await readDocumentFileVersion(resolved, 'text')
     if (!fileVersion) throw new Error('文件已不存在')
+    if (published) assertPublishedVersion(fileVersion, published)
     if (selectedStamp !== undefined && await selectedExportStamp(resolved) !== selectedStamp)
       throw new UserFacingError('另存为未完成', '确认覆盖后目标文件已改变，未覆盖。', '请重新选择保存位置。当前修改已保留。')
     const previous = this.bindings.get(this.key(resolved))
@@ -83,9 +91,16 @@ export class FileArtifactService {
     return { ...binding }
   }
   /** Publish an explicit native-dialog copy, leaving the source binding alone. */
-  async saveCopy(source: FileArtifactBinding, target: string, bytes: Uint8Array, overwrite?: FileArtifactBinding): Promise<FileArtifactBinding> {
+  async saveCopy(source: FileArtifactBinding, target: string, bytes: Uint8Array, overwrite?: FileArtifactBinding,
+    operations?: MediaFileDraftInput['operations']): Promise<FileArtifactBinding> {
     return this.host.fileCoordinator.withFileOperation(async () => {
-      await this.assertBinding(source)
+      // A native Save As can rescue a draft held by Main. Verify ownership
+      // again inside the queue, without reapplying edits to a different file.
+      const draft = findOfficeDraft(this, source.path)
+      const held = operations ? this.media.preparedImage(source, operations)
+        : draft?.saving && draft.binding === source && draft.dirty ? draft.bytes : undefined
+      if (held === bytes) await this.host.assertFileAvailable(source.path)
+      else await this.assertBinding(source)
       if (this.key(source.path) === this.key(target) || findOfficeDraft(this, target)) throw new Error('请选择不同的、未打开的目标文件。')
       await this.host.assertFileAvailable(target)
       const directory = path.dirname(target)
@@ -101,7 +116,7 @@ export class FileArtifactService {
         try { await handle.writeFile(bytes); await handle.sync() } finally { await handle.close() }
         if (this.key(await fs.realpath(directory)) !== this.key(directory)) throw new Error('目标文件夹位置已改变，请重新选择。')
         await publishNewFile(temporary, target)
-        try { return await this.bindCurrent(target) }
+        try { return await this.bindCurrent(target, undefined, bytes) }
         catch (cause) { throw new AgentFileOutcomeUnknown(`另存文件已写入，但重新读取未完成：${cause instanceof Error ? cause.message : String(cause)}`) }
       } catch (cause) {
         if (cause instanceof DocumentSaveFailure && cause.publication === 'unknown') {
@@ -214,7 +229,7 @@ export class FileArtifactService {
       const history = this.historyOwner(current)
       const prepared = await history.prepareWrite(current.path, before, bytes, metadata)
       let saved: FileArtifactBinding
-      try { saved = await this.replaceBound(current, bytes, signal, beforeCommit) }
+      try { saved = await this.replaceBound(current, bytes, signal, beforeCommit, history) }
       catch (error) {
         if (!(error instanceof AgentFileOutcomeUnknown)) await history.cancelPrepared(current.path, prepared)
         throw error
@@ -232,7 +247,7 @@ export class FileArtifactService {
       const current = await this.assertBinding(binding), bytes = await this.readBound(current, signal), history = this.historyOwner(current)
       const candidate = await history.prepareMove(current.path, bytes, action)
       let saved: FileArtifactBinding
-      try { saved = await this.replaceBound(current, candidate.bytes, signal, beforeCommit) }
+      try { saved = await this.replaceBound(current, candidate.bytes, signal, beforeCommit, history) }
       catch (error) {
         if (!(error instanceof AgentFileOutcomeUnknown)) await history.cancelPrepared(current.path, candidate.token)
         throw error
@@ -244,7 +259,8 @@ export class FileArtifactService {
     })
   }
   /** The caller holds the existing file operation lock, including History preparation/confirmation. */
-  private async replaceBound(binding: FileArtifactBinding, bytes: Uint8Array, signal?: AbortSignal, beforeCommit?: () => void): Promise<FileArtifactBinding> {
+  private async replaceBound(binding: FileArtifactBinding, bytes: Uint8Array, signal?: AbortSignal, beforeCommit?: () => void,
+    history?: FileArtifactHistory): Promise<FileArtifactBinding> {
       signal?.throwIfAborted(); binding = await this.assertBinding(binding)
       const directory = await fs.realpath(path.dirname(binding.path))
       const temporary = path.join(directory, `.${path.basename(binding.path)}.${randomUUID()}.tmp`)
@@ -264,6 +280,7 @@ export class FileArtifactService {
         try {
           const fileVersion = await readDocumentFileVersion(binding.path, 'text')
           if (!fileVersion) throw new Error('保存后无法读取文件')
+          assertPublishedVersion(fileVersion, bytes)
           await this.host.files.acknowledgeDocumentSave(binding.path, 'text', fileVersion)
           const saved = { path: binding.path, fileVersion, bindingVersion: ++this.nextBindingVersion }
           const previous = this.bindings.get(this.key(binding.path))
@@ -273,6 +290,12 @@ export class FileArtifactService {
           this.host.fileCoordinator.acknowledgeSourceWrite(binding.path, binding.fileVersion, saved.fileVersion)
           return { ...saved }
         } catch (cause) {
+          // rename succeeded. Settle the history of our own publication even
+          // if a later writer won the path, so reopening can branch from it.
+          if (history) {
+            try { await history.confirm(binding.path, bytes) }
+            catch { throw new AgentFileOutcomeUnknown('文件已写入，但保存回执和历史均未确认，请重新读取原件后继续。') }
+          }
           throw new AgentFileOutcomeUnknown(`文件已写入，但保存回执未确认；请重新读取原件后继续：${cause instanceof Error ? cause.message : String(cause)}`)
         }
       } finally { await fs.rm(temporary, { force: true }).catch(() => {}) }

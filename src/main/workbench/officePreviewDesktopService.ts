@@ -21,7 +21,8 @@ export async function readPptxPreview(request: PptxPreviewRequest): Promise<Pptx
   // the actually issued binding and the physical compare-and-swap boundary.
   const filename = input.type === 'pptx-preview.open' ? input.path
     : writing ? artifacts.resolveBinding(office.baseBinding(input.binding)).path : input.binding.path
-  const authorized = await assertAuthorizedWorkspacePath(filename).catch(error => {
+  const held = (input.type === 'pptx-preview.edit' || input.type === 'pptx-preview.commit') && office.holdsDraftBytes(input.binding)
+  const authorized = await assertAuthorizedWorkspacePath(filename, held ? 'held-draft' : undefined).catch(error => {
     if (input.type !== 'pptx-preview.open' || !(error instanceof OutsideAuthorizedWorkspaceError)) throw error
     throw new UserFacingError('暂时无法打开演示文稿', '文稿不在已授权的工作空间中。',
       '点击左侧「打开文件夹」或左上角的工作空间菜单，选择文稿所在的文件夹，再点击本页的「重新载入」。', { cause: error })
