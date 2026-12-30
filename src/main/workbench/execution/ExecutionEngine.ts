@@ -37,7 +37,7 @@ import { ordinaryCheckInput, ordinaryExternalCall, parseOrdinaryInput, type Ordi
 import { isSourceDocumentModel, sourceDocumentVersion, type DocumentEvent, type DocumentOperationResult, type DocumentResources, type DocumentSnapshot } from '../../../shared/workbench/document'
 import type { EditEvent } from '../../../shared/workbench/editSession'
 import { ToolError } from '../../../core/tools/ToolError'
-import { collectPageFiles, directHtmlFileGuide, directHtmlFiles, prepareDirectHtml, linkedWebPages, prepareWebManuscript, pageImageReader } from './directHtml'
+import { collectPageFiles, directHtmlFileGuide, directHtmlFiles, prepareDirectHtml, linkedWebPages, prepareWebManuscript, pageImageLinks, pageImageReader } from './directHtml'
 import { inlinePageImages } from '../images/imageResultSources'
 import { inspectSavedHtml, prepareHtmlDelivery, trackedHtmlDelivery } from './standaloneHtmlDelivery'
 import { pageSourceAuthority, recoverPageAssetJobs } from './pageAssetAssembly'
@@ -3390,7 +3390,8 @@ export class ExecutionEngine {
             ordinaryMaterials: ordinaryRequest || textOnly,
             officePreview: newWorkspace || editingProgram || (reference?.kind === 'text' && /\.html?$/i.test(reference.name)
               && !direct && !options?.delegatedBy && !options?.frozenReview && !continuation),
-            linkedPages: newWorkspace || editingProgram ? await linkedWebPages(attachments, this.options.materials) : undefined,
+            linkedPages: newWorkspace || editingProgram ? await linkedWebPages(attachments, this.options.materials)
+              : ordinaryRequest && copySource && !production ? pageImageLinks(attachments) : undefined,
           })
           this.timing(timingIdentity, `${runId}:payload:end`, 'payload.compile.finished', { detail: {
             outcome: 'completed', serializedBytes: compiled.manifest.totals.serializedBytes,

@@ -103,7 +103,7 @@ export async function prepareHtmlDelivery(record: ExecutionRunRecord, inlinedHtm
   // The editor already resolves result handles in the context of each edit.
   let source = copy
   if (create && input.content !== undefined) {
-    source ??= await inlinePageImages(input.content, pageImageReader(record.input), undefined, !!unresolvedRefs,
+    source ??= await inlinePageImages(input.content, pageImageReader(record.input, images?.materials), undefined, !!unresolvedRefs,
       unresolvedRefs && new Set(unresolvedRefs.map(ref => imageResultReference(ref)!)))
     if (copy === undefined) source = await packageHtmlModules(source, readText && root && isInsideRoot(root, file)
       ? relative => readText(path.resolve(path.dirname(file), relative)) : undefined)

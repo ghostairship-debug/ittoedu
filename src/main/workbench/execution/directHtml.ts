@@ -135,6 +135,16 @@ export function inlineReferenceImage(item: InputAttachmentReference) {
   return item.representationId === 'original-image' && item.role === 'reference' && item.delivery === 'inline' && !item.region
 }
 
+const htmlImageSource = (id: string) => 'cw-result:' + encodeURIComponent(id)
+
+/** A direct edit can keep the old page's image URL and insert the upload
+ * beside it, including when both pictures arrived with the same name. */
+export function pageImageLinks(attachments: InputContext['attachments']) {
+  const photos = attachments.filter(inlineReferenceImage)
+  if (photos.length) return new Map(photos.map(({ attachmentId }) =>
+    [attachmentId, 'HTML 插图地址 ' + htmlImageSource(attachmentId)]))
+}
+
 /** Share the normal attachment names with the author and packer.
  * The original stays in the attachment store until the HTML references it. */
 export async function attachedPageImages(input: Pick<ExecutionStart, 'inputContext'>, materials?: AttachmentService,
@@ -142,7 +152,7 @@ export async function attachedPageImages(input: Pick<ExecutionStart, 'inputConte
   const images = input.inputContext?.attachments.filter(inlineReferenceImage)
   if (!materials || !images?.length) return []
   return (await selectedAssets(images, materials, true, undefined, original)).map(({ name, path, reference }) => ({
-    name, path, htmlSource: 'cw-result:' + encodeURIComponent(reference.attachmentId),
+    name, path, htmlSource: htmlImageSource(reference.attachmentId),
     read: async () => (await materials.readRepresentation(reference.attachmentId, reference.representationId)).bytes,
   }))
 }

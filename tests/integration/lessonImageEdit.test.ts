@@ -45,3 +45,30 @@ it.each([false, true])('inserts a new photo without changing its older namesake 
     expect(offline).toContain((await readFile(join(folder, '器材.png'))).toString('base64'))
   }
 })
+
+it('keeps both maps when directly creating a standalone page in another workspace', async () => {
+  const before = '<!doctype html><img src="assets/地图.png">'
+  const f = await creationWorkspace((turn, request) => {
+    if (turn !== 1) return '已另交新页。'
+    const source = JSON.stringify(request.messages).match(/cw-result:[a-zA-Z0-9%_.-]+/)?.[0] ?? 'assets/地图.png'
+    return { name: 'file.write', input: { mode: 'create', path: 'new.html', inlineImages: true,
+      content: before + '<img src="' + source + '">' } }
+  }, undefined, true, undefined, true)
+  const folder = join(f.workspaceRoot, '..', '旧工作区')
+  const png = (width: number) => sharp({ create: { width, height: 10, channels: 3, background: '#289' } }).png().toBuffer()
+  const older = await png(23), newer = await png(37)
+  await mkdir(join(folder, 'assets'), { recursive: true })
+  await writeFile(join(folder, 'index.html'), before)
+  await writeFile(join(folder, 'assets/地图.png'), older)
+  const { documentId, epoch, revision } = await f.host.open(join(folder, 'index.html'))
+  const photo = await f.materials.receiveBytes({ name: '地图.png', source: { kind: 'file' }, bytes: newer })
+  const run = await f.send('保留当前地图，在新工作区另做单页，并排放入这张新地图。', [], [
+    { documentId, epoch, revision, writable: [{ kind: 'document' }] },
+  ], [{ attachmentId: photo.id, representationId: 'original-image', delivery: 'inline', role: 'reference' }])
+  expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
+  const result = await readFile(join(f.workspaceRoot, 'new.html'), 'utf8')
+  expect(result).toContain(older.toString('base64'))
+  expect(result).toContain(newer.toString('base64'))
+  expect(result).not.toContain('cw-result:')
+  expect(await readFile(join(folder, 'index.html'), 'utf8')).toBe(before)
+})
