@@ -3,7 +3,7 @@ import { TextSelection } from 'prosemirror-state'
 import { XMLSerializer } from '@xmldom/xmldom'
 import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { children, descendants, NS, OfficePackage } from '../../src/main/workbench/office/officePackage'
-import { createWordEditor } from '../../src/renderer/documentFiles/office/wordEditorKernel'
+import { createWordEditor, wordReplaceMeta } from '../../src/renderer/documentFiles/office/wordEditorKernel'
 import { wordParagraphs, type WordEdit, type WordInspection } from '../../src/renderer/documentFiles/office/wordEditorModel'
 import { normalizeWordClipboardHtml } from '../../src/renderer/documentFiles/office/wordHtmlFormatting'
 import { wordRichPasteHtml, wordRichPasteTexts, wordRichPasteUrl } from '../fixtures/wordRichPasteHtml'
@@ -40,6 +40,34 @@ async function commit(bytes: Uint8Array, f: ReturnType<typeof fixture>) {
   expect(inspect(result.bytes).paragraphs.map(paragraph => paragraph.text)).toEqual(wordParagraphs(f.editor.view.state.doc).map(paragraph => paragraph.node.textContent))
   return result
 }
+describe('Word hyperlink round trip', () => {
+  const old = 'https://example.com/A', updated = 'https://example.com/B', other = 'https://example.com/guide'
+  async function linkedDocument() {
+    const source = await documentBytes('See ' + old + ' Guide')
+    return (await applyOfficeContent(source, { format: 'docx', operation: 'edit', edits: [
+      { type: 'hyperlink', index: 1, from: 4, to: 4 + old.length, url: old },
+      { type: 'hyperlink', index: 1, from: 5 + old.length, to: 10 + old.length, url: other },
+    ] })).bytes
+  }
+  it.each(['find and replace', 'plain paste'])('removes the previous target from a replaced address on %s', async mode => {
+    const bytes = await linkedDocument(), f = fixture(inspect(bytes))
+    select(f, 1, 4, 4 + old.length)
+    const { view } = f.editor, { from, to } = view.state.selection
+    if (mode === 'plain paste') view.pasteText(updated, new Event('paste') as ClipboardEvent)
+    else view.dispatch(view.state.tr.insertText(updated, from, to).setMeta(wordReplaceMeta, true))
+    const reopened = inspect((await commit(bytes, f)).bytes).paragraphs[1]
+    expect(reopened.text).toBe('See ' + updated + ' Guide')
+    expect(reopened.runs!.filter(run => run.text && run.hyperlink)).toMatchObject([{ text: 'Guide', hyperlink: other }])
+  })
+  it('keeps text typed just before a link outside it without changing either link', async () => {
+    const bytes = await linkedDocument(), f = fixture(inspect(bytes))
+    select(f, 1, 4, 4)
+    f.editor.view.dispatch(f.editor.view.state.tr.insertText('task '))
+    const reopened = inspect((await commit(bytes, f)).bytes).paragraphs[1]
+    expect(reopened.text).toBe('See task ' + old + ' Guide')
+    expect(reopened.runs!.filter(run => run.text && run.hyperlink)).toMatchObject([{ text: old, hyperlink: old }, { text: 'Guide', hyperlink: other }])
+  })
+})
 describe('HTML clipboard through the existing Word PM and OOXML owner', () => {
   it('persists real colors, native highlight, safe hyperlinks, paragraph properties and nested ordinary lists in one queued edit', async () => {
     const original = await documentBytes(), before = new OfficePackage(original), f = fixture(inspect(original)); select(f, 1)

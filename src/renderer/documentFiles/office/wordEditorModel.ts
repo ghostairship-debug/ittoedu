@@ -255,13 +255,16 @@ export function wordHtmlPasteTransaction(state: EditorState, slice: Slice): Tran
 function paragraphDifference(previous: DocxParagraphStyle, next: DocxParagraphStyle): DocxParagraphStyle {
   return Object.fromEntries(docxParagraphPropertyKeys.filter(key => next[key] !== undefined && next[key] !== previous[key]).map(key => [key, next[key]])) as DocxParagraphStyle
 }
-function pastedHyperlinks(content: Fragment) {
+function hyperlinkOf(node: ProseMirrorNode | null) {
+  const href = node?.marks.find(mark => mark.type.name === 'hyperlink')?.attrs.href
+  return readWordHtmlHyperlink(typeof href === 'string' ? href : null) ?? null
+}
+function replacementHyperlinks(content: Fragment) {
   const paragraphs: Array<Array<{ from: number; to: number; url: string | null }>> = []
   const collect = (fragment: Fragment) => {
     const ranges: Array<{ from: number; to: number; url: string | null }> = []; let offset = 0
     fragment.forEach(node => {
-      const text = node.text ?? '', href = node.marks.find(mark => mark.type.name === 'hyperlink')?.attrs.href
-      const url = readWordHtmlHyperlink(typeof href === 'string' ? href : null) ?? null, last = ranges[ranges.length - 1]
+      const text = node.text ?? '', url = hyperlinkOf(node), last = ranges[ranges.length - 1]
       if (text.length) { if (last?.url === url) last.to += text.length; else ranges.push({ from: offset, to: offset + text.length, url }) }
       offset += text.length
     })
@@ -270,6 +273,18 @@ function pastedHyperlinks(content: Fragment) {
   if (!content.size || content.firstChild?.isInline) collect(content)
   else content.forEach(node => collect(node.content))
   return paragraphs
+}
+function appendReplacement(edits: WordEdit[], edit: Extract<WordEdit, { type: 'replaceRange' }>, content: Fragment, original: ProseMirrorNode, htmlPaste = false) {
+  edits.push(edit)
+  if (!content.size) return
+  // The OOXML writer inserts runs beside the character on the right, inside
+  // its link. PM can replace that link or insert plain text at its boundary.
+  const inherited = htmlPaste ? undefined : hyperlinkOf(original.childAfter(edit.start.offset).node)
+  for (const [index, ranges] of replacementHyperlinks(content).entries()) for (const range of ranges) {
+    if (range.url === inherited) continue
+    const offset = index === 0 ? edit.start.offset : 0
+    edits.push({ type: 'hyperlink', index: edit.start.paragraph + index, from: offset + range.from, to: offset + range.to, url: range.url })
+  }
 }
 
 /** Translate each PM step against its own before-document, keeping sequential OOXML indices exact. */
@@ -292,7 +307,7 @@ export function wordTransactionEdits(transaction: Transaction): WordEdit[] {
       if (paragraph && step.to <= paragraph.to) {
         if (!paragraph.node.attrs.editable) throw new Error('此范围包含只读的域、修订或复杂文字结构，尚未应用。')
         const position = (pos: number) => ({ paragraph: paragraph.index, offset: pos - paragraph.from })
-        edits.push({ type: 'replaceRange', start: position(step.from), end: position(step.to), paragraphs: [{ runs: inlineRuns(step.slice.content) }] })
+        appendReplacement(edits, { type: 'replaceRange', start: position(step.from), end: position(step.to), paragraphs: [{ runs: inlineRuns(step.slice.content) }] }, step.slice.content, paragraph.node)
         prefix.end = step.from
         return
       }
@@ -365,11 +380,7 @@ export function wordTransactionEdits(transaction: Transaction): WordEdit[] {
       if (listSplit || (!htmlPaste && transaction.getMeta('paste'))) {
         replacement = paragraphs.map(paragraph => ({ runs: paragraph.runs }))
       }
-      edits.push({ type: 'replaceRange', start: { paragraph: start.index, offset: start.offset }, end: { paragraph: end.index, offset: end.offset }, paragraphs: replacement })
-      if (htmlPaste) for (const [index, ranges] of pastedHyperlinks(content).entries()) for (const range of ranges) {
-        const offset = index === 0 ? start.offset : 0
-        edits.push({ type: 'hyperlink', index: start.index + index, from: offset + range.from, to: offset + range.to, url: range.url })
-      }
+      appendReplacement(edits, { type: 'replaceRange', start: { paragraph: start.index, offset: start.offset }, end: { paragraph: end.index, offset: end.offset }, paragraphs: replacement }, content, start.node, htmlPaste)
       matched = true
     }
     if (!matched) throw new Error('此次编辑无法安全映射到原件段落，尚未应用。')
