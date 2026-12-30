@@ -44,7 +44,9 @@ export function htmlResourceSources(references: readonly RemoteReference[]): Htm
 
 type Context = ExtractedResourceOrigin['context']
 type Usage = Remote['usage']
+type EmbeddedModule = { embedded: string; portable?: boolean }
 type Sink = {
+  embeddedModules?: Map<string, EmbeddedModule | undefined>
   /** Script-created image URLs are relative to their document, even in a linked script. */
   documentBase?: string
   /** Only portable captures bind fetch. Its relative URLs use the document, even in external scripts. */
@@ -60,7 +62,7 @@ type Sink = {
   cssStack: Set<string>
   htmlStack: Set<string>
   domElements: Map<string, Usage>
-  moduleAliases: Map<string, string | { embedded: string; portable?: boolean }>
+  moduleAliases: Map<string, string | EmbeddedModule>
   localReferences: Set<string>
   csvImports?: Set<string>
   classicImports?: Map<string, Map<string, string>>
@@ -600,34 +602,39 @@ const modulepreloadShapes = new Set([
   '(function(){let e=document.createElement(`link`).relList;if(e&&e.supports&&e.supports(`modulepreload`))return;for(let e of document.querySelectorAll(`link[rel="modulepreload"]`))n(e);function n(e){if(e.ep)return;e.ep=!0;let n={credentials:`same-origin`};fetch(e.href,n)}})();',
 ].map(code => modulepreloadShape(((parse(code, { ecmaVersion: 'latest' }) as unknown as JavaScriptNode).body as JavaScriptNode[])[0].expression as JavaScriptNode)))
 
-// An import map may already carry the complete browser module. Verify its
-// closure without resolving from the page's directory: a data URL has no
-// relative base. Keep the original URL and any accompanying license intact.
-function embeddedModuleIsPortable(url: string, sink: Sink) {
+function embeddedModuleSource(url: string) {
   const match = /^data:(?:text|application)\/(?:java|ecma)script(?:;charset=utf-8)?(;base64)?,/i.exec(url)
-  if (!match) return false
+  if (!match) return
   const payload = url.slice(match[0].length)
-  let code: string
   if (match[1]) {
-    if (/[^a-zA-Z0-9+/=]/.test(payload)) return false
+    if (/[^a-zA-Z0-9+/=]/.test(payload)) return
     const bytes = decodeBase64(payload, false)
-    if (!bytes) return false
-    code = new TextDecoder().decode(bytes)
-  } else {
-    // URL-safe coordinate deltas already use a restricted alphabet. Do not
-    // base64-encode them a second time merely to carry the short JS wrapper.
-    const source = new URL(url)
-    source.hash = ''
-    try { code = decodeURIComponent(source.href.slice(match[0].length)) } catch { return false }
+    return bytes ? new TextDecoder().decode(bytes) : undefined
   }
+  const source = new URL(url)
+  source.hash = ''
+  try { return decodeURIComponent(source.href.slice(match[0].length)) } catch { return }
+}
+
+// A previously exported page can contain a graph of data: modules. Its
+// bare imports use the page's map, but a data: URL has no relative base.
+function embeddedModuleIsPortable(url: string, sink: Sink) {
   const isolated = createSink()
+  isolated.embeddedModules = new Map([[url, undefined]])
+  isolated.moduleAliases = sink.moduleAliases
   isolated.javascriptAnalysisCache = sink.javascriptAnalysisCache
-  const unchanged = rewriteJavaScript(code, 'module', '', isolated, new Map()) === code
+  for (const target of isolated.embeddedModules.keys()) {
+    const code = embeddedModuleSource(target)
+    if (code === undefined || rewriteJavaScript(code, 'module', '', isolated, new Map()) !== code) return false
+  }
   // A computed property assignment in a math library is subject to the
   // same warning as one in an inline module. It is not a missing file.
-  const warnings = isolated.diagnostics.filter(d => d.code === 'unsupported-dynamic-url-sink')
+  const warnings = isolated.diagnostics.filter(d => d.code === 'unsupported-dynamic-url-sink' || d.code === 'dynamic-html-preserved')
   sink.diagnostics.push(...warnings)
-  return unchanged && warnings.length === isolated.diagnostics.length && !isolated.remoteReferences.length && !isolated.localReferences.size
+  if (warnings.length !== isolated.diagnostics.length || isolated.remoteReferences.length || isolated.localReferences.size) return false
+  // Reuse shared dependencies only after checking the entire graph, including cycles.
+  for (const alias of isolated.embeddedModules.values()) if (alias) alias.portable = true
+  return true
 }
 
 /** Mark before descending so cyclic imports keep one editable source file. */
@@ -999,9 +1006,16 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       if (typeOnlyModuleReference(node)) return
       const source = node.source as Node | undefined
       const reference = source && staticString(source)
-      const alias = reference && sink.moduleAliases.get(reference)
+      const alias = reference && !(sink.embeddedModules && /^(?:\.{1,2}\/|\/)/.test(reference))
+        ? sink.moduleAliases.get(reference) : undefined
+      if (sink.embeddedModules && reference && /^data:/i.test(reference) && !alias) {
+        if (!sink.embeddedModules.has(reference)) sink.embeddedModules.set(reference, undefined)
+        return
+      }
       if (alias && typeof alias === 'object') {
-        if (!(alias.portable ??= embeddedModuleIsPortable(alias.embedded, sink)))
+        if (alias.portable) return
+        if (sink.embeddedModules) sink.embeddedModules.set(alias.embedded, alias)
+        else if (!(alias.portable ??= embeddedModuleIsPortable(alias.embedded, sink)))
           addDiagnostic(outputSink, 'warning', 'unresolved-module-reference',
             `未确认内嵌模块 ${clip(reference!, 100)} 能独立运行，保留原映射`, reference!)
         return
@@ -1010,10 +1024,9 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
         const specifier = alias || reference!, base = alias ? '' : baseDir
         collectModule(specifier, base, outputSink, siblings)
         const key = resolveResourcePath(base, specifier)
-        if (key && /\.csv$/i.test(key)) {
+        if (key) {
           const url = key + (specifier.match(/[?#].*$/)?.[0] ?? '')
-          sink.csvImports ??= new Set()
-          sink.csvImports.add(url)
+          if (/\.csv$/i.test(key)) (sink.csvImports ??= new Set()).add(url)
           // A classic script may move from a subdirectory into the HTML
           // itself. Bind its original URL before that base is lost.
           if (source && sourceType === 'script' && sink.fetchBase !== undefined) {
@@ -1021,7 +1034,7 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
             const documents = sink.classicImports ??= new Map()
             const imports = documents.get(document) ?? new Map<string, string>()
             documents.set(document, imports)
-            const name = imports.get(url) ?? 'reader-table-' + imports.size
+            const name = imports.get(url) ?? 'reader-import-' + imports.size
             imports.set(url, name)
             writeString(source, name)
           }

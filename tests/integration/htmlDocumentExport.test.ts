@@ -136,6 +136,45 @@ it('loads native deferred scripts and a shared cyclic module graph in the root a
   } finally { await browser.close() }
 })
 
+it('keeps classic dynamic imports and module buttons working after a cold reopen, edit and second export', async () => {
+  const source = path.join(root, 'source')
+  await fs.mkdir(path.join(source, 'ui'), { recursive: true })
+  const files = {
+    'event.html': `<button onclick="import('./lazy.js').then(m=>document.title=m.title)">单独</button>`,
+    'mixed.html': '<button id="classic">普通</button><button id="module">模块</button>'
+      + '<script src="ui/boot.js"></script><script type="module">'
+      + 'document.querySelector("#module").onclick=()=>import("./lazy.js").then(m=>document.title=m.title)</script>',
+    'ui/boot.js': 'document.querySelector("#classic").onclick=()=>import("./lazy.js?v=1").then(m=>document.title=m.title)',
+    'ui/lazy.js': 'export const title="经典入口"',
+    'lazy.js': 'import "./cue.js"; export const title="模块入口"',
+    'cue.js': 'import "./lazy.js"',
+  }
+  await Promise.all(Object.entries(files).map(([name, text]) => fs.writeFile(path.join(source, name), text)))
+  const single = path.join(root, 'single.html'), second = path.join(root, 'second.html')
+  dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: single })
+  await exportHtmlDocument(parent, host, request(await host.open(path.join(source, 'event.html'))))
+  await exportHtmlDocument(parent, host, request(await host.open(path.join(source, 'mixed.html'))))
+  await closeTestDocuments(host)
+  host = new DocumentHostService(path.join(root, 'reopened'))
+  const reopened = await host.open(destination)
+  const updated = await edit(reopened, (await fs.readFile(destination, 'utf8')).replace('>普通<', '>改后<'))
+  dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: second })
+  expect(await exportHtmlDocument(parent, host, request(updated))).toMatchObject({ path: second })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true })
+    const check = async (name: string, title: string) => {
+      await page.getByRole('button', { name }).click({ timeout: 3000 })
+      await page.waitForFunction(expected => document.title === expected, title, { timeout: 3000 })
+    }
+    await page.goto(pathToFileURL(single).href)
+    await check('单独', '模块入口')
+    await page.goto(pathToFileURL(second).href)
+    await check('改后', '经典入口')
+    await check('模块', '模块入口')
+  } finally { await browser.close() }
+})
+
 it('keeps an untitled draft unbound and embeds its held media without requiring a source directory', async () => {
   const draft = await host.internalAPI.create({ kind: 'text', source: '<img src="a.png"><p>未命名</p>',
     resources: { assets: { 'a.png': new Uint8Array([2]) }, components: {} } }, '未命名.htm')

@@ -98,6 +98,9 @@ export async function portablePrograms(html: string, modules: Record<string, str
     const pending: Promise<void>[] = []
     let scriptIndex = 0, frameIndex = 0, insertAt: number | undefined
     function visit(node: DefaultTreeAdapterTypes.Node) {
+      // An inline event handler can be the document's only import() site.
+      if (aliases.size && insertAt === undefined && 'tagName' in node && node.attrs.some(attr => /^on[a-z]+$/i.test(attr.name)))
+        insertAt = node.sourceCodeLocation?.startOffset
       if ('tagName' in node && node.tagName === 'iframe') {
         const index = frameIndex++, srcdoc = node.attrs.find(a => a.name === 'srcdoc')
         const span = node.sourceCodeLocation?.attrs?.srcdoc
