@@ -60,6 +60,33 @@ it.each(['open', 'pinned', 'conflict'])('keeps all four selected photos when cre
   } finally { window.close() }
 })
 
+it.each([false, true])('uses a different destination script only when it was also selected (%s)', async chosen => {
+  const html = '<!doctype html><title>旧课</title><script src="board.js"></script>'
+  const script = 'document.title="目标课"'
+  const f = await creationWorkspace(turn => {
+    if (turn === 1) return { name: 'produce', input: { action: 'create', project: true,
+      to: 'new/index.html', offline: 'show.html', sources: chosen ? ['old/index.html', 'new/board.js'] : ['old/index.html'] } }
+    if (turn === 2) return '<<<file new/index.html>>>\n' + html.replace('旧课', '新课')
+    return '已交稿。'
+  }, undefined, true, undefined, true)
+  const root = f.workspaceRoot
+  await mkdir(join(root, 'old'))
+  await mkdir(join(root, 'new'))
+  await writeFile(join(root, 'old/index.html'), html)
+  await writeFile(join(root, 'old/board.js'), 'document.title="旧课讲评"')
+  await writeFile(join(root, 'new/board.js'), script)
+  const run = await f.send(chosen ? '沿用原入口，换用新课的脚本。' : '另做一份，保留旧课讲评。')
+  expect(await readFile(join(root, 'new/board.js'), 'utf8')).toBe(script)
+  if (chosen) {
+    expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
+    expect(await readFile(join(root, 'show.html'), 'utf8')).toContain('目标课')
+  } else {
+    expect(run.status).toBe('partial')
+    expect(run.remainingGoal?.join(' ')).toContain('new/index.html')
+    await expect(readFile(join(root, 'show.html'))).rejects.toMatchObject({ code: 'ENOENT' })
+  }
+})
+
 it.each(['pinned', 'other open'])('keeps the selected map and script together in a standalone lesson (%s)', async mode => {
   const photo = '<img src="assets/底图.png">'
   const contents = photo + '<script src="board.js"></script>'

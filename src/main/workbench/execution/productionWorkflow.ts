@@ -14,7 +14,7 @@ import { attachedPageImages, directHtmlFileGuide, missingDiskReferences } from '
 import { sourceResourceFiles } from '../documentSourceResources'
 import { referencedPageFiles } from './effectivePageDraft'
 import { readPresetMaterial, type PresetRun } from './presetMaterial'
-import { captureHtmlDirectoryClosure, isHtmlDirectoryImage } from '../htmlImport/readHtmlClosure'
+import { captureHtmlDirectoryClosure } from '../htmlImport/readHtmlClosure'
 import { inlineSourceImport, pinnedSourceFiles, selectedSourceMessage, type SourcePreview } from './sourceContext'
 import { editFormat, projectAuthorGuide, projectParts, productionChanges, type ProjectPart } from './productionProject'
 import { productionOutline, productionReader } from './productionRead'
@@ -150,6 +150,15 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
           readFile: async name => (await readPresetMaterial(run, files, name)).bytes })
         selectedPage = { assets: Object.fromEntries(siblingFiles), components: {} }
       }
+      // A separately selected file at the destination is an explicit
+      // replacement. Otherwise keep the original page's scripts and styles.
+      if (selectedPage && job.project && versions.size > 1) {
+        const supplied = new Set([...versions.keys()].map(file => normalizeWorkspacePath(file)))
+        const retained = sourceResourceFiles(selectedPage)
+        for (const name of retained.keys())
+          if (supplied.has(normalizeWorkspacePath(path.resolve(path.dirname(target), name)))) retained.delete(name)
+        selectedPage = { assets: Object.fromEntries(retained), components: {} }
+      }
     }
   }
   const reader = job.project || long || focus.length || framed ? productionReader(run, files, tools, versions, editing ? job.to : undefined) : undefined
@@ -254,18 +263,22 @@ export async function projectResources(parts: ProjectPart[], root: string, entry
     if (typeof body === 'string') return body
     // An existing local stylesheet or script may itself refer to an
     // attachment. Trace it with the same precedence as the saved page.
-    const current = await read?.(name)
-    if (current !== undefined) return current
     const inherited = shared?.get(path.relative(base, name).split(path.sep).join('/'))
+    if (!selectedPage || !inherited) {
+      const current = await read?.(name)
+      if (current !== undefined) return current
+    }
     return inherited && new TextDecoder().decode(inherited)
   }, assets.keys())
   const selected = [...linked].map(name => assets.get(name)!)
-  // A picture from a selected source has the same collision policy as an
-  // upload. A merely open tab only supplies missing local references.
-  const inherited = new Set(selected.filter(item => shared?.has(item.path)
-    && !(selectedPage && isHtmlDirectoryImage(item.path))).map(item => item.path))
-  const missing = new Set(await missingDiskReferences(root, file, [...inherited]))
-  const writes = selected.filter(item => !inherited.has(item.path) || missing.has(item.path))
+  // Selected originals and uploads share the file service's conflict
+  // handling. A merely open tab only supplies missing local references.
+  let writes = selected
+  if (!selectedPage) {
+    const inherited = selected.filter(item => shared?.has(item.path)).map(item => item.path)
+    const missing = new Set(await missingDiskReferences(root, file, inherited))
+    writes = selected.filter(item => !shared?.has(item.path) || missing.has(item.path))
+  }
   return Object.fromEntries(await Promise.all(writes.map(async item => [item.path, await item.read()] as const)))
 }
 
