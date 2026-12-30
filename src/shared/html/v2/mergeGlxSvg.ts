@@ -2,7 +2,7 @@ import { planDocumentSourceMerge, type DocumentSourceMerge } from '../../documen
 import { scanHtmlSource, type HtmlSourceToken } from '../htmlSourceScanner'
 import { mergeCoeditHtml } from './coeditThreeWayMerge'
 
-function markers(source: string, tokens: HtmlSourceToken[]) {
+function markers(source: string, tokens: readonly HtmlSourceToken[]) {
   const keys: string[] = []
   for (const token of tokens) {
     if (token.kind !== 'start-tag') continue
