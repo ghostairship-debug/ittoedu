@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
+import { precomputeWorkbook, workbookScript } from '../../src/core/delivery/workbook'
+import { duplicatePages } from '../../src/renderer/glx/glxPageOperations'
 import {
   buildToc, cameraRoute, canAnchorPlacement, initialCamera, parseProject, parseProjectDocuments, serializeProjectDocuments,
 } from '../../src/core/v2/guolingProject'
@@ -163,6 +165,35 @@ it('锚框移动和缩放与拖动现场一致，整组选中的附属项不重�
   expect(() => session.edit({ operationId: 'stale', expectedRevision: 3, operations: [
     { op: 'block.move', blockId: label.id, x: 100, y: 30 },
   ] })).toThrow('project-edit-conflict')
+})
+
+it('复制页面后，页底和独立图层各自保留已开放的读数与试算', async () => {
+  const draft = fixture().snapshot()
+  draft.files['a.html'] = '<output id="amount"></output>'
+  draft.files['plot.html'] = '<div id="plot"></div>'
+  draft.canvas.blocks.push({ id: 'plot', path: 'plot.html', pageId: 'a', shared: false,
+    frame: { x: 20, y: 30, w: 300, h: 100, z: 2 } })
+  const book = { path: 'data.xlsx', sheet: '实报' }
+  draft.bindings.publicCells = [{ ...book, pages: ['a.html'], cells: ['A1'], frozen: { A1: 37 } }]
+  draft.bindings.trials = [{ ...book, id: 'trial', pages: ['plot.html'], input: 'A2', outputs: ['B2'],
+    minimum: 1, maximum: 2, frozen: { cells: { A2: 1 }, columns: { B2: [7, 14] } } }]
+  const session = new ProjectEditSession(draft)
+  const { operations, copies: [id] } = duplicatePages(draft, ['a'])
+  const next = edit(session, ...operations)
+  const cold = parseProjectDocuments(serializeProjectDocuments(next), next.files)
+  const page = cold.deck.pages.find(p => p.id === id)!
+  const plot = cold.canvas.blocks.find(b => b.pageId === id && b.id.endsWith(':plot'))!
+  const sheets = await precomputeWorkbook(cold)
+  const read = (path: string) => Function('const window = {};' + workbookScript(sheets, path) + ';return window.workbook')()
+  for (const path of ['a.html', page.path]) {
+    expect(read(path).sheet('实报').cell('A1')).toBe(37)
+    expect(read(path).sheet('实报').trial).toBeUndefined()
+  }
+  expect(read(plot.path).sheet('实报').trial({ A2: 2 })).toEqual({ B2: 14 })
+  expect(() => read(plot.path).sheet('实报').cell('A1')).toThrow('未开放单元格')
+  expect(read('b.html')).toBeUndefined()
+  expect(session.undo()).toBe(true)
+  expect(session.snapshot().bindings).toEqual(draft.bindings)
 })
 
 it('跨稿冻结的公开读数脱开来源后可独立保存，识别并保留物理坐标上的零', () => {

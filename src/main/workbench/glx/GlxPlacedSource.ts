@@ -15,13 +15,10 @@ function copyView(project: ProjectData, path: string) {
   const ext = posix.extname(path), stem = path.slice(0, path.length - ext.length)
   let copy = stem + ' 副本' + ext
   for (let n = 2; names.has(pathKey(copy)); n++) copy = stem + ' 副本' + n + ext
-  sourceEditor(project).copy(path, copy)
-  const { links, publicCells, trials } = project.bindings
+  sourceEditor(project).copyView(path, copy)
+  const { links } = project.bindings
   for (const link of links.filter(item => item.to.path === path)) {
     links.push({ ...structuredClone(link), id: randomUUID(), to: { ...link.to, path: copy } })
-  }
-  for (const view of [...publicCells ?? [], ...trials ?? []]) {
-    if (view.pages?.includes(path)) view.pages.push(copy)
   }
   return copy
 }

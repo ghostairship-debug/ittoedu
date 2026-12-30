@@ -124,14 +124,22 @@ export function sourceEditor({ files, bindings }: ProjectData) {
     const views = bindings.publicCells?.filter(item => pathKey(item.path) === pathKey(source))
     if (views?.length) bindings.publicCells!.push(...views.map(view => ({ ...structuredClone(view), path: to })))
   }
-  return { create, copy }
+  // A page and its private web layers keep reading the same workbook.
+  // Clipboard transfers decide separately which readings travel or freeze.
+  function copyView(from: string, to: string) {
+    copy(from, to)
+    for (const view of [...bindings.publicCells ?? [], ...bindings.trials ?? []]) {
+      if (view.pages?.includes(from)) view.pages.push(to)
+    }
+  }
+  return { create, copy, copyView }
 }
 
-type CopyFile = ReturnType<typeof sourceEditor>['copy']
+type Sources = ReturnType<typeof sourceEditor>
 
 export const copiedPageItemId = (newPageId: string, itemId: string) => `${newPageId}:${itemId}`
 
-function duplicateBlock(copyFile: CopyFile, source: Block, newId: string, copyPath?: string) {
+function duplicateBlock(copyFile: Sources['copy'], source: Block, newId: string, copyPath?: string) {
   const copy = { ...structuredClone(source), id: newId }
   if (!source.shared || copyPath) {
     copy.path = copyPath ?? source.path.replace(/[^/]+$/, name => `${encodeURIComponent(newId)}-${name}`)
@@ -277,7 +285,7 @@ function clearInitialCamera(cameras: ProjectData['canvas']['cameras'], pageId: s
   if (previous) delete previous.initial
 }
 
-function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFile: CopyFile) {
+function apply(data: ProjectData, op: Operation, changes: LayoutChanges, sources: Sources) {
   const { deck: { pages }, canvas, bindings: { links } } = data
   const { blocks, cameras, states } = canvas
   for (const { route, remaining } of routeChanges(data, op)) route.stops = remaining
@@ -387,7 +395,7 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
     }
     case 'page.duplicate': {
       const original = find(pages, op.pageId)
-      if (!original.view) copyFile(original.path, op.path)
+      if (!original.view) sources.copyView(original.path, op.path)
       const localId = (key: string) => copiedPageItemId(op.newPageId, key)
       const redirectLocal = (owner: Pick<Block, 'outlets' | 'onClick'>) => {
         const links = [...(owner.outlets ?? []), ...(owner.onClick ? [owner.onClick] : [])]
@@ -418,7 +426,7 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
           continue
         }
         if (b.pageId !== op.pageId) continue
-        const copy = duplicateBlock(copyFile, b, localId(b.id))
+        const copy = duplicateBlock(sources.copyView, b, localId(b.id))
         setGroupPath(copy, groupPath(b).map(localId))
         redirectLocal(copy)
         redirectPlacement(copy, copiedId)
@@ -504,7 +512,7 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
     }
     case 'block.duplicate': {
       const original = find(blocks, op.blockId)
-      const copy = duplicateBlock(copyFile, original, op.newBlockId, op.copyPath)
+      const copy = duplicateBlock(sources.copyView, original, op.newBlockId, op.copyPath)
       if (op.stepLocal) {
         // Tied z values use document order. Keep the same paint slot without
         // moving any sibling, including locked objects on other steps.
@@ -533,7 +541,7 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
         return name
       })
       for (const original of originals) {
-        const copy = duplicateBlock(copyFile, original, ids.get(original.id)!)
+        const copy = duplicateBlock(sources.copy, original, ids.get(original.id)!)
         if (copy.stepSourceId && !ids.has(copy.stepSourceId)) delete copy.stepSourceId
         redirectPlacement(copy, id => ids.get(id) ?? id)
         if (targetPageId) {
@@ -636,7 +644,7 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
 
 // A single drag emits several absolute move/resize operations. Resolve all
 // followers together, before a subsequent copy, detach or independent edit.
-function applyOperations(data: ProjectData, operations: Operation[], changes: LayoutChanges, copy: CopyFile) {
+function applyOperations(data: ProjectData, operations: Operation[], changes: LayoutChanges, sources: Sources) {
   const moving = new Map<string, Block>()
   function finish() {
     if (!moving.size) return
@@ -662,7 +670,7 @@ function applyOperations(data: ProjectData, operations: Operation[], changes: La
         moving.set(b.id, { ...b, frame: { ...b.frame } })
       }
     } else finish()
-    apply(data, op, changes, copy)
+    apply(data, op, changes, sources)
   }
   finish()
 }
@@ -905,10 +913,10 @@ export function prepareProjectEdit(current: ProjectData, revision: number, reque
   // Validation clones mutable relations. Unchanged originals stay immutable and
   // are shared by reference across history until a private copy is requested.
   const draft = parseProject(current)
-  const { create, copy } = sourceEditor(draft)
-  extract(draft, fileMutations, create)
+  const sources = sourceEditor(draft)
+  extract(draft, fileMutations, sources.create)
   const changes: LayoutChanges = { blockIds: new Set(), pageIds: new Set(), removedInitials: new Set() }
-  applyOperations(draft, operations, changes, copy)
+  applyOperations(draft, operations, changes, sources)
   updateSharedPageSources(current, draft, operations)
   if (fileMutations.length) rebindSharedPages(current, draft)
   // A shell file outside the deck remains a valid legacy entry. Only pin an
