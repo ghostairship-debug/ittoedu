@@ -8,14 +8,15 @@ import type { GlxKey } from '../../core/glx/crypto'
 import { flowDocumentRecoverySchema, normalizedFlowRecoveryPath } from '../../shared/flowDocumentRecovery'
 import { authoringDraftRecoverySchema, authoringDraftWriteSchema, authoringRecoveryRecordSchema,
   type AuthoringDraftRecovery, type AuthoringDraftWrite, type AuthoringRecoveryClaim } from '../../shared/workbench/desktop'
-import type { DocumentKind, DocumentSnapshot } from '../../shared/workbench/document'
+import type { DocumentKind, DocumentSnapshot, DocumentSnapshotHead } from '../../shared/workbench/document'
 import type { WorkspaceMutationAction } from './WorkspaceFiles'
 import { relocatedDocumentPath } from './DocumentFileCoordinator'
 import { readLegacyFlowDocumentInputs } from '../flowDocumentRecovery'
 
-type Owner = Pick<DocumentSnapshot, 'documentId' | 'epoch' | 'binding'> & {
+type Owner = DocumentSnapshotHead | Pick<DocumentSnapshot, 'documentId' | 'epoch' | 'binding'> & {
   model: { kind: DocumentKind; resources?: DocumentSnapshot['model']['resources'] }
 }
+const ownerKind = (owner: Owner) => 'model' in owner ? owner.model.kind : owner.kind
 const bindingSchema = z.union([z.object({ kind: z.literal('file'), path: z.string(), version: z.string().nullable(), bindingVersion: z.number() }),
   z.object({ kind: z.literal('untitled'), suggestedName: z.string() })])
 const storedRecordSchema = authoringRecoveryRecordSchema.extend({ ownerEpoch: z.string(), active: z.boolean().default(false) })
@@ -88,9 +89,10 @@ export class DocumentInputRecovery {
   }
   private filename(documentId: string) { return path.join(this.directory, `${documentDigest({ documentId })}.inputs-v2.json`) }
   private envelope(owner: Owner, records: StoredRecord[] = []): Envelope {
-    if (owner.model.resources?.glx && !isGlxDocument(owner.documentId))
+    const glx = 'model' in owner ? owner.model.resources?.glx : owner.projectId !== undefined
+    if (glx && !isGlxDocument(owner.documentId))
       throw new GlxLockedError()
-    return { schemaVersion: 2, documentId: owner.documentId, epoch: owner.epoch, binding: structuredClone(owner.binding), kind: owner.model.kind, records }
+    return { schemaVersion: 2, documentId: owner.documentId, epoch: owner.epoch, binding: structuredClone(owner.binding), kind: ownerKind(owner), records }
   }
   private async load(file: string): Promise<Envelope | null> {
     try {
@@ -134,7 +136,7 @@ export class DocumentInputRecovery {
     if (!!key !== isGlxDocument(owner.documentId)) return false
     if (envelope.documentId === owner.documentId) return true
     return owner.binding.kind === 'file' && envelope.binding.kind === 'file'
-      && canonicalPath(owner.binding.path) === canonicalPath(envelope.binding.path) && envelope.kind === owner.model.kind
+      && canonicalPath(owner.binding.path) === canonicalPath(envelope.binding.path) && envelope.kind === ownerKind(owner)
   }
   /** Only single-file inputs predate protected GLX storage. */
   private async migrate(owner: Owner): Promise<void> {

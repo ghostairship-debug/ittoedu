@@ -177,12 +177,12 @@ export class DocumentFileCoordinator {
       return result
     }
     if (!affected.length) return performWithoutBindings()
-    const live = new Set(this.registry.list().map(snapshot => snapshot.documentId))
+    const live = affected.map(state => state.documentId).filter(id => this.registry.has(id))
     const entries = await Promise.all(affected.map(async state => ({ documentId: state.documentId, before: state.binding as FileBinding,
       after: this.destination(action, state.binding as FileBinding), fileIdentity: await physicalIdentity((state.binding as FileBinding).path) ?? undefined,
       fileVersion: await readDocumentFileVersion((state.binding as FileBinding).path, state.model.kind), documentKind: state.model.kind })))
     const destinations = entries.flatMap(entry => [entry.before, ...(entry.after.kind === 'file' ? [entry.after] : [])])
-    return this.registry.withFileBindings(entries.filter(entry => live.has(entry.documentId)).map(entry => entry.documentId), destinations, async leases => {
+    return this.registry.withFileBindings(live, destinations, async leases => {
       // Capture after any earlier save finished; do not erase an existing external-file conflict.
       for (const entry of [...entries]) {
         const current = leases.get(entry.documentId)?.read().binding
@@ -256,9 +256,9 @@ export class DocumentFileCoordinator {
         return { atSource, atTarget,
           physical }
       }))
-      const live = new Set(this.registry.list().map(snapshot => snapshot.documentId))
+      const live = intent.entries.map(entry => entry.documentId).filter(id => this.registry.has(id))
       const bindings = intent.entries.flatMap(entry => [entry.before, ...(entry.after.kind === 'file' ? [entry.after] : [])])
-      await this.registry.withFileBindings(intent.entries.filter(entry => live.has(entry.documentId)).map(entry => entry.documentId), bindings, async leases => {
+      await this.registry.withFileBindings(live, bindings, async leases => {
         for (const [index, entry] of intent!.entries.entries()) {
           const lease = leases.get(entry.documentId)
           const state = lease ? null : await this.journal.recover(entry.documentId)

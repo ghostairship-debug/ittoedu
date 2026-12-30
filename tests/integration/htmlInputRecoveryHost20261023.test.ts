@@ -2,7 +2,7 @@
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { createMarkdownTestHost } from '../helpers/markdownDocumentHost'
 import { HtmlTextDrafts } from '../../src/renderer/documentFiles/html/htmlTextDrafts'
 import { HtmlTextDraftRecovery } from '../../src/renderer/documentFiles/html/htmlTextDraftRecovery'
@@ -56,7 +56,8 @@ it.each(['lesson.html', 'notes.md'])('accepts only the current source input owne
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'p4-html-host-')); roots.push(root)
   const file = path.join(root, filename)
   await fs.writeFile(file, source)
-  const { documents } = createMarkdownTestHost(path.join(root, 'canonical')), snapshot = await documents.open(file)
+  const { documents, host } = createMarkdownTestHost(path.join(root, 'canonical')), snapshot = await documents.open(file)
+  const readBody = vi.spyOn(host.registry.get(snapshot.documentId), 'read')
   const record = { kind: 'source' as const, projectId: snapshot.documentId, documentId: snapshot.documentId,
     epoch: snapshot.epoch, key: 'source-input', payload: { value: 'keep this input' } }
   await expect(documents.writeAuthoringDrafts(snapshot.documentId, { advanced: [record] }, snapshot.epoch)).resolves.toBeUndefined()
@@ -65,4 +66,5 @@ it.each(['lesson.html', 'notes.md'])('accepts only the current source input owne
   await expect(documents.writeAuthoringDrafts(snapshot.documentId, { advanced: [record] }, 'stale-epoch')).rejects.toThrow('已关闭或重开')
   expect((await documents.readAuthoringDrafts(snapshot.documentId))?.advanced).toEqual([record])
   await documents.close(snapshot.documentId)
+  expect(readBody).not.toHaveBeenCalled()
 })

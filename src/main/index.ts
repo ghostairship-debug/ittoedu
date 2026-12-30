@@ -117,7 +117,7 @@ function stopHeadlessHost(): Promise<void> {
     const recording = execution.events.getPendingState()
     lifecycle?.recordingState(recording)
     const host = documentHost()
-    await Promise.all(host.registry.list().map(snapshot => host.registry.get(snapshot.documentId).drain()))
+    await Promise.all(host.registry.listIdentities().map(snapshot => host.registry.get(snapshot.documentId).drainIdentity()))
     await host.settleSaveObservations()
     if (recording.lastFailure || recording.pendingEvents || recording.pendingTiming) {
       const pending = recording.pendingEvents + recording.pendingTiming

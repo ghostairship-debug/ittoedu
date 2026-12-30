@@ -263,15 +263,14 @@ export class DocumentHostService {
   }
 
   async readAuthoringDrafts(documentId: string): Promise<AuthoringDraftRecovery | null> {
-    return this.inputs.read(await this.registry.get(documentId).drain())
+    return this.inputs.read(await this.registry.get(documentId).drainHead())
   }
   async writeAuthoringDrafts(documentId: string, drafts: AuthoringDraftWrite, expectedEpoch?: string): Promise<void> {
-    const epoch = expectedEpoch ?? this.registry.get(documentId).read().epoch
-    const snapshot = await this.registry.get(documentId).drain()
+    const epoch = expectedEpoch ?? this.registry.get(documentId).readIdentity().epoch
+    const snapshot = await this.registry.get(documentId).drainHead()
     if (snapshot.epoch !== epoch) throw new Error('输入所属文档已关闭或重开，原恢复记录未覆盖')
-    const model = snapshot.model
     if ((drafts.advanced ?? []).some(record => record.documentId !== documentId || record.epoch !== epoch
-      || record.kind !== 'source' || record.projectId !== documentId || !!model.resources.glx)
+      || record.kind !== 'source' || record.projectId !== documentId || snapshot.projectId !== undefined)
       || [...(drafts.sourceConflicts ?? []), ...(drafts.sourceConflict ? [drafts.sourceConflict] : [])].some(record => record.documentId !== documentId || record.epoch !== epoch)
       || drafts.flow?.length)
       throw new Error('原始输入不属于当前文档，原恢复记录未覆盖')
@@ -280,18 +279,18 @@ export class DocumentHostService {
       if (!Array.isArray(binding) || binding[0] !== documentId || binding[1] !== epoch) throw new Error('属性草稿不属于当前课件会话，未覆盖恢复记录')
     }
     await this.inputs.write(snapshot, drafts, () => {
-      if (this.registry.get(documentId).read().epoch !== epoch) throw new Error('输入所属文档已关闭或重开，原记录已保留')
+      if (this.registry.get(documentId).readIdentity().epoch !== epoch) throw new Error('输入所属文档已关闭或重开，原记录已保留')
     })
   }
   async claimAuthoringDrafts(documentId: string, epoch: string, records: AuthoringRecoveryClaim[]): Promise<void> {
-    const snapshot = await this.registry.get(documentId).drain()
+    const snapshot = await this.registry.get(documentId).drainHead()
     if (snapshot.epoch !== epoch) throw new Error('输入所属文档已关闭或重开，未认领恢复记录')
     await this.inputs.claim(snapshot, records, () => {
-      if (this.registry.get(documentId).read().epoch !== epoch) throw new Error('输入所属文档已关闭或重开，原记录已保留')
+      if (this.registry.get(documentId).readIdentity().epoch !== epoch) throw new Error('输入所属文档已关闭或重开，原记录已保留')
     })
   }
   async clearAuthoringDrafts(documentId: string): Promise<void> {
-    await this.inputs.clear(await this.registry.get(documentId).drain())
+    await this.inputs.clear(await this.registry.get(documentId).drainHead())
   }
 
   /** Trusted main consumers use the same sessions; UI envelopes remain human-only. */
@@ -349,10 +348,7 @@ export class DocumentHostService {
       if (session.glx) attachExternalHistory(session, this.externalHistoryDirectory)
       session.subscribe(event => {
         if (event.type === 'changed' || event.type === 'state') {
-          const head = event.head
-          const owner = head ? { documentId: head.documentId, epoch: head.epoch, binding: head.binding,
-            model: { kind: head.kind } }
-            : event.type === 'changed' ? event.snapshot : undefined
+          const owner = event.head ?? (event.type === 'changed' ? event.snapshot : undefined)
           if (owner) void this.refreshInputBinding(owner)
           if (event.type === 'state' && !event.head.dirty && !event.head.saving) this.reapDetachedTab(session.documentId)
         }
@@ -392,7 +388,7 @@ export class DocumentHostService {
     if (this.reapingTabs.has(documentId) || !canReap()) return
     this.reapingTabs.add(documentId)
     void (async () => {
-      const session = this.registry.get(documentId), snapshot = await session.drain()
+      const session = this.registry.get(documentId), snapshot = await session.drainHead()
       if (!canReap() || snapshot.binding.kind !== 'file' || snapshot.saving) return
       if (await this.inputs.read(snapshot)) return
       if (canReap()) await this.closeDocument(documentId, false, { epoch: snapshot.epoch, revision: snapshot.revision }, canReap)
@@ -407,7 +403,7 @@ export class DocumentHostService {
   private closeDocument(documentId: string, discardDirty?: boolean, expected?: { epoch: string; revision: number }, canClose?: () => boolean): Promise<boolean> {
     return this.fileCoordinator.withFileAccess(async () => {
       this.fileCoordinator.assertResolved([], [documentId])
-      const snapshot = await this.registry.get(documentId).drain()
+      const snapshot = await this.registry.get(documentId).drainHead()
       await this.refreshInputBinding(snapshot)
       const closed = await this.registry.close(documentId, { discardDirty, expected: expected ?? { epoch: snapshot.epoch, revision: snapshot.revision }, canClose })
       // Raw inputs survive formal discard until individually adopted or explicitly resolved.

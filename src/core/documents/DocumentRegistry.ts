@@ -161,7 +161,7 @@ export class DocumentRegistry {
     const sessions = ids.map(id => this.get(id))
     const keys = new Set(destinations.map(binding => this.options.bindingKey(binding)))
     for (const session of sessions) {
-      const binding = session.read().binding
+      const binding = session.readIdentity().binding
       if (binding.kind === 'file') keys.add(this.options.bindingKey(binding))
     }
     for (const key of keys) {
@@ -182,7 +182,7 @@ export class DocumentRegistry {
     finally {
       for (const [key, owner] of this.bindings) if (ids.includes(owner)) this.bindings.delete(key)
       for (const session of sessions) {
-        const binding = session.read().binding
+        const binding = session.readIdentity().binding
         if (this.sessions.has(session.documentId) && binding.kind === 'file') this.bindings.set(this.options.bindingKey(binding), session.documentId)
       }
       for (const key of keys) if (this.fileBarriers.get(key) === barrier) this.fileBarriers.delete(key)

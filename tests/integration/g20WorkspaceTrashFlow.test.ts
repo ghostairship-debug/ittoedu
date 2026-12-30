@@ -23,7 +23,7 @@ it('cancel leaves a running writer and file intact; confirmed trash stops it and
     if (source.status !== 'accessible') throw new Error('source')
     let confirmation = false, stops = 0, sawDirty = false
     const ports: WorkspaceTrashPorts = {
-      entries: async () => [await host.files.resolveEntry(root.workspaceId, source.entryId)], documents: async () => host.registry.list(),
+      entries: async () => [await host.files.resolveEntry(root.workspaceId, source.entryId)], documents: async () => host.registry.listIdentities(),
       hasWriters: async () => stops === 0,
       confirm: async input => { sawDirty = input.documents.some(value => value.dirty); return confirmation },
       withBarrier: (ids, action) => host.tools.withWriteTaskBarrier(ids, action),

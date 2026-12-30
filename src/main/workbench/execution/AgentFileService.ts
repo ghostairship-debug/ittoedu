@@ -479,15 +479,18 @@ export class AgentFileService implements AgentFilePort {
     }
   }
 
+  private boundDocument(filename: string) {
+    const key = this.officeKey(filename)
+    return this.host.registry.listIdentities().find(snapshot => snapshot.binding.kind === 'file'
+      && this.officeKey(snapshot.binding.path) === key)
+  }
   private async documentFilename(context: AgentFileContext, raw: string, forWrite = false): Promise<string> {
     try { return await this.filename(context, raw, forWrite ? 'write' : 'read', forWrite) }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       // A deleted/moved file can still be compared through its existing formal binding.
       const wanted = path.resolve(context.workspaceRoot, raw)
-      const bound = this.host.registry.list().find(snapshot => snapshot.binding.kind === 'file'
-        && this.officeKey(snapshot.binding.path) === this.officeKey(wanted))
-      if (!bound || !await this.mayRead(context, wanted)) throw error
+      if (!this.boundDocument(wanted) || !await this.mayRead(context, wanted)) throw error
       return wanted
     }
   }
@@ -508,9 +511,7 @@ export class AgentFileService implements AgentFilePort {
     const input = agentFileSchemas['file.observe'].parse(raw)
     const filename = await this.documentFilename(context, input.path)
     context.assertActive?.()
-    const bound = this.host.registry.list().find(snapshot => snapshot.binding.kind === 'file'
-      && this.officeKey(snapshot.binding.path) === this.officeKey(filename))
-    const opened = bound ?? await this.host.open(filename)
+    const opened = this.boundDocument(filename) ?? await this.host.open(filename)
     const current = await this.host.registry.get(opened.documentId).drain()
     const disk = await this.host.observeFile(current.documentId)
     context.assertActive?.()
@@ -1270,8 +1271,9 @@ export class AgentFileService implements AgentFilePort {
           ? await this.host.files.copy({ operationId, workspaceId: root.workspaceId, sourceEntryIds: entries,
             ...(library ? { targetWorkspaceId: targetRoot.workspaceId } : {}), targetDirectoryId: destination!, name: copy?.name, sourceVersion, resourcePolicy }, context.assertActive)
           : await this.host.files.move({ operationId, workspaceId: root.workspaceId, sourceEntryIds: entries, targetDirectoryId: destination!, resourcePolicy }, context.assertActive)
+      const bindings = name === 'file.copy' && sourceVersion === 'disk' ? this.host.registry.listIdentities() : []
       items.push(...receipt.items.map(item => ({ ...item,
-        ...(name === 'file.copy' && sourceVersion === 'disk' && item.status === 'success' && this.host.registry.list().some(snapshot => snapshot.binding.kind === 'file'
+        ...(item.status === 'success' && bindings.some(snapshot => snapshot.binding.kind === 'file'
           && sameWorkspacePath(snapshot.binding.path, item.sourcePath) && snapshot.dirty) ? { copied: 'disk-version' as const } : {}) })))
     }
     const status = items.every(item => item.status === 'success') ? 'success'

@@ -14,7 +14,7 @@ export function trashWorkspaceWithDialog(window: BrowserWindow, documents: Docum
     const execution = await executionDesktopService(), external = await externalMcpService()
     return workspaceTrashFlow(input.operationId, {
       entries: () => Promise.all(input.entryIds.map(entryId => operateWorkspaceFiles({ type: 'resolve', workspaceId: input.workspaceId, entryId }))),
-      documents: async () => documents.registry.list(),
+      documents: async () => documents.registry.listIdentities(),
       hasWriters: async id => { const tasks = await execution.writableTasksForDocument(id)
         return Boolean(tasks.runIds.length || tasks.submissionIds.length || external.writableSessionsForDocument(id).length) },
       confirm: async ({ entries, documents: affected, hasWriters }) => (await dialog.showMessageBox(window, {

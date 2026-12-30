@@ -166,8 +166,8 @@ export class AgentFileText {
   }
   constructor(private readonly host: DocumentHostService) {}
 
-  private live(filename: string): DocumentSnapshot | undefined {
-    return this.host.registry.list().find(snapshot => snapshot.binding.kind === 'file' && samePath(snapshot.binding.path, filename))
+  private live(filename: string): boolean {
+    return this.host.registry.listIdentities().some(snapshot => snapshot.binding.kind === 'file' && samePath(snapshot.binding.path, filename))
   }
 
   private async source(filename: string, read?: AgentFileContext): Promise<Source> {

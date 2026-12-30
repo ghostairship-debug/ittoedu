@@ -2,17 +2,18 @@ import path from 'node:path'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
 import type { ResolvedWorkspaceEntry, WorkspaceOperationResult } from '../../shared/workbench/workspaceFiles'
 
+type TrashDocument = Pick<DocumentSnapshot, 'documentId' | 'binding' | 'dirty'>
 export interface WorkspaceTrashPorts {
   entries(): Promise<ResolvedWorkspaceEntry[]>
-  documents(): Promise<DocumentSnapshot[]>
+  documents(): Promise<TrashDocument[]>
   hasWriters(documentId: string): Promise<boolean>
-  confirm(input: { entries: ResolvedWorkspaceEntry[]; documents: DocumentSnapshot[]; hasWriters: boolean }): Promise<boolean>
+  confirm(input: { entries: ResolvedWorkspaceEntry[]; documents: TrashDocument[]; hasWriters: boolean }): Promise<boolean>
   withBarrier<T>(documentIds: string[], operation: () => Promise<T>): Promise<T>
   stopWriters(documentId: string): Promise<void>
   trash(): Promise<WorkspaceOperationResult>
 }
 const key = (value: string) => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value)
-function matches(snapshot: DocumentSnapshot, entries: ResolvedWorkspaceEntry[]) {
+function matches(snapshot: TrashDocument, entries: ResolvedWorkspaceEntry[]) {
   if (snapshot.binding.kind !== 'file') return false
   const filename = key(snapshot.binding.path)
   return entries.some(entry => {

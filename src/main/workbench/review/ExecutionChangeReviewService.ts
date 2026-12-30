@@ -66,7 +66,7 @@ export class ExecutionChangeReviewService {
   constructor(private readonly host: DocumentHostService, directory: string) { this.store = new ChangeReviewStore(directory) }
 
   private live(filename: string) {
-    return this.host.registry.list().find(snapshot => snapshot.binding.kind === 'file' && samePath(snapshot.binding.path, filename))
+    return this.host.registry.listIdentities().find(snapshot => snapshot.binding.kind === 'file' && samePath(snapshot.binding.path, filename))
   }
   private isOpen(filename: string) {
     return !!this.live(filename) || !!findOfficeDraft(this.host.artifacts, filename)
@@ -240,8 +240,9 @@ export class ExecutionChangeReviewService {
     }
     if (entry.availability === 'ready' && isDocument && documentResult?.operationId) {
       try {
-        const session = this.host.registry.get(documentResult.documentId!), current = session.read()
-        if (documentResult.project) {
+        const session = this.host.registry.get(documentResult.documentId!)
+        const current = documentResult.project ? session.read() : session.readHead()
+        if ('model' in current) {
           if (!entry.path && current.binding.kind === 'file') entry.path = current.binding.path
           const plan = projectRollback(session, current, run.runId, tool, documentResult)
           if (!plan.command) entry.availability = 'conflict'
@@ -362,11 +363,12 @@ export class ExecutionChangeReviewService {
     const capture = await this.store.read(run.runId, tool.callId)
     const documentResult = documentReceipt(tool)
     if (documentResult?.documentId && documentResult.operationId) {
-      const session = this.host.registry.get(documentResult.documentId), current = await session.drain()
+      const session = this.host.registry.get(documentResult.documentId)
+      const current = documentResult.project ? await session.drain() : await session.drainHead()
       if (current.binding.kind === 'file') this.assertAuthority(current.binding.path, authority)
       if (entry.path && current.binding.kind === 'file' && !samePath(current.binding.path, entry.path))
         return { entryId, status: 'conflict', message: '文档文件绑定已改变，未撤销' }
-      if (documentResult.project) {
+      if ('model' in current) {
         const plan = projectRollback(session, current, run.runId, tool, documentResult)
         if (!plan.command) return { entryId, status: 'conflict', message: '当前稿已改变，未覆盖后续修改' }
         authority.assertActive?.()

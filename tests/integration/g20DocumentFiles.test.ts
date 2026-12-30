@@ -237,6 +237,7 @@ it('renames and trashes one file without reopening an unrelated indexed document
   if (entry.status !== 'accessible') throw new Error('fixture')
   const { createHash } = await import('node:crypto')
   const unrelated = path.join(recovery, createHash('sha256').update(other.documentId).digest('hex') + '.journal')
+  const unrelatedSnapshot = vi.spyOn(host.registry.get(other.documentId), 'read')
   const originalOpen = fs.open.bind(fs)
   const open = vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
     if (String(args[0]) === unrelated) throw new Error('unrelated journal payload must not participate')
@@ -247,5 +248,6 @@ it('renames and trashes one file without reopening an unrelated indexed document
   expect(await host.files.trash({ operationId: 'trash-result', workspaceId: registered.workspaceId, entryIds: [entry.entryId] })).toMatchObject({ status: 'success' })
   expect(await host.internalAPI.read(target.documentId)).toMatchObject({ binding: { kind: 'untitled' } })
   expect(open.mock.calls.some(call => String(call[0]) === unrelated)).toBe(false)
+  expect(unrelatedSnapshot).not.toHaveBeenCalled()
   expect(await fs.readFile(otherPath, 'utf8')).toBe('other document '.repeat(100000))
 })
