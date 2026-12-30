@@ -7,7 +7,7 @@ function markers(source: string, tokens: readonly HtmlSourceToken[]) {
   const labels: string[] = []
   const business = new Map<string, number>()
   for (const token of tokens) {
-    if (token.kind === 'text') {
+    if (token.kind === 'text' || token.rawKind === 'rcdata') {
       const value = source.slice(token.span.start, token.span.end)
       if (value.trim()) labels.push(value)
     }
@@ -15,7 +15,8 @@ function markers(source: string, tokens: readonly HtmlSourceToken[]) {
     const attrs = token.attributes ?? []
     const id = attrs.find(a => a.name === 'id')?.decodedValue
     for (const { name, decodedValue: value } of attrs) {
-      if (!value || !businessAttribute({ name, value })) continue
+      if (!value || !(businessAttribute({ name, value }) ||
+        token.name === 'g' && name === 'aria-label' && value.trim())) continue
       const key = name + ':' + value
       business.set(key, business.has(key) ? -1 : keys.length)
     }
@@ -82,6 +83,8 @@ export function planSvgMerge(base: string, human: string, external: string): Doc
     // Check every unique key: data-item may stay with the display position
     // while data-key moves with the label. Repeated keys prove neither.
     for (const [key, i] of original.business) {
+      // A renamed group alone doesn't show that anything moved.
+      if (key.startsWith('aria-label:') && !business.has(key)) continue
       if (i >= 0 && business.get(key) !== i) return true
     }
     // A caption can move while another is replaced, even at equal length.

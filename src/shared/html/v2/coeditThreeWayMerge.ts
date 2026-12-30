@@ -101,9 +101,18 @@ const parentSemantics = ['id', 'role', 'aria-label', 'aria-labelledby', 'name']
 const semanticAttribute = (a: Html.Element['attrs'][number]) =>
   ((a.name === 'class' || parentSemantics.includes(a.name)) && !!a.value) || businessAttribute(a)
 
+const svgGroup = (node: Html.Element) => node.tagName === 'g' && node.namespaceURI === 'http://www.w3.org/2000/svg'
+
+function groupTitle(node: Html.Element) {
+  if (!svgGroup(node)) return
+  const titles = node.childNodes.filter((child): child is Html.Element => 'tagName' in child && child.tagName === 'title')
+  if (titles.length === 1) return directText(titles[0])?.value.trim() || undefined
+}
+
 function sameParentSemantics(parent: Html.Element, other: Html.Element) {
   return parent.tagName === other.tagName
     && parentSemantics.every(name => attr(parent, name) === attr(other, name))
+    && (!!attr(parent, 'id') || groupTitle(parent) === groupTitle(other))
 }
 
 /** Between a proven owner and an unkeyed child, a deleted container cannot
@@ -129,9 +138,17 @@ function sameParentBoundary(node: Html.Element, target: Html.Element, scope?: { 
 
 function identity(node: Html.Element, group: Html.Element[]) {
   const id = attr(node, 'id')
-  if (id) return [{ name: 'id', value: id }]
-  return node.attrs.filter(a => businessAttribute(a)
-    && group.filter(other => attr(other, a.name) === a.value).length === 1)
+  if (id) return [(other: Html.Element) => attr(other, 'id') === id]
+  const keys = node.attrs.filter(businessAttribute).map(a => (other: Html.Element) => attr(other, a.name) === a.value)
+  // A group's own accessible name can distinguish identical captions even
+  // when both its drawing order and transform changed.
+  if (svgGroup(node)) {
+    const label = attr(node, 'aria-label')
+    if (label?.trim()) keys.push(other => svgGroup(other) && attr(other, 'aria-label') === label)
+    const title = groupTitle(node)
+    if (title) keys.push(other => groupTitle(other) === title)
+  }
+  return keys.filter(match => group.filter(match).length === 1)
 }
 
 // An AI node can combine keys from two originals even if only one was edited.
@@ -159,9 +176,9 @@ function locate({ node, edit }: LocalChange, before: Html.Element[], after: Html
     const keys = identity(owner, before)
     if (!keys.length) continue
     let target: Html.Element | undefined
-    for (const { name, value } of keys) {
-      const matches = after.filter(other => attr(other, name) === value)
-      if (before.filter(other => attr(other, name) === value).length !== 1 || matches.length > 1) return 'ambiguous'
+    for (const match of keys) {
+      const matches = after.filter(match)
+      if (before.filter(match).length !== 1 || matches.length > 1) return 'ambiguous'
       if (!matches.length || matches[0].tagName !== owner.tagName) return 'missing'
       if (target && target !== matches[0]) return 'ambiguous'
       target = matches[0]

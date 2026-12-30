@@ -30,6 +30,36 @@ it.each(['data-key', 'data-id', 'data-item="station" data-key'])('keeps an edite
   expect(mergeGlxSource('map.svg', base, moved, edit)).toBe(expected)
 })
 
+it.each(['aria-label', 'title'])('keeps identical captions with the SVG group named by its %s across a move and transform change', key => {
+  const group = (name: string, x: number, text = 'Entry') => {
+    const label = key === 'aria-label' ? ` aria-label="${name}">` : `><title>${name}</title>`
+    return `<g transform="translate(${x} 20)"${label}<text>${text}</text></g>`
+  }
+  const base = `<svg>${group('North', 10)}${group('West', 50)}</svg>`
+  const edit = base.replace('Entry', 'North gate')
+  const moved = `<svg>${group('West', 12)}${group('North', 54)}</svg>`
+  const expected = `<svg>${group('West', 12)}${group('North', 54, 'North gate')}</svg>`
+  expect(mergeGlxSource('map.svg', base, edit, moved)).toBe(expected)
+  expect(mergeGlxSource('map.svg', base, moved, edit)).toBe(expected)
+})
+
+it('retains the local draft for review when SVG group titles and accessible labels point to different groups', () => {
+  const group = (name: string, title: string, x: number) =>
+    `<g aria-label="${name}" transform="translate(${x} 20)"><title>${title}</title><text>Entry</text></g>`
+  const base = `<svg>${group('North', 'A', 10)}${group('West', 'B', 50)}</svg>`
+  const moved = `<svg>${group('West', 'A', 12)}${group('North', 'B', 54)}</svg>`
+  const edit = base.replace('Entry', 'North gate')
+  const plan = planGlxSourceMerge('map.svg', base, edit, moved)
+  expect(plan.conflicts).toHaveLength(1)
+  expect(mergedDocumentSource(plan)).toBe(edit)
+})
+
+it('allows a group rename alongside an independent edit to a caption', () => {
+  const base = '<svg><g aria-label="North"><text>Entry</text></g></svg>'
+  const edit = base.replace('Entry', 'Door')
+  expect(mergeGlxSource('map.svg', base, edit, base.replace('North', 'South'))).toBe(edit.replace('North', 'South'))
+})
+
 it('falls back to the original tag when a business attribute is shared by both labels', () => {
   const a = '<text data-item="station" x="12">Entry</text>', b = a.replace('12', '54')
   const base = '<svg>' + a + b + '</svg>', moved = '<svg>' + b + a + '</svg>'
