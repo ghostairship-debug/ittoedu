@@ -174,7 +174,14 @@ export function pageImageReader(input: Pick<ExecutionStart, 'workspaceRoot' | 'd
 }
 
 export async function prepareDirectHtml(reply: string, attachments: InputContext['attachments'], materials?: AttachmentService, readImage?: ResultImageReader) {
-  return collectPageFiles(pageSource(reply), attachments, materials, false, readImage)
+  return collectPageFiles(pageSource(reply), attachments, materials, false, readImage, undefined, reply)
+}
+
+function replyDirectory(base?: string) {
+  const href = base?.trim() || 'index.html'
+  if (href.startsWith('/')) return null
+  const target = resolveSitePath('', href.endsWith('/') ? href + 'index.html' : href)
+  return target && posix.dirname(target)
 }
 
 // Resolve ordinary Markdown code alongside the page. Only the resource
@@ -183,15 +190,19 @@ export function replyResources(answer: string, html: string) {
   const blocks = new Map<string, { source: string; start: number; end: number } | null>()
   if (!answer || answer === html) return blocks
   const references = new Map<string, Set<string>>()
-  for (const tag of scanHtmlSource(html).tokens) {
+  const { tokens } = scanHtmlSource(html)
+  const directory = replyDirectory(htmlFrameBase(tokens)?.decodedValue) ?? ''
+  for (const tag of tokens) {
     if (tag.kind !== 'start-tag' || tag.name !== 'script' && tag.name !== 'link') continue
     const attr = (name: string) => tag.attributes?.find(a => a.name === name)?.decodedValue
     if (tag.name === 'link' && attr('rel')?.toLowerCase() !== 'stylesheet') continue
     const link = attr(tag.name === 'script' ? 'src' : 'href')
     if (!link || /^(?:[a-z]+:|\/)/i.test(link)) continue
+    const path = resolveSitePath(directory, link)
+    if (!path) continue
     const kind = tag.name === 'script' ? 'js' : 'css'
     const paths = references.get(kind) ?? new Set()
-    paths.add(posix.normalize(link.split(/[?#]/)[0]))
+    paths.add(path)
     references.set(kind, paths)
   }
   for (const { start, end, language, source } of replyCodeBlocks(answer)) {
@@ -230,6 +241,28 @@ export async function collectPageFiles(source: string, attachments: InputContext
     dataFiles.set(js, dataFiles.has(js) ? null : ref)
   }
   const missing = new Set<string>()
+  // Only the entry can allocate sibling names, once all existing references
+  // are known. A companion's URL can use its own directory or the document's.
+  // Embed its results before dependency analysis and reuse them in the entry.
+  const results = new Map<string, Uint8Array>()
+  let entry: { directory: string; reserved: Set<string>; next: number } | undefined
+  const rewrite = readImage && imageResultRewriter(async (resource, usedInScript) => {
+    const image = await readImage(resource).catch(error => {
+      if (error instanceof Error && error.name === 'AbortError') throw error
+      return null
+    })
+    const extension = image?.mimeType.match(/^image\/(png|jpeg|webp)$/)?.[1]
+    if (!image?.bytes.length || !extension) { missing.add(resource); return }
+    if (!entry || (usedInScript && entry.directory !== '.'))
+      return `data:${image.mimeType};base64,${Buffer.from(image.bytes).toString('base64')}`
+    let url: string, key: string
+    do {
+      url = `assets/result-${entry.next++}.${extension}`
+      key = posix.join(entry.directory, url)
+    } while (entry.reserved.has(key.toLowerCase()) || source.includes(url))
+    results.set(key, Uint8Array.from(image.bytes))
+    return url
+  })
   // Resolve a named dependency only when this reply actually references it.
   // Older chat files never populate a directory or disambiguate a new upload.
   let history: Promise<NamedReferences> | undefined
@@ -243,8 +276,13 @@ export async function collectPageFiles(source: string, attachments: InputContext
     return (await history).get(name)
   }
   const readRelative = async (path: string) => {
-    const companion = companions.get(path)
-    if (companion) return new TextEncoder().encode(companion.source)
+    // In the explicit HTML slot, names supplied by the host still refer to
+    // the selected originals or their workbook data.
+    const companion = !fromChat && (files.has(path) || dataFiles.has(path)) ? undefined : companions.get(path)
+    if (companion) {
+      const kind = /\.css$/i.test(path) ? 'css' : /\.m?js$/i.test(path) ? 'module' : undefined
+      return new TextEncoder().encode(rewrite && kind ? await rewrite(companion.source, kind) : companion.source)
+    }
     const name = path.replace(/^assets\//, '')
     // A current selection (including a collision) shadows an older page's
     // same-named resource. Only look further back when neither supplies it.
@@ -280,35 +318,10 @@ export async function collectPageFiles(source: string, attachments: InputContext
       }
       return images
     } })
-  const results = new Map<string, Uint8Array>()
-  if (readImage && original !== source) {
-    // Keep the authored URL relative to the document's base, but reserve
-    // and store the file under the same entry-relative key as its siblings.
-    const href = /<base\b/i.test(source) && htmlFrameBase(scanHtmlSource(source).tokens)?.decodedValue?.trim() || 'index.html'
-    // Only entry-relative files and directories have a portable sibling key.
-    const base = href.startsWith('/') || /[?#]|(?:^|\/)\.{1,2}$/.test(href) ? null
-      : resolveSitePath('', href.endsWith('/') ? href + 'index.html' : href)
-    const reserved = new Set([...files.keys(), ...closure.localReferences].map(path => path.toLowerCase()))
-    let next = 1
-    const rewrite = imageResultRewriter(async (resource, usedInScript) => {
-      const image = await readImage(resource).catch(error => {
-        if (error instanceof Error && error.name === 'AbortError') throw error
-        return null
-      })
-      const extension = image?.mimeType.match(/^image\/(png|jpeg|webp)$/)?.[1]
-      if (!image?.bytes.length || !extension) { missing.add(resource); return }
-      // A script may use the same result against location.href and document.baseURI.
-      // When their directories differ no relative name serves both consumers.
-      if (!base || (usedInScript && posix.dirname(base) !== '.'))
-        return `data:${image.mimeType};base64,${Buffer.from(image.bytes).toString('base64')}`
-      let url: string, key: string
-      do {
-        url = `assets/result-${next++}.${extension}`
-        key = posix.join(posix.dirname(base), url)
-      } while (reserved.has(key.toLowerCase()) || source.includes(url))
-      results.set(key, Uint8Array.from(image.bytes))
-      return url
-    })
+  if (rewrite && original !== source) {
+    const href = /<base\b/i.test(source) ? htmlFrameBase(scanHtmlSource(source).tokens)?.decodedValue?.trim() : undefined
+    const directory = href && /[?#]|(?:^|\/)\.{1,2}$/.test(href) ? null : replyDirectory(href)
+    if (directory) entry = { directory, next: 1, reserved: new Set([...files.keys(), ...closure.localReferences].map(path => path.toLowerCase())) }
     source = await rewrite(source, 'html')
   }
   for (const item of closure.diagnostics) if (item.reference &&

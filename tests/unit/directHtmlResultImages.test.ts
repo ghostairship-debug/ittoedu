@@ -6,10 +6,45 @@ import sharp from 'sharp'
 import { JSDOM } from 'jsdom'
 import { expect, it, onTestFinished } from 'vitest'
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
-import { collectPageFiles } from '../../src/main/workbench/execution/directHtml'
+import { collectPageFiles, prepareDirectHtml } from '../../src/main/workbench/execution/directHtml'
+import { captureHtmlClosure } from '../../src/main/workbench/htmlImport/readHtmlClosure'
+import { preparePortableHtml } from '../../src/main/workbench/htmlImport/preparePortableHtml'
 import { extractHtmlResources } from '../../src/core/htmlImport/extractHtmlResources'
 
 const png = (width: number) => sharp({ create: { width, height: 12, channels: 3, background: '#468' } }).png().toBuffer()
+
+it('packages a shared result used by the page and its named script and stylesheet', async () => {
+  const source = '<base href="parts/"><link rel="stylesheet" href="css/lesson.css">'
+    + '<img src="cw-result:hero"><img id="other"><script src="js/reader.js"></script>'
+  const answer = ['~~~html', source, '~~~', 'parts/js/reader.js', '~~~js',
+    'document.getElementById("other").src="cw-result:hero"', '~~~', 'parts/css/lesson.css', '~~~css',
+    'body{background-image:url(cw-result:hero)}', '~~~', 'unused.js', '~~~js', 'new Image().src="cw-result:unused"', '~~~'].join('\n')
+  const requested: string[] = []
+  const page = await collectPageFiles(source, [], undefined, true, async id => {
+    requested.push(id)
+    return { bytes: await png(49), mimeType: 'image/png' }
+  }, undefined, answer)
+  expect(requested).toEqual(['hero'])
+  expect(page.missing).toEqual([])
+  const closure = await captureHtmlClosure({ html: page.source, portableData: true,
+    siblingFiles: new Map(Object.entries(page.resources.assets)) })
+  const bytes = await preparePortableHtml({ filename: 'index.html', text: page.source, closure }, [], { readerProfile: 'uncompressed' })
+  const dom = new JSDOM(Buffer.from(bytes).toString(), { runScripts: 'dangerously' })
+  try {
+    const [first, other] = dom.window.document.images
+    expect(other.src).toBe(first.src)
+    expect(dom.window.getComputedStyle(dom.window.document.body).backgroundImage).toContain(first.src)
+    expect((await sharp(Buffer.from(first.src.split(',')[1]!, 'base64')).metadata()).width).toBe(49)
+  } finally { dom.window.close() }
+})
+
+it('locates the sole unnamed script in direct HTML output and resolves script-only results', async () => {
+  const source = '<base href="parts/chapter.html?v=1"><script src="reader.js?v=3"></script>'
+  const answer = ['~~~html', source, '~~~', '~~~js', 'new Image().src="cw-result:hero"', '~~~'].join('\n')
+  const page = await prepareDirectHtml(answer, [], undefined, async () => ({ bytes: await png(23), mimeType: 'image/png' }))
+  expect(page.missing).toEqual([])
+  expect(new TextDecoder().decode(page.resources.assets['parts/reader.js'])).toContain('data:image/png;base64,')
+})
 
 it('embeds a result when the base has no portable sibling path and still reports an unavailable result', async () => {
   const source = '<base href="/parts/"><img src="cw-result:ready"><img src="cw-result:pending">'
