@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -33,6 +33,48 @@ function deliveryHost(root: string, workspaceRoot: string) {
   const fileAccess = { permission: 'workspace' as const, workspaceRoot }
   return { host, gateway, fileAccess }
 }
+
+it.each(['versions', 'alias'])('keeps an earlier export used as an iframe through %s after reopening the source', async folder => {
+  const root = await mkdtemp(path.join(tmpdir(), 'html-reused-export-'))
+  const workspaceRoot = path.join(root, 'workspace')
+  const versions = path.join(workspaceRoot, 'versions')
+  const entry = path.join(workspaceRoot, 'index.html')
+  const output = path.join(versions, 'show.html')
+  const { host, gateway, fileAccess } = deliveryHost(root, workspaceRoot)
+  async function open(runId: string) {
+    await gateway.beginRun({ runId, actor: 'agent', documents: [], fileAccess })
+    const file = await host.agentFiles.execute({ runId, ...fileAccess }, 'file.open', { path: 'index.html' }, 'open')
+    return gateway.completeOpenedDocument(runId, file.opened!, { selection: 'select' })
+  }
+  const publish = (runId: string, target: string, destination = 'versions/show.html') =>
+    gateway.execute(runId, destination, { name: 'document.export', input: { target, destination } })
+  try {
+    await mkdir(versions, { recursive: true })
+    if (folder !== 'versions') await symlink(versions, path.join(workspaceRoot, folder), 'junction')
+    await writeFile(entry, '<!doctype html><h1>First edition</h1>')
+    const first = await open('first')
+    expect(await publish('first', first.target)).toMatchObject({ kind: 'read', data: { status: 'written' } })
+    await gateway.stop('first')
+    await host.operate({ type: 'close', documentId: first.documentId })
+
+    await writeFile(entry, `<!doctype html><h1>Second edition</h1><iframe src="${folder}/show.html"></iframe>`)
+    const current = await open('current')
+    expect(current.documentId).not.toBe(first.documentId)
+    expect(await publish('current', current.target)).toMatchObject({
+      kind: 'error', code: 'delivery-rejected', data: { destinationConflict: true },
+    })
+    const child = await readFile(output, 'utf8')
+    expect(child).toContain('First edition')
+    expect(child).not.toContain('Second edition')
+    expect(await publish('current', current.target, 'new.html')).toMatchObject({ kind: 'read', data: { status: 'written' } })
+    const copy = await readFile(path.join(workspaceRoot, 'new.html'), 'utf8')
+    expect(copy).toContain('First edition')
+    expect(copy).toContain('Second edition')
+  } finally {
+    await gateway.stop('current')
+    await rm(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+}, 25_000)
 
 it.each([
   '<script type="module" src="./app.js"></script>',

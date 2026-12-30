@@ -56,5 +56,6 @@ export async function buildHtmlDocumentDelivery(host: DocumentHostService, snaps
     }
     return true
   }
-  return { bytes, warnings, offlineHtml, matchesSavedSources }
+  const sourcePaths = base ? Array.from(files.keys(), name => path.resolve(base, name)) : []
+  return { bytes, warnings, offlineHtml, matchesSavedSources, sourcePaths }
 }

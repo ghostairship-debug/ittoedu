@@ -3,9 +3,28 @@ import path from 'node:path'
 import { documentFileStamp } from './documentJournal'
 import { publishNewFile } from './publishNewFile'
 
+export function canonicalExportPath(value: string): string {
+  const resolved = path.resolve(value)
+  return process.platform === 'win32' ? resolved.toLocaleLowerCase('en-US') : resolved
+}
+
+/** Both exporters resolve the destination directory before checking the captured source paths. */
+export async function matchesHtmlSource(target: string, sources: readonly string[], replacing: boolean) {
+  const key = canonicalExportPath(target)
+  if (sources.some(source => canonicalExportPath(source) === key)) return true
+  // References retain their URL spelling, including directory junctions.
+  // A new file is published without replacement and needs no extra lookups.
+  if (!replacing) return false
+  for (let i = 0; i < sources.length; i += 32) {
+    const paths = await Promise.all(sources.slice(i, i + 32).map(source => fs.realpath(source).catch(() => undefined)))
+    if (paths.some(source => source && canonicalExportPath(source) === key)) return true
+  }
+  return false
+}
+
 const exportWrites = new Map<string, Promise<unknown>>()
 export function serializeExport<T>(filename: string, work: () => Promise<T>): Promise<T> {
-  const key = process.platform === 'win32' ? path.resolve(filename).toLowerCase() : path.resolve(filename)
+  const key = canonicalExportPath(filename)
   const next = (exportWrites.get(key) ?? Promise.resolve()).catch(() => undefined).then(work)
   exportWrites.set(key, next)
   void next.finally(() => { if (exportWrites.get(key) === next) exportWrites.delete(key) }).catch(() => undefined)

@@ -1,5 +1,5 @@
 import type { originalImageExtensions } from '../shared/document/fileResourceMime'
-import { publishSelectedExport, selectedExportStamp } from './workbench/selectedExport'
+import { canonicalExportPath, matchesHtmlSource, publishSelectedExport, selectedExportStamp } from './workbench/selectedExport'
 import { DocumentSaveFailure } from '../shared/workbench/documentSave'
 import crypto from 'node:crypto'
 import path from 'node:path'
@@ -33,11 +33,6 @@ const videoMimeTypes = new Map<string, string>([
   ['.mp4', 'video/mp4'],
   ['.webm', 'video/webm'],
 ])
-
-function canonicalPath(value: string): string {
-  const resolved = path.resolve(value)
-  return process.platform === 'win32' ? resolved.toLocaleLowerCase('en-US') : resolved
-}
 
 function sanitizeSuggestedName(value: string, extension: string): string {
   const fallback = `未命名 果铃工程${extension}`
@@ -415,19 +410,6 @@ function suggestedExportPath(suggestedName: string, extension: string, projectPa
   return projectPath ? path.join(path.dirname(projectPath), filename) : filename
 }
 
-async function matchesHtmlSource(target: string, sources: string[], replacing: boolean) {
-  const key = canonicalPath(target)
-  if (sources.some(source => canonicalPath(source) === key)) return true
-  // References retain their URL spelling, including directory junctions.
-  // A new file is published without replacement and needs no extra lookups.
-  if (!replacing) return false
-  for (let i = 0; i < sources.length; i += 32) {
-    const paths = await Promise.all(sources.slice(i, i + 32).map(source => fs.realpath(source).catch(() => undefined)))
-    if (paths.some(source => source && canonicalPath(source) === key)) return true
-  }
-  return false
-}
-
 export async function writeHtmlFile(
   window: BrowserWindow,
   suggestedName: string,
@@ -452,7 +434,7 @@ export async function writeHtmlFile(
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
         return path.join(await fs.realpath(path.dirname(targetPath)), path.basename(targetPath))
       })
-      if (html.existingBuildRoot && canonicalPath(target).startsWith(canonicalPath(html.existingBuildRoot) + path.sep)
+      if (html.existingBuildRoot && canonicalExportPath(target).startsWith(canonicalExportPath(html.existingBuildRoot) + path.sep)
         && await fs.stat(target).then(() => true, error => { if (error.code !== 'ENOENT') throw error; return false }))
         throw new DesktopOperationError('HTML_EXPORT_SOURCE', '未能导出离线网页',
           '不能覆盖原构建目录中的文件。', '请另选文件名或保存到其他位置。')
