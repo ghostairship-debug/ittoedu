@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { UserFacingError } from '../../../shared/errors'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
-import { isFunction, property, syntax } from '../../../shared/html/programRouteSyntax'
+import { isFunction, property, scripts, syntax } from '../../../shared/html/programRouteSyntax'
 import { webModuleCompilationInput } from '../../../shared/html/modules/moduleGraph'
 import { parseSourceSyntax, type SourceSyntaxNode } from '../../../shared/html/modules/sourceSyntax'
 import type { ExtractHtmlResourcesResult } from '../../../core/htmlImport/types'
@@ -42,11 +42,55 @@ export function usesViteTransforms(document: ExtractHtmlResourcesResult, scope: 
   if (!candidate(document.html) && !Object.values(document.modules ?? {}).some(candidate)) return false
   // Match portablePrograms: import() in a classic script can be the only entry.
   const graph = webModuleCompilationInput(document, document.classicImports)
-  return !!graph && Object.values(graph.input.files).some(text =>
-    candidate(text) && moduleUsesVite(text, scope === 'single-file'))
+  if (!graph) return false
+  let injected: ReturnType<typeof pageGlobals> | undefined
+  return Object.entries(graph.input.files).some(([path, text]) =>
+    candidate(text) && moduleUsesVite(text, scope === 'single-file', name =>
+      (injected ??= pageGlobals(document.html, graph.entries))(path, name)))
 }
 
-function moduleUsesVite(code: string, singleFile: boolean) {
+// Classic scripts run during parsing. Deferred modules can also share window
+// properties, but only earlier writes can supply another module's startup.
+function pageGlobals(html: string, entries: Record<string, string>) {
+  const { inputs, tokens } = scripts(html)
+  const order = new Map<string, number>(), position = new Map<number, number>()
+  let index = 0
+  for (const tag of tokens) {
+    if (tag.kind !== 'start-tag' || tag.name !== 'script') continue
+    const path = entries[index++]
+    if (!path || tag.attributes?.some(attr => attr.name === 'async')) continue
+    position.set(tag.span.end, index)
+    if (!order.has(path)) order.set(path, index)
+  }
+  const first = new Map<string, number>()
+  const page = syntax(inputs.filter(input => !input.attribute))
+  // A write finishes after its right-hand side, including nested awaits.
+  const suspendAt = new Map<number, number>()
+  for (const node of page.nodes) {
+    if (node.type !== 'AwaitExpression' || page.enclosing(node)?.type !== 'Program') continue
+    const { offset } = page.script(node)
+    if (!suspendAt.has(offset)) suspendAt.set(offset, node.start)
+  }
+  for (const node of page.nodes) {
+    if (node.type !== 'VariableDeclaration' && node.type !== 'AssignmentExpression') continue
+    const script = page.script(node)
+    if (node.end > (suspendAt.get(script.offset) ?? Infinity) || page.enclosing(node)?.type !== 'Program') continue
+    if (node.type === 'VariableDeclaration') {
+      if (!script.module && node.kind === 'var') for (const { id, init } of node.declarations)
+        if (id.type === 'Identifier' && init) first.set(id.name, 0)
+      continue
+    }
+    if (node.left.type !== 'MemberExpression') continue
+    const { object, property: key, computed } = node.left
+    if (object.type !== 'Identifier' || object.name !== 'window' && object.name !== 'globalThis'
+      || page.bindingAt(object, object.name) !== undefined) continue
+    const name = property(key, computed), at = script.module ? position.get(script.offset) : 0
+    if (name != null && at !== undefined && (!first.has(name) || !at)) first.set(name, at)
+  }
+  return (path: string, name: string) => (first.get(name) ?? Infinity) < (order.get(path) ?? 1)
+}
+
+function moduleUsesVite(code: string, singleFile: boolean, supplied: (name: string) => boolean) {
   const program = parseSourceSyntax(code)
   if (!program) return false
   // Reject text-only matches before building bindings. A real project needs
@@ -65,10 +109,11 @@ function moduleUsesVite(code: string, singleFile: boolean) {
   // Follow only the module's initial evaluation. Values describe known syntax,
   // never results obtained by running author scripts or invoking browser APIs.
   type Frame = { slots: Map<AnyNode, Value>; outer?: Frame; caller?: Frame; fn?: FunctionNode; returned?: boolean }
-  type Value = 'missing-env' | 'undefined' | 'null' | 'glob' | undefined | {
+  type Value = 'missing-env' | 'undefined' | 'null' | 'glob' | 'rejected' | undefined | {
     fields?: Map<string, Value>
     callable?: { fn: FunctionNode; frame: Frame }
     task?: Task
+    chain?: { source: Task; method: 'then' | 'catch' | 'finally' }
     resolve?: Task
   }
   type Task = { waiting?: (() => void)[]; result?: Value }
@@ -86,7 +131,7 @@ function moduleUsesVite(code: string, singleFile: boolean) {
   function lookup(id: Identifier, frame: Frame): Value {
     const key = binding(id)
     if (key) return owner(frame, key).slots.get(key)
-    if (key === undefined && id.name === 'globalThis') return host
+    if (key === undefined && (id.name === 'globalThis' || id.name === 'window')) return host
     if (key === undefined && id.name === 'undefined') return 'undefined'
   }
   function condition(test: AnyNode, frame: Frame): boolean | undefined {
@@ -150,11 +195,14 @@ function moduleUsesVite(code: string, singleFile: boolean) {
     const object = yield* visit(node.object, frame)
     if (object === 'missing-env' && !node.optional) required = true
     if (node.computed) yield* visit(node.property, frame)
-    if (typeof object !== 'object' || !object.fields) return
+    if (typeof object !== 'object') return
     const name = property(node.property, node.computed)
-    if (name == null) return
+    if (object.task && (name === 'then' || name === 'catch' || name === 'finally'))
+      return { chain: { source: object.task, method: name } }
+    if (name == null || !object.fields) return
     if (write) object.fields.set(name, write.value)
-    return object.fields.has(name) ? object.fields.get(name) : 'undefined'
+    if (object.fields.has(name)) return object.fields.get(name)
+    return object === host && supplied(name) ? undefined : 'undefined'
   }
 
   // Bind declarations, actual arguments and subsequent assignments alike.
@@ -182,8 +230,25 @@ function moduleUsesVite(code: string, singleFile: boolean) {
     return value
   }
 
+  // Only a known promise schedules a continuation. A fulfilled catch and a
+  // finally both pass the original result on, after any cleanup has finished.
+  function* continuation(source: Task, method: string, caller: Frame, args: Value[]): Trace {
+    yield { task: source }
+    if (method === 'finally') {
+      const cleanup = yield* invoke(args[0], caller, [])
+      if (typeof cleanup === 'object' && cleanup.task) yield cleanup
+      return source.result
+    }
+    const rejected = source.result === 'rejected'
+    if (method === 'catch' && !rejected) return source.result
+    const handler = args[method === 'then' && rejected ? 1 : 0]
+    if (typeof handler !== 'object' || !handler.callable) return source.result
+    return yield* invoke(handler, caller, [rejected ? undefined : source.result])
+  }
+
   function* invoke(callee: Value, caller: Frame, args: Value[]): Trace {
     if (typeof callee !== 'object') return
+    if (callee.chain) return start(continuation(callee.chain.source, callee.chain.method, caller, args))
     if (callee.resolve) settle(callee.resolve, args.length ? args[0] : 'undefined')
     if (!callee.callable || callee.callable.fn.generator) return
     const { fn, frame: outer } = callee.callable
@@ -304,6 +369,7 @@ function moduleUsesVite(code: string, singleFile: boolean) {
       }
       if (node.callee.type === 'MemberExpression' && global(node.callee.object, 'Promise')) {
         const method = property(node.callee.property, node.callee.computed)
+        if (method === 'reject') return { task: { result: 'rejected' } }
         if (method === 'resolve') return typeof args[0] === 'object' && args[0].task ? args[0] : { task: { result: args.length ? args[0] : 'undefined' } }
         if (method === 'all' || method === 'allSettled') {
           const input = args[0]

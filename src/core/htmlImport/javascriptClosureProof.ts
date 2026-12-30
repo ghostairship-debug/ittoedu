@@ -554,10 +554,18 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
   const localUrlPrefix = (node: JsNode, requireImageSuffix = false) => {
     // Combine all fixed parts before the filename. A separator after an
     // unknown value means the directory itself is dynamic: never take its parent.
-    let text = '', dynamic = false, suffix = ''
+    let text = '', dynamic = false, suffix = '', pathComplete = false
     const append = (part: string | undefined) => {
+      // The consumer still evaluates the entire URL. After a literal ? or #
+      // neither another variable nor a slash changes the file to collect.
+      if (pathComplete) return true
       if (part === undefined) { dynamic = true; suffix = '' }
-      else if (dynamic) { suffix += part; return !/[/\\]/.test(part) }
+      else if (dynamic) {
+        const path = part.split(/[?#]/, 1)[0]
+        pathComplete = path.length !== part.length
+        suffix += path
+        return !/[/\\]/.test(path)
+      }
       else text += part
       return true
     }
@@ -569,7 +577,7 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
       const quasis = part.quasis as Array<{ value: { cooked: string | null } }>
       return quasis.every(({ value }, i) => append(value.cooked ?? undefined) && (i === expressions.length || collect(expressions[i])))
     }
-    return collect(node) && (!requireImageSuffix || isHtmlDirectoryImage(suffix.split(/[?#]/, 1)[0]))
+    return collect(node) && (!requireImageSuffix || isHtmlDirectoryImage(suffix))
       && text.endsWith('/') && !/^(?:[a-z][a-z\d+.-]*:|\/|\\)/i.test(text) && !/[?#]/.test(text)
       && !/(?:^|\/)\.{1,2}\/$/.test(text) ? text : undefined
   }

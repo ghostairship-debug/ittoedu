@@ -2,20 +2,62 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, it } from 'vitest'
+import { runInNewContext } from 'node:vm'
+import { afterEach, expect, it, vi } from 'vitest'
+import { extractHtmlResources } from '../../src/core/htmlImport/extractHtmlResources'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { buildHtmlDocumentDelivery } from '../../src/main/workbench/delivery/htmlDocumentDelivery'
+import { usesViteTransforms } from '../../src/main/workbench/htmlImport/viteExport'
 import { closeTestDocuments } from '../helpers/closeTestDocuments'
 
 const init = 'function init(defaults) { import.meta.env ??= defaults; return import.meta.env.MODE }'
 const delayed = 'async function load() { await Promise.resolve(); import.meta.env ??= { MODE: "offline" } }'
 const twoTurns = 'async function load(env = { MODE: "offline" }) { await 0; await 0; import.meta.env ??= env }'
+const timer = 'async function load() { await new Promise(done => setTimeout(done, 0)); import.meta.env = { MODE:"offline" } }'
+const pageConfig = 'import.meta.env ??= window.APP_ENV; export default import.meta.env.MODE'
 const lateRead = 'async function read() { await 0; return import.meta.env.MODE }'
 const optional = 'function start(env = { MODE: "offline" }) { import.meta.env ??= env; return import.meta.env.MODE }'
-const run = (code: string, stage: string) =>
-  import(/* @vite-ignore */ 'data:text/javascript;charset=utf-8,' + encodeURIComponent(code) + '#' + stage)
+async function run(code: string, stage: string, setup = '', module = false) {
+  if (code.includes('window')) {
+    const page = {}
+    vi.stubGlobal('window', page)
+    if (setup && module) await import(/* @vite-ignore */ 'data:text/javascript;charset=utf-8,' + encodeURIComponent(setup) + '#' + stage)
+    else if (setup) runInNewContext(setup, Object.assign(page, { window: page }))
+  }
+  return import(/* @vite-ignore */ 'data:text/javascript;charset=utf-8,' + encodeURIComponent(code) + '#' + stage + encodeURIComponent(setup))
+}
+
+afterEach(() => { vi.unstubAllGlobals() })
+
+it('only shares APP_ENV writes completed before an earlier module suspends', () => {
+  const required = (setup: string) => usesViteTransforms(extractHtmlResources({
+    html: '<script type="module">' + setup + '</script><script type="module">' + pageConfig + '</script>',
+    portableData: true,
+  }), 'single-file')
+  expect(required('window.APP_ENV = { MODE: await window.wait }')).toBe(true)
+  expect(required('window.APP_ENV = { MODE:"offline" }; await window.wait')).toBe(false)
+})
 
 it.each([
+  [false, pageConfig],
+  [true, 'window.APP_ENV = { MODE:"offline" }; ' + pageConfig],
+  [true, 'const window = { APP_ENV: { MODE:"offline" } }; ' + pageConfig],
+  [true, 'import.meta.env ??= window.APP_ENV ?? { MODE:"offline" }; export default import.meta.env.MODE'],
+  [true, pageConfig, 'window.APP_ENV = { MODE:"offline" };'],
+  [true, pageConfig, 'var APP_ENV = { MODE:"offline" };'],
+  [false, pageConfig, 'let APP_ENV = { MODE:"offline" };'],
+  [false, pageConfig, 'function later() { var APP_ENV = { MODE:"offline" } }'],
+  [true, pageConfig, 'window.APP_ENV = { MODE:"offline" };', 'before'],
+  [false, pageConfig, 'window.APP_ENV = { MODE:"offline" };', 'after'],
+  [false, pageConfig, 'var APP_ENV = { MODE:"offline" };', 'before'],
+  [true, timer + ' await load().catch(() => {}); export default import.meta.env.MODE'],
+  [true, timer + ' await load().finally(() => {}); export default import.meta.env.MODE'],
+  [true, twoTurns + ' await load().then(() => "ready"); export default import.meta.env.MODE'],
+  [false, twoTurns + ' load().then(() => "ready"); await 0; export default import.meta.env.MODE'],
+  [true, timer + ' await Promise.resolve().then(load); export default import.meta.env.MODE'],
+  [true, timer + ' await Promise.resolve().finally(load); export default import.meta.env.MODE'],
+  [false, timer + ' await Promise.resolve().catch(load); export default import.meta.env.MODE'],
+  [true, timer + ' await Promise.reject().catch(load); export default import.meta.env.MODE'],
   [true, init + ' export default init({ MODE: "offline" })'],
   [true, init + ' const defaults = { MODE: "offline" }; export default init(defaults)'],
   [true, init + ' export default init(Object.freeze({ MODE: "offline" }))'],
@@ -69,16 +111,19 @@ it.each([
   [true, lateRead + ' const result = read(); import.meta.env = { MODE:"offline" }; export default await result'],
   [false, lateRead + ' export default await read()'],
   [true, 'async function load() { import.meta.env ??= { MODE: "offline" }; await Promise.resolve() } load(); export default import.meta.env.MODE'],
-] as const)('matches native module startup on single-file export (portable=%s): %s', async (portable, code) => {
-  if (portable) expect((await run(code, 'source')).default).toBe('offline')
-  else await expect(run(code, 'source')).rejects.toThrow(/undefined|null/)
+] as const)('matches native module startup on single-file export (portable=%s): %s', async (portable, code, setup: string = '', order?: string) => {
+  const source = run(code, 'source' + (order ?? ''), order === 'after' ? '' : setup, !!order)
+  if (portable) expect((await source).default).toBe('offline')
+  else await expect(source).rejects.toThrow(/undefined|null/)
 
   const root = await mkdtemp(join(tmpdir(), 'vite-bindings-'))
   const file = join(root, 'index.html'), workspaceRoot = join(root, 'workspace')
   const host = new DocumentHostService(join(root, 'journal'))
   try {
     await mkdir(workspaceRoot)
-    await writeFile(file, '<script type="module">' + code + '</script>')
+    const prelude = setup ? (order ? '<script type="module">' : '<script>') + setup + '</script>' : ''
+    const entry = '<script type="module">' + code + '</script>'
+    await writeFile(file, order === 'after' ? entry + prelude : prelude + entry)
     const delivery = buildHtmlDocumentDelivery(host, await host.open(file), {
       runId: 'single-file', permission: 'workspace', workspaceRoot, boundPaths: [file],
     })
@@ -87,8 +132,9 @@ it.each([
       return
     }
     const html = new TextDecoder().decode((await delivery).bytes)
-    const script = /<script type="module">([\s\S]*?)<\/script>/.exec(html)![1]!
-    expect((await run(script, 'delivery')).default).toBe('offline')
+    const blocks = [...html.matchAll(/<script(?: type="module")?>([\s\S]*?)<\/script>/g)]
+    const injected = setup ? blocks[0][1] : ''
+    expect((await run(blocks.at(-1)![1], 'delivery' + (order ?? ''), injected, !!order)).default).toBe('offline')
   } finally {
     await closeTestDocuments(host)
     await rm(root, { recursive: true, force: true })

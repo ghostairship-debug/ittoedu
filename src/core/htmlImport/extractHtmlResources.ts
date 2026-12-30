@@ -1475,9 +1475,13 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
     const tagStart = i
     const tag = parseStartTag(html, i)
     if (!tag) { parts.push(html[i]); i++; continue }
-    // Relative addresses have been closed over this logical base. A file base
-    // must not make the portable document resolve them against the old path.
-    if (localBase && tag.name === 'base') { i = tag.end; continue }
+    // Portable pages embed their resources, but links and form submissions
+    // still use the authored base URL and target. Project imports rebase URLs.
+    if (localBase && tag.name === 'base') {
+      if (priorFetchBase !== undefined) parts.push(html.slice(tagStart, tag.end))
+      i = tag.end
+      continue
+    }
     if (tag.attrs.some(attribute => /^(onload|onerror)$/i.test(attribute.name))) addDiagnostic(sink, 'warning', 'early-event-handler',
       'onload/onerror 等加载期事件尽力绑定，个别时序可能漏触发；关键初始化请改用脚本内 addEventListener 或立即执行')
     if (['picture', 'audio', 'video'].includes(tag.name) && !tag.selfClosing) mediaParent = tag.name

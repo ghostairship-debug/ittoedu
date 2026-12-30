@@ -42,6 +42,21 @@ it('selects the encoded image once even when a literal percent filename also exi
   } finally { window.close() }
 })
 
+it('keeps dynamic query and fragment values out of GLX image path discovery', async () => {
+  const blue = '<svg xmlns="http://www.w3.org/2000/svg"><title>blue</title></svg>'
+  const window = await offlineProgram(`<body><img id="hero"><img id="icon"><script>
+    window.paint=(name,v)=>{
+      document.getElementById("hero").src="paint%20cards/"+name+".svg?v="+v+"#q"
+      document.getElementById("icon").src=\`paint%20cards/\${name}.svg#\${v}\`
+    }
+  </script>`, { 'paint cards/C#4.svg': blue, 'paint cards/C%234.svg': blue.replace('blue', 'red') })
+  try {
+    window.paint('C%234', '2')
+    const src = 'data:image/svg+xml;base64,' + Buffer.from(blue).toString('base64')
+    expect([...window.document.images].map(img => img.src)).toEqual([src + '#q', src + '#2'])
+  } finally { window.close() }
+})
+
 it('embeds both conditional image choices relative to the effective page base in an external classic script', async () => {
   const red = '<svg xmlns="http://www.w3.org/2000/svg"><title>红</title></svg>'
   const blue = red.replace('红', '蓝')

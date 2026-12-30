@@ -13,6 +13,28 @@ vi.mock('electron', () => ({ app: undefined }))
 const svg = (label: string) => '<svg xmlns="http://www.w3.org/2000/svg"><text>' + label + '</text></svg>'
 const url = (label: string) => 'data:image/svg+xml;base64,' + Buffer.from(svg(label)).toString('base64')
 
+it('keeps the authored base and target for links and forms when embedding an image', async () => {
+  const text = `<base target="answers"><base href="parts/lesson.html?edition=2">
+    <a href="">start</a><a href="#quiz">quiz</a><map><area href="map.html?x=1#topic"></map>
+    <form action="collect.html"><button formaction="../check.html">submit</button></form>
+    <img src="card.svg">`
+  const closure = await captureHtmlClosure({ html: text, portableData: true,
+    siblingFiles: new Map([['parts/card.svg', Buffer.from(svg('card'))]]) })
+  const bytes = await preparePortableHtml({ filename: 'index.html', text, closure })
+  const { window } = new JSDOM(bytes, { url: 'file:///offline/index.html' })
+  try {
+    const doc = window.document
+    expect(doc.images[0].src).toBe(url('card'))
+    expect(doc.baseURI).toBe('file:///offline/parts/lesson.html?edition=2')
+    expect(doc.querySelector('base[target]')?.getAttribute('target')).toBe('answers')
+    expect([...doc.links].map(link => link.href)).toEqual([
+      doc.baseURI, doc.baseURI + '#quiz', 'file:///offline/parts/map.html?x=1#topic',
+    ])
+    expect(doc.forms[0].action).toBe('file:///offline/parts/collect.html')
+    expect(new URL(doc.querySelector('button')!.getAttribute('formaction')!, doc.baseURI).href).toBe('file:///offline/check.html')
+  } finally { window.close() }
+})
+
 it('uses the open SVG when a new picture joins a dynamic directory during editing', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dynamic-svg-'))
   const host = new DocumentHostService(join(root, 'journal'))
@@ -46,6 +68,10 @@ it('resolves image filenames on existing DOM nodes without opening unrelated scr
     document.querySelector("img").src = "./paint%20cards/" + name + ".svg?sheet=1#quiz";
     document.getElementById("b").src = "./paint%20cards/" + name + ".svg";
   };
+  window.revise = (name, version) => {
+    document.querySelector("img").src = "./paint%20cards/" + name + ".svg?sheet=" + version + "#quiz";
+    document.getElementById("b").src = "./paint%20cards/" + name + ".svg#" + version;
+  };
   window.load = name => {document.getElementById("lib").src = "vendor/" + name + ".js"}`
   const directories: string[] = []
   const closure = await captureHtmlClosure({ html: text, portableData: true,
@@ -60,6 +86,8 @@ it('resolves image filenames on existing DOM nodes without opening unrelated scr
   try {
     window.paint('C%234')
     expect([...window.document.images].map(img => img.src)).toEqual([url('blue') + '#quiz', url('blue')])
+    window.revise('C%234', '2')
+    expect([...window.document.images].map(img => img.src)).toEqual([url('blue') + '#quiz', url('blue') + '#2'])
   } finally { window.close() }
 })
 
