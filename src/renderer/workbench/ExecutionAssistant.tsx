@@ -783,7 +783,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const pending = captureDocuments(true, false).then(captured => {
       if (ticket !== referenceCapture.current || activeRef.current?.conversationId !== selected.conversationId) return documentsRef.current
       setCurrentDocuments(previous => sameDocuments(previous, captured) ? previous : captured)
-      const focus = splitComposerReferences(captured).map(referenceIdentity).join('|')
+      // A new Office restriction can target the same canvas block. Do not
+      // carry a previous page or whole-work choice into that selection.
+      const focus = canonicalJSON([splitComposerReferences(captured).map(referenceIdentity), captured.map(ref => ref.officeOnly)])
       if (focus !== automaticFocus.current) {
         automaticFocus.current = focus; removedAutomatic.current.clear(); followScope.current = undefined
       }

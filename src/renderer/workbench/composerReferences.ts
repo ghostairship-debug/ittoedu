@@ -82,6 +82,9 @@ export function splitComposerReferences(captured: readonly ExecutionDocumentRefe
     const page = { ...structuredClone(reference), selection: surface ? [surface] : undefined, pinned: false,
       referenceId: surface ? `${reference.documentId}:page:${surface.surfaceId}` : `${reference.documentId}:file`, displayLabel: surface ? '当前页面' : reference.displayLabel === '全作' ? '全作' : '文档' }
     if (focus) page.glxSelection = { pageId: focus.pageId, blockIds: [] }
+    // The separate page option has no Office card. The original focus keeps
+    // its limit while it is still quoted, including alongside a pinned page.
+    if (glxFocusLabel(reference)) delete page.officeOnly
     const { canvasPoint: _point, ...object } = reference
     return [page, ...targets.filter(target => target.kind !== 'course-surface').map(target => ({
       ...structuredClone(object), selection: [structuredClone(target)], pinned: false,

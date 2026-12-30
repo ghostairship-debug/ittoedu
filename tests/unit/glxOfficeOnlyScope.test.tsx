@@ -35,7 +35,7 @@ beforeEach(() => {
   })
 })
 
-async function compose(mode: 'only' | 'normal' | 'legacyQueued' = 'only') {
+async function compose(mode: 'only' | 'normal' | 'legacyQueued' = 'only', startDraft = true) {
   const bytes = await createXlsx({ format: 'xlsx', operation: 'create',
     sheets: [{ name: '原表', rows: [['班级', '人数'], ['甲', 42]] }] })
   const documentId = 'lesson', epoch = 'original', revision = 1
@@ -98,13 +98,20 @@ async function compose(mode: 'only' | 'normal' | 'legacyQueued' = 'only') {
   const ui = within(view.container)
   await ui.findByText(only ? '仅修改选区 · 原表!B2' : '原表!B2')
   const input = () => ui.getByRole('textbox', { name: '给果铃AI发消息' })
-  fireEvent.change(input(), { target: { value: mode === 'legacyQueued' ? '新草稿' : text } })
+  const typeText = () => fireEvent.change(input(), { target: { value: mode === 'legacyQueued' ? '新草稿' : text } })
+  if (startDraft) typeText()
   const send = fixture.api.send
   async function submit() {
     await waitFor(() => expect(ui.getByRole('button', { name: '发送' })).toBeEnabled())
     fireEvent.click(ui.getByRole('button', { name: '发送' }))
   }
   return {
+    pageId, typeText, setScope,
+    choose(scope: '当前页' | '全作') {
+      const chip = ui.getByLabelText(/^切换引用范围：/)
+      fireEvent.click(chip)
+      fireEvent.click(within(chip.closest('details')!).getByRole('button', { name: scope }))
+    },
     unmount: editor.unmount,
     remove: fixture.api.deleteSubmission,
     async switchChats() {
@@ -136,6 +143,51 @@ async function compose(mode: 'only' | 'normal' | 'legacyQueued' = 'only') {
     },
   }
 }
+
+it.each([false, true])('uses the explicitly selected GLX page in place of the restricted Excel quote (draft %s)', async started => {
+  const app = await compose('only', started)
+  app.choose('当前页')
+  if (!started) app.typeText()
+  const request = await app.request()
+  expect(request.documents).toMatchObject([{ selection: [{ kind: 'course-surface', surfaceId: app.pageId }],
+    glxSelection: { pageId: app.pageId, blockIds: [] } }])
+  expect(request.documents[0].officeOnly).toBeUndefined()
+  expect(request.fileContext?.officeCard).toBeUndefined()
+})
+
+it('allows an explicit switch from a restricted Excel quote to the whole work', async () => {
+  const app = await compose()
+  app.choose('全作')
+  const request = await app.request()
+  expect(request.documents).toMatchObject([{ displayLabel: '全作' }])
+  expect(request.documents[0].selection).toBeUndefined()
+  expect(request.documents[0].officeOnly).toBeUndefined()
+  expect(request.fileContext?.officeCard).toBeUndefined()
+})
+
+it('does not reuse a previous whole-work choice after restricting the same Excel cell', async () => {
+  const app = await compose('normal', false)
+  app.choose('全作')
+  app.setScope('only')
+  await waitFor(() => expect(workbenchSelection.getGlxFocus('lesson')).toMatchObject({ officeOnly: original }))
+  app.typeText()
+  const request = await app.request()
+  expect(request.documents).toMatchObject([{ officeOnly: original }])
+  expect(request.fileContext?.officeCard).toMatchObject({ ...original, restrictToSelection: true })
+})
+
+it('blocks mixed quotes until the restricted cell is removed, leaving an independent pinned page', async () => {
+  const app = await compose()
+  fireEvent.click(screen.getByRole('button', { name: '添加' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: '引用当前页' }))
+  await screen.findByRole('button', { name: /移除引用 .*当前页面/ })
+  await app.blocked()
+  fireEvent.click(screen.getByRole('button', { name: /移除引用 .*仅修改选区/ }))
+  const request = await app.request()
+  expect(request.documents).toMatchObject([{ pinned: true, selection: [{ kind: 'course-surface', surfaceId: app.pageId }] }])
+  expect(request.documents[0].officeOnly).toBeUndefined()
+  expect(request.fileContext?.officeCard).toBeUndefined()
+})
 
 it('sends an explicitly restricted embedded Excel cell with its matching Office card after switching chats', async () => {
   const app = await compose()
