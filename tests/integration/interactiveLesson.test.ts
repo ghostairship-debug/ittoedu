@@ -165,6 +165,24 @@ it('accepts a repeated standalone destination without manufacturing a second pro
   expect(await readFile(join(workspaceRoot,'index.html'),'utf8')).toContain('data-nav="story"')
 })
 
+it('offers measurement directly and assembles an editable experiment from data without authored controls', async () => {
+  const job = {name:'produce',input:{action:'create',to:'index.html',layout:'lab'}}
+  const input = {title:'河流',lab:{axis:'时刻',values:[0,2,5],series:[
+    {label:'左岸 / 米',values:[1,3,4]},{label:'右岸 / 米',values:[2,3,5]},
+  ]}}
+  const {send,workspaceRoot,requests} = await creationWorkspace(i=>
+    [job,{name:'recordExperiment',input}][i-1] ?? '已保存。',undefined,true,classroom().preview,true)
+  const run=await send('比较两组实测水位变化并用选定的区间判断。')
+  expect(run.status,JSON.stringify(run.remainingGoal)).toBe('completed')
+  expect(requests).toHaveLength(3)
+  expect(requests[1].tools?.map(t=>t.name)).toEqual(['recordExperiment'])
+  expect(requests[1].tools?.[0]?.inputSchema.required).not.toContain('pages')
+  const html=await readFile(join(workspaceRoot,'index.html'),'utf8')
+  expect(html).toContain('data-preset="instrument"')
+  expect(html).toContain('<tr><th>5</th><td>4</td><td>5</td></tr>')
+  expect(sharedPageSource(html)?.pages).toHaveLength(4)
+})
+
 it('retains the chosen course when the source project is named by folder and a separate offline page', async () => {
   const job = {name:'produce',input:{action:'create',to:'源工程',offline:'index.html',layout:'sections'}}
   const input = {title:'实验',pages:[{title:'一',chapter:'观察'},{title:'二',chapter:'验证'}]}

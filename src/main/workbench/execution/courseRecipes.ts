@@ -85,7 +85,7 @@ body[data-nav=story] [data-frame=panorama] .c-scene::after{display:none}
 // changes produce.layout or composeCourse's input schema.
 type CourseFacts = {
   nav:Route; flow:CourseFlow; artwork:boolean; branch:boolean; chapters:boolean
-  assessment:boolean; lab:boolean; single:boolean; long:boolean; custom:boolean
+  instrument:boolean; assessment:boolean; lab:boolean; single:boolean; long:boolean; custom:boolean
 }
 export type Preset = {
   id:string; when:Partial<CourseFacts>; theme:'chalk'|'studio'|'field'|'press'; css?:string
@@ -99,6 +99,7 @@ export const coursePresets: Preset[] = [
   {id:'storybook',when:{nav:'story'},theme:'studio'},
   {id:'mission',when:{nav:'quest'},theme:'studio'},
   {id:'bench',when:{nav:'lab'},theme:'field'},
+  {id:'instrument',when:{instrument:true},theme:'field'},
   {id:'archive',when:{nav:'dossier'},theme:'field'},
   {id:'theatre',when:{nav:'story',artwork:false,custom:false},theme:'studio',css:`
 /* An unillustrated scene becomes a recital stage, using only its own text. */
@@ -136,12 +137,12 @@ body[data-preset=theatre] .c-step{text-align:left}
 
 // Match the active teaching environment first. Never rank by title keywords
 // or by the order in which files happened to be loaded.
-function select<T extends {nav:Route}, V extends {id:string;when:Partial<T>}>(facts:T, catalog:V[], fallback:V) {
+function select<T extends {nav:Route;instrument?:boolean}, V extends {id:string;when:Partial<T>}>(facts:T, catalog:V[], fallback:V) {
   let best = fallback, score = -1
   for (const item of catalog) {
     const keys = Object.keys(item.when) as (keyof T)[]
     if (!keys.every(k => facts[k] === item.when[k])) continue
-    const weight = keys.length + (item.when.nav ? Object.keys(facts).length : 0)
+    const weight = keys.length + (item.when.instrument ? 2 : item.when.nav ? 1 : 0) * Object.keys(facts).length
     if (weight > score || weight === score && item.id < best.id) {
       best = item
       score = weight
@@ -150,10 +151,10 @@ function select<T extends {nav:Route}, V extends {id:string;when:Partial<T>}>(fa
   return best
 }
 
-export function choosePreset(flow: CourseFlow, input:Plan & {script?:string;css?:string}, catalog = coursePresets) {
+export function choosePreset(flow: CourseFlow, input:Plan & {script?:string;css?:string;instrument?:boolean}, catalog = coursePresets) {
   const { pages } = input
   const facts:CourseFacts = {
-    flow,nav:resolveRoute(flow,input),single:pages.length===1,long:pages.length>10,
+    flow,nav:resolveRoute(flow,input),instrument:!!input.instrument,single:pages.length===1,long:pages.length>10,
     artwork:pages.some(p => !!p.compare || /<(?:img|picture|svg|canvas|video|iframe)\b/i.test((p.main??'')+(p.aside??''))),
     branch:pages.some(p => !!p.paths),chapters:pages.some(p => !!p.chapter),lab:!!input.lab,
     assessment:pages.some(p=>!!(p.choices?.length || p.order?.length)),custom:!!(input.css || input.script),

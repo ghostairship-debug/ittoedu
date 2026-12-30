@@ -35,6 +35,29 @@ it('mounts the same measurement surface independently from classroom navigation'
   }
 })
 
+it('keeps the author in control of the lesson and avoids invalid comparisons', () => {
+  const tool=courseSubmission('lab','index.html')
+  const pages=[{title:'我的任务',main:'<p>比较</p>'}]
+  const series=[{label:'甲 / 米',values:[0,1]},{label:'乙 / 米',values:[0,2]}]
+  const lab={axis:'时刻',values:[0,3],series}
+  const build=(args:object)=>assembled(tool.body(JSON.stringify({title:'课',pages,lab,...args})))[0]!.body
+  expect(build({})).toContain('我的任务')
+  expect(build({})).not.toContain('截取一段证据')
+  expect(build({})).toContain('data-preset="instrument"')
+  const custom = build({custom:{theme:'chalk',pages:[{title:'自选',main:'我来示范'}]}})
+  expect(custom).toContain('data-preset="instrument"')
+  expect(custom).toContain('我来示范')
+  expect(custom).toContain('KaiTi')
+  expect(custom).not.toContain('我的任务')
+  const withStyle = build({pages:undefined, custom:{theme:'studio',css:'.outer{color:blue}'}})
+  expect(withStyle).toContain('截取一段证据')
+  expect(withStyle).toContain('.outer{color:blue}')
+  expect(build({lab:{...lab,series:[series[0],{...series[1],label:'乙 / 秒'}]}})).toContain('class="c-lab"')
+  const raw='<!doctype html><h1>自制</h1>'
+  expect(tool.body(JSON.stringify({title:'自制',pages:[{title:'一',main:raw}]}))).toBe(raw)
+  expect(tool.body(JSON.stringify({title:'自制',lab,custom:{pages:[{title:'一',main:raw}]}}))).toBe(raw)
+})
+
 it('keeps hundreds of local alternatives out of the author interface and only ships selected styles', () => {
   const tool = () => courseSubmission('sections','index.html')
   const before = tool().tool
