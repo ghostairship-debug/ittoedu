@@ -1,6 +1,7 @@
 import { readFile, realpath, readdir } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { extractHtmlResources } from '../../../core/htmlImport/extractHtmlResources'
+import { isHtmlDirectoryImage } from '../../../core/htmlImport/javascriptClosureProof'
 import { validateHtmlImport } from './validateHtmlImport'
 import type { ExtractHtmlResourcesInput, ExtractHtmlResourcesResult } from '../../../core/htmlImport/types'
 
@@ -27,13 +28,13 @@ function confined(root: string, target: string): boolean {
   return path === '' || (path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path))
 }
 
-export const isHtmlDirectoryImage = (name: string) => /\.(?:png|jpe?g|gif|webp|svg|ico|bmp|avif|apng)$/i.test(name)
+export { isHtmlDirectoryImage }
 
 /** Only a concrete image directory already named by a resource expression is
  * expanded. Each file stays inside the same authorized realpath closure. */
 export async function readHtmlMediaDirectory(base: string, root: string, reference: string,
   readBytes: (filename: string) => Promise<Uint8Array> = readFile,
-  onResolve?: ReadHtmlClosureInput['onResolve']): Promise<ReadonlyMap<string, Uint8Array>> {
+  onResolve?: ReadHtmlClosureInput['onResolve'], readSvg = readBytes): Promise<ReadonlyMap<string, Uint8Array>> {
   const requested = resolve(base, reference)
   if (!confined(root, requested)) return new Map()
   const directory = await realpath(requested)
@@ -44,7 +45,7 @@ export async function readHtmlMediaDirectory(base: string, root: string, referen
     const filename = await realpath(resolve(directory, entry.name))
     if (!confined(root, filename)) continue
     const member = `${reference}/${entry.name}`
-    files.set(member, await readBytes(filename))
+    files.set(member, await (/\.svg$/i.test(filename) ? readSvg : readBytes)(filename))
     onResolve?.(member, filename)
   }
   return files
@@ -89,6 +90,7 @@ export async function captureHtmlClosure(input: {
   const closedDirectories = new Set<string>()
   const extract = input.extractResources ?? extractHtmlResources
   const extractInput = () => ({ html: input.html, siblingFiles: files, closedDirectories, portableData: input.portableData,
+    caseInsensitiveFiles: process.platform === 'win32' && !!input.readRelativeDirectory,
     javascriptAnalysisCache: input.javascriptAnalysisCache, onJavaScriptAnalysis: input.onJavaScriptAnalysis })
   let result = await extract(extractInput())
   for (;;) {
@@ -167,11 +169,9 @@ export async function captureHtmlDirectoryClosure(input: {
     if (missing) throw missing
     return readBytes(filename)
   }
-  // SVG is the editable text format among the directory's image files.
-  const readImage = (file: string) => /\.svg$/i.test(file) ? readSource(file) : readBytes(file)
   return captureHtmlClosure({ html: input.html, portableData: input.portableData, javascriptAnalysisCache: input.javascriptAnalysisCache,
     onJavaScriptAnalysis: input.onJavaScriptAnalysis,
-    readRelativeDirectory: reference => readHtmlMediaDirectory(base, root, reference, readImage, input.onResolve),
+    readRelativeDirectory: reference => readHtmlMediaDirectory(base, root, reference, readBytes, input.onResolve, readSource),
     readRelative: async reference => {
       const filename = resolve(base, reference)
       if (!confined(root, filename)) return undefined

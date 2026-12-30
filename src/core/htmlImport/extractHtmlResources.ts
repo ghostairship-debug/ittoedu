@@ -3,12 +3,13 @@ import { extensionOf, imageDirectoryEntries, mediaTypeForFile, mediaTypeForPath 
 import { childModuleDocumentPath } from '../../shared/html/modules/modulePath'
 import { localModulePath } from '../../shared/html/modules/moduleGraph'
 import { localJsonImportEdits } from '../../shared/html/modules/moduleMetadata'
-import { resolveRelative, resolveResourcePath, resolveSitePath } from '../../shared/html/resourcePath'
+import { classicScriptPath, resolveHtmlBase, resolveRelative, resolveResourcePath, resolveSitePath } from '../../shared/html/resourcePath'
 import { parseHtmlStartTag, readHtmlRawText, scanHtmlSource } from '../../shared/html/htmlSourceScanner'
-import { parseHtmlSourceDocument } from '../../shared/html/htmlSourceParser'
+import { htmlBaseHref, parseHtmlSourceDocument } from '../../shared/html/htmlSourceParser'
 import { isHtmlTextReader } from '../../shared/html/liveTextReader'
 import { createHash } from 'node:crypto'
 import { parse } from 'acorn'
+import { decodeHTMLAttribute as decodeEntities } from 'entities'
 import { parse as parseBabel } from '@babel/parser'
 import { parseSourceSyntax, typeOnlyModuleReference } from '../../shared/html/modules/sourceSyntax'
 import { parse as parseHtml, type DefaultTreeAdapterTypes } from 'parse5'
@@ -72,6 +73,7 @@ type Sink = {
   parserDocument?: string
   resourceReferences?: ExtractHtmlResourcesInput['resourceReferences']
   closedDirectories?: ReadonlySet<string>
+  caseInsensitiveFiles?: boolean
   javascriptSerial?: number
 }
 type DataHit = {
@@ -209,19 +211,6 @@ function dataUriReplacement(hit: DataHit, context: Context, sink: Sink): { repla
   return { replacement: hit.text, changed: false }
 }
 
-function decodeEntities(value: string): string {
-  if (!value.includes('&')) return value
-  return value.replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/g, (_entity, body: string) => {
-    if (body === 'amp') return '&'
-    if (body === 'lt') return '<'
-    if (body === 'gt') return '>'
-    if (body === 'quot') return '"'
-    if (body === 'apos') return "'"
-    const code = body.startsWith('#x') ? Number.parseInt(body.slice(2), 16) : Number.parseInt(body.slice(1), 10)
-    return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : _entity
-  })
-}
-
 function normalizeKey(key: string): string {
   const parts: string[] = []
   for (const part of key.replace(/\\/g, '/').split('/')) {
@@ -259,11 +248,17 @@ const jsString = (value: string) => JSON.stringify(value).replace(/</g, '\\u003c
 /** Like static resource lookup, resolve a local path without its query and
  * carry the fragment onto the delivered URL. Leave an unknown URL intact. */
 export function dynamicImageResolver(urls: ReadonlyMap<string, string>, name = '', foldCase = false) {
-  // GLX uses pathKey for both names. Ordinary HTML can distinguish A and a.
+  // A supplied file set can still distinguish A and a. Decode the variable
+  // filename only: the proven prefix is the same authored URL in both keys.
+  const fold = (path: string) => path.normalize().toUpperCase().normalize()
+  if (foldCase && new Set([...urls.keys()].map(fold)).size !== urls.size) foldCase = false
   const suffix = foldCase ? '.normalize().toUpperCase().normalize()' : ''
   const cases = [...urls].map(([path, url]) =>
-    `case ${jsString(foldCase ? path.normalize().toUpperCase().normalize() : path)}:return ${jsString(url)}+fragment;`).join('')
-  return `function ${name}(url){if(typeof url!=="string")return url;const i=url.indexOf("#"),fragment=i<0?"":url.slice(i);switch(url.split(/[?#]/,1)[0]${suffix}){${cases}default:return url;}}`
+    `case ${jsString(foldCase ? fold(path) : path)}:return ${jsString(url)}+fragment;`).join('')
+  return `function ${name}(url){if(typeof url!=="string")return url;
+    const i=url.indexOf("#"),fragment=i<0?"":url.slice(i),path=url.split(/[?#]/,1)[0],start=path.lastIndexOf("/")+1;
+    let key=path;try{key=path.slice(0,start)+decodeURIComponent(path.slice(start))}catch{}
+    switch(key${suffix}){${cases}default:return url;}}`
 }
 
 export function resolvedUrlExpression(expression: string, replacements: ReadonlyMap<string, string>) {
@@ -955,7 +950,7 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
         }
         return
       }
-      addDiagnostic(sink, 'warning', 'unsupported-dynamic-url-sink', `无法静态解析 ${name} 的资源地址`); return
+      addDiagnostic(sink, 'warning', 'unsupported-dynamic-url-sink', `无法静态解析 ${name} 的动态资源地址`); return
     }
     writeString(value, rewriteUrl(url, name, usage, base))
   }
@@ -1195,7 +1190,7 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
   if (closureProof.networkCalls.some(node => !capturedFetch.has(node))) addDiagnostic(sink, 'warning', 'unsupported-network-sink', '脚本网络调用已保留；fetch/EventSource/WebSocket 仅可连接工程声明的精确 HTTPS/WSS 源，本地相对数据不会打包，远程脚本/模块/Worker 被 CSP 阻止；请内联本地数据或使用已声明的连接源')
   if (dynamicUrls.size) {
     const insertion = (root.body as Node[]).find(statement => !statement.directive)?.start ?? code.length
-    addEdit({ start: insertion, end: insertion, value: dynamicImageResolver(dynamicUrls, dynamicResolver) + '\n' })
+    addEdit({ start: insertion, end: insertion, value: dynamicImageResolver(dynamicUrls, dynamicResolver, sink.caseInsensitiveFiles) + '\n' })
   }
   if (edits.size === 0 || conflictingEdits) return code
   const ordered = [...edits.values()].sort((a, b) => b.start - a.start)
@@ -1350,7 +1345,7 @@ function rewriteSrcset(value: string, baseDir: string, sink: Sink, siblings: Map
     const hit = /^data:/i.test(value.slice(i, i + 5)) ? parseDataUri(value, i, false) : null
     let urlEnd = hit ? hit.end : i
     if (!hit) while (urlEnd < value.length && !/[\s,]/.test(value[urlEnd])) urlEnd++
-    const result = rewriteSingleUrl(decodeEntities(value.slice(urlStart, urlEnd)), 'srcset', baseDir, sink, siblings, false, usage)
+    const result = rewriteSingleUrl(value.slice(urlStart, urlEnd), 'srcset', baseDir, sink, siblings, false, usage)
     if (result.changed) {
       changed = true
       parts.push(value.slice(cursor, urlStart), result.value.trim())
@@ -1386,29 +1381,17 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
     sink.frameModules.set(documentPath, sink.modules)
   }
   if (!embedded && priorFetchBase !== undefined) sink.fetchBase = baseDir
-  // HTML's first base applies to references before it too. Parse only markup,
-  // skipping raw text so a string in a program cannot change the resource root.
+  const tree = parseHtmlSourceDocument(html)
+  const reference = htmlBaseHref(tree)?.trim()
   let localBase = false
-  for (let at = 0; at < html.length;) {
-    const next = html.indexOf('<', at)
-    if (next < 0) break
-    if (html.startsWith('<!--', next)) { const end = html.indexOf('-->', next + 4); at = end < 0 ? html.length : end + 3; continue }
-    const tag = parseStartTag(html, next)
-    if (!tag) { at = next + 1; continue }
-    at = tag.end
-    if (['script', 'style', ...RAW_TEXT].includes(tag.name) && !tag.selfClosing) { at = readRaw(html, tag.end, tag.name).closeEnd; continue }
-    if (tag.name !== 'base') continue
-    const href = attributeBy(tag.attrs, 'href')
-    if (!href?.hasValue) continue
-    const reference = decodeEntities(href.rawValue).trim()
-    if (sink.fetchBase !== undefined && reference && !/^[?#]/.test(reference)) {
-      const target = resolveSitePath(sink.fetchBase, reference.endsWith('/') ? reference + '__document.html' : reference)
-      sink.fetchBase = target ? directoryOf(target) : undefined
+  if (reference && !/^[?#]/.test(reference)) {
+    if (sink.fetchBase !== undefined) {
+      const dir = resolveHtmlBase(sink.fetchBase, reference)
+      sink.fetchBase = dir === null || dir === '..' || dir.startsWith('../') ? undefined : dir
     }
-    const base = resolveRelative(baseDir, reference.endsWith('/') ? `${reference}__document.html` : reference)
+    const base = resolveHtmlBase(baseDir, reference)
     if (/^https?:\/\//i.test(reference)) { baseDir = new URL(reference).href; localBase = true }
-    else if (base) { baseDir = directoryOf(base); localBase = true }
-    break
+    else if (base !== null) { baseDir = base; localBase = true }
   }
   const priorDom = sink.domElements, priorAliases = sink.moduleAliases, priorResponse = sink.workbookResponse
   const priorBase = sink.documentBase
@@ -1449,7 +1432,7 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
   }
   // Embedded assets are often much larger than the DOM used for ID and
   // import-map lookup. Reuse the editor's raw-text-aware parse here.
-  metadata(parseHtmlSourceDocument(html))
+  metadata(tree)
   if (framePaths.size) sink.javascriptAnalysisCache ??= new Map()
   const parts: string[] = []
   const classicScripts: { tag: StartTag; index: number; src: string }[] = []
@@ -1640,7 +1623,7 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
             : rewriteJavaScript(source, scriptKind === 'module' ? 'module' : 'script', base, sink, siblings, `第 ${scriptNumber} 个 <script>（${key}）`)
           if (scriptKind === 'script') {
             readsCurrentScript ||= source.includes('currentScript')
-            classicScripts.push({ tag, index: parts.length, src: decoded })
+            classicScripts.push({ tag, index: parts.length, src: decodeEntities(src.rawValue) })
           }
           body = neutralizeScriptClose(preparedSource)
           if (scriptKind === 'script' && /<\/script/i.test(preparedSource)) {
@@ -1689,7 +1672,7 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
   // A helper in a different script can inspect its caller's currentScript.
   // Keep both the resolved URL and the authored attribute when they differ.
   if (readsCurrentScript) for (const { tag, index, src } of classicScripts) {
-    const url = localModulePath(src, baseDir ? baseDir + '/__document.html' : '', true) ?? src
+    const url = classicScriptPath(baseDir, src.trim())
     const mark = (name: string, value: string) => tag.attrs.push({
       name, rawName: name, hasValue: true, quote: '"', rawValue: '', value, changed: true, drop: false,
     })
@@ -1710,6 +1693,7 @@ export function extractHtmlResources(input: ExtractHtmlResourcesInput): ExtractH
   if (input.portableData) sink.fetchBase = ''
   sink.resourceReferences = input.resourceReferences
   sink.closedDirectories = input.closedDirectories
+  sink.caseInsensitiveFiles = input.caseInsensitiveFiles
   sink.javascriptAnalysisCache = input.javascriptAnalysisCache
   sink.onJavaScriptAnalysis = input.onJavaScriptAnalysis
   const siblings = siblingMap(input.siblingFiles)

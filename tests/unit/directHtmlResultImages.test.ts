@@ -46,6 +46,31 @@ it('locates the sole unnamed script in direct HTML output and resolves script-on
   expect(new TextDecoder().decode(page.resources.assets['parts/reader.js'])).toContain('data:image/png;base64,')
 })
 
+it('uses a directory base with a query for named and unnamed companions in a new HTML draft', async () => {
+  const current = 'new@image_' + '1'.repeat(64), earlier = 'old@image_' + '2'.repeat(64)
+  const html = '<base href="parts/?v=1"><link rel="stylesheet" href="lesson.css"><body><img id="pic"><script src="reader.js"></script>'
+  const answer = ['~~~html', html, '~~~', 'parts/reader.js', '~~~js',
+    'document.images[0].src="cw-result:' + current + '"', '~~~', 'reader.js', '~~~js',
+    'document.images[0].src="cw-result:' + earlier + '"', '~~~', '~~~css', 'body{color:blue}', '~~~'].join('\n')
+  const requested: string[] = []
+  const page = await prepareDirectHtml(answer, [], undefined, async id => {
+    requested.push(id)
+    return { mimeType: 'image/png', bytes: await png(id === current ? 49 : 12) }
+  })
+  expect(page.missing).toEqual([])
+  expect(requested).toEqual([current])
+  expect(Object.keys(page.resources.assets).sort()).toEqual(['parts/lesson.css', 'parts/reader.js'])
+  const closure = await captureHtmlClosure({ html: page.source, portableData: true,
+    siblingFiles: new Map(Object.entries(page.resources.assets)) })
+  const bytes = await preparePortableHtml({ filename: 'index.html', text: page.source, closure }, [], { readerProfile: 'uncompressed' })
+  const { window } = new JSDOM(Buffer.from(bytes).toString(), { runScripts: 'dangerously' })
+  try {
+    expect(window.getComputedStyle(window.document.body).color).toBe('rgb(0, 0, 255)')
+    const image = Buffer.from(window.document.images[0].src.split(',')[1], 'base64')
+    expect((await sharp(image).metadata()).width).toBe(49)
+  } finally { window.close() }
+})
+
 it('embeds a result when the base has no portable sibling path and still reports an unavailable result', async () => {
   const source = '<base href="/parts/"><img src="cw-result:ready"><img src="cw-result:pending">'
   const page = await collectPageFiles(source, [], undefined, true, async id =>

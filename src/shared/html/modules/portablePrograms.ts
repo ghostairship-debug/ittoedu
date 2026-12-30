@@ -11,7 +11,7 @@ const quote = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&qu
 
 const classicMarkers = ['data-cw-defer', 'data-cw-async', 'data-guoling-classic-source', 'data-guoling-classic-url', 'data-guoling-classic-src']
 
-function classicScriptUrl(source: string, path: string, attribute = path) {
+export function classicScriptUrl(source: string, path: string, attribute = path) {
   // Keep the executable data URL in the markup for reopening. Only this
   // script element reports the original URL, even through a saved alias.
   let first

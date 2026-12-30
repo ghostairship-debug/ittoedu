@@ -5,8 +5,8 @@ import { resourcePath } from '../documentSourceResources'
 import { availableProgramNames } from '../delivery/programNames'
 import { z } from 'zod'
 import { decodeHtmlEntities, scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
-import { htmlFrameBase } from '../../../shared/html/htmlFrameAuthoring'
-import { resolveSitePath } from '../../../shared/html/resourcePath'
+import { htmlBaseHref, readHtmlSourceDocument } from '../../../shared/html/htmlSourceParser'
+import { resolveHtmlBase, resolveSitePath } from '../../../shared/html/resourcePath'
 import { manuscriptSource, hasOneManuscript } from '../../../core/tools/WorkflowIntent'
 import { xlsxTrialDataName, xlsxTrialDataScript } from '../../../shared/workbench/xlsxTrialData'
 import type { AttachmentSnapshot, InputAttachmentReference, InputContext } from '../../../shared/workbench/attachments'
@@ -177,11 +177,10 @@ export async function prepareDirectHtml(reply: string, attachments: InputContext
   return collectPageFiles(pageSource(reply), attachments, materials, false, readImage, undefined, reply)
 }
 
-function replyDirectory(base?: string) {
-  const href = base?.trim() || 'index.html'
-  if (href.startsWith('/')) return null
-  const target = resolveSitePath('', href.endsWith('/') ? href + 'index.html' : href)
-  return target && posix.dirname(target)
+function replyBase(html: string) {
+  const href = /<base\b/i.test(html) ? htmlBaseHref(readHtmlSourceDocument(html))?.trim() ?? '' : ''
+  const directory = resolveHtmlBase('', href)
+  return { href, directory: directory === '..' || directory?.startsWith('../') ? null : directory }
 }
 
 // Resolve ordinary Markdown code alongside the page. Only the resource
@@ -191,13 +190,13 @@ export function replyResources(answer: string, html: string) {
   if (!answer || answer === html) return blocks
   const references = new Map<string, Set<string>>()
   const { tokens } = scanHtmlSource(html)
-  const directory = replyDirectory(htmlFrameBase(tokens)?.decodedValue) ?? ''
+  const { directory } = replyBase(html)
   for (const tag of tokens) {
     if (tag.kind !== 'start-tag' || tag.name !== 'script' && tag.name !== 'link') continue
     const attr = (name: string) => tag.attributes?.find(a => a.name === name)?.decodedValue
     if (tag.name === 'link' && attr('rel')?.toLowerCase() !== 'stylesheet') continue
     const link = attr(tag.name === 'script' ? 'src' : 'href')
-    if (!link || /^(?:[a-z]+:|\/)/i.test(link)) continue
+    if (directory === null || !link || /^(?:[a-z]+:|\/)/i.test(link)) continue
     const path = resolveSitePath(directory, link)
     if (!path) continue
     const kind = tag.name === 'script' ? 'js' : 'css'
@@ -319,9 +318,9 @@ export async function collectPageFiles(source: string, attachments: InputContext
       return images
     } })
   if (rewrite && original !== source) {
-    const href = /<base\b/i.test(source) ? htmlFrameBase(scanHtmlSource(source).tokens)?.decodedValue?.trim() : undefined
-    const directory = href && /[?#]|(?:^|\/)\.{1,2}$/.test(href) ? null : replyDirectory(href)
-    if (directory) entry = { directory, next: 1, reserved: new Set([...files.keys(), ...closure.localReferences].map(path => path.toLowerCase())) }
+    const { href, directory } = replyBase(source)
+    if (directory !== null && !href.startsWith('/') && !/[?#]|(?:^|\/)\.{1,2}$/.test(href))
+      entry = { directory: directory || '.', next: 1, reserved: new Set([...files.keys(), ...closure.localReferences].map(path => path.toLowerCase())) }
     source = await rewrite(source, 'html')
   }
   for (const item of closure.diagnostics) if (item.reference &&

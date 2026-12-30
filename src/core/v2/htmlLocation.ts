@@ -1,13 +1,7 @@
 import { posix } from 'node:path'
-import { scanHtmlSource, type HtmlSourceToken } from '../../shared/html/htmlSourceScanner'
-
-function baseAttribute(tokens: readonly HtmlSourceToken[]) {
-  for (const tag of tokens) {
-    if (tag.kind !== 'start-tag' || tag.name !== 'base') continue
-    const href = tag.attributes?.find(a => a.name === 'href')
-    if (href) return href
-  }
-}
+import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
+import { baseAttribute } from '../../shared/html/v2/glxLocalReference'
+export { htmlSourceLocation } from '../../shared/html/v2/glxLocalReference'
 
 // Keep relative resource resolution in the HTML itself. A copy in another
 // folder must not silently pick up a different script with the same filename.
@@ -43,16 +37,4 @@ export function extractHtmlSource(html: string, from: string, to: string, start:
     if (inherited) fragment = '<base href="' + inherited.replaceAll('&', '&amp;').replaceAll('"', '&quot;') + '">' + fragment
   }
   return copyHtmlSource(fragment, from, to)
-}
-
-/** Supply the effective directory to the existing path resolver and bundler. */
-export function htmlSourceLocation(owner: string, tokens: readonly HtmlSourceToken[]) {
-  const base = baseAttribute(tokens)
-  const ref = base?.decodedValue?.trim().split(/[?#]/)[0]
-  if (!ref || /^(?:[a-z][\w+.-]*:|\/)/i.test(ref)) return { owner }
-  let relative: string
-  try { relative = decodeURIComponent(ref) }
-  catch { return { owner } }
-  const name = /(?:^|\/)(?:\.{1,2})?$/.test(relative) ? posix.basename(owner) : ''
-  return { owner: posix.join(posix.dirname(owner), relative, name), base }
 }

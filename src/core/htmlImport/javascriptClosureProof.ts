@@ -3,6 +3,7 @@ import { children, propertyName, recognizeReact1927, type JsNode } from './frame
 import type { RemoteReference } from './types'
 
 type Usage = RemoteReference['usage']
+export const isHtmlDirectoryImage = (name: string) => /\.(?:png|jpe?g|gif|webp|svg|ico|bmp|avif|apng)$/i.test(name)
 type Scope = { parent?: Scope; functionScope: boolean; bindings: Map<string, Binding> }
 type Binding = { declaration: JsNode; initial?: JsNode; scope: Scope; duplicate: boolean; references?: JsNode[] }
 type Value = { kind: 'string'; node: JsNode } | { kind: 'object'; fields: Map<string, Value> } | { kind: 'union'; values: Value[] } | { kind: 'non-resource' } | { kind: 'unknown' }
@@ -550,13 +551,13 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
   }
   const memberName = (node: JsNode): string | undefined => propertyName(node)
     ?? (node.type === 'MemberExpression' && node.computed ? staticKey(node.property as JsNode) : undefined)
-  const localUrlPrefix = (node: JsNode) => {
+  const localUrlPrefix = (node: JsNode, requireImageSuffix = false) => {
     // Combine all fixed parts before the filename. A separator after an
     // unknown value means the directory itself is dynamic: never take its parent.
-    let text = '', dynamic = false
+    let text = '', dynamic = false, suffix = ''
     const append = (part: string | undefined) => {
-      if (part === undefined) dynamic = true
-      else if (dynamic) return !/[/\\]/.test(part)
+      if (part === undefined) { dynamic = true; suffix = '' }
+      else if (dynamic) { suffix += part; return !/[/\\]/.test(part) }
       else text += part
       return true
     }
@@ -568,7 +569,8 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
       const quasis = part.quasis as Array<{ value: { cooked: string | null } }>
       return quasis.every(({ value }, i) => append(value.cooked ?? undefined) && (i === expressions.length || collect(expressions[i])))
     }
-    return collect(node) && text.endsWith('/') && !/^(?:[a-z][a-z\d+.-]*:|\/|\\)/i.test(text) && !/[?#]/.test(text)
+    return collect(node) && (!requireImageSuffix || isHtmlDirectoryImage(suffix.split(/[?#]/, 1)[0]))
+      && text.endsWith('/') && !/^(?:[a-z][a-z\d+.-]*:|\/|\\)/i.test(text) && !/[?#]/.test(text)
       && !/(?:^|\/)\.{1,2}\/$/.test(text) ? text : undefined
   }
   // Bind at the actual URL consumer, including inside callbacks where
@@ -603,13 +605,19 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
       ? memberName(callee) : undefined
     const tag = method === 'createElement' ? String((init.arguments as JsNode[])[0]?.value).toLowerCase() : undefined
     if (constructor === 'Audio' || tag === 'audio' || tag === 'video' || tag === 'source') rememberSource(mediaSources, value)
-    if (method === 'getElementById' || method === 'querySelector') rememberSource(domSources, value)
-    if (constructor !== 'Image' && tag !== 'img') return
+    const lookup = method === 'getElementById' || method === 'querySelector'
+    if (!lookup && constructor !== 'Image' && tag !== 'img') return
     const reference = staticKey(value)
-    if (reference !== undefined) imageSources.set(value, { reference })
+    if (reference !== undefined) {
+      if (lookup) domSources.set(value, reference)
+      else imageSources.set(value, { reference })
+    }
     else {
-      const directory = localUrlPrefix(value)
+      // A lookup alone doesn't prove the element is an image. For directory
+      // expansion require an authored image suffix on the variable filename.
+      const directory = localUrlPrefix(value, lookup)
       if (directory) imageSources.set(value, { directory })
+      else rememberSource(domSources, value)
     }
   }
   for (const write of writes) {

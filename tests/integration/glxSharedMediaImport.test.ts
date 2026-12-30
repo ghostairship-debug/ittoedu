@@ -1,8 +1,10 @@
 // @vitest-environment node
 import { mkdir, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { join, posix } from 'node:path'
+import { JSDOM } from 'jsdom'
 import { expect, it, vi } from 'vitest'
-import { ReaderSources } from '../../src/core/delivery/html'
+import { compileHtml, ReaderSources } from '../../src/core/delivery/html'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { projectDelivery } from '../../src/core/v2/glxDeliveryScope'
 import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
@@ -12,6 +14,65 @@ import { wavFixture } from '../helpers/glxMediaResources'
 import { glxOfficeSession } from '../helpers/glxOfficeSession'
 
 vi.mock('electron', () => ({ app: {} }))
+
+async function offlineProgram(html: string, files: Record<string, string>) {
+  const entry = 'index.html'
+  const model = createGlxModel({ title: '图集', entry, files: Object.fromEntries(
+    Object.entries({ [entry]: html, ...files }).map(([name, text]) => [name, Buffer.from(text)])) })
+  const project = projectDelivery(modelToProjectData(model), { programPath: entry })
+  const source = await compileHtml(html, entry, new ReaderSources(project))
+  const { window } = new JSDOM(source, { runScripts: 'dangerously', resources: 'usable', url: 'file:///offline/index.html' })
+  await new Promise<void>(resolve => window.addEventListener('load', () => resolve()))
+  return window
+}
+
+it('selects the encoded image once even when a literal percent filename also exists', async () => {
+  const svg = (color: string) => '<svg xmlns="http://www.w3.org/2000/svg"><circle r="1" fill="' + color + '"/></svg>'
+  const blue = svg('blue'), green = svg('green')
+  const window = await offlineProgram('<body><script src="scripts/gallery.js"></script>', {
+    'scripts/gallery.js': 'window.pick = name => { const p = new Image(); p.src = "./paint/" + name + ".svg"; return p.getAttribute("src") }',
+    'paint/C#4.svg': blue, 'paint/c%234.svg': green, 'paint/蓝 色.svg': blue, 'paint/蓝%20色.svg': green,
+  })
+  try {
+    const url = (source: string) => 'data:image/svg+xml;base64,' + Buffer.from(source).toString('base64')
+    expect(window.pick('C%234')).toBe(url(blue))
+    expect(window.pick('c%25234')).toBe(url(green))
+    expect(window.pick(encodeURIComponent('蓝 色'))).toBe(url(blue))
+    expect(window.pick('蓝%2520色')).toBe(url(green))
+  } finally { window.close() }
+})
+
+it('embeds both conditional image choices relative to the effective page base in an external classic script', async () => {
+  const red = '<svg xmlns="http://www.w3.org/2000/svg"><title>红</title></svg>'
+  const blue = red.replace('红', '蓝')
+  const window = await offlineProgram('<base href="parts/%2e?v=1"><body><img id="hero"><script src="scripts/pick.js"></script>', {
+    'parts/scripts/pick.js': 'window.show = active => { const img = document.getElementById("hero"); img.src = active ? "red.svg" : "blue.svg" }',
+    'parts/red.svg': red, 'parts/blue.svg': blue, 'parts/scripts/red.svg': blue,
+  })
+  try {
+    for (const active of [true, false]) {
+      window.show(active)
+      expect(window.document.images[0].src).toBe('data:image/svg+xml;base64,' + Buffer.from(active ? red : blue).toString('base64'))
+    }
+  } finally { window.close() }
+})
+
+it('preserves the query and fragment of each repeated classic script in a GLX reader', async () => {
+  const window = await offlineProgram('<script>window.results=[]</script>'
+    + '<script src="./scripts/pick.js?v=1&amp;class=A%2BB#first"></script>'
+    + '<script src="scripts/pick.js?class=C#second"></script>', {
+    'scripts/pick.js': `(function () {
+      const script = document.currentScript, url = new URL(script.src || document.URL)
+      window.results.push([script.getAttribute("SRC"), url.pathname, url.searchParams.get("class"), url.hash])
+    })()`,
+  })
+  try {
+    expect(window.results).toEqual([
+      ['./scripts/pick.js?v=1&class=A%2BB#first', '/scripts/pick.js', 'A+B', '#first'],
+      ['scripts/pick.js?class=C#second', '/scripts/pick.js', 'C', '#second'],
+    ])
+  } finally { window.close() }
+})
 
 it.runIf(process.platform === 'win32')('从目录联接入库时保留网页和动态 SVG 当前稿，归并大小写后仍能离线取图', async () => {
   const draft = await glxOfficeSession({ 'start.html': '<h1>观察</h1>' })

@@ -5,7 +5,8 @@ import { decodeHTMLAttribute } from 'entities'
 import { browserCompatibilityTarget } from '../../shared/browser/browserCompatibility'
 import { csvModule, loadRuntimeEsbuild, sourceLoader } from './esbuildRuntime'
 import type { WebModuleGraph } from '../../shared/html/modules/moduleGraph'
-import { portableModuleMap } from '../../shared/html/modules/portablePrograms'
+import { classicScriptUrl, portableModuleMap } from '../../shared/html/modules/portablePrograms'
+import { classicScriptPath } from '../../shared/html/resourcePath'
 import { sourceImports, type SourceSyntaxNode } from '../../shared/html/modules/sourceSyntax'
 import { markJsxRows } from '../../shared/html/modules/glxJsxRows'
 import { moduleSourceNames } from '../../shared/html/modules/modulePath'
@@ -475,6 +476,7 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
   const slice = (n: number) => html.slice(tokens[n].span.start, tokens[n].span.end)
   const entries = new Map<number, ReaderEntry>()
   const classic = new Map<number, string>()
+  let readsCurrentScript = false
   const tables = new Map<string, string>()
   if (sources) tokens.forEach(({ kind, name, attributes = [] }, index) => {
     if (kind !== 'start-tag' || name !== 'script' || attributes.some(a => editorAttribute.test(a.name))) return
@@ -486,6 +488,7 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
       if (type && !/^(?:text|application)\/(?:java|ecma)script$/.test(type) || ref && !local(ref)) return
       const script = ref ? sources.path(owner, ref) : owner
       let code = ref ? sources.text(script) : tokens[index + 1]?.kind === 'raw-text' ? slice(index + 1) : ''
+      readsCurrentScript ||= code.includes('currentScript')
       // Keep the script classic. Its imported table joins the module build,
       // with the same URL and object identity as a static ES import.
       for (const { reference, start, end } of classicTableImports(code).reverse()) {
@@ -601,8 +604,18 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
         } else if (a.name === 'src' && js || sheet) {
           const path = sources.path(owner, ref)
           if (sheet ? !/\.css$/i.test(path) : !/\.[cm]?[jt]sx?$/i.test(path)) throw new Error('网页代码文件类型错误 ' + path)
-          const bundled = sheet ? await sources.stylesheet(sources.text(path), path) :
-            type === 'module' ? scripts!.code.get(i)! : await minify(sources.scriptResources(classic.get(i) ?? sources.text(path), document))
+          let bundled: string
+          if (sheet) bundled = await sources.stylesheet(sources.text(path), path)
+          else if (type === 'module') bundled = scripts!.code.get(i)!
+          else {
+            let code = sources.scriptResources(classic.get(i) ?? sources.text(path), document)
+            if (readsCurrentScript) {
+              const page = owner.replace(/^web\/[^/]+\//, '')
+              const directory = page.slice(0, Math.max(0, page.lastIndexOf('/')))
+              code = classicScriptUrl(code, classicScriptPath(directory, ref), a.decodedValue)
+            }
+            bundled = await minify(code)
+          }
           const uri = 'data:text/' + (sheet ? 'css' : 'javascript') + ';charset=utf-8,' + encodeURIComponent(bundled)
           replacement = a.name + '="' + escapeHtml(uri) + '"'
         } else if (name === 'iframe' && a.name === 'src' && /\.html?(?:[?#]|$)/i.test(ref)) {

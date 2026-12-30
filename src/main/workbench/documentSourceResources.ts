@@ -182,7 +182,8 @@ async function captureHtml(model: Extract<DocumentModel, { kind: 'text' | 'markd
       // still reports a missing directory when it contains no usable images.
       if (binding.kind === 'untitled') return new Map<string, Uint8Array>()
       const root = await fs.realpath(path.dirname(binding.path))
-      const files = await readHtmlMediaDirectory(root, root, relative)
+      const files = await readHtmlMediaDirectory(root, root, relative, fs.readFile, undefined,
+        async filename => await options.currentSource?.(filename) ?? fs.readFile(filename))
       options.onDependencyDirectory?.(relative, files)
       return files
     },

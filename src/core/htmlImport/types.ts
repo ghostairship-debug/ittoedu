@@ -52,6 +52,8 @@ export interface ExtractHtmlResourcesInput {
   resourceReferences?: ReadonlyMap<string, { bytes: Uint8Array; mediaType: string }>
   /** The confined capture owner tracks directory reads within this one capture. */
   closedDirectories?: ReadonlySet<string>
+  /** Directory enumeration returns the stored spelling, even for a case-insensitive lookup. */
+  caseInsensitiveFiles?: boolean
 }
 
 export interface ExtractHtmlResourcesResult extends HtmlModuleDocument {
