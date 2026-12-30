@@ -2,6 +2,7 @@
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join, posix } from 'node:path'
 import { expect, it, vi } from 'vitest'
+import { ReaderSources } from '../../src/core/delivery/html'
 import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { insertGlxMaterials } from '../../src/main/workbench/glx/GlxInsert'
@@ -10,6 +11,29 @@ import { wavFixture } from '../helpers/glxMediaResources'
 import { glxOfficeSession } from '../helpers/glxOfficeSession'
 
 vi.mock('electron', () => ({ app: {} }))
+
+it.runIf(process.platform === 'win32')('同页大小写不同的同一视频只入库一次，另一网页仍有独立原件', async () => {
+  const draft = await glxOfficeSession({ 'start.html': '<h1>观察记录</h1>' })
+  const first = join(draft.root, 'one.html'), second = join(draft.root, 'two.html')
+  const video = '<video controls src="./motion.webm"></video>'
+  const both = video + '<video controls src="./MOTION.webm#t=1"></video>'
+  await writeFile(join(draft.root, 'motion.webm'), await readFile('tests/fixtures/r18CommonTasks/materials/motion.webm'))
+  await writeFile(first, both)
+  await writeFile(second, video)
+  const skipped: string[] = []
+  await insertGlxMaterials(draft.owner, [first, second], { epoch: draft.epoch, baseRevision: draft.session.revision,
+    pageId: 'start', libraryOnly: true }, draft.host, skipped)
+  expect(skipped).toEqual([])
+  const project = draft.snapshot()
+  expect(project.manifest.media).toHaveLength(2)
+  const one = Object.keys(project.files).find(file => file.endsWith('/one.html'))!
+  const two = Object.keys(project.files).find(file => file.endsWith('/two.html'))!
+  expect(project.files[one]).toBe(both)
+  const reader = new ReaderSources(project, file => draft.owner.readMediaRef(file)!.storageRef)
+  const original = reader.assetUrl(one, './motion.webm')
+  expect(reader.assetUrl(one, './MOTION.webm#t=1')).toBe(original + '#t=1')
+  expect(reader.assetUrl(two, './motion.webm')).not.toBe(original)
+})
 
 it.each([
   { title: '网页与引用的视频一起入库', libraryOnly: true, filename: 'motion.webm', tag: 'video' },

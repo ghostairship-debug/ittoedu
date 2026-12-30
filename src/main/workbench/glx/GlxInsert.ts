@@ -102,9 +102,21 @@ async function webSource(filename: string, kind: 'page' | 'block', draft: Origin
     },
   })
   const siblings = new Map<string, Member>()
+  const mediaNames = new Map<string, { file: string; name: string }>()
   for (const [relative, member] of siblingFiles) {
-    if (pathKey(relative) === pathKey(name)) continue
+    const key = pathKey(relative)
+    if (key === pathKey(name)) continue
     const mediaFile = streams.get(member)
+    if (mediaFile) {
+      // ReaderSources resolves case aliases within one original. Collapse
+      // them only for the same real file, preferring an open draft's bytes.
+      const prior = mediaNames.get(key)
+      if (prior?.file === mediaFile) {
+        if (!assets.has(relative)) continue
+        siblings.delete(prior.name)
+      }
+      mediaNames.set(key, { file: mediaFile, name: relative })
+    }
     siblings.set(relative, mediaFile ? { mediaFile } : member)
   }
   for (const [asset, value] of assets) siblings.set(asset, value)
