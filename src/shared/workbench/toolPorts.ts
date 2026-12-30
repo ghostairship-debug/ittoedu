@@ -441,6 +441,8 @@ export type SaveReceipt = {
 export type ExportReceipt = {
   /** The existing destination was explicitly preserved before publication. */
   destinationConflict?: true
+  /** A pinned HTML reader was packed from saved sources but publication was rejected. */
+  preparedFileVersion?: string
   /** `generated` means bytes exist but nothing was written yet. */
   status: 'written' | 'generated' | 'rejected' | 'failed'
   path?: string

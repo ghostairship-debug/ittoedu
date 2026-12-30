@@ -673,6 +673,7 @@ export function rejectedExport(request: ExecutionToolRecord) {
   if (rejected?.status !== 'rejected' || !rejected.format) return
   const destination = deliveryInput(request)?.destination
   return { destination: typeof destination === 'string' ? destination : undefined, reason: request.result.message,
+    preparedFileVersion: rejected.preparedFileVersion,
     offlineConflict: rejected.format === 'html-offline' && rejected.destinationConflict === true }
 }
 
@@ -859,10 +860,33 @@ function coversRevisionCheck(request: unknown, action: ViewCheckInput, receipt: 
   })
 }
 
+// Reopening an HTML entry creates a new editor identity. Match only the
+// refused publication, never rebind edit handles or the original document.
+function reopenedHtmlExport(record: SettledExecutionRun, refused: SettledExecutionTool, retry: SettledExecutionTool,
+  entry: string, output: ExportReceipt) {
+  const original = rejectedExport(refused)
+  if (!refused.sourceRunId || !retry.sourceRunId || refused.sourceRunId === retry.sourceRunId
+    || !original?.preparedFileVersion || original.preparedFileVersion !== output.fileVersion
+    || !currentDocumentExport(record, output)) return false
+  const live = record.currentDocuments?.[output.documentId]
+  const source = deliveryPath(record, entry)
+  if (!live?.htmlPath || live.dirty || !live.fileVersion || deliveryPath(record, live.htmlPath) !== source) return false
+  return record.tools.some(tool => {
+    if (tool.sourceRunId !== refused.sourceRunId || tool.requestId !== refused.requestId
+      || tool.state !== 'returned' || tool.result?.kind !== 'read') return false
+    const file = persistedFilePath(tool)
+    if (!file || deliveryPath(record, file) !== source) return false
+    const saved = saveFact(tool.call.name, tool.result)
+    const version = saved?.fileVersion ? 'sha256:' + saved.fileVersion : (tool.result.data as { afterVersion?: string }).afterVersion
+    return version === live.fileVersion
+  })
+}
+
 // A write may have been applied even when its requested follow-up was never
 // dispatched. Only later receipts can settle that intent, never a chat reply.
-function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCompletionIssue[] {
+function revisionDeliveryIssues(record: SettledExecutionRun) {
   const pending = new Map<string, ExecutionCompletionIssue>()
+  const reopened = new Set<SettledExecutionTool>()
   for (const [index, patch] of record.tools.entries()) {
     const intent = patch.revisionDelivery
     if (!intent || patch.notInvokedReason) continue
@@ -913,10 +937,15 @@ function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCompletion
       const output = exportFact(tool.call.name, tool.result)
       // A completed host delivery belongs to that batch's pinned revision.
       // A later save alone never asks for the reader to be regenerated.
-      if (destination && output && output.format === 'html-offline' && deliveryDocumentId(record, output.documentId) === documentId
+      if (destination && output && output.format === 'html-offline'
         && exportPaths(output).some(file => deliveryPath(record, file) === target)) {
-        if (tool === paired && currentExport(output) && writtenCompanion(record, tool)
-          || currentDocumentExport(record, output)) exported = true
+        if (deliveryDocumentId(record, output.documentId) === documentId) {
+          if (tool === paired && currentExport(output) && writtenCompanion(record, tool)
+            || currentDocumentExport(record, output)) exported = true
+        } else if (paired && reopenedHtmlExport(record, paired, tool, intent.path, output)) {
+          exported = true
+          reopened.add(paired)
+        }
       }
       const check = viewCheckReceipt(tool)
       if (checked || !exported || check?.status !== 'passed') continue
@@ -943,13 +972,14 @@ function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCompletion
       message: (creating ? '新建后' : '局改后') + '尚未确认完成' + missing.join('、') + '。',
     })
   }
-  return [...pending.values()]
+  return { issues: [...pending.values()], reopened }
 }
 
 /** Delivery obligations use the final typed intent and actual save/export facts,
  * not the sequence of content-writing attempts which led to that result. */
 function deliveryCompletionIssues(record: SettledExecutionRun): ExecutionCompletionIssue[] {
-  const issues = [...pendingSourceWrites(record), ...revisionDeliveryIssues(record)]
+  const revision = revisionDeliveryIssues(record)
+  const issues = [...pendingSourceWrites(record), ...revision.issues]
   // The publication owner supplies a concrete destination and immutable source
   // version. This is an output obligation, independently of intermediate calls.
   const publications=new Map<string,{tool:ExecutionToolRecord;status:string;path:string}>()
@@ -1031,7 +1061,7 @@ function deliveryCompletionIssues(record: SettledExecutionRun): ExecutionComplet
   }
   for (const request of lastAttempts.values()) if (!requests.has(request.key)) requests.set(request.key, request)
   for (const { tool, order, documentId, format, destination, target, key, refusal: rejected } of requests.values()) {
-    if (writtenCompanion(record, tool)) continue
+    if (writtenCompanion(record, tool) || revision.reopened.has(tool)) continue
     const actual = exports.findLast(({ exported: fact, order: writtenAt }) => fact?.status === 'written'
       && (!rejected || writtenAt > order)
       && deliveryDocumentId(record, fact.documentId) === documentId && fact.format === format

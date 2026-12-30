@@ -177,6 +177,7 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
     this.options.signalForRun?.(input.runId)?.throwIfAborted()
     await this.started({ runId: input.runId, operationId: input.operationId, requestDigest: input.requestDigest, kind: 'export', status: 'started' })
     let writing = false, destinationConflict = false
+    let preparedHtmlVersion: (() => string | undefined) | undefined
     try {
       const signal = this.options.signalForRun?.(input.runId)
       signal?.throwIfAborted()
@@ -223,6 +224,10 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
         warnings = built.warnings
         offlineHtml = built.offlineHtml
         matchesSavedSources = built.matchesSavedSources
+        // Only a refused, pinned reader needs evidence for a later retry.
+        // Keep its exact packaged identity without retaining the reader or its resources.
+        if (input.expectedRevision !== undefined && snapshot.binding.kind === 'file' && !snapshot.dirty)
+          preparedHtmlVersion = () => built.matchesSavedSources?.() ? createHash('sha256').update(built.bytes).digest('hex') : undefined
       }
       const current = await this.options.documents.read(input.documentId)
       if (current.epoch !== snapshot.epoch || documentDigest(current.binding) !== documentDigest(snapshot.binding))
@@ -302,6 +307,8 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
         throw error instanceof DocumentDeliveryOutcomeUnknown ? error : new DocumentDeliveryOutcomeUnknown(error)
       const receipt = failedExport(input, error instanceof Error ? error.message : String(error))
       if (destinationConflict) receipt.destinationConflict = true
+      const version = preparedHtmlVersion?.()
+      if (version) receipt.preparedFileVersion = version
       await this.options.operations.patch(input.runId, input.operationId, { status: 'failed', receipt })
       return receipt
     }
