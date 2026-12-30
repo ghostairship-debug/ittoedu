@@ -71,21 +71,33 @@ it.each(['open before patch', 'open after patch', 'edited'])('checks the shared 
   finally { window.close() }
 })
 
-it.each(['index.html', 'board.js'])('keeps a newer teacher edit in %s separate from the delivered pair', async name => {
+it.each([
+  { name: 'index.html', beforeExport: false },
+  { name: 'board.js', beforeExport: false },
+  { name: 'index.html', beforeExport: true },
+])('keeps a newer teacher edit in $name separate from the saved revision (before export $beforeExport)', async ({ name, beforeExport }) => {
   const linked = name === 'board.js'
   const source = linked ? 'document.title="夜场六点"' : '<!doctype html><title>夜场六点</title>'
   const delivered = source.replace('六点', '七点'), draft = source.replace('六点', '八点')
   const { host, send, workspaceRoot } = await creationWorkspace(async turn => {
     if (turn === 1) return { name: 'write', input: { to: name, body: [{ old: '六点', text: '七点' }],
       offline: linked ? { entry: 'index.html', to: 'show.html' } : 'show.html', finish: true } }
-    if (turn === 2) {
-      const { documentId, epoch, revision } = await host.open(original)
-      await host.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
-        mutation: { type: 'command', command: { type: 'markdown.replace', source: draft } } })
-    }
-    return '已交七点版。'
+    if (!beforeExport && turn === 2) await editDraft()
+    return beforeExport ? '只保存了原件。' : '已交七点版。'
   }, undefined, true, preview, true)
   const original = join(workspaceRoot, name), entry = join(workspaceRoot, 'index.html')
+  const editDraft = async () => {
+    const { documentId, epoch, revision } = await host.open(original)
+    await host.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+      mutation: { type: 'command', command: { type: 'markdown.replace', source: draft } } })
+  }
+  if (beforeExport) {
+    const execute = host.tools.execute.bind(host.tools)
+    host.tools.execute = async (...args) => {
+      if (args[2].name === 'document.export') await editDraft()
+      return execute(...args)
+    }
+  }
   if (linked) await writeFile(entry, '<!doctype html><script src="board.js"></script>')
   await writeFile(original, source)
   if (linked) await host.open(original)
@@ -93,8 +105,16 @@ it.each(['index.html', 'board.js'])('keeps a newer teacher edit in %s separate f
   const run = await send('将六点改为七点，保存原件并导出 show.html。', [],
     [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }])
   expect(await readFile(original, 'utf8')).toBe(delivered)
-  expect(await readFile(join(workspaceRoot, 'show.html'), 'utf8')).toContain('七点')
   expect(host.registry.findOpenFile(original)?.read()).toMatchObject({ dirty: true, model: { source: draft } })
+  if (beforeExport) {
+    expect(run.tools.find(t => t.call.name === 'document.export')?.result).toMatchObject({ kind: 'error', code: 'delivery-rejected' })
+    await expect(readFile(join(workspaceRoot, 'show.html'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(run.status).toBe('partial')
+    expect(run.remainingGoal?.join(' ')).toContain('导出 show.html')
+    expect(run.remainingGoal?.join(' ')).not.toContain('保存本批原件')
+    return
+  }
+  expect(await readFile(join(workspaceRoot, 'show.html'), 'utf8')).toContain('七点')
   expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
 })
 

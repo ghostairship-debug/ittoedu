@@ -155,6 +155,12 @@ function trialText(structure?: string[]) {
   return text.length > 1000 ? text.slice(0, 1000) + '…' : text
 }
 
+// If an action was sent but its result could not be observed, the initial
+// capture still identifies the preview. Its text cannot describe the outcome.
+function trialScope(frame: ReturnType<typeof read>) {
+  return frame?.identity ? frame : read(frame?.check?.initial)
+}
+
 function trialHistory(record: ExecutionRunRecord, target: string, requestId?: string) {
   const root = record.input.workspaceRoot
   if (!root) return
@@ -164,18 +170,19 @@ function trialHistory(record: ExecutionRunRecord, target: string, requestId?: st
   for (const tool of record.tools) {
     if (tool.requestId === requestId) break
     if (tool.call.name !== 'view.check' && tool.call.name !== 'view.observe') continue
-    const frame = read(tool.result), id = frame?.identity
+    const frame = read(tool.result), scope = trialScope(frame), id = scope?.identity
     const input = tool.call.input as { path?: string; reload?: boolean }
-    const page = frame?.path ?? input?.path
-    if (!id) continue
-    if (typeof page === 'string') identity = path.relative(file, path.resolve(root, page)) ? undefined : id
-    else if (!sameTrial(id, identity)) identity = undefined
-    isolated = !!identity && frame?.source === 'isolated-html-preview'
-    if (tool.origin || !identity) continue
+    const page = scope?.path ?? input?.path
+    const matches = typeof page === 'string' ? !path.relative(file, path.resolve(root, page)) : sameTrial(id, identity)
+    if (id) {
+      identity = matches ? id : undefined
+      isolated = !!identity && scope?.source === 'isolated-html-preview'
+    }
+    if (tool.origin || !matches) continue
     if (frame?.check?.steps.length) {
       before = tool
       reload = undefined
-    } else if (input?.reload && sameTrial(id, read(before?.result)?.identity)) reload = tool
+    } else if (input?.reload) reload = sameTrial(id, trialScope(read(before?.result))?.identity) ? tool : undefined
   }
   return { isolated, before, reload }
 }
@@ -194,7 +201,7 @@ export function previousPageTrial(record: ExecutionRunRecord, requestId: string,
   return { callId: before.callId, evidence: {
     status: check.status, fault: check.fault, appliedSteps: check.appliedSteps, observationStep: check.observationStep, viewport: frame.viewport,
     steps: check.steps.map(s => ({ index: s.index, target: s.target?.label, within: s.target?.within, action: s.action ?? s.tool })),
-    visible: trialText(frame.structure),
+    ...(frame.structure && { visible: trialText(frame.structure) }),
     // Refresh has its own receipt and does not itself verify persistent progress.
     ...(reload && refreshed && { reload: { visible: trialText(refreshed.structure), viewport: refreshed.viewport,
       sourceId: toolResultSourceId(record.runId, reload.callId) } }),
