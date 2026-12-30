@@ -10,6 +10,8 @@ export interface ReadHtmlClosureInput {
   rootDir?: string
   sourceHtml?: string
   currentSource?(filename: string): Promise<string | undefined>
+  /** The local member and its actual file, including reads from a live draft. */
+  onResolve?(relative: string, filename: string): void
   /** Capture-local byte reuse; called only after the original realpath checks. */
   readFile?(filename: string): Promise<Uint8Array>
   javascriptAnalysisCache?: ExtractHtmlResourcesInput['javascriptAnalysisCache']
@@ -30,7 +32,8 @@ export const isHtmlDirectoryImage = (name: string) => /\.(?:png|jpe?g|gif|webp|s
 /** Only a concrete image directory already named by a resource expression is
  * expanded. Each file stays inside the same authorized realpath closure. */
 export async function readHtmlMediaDirectory(base: string, root: string, reference: string,
-  readBytes: (filename: string) => Promise<Uint8Array> = readFile): Promise<ReadonlyMap<string, Uint8Array>> {
+  readBytes: (filename: string) => Promise<Uint8Array> = readFile,
+  onResolve?: ReadHtmlClosureInput['onResolve']): Promise<ReadonlyMap<string, Uint8Array>> {
   const requested = resolve(base, reference)
   if (!confined(root, requested)) return new Map()
   const directory = await realpath(requested)
@@ -39,7 +42,10 @@ export async function readHtmlMediaDirectory(base: string, root: string, referen
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     if (!entry.isFile() || !isHtmlDirectoryImage(entry.name)) continue
     const filename = await realpath(resolve(directory, entry.name))
-    if (confined(root, filename)) files.set(`${reference}/${entry.name}`, await readBytes(filename))
+    if (!confined(root, filename)) continue
+    const member = `${reference}/${entry.name}`
+    files.set(member, await readBytes(filename))
+    onResolve?.(member, filename)
   }
   return files
 }
@@ -152,20 +158,21 @@ export async function readHtmlClosure(input: ReadHtmlClosureInput): Promise<Read
 /** Capture a source string and its relative files using the caller's resolved directory and resource root. */
 export async function captureHtmlDirectoryClosure(input: {
   html: string; base: string; root: string
-} & Pick<ReadHtmlClosureInput, 'currentSource' | 'readFile' | 'javascriptAnalysisCache' | 'onJavaScriptAnalysis' | 'portableData'>): Promise<ReadHtmlClosureResult> {
+} & Pick<ReadHtmlClosureInput, 'currentSource' | 'readFile' | 'onResolve' | 'javascriptAnalysisCache' | 'onJavaScriptAnalysis' | 'portableData'>): Promise<ReadHtmlClosureResult> {
   const { base, root } = input
   const readBytes = input.readFile ?? readFile
   return captureHtmlClosure({ html: input.html, portableData: input.portableData, javascriptAnalysisCache: input.javascriptAnalysisCache,
     onJavaScriptAnalysis: input.onJavaScriptAnalysis,
-    readRelativeDirectory: reference => readHtmlMediaDirectory(base, root, reference, readBytes), readRelative: async reference => {
+    readRelativeDirectory: reference => readHtmlMediaDirectory(base, root, reference, readBytes, input.onResolve), readRelative: async reference => {
     const filename = resolve(base, reference)
     if (!confined(root, filename)) return undefined
     const target = await resolveSourceInputPath(filename)
     if (!confined(root, target.filename)) return undefined
     const current = await input.currentSource?.(target.filename)
-    if (current !== undefined) return new TextEncoder().encode(current)
-    if (target.missing) throw target.missing
-    return readBytes(target.filename)
+    if (current === undefined && target.missing) throw target.missing
+    const bytes = current !== undefined ? new TextEncoder().encode(current) : await readBytes(target.filename)
+    input.onResolve?.(reference, target.filename)
+    return bytes
   } })
 }
 

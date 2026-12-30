@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { join, posix } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { ReaderSources } from '../../src/core/delivery/html'
@@ -11,6 +11,51 @@ import { wavFixture } from '../helpers/glxMediaResources'
 import { glxOfficeSession } from '../helpers/glxOfficeSession'
 
 vi.mock('electron', () => ({ app: {} }))
+
+it.runIf(process.platform === 'win32')('目录联接下视频与 SVG 混用大小写时，整批网页仍可入库并重开', async () => {
+  const draft = await glxOfficeSession({ 'start.html': '<h1>观察记录</h1>' })
+  const first = join(draft.root, 'normal.html')
+  const site = join(draft.root, 'site'), link = join(draft.root, 'linked')
+  const media = join(site, 'originals'), alias = join(site, 'media')
+  const video = await readFile('tests/fixtures/r18CommonTasks/materials/motion.webm')
+  const html = '<link rel="stylesheet" href="Media/show.css"><link rel="stylesheet" href="media/SHOW.css">' +
+    '<video src="media/a.webm"></video><video src="MEDIA/b.webm"></video><video src="MEDIA/A.webm#t=1"></video>' +
+    '<img src="logo.svg"><img src="LOGO.svg#mark">'
+  await mkdir(media, { recursive: true })
+  await writeFile(join(media, 'a.webm'), video)
+  await writeFile(join(media, 'b.webm'), video)
+  const css = join(media, 'show.css')
+  await writeFile(css, 'body { color: gray }')
+  const { documentId, epoch, revision } = await draft.host.open(css)
+  const source = 'body { color: green }'
+  const result = await draft.host.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, actor: 'human',
+    operationId: 'edit-css', mutation: { type: 'command', command: { type: 'markdown.replace', source } } })
+  expect(result.status).toBe('applied')
+  await writeFile(join(site, 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><circle id="mark" r="3"/></svg>')
+  await writeFile(first, '<p>正常页</p>')
+  await writeFile(join(site, 'mixed.html'), html)
+  const skipped: string[] = []
+  await symlink(site, link, 'junction')
+  await symlink(media, alias, 'junction')
+  try {
+    await insertGlxMaterials(draft.owner, [first, join(link, 'mixed.html')], { epoch: draft.epoch, baseRevision: draft.session.revision,
+      pageId: 'start', libraryOnly: true }, draft.host, skipped)
+  } finally { await unlink(alias); await unlink(link) }
+  expect(skipped).toEqual([])
+  const project = await draft.save()
+  const pages = Object.keys(project.files)
+  expect(pages.some(file => file.endsWith('/normal.html'))).toBe(true)
+  const page = pages.find(file => file.endsWith('/mixed.html'))!
+  expect(project.files[page]).toBe(html)
+  expect(project.manifest.media).toHaveLength(2)
+  expect(pages.filter(file => /\/logo\.svg$/i.test(file))).toHaveLength(1)
+  const reader = new ReaderSources(project, file => file)
+  expect(reader.text(reader.path(page, 'media/show.css'))).toBe(source)
+  expect(await readFile(css, 'utf8')).toBe('body { color: gray }')
+  expect(reader.assetUrl(page, 'MEDIA/b.webm')).not.toBe(reader.assetUrl(page, 'media/a.webm'))
+  expect(reader.assetUrl(page, 'MEDIA/A.webm#t=1')).toBe(reader.assetUrl(page, 'media/a.webm') + '#t=1')
+  expect(reader.assetUrl(page, 'LOGO.svg#mark')).toBe(reader.assetUrl(page, 'logo.svg') + '#mark')
+}, 20_000)
 
 it.runIf(process.platform === 'win32')('同页大小写不同的同一视频只入库一次，另一网页仍有独立原件', async () => {
   const draft = await glxOfficeSession({ 'start.html': '<h1>观察记录</h1>' })

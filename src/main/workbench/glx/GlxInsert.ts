@@ -67,15 +67,6 @@ async function webSource(filename: string, kind: 'page' | 'block', draft: Origin
     current = /\.html?$/i.test(filename) ? encodePortableHtml(opened.model.source) : Buffer.from(opened.model.source)
     assets = sourceResourceFiles(opened.model.resources)
   }
-  // The closure reader verifies the real path before asking for a draft.
-  const currentSource = host && (async (target: string) => {
-    const dependency = await host.readOpenedSource(target)
-    if (!dependency || !('source' in dependency.model)) return
-    const relative = path.relative(path.dirname(filename), target).split(path.sep).join('/')
-    const relativeKey = pathKey(relative)
-    for (const key of [...assets.keys()]) if (pathKey(key) === relativeKey) assets.delete(key)
-    return dependency.model.source
-  })
   const bytes = current ?? await readFile(filename)
   const markdown = /\.(?:md|markdown)$/i.test(filename)
   const { text } = decodeHtmlSource(bytes, !markdown)
@@ -88,12 +79,28 @@ async function webSource(filename: string, kind: 'page' | 'block', draft: Origin
       return { kind, name, content: encodePortableHtml(page.html), siblings: page.siblings, designSize: page.designSize }
   }
   if (draft.virtual) return { kind, name, content: bytes, ...(assets.size && { siblings: assets }) }
+  // The closure reader verifies the real path before asking for a draft.
+  const drafts = new Set<string>()
+  const currentSource = host && (async (target: string) => {
+    const dependency = await host.readOpenedSource(target)
+    if (!dependency || !('source' in dependency.model)) return
+    drafts.add(target)
+    return dependency.model.source
+  })
   // Resolve precisely what the Markdown reader renders, while keeping the editable original.
   const sourceHtml = markdown ? await renderTextOriginal(text, filename) : text
   const streams = new Map<Uint8Array, string>()
+  const resolved = new Map<string, string>()
   // Keep the author's original HTML, CSS and scripts. Only use closure analysis
   // to discover local members under its realpath root. Media are never buffered.
   const { siblingFiles } = await readHtmlClosure({ htmlPath: filename, sourceHtml, currentSource, portableData: true,
+    onResolve(relative, file) {
+      resolved.set(relative, file)
+      if (drafts.has(file)) {
+        const relativeKey = pathKey(relative)
+        for (const key of assets.keys()) if (pathKey(key) === relativeKey) assets.delete(key)
+      }
+    },
     readFile: async file => {
       if (!playable(file)) return readFile(file)
       const marker = new Uint8Array()
@@ -102,24 +109,37 @@ async function webSource(filename: string, kind: 'page' | 'block', draft: Origin
     },
   })
   const siblings = new Map<string, Member>()
-  const mediaNames = new Map<string, { file: string; name: string }>()
-  for (const [relative, member] of siblingFiles) {
+  // GLX stores a single spelling per directory and file. Keep the logical
+  // URL through junctions and merge file aliases only for the same real file.
+  const folders = new Map<string, string>()
+  const names = new Map<string, { relative: string; logical: string }>()
+  function memberName(relative: string) {
     const key = pathKey(relative)
-    if (key === pathKey(name)) continue
-    const mediaFile = streams.get(member)
-    if (mediaFile) {
-      // ReaderSources resolves case aliases within one original. Collapse
-      // them only for the same real file, preferring an open draft's bytes.
-      const prior = mediaNames.get(key)
-      if (prior?.file === mediaFile) {
-        if (!assets.has(relative)) continue
-        siblings.delete(prior.name)
-      }
-      mediaNames.set(key, { file: mediaFile, name: relative })
+    const prior = names.get(key)
+    if (prior) {
+      if (prior.relative !== relative && (!resolved.has(relative) || resolved.get(relative) !== resolved.get(prior.relative)))
+        throw new Error('同名引用指向不同的原件：' + prior.relative + '、' + relative)
+      return prior.logical
     }
-    siblings.set(relative, mediaFile ? { mediaFile } : member)
+    const parts = relative.split('/')
+    const leaf = parts.pop()!
+    let directory = ''
+    for (const part of parts) {
+      const folder = directory + part + '/'
+      const key = pathKey(folder)
+      directory = folders.get(key) ?? folder
+      folders.set(key, directory)
+    }
+    const logical = directory + leaf
+    names.set(key, { relative, logical })
+    return logical
   }
-  for (const [asset, value] of assets) siblings.set(asset, value)
+  for (const [relative, member] of siblingFiles) {
+    if (pathKey(relative) === pathKey(name)) continue
+    const mediaFile = streams.get(member)
+    siblings.set(memberName(relative), mediaFile ? { mediaFile } : member)
+  }
+  for (const [asset, value] of assets) siblings.set(memberName(asset), value)
   // The editor and reader share a UTF-8 source. Keep a separately extractable
   // original when transcoding a legacy page, including UTF-16 with a BOM.
   let content: Uint8Array = bytes
