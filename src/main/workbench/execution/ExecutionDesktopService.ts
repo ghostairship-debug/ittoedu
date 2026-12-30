@@ -10,7 +10,7 @@ import type { AcpSessionSegment } from '../../../shared/workbench/acp'
 import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { promises as fs } from 'node:fs'
-import { executionDesktopRequestSchema, executionDocumentReferenceSchema, executionContentOutputSchema, executionSelectionTargetSchema, glxFocusLabel, matchesDisclosedSelection, type ConversationHomeInput, type ExecutionDocumentReference, type ExecutionSendInput, type ExecutionSendResult, type ExecutionSubmissionRecord, type RendererTimingStamp } from '../../../shared/workbench/executionDesktop'
+import { executionDesktopRequestSchema, executionDocumentReferenceSchema, executionContentOutputSchema, executionSelectionTargetSchema, glxFocusLabel, matchesDisclosedSelection, acpOfficeOnlyIssue, officeOnlyIssue, restoreOfficeOnly, type ConversationHomeInput, type ExecutionDocumentReference, type ExecutionSendInput, type ExecutionSendResult, type ExecutionSubmissionRecord, type RendererTimingStamp } from '../../../shared/workbench/executionDesktop'
 import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
 import { originalMessageTarget, type ConversationMessage, type ConversationRecord } from '../../../shared/workbench/conversations'
 import { userMessageWindow } from '../../../shared/workbench/executionUserMessageWindow'
@@ -707,6 +707,7 @@ export class ExecutionDesktopService {
         ...(binding?.kind === 'file' && { pinnedPath: binding.path }),
         ...(document.htmlFocus && { htmlFocus: document.htmlFocus }),
         ...(document.glxSelection && { glxSelection: document.glxSelection }),
+        ...(document.officeOnly && { officeOnly: document.officeOnly }),
         ...(document.canvasPoint && { canvasPoint: document.canvasPoint }),
         ...(document.referenceId ? { referenceId: document.referenceId } : {}), ...(document.pinned !== undefined ? { pinned: document.pinned } : {}),
         ...(document.displayLabel ? { displayLabel: document.displayLabel } : {}), epoch: document.epoch, revision: document.revision, writeScope: document.writable, ...(document.selection?.length ? { selection: document.selection } : {}) }
@@ -718,6 +719,7 @@ export class ExecutionDesktopService {
     const pinned = (refs: ConversationRecord['frozenContextRefs']) => refs.filter(ref => ref.pinned === true).map(ref => ({
       documentId: ref.documentId, epoch: ref.epoch, revision: ref.revision, writable: ref.writeScope ?? [],
       ...(ref.htmlFocus && { htmlFocus: ref.htmlFocus }),
+      ...(ref.officeOnly && { officeOnly: ref.officeOnly }),
       ...(ref.selection?.length ? { selection: ref.selection } : {}),
     }))
     const canonical = (value: unknown) => JSON.stringify(value, (_key, item: unknown) => item && typeof item === 'object' && !Array.isArray(item)
@@ -829,6 +831,9 @@ export class ExecutionDesktopService {
 
   private async prepareSubmission(input: ExecutionSendInput, current: ConversationRecord, digest: string,
     frozenContext?: InputContext['context']): Promise<StoredExecutionSubmission> {
+    // A verified continuation can carry an older submission's original card.
+    const issue = officeOnlyIssue(input.retryOfRunId ? restoreOfficeOnly(input.documents, input.fileContext) : input.documents, input.fileContext)
+    if (issue) throw refused(issue)
     const studioProposal = current.element?.documentId.startsWith('studio:') && !input.documents.length && !input.fileContext
     if (studioProposal && (input.permission !== 'read-only' || input.orchestration || input.studioPlan))
       throw refused('请在画布中核对修改建议，运行流程需从工作流画布发起。')
@@ -1086,7 +1091,8 @@ export class ExecutionDesktopService {
     if (record.runId && current.runIndex.builtinRunIds.at(-1) !== record.runId) return
     if (current.inputDraft || current.inputAttachments.length) return
     await this.conversations.updateConversation({ workspaceId: record.workspaceId, conversationId: record.conversationId, expectedRevision: current.revision,
-      patch: { inputDraft: record.text, inputAttachments: record.attachments, frozenContextRefs: this.refs(record.documents),
+      patch: { inputDraft: record.text, inputAttachments: record.attachments,
+        frozenContextRefs: this.refs(restoreOfficeOnly(record.documents, record.fileContext)),
         draftTarget: originalMessageTarget(record.fileContext) } })
   }
   private async startSubmission(record: StoredExecutionSubmission, continuation = record.continuation, pageReply?: PageReply): Promise<StoredExecutionSubmission> {
@@ -1319,7 +1325,8 @@ export class ExecutionDesktopService {
     if (previous && await this.activeRun(current)) throw refused('当前会话仍有运行中的任务，请等待结束后继续原任务')
     if (previous && (current.inputDraft && current.inputDraft !== input.text
       || current.inputAttachments.length && JSON.stringify(current.inputAttachments) !== JSON.stringify(input.attachments ?? [])
-      || !this.samePinnedDraftReferences(current, input.documents)))
+      || !this.samePinnedDraftReferences(current, current.frozenContextRefs.some(ref => ref.pinned && ref.officeOnly)
+        ? restoreOfficeOnly(input.documents, input.fileContext) : input.documents)))
       throw refused('输入框已有另一份草稿，请先处理后再继续原任务')
     const queuedBehindRun = !previous
       ? current.runIndex.builtinRunIds.findLast(id => pending.includes(id)) : undefined
@@ -1694,6 +1701,8 @@ export class ExecutionDesktopService {
           catch (error) { throw refused(error instanceof Error ? error.message : 'ACP 操作未完成') }
         }
         case 'acp-send': {
+          const issue = acpOfficeOnlyIssue(input.documents)
+          if (issue) throw refused(issue)
           if (parseExecutionCommand(input.text).orchestration)
             throw refused('/workflow 需要果铃内置入口；请切回果铃内置后发送，当前草稿已保留。')
           try { return await (await this.acpController(input)).send(input) }

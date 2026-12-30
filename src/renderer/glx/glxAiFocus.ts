@@ -11,6 +11,7 @@ type BehaviorFocus = {
 }
 type DataFocus = {
   kind: 'cell' | 'office' | 'media' | 'binding'; sourcePath: string; sheet?: string; range?: string
+  officeOnly?: ExecutionDocumentReference['officeOnly']
   targetPath?: string; targetField?: string; pageId?: string; blockId?: string; draft?: boolean
 }
 type PassageFocus = { kind: 'source' | 'passage'; path: string; text: string; from: number; to: number
@@ -85,6 +86,7 @@ export function glxFocusReferences(project: ProjectData, base: ExecutionDocument
   const key = [focus.kind, source?.id, block?.id, (!data && focus.id) || detail, destinations]
   const prefix = focus.kind === 'media' ? ':glx-focus:media:' : ':glx-focus:'
   return [{ ...base, displayLabel, referenceId: base.documentId + prefix + JSON.stringify(key),
+    ...(data && focus.officeOnly && { officeOnly: focus.officeOnly }),
     ...(targets.length && { selection: targets }),
     ...(source && { glxSelection: { pageId: source.id, blockIds: block ? [block.id] : [] } }) }]
 }

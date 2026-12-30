@@ -12,6 +12,10 @@ import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
 import type { ExecutionSendResult, ExecutionSubmissionRecord } from '../../src/shared/workbench/executionDesktop'
 import { closeDocumentFlow } from '../../src/main/workbench/documentCloseFlow'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
+import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
+import { resourceContentSha256 } from '../../src/shared/resourceContent'
+import { projectModel } from '../helpers/glxOfficeSession'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 
 const directories: string[] = []
 afterEach(async () => {
@@ -52,6 +56,53 @@ async function waitUntil(read: () => Promise<boolean>) {
 }
 
 describe('durable execution submissions', () => {
+  it('keeps a GLX Office selection limit on restart and failure, refusing a missing or different selection', async () => {
+    const fetch = vi.fn(async () => new Response('not authorized', { status: 401 }))
+    const { service, documents, conversation, identity, open } = await fixture(fetch)
+    const { bytes } = await applyOfficeContent(undefined, { format: 'xlsx', operation: 'create',
+      sheets: [{ name: 'Scores', rows: [[42], [78]] }] })
+    const { documentId, epoch, revision } = await documents.createGlx(projectModel({ 'scores.xlsx': bytes }))
+    const officeOnly = { path: 'project:scores.xlsx', selection: { format: 'xlsx' as const, sheet: 'Scores', range: 'A1' } }
+    const reference = { documentId, epoch, revision, writable: [{ kind: 'document' as const }], pinned: true, officeOnly,
+      referenceId: documentId + ':glx-focus:office', displayLabel: 'Office · scores.xlsx · 仅修改选区 · Scores!A1' }
+    const input = { ...identity, text: '只把第一格改成 45', documents: [reference] }
+    try {
+      await service.operate({ ...input, type: 'draft', expectedRevision: conversation.revision,
+        draftTarget: { held: 'draft', files: [] } })
+    } finally { await service.shutdown() }
+    const restored = open()
+    try {
+      const read = () => restored.operate({ type: 'conversation', ...identity }) as Promise<ConversationRecord>
+      const draft = await read()
+      expect(draft.frozenContextRefs[0].officeOnly).toEqual(officeOnly)
+      const send = (range?: string) => restored.operate({ ...input, type: 'send', submissionId: crypto.randomUUID(),
+        expectedRevision: draft.revision, permission: 'workspace',
+        fileContext: { references: [], openFiles: [], ...(range && { officeCard: {
+          path: officeOnly.path, project: { documentId, epoch, revision }, bindingVersion: 1,
+          fileVersion: resourceContentSha256(bytes), restrictToSelection: true, selection: { ...officeOnly.selection, range },
+        } }) } }) as Promise<ExecutionSendResult>
+      await expect(send()).rejects.toThrow('仅修改选区')
+      await expect(send('A2')).rejects.toThrow('仅修改选区')
+      expect(await read()).toEqual(draft)
+      expect(fetch).not.toHaveBeenCalled()
+      const result = await send('A1')
+      expect((await restored.engine.wait(result.run!.runId)).status).toBe('failed')
+      await waitUntil(async () => (await read()).inputDraft === input.text)
+      const failed = await read()
+      expect(failed.frozenContextRefs[0].officeOnly).toEqual(officeOnly)
+      expect(fetch).toHaveBeenCalledOnce()
+      const retry = await restored.operate({ ...input, type: 'send', submissionId: crypto.randomUUID(),
+        expectedRevision: failed.revision, permission: 'workspace', retryOfRunId: result.run!.runId,
+        fileContext: result.submission.fileContext }) as ExecutionSendResult
+      expect(retry.submission.documents[0].officeOnly).toEqual(officeOnly)
+      expect(retry.submission.fileContext?.officeCard).toMatchObject({ ...officeOnly, restrictToSelection: true })
+      await restored.engine.wait(retry.run!.runId)
+    } finally {
+      await restored.shutdown()
+      await closeTestDocuments(documents)
+    }
+  }, 30000)
+
   it('restores the original unpinned sheet after failure without reusing open tabs or resending', async () => {
     const fetch = vi.fn(async () => new Response('not authorized', { status: 401 }))
     const { service, directory, documents, conversation, identity, open } = await fixture(fetch)

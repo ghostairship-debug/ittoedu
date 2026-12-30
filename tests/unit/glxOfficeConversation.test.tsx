@@ -12,6 +12,8 @@ import { workbenchSelection } from '../../src/renderer/workbench/SelectionContex
 import { createWordEditor } from '../../src/renderer/documentFiles/office/wordEditorKernel'
 import { captureGlxOfficeConversation, mergeGlxOfficeContext, officeQuoteCaption } from '../../src/renderer/documentFiles/office/glxOfficeConversation'
 import { executionFileContextSchema } from '../../src/shared/workbench/fileContext'
+import { acpOfficeOnlyIssue, officeOnlyIssue, restoreOfficeOnly } from '../../src/shared/workbench/executionDesktop'
+import { wholeDocumentReference } from '../../src/renderer/workbench/composerReferences'
 import { glxOfficeSession } from '../helpers/glxOfficeSession'
 
 const browserArray = globalThis.Uint8Array
@@ -86,6 +88,18 @@ it('takes the active GLX cell through a real scoped Office run, follows the next
   const context = await capture()
   const card = context.officeCard!
   expect(card).toMatchObject({ path: 'project:' + path, restrictToSelection: true, selection: { format: 'xlsx', range: 'B2', sheet } })
+  const quoted = refs()
+  expect(quoted[0].officeOnly).toEqual({ path: card.path, selection: card.selection })
+  expect(officeOnlyIssue(quoted, context)).toBeUndefined()
+  expect(officeOnlyIssue(quoted)).toContain('仅修改选区')
+  expect(acpOfficeOnlyIssue(quoted)).toContain('仅修改选区')
+  expect(officeOnlyIssue([wholeDocumentReference(quoted[0])])).toBeUndefined()
+  expect(officeOnlyIssue(first)).toBeUndefined()
+  expect(acpOfficeOnlyIssue(first)).toBeUndefined()
+  const legacy = [{ ...quoted[0], officeOnly: undefined }]
+  expect(officeOnlyIssue(legacy)).toContain('仅修改选区')
+  expect(officeOnlyIssue(legacy, context)).toContain('仅修改选区')
+  expect(restoreOfficeOnly(legacy, context)).toEqual(quoted)
   const merged = mergeGlxOfficeContext({ references: [{ path: '资料.txt', scope: 'file', pinned: true }], openFiles: [] }, context)
   expect(merged.references.map(ref => ref.path)).toEqual([card.path, '资料.txt'])
   const runId = randomUUID(), tools = h.host.tools
@@ -127,13 +141,18 @@ it('keeps the opened Word paragraph through assistant focus and writes an anchor
   const { bytes } = await applyOfficeContentOffThread(undefined, { operation: 'create', format: 'docx',
     blocks: [{ type: 'paragraph', text: '标题' }, { type: 'paragraph', text: '这段内容需要改写' }] })
   const path = '范文.docx'
-  const { h, capture, setScope, refresh } = await editor(path, bytes, { x: 0, y: 0, paragraph: 1 })
+  const { h, capture, refs, setScope, refresh } = await editor(path, bytes, { x: 0, y: 0, paragraph: 1 })
   screen.getByLabelText('AI 引用范围').focus()
   setScope('only')
   const card = (await capture()).officeCard!
   expect(card.selection).toEqual({
     format: 'docx', start: { paragraph: 1, offset: 0 }, end: { paragraph: 1, offset: 8 }, wholeParagraphs: [1],
   })
+  const quoted = refs()
+  expect(quoted[0].officeOnly?.selection).toEqual(card.selection)
+  expect(officeOnlyIssue(quoted, { references: [], openFiles: [], officeCard: { ...card,
+    selection: { format: 'docx', start: { paragraph: 1, offset: 0 }, end: { paragraph: 1, offset: 4 } },
+  } })).toContain('仅修改选区')
   const add = (index: number) => executeGlxOffice(h.session, 'office.edit', {
     path, content: { format: 'docx', edits: [{ type: 'addComment', index, from: 2, to: 4, text: '建议加入例子' }] },
   }, { card, expectedRevision: h.session.revision })

@@ -1,6 +1,6 @@
 import { studioPlanSchema, type StudioPlan } from './studioPlan'
 import { workflowLibraryRequestSchema } from './workflowLibrary'
-import { executionFileContextSchema, type ExecutionFileContext } from './fileContext'
+import { executionFileContextSchema, officeOnlySchema, type ExecutionFileContext } from './fileContext'
 import { acpDesktopRequestSchema, type AcpDesktopRequest, type AcpDesktopResult, type AcpSendInput, type AcpSnapshotEvent } from './acpDesktop'
 import { z } from 'zod'
 import { validHomePath, draftTargetSchema, executionAdvancementModeSchema, type ExecutionAdvancementMode, type ConversationElementScope, type ConversationRecord, type WorkspaceRecord } from './conversations'
@@ -52,6 +52,7 @@ export const executionDocumentReferenceSchema = z.object({ documentId: id, epoch
   /** Composer identity; independent references may address the same document. */
   referenceId: id.optional(), pinned: z.boolean().optional(), displayLabel: id.optional(),
   htmlFocus: htmlFocusSchema.optional(),
+  officeOnly: officeOnlySchema.optional(),
   /** Visible page and selected blocks are context only. They grant no write access. */
   glxSelection: z.object({ pageId: id, blockIds: z.array(id) }).strict().optional(),
   /** Click in surface coordinates, separate from selection/writable targets. */
@@ -59,6 +60,37 @@ export const executionDocumentReferenceSchema = z.object({ documentId: id, epoch
     x: z.number().finite(), y: z.number().finite(), rendered: z.string().max(512).optional() }).strict().optional(),
 }).strict()
 export type ExecutionDocumentReference = z.infer<typeof executionDocumentReferenceSchema>
+
+// Older submissions have the prepared card but no separate draft restriction.
+export function restoreOfficeOnly(documents: ExecutionDocumentReference[], context?: ExecutionFileContext) {
+  const card = context?.officeCard, project = card?.project
+  if (!card?.restrictToSelection || !project) return documents
+  return documents.map(ref => ref.documentId === project.documentId && !ref.officeOnly
+    ? { ...ref, officeOnly: { path: card.path, selection: card.selection } } : ref)
+}
+
+// An unsent quote from an older build may carry only the explicit warning.
+// It can require reselection, but cannot supply an address or authorize edits.
+function officeOnlyReference(ref: ExecutionDocumentReference) {
+  return ref.officeOnly || /^Office · .+\.(?:docx|xlsx|pptx) · 仅修改选区(?: · |$)/i.test(glxFocusLabel(ref) ?? '')
+}
+
+export function officeOnlyIssue(documents: readonly ExecutionDocumentReference[], context?: ExecutionFileContext) {
+  const ref = documents.find(officeOnlyReference)
+  if (!ref) return
+  const card = context?.officeCard, limit = ref.officeOnly
+  if (!limit?.selection || documents.length !== 1 || !card?.restrictToSelection || !card.project
+    || card.project.documentId !== ref.documentId || card.project.epoch !== ref.epoch
+    || !card.selection || card.path !== limit.path
+    || JSON.stringify(officeOnlySchema.shape.selection.parse(limit.selection))
+      !== JSON.stringify(officeOnlySchema.shape.selection.parse(card.selection)))
+    return '“仅修改选区”无法确认原选区。请回到原件重新选择，或明确切换引用范围。'
+}
+
+export function acpOfficeOnlyIssue(documents: readonly ExecutionDocumentReference[]) {
+  if (documents.some(officeOnlyReference))
+    return '“仅修改选区”需要果铃内置入口。请切回果铃内置，或明确切换引用范围。'
+}
 
 /** A visible relationship label is read context. It cannot be used as a tool address. */
 export function glxFocusLabel(reference?: Pick<ExecutionDocumentReference, 'documentId' | 'referenceId' | 'displayLabel'>) {

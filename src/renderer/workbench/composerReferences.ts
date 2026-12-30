@@ -139,7 +139,7 @@ export function automaticComposerReferences(captured: readonly ExecutionDocument
 }
 
 export function wholeDocumentReference(reference: ExecutionDocumentReference) {
-  return { ...reference, selection: undefined, htmlFocus: undefined, glxSelection: undefined, canvasPoint: undefined,
+  return { ...reference, selection: undefined, htmlFocus: undefined, glxSelection: undefined, canvasPoint: undefined, officeOnly: undefined,
     referenceId: `${reference.documentId}:file`, displayLabel: isGlxReference(reference) ? '全作' : '文档' }
 }
 /** Opening the source tab of a restricted selection also emits a document

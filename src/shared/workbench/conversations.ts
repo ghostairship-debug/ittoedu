@@ -43,6 +43,7 @@ export interface FrozenConversationContextRef {
   /** Read-only context; never an implied grant to write the selected objects. */
   selection?: import('./tools').ToolTarget[]
   htmlFocus?: import('./executionDesktop').HtmlFocus
+  officeOnly?: import('./executionDesktop').ExecutionDocumentReference['officeOnly']
   glxSelection?: import('./executionDesktop').ExecutionDocumentReference['glxSelection']
   canvasPoint?: import('./executionDesktop').ExecutionDocumentReference['canvasPoint']
   writeScope?: import('./tools').ToolTarget[]

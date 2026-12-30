@@ -13,6 +13,7 @@ import './officeSelectionTools.css'
 
 interface ProjectOfficeHost {
   selectionRef?: { current: OfficeSelection | null }
+  onEditScope?(scope?: OfficeSelection['editScope']): void
   onWordPage?(page?: OfficeSelection): void
   binding: FileArtifactBinding
   usage: number
@@ -89,6 +90,14 @@ export function OfficeSelectionTools({ active, selection, selectionKey, placemen
     selectionRef.current = selection
     return () => { selectionRef.current = null }
   }, [selectionRef, selection])
+  // Two text selections can have the same paragraph caption.
+  const reportScope = host?.project?.onEditScope
+  const scopeKey = reportScope && JSON.stringify(selection?.editScope)
+  useLayoutEffect(() => {
+    if (!reportScope) return
+    reportScope(selection?.editScope)
+    return () => reportScope(undefined)
+  }, [reportScope, scopeKey])
   const visible = active && !host?.closing
   const place = useSelectionPlace(visible, viewport, () => {
     const anchor = measure(), editor = selection?.scope === 'paragraph' && viewport()

@@ -63,6 +63,12 @@ export const executionFileContextSchema = z.object({
   storyboard: z.object({ version: z.string().min(1), data: z.string().min(1), single: z.enum(['still', 'video']).optional() }).strict().optional(),
 }).strict()
 export type OfficeCardTarget = z.infer<typeof officeCardSchema>
+
+/** This records the user's limit, never the authority to edit an old selection.
+ * Sending still needs the corresponding prepared Office card. */
+export const officeOnlySchema = z.strictObject({
+  path: z.string().min(1), selection: officeCardSchema.shape.selection,
+})
 export type ExecutionFileReference = z.infer<typeof executionFileReferenceSchema>
 export type ExecutionFileContext = z.infer<typeof executionFileContextSchema>
 

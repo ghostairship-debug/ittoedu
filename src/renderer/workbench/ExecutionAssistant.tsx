@@ -23,7 +23,7 @@ import { dispatchRevealInExplorer } from './revealInExplorer'
 import { useDismissableDetails } from '../ui/useDismissableDetails'
 import { originalMessageTarget, type ConversationRecord, type DraftTarget } from '../../shared/workbench/conversations'
 import { parseExecutionCommand, type ExecutionRunRecord, type ExecutionContentOutput } from '../../shared/workbench/execution'
-import { readRunDisplay, type ExecutionRunDisplay, captureRendererTiming, disclosedExecutionSettings, executionSelectionTargetSchema, glxFocusLabel, glxPageSelections, type ExecutionDesktopAPI, type ExecutionDocumentReference, type ExecutionSendInput, type ExecutionSubmissionMode, type ExecutionSubmissionRecord } from '../../shared/workbench/executionDesktop'
+import { readRunDisplay, type ExecutionRunDisplay, captureRendererTiming, disclosedExecutionSettings, executionSelectionTargetSchema, glxFocusLabel, glxPageSelections, acpOfficeOnlyIssue, officeOnlyIssue, restoreOfficeOnly, type ExecutionDesktopAPI, type ExecutionDocumentReference, type ExecutionSendInput, type ExecutionSubmissionMode, type ExecutionSubmissionRecord } from '../../shared/workbench/executionDesktop'
 import { HTML_DRAFT_COMMIT_ITEM_ID, emptyExecutionProjection, foldExecutionEvents, type ExecutionEvent, type ExecutionProjection } from '../../shared/workbench/executionEvents'
 import type { ExecutionTimelineEntryPage, ExecutionTimelinePageRequest, ExecutionTimelineWindowControl } from '../../shared/workbench/executionTimelineWindow'
 import type { InputAttachmentReference } from '../../shared/workbench/attachments'
@@ -164,6 +164,7 @@ const restoredDocuments = (conversation: ConversationRecord): ExecutionDocumentR
   ...((value.glxSelection || value.selection?.length) && { glxSelection: value.glxSelection ?? glxPageSelections(value)[0] }),
   ...(value.canvasPoint && { canvasPoint: value.canvasPoint }),
   ...(value.htmlFocus && { htmlFocus: value.htmlFocus }),
+  ...(value.officeOnly && { officeOnly: value.officeOnly }),
   writable: (value.writeScope ?? []).flatMap<ExecutionDocumentReference['writable'][number]>(scope => {
     if (scope.kind === 'document') return [{ kind: 'document' as const }]
     const restored = executionSelectionTargetSchema.safeParse(scope)
@@ -1864,6 +1865,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     try {
       const fileCapture = captureFiles()
       const references = structuredClone(documentsRef.current)
+      const issue = acpOfficeOnlyIssue(references)
+      if (issue) throw new Error(issue)
       if (!await prepareSend(references, fileCapture.references.map(file => file.path))) throw new Error('引用文档的输入尚未同步，请处理后再发送。')
       const persisted = await persist()
       if (!persisted || activeRef.current?.conversationId !== current.conversationId) throw new Error('会话已切换，消息没有发送。')
@@ -1961,11 +1964,14 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const consumable = (text: string, attachments: readonly InputAttachmentReference[]) =>
           (!text || text === source.text) && (attachments.length === 0 || sameAttachments(attachments, source.attachments))
         // A continuation still uses the original submission's frozen references.
-        const originalPins = (source.fileContext?.references ?? []).filter(reference => reference.pinned)
+        const originalPins = originalMessageTarget(source.fileContext).files.filter(reference => reference.pinned)
+        const draftDocuments = restoredDocuments(persisted).filter(reference => reference.pinned)
+        const originalDocuments = draftDocuments.some(reference => reference.officeOnly)
+          ? restoreOfficeOnly(source.documents, source.fileContext) : source.documents
         const conflictingPins = filePinsRef.current.length > 0
           && JSON.stringify(filePinsRef.current.map(fileReferenceIdentity)) !== JSON.stringify(originalPins.map(fileReferenceIdentity))
         if (!consumable(draftRef.current, attachmentsRef.current) || !consumable(persisted.inputDraft, persisted.inputAttachments)
-          || !sameExecutionReferences(restoredDocuments(persisted).filter(reference => reference.pinned), source.documents.filter(reference => reference.pinned === true))
+          || !sameExecutionReferences(draftDocuments, originalDocuments.filter(reference => reference.pinned === true))
           || conflictingPins)
           throw new Error('输入框已有新的文字、附件或文档引用；新草稿已保留。请先处理新草稿，再继续原任务。')
         request = { workspaceId: source.workspaceId, conversationId: source.conversationId, submissionId: crypto.randomUUID(),
@@ -1995,6 +2001,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           ? captureGlxOfficeConversation(capturedReferences, permission === 'read-only') : undefined
         const materials = await captureMaterials?.()
         const embeddedOffice = await office?.()
+        const issue = officeOnlyIssue(capturedReferences, embeddedOffice)
+        if (issue) throw new Error(issue)
         const ready = await prepareSend(capturedReferences, fileCapture.references.map(file => file.path))
         if (!ready) { setError('引用文档的输入尚未同步；请处理对应文档后重试。'); return }
         const preparedDocuments = api.prepareDocuments ? await api.prepareDocuments({ workspaceId: selected.workspaceId,
@@ -2321,7 +2329,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const closed = closedBeforeSend(submission)
     if (closed) setExpandedClosed(undefined)
     restoreTarget(originalMessageTarget(closed ? undefined : submission.fileContext))
-    setDraftReferences(submission.conversationId, submission.documents)
+    setDraftReferences(submission.conversationId, restoreOfficeOnly(submission.documents, submission.fileContext))
     setPendingRestore(null)
     composerRef.current?.focus()
   }
@@ -2658,6 +2666,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const changedFocus = heldDraft && (liveFile && !fileReferences.some(file => fileReferenceIdentity(file) === fileReferenceIdentity(liveFile))
     || currentContext.some(reference =>
     !documents.some(value => value.documentId === reference.documentId && value.epoch === reference.epoch && value.revision === reference.revision
+      && canonicalJSON(value.officeOnly) === canonicalJSON(reference.officeOnly)
       && (referenceIdentity(value) === referenceIdentity(reference) && canonicalJSON(value.canvasPoint) === canonicalJSON(reference.canvasPoint)
         || !value.selection && !glxFocusLabel(reference) && reference.glxSelection && canonicalJSON(value.glxSelection) === canonicalJSON(reference.glxSelection)))))
   const referenceDetails = <>

@@ -290,6 +290,7 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
   const [quick, setQuick] = useState(false)
   const [selected, setSelected] = useState<Focus>()
   const [aiScope, setAiScope] = useState<GlxOfficeScope>('selection')
+  const [editScope, setEditScope] = useState<OfficeSelection['editScope']>()
   const [wordPage, setWordPage] = useState<OfficeSelection>()
   const selectionRef = useRef<OfficeSelection | null>(null)
   const [placing, setPlacing] = useState(false), [placeError, setPlaceError] = useState('')
@@ -345,12 +346,14 @@ const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource
   const aiFocus: GlxAiFocus | undefined = props.active === false || !current ? undefined :
     !changed && aiScope === 'selection' && selected?.sheet && selectedCells
       ? { ...location, kind: 'cell', sheet: selected.sheet, range: selectedCells }
-      : { ...location, kind: 'office', range: changed ? undefined : contextLabel }
+      : { ...location, kind: 'office', range: changed ? undefined : contextLabel,
+        ...(aiScope === 'only' && { officeOnly: { path: 'project:' + path, selection: editScope } }) }
   useGlxAiFocus(aiFocus)
   const officeHost: OfficeSelectionHostValue | null = documentId && current ? {
     path, inputPending: dirty, closing: props.active === false, prepare: flush,
     project: { binding: current.binding, usage, blockId: props.placement?.id, choose: shared.choose,
-      selectionRef, onWordPage: aiScope === 'page' ? setWordPage : undefined,
+      selectionRef, onEditScope: aiScope === 'only' ? setEditScope : undefined,
+      onWordPage: aiScope === 'page' ? setWordPage : undefined,
       prepare: async () => {
         const snapshot = await workbenchSelection.prepare(documentId)
         const source = latestSource(current)
