@@ -1,6 +1,6 @@
 import { currentExport, exportFact } from '../../../core/tools/modelToolResult'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
-import { boundExportReceipt, deliveryPath, revisionDeliveryIssues } from './executionOutcome'
+import { boundExportReceipt, deliveryObservation, deliveryPath, revisionDeliveryIssues } from './executionOutcome'
 
 /** Bind automatic previews and follow-up checks to the reader actually written.
  * Ordinary observations of an editable page still follow its current draft. */
@@ -25,9 +25,11 @@ export function exportedPageForCheck(record: ExecutionRunRecord, tool: Execution
     if (host || sameBatch) return { path: output.path, fileVersion: output.fileVersion }
     // A later direct edit of the reader owns its own review. Only an
     // outstanding check for this destination can claim a manual retry.
-    if (tool.call.name !== 'view.check' || !revisionDeliveryIssues(record).some(issue => {
+    if (!revisionDeliveryIssues(record).some(issue => {
       const intent = record.tools.find(t => t.callId === issue.callId)?.revisionDelivery
       if (intent?.check === undefined || intent.documentId !== output.documentId) return false
+      const checks = Array.isArray(intent.check) ? intent.check : [intent.check]
+      if (!checks.some(request => deliveryObservation(request) === (tool.call.name === 'view.observe'))) return false
       const destination = intent.reuseDestination
         ? (record.tools.find(t => t.origin === 'host' && t.callId === issue.callId + ':export')?.call.input as { destination?: string })?.destination
         : intent.destination

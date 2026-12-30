@@ -7,7 +7,7 @@ import { mapAcknowledgedRange, type SourceSplice } from './ToolReadCoverage'
 import { HostToolCoordinator, hostTaskTargetContexts, hostImageSchemas, type imageInput, isHostToolName, type HostToolServices, type WorkflowArtifactAssembler } from './HostToolServices'
 import { nativeTaskDelivery, nativeAgentMessage } from './NativeTaskDelivery'
 import { hostArtifactSaveSchema, resolveJobArtifactSource } from './HostArtifactTools'
-import { executeViewCheck, viewCheckInputSchema, type ViewActionToolName } from './ViewActionTools'
+import { completedViewActions, executeViewCheck, viewCheckInputSchema, type ViewActionToolName, type ViewCheckReceipt } from './ViewActionTools'
 import { htmlObservationAction } from './ViewObserveTools'
 import { connectedOrdinaryTools, isOrdinaryTool, ordinaryToolEffect } from './ordinaryTools'
 import { targetPatch, targetWrite, targetRead, targetGrep, type OrdinaryExternalCall } from './ordinaryInput'
@@ -2727,7 +2727,7 @@ export class DocumentToolGateway implements ToolGateway {
         async target => run.currentObservationCarrier === 'html' && !run.stopped
           ? this.hostTools.revealHtmlTarget(runId, target).catch(error => this.error(error)) : undefined)
         .then(result => {
-          if (page && result.kind === 'read' && (result.data as { check?: { status?: string } }).check?.status === 'passed')
+          if (page && result.kind === 'read' && completedViewActions((result.data as { check?: ViewCheckReceipt }).check))
             return { ...result, data: { ...result.data as object, reviewedFileVersion: page.fileVersion } }
           return result
         }))
@@ -2799,6 +2799,8 @@ export class DocumentToolGateway implements ToolGateway {
         if (result.kind === 'read' && (action.name === 'html.observe' || action.input.openIfNeeded)) {
           run.currentHtmlDocumentId = snapshot.documentId
           run.currentObservationCarrier = 'html'
+          if (page && action.name === 'html.observe')
+            return { ...result, data: { ...result.data as object, reviewedFileVersion: page.fileVersion } }
         }
         return result
       }

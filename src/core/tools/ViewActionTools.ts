@@ -122,6 +122,13 @@ export interface ViewCheckReceipt {
   matchedSteps?: number[]
   observationStep?: number
 }
+// A final action without an assertion has no verified outcome. It can still
+// complete a request to perform the actions and observe their results.
+export function completedViewActions(check: ViewCheckReceipt | undefined): boolean {
+  return check?.status === 'passed' || check?.status === 'unverified' && !!check.stepCount
+    && check.appliedSteps?.length === check.stepCount && check.observationStep === check.stepCount - 1
+    && check.expectedSteps?.length === check.matchedSteps?.length
+}
 type CheckObservation = Partial<Pick<ObservationResult, 'elements' | 'structure' | 'actionReceipt'>>
   & { identity?: CheckIdentity & { loadId?: string }; source?: string; generation?: number
     fullObservation?: Partial<Pick<ObservationResult, 'elements' | 'structure'>>; coverage?: ObservationResult['coverage']; viewport?: ObservationViewport;

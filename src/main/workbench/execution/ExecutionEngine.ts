@@ -82,7 +82,7 @@ import { isGlxV2Model, readGlxModel } from '../../../core/drivers/GlxV2Driver'
 import { taskNoteInputSchema, initialWorkingNote, continuedWorkingNote, prepareTaskNote } from '../../../core/tools/TaskNoteTools'
 import { artifactDeliverySource, delegationArtifactSource, hostArtifactSaveSchema, resolveArtifactSource, resolveJobArtifactSource } from '../../../core/tools/HostArtifactTools'
 import { documentDigest } from '../../../core/documents/documentDigest'
-import { isHtmlActionTool, type ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
+import { completedViewActions, isHtmlActionTool, type ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
 import type { ExecutionChangeReviewService } from '../review/ExecutionChangeReviewService'
 import type { ArtifactDeliveryResult, HostArtifactDeliveryService } from './HostArtifactDeliveryService'
 import { htmlActionModelMessage } from '../observation/HtmlActionModelInput'
@@ -5618,7 +5618,7 @@ export class ExecutionEngine {
           if (dispatch?.retired) return
           tool.state = 'executing'; await this.checkpoint(record)
           try {
-            const reviewedPage = exportedPageForCheck(tool.call.name === 'view.check' && record.taskContinuedFrom
+            const reviewedPage = exportedPageForCheck((tool.call.name === 'view.check' || tool.call.name === 'view.observe') && record.taskContinuedFrom
               ? await this.settlementRecord(record) : record, tool)
             // Approval and checkpointing can overlap a new user instruction or
             // another image's 429. Recheck in the dispatch turn, after both waits.
@@ -8712,13 +8712,13 @@ export class ExecutionEngine {
             const check = viewCheckReceipt(view)
             const failed = check?.initial?.kind === 'error' ? check.initial : check?.steps.at(-1)?.result ?? view.result
             const stalePage = failed?.kind === 'error' && failed.code === 'observation-stale' ? failed : undefined
-            if (stalePage || check && check.status !== 'passed' && check.expectedSteps?.length) {
-              if (check && !source && output && confirmed && receipt?.path && batch.deliveryEntry)
+            if (stalePage || check && !completedViewActions(check) && check.expectedSteps?.length) {
+              if (!source && output && confirmed && receipt?.path && batch.deliveryEntry)
                 output.revisionDelivery ??= { documentId: receipt.documentId, path: batch.deliveryEntry,
                   destination: receipt.path, preserveDraft: true }
               // A delivery can request several independent actions or viewports.
               const intent = source?.revisionDelivery ?? output?.revisionDelivery
-              if (check && intent) {
+              if (intent) {
                 const prior = intent.check
                 intent.check = prior === undefined ? view.call.input
                   : Array.isArray(prior) ? [...prior, view.call.input] : [prior, view.call.input]

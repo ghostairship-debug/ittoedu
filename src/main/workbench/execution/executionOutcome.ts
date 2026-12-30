@@ -5,9 +5,9 @@ import type { ModelChatMessage, ModelJsonObject } from '../../../shared/workbenc
 import type { ToolResult } from '../../../shared/workbench/tools'
 import type { DocumentToolGateway } from '../../../core/tools/DocumentToolGateway'
 import { USER_QUESTION_TOOL } from '../../../shared/workbench/userQuestion'
-import { isViewObservationTool } from '../../../shared/workbench/viewObservation'
+import { isViewObservationTool, type ViewObserveInput } from '../../../shared/workbench/viewObservation'
 import { isBlockingPreviewAction, isBlockingPreviewRuntime } from '../../../shared/workbench/creationWorkflow'
-import type { ViewCheckInput, ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
+import { completedViewActions, type ViewCheckInput, type ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
 import type { ActionReceiptFacts, ExportReceipt, ObservationResult, ObservationViewport, SaveReceipt } from '../../../shared/workbench/toolPorts'
 import { agentFileMutationNames } from '../../../core/tools/AgentFileTools'
 import { resolveJobArtifactSource } from '../../../core/tools/HostArtifactTools'
@@ -914,8 +914,12 @@ function coversRevisionCheck(request: unknown, action: ViewCheckInput, receipt: 
   })
 }
 
+export function deliveryObservation(request: unknown): request is ViewObserveInput & { path: string } {
+  return !!request && typeof request === 'object' && 'path' in request && !('steps' in request)
+}
+
 function reviewedVersion(tool: ExecutionToolRecord) {
-  if (tool.call.name === 'view.check' && tool.result?.kind === 'read')
+  if ((tool.call.name === 'view.check' || tool.call.name === 'view.observe') && tool.result?.kind === 'read')
     return (tool.result.data as { reviewedFileVersion?: string } | null)?.reviewedFileVersion
 }
 
@@ -1019,11 +1023,22 @@ export function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCom
         exported = true
         exportedVersion = output.fileVersion
       }
-      const check = viewCheckReceipt(tool)
-      if (!checks.length || !exported || check?.status !== 'passed') continue
+      if (!checks.length || !exported) continue
       // A passed action on a replacement at the same path is not a review
       // of the delivered page, even if the host scheduled it automatically.
       if (exportedVersion && reviewedVersion(tool) !== exportedVersion) continue
+      if (tool.call.name === 'view.observe' && tool.result?.kind === 'read' && !tool.observationFailure
+        && exportedVersion && !required.size && deliveryObservation(tool.call.input)
+        && deliveryPath(record, tool.call.input.path) === target) {
+        const data = tool.result.data as ObservationResult
+        const size = observedViewport(data)
+        checks = checks.filter(request => !deliveryObservation(request)
+          || request.viewport && (request.viewport.width !== size?.width || request.viewport.height !== size?.height)
+          || request.detail !== 'state' && !data.image?.resourceId)
+        continue
+      }
+      const check = viewCheckReceipt(tool)
+      if (!check || !(check.status === 'passed' || exportedVersion && completedViewActions(check))) continue
       // Its own successful review remains a fact about this delivery, even
       // after a later edit starts a different review on the next revision.
       const action = tool.call.input as ViewCheckInput

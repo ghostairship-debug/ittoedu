@@ -162,7 +162,7 @@ export const observationBytes = { initial: 6144, action: 3072 }
 // A missing text field below means that its value equals the label. An empty
 // string is a distinct observation, e.g. an icon with an accessible name.
 function htmlPreviewFacts(frame: Record<string, unknown>) {
-  const data = { ...frame }
+  const { reviewedFileVersion: _version, ...data } = frame
   if (record(data.identity) && data.currentUrl && data.currentUrl === data.identity.url) {
     delete data.currentUrl
     const scope = data.observationScope
@@ -225,7 +225,7 @@ export function projectObservationResult(name: string, result: ToolResult, { det
   const projected = name === 'view.check' ? viewCheckModelResult(result, true) : result
   if (projected.kind !== 'read' || !record(projected.data)) return
   const { images: _transport, ...page } = projected
-  const { fullObservation: _full, ...data } = projected.data
+  const { fullObservation: _full, reviewedFileVersion: _version, ...data } = projected.data
   if (record(data.check) && Array.isArray(data.check.steps) && data.check.steps.length > 1) {
     const { steps, ...check } = data.check
     // Preserve the original zero-based indexes even when an intermediate
@@ -499,10 +499,10 @@ function projectToolResult(toolName: string, result: ToolResult): ToolResult {
   if (result.kind === 'document-operation') return { ...result, result: projectReceipt(result.result) }
   if (toolName === 'view.check') return viewCheckModelResult(result)
   if (/^(?:html|view)\.(?:observe|navigate|click|input)$/.test(toolName) && result.kind === 'read'
-    && record(result.data) && Object.hasOwn(result.data, 'fullObservation')) {
+    && record(result.data) && (Object.hasOwn(result.data, 'fullObservation') || Object.hasOwn(result.data, 'reviewedFileVersion'))) {
     // Large explicit observations may fill the delivery budget with elements.
     // Keep the version and requested inspection ahead of those rows.
-    const { fullObservation: _full, identity, inspection, ...data } = result.data
+    const { fullObservation: _full, reviewedFileVersion: _version, identity, inspection, ...data } = result.data
     return { ...result, data: { ...(identity !== undefined && { identity }), ...(inspection !== undefined && { inspection }), ...data } }
   }
   if (result.kind === 'read' && record(result.data)) {
