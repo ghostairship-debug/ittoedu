@@ -48,6 +48,45 @@ function Editor() {
 createRoot(document.querySelector('main')).render(<Editor/>)
 `
 
+it('edits the chosen endpoint when dragging a repeated animation in either direction', async () => {
+  const bundle = await build({ stdin: { contents: host, loader: 'tsx', resolveDir: process.cwd() }, outdir: 'memory',
+    write: false, bundle: true, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' } })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ viewport: { width: 900, height: 650 }, offline: true })
+    page.setDefaultTimeout(3000)
+    const source = `<!doctype html><style>
+      div { position:absolute; left:60px; width:64px; height:40px }
+      #red { top:40px; animation:slide 2s linear 2 both }
+      #blue { top:110px; animation:back 2s linear 2 reverse both }
+      @keyframes slide { from{translate:0px} to{translate:240px} }
+      @keyframes back { from{translate:0px} to{translate:240px} }
+    </style><div id="red">甲</div><div id="blue">乙</div>`
+    const preview = source + '<script>' + glxEditorBridgeScript(source) + '</script>'
+    const { path } = glxMotionTracks(source)[0]
+    const hit = { path, box: path, translate: 'none', inverse: [1, 0, 0, 1], rect: { x: 60, y: 40, width: 64, height: 40 } }
+    await page.setContent('<style>main{height:100vh;display:flex}body{margin:0}iframe{width:100%;height:100%;border:0}</style><main></main>')
+    await page.evaluate(init => { Object.assign(window, init) }, { source, hit, preview, writes: 0 })
+    await page.addStyleTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.css'))!.text })
+    await page.addScriptTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.js'))!.text })
+    const doc = page.frameLocator('iframe')
+    await doc.locator('#red').waitFor()
+    await page.getByRole('button', { name: '动画时间轴' }).click()
+    for (const [i, id] of ['#red', '#blue'].entries()) {
+      await page.locator('.glx-time-row').nth(i).locator('.glx-time-diamond').nth(1 - i).click()
+      await page.getByLabel('拖动预演对象调整当前帧').waitFor()
+      const box = (await doc.locator(id).boundingBox())!
+      await page.mouse.move(box.x + 9, box.y + 15)
+      await page.mouse.down()
+      await page.mouse.move(box.x + 39, box.y + 35)
+      await page.mouse.up()
+      await expect.poll(() => page.evaluate(() => Reflect.get(window, 'writes'))).toBe(i + 1)
+      const track = glxMotionTracks(await page.evaluate(() => Reflect.get(window, 'source')))[i]
+      expect(track.frames.map(f => f.values.translate)).toEqual(i ? ['30px 20px', '240px'] : ['0px', '270px 20px'])
+    }
+  } finally { await browser.close() }
+}, 20_000)
+
 it('drags a second actor on a paused frame, keeps the sampled pose after writing and resumes from that time', async () => {
   const bundle = await build({ stdin: { contents: host, loader: 'tsx', resolveDir: process.cwd() }, outdir: 'memory',
     write: false, bundle: true, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' } })

@@ -44,7 +44,17 @@ function stopTime(track: GlxMotionTrack, percent: number, time: number) {
   const lap = duration ? clamp(Math.floor((time - delay) / duration), 0, Math.ceil(count) - 1) : 0
   const reverse = track.direction === 'reverse' || track.direction === 'alternate' && lap % 2 === 1 ||
     track.direction === 'alternate-reverse' && lap % 2 === 0
-  return delay + (lap + (reverse ? 100 - percent : percent) / 100) * duration
+  const offset = (reverse ? 100 - percent : percent) / 100
+  if (offset === 1 && duration > 0 && count >= 1) {
+    // At a repeat boundary the browser samples the next lap's start.
+    // Alternating laps share that pose, other directions need the true end.
+    if (track.direction?.startsWith('alternate') && lap + 1 < count) return delay + (lap + 1) * duration
+    if (track.iterations !== Infinity && Number.isInteger(count) && (track.fill === 'both' || track.fill === 'forwards'))
+      return delay + count * duration
+    // With no held end, stay one browser clock tick inside a complete lap.
+    return delay + Math.min(lap + 1, Math.floor(count)) * duration - Math.min(.000001, duration / 2)
+  }
+  return delay + (lap + offset) * duration
 }
 const properties = { translate: '位移', opacity: '透明度', rotate: '旋转', scale: '缩放', transform: '变换',
   color: '文字颜色', 'background-color': '背景色', filter: '滤镜', 'offset-distance': '路径进度',
@@ -286,7 +296,7 @@ export function GlxMotionTimeline({ source, motionFiles, hit, pageId, getFrame, 
   }
   function positionActor(track: GlxMotionTrack, value: number, translate?: string) {
     if (blocked) return
-    const at = posePercent(track, value)
+    const at = track === selected && (selectedStop === 0 || selectedStop === 100) ? selectedStop : posePercent(track, value)
     changeTrack(track)
     if (translate === undefined) return
     if (!track.editableFrames) return report('此轨的关键帧由程序控制，请在原件中调整。')
