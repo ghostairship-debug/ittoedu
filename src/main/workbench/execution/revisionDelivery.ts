@@ -224,7 +224,9 @@ function onlyDependencyRefreshes(target: RevisionTarget, session: DocumentSessio
       if (actor !== 'external' || !before || !after || before.source !== target.basis.model.source
         || after.source !== before.source || before.kind !== 'text' || after.kind !== 'text') return false
       const prior = sourceResourceFiles(before.resources), next = sourceResourceFiles(after.resources)
-      if ([...prior.keys()].some(name => !next.has(name))) return false
+      // An edit can drop an import or background URL. A smaller resource
+      // set alone neither proves nor invalidates a refresh. A surviving
+      // file still has to advance through a confirmed write below.
       let changed = false
       for (const [name, current] of next) {
         const bytes = prior.get(name)

@@ -514,49 +514,58 @@ function sheetFilters(node: Element): { column: number; values: string[] }[] {
     return { column: range.first.column + Number(column.getAttribute('colId')), values }
   })
 }
-function filterRows(pkg: OfficePackage, sheet: Sheet, range: ReturnType<typeof cellRange>, filters: { column: number; values: string[] }[], originalHidden: Set<number>): Set<number> {
-  const cells = new Map(descendants(sheet.xml, NS.sheet, 'c').map(cell => [cell.getAttribute('r'), cell])), strings = sharedStrings(pkg), hidden = new Set(originalHidden)
+function filterRows(pkg: OfficePackage, sheet: Sheet, range: ReturnType<typeof cellRange>, filters: { column: number; values: string[] }[]): Set<number> {
+  const cells = new Map(descendants(sheet.xml, NS.sheet, 'c').map(cell => [cell.getAttribute('r'), cell])), strings = sharedStrings(pkg), hidden = new Set<number>()
   const accepted = filters.map(filter => ({ prefix: columnLabel(filter.column), values: new Set(filter.values) }))
   for (let row = range.first.row + 1; row <= range.last.row; row++) {
     if (accepted.some(filter => { const cell = cells.get(filter.prefix + row); return !filter.values.has(String(cell ? cellScalar(cell, strings) ?? '' : '')) })) hidden.add(row)
   }
   return hidden
 }
+export function xlsxFilterState(sheet: Sheet) {
+  const extList = children(sheet.xml.documentElement, NS.sheet, 'extLst')[0], stateExt = extList && children(extList, NS.sheet, 'ext').find(node => node.getAttribute('uri') === filterStateURI)
+  const state = stateExt && children(stateExt, filterStateNS, 'filterState')[0]
+  return { extList, stateExt, state }
+}
+// Editing a criterion cell does not reapply a filter. SUBTOTAL and clear must
+// use the rows actually filtered out, including rows also hidden by hand.
+function appliedFilter(pkg: OfficePackage, sheet: Sheet, filter: Element, state: Element | undefined, hidden: Set<number>) {
+  const range = checkedRange(filter.getAttribute('ref') ?? ''), filters = sheetFilters(filter)
+  const rows = (name: string) => new Set((state?.getAttribute(name) ?? '').split(' ').filter(Boolean).map(Number))
+  const manual = rows('hiddenRows')
+  const filtered = state?.hasAttribute('filteredRows') ? rows('filteredRows') : filterRows(pkg, sheet, range, filters)
+  if (state) {
+    if (state.getAttribute('ref') !== range.ref) throw new Error('筛选范围已经变化，请重新检查后操作。')
+    for (let row = range.first.row + 1; row <= range.last.row; row++)
+      if (hidden.has(row) !== (manual.has(row) || filtered.has(row))) throw new Error('筛选中的行可见性已被其他操作修改，请先处理筛选冲突。')
+  }
+  return { range, filters, manual, filtered }
+}
 function setAutoFilter(pkg: OfficePackage, sheet: Sheet, edit: Extract<XlsxEdit, { type: 'autoFilter' }>) {
   assertSheetOperation(sheet, 'autoFilter')
   const root = sheet.xml.documentElement, old = children(root, NS.sheet, 'autoFilter')[0]
-  const extList = children(root, NS.sheet, 'extLst')[0], stateExt = extList && children(extList, NS.sheet, 'ext').find(node => node.getAttribute('uri') === filterStateURI)
-  const state = stateExt && children(stateExt, filterStateNS, 'filterState')[0]
-  const oldRange = old ? checkedRange(old.getAttribute('ref') ?? '') : undefined
-  const oldFilters = old ? sheetFilters(old) : []
+  const { extList, stateExt, state } = xlsxFilterState(sheet)
   const rows = descendants(sheet.xml, NS.sheet, 'row'), isHidden = (row: Element) => ['1', 'true', 'on'].includes(row.getAttribute('hidden') ?? '')
   const byIndex = new Map(rows.map(row => [Number(row.getAttribute('r')), row]))
-  const originalHidden = new Set<number>(state ? (state.getAttribute('hiddenRows') ?? '').split(' ').filter(Boolean).map(Number) : [])
+  const previous = old && appliedFilter(pkg, sheet, old, state, new Set(rows.filter(isHidden).map(row => Number(row.getAttribute('r')))))
+  const oldRange = previous?.range
   if (oldRange && !state && rows.some(row => { const index = Number(row.getAttribute('r')); return index > oldRange.first.row && index <= oldRange.last.row && isHidden(row) })) throw new Error('已有筛选包含无法区分的手动隐藏行；请先在原软件清除筛选，再设置新的筛选。')
-  if (oldRange && state) {
-    if (state.getAttribute('ref') !== oldRange.ref) throw new Error('筛选范围已经变化，请重新检查后操作。')
-    const expected = filterRows(pkg, sheet, oldRange, oldFilters, originalHidden)
-    for (let index = oldRange.first.row + 1; index <= oldRange.last.row; index++) {
-      const row = byIndex.get(index)
-      if (!!row && isHidden(row) !== expected.has(index) || !row && expected.has(index)) throw new Error('筛选中的行可见性已被其他操作修改，请先处理筛选冲突。')
-    }
-  }
   const range = edit.range === null ? undefined : checkedRange(edit.range)
   if ((edit.column === undefined) !== (edit.values === undefined)) throw new Error('筛选条件需要同时提供列和允许值。')
   if (range && edit.column !== undefined && (edit.column < range.first.column || edit.column > range.last.column)) throw new Error('筛选列必须位于筛选范围内。')
   // Restore only rows whose previous visibility is explicitly recorded in this
   // worksheet extension; never guess whether an imported hidden row was manual.
-  if (oldRange) for (let row = oldRange.first.row + 1; row <= oldRange.last.row; row++) {
+  if (previous) for (let row = previous.range.first.row + 1; row <= previous.range.last.row; row++) {
     const target = byIndex.get(row)
-    if (target) { if (originalHidden.has(row)) target.setAttribute('hidden', '1'); else target.removeAttribute('hidden') }
+    if (target) { if (previous.manual.has(row)) target.setAttribute('hidden', '1'); else target.removeAttribute('hidden') }
   }
   if (old) root.removeChild(old)
   if (stateExt) extList!.removeChild(stateExt)
   if (extList && !children(extList, NS.sheet, '*').length) root.removeChild(extList)
   let properties = children(root, NS.sheet, 'sheetPr')[0]
   if (!range) { properties?.removeAttribute('filterMode'); return }
-  const baseline = new Set(descendants(sheet.xml, NS.sheet, 'row').filter(row => isHidden(row) && Number(row.getAttribute('r')) > range.first.row && Number(row.getAttribute('r')) <= range.last.row).map(row => Number(row.getAttribute('r'))))
-  const filters = oldRange?.ref === range.ref ? oldFilters.filter(filter => filter.column !== edit.column) : []
+  const baseline = new Set(rows.filter(row => isHidden(row) && Number(row.getAttribute('r')) > range.first.row && Number(row.getAttribute('r')) <= range.last.row).map(row => Number(row.getAttribute('r'))))
+  const filters = previous?.range.ref === range.ref ? previous.filters.filter(filter => filter.column !== edit.column) : []
   if (edit.column !== undefined) filters.push({ column: edit.column, values: [...new Set(edit.values!)] })
   const node = element(sheet.xml, 'autoFilter'); node.setAttribute('ref', range.ref)
   for (const filter of filters) {
@@ -567,15 +576,16 @@ function setAutoFilter(pkg: OfficePackage, sheet: Sheet, edit: Extract<XlsxEdit,
   }
   const following = ['sortState', 'dataConsolidate', 'customSheetViews', 'mergeCells', 'phoneticPr', 'conditionalFormatting', 'dataValidations', 'hyperlinks', 'printOptions', 'pageMargins', 'pageSetup', 'headerFooter', 'rowBreaks', 'colBreaks', 'customProperties', 'cellWatches', 'ignoredErrors', 'smartTags', 'drawing', 'legacyDrawing', 'legacyDrawingHF', 'picture', 'oleObjects', 'controls', 'webPublishItems', 'tableParts', 'extLst']
   root.insertBefore(node, children(root, NS.sheet, '*').find(child => following.includes(child.localName)) ?? null)
-  const hidden = filterRows(pkg, sheet, range, filters, baseline)
+  const filtered = filterRows(pkg, sheet, range, filters)
   const writer = xlsxCellWriter(sheet)
-  for (let row = range.first.row + 1; row <= range.last.row; row++) if (hidden.has(row)) writer.rowAt(row).setAttribute('hidden', '1')
+  for (const row of filtered) writer.rowAt(row).setAttribute('hidden', '1')
   if (!properties) { properties = element(sheet.xml, 'sheetPr'); root.insertBefore(properties, root.firstChild) }
   if (filters.length) properties.setAttribute('filterMode', '1'); else properties.removeAttribute('filterMode')
   let extensions = children(root, NS.sheet, 'extLst')[0]
   if (!extensions) { extensions = element(sheet.xml, 'extLst'); root.appendChild(extensions) }
   const extension = element(sheet.xml, 'ext'); extension.setAttribute('uri', filterStateURI)
   const metadata = sheet.xml.createElementNS(filterStateNS, 'gl:filterState'); metadata.setAttribute('ref', range.ref); metadata.setAttribute('hiddenRows', [...baseline].join(' '))
+  metadata.setAttribute('filteredRows', [...filtered].join(' '))
   extension.appendChild(metadata); extensions.appendChild(extension)
 }
 
@@ -804,7 +814,7 @@ export function projectXlsxCalculation(pkg: OfficePackage) {
       hiddenRows: descendants(sheet.xml, NS.sheet, 'row').filter(node => ['1', 'true', 'on'].includes(node.getAttribute('hidden') ?? '')).map(node => Number(node.getAttribute('r'))) }
     const autoFilter = children(sheet.xml.documentElement, NS.sheet, 'autoFilter')[0]
     if (autoFilter) {
-      try { calcSheet.filteredRows = [...filterRows(pkg, sheet, checkedRange(autoFilter.getAttribute('ref') ?? ''), sheetFilters(autoFilter), new Set())] }
+      try { calcSheet.filteredRows = [...appliedFilter(pkg, sheet, autoFilter, xlsxFilterState(sheet).state, new Set(calcSheet.hiddenRows)).filtered] }
       catch { calcSheet.visibilityUnsupported = true }
     }
     if (descendants(sheet.xml, NS.sheet, 'tableParts').length) calcSheet.visibilityUnsupported = true

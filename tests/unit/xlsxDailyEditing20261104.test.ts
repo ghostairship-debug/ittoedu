@@ -85,6 +85,27 @@ describe('Excel daily range operations preserve package semantics', () => {
     expect(inspect(cleared.bytes).autoFilter).toBeUndefined()
   })
 
+  it('keeps the applied rows and subtotal until reapplying or clearing a filter after a cell edit', async () => {
+    const source = await fixture([['group', 'amount', { formula: 'SUBTOTAL(9,B2:B4)' }], ['x', 1], ['y', 2], ['x', 4]])
+    const filter = { type: 'autoFilter' as const, sheet: 'Data', range: 'A1:B4', column: 1, values: ['x'] }
+    const filtered = await edits(source, [{ type: 'rowHidden', sheet: 'Data', row: 4, hidden: true }, filter])
+    const changed = await edits(filtered.bytes, [{ sheet: 'Data', cell: 'A2', value: 'y' }])
+    const reopened = inspect(changed.bytes)
+    expect(reopened.hiddenRows).toEqual([3, 4])
+    expect(reopened.cells.find(cell => cell.cell === 'C1')?.value).toBe(5)
+    const reapplied = await edits(changed.bytes, [filter])
+    expect(inspect(reapplied.bytes).hiddenRows).toEqual([2, 3, 4])
+    expect(inspect(reapplied.bytes).cells.find(cell => cell.cell === 'C1')?.value).toBe(4)
+    const cleared = await edits(changed.bytes, [{ type: 'autoFilter', sheet: 'Data', range: null }])
+    expect(inspect(cleared.bytes).hiddenRows).toEqual([4])
+    expect(inspect(cleared.bytes).cells.find(cell => cell.cell === 'C1')?.value).toBe(7)
+    // The manual row stays hidden, but now the filter excludes it as well.
+    const manual = await edits(filtered.bytes, [{ sheet: 'Data', cell: 'A4', value: 'y' }])
+    const again = inspect((await edits(manual.bytes, [filter])).bytes)
+    expect(again.hiddenRows).toEqual([3, 4])
+    expect(again.cells.find(cell => cell.cell === 'C1')?.value).toBe(1)
+  }, 20_000)
+
   it('distinguishes filtered rows from manually hidden rows in SUBTOTAL', async () => {
     const source = await fixture([[1, { formula: 'SUBTOTAL(9,A1:A3)' }, { formula: 'SUBTOTAL(109,A1:A3)' }], [2], [3]])
     const manual = await edits(source, [{ type: 'rowHidden', sheet: 'Data', row: 2, hidden: true }])

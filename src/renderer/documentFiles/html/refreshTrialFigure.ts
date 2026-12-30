@@ -73,7 +73,9 @@ export function refreshTrialFigure(analysis: HtmlSourceAnalysis, table: DataTabl
   }
   const conflicts: string[] = []
   const rows = after.rows
-  const linked = new Set([...trial.cells, ...series.cells].map(item => item.cell))
+  const previousLinks = new Set(trial.cells.map(item => item.cell))
+  const nextLinks = new Set(series.cells.map(item => item.cell))
+  const autoValueId = /^value-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
   // Labelled trial attachments put a changing header's value in a hidden
   // span, alongside the independent, reader-facing column name.
   const linkedSlot = (cell: HtmlSourceNode) => cell.name === 'th'
@@ -84,11 +86,12 @@ export function refreshTrialFigure(analysis: HtmlSourceAnalysis, table: DataTabl
       const node = linkedSlot(cell), old = linkedSlot(before.cells![r][c]), fresh = linkedSlot(after.cells![r][c])
       const location = `第 ${r + 1} 行第 ${c + 1} 列`
       const ref = cellName({ row: coordinates.rows[r], column: coordinates.columns[c] })
-      const target = linked.has(ref)
+      const wasLinked = previousLinks.has(ref)
+      const target = wasLinked || nextLinks.has(ref)
       if (!target && before.rows[r][c] === rows[r][c]) continue
-      const id = old.attributes.id ?? fresh.attributes.id
-      const wasLinked = trial.cells.some(item => item.cell === ref)
-      const autoValueId = /^value-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
+      // A regenerated constant has a random id. When a formula returns,
+      // the cell can already carry the exact id required by its new script.
+      const id = wasLinked ? old.attributes.id : fresh.attributes.id
       if (target && (!id || node.name !== old.name || old.name !== fresh.name)) return keep(location + '的关联')
       if (target && !old.attributes.id && node.attributes.id === undefined && !ids.has(id) && node.address) {
         // A former constant has become a formula. Use the same ordinary id

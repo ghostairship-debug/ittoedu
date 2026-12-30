@@ -101,10 +101,9 @@ function projectGroup(draft: ProjectData, current: Page[], previous: SharedPageS
   if (next && previous?.kind === next.kind && rows.length === prior.length &&
       rows.every((row,i) => row.key === prior[i].key && row.title === prior[i].title)) return false
   const paired = pairRows(old, prior, rows)
-  // An unfinished revision loses the original row count. A gap or a recorded
-  // partial flag proves a partial placement; key presence alone does not.
-  const subset = previous ? prior.length > old.length
-    : old.some((page, i) => page.view!.index !== i || page.view!.partial)
+  // A selection stays partial even if the source temporarily shrinks to
+  // exactly those rows. Older decks can also reveal it by count or gaps.
+  const subset = prior.length > old.length || old.some((page, i) => page.view!.partial || page.view!.index !== i)
   const placements: Page[] = []
   rows.forEach((row, index) => {
     const page = paired.get(index)
@@ -217,11 +216,11 @@ export function rebindSharedPages(before: Previous, draft: ProjectData) {
     // Record partial selection before losing the last parseable revision,
     // and leave placements available for reconciliation on the next edit.
     if (!next && (!previous || scripts(html, 'html', undefined, 'interactive').opaque.length)) {
-      if (previous && previous.pages.length > current.length) {
-        for (const page of current) if (!page.view!.partial) {
-          page.view = { ...page.view!, partial: true }
-          markedPartial = true
-        }
+      if (previous && previous.pages.length > current.length && current.some(page => !page.view!.partial)) {
+        // The model adapter owns the deck, but still shares the caller's pages.
+        draft.deck.pages = draft.deck.pages.map(page => page.view?.group === group
+          ? { ...page, view: { ...page.view, partial: true as const } } : page)
+        markedPartial = true
       }
       continue
     }

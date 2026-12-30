@@ -2,6 +2,7 @@
 import { expect, it } from 'vitest'
 import { createGlxBytes, createGlxModel, readGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { modelToProjectData, projectDataToGlxModel } from '../../src/core/v2/glxDocumentModel'
+import { prepareGlxTransfer } from '../../src/core/v2/glxTransfer'
 import { buildToc, type ProjectData } from '../../src/core/v2/guolingProject'
 import { ProjectEditSession } from '../../src/core/v2/projectEdit'
 import { sharedPageImport } from '../../src/core/v2/sharedPageImport'
@@ -75,11 +76,32 @@ it('只选用了原件中的部分页时，改源文不会把未选用的页面�
   expect(result.deck.pages.map(p => [p.id,p.view?.index,p.title])).toEqual([['pg2',0,'新丙'],['start',3,'甲']])
 })
 
+it('跨工程只取前两页，原件暂时只剩这两页再恢复，重开后仍保留选用范围和手改', async () => {
+  const base = createGlxModel({ title: '讲义' })
+  const { next } = await prepareGlxTransfer(modelToProjectData(initial()), modelToProjectData(base), {
+    source: { documentId: 'src', epoch: 'e', baseRevision: 0, pageId: 'start', blockIds: [] },
+    pages: ['start', 'pg1'], pageId: 'start',
+  }, 'book')
+  const file = next.deck.pages[1].path
+  next.deck.pages[2].title = '自定名称'
+  const imported = projectDataToGlxModel(next, base)
+  const short = modelToProjectData(imported)
+  short.files[file] = program(['a甲', 'b乙'])
+  const saved = await readGlxModel(await createGlxBytes(projectDataToGlxModel(short, imported)))
+  const restored = modelToProjectData(saved)
+  restored.files[file] = program(['c丙', 'b乙', 'a甲'])
+  const reopened = modelToProjectData(await readGlxModel(await createGlxBytes(projectDataToGlxModel(restored, saved))))
+  expect(reopened.deck.pages.slice(1).map(p => [p.id, p.view?.index, p.title]))
+    .toEqual([['book-pg1', 1, '自定名称'], ['book-start', 2, '甲']])
+  expect(reopened.files[file]).toBe(restored.files[file])
+})
+
 it('暂存未完成脚本再修复时只接回选用的页，完整原件仍同步新增页', async () => {
   const base = initial(source, data => { data.deck.pages.splice(1,1) })
   const draft = modelToProjectData(base)
   draft.files['index.html'] = source.replace('show(0)', 'show(')
   const saved = await readGlxModel(await createGlxBytes(projectDataToGlxModel(draft, base)))
+  expect(draft.deck.pages[0].view?.partial).toBeUndefined()
   const repaired = modelToProjectData(saved)
   repaired.files['index.html'] = program(['c丙','b乙','a甲','d丁'])
   const reopened = modelToProjectData(await readGlxModel(await createGlxBytes(projectDataToGlxModel(repaired, saved))))

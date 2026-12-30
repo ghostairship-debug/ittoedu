@@ -727,6 +727,12 @@ function targets(data: ProjectData, request: Request) {
     [source(b), data.bindings.publicCells?.filter(item => pathKey(item.path) === pathKey(b.path))]
   const affectedLinks = (op: RemovesTarget) => incoming(data, op).map(({ owner, links, click }) =>
     ['pageId' in owner ? owner.pageId : undefined, owner.id, links, click])
+  // Removing a page removes its states too. A requirement on another page
+  // may depend on a state without specifying the page as its "from" scope.
+  const affectedRequirements = (removedStates: Set<string>, pageId?: string) =>
+    pages.filter(p => pageRequirements(p.requires).some(group =>
+      pageId !== undefined && group.from?.includes(pageId) || group.states.some(id => removedStates.has(id))))
+      .map(p => [p.id, p.requires])
   const clickTarget = (click: Block['onClick'] | null) => click &&
     [click.pageId && byId(pages, click.pageId)?.path, click.cameraId && byId(cameras, click.cameraId),
       click.stateId && byId(states, click.stateId), click.dropBlockId && byId(blocks, click.dropBlockId)]
@@ -779,11 +785,16 @@ function targets(data: ProjectData, request: Request) {
         const local = (item: { pageId: string }) => item.pageId === op.pageId
         const children = blocks.filter(b => !b.global && local(b))
         const global = blocks.filter(b => b.global && (local(b) || b.global.pageIds?.includes(op.pageId)))
+        const localStates = states.filter(local)
+        const teacher = data.deck.teacher
+        const assigned = teacher?.pages?.includes(op.pageId) ?? false
         // Removing the placement also removes edited content from the reader,
         // even when the original remains in the project's file collection.
-        return [order, p, source(p), children, global, cameras.filter(local), states.filter(local),
+        return [order, p, source(p), children, global, cameras.filter(local), localStates,
           op.op === 'page.remove' ? [children.map(placedContent), pages.filter(other => other.nextPageId === op.pageId),
-            pages.filter(other => pageRequirements(other.requires).some(group => group.from?.includes(op.pageId))),
+            affectedRequirements(new Set(localStates.map(s => s.id)), op.pageId),
+            // Removing the last assigned page also deletes the tool settings.
+            assigned, assigned && teacher?.pages?.every(id => id === op.pageId) && teacher,
             data.manifest.entry, data.deck.entryPageId, affectedLinks(op)]
             : [file(op.path), children.filter(b => !b.shared).map(copied)]]
       }
@@ -837,8 +848,10 @@ function targets(data: ProjectData, request: Request) {
       case 'state.update': return [byId(states, op.stateId), op.patch.background?.image && file(op.patch.background.image)]
       case 'state.remove': {
         const state = byId(states, op.stateId)
+        const thumbnail = state && byId(pages, state.pageId)?.thumbnail
         return [state?.initial ? states.filter(s => s.pageId === state.pageId) : state, affectedLinks(op),
-          pages.filter(p => pageRequirements(p.requires).some(group => group.states.includes(op.stateId)))]
+          thumbnail?.kind === 'state' && thumbnail.id === op.stateId ? thumbnail : undefined,
+          affectedRequirements(new Set([op.stateId]))]
       }
       case 'workbook.publish': return [source(op), op.pages?.map(file), data.bindings.publicCells?.filter(view =>
         pathKey(view.path) === pathKey(op.path) && view.sheet === op.sheet)]

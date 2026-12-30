@@ -180,3 +180,29 @@ it('整体移除共享程序保留原文件，不对已无工程页的程序逐�
   expect(entryPage(after).id).toBe('outside')
   expect(after.deck.pages.map(p => p.id)).toEqual(['outside'])
 })
+
+it('旧版删页不能抹掉后来设置的跨页进入条件或仅在此页启用的教师工具', () => {
+  const remove = { op: 'page.remove', pageId: 'p0' } as const
+  const updates: ProjectEditInput['operations'] = [
+    { op: 'page.update', pageId: 'p1', patch: { requires: { states: ['marked'], match: 'all', message: '先完成强调步骤' } } },
+    { op: 'page.update', pageId: 'p0', patch: {}, teacher: { buttons: ['next'], pages: ['p0'], corner: 'right', theme: 'light', collapsed: false } },
+  ]
+  for (const update of updates) {
+    const session = setup(slides)
+    const latest = edit(session, update)
+    expect(() => session.edit({ expectedRevision: 0, operationId: 'late', operations: [remove] })).toThrow('project-edit-conflict')
+    expect(session.snapshot()).toEqual(latest)
+  }
+  const session = setup(slides)
+  edit(session, { op: 'page.update', pageId: 'outside', patch: { title: '新扉页' } })
+  session.edit({ expectedRevision: 0, operationId: 'late', operations: [remove] })
+  expect(session.snapshot().deck.pages[0].title).toBe('新扉页')
+})
+
+it('删步骤时检查后来指定的页面缩略图', () => {
+  const session = setup(slides)
+  const latest = edit(session, { op: 'page.update', pageId: 'p0', patch: { thumbnail: { kind: 'state', id: 'marked' } } })
+  expect(() => session.edit({ expectedRevision: 0, operationId: 'late',
+    operations: [{ op: 'state.remove', stateId: 'marked' }] })).toThrow('project-edit-conflict')
+  expect(session.snapshot()).toEqual(latest)
+})

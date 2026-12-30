@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { readFile, readdir, writeFile } from 'node:fs/promises'
+import { readFile, readdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
@@ -300,6 +300,41 @@ it.each([
   expect(reader).toContain('手改横幅')
   expect(reader).toContain('晚场七点')
   expect(reader).not.toContain('晚场六点')
+})
+
+it.each(['stylesheet', 'entry', 'deleted'])('distinguishes removed background links from deleted images (%s)', async mode => {
+  const delivery = { offline: { entry: 'index.html', to: 'show.html' }, finish: true }
+  const { host, send, workspaceRoot } = await creationWorkspace(async turn => {
+    if (turn === 1) return { name: 'write', input: { to: 'theme.css',
+      body: [{ old: 'url("cover.svg")', text: mode === 'deleted' ? 'gold url("cover.svg")' : 'gold' }],
+      ...(mode === 'stylesheet' && delivery) } }
+    if (turn === 2 && mode !== 'stylesheet') {
+      if (mode === 'deleted') await unlink(cover)
+      await host.refreshHtmlFile(host.registry.get(documentId).read(), () => {})
+      return { name: 'write', input: { to: 'index.html', body: [{ old: '展板', text: '展板二稿' }], ...delivery } }
+    }
+    return '已核对。'
+  }, undefined, true, preview, true)
+  const page = join(workspaceRoot, 'index.html'), style = join(workspaceRoot, 'theme.css'), cover = join(workspaceRoot, 'cover.svg')
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>'
+  await writeFile(page, '<!doctype html><link rel="stylesheet" href="theme.css"><h1>展板</h1>')
+  await writeFile(style, 'body{background:url("cover.svg")}')
+  await writeFile(cover, svg)
+  const { documentId, epoch, revision } = await host.open(page)
+  const run = await send('背景换成纯金色，保留原图并导出独立页 show.html。', undefined,
+    [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }])
+  expect(await readFile(style, 'utf8')).toContain('background:gold')
+  if (mode === 'deleted') {
+    expect(run.status, JSON.stringify([run.remainingGoal, run.tools])).toBe('partial')
+    expect(await readdir(workspaceRoot)).not.toContain('show.html')
+    return
+  }
+  expect(await readFile(cover, 'utf8')).toBe(svg)
+  expect(run.status, JSON.stringify([run.failure, run.remainingGoal, run.tools])).toBe('completed')
+  const reader = await readFile(join(workspaceRoot, 'show.html'), 'utf8')
+  if (mode === 'entry') expect(reader).toContain('展板二稿')
+  expect(reader).toContain('gold')
+  expect(reader).not.toContain('cover.svg')
 })
 
 it('reports only the saved sources of the page when export follows separate writes', async () => {

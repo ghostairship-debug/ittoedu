@@ -797,7 +797,32 @@ it('closes clean documents without reading historical runs or waiting for unrela
   }
 })
 
-it('M25 retires an orphan active submission without resurrecting its conversation or replaying its unknown request', async () => {
+it('retires queued references as soon as their conversation is deleted, without dispatch or restart', async () => {
+  const fetcher = vi.fn(async () => { throw new Error('Deleted work must not be sent') })
+  const { workspace, service, settings, documents, document } = await fixture(fetcher)
+  try {
+    await configureConversation(settings, 'http://127.0.0.1:1/v1')
+    const { workspace: { workspaceId } } = await service.operate({ type: 'workspace', root: workspace }) as { workspace: { workspaceId: string } }
+    const { conversationId, revision } = await service.operate({ type: 'create-conversation', workspaceId }) as ConversationRecord
+    const identity = { workspaceId, conversationId }, submissionId = randomUUID()
+    await service.operate({ type: 'pause-queue', ...identity })
+    const sent = await service.operate({ type: 'send', ...identity, submissionId, expectedRevision: revision,
+      text: '稍后修改原稿', documents: [reference(document)] }) as ExecutionSendResult
+    expect(sent.submission.state).toBe('queued')
+    documents.detachTab(document.documentId)
+    await expect(service.operate({ type: 'delete-conversation', ...identity, expectedRevision: revision })).rejects.toThrow()
+    expect((await service.submissions.read(submissionId))?.state).toBe('queued')
+    expect(service.hasDocumentTaskReferences(document.documentId)).toBe(true)
+    await service.operate({ type: 'delete-conversation', ...identity, expectedRevision: sent.conversation.revision })
+    expect(service.hasDocumentTaskReferences(document.documentId)).toBe(false)
+    expect(await service.submissions.read(submissionId)).toMatchObject({ state: 'cancelled', failure: { code: 'conversation-deleted' } })
+    expect(await service.submissions.pausedReason(conversationId)).toBeUndefined()
+    await expect.poll(() => documents.registry.has(document.documentId)).toBe(false)
+    expect(fetcher).not.toHaveBeenCalled()
+  } finally { await service.shutdown() }
+})
+
+it.each(['accepted', 'starting'] as const)('M25 retires an orphan active submission (%s) without resurrecting its conversation or replaying its unknown request', async state => {
   const forbiddenFetch = vi.fn(async () => { throw new Error('No model call during recovery') })
   const { root, workspace, filename, documents, document, settings, service } = await fixture(forbiddenFetch)
   await configureConversation(settings, 'http://127.0.0.1:1/v1')
@@ -809,9 +834,9 @@ it('M25 retires an orphan active submission without resurrecting its conversatio
     status: 'running', createdAt: now, updatedAt: now, messages: [], initialMessageCount: 0,
     requests: [{ requestId: 'dispatched-before-interruption', state: 'sending' }], tools: [] })
   await service.submissions.create({ schemaVersion: 1, submissionId: taskId, workspaceId: space.workspace.workspaceId, conversationId,
-    state: 'accepted', mode: 'queue', text: input.instruction, documents: [reference(document)], attachments: [], attachmentIds: [],
+    state, mode: 'queue', text: input.instruction, documents: [reference(document)], attachments: [], attachmentIds: [],
     model: { provider: 'fixture', model: 'fixture-model', accountId: 'fixture-account', billing: 'unknown' },
-    createdAt: now, updatedAt: now, digest: 'fixture-orphan-active', start: input, runId })
+    createdAt: now, updatedAt: now, digest: 'fixture-orphan-active', start: input, ...(state === 'accepted' ? { runId } : {}) })
   const afterCrash = new ExecutionDesktopService({ directory: path.join(root, 'desktop'), documents: new DocumentHostService(path.join(root, 'journals')),
     settings, authorizeWorkspaceRoot: async selected => ({ resolvedPath: selected }), fetch: forbiddenFetch })
   await afterCrash.operate({ type: 'workspace', root: workspace })
@@ -1012,6 +1037,42 @@ it.each(['run-queued', 'document-close'])('allows task.setMode to settle while %
     expect((await service.operate({ type: 'conversation', ...identity }) as ConversationRecord).advancementMode).toBeUndefined()
     expect(requests).toBe(operation === 'run-queued' ? 2 : 1)
   } finally { release(); await service.shutdown() }
+})
+
+it.each([false, true])('respects the queue pause after run-queued fails locally without a run.end (paused: %s)', async paused => {
+  let entered!: () => void, requests = 0
+  const busy = new Promise<void>(resolve => { entered = resolve })
+  const { service, settings, workspace } = await fixture(async (_url, options) => {
+    if (++requests > 1) return finalReplyResponse('fixture-model')
+    entered()
+    return new Promise<Response>((_, reject) => options!.signal!.addEventListener('abort', () => reject(options!.signal!.reason), { once: true }))
+  })
+  try {
+    await configureConversation(settings, 'http://127.0.0.1:1/v1')
+    const { workspace: { workspaceId } } = await service.operate({ type: 'workspace', root: workspace }) as { workspace: { workspaceId: string } }
+    const { conversationId, revision } = await service.operate({ type: 'create-conversation', workspaceId }) as ConversationRecord
+    const identity = { workspaceId, conversationId }
+    const send = (expectedRevision: number, text: string) => service.operate({ type: 'send', ...identity,
+      submissionId: randomUUID(), expectedRevision, text, documents: [] }) as Promise<ExecutionSendResult>
+    const first = await send(revision, '当前任务')
+    await busy
+    const chosen = await send(first.conversation.revision, '优先执行')
+    const next = await send(chosen.conversation.revision, '保留在队列中的任务')
+    if (paused) await service.operate({ type: 'pause-queue', ...identity })
+    vi.spyOn(service.engine, 'start').mockRejectedValueOnce(new Error('排队配置不可用'))
+    const result = await service.operate({ type: 'run-queued', ...identity, submissionId: chosen.submission.submissionId }) as ExecutionSendResult
+    expect(result.submission).toMatchObject({ state: 'failed', failure: { code: 'submission-start-failed' } })
+    expect(result.conversation.inputDraft).toBe('优先执行')
+    const following = await service.submissions.read(next.submission.submissionId)
+    if (paused) {
+      expect(following?.state).toBe('queued')
+      expect(requests).toBe(1)
+      return
+    }
+    expect(following?.state).toBe('accepted')
+    expect(await service.engine.wait(following!.runId!)).toMatchObject({ continuedFrom: first.run!.runId, status: 'completed' })
+    expect(requests).toBe(2)
+  } finally { await service.shutdown() }
 })
 
 it('runs an accepted queued item with the original identity without replacing a newer composer draft', async () => {

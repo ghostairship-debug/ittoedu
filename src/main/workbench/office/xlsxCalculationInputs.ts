@@ -1,7 +1,7 @@
 import { XMLSerializer } from '@xmldom/xmldom'
 import { children, descendants, NS, OfficePackage } from './officePackage'
 import { inspectPartRelationships } from './officeNativeDependencies'
-import { sheets } from './xlsxContent'
+import { sheets, xlsxFilterState } from './xlsxContent'
 
 const serializer = new XMLSerializer()
 
@@ -34,6 +34,7 @@ export function xlsxCalculationInputs(pkg: OfficePackage): string {
   const grid = allSheets.map(sheet => ({ name: sheet.name, part: sheet.part, id: sheet.sheetId,
     hiddenRows: descendants(sheet.xml, NS.sheet, 'row').filter(row => ['1', 'true', 'on'].includes(row.getAttribute('hidden') ?? '')).map(row => row.getAttribute('r')),
     filter: children(sheet.xml.documentElement, NS.sheet, 'autoFilter').map(node => serializer.serializeToString(node)),
+    filteredRows: xlsxFilterState(sheet).state?.getAttribute('filteredRows'),
     cells: descendants(sheet.xml, NS.sheet, 'c').flatMap(cell => {
       const formula = children(cell, NS.sheet, 'f')[0]
       const values = formula ? [formula] : [...children(cell, NS.sheet, 'v'), ...children(cell, NS.sheet, 'is')]

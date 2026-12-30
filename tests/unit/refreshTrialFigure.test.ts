@@ -119,6 +119,28 @@ it('links a formerly constant cell when the workbook starts calculating it', asy
   } finally { page.window.close() }
 })
 
+it('reconnects a formula restored after a constant refresh, retaining the existing table cell and its style', async () => {
+  const source = insert().replace('id="chosen-I3" style="', 'id="chosen-I3" style="color:teal;')
+  const fixed = refresh(source, base, selection, { ...next, cells: next.cells.filter(item => item.cell !== 'I3') })
+  expect(fixed.conflicts).toEqual([])
+  expect(fixed.rows[2][1]).toBe('12.3%')
+  const restored = refresh(fixed.source, { ...base, rows: fixed.rows, trial: fixed.trial })
+  expect(restored.conflicts).toEqual([])
+  const page = new JSDOM(restored.source, { runScripts: 'dangerously' })
+  try {
+    const doc = page.window.document
+    const cell = doc.getElementById('chosen-I3')!
+    expect(cell.style.color).toBe('teal')
+    expect(cell.textContent).toBe('60.0%')
+    const input = doc.querySelector('input')!
+    input.value = '25'
+    input.dispatchEvent(new page.window.Event('input'))
+    await Promise.resolve()
+    expect(cell.textContent).toBe('62.5%')
+    expect(doc.querySelector('[role="meter"][aria-label="乙班"]')?.getAttribute('aria-valuetext')).toBe('62.5%')
+  } finally { page.window.close() }
+})
+
 it('refreshes the labelled attachment header without overwriting the author example or the reader range', async () => {
   const origin = { ...base, options: { ...base.options, readerInputLabel: '试算人数' } }
   const source = editGlxTrialFigure(insert(origin), '', 'chosen', { value: 24 })

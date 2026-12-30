@@ -56,6 +56,9 @@ export class ExecutionSubmissionStore {
   hasPendingInput(conversationId: string): boolean {
     return [...this.pendingInputs.values()].some(input => input.conversationId === conversationId)
   }
+  pendingInputIds(conversationId: string): string[] {
+    return [...this.pendingInputs].filter(([, input]) => input.conversationId === conversationId).map(([id]) => id)
+  }
   referencesDocument(documentId: string): boolean {
     return !this.loaded || [...this.pendingInputs.values()].some(input => input.documents.some(document => document.documentId === documentId))
   }

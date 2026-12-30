@@ -447,11 +447,16 @@ export class ExecutionDesktopService {
   private async retireOrphanedSubmission(record: StoredExecutionSubmission, run?: ExecutionRunRecord): Promise<void> {
     // Deleting a conversation retires its dispatch, not its durable receipts or unknown outcomes.
     if (run && ['queued', 'running', 'stopping'].includes(run.status)) await this.engine.stop(run.runId)
-    if (record.failure?.code === 'conversation-deleted' && record.state !== 'queued') return
+    if (record.failure?.code === 'conversation-deleted' && record.state === 'accepted') return
+    const failure = { code: 'conversation-deleted', message: '原会话已删除；此提交仅保留历史和回执，不会恢复会话或重新执行。未确认的请求结果仍为未知。' }
+    if (record.state === 'queued' && !run) {
+      await this.cancelQueued(record.submissionId, failure)
+      return
+    }
     await this.submissions.update(record.submissionId, {
-      ...(record.state === 'queued' ? { state: 'cancelled' as const } : {}),
+      state: run || record.runId ? 'accepted' : 'failed',
       ...(run ? { runId: run.runId } : {}), updatedAt: Date.now(),
-      failure: { code: 'conversation-deleted', message: '原会话已删除；此提交仅保留历史和回执，不会恢复会话或重新执行。未确认的请求结果仍为未知。' },
+      failure,
     })
   }
   private async collectAttachmentReleases(): Promise<void> {
@@ -1210,6 +1215,7 @@ export class ExecutionDesktopService {
   }
   private async cancelQueued(submissionId: string, failure: NonNullable<StoredExecutionSubmission['failure']>) {
     const cancelled = await this.submissions.update(submissionId, { state: 'cancelled', updatedAt: Date.now(), failure })
+    for (const { documentId } of cancelled.start.documents) this.options.documents.reapDetachedTab(documentId)
     if (!this.submissions.hasPendingInput(cancelled.conversationId)) await this.submissions.resume(cancelled.conversationId)
     return cancelled
   }
@@ -1542,6 +1548,13 @@ export class ExecutionDesktopService {
       } })
       this.imageRetention?.collect()
       this.releaseElementChanges(input.conversationId)
+      // Only a durable deletion retires the queue. A failed deletion must leave the user's messages intact.
+      for (const id of this.submissions.pendingInputIds(input.conversationId)) {
+        try {
+          const pending = await this.submissions.read(id)
+          if (pending?.state === 'queued') await this.retireOrphanedSubmission(pending)
+        } catch { this.recoveryIssues.set(id, '会话已删除，一项排队消息未能清退，将在下次启动时处理。') }
+      }
       // Deletion is already durable. A failed sweep keeps its intent for startup retry.
       await this.collectAttachmentReleases().catch(() => undefined)
     } catch (error) {
@@ -1807,6 +1820,8 @@ export class ExecutionDesktopService {
             // The accepted payload and identity are reused. The user's newer composer draft is not touched.
             const started = await this.startQueued(record, current, previous)
             if (!this.submissions.hasPendingInput(input.conversationId)) await this.submissions.resume(input.conversationId)
+            // The stopped run's advance was held, and a local start failure produces no new run.end.
+            else if (started.state === 'failed' && !started.runId) await this.startNext(input.conversationId, previous)
             return this.submissionResult(started)
           })
         }
@@ -1815,7 +1830,6 @@ export class ExecutionDesktopService {
           if (!record || record.workspaceId !== input.workspaceId || record.conversationId !== input.conversationId) throw refused('排队消息不存在')
           if (record.state !== 'queued') throw refused('只有尚未启动的排队消息可以删除')
           const cancelled = await this.cancelQueued(record.submissionId, { code: 'cancelled-by-user', message: '已从队列移除。' })
-          for (const { documentId } of cancelled.start.documents) this.options.documents.reapDetachedTab(documentId)
           return this.publicSubmission(cancelled)
         })
         case 'pause-queue': return await this.serial(input.conversationId, async () => {
