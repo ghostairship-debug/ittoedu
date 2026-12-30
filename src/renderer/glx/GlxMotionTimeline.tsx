@@ -38,6 +38,7 @@ const match = (t: GlxMotionTrack, path: EditorHit['path']) => t.path.length === 
   t.path.every((part, i) => part.index === path[i].index && part.name === path[i].name && part.id === path[i].id)
 const endOf = (track: GlxMotionTrack) => (track.delay ?? 0) + (track.duration ?? 0) *
   (track.iterations === Infinity ? 1 : track.iterations ?? 1)
+const clockTick = .000001
 function stopTime(track: GlxMotionTrack, percent: number, time: number) {
   const duration = track.duration ?? 0, delay = track.delay ?? track.previewDelay ?? 0
   const count = track.iterations === Infinity ? 1 : track.iterations ?? 1
@@ -52,7 +53,7 @@ function stopTime(track: GlxMotionTrack, percent: number, time: number) {
     if (track.iterations !== Infinity && Number.isInteger(count) && (track.fill === 'both' || track.fill === 'forwards'))
       return delay + count * duration
     // With no held end, stay one browser clock tick inside a complete lap.
-    return delay + Math.min(lap + 1, Math.floor(count)) * duration - Math.min(.000001, duration / 2)
+    return delay + Math.min(lap + 1, Math.floor(count)) * duration - Math.min(clockTick, duration / 2)
   }
   return delay + (lap + offset) * duration
 }
@@ -296,7 +297,11 @@ export function GlxMotionTimeline({ source, motionFiles, hit, pageId, getFrame, 
   }
   function positionActor(track: GlxMotionTrack, value: number, translate?: string) {
     if (blocked) return
-    const at = track === selected && (selectedStop === 0 || selectedStop === 100) ? selectedStop : posePercent(track, value)
+    // Retiming or a fractional lap can leave the playhead far from the
+    // selected stop. Only undo the single-tick endpoint offset in stopTime.
+    const at = track === selected && (selectedStop === 0 || selectedStop === 100) && track.duration &&
+      Math.round(Math.abs(value - selectedStop) / 100 * track.duration / clockTick) <= 1
+      ? selectedStop : posePercent(track, value)
     changeTrack(track)
     if (translate === undefined) return
     if (!track.editableFrames) return report('此轨的关键帧由程序控制，请在原件中调整。')
