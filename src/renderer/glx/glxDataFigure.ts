@@ -68,6 +68,7 @@ ${chartSettingsTag(checkedFigure(config))}
   }
   try {
     const book = config.sheet && window.workbook.sheet(config.sheet, config.occurrence)
+    const address = key => book?.addresses?.[key] ?? key
     const keys = config.grid.flat()
     const base = Object.fromEntries(keys.map(key => [key, book ? book.cell(key) : document.getElementById(key).textContent.trim()]))
     const series = config.columns.map((item, i) => ({ ...item, i })).filter(s => s.enabled && (!config.category || s.i))
@@ -81,12 +82,12 @@ ${chartSettingsTag(checkedFigure(config))}
       note.textContent = ""
       if (book) {
         refs.replaceChildren()
-        for (const key of keys) element(refs, "span", key + " " + (values[key] ?? "")).id = id(key)
+        for (const key of keys) element(refs, "span", address(key) + " " + (values[key] ?? "")).id = id(key)
       }
       if (config.legend) for (const s of series) {
         const key = config.grid[0][s.i]
         const name = config.header ? values[key] : "系列 " + (s.i+1-Number(config.category))
-        const label = element(view, "span", "● " + (name || key), key)
+        const label = element(view, "span", "● " + (name || address(key)), key)
         label.style.cssText = "display:inline-block;margin-right:14px"
         label.style.color = s.color
       }
@@ -146,26 +147,27 @@ ${chartSettingsTag(checkedFigure(config))}
         note.textContent = Number(values[selected[0]]) >= Number(config.threshold) ? config.above : config.below
     }
     if (!config.trial) return draw(base)
+    const inputAddress = address(book.input)
     const tools = figure.querySelector(".chart-tools")
     const slider = element(tools, "input")
     slider.type = "range"
     slider.min = book.minimum
     slider.max = book.maximum
     slider.value = book.initial
-    slider.setAttribute("aria-label", "试算 " + book.input)
+    slider.setAttribute("aria-label", "试算 " + inputAddress)
     const number = element(tools, "span", "", book.input)
     const restore = element(tools, "button", "恢复实报")
     restore.type = "button"
     restore.style.marginLeft = "1em"
     const update = () => {
       const value = slider.valueAsNumber
-      number.textContent = book.input + " = " + value
+      number.textContent = inputAddress + " = " + value
       draw({ ...base, [book.input]:value, ...book.trial({[book.input]:value}) })
     }
     slider.addEventListener("input", update)
     restore.onclick = () => {
       slider.value = book.original
-      number.textContent = book.input + " = " + book.original
+      number.textContent = inputAddress + " = " + book.original
       draw({ ...base, ...book.restore() })
     }
     update()

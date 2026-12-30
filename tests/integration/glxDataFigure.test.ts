@@ -58,7 +58,28 @@ it('inserts a chart from the selected cells after sorting without changing earli
   expect(chart.series?.columns[config.grid[0][1]]).toEqual([98, 98])
   const hit = { readingIds: ['reading-' + config.grid[0][0]], path: [] } as unknown as EditorHit
   expect(bindingAtPoint(saved, file, hit)).toMatchObject({ sourcePath: path, sheet, range: 'A2' })
-}, 20000)
+  const browser = await launchTestChromium()
+  onTestFinished(async () => { await browser.close() })
+  const page = await browser.newPage({ offline: true })
+  page.setDefaultTimeout(3000)
+  await page.setContent((await compileDelivery(saved, { workbook })).html)
+  const frame = page.frameLocator('[data-block="' + placed.ids[0] + '"] iframe')
+  const slider = frame.getByRole('slider')
+  const label = frame.locator('.chart-tools span')
+  expect(await label.textContent()).toBe('B3 = 85')
+  expect(await slider.getAttribute('aria-label')).toBe('试算 B3')
+  expect(await label.getAttribute('aria-describedby')).toBe('reading-B2')
+  await slider.press('End')
+  expect(await label.textContent()).toBe('B3 = 86')
+  expect(await frame.locator('#reading-B2').textContent()).toBe('B3 86')
+  expect(await frame.locator('#reading-B3').textContent()).toBe('B2 98')
+  await frame.getByRole('button', { name: '恢复实报' }).click()
+  expect(await label.textContent()).toBe('B3 = 85')
+
+  await h.edit(path, [{ type: 'sortRange', sheet, range: 'A1:B3', column: 2, direction: 'asc', header: true }])
+  await page.setContent((await compileDelivery(h.snapshot(), { workbook })).html)
+  expect(await label.textContent()).toBe('B2 = 85')
+}, 45000)
 
 it('opens a real worksheet range as a live chart, reverses the origin, trials and restores the reported value offline', async () => {
   const path = '营收.xlsx', sheet = '本周'

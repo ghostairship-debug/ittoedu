@@ -48,7 +48,7 @@ type Series = {
   columns: Record<string, XlsxScalar[]>
 }
 type SheetValues = { name: string; cells: Record<string, XlsxScalar> }
-type Readings = SheetValues & { series?: Series; placement: SheetValues }
+type Readings = SheetValues & { series?: Series; placement: SheetValues; addresses?: Record<string, string> }
 type Books = Map<string, Readings[]>
 export type PublicSheets = Books & { pages?: Map<string, Books> }
 export const hasScopedReadings = (sheets: PublicSheets) => !!sheets.pages?.size
@@ -116,7 +116,12 @@ function publish(view: Selection, result?: Awaited<ReturnType<typeof calculateSh
       cells[key] = placement.cells[cell] = row.frozen[cell]
     } else cells[key] = placement.cells[cell] = result!.cells[cell]
   }
-  if (!trial) return { name, cells, placement }
+  // Script keys follow records through a sort. Show current addresses only
+  // for the moved cells already published to this reader.
+  const addresses = view.publicCells.some(row => row.aliases)
+    ? Object.fromEntries([...declared].filter(([key, cell]) => key !== cell)) : undefined
+  const readings = { name, cells, placement, addresses }
+  if (!trial) return readings
   const { minimum, maximum, initial, frozen } = trial
   const alias = (cell: string) => trial.aliases?.[cell] ?? cell
   const input = alias(trial.input)
@@ -133,7 +138,7 @@ function publish(view: Selection, result?: Awaited<ReturnType<typeof calculateSh
   if (frozen) for (const key of [input, ...Object.keys(columns)]) {
     if (!Object.hasOwn(cells, key) && Object.hasOwn(frozen.cells, key)) cells[key] = frozen.cells[key]
   }
-  return { name, cells, placement, series: { input, minimum, maximum, initial, columns } }
+  return { ...readings, series: { input, minimum, maximum, initial, columns } }
 }
 
 export async function precomputeWorkbook(project: ProjectData, adapter?: WorkbookAdapter, page?: string): Promise<PublicSheets> {
@@ -188,7 +193,7 @@ export async function freezeTrial(project: ProjectData, path: string, id: string
  * Trying a value never mutates the actual readings returned by cell(). */
 export function workbookScript(sheets: PublicSheets, page?: string) {
   const books = page ? sheets.pages?.get(page) ?? sheets : sheets
-  const data = [...books.values()].flat().map(({ name, cells, series }) => ({ name, cells, series }))
+  const data = [...books.values()].flat().map(({ name, cells, series, addresses }) => ({ name, cells, series, addresses }))
   if (!data.length) return ''
   const trial = data.some(sheet => sheet.series) ? `
     if (sheet.series) {
@@ -216,6 +221,7 @@ export function workbookScript(sheets: PublicSheets, page?: string) {
       if (!Object.hasOwn(sheet.cells,key)) throw new Error('未开放单元格 ' + key)
       return sheet.cells[key]
     }}
+    if (sheet.addresses) reader.addresses = Object.freeze(sheet.addresses)
     ${trial}
     return reader
   }}))(${JSON.stringify(data)});`
