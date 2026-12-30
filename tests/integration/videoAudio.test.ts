@@ -53,6 +53,11 @@ it.each([false, true])('replays a clip that ended between frames before the next
   await page.evaluate(async ({ src, pause }) => {
     const audio = new Audio(src)
     await new Promise<void>(resolve => audio.onloadedmetadata = () => resolve())
+    const events: string[] = []
+    for (const type of ['timeupdate', 'pause', 'ended']) audio.addEventListener(type, () => {
+      if (audio.ended) events.push(type + '@' + performance.now())
+      document.body.textContent = events.join(',')
+    })
     await audio.play()
     setTimeout(() => {
       if (pause) audio.pause()
@@ -60,9 +65,54 @@ it.each([false, true])('replays a clip that ended between frames before the next
     }, 1000)
   }, { src: wav(8192, 16384, .98), pause })
   for (let i = 0; i < 30; i++) await page.evaluate(videoClockFrame(i / 25))
+  expect(await page.locator('body').textContent()).toBe('timeupdate@980,pause@980,ended@980')
   const level = await render([page], 1.2)
   level(.97, .5)
   level(.99, 0)
+  level(1.05, .25)
+}, 15_000)
+
+it('finishes a late child cue before a parent timer can pause it within the same video frame', async () => {
+  const browser = await launchTestChromium({ args: ['--mute-audio'] })
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage()
+  await page.addInitScript({ content: videoClockSource() + ';' + videoAudioSource(1.4) })
+  await page.goto('data:text/html,<body>')
+  await page.evaluate(videoClockFrame(.2, 0))
+  await page.evaluate(async ({ voice, signal, answer }) => {
+    const scene = document.createElement('iframe')
+    const loaded = new Promise<void>(resolve => scene.onload = () => resolve())
+    scene.srcdoc = '<output hidden>42</output>'
+    document.body.append(scene)
+    await loaded
+    const child = scene.contentWindow as Window & typeof globalThis
+    const intro = new Audio(voice), cue = new child.Audio(signal), feedback = new child.Audio(answer)
+    await Promise.all([intro, cue, feedback].map(clip => new Promise<void>(resolve => {
+      clip.onloadedmetadata = () => resolve()
+    })))
+    intro.onended = () => {
+      void cue.play()
+      setTimeout(() => cue.pause(), 25)
+    }
+    cue.onended = () => {
+      const output = child.document.querySelector('output')!
+      output.hidden = false
+      output.dataset.end = [performance.now(), child.performance.now()].join(',')
+      void feedback.play()
+    }
+    await intro.play()
+  }, { voice: wav(8192, 8192, .77), signal: wav(13107, 13107, .018), answer: wav(8192, 8192, .5) })
+  const scene = page.frames()[1]
+  for (let i = 5; i < 35; i++) {
+    await page.evaluate(videoClockFrame(i / 25))
+    await scene.evaluate(videoClockFrame(i / 25))
+  }
+  const output = scene.locator('output')
+  expect(await output.isVisible()).toBe(true)
+  expect(await output.getAttribute('data-end')).toBe('988,788')
+  const level = await render([page, scene], 1.4)
+  level(.96, .25)
+  level(.98, .4)
   level(1.05, .25)
 }, 15_000)
 
@@ -408,21 +458,25 @@ it('budgets only the remaining movie for a Web Audio graph created in a late sce
   expect(bytes.readFloatLE(7200 * 8)).toBe(.125)
 }, 15_000)
 
-it('aligns real-time playback of detached Audio with recording start and pause', async () => {
-  const browser = await launchTestChromium({ args: ['--autoplay-policy=no-user-gesture-required'] })
+it.each(['play', 'autoplay'])('aligns real-time detached Audio (%s) with recording start and pause', async mode => {
+  const browser = await launchTestChromium({ args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio'] })
   onTestFinished(() => browser.close())
   const page = await browser.newPage()
   await page.evaluate(videoAudioSource(.5))
-  const { start, elapsed } = await page.evaluate(async url => {
+  const { start, elapsed } = await page.evaluate(async ({ mode, url }) => {
     const audio = new Audio(url)
-    await audio.play()
+    if (mode === 'autoplay') {
+      const playing = new Promise(resolve => audio.onplaying = resolve)
+      audio.autoplay = true
+      await playing
+    } else await audio.play()
     const start = Date.now()
     await new Promise(resolve => setTimeout(resolve, 100))
     const paused = new Promise(resolve => audio.onpause = resolve)
     audio.pause()
     await paused
     return { start, elapsed: (Date.now() - start) / 1000 }
-  }, wav())
+  }, { mode, url: wav() })
   const level = await render([page], .5, start)
   level(.04, .25)
   level(elapsed + .02, 0)

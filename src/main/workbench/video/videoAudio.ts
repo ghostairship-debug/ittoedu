@@ -89,7 +89,7 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
     }
   }
   function keep(removed: Omit<MediaClip, 'element'>[], tracks: ReturnType<typeof capture>, offset: number) {
-    // The parent advances first, so its clock marks the actual cut. Clone
+    // The surviving page's clock marks the actual cut. Clone
     // plain data here to avoid retaining the detached frame or its elements.
     const cut = now()
     for (const clip of structuredClone(removed)) {
@@ -195,6 +195,15 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
     document.addEventListener('playing', e => {
       if (e.target instanceof HTMLMediaElement) watch(e.target)
     }, true)
+    // A detached new Audio(url) can start via autoplay alone. Its events
+    // never reach the document and the browser doesn't call our play hook.
+    window.Audio = new Proxy(window.Audio, {
+      construct(target, args, type) {
+        const element = Reflect.construct(target, args, type)
+        watch(element)
+        return element
+      }
+    })
     const play = HTMLMediaElement.prototype.play
     HTMLMediaElement.prototype.play = function() {
       watch(this)

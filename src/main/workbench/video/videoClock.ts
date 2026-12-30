@@ -239,7 +239,12 @@ function installVideoClock() {
     state.playing = false
     state.ended = true
     notify(element)
-    element.dispatchEvent(new Event('ended'))
+    // A listener can seek, replay or replace the clip. Don't send the old
+    // clip's remaining events to the new playback.
+    for (const event of ['timeupdate', 'pause', 'ended']) {
+      if (!track(element).ended) break
+      element.dispatchEvent(new Event(event))
+    }
   }
   async function sampleMedia() {
     document.querySelectorAll<HTMLMediaElement>('video[autoplay],audio[autoplay]').forEach(element => {
@@ -256,53 +261,75 @@ function installVideoClock() {
     return (await Promise.all(seeks)).filter(ready => !ready).length
   }
 
-  async function advance(milliseconds: number) {
-    now = milliseconds
+  async function advance(movieTime: number) {
+    now = Math.max(now, Math.round((movieTime - origin! * 1000) * 1e6) / 1e6)
     if (now > audioTime) {
       audioTime = now
       await Reflect.get(window, Symbol.for('guoling.export.audio'))?.step?.(now / 1000)
     }
     sampleAnimations()
   }
-  async function step(seconds: number, startSeconds: number = seconds) {
-    origin ??= startSeconds
-    // Avoid delaying timers by a whole frame after subtracting a late start.
-    const target = Math.max(now, Math.round((seconds - origin) * 1e9) / 1e6)
-    sampleAnimations()
-    for (;;) {
-      let id = -1
-      let earliest = Infinity
-      for (const [key, timer] of timers) {
-        if (timer.due <= target + 1e-6 && timer.due < earliest) {
-          id = key
-          earliest = timer.due
-        }
-      }
-      // Deliver ended before a timer at the same instant. Its handler may
-      // replay this element, start another clip, or cancel the timer.
-      let ending: HTMLMediaElement | undefined
-      let due = Infinity
-      const limit = Math.min(earliest, target)
-      for (const [element, state] of media) {
-        if (!state.playing) continue
-        const at = naturalEnd(element)
-        if (at < due && at <= limit + 1e-6) { due = at; ending = element }
-      }
-      if (ending) {
-        await advance(Math.max(now, Math.min(due, limit)))
-        if (naturalEnd(ending) <= now + 1e-6) endMedia(ending)
-      } else {
-        const timer = timers.get(id)
-        if (!timer) break
+  // Compare events in movie milliseconds. Within each document timers,
+  // media and Web Audio still use the time since that frame was mounted.
+  type EventTime = { due: number; media: boolean; run(): void }
+  function next(target: number, first?: EventTime) {
+    const offset = origin! * 1000
+    for (const [id, timer] of timers) {
+      const due = offset + timer.due
+      if (due > target + 1e-6 || first && due >= first.due - 1e-6) continue
+      first = { due, media: false, run() {
+        if (!timers.has(id)) return
         if (timer.period) timer.due += timer.period
         else timers.delete(id)
-        await advance(limit)
         timer.callback()
+      } }
+    }
+    for (const [element, state] of media) {
+      if (!state.playing) continue
+      const due = offset + naturalEnd(element)
+      // A natural end wins over a timer at the same instant, even if the
+      // timer belongs to the parent and can pause this child.
+      if (due > target + 1e-6 || first && (first.media ? due >= first.due - 1e-6 : due > first.due + 1e-6)) continue
+      first = { due, media: true, run() {
+        if (naturalEnd(element) <= now + 1e-6) endMedia(element)
+      } }
+    }
+    return first
+  }
+  const timeline = { get started() { return origin !== undefined }, advance, next }
+  function timelines() {
+    const clocks = [timeline]
+    function collect(frame: Window) {
+      for (let i = 0; i < frame.length; i++) {
+        const child = frame[i]
+        try {
+          const clock = Reflect.get(child, key)?.timeline
+          if (clock?.started) clocks.push(clock)
+          collect(child)
+        } catch { /* Inaccessible frames are still stepped by the host. */ }
       }
+    }
+    if (window === window.top) collect(window)
+    return clocks
+  }
+  async function step(seconds: number, startSeconds: number = seconds) {
+    origin ??= startSeconds
+    const target = seconds * 1000
+    sampleAnimations()
+    for (;;) {
+      // Author callbacks can mount or remove frames. A new document gets
+      // its zero tick from the host before joining the shared timeline.
+      const clocks = timelines()
+      let first: EventTime | undefined
+      for (const clock of clocks) first = clock.next(target, first)
+      const at = first ? Math.min(first.due, target) : target
+      if (clocks.length === 1) await advance(at)
+      else await Promise.all(clocks.map(clock => clock.advance(at)))
+      if (!first) break
+      first.run()
       await Promise.resolve()
       sampleAnimations()
     }
-    await advance(target)
     if (lastFrame < now) {
       lastFrame = now
       // Canvas/WebGL can use the decoded video as a texture during rAF.
@@ -319,6 +346,7 @@ function installVideoClock() {
     return { time: now / 1000, pendingMedia }
   }
   Reflect.set(window, key, {
+    timeline,
     get offset() { return origin ?? mountedAt },
     get time() { return now / 1000 },
     now: () => now,
