@@ -223,3 +223,25 @@ it('keeps art direction optional and assembles only the requested activities', (
   for (const html of [simple,manual,auto]) for (const script of html.matchAll(/<script>([\s\S]*?)<\/script>/g))
     expect(() => new Function(script[1]!)).not.toThrow()
 })
+
+it('changes only the renderer for a manually assigned course and keeps the authored page exit', () => {
+  const args = JSON.stringify({title:'材料', pages:[
+    {title:'读数', chart:{xLabel:'时刻', x:[1,3], series:[{label:'测量值', values:[2,8]}]}},
+    {title:'问题', main:'甲乙', pick:'inline', choices:[{label:'甲',correct:true},{label:'乙'}]},
+  ]})
+  const free = '<!doctype html><title>我的课堂</title><canvas></canvas>'
+  const form = courseSubmission('course','index.html',false,'fixed-1').tool
+  for (const edition of ['fixed-1','fixed-2','fixed-3','meta-1','meta-2','meta-3'] as const) {
+    const author = courseSubmission('course','index.html',false,edition)
+    expect(author.tool).toEqual(form)
+    expect(form.inputSchema.required).toEqual(['title','pages'])
+    expect(form.inputSchema).not.toHaveProperty('properties.fullPage')
+    expect(author.body(JSON.stringify({title:'课堂',pages:[{title:'全课',main:free}]}))).toBe(free)
+    expect(author.body(JSON.stringify({fullPage:free}))).toBe(free)
+    const html=String(assembled(author.body(args))[0]!.body)
+    expect(html).toContain('data-edition=')
+    expect(html).toContain('class="c-chart"')
+    expect(html).toContain('data-pick="inline"')
+    for (const script of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) expect(()=>new Function(script[1]!)).not.toThrow()
+  }
+})

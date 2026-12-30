@@ -2,7 +2,7 @@
 import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
 import { productionParts } from '../../src/main/workbench/execution/productionWorkflow'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
@@ -378,4 +378,26 @@ it.each(['new', 'existing', 'source'] as const)('updates a live script and rehea
   const trial = run.tools.find(t => t.call.name === 'view.check')?.call.input as { path: string }
   expect(resolve(workspaceRoot, trial.path)).toBe(reader)
   expect(actions).toEqual(['step-0', 'step-1'])
+})
+
+it('uses an assigned renderer without a controller layout decision or another design turn', async () => {
+  vi.stubEnv('GUOLING_DUET','meta-2')
+  vi.resetModules()
+  try {
+    const {creationWorkspace} = await import('../fixtures/ordinaryCreation')
+    const input = {title:'观点', pages:[{title:'比较',main:'第一段',compare:'第二段'},{title:'表达'}]}
+    const {send,workspaceRoot,requests} = await creationWorkspace(i=>[
+      {name:'produce',input:{action:'create',to:'index.html'}},{name:'composeCourse',input},
+    ][i-1] ?? '已交付。',undefined,true,classroom().preview,true)
+    const result=await send('请完成一节双观点对读课。')
+    expect(result.status).toBe('completed')
+    expect(requests).toHaveLength(3)
+    expect(requests[0].tools?.find(t=>t.name==='produce')?.inputSchema).not.toHaveProperty('properties.layout')
+    expect(requests[1].tools?.map(t=>t.name)).toEqual(['composeCourse'])
+    expect(requests[1].selection.parameters?.tool_choice).toBe('required')
+    expect(await readFile(join(workspaceRoot,'index.html'),'utf8')).toContain('data-edition="second"')
+  } finally {
+    vi.unstubAllEnvs()
+    vi.resetModules()
+  }
 })
