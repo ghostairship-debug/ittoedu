@@ -155,6 +155,40 @@ it('uses laid out rows and cells and distinguishes absent column styles from col
   } finally { await browser.close() }
 }, 15000)
 
+it('embeds only the visible crop of a handout picture inside and outside tables', async () => {
+  const { project } = glxObservationFixture('只看题目')
+  const plan = glxPrintPlan(project, { type: 'print', output: 'docx', paper: 'A4', landscape: false, fit: 'contain' })
+  const png = await sharp({ create: { width: 100, height: 100, channels: 3, background: 'blue' } })
+    .extend({ right: 100, background: 'red' }).png().toBuffer()
+  const picture = (side: string) => `<img width="100" height="100" style="object-fit:cover;object-position:${side} center"
+    src="data:image/png;base64,${png.toString('base64')}">`
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true })
+    await page.setContent(`<article><table><tr><td>${picture('left')}</td></tr></table><p>${picture('right')}</p></article>`)
+    const visible = async (bytes: Uint8Array) => {
+      const image = sharp(bytes)
+      const { width, height } = await image.metadata()
+      const { channels } = await image.stats()
+      return [width, height, channels[0].max, channels[2].max]
+    }
+    const expected = [[100, 100, 0, 255], [100, 100, 255, 0]]
+    for (const i of [0, 1]) expect(await visible(await page.locator('img').nth(i).screenshot())).toEqual(expected[i])
+    const result = await glxOfficeOutput(plan, 'docx', {
+      read: script => page.evaluate(script), capture: async () => { throw new Error('Unexpected slide capture') },
+    })
+    const pkg = new OfficePackage(result.bytes), part = 'word/document.xml'
+    const links = pkg.relationships(part)
+    const pictures = descendants(pkg.xml(part), NS.drawing, 'blip')
+    expect(pictures).toHaveLength(2)
+    for (const [i, picture] of pictures.entries()) {
+      const path = links.get(picture.getAttribute('r:embed')!)!
+      expect(await visible(pkg.parts[path])).toEqual(expected[i])
+    }
+    expect(result.warnings).toEqual([])
+  } finally { await browser.close() }
+}, 15000)
+
 it('keeps ordinary handout images in their cells and excludes invisible answers', async () => {
   const { project } = glxObservationFixture('看图填表')
   const plan = glxPrintPlan(project, { type: 'print', output: 'docx', paper: 'A4', landscape: false, fit: 'contain' })

@@ -269,21 +269,28 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
         }
         try {
           const canvas = doc.createElement('canvas')
-          const iw = img.offsetWidth, ih = img.offsetHeight
-          if (!iw || !ih) return
+          // A cover image can deliberately hide part of the original. Crop
+          // to its content box before embedding the pixels in the handout.
+          const cover = css.objectFit === 'cover'
+          const iw = flow && cover ? img.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) : img.offsetWidth
+          const ih = flow && cover ? img.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom) : img.offsetHeight
+          if (iw <= 0 || ih <= 0) return
           let w = iw, h = ih, left = 0, top = 0
           if (flow || css.objectFit !== 'fill') {
-            const fit = !flow && css.objectFit === 'cover' ? Math.max : Math.min
+            const fit = cover ? Math.max : Math.min
             const ratio = fit(iw / img.naturalWidth, ih / img.naturalHeight)
             w = img.naturalWidth * ratio
             h = img.naturalHeight * ratio
-            left = (iw - w) * parseFloat(position[0]!) / 100
-            top = (ih - h) * parseFloat(position[1]!) / 100
+            if (!flow || cover) {
+              const inset = (value: string, gap: number) => value.endsWith('%') ? gap * parseFloat(value) / 100 : parseFloat(value)
+              left = inset(position[0], iw - w)
+              top = inset(position[1], ih - h)
+              if (position.length !== 2 || !Number.isFinite(left + top)) throw new Error('无法定位图片裁切区域')
+            }
           }
           if (flow) {
-            box.w = w
-            box.h = h
-            left = top = 0
+            box.w = cover ? iw : w
+            box.h = cover ? ih : h
           } else if (rotate) {
             const point = center(bounds)
             Object.assign(box, { x: point.x - iw * sx / 2, y: point.y - ih * sy / 2, w: iw * sx, h: ih * sy, rotate })
