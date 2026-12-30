@@ -22,6 +22,8 @@ export function projectSourceImports(sources: readonly string[]) {
 const sourceBudget = 8_000
 export type SourcePreview = {
   version: string; sampled: boolean
+  /** The submitted production targets have already been removed from this set. */
+  referenceOnly?: true
   /** Reference for new work only. It never advances the original rewrite basis. */
   referenceVersion?: string
   notice?: { version: string; body: string }
@@ -47,7 +49,7 @@ export async function changedCreationSource(run: PresetRead & { sourceVersions?:
   for (const [file, preview] of run.sourceVersions ?? []) {
     if (preview.sampled) continue
     const writable = run.record.input.documents.some(doc => doc.writable?.length && sameWorkspacePath(run.record.documentPaths?.[doc.documentId], file))
-    if (writable) continue
+    if (writable && !preview.referenceOnly) continue
     const latest = await readPresetMaterial(run, files, file).catch(() => undefined)
     run.controller.signal.throwIfAborted()
     if (!latest || sourceVersion(latest.version) !== (preview.referenceVersion ?? preview.version))

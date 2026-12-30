@@ -28,6 +28,8 @@ import type { DocumentRegistry } from '../../../core/documents/DocumentRegistry'
 import { documentSnapshotFacts, type DocumentToolGateway } from '../../../core/tools/DocumentToolGateway'
 import { formatTaskSkillContext } from '../../../core/tools/SkillTools'
 import { currentExport, exportFact, modelToolResult, persistedFilePath, revisionDeliveryModelReceipt, savedFilePath, webSearchSources } from '../../../core/tools/modelToolResult'
+import { documentDeliveryReceiptResult } from '../../../core/tools/DocumentDeliveryTools'
+import { exportedPageForCheck } from './exportedPageCheck'
 import { StreamingEditArguments } from '../../../core/execution/StreamingEditArguments'
 import { projectScriptDirectory } from '../../../core/tools/projectPythonScript'
 import { isOrdinaryTool, supportsOrdinaryExternal, ordinaryToolRoute, ordinaryToolCapability, ordinaryToolEffect, ordinaryToolEffectNames } from '../../../core/tools/ordinaryTools'
@@ -134,7 +136,7 @@ import { explorationTool, explorationInput, acceptExploration, beginExploration,
   authorMessages, explorationFact, type Exploration } from './authorExploration'
 import { authorReadReceipts, offerExcerpt, readPassages, resolveAuthorRead } from './authorRead'
 import { authorCorrection, resolveAuthorWrite } from './authorWrite'
-import { splitProjectBatch, type ProjectPart } from './productionProject'
+import { splitProjectBatch } from './productionProject'
 import { continueManuscript, exportCopyTool, lastSourceEdit, type LastSourceEdit, productionOperations, productionParts, productionChoice, productionInput, productionTool, unpackProduction, type Production } from './productionWorkflow'
 import { selectedWorkflowItems } from './workspaceWorkflowMaterials'
 import { resolveAuthorRun } from './authorRun'
@@ -4695,7 +4697,7 @@ export class ExecutionEngine {
     if (evidence) messages.push(evidence.message, { role: 'user', content:
       '以上是这版原件已取得的画面。补证时直接核对。若无需再改，给出随稿说明并交空数组 []，不再写入。' })
     const tools = reader ? [reader.tool] : []
-    const parts: ProjectPart[] = []
+    const parts: ReturnType<typeof productionParts> = []
     const targets = new Set<string>()
     let note: string | undefined
     const current = async () => {
@@ -4766,7 +4768,7 @@ export class ExecutionEngine {
       const batch = job.project ? splitProjectBatch(draft.body) : { body: draft.body, more: false }
       if (evidence && note && /^\[\s*\]$/.test(batch.body.trim()))
         return { operations: [], versions, note, reviewed: evidence.revision }
-      parts.push(...productionParts(batch.body, job, root, targets))
+      parts.push(...productionParts(batch.body, job, root, versions, targets))
       if (!batch.more) {
         // Keep the actual author's source and submission together. A new reviewer with
         // just the image cannot tell which behaviour a changed parameter controls.
@@ -5616,6 +5618,8 @@ export class ExecutionEngine {
           if (dispatch?.retired) return
           tool.state = 'executing'; await this.checkpoint(record)
           try {
+            const reviewedPage = exportedPageForCheck(tool.call.name === 'view.check' && record.taskContinuedFrom
+              ? await this.settlementRecord(record) : record, tool)
             // Approval and checkpointing can overlap a new user instruction or
             // another image's 429. Recheck in the dispatch turn, after both waits.
             if (dispatch || needsDispatchCheck(tool.call)) {
@@ -5794,7 +5798,8 @@ export class ExecutionEngine {
               // Historical receipts stay readable, but new model calls cannot close the loop.
               tool.result = { kind: 'error', code: 'tool-retired', message: 'task.finish 已退役。请读取真实工具结果后直接回复；保存或导出使用 file.save / document.export，普通修改无需落盘。' }
             } else if (tool.call.name === 'task.delivery' && tool.origin === 'host') {
-              tool.result = await this.options.gateway.completeTaskDelivery(record.runId, tool.callId, tool.call.input, active.controller.signal)
+              tool.result = await this.options.gateway.completeTaskDelivery(record.runId, tool.callId, tool.call.input,
+                active.controller.signal, tool.hostExpectedDocument)
             } else if (tool.call.name === LOAD_TOOLS) {
               tool.result = { kind: 'read', data: await active.professional!.load(active, tool.call.input) }
             } else if (tool.origin === 'host' && tool.call.name === 'job.cancel' && tool.requestId === 'workflow:cancel') {
@@ -5819,7 +5824,8 @@ export class ExecutionEngine {
             } else if (route === 'gateway') {
               if (source === 'material') await this.options.gateway.bindMaterialSources(record.runId, [...await this.materialSourceIds(record)])
               if (dispatch) { assertDispatchActive(); delete dispatch.cancelPending }
-              tool.result = await this.options.gateway.executeOrdinary(record.runId, tool.callId, tool.call, tool.hostExpectedDocument, tool.hostTaskTargets, beforeDispatch)
+              tool.result = await this.options.gateway.executeOrdinary(record.runId, tool.callId, tool.call, tool.hostExpectedDocument,
+                tool.hostTaskTargets, beforeDispatch, reviewedPage)
               if ((source === 'material' || source === 'mcp') && tool.result.kind === 'read' && tool.result.images?.length) {
                 const vision = modelAcceptsImages(record.input.selection.connection.capabilities.vision) || record.input.visionSelection
                 if (source === 'mcp' && !vision) throw new Error('本次任务没有冻结可接收图片的视觉模型；没有发送 MCP 图片')
@@ -5948,7 +5954,8 @@ export class ExecutionEngine {
               tool.result = glxFiles && tool.origin === 'host' && tool.hostExpectedDocument
                 ? await this.options.gateway.executeWorkflowSlides(record.runId, tool.callId, tool.call, tool.hostExpectedDocument, glxFiles)
                 : webSource ? await this.options.gateway.executeWebOpen(record.runId, tool.callId, tool.call, webSource)
-                : await this.options.gateway.execute(record.runId, tool.callId, tool.call, tool.hostExpectedDocument, tool.hostTaskTargets, beforeDispatch)
+                : await this.options.gateway.execute(record.runId, tool.callId, tool.call, tool.hostExpectedDocument,
+                  tool.hostTaskTargets, beforeDispatch, reviewedPage)
               if (officeMutation) await this.options.changeReview?.completeFileMutation({ runId: record.runId, callId: tool.callId, result: tool.result })
             }
             if (before && program && before.epoch === program.epoch && isGlxV2Model(before.model)
@@ -6218,11 +6225,17 @@ export class ExecutionEngine {
       if (typeof data?.documentId !== 'string') continue
       const documentId = currentIds.get(data.documentId) ?? data.documentId
       if (!this.options.registry.has(documentId)) continue
-      const snapshot = this.options.registry.get(documentId).read()
-      if (!isGlxV2Model(snapshot.model) || snapshot.binding.kind !== 'file' || !snapshot.dirty) continue
+      const session = this.options.registry.get(documentId)
+      // New GLX files start at revision zero. A later published revision
+      // ends initial delivery, including a manual save or a save before resume.
+      if (session.glx?.initialRevision !== 0) continue
+      const snapshot = session.readIdentity()
+      if (snapshot.binding.kind !== 'file' || !snapshot.dirty) continue
+      // Reopening maps the course, not its revision numbers. Only submit an
+      // applied edit from this task that still heads this editor session.
       if (!tools.some(tool => {
         const mutation = committedFact(tool.call.name, tool.result)
-        return mutation?.status === 'applied' && (currentIds.get(mutation.documentId) ?? mutation.documentId) === documentId
+        return mutation?.status === 'applied' && mutation.documentId === documentId && mutation.revision === snapshot.revision
       })) continue
       const callId = `${created.callId}:save-initial-course`
       if (record.tools.some(tool => tool.callId === callId)
@@ -6231,7 +6244,8 @@ export class ExecutionEngine {
       // A completed initial delivery stays a boundary even if another part of that run failed.
       const target = record.tools.includes(created) && typeof data.target === 'string' ? data.target
         : await this.options.gateway.issueTarget(record.runId, documentId, { kind: 'document' })
-      const saved = await this.executeHost(active, callId, requestId, { name: 'task.delivery', input: { target } })
+      const saved = await this.executeHost(active, callId, requestId, { name: 'task.delivery', input: { target } }, undefined,
+        { hostExpectedDocument: { documentId, epoch: snapshot.epoch, revision: snapshot.revision } })
       record.messages.push({ role: 'user', content: JSON.stringify({
         note: '首次生成的保存结果以此回执为准。失败时修改仍在恢复稿中，不重复应用内容。后续编辑不默认保存。',
         documentId, save: saved.result && modelToolResult('file.save', saved.result),
@@ -8058,7 +8072,10 @@ export class ExecutionEngine {
                 if (!author || limited || completed.toolCalls.length !== 1 || !ordinaryCreation()
                   || !this.options.files || active.permission === 'read-only') throw new Error('请单独启动一次已授权的制作工作流。')
                 const chosen = productionChoice(input, root, active.tools)
-                if (chosen.offline && chosen.action !== 'create') {
+                // For a new project only the written entry can establish the
+                // delivery target. An open reference page may be unrelated.
+                if (chosen.action === 'create') deliveryTarget = undefined
+                else if (chosen.offline) {
                   deliveryTarget = await this.createdDeliveryTarget(active, {}, chosen.to)
                   if (!deliveryTarget?.html) throw new Error('未确认工程网页入口，请核对路径。')
                 }
@@ -8088,6 +8105,14 @@ export class ExecutionEngine {
                     if (service.name === 'document.export') {
                       const entry = await this.createdDeliveryTarget(active, {}, deliveryEntry)
                       if (!entry?.html) throw new Error('未确认重导入口。')
+                      if (submission.offline === true) {
+                        const destination = previousDestination(entry, record)
+                        if (!destination) throw new Error('本次没有唯一已交付的目标。')
+                        service.input = { format: 'html-offline', destination, reuseDestination: true }
+                        resolvedCall = service
+                      }
+                      const { documentId, epoch, revision } = entry
+                      hostExpectedDocument = { documentId, epoch, revision }
                       const current = this.options.registry.findOpenFile(entry.path)?.readIdentity()
                       let members = entry.savedMembers?.versions
                       // A preceding disk patch can change a linked script without
@@ -8097,19 +8122,18 @@ export class ExecutionEngine {
                         // An export by itself grants no extra saves. Never
                         // promote a newer draft just because it is open.
                         const plan = await this.revisionPlan(active, entry, [], steeringAtDispatch)
-                        if (!plan || plan.opened.length || !await plan.membersCurrent(plan.refreshEntry))
-                          throw new Error('未确认入口与关联文件的交付版本，未重导。')
+                        if (!plan || plan.opened.length || !await plan.membersCurrent(plan.refreshEntry)) {
+                          // The requested export is already bound. Record its refusal
+                          // without dispatching it or losing the destination at settlement.
+                          calls.push({ callId, providerCallId: call.id, requestId, state: 'returned',
+                            call: service, hostExpectedDocument, result: documentDeliveryReceiptResult({
+                              status: 'rejected', documentId, epoch, currentRevision: revision, format: 'html-offline',
+                              warnings: [], reason: '未确认入口与关联文件的交付版本，未重导。',
+                            }) })
+                          continue
+                        }
                         hostExpectedDocument = plan.entry
                         members = plan.versions
-                      } else {
-                        const { documentId, epoch, revision } = entry
-                        hostExpectedDocument = { documentId, epoch, revision }
-                      }
-                      if (submission.offline === true) {
-                        const destination = previousDestination(entry, record)
-                        if (!destination) throw new Error('本次没有唯一已交付的目标。')
-                        service.input = { format: 'html-offline', destination, reuseDestination: true }
-                        resolvedCall = service
                       }
                       reexport = { callId, saved: priorPageSaves(record, entry, hostExpectedDocument, members) }
                     }
@@ -8457,11 +8481,13 @@ export class ExecutionEngine {
                 input = tool.call.input = parseOrdinaryInput('file.write', { path: original, mode: 'create', content })
               } else input = { path: original, content }
             }
-            if (tool.call.name === pageCreation || tool.call.name === 'file.write' && (input as { mode?: string } | null)?.mode === 'create') {
+            const productionPatch = batch.production && tool.call.name === 'file.patch'
+            if (productionPatch || tool.call.name === pageCreation || tool.call.name === 'file.write' && (input as { mode?: string } | null)?.mode === 'create') {
               const material = await changedCreationSource(active, this.options.files)
               if (material) {
                 await this.execute(active, tool, { kind: 'error', code: 'pinned-source-changed',
-                  message: '固定材料 ' + material + ' 已变化或不可读取，未按旧稿新建文件。请依据最新正文继续，未收到全文时可用 file.read 读取。' })
+                  message: '固定材料 ' + material + ' 已变化或不可读取，未按旧稿' + (productionPatch ? '修改原件' : '新建文件')
+                    + '。请依据最新正文继续，未收到全文时可用 file.read 读取。' })
                 return
               }
             }
@@ -8863,7 +8889,10 @@ export class ExecutionEngine {
           const pending = handoff?.pending ?? []
           if (observation?.faults?.length) pending.push(...observation.faults)
           for (const tool of receipts) {
-            if (tool.result?.kind === 'error') pending.push(tool.result.message.slice(0, 600))
+            // Bound refusals are already in the delivery issues above. A
+            // separate text-only error would outlive a successful re-export.
+            if (tool.result?.kind === 'error' && !(tool.hostExpectedDocument && rejectedExport(tool)?.destination))
+              pending.push(tool.result.message.slice(0, 600))
             if (tool.observationFailure) pending.push(tool.observationFailure.message)
           }
           const material = await changedCreationSource(active, this.options.files)

@@ -107,7 +107,7 @@ export function previewIssueFacts(data: unknown) {
  * separately so a long path does not repeat every frame and its controls. */
 export function viewCheckModelResult(result: ToolResult, includeIssues = false): ToolResult {
   if (result.kind === 'read' && record(result.data) && record(result.data.check)) {
-    const { fullObservation: _full, check: original, ...data } = result.data
+    const { fullObservation: _full, reviewedFileVersion: _version, check: original, ...data } = result.data
     const check = original as unknown as ViewCheckReceipt
     if (Array.isArray(check.steps) && check.steps.every(step => step?.result)) {
       const { initial, steps, ...facts } = check

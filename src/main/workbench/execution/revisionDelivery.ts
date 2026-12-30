@@ -294,10 +294,11 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
   function advance(file: string, prior: string | undefined, next: string, beforeDiskVersion?: string) {
     if (!prior) return false
     file = sourceVersionKey(versions, file)
+    if (!versions.has(file)) return false
     if (versions.get(file) !== prior) {
-      // Opening a just-written script replaces its disk version with a
+      // Opening a tracked script replaces its disk version with a
       // document identity. A later hand edit must not become the new base.
-      const id = sourceVersionAt(linked, file) && registry.findOpenFile(file)?.readIdentity()
+      const id = registry.findOpenFile(file)?.readIdentity()
       if (!id || id.binding.kind !== 'file' || versions.get(file) !== 'sha256:' + (beforeDiskVersion ?? id.binding.version)
         || prior !== sourceDocumentVersion(id, 0)) return false
     }
@@ -363,8 +364,11 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     if (call.result?.kind !== 'read') continue
     const data = call.result.data as { path?: string; beforeVersion?: string; afterVersion?: string; beforeDiskVersion?: string }
     if (data?.path && data.afterVersion && advance(data.path, data.beforeVersion, data.afterVersion, data.beforeDiskVersion)
-      && sourceVersionAt(linked, data.path) && edit && !editedMember(data.path, data.afterVersion, edit, data.beforeDiskVersion)) return
+      && edit && !editedMember(data.path, data.afterVersion, edit, data.beforeDiskVersion)) return
   }
+  // A previous save of an existing dependency can explain an entry refresh.
+  // A previous edit alone cannot ask this batch to save it.
+  for (const [id, member] of pending) if (!sourceVersionAt(linked, member.file)) pending.delete(id)
   const requested = calls.find(tool => tool.revisionDelivery)
   let creation: ExecutionToolRecord | undefined
   if (requested?.call.name === 'file.write') {
@@ -434,7 +438,8 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     for (const [file, version] of versions) {
       const observed = await read(file)
       const id = registry.findOpenFile(file)?.readIdentity()
-      if (observed !== version && !(sourceVersionAt(linked, file) && id && !id.dirty && id.binding.kind === 'file'
+      // A clean tab opened after the disk write still represents those bytes.
+      if (observed !== version && !(id && !id.dirty && id.binding.kind === 'file'
         && version === 'sha256:' + id.binding.version && observed === sourceDocumentVersion(id))) return false
       if (!id) continue
       const member = pending.get(id.documentId)

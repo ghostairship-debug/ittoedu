@@ -638,11 +638,14 @@ function currentRevision(record:ExecutionRunRecord,documentId:string,epoch?:stri
 function deliveryDocument(record:ExecutionRunRecord,tool:ExecutionToolRecord):string|undefined {
   const fact=saveFact(tool.call.name,tool.result)??exportFact(tool.call.name,tool.result)
   if(fact)return deliveryDocumentId(record,fact.documentId)
+  // Re-export can be refused before dispatch, when there is no effect target.
+  if(tool.call.name==='document.export'&&tool.hostExpectedDocument)
+    return deliveryDocumentId(record,tool.hostExpectedDocument.documentId)
   if(tool.effectTargets?.length===1)return deliveryDocumentId(record,tool.effectTargets[0]!.documentId)
   const documents=[...new Set(trustedRunDocumentIds(record).map(id=>deliveryDocumentId(record,id)))]
   return documents.length===1?documents[0]:undefined
 }
-function deliveryPath(record:ExecutionRunRecord,value:string):string {
+export function deliveryPath(record:ExecutionRunRecord,value:string):string {
   const normalized=value.replace(/\\/g,'/')
   const absolute=/^(?:[a-z]:\/|\/)/i.test(normalized)?normalized:
     (record.input.workspaceRoot?record.input.workspaceRoot.replace(/\\/g,'/')+'/'+normalized:normalized)
@@ -910,26 +913,42 @@ function coversRevisionCheck(request: unknown, action: ViewCheckInput, receipt: 
 
 // A write may have been applied even when its requested follow-up was never
 // dispatched. Only later receipts can settle that intent, never a chat reply.
-function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCompletionIssue[] {
+export function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCompletionIssue[] {
   const pending = new Map<string, ExecutionCompletionIssue>()
   for (const [index, patch] of record.tools.entries()) {
     const intent = patch.revisionDelivery
     if (!intent || patch.notInvokedReason) continue
-    const paired = record.tools.find(t => t.origin === 'host' && t.callId === patch.callId + ':export')
+    // A refused creation has no document yet. Bind it only to a later saved
+    // submission of this same entry and output, then check its actual export.
+    const retry = !intent.documentId && intent.path && intent.destination && patch.call.name === 'file.write'
+      ? record.tools.find((tool, i) => {
+        const next = tool.revisionDelivery
+        if (i <= index || tool.notInvokedReason || tool.call.name !== 'file.write' || !next?.documentId || !next.destination) return false
+        const file = persistedFilePath(tool)
+        return file && deliveryPath(record, file) === deliveryPath(record, intent.path)
+          && deliveryPath(record, next.path) === deliveryPath(record, intent.path)
+          && deliveryPath(record, next.destination) === deliveryPath(record, intent.destination!)
+      }) : undefined
+    const source = retry ?? patch
+    const paired = record.tools.find(t => t.origin === 'host' && t.callId === source.callId + ':export')
+    const companion = paired && writtenCompanion(record, paired)
     const destination = intent.reuseDestination ? paired && deliveryInput(paired)?.destination : intent.destination
     const target = deliveryPath(record, destination ?? intent.path)
     const label = destination ?? (intent.reuseDestination ? '原离线目标' : intent.path)
-    if (!intent.documentId) {
-      pending.set(JSON.stringify([null, target]), {
+    const sourceId = source.revisionDelivery?.documentId
+    if (!sourceId) {
+      pending.set(JSON.stringify([null, deliveryPath(record, intent.path), target]), {
         name: patch.call.name, status: 'unverified', code: 'revision-delivery-pending',
         callId: patch.callId, requestId: patch.requestId, receiptCallId: patch.callId,
         message: '尚未确认交付入口，未确认导出 ' + label + '。',
       })
       continue
     }
-    const documentId = deliveryDocumentId(record, intent.documentId)
+    const documentId = deliveryDocumentId(record, sourceId)
+    const delivered = companion && currentExport(companion) && companion.documentId === sourceId
+      && companion.path && deliveryPath(record, companion.path) === target
     const creating = patch.call.name === 'file.write'
-    const later = record.tools.slice(index + 1)
+    const later = record.tools.slice((retry ? record.tools.indexOf(retry) : index) + 1)
     const missing: string[] = []
     const required = new Set(creating || intent.preserveDraft ? [] : [documentId])
     // After assembly the exact open members are known. Independent edits in
@@ -942,23 +961,36 @@ function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCompletion
       if (edit) required.add(deliveryDocumentId(record, edit.documentId))
     }
     let exported = !destination && !intent.reuseDestination, checked = intent.check === undefined
+    let exportedVersion: ExportReceipt['fileVersion']
     for (const tool of later) {
       const saved = saveFact(tool.call.name, tool.result)
       if (saved && currentSave(saved) && matchesSaveBinding(record, saved)) {
         const id = deliveryDocumentId(record, saved.documentId)
         const live = (record as SettledExecutionRun).currentDocuments?.[id]
-        if ((!live || !live.dirty && live.epoch === saved.epoch) && saved.savedRevision! >= currentRevision(record, id, saved.epoch))
+        // The host exports only after this batch's exact saves have succeeded.
+        // A subsequent human draft does not undo those saves or request new ones.
+        const expected = tool.hostExpectedDocument
+        const savedForExport = delivered && tool.origin === 'host' && expected
+          && expected.documentId === saved.documentId && expected.epoch === saved.epoch && expected.revision === saved.savedRevision
+          && tool.callId === source.callId + (id === documentId ? ':deliver' : ':save:' + saved.documentId)
+        if (savedForExport || (!live || !live.dirty && live.epoch === saved.epoch) && saved.savedRevision! >= currentRevision(record, id, saved.epoch))
           required.delete(id)
       }
       const output = exportFact(tool.call.name, tool.result)
       // A completed host delivery belongs to that batch's pinned revision.
       // A later save alone never asks for the reader to be regenerated.
       if (destination && output && output.format === 'html-offline' && deliveryDocumentId(record, output.documentId) === documentId
-        && (tool === paired && currentExport(output) && writtenCompanion(record, tool) || currentDocumentExport(record, output))
-        && exportPaths(output).some(file => deliveryPath(record, file) === target))
+        && (tool === paired && delivered || currentDocumentExport(record, output))
+        && exportPaths(output).some(file => deliveryPath(record, file) === target)) {
         exported = true
+        exportedVersion = output.fileVersion
+      }
       const check = viewCheckReceipt(tool)
       if (checked || !exported || check?.status !== 'passed') continue
+      // A passed action on a replacement at the same path is not a review
+      // of the delivered page, even if the host scheduled it automatically.
+      if (exportedVersion && (tool.result?.kind !== 'read'
+        || (tool.result.data as { reviewedFileVersion?: string }).reviewedFileVersion !== exportedVersion)) continue
       // Its own successful review remains a fact about this delivery, even
       // after a later edit starts a different review on the next revision.
       const action = tool.call.input as ViewCheckInput
@@ -1069,7 +1101,8 @@ function deliveryCompletionIssues(record: SettledExecutionRun): ExecutionComplet
     if (!prior || !terminalDelivery(prior.tool)) lastAttempts.set(group, request)
     // A destination obligation comes from a bound operation, never from chat text.
     const required = terminalDelivery(request.tool)
-      || request.tool.origin === 'host' && request.tool.hostExpectedDocument
+      || request.tool.hostExpectedDocument && (request.tool.origin === 'host'
+        || request.refusal && !request.refusal.offlineConflict)
     if (required) requiredTargets.add(request.key)
     // A refused refresh supersedes the old success for this exact destination.
     if (required || request.exported?.status === 'written' || request.refusal && request.target)
@@ -1101,6 +1134,7 @@ function deliveryCompletionIssues(record: SettledExecutionRun): ExecutionComplet
     const message = refusal ? (destination ? '未导出“' + destination + '”。' : '未导出文件。') + refusal.reason
       : output + ' 尚未确认真实写入目标路径并匹配当前文档版本'
     issues.push({name:'task.delivery',status:'unverified',...(documentId?{documentId}:{}),
+      ...(refusal && tool.hostExpectedDocument && !refusal.offlineConflict && { code: 'revision-delivery-pending' }),
       callId:tool.callId,receiptCallId:tool.callId,requestId:tool.requestId,message})
   }
   return issues
@@ -1395,7 +1429,7 @@ export function runEndSummary(record: ExecutionRunRecord): string | undefined {
   else if (record.failure?.message) parts.push(record.failure.message.replace(/。$/, ''))
   else if (record.status === 'partial') {
     const issue = executionCompletionIssues(record).at(-1)
-    if (issue) parts.push(issue.message.replace(/。$/, ''))
+    if (issue && !record.remainingGoal?.includes(issue.message)) parts.push(issue.message.replace(/。$/, ''))
     reportedPath = issue?.savedPath
   }
   const written = deliveryReceiptSummary(record, reportedPath)

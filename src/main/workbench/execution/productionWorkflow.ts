@@ -9,7 +9,7 @@ import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
 import type { PresetRun } from './presetMaterial'
-import { inlineSourceImport, pinnedSourceFiles, selectedSourceMessage, sourceVersionKey, type SourcePreview } from './sourceContext'
+import { inlineSourceImport, pinnedSourceFiles, selectedSourceMessage, sourceVersionAt, sourceVersionKey, type SourcePreview } from './sourceContext'
 import { editFormat, projectAuthorGuide, projectParts, productionChanges, type ProjectPart } from './productionProject'
 import { productionOutline, productionReader } from './productionRead'
 import { resolveAuthorWrite } from './authorWrite'
@@ -216,12 +216,23 @@ export function unpackProduction(text: string) {
       ? [...new Set(seconds)].sort((a, b) => a - b) : seconds && [] }
 }
 
-export function productionParts(body: string, job: Production, root: string, targets?: Set<string>): ProjectPart[] {
-  return job.project ? projectParts(body, root, job.action !== 'create', job.offline, targets)
+type SubmittedPart = ProjectPart & { version?: string }
+
+export function productionParts(body: string, job: Production, root: string,
+  versions: Map<string, SourcePreview>, targets?: Set<string>): SubmittedPart[] {
+  const parts = job.project ? projectParts(body, root, job.action !== 'create', job.offline, targets)
     : [{ to: job.to, body: job.action === 'create' ? body : productionChanges(body) }]
+  // A later full read can inform a new patch, but cannot change the
+  // material used by an earlier submission.
+  if (job.project) {
+    for (const source of versions.values()) if (!source.sampled) source.referenceVersion ??= source.version
+  }
+  // Later batches may reread a hand-edited file. That read cannot rebase a patch already submitted.
+  return parts.map(part => typeof part.body === 'string' ? part
+    : { ...part, version: sourceVersionAt(versions, path.resolve(root, part.to))?.version })
 }
 
-export function productionOperations(parts: ProjectPart[], job: Production, root: string,
+export function productionOperations(parts: SubmittedPart[], job: Production, root: string,
   tools: readonly ModelToolDefinition[], versions: Map<string, SourcePreview>) {
   const entry = path.resolve(root, job.to)
   const targets = new Set<string>()
@@ -238,15 +249,16 @@ export function productionOperations(parts: ProjectPart[], job: Production, root
       return { main, call: { name: 'file.write', input: parseOrdinaryInput('file.write',
         { mode: 'create', path: part.to, content: part.body }) } }
     }
-    const selected = sourceVersionKey(versions, file)
-    const version = versions.get(selected)?.version
+    const version = part.version
     if (!version) throw new Error('未取得局改原件版本，请先读取：' + part.to)
-    const submission = resolveAuthorWrite(part, tools, { targets: new Set(), root })
+    const submission = resolveAuthorWrite({ to: part.to, body: part.body }, tools, { targets: new Set(), root })
     const authorVersion = version.startsWith('document:') ? version : undefined
-    versions.delete(selected)
+    versions.delete(sourceVersionKey(versions, file))
     return { main, authorVersion, call: { name: 'file.patch', input: parseOrdinaryInput('file.patch',
       { ...submission.call.input as object, ...(!authorVersion && { expectedVersion: version }) }) } }
   })
   if (job.action === 'create' && !result.some(item => item.main)) throw new Error('缺少明确委托的入口：' + job.to)
+  // A writable editor can still be a reference for a different file.
+  for (const source of versions.values()) source.referenceOnly = true
   return result.sort((a, b) => Number(a.main) - Number(b.main))
 }

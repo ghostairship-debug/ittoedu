@@ -43,7 +43,7 @@ export function productionReader(run: PresetRead, files: AgentFileService, tools
     const last = versions.get(file)
     // A new search excerpt must not acknowledge a concurrent hand edit
     // on behalf of an author who only received the older full version.
-    if (!last || !sampled) versions.set(file, { version, sampled })
+    if (!last || !sampled) versions.set(file, { ...last, version, sampled })
   }
   async function one(query: unknown) {
     signal.throwIfAborted()

@@ -57,6 +57,14 @@ import { currentGlxSourceIssues, formalCreationScopeChanged } from './creationRe
 import { freezeGlxPage, glxPageContext, glxWorkflowPage, type GlxWorkflowSnapshot } from './GlxWorkflowScope'
 
 type RunSource = { text: string; document?: { epoch: string; revision: number; footprint: string } }
+type ExportedPage = { path: string; fileVersion: string }
+
+function assertExportedPage(page: ExportedPage | undefined, snapshot?: DocumentSnapshot) {
+  if (page && (!snapshot || snapshot.dirty || snapshot.binding.kind !== 'file'
+    || !sameWorkspacePath(page.path, snapshot.binding.path) || page.fileVersion !== snapshot.binding.version))
+    throw new ToolError('observation-stale', '交付页已变化或有未保存修改，未在其他版本上试用。请核对交付页后重新实测。')
+}
+
 interface Run {
   /** Exact file reads in this run, pointing into the existing session history. */
   glxSourceReads?: Map<string, number>
@@ -1302,14 +1310,16 @@ export class DocumentToolGateway implements ToolGateway {
   }
 
   private async invokeViewAction(runId: string, operationId: string, name: ViewActionToolName, input: unknown,
-    authorityOperationId = operationId): Promise<ToolResult> {
+    authorityOperationId = operationId, page?: ExportedPage): Promise<ToolResult> {
     const run = this.run(runId)
     if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
     if (run.currentHtmlDocumentId && run.currentObservationCarrier === 'html') {
       const snapshot = await this.registry.get(run.currentHtmlDocumentId).drain()
       this.authorizeDocument(run, snapshot)
+      assertExportedPage(page, snapshot)
       return this.hostTools.executeHtmlAction(runId, snapshot, { name: name === 'view.click' ? 'html.click' : 'html.input', input, operationId })
     }
+    assertExportedPage(page)
     const identity = this.hostTools.viewActionIdentity(runId)
     if (!identity) throw new ToolError('observation-required', '请先观察当前页面，再操作返回的元素句柄')
     if (run.grant.frozenReview) {
@@ -1971,7 +1981,7 @@ export class DocumentToolGateway implements ToolGateway {
       return documentDigest({ call, hostTaskTargets })
     }
     if (expectedDocument === undefined) return documentDigest(call)
-    if ((!['file.save', 'document.export', 'file.write', 'file.patch', 'project.edit', 'batch', 'text.replace'].includes(call.name)) || !expectedDocument || !expectedDocument.documentId || !expectedDocument.epoch
+    if ((!['file.save', 'task.delivery', 'document.export', 'file.write', 'file.patch', 'project.edit', 'batch', 'text.replace'].includes(call.name)) || !expectedDocument || !expectedDocument.documentId || !expectedDocument.epoch
       || !Number.isSafeInteger(expectedDocument.revision) || expectedDocument.revision < 0)
       throw new ToolError('invalid-save-expectation', '宿主保存版本约束无效')
     return documentDigest({ call, hostExpectedDocument: expectedDocument })
@@ -2089,16 +2099,16 @@ export class DocumentToolGateway implements ToolGateway {
   }
 
   executeOrdinary(runId: string, callId: string, input: ModelToolCall, expectedDocument?: DocumentSaveExpectedDocument,
-    hostTaskTargets?: readonly unknown[], beforeDispatch?: HostImageRunOptions['beforeDispatch']): Promise<ToolResult> {
+    hostTaskTargets?: readonly unknown[], beforeDispatch?: HostImageRunOptions['beforeDispatch'], page?: ExportedPage): Promise<ToolResult> {
     if (!isOrdinaryTool(input.name) || input.name === 'ask_user' || hostTaskTargets !== undefined)
       return Promise.resolve({ kind: 'error', code: 'unsupported-tool', message: '该操作不属于当前连接的通用服务' })
-    return this.execute(runId, callId, input, expectedDocument, undefined, beforeDispatch)
+    return this.execute(runId, callId, input, expectedDocument, undefined, beforeDispatch, page)
   }
 
   execute(runId: string, callId: string, input: ModelToolCall, expectedDocument?: DocumentSaveExpectedDocument,
-    hostTaskTargets?: readonly unknown[], beforeDispatch?: HostImageRunOptions['beforeDispatch']): Promise<ToolResult> {
+    hostTaskTargets?: readonly unknown[], beforeDispatch?: HostImageRunOptions['beforeDispatch'], page?: ExportedPage): Promise<ToolResult> {
     return this.executeCall(runId, callId, input, undefined, expectedDocument === undefined ? undefined : structuredClone(expectedDocument),
-      hostTaskTargets === undefined ? undefined : structuredClone(hostTaskTargets), beforeDispatch)
+      hostTaskTargets === undefined ? undefined : structuredClone(hostTaskTargets), beforeDispatch, page)
   }
 
   /** The graph gets an opaque target. Only the owning run may read and
@@ -2114,7 +2124,7 @@ export class DocumentToolGateway implements ToolGateway {
     files: import('../v2/guolingProject').ProjectData['files']): Promise<ToolResult> {
     if (input.name !== 'project.edit') throw new ToolError('invalid-operation', '只可装配当前 GLX 讲演稿。')
     return this.executeCall(runId, callId, input, (operationId, digest, call) =>
-      this.invoke(runId, operationId, digest, call, input, expected, undefined, undefined, files), expected)
+      this.invoke(runId, operationId, digest, call, { originalCall: input, expectedDocument: expected, workflowFiles: files }), expected)
   }
 
   /** A host-compiled publication can prepare its declared directory and verify
@@ -2124,7 +2134,7 @@ export class DocumentToolGateway implements ToolGateway {
     if (input.name !== 'artifact.save' && ordinaryToolEffect(input.name, input.input) !== 'artifact-save')
       throw new ToolError('invalid-operation', '成果合同只能用于正式发布')
     return this.executeCall(runId, callId, input, (operationId, requestDigest, call) =>
-      this.invoke(runId, operationId, requestDigest, { name: 'file.save', input: call.input }, input, undefined, undefined, product))
+      this.invoke(runId, operationId, requestDigest, { name: 'file.save', input: call.input }, { originalCall: input, product }))
   }
 
   /** The engine preflights and approves this same file.save. The assembler is never model input. */
@@ -2143,7 +2153,8 @@ export class DocumentToolGateway implements ToolGateway {
   executeWebOpen(runId: string, callId: string, input: ModelToolCall, source: { url: string; version?: string }): Promise<ToolResult> {
     return this.executeCall(runId, callId, input, async (operationId, requestDigest, call) =>
       this.invoke(runId, operationId, requestDigest, { ...call,
-        input: { ...(await import('./WorkbenchServiceTools.js')).workbenchServiceSchemas['web.open'].parse(call.input), ...source } }, call))
+        input: { ...(await import('./WorkbenchServiceTools.js')).workbenchServiceSchemas['web.open'].parse(call.input), ...source } },
+        { originalCall: call }))
   }
 
   /** File paths are authorized by Main; opened source uses this same admission, planner, CAS and Session writer. */
@@ -2202,16 +2213,22 @@ export class DocumentToolGateway implements ToolGateway {
   }
 
   /** Host journal child, deliberately absent from the public model catalog. */
-  completeTaskDelivery(runId: string, callId: string, delivery: unknown, signal?: AbortSignal): Promise<ToolResult> {
+  completeTaskDelivery(runId: string, callId: string, delivery: unknown, signal?: AbortSignal,
+    expected?: DocumentSaveExpectedDocument): Promise<ToolResult> {
+    const expectedDocument = expected && { ...expected }
     return this.executeCall(runId, callId, { name: 'task.delivery', input: delivery }, async (operationId, requestDigest, call) => {
       const known = await this.hostTools.lookup(runId, operationId, requestDigest, 'task.delivery')
       if (known) return known
       if (this.run(runId).stopped) throw new ToolError('run-stopped', '任务已停止')
       signal?.throwIfAborted()
+      // Initial course delivery saves the generated revision. Reuse the
+      // pinned save check after the editor flushes pending input.
+      if (expectedDocument) return this.hostTools.deliverDocument({ runId, operationId, requestDigest, signal, expectedDocument,
+        resolveHandle: target => this.currentDeliveryDocument(runId, target, expectedDocument) }, 'file.save', call.input)
       let captured: ReturnType<DocumentToolGateway['currentDeliveryDocument']> | undefined
       return this.hostTools.completeTaskDelivery({ runId, operationId, requestDigest, signal,
         current: target => captured ??= this.currentDeliveryDocument(runId, target) }, call.input)
-    })
+    }, expectedDocument)
   }
 
   /** Final content from a host-bound request. The software chooses the matching representation. */
@@ -2276,13 +2293,13 @@ export class DocumentToolGateway implements ToolGateway {
   private async executeCall(runId: string, callId: string, input: ModelToolCall,
     perform?: (operationId: string, requestDigest: string, call: ModelToolCall) => Promise<ToolResult>,
     expectedDocument?: DocumentSaveExpectedDocument, hostTaskTargets?: readonly unknown[],
-    beforeDispatch?: HostImageRunOptions['beforeDispatch']): Promise<ToolResult> {
-    return this.executeIdentifiedCall(runId, this.operationIdentity(runId, callId), input, perform, expectedDocument, hostTaskTargets, beforeDispatch)
+    beforeDispatch?: HostImageRunOptions['beforeDispatch'], page?: ExportedPage): Promise<ToolResult> {
+    return this.executeIdentifiedCall(runId, this.operationIdentity(runId, callId), input, perform, expectedDocument, hostTaskTargets, beforeDispatch, page)
   }
   private async executeIdentifiedCall(runId: string, operationId: string, input: ModelToolCall,
     perform?: (operationId: string, requestDigest: string, call: ModelToolCall) => Promise<ToolResult>,
     expectedDocument?: DocumentSaveExpectedDocument, hostTaskTargets?: readonly unknown[],
-    beforeDispatch?: HostImageRunOptions['beforeDispatch']): Promise<ToolResult> {
+    beforeDispatch?: HostImageRunOptions['beforeDispatch'], page?: ExportedPage): Promise<ToolResult> {
     try {
       const call = structuredClone(input), digest = this.operationRequestDigest(call, expectedDocument, hostTaskTargets), key = operationId
       this.captureOperationLeases(runId, operationId)
@@ -2293,7 +2310,7 @@ export class DocumentToolGateway implements ToolGateway {
       const pending = this.pending.get(key)
       if (pending) return pending.digest === digest ? pending.result : Promise.resolve({ kind: 'error', code: 'operation-payload-mismatch', message: '同一调用编号不能提交不同内容' })
       const result = (perform ? perform(operationId, digest, call)
-        : this.invoke(runId, operationId, digest, call, input, expectedDocument, hostTaskTargets, undefined, undefined, beforeDispatch))
+        : this.invoke(runId, operationId, digest, call, { originalCall: input, expectedDocument, hostTaskTargets, beforeDispatch, page }))
         .catch(error => this.error(error, call)).then(value => publicWriteToolResult(input.name, value))
       this.pending.set(key, { digest, result })
       void result.finally(() => {
@@ -2601,7 +2618,8 @@ export class DocumentToolGateway implements ToolGateway {
   }
 
   private async invokeOrdinary(runId: string, operationId: string, requestDigest: string, call: ModelToolCall,
-    expectedDocument?: DocumentSaveExpectedDocument, product?: import('../../shared/workbench/workflow').WorkflowProductContract): Promise<ToolResult> {
+    expectedDocument?: DocumentSaveExpectedDocument, product?: import('../../shared/workbench/workflow').WorkflowProductContract,
+    page?: ExportedPage): Promise<ToolResult> {
     const run = this.run(runId)
     const args = z.record(z.string(), z.unknown()).parse(call.input)
     if (run.grant.frozenReview && call.name !== 'view.observe' && call.name !== 'view.check')
@@ -2693,9 +2711,9 @@ export class DocumentToolGateway implements ToolGateway {
     if (call.name === 'view.check') {
       const input = viewCheckInputSchema.parse(args)
       return this.hostTools.runViewCheck(runId, operationId, () => executeViewCheck(input,
-        target => this.invoke(runId, `${operationId}:observe`, requestDigest, { name: 'view.observe', input: target })
+        target => this.invoke(runId, `${operationId}:observe`, requestDigest, { name: 'view.observe', input: target }, { page })
           .catch(error => this.error(error)),
-        (index, name, step) => this.invokeViewAction(runId, `${operationId}:step:${index + 1}`, name, step, operationId)
+        (index, name, step) => this.invokeViewAction(runId, `${operationId}:step:${index + 1}`, name, step, operationId, page)
           .catch(error => this.error(error)),
         () => run.currentObservationCarrier === 'html' || run.stopped ? null : this.hostTools.viewActionIdentity(runId),
         handle => this.hostTools.viewActionElements(runId, handle, input.viewport),
@@ -2707,7 +2725,12 @@ export class DocumentToolGateway implements ToolGateway {
             && !!run.currentHtmlDocumentId && (!target || target.documentId === run.currentHtmlDocumentId)
         },
         async target => run.currentObservationCarrier === 'html' && !run.stopped
-          ? this.hostTools.revealHtmlTarget(runId, target).catch(error => this.error(error)) : undefined))
+          ? this.hostTools.revealHtmlTarget(runId, target).catch(error => this.error(error)) : undefined)
+        .then(result => {
+          if (page && result.kind === 'read' && (result.data as { check?: { status?: string } }).check?.status === 'passed')
+            return { ...result, data: { ...result.data as object, reviewedFileVersion: page.fileVersion } }
+          return result
+        }))
     }
     if (call.name === 'view.observe') {
       const input = viewObserveInputSchema.parse(call.input)
@@ -2771,6 +2794,7 @@ export class DocumentToolGateway implements ToolGateway {
           const { documentId } = snapshot
           snapshot = await this.options.refreshHtmlFile(snapshot, () => this.operationLease(runId, operationId, documentId))
         }
+        assertExportedPage(page, snapshot)
         const result = await this.hostTools.executeHtmlAction(runId, snapshot, { ...action, operationId })
         if (result.kind === 'read' && (action.name === 'html.observe' || action.input.openIfNeeded)) {
           run.currentHtmlDocumentId = snapshot.documentId
@@ -2778,6 +2802,7 @@ export class DocumentToolGateway implements ToolGateway {
         }
         return result
       }
+      assertExportedPage(page)
       if (input.detail === 'errors') throw new ToolError('invalid-target', 'errors 只适用于网页预览')
       const delegated = run.grant.delegatedDocument
       const pages = delegated && (delegated.targets ?? [delegated.target])
@@ -2812,10 +2837,17 @@ export class DocumentToolGateway implements ToolGateway {
     throw new ToolError('unsupported-tool', '请使用已授权的文件路径、当前目标或来源')
   }
 
-  private async invoke(runId: string, operationId: string, requestDigest: string, call: ModelToolCall, originalCall = call,
-    expectedDocument?: DocumentSaveExpectedDocument, hostTaskTargets?: readonly unknown[],
-    product?: import('../../shared/workbench/workflow').WorkflowProductContract,
-    workflowFiles?: import('../v2/guolingProject').ProjectData['files'], beforeDispatch?: HostImageRunOptions['beforeDispatch']): Promise<ToolResult> {
+  private async invoke(runId: string, operationId: string, requestDigest: string, call: ModelToolCall, {
+    originalCall = call, expectedDocument, hostTaskTargets, product, workflowFiles, beforeDispatch, page,
+  }: {
+    originalCall?: ModelToolCall
+    expectedDocument?: DocumentSaveExpectedDocument
+    hostTaskTargets?: readonly unknown[]
+    product?: import('../../shared/workbench/workflow').WorkflowProductContract
+    workflowFiles?: import('../v2/guolingProject').ProjectData['files']
+    beforeDispatch?: HostImageRunOptions['beforeDispatch']
+    page?: ExportedPage
+  }): Promise<ToolResult> {
     const run = this.run(runId)
     // Durable replay precedes target validation: a successful call has already changed that target.
     const receipt = this.findReceipt(runId, operationId, requestDigest, call)
@@ -2825,7 +2857,7 @@ export class DocumentToolGateway implements ToolGateway {
       if (imported) return imported
     }
     if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
-    if (isOrdinaryTool(call.name)) return this.invokeOrdinary(runId, operationId, requestDigest, call, expectedDocument, product)
+    if (isOrdinaryTool(call.name)) return this.invokeOrdinary(runId, operationId, requestDigest, call, expectedDocument, product, page)
     const { toolCatalog, gatewayToolRegistration, mutationCallSchema, officeToolRegistration } = await import('./ToolCatalog.js')
     const { workbenchServiceRegistration } = await import('./WorkbenchServiceTools.js')
     const { projectFileRegistration } = await import('./ProjectFileTools.js')

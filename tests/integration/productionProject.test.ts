@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { readFile, readdir, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
@@ -191,6 +191,47 @@ it('creates originals, exports once, then reads and revises a linked script in t
   expect(final).toContain('手改标记')
   expect(final).toContain('晚场七点')
   expect(final).not.toContain('晚场六点')
+})
+
+it('exports a new project from its written entry when an older reference page is open', async () => {
+  const { host, send, workspaceRoot } = await creationWorkspace(turn => {
+    if (turn === 1) return { name: 'produce', input: { ...project('create').input, sources: ['old.html'] } }
+    if (turn === 2) return source
+    return '已交付。'
+  }, undefined, true, preview, true)
+  const old = join(workspaceRoot, 'old.html')
+  const reference = '<!doctype html><h1>上期展板</h1>'
+  await writeFile(old, reference)
+  const { documentId, epoch, revision } = await host.open(old)
+  const run = await send('参考上期展板另做新版。' + brief, undefined,
+    [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }])
+  expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
+  expect(run.tools.find(t => t.revisionDelivery)?.revisionDelivery?.path).toBe(join(workspaceRoot, 'index.html'))
+  expect(await readFile(old, 'utf8')).toBe(reference)
+  const delivered = await readFile(join(workspaceRoot, 'show.html'), 'utf8')
+  expect(delivered).toContain('展板初稿')
+  expect(delivered).toContain('晚场六点')
+  expect(delivered).not.toContain('上期展板')
+})
+
+it('clears a refused export after the same entry is delivered to its requested path', async () => {
+  const { send, workspaceRoot } = await creationWorkspace(async turn => {
+    if (turn === 1) return project('create')
+    if (turn === 2) return source
+    if (turn === 3) {
+      await rmdir(output)
+      return { name: 'write', input: { to: 'index.html', offline: 'show.html' } }
+    }
+    return '已核对交件。'
+  }, undefined, true, preview, true)
+  const output = join(workspaceRoot, 'show.html')
+  await mkdir(output)
+  const run = await send(brief)
+  expect(run.tools.filter(t => t.call.name === 'document.export').map(t => t.result)).toMatchObject([
+    { kind: 'error', code: 'delivery-rejected' }, { data: { status: 'written', path: output } },
+  ])
+  expect(await readFile(output, 'utf8')).toContain('晚场六点')
+  expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
 })
 
 it.each(['missing entry', 'existing script'])('never delivers a stale or incomplete project (%s)', async mode => {
