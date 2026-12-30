@@ -893,6 +893,7 @@ function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCompletion
       if (edit) required.add(deliveryDocumentId(record, edit.documentId))
     }
     let exported = !destination && !intent.reuseDestination, checked = intent.check === undefined
+    const pairedSaves: string[] = []
     for (const tool of later) {
       const saved = saveFact(tool.call.name, tool.result)
       if (saved && currentSave(saved) && matchesSaveBinding(record, saved)) {
@@ -900,14 +901,26 @@ function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCompletion
         const live = (record as SettledExecutionRun).currentDocuments?.[id]
         if ((!live || !live.dirty && live.epoch === saved.epoch) && saved.savedRevision! >= currentRevision(record, id, saved.epoch))
           required.delete(id)
+        else if (paired && tool.origin === 'host' && tool.call.name === 'file.save') {
+          // The entry shares its pinned revision with the export. Each linked
+          // original was saved at its own revision by this same delivery.
+          const entry = id === documentId
+          const expected = entry ? paired.hostExpectedDocument : tool.hostExpectedDocument
+          if (tool.callId === patch.callId + (entry ? ':deliver' : ':save:' + saved.documentId)
+            && expected?.documentId === saved.documentId && expected.epoch === saved.epoch && expected.revision === saved.savedRevision)
+            pairedSaves.push(id)
+        }
       }
       const output = exportFact(tool.call.name, tool.result)
       // A completed host delivery belongs to that batch's pinned revision.
       // A later save alone never asks for the reader to be regenerated.
       if (destination && output && output.format === 'html-offline' && deliveryDocumentId(record, output.documentId) === documentId
-        && (tool === paired && currentExport(output) && writtenCompanion(record, tool) || currentDocumentExport(record, output))
-        && exportPaths(output).some(file => deliveryPath(record, file) === target))
-        exported = true
+        && exportPaths(output).some(file => deliveryPath(record, file) === target)) {
+        if (tool === paired && currentExport(output) && writtenCompanion(record, tool)) {
+          exported = true
+          for (const id of pairedSaves) required.delete(id)
+        } else if (currentDocumentExport(record, output)) exported = true
+      }
       const check = viewCheckReceipt(tool)
       if (checked || !exported || check?.status !== 'passed') continue
       // Its own successful review remains a fact about this delivery, even
