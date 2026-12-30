@@ -20,15 +20,17 @@ function clickCounter(source: string) {
 }
 
 function counterPreview(host: () => DocumentHostService, clicks: string[]): NonNullable<HostToolServices['htmlActions']> {
+  let viewport = { width: 1280, height: 800 }
   return {
     execute: async (_, { documentId, epoch, revision }, action) => {
       const { model } = host().registry.get(documentId).read()
       if (!isSourceDocumentModel(model)) throw Error('Expected an HTML page')
       const click = action.name === 'html.click'
+      if (action.name === 'html.observe') viewport = (action.input as { viewport?: typeof viewport }).viewport ?? viewport
       const text = click ? clickCounter(model.source) : '计数'
       if (click) clicks.push(text)
       return { source: 'isolated-html-preview', identity: { documentId, epoch, revision }, detail: 'state',
-        viewport: { width: 1280, height: 800 }, readyState: 'complete', errors: [],
+        viewport, readyState: 'complete', errors: [],
         elements: [{ handle: 'counter', label: text, text, role: 'button' }],
         ...(click && { actionReceipt: { dispatch: 'dispatched', application: 'applied', observation: 'complete' } }) }
     },
@@ -134,6 +136,58 @@ it.each(['same-batch run', 'same-batch re-export', 'same-batch run after undo', 
     if (restored) expect(checks.at(-1)?.result).toMatchObject({ data: { check: { status: 'passed' } } })
     expect(run.status, run.remainingGoal?.join('\n')).toBe(passed ? 'completed' : 'partial')
   })
+
+it.each([
+  { reexport: true, retryBoth: false }, { reexport: true, retryBoth: true },
+  { reexport: false, retryBoth: false }, { reexport: false, retryBoth: true },
+])('keeps both requested sizes after undo (re-export: $reexport, retry both: $retryBoth)', async ({ reexport, retryBoth }) => {
+  const clicks: string[] = []
+  const preview = counterPreview(() => host, clicks)
+  const body = '<!doctype html><button onclick="this.textContent=1">计数</button>'
+  const batch = reexport ? 2 : 1
+  const first = reexport ? 1280 : 600, second = reexport ? 600 : 1280
+  const check = (width: number) => ({ name: 'run', input: { page: 'show.html', size: [width, 800],
+    input: [{ target: '计数', expect: '1' }], detail: 'state' } })
+  const { host, workspaceRoot, send } = await creationWorkspace(async turn => {
+    if (turn < batch) return { name: 'read', input: { from: 'index.html' } }
+    if (turn === batch) return [
+      { name: 'write', input: { to: 'index.html', ...(!reexport && { body }), offline: 'show.html' } },
+      check(600), check(1280),
+    ]
+    if (turn === batch + 1) {
+      const { documentId, epoch, revision } = host.registry.findOpenFile(show)!.read()
+      await host.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: 'undo', actor: 'human',
+        mutation: { type: 'undo' } })
+      return check(first)
+    }
+    if (turn === batch + 2 && retryBoth) return check(second)
+    return '试答结束。'
+  }, undefined, false, preview, true)
+  const show = join(workspaceRoot, 'show.html')
+  if (reexport) await writeFile(join(workspaceRoot, 'index.html'), body)
+  const execute = host.tools.execute.bind(host.tools)
+  let edited = false
+  host.tools.execute = async (...args) => {
+    if (!edited && args[2].name === 'view.check') {
+      edited = true
+      const { documentId, epoch, revision } = await host.open(show)
+      await host.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: 'teacher', actor: 'human',
+        mutation: { type: 'command', command: { type: 'markdown.replace', source: '<h1>教师草稿</h1>' } } })
+    }
+    return execute(...args)
+  }
+  const run = await send('导出 show.html，分别在 600 和 1280 宽度实测点击后计数显示 1。')
+  const checks = run.tools.filter(t => t.call.name === 'view.check')
+  expect(checks).toHaveLength(retryBoth ? 4 : 3)
+  for (const t of checks.slice(0, 2)) expect(t.result).toMatchObject({
+    data: { check: { status: 'unverified', initial: { code: 'observation-stale' } } },
+  })
+  expect(clicks).toEqual(retryBoth ? ['1', '1'] : ['1'])
+  for (const [i, t] of checks.slice(2).entries()) expect(t.result).toMatchObject({
+    data: { check: { status: 'passed', steps: [{ viewport: { width: i === 0 ? first : second } }] } },
+  })
+  expect(run.status, run.remainingGoal?.join('\n')).toBe(retryBoth ? 'completed' : 'partial')
+})
 
 it('does not pin a new edit of the reader itself to its previous export', () => {
   const source = { documentId: 'source', epoch: 'open', revision: 1 }

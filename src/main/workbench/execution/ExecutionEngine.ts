@@ -8713,13 +8713,16 @@ export class ExecutionEngine {
             const failed = check?.initial?.kind === 'error' ? check.initial : check?.steps.at(-1)?.result ?? view.result
             const stalePage = failed?.kind === 'error' && failed.code === 'observation-stale' ? failed : undefined
             if (stalePage || check && check.status !== 'passed' && check.expectedSteps?.length) {
-              // Keep the requested check on its delivery so a later retry can settle it.
-              if (check && source?.revisionDelivery && source.revisionDelivery.check === undefined)
-                source.revisionDelivery.check = view.call.input
-              else if (check && !source && output && confirmed && receipt?.path && batch.deliveryEntry)
-                output.revisionDelivery = { documentId: receipt.documentId, path: batch.deliveryEntry,
-                  destination: receipt.path, check: view.call.input, preserveDraft: true }
-              else if (stalePage) view.observationFailure = { message: stalePage.message }
+              if (check && !source && output && confirmed && receipt?.path && batch.deliveryEntry)
+                output.revisionDelivery ??= { documentId: receipt.documentId, path: batch.deliveryEntry,
+                  destination: receipt.path, preserveDraft: true }
+              // A delivery can request several independent actions or viewports.
+              const intent = source?.revisionDelivery ?? output?.revisionDelivery
+              if (check && intent) {
+                const prior = intent.check
+                intent.check = prior === undefined ? view.call.input
+                  : Array.isArray(prior) ? [...prior, view.call.input] : [prior, view.call.input]
+              } else if (stalePage) view.observationFailure = { message: stalePage.message }
             }
           }
         }

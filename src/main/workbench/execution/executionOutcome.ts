@@ -992,8 +992,9 @@ export function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCom
       const edit = committedFact(sibling.call.name, sibling.result)
       if (edit) required.add(deliveryDocumentId(record, edit.documentId))
     }
-    let exported = !destination && !intent.reuseDestination, checked = intent.check === undefined
-    if (!checked && destination) orderDeferredChecks(record, later, target, documentId)
+    let exported = !destination && !intent.reuseDestination
+    let checks: unknown[] = intent.check === undefined ? [] : Array.isArray(intent.check) ? intent.check : [intent.check]
+    if (checks.length && destination) orderDeferredChecks(record, later, target, documentId)
     let exportedVersion: ExportReceipt['fileVersion']
     for (const tool of later) {
       const saved = saveFact(tool.call.name, tool.result)
@@ -1019,7 +1020,7 @@ export function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCom
         exportedVersion = output.fileVersion
       }
       const check = viewCheckReceipt(tool)
-      if (checked || !exported || check?.status !== 'passed') continue
+      if (!checks.length || !exported || check?.status !== 'passed') continue
       // A passed action on a replacement at the same path is not a review
       // of the delivered page, even if the host scheduled it automatically.
       if (exportedVersion && reviewedVersion(tool) !== exportedVersion) continue
@@ -1027,19 +1028,19 @@ export function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCom
       // after a later edit starts a different review on the next revision.
       const action = tool.call.input as ViewCheckInput
       const ownReview = tool.origin === 'host' && tool.callId === patch.callId + ':revisit'
-      if (!coversRevisionCheck(intent.check, action, check, ownReview)) continue
-      if (ownReview) { checked = true; continue }
-      if (required.size) continue
-      const before = check.steps[0]?.before
-      if (destination) {
-        if (!('path' in action) || deliveryPath(record, action.path) !== target) continue
-      } else if (!before || deliveryDocumentId(record, before.documentId) !== documentId
-        || before.revision !== currentRevision(record, before.documentId, before.epoch)) continue
-      checked = true
+      if (!ownReview) {
+        if (required.size) continue
+        const before = check.steps[0]?.before
+        if (destination) {
+          if (!('path' in action) || deliveryPath(record, action.path) !== target) continue
+        } else if (!before || deliveryDocumentId(record, before.documentId) !== documentId
+          || before.revision !== currentRevision(record, before.documentId, before.epoch)) continue
+      }
+      checks = checks.filter(request => !coversRevisionCheck(request, action, check, ownReview && request === intent.check))
     }
     if (required.size) missing.push('保存本批原件')
     if (!exported) missing.push('导出 ' + label)
-    if (!checked) missing.push('实测 ' + label)
+    if (checks.length) missing.push('实测 ' + label)
     if (missing.length) pending.set(JSON.stringify([documentId, target, missing]), {
       name: patch.call.name, status: 'unverified', code: 'revision-delivery-pending', documentId,
       callId: patch.callId, requestId: patch.requestId, receiptCallId: patch.callId,
