@@ -41,22 +41,33 @@ const endOf = (track: GlxMotionTrack) => (track.delay ?? 0) + (track.duration ??
 function stopPosition(track: GlxMotionTrack, percent: number, time: number): TimelinePosition {
   const duration = track.duration ?? 0, delay = track.delay ?? track.previewDelay ?? 0
   const count = track.iterations === Infinity ? 1 : track.iterations ?? 1
-  const lap = duration ? clamp(Math.floor((time - delay) / duration), 0, Math.ceil(count) - 1) : 0
+  let lap = duration ? clamp(Math.floor((time - delay) / duration), 0, Math.ceil(count) - 1) : 0
   const reverse = track.direction === 'reverse' || track.direction === 'alternate' && lap % 2 === 1 ||
     track.direction === 'alternate-reverse' && lap % 2 === 0
-  const offset = (reverse ? 100 - percent : percent) / 100
+  let offset = (reverse ? 100 - percent : percent) / 100
+  // A partial last lap may never reach this keyframe. The preceding
+  // complete lap visits it in the opposite direction when alternating.
+  if (lap > 0 && lap + offset > count) {
+    lap--
+    if (track.direction?.startsWith('alternate')) offset = 1 - offset
+  }
+  function position(laps: number, hold = false): TimelinePosition {
+    const time = delay + laps * duration
+    const { id, direction, easing } = track
+    if (!hold && (track.kind !== 'waapi' || !easing || easing === 'linear' || laps > count)) return { time }
+    return { time, keyframe: { id, laps, hold, direction, easing } }
+  }
   if (offset === 1 && duration > 0 && count >= 1) {
     // At a repeat boundary the browser samples the next lap's start.
     // Alternating laps share that pose, other directions need the true end.
-    if (track.direction?.startsWith('alternate') && lap + 1 < count) return { time: delay + (lap + 1) * duration }
+    if (track.direction?.startsWith('alternate') && lap + 1 < count) return position(lap + 1)
     if (track.iterations !== Infinity && Number.isInteger(count) && (track.fill === 'both' || track.fill === 'forwards'))
-      return { time: delay + count * duration }
+      return position(count)
     // A tick before the end can still be a whole step away. Let this
     // track's preview finish and hold the selected complete lap.
-    const iterations = Math.min(lap + 1, Math.floor(count))
-    return { time: delay + iterations * duration, lapEnd: { id: track.id, iterations } }
+    return position(lap + 1, true)
   }
-  return { time: delay + (lap + offset) * duration }
+  return position(lap + offset)
 }
 const properties = { translate: '位移', opacity: '透明度', rotate: '旋转', scale: '缩放', transform: '变换',
   color: '文字颜色', 'background-color': '背景色', filter: '滤镜', 'offset-distance': '路径进度',

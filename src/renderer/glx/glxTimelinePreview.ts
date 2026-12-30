@@ -3,9 +3,9 @@ import type { GlxMotionTrack } from '../../shared/html/v2/glxMotionTypes'
 import { canWriteFrame } from './glxInlineTarget'
 
 let sequence = 0
-type LapEnd = { id: string; iterations: number }
-export type TimelinePosition = { time: number; lapEnd?: LapEnd }
-type Sample = { frame: HTMLIFrameElement; host: Window; session: number; measuring?: number; lapEnd?: LapEnd }
+type SelectedFrame = { id: string; laps: number; hold: boolean; direction?: string; easing?: string }
+export type TimelinePosition = { time: number; keyframe?: SelectedFrame }
+type Sample = { frame: HTMLIFrameElement; host: Window; session: number; measuring?: number; keyframe?: SelectedFrame }
 type Pose = { x: number; y: number; width: number; height: number; percent: number }
 export type TimelineStill = { frame: HTMLIFrameElement; poses: (Pose | null)[] }
 export type TimelineSample = { id?: string; name?: string } & Pick<GlxMotionTrack, 'path' | 'imageIndex' | 'frames' | 'kind' | 'duration' | 'delay' |
@@ -54,9 +54,9 @@ export function useTimelinePreview(tracks: TimelineSample[], getFrame: (() => HT
   }, [report, tracks])
   const available = !!getFrame && tracks.length > 0 && tracks.every(track => track.duration !== undefined && (track.delay ?? track.previewDelay) !== undefined &&
     track.frames.length > 0 && track.path.length > 0)
-  function sample(time: number, measure = false, lapEnd?: LapEnd) {
+  function sample(time: number, measure = false, keyframe?: SelectedFrame) {
     move(time)
-    held.current = measure && available ? { time, lapEnd } : undefined
+    held.current = measure && available ? { time, keyframe } : undefined
     show(undefined)
     if (!available) return false
     const frame = getFrame?.(), host = frame?.contentWindow
@@ -65,20 +65,24 @@ export function useTimelinePreview(tracks: TimelineSample[], getFrame: (() => HT
       report('画面正在同步或已经改变，请等待更新或重新选择。')
       return false
     }
-    const init = session.current?.host !== host || session.current.lapEnd !== lapEnd
+    const init = session.current?.host !== host || session.current.keyframe !== keyframe
     if (init) {
       clear()
-      session.current = { frame, host, session: ++sequence, lapEnd }
+      session.current = { frame, host, session: ++sequence, keyframe }
     }
     session.current!.measuring = held.current?.time
     host.postMessage({ type: 'glx.edit.timeline', session: session.current!.session, time, measure,
       tracks: init ? tracks.map(({ id, name, path, imageIndex, frames, kind, duration, delay, previewDelay, direction, easing, fill, iterations }) => {
-        // Only the selected preview holds this lap. Scrubbing and playback
-        // rebuild the original timing, as does an edit that moves its end.
-        if (lapEnd && id === lapEnd.id && duration !== undefined && lapEnd.iterations <= (iterations ?? 1) &&
-          time === (delay ?? previewDelay ?? 0) + lapEnd.iterations * duration) {
-          iterations = lapEnd.iterations
-          fill = 'both'
+        // A WAAPI keyframe uses effect progress, not elapsed time. Bypass
+        // effect easing only while editing the explicitly selected frame.
+        if (keyframe && id === keyframe.id && direction === keyframe.direction && easing === keyframe.easing &&
+          duration !== undefined && keyframe.laps <= (iterations ?? 1) &&
+          time === (delay ?? previewDelay ?? 0) + keyframe.laps * duration) {
+          if (kind === 'waapi') easing = 'linear'
+          if (keyframe.hold) {
+            iterations = keyframe.laps
+            fill = 'both'
+          }
         }
         return { name, path, imageIndex, frames, kind, duration, delay: delay ?? previewDelay, direction, easing, fill, iterations }
       }) : undefined }, '*')
@@ -96,7 +100,7 @@ export function useTimelinePreview(tracks: TimelineSample[], getFrame: (() => HT
       const frame = getFrame?.()
       if (!frame || !canWriteFrame(frame) || held.current === undefined) return
       observer.disconnect()
-      sample(held.current.time, true, held.current.lapEnd)
+      sample(held.current.time, true, held.current.keyframe)
     }
     if (host) observer.observe(host, { childList: true, subtree: true, attributes: true,
       attributeFilter: ['data-awaiting', 'data-syncing', 'data-stale'] })
@@ -115,7 +119,7 @@ export function useTimelinePreview(tracks: TimelineSample[], getFrame: (() => HT
     }
     raf.current = requestAnimationFrame(tick)
   }
-  function seek({ time, lapEnd }: TimelinePosition) { pause(); sample(time, true, lapEnd) }
+  function seek({ time, keyframe }: TimelinePosition) { pause(); sample(time, true, keyframe) }
   function place(stop: TimelinePosition) {
     if (held.current === undefined) return move(stop.time)
     held.current = stop
