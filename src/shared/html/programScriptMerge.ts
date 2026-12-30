@@ -1,5 +1,6 @@
 import { parseExpressionAt } from 'acorn'
 import { mergedDocumentSource, planDocumentSourceMerge, type DocumentSourceMerge } from '../document/sourceMerge'
+import { styleRules } from './htmlSourceStructure'
 import { programDataDeclarations } from './programDataRows'
 import { scripts, syntax } from './programRouteSyntax'
 
@@ -123,10 +124,27 @@ function mergeRows(base: Rows, local: Rows, remote: Rows, competing: Set<string>
   return mergedDocumentSource(replay) === local.text ? plan : unresolved()
 }
 
+// A color is one value, even inside a gradient. Leave selectors, comments,
+// quoted text and URL fragments out of the list of paints.
+function colorRanges(declarations: string, offset: number) {
+  const ranges = []
+  const tokens = /\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\burl\([^)]*\)|(#[\da-f]{3,4}(?![\w-])|#[\da-f]{6}(?:[\da-f]{2})?(?![\w-])|\b(?:rgba?|hsla?|hwb|(?:ok)?l(?:ab|ch)|color)\([^()]*\))/gi
+  for (const match of declarations.matchAll(tokens)) {
+    if (!match[1]) continue
+    const from = offset + match.index
+    ranges.push({ from, to: from + match[1].length })
+  }
+  return ranges
+}
+
+export function stylesheetColorRanges(source: string, offset = 0) {
+  return styleRules(source, offset).flatMap(rule => colorRanges(rule.declarations, rule.address.from))
+}
+
 export function planProgramScriptMerge(base: string, local: string, remote: string, kind: 'html' | 'module' = 'module') {
   if (base === local || base === remote || local === remote) return planDocumentSourceMerge(base, local, remote)
   const parsed = (text: string) => {
-    const { inputs, data, opaque } = scripts(text, kind)
+    const { inputs, data, opaque, tokens } = scripts(text, kind)
     for (const block of data) {
       try {
         JSON.parse(block.code)
@@ -134,13 +152,21 @@ export function planProgramScriptMerge(base: string, local: string, remote: stri
       } catch { opaque.push({ from: block.offset, to: block.offset + block.code.length }) }
     }
     inputs.sort((a, b) => a.offset - b.offset)
-    return { ast: syntax(inputs), opaque }
+    return { ast: syntax(inputs), opaque, tokens }
   }
-  const { ast, opaque } = parsed(base)
+  const { ast, opaque, tokens } = parsed(base)
   const groups = programDataDeclarations(ast, undefined, true)
   // The matching record logic owns its rows. In surrounding script, two
   // authors changing one literal must not synthesize a third value.
   const values = opaque
+  for (const token of tokens) {
+    const { start, end } = token.span
+    if (token.rawKind === 'style') for (const range of stylesheetColorRanges(base.slice(start, end), start)) values.push(range)
+    for (const attr of token.attributes ?? []) if (attr.name === 'style' && attr.valueSpan) {
+      const { start, end } = attr.valueSpan
+      for (const range of colorRanges(base.slice(start, end), start)) values.push(range)
+    }
+  }
   for (const node of ast.nodes) {
     const script = ast.script(node)
     const attr = script.attribute?.valueSpan
@@ -152,6 +178,8 @@ export function planProgramScriptMerge(base: string, local: string, remote: stri
     // Lists without a declaration cannot be paired by position on reorder.
     // Matched rows below are merged separately and skip this outer range.
     if (node.type === 'Literal' || node.type === 'TemplateElement'
+      || node.type === 'UnaryExpression' && (node.operator === '-' || node.operator === '+')
+        && node.argument.type === 'Literal' && (typeof node.argument.value === 'number' || typeof node.argument.value === 'bigint')
       || node.type === 'ArrayExpression' && node.elements.some(item => item?.type === 'ObjectExpression'))
       values.push({ from: script.offset + node.start, to: script.offset + node.end })
   }

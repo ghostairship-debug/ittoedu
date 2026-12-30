@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { mergedDocumentSource } from '../../src/shared/document/sourceMerge'
 import { planProgramScriptMerge } from '../../src/shared/html/programScriptMerge'
+import { mergeGlxSource, planGlxSourceMerge } from '../../src/shared/html/v2/mergeGlxSource'
 import { planProgramMemberMerge } from '../../src/renderer/documents/programMemberMerge'
 
 const base = `const pins=[{id:"west",name:"门",x:90,y:120},{id:"east",name:"门",x:530,y:120}];
@@ -12,6 +13,29 @@ const revise = (text: string) => text.replace(/\[(\{[^}]+\}),(\{[^}]+\})\]/g, '[
 const local = move(base), remote = revise(base), expected = revise(local)
 
 describe('returning a program copy', () => {
+  it.each([
+    ['quiz.js', 'const score=-20; const other=10', '-20', '-80', '20'],
+    ['index.html', '<script>document.title=-20</script>', '-20', '-80', '20'],
+    ['theme.css', '.answer{color:#fababc}', '#fababc', '#00babc', '#faba55'],
+    ['index.html', '<p style="color:#fababc">Answer</p>', '#fababc', '#00babc', '#faba55'],
+    ['index.html', '<style>.answer{color:rgb(22,33,44)}</style>', 'rgb(22,33,44)', 'rgb(11,33,44)', 'rgb(22,33,55)'],
+  ])('asks which value to keep instead of synthesizing a third one in %s: %s', (file, original, value, left, right) => {
+    const mine = original.replace(value, left), incoming = original.replace(value, right)
+    expect(mergeGlxSource(file, original, mine, incoming)).toBeUndefined()
+    const plan = planGlxSourceMerge(file, original, mine, incoming)
+    expect(plan.conflicts).toMatchObject([{ base: value, local: left, remote: right }])
+    expect(mergedDocumentSource(plan)).toBe(mine)
+    plan.conflicts[0]!.resolution = right
+    expect(mergedDocumentSource(plan)).toBe(incoming)
+  })
+
+  it('keeps edits to separate colors in one gradient and separate operands independent', () => {
+    const css = '.answer{background:linear-gradient(#fababc,#abcdef)}'
+    expect(mergeGlxSource('theme.css', css, css.replace('#fababc', '#00babc'), css.replace('#abcdef', '#abcd55')))
+      .toBe('.answer{background:linear-gradient(#00babc,#abcd55)}')
+    expect(mergeGlxSource('quiz.js', 'score=10-20', 'score=11-20', 'score=10-25')).toBe('score=11-25')
+  })
+
   it('combines edits to distinct unchanged source records without requiring IDs', () => {
     const a = '{title:"Slot", dates:["May","June"]}', b = '{title:"Slot", dates:["May","July"]}'
     const source = (x: string, y: string) => 'const events=[' + x + ', /* gap */ ' + y + ']'

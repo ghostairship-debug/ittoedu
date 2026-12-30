@@ -1,6 +1,6 @@
 import { scanHtmlSource } from '../htmlSourceScanner'
 import { mergedDocumentSource, planDocumentSourceMerge } from '../../document/sourceMerge'
-import { planProgramScriptMerge } from '../programScriptMerge'
+import { planProgramScriptMerge, stylesheetColorRanges } from '../programScriptMerge'
 import { mergeCoeditHtml } from './coeditThreeWayMerge'
 import { planJsonMerge } from './mergeGlxJson'
 import { planSvgMerge } from './mergeGlxSvg'
@@ -20,6 +20,7 @@ export function planGlxSourceMerge(path: string, base: string, human: string, ex
   if (html || /\.[cm]?js$/i.test(path)) return planProgramScriptMerge(base, human, external, html ? 'html' : 'module')
   if (/\.json$/i.test(path)) return planJsonMerge(base, human, external)
   if (/\.svg$/i.test(path)) return planSvgMerge(base, human, external)
+  if (/\.css$/i.test(path)) return planDocumentSourceMerge(base, human, external, stylesheetColorRanges(base))
   return planDocumentSourceMerge(base, human, external)
 }
 
