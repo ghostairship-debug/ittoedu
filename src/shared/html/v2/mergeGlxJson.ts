@@ -124,17 +124,30 @@ function competingLists(base: JsonValue, local: JsonValue, remote: JsonValue) {
   if (!original.size) return conflicts
   const left = recordOwners(local), right = recordOwners(remote)
   const same = (a: ListPath, b: ListPath) => a.length === b.length && a.every(({ key }, i) => b[i].key === key)
-  for (const [id, locations] of original) {
-    const mine = left.get(id), theirs = right.get(id)
-    if (!mine || !theirs) continue
-    // Other lists may use the same ID. Remove stationary occurrences before
-    // deciding whether the remaining record has one verifiable move per side.
-    for (const list of locations.keys()) if (mine.has(list) && theirs.has(list)) {
-      locations.delete(list); mine.delete(list); theirs.delete(list)
+  type Locations = [ListPath[], ListPath[], ListPath[]]
+  function match(locations: Locations, depth: number): Locations {
+    if (locations.some(side => !side.length)) return locations
+    if (locations.some(side => side.length > 1)) {
+      // IDs can be local to a roster. Settle each child first, then compare
+      // only unmatched paths here so moves across nesting levels still work.
+      const children = new Map<string, Locations>()
+      const remaining: Locations = [[], [], []]
+      for (const [side, paths] of locations.entries()) for (const path of paths) {
+        const key = path[depth]?.key
+        if (key === undefined) { remaining[side].push(path); continue }
+        const child: Locations = children.get(key) ?? [[], [], []]
+        child[side].push(path)
+        children.set(key, child)
+      }
+      for (const child of children.values()) {
+        for (const [side, paths] of match(child, depth + 1).entries())
+          for (const path of paths) remaining[side].push(path)
+      }
+      if (remaining.some(side => side.length !== 1)) return remaining
+      locations = remaining
     }
-    if (locations.size !== 1 || mine.size !== 1 || theirs.size !== 1) continue
-    const [before] = locations.values(), [a] = mine.values(), [c] = theirs.values()
-    if (same(a, c) || same(a, before) || same(c, before)) continue
+    const [[before], [a], [c]] = locations
+    if (same(a, c) || same(a, before) || same(c, before)) return [[], [], []]
     // The two destinations and their source must be decided together. Other
     // fields of the same container can still be merged normally.
     let i = 0
@@ -143,6 +156,16 @@ function competingLists(base: JsonValue, local: JsonValue, remote: JsonValue) {
     const keys = conflicts.get(container) ?? new Set<string>()
     for (const path of [before, a, c]) if (path[i + 1]) keys.add(path[i + 1].key)
     conflicts.set(container, keys)
+    return [[], [], []]
+  }
+  for (const [id, locations] of original) {
+    const mine = left.get(id), theirs = right.get(id)
+    if (!mine || !theirs) continue
+    // Stationary records may reuse this ID at any level in the document.
+    for (const list of locations.keys()) if (mine.has(list) && theirs.has(list)) {
+      locations.delete(list); mine.delete(list); theirs.delete(list)
+    }
+    if (locations.size) match([[...locations.values()], [...mine.values()], [...theirs.values()]], 1)
   }
   return conflicts
 }

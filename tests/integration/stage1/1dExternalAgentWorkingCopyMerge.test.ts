@@ -184,6 +184,24 @@ describe('外接 Agent 持有一个不可变基稿和独立标准文件目录', 
     expect(plan.apply([{ id, choice: 'returned' }]).project.files[path]).toBe(incoming)
   })
 
+  it.each([false, true])('JSON 两份独立名册使用相同编号，只核对发生分歧的调组（整批来自外部 %s）', batchReturned => {
+    const project = draft().snapshot(), path = 'groups.json'
+    const groups = (name: string, room: string) => Object.fromEntries(['A', 'B', 'C'].map(key =>
+      [key, room === key ? [{ id: 42, name }] : []]))
+    const roster = (ann: string, bob: string, title = 'Before') => JSON.stringify({
+      class1: groups('Ann', ann), class2: groups('Bob', bob), title,
+    })
+    const local = batchReturned ? roster('C', 'A') : roster('B', 'B')
+    const incoming = batchReturned ? roster('B', 'B', 'After') : roster('C', 'A', 'After')
+    project.files[path] = local
+    const plan = prepareExternalMerge({ project, sessionId: 'classes', revision: 1, automatic: true,
+      base: { [path]: roster('A', 'A') }, incoming: { [path]: incoming } })
+    expect(plan.review.items).toMatchObject([{ path, kind: 'conflict', suggested: 'defer' }])
+    const id = plan.review.items[0]!.id
+    expect(plan.apply([{ id, choice: 'local' }]).project.files[path]).toBe(roster(batchReturned ? 'C' : 'B', 'B', 'After'))
+    expect(plan.apply([{ id, choice: 'returned' }]).project.files[path]).toBe(roster(batchReturned ? 'B' : 'C', 'B', 'After'))
+  })
+
   it('JSON 不同学员各自调组时仍能合入', () => {
     const project = draft().snapshot(), path = 'groups.json'
     const ann = { id: 42, name: 'Ann' }, bill = { id: 43, name: 'Bill' }
