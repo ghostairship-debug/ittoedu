@@ -30,6 +30,25 @@ it('shares the inspected presentation worker across edits without retaining the 
   expect(await title(original)).toBe('原题')
 }, 20000)
 
+it('keeps the formula worker through workbook creation, readback and first edit', async () => {
+  const lastWorker = observeWorkers()
+  const sheet = '成绩'
+  const original = await applyOfficeContentOffThread(undefined, { format: 'xlsx', operation: 'create',
+    sheets: [{ name: sheet, rows: [[71, 76, 80, { formula: 'SUM(A1:C1)' }]] }] })
+  const worker = lastWorker()
+  const total = async (bytes: Uint8Array) => {
+    const result = await inspectOfficeContentOffThread(bytes, 'xlsx')
+    expect(lastWorker()).toBe(worker)
+    return result.format === 'xlsx' && result.sheets[0].cells.find(cell => cell.cell === 'D1')?.value
+  }
+  expect(await total(original.bytes)).toBe(227)
+  const edited = await applyOfficeContentOffThread(original.bytes, { format: 'xlsx', operation: 'edit',
+    edits: [{ sheet, cell: 'A1', value: 95 }] })
+  expect(lastWorker()).toBe(worker)
+  expect(await total(edited.bytes)).toBe(251)
+  expect(await total(original.bytes)).toBe(227)
+}, 20000)
+
 it('reuses a serial worker, isolates workbook revisions and retires after the last idle interval', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const lastWorker = observeWorkers()
