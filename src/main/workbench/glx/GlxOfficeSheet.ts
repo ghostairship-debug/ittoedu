@@ -1,4 +1,5 @@
 import { slideMediaExtensions } from '../../../shared/workbench/glxDelivery'
+import { splitCssAxes } from '../../../shared/html/preview/authoringDom'
 
 type Box = { x: number; y: number; w: number; h: number; rotate?: number }
 type OfficeImage = { kind: 'image'; box: Box; data: string; title: string }
@@ -16,7 +17,8 @@ export type OfficeSheet = { width: number; height: number; items: OfficeItem[]; 
 
 // Runs inside the same offline window as printing. Only the prepared view
 // contributes content, including the live results of generated HTML and edits.
-async function readSheet(index: number, flow: boolean, types: Record<string, string>, extensions: Record<string, string>, sub?: OfficeFrame): Promise<OfficeSheet> {
+async function readSheet(cssAxes: typeof splitCssAxes, index: number, flow: boolean, types: Record<string, string>,
+  extensions: Record<string, string>, sub?: OfficeFrame): Promise<OfficeSheet> {
   const sheets = document.querySelectorAll<HTMLElement>('body > article')
   const sheet = sub ? document.body : sheets[index]!
   if (sub) {
@@ -75,7 +77,8 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
     }
     const fits = (box: Box, clip: Box) => box.x >= clip.x - 1 && box.y >= clip.y - 1 &&
       box.x + box.w <= clip.x + clip.w + 1 && box.y + box.h <= clip.y + clip.h + 1
-    function tableRows(table: HTMLTableElement, clip: Box, block: string, axes: DOMMatrixReadOnly) {
+    type PictureWindow = { node: HTMLElement; axes: DOMMatrixReadOnly; bounds: DOMRect; style: CSSStyleDeclaration }
+    function tableRows(table: HTMLTableElement, clip: Box, block: string, axes: DOMMatrixReadOnly, windows: PictureWindow[]) {
       const hidden = (node: Element) => {
         const style = win.getComputedStyle(node)
         return style.display === 'none' || style.visibility !== 'visible' || style.opacity === '0'
@@ -140,7 +143,7 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
               // innerText omits pictures but includes fully transparent answers.
               const mixed = cell.childElementCount && [...cell.querySelectorAll('*')].some(child =>
                 child.localName === 'img' || child.localName === 'iframe' || win.getComputedStyle(child).opacity === '0')
-              if (mixed) walk(cell, clip, block, axes, { runs })
+              if (mixed) walk(cell, clip, block, axes, { runs }, windows)
               else runs.push(cell.innerText)
             }
             cells.push({ columnSpan, rowSpan: visibleBefore[end] - visibleBefore[index], runs })
@@ -165,7 +168,7 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
       return rows.some(row => row.length) ? rows : []
     }
     function walk(element: Element, clip: Box, parent: string, axes: DOMMatrixReadOnly,
-      cell?: { runs: OfficeCell['runs']; group?: Element }) {
+      cell?: { runs: OfficeCell['runs']; group?: Element }, windows: PictureWindow[] = []) {
       const tag = element.localName
       if (['script', 'style', 'head', 'template', 'noscript', 'canvas', 'svg', 'textarea', 'select'].includes(tag)) return
       const css = win.getComputedStyle(element)
@@ -191,6 +194,11 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
       if (!sx || !sy) return
       const angle = (Math.atan2(projection.b, projection.a) * 180 / Math.PI + 360) % 360
       const rotate = angle < .001 || angle > 359.999 ? undefined : angle
+      // Non-replaced inline boxes have no overflow window. In particular a
+      // span's clientWidth can be zero while its inline image is fully drawn.
+      const clips = css.display !== 'inline' && css.display !== 'contents' && css.overflow !== 'visible'
+      if (clips && tag !== 'img' && (!flow || element !== root && ['hidden', 'clip'].includes(css.overflow)))
+        windows = [...windows, { node: element as HTMLElement, axes, bounds, style: css }]
       if (!flow) {
         if (projection.a * projection.d - projection.b * projection.c < 0 ||
             Math.abs(projection.a * projection.c + projection.b * projection.d) > .001 * sx * sy || css.filter !== 'none' ||
@@ -198,7 +206,7 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
           warnings.add(label + '的变形、裁剪或特效区域已合入底图')
           return
         }
-        if (css.overflow !== 'visible' && css.display !== 'contents') clip = intersect(clip, box)
+        if (clips) clip = intersect(clip, box)
         if (clip.w <= 0 || clip.h <= 0) return
       }
       if (tag === 'iframe') {
@@ -249,103 +257,105 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
         const table = element as HTMLTableElement
         const caption = table.caption
         const below = caption && win.getComputedStyle(caption).captionSide === 'bottom'
-        if (caption && !below) walk(caption, clip, block, axes)
-        const rows = tableRows(table, clip, block, axes)
+        if (caption && !below) walk(caption, clip, block, axes, undefined, windows)
+        const rows = tableRows(table, clip, block, axes, windows)
         if (rows.length) items.push({ kind: 'table', rows })
-        if (caption && below) walk(caption, clip, block, axes)
+        if (caption && below) walk(caption, clip, block, axes, undefined, windows)
         return
       }
       if (tag === 'img') {
         const img = element as HTMLImageElement
         if (!box.w || !box.h || !img.naturalWidth || !img.naturalHeight || covered(element, bounds)) return
         const title = img.alt || img.title || label
-        const corners = [css.borderTopLeftRadius, css.borderTopRightRadius, css.borderBottomRightRadius, css.borderBottomLeftRadius]
-        if (!flow && (rotate && !fits(box, clip) || !['fill', 'contain', 'cover'].includes(css.objectFit) ||
-            css.boxShadow !== 'none' || !/^-?[\d.]+% -?[\d.]+%$/.test(css.objectPosition) ||
-            corners.some(r => !/^[\d.]+(?:px|%)$/.test(r)) || img.clientWidth !== img.offsetWidth ||
-            img.clientHeight !== img.offsetHeight || [css.paddingLeft, css.paddingRight, css.paddingTop, css.paddingBottom].some(v => parseFloat(v)))) {
+        if (!flow && (rotate && !fits(box, clip) || css.boxShadow !== 'none' ||
+            img.clientWidth !== img.offsetWidth || img.clientHeight !== img.offsetHeight ||
+            [css.paddingLeft, css.paddingRight, css.paddingTop, css.paddingBottom].some(v => parseFloat(v)))) {
           warnings.add(title + '的图片样式保留在底图中')
           return
         }
         try {
-          const canvas = doc.createElement('canvas')
-          // Both GLX crops and ordinary HTML can place a larger image behind
-          // the parent's clipping window.
-          const parent = img.parentElement
-          const frame = flow && parent && (css.position === 'absolute' ? img.offsetParent === parent : css.position !== 'fixed')
-            && win.getComputedStyle(parent).overflow === 'hidden' ? parent : undefined
-          const cover = css.objectFit === 'cover'
-          const iw = frame ? parseFloat(css.width)
-            : flow && cover ? img.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) : img.offsetWidth
-          const ih = frame ? parseFloat(css.height)
-            : flow && cover ? img.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom) : img.offsetHeight
+          // The replaced content is positioned inside its own content box,
+          // independently of any outer crop or transformation of that box.
+          const px = parseFloat(css.paddingLeft), py = parseFloat(css.paddingTop)
+          const iw = img.clientWidth - px - parseFloat(css.paddingRight)
+          const ih = img.clientHeight - py - parseFloat(css.paddingBottom)
           if (iw <= 0 || ih <= 0) return
+          // Let Chromium resolve calc() and percentages for both image
+          // positions and corner radii, including negative space for cover.
+          const length = (value: CSSNumericValue, size: number) => {
+            const terms = Array.from(value.toSum('px', 'percent').values) as CSSUnitValue[]
+            return terms.reduce((sum, part) => sum + part.value * (part.unit === 'percent' ? size / 100 : 1), 0)
+          }
           let w = iw, h = ih, left = 0, top = 0
-          if (flow && !frame || css.objectFit !== 'fill') {
-            const fit = cover ? Math.max : Math.min
-            const ratio = fit(iw / img.naturalWidth, ih / img.naturalHeight)
+          if (css.objectFit !== 'fill') {
+            const x = iw / img.naturalWidth, y = ih / img.naturalHeight
+            const ratio = css.objectFit === 'none' ? 1 : css.objectFit === 'cover' ? Math.max(x, y) :
+              css.objectFit === 'scale-down' ? Math.min(1, x, y) : Math.min(x, y)
             w = img.naturalWidth * ratio
             h = img.naturalHeight * ratio
-            if (!flow || cover || frame) {
-              // Position percentages refer to the available space, which is
-              // negative for cover. Let Chromium split calc() into its units.
-              const position = img.computedStyleMap().get('object-position') as CSSStyleValue & { x: CSSNumericValue; y: CSSNumericValue }
-              const inset = (value: CSSNumericValue, gap: number) => {
-                const terms = Array.from(value.toSum('px', 'percent').values) as CSSUnitValue[]
-                return terms.reduce((sum, part) => sum + part.value * (part.unit === 'percent' ? gap / 100 : 1), 0)
-              }
-              left = inset(position.x, iw - w)
-              top = inset(position.y, ih - h)
-            }
+            const position = img.computedStyleMap().get('object-position') as CSSStyleValue & { x: CSSNumericValue; y: CSSNumericValue }
+            left = length(position.x, iw - w)
+            top = length(position.y, ih - h)
           }
-          let placement: DOMMatrixReadOnly | undefined
-          if (frame) {
-            // The actual center includes margins, individual translate and
-            // transform-origin. Undo the enclosing scale/rotation only once.
-            const outer = frame.getBoundingClientRect()
-            const local = parentAxes.inverse()
-            const center = local.transformPoint({
-              x: bounds.x - outer.x + (bounds.width - outer.width) / 2,
-              y: bounds.y - outer.y + (bounds.height - outer.height) / 2,
-            })
-            const x = frame.offsetWidth / 2 - frame.clientLeft + center.x
-            const y = frame.offsetHeight / 2 - frame.clientTop + center.y
-            const t = local.multiply(axes)
-            const width = Math.abs(t.a) * iw + Math.abs(t.c) * ih
-            const height = Math.abs(t.b) * iw + Math.abs(t.d) * ih
-            const visible = intersect({ x: x - width / 2, y: y - height / 2, w: width, h: height },
-              { x: 0, y: 0, w: frame.clientWidth, h: frame.clientHeight })
-            box.w = visible.w
-            box.h = visible.h
-            placement = new DOMMatrixReadOnly([t.a, t.b, t.c, t.d, x - visible.x, y - visible.y]).translate(-iw / 2, -ih / 2)
-          } else if (flow) {
-            box.w = cover ? iw : w
-            box.h = cover ? ih : h
-          } else if (rotate) {
+
+          // Draw the image and its clipping ancestors in the same coordinate
+          // system. Word reflows at local size; PowerPoint rotates the object.
+          if (flow && css.position === 'fixed') windows = []
+          if (flow && css.position === 'absolute') windows = windows.filter(frame => frame.node.contains(img.offsetParent))
+          let space = view
+          if (flow) space = (windows.at(-1)?.axes ?? parentAxes).inverse()
+          else if (rotate) {
             const point = center(bounds)
-            Object.assign(box, { x: point.x - iw * sx / 2, y: point.y - ih * sy / 2, w: iw * sx, h: ih * sy, rotate })
+            space = new DOMMatrixReadOnly().translate(point.x, point.y).rotate(-rotate).translate(-point.x, -point.y).multiply(view)
           }
-          // Embed only the visible crop. The image remains replaceable in
-          // PowerPoint without exposing the rest of a camera's source.
-          const crop = flow || rotate ? box : intersect(box, clip)
+          function geometry(node: HTMLElement, t: DOMMatrixReadOnly, outer: DOMRect, width: number, height: number, dx = 0, dy = 0) {
+            // Bounding centers include margins, individual translate and
+            // transform-origin, even for a reflected or rotated picture.
+            const matrix = space.multiply(new DOMMatrixReadOnly([t.a, t.b, t.c, t.d,
+              outer.x + outer.width / 2, outer.y + outer.height / 2]))
+              .translate(node.clientLeft + dx - node.offsetWidth / 2, node.clientTop + dy - node.offsetHeight / 2)
+            const p = matrix.transformPoint({ x: width / 2, y: height / 2 })
+            const w = Math.abs(matrix.a) * width + Math.abs(matrix.c) * height
+            const h = Math.abs(matrix.b) * width + Math.abs(matrix.d) * height
+            return { matrix, width, height, box: { x: p.x - w / 2, y: p.y - h / 2, w, h } }
+          }
+          const picture = geometry(img, axes, bounds, iw, ih, px, py)
+          let crop: Box = flow || rotate ? picture.box : intersect(picture.box, clip)
+          if (!flow && rotate) crop.rotate = rotate
+          const masks = windows.map(frame => {
+            const { node } = frame
+            const mask = geometry(node, frame.axes, frame.bounds, node.clientWidth, node.clientHeight)
+            if (flow || !rotate) crop = intersect(crop, mask.box)
+            return { ...mask, style: frame.style }
+          })
           if (crop.w <= 0 || crop.h <= 0) return
-          const scaleX = flow ? 1 : box.w / iw, scaleY = flow ? 1 : box.h / ih
-          canvas.width = Math.max(1, Math.ceil(Math.min(2 * crop.w, img.naturalWidth * crop.w / (w * scaleX))))
-          canvas.height = Math.max(1, Math.ceil(Math.min(2 * crop.h, img.naturalHeight * crop.h / (h * scaleY))))
+          // Embed only the visible pixels, including rounded clipping windows.
+          const canvas = doc.createElement('canvas')
+          const matrix = picture.matrix
+          const scaleX = Math.hypot(matrix.a, matrix.b), scaleY = Math.hypot(matrix.c, matrix.d)
+          const pixels = (size: number) => Math.max(1, Math.ceil(size - 1e-6))
+          canvas.width = pixels(Math.min(2 * crop.w, img.naturalWidth * crop.w / (w * scaleX)))
+          canvas.height = pixels(Math.min(2 * crop.h, img.naturalHeight * crop.h / (h * scaleY)))
           const ctx = canvas.getContext('2d')!
           ctx.scale(canvas.width / crop.w, canvas.height / crop.h)
-          ctx.translate(box.x - crop.x, box.y - crop.y)
-          ctx.scale(scaleX, scaleY)
-          if (placement) {
-            ctx.transform(placement.a, placement.b, placement.c, placement.d, placement.e, placement.f)
-            ctx.rect(0, 0, iw, ih)
+          ctx.translate(-crop.x, -crop.y)
+          function clipBox({ matrix: t, width, height }: typeof picture, style: CSSStyleDeclaration) {
+            const radius = (value: string, size: number) => Math.max(0, length(CSSNumericValue.parse(value), size))
+            const corners = [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomRightRadius, style.borderBottomLeftRadius]
+            ctx.save()
+            ctx.transform(t.a, t.b, t.c, t.d, t.e, t.f)
+            ctx.beginPath()
+            if (style.borderRadius === '0px') ctx.rect(0, 0, width, height)
+            else ctx.roundRect(0, 0, width, height, corners.map(value => {
+              const [rx, ry = rx] = cssAxes(value)
+              return { x: radius(rx, width), y: radius(ry, height) }
+            }))
+            ctx.restore()
             ctx.clip()
           }
-          if (!flow && css.borderRadius !== '0px') {
-            ctx.roundRect(0, 0, iw, ih, corners.map(r => r.endsWith('%')
-              ? { x: iw * parseFloat(r) / 100, y: ih * parseFloat(r) / 100 } : parseFloat(r)))
-            ctx.clip()
-          }
+          for (const mask of masks) clipBox(mask, mask.style)
+          clipBox(picture, css)
+          ctx.transform(matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f)
           ctx.drawImage(img, left, top, w, h)
           const image: OfficeImage = { kind: 'image', title, data: canvas.toDataURL('image/png'), box: crop }
           if (cell) cell.runs.push(image)
@@ -371,7 +381,7 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
         return
       }
       for (const node of element.childNodes) {
-        if (node.nodeType === 1) { walk(node as Element, clip, block, axes, cell); continue }
+        if (node.nodeType === 1) { walk(node as Element, clip, block, axes, cell, windows); continue }
         if (node.nodeType !== 3 || !node.textContent) continue
         const space = !node.textContent.trim()
         if (space && !flow) continue
@@ -455,5 +465,5 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
 }
 
 export function glxOfficeSheetScript(index: number, flow: boolean, types: Record<string, string> = {}, sub?: OfficeFrame) {
-  return '(' + readSheet.toString() + ')(...' + JSON.stringify([index, flow, types, slideMediaExtensions, sub]) + ')'
+  return '(' + readSheet.toString() + ')((' + splitCssAxes.toString() + '),...' + JSON.stringify([index, flow, types, slideMediaExtensions, sub]) + ')'
 }

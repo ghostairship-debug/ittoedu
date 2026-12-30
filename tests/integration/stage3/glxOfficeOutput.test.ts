@@ -202,6 +202,83 @@ it('embeds only the visible crop of a handout picture inside and outside tables'
   } finally { await browser.close() }
 }, 15000)
 
+async function pictureSamples(bytes: Uint8Array) {
+  const { data, info } = await sharp(bytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+  const pixel = (x: number, y: number) => {
+    const offset = (Math.floor(y * info.height) * info.width + Math.floor(x * info.width)) * info.channels
+    return [...data.subarray(offset, offset + 4)]
+  }
+  return { left: pixel(.25, .5), right: pixel(.75, .5), corner: pixel(.05, .05) }
+}
+
+it('preserves inline, natural-size and mirrored pictures in Word as seen on the page', async () => {
+  const { project } = glxObservationFixture('看图辨方向')
+  const plan = glxPrintPlan(project, { type: 'print', output: 'docx', paper: 'A4', landscape: false, fit: 'contain' })
+  const png = await sharp({ create: { width: 100, height: 100, channels: 3, background: 'blue' } })
+    .extend({ right: 100, background: 'red' }).png().toBuffer()
+  const src = 'data:image/png;base64,' + png.toString('base64')
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true })
+    await page.setContent(`<article>
+      <p><span style="overflow:hidden"><img src="${src}"></span></p>
+      <p><img width="100" height="100" style="object-fit:none;object-position:left center" src="${src}"></p>
+      <p><img style="transform:scaleX(-1)" src="${src}"></p>
+    </article>`)
+    const seen = []
+    for (const image of await page.locator('img').all()) seen.push(await pictureSamples(await image.screenshot()))
+    const red = [255, 0, 0, 255], blue = [0, 0, 255, 255]
+    expect(seen.map(({ left, right }) => [left, right])).toEqual([[blue, red], [blue, blue], [red, blue]])
+    const result = await glxOfficeOutput(plan, 'docx', {
+      read: script => page.evaluate(script), capture: async () => { throw new Error('Unexpected slide capture') },
+    })
+    const pkg = new OfficePackage(result.bytes), part = 'word/document.xml'
+    const links = pkg.relationships(part)
+    const xml = pkg.xml(part)
+    const embedded = await Promise.all(descendants(xml, NS.drawing, 'blip')
+      .map(picture => pictureSamples(pkg.parts[links.get(picture.getAttribute('r:embed')!)!])))
+    expect(embedded).toEqual(seen)
+    const sizes = descendants(xml, '*', 'extent').map(extent =>
+      ['cx', 'cy'].map(axis => Number(extent.getAttribute(axis)) / 9525))
+    expect(sizes).toEqual([[200, 100], [100, 100], [200, 100]])
+  } finally { await browser.close() }
+}, 15000)
+
+it('clips editable PowerPoint pictures at rounded image, parent and ancestor edges', async () => {
+  const { project } = glxObservationFixture('圆形观察窗')
+  const plan = glxPrintPlan(project, { type: 'print', output: 'pptx', paper: 'A4', landscape: true, fit: 'contain' })
+  const png = await sharp({ create: { width: 100, height: 100, channels: 3, background: 'blue' } }).png().toBuffer()
+  const picture = `<img src="data:image/png;base64,${png.toString('base64')}">`
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true, viewport: { width: 480, height: 180 } })
+    await page.setContent(`<style>body{margin:0}article{display:flex;height:180px}
+      section{width:100px;height:100px;overflow:hidden}
+      section:first-child{border-radius:50px}section:nth-child(2){border-radius:50%}
+      section:nth-child(3),section:last-child img{border-radius:calc(50% - 1px)}</style>
+      <article><section>${picture}</section><section><div>${picture}</div></section>
+        <section>${picture}</section><section>${picture}</section></article>`)
+    for (const section of await page.locator('section').all()) {
+      const sample = await pictureSamples(await section.screenshot())
+      expect(sample.corner).toEqual([255, 255, 255, 255])
+      expect(sample.left).toEqual([0, 0, 255, 255])
+    }
+    const result = await glxOfficeOutput(plan, 'pptx', {
+      read: script => page.evaluate(script),
+      capture: (width, height) => page.screenshot({ clip: { x: 0, y: 0, width, height } }),
+    })
+    const pkg = new OfficePackage(result.bytes), part = 'ppt/slides/slide1.xml'
+    const links = pkg.relationships(part), pictures = descendants(pkg.xml(part), NS.slide, 'pic')
+    expect(pictures).toHaveLength(4)
+    for (const picture of pictures) {
+      const id = descendants(picture, NS.drawing, 'blip')[0]!.getAttribute('r:embed')!
+      const sample = await pictureSamples(pkg.parts[links.get(id)!])
+      expect(sample.left).toEqual([0, 0, 255, 255])
+      expect(sample.corner[3]).toBe(0)
+    }
+  } finally { await browser.close() }
+}, 15000)
+
 it('keeps ordinary handout images in their cells and excludes invisible answers', async () => {
   const { project } = glxObservationFixture('看图填表')
   const plan = glxPrintPlan(project, { type: 'print', output: 'docx', paper: 'A4', landscape: false, fit: 'contain' })
