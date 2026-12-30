@@ -191,17 +191,25 @@ function selectionsFor(bindings: Bindings, include: (pages?: string[]) => boolea
 }
 
 /** Keep disjoint script keys together after a cut. Reusing a key for a
- * different cell or granting a second trial requires another reader. */
+ * different source or granting a second trial requires another reader. */
 function separateReaders(view: Selection, trials: Trial[], page?: string) {
   if (trials.length <= 1 && view.publicCells.length <= 1) {
     view.trial = trials[0]
     return []
   }
   const rows = view.publicCells
-  const ranges = new Map(trials.map(trial => [trial.sheet, trial]))
+  // A trial belongs to just one input, even if its old address has been
+  // published again. A live trial follows the live grant when available.
+  const inputs = new Map<typeof rows[number], Trial>()
+  for (const trial of trials) {
+    const matches = rows.filter(row => !row.figureId && row.sheet === trial.sheet && row.cells.includes(trial.input))
+    const input = matches.find(row => row.frozen && trial.frozen && row.snapshot === trial.frozen.snapshot)
+      ?? matches.find(row => !row.frozen) ?? matches[0]
+    if (input) inputs.set(input, trial)
+  }
   view.publicCells = []
   const readers = [view]
-  const sources = new Map<Selection, Map<string, { sheet: string; cell: string }>>()
+  const sources = new Map<Selection, Map<string, { row: typeof rows[number]; cell: string }>>()
   function add(sheet: string) {
     const next: Selection = { ...view, sheet, publicCells: [], trial: undefined }
     readers.push(next)
@@ -218,7 +226,7 @@ function separateReaders(view: Selection, trials: Trial[], page?: string) {
     groups.set(group, members)
   }
   for (const members of groups.values()) {
-    const trial = members.map(row => ranges.get(row.sheet)).find((item, i) => item && members[i].cells.includes(item.input))
+    const trial = members.map(row => inputs.get(row)).find(item => item !== undefined)
     const rank = readingOrder(members[0].transferOrder, page)
     const owner = readers.find(reader => {
       if (trial && reader.trial && reader.trial !== trial) return false
@@ -231,12 +239,17 @@ function separateReaders(view: Selection, trials: Trial[], page?: string) {
       const keys = sources.get(reader)
       return !keys || members.every(row => row.cells.every(cell => {
         const previous = keys.get(row.aliases?.[cell] ?? cell)
-        return !previous || previous.sheet === row.sheet && previous.cell === cell
+        // The same script key can mean a fixed reading or the live cell
+        // now at that address. Repeated grants of one reading still share it.
+        if (!previous) return true
+        if (previous.row.sheet !== row.sheet || previous.cell !== cell) return false
+        if (!previous.row.frozen || !row.frozen) return !previous.row.frozen && !row.frozen
+        return previous.row.snapshot === row.snapshot && previous.row.frozen[cell] === row.frozen[cell]
       }))
     }) ?? add(members[0].sheet)
     const keys = sources.get(owner) ?? new Map()
     for (const row of members)
-      for (const cell of row.cells) keys.set(row.aliases?.[cell] ?? cell, { sheet: row.sheet, cell })
+      for (const cell of row.cells) keys.set(row.aliases?.[cell] ?? cell, { row, cell })
     sources.set(owner, keys)
     owner.publicCells.push(...members)
     if (trial) owner.trial = trial
@@ -512,6 +525,17 @@ export function retainFrozenReports(bindings: Bindings, path?: string) {
   }
 }
 
+/** Repeated grants of a live address share one source until it is frozen.
+ * A trial detached independently must find the same batch if the workbook
+ * is frozen later. Only overlapping publications need to record a number. */
+export function nextSnapshot(bindings: Bindings, path: string) {
+  const rows = bindings.publicCells?.filter(row => row.path === path && !row.figureId) ?? []
+  const fixed = rows.filter(row => row.frozen)
+  if (!rows.some(row => !row.frozen && fixed.some(old => old.sheet === row.sheet &&
+    row.cells.some(cell => Object.hasOwn(old.frozen!, cell))))) return
+  return fixed.reduce((last, row) => Math.max(last, row.snapshot ?? 0), 0) + 1
+}
+
 /** Detach only the requested trial. A page-specific reading can't become a
  * global reading just because the same worksheet offers a global trial. */
 export async function freezeTrial(project: ProjectData, path: string, id: string, adapter: WorkbookAdapter) {
@@ -526,9 +550,10 @@ export async function freezeTrial(project: ProjectData, path: string, id: string
   const bindings = { links: [], publicCells, trials: [{ ...trial, pages: undefined,
     sheetAlias: undefined, readingOrigin: undefined, transferOrder: undefined }] }
   const data = await precomputeWorkbook({ ...project, bindings }, adapter)
-  const [{ series }] = data.get(path)!
-  const placements = trialPlacements(trial, series!.reported)
-  return { cells: series!.reported, columns: series!.columns, ...(placements && { placements }) }
+  const series = data.get(path)!.find(row => row.series)!.series!
+  const placements = trialPlacements(trial, series.reported)
+  const snapshot = nextSnapshot(project.bindings, path)
+  return { cells: series.reported, columns: series.columns, ...(placements && { placements }), ...(snapshot && { snapshot }) }
 }
 
 /** The reader only receives authorized scalars and the selected series.

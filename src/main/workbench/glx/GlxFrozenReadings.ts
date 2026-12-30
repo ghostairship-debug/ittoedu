@@ -1,4 +1,4 @@
-import { freezeTrial, precomputeWorkbook, retainFrozenReports, type WorkbookAdapter } from '../../../core/delivery/workbook'
+import { freezeTrial, nextSnapshot, precomputeWorkbook, retainFrozenReports, type WorkbookAdapter } from '../../../core/delivery/workbook'
 import { randomUUID } from 'node:crypto'
 import { addReadings } from '../../../core/v2/glxTransfer'
 import type { ProjectEditInput } from '../../../core/v2/projectEdit'
@@ -19,10 +19,12 @@ async function freezeCells(project: ProjectData, grants: NonNullable<ProjectData
   if (!live.length) return
   const publicCells = live.map(({ path, sheet, cells }) => ({ path, sheet, cells }))
   const readings = await precomputeWorkbook({ ...project, bindings: { links: [], publicCells } }, adapter)
+  const snapshots = new Map([...new Set(live.map(row => row.path))].map(path => [path, nextSnapshot(project.bindings, path)]))
   for (const row of live) {
     const values = readings.get(row.path)?.find(view => view.placement.name === row.sheet)?.placement.cells
     if (!values) throw new Error('无法保留读数 ' + row.path + ' · ' + row.sheet)
     delete row.frozenReports
+    if (!row.figureId) row.snapshot = snapshots.get(row.path)
     row.frozen = Object.fromEntries(row.cells.map(cell => [cell, values[cell]]))
   }
 }
@@ -97,8 +99,8 @@ export async function freezeReadings(source: ProjectData, pages: string[], paths
   const publicCells = selected(source.bindings.publicCells)
   const trials = selected(source.bindings.trials)
   const copy = { ...source, bindings: { links: [], publicCells, trials } }
-  await freezeCells(source, publicCells)
   for (const trial of trials) trial.frozen ??= await freezeTrial(copy, trial.path, trial.id, adapter)
+  await freezeCells(copy, publicCells)
   retainFrozenReports(copy.bindings)
   return copy
 }

@@ -215,6 +215,8 @@ export const publishedCells = object({ ...workbook, cells: z.array(cell).min(1),
   // A frozen grant retains only its own contribution to a trial. The trial
   // sheet is unique within this workbook even when a transfer replaces ids.
   frozenReports: z.array(object({ sheet: id, key: cell, cell })).optional(),
+  // A later snapshot may reuse a previously frozen address and even its value.
+  snapshot: z.int().positive().optional(),
   frozen: z.record(cell, scalar).optional() })
 const scheduleField = { field: id, column: id, badge: id.optional() }
 export const bindingsSchema = object({
@@ -232,7 +234,7 @@ export const bindingsSchema = object({
   trials: z.array(object({
     id, ...workbook, input: cell, minimum: z.int(), maximum: z.int(), outputs: z.array(cell).min(1),
     initial: z.int().optional(),
-    frozen: object({ cells: z.record(cell, scalar), columns: z.record(cell, z.array(scalar)),
+    frozen: object({ cells: z.record(cell, scalar), columns: z.record(cell, z.array(scalar)), snapshot: z.int().positive().optional(),
       // A series can be global while the current record is only shown on one page.
       placements: z.record(cell, object({ sheet: id, cell }).nullable()).optional() }).optional(),
   }).refine(t => t.minimum <= t.maximum, 'invalid-trial-range')

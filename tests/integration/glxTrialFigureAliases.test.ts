@@ -6,6 +6,8 @@ import { freezeTrial, precomputeWorkbook, workbookScript } from '../../src/core/
 import { operateGlx } from '../../src/main/workbench/glx/GlxDesktopService'
 import { executeGlxOffice } from '../../src/main/workbench/glx/GlxOffice'
 import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
+import { bindingAtPoint } from '../../src/renderer/glx/GlxBindingsHtml'
+import type { EditorHit } from '../../src/renderer/glx/glxSourceEditing'
 import { chartSettings, dataFigure, figureDefaults, figurePlacement } from '../../src/renderer/glx/glxDataFigure'
 import { glxOfficeSession, workbook } from '../helpers/glxOfficeSession'
 import { launchTestChromium } from '../helpers/launchTestChromium'
@@ -183,6 +185,99 @@ it('keeps the selected record when a global trial is created and frozen after th
     expect(added.original).toBeUndefined()
   }
   expect(() => reader(undefined, 1)).toThrow()
+}, 20000)
+
+it('keeps a frozen record distinct from a later grant at its address, including reverse lookup and a second freeze', async () => {
+  const fixed = 'fixed.html', live = 'live.html'
+  const html = [0, 1].map(i => `<output id="n${i}"></output><script>document.getElementById("n${i}").textContent=workbook.sheet("Scores",${i}).cell("B2")</script>`).join('')
+  const h = await glxOfficeSession({ [path]: await scoreBook(), [fixed]: html, [live]: '<p>Current</p>' }, {
+    links: [], publicCells: [{ path, sheet, cells: ['A2', 'B2'], pages: [fixed] }],
+    trials: [{ ...scoreTrial, pages: [fixed] }],
+  })
+  const bind = (bindings: ReturnType<typeof h.snapshot>['bindings']) => operateGlx(h.host, undefined!, {
+    documentId: h.documentId, epoch: h.epoch, baseRevision: h.session.revision, type: 'bindings', bindings,
+  })
+  async function freeze() {
+    const { data } = await executeGlxOffice(h.session, 'office.inspect', { path, freezeWorkbook: true }, { nativeEditor: true })
+    await bind({ ...h.snapshot().bindings, ...data.frozenWorkbook })
+  }
+  await freeze()
+  await h.edit(path, [sortScores])
+  const bindings = h.snapshot().bindings
+  bindings.publicCells!.push({ path, sheet, cells: ['B2'] })
+  await bind(bindings)
+  async function check(file: string) {
+    const saved = await h.save(file)
+    const sheets = await precomputeWorkbook(saved, workbook)
+    const reader = (page: string) => Function('window', workbookScript(sheets, page) + 'return window.workbook')({})
+    const report = reader(fixed).sheet(sheet)
+    expect([report.cell('A2'), report.cell('B2')]).toEqual(['Tom', 85])
+    expect(report.restore()).toEqual({ B2: 85 })
+    for (const current of [reader(fixed).sheet(sheet, 1), reader(live).sheet(sheet)]) {
+      expect(current.cell('B2')).toBe(98)
+      expect(() => current.cell('A2')).toThrow('未开放')
+      expect(current.trial).toBeUndefined()
+    }
+    for (const index of [0, 1]) {
+      const hit = { path: [{ name: 'output', id: 'n' + index }] } as unknown as EditorHit
+      expect(bindingAtPoint(saved, fixed, hit)).toMatchObject({ sourcePath: path, sheet, range: 'B2', index })
+    }
+  }
+  await check('sorted.glx')
+  await freeze()
+  await check('refrozen.glx')
+}, 20000)
+
+it('preserves existing same-name slots when overlapping grants are frozen together or in separate steps', async () => {
+  const page = 'fixed.html', other = 'other.xlsx'
+  const h = await glxOfficeSession({ [path]: await scoreBook(), [other]: await scoreBook(), [page]: '<p>Scores</p>' }, {
+    links: [], publicCells: [
+      { path, sheet, cells: ['A2', 'B2'], pages: [page] }, { path, sheet, cells: ['B2'] },
+      { path: other, sheet, cells: ['B2'] },
+    ],
+  })
+  await h.edit(other, [{ sheet, cell: 'B2', value: 99 }])
+  const bind = (bindings: ReturnType<typeof h.snapshot>['bindings']) => operateGlx(h.host, undefined!, {
+    documentId: h.documentId, epoch: h.epoch, baseRevision: h.session.revision, type: 'bindings', bindings,
+  })
+  async function freeze() {
+    const { data } = await executeGlxOffice(h.session, 'office.inspect', { path, freezeWorkbook: true }, { nativeEditor: true })
+    await bind({ ...h.snapshot().bindings, ...data.frozenWorkbook })
+  }
+  async function check(file: string, values: number[]) {
+    const script = workbookScript(await precomputeWorkbook(await h.save(file), workbook), page)
+    const api = Function('window', script + 'return window.workbook')({})
+    expect(values.map((_, i) => api.sheet(sheet, i).cell('B2'))).toEqual(values)
+    expect(() => api.sheet(sheet, values.length)).toThrow('未开放')
+    if (values.length === 3) {
+      expect(api.sheet(sheet).trial).toBeUndefined()
+      expect(api.sheet(sheet, 2).restore()).toEqual({ B2: 85 })
+    }
+  }
+  await freeze()
+  await check('together.glx', [85, 99])
+  const bindings = h.snapshot().bindings
+  bindings.publicCells!.push({ path, sheet, cells: ['B2'], pages: [page] })
+  bindings.trials = [{ ...scoreTrial, pages: [page] }]
+  await bind(bindings)
+  await check('live.glx', [85, 99, 85])
+  const { data } = await executeGlxOffice(h.session, 'office.inspect', { path, freezeTrial: scoreTrial.id }, { nativeEditor: true })
+  expect(data.frozenTrial?.cells).toEqual({ B2: 85 })
+  const detached = h.snapshot().bindings
+  detached.trials![0].frozen = data.frozenTrial
+  await bind(detached)
+  await check('trial.glx', [85, 99, 85])
+  await freeze()
+  await check('separate.glx', [85, 99, 85])
+  const restored = h.snapshot().bindings
+  delete restored.trials![0].frozen
+  for (const row of restored.publicCells!) if (row.path === path) {
+    delete row.frozen
+    delete row.snapshot
+  }
+  await bind(restored)
+  await h.edit(path, [{ sheet, cell: 'B2', value: 86 }])
+  await check('restored.glx', [86, 99])
 }, 20000)
 
 it('restores separate fixed and live page readings after freezing a whole workbook and sorting its source', async () => {
