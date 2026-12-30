@@ -43,6 +43,53 @@ async function commit(bytes: Uint8Array, f: ReturnType<typeof fixture>) {
 }
 describe('Word hyperlink round trip', () => {
   const old = 'https://example.com/A', updated = 'https://example.com/B', other = 'https://example.com/guide'
+  it.each(['', '新版'])('splits immediately after replacing the last mail link with "%s", before a save', async replacement => {
+    const { bytes } = await applyOfficeContent(await documentBytes('前旧版后'), { format: 'docx', operation: 'edit', edits: [
+      { type: 'hyperlink', index: 1, from: 1, to: 3, url: 'mailto:?subject=OldNotice' },
+    ] })
+    const f = fixture(inspect(bytes)), { view } = f.editor
+    select(f, 1, 1, 3)
+    view.dispatch(replacement ? view.state.tr.insertText(replacement) : view.state.tr.deleteSelection())
+    fireEvent.keyDown(view.dom, { key: 'Enter', code: 'Enter', keyCode: 13 })
+    expect(f.error).not.toHaveBeenCalled()
+    const edits = f.changed.mock.calls.flatMap(([batch]) => batch)
+    const saved = await applyOfficeContent(bytes, { format: 'docx', operation: 'edit', edits })
+    const reopened = inspect(saved.bytes).paragraphs.slice(1, 3)
+    expect(reopened.map(p => p.text)).toEqual(['前' + replacement, '后'])
+    expect(reopened.every(p => p.structureEditable)).toBe(true)
+  })
+
+  it.each(['another link', 'a linked picture'])('preserves %s when deleting linked text and pressing Enter', async remaining => {
+    const { bytes } = await applyOfficeContent(await documentBytes('前旧版后'), { format: 'docx', operation: 'edit', edits: [
+      { type: 'hyperlink', index: 1, from: 1, to: 3, url: old },
+      remaining === 'another link' ? { type: 'hyperlink', index: 1, from: 3, to: 4, url: other } :
+        { type: 'insertImage', after: 1, name: 'map.png', mime: 'image/png', width: 12, height: 12, alt: '地图',
+          base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+cLZsAAAAASUVORK5CYII=' },
+    ] })
+    const pkg = new OfficePackage(bytes)
+    if (remaining === 'a linked picture') {
+      const pictureRun = descendants(body(pkg), NS.word, 'drawing')[0].parentNode!
+      descendants(body(pkg), NS.word, 'hyperlink')[0].appendChild(pictureRun)
+      pkg.write(pkg.main())
+    }
+    const source = pkg.save(), f = fixture(inspect(source)), { view } = f.editor
+    select(f, 1, 1, 3)
+    view.dispatch(view.state.tr.deleteSelection())
+    fireEvent.keyDown(view.dom, { key: 'Enter', code: 'Enter', keyCode: 13 })
+    expect(f.error).toHaveBeenCalledWith(expect.stringContaining('受保护'))
+    expect(f.changed).toHaveBeenCalledTimes(1)
+    const saved = await applyOfficeContent(source, { format: 'docx', operation: 'edit', edits: f.changed.mock.calls[0][0] })
+    const paragraph = inspect(saved.bytes).paragraphs[1]
+    expect(paragraph.text).toBe('前后')
+    if (remaining === 'another link') {
+      expect(paragraph.runs).toContainEqual(expect.objectContaining({ text: '后', hyperlink: other }))
+    } else {
+      expect(paragraph.images).toMatchObject([{ alt: '地图' }])
+      const link = descendants(body(new OfficePackage(saved.bytes)), NS.word, 'hyperlink')[0]
+      expect(descendants(link, NS.word, 'drawing')).toHaveLength(1)
+      expect(paragraph.runs).toContainEqual(expect.objectContaining({ hyperlink: old }))
+    }
+  })
   it.each([
     { url: 'mailto:?subject=OldNotice', replacement: '新网站入口' },
     { url: old, replacement: '' },

@@ -35,7 +35,7 @@ function marksStyle(marks: readonly { type: { name: string }; attrs: Record<stri
   return Object.fromEntries([...flags.map(key => [key, marks.some(mark => mark.type.name === key)]),
     ...valueKeys.flatMap(key => { const mark = marks.find(item => item.type.name === key); return mark ? [[key, mark.attrs.value]] : [] })]) as DocxTextStyle
 }
-const paragraphAttrs = { index: { default: 0 }, style: { default: {} }, numbering: { default: null }, images: { default: [] }, equations: { default: [] }, outlineLevel: { default: null }, sectionBreakAfter: { default: null }, paginationSafe: { default: false }, editable: { default: true }, structureEditable: { default: true }, notice: { default: null } }
+const paragraphAttrs = { index: { default: 0 }, style: { default: {} }, numbering: { default: null }, images: { default: [] }, equations: { default: [] }, outlineLevel: { default: null }, sectionBreakAfter: { default: null }, paginationSafe: { default: false }, editable: { default: true }, structureEditable: { default: true }, structureEditableAfterUnlink: { default: false }, notice: { default: null } }
 function cellBorderCSS(border: NonNullable<DocxTableCellProperties['border']>) {
   if (border.style === 'none') return 'none'
   const color = /^[0-9a-fA-F]{6}$/.test(border.color) ? `#${border.color}` : 'currentColor'
@@ -100,7 +100,7 @@ export function toWordEditorDocument(inspection: WordInspection): ProseMirrorNod
     if (!value) throw new Error(`Word 段落投影不存在：${index}`)
     const runs = value.runs ?? [{ text: value.text, style: value.style ?? {} }]
     return wordEditorSchema.nodes.paragraph.create({ index, numbering: value.numbering ?? null, style: Object.fromEntries(docxParagraphPropertyKeys.filter(key => value.style?.[key] !== undefined).map(key => [key, value.style![key]])),
-      images: value.images ?? [], equations: value.equations ?? [], outlineLevel: outline.get(index) ?? null, sectionBreakAfter: sectionEnds.get(index) ?? null, paginationSafe: value.paginationSafe === true, editable: value.editable !== false, structureEditable: value.structureEditable === true, notice: value.notice ?? null },
+      images: value.images ?? [], equations: value.equations ?? [], outlineLevel: outline.get(index) ?? null, sectionBreakAfter: sectionEnds.get(index) ?? null, paginationSafe: value.paginationSafe === true, editable: value.editable !== false, structureEditable: value.structureEditable === true, structureEditableAfterUnlink: value.structureEditableAfterUnlink === true, notice: value.notice ?? null },
     runs.filter(run => run.text.length).map(run => wordEditorSchema.text(run.text, [...textMarks(run.style), ...('hyperlink' in run && run.hyperlink ? [wordEditorSchema.marks.hyperlink.create({ href: run.hyperlink })] : [])])))
   }
   const blocks = (inspection.body ?? inspection.paragraphs.map(item => ({ type: 'paragraph' as const, index: item.index }))).map(block => {
@@ -125,6 +125,13 @@ export function toWordEditorDocument(inspection: WordInspection): ProseMirrorNod
     return wordEditorSchema.nodes.container.create({ notice: block.type === 'table' ? '复杂表格保留在原件中；下方显示可编辑文字。' : block.notice }, block.paragraphs.map(paragraph))
   })
   return wordEditorSchema.nodes.doc.create(null, blocks)
+}
+
+// While inline edits are still queued, a removed link no longer appears in
+// the editor. Only the file owner knows if its wrapper can be safely removed.
+export function canRestructureWordParagraph(node: ProseMirrorNode) {
+  return (node.attrs.structureEditable || node.attrs.structureEditableAfterUnlink) &&
+    !node.rangeHasMark(0, node.content.size, wordEditorSchema.marks.hyperlink)
 }
 
 type WordParagraph = { node: ProseMirrorNode; index: number; pos: number; from: number; to: number; parent: string }
@@ -358,7 +365,7 @@ export function wordTransactionEdits(transaction: Transaction): WordEdit[] {
       if (!expected.every((text, index) => text === newParagraphs[index].node.textContent)) continue
       const selected = oldParagraphs.slice(firstOrdinal, lastOrdinal + 1)
       if (selected.some(paragraph => !paragraph.node.attrs.editable)) throw new Error('此范围包含只读的域、修订或复杂文字结构，尚未应用。')
-      if ((start.index !== end.index || paragraphs.length > 1) && (start.parent !== end.parent || selected.some(paragraph => !paragraph.node.attrs.structureEditable))) throw new Error('此范围含受保护结构或跨越表格单元格；可修改段内文字，不能直接合并或拆分。')
+      if ((start.index !== end.index || paragraphs.length > 1) && (start.parent !== end.parent || selected.some(paragraph => !canRestructureWordParagraph(paragraph.node)))) throw new Error('此范围含受保护结构或跨越表格单元格；可修改段内文字，不能直接合并或拆分。')
       let replacement = paragraphs
       const htmlPaste = transaction.getMeta(wordHtmlPasteMeta) === stepIndex
       if (htmlPaste) {

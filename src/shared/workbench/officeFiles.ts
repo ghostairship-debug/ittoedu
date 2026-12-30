@@ -281,7 +281,7 @@ export interface DocxComment {
   index?: number; from?: number; to?: number; endIndex?: number
 }
 export type OfficeContentInspection =
-  | { format: 'docx'; workspaceFields?: OfficeField[]; comments?: DocxComment[]; paragraphs: Array<{ index: number; paraId?: string; text: string; style?: DocxParagraphStyle; readonly numbering?: DocxListNumbering; runs?: Array<{ text: string; style: DocxTextStyle; hyperlink?: string }>; images?: DocxInlineImage[]; equations?: DocxEquation[]; editable?: boolean; structureEditable?: boolean; paginationSafe?: boolean; notice?: string }>; tables: string[][][]; body?: DocxBodyBlock[]; sections?: DocxSectionSettings[]; outline?: Array<{ index: number; level: number }> }
+  | { format: 'docx'; workspaceFields?: OfficeField[]; comments?: DocxComment[]; paragraphs: Array<{ index: number; paraId?: string; text: string; style?: DocxParagraphStyle; readonly numbering?: DocxListNumbering; runs?: Array<{ text: string; style: DocxTextStyle; hyperlink?: string }>; images?: DocxInlineImage[]; equations?: DocxEquation[]; editable?: boolean; structureEditable?: boolean; structureEditableAfterUnlink?: boolean; paginationSafe?: boolean; notice?: string }>; tables: string[][][]; body?: DocxBodyBlock[]; sections?: DocxSectionSettings[]; outline?: Array<{ index: number; level: number }> }
   | { format: 'xlsx'; diagnostics?: OfficeDiagnostic[]; sheets: Array<{ name: string; part?: string; sheetId?: string; state?: 'hidden' | 'veryHidden'; mergedRanges?: string[];
       columnWidths?: Array<{ min: number; max: number; width: number }>; rowHeights?: Array<{ row: number; height: number }>;
       hiddenRows?: number[]; hiddenColumns?: Array<{ min: number; max: number }>;

@@ -19,7 +19,7 @@ import type { OfficeEditorHandle } from './officeEditorHandle'
 import type { OfficeLeafEditorProps } from './officeLeafEditorProps'
 import { createWordEditor, wordReplaceMeta } from './wordEditorKernel'
 import { captureWordSaveFocus } from './wordSaveFocus'
-import { wordEditorSchema, wordFormatting, wordFormattingParagraphs, wordParagraphs, wordSelectedParagraphs, type WordEdit } from './wordEditorModel'
+import { canRestructureWordParagraph, wordEditorSchema, wordFormatting, wordFormattingParagraphs, wordParagraphs, wordSelectedParagraphs, type WordEdit } from './wordEditorModel'
 import { QuickBarButton, QuickBarPopoverButton } from '../../editing/quickbar/SelectionQuickBar'
 import { OfficeSelectionHost, OfficeSelectionTools, type OfficeSelection } from './OfficeSelectionTools'
 import { OfficeFieldButton } from './OfficeFieldLinks'
@@ -484,7 +484,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
   async function insertBreak(kind: 'page' | 'nextPage' | 'continuous') {
     if (!await commit()) return
     const state = kernel.current?.view.state, paragraph = state && wordSelectedParagraphs(state)[0]
-    if (!state?.selection.empty || !paragraph || paragraph.parent !== '' || !paragraph.node.attrs.structureEditable) { setError('请把光标放入普通正文段落，再插入分页或分节。'); return }
+    if (!state?.selection.empty || !paragraph || paragraph.parent !== '' || !canRestructureWordParagraph(paragraph.node)) { setError('请把光标放入普通正文段落，再插入分页或分节。'); return }
     const offset = Math.max(0, Math.min(paragraph.node.content.size, state.selection.from - paragraph.from))
     if (await commit([{ type: 'insertBreak', index: paragraph.index, offset, kind }])) kernel.current?.focusParagraph(paragraph.index + 1)
   }
@@ -540,7 +540,7 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
   const tableContext = inspection && kernel.current ? wordTableContext(inspection, kernel.current.view.state) : null
   const outline = kernel.current ? wordDocumentOutline(kernel.current.view.state.doc) : []
   const breakParagraph = kernel.current && wordSelectedParagraphs(kernel.current.view.state)[0]
-  const canBreak = !busy && !!kernel.current?.view.state.selection.empty && !!breakParagraph?.node.attrs.structureEditable && breakParagraph.parent === ''
+  const canBreak = !busy && !!kernel.current?.view.state.selection.empty && !!breakParagraph && canRestructureWordParagraph(breakParagraph.node) && breakParagraph.parent === ''
   const headings = kernel.current ? wordParagraphs(kernel.current.view.state.doc).filter(paragraph => paragraph.node.attrs.style.heading && paragraph.node.attrs.style.heading !== 'Normal' || paragraph.node.attrs.style.pageBreakBefore).map(paragraph => ({ index: paragraph.index, text: paragraph.node.textContent })) : []
   const page = inspection?.sections?.find(section => section.index === pageSectionIndex) ?? inspection?.sections?.[0]
   // Empty headers and footers are available on demand without taking space from the page.

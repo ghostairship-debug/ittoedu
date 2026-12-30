@@ -32,7 +32,7 @@ function linkRelation(pkg: OfficePackage, url: string) {
   return `rId${index}`
 }
 
-function plainTextRun(run: Element) {
+export function plainTextRun(run: Element) {
   return Array.from(run.childNodes).every(child => child.nodeType !== 1 ||
     (child as Element).namespaceURI === NS.word && ['rPr', 't'].includes((child as Element).localName))
 }
@@ -42,10 +42,13 @@ function paragraphLink(paragraph: Element, link: Element) {
       ? (child as Element).namespaceURI === NS.word && (child as Element).localName === 'r'
       : child.nodeType === 3 && !child.textContent?.trim())
 }
+export function plainTextLink(paragraph: Element, link: Element) {
+  return paragraphLink(paragraph, link) && children(link, NS.word, 'r').every(plainTextRun)
+}
 /** Keep the cleared runs and their formatting. A leftover wrapper would still
  * block paragraph splits. A link containing an image is never empty. */
 export function unwrapClearedLink(paragraph: Element, link: Element) {
-  if (!paragraphLink(paragraph, link) || textOf(link, NS.word) || !children(link, NS.word, 'r').every(plainTextRun)) return
+  if (!plainTextLink(paragraph, link) || textOf(link, NS.word)) return
   while (link.firstChild) paragraph.insertBefore(link.firstChild, link)
   paragraph.removeChild(link)
 }

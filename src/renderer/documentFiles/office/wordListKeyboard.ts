@@ -2,7 +2,7 @@ import { splitBlockAs } from 'prosemirror-commands'
 import { Plugin, TextSelection } from 'prosemirror-state'
 import { goToNextCell, isInTable } from 'prosemirror-tables'
 import type { DocxParagraphStyle } from '../../../shared/workbench/officeFiles'
-import { wordParagraphSplitMeta, wordSelectedParagraphs } from './wordEditorModel'
+import { canRestructureWordParagraph, wordParagraphSplitMeta, wordSelectedParagraphs } from './wordEditorModel'
 
 /** List shortcuts project ordinary PM transactions; the Office owner remains the only history. */
 export function wordListKeyboard(error: (message: string) => void) {
@@ -19,7 +19,7 @@ export function wordListKeyboard(error: (message: string) => void) {
       error('请将光标或文字选区放在同一个列表项内，再使用列表快捷键。'); return true
     }
     const paragraph = paragraphs[0], attrs = paragraph.node.attrs, style = attrs.style as DocxParagraphStyle
-    if (attrs.editable === false || attrs.structureEditable !== true || attrs.images.length || attrs.sectionBreakAfter) {
+    if (attrs.editable === false || !canRestructureWordParagraph(paragraph.node) || attrs.images.length || attrs.sectionBreakAfter) {
       error('当前列表项含只读文字或受保护对象，列表快捷键尚未应用；原件结构已保留。'); return true
     }
     const level = style.listLevel ?? 0

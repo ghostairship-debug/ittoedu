@@ -4,7 +4,7 @@ import { children, descendants, NS, OfficePackage, replaceTextRange, textOf } fr
 import type { DocxBodyBlock, DocxParagraphStyle, DocxTextStyle, OfficeContentInspection, OfficeRequest } from '../../../shared/workbench/officeFiles'
 import { docxTextStyleKeys } from '../../../shared/workbench/docxFormatting'
 import { applyDocxParagraphFormatting, applyDocxRunStyle, readDocxNumbering, readDocxParagraphFormatting, readDocxRunStyle } from './docxDirectFormatting'
-import { applyDocxHyperlink, applyDocxPageSetup, readDocxHyperlink, readDocxSections, unwrapClearedLink } from './docxLinksAndPages'
+import { applyDocxHyperlink, applyDocxPageSetup, plainTextLink, plainTextRun, readDocxHyperlink, readDocxSections, unwrapClearedLink } from './docxLinksAndPages'
 import { editDocxTableStructure, insertDocxTable, readDocxTableLayout, resizeDocxTableRow, styleDocxTableCells } from './docxTableEditing'
 import { readDocxTableColumnSizing, resizeDocxTableColumns } from './docxTableSizing'
 import { inspectDocxImages, insertDocxImage, resizeDocxImage, inlinePosition } from './docxImages'
@@ -191,13 +191,16 @@ function applyRunStyle(run: Element, style: DocxTextStyle) {
   applyDocxRunStyle(run, style)
 }
 /** Inline edits may retain opaque siblings; paragraph removal must not remove them. */
-function structureEditable(paragraph: Element): boolean {
+function structureEditable(paragraph: Element, projectedLinks?: Set<Element>): boolean {
   const parent = paragraph.parentNode as Element | null
   if (!parent || parent.namespaceURI !== NS.word || !['body', 'tc'].includes(parent.localName)) return false
   if (descendants(paragraph, NS.word, 'sectPr').length) return false
-  return Array.from(paragraph.childNodes).every(node => node.nodeType !== 1 || (node as Element).namespaceURI === NS.word && (
-    (node as Element).localName === 'pPr' || (node as Element).localName === 'r' && Array.from(node.childNodes).every(child => child.nodeType !== 1 ||
-      (child as Element).namespaceURI === NS.word && ['rPr', 't'].includes((child as Element).localName))))
+  return Array.from(paragraph.childNodes).every(node => {
+    if (node.nodeType !== 1) return true
+    const child = node as Element
+    return child.namespaceURI === NS.word && (child.localName === 'pPr' || child.localName === 'r' && plainTextRun(child) ||
+      !!projectedLinks?.has(child) && plainTextLink(paragraph, child))
+  })
 }
 function setText(node: Element, text: string) { node.textContent = text; node.setAttribute('xml:space', 'preserve') }
 function splitsCharacter(text: string, offset: number): boolean {
@@ -513,11 +516,14 @@ export function inspectDocx(pkg: OfficePackage): Extract<OfficeContentInspection
         try { return [{ ...anchor, ...importOmmlMath(node) }] }
         catch { return [{ ...anchor, accessibleText: '此公式请在 Word 原件中查看' }] }
       })
+      let projectedLinks: Set<Element> | undefined
       const runs = descendants(paragraph, NS.word, 'r').map(run => {
-        const hyperlink = readDocxHyperlink(pkg, run)
-        return { text: textOf(run, NS.word), style: runStyle(run), ...(hyperlink ? { hyperlink } : {}) }
+        const hyperlink = readDocxHyperlink(pkg, run), text = textOf(run, NS.word)
+        if (hyperlink && text) (projectedLinks ??= new Set()).add(run.parentNode as Element)
+        return { text, style: runStyle(run), ...(hyperlink ? { hyperlink } : {}) }
       })
       return { index, ...(paraId && { paraId }), text: textOf(paragraph, NS.word), ...paragraphStyle(paragraph, runs.map(run => run.style), resolveList, defaultStyle), editable: !notice, structureEditable: structureEditable(paragraph), paginationSafe: pagination.get(paragraph) === true, ...(images.has(paragraph) ? { images: images.get(paragraph) } : {}),
+        ...(projectedLinks && structureEditable(paragraph, projectedLinks) && { structureEditableAfterUnlink: true }),
         runs, ...(equations.length ? { equations } : {}), ...(notice ? { notice } : {}) }
     }),
     tables: tables.map(table => children(table, NS.word, 'tr').map(row => children(row, NS.word, 'tc').map(cellText))),
