@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { z } from 'zod'
 import type { ModelJsonObject, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
+import { htmlDocumentKind } from '../../../shared/html/documentKind'
 import { escapeHtmlText as text } from '../../../shared/html/htmlSourceEscaping'
 import type { ProjectPart } from './productionProject'
 import { activityMarkup, activityScript, activityStyle } from './courseActivity'
@@ -17,7 +18,7 @@ import { dossierSurface } from './courseDossier'
 const guide: Record<CourseFlow,string> = {
   explore:'先记录首题初猜，末尾讲评。', reading:'可随时返回首页原文。', practice:'可回看最近的分步例题。',
   course:'', sections:'每个板块首项写 chapter 名，可直接选讲。', linear:'依次推进，无跳页。',
-  story:'按选择推进，空 paths 收束，可沿原路返回。',
+  story:'每项一幕，main 台词，aside 情景，paths 的键为选项、值为目标幕标题，空对象收束。内置回退和重演。',
   lab:'lab 给横轴名、取值和对应测量序列，常驻实验台。', dossier:'各项为可收藏、对照的线索，末项作判定。',
   quest:'每项为地图任务，挑战成功收集星星。',
 }
@@ -39,17 +40,17 @@ const course = z.object({
 // One content contract for every teaching intent. A custom manuscript goes
 // back through the normal HTML / split-project path without a second turn.
 export function courseSubmission(flow: CourseFlow, to: string, project = false) {
-  const form = course.partial().extend({
-    source:z.string().optional().describe(project
-      ? '自制工程可只交 source，每件以独立一行 <<<file 相对路径>>> 开头，入口 '+to
-      : '自制整页可只交 source，填完整 HTML'),
+  const standalone = project ? '特制工程可用唯一一项 main 交原稿，每件以独立一行 <<<file 相对路径>>> 开头，入口 '+to
+    : '特制整页可用唯一一项 main 交完整 HTML 文档'
+  const form = course.extend({
+    pages:course.shape.pages.describe('按教学顺序填写场景。'+standalone),
   })
   const { $schema, ...schema } = z.toJSONSchema(form)
   return {
     tool:{
       name:'composeCourse', inputSchema:schema as ModelJsonObject,
       description:'交 title 和 pages 即可。' + guide[flow]
-        + 'main、aside 可放 HTML。steps 逐步揭示，compare 对照 main，choices 单选，不评分省 correct，order 给正确顺序。chapter 分组，paths 按钮指向标题。可另配导航、样式和脚本。',
+        + 'main、aside 可放图文。steps 逐步揭示，compare 对照 main，choices 单选，不评分省 correct，order 给正确顺序。可另配导航、样式和脚本。',
     } satisfies ModelToolDefinition,
     body(args:string) {
       const data = JSON.parse(args)
@@ -57,6 +58,12 @@ export function courseSubmission(flow: CourseFlow, to: string, project = false) 
       const input = course.parse(data)
       const nav = resolveRoute(flow,input)
       const {pages} = input
+      const only = pages.length === 1 && pages[0]
+      if (only && only.main && !only.aside && !only.compare && !only.steps?.length &&
+          !only.choices?.length && !only.order?.length && !only.paths && !input.script && !input.css && !input.lab) {
+        if (project && /^<<<file[ \t]/m.test(only.main)) return only.main
+        if (htmlDocumentKind(only.main) === 'document') return project ? '<<<file '+to+'>>>\n'+only.main : only.main
+      }
       const steps = pages.flatMap((p,i) => p.steps?.length ? [i+1] : [])
       const predict = flow === 'explore' ? pages.findIndex(p => p.choices?.length) : -1
       const note = [
