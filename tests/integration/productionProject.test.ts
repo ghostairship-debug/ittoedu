@@ -3,6 +3,7 @@ import { readFile, readdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
+import { executionDisplay } from '../../src/core/tools/executionDisplay'
 import { productionOperations } from '../../src/main/workbench/execution/productionWorkflow'
 import type { ModelEvent, ModelRequest } from '../../src/shared/workbench/modelProvider'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
@@ -62,6 +63,38 @@ it('continues only the interrupted author text, keeps the first batch and export
   expect(await readFile(join(workspaceRoot, 'index.html'), 'utf8')).toBe(entry)
   expect(await readFile(join(workspaceRoot, 'show.html'), 'utf8')).toContain('晚场六点')
   expect(run.tools.filter(t => t.call.name === 'document.export')).toHaveLength(1)
+})
+
+it.each(['mismatch', 'second cut', 'complete', 'unfinished note', 'file envelope'])('shows only an unsubmitted single-file body on the timeline (%s)', async mode => {
+  const body = '<!doctype html><p>可取回的原稿' + '正文'.repeat(9000)
+  const note = '<delivery-note>随稿说明'
+  const prefix = mode === 'unfinished note' ? note : mode === 'file envelope' ? cut : note + '</delivery-note>\n' + body
+  const work = await creationWorkspace((turn, request) => {
+    if (turn === 1) return { name: 'produce', input: { action: 'create', to: 'index.html' } }
+    if (turn === 2) return broken(request, prefix)
+    if (turn === 3) return mode === 'complete' ? prefix.slice(-48) + '</p>'
+      : mode === 'second cut' ? broken(request, '第二次断流') : '没有接上'
+    return '交稿完毕'
+  }, undefined, true, preview, true)
+  Object.assign(work.provider, { retrySafety: 'pure-generation' })
+  const run = await work.send('请创作一份网页 index.html')
+  await work.events.flushPending()
+  const { events } = await work.events.readPage({ conversationId: run.input.conversationId })
+  const drafts = events.filter(event => event.type === 'text' && event.data.status === 'interrupted')
+  if (mode === 'complete') {
+    expect(run.status).toBe('completed')
+    expect(await readFile(join(work.workspaceRoot, 'index.html'), 'utf8')).toBe(body + '</p>')
+  } else {
+    expect(work.requests).toHaveLength(3)
+    expect(await readdir(work.workspaceRoot)).toEqual([])
+    expect(JSON.stringify([run.messages, executionDisplay(run)])).not.toContain('可取回的原稿')
+  }
+  if (mode === 'mismatch' || mode === 'second cut') {
+    expect(drafts).toHaveLength(1)
+    const { label, textRef } = drafts[0]!.data
+    expect(label).toContain('未写入的原稿片段')
+    expect(Buffer.from(await work.events.readBlob(run.input.conversationId, textRef!)).toString()).toBe(body)
+  } else expect(drafts).toHaveLength(0)
 })
 
 it('uses only one continuation across batches even after a successful seam and more', async () => {

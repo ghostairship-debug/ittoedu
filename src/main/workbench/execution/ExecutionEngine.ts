@@ -4703,36 +4703,46 @@ export class ExecutionEngine {
       return !active.stopped && !active.controller.signal.aborted && userSteeringCount(record) === steering
     }
     let continuation: ReturnType<typeof continueManuscript>
-    let continuationUsed = false
+    let continuedRequestId: string | undefined
     while (await current()) {
       const node: AuthorTurn = { tools: continuation ? [] : tools }
-      const context = this.preparePayload(selection, messages, node.tools, { key: 'conversation:' + active.affinityConversationId + ':author' })
-      if (context.tokens > modelContextBudget(selection).inputTokens)
-        throw new Error('原件超出作者输入范围，请缩小选材或定向读取后局改。')
-      let response = await this.requestText(active, selection, context, 'file-author', node)
-      if (!await current()) return
-      if (node.interrupted) {
-        // The failed request stays failed. Ask once for text only, never replay a tool or a write.
-        const next = !continuationUsed && continueManuscript(node.interrupted.authorDraft ?? '')
-        if (!next) {
-          record.failure = node.interrupted.failure
-          throw new Error(record.failure?.message ?? '续稿再次中断，未写入。')
+      let response: string | undefined
+      try {
+        const context = this.preparePayload(selection, messages, node.tools, { key: 'conversation:' + active.affinityConversationId + ':author' })
+        if (context.tokens > modelContextBudget(selection).inputTokens)
+          throw new Error('原件超出作者输入范围，请缩小选材或定向读取后局改。')
+        response = await this.requestText(active, selection, context, 'file-author', node)
+        if (!await current()) return
+        if (node.interrupted) {
+          // The failed request stays failed. Ask once for text only, never replay a tool or a write.
+          const next = !continuedRequestId && continueManuscript(node.interrupted.authorDraft ?? '')
+          if (!next) {
+            record.failure = node.interrupted.failure
+            throw new Error(record.failure?.message ?? '续稿再次中断，未写入。')
+          }
+          continuedRequestId = node.interrupted.requestId
+          continuation = next
+          messages.push(...next.messages)
+          await this.event(record, 'run-state', 'run.state', { status: 'running', phase: 'generating',
+            requestId: continuedRequestId, label: '交稿断流，已保留原文，正在续写余稿' })
+          continue
         }
-        continuationUsed = true
-        continuation = next
-        messages.push(...next.messages)
-        await this.event(record, 'run-state', 'run.state', { status: 'running', phase: 'generating',
-          requestId: node.interrupted.requestId, label: '交稿断流，已保留原文，正在续写余稿' })
-        continue
-      }
-      if (continuation) {
-        response = continuation.finish(response ?? '')
-        if (!response) {
-          record.failure = { code: 'author-continuation-mismatch', outcome: 'unknown',
-            message: '续稿未接上中断处，已保留断点，未将不完整内容写入工程。' }
-          throw new Error(record.failure.message)
+        if (continuation) {
+          response = continuation.finish(response ?? '')
+          if (!response) {
+            record.failure = { code: 'author-continuation-mismatch', outcome: 'unknown',
+              message: '续稿未接上中断处，已保留断点，未将不完整内容写入工程。' }
+            throw new Error(record.failure.message)
+          }
+          continuation = undefined
         }
-        continuation = undefined
+      } catch (error) {
+        // Display only. A failed author's draft is neither a reply in the
+        // conversation nor a write to whichever document is now active.
+        const text = record.failure && continuation?.unfinishedBody(job)
+        if (text && await current()) await this.event(record, continuedRequestId + ':author-draft', 'text',
+          { status: 'interrupted', label: '未写入的原稿片段 · ' + job.to, text })
+        throw error
       }
       const event = node.completed
       if (event?.toolCalls.length) {

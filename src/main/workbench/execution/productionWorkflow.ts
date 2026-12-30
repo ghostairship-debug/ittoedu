@@ -186,6 +186,14 @@ export function continueManuscript(prefix: string) {
   const overlap = Array.from(source.slice(-96)).slice(-48).join('').trimStart()
   if (!overlap) return
   return {
+    // Only the initial prefix is a standalone draft. A second cut can
+    // start with a repeated seam, and edits and projects use envelopes.
+    unfinishedBody(job: Production) {
+      if (job.action !== 'create' || job.project) return
+      const { body } = unpackProduction(source)
+      if (!body.trim() || /^[ \t]*(?:<delivery-note\b|<<<(?:file|patch|more)\b)/m.test(body)) return
+      return body
+    },
     messages: [
       { role: 'assistant', content: source },
       { role: 'user', content: '上次交稿断流，尚未写入。只续交这份原稿的余文。直接以以下原文末段开头，逐字重复这段后接着写完，软件会去掉重复段。不要另加说明或围栏。\n' + overlap },
