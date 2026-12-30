@@ -20,15 +20,22 @@ export function planSvgMerge(base: string, human: string, external: string): Doc
   markers(base, tokens).forEach((key, i) => positions.set(key, positions.has(key) ? -1 : i))
   function moved(source: string) {
     const keys = markers(source, scanHtmlSource(source).tokens)
-    let previous = -1
+    let previous = -1, shifted = false
     for (const [i, key] of keys.entries()) {
       const index = positions.get(key)
       if (index === undefined || index < 0) continue
-      if (index < previous || (key.startsWith('#') && index !== i)) return true
+      if (index <= previous) return true
+      if (index !== i) {
+        if (key.startsWith('#')) return true
+        shifted = true
+      }
       previous = index
     }
     const present = new Set(keys)
-    return [...positions.keys()].some(key => key.startsWith('#') && !present.has(key))
+    // A changed neighbour can erase the other half of a swap. A lone
+    // surviving tag can still prove displacement when a marker is missing.
+    // An unrelated insertion with every marker intact needs no remapping.
+    return [...positions.keys()].some(key => (shifted || key.startsWith('#')) && !present.has(key))
   }
 
   const localMove = moved(human)

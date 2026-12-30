@@ -20,6 +20,21 @@ it('uses the known id when a neighbour moves and changes its attributes', () => 
   expect(mergeGlxSource('map.svg', base, base.replace('1">A', '1">B'), remote)).toBeUndefined()
 })
 
+it.each([true, false])('follows a unique SVG tag without an id when a neighbour moves and changes (external move %s)', incoming => {
+  const base = '<svg><text x="12">入口</text><text x="54">入口</text></svg>'
+  const edit = base.replace('入口', '北门')
+  const moved = '<svg><text x="55">入口</text><text x="12">入口</text></svg>'
+  const merge = (other: string) => mergeGlxSource('map.svg', base, incoming ? edit : other, incoming ? other : edit)
+  expect(merge(moved)).toBe('<svg><text x="55">入口</text><text x="12">北门</text></svg>')
+  expect(merge('<svg><text x="54">入口</text><text x="90">入口</text></svg>')).toBeUndefined()
+})
+
+it('still combines a fill change with an unrelated SVG insertion', () => {
+  const base = '<svg><rect width="12" fill="red"/><text x="24">入口</text></svg>'
+  const inserted = base.replace('<svg>', '<svg><circle r="1"/>')
+  expect(mergeGlxSource('map.svg', base, base.replace('red', 'blue'), inserted)).toBe(inserted.replace('red', 'blue'))
+})
+
 it('does not silently transfer an edit when another SVG label has taken its place', () => {
   const base = '<svg><text id="a">入口</text><text id="b">入口</text></svg>'
   const human = base.replace('入口', '北门')
