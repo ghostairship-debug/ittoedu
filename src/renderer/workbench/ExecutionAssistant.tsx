@@ -542,9 +542,10 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [fileScope, setFileScope] = useState<{ version: number; choice: FileReferenceChoice }>()
   const activeScope = fileScope?.version === fileFocusVersion ? fileScope.choice : undefined
 
-  // A withdrawn draft keeps its original automatic references only for this input.
-  const withdrawn = useRef<{ file?: ExecutionFileReference } | undefined>(undefined)
-  const captureFiles = () => captureFileContext(officeFocus.capture(), filePinsRef.current, removedFileAutomatic.current, withdrawn.current, activeScope)
+  // Restoring a message suspends automatic targeting for that draft, even while another chat is visible.
+  const withdrawnByConversation = useRef(new Map<string, { file?: ExecutionFileReference }>())
+  const withdrawn = active ? withdrawnByConversation.current.get(active.conversationId) : undefined
+  const captureFiles = () => captureFileContext(officeFocus.capture(), filePinsRef.current, removedFileAutomatic.current, withdrawn, activeScope)
   const openFiles = useMemo(() => officeFocus.capture(), [fileFocusVersion])
   const currentFile = openFiles.find(file => file.active)
   const excel = useXlsxChartSources()
@@ -555,7 +556,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     catch { return [] }
   }, [excel, selectedRange, plusOpen, popup])
   const currentFileScopes = currentFile && !currentFile.documentId ? fileScopeOptions(currentFile.path, currentFile) : undefined
-  const fileReferences = captureFileContext(openFiles, filePins, removedFileAutomatic.current, withdrawn.current, activeScope).references
+  const fileReferences = captureFileContext(openFiles, filePins, removedFileAutomatic.current, withdrawn, activeScope).references
   const setDraftReferences = (conversationId: string, refs: ExecutionDocumentReference[]) => {
     documentsRef.current = refs; setDocuments(refs)
     documentsByConversation.current.set(conversationId, refs)
@@ -563,12 +564,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     contextFrozenRef.current = frozen; setContextFrozen(frozen)
   }
   const beginNextInput = (consumed = false) => {
-    withdrawn.current = undefined
     regionDraft.current?.close()
     setIgnoredTimeline(undefined)
     followScope.current = undefined; setFileScope(undefined)
     removedAutomatic.current.clear(); removedFileAutomatic.current.clear(); setReferenceTurn(value => value + 1)
     if (!consumed) return
+    if (activeRef.current) withdrawnByConversation.current.delete(activeRef.current.conversationId)
     const remaining = documentsRef.current.filter(value => !isRegionLocation(value))
     if (remaining.length === documentsRef.current.length) return
     documentsRef.current = remaining; setDocuments(remaining)
@@ -677,8 +678,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
 
   const applyConversation = async (conversation: ConversationRecord, intent?: ReturnType<typeof captureSwitch>) => {
     const remembered = documentsByConversation.current.get(conversation.conversationId)
-    // Follow the current editor on entry. Only explicit pins outlive a change of focus.
-    let restored = (remembered ?? restoredDocuments(conversation)).filter(reference => reference.pinned)
+    // A recovered draft may deliberately have no target, or retain a withdrawn message's original target.
+    const held = withdrawnByConversation.current.has(conversation.conversationId)
+    let restored = (remembered ?? restoredDocuments(conversation)).filter(reference => held || reference.pinned)
     // Only the selected conversation needs its pinned sessions. Resolve them
     // before badges and the send barrier read the current session identity.
     if (!remembered && api?.prepareDocuments && restored.some(ref => ref.pinned && !ref.selection?.length)) {
@@ -729,6 +731,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   useEffect(() => {
     const ticket = ++generation.current
     documentsByConversation.current.clear()
+    withdrawnByConversation.current.clear()
     composerSelections.current.clear(); pendingFocus.current = null
     activeRef.current = null; draftRef.current = ''; documentsRef.current = []; attachmentsRef.current = []; contextFrozenRef.current = false
     setWorkspaceId(''); setConversations([]); setActive(null); setDraft(''); setDocuments([]); setCurrentDocuments([]); setAttachments([]); setSubmissions([]); setUserHistoryOffsets({})
@@ -767,7 +770,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       }
       const automatic = automaticComposerReferences(captured, followScope.current)
       elementCards.setFocus(captured[0]?.documentId ?? null, captured[0] ? glxPageSelections(captured[0])[0]?.pageId ?? null : null, captured)
-      if (withdrawn.current) return documentsRef.current
+      if (withdrawnByConversation.current.has(selected.conversationId)) return documentsRef.current
       if ((draftRef.current.trim() || attachmentsRef.current.some(item => item.region)) &&
         documentsRef.current.some(isGlxReference)) return documentsRef.current
       const refs = mergeAutomaticReferences(documentsRef.current, automatic, removedAutomatic.current)
@@ -1742,6 +1745,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       await api.deleteConversation({ workspaceId: latest.workspaceId, conversationId: latest.conversationId, expectedRevision: latest.revision })
       if (ticket !== generation.current) return
       documentsByConversation.current.delete(conversation.conversationId)
+      withdrawnByConversation.current.delete(conversation.conversationId)
       composerSelections.current.delete(conversation.conversationId)
       clearPendingAttachments(conversation)
       setAttachmentOwners(owners => owners.filter(owner => owner.conversation.conversationId !== conversation.conversationId))
@@ -2206,7 +2210,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     if (busy || !owner) return
     removedAutomatic.current.clear()
     followScope.current = undefined
-    withdrawn.current = undefined
+    withdrawnByConversation.current.delete(owner.conversationId)
     const next = mergeAutomaticReferences(clearPins ? [] : documentsRef.current, automaticComposerReferences(currentDocuments))
     setDraftReferences(owner.conversationId, next)
     void persist(next).catch(() => setError('引用草稿未保存，请重试。'))
@@ -2265,12 +2269,13 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     setAttachments(submission.attachments); attachmentsRef.current = submission.attachments
     beginNextInput()
     const files = submission.fileContext?.references ?? []
-    if (submission.state === 'queued') withdrawn.current = { file: files.find(file => !file.pinned) }
     // Restoring a cancelled request must not silently pick the editor's new target.
     if (closedBeforeSend(submission)) {
-      withdrawn.current = {}
+      withdrawnByConversation.current.set(submission.conversationId, {})
       setExpandedClosed(undefined)
-    }
+    } else if (submission.state === 'queued') {
+      withdrawnByConversation.current.set(submission.conversationId, { file: files.find(file => !file.pinned) })
+    } else withdrawnByConversation.current.delete(submission.conversationId)
     setDraftReferences(submission.conversationId, submission.documents)
     updateFilePins(files.filter(reference => reference.pinned))
     setPendingRestore(null)
@@ -2605,7 +2610,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         <button type="button" className="primary-button" onClick={() => { setSettingsEntry('default'); setSettingsOpen(true) }}>连接模型</button>
       </div>
     ) : undefined
-  const heldDraft = !!withdrawn.current || documents.some(isGlxReference) && drafting
+  const heldDraft = !!withdrawn || documents.some(isGlxReference) && drafting
   const changedFocus = heldDraft && currentContext.length > 0 && currentContext.some(reference =>
     !documents.some(value => value.documentId === reference.documentId && value.epoch === reference.epoch && value.revision === reference.revision
       && (referenceIdentity(value) === referenceIdentity(reference) && canonicalJSON(value.canvasPoint) === canonicalJSON(reference.canvasPoint)
@@ -2631,7 +2636,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const identity = fileReferenceIdentity(value), name = value.path.split(/[\\/]/).at(-1) ?? value.path
         const focused = currentFile && focusPathKey(currentFile.path) === focusPathKey(value.path) ? currentFile : undefined
         return <div className="execution-assistant__chip" key={identity} data-pinned={value.pinned}>
-          {!value.pinned && <small>{withdrawn.current ? '原消息' : '跟随'}</small>}
+          {!value.pinned && <small>{withdrawn ? '原消息' : '跟随'}</small>}
           <ReferenceFilename name={name} path={value.path} />
           <ReferenceScopePicker name={name} path={value.path} label={fileReferenceLabel(value)} location={fileReferenceLocation(value)}
             caption={value.scope === 'object' && value.focus?.page !== undefined && value.focus.shapeIds?.length === 1 && !value.focus.tableCells?.length
@@ -2666,7 +2671,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const choices = documentScopeOptions(value, currentDocuments.find(current => current.documentId === value.documentId),
           file?.format === 'glx' || !!value.glxSelection || Boolean(value.selection?.some(target => 'surfaceId' in target)))
         return <div className="execution-assistant__chip" key={identity} data-pinned={value.pinned}>
-          {!value.pinned && <small>{withdrawn.current ? '原消息' : heldDraft ? '起草时' : '跟随'}</small>}
+          {!value.pinned && <small>{withdrawn ? '原消息' : heldDraft ? '起草时' : '跟随'}</small>}
           <ReferenceFilename name={office?.name ?? name} path={office ? name + ' · ' + office.path : path} />
           <ReferenceScopePicker name={name} path={path} label={value.htmlFocus ? location ?? value.displayLabel ?? '当前页'
             : glxFocusLabel(value) ?? placement ?? (value.selection?.length ? value.displayLabel ?? '所选内容' : isGlxReference(value) ? '全作' : '整个文档')}
@@ -3020,7 +3025,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             </div>
           </article>)}
         </details>}
-        {closedMessages.length > 0 && <details className="execution-assistant__submission" key={active?.conversationId} open={showClosed}
+        {closedMessages.length > 0 && <details className="execution-assistant__submission" key={`closed-${active?.conversationId}`} open={showClosed}
           onToggle={event => setExpandedClosed(event.currentTarget.open ? active?.conversationId : undefined)}>
           <summary style={{ cursor: 'pointer' }}>文档关闭前未发送的消息（{closedMessages.length}）</summary>
           {showClosed && <>
