@@ -1,20 +1,21 @@
 import { htmlDocumentKind } from '../../../shared/html/documentKind'
 import { htmlPageTitle, replyCodeBlocks } from '../../../shared/html/htmlReplyCandidates'
 import { escapeHtmlText } from '../../../shared/html/htmlSourceEscaping'
+import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 
 export function inquiryTarget(file: string) {
-  return '填写 ' + JSON.stringify(file) + ' 已排版的 body。软件负责整页、左右 1.7:1、手机上下、按钮、.primary、[aria-pressed=true] 和 output。'
-    + '交正文片段 <header><small>眉题</small><h1>课题</h1></header><main>主画面</main><aside>任务与操作</aside> 及专属 style、script，可改 --accent。'
-    + '指定设计或不适配时可直接交完整网页。'
+  return '填写 ' + JSON.stringify(file) + ' 已排版的 body：<header><h1>课题</h1></header><main>画面</main><aside>任务</aside>，手机上下。'
+    + '单题点选可在按钮或图形上写 data-right="讲解" 或 data-wrong="提示"，软件负责判定、改选和重来。'
+    + '可另写 style、script。指定设计或不适配时直接交整页。'
 }
 
-// Only presentation lives here. All lesson state and markup stay in the editable file.
+// Use low specificity so a lesson can restyle any part without knowing the template.
 const style = `
 :root{--accent:#176555;--ink:#182f32;--wash:color-mix(in srgb,var(--accent) 8%,white)}
 :where(*,*::before,*::after){box-sizing:border-box}
 :where(html){background:radial-gradient(ellipse at 5% 0%,var(--wash),transparent 68%),#f7f6f1;min-height:100%}
 :where(body){
-  margin:auto;max-width:1380px;padding:clamp(18px,7svh,84px) clamp(16px,3vw,44px) 18px;
+  margin:auto;max-width:clamp(960px,174svh + 16px,1380px);padding:clamp(16px,5svh,56px) clamp(16px,3vw,44px) 18px;
   font:clamp(17px,1.4vw,20px)/1.6 system-ui,"Microsoft YaHei",sans-serif;color:var(--ink);
   display:grid;grid-template-columns:minmax(0,1.7fr) minmax(330px,1fr);gap:clamp(16px,1.8vw,26px);
   overflow-wrap:anywhere
@@ -28,6 +29,10 @@ const style = `
 :where(h1,h2,h3,p){margin:0;text-wrap:pretty}
 :where(h1){font-size:clamp(26px,2.85vw,42px);line-height:1.28;letter-spacing:-.025em;text-wrap:balance}
 :where(header small+h1){margin-top:.18em}
+:where(body>header>h1:only-child)::before{
+  content:"";display:inline-block;width:.65em;height:.65em;vertical-align:.04em;margin-right:.5em;
+  border-radius:70% 25% 70% 25%;background:var(--accent);box-shadow:.2em .1em 0 #edb859
+}
 :where(h2){font-size:clamp(21px,1.8vw,27px);line-height:1.4}
 :where(body>main,body>aside){
   background:white;box-shadow:0 6px 24px #162e3910,0 1px 3px #162e390a;
@@ -38,9 +43,11 @@ const style = `
 :where(body:has(>aside)>main){grid-column:1}
 :where(body:has(>main)>aside){grid-column:2}
 :where(body>aside){padding:clamp(22px,2.35vw,32px);gap:clamp(14px,1.3vw,20px)}
+:where(body>aside>h2:first-child){text-wrap:balance}
+:where(body>aside>h2:first-child)::before{content:"";display:block;width:1.4em;height:5px;border-radius:6px;background:var(--accent);margin-bottom:.55em}
 :where(body>aside>p){color:#405355}
 :where(img,video,canvas,main>svg,input,select,textarea){max-width:100%}
-:where(main>svg){height:auto}
+:where(main>svg){display:block;width:100%;height:auto;align-self:center}
 :where(button,input,select,textarea){font:inherit;color:inherit;accent-color:var(--accent)}
 :where(input[type=range]){width:100%;margin:0;min-height:36px}
 :where(button,select,textarea,input:is([type=text],[type=number],:not([type]))){
@@ -58,10 +65,13 @@ const style = `
   padding:.85em 1em;border-radius:4px 14px 14px 4px;border-inline-start:4px solid var(--accent);font-size:.95em
 }
 :where(aside>output :is(strong,b)){color:var(--accent)}
-:where(aside>output:empty,[hidden]){display:none}
+:where(aside>output:empty),[hidden]{display:none}
 @media(max-height:800px) and (min-width:861px){
-  :where(body){padding-block:clamp(16px,50svh - 330px,54px) 16px;gap:20px}
-  :where(body>aside){padding:24px;gap:16px}
+  :where(body){padding-block:16px;gap:14px 20px}
+  :where(body>aside){padding:22px;gap:14px}
+  :where(body>header:has(>small+h1)){display:flex;align-items:center;gap:8px 24px;flex-wrap:wrap}
+  :where(body>header small+h1){margin:0}
+  :where(main>svg){max-height:calc(100svh - 142px)}
 }
 @media(max-height:680px) and (min-width:861px){
   :where(body){padding-block:12px;gap:12px}
@@ -70,12 +80,98 @@ const style = `
   :where(main>svg){max-height:calc(100svh - 150px)}
 }
 @media(max-width:860px){
-  :where(body){grid-template-columns:100%;gap:14px;padding:18px 14px}
-  :where(body:has(>main)>aside){grid-column:1;padding:18px}
+  :where(body){max-width:680px;grid-template-columns:100%;gap:10px;padding:10px 12px;line-height:1.5}
+  :where(body>header:has(>small+h1)){display:flex;align-items:center;gap:3px 16px;flex-wrap:wrap}
+  :where(body>header small){font-size:13px;letter-spacing:.04em}
+  :where(body>header small+h1){margin:0}
+  :where(body:has(>main)>aside){grid-column:1;padding:14px;gap:10px}
   :where(body>main,body>aside){border-radius:19px}
-  :where(body>main){padding:10px}
+  :where(body>main){padding:10px;gap:8px}
+  :where(body>aside>h2:first-child)::before{display:none}
+  :where(main>svg){max-height:50svh}
 }
 `
+
+// Optional one-question interaction. The selected object is the sole source of its
+// explanation. No generated answer key, position mapping or external runtime.
+const choiceStyle = `
+:where([data-right],[data-wrong]){cursor:pointer;touch-action:manipulation}
+:where(aside>button:is([data-right],[data-wrong])){text-align:start;padding:.7em 1em}
+:where([data-right],[data-wrong]):focus-visible{outline:3px solid #2364c5;outline-offset:4px}
+:is([data-right],[data-wrong])[aria-pressed=true]{
+  outline:3px solid var(--result);outline-offset:2px;box-shadow:0 0 0 6px #fff
+}
+:where([data-right],[data-verdict=right]){--result:#086650;--tint:#e5f6ee}
+:where([data-wrong],[data-verdict=wrong]){--result:#9f3e17;--tint:#fff0e5}
+:where(button[data-right],button[data-wrong])[aria-pressed=true]{color:var(--result);background:var(--tint)}
+@media(min-width:861px){
+  :where(body>aside:has(>[data-inquiry-review])){
+    background:linear-gradient(160deg,#fff 58%,var(--wash));padding:clamp(22px,2.45vw,36px)
+  }
+  :where(body>aside:has(>[data-inquiry-review])>h2:first-child){font-size:clamp(23px,2vw,30px)}
+}
+[data-inquiry-review]:not([hidden]){
+  display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px 10px;
+  padding:.7em .9em;border-radius:16px;color:var(--result);background:var(--tint);line-height:1.5
+}
+[data-inquiry-review] output{display:grid;gap:.2em;min-width:0}
+[data-inquiry-review] span{color:var(--ink)}
+[data-inquiry-review] button{padding:.4em .6em;color:inherit;font-size:.9em}
+`
+
+const choiceControl = `
+<div data-inquiry-review hidden>
+  <output aria-live="polite" aria-atomic="true"><strong></strong><span></span></output>
+  <button type="button">重来</button>
+</div>
+<script>
+(() => {
+  const review = document.querySelector('[data-inquiry-review]')
+  const choices = document.querySelectorAll('[data-right],[data-wrong]')
+  const panel = document.querySelector('body > aside')
+  const verdict = review.querySelector('strong')
+  const explanation = review.querySelector('span')
+  if (panel) panel.append(review)
+  let selected
+  function select(item) {
+    if (selected) selected.setAttribute('aria-pressed', 'false')
+    selected = item
+    review.hidden = !item
+    if (!item) {
+      delete review.dataset.verdict
+      verdict.textContent = explanation.textContent = ''
+      return
+    }
+    item.setAttribute('aria-pressed', 'true')
+    const right = item.hasAttribute('data-right')
+    review.dataset.verdict = right ? 'right' : 'wrong'
+    verdict.textContent = right ? '✓  答对了' : '×  再试一次'
+    explanation.textContent = item.getAttribute(right ? 'data-right' : 'data-wrong')
+    review.scrollIntoView({block:'nearest'})
+  }
+  for (const item of choices) {
+    item.setAttribute('aria-pressed', 'false')
+    if (!item.matches('button')) {
+      item.setAttribute('role', 'button')
+      item.setAttribute('tabindex', '0')
+      item.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' && event.key !== ' ') return
+        event.preventDefault()
+        select(item)
+      })
+    }
+    item.addEventListener('click', event => {
+      event.preventDefault()
+      select(item)
+    })
+  }
+  review.querySelector('button').onclick = () => {
+    const previous = selected
+    select(null)
+    previous.focus()
+  }
+})()
+</script>`
 
 export function composeInquiry(source: string) {
   // Unwrap only a lone transport fence. A complete page still opts out of the layout.
@@ -85,17 +181,20 @@ export function composeInquiry(source: string) {
     source = block.value.source
   }
   if (htmlDocumentKind(source) === 'document') return source
-  const title = escapeHtmlText(htmlPageTitle(source))
+  const { tokens } = scanHtmlSource(source)
+  const title = escapeHtmlText(htmlPageTitle(source, tokens))
+  const choices = tokens.some(t => t.kind === 'start-tag' &&
+    t.attributes?.some(a => a.name === 'data-right' || a.name === 'data-wrong'))
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title}</title>
-<style>${style}</style>
+<style>${style}${choices ? choiceStyle : ''}</style>
 </head>
 <body data-layout="inquiry">
-${source}
+${source}${choices ? choiceControl : ''}
 </body>
 </html>`
 }
