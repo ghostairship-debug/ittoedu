@@ -1,9 +1,9 @@
 import path from 'node:path'
-import { promises as fs } from 'node:fs'
 import { dialog, type BrowserWindow } from 'electron'
 import { DesktopOperationError } from '../errors'
 import type { FileArtifactSaveAsRequest, FileArtifactSaveAsResult } from '../../shared/workbench/fileArtifactSaveAs'
 import { documentHost } from './documentHost'
+import { selectedExportStamp } from './selectedExport'
 import { assertAuthorizedWorkspacePath } from './workspaceFilesDesktopService'
 import { validateWorkspaceEntryName } from './WorkspaceFiles'
 import { OfficeFileService } from './office/OfficeFileService'
@@ -36,6 +36,8 @@ export async function saveFileArtifactAs(window: BrowserWindow, input: FileArtif
   const filename = path.basename(result.filePath) + (selectedExtension ? '' : extension)
   try { validateWorkspaceEntryName(filename) }
   catch { throw invalidTarget('文件名不可用。', '请缩短名称并去掉特殊字符后重试。') }
+  // Capture the picker-confirmed file before workspace resolution or queued file access.
+  const selected = selectedExtension ? await selectedExportStamp(result.filePath) : undefined
   const directory = await assertAuthorizedWorkspacePath(path.dirname(result.filePath)).catch(() => {
     throw invalidTarget('所选文件夹不可用。', '请在已授权的工作空间内选择其他文件夹。')
   })
@@ -43,11 +45,7 @@ export async function saveFileArtifactAs(window: BrowserWindow, input: FileArtif
   const targetKey = pathKey(target)
   if (pathKey(source.path) === targetKey) throw invalidTarget('所选文件就是原件。')
   if (input.openPaths.some(open => pathKey(open) === targetKey)) throw invalidTarget('目标文件已在工作台打开。')
-  const exists = selectedExtension && await fs.lstat(target).then(() => true, (error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT') return false
-    throw error
-  })
-  const overwrite = exists ? await artifacts.bind(target) : undefined
+  const overwrite = selected === undefined ? undefined : await artifacts.bind(target, selected)
   if (input.kind === 'office' && overwrite && await artifacts.readOfficeDraft(overwrite))
     throw invalidTarget('目标文件有待恢复的 Office 草稿。', '请先打开目标文件处理草稿，或选择新文件名。')
   if (input.kind === 'media') {

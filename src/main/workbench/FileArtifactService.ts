@@ -1,16 +1,18 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { UserFacingError } from '../../shared/errors'
 import type { FileArtifactBinding, MediaArtifactBindingChanged, MediaFileDraftInput } from '../../shared/workbench/mediaFiles'
 import type { WorkbookChanges } from '../../shared/workbench/workbookStructure'
 import type { DocumentHostService } from './DocumentHostService'
-import { readDocumentFileVersion } from './documentJournal'
+import { documentFileStamp, readDocumentFileVersion } from './documentJournal'
 import { AgentFileOutcomeUnknown } from '../../core/tools/AgentFileTools'
 import { relocatedDocumentPath } from './DocumentFileCoordinator'
 import { prepareMediaFileContent, MediaFilesService } from './mediaFiles/MediaFilesService'
 import { FileArtifactHistory, type ArtifactHistoryMetadata, type ArtifactHistorySnapshot, type OfficeDraftRecovery } from './FileArtifactHistory'
 import { findOfficeDraft, officeDrafts, relocateOfficeDraft } from './office/OfficeDrafts'
 import { publishNewFile } from './publishNewFile'
+import { selectedExportStamp } from './selectedExport'
 import { DocumentSaveFailure } from '../../shared/workbench/documentSave'
 
 /** Binary formats share the existing physical file owner, without a second document writer. */
@@ -64,13 +66,15 @@ export class FileArtifactService {
     await this.host.assertFileAvailable(resolved)
     return resolved
   }
-  async bind(filename: string): Promise<FileArtifactBinding> {
-    return this.host.fileCoordinator.withFileAccess(() => this.bindCurrent(filename))
+  async bind(filename: string, selectedStamp?: string): Promise<FileArtifactBinding> {
+    return this.host.fileCoordinator.withFileAccess(() => this.bindCurrent(filename, selectedStamp))
   }
-  private async bindCurrent(filename: string): Promise<FileArtifactBinding> {
+  private async bindCurrent(filename: string, selectedStamp?: string): Promise<FileArtifactBinding> {
     const resolved = await this.ordinary(filename)
     const fileVersion = await readDocumentFileVersion(resolved, 'text')
     if (!fileVersion) throw new Error('文件已不存在')
+    if (selectedStamp !== undefined && await selectedExportStamp(resolved) !== selectedStamp)
+      throw new UserFacingError('另存为未完成', '确认覆盖后目标文件已改变，未覆盖。', '请重新选择保存位置。当前修改已保留。')
     const previous = this.bindings.get(this.key(resolved))
     const binding = previous?.fileVersion === fileVersion ? previous : { path: resolved, fileVersion, bindingVersion: ++this.nextBindingVersion }
     if (previous && binding !== previous) for (const [token, current] of this.issued) if (current === previous) this.issued.delete(token)
@@ -244,13 +248,16 @@ export class FileArtifactService {
       signal?.throwIfAborted(); binding = await this.assertBinding(binding)
       const directory = await fs.realpath(path.dirname(binding.path))
       const temporary = path.join(directory, `.${path.basename(binding.path)}.${randomUUID()}.tmp`)
-      const stat = await fs.lstat(binding.path)
+      const stat = await fs.lstat(binding.path, { bigint: true })
       try {
         const handle = await fs.open(temporary, 'wx')
         try { await handle.writeFile(bytes); await handle.sync() } finally { await handle.close() }
-        await fs.chmod(temporary, stat.mode)
+        await fs.chmod(temporary, Number(stat.mode))
         await this.assertBinding(binding)
         if (this.key(await fs.realpath(path.dirname(binding.path))) !== this.key(directory)) throw new Error('文件夹位置已改变，当前修改已保留')
+        // A version read can finish on an old handle after another editor replaces the file.
+        if (await selectedExportStamp(binding.path) !== documentFileStamp(stat))
+          throw new UserFacingError('保存未完成', '写入期间目标文件已改变，未覆盖。', '请检查磁盘版本。当前修改已保留。')
         signal?.throwIfAborted()
         beforeCommit?.()
         await fs.rename(temporary, binding.path)

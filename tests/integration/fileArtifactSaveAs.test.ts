@@ -5,6 +5,7 @@ import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import sharp from 'sharp'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import * as journal from '../../src/main/workbench/documentJournal'
 import { saveFileArtifactAs } from '../../src/main/workbench/fileArtifactSaveAs'
 import { OfficeFileService } from '../../src/main/workbench/office/OfficeFileService'
 import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
@@ -110,6 +111,90 @@ it('distinguishes the original, an open target and an incompatible extension bef
   }
   await expect(sharp(source).metadata()).resolves.toMatchObject({ width: 80, height: 40 })
   await expect(fs.stat(other)).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it.each(['png', 'docx', 'pptx'] as const)('keeps a newer %s target when Save As waits for file access', async format => {
+  const { directory, host } = await workspace()
+  const source = path.join(directory, 'source.' + format), target = path.join(directory, 'copy.' + format)
+  const content = async (value: number) => {
+    if (format === 'png') return sharp({ create: { width: value, height: 40, channels: 3, background: '#ffffff' } }).png().toBuffer()
+    const text = 'Class ' + value
+    return (await applyOfficeContent(undefined, format === 'docx'
+      ? { format, operation: 'create', blocks: [{ type: 'paragraph', text }] }
+      : { format, operation: 'create', slides: [{ title: text }] })).bytes
+  }
+  const officeText = async (filename: string) => {
+    if (format === 'png') throw new Error('expected an Office file')
+    const file = inspectOfficeContent(await fs.readFile(filename), format)
+    if (file.format === 'docx') return file.paragraphs[0].text
+    if (file.format === 'pptx') return file.slides[0].shapes.find(shape => shape.name === 'title')?.text
+  }
+  await fs.writeFile(source, await content(80))
+  await fs.writeFile(target, await content(90))
+  const external = await content(120)
+  const office = new OfficeFileService(host)
+  const request: FileArtifactSaveAsRequest = format === 'png'
+    ? { kind: 'media', binding: await host.artifacts.bind(source), openPaths: [source], operations: [{ type: 'image.rotate', degrees: 90 }] }
+    : { kind: 'office', openPaths: [source], binding: (await office.edit(await office.bindWorking(source, true), format === 'docx'
+      ? { format, operation: 'edit', edits: [{ type: 'paragraph', index: 0, text: 'Unsaved draft' }] }
+      : { format, operation: 'edit', edits: [{ slide: 0, shape: 'title', text: 'Unsaved draft' }] })).binding }
+  desktop.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target })
+  let saving!: ReturnType<typeof saveFileArtifactAs>
+  await host.fileCoordinator.withFileOperation(async () => {
+    const queued = vi.spyOn(host.fileCoordinator, 'withFileAccess')
+    try {
+      saving = saveFileArtifactAs({} as never, request)
+      await vi.waitFor(() => expect(queued).toHaveBeenCalled(), { interval: 5 })
+      await fs.writeFile(target, external)
+    } finally { queued.mockRestore() }
+  })
+  await expect.soft(saving.then(result => result?.kind)).rejects.toThrow(/改变|变化|已更新/)
+  if (request.kind === 'media') {
+    expect(await sharp(target).metadata()).toMatchObject({ width: 120, height: 40 })
+    expect(await sharp(source).metadata()).toMatchObject({ width: 80, height: 40 })
+  } else {
+    expect(await officeText(target)).toBe('Class 120')
+    expect(office.isDraftDirty(source)).toBe(true)
+    expect(await officeText(source)).toBe('Class 80')
+  }
+  // A fresh selection approves the new target and still has the user's pending edits.
+  desktop.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target })
+  await expect(saveFileArtifactAs({} as never, request)).resolves.toMatchObject({ kind: request.kind, snapshot: { binding: { path: target } } })
+  if (request.kind === 'media') expect(await sharp(target).metadata()).toMatchObject({ width: 40, height: 80 })
+  else expect(await officeText(target)).toBe('Unsaved draft')
+}, 20_000)
+
+it('keeps an external replacement published during the last target version read', async () => {
+  const { directory, host } = await workspace()
+  const image = (width: number) => sharp({ create: { width, height: 40, channels: 3, background: '#ffffff' } }).png().toBuffer()
+  const source = path.join(directory, 'photo.png'), target = path.join(directory, 'copy.png')
+  const external = path.join(directory, 'external.png')
+  await fs.writeFile(source, await image(80))
+  await fs.writeFile(target, await image(90))
+  await fs.writeFile(external, await image(120))
+  const binding = await host.artifacts.bind(source)
+  desktop.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target })
+  let staged = false, replaced = false
+  const chmod = fs.chmod.bind(fs), readVersion = journal.readDocumentFileVersion
+  const staging = vi.spyOn(fs, 'chmod').mockImplementation(async (...args) => {
+    await chmod(...args)
+    if (path.basename(String(args[0])).startsWith('.copy.png.')) staged = true
+  })
+  const reading = vi.spyOn(journal, 'readDocumentFileVersion').mockImplementation(async (...args) => {
+    const version = await readVersion(...args)
+    if (staged && !replaced && args[0] === target) {
+      await fs.rename(external, target)
+      replaced = true
+    }
+    return version
+  })
+  try {
+    await expect(saveFileArtifactAs({} as never, {
+      kind: 'media', binding, openPaths: [source], operations: [{ type: 'image.rotate', degrees: 90 }],
+    }).then(result => result?.kind)).rejects.toThrow(/改变|变化|已更新/)
+    expect(replaced).toBe(true)
+    expect(await sharp(target).metadata()).toMatchObject({ width: 120, height: 40 })
+  } finally { reading.mockRestore(); staging.mockRestore() }
 })
 
 it('copies an edited image at native size while leaving its source untouched', async () => {
