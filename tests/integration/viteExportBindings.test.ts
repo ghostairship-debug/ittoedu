@@ -19,10 +19,17 @@ it.each([
   [false, init + ' init({ MODE: "offline" }); delete import.meta.env; export default init()'],
   [false, 'function start(env) { env = undefined; import.meta.env ??= env; return import.meta.env.MODE } export default start({})'],
   [false, delayed + ' load(); export default import.meta.env.MODE'],
+  [false, delayed + ' Promise.all([load()]); export default import.meta.env.MODE'],
+  [false, delayed + ' load(); export default await import.meta.env.MODE'],
+  [false, delayed + ' await Promise.resolve(); export default import.meta.env.MODE'],
   [true, delayed + ' await load(); export default import.meta.env.MODE'],
   [true, delayed + ' const ready = load(); await ready; export default import.meta.env.MODE'],
   [true, delayed + ' await Promise.all([load()]); export default import.meta.env.MODE'],
   [true, delayed + ' const ready = Promise.all([load()]); await ready; export default import.meta.env.MODE'],
+  [true, delayed + ' const tasks = [load()]; await Promise.all(tasks); export default import.meta.env.MODE'],
+  [true, delayed + ' await Promise.allSettled([load()]); export default import.meta.env.MODE'],
+  [true, delayed + ' const p = load(); const ready = p; await ready; export default import.meta.env.MODE'],
+  [true, delayed + ' load(); await Promise.resolve(); export default import.meta.env.MODE'],
   [true, 'async function load() { import.meta.env ??= { MODE: "offline" }; await Promise.resolve() } load(); export default import.meta.env.MODE'],
 ] as const)('matches native module startup on single-file export (portable=%s): %s', async (portable, code) => {
   if (portable) expect((await run(code, 'source')).default).toBe('offline')

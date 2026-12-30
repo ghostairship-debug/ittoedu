@@ -62,11 +62,12 @@ function moduleUsesVite(code: string, singleFile: boolean) {
   if (!program) return false
   // import.meta belongs to one module. A local default only protects reads
   // after its initializer, including reads in a function called afterwards.
-  let suppliedEnv = false
-  let pendingCall: { atAwait?: boolean } | undefined
+  type EnvState = 'missing' | 'supplied' | 'uncertain'
+  let env: EnvState = 'missing'
+  let deferredWrite = false
+  let pendingCall: { atAwait?: EnvState } | undefined
   let scopes: Syntax | undefined
   const initializedObjects = new Set<AnyNode>()
-  const pendingDefaults = new Map<AnyNode, boolean>()
   const bindings = new Map<unknown, SourceSyntaxNode>()
   function bindingOf(node: SourceSyntaxNode) {
     scopes ??= syntax([{ root: program as unknown as AnyNode, code, offset: 0, module: true }])
@@ -77,10 +78,6 @@ function moduleUsesVite(code: string, singleFile: boolean) {
     if (value?.type !== 'Identifier' || !initializedObjects.size) return false
     const id = bindingOf(value)
     return !!id && initializedObjects.has(id)
-  }
-  function promiseKey(value: SourceSyntaxNode | null) {
-    if (!value || !pendingDefaults.size) return
-    return value.type === 'Identifier' ? bindingOf(value) : value as unknown as AnyNode
   }
   if (singleFile) for (const item of program.body as SourceSyntaxNode[]) {
     const declaration = (item.declaration ?? item) as SourceSyntaxNode
@@ -98,43 +95,41 @@ function moduleUsesVite(code: string, singleFile: boolean) {
       if (node.type === 'LogicalExpression') return visit(node.left, node, moduleScope)
       if (node.type === 'ConditionalExpression' || node.type === 'IfStatement') {
         const test = node.test as SourceSyntaxNode
-        if (!suppliedEnv && testsMissingEnv(test))
+        if (env === 'missing' && testsMissingEnv(test))
           return visit(node.consequent, node, moduleScope)
         return visit(test, node, moduleScope)
       }
       if (node.type === 'TryStatement' && node.handler) return visit(node.finalizer, node)
       if (node.type === 'AwaitExpression') {
-        const argument = node.argument as SourceSyntaxNode
-        const required = visit(argument, node, moduleScope)
-        if (pendingCall) pendingCall.atAwait ??= suppliedEnv
-        const promise = promiseKey(argument)
-        if (promise && pendingDefaults.has(promise)) {
-          suppliedEnv = pendingDefaults.get(promise)!
-          pendingDefaults.delete(promise)
+        // The operand runs before suspension. Once execution yields, a deferred
+        // initializer can run regardless of how its promise was passed around.
+        const required = visit(node.argument, node, moduleScope)
+        if (pendingCall) pendingCall.atAwait ??= env
+        if (deferredWrite) {
+          env = 'uncertain'
+          deferredWrite = false
         }
         return required
       }
-      if (node.type === 'UnaryExpression' && node.operator === 'delete' && viteMember(node.argument) === 'env') suppliedEnv = false
+      if (node.type === 'UnaryExpression' && node.operator === 'delete' && viteMember(node.argument) === 'env') env = 'missing'
       if (node.type === 'AssignmentExpression') {
         const left = node.left as SourceSyntaxNode
         if (viteMember(left) === 'env' && ['=', '??=', '||='].includes(String(node.operator))) {
           const right = node.right as SourceSyntaxNode
-          if (suppliedEnv && node.operator !== '=') return false
+          if (env !== 'missing' && node.operator !== '=') return false
           if (visit(right, node, moduleScope)) return true
           // Missing host data still selects the last fallback in a ?? or || chain.
           let fallback = right
           while (fallback.type === 'LogicalExpression' && (fallback.operator === '??' || fallback.operator === '||'))
             fallback = fallback.right as SourceSyntaxNode
-          suppliedEnv = knownObject(fallback)
+          env = knownObject(fallback) ? 'supplied' : 'missing'
           return false
         }
         if (left.type === 'Identifier') {
           if (moduleScope) bindings.delete(left.name)
-          const id = (initializedObjects.size || pendingDefaults.size) && bindingOf(left)
-          if (id && node.operator !== '??=' && node.operator !== '||=') {
-            pendingDefaults.delete(id)
-            if (node.operator !== '=' || !knownObject(node.right as SourceSyntaxNode)) initializedObjects.delete(id)
-          }
+          const id = initializedObjects.size && bindingOf(left)
+          if (id && node.operator !== '??=' && node.operator !== '||=' &&
+            !(node.operator === '=' && knownObject(node.right as SourceSyntaxNode))) initializedObjects.delete(id)
         }
       }
       // Follow direct module calls only. A callback or a same-named local in
@@ -148,20 +143,9 @@ function moduleUsesVite(code: string, singleFile: boolean) {
       }
       if (node.type === 'CallExpression') {
         const callee = node.callee as SourceSyntaxNode
-        const args = node.arguments as SourceSyntaxNode[]
-        const result = (parent?.type === 'VariableDeclarator' ? parent.id : node) as AnyNode
-        // The aggregate can itself be awaited directly or saved for later.
-        if (callee.type === 'MemberExpression' && !callee.computed && (callee.object as SourceSyntaxNode).name === 'Promise'
-          && (callee.property as SourceSyntaxNode).name === 'all' && args[0]?.type === 'ArrayExpression') {
-          if (visit(args, node, moduleScope)) return true
-          for (const item of args[0].elements as (SourceSyntaxNode | null)[]) {
-            const promise = promiseKey(item)
-            if (promise && pendingDefaults.has(promise)) pendingDefaults.set(result, pendingDefaults.get(promise)!)
-          }
-          return false
-        }
         const fn = callee.type === 'Identifier' && moduleScope ? bindings.get(callee.name) : callee
         if (fn && !fn.generator && ['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'].includes(fn.type)) {
+          const args = node.arguments as SourceSyntaxNode[]
           if (visit(args, node, moduleScope)) return true
           const parameters: AnyNode[] = []
           for (const [i, param] of (fn.params as SourceSyntaxNode[]).entries()) {
@@ -181,9 +165,9 @@ function moduleUsesVite(code: string, singleFile: boolean) {
           const outer = pendingCall
           pendingCall = fn.async ? {} : undefined
           const required = visit(fn.body, fn)
-          if (pendingCall?.atAwait !== undefined && pendingCall.atAwait !== suppliedEnv) {
-            pendingDefaults.set(result, suppliedEnv)
-            suppliedEnv = pendingCall.atAwait
+          if (pendingCall?.atAwait !== undefined && pendingCall.atAwait !== env) {
+            deferredWrite = true
+            env = pendingCall.atAwait
           }
           pendingCall = outer
           for (const id of parameters) initializedObjects.delete(id)
@@ -202,7 +186,7 @@ function moduleUsesVite(code: string, singleFile: boolean) {
       if (key) {
         if (!parent || parent.optional) return false
         if (key === 'glob') return parent.type === 'CallExpression' && parent.callee === node
-        if (suppliedEnv) return false
+        if (env !== 'missing') return false
         return parent.type === 'MemberExpression' && parent.object === node
           || parent.type === 'VariableDeclarator' && (parent.id as SourceSyntaxNode).type === 'ObjectPattern'
           || (parent.type === 'AssignmentExpression' || parent.type === 'AssignmentPattern') && (parent.left as SourceSyntaxNode).type === 'ObjectPattern'
