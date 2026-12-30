@@ -142,32 +142,44 @@ export function textTarget(path: string, field: string, source: string, badge?: 
     else if (href) load(href)
   }
   function visibleRoot(node: Element, exclude?: Element) {
-    let root: Element | undefined
+    let root: Element | undefined, cover: Element | undefined
+    const branch: Element[] = []
+    const styledHidden = (el: Element) => concealed.has(el) || undisplayed.has(el)
     for (let el: DOM['node'] | null = node; el && adapter.isElementNode(el); el = el.parent) {
       const a = el.attribs
-      if (el === exclude || concealed.has(el) ||
-          ['display', 'visibility', 'opacity'].some(key => a[key] && hides(key + ':' + a[key])) ||
+      if (el === exclude || ['display', 'visibility', 'opacity'].some(key => a[key] && hides(key + ':' + a[key])) ||
           el.namespace === svgNamespace && /^(defs|symbol|clipPath|mask|pattern|marker|foreignObject|metadata|title|desc)$/.test(el.name)) return
-      if (undisplayed.has(el) || a.hidden !== undefined || hides(a.style ?? '')) {
-        // Only the page root's own navigation flags are temporary. Continue
-        // checking the field, its ancestors and any other visibility rules.
-        const offset = el.sourceCodeLocation?.startOffset
-        const inactive = !svg && !badge && offset !== undefined
-          ? sharedPageSource(source)?.pages.find(p => p.id === '@' + offset)?.inactive : undefined
-        if (!inactive || a.hidden !== undefined && !inactive.hidden || hides(a.style ?? '', inactive.display)) return
-        if (hidingRules.size) {
-          const active = { ...a }
-          if (inactive.hidden) delete active.hidden
-          if (inactive.marker) active.class = (a.class ?? '') + ' ' + inactive.marker
-          // Positional selectors need the original sibling identity. Activation
-          // can also introduce a match that wasn't present on the inactive page.
-          el.attribs = active
-          try {
-            for (const rule of hidingRules) if (is<DOM['node'], Element>(el, rule)) return
-          } finally { el.attribs = a }
-        }
-      }
+      branch.push(el)
+      // Only the outermost hidden ancestor can be the inactive page.
+      if (styledHidden(el) || a.hidden !== undefined || hides(a.style ?? '')) cover = el
       if (el.name === 'svg' && el.namespace === svgNamespace) root ??= el
+    }
+    if (cover) {
+      const offset = cover.sourceCodeLocation?.startOffset
+      const deck = !svg && !badge && offset !== undefined ? sharedPageSource(source) : undefined
+      const inactive = deck?.pages.find(p => p.id === '@' + offset)?.inactive
+      if (!inactive) return
+      // A scripted turn changes the page's attributes. The static slide
+      // navigator only overrides the page's display, leaving its children as-is.
+      const scripted = deck?.kind === 'program'
+      for (const el of branch) {
+        const page = el === cover
+        if (!scripted && (page ? concealed.has(el) : styledHidden(el)) ||
+            el.attribs.hidden !== undefined && !(page && inactive.hidden) ||
+            hides(el.attribs.style ?? '', page && inactive.display)) return
+      }
+      if (hidingRules.size) {
+        const original = cover.attribs, active = { ...original }
+        if (inactive.hidden) delete active.hidden
+        if (inactive.marker) active.class = (active.class ?? '') + ' ' + inactive.marker
+        // Keep sibling positions intact. Turning the page can remove a CSS
+        // match on the field or introduce one on any enclosing container.
+        cover.attribs = active
+        try {
+          const targets = scripted ? branch : [cover]
+          for (const rule of hidingRules) if (targets.some(el => is<DOM['node'], Element>(el, rule))) return
+        } finally { cover.attribs = original }
+      }
     }
     return node.namespace === svgNamespace ? root : node
   }

@@ -262,11 +262,43 @@ it.each([
 }, 30000)
 
 it.each([
+  { rule: '.slide:not(.active) .card{display:none}', hidden: false },
+  { rule: '.slide.active:nth-child(2) .card{display:none}', hidden: true },
+  { rule: '.slide:not(.active){opacity:0}', hidden: false },
+  { rule: '.slide:nth-child(2){opacity:0}', hidden: true },
+])('checks the linked card when the duplicate is active ($rule)', async ({ rule, hidden }) => {
+  const { initial } = await originals()
+  const page = 'index.html'
+  const html = '<style>.slide:not(.active){display:none}' + rule + '</style>' +
+    '<main><section class="slide active"><h2>甲</h2><div class="card"><output id="count">25</output></div></section>' +
+    '<section class="slide"><h2>乙</h2></section></main>' +
+    '<script>let pos=0;function show(n){pos=n;document.querySelectorAll("section").forEach((p,i)=>{' +
+    'p.classList.toggle("active",i===pos)})}function advance(){show(pos+1)}</script><button onclick="advance()">下一页</button>'
+  const pages = sharedPageImport({ id: 'start', path: page, title: '报名', width: 800, height: 600 }, html)!
+  expect(pages[0].view?.kind).toBe('program')
+  const scope = await glxOfficeSession({ [path]: initial.bytes, [page]: html,
+    '.guoling/deck.json': JSON.stringify({ pages, toc: buildToc(pages) }) }, { links: [
+      { id: 'b', from: { path, sheet, field: 'C3' }, to: { path: page, field: 'count' } },
+    ] })
+  const { operations } = duplicatePages(scope.snapshot(), ['start'])
+  await applyProjectEditToSession(scope.owner, { operationId: 'copy', expectedRevision: scope.session.revision, operations }, { actor: 'human' })
+  const revision = scope.session.revision
+  const write = scope.edit(path, [{ sheet, cell: 'C3', value: 27 }])
+  if (hidden) {
+    await expect(write).rejects.toThrow('无法唯一定位数据字段 index.html · count-copy')
+    expect(scope.session.revision).toBe(revision)
+  } else await write
+  const saved = new ProjectEditSession(await scope.save()).snapshot().files[page]
+  for (const key of ['count', 'count-copy']) expect(saved).toContain('<output id="' + key + '">' + (hidden ? 25 : 27) + '</output>')
+}, 30000)
+
+it.each([
   '.slide:nth-child(2){display:none}',
+  '.slide:not(.active){display:none}.slide:not(.active) output{display:none}',
   '.slide:not(.active){display:none}.slide:nth-of-type(2){opacity:0}',
   '.slide:not(.active){display:none}.slide.active:nth-child(2){visibility:hidden}',
   '.slide:not(.active){display:none;opacity:0}',
-])('rejects a slide still hidden by its position after activation (%s)', style => {
+])('rejects a field still hidden when the static slide is shown (%s)', style => {
   const html = '<style>' + style + '</style><main><section class="slide active">甲</section>' +
     '<section class="slide">乙<output id="count">25</output></section><section class="slide">丙</section></main>'
   expect(() => textTarget('index.html', 'count', html)).toThrow('无法唯一定位')
