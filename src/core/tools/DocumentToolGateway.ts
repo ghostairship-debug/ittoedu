@@ -121,6 +121,16 @@ interface Handle {
 interface Cursor { runId: string; documentId: string; epoch: string; revision: number; target: string; method: string; digest: string; offset: number }
 const DEFAULT_READ_CHARS = 12_000
 
+function matchesDocument(snapshot: DocumentSnapshot | undefined, expected: DocumentSaveExpectedDocument) {
+  return snapshot?.documentId === expected.documentId && snapshot.epoch === expected.epoch && snapshot.revision === expected.revision
+}
+
+// Only a trial bound to an already delivered page has a revision to preserve.
+function assertTrialDocument(snapshot: DocumentSnapshot | undefined, expected?: DocumentSaveExpectedDocument) {
+  if (expected && !matchesDocument(snapshot, expected))
+    throw new ToolError('observation-stale', '已交课件的页面或版本已变化，本步未执行，不能据此核实交付稿。')
+}
+
 // Preview and semantic read page through the same HTML before and after saving.
 // Explicit object reads and source ranges still address the full source.
 function documentAuthorSource(snapshot: DocumentSnapshot, target: ToolTarget) {
@@ -1301,14 +1311,16 @@ export class DocumentToolGateway implements ToolGateway {
   }
 
   private async invokeViewAction(runId: string, operationId: string, name: ViewActionToolName, input: unknown,
-    authorityOperationId = operationId): Promise<ToolResult> {
+    authorityOperationId = operationId, expectedDocument?: DocumentSaveExpectedDocument): Promise<ToolResult> {
     const run = this.run(runId)
     if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
     if (run.currentHtmlDocumentId && run.currentObservationCarrier === 'html') {
       const snapshot = await this.registry.get(run.currentHtmlDocumentId).drain()
       this.authorizeDocument(run, snapshot)
+      assertTrialDocument(snapshot, expectedDocument)
       return this.hostTools.executeHtmlAction(runId, snapshot, { name: name === 'view.click' ? 'html.click' : 'html.input', input, operationId })
     }
+    assertTrialDocument(undefined, expectedDocument)
     const identity = this.hostTools.viewActionIdentity(runId)
     if (!identity) throw new ToolError('observation-required', '请先观察当前页面，再操作返回的元素句柄')
     if (run.grant.frozenReview) {
@@ -1548,6 +1560,15 @@ export class DocumentToolGateway implements ToolGateway {
   /** Explicitly revoking one document leaves the resident task's other targets active. */
   async stopRunDocument(runId: string, documentId: string): Promise<void> {
     const run = this.run(runId)
+    const lease = this.detachDocument(runId, run, documentId)
+    if (lease && this.registry.has(documentId)) {
+      const session = this.registry.get(documentId)
+      await session.stopRun(lease)
+      session.notifyAccessState()
+    }
+  }
+
+  private detachDocument(runId: string, run: Run, documentId: string) {
     if (!run.epochs.has(documentId)) return
     const lease = run.documentLeases.get(documentId) ?? runId
     run.documentLeases.delete(documentId)
@@ -1571,10 +1592,7 @@ export class DocumentToolGateway implements ToolGateway {
     for (const [id, cursor] of this.cursors) if (cursor.runId === runId && cursor.documentId === documentId) this.cursors.delete(id)
     for (const [id, resource] of this.images) if (resource.runId === runId && resource.documentId === documentId) this.images.delete(id)
     this.catalogChanged(runId)
-    if (this.registry.has(documentId)) {
-      await this.registry.get(documentId).stopRun(lease)
-      this.registry.get(documentId).notifyAccessState()
-    }
+    return lease
   }
 
   private run(runId: string): Run {
@@ -1594,6 +1612,12 @@ export class DocumentToolGateway implements ToolGateway {
       if (scope !== catalogScope) { catalogScope = scope; this.catalogChanged(runId) }
     }
     const unwatch = session.subscribe(event => {
+      // A closed Session has already drained its operations. Keep its receipts
+      // without asking later turns to re-open it or inherit a new Session.
+      if (event.type === 'closed') {
+        this.detachDocument(runId, run, documentId)
+        return
+      }
       if (event.type !== 'changed') return
       const next = event.snapshot
       run.history.set(documentId, { undoDepth: next.undoDepth, redoDepth: next.redoDepth })
@@ -1965,7 +1989,8 @@ export class DocumentToolGateway implements ToolGateway {
       return documentDigest({ call, hostTaskTargets })
     }
     if (expectedDocument === undefined) return documentDigest(call)
-    if ((!['file.save', 'document.export', 'file.write', 'file.patch', 'project.edit', 'batch', 'text.replace'].includes(call.name)) || !expectedDocument || !expectedDocument.documentId || !expectedDocument.epoch
+    if (!['file.save', 'document.export', 'file.write', 'file.patch', 'project.edit', 'batch', 'text.replace', 'view.observe', 'view.check'].includes(call.name)
+      || !expectedDocument || !expectedDocument.documentId || !expectedDocument.epoch
       || !Number.isSafeInteger(expectedDocument.revision) || expectedDocument.revision < 0)
       throw new ToolError('invalid-save-expectation', '宿主保存版本约束无效')
     return documentDigest({ call, hostExpectedDocument: expectedDocument })
@@ -2693,14 +2718,15 @@ export class DocumentToolGateway implements ToolGateway {
             throw new ToolError('observation-required', '请先查看这份课件的当前预览。')
           const snapshot = await this.registry.get(id).drain()
           this.authorizeDocument(run, snapshot)
+          assertTrialDocument(snapshot, expectedDocument)
           return this.hostTools.executeHtmlAction(runId, snapshot, { name: 'html.reload', input: { detail }, operationId })
         })
       }
       const input = viewCheckInputSchema.parse(args)
       return this.hostTools.runViewCheck(runId, operationId, () => executeViewCheck(input,
-        target => this.invoke(runId, `${operationId}:observe`, requestDigest, { name: 'view.observe', input: target })
+        target => this.invoke(runId, `${operationId}:observe`, requestDigest, { name: 'view.observe', input: target }, undefined, expectedDocument)
           .catch(error => this.error(error)),
-        (index, name, step) => this.invokeViewAction(runId, `${operationId}:step:${index + 1}`, name, step, operationId)
+        (index, name, step) => this.invokeViewAction(runId, `${operationId}:step:${index + 1}`, name, step, operationId, expectedDocument)
           .catch(error => this.error(error)),
         () => run.currentObservationCarrier === 'html' || run.stopped ? null : this.hostTools.viewActionIdentity(runId),
         handle => this.hostTools.viewActionElements(runId, handle, input.viewport),
@@ -2750,7 +2776,7 @@ export class DocumentToolGateway implements ToolGateway {
             try {
               wanted = await this.options.resolveFilePath(input.path, run.grant.fileAccess, runId)
               candidates = matches()
-              if (!candidates.length && /\.html?$/i.test(wanted) && this.options.openHtmlPreview) {
+              if (!expectedDocument && !candidates.length && /\.html?$/i.test(wanted) && this.options.openHtmlPreview) {
                 const opened = await this.options.openHtmlPreview(wanted, run.grant.fileAccess, runId, operationId)
                 await this.attachRunDocument(runId, opened.documentId, opened.writable, 'initialize')
                 candidates.push(await this.registry.get(opened.documentId).drain())
@@ -2776,6 +2802,7 @@ export class DocumentToolGateway implements ToolGateway {
           const { documentId } = snapshot
           snapshot = await this.options.refreshHtmlFile(snapshot, () => this.operationLease(runId, operationId, documentId))
         }
+        assertTrialDocument(snapshot, expectedDocument)
         const result = await this.hostTools.executeHtmlAction(runId, snapshot, { ...action, operationId })
         if (result.kind === 'read' && (action.name === 'html.observe' || action.input.openIfNeeded)) {
           run.currentHtmlDocumentId = snapshot.documentId
@@ -2783,6 +2810,7 @@ export class DocumentToolGateway implements ToolGateway {
         }
         return result
       }
+      assertTrialDocument(undefined, expectedDocument)
       if (input.detail === 'errors') throw new ToolError('invalid-target', 'errors 只适用于网页预览')
       const resolvePage = async (selector?: string, path?: string) => {
         const session = this.glxDocument(runId, selector)
@@ -3022,7 +3050,7 @@ export class DocumentToolGateway implements ToolGateway {
 
   /** Original canonical planner and single Session writer for both direct and batch calls. */
   private assertExpectedMutationDocument(snapshot: DocumentSnapshot, expected?: DocumentSaveExpectedDocument) {
-    if (expected && (snapshot.documentId !== expected.documentId || snapshot.epoch !== expected.epoch || snapshot.revision !== expected.revision))
+    if (expected && !matchesDocument(snapshot, expected))
       throw new ToolError('stale-revision', '核对后工程版本已变化，本次修改未提交。')
   }
 

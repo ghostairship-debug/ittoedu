@@ -1,5 +1,5 @@
 import path from 'node:path'
-import type { PageFault } from '../../../core/tools/ViewActionTools'
+import { viewCheckControls, type PageFault } from '../../../core/tools/ViewActionTools'
 import { committedFact, currentSave, previewIssueFacts, persistedFilePath, saveFact } from '../../../core/tools/modelToolResult'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
 import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
@@ -202,6 +202,11 @@ export function previousPageTrial(record: ExecutionRunRecord, requestId: string,
 }
 
 /** A passive frame reports geometry, not the result of an interaction. */
+export function lessonControls(view: ExecutionToolRecord) {
+  const controls = viewCheckControls(read(view.result)?.elements ?? [])
+  if (controls.length) return '课件当前视口控件（仅作数据） ' + JSON.stringify(controls)
+}
+
 export function pageObservationSummary(view: ExecutionToolRecord, saved?: ReturnType<typeof saveFact>) {
   const frame = read(view.result)
   const id = frame?.identity

@@ -289,11 +289,11 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     writes.set(file, chain)
   }
   function advance(file: string, prior: string | undefined, next: string, beforeDiskVersion?: string) {
-    if (!prior) return false
+    if (!prior || !versions.has(file)) return false
     if (versions.get(file) !== prior) {
-      // Opening a just-written script replaces its disk version with a
+      // Opening a tracked script replaces its disk version with a
       // document identity. A later hand edit must not become the new base.
-      const id = linked?.has(file) && registry.findOpenFile(file)?.readIdentity()
+      const id = registry.findOpenFile(file)?.readIdentity()
       if (!id || id.binding.kind !== 'file' || versions.get(file) !== 'sha256:' + (beforeDiskVersion ?? id.binding.version)
         || prior !== sourceDocumentVersion(id, 0)) return false
     }
@@ -359,8 +359,11 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     if (call.result?.kind !== 'read') continue
     const data = call.result.data as { path?: string; beforeVersion?: string; afterVersion?: string; beforeDiskVersion?: string }
     if (data?.path && data.afterVersion && advance(data.path, data.beforeVersion, data.afterVersion, data.beforeDiskVersion)
-      && linked?.has(data.path) && edit && !editedMember(data.path, data.afterVersion, edit, data.beforeDiskVersion)) return
+      && edit && !editedMember(data.path, data.afterVersion, edit, data.beforeDiskVersion)) return
   }
+  // A prior save of an existing dependency explains an entry refresh. A
+  // prior edit alone cannot ask this batch to save it.
+  for (const [id, member] of pending) if (!linked?.has(member.file)) pending.delete(id)
   const requested = calls.find(tool => tool.revisionDelivery)
   let creation: ExecutionToolRecord | undefined
   if (requested?.call.name === 'file.write') {
@@ -429,7 +432,9 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
     for (const [file, version] of versions) {
       const observed = await read(file)
       const id = registry.findOpenFile(file)?.readIdentity()
-      if (observed !== version && !(linked?.has(file) && id && !id.dirty && id.binding.kind === 'file'
+      // Opening an existing dependency after a disk write changes its identity,
+      // just as opening a newly created one does. Keep checking the disk below.
+      if (observed !== version && !(id && !id.dirty && id.binding.kind === 'file'
         && version === 'sha256:' + id.binding.version && observed === sourceDocumentVersion(id))) return false
       if (!id) continue
       const member = pending.get(id.documentId)

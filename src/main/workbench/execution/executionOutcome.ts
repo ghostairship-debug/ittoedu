@@ -576,6 +576,7 @@ function currentRevision(record:ExecutionRunRecord,documentId:string,epoch?:stri
 function deliveryDocument(record:ExecutionRunRecord,tool:ExecutionToolRecord):string|undefined {
   const fact=saveFact(tool.call.name,tool.result)??exportFact(tool.call.name,tool.result)
   if(fact)return deliveryDocumentId(record,fact.documentId)
+  if(tool.hostExpectedDocument)return deliveryDocumentId(record,tool.hostExpectedDocument.documentId)
   if(tool.effectTargets?.length===1)return deliveryDocumentId(record,tool.effectTargets[0]!.documentId)
   const documents=[...new Set(trustedRunDocumentIds(record).map(id=>deliveryDocumentId(record,id)))]
   return documents.length===1?documents[0]:undefined

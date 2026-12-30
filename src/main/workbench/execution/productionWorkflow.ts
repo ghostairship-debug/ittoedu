@@ -135,7 +135,7 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
     selectedSourceMessage(run, files, editing ? sources.filter(file =>
       path.relative(path.resolve(root, file), target)) : sources, versions),
     job.project && reader?.directory(),
-    !editing && /\.html?$/i.test(job.to) ? attachedPageImages(input, materials, pageResources) : [],
+    (!editing || !job.project) && /\.html?$/i.test(job.to) ? attachedPageImages(input, materials, pageResources) : [],
   ])
   const project = job.project && projectAuthorGuide(editing, job.to, job.offline)
   if (long && current && reader && original) {
@@ -190,9 +190,10 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
         throw new Error('本轮附件未提供全文，请先选择所需原件。')
       return [part]
     })
-    if (images.length) parts.push({ type: 'text', text: directHtmlFileGuide(images)
+    if (images.length) parts.push({ type: 'text', text: directHtmlFileGuide(editing
+      ? images.map(({ name, htmlSource }) => ({ name, path: htmlSource })) : images)
       + (job.project ? '\n相对入口引用上述图片路径，软件会把引用的原图随入口存为普通文件，无需另交图片。'
-        : '\n要用原图时在 HTML 中直接引用上述相对路径，软件会内嵌到单页。') })
+        : '\n要用原图时直接把上述地址写在 HTML 图片位置，软件会内嵌到单页。') })
     messages.push({ role: 'user', content: parts })
   }
   const brief = editing ? messages.splice(1, 1)[0] : undefined
@@ -208,7 +209,8 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
 // Trace the whole submission once. A stylesheet supplied with the new page
 // can reference both an original background and a new attachment.
 export async function projectResources(parts: ProjectPart[], root: string, entry: string,
-  images: Awaited<ReturnType<typeof attachedPageImages>>, original?: DocumentResources) {
+  images: Awaited<ReturnType<typeof attachedPageImages>>, original?: DocumentResources,
+  read?: (file: string) => Promise<string | undefined> | undefined) {
   const file = path.resolve(root, entry), base = path.dirname(file)
   const sources = new Map(parts.map(part => [normalizeWorkspacePath(path.resolve(root, part.to)), part.body]))
   const html = sources.get(normalizeWorkspacePath(file))
@@ -225,6 +227,10 @@ export async function projectResources(parts: ProjectPart[], root: string, entry
   const { linked } = await referencedPageFiles(html, base, async name => {
     const body = sources.get(normalizeWorkspacePath(name))
     if (typeof body === 'string') return body
+    // An existing local stylesheet or script may itself refer to an
+    // attachment. Trace it with the same precedence as the saved page.
+    const current = await read?.(name)
+    if (current !== undefined) return current
     const inherited = shared?.get(path.relative(base, name).split(path.sep).join('/'))
     return inherited && new TextDecoder().decode(inherited)
   }, assets.keys())

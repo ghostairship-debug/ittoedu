@@ -142,7 +142,8 @@ export async function attachedPageImages(input: Pick<ExecutionStart, 'inputConte
   const images = input.inputContext?.attachments.filter(inlineReferenceImage)
   if (!materials || !images?.length) return []
   return (await selectedAssets(images, materials, true, undefined, original)).map(({ name, path, reference }) => ({
-    name, path, read: async () => (await materials.readRepresentation(reference.attachmentId, reference.representationId)).bytes,
+    name, path, htmlSource: 'cw-result:' + encodeURIComponent(reference.attachmentId),
+    read: async () => (await materials.readRepresentation(reference.attachmentId, reference.representationId)).bytes,
   }))
 }
 
@@ -177,8 +178,17 @@ export async function linkedWebPages(attachments: InputContext['attachments'], m
 
 /** Opening an old reply must use its frozen workspace, never the current tab or
  * a resumed tool run. This reader cannot start a job or adopt late results. */
-export function pageImageReader(input: Pick<ExecutionStart, 'workspaceRoot' | 'documents'>): ResultImageReader {
+export function pageImageReader(input: Pick<ExecutionStart, 'workspaceRoot' | 'documents' | 'inputContext'>,
+  materials?: AttachmentService): ResultImageReader {
   return async resource => {
+    // A patch can insert an original selected this turn. Resolve only its
+    // image URL, leaving the page's existing files and same-named images alone.
+    const selected = input.inputContext?.attachments.find(item => item.attachmentId === resource && inlineReferenceImage(item))
+    if (selected && materials) {
+      const { snapshot, representation, bytes } = await materials.readRepresentation(resource, selected.representationId)
+      if (!directHtmlRepresentation(snapshot, selected) || representation.kind !== 'image') return null
+      return { bytes, mimeType: representation.mediaType }
+    }
     const reference = parseGeneratedImageReference(resource)
     if (!reference && !resource.startsWith('workspace-image:')) return null
     const images = (await import('../workbenchToolServices.js')).workbenchImageService()
