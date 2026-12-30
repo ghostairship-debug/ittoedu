@@ -113,9 +113,9 @@ it('S09 directory movement follows all open bindings and relative images, preser
   expect(await host.internalAPI.read(a.documentId)).toMatchObject({ model: { source: '# A\n![image](assets/image.png)\n' }, binding: { path: path.join(renamed, 'a.md') } })
 })
 
-it('S09 an interrupted physical rename repairs a cold recovery binding without replaying content or touching the old path', async () => {
+it.each(['after.md', 'Before.md'])('S09 an interrupted physical rename to %s repairs a cold recovery binding without replaying content or touching the old path', async name => {
   const { workspace, recovery } = await fixture()
-  const original = path.join(workspace, 'before.md'), moved = path.join(workspace, 'after.md')
+  const original = path.join(workspace, 'before.md'), moved = path.join(workspace, name)
   await fs.writeFile(original, 'disk')
   const host = new DocumentHostService(recovery, { fileOperations: { async rename(_from, _to, perform) {
     await perform()
@@ -127,14 +127,14 @@ it('S09 an interrupted physical rename repairs a cold recovery binding without r
   const listed = await host.files.listChildren({ workspaceId: root.workspaceId, directoryEntryId: root.rootEntryId })
   const source = listed.entries[0]
   if (source.status !== 'accessible') throw new Error('fixture')
-  expect(await host.files.rename({ operationId: 'rename-interrupted', workspaceId: root.workspaceId, sourceEntryId: source.entryId, name: 'after.md' })).toMatchObject({ status: 'failed' })
+  expect(await host.files.rename({ operationId: 'rename-interrupted', workspaceId: root.workspaceId, sourceEntryId: source.entryId, name })).toMatchObject({ status: 'failed' })
   const restarted = new DocumentHostService(recovery)
   const recoverable = await restarted.operate({ type: 'recoverable' }) as DocumentSnapshot[]
   expect(recoverable).toMatchObject([{ documentId: snapshot.documentId, revision: 1, undoDepth: 1, binding: { path: moved } }])
   await restarted.operate({ type: 'restore', documentId: snapshot.documentId })
   await restarted.saveToPath(snapshot.documentId)
   expect(await fs.readFile(moved, 'utf8')).toBe('recoverable draft')
-  await expect(fs.stat(original)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await fs.readdir(workspace)).toEqual([name])
 })
 
 it('S09 successful trash detaches an open draft into an untitled session while failed trash leaves the source and binding', async () => {

@@ -72,7 +72,8 @@ export interface WorkspaceMutationAction {
   operationId: string
   workspaceId: string
   kind: WorkspaceMutationKind
-  sources: Array<{ entryId: string; resolvedPath: string; kind: WorkspaceEntryKind }>
+  /** Prior spellings are verified before the rename, while the entry is still there. */
+  sources: Array<{ entryId: string; resolvedPath: string; kind: WorkspaceEntryKind; priorSpellings?: string[] }>
   target?: { workspaceId: string; directoryEntryId: string; resolvedDirectoryPath: string; resolvedPath: string }
   affectedPaths: string[]
   overwrite: boolean

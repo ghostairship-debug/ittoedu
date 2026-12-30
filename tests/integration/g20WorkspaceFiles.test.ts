@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { promises as fs, type BigIntStats } from 'node:fs'
+import { existsSync, promises as fs, renameSync, watch, type BigIntStats } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -321,21 +321,151 @@ describe('G20 S09 controlled workspace files', () => {
     expect(result).toMatchObject({ status: 'partial', items: [{ error: { code: 'rollback-failed' } }] })
   })
 
-  it('keeps a case-only rename on the same handle and removes only its own link if the source is busy', async () => {
+  it.runIf(process.platform === 'win32').each([false, true])('keeps a new save at the old name as soon as the destination appears (rollback: %s)', async rollback => {
+    const root = await temporaryRoot('g20-rename-save-')
+    const a = path.join(root, 'old.txt'), b = path.join(root, 'new.txt'), incoming = path.join(root, 'editor.tmp')
+    await fs.writeFile(a, 'first')
+    await fs.writeFile(incoming, 'saved again')
+    const files = new WorkspaceFiles({ aroundMutation: async (_action, perform) => {
+      const result = await perform()
+      if (rollback) throw new Error('binding commit failed')
+      return result
+    } })
+    const { workspaceId, rootEntryId } = await files.registerRoot(root)
+    const { entries } = await files.listChildren({ workspaceId, directoryEntryId: rootEntryId })
+    const sourceEntryId = accessible(entries, 'old.txt').entryId
+    const [from, to] = rollback ? [b, a] : [a, b]
+    let stillPresent: boolean | undefined, saveError: unknown
+    const watcher = watch(root, (event, name) => {
+      if (event !== 'rename' || name !== path.basename(to) || stillPresent !== undefined || !existsSync(to)) return
+      stillPresent = existsSync(from)
+      try { renameSync(incoming, from) } catch (error) { saveError = error }
+    })
+    try {
+      const result = await files.rename({ operationId: 'rename-save', workspaceId, sourceEntryId, name: 'new.txt' })
+      await vi.waitFor(() => expect(stillPresent).toBeDefined())
+      expect(saveError).toBeUndefined()
+      expect(await fs.readFile(from, 'utf8')).toBe('saved again')
+      expect(await fs.readFile(to, 'utf8')).toBe('first')
+      expect(stillPresent).toBe(false)
+      expect(result.status).toBe(rollback ? 'failed' : 'success')
+      if (rollback) expect(result.items[0]?.error?.code).toBe('coordination-rolled-back')
+      expect((await files.resolveEntry(workspaceId, sourceEntryId)).resolvedPath).toBe(to)
+    } finally { watcher.close() }
+  })
+
+  it.runIf(process.platform === 'win32')('rejects a substituted original without blocking a new selection after refresh', async () => {
+    const root = await temporaryRoot('g20-rename-substitute-')
+    const source = path.join(root, 'note.md'), prior = path.join(root, 'prior.md'), target = path.join(root, 'next.md')
+    await fs.writeFile(source, 'selected')
+    let swap = true
+    const host = hosts.track(new DocumentHostService(path.join(root, 'journal'), { fileOperations: {
+      async rename(from, _to, perform) {
+        if (swap) {
+          swap = false
+          await fs.rename(from, prior)
+          await fs.writeFile(from, 'external')
+        }
+        await perform()
+      },
+    } }))
+    const { workspaceId, rootEntryId } = await host.files.registerRoot(root)
+    async function rename(operationId: string) {
+      const { entries } = await host.files.listChildren({ workspaceId, directoryEntryId: rootEntryId })
+      return host.files.rename({ operationId, workspaceId, sourceEntryId: accessible(entries, 'note.md').entryId, name: 'next.md' })
+    }
+    expect((await rename('stale')).items[0]?.error?.code).toBe('entry-changed')
+    expect(await fs.readFile(source, 'utf8')).toBe('external')
+    expect(existsSync(target)).toBe(false)
+    expect(await rename('reselected')).toMatchObject({ status: 'success' })
+    expect(await fs.readFile(prior, 'utf8')).toBe('selected')
+    expect(await fs.readFile(target, 'utf8')).toBe('external')
+  })
+
+  it.runIf(process.platform === 'win32')('does not collapse a late hard link or block a spelling change of the selected link', async () => {
+    const root = await temporaryRoot('g20-rename-link-')
+    await fs.writeFile(path.join(root, 'Note.txt'), 'selected')
+    const host = hosts.track(new DocumentHostService(path.join(root, 'journal'), { fileOperations: {
+      async rename(from, to, perform) {
+        if (path.basename(to) === 'other.txt') await fs.link(from, to)
+        await perform()
+      },
+    } }))
+    const { workspaceId, rootEntryId } = await host.files.registerRoot(root)
+    const { entries } = await host.files.listChildren({ workspaceId, directoryEntryId: rootEntryId })
+    const sourceEntryId = accessible(entries, 'Note.txt').entryId
+    const result = await host.files.rename({ operationId: 'late-link', workspaceId, sourceEntryId, name: 'other.txt' })
+    expect(result.items[0]?.error?.code).toBe('same-name-conflict')
+    expect(await fs.readdir(root)).toEqual(expect.arrayContaining(['Note.txt', 'other.txt']))
+    const renamed = await host.files.rename({ operationId: 'case-link', workspaceId, sourceEntryId, name: 'note.txt' })
+    expect(renamed).toMatchObject({ status: 'success', items: [{ entryId: sourceEntryId }] })
+    expect(await fs.readdir(root)).toEqual(expect.arrayContaining(['note.txt', 'other.txt']))
+    expect(await fs.readFile(path.join(root, 'other.txt'), 'utf8')).toBe('selected')
+  })
+
+  it.runIf(process.platform === 'win32')('keeps the handle and draft when a second rename follows an external change of case', async () => {
+    const root = await temporaryRoot('g20-rename-spelling-')
+    const original = path.join(root, 'note.md')
+    await fs.writeFile(original, 'before')
+    const host = hosts.track(new DocumentHostService(path.join(root, 'journal')))
+    const opened = await host.open(original)
+    await host.internalAPI.dispatch({ documentId: opened.documentId, epoch: opened.epoch, baseRevision: opened.revision,
+      operationId: 'edit-case', actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source: 'draft' } } })
+    const { workspaceId, rootEntryId } = await host.files.registerRoot(root)
+    const selected = async (name: string) =>
+      accessible((await host.files.listChildren({ workspaceId, directoryEntryId: rootEntryId })).entries, name).entryId
+    const originalId = await selected('note.md')
+    await fs.rename(original, path.join(root, 'Note.md'))
+    host.files.releaseDirectoryListings(workspaceId)
+    const sourceEntryId = await selected('Note.md')
+    expect(sourceEntryId).toBe(originalId)
+    const result = await host.files.rename({ operationId: 'rename-case', workspaceId, sourceEntryId, name: 'final.md' })
+    expect(result.status).toBe('success')
+    await host.saveToPath(opened.documentId)
+    expect(await fs.readFile(path.join(root, 'final.md'), 'utf8')).toBe('draft')
+    expect(existsSync(original)).toBe(false)
+    expect((await host.files.resolveEntry(workspaceId, originalId)).resolvedPath).toBe(path.join(root, 'final.md'))
+  })
+
+  it.runIf(process.platform === 'win32')('keeps both resolved names and the unrelated open draft when K and K coexist', async () => {
+    const root = await temporaryRoot('g20-spelling-')
+    const a = path.join(root, 'K.md'), b = path.join(root, 'K.md')
+    await fs.writeFile(a, 'A')
+    await fs.writeFile(b, 'B', { flag: 'wx' })
+    const host = hosts.track(new DocumentHostService(path.join(root, 'journal')))
+    const opened = await host.open(a)
+    await host.internalAPI.dispatch({ documentId: opened.documentId, epoch: opened.epoch, baseRevision: opened.revision,
+      operationId: 'edit-k', actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source: 'A edited' } } })
+    const { workspaceId, rootEntryId } = await host.files.registerRoot(root)
+    const { entries } = await host.files.listChildren({ workspaceId, directoryEntryId: rootEntryId })
+    const original = accessible(entries, 'K.md').entryId, sourceEntryId = accessible(entries, 'K.md').entryId
+    expect((await host.files.resolveEntry(workspaceId, original)).resolvedPath).toBe(a)
+    const conflict = await host.files.rename({ operationId: 'collision', workspaceId, sourceEntryId, name: 'K.md' })
+    expect(conflict.items[0]?.error?.code).toBe('same-name-conflict')
+    expect(await fs.readFile(a, 'utf8')).toBe('A')
+    expect(await fs.readFile(b, 'utf8')).toBe('B')
+    const renamed = await host.files.rename({ operationId: 'to-free-name', workspaceId, sourceEntryId, name: 'free.md' })
+    expect(renamed.status).toBe('success')
+    expect((await host.internalAPI.read(opened.documentId)).binding).toMatchObject({ path: a })
+    await host.saveToPath(opened.documentId)
+    expect(await fs.readFile(a, 'utf8')).toBe('A edited')
+    expect(await fs.readFile(path.join(root, 'free.md'), 'utf8')).toBe('B')
+    expect((await host.files.resolveEntry(workspaceId, original)).resolvedPath).toBe(a)
+  })
+
+  it('keeps a case-only rename on the same handle and leaves a busy original in place', async () => {
     const root = await temporaryRoot('g20-files-case-')
     await fs.writeFile(path.join(root, 'Note.txt'), 'Original')
-    const files = new WorkspaceFiles()
+    const files = new WorkspaceFiles({ fileOperations: { rename: async (_source, target, perform) => {
+      if (path.basename(target) === 'next.txt') throw systemError('EBUSY')
+      await perform()
+    } } })
     const { workspaceId, rootEntryId } = await files.registerRoot(root)
     const { entries } = await files.listChildren({ workspaceId, directoryEntryId: rootEntryId })
     const sourceEntryId = accessible(entries, 'Note.txt').entryId
     const renamed = await files.rename({ operationId: 'case', workspaceId, sourceEntryId, name: 'note.txt' })
     expect(renamed).toMatchObject({ status: 'success', items: [{ entryId: sourceEntryId }] })
     const original = path.join(root, 'note.txt')
-    const unlink = fs.unlink.bind(fs)
-    vi.spyOn(fs, 'unlink').mockImplementation(async filename => {
-      if (filename === original) throw systemError('EBUSY')
-      await unlink(filename)
-    })
     const busy = await files.rename({ operationId: 'busy', workspaceId, sourceEntryId, name: 'next.txt' })
     expect(busy.items[0]?.error?.code).toBe('EBUSY')
     expect(await fs.readdir(root)).toEqual(['note.txt'])

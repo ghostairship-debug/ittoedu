@@ -5,6 +5,7 @@ import path from 'node:path'
 
 import type { WorkspaceEntryKind, WorkspaceOperationStatus, WorkspaceMutationKind, RegisteredWorkspaceRoot, ResolvedWorkspaceEntry, WorkspaceListItem, WorkspaceListPage, WorkspaceItemResult, WorkspaceOperationResult, WorkspaceMutationAction } from '../../shared/workbench/workspaceFiles'
 import type { DocumentKind, DocumentResources } from '../../shared/workbench/document'
+import { DocumentSaveFailure } from '../../shared/workbench/documentSave'
 import type { WorkbookChanges } from '../../shared/workbench/workbookStructure'
 import type { AuthorizedProjectRead } from './workspaceEmbeddedReferences'
 export type { WorkspaceEntryKind, WorkspaceOperationStatus, WorkspaceMutationKind, RegisteredWorkspaceRoot, ResolvedWorkspaceEntry, WorkspaceListItem, WorkspaceListPage, WorkspaceItemResult, WorkspaceOperationResult, WorkspaceMutationAction } from '../../shared/workbench/workspaceFiles'
@@ -12,7 +13,7 @@ import { documentFileStamp, readDocumentFileVersion } from './documentJournal'
 import { markdownReferences } from './documentSourceResources'
 import { documentOperationDigest } from '../../core/documents/documentDigest'
 import { prepareMarkdownMoveResources, prepareSourceAttachments } from './markdownMoveResources'
-import { publishNewFile } from './publishNewFile'
+import { publishNewFile, renameOriginalFile } from './publishNewFile'
 
 export type WorkspaceAroundMutation = (
   action: WorkspaceMutationAction,
@@ -112,6 +113,15 @@ const ATOMIC_DOCUMENT_TEMPORARY_NAME = /^\..+\.[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0
 
 function isMissing(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && (error as { code?: unknown }).code === 'ENOENT'
+}
+
+/** An earlier spelling may still point to this entry after an external case
+ * change. Only the filesystem can distinguish that from a different name. */
+export async function refersToFileEntry(filename: string, resolvedPath: string): Promise<boolean> {
+  if (filename === resolvedPath) return true
+  if (process.platform !== 'win32' || filename.toLowerCase() !== resolvedPath.toLowerCase()) return false
+  try { return (await fs.lstat(filename)).isFile() && await fs.realpath(filename) === resolvedPath }
+  catch (error) { if (isMissing(error)) return false; throw error }
 }
 
 function errorCode(error: unknown): string | undefined {
@@ -226,11 +236,13 @@ export class WorkspaceFiles {
       if (!stat.isFile() || stat.isSymbolicLink()) return false
       if (verifiedStamp ? documentFileStamp(stat) !== verifiedStamp : await readDocumentFileVersion(filename, kind) !== expectedVersion) return false
       const identity = this.fileIdentity(stat)
+      let matched = false
       for (const entry of known) {
-        if (this.pathKey(entry.resolvedPath) !== this.pathKey(resolvedPath)) continue
-        this.remember({ ...entry, identity })
+        if (!await refersToFileEntry(entry.resolvedPath, resolvedPath)) continue
+        this.remember({ ...entry, resolvedPath, identity })
+        matched = true
       }
-      return true
+      return matched
     } catch { return false }
   }
 
@@ -574,30 +586,42 @@ export class WorkspaceFiles {
 
   private async renameOrMove(operationId: string, workspaceId: string, kind: 'rename' | 'move', source: ResolvedWorkspaceEntry,
     target: WorkspaceDestination, overwrite: boolean, resourcePolicy?: 'copy' | 'cancel', beforeCommit?: () => void): Promise<WorkspaceItemResult> {
-    const affectedPaths = [source.resolvedPath, target.resolvedPath]
     const action = { ...this.action(operationId, workspaceId, kind, [source], target, overwrite), resourcePolicy }
+    const fileRename = kind === 'rename' && source.kind === 'file'
+    const base = { sourceEntryId: source.entryId, sourcePath: source.resolvedPath, targetPath: target.resolvedPath,
+      affectedPaths: [source.resolvedPath, target.resolvedPath] }
     // Two separately authorized roots can overlap. Moving into the same real
     // directory entry is a no-op even when the root handles differ; copying it
     // over itself and then deleting the source would delete the only file.
     if (source.resolvedPath === target.resolvedPath) {
-      return { status: 'success', sourceEntryId: source.entryId, entryId: source.entryId, sourcePath: source.resolvedPath,
-        targetPath: target.resolvedPath, affectedPaths }
+      return { ...base, status: 'success', entryId: source.entryId }
     }
     return this.coordinate(action, async () => {
-      if (this.pathKey(source.resolvedPath) !== this.pathKey(target.resolvedPath)) await this.requireAvailableTarget(target.resolvedPath, overwrite)
-      await this.assertTreeClosed(workspaceId, source.resolvedPath)
+      try {
+        if (fileRename) await this.requireAvailableTarget(target.resolvedPath, overwrite, source.resolvedPath)
+        else if (this.pathKey(source.resolvedPath) !== this.pathKey(target.resolvedPath)) await this.requireAvailableTarget(target.resolvedPath, overwrite)
+        await this.assertTreeClosed(workspaceId, source.resolvedPath)
+      } catch (error) {
+        if (!fileRename) throw error
+        return { result: publicFailure(error, base) }
+      }
       if (workspaceId === target.workspaceId) {
         try {
           const identity = this.entry(workspaceId, source.entryId).identity
           beforeCommit?.()
           await this.renamePath(source.resolvedPath, target.resolvedPath, source.kind, { identity })
           return {
-            result: { status: 'success', sourceEntryId: source.entryId, entryId: source.entryId, sourcePath: source.resolvedPath,
-              targetPath: target.resolvedPath, affectedPaths },
+            result: { ...base, status: 'success', entryId: source.entryId },
             commit: () => this.moveRememberedTree(workspaceId, source.resolvedPath, target.resolvedPath),
             rollback: () => this.renamePath(target.resolvedPath, source.resolvedPath, source.kind, { identity }),
           }
         } catch (error) {
+          // A definite refusal retires the binding intent. A missing acknowledgement
+          // must still escape so recovery can locate the original without replay.
+          if (fileRename &&
+              (error instanceof DocumentSaveFailure && error.publication === 'not-published' ||
+               error instanceof WorkspaceFilesError && ['same-name-conflict', 'entry-changed'].includes(error.code)))
+            return { result: publicFailure(error, base) }
           if (errorCode(error) !== 'EXDEV') throw error
         }
       }
@@ -615,14 +639,12 @@ export class WorkspaceFiles {
         const known = workspaceError(error, 'source-delete-failed')
         const changed = known.code === 'source-changed-after-copy' || known.code === 'target-changed-after-copy'
         const copied = known.code === 'target-changed-after-copy' ? undefined : await this.issueEntry(target.workspaceId, target.resolvedPath)
-        return { result: { status: 'partial', sourceEntryId: source.entryId, entryId: copied?.entryId,
-          sourcePath: source.resolvedPath, targetPath: target.resolvedPath, affectedPaths,
+        return { result: { ...base, status: 'partial', entryId: copied?.entryId,
           error: changed ? { code: known.code, message: known.message }
             : { code: 'source-delete-failed', message: `副本已验证，但源项未删除：${known.message}` } } }
       }
       return {
-        result: { status: 'success', sourceEntryId: source.entryId, entryId: source.entryId, sourcePath: source.resolvedPath,
-          targetPath: target.resolvedPath, affectedPaths },
+        result: { ...base, status: 'success', entryId: source.entryId },
         commit: () => this.moveRememberedTree(workspaceId, source.resolvedPath, target.resolvedPath, copiedIdentities, target.workspaceId),
         rollback: async () => {
           if (!await this.matchesPublication(target.resolvedPath, published))
@@ -717,14 +739,15 @@ export class WorkspaceFiles {
   // Staged files are siblings of the target. Direct moves may cross a volume,
   // in which case renameOrMove takes the verified-copy path instead.
   private async renamePath(source: string, target: string, kind: WorkspaceEntryKind, origin: 'staged' | { identity?: string }): Promise<void> {
-    const samePath = this.pathKey(source) === this.pathKey(target)
     const perform = async () => {
+      if (kind === 'file' && origin !== 'staged' && process.platform === 'win32') {
+        if (!origin.identity) throw new WorkspaceFilesError('entry-changed', '无法核实待移动的原件，文件未移动')
+        return renameOriginalFile(source, target, origin.identity)
+      }
       if (origin !== 'staged' && origin.identity && origin.identity !== this.fileIdentity(await fs.lstat(source, { bigint: true })))
         throw new WorkspaceFilesError('entry-changed', '待移动的原件已被替换，已保留当前文件')
-      if (kind === 'directory' || samePath) {
-        // Windows directory renames reject an occupied destination. Changing
-        // only the spelling of one entry must not create a second link.
-        if (!samePath) await this.requireAvailableTarget(target, false)
+      if (kind === 'directory') {
+        if (this.pathKey(source) !== this.pathKey(target)) await this.requireAvailableTarget(target, false)
         await fs.rename(source, target)
         return
       }
@@ -733,6 +756,7 @@ export class WorkspaceFiles {
         await fs.unlink(source).catch(() => {})
         return
       }
+      // Non-Windows hosts have no Windows file helper.
       const { identity } = origin
       if (!identity) throw new WorkspaceFilesError('EXDEV', '无法核实链接身份，需校验复制后移动')
       try { await fs.link(source, target) }
@@ -937,9 +961,10 @@ export class WorkspaceFiles {
     return { workspaceId, directoryEntryId, resolvedDirectoryPath: directory.resolvedPath, resolvedPath }
   }
 
-  private async requireAvailableTarget(target: string, overwrite: boolean): Promise<void> {
+  private async requireAvailableTarget(target: string, overwrite: boolean, original?: string): Promise<void> {
     try {
-      await fs.lstat(target)
+      const stat = await fs.lstat(target)
+      if (original && stat.isFile() && await fs.realpath(target) === original) return
       if (overwrite) throw new WorkspaceFilesError('overwrite-not-supported', '该受控操作尚不支持覆盖；请先使用明确的独立处理')
       throw new WorkspaceFilesError('same-name-conflict', '目标已存在，默认不覆盖')
     } catch (error) { if (!isMissing(error)) throw error }
@@ -997,12 +1022,13 @@ export class WorkspaceFiles {
     if (identity) {
       const matches = [...(this.entriesByIdentity.get(this.identityKey(workspaceId, identity)) ?? [])]
         .map(entryId => this.entry(workspaceId, entryId)).filter(entry => entry.kind === kind)
-      const missing = [] as EntryRecord[]
+      const relocated: EntryRecord[] = []
       for (const entry of matches) {
-        if (await fs.lstat(entry.resolvedPath).then(() => false, isMissing)) missing.push(entry)
+        if (await fs.lstat(entry.resolvedPath).then(() => false, isMissing) ||
+            kind === 'file' && await refersToFileEntry(entry.resolvedPath, resolvedPath)) relocated.push(entry)
       }
-      if (missing.length === 1) {
-        const previous = missing[0]!
+      if (relocated.length === 1) {
+        const previous = relocated[0]!
         if (existing && existing.entryId !== previous.entryId) this.forgetTree(workspaceId, resolvedPath)
         if (kind === 'directory') this.moveRememberedTree(workspaceId, previous.resolvedPath, resolvedPath)
         else this.remember({ ...previous, resolvedPath })
@@ -1051,8 +1077,12 @@ export class WorkspaceFiles {
     }
   }
 
+  // Both operands are resolved directory entries. Windows path.relative and
+  // Unicode case folding can equate distinct names such as K.txt and K.txt.
   private rememberedTree(workspaceId: string, source: string): EntryRecord[] {
-    return [...this.entries.values()].filter(entry => entry.workspaceId === workspaceId && this.isSameOrDescendant(entry.resolvedPath, source))
+    const prefix = source.endsWith(path.sep) ? source : source + path.sep
+    return [...this.entries.values()].filter(entry => entry.workspaceId === workspaceId
+      && (entry.resolvedPath === source || entry.resolvedPath.startsWith(prefix)))
   }
 
   private async rememberedIdentities(workspaceId: string, source: string, target: string): Promise<Map<string, string | undefined>> {
@@ -1092,7 +1122,7 @@ export class WorkspaceFiles {
 
   private forgetTree(workspaceId: string, root: string): void {
     this.invalidateDirectoryListings(workspaceId, root, true)
-    for (const entry of [...this.entries.values()]) if (entry.workspaceId === workspaceId && this.isSameOrDescendant(entry.resolvedPath, root)) {
+    for (const entry of this.rememberedTree(workspaceId, root)) {
       this.entries.delete(entry.entryId)
       this.entriesByPath.delete(this.entryPathKey(workspaceId, entry.resolvedPath))
       this.forgetIdentity(entry)
@@ -1128,7 +1158,7 @@ export class WorkspaceFiles {
     return process.platform === 'win32' ? normalized.toLocaleLowerCase('en-US') : normalized
   }
 
-  private entryPathKey(workspaceId: string, resolvedPath: string): string { return `${workspaceId}\u0000${this.pathKey(resolvedPath)}` }
+  private entryPathKey(workspaceId: string, resolvedPath: string): string { return `${workspaceId}\u0000${resolvedPath}` }
   private identityKey(workspaceId: string, identity: string): string { return `${workspaceId}\u0000${identity}` }
 
   private temporarySibling(target: string, operationId: string): string {

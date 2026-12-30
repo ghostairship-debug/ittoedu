@@ -4,7 +4,7 @@ import path from 'node:path'
 import type { DocumentBinding, DurableDocumentState } from '../../shared/workbench/document'
 import type { DocumentRegistry } from '../../core/documents/DocumentRegistry'
 import type { createDocumentJournal } from './documentJournal'
-import type { WorkspaceAroundMutation, WorkspaceMutationAction } from './WorkspaceFiles'
+import { refersToFileEntry, type WorkspaceAroundMutation, type WorkspaceMutationAction } from './WorkspaceFiles'
 import { FileAccessQueue } from './FileAccessQueue'
 import { readDocumentFileVersion, readVersionedBinaryDocument } from './documentJournal'
 
@@ -14,16 +14,42 @@ interface BindingIntent { schemaVersion: 1; operationId: string; source: string;
   entries: { documentId: string; before: FileBinding; after: DocumentBinding; fileIdentity?: string; fileVersion?: string | null; documentKind?: DurableDocumentState['model']['kind'] }[] }
 const key = (filename: string) => process.platform === 'win32' ? path.resolve(filename).toLowerCase() : path.resolve(filename)
 const exists = async (filename: string) => { try { await fs.lstat(filename); return true } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error } }
-const physicalIdentity = async (filename: string) => { try { const stat = await fs.lstat(filename, { bigint: true }); return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}` } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error } }
+async function physicalIdentity(filename: string, exactName = false) {
+  try {
+    // After a case-only rename both spellings can still open the same file.
+    if (exactName && await fs.realpath(filename) !== filename) return null
+    const stat = await fs.lstat(filename, { bigint: true })
+    return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`
+  } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error }
+}
 const inside = (filename: string, parent: string) => { const relative = path.relative(key(parent), key(filename)); return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative)) }
+
+type MutationSource = WorkspaceMutationAction['sources'][number]
+// Resolve old bindings before moving the file. Once moved, the old name can
+// already belong to somebody else and must not be queried to infer a binding.
+export async function captureSourceSpelling(source: MutationSource, filename: string): Promise<boolean> {
+  if (filename === source.resolvedPath) return true
+  if (!await refersToFileEntry(filename, source.resolvedPath)) return false
+  const spellings = source.priorSpellings ??= []
+  if (!spellings.includes(filename)) spellings.push(filename)
+  return true
+}
+
+async function sourceBinding(source: MutationSource, binding: DocumentBinding): Promise<FileBinding | undefined> {
+  if (binding.kind !== 'file') return
+  if (source.kind === 'directory') return inside(binding.path, source.resolvedPath) ? binding : undefined
+  if (await captureSourceSpelling(source, binding.path)) return { ...binding, path: source.resolvedPath }
+}
 
 /** Relocate an existing identity only through the exact formal file-operation source. */
 export function relocatedDocumentPath(action: WorkspaceMutationAction, filename: string): string | undefined {
   if (action.kind !== 'rename' && action.kind !== 'move') return
   const source = action.sources[0]
-  if (!source || !(source.kind === 'directory' ? inside(filename, source.resolvedPath) : key(filename) === key(source.resolvedPath))) return
+  if (!source) return
+  if (source.kind === 'file' ? filename !== source.resolvedPath && !source.priorSpellings?.includes(filename)
+    : !inside(filename, source.resolvedPath)) return
   if (!action.target) throw new Error('文件移动缺少正式目标')
-  return path.join(action.target.resolvedPath, path.relative(source.resolvedPath, filename))
+  return source.kind === 'file' ? action.target.resolvedPath : path.join(action.target.resolvedPath, path.relative(source.resolvedPath, filename))
 }
 
 /** A small physical-move intent repairs binding journals if the process dies between document ACKs. */
@@ -113,12 +139,14 @@ export class DocumentFileCoordinator {
     try { await handle.writeFile(JSON.stringify(intent)); await handle.sync() } finally { await handle.close() }
     try { await fs.rename(temporary, filename) } catch (error) { await fs.rm(temporary, { force: true }); throw error }
   }
-  private async states(source: string, directory: boolean): Promise<DurableDocumentState[]> {
-    const states: DurableDocumentState[] = []
+  private async states(source: MutationSource) {
+    const states: (DurableDocumentState & { binding: FileBinding })[] = []
     for (const entry of await this.journal.listBindings()) {
-      if (entry.binding.kind !== 'file' || !(directory ? inside(entry.binding.path, source) : key(entry.binding.path) === key(source))) continue
+      if (!await sourceBinding(source, entry.binding)) continue
       const state = await this.journal.recover(entry.documentId)
-      if (state) states.push(state)
+      if (!state) continue
+      const binding = await sourceBinding(source, state.binding)
+      if (binding) states.push({ ...state, binding })
     }
     return states
   }
@@ -155,8 +183,7 @@ export class DocumentFileCoordinator {
     if (!source) throw new Error('文件操作缺少源句柄')
     const sourceIdentity = await physicalIdentity(source.resolvedPath)
     if (action.kind !== 'trash' && !sourceIdentity) throw new Error('文件移动源身份无法确认，文件未移动')
-    const affected = (await this.states(source.resolvedPath, source.kind === 'directory')).filter(state => state.binding.kind === 'file' &&
-      (source.kind === 'directory' ? inside(state.binding.path, source.resolvedPath) : key(state.binding.path) === key(source.resolvedPath)))
+    const affected = await this.states(source)
     const performWithoutBindings = async () => {
       if (action.kind === 'trash' || !sourceIdentity) return perform()
       const filename = this.filename(action.operationId, source.resolvedPath)
@@ -179,18 +206,19 @@ export class DocumentFileCoordinator {
     }
     if (!affected.length) return performWithoutBindings()
     const live = affected.map(state => state.documentId).filter(id => this.registry.has(id))
-    const entries = await Promise.all(affected.map(async state => ({ documentId: state.documentId, before: state.binding as FileBinding,
-      after: this.destination(action, state.binding as FileBinding), fileIdentity: await physicalIdentity((state.binding as FileBinding).path) ?? undefined,
-      fileVersion: await readDocumentFileVersion((state.binding as FileBinding).path, state.model.kind), documentKind: state.model.kind })))
+    const entries = await Promise.all(affected.map(async state => ({ documentId: state.documentId, before: state.binding,
+      after: this.destination(action, state.binding), fileIdentity: await physicalIdentity(state.binding.path) ?? undefined,
+      fileVersion: await readDocumentFileVersion(state.binding.path, state.model.kind), documentKind: state.model.kind })))
     const destinations = entries.flatMap(entry => [entry.before, ...(entry.after.kind === 'file' ? [entry.after] : [])])
     return this.registry.withFileBindings(live, destinations, async leases => {
       // Capture after any earlier save finished; do not erase an existing external-file conflict.
       for (const entry of [...entries]) {
         const current = leases.get(entry.documentId)?.read().binding
         if (current) {
-          if (current.kind !== 'file' || !(source.kind === 'directory' ? inside(current.path, source.resolvedPath) : key(current.path) === key(source.resolvedPath))) {
+          const binding = await sourceBinding(source, current)
+          if (!binding) {
             entries.splice(entries.indexOf(entry), 1)
-          } else { entry.before = current; entry.after = this.destination(action, current) }
+          } else { entry.before = binding; entry.after = this.destination(action, binding) }
         }
       }
       if (!entries.length) return performWithoutBindings()
@@ -241,12 +269,13 @@ export class DocumentFileCoordinator {
       if (intent.schemaVersion !== 1 || !Array.isArray(intent.entries) || !path.isAbsolute(intent.source) ||
         !['rename', 'move', 'trash'].includes(intent.kind) || (intent.target !== undefined && !path.isAbsolute(intent.target))) throw new Error('文件绑定恢复记录无效')
       const pending = new Set<number>()
+      const exactName = process.platform === 'win32' && intent.kind === 'rename' && intent.action?.sources[0]?.kind === 'file'
       const choices = await Promise.all(intent.entries.map(async entry => {
-        const atSource = await exists(entry.before.path)
-        const atTarget = entry.after.kind === 'file' && await exists(entry.after.path)
-        const matchesOriginal = async (filename: string) => entry.fileIdentity && await physicalIdentity(filename) === entry.fileIdentity
-        const sourceOriginal = atSource && await matchesOriginal(entry.before.path)
-        const targetOriginal = atTarget && entry.after.kind === 'file' && await matchesOriginal(entry.after.path)
+        const source = await physicalIdentity(entry.before.path, exactName)
+        const target = entry.after.kind === 'file' ? await physicalIdentity(entry.after.path, exactName) : null
+        const atSource = source !== null, atTarget = target !== null
+        const sourceOriginal = atSource && source === entry.fileIdentity
+        const targetOriginal = atTarget && target === entry.fileIdentity
         const versionMatches = async (filename: string) => entry.documentKind && entry.fileVersion != null && await readDocumentFileVersion(filename, entry.documentKind) === entry.fileVersion
         const sourceVersion = !sourceOriginal && !targetOriginal && atSource && await versionMatches(entry.before.path)
         const targetVersion = !sourceOriginal && !targetOriginal && atTarget && entry.after.kind === 'file' && await versionMatches(entry.after.path)
@@ -278,8 +307,8 @@ export class DocumentFileCoordinator {
       if (pending.size) throw new Error('文件位置尚未确认，已保留相关路径与恢复稿；其他文件可继续使用')
       let moved = choices.some(choice => choice.physical === 'after')
       if (!intent.entries.length && intent.sourceIdentity && intent.target) {
-        const sourceMatches = await physicalIdentity(intent.source) === intent.sourceIdentity
-        const targetMatches = await physicalIdentity(intent.target) === (intent.targetIdentity ?? intent.sourceIdentity)
+        const sourceMatches = await physicalIdentity(intent.source, exactName) === intent.sourceIdentity
+        const targetMatches = await physicalIdentity(intent.target, exactName) === (intent.targetIdentity ?? intent.sourceIdentity)
         if (sourceMatches === targetMatches) throw new Error('文件移动身份尚未确认，已保留相关路径与恢复稿')
         moved = targetMatches
       }

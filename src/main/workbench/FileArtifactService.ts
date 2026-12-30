@@ -7,7 +7,7 @@ import type { WorkbookChanges } from '../../shared/workbench/workbookStructure'
 import type { DocumentHostService } from './DocumentHostService'
 import { documentFileStamp, readDocumentFileVersion } from './documentJournal'
 import { AgentFileOutcomeUnknown } from '../../core/tools/AgentFileTools'
-import { relocatedDocumentPath } from './DocumentFileCoordinator'
+import { captureSourceSpelling, relocatedDocumentPath } from './DocumentFileCoordinator'
 import { prepareMediaFileContent, MediaFilesService } from './mediaFiles/MediaFilesService'
 import { FileArtifactHistory, type ArtifactHistoryMetadata, type ArtifactHistorySnapshot, type OfficeDraftRecovery } from './FileArtifactHistory'
 import { findOfficeDraft, officeDrafts, relocateOfficeDraft } from './office/OfficeDrafts'
@@ -34,6 +34,10 @@ export class FileArtifactService {
     if (historyDirectory) this.histories = new FileArtifactHistory(historyDirectory)
     host.fileCoordinator.subscribeTargetChecks?.(async action => {
       const source = action.sources[0], target = action.target?.resolvedPath
+      if (source?.kind === 'file' && (action.kind === 'rename' || action.kind === 'move')) {
+        const binding = this.bindings.get(this.key(source.resolvedPath))
+        if (binding) await captureSourceSpelling(source, binding.path)
+      }
       if (!target || source && this.key(path.resolve(source.resolvedPath)) === this.key(path.resolve(target))) return
       await this.assertOfficeTarget(target, source?.kind === 'directory')
     })

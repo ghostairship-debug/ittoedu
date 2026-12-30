@@ -44,15 +44,16 @@ async function fixture() {
   return { root, directory, host, service, workspace, entry, open }
 }
 
-it('rebinds a renamed open PNG, preserves unsaved undo/redo and saves only the new location', async () => {
+it.each(process.platform === 'win32' ? ['picture.png', 'Picture.png'] : ['picture.png'])('rebinds a renamed open PNG from %s, preserves unsaved undo/redo and saves only the new location', async name => {
   const h = await fixture()
   const original = path.join(h.directory, 'picture.png'), target = path.join(h.directory, 'renamed.png')
   const bytes = await sharp({ create: { width: 30, height: 10, channels: 3, background: '#ffffff' } }).png().toBuffer()
   await fs.writeFile(original, bytes)
   const draft = await h.open(original)
   await draft.apply({ type: 'image.rotate', degrees: 90 }); await draft.undo()
+  if (name !== 'picture.png') await fs.rename(original, path.join(h.directory, name))
   const result = await h.host.files.rename({ operationId: 'rename-open-image', workspaceId: h.workspace.workspaceId,
-    sourceEntryId: await h.entry('picture.png'), name: 'renamed.png' })
+    sourceEntryId: await h.entry(name), name: 'renamed.png' })
   expect(result.status).toBe('success')
   expect(draft.read()).toMatchObject({ base: { binding: { path: target, bindingVersion: 2 } }, operations: [], redo: [{ type: 'image.rotate' }] })
   await fs.writeFile(original, 'unrelated new file at old path')
