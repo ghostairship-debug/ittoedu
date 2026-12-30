@@ -6,6 +6,7 @@ import type {} from '@univerjs/sheets-formula/facade'
 
 import type { XlsxCalculator, XlsxCalculatedCell, XlsxCalculationIssue, XlsxScalar } from '../../../core/office/xlsxCalculation'
 import { cellName } from '../../../shared/workbench/xlsxCoordinates'
+import { parseA1Range } from '../../../shared/workbench/xlsxReferenceSyntax'
 
 const excelErrors = new Set(['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#SPILL!', '#CALC!', '#GETTING_DATA'])
 // This adapter intentionally projects calculation data, not file-system identity,
@@ -18,6 +19,22 @@ const timeOrRandomFunctions = new Set(['NOW', 'TODAY', 'RAND', 'RANDARRAY', 'RAN
 export function formulaCode(formula: string): string {
   return formula.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'/g, text =>
     text.startsWith('"') ? ' ' : text.includes('[') ? '[]' : text.includes(':') ? "'' : ''" : "''")
+}
+
+// The engine accepts Data!A1:Data!A2. Exempt only proven same-sheet
+// endpoints from the 3-D check, keeping the spelling used by FORMULATEXT.
+function rangeCheckCode(formula: string, sheets: ReadonlyMap<string, string>, owner?: string) {
+  if (!formula.includes(':') || !formula.includes('!')) return formulaCode(formula)
+  const sheetKey = (name: string) => (name.startsWith("'") ? name.slice(1, -1).replaceAll("''", "'") : name).toLowerCase()
+  const ranges = /"(?:[^"]|"")*"|(?<![#\]!\p{L}\p{N}_.$])(?:('(?:[^']|'')*'|[\p{L}\p{N}_.]+)!)?([A-Za-z0-9$]+)\s*:\s*('(?:[^']|'')*'|[\p{L}\p{N}_.]+)!([A-Za-z0-9$]+)(?![!\p{L}\p{N}_.$(])|'(?:[^']|'')*'/gu
+  return formulaCode(formula.replace(ranges, (token, left: string | undefined, from: string, right: string, to: string) => {
+    if (!right || !parseA1Range(from + ':' + to)) return token
+    // A bare first token might itself be the start sheet of a 3-D range.
+    if (!left && sheets.has(from.toLowerCase())) return token
+    const sheet = sheetKey(right)
+    if (!sheets.has(sheet) || sheet !== (left ? sheetKey(left) : owner?.toLowerCase())) return token
+    return (left ? left + '!' : '') + from + ':' + to
+  }))
 }
 /** Excel requires a future-function name immediately followed by "(". Leave
  * unmatched tokens intact, including spaces that denote range intersection. */
@@ -163,10 +180,10 @@ export const calculateXlsxHeadless: XlsxCalculator = async (input, options) => {
     injector.get(ISheetRowFilteredService).register((unit, sheet, row) => unit === unitId && (filteredRows.get(sheet)?.has(row) ?? false))
     const functions = injector.get(IFunctionService)
     adaptSheetNames(functions, sheetNames, originals)
-    function preflight(formula: string, location: string) {
-      const code = formulaCode(formula)
+    function preflight(formula: string, location: string, owner?: string) {
+      const code = rangeCheckCode(formula, sheetNames, owner)
       if (/:\s*(?:''|[^\s\\/*+\-^&=<>%:,;()\[\]{}"'!]+)!/.test(code))
-        issues.push({ location, code: 'formula-reference-not-supported', message: '保留原公式：当前计算路径不能可靠计算三维或双端点工作表引用。' })
+        issues.push({ location, code: 'formula-reference-not-supported', message: '保留原公式：当前计算路径不能可靠计算三维或跨表双端点引用。' })
       if (/[\[\]{}]/.test(code)) issues.push({ location, code: 'formula-reference-not-supported', message: '保留原公式：当前计算路径不支持外部、结构化或数组引用。' })
       for (const match of code.matchAll(/(?<![\w.])([A-Za-z_][A-Za-z_0-9.]*)\s*\(/g)) {
         const token = (xlsxFutureFunctionName(match[1]) ?? match[1]).toUpperCase()
@@ -179,7 +196,7 @@ export const calculateXlsxHeadless: XlsxCalculator = async (input, options) => {
     const unavailable = new Set<string>()
     for (const sheet of input.sheets) for (const cell of sheet.cells) if (cell.formula !== undefined) {
       const before = issues.length
-      preflight(cell.formula, `${sheet.name}!R${cell.row}C${cell.column}`)
+      preflight(cell.formula, `${sheet.name}!R${cell.row}C${cell.column}`, sheet.name)
       if (issues.length !== before) unavailable.add(key(sheet.id, cell.row - 1, cell.column - 1))
     }
     const localIssues = issues.length
@@ -188,7 +205,7 @@ export const calculateXlsxHeadless: XlsxCalculator = async (input, options) => {
       const item = input.names[index]
       // Excel's print/filter names are metadata, not user formula definitions.
       if (/^_xlnm\./i.test(item.name)) continue
-      preflight(item.formula, `名称 ${item.name}`)
+      preflight(item.formula, `名称 ${item.name}`, item.sheetId && input.sheets.find(sheet => sheet.id === item.sheetId)?.name)
       names.registerDefinedName(unitId, { id: `name-${index}`, name: item.name,
         formulaOrRefString: calculationFormula(item.formula, sheetNames), ...(item.sheetId ? { localSheetId: item.sheetId } : {}) })
     }
