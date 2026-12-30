@@ -1,8 +1,13 @@
 import { z } from 'zod'
 import { escapeHtmlText as text } from '../../../shared/html/htmlSourceEscaping'
 
+const glass = z.enum(['open','covered'])
 export const labSchema = z.object({
   axis:z.string(), values:z.array(z.number()).min(1),
+  axisUnit:z.string().optional(), valueUnit:z.string().optional(),
+  scene:z.union([z.enum(['landscape','press','ruler']),z.array(glass).length(2)])
+    .describe('可选实物。自然观测 landscape，印刷 press，两杯摄氏温度按顺序给开盖状态，默认差距尺。').optional().catch(undefined),
+  forecast:z.boolean().describe('开场隐藏末次读数，先猜后揭晓。').optional(),
   series:z.array(z.object({label:z.string(), values:z.array(z.number())})).min(1),
 })
 

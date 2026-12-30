@@ -82,6 +82,7 @@ export const meterStyle = `
   content:"";display:inline-block;width:.64em;height:.64em;margin-right:.46em;vertical-align:.04em;
   background:var(--meter-color);border:1px solid #fff0c9;border-radius:50%;box-shadow:0 1px 2px #001416
 }
+.instrument-meters .meter-channel:nth-child(2) .meter-label::before{border-radius:1px;transform:rotate(45deg)}
 .instrument-meters .meter-value{
   display:flex;align-items:baseline;gap:.13em;line-height:1.1;margin-top:.16em;
   font-size:min(6.7cqw,17.8cqw / var(--meter-width,3));font-variant-numeric:tabular-nums

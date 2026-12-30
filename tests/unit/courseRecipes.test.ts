@@ -58,6 +58,31 @@ it('keeps the author in control of the lesson and avoids invalid comparisons', (
   expect(tool.body(JSON.stringify({title:'自制',lab,custom:{pages:[{title:'一',main:raw}]}}))).toBe(raw)
 })
 
+it('sends only the selected illustration and keeps an unspecified context neutral', () => {
+  const author=courseSubmission('lab','index.html')
+  const lab={axis:'时刻 / 时',values:[2,3,5],series:[{label:'甲 / ℃',values:[2,5,1]},{label:'乙 / ℃',values:[1,3,5]}]}
+  const page=(args:object)=>assembled(author.body(JSON.stringify({title:'山里的一杯水',lab:{...lab,...args}})))[0]!.body
+  expect(page({})).toContain('rc-rule')
+  expect(page({})).not.toContain('cv-plate')
+  expect(page({scene:'landscape',forecast:true})).toContain('data-guided data-forecast')
+  const mixed=assembled(author.body(JSON.stringify({title:'短课',lab:{...lab,forecast:true},custom:{pages:[{title:'先讨论'},{title:'自己取证'}]}})))[0]!.body
+  expect(mixed).toContain('先讨论')
+  expect(mixed).toContain('aria-label="双轨记录仪" data-forecast')
+  expect(mixed).not.toContain('data-guided data-forecast')
+  const art=page({scene:['covered','open']})
+  expect(art).toContain('cv-plate')
+  expect(art).not.toContain('rc-rule')
+  expect(page({scene:'unknown'})).toContain('rc-rule')
+  const series=lab.series.map((m,i)=>({...m,label:i?'容器（隔热）':'容器（普通）'}))
+  const cups=page({series,scene:['covered','open']})
+  expect(cups).toContain('cv-plate')
+  expect(cups).toContain('<th>容器（隔热） / ℃</th>')
+  const twoUnits=page({series,axis:'距离',axisUnit:'米',valueUnit:'克'})
+  expect(twoUnits).toContain('<th>距离 / 米</th><th>容器（普通） / 克</th>')
+  expect(page({series,axis:'用时',unit:'秒',scene:['open','open']})).toContain('<th>用时 / 秒</th><th>容器（普通） / ℃</th>')
+  expect(page({scene:['open','covered'],series:[series[0],{...series[1],label:'乙 / ℉'}]})).toContain('class="c-lab"')
+})
+
 it('keeps hundreds of local alternatives out of the author interface and only ships selected styles', () => {
   const tool = () => courseSubmission('sections','index.html')
   const before = tool().tool

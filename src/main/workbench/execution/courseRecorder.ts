@@ -3,24 +3,44 @@ import { escapeHtmlText as text } from '../../../shared/html/htmlSourceEscaping'
 import type { labSchema } from './courseLab'
 import { meterMarkup, meterScript, meterStyle } from './courseMeter'
 import { plotMarkup, plotScript, plotStyle } from './coursePlot'
+import { comparator } from './courseComparator'
+import { vessels } from './courseVessels'
+import { landscape } from './courseLandscape'
+import { press } from './coursePress'
+import { fieldNotes } from './courseFieldNotes'
+import { forecastScript } from './courseForecast'
 
 type Lab = z.infer<typeof labSchema>
+
+// A declared scale belongs to the whole experiment. Parentheses in object
+// names can describe the apparatus. Keep those notes in the source table.
+function headingsFor(lab: Lab) {
+  const declared=lab.valueUnit?.trim() || (Array.isArray(lab.scene) ? '℃' : '')
+  return lab.series.map(({label})=>{
+    if (!declared || /[／/][^（）()]+$/.test(label)) return label
+    const note=label.match(/[（(]([^（）()]+)[）)]\s*$/)?.[1]?.trim()
+    if(note===declared) return label
+    if(note && /^(°[CF]|[℃℉K]|摄氏度|华氏度)$/.test(note)) return label
+    return label+' / '+declared
+  })
+}
 
 // A shared scale and a signed difference require paired, comparable readings.
 export function canRecord(lab: Lab) {
   const unit = (label:string) => label.match(/[／/（(]\s*([^／/（）()]+)[）)]?$/)?.[1]?.trim()
+  const labels=headingsFor(lab)
   return lab.series.length === 2 && lab.values.length > 1 &&
     lab.values.every((v,i) => !i || v > lab.values[i-1]!) &&
     lab.series.every(s => s.values.length === lab.values.length) &&
-    unit(lab.series[0]!.label) === unit(lab.series[1]!.label)
+    unit(labels[0]!) === unit(labels[1]!)
 }
 
 export function observationPages() {
   return [
-    {title:'先看两条线',main:'两组从哪里出发？',aside:'沿着线看一遍。什么时候靠得近，什么时候离得远？'},
-    {title:'读出同一刻',main:'移动读数尺，停在一个实测点。',aside:'看上方两只表，再从图中找出对应的两个点。'},
-    {title:'截取一段证据',main:'选一点记 A，换一点记 B。',aside:'拖动纸上的 A 或 B，就能换一段再比。'},
-    {title:'用证据判断',main:'用你选的一段作证。'},
+    {title:'两条线，怎样变？',main:'从起点看起，找一找两条线什么时候靠得最近。'},
+    {title:'同一刻，相差多少？',main:'拖动图上的游标，读出同一刻的两个数。'},
+    {title:'截取一段证据',main:'在图上点两次定起终点，拖动 A 或 B 换段。'},
+    {title:'用证据判断'},
   ]
 }
 
@@ -33,12 +53,17 @@ const finishes = {
 }
 
 export function recorderSurface(lab: Lab, guided: boolean, theme: keyof typeof finishes = 'field') {
-  const headings = [lab.axis,...lab.series.map(s=>s.label)]
+  const setting = lab.scene
+  const axis=lab.axisUnit?.trim() && !/[／/（(]/.test(lab.axis) ? lab.axis+' / '+lab.axisUnit.trim() : lab.axis
+  const headings=[axis,...headingsFor(lab)]
+  const celsius=headings.slice(1).every(h=>/(?:℃|°C|摄氏度)[）)]?$/.test(h.trim()))
+  const art = !guided ? null : Array.isArray(setting) && celsius ? vessels(setting.map(lid=>lid==='covered'))
+    : setting==='landscape' ? landscape() : setting==='press' ? press() : comparator()
   const source = '<table><thead><tr>'+headings.map(k=>'<th>'+text(k)+'</th>').join('')+'</tr></thead><tbody>\n'
     +lab.values.map((v,i)=>'<tr><th>'+v+'</th>'+lab.series.map(s=>'<td>'+s.values[i]+'</td>').join('')+'</tr>').join('\n')
     +'\n</tbody></table>'
   return {
-    html:`<aside class="r-case" aria-label="双轨记录仪"${guided ? ' data-guided' : ''}>
+    html:`<aside class="r-case" aria-label="双轨记录仪"${guided ? ' data-guided' : ''}${lab.forecast ? ' data-forecast' : ''}>
       <div class="r-rack">${meterMarkup()}</div>
       <div class="r-window"><div class="instrument-plot">${plotMarkup()}</div></div>
       <div class="r-console">
@@ -49,6 +74,7 @@ export function recorderSurface(lab: Lab, guided: boolean, theme: keyof typeof f
       </div>
     </aside>
     <section class="r-notes" aria-label="课堂证据">
+      ${art ? '<div class="r-scene" aria-hidden="true">'+art.html+'</div>' : ''}
       <div class="r-work"></div>
       <div class="r-receipt"></div>
     </section>
@@ -58,10 +84,29 @@ export function recorderSurface(lab: Lab, guided: boolean, theme: keyof typeof f
       <h3>原始读数</h3>
       ${source}
     </dialog>`,
-    css:[recorderStyle,meterStyle,plotStyle,finishes[theme]].join('\n'),
-    script:';(() => {\n'+meterScript+'\n;'+plotScript+'\n;'+recorderScript+'\n})();',
+    css:[recorderStyle,meterStyle,plotStyle,finishes[theme],guided ? fieldNotes : lab.forecast ? forecastDock : '',art?.css].join('\n'),
+    script:';(() => {\n'+meterScript+'\n;'+plotScript+'\n;'+(art?.script??'')+'\n;'+recorderScript+'\n})();',
   }
 }
+
+
+// A custom lesson can replace the teaching sequence while keeping an
+// explicitly requested prediction. Dock it in the instrument, independent
+// of which slide is visible, until the teacher dismisses the comparison.
+const forecastDock = `
+.r-case>.r-notes{display:grid;grid-template-columns:1fr auto;align-items:center;gap:1em;background:#fff7de;padding:.55em .8em;border-radius:.32em;flex:none}
+.r-case:has(>.r-notes) .r-rack,.r-case:has(>.r-notes) :is(.r-pin,.r-clear){display:none}
+.r-case>.r-notes .r-receipt{margin:0;padding:0;border:0;display:grid}
+.r-case>.r-notes .r-action{background:#125853;color:#fff4d5}
+.r-case>.r-notes .r-sliders label{display:grid;grid-template-columns:1fr auto;align-items:center;margin-top:.2em}
+.r-case>.r-notes .r-sliders input{grid-column:1/-1;width:100%;margin:0;min-height:24px;accent-color:currentColor}
+.r-case>.r-notes .r-sliders output{font-weight:bold}
+.r-case>.r-notes .r-compare :is(td,th){padding:.15em}
+@media(max-width:600px){
+ .r-case>.r-notes{display:block}
+ .r-case>.r-notes .r-receipt{display:flex}
+}
+`
 
 const recorderStyle = `
 body[data-preset=instrument]{
@@ -204,17 +249,26 @@ const book = $('.r-archive'), grid = book.querySelector('table'), guided = rack.
 const keys = Array.from(grid.tHead.rows[0].cells, cell => cell.textContent.trim())
 const raw = Array.from(grid.tBodies[0].rows)
 const [ticks,...series] = keys.map((_,j)=>raw.map(row=>Number(row.cells[j].textContent.trim())))
-const labels = keys.slice(1), domain = series.flat()
-const low = Math.min(...domain), high = Math.max(...domain)
-const unit = 10**Math.floor(Math.log10((high-low || Math.abs(high) || 1)/4))
-const pitch = [1,2,2.5,5,10].find(v => v*unit >= (high-low)/4)*unit
-const base = Math.floor(low/pitch)*pitch
-const top = Math.max(base+4*pitch,Math.ceil(high/pitch)*pitch)
+const labels = keys.slice(1)
+${forecastScript}
+function limits(count){
+  const domain=series.flatMap(col=>col.slice(0,count))
+  const low = Math.min(...domain), high = Math.max(...domain)
+  const unit = 10**Math.floor(Math.log10((high-low || Math.abs(high) || 1)/4))
+  const pitch = [1,2,2.5,5,10].find(v => v*unit >= (high-low)/4)*unit
+  const base = Math.floor(low/pitch)*pitch
+  const top = Math.max(base+4*pitch,Math.ceil(high/pitch)*pitch)
+  return [base,top]
+}
 const fmt = n => String(Number(n.toPrecision(10)))
 const diff = (v,u)=>Number((v-u).toPrecision(12))
 const tag = name => name.replace(/[（(／/][^（(／/]+$/,'').trim() || name
-const suffix = name => name.split(/[（(／/]/).slice(1).join('/').replace(/[）)]$/,'').trim()
-const pairName = j => tag(labels[j])
+const suffix = name => name.match(/[（(／/]([^（(／/）)]+)[）)]?$/)?.[1]?.trim() || ''
+// Keep apparatus notes on the instrument and the source sheet. When
+// object names are already distinct, use their short form in sentences.
+const names=labels.map(tag)
+const shortNames=names.map(tag)
+const pairName = j => shortNames[0]===shortNames[1]?names[j]:shortNames[j]
 const val = i => fmt(ticks[i])+suffix(keys[0])
 const now = $('.r-knob output'), play = $('.r-play'), saveA = $('[data-pin=A]'), saveB = $('[data-pin=B]')
 const prev = $('.r-knob button:first-child'), nextTick = $('.r-knob button:last-child')
@@ -226,11 +280,17 @@ const append = (el,name,str,cls) => {
   return item
 }
 const btn = (el,name,cmd) => {const b=append(el,'button',name);b.onclick=cmd;return b}
+const scene=$('.r-scene')
+const timeOfDay=/^(?:时刻|时间|钟点|当地时间)/.test(keys[0]) && /^(时|点|h)$/.test(suffix(keys[0])) && ticks[0]>=0 && ticks[last]<=24
 const saved = []
+let reason=['',''],proof
 let cursor=0,a=null,b=null,answer, timer, hideMeters=false,aligned=false
 const steps = ['观察','读数','取证','判断']
 const buttons=[]
+const opening=pages[0].querySelector('.c-heading h1')
+const openingTitle=opening.textContent
 const badge = btn($('.c-top'),'记录簿',showBook)
+badge.className='r-ledger'
 $('.c-top').insertBefore(badge,$('.c-top [data-act=restart]'))
 $('.r-knob small').textContent=keys[0]
 $('.c-deck').append(notes)
@@ -266,7 +326,8 @@ function explanation(c){
   return describe(c)+relation
 }
 function receipt(el,c,peak=Math.max(...c.mag)){
-  append(el,'strong',interval(c))
+  if(el===ticket)endpoints(el,c)
+  else append(el,'strong',interval(c))
   const lines=append(el,'div',null,'r-note-lines')
   for(const [j,col] of series.entries()){
     const line=append(lines,'div',null,'r-color'+j)
@@ -284,14 +345,15 @@ function receipt(el,c,peak=Math.max(...c.mag)){
 function storeInterval() {
   const c=compare(a,b)
   if (!c) return
-  if(!saved.some(m=>m.a===a&&m.b===b&&m.answer===answer)){
-    saved.unshift({a,b,answer})
+  if(!saved.some(m=>m.a===a&&m.b===b&&m.answer===answer&&m.proof===proof&&m.reason.every((v,i)=>v===reason[i]))){
+    saved.unshift({a,b,answer,proof,reason:reason.slice()})
     badge.textContent='记录簿 · '+saved.length
   }
   showBook()
 }
 function showBook(){
   stop()
+  if(masked){courseGo(0);return}
   const box=book.querySelector('.r-stubs')
   box.replaceChildren()
   if (!saved.length) append(box,'p','点一行读数可以移动游标。在取证或判断时，按「存入记录簿」就能留下证据。')
@@ -300,9 +362,9 @@ function showBook(){
   saved.forEach((item,k)=>{
     const c=compare(item.a,item.b), stub=append(box,'div')
     receipt(stub,c,peak)
-    if(item.answer!=null)append(stub,'p',claim(c)+'　'+(item.answer?'同意':'不同意')+' · '+(item.answer===c.truth?'有证据':'再想一想'))
+    if(item.answer!=null)append(stub,'p',claim(c)+'　'+(item.answer?'同意':'不同意')+' · '+(item.answer!==c.truth?'再想一想':item.proof==='checked'?'证据正确':item.proof?'已讲评':'待举证'))
     btn(stub,'回到这段',()=>{
-      challenge=null;a=item.a;b=item.b;answer=item.answer;book.close()
+      challenge=null;a=item.a;b=item.b;answer=item.answer;reason=item.reason.slice();proof=item.proof;book.close()
       if(guided)courseGo(answer==null?2:3)
       seek(item.b)
       updateWork()
@@ -319,10 +381,27 @@ function locate(row,i){
   row.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();row.click()}}
 }
 raw.forEach(locate)
+function endpoints(el,c){
+  const row=append(el,'div',null,'r-endpoints')
+  for(const i of [c.start,c.end]){
+    if(row.children.length)append(row,'span',' → ')
+    const chip=btn(row,(a===i?'A':'B')+' · '+val(i),()=>seek(i))
+    chip.dataset.point=i
+  }
+  const replay=btn(row,'回放这段',()=>{if(timer){stop();return}
+    read(c.start)
+    replay.textContent='停止回放'
+    notes.classList.add('r-running')
+    play.textContent='Ⅱ';play.setAttribute('aria-label','暂停')
+    timer=setInterval(()=>{read(cursor+1);if(cursor>=c.end)stop()},Math.max(120,Math.min(1020,3900/(c.end-c.start))))
+  })
+  replay.className='r-replay'
+}
 function alignButton(el){
+  if(masked)return
   if(aligned)append(el,'p','表盘显示实测值。曲线从 0 起算，负数表示减少。')
   const toggle=btn(el,aligned?'还原曲线':'把起点对齐',()=>{
-    aligned=!aligned
+    stop();aligned=!aligned
     read(cursor)
     updateWork()
   })
@@ -369,43 +448,144 @@ function investigate(c,checked=false){
   }
   btn(ticket,'回到判断',()=>{challenge=null;updateWork()})
 }
+function askProof(c){
+  append(work,'strong','判断有了，把两组变化量填出来。')
+  const form=append(work,'form',null,'r-reasons')
+  const fields=labels.map((name,j)=>{
+    const row=append(form,'label',null,'r-color'+j)
+    append(row,'b',pairName(j))
+    const input=append(row,'input')
+    input.inputMode='decimal'
+    input.autocomplete='off'
+    input.value=reason[j]
+    input.oninput=()=>{reason[j]=input.value;input.removeAttribute('aria-invalid');hint.textContent=''}
+    append(row,'span',suffix(name))
+    return input
+  })
+  const hint=append(work,'p',null,'r-hint')
+  hint.setAttribute('role','status')
+  function check(e){
+    e.preventDefault()
+    const j=fields.findIndex((el,i)=>!el.value.trim() || Number(el.value)!==Number(fmt(c.mag[i])))
+    if(j===-1){proof='checked';updateWork();return}
+    const el=fields[j]
+    const endpoint=el.value.trim() && Number(el.value)===series[j][c.end]
+    hint.textContent=pairName(j)+(endpoint?'填的是终点读数。':'再算一次。')+'看看起点和终点相差多少。'
+    el.setAttribute('aria-invalid','true')
+    el.select()
+  }
+  form.onsubmit=check
+  append(form,'button','核对证据','r-action').type='submit'
+  btn(ticket,'回看算式',()=>courseGo(2))
+  btn(ticket,'展开讲评',()=>{proof='teacher';updateWork()})
+}
+const timed=/时间|时刻|日期|天数|小时|分钟/.test(tag(keys[0])) || /^(秒|分|时|日|天|周|月|年|分钟|小时|h|min|s)$/.test(suffix(keys[0]))
+function limitOfSamples(c){
+  const change=c.delta.every(v=>v>0)?'上升':c.delta.every(v=>v<0)?'下降':null
+  return change ? '两组读数都'+change+'了。中间没有记录，无法判断哪组先开始'+change+'。'
+    : '只有两端的实测值，连线不能告诉我们中间每一点的读数。'
+}
 function verdict(c){
-  append(work,'strong',interval(c))
+  endpoints(work,c)
   append(work,'p',claim(c),'r-claim')
-  const group=append(work,'div')
+  const group=append(work,'div',null,'r-opinion')
   for(const yes of [true,false]){
     const choice=btn(group,yes?'同意':'不同意',()=>{
-      answer=yes
+      stop();answer=yes
       updateWork()
-      work.querySelector('button[aria-pressed=true]')?.focus({preventScroll:true})
+      work.querySelector('.r-opinion button[aria-pressed=true]')?.focus({preventScroll:true})
     })
     choice.setAttribute('aria-pressed',String(answer===yes))
   }
   if(answer==null){append(ticket,'p','先作判断，再比较这段里两组各变了多少。');return}
   const good=answer===c.truth
+  if(good && !proof)return askProof(c)
   const feedback=append(work,'div',null,'r-verdict'+(good?' good':''))
   feedback.setAttribute('role','status')
-  append(feedback,'strong',good?'✓ 判断正确':'再比一比')
+  append(feedback,'strong',good?(proof==='checked'?'✓ 判断和证据都正确':'判断正确 · 讲评'):'再比一比')
   append(feedback,'p',good?explanation(c):'两组都从 '+val(c.start)+' 看到 '+val(c.end)+'。各自的起点和终点相差多少？')
   if(!good)btn(feedback,'再看计算',()=>courseGo(2))
-  alignButton(ticket)
-  btn(ticket,'存入记录簿',storeInterval)
-  const task=good && findChallenge(c)
+  else {
+    const bars=append(feedback,'div',null,'r-proof')
+    const peak=Math.max(...c.mag)
+    for(const [j,d] of c.mag.entries()){
+      const row=append(bars,'div',null,'r-color'+j)
+      append(row,'b',pairName(j))
+      append(append(row,'div',null,'r-scale'),'i').style.width=(peak?d/peak*100:0)+'%'
+      append(row,'span',fmt(d)+suffix(labels[j]))
+    }
+  }
+  if(good && timed){
+    const part=compare(c.start,c.start+1)
+    append(work,'p',interval(part)+'　'+limitOfSamples(part),'r-limit')
+  }
+  if(!good)alignButton(ticket)
+  if(!masked)btn(ticket,'存入记录簿',storeInterval)
+  const task=good && !masked && findChallenge(c)
   if(task)btn(ticket,'换段挑战',()=>{challenge=task;clear()})
   else btn(ticket,'换一段判断',()=>{clear();courseGo(2)})
+}
+function inferFromSamples(){
+  const start=Math.min(cursor,limit()-1), end=start+1
+  const c=compare(start,end)
+  stop()
+  const box=append(work,'div',null,'r-boundary')
+  append(box,'strong',interval(c))
+  append(box,'p',limitOfSamples(c))
+  btn(box,'用这两次取证',()=>{
+    a=start;b=end;resetJudgment();aligned=false;courseGo(2)
+    ticket.querySelector('.r-replay')?.click()
+  })
+}
+function observation(){
+  const strip=append(work,'div',null,'r-strip')
+  const stride=Math.max(1,Math.ceil(last/7))
+  for(let i=0;i<=last;i++){
+    if(i!==last && (i%stride || last-i<stride*.55))continue
+    const tick=btn(strip,fmt(ticks[i]),()=>seek(i))
+    tick.dataset.point=i
+    tick.setAttribute('aria-label','定位到 '+val(i))
+  }
+  const caption=append(work,'p',null,'r-caption')
+  append(caption,'span',keys[0])
+  append(caption,'b',null,'r-counter')
+  btn(ticket,'播放变化',()=>{if(timer)stop();else{read(0);toggle()}}).className='r-action r-watch'
+  if(last>=2)btn(ticket,'预测末点',beginForecast)
 }
 function updateWork(){
   const c=compare(a,b), stage=guided?courseAt:-1
   work.replaceChildren();ticket.replaceChildren()
   if(guided)buttons.forEach((node,i)=>i===courseAt?node.setAttribute('aria-current','step'):node.removeAttribute('aria-current'))
-  if(stage===0){
-    if(raw.length<=7){
-      const sheet=grid.cloneNode(true)
-      work.append(sheet)
-      Array.from(sheet.tBodies[0].rows).forEach(locate)
+  if(guided){
+    if(stage===0){
+      opening.textContent=masked?'补上最后一笔':guesses?'和实测比一比':openingTitle
     }
-    btn(ticket,'▶  看一次变化',()=>{stop();read(0);toggle()})
-    btn(ticket,'查原始读数',showBook)
+    next.textContent=[masked?'读已知点 →':'动手读数 →','选一段比较 →','作出判断 →',masked?'回到预测':'翻看记录簿'][stage]
+    notes.dataset.stage=stage
+    rack.dataset.stage=stage
+    notes.dataset.mode=masked?'forecast':guesses&&stage===0?'review':'lesson'
+    scene.hidden=stage>2 || hideMeters
+    notes.classList.toggle('has-evidence',stage===2 && !!c)
+    badge.hidden=masked && !stage
+    badge.textContent=masked?'回到预测':'记录簿'+(saved.length?' · '+saved.length:'')
+    raw[last].hidden=masked
+  }
+  if(!guided && rack.hasAttribute('data-forecast')){
+    badge.hidden=masked
+    raw[last].hidden=masked
+    if(masked || guesses){
+      if(notes.parentElement!==rack)rack.prepend(notes)
+      if(masked)forecastPanel()
+      else forecastReview()
+      showCursor()
+      return
+    }
+    if(notes.parentElement===rack)$('.c-deck').append(notes)
+  }
+  if(stage===0){
+    if(masked)forecastPanel()
+    else if(guesses)forecastReview()
+    else observation()
   } else if(stage===1){
     append(work,'strong',tag(keys[0])+'　'+val(cursor),'r-clock')
     for (const [j,col] of series.entries()){
@@ -419,8 +599,11 @@ function updateWork(){
         compareRead.replaceWith(document.createTextNode(v0===v1?'这一点的两组读数相同。':pairName(v0>v1?0:1)+'的读数更高，相差 '+fmt(Math.abs(diff(v0,v1)))+suffix(labels[0])+'。'))
       })
     }
+    if(!hideMeters && timed){
+      const question=btn(ticket,'能判断先后吗？',()=>{question.remove();inferFromSamples()})
+    }
     btn(ticket,hideMeters?'揭开表盘':'遮住表盘，试读曲线',()=>{
-      hideMeters=!hideMeters
+      stop();hideMeters=!hideMeters
       rack.classList.toggle('r-covered',hideMeters)
       $('.r-rack').setAttribute('aria-hidden',String(hideMeters))
       read(cursor);updateWork()
@@ -436,48 +619,61 @@ function updateWork(){
   else {
     receipt(ticket,c)
     alignButton(ticket)
-    btn(ticket,'存入记录簿',storeInterval)
+    if(!masked)btn(ticket,'存入记录簿',storeInterval)
     if(a>b)append(ticket,'small','按横轴由小到大比较')
   }
   showCursor()
 }
 function showCursor(){
-  for(const table of [grid,work.querySelector('table')])if(table)Array.from(table.tBodies[0].rows).forEach((r,i)=>r.classList.toggle('r-current',i===cursor))
+  for(const node of notes.querySelectorAll('[data-point]'))node.setAttribute('aria-pressed',String(Number(node.dataset.point)===cursor))
+  const counter=work.querySelector('.r-counter')
+  if(counter)counter.textContent='第 '+(cursor+1)+' 次　/　共 '+ticks.length+' 次'
+  raw.forEach((r,i)=>r.classList.toggle('r-current',i===cursor))
 }
 function mark(which) {
   stop()
   const changed=which==='A'?a!==cursor:b!==cursor
   if(which==='A')a=cursor;else b=cursor
-  if(changed)answer=undefined
+  if(changed)resetJudgment()
   if(!compare(a,b))aligned=false
   read(cursor);updateWork()
 }
 function stop(){
   clearInterval(timer);timer=null
+  const replay=$('.r-replay')
+  if(replay)replay.textContent='回放这段'
+  notes.classList.remove('r-running')
+  const watch=$('.r-watch');if(watch)watch.textContent='播放变化'
   play.textContent='▶';play.setAttribute('aria-label','逐点播放')
 }
 function toggle(){
   if(timer)return stop()
-  if(cursor===ticks.length-1)read(0)
+  if(cursor===limit())read(0)
+  const watch=$('.r-watch');if(watch)watch.textContent='暂停'
   play.textContent='Ⅱ';play.setAttribute('aria-label','暂停')
-  timer=setInterval(()=>{read(cursor+1);if(cursor===ticks.length-1)stop()},1060)
+  timer=setInterval(()=>{read(cursor+1);if(cursor===limit())stop()},1060)
 }
 function seek(i,pin){
   stop()
+  i=Math.min(i,limit())
   if(pin){cursor=i;mark(pin)}
   else read(i)
 }
-function clear(){aligned=false;a=b=null;answer=undefined;seek(cursor);updateWork()}
+function resetJudgment(){answer=proof=undefined;reason=['','']}
+function clear(){aligned=false;a=b=null;resetJudgment();seek(cursor);updateWork()}
 function read(i){
-  cursor=Math.min(ticks.length-1,Math.max(0,i))
+  cursor=Math.min(limit(),Math.max(0,i))
   now.textContent=fmt(ticks[cursor])
-  prev.disabled=!cursor;nextTick.disabled=cursor===ticks.length-1
+  prev.disabled=!cursor;nextTick.disabled=cursor===limit()
   for(const [el,n,letter] of [[saveA,a,'A'],[saveB,b,'B']]){
     el.setAttribute('aria-pressed',String(n!=null))
     el.textContent=n==null?'记 '+letter:letter+' · '+fmt(ticks[n])
   }
-  setMeters(labels,series.map(col=>col[cursor]),base,top)
-  renderPlot(cursor,a,b,aligned)
+  const values=series.map(col=>col[cursor])
+  const [base,top]=masked ? visibleScale : fullScale
+  setMeters(labels,values,base,top)
+  if(scene)illustrate(values,base,top,(ticks[cursor]-ticks[0])/(ticks[last]-ticks[0]),timeOfDay?ticks[cursor]:undefined)
+  renderPlot(cursor,a,b,aligned,masked,(!guided || courseAt===0) && guesses?.some(Number.isFinite)?guesses:null)
   showCursor()
   if(guided&&courseAt===1){
     const clock=work.querySelector('.r-clock')
@@ -485,7 +681,22 @@ function read(i){
     work.querySelectorAll('.r-num').forEach((node,j)=>node.textContent=hideMeters?'？':fmt(series[j][cursor])+suffix(labels[j]))
   }
 }
-const renderPlot = makePlot(ticks,series,keys[0],seek)
+const visibleScale=limits(last)
+const fullScale=limits(last+1)
+const renderPlot = makePlot(ticks,series,keys[0],seek,suffix(labels[0]))
+if(guided){
+  const sheet=$('.plot-sheet')
+  let tap
+  sheet.addEventListener('pointerdown',e=>{
+    tap=e.isPrimary && !e.button && courseAt===2 && !e.target.closest('[data-handle]') ? e : null
+  })
+  sheet.addEventListener('pointerup',e=>{
+    if(tap?.pointerId!==e.pointerId || Math.hypot(e.clientX-tap.clientX,e.clientY-tap.clientY)>6)return
+    tap=null
+    if(a==null && cursor!==b)mark('A')
+    else if(b==null && cursor!==a)mark('B')
+  })
+}
 play.onclick=toggle;prev.onclick=()=>seek(cursor-1);nextTick.onclick=()=>seek(cursor+1)
 saveA.onclick=()=>mark('A');saveB.onclick=()=>mark('B');$('.r-clear').onclick=clear
 document.addEventListener('course-enter',()=>{
@@ -494,12 +705,9 @@ document.addEventListener('course-enter',()=>{
 if(guided){
   window.courseNextRoute=()=>{
     if(courseAt!==pages.length-1)return false
-    if(answer!=null)storeInterval();else showBook()
+    if(masked)courseGo(0);else if(answer!=null)storeInterval();else showBook()
     return true
   }
-  const setTitle=()=>{next.textContent=['动手读数 →','选一段比较 →','作出判断 →','翻看记录簿'][courseAt]}
-  setTitle()
-  document.addEventListener('course-enter',setTitle)
 }
-updateWork();read(0)
+read(masked?last-1:0);updateWork()
 `

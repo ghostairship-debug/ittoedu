@@ -47,12 +47,12 @@ export function courseSubmission(flow: CourseFlow, to: string, project = false) 
   const form = measurement ? z.object({
     title:course.shape.title, lab:labSchema,
     custom:course.omit({title:true,lab:true}).extend({pages:pages.optional()}).optional().describe('可选改编。提供 pages 会取代内置教学活动，样式和脚本可单独改。'),
-  }) : course.extend({pages})
+  }) : course.extend({pages,lab:labSchema.omit({scene:true,forecast:true,axisUnit:true,valueUnit:true}).optional()})
   const { $schema, ...schema } = z.toJSONSchema(form)
   return {
     tool:{
       name:measurement?'recordExperiment':'composeCourse', inputSchema:schema as ModelJsonObject,
-      description:measurement ? '双组同单位数据自动生成观察、拖动读数、选两点算升降、随区间出题与改答、记录回放。'
+      description:measurement ? '双组数据自动生成动态实物、曲线读数、区间变化、随选段判答与改答、等长挑战和回放。'
         : guide[flow] + '按场景填教学稿。'
         + 'main、aside 填图文，可自定 HTML。steps 逐步揭示，compare 对照 main，choices 单选可改答，不评分省 correct，order 给正确顺序。',
     } satisfies ModelToolDefinition,
@@ -60,6 +60,12 @@ export function courseSubmission(flow: CourseFlow, to: string, project = false) 
       const raw = JSON.parse(args)
       const data = measurement && raw?.custom ? {...raw,...raw.custom} : raw
       if (typeof data?.source === 'string' && data.source.trim()) return data.source as string
+      // Earlier measurement drafts used one field for either axis.
+      if (measurement && typeof data?.lab?.unit === 'string') {
+        const unit=data.lab.unit.trim()
+        if (/^(秒|分|分钟|小时|时|天|h|min|s)$/.test(unit) && /时间|时刻|时长|天数|用时/.test(data.lab.axis)) data.lab.axisUnit ??= unit
+        else data.lab.valueUnit ??= unit
+      }
       const generated = !data?.pages?.length && !!data?.lab
       const guided = generated && supportsBench(resolveRoute(flow,{pages:[],nav:data.nav,lab:data.lab})) && canRecord(labSchema.parse(data.lab))
       const input = course.parse(generated ? {...data,pages:guided ? observationPages() : [
@@ -77,7 +83,8 @@ export function courseSubmission(flow: CourseFlow, to: string, project = false) 
       const steps = pages.flatMap((p,i) => p.steps?.length ? [i+1] : [])
       const predict = flow === 'explore' ? pages.findIndex(p => p.choices?.length) : -1
       const note = [
-        guided && '双轨记录仪，读数、A/B 标记、区间判断与记录簿均用所交原始数据',
+        !guided && input.lab?.forecast && supportsBench(nav) && canRecord(input.lab) && input.lab.values.length>2 && '自编课页配双轨记录仪，末次读数已隐藏，用“提交预测并揭晓”核对',
+        guided && ('双轨记录仪，'+(input.lab?.forecast?'先预测末点再揭晓，':'')+'拖读、A/B 算式、随区间改答与回放共用原数据'),
         '装配了 '+pages.length+' 个场景，'+(nav === 'deck' ? '目录可重新开课' : nav+'，可重开'),
         predict >= 0 && '第 '+(predict+1)+' 页记初猜，末页可回顾',
         steps.length && '第 '+steps.join('、')+' 页用“展开下一步”',
