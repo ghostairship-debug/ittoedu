@@ -5,6 +5,8 @@ import { resourcePath } from '../documentSourceResources'
 import { availableProgramNames } from '../delivery/programNames'
 import { z } from 'zod'
 import { decodeHtmlEntities, scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
+import { htmlFrameBase } from '../../../shared/html/htmlFrameAuthoring'
+import { resolveSitePath } from '../../../shared/html/resourcePath'
 import { manuscriptSource, hasOneManuscript } from '../../../core/tools/WorkflowIntent'
 import { xlsxTrialDataName, xlsxTrialDataScript } from '../../../shared/workbench/xlsxTrialData'
 import type { AttachmentSnapshot, InputAttachmentReference, InputContext } from '../../../shared/workbench/attachments'
@@ -280,6 +282,12 @@ export async function collectPageFiles(source: string, attachments: InputContext
     } })
   const results = new Map<string, Uint8Array>()
   if (readImage && original !== source) {
+    // Keep the authored URL relative to the document's base, but reserve
+    // and store the file under the same entry-relative key as its siblings.
+    const href = /<base\b/i.test(source) && htmlFrameBase(scanHtmlSource(source).tokens)?.decodedValue?.trim() || 'index.html'
+    // Only entry-relative files and directories have a portable sibling key.
+    const base = href.startsWith('/') || /[?#]|(?:^|\/)\.{1,2}$/.test(href) ? null
+      : resolveSitePath('', href.endsWith('/') ? href + 'index.html' : href)
     const reserved = new Set([...files.keys(), ...closure.localReferences].map(path => path.toLowerCase()))
     let next = 1
     const rewrite = imageResultRewriter(async resource => {
@@ -288,11 +296,15 @@ export async function collectPageFiles(source: string, attachments: InputContext
         return null
       })
       const extension = image?.mimeType.match(/^image\/(png|jpeg|webp)$/)?.[1]
-      if (!image || !extension) { missing.add(resource); return }
-      let path: string
-      do { path = `assets/result-${next++}.${extension}` } while (reserved.has(path) || source.includes(path))
-      results.set(path, Uint8Array.from(image.bytes))
-      return path
+      if (!image?.bytes.length || !extension) { missing.add(resource); return }
+      if (!base) return `data:${image.mimeType};base64,${Buffer.from(image.bytes).toString('base64')}`
+      let url: string, key: string
+      do {
+        url = `assets/result-${next++}.${extension}`
+        key = posix.join(posix.dirname(base), url)
+      } while (reserved.has(key.toLowerCase()) || source.includes(url))
+      results.set(key, Uint8Array.from(image.bytes))
+      return url
     })
     source = await rewrite(source, 'html')
   }

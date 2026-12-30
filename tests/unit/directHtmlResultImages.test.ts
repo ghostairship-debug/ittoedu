@@ -6,8 +6,38 @@ import sharp from 'sharp'
 import { expect, it, onTestFinished } from 'vitest'
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
 import { collectPageFiles } from '../../src/main/workbench/execution/directHtml'
+import { extractHtmlResources } from '../../src/core/htmlImport/extractHtmlResources'
 
 const png = (width: number) => sharp({ create: { width, height: 12, channels: 3, background: '#468' } }).png().toBuffer()
+
+it('embeds a result when the base has no portable sibling path and still reports an unavailable result', async () => {
+  const source = '<base href="/parts/"><img src="cw-result:ready"><img src="cw-result:pending">'
+  const page = await collectPageFiles(source, [], undefined, true, async id =>
+    id === 'ready' ? { bytes: await png(49), mimeType: 'image/png' } : null)
+  expect(page.missing).toEqual(['pending'])
+  const encoded = /src="data:image\/png;base64,([^"]+)"/.exec(page.source)![1]
+  expect((await sharp(Buffer.from(encoded, 'base64')).metadata()).width).toBe(49)
+})
+
+it.each(['parts/', 'parts/chapter.html'])('resolves a new picture under the local HTML base %s', async base => {
+  const withStyle = base.endsWith('/')
+  const source = `<base href="${base}">` + (withStyle ? '<link rel="stylesheet" href="style.css">' : '')
+    + '<img src="cw-result:new"><img src="missing.png">'
+  const assets: Record<string, Uint8Array> = withStyle ? {
+    'parts/style.css': Buffer.from('body{background-image:url(assets/result-1.png)}'),
+    'parts/assets/result-1.png': await png(23),
+  } : {}
+  const page = await collectPageFiles(source, [], undefined, true, async () => ({ bytes: await png(49), mimeType: 'image/png' }),
+    undefined, undefined, { assets, components: {} })
+  expect(page.missing).toEqual(['parts/missing.png'])
+  const files = new Map(Object.entries(page.resources.assets))
+  const reopened = extractHtmlResources({ html: page.source, siblingFiles: files })
+  expect(reopened.diagnostics.filter(item => item.code === 'missing-relative-resource').map(item => item.reference)).toEqual(page.missing)
+  const key = 'parts/assets/result-' + (withStyle ? 2 : 1) + '.png'
+  expect(reopened.localReferences).toContain(key)
+  expect((await sharp(files.get(key)).metadata()).width).toBe(49)
+  if (withStyle) expect((await sharp(files.get('parts/assets/result-1.png')).metadata()).width).toBe(23)
+})
 
 it.each(['submitted stylesheet', 'previous iframe'])('keeps the original picture used by a %s alongside a new result', async kind => {
   const prior = kind === 'previous iframe'
