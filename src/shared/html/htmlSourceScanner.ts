@@ -1,4 +1,4 @@
-import { decodeHTML } from 'entities'
+import { decodeHTML, decodeHTMLAttribute } from 'entities'
 
 /**
  * Shared, DOM-free HTML source scanner. Single source of truth for the
@@ -106,14 +106,16 @@ export function parseHtmlStartTag(source: string, index: number): HtmlStartTag |
         const close = source.indexOf(quote, j)
         j = close < 0 ? source.length : close
         valueSpan = { start: valueStart, end: j }
-        decodedValue = decodeHtmlEntities(source.slice(valueStart, j))
         if (source[j] === quote) j += 1
       } else {
         const valueStart = j
         while (j < source.length && source[j] !== '>' && !SPACE.test(source[j]!) && !(source[j] === '/' && source[j + 1] === '>')) j += 1
         valueSpan = { start: valueStart, end: j }
-        decodedValue = decodeHtmlEntities(source.slice(valueStart, j))
       }
+      // In attributes, a semicolonless entity followed by a letter, digit or
+      // '=' stays literal (for example report&note.html).
+      const raw = source.slice(valueSpan.start, valueSpan.end)
+      decodedValue = raw.includes('&') ? decodeHTMLAttribute(raw) : raw
     } else j = afterName
     attributes.push({
       name: rawAttribute.toLowerCase(),

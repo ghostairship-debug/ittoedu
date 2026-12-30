@@ -37,19 +37,21 @@ function deliveryHost(root: string, workspaceRoot: string) {
 it.each([
   ['versions', 'iframe'], ['alias', 'iframe'], ['versions', 'download'], ['alias', 'child link'],
   ['versions', 'form action'], ['alias', 'button formaction'], ['versions', 'input formaction'],
+  ['versions', 'literal ampersand'], ['versions', 'template base'],
 ])('keeps an earlier export through %s as a %s after reopening the source', async (folder, usage) => {
   const root = await mkdtemp(path.join(tmpdir(), 'html-reused-export-'))
   const workspaceRoot = path.join(root, 'workspace')
   const versions = path.join(workspaceRoot, 'versions')
   const entry = path.join(workspaceRoot, 'index.html')
-  const output = path.join(versions, 'show.html')
+  const filename = usage === 'literal ampersand' ? 'report&note.html' : 'show.html'
+  const output = path.join(versions, filename)
   const { host, gateway, fileAccess } = deliveryHost(root, workspaceRoot)
   async function open(runId: string) {
     await gateway.beginRun({ runId, actor: 'agent', documents: [], fileAccess })
     const file = await host.agentFiles.execute({ runId, ...fileAccess }, 'file.open', { path: 'index.html' }, 'open')
     return gateway.completeOpenedDocument(runId, file.opened!, { selection: 'select' })
   }
-  const publish = (runId: string, target: string, destination = 'versions/show.html') =>
+  const publish = (runId: string, target: string, destination = 'versions/' + filename) =>
     gateway.execute(runId, destination, { name: 'document.export', input: { target, destination } })
   try {
     await mkdir(versions, { recursive: true })
@@ -65,6 +67,8 @@ it.each([
     if (usage === 'form action') link = '<form action="versions/show.html"><button>Previous edition</button></form>'
     if (usage === 'button formaction') link = '<form><button formaction="alias/show.html#first">Previous edition</button></form>'
     if (usage === 'input formaction') link = '<form><input type="submit" formaction="versions/show.html" value="Previous edition"></form>'
+    if (usage === 'literal ampersand') link = '<a href="versions/report&note.html" download>Previous edition</a>'
+    if (usage === 'template base') link = '<template><base href="archive/"></template><a href="versions/show.html">Previous edition</a>'
     if (usage === 'child link') {
       await mkdir(path.join(workspaceRoot, 'pages'))
       await writeFile(path.join(workspaceRoot, 'pages', 'menu.html'),

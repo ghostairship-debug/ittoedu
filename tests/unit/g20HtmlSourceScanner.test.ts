@@ -11,6 +11,12 @@ import {
 const slice = (source: string, span: { start: number; end: number }) => source.slice(span.start, span.end)
 
 describe('scanHtmlSource token stream', () => {
+  it('decodes attribute entities without rewriting literal file names and query parameters', () => {
+    const { tokens } = scanHtmlSource('<a href="report&note.html?x=1&copy=2&amp;t=3"><form action=report&copy2.html>')
+    expect(tokens.map(token => token.attributes?.[0].decodedValue)).toEqual(['report&note.html?x=1&copy=2&t=3', 'report&copy2.html'])
+    expect(decodeHtmlEntities('&note')).toBe('¬e')
+  })
+
   it('separates text, start tags, end tags and comments', () => {
     const source = 'a<div>b</div><!-- c -->'
     const { tokens } = scanHtmlSource(source)

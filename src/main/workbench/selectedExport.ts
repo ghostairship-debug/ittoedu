@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
+import { htmlBaseHref, readHtmlSourceDocument } from '../../shared/html/htmlSourceParser'
 import { decodeHtmlSource } from '../../shared/html/sourceEncoding'
 import { documentFileStamp } from './documentJournal'
 import { publishNewFile } from './publishNewFile'
@@ -25,12 +26,13 @@ export function htmlNavigationPaths(entry: string, html: string, files: Readonly
     if (!/\b(?:href|srcdoc|action|formaction)\s*=/i.test(source)) return
     const { tokens } = scanHtmlSource(source)
     let base = page
-    for (const tag of tokens) {
-      if (tag.name !== 'base') continue
-      const href = tag.attributes?.find(attr => attr.name === 'href')
-      if (!href) continue
-      try { base = resolve(href.decodedValue?.trim() ?? '', page) } catch { /* use the document URL */ }
-      break
+    // Links can be activated from templates, but a base inside a template
+    // cannot change the address of links in the surrounding document.
+    if (tokens.some(tag => tag.name === 'base')) {
+      const href = htmlBaseHref(readHtmlSourceDocument(source))
+      if (href !== undefined) {
+        try { base = resolve(href.trim(), page) } catch { /* use the document URL */ }
+      }
     }
     for (const tag of tokens) {
       if (tag.name === 'iframe') {
@@ -47,8 +49,9 @@ export function htmlNavigationPaths(entry: string, html: string, files: Readonly
         if (tag.name === 'input' && type !== 'submit' && type !== 'image') continue
         attribute = 'formaction'
       } else continue
-      const reference = tag.attributes?.find(attr => attr.name === attribute
-        || attribute === 'href' && attr.name === 'xlink:href')?.decodedValue?.trim()
+      const link = tag.attributes?.find(attr => attr.name === attribute)
+        ?? (attribute === 'href' ? tag.attributes?.find(attr => attr.name === 'xlink:href') : undefined)
+      const reference = link?.decodedValue?.trim()
       if (!reference) continue
       try {
         const url = resolve(reference, base)

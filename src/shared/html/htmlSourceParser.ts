@@ -1,4 +1,4 @@
-import { defaultTreeAdapter, parse, type Token, type TreeAdapter, type TreeAdapterTypeMap } from 'parse5'
+import { defaultTreeAdapter, parse, type DefaultTreeAdapterTypes, type Token, type TreeAdapter, type TreeAdapterTypeMap } from 'parse5'
 import { scanHtmlSource } from './htmlSourceScanner'
 
 // Release long per-character tokenizer chains. parse5 delivers whitespace
@@ -14,6 +14,22 @@ export const htmlSourceTreeAdapter: typeof defaultTreeAdapter = {
 
 export function parseHtmlSourceDocument(source: string) {
   return parseHtmlSourceWithAdapter(source, htmlSourceTreeAdapter)
+}
+
+/** The first HTML base with href applies to the whole document. Template
+ * contents have a separate fragment and do not participate in this search. */
+export function htmlBaseHref(document: DefaultTreeAdapterTypes.Document): string | undefined {
+  function visit(node: DefaultTreeAdapterTypes.Node): string | undefined {
+    if ('tagName' in node && node.tagName === 'base' && node.namespaceURI === 'http://www.w3.org/1999/xhtml') {
+      const href = node.attrs.find(attr => attr.name === 'href')
+      if (href) return href.value
+    }
+    if ('childNodes' in node) for (const child of node.childNodes) {
+      const value = visit(child)
+      if (value !== undefined) return value
+    }
+  }
+  return visit(document)
 }
 
 // A selection projects the same source into several panels. A frame update
