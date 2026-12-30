@@ -490,6 +490,9 @@ export class ExternalMcpService implements ResidentMcpHandler {
     // stopRun installs each Gateway barrier synchronously before its settlement awaits.
     // The native process can now be cancelled even if a previously committed write is draining.
     for (const session of this.sessions.values()) {
+      // An unclaimed run belongs only to this turn. Keeping it would count the first
+      // client connecting between turns twice and disable the next GLX checkout.
+      if (session.awaitingClient) this.sessions.delete(session.sessionId)
       const stopped = this.stopRun(session.runId)
       this.managedRevocations.add(stopped)
       void stopped.finally(() => this.managedRevocations.delete(stopped)).catch(() => undefined)

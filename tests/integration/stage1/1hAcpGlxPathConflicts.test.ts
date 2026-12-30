@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { expect, it, onTestFinished } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { createGlxModel } from '../../../src/core/drivers/GlxV2Driver'
 import { DocumentHostService } from '../../../src/main/workbench/DocumentHostService'
 import { AttachmentService } from '../../../src/main/workbench/attachments/AttachmentService'
@@ -40,11 +40,31 @@ async function fixture() {
   async function checkout() {
     const { epoch, revision } = owner.readIdentity()
     const task = await service.prepareManagedTask({ documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
+    expect(task.workingCopyRunId).toBeTruthy()
     const root: string = JSON.parse(task.capabilityContext.split('\n')[1]).root
     return { root, finish: () => service.completeManagedWorkingCopy(task.workingCopyRunId!) }
   }
-  return { dir, host, owner, current, checkout }
+  return { dir, host, owner, current, checkout, service }
 }
+
+it('checks out the live GLX when the first native client connects between turns', async () => {
+  const { service, owner, current, checkout } = await fixture()
+  vi.spyOn(service.server, 'start').mockResolvedValue({ state: 'running', port: 12345 })
+  await service.start()
+  await service.prepareManagedTask({ documents: [] })
+  await service.suspendManaged()
+  const { sessionId } = await service.initialize({ name: 'first-client', version: '1' })
+  const { root, finish } = await checkout()
+  expect((await service.status()).sessions).toHaveLength(1)
+  const list = await service.request(sessionId, { requestId: 1, method: 'tools/list', params: {},
+    delivery: Promise.resolve(true), notify: () => {} })
+  expect(list).toMatchObject({ tools: expect.arrayContaining([expect.objectContaining({ name: 'project.edit' })]) })
+  const { undoDepth } = owner.read()
+  await writeFile(join(root, 'card.html'), '外接改稿')
+  expect((await finish()).status).toBe('applied')
+  expect(current.snapshot().files['card.html']).toBe('外接改稿')
+  expect(owner.read()).toMatchObject({ dirty: true, undoDepth: undoDepth + 1 })
+})
 
 it.each([
   ['alias', 'pages/Note.html', 'pages/note.html'],
