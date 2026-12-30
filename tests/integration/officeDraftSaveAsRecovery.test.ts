@@ -65,9 +65,9 @@ it.each(['xlsx', 'pptx'] as const)('flushes a pending %s edit after an external 
   const binding = opened!.binding
   const edited = format === 'xlsx'
     ? await operateOfficeDocument({ type: 'office-document.edit', binding, content: { format, edits: [{ sheet: 'Sample', cell: 'B2', value: 16 }] } })
-    : await readPptxPreview({ type: 'pptx-preview.commit', binding, bytes: (await applyOfficeContent(opened!.bytes, {
+    : await readPptxPreview({ type: 'pptx-preview.commit', binding, bytes: new Uint8Array((await applyOfficeContent(opened!.bytes, {
       format, operation: 'edit', edits: [{ slide: 0, shape: 'title', text: 'Revised' }],
-    })).bytes })
+    })).bytes) })
   expect(edited?.draftDirty).toBe(true)
   desktop.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: copy })
   await saveFileArtifactAs({} as never, { kind: 'office', binding: edited!.binding, openPaths: [source] })
