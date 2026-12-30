@@ -186,8 +186,14 @@ const choiceControl = `
     explanation.textContent = item.dataset.feedback
     review.scrollTop = 0
     if (compact.matches) {
-      const overlap = item.getBoundingClientRect().bottom + 10 - review.getBoundingClientRect().top
-      if (overlap > 0) window.scrollBy(0, overlap)
+      // Keep the whole set available for another try if it fits above the explanation.
+      const limit = review.getBoundingClientRect().top - 10
+      const boxes = Array.from(choices, choice => choice.getBoundingClientRect())
+      const top = Math.min(...boxes.map(box => box.top))
+      const bottom = Math.max(...boxes.map(box => box.bottom))
+      const target = bottom - top <= limit - 10 ? { top, bottom } : item.getBoundingClientRect()
+      if (target.bottom > limit) window.scrollBy(0, target.bottom - limit)
+      else if (target.top < 10) window.scrollBy(0, target.top - 10)
     } else review.scrollIntoView({block:'nearest'})
   }
   for (const item of choices) {
@@ -210,6 +216,7 @@ const choiceControl = `
     const previous = selected
     select(null)
     previous.focus()
+    if (compact.matches) window.scrollTo(0, 0)
   }
 })()
 </script>`
