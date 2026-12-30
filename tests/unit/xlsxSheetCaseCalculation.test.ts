@@ -54,3 +54,61 @@ it('calculates quoted sheet names containing ! without changing address text or 
     expect(row.map(cell => cell.value)).toEqual(expected)
   }
 }, 20000)
+
+it.each(['Scores', 'Scores!Year'])('uses the actual sheet for computed names and reference counts (%s)', async name => {
+  const range = "'" + name + "'!A1:A2"
+  const formulas = [
+    'IFERROR(SHEET(A2&""),0)', 'SHEET(TRIM(A2))', 'SHEET(A2)', 'SHEET()', 'SHEETS()',
+    'IFERROR(SHEETS(' + range + '),0)', 'IFERROR(SUM(' + range + ')/SHEETS(' + range + '),0)',
+    'SHEETS(A2)', 'IFERROR(SHEET("Absent"),0)', 'IFERROR(SHEETS(42),0)',
+    'IFERROR(SHEETS(Absent!A1),0)', 'IFERROR(SHEET(Absent!A1),0)',
+  ]
+  const created = await applyOfficeContent(undefined, { format: 'xlsx', operation: 'create', sheets: [
+    { name, rows: [[50], [51]] },
+    { name: 'Totals', rows: [formulas.map(formula => ({ formula })), [name]] },
+  ] })
+  const edited = await applyOfficeContent(created.bytes, { format: 'xlsx', operation: 'edit',
+    edits: [{ sheet: name, cell: 'A1', value: 51 }] })
+  const { snapshot } = await projectEmbeddedWorkbook({ id: 'sheets', bytes: edited.bytes, delivery: true })
+  expect(edited.diagnostics).toEqual([])
+  for (const bytes of [edited.bytes, snapshot.bytes]) {
+    const view = inspectOfficeContent(bytes, 'xlsx')
+    if (view.format !== 'xlsx') throw new Error('Expected XLSX')
+    const row = view.sheets[1].cells.slice(0, formulas.length)
+    expect(row.map(cell => cell.formula)).toEqual(formulas)
+    expect(row.map(cell => cell.value)).toEqual([1, 1, 2, 2, 2, 1, 102, 1, 0, 0, 0, 0])
+  }
+}, 20000)
+
+it('resolves dynamic sheet addresses without borrowing the current sheet for unknown names', async () => {
+  const formulas = ['INDIRECT(A2)', 'INDIRECT(A3)', 'IFERROR(INDIRECT(A4),0)', 'INDIRECT(A5)',
+    'INDIRECT("A1")', 'INDIRECT(A6,FALSE)', 'INDIRECT(A7)']
+  const created = await applyOfficeContent(undefined, { format: 'xlsx', operation: 'create', sheets: [
+    { name: 'Data', rows: [[5]] },
+    { name: 'Totals', rows: [[75, ...formulas.map(formula => ({ formula }))],
+      ["'data'!A1"], ['DATA!A1'], ['Absent!A1'], ["'Absent'!A1"], ['data!R1C1'], ['Data!A1']] },
+  ] })
+  const edited = await applyOfficeContent(created.bytes, { format: 'xlsx', operation: 'edit',
+    edits: [{ sheet: 'Data', cell: 'A1', value: 9 }] })
+  const { snapshot } = await projectEmbeddedWorkbook({ id: 'indirect', bytes: edited.bytes, delivery: true })
+  for (const bytes of [edited.bytes, snapshot.bytes]) {
+    const view = inspectOfficeContent(bytes, 'xlsx')
+    if (view.format !== 'xlsx') throw new Error('Expected XLSX')
+    const row = view.sheets[1].cells.slice(1, formulas.length + 1)
+    expect(row.map(cell => cell.formula)).toEqual(formulas)
+    expect(row.map(cell => cell.value)).toEqual([9, 9, 0, '#REF!', 75, 9, 9])
+  }
+}, 20000)
+
+it('does not turn an unsupported multi-sheet reference into a single sheet count', async () => {
+  const formulas = ["IFERROR(SHEETS('Jan:Mar'!A1),0)", 'SHEETS(Jan:Mar!A1)', 'A1*3', 'SHEETS()']
+  const created = await applyOfficeContent(undefined, { format: 'xlsx', operation: 'create', sheets: [
+    { name: 'Jan', rows: [[1]] }, { name: 'Mar', rows: [[3]] },
+    { name: 'Totals', rows: [formulas.map(formula => ({ formula }))] },
+  ] })
+  expect(created.calculation?.status).toBe('partial')
+  expect(created.diagnostics.some(item => item.code === 'formula-reference-not-supported')).toBe(true)
+  const view = inspectOfficeContent(created.bytes, 'xlsx')
+  if (view.format !== 'xlsx') throw new Error('Expected XLSX')
+  expect(view.sheets[2].cells.map(cell => cell.value)).toEqual([null, null, null, 3])
+}, 20000)

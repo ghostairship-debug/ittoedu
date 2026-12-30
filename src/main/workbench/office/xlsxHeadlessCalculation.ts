@@ -13,10 +13,11 @@ const excelErrors = new Set(['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', 
 const requiresUnprojectedContext = new Set(['CELL', 'INFO', 'GETPIVOTDATA'])
 const timeOrRandomFunctions = new Set(['NOW', 'TODAY', 'RAND', 'RANDARRAY', 'RANDBETWEEN'])
 
-/** Ignore function-looking text but keep the external workbook marker even
- * when Excel quoted the sheet name, e.g. '[1]Other sheet'!B3. */
+/** Ignore function-looking text, but keep external and 3-D sheet markers
+ * even in quoted qualifiers like '[1]Other sheet'!B3 or 'Jan:Mar'!A1. */
 export function formulaCode(formula: string): string {
-  return formula.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'/g, text => text.startsWith("'") && text.includes('[') ? '[]' : ' ')
+  return formula.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'/g, text =>
+    text.startsWith('"') ? ' ' : text.includes('[') ? '[]' : text.includes(':') ? "'' : ''" : "''")
 }
 /** Excel requires a future-function name immediately followed by "(". Leave
  * unmatched tokens intact, including spaces that denote range intersection. */
@@ -41,23 +42,33 @@ const key = (sheet: string, row: number, column: number) => `${sheet}:${row}:${c
 // These functions consume or expose names as text. Keep the translation local
 // to this workbook's executors, after the formula has evaluated its arguments.
 function adaptSheetNames(functions: IFunctionService, names: ReadonlyMap<string, string>,
-  originals: ReadonlyMap<string, string>) {
-  const { StringValueObject, ArrayValueObject, BaseReferenceObject } = require('@univerjs/engine-formula') as typeof import('@univerjs/engine-formula')
+  originals?: ReadonlyMap<string, string>) {
+  const { StringValueObject, ArrayValueObject, BaseReferenceObject, NumberValueObject, ErrorValueObject, ErrorType } =
+    require('@univerjs/engine-formula') as typeof import('@univerjs/engine-formula')
   const native = (name: string) => functions.getExecutor(name)!.constructor as typeof BaseFunction
+  // A single computed value (e.g. A2&"") can arrive as a 1x1 array.
+  // Keep references intact: SHEET(A2) names A2's owner, not A2's contents.
+  const scalar = (value: BaseValueObject) => value instanceof ArrayValueObject &&
+    value.getRowCount() === 1 && value.getColumnCount() === 1 ? value.getFirstCell() : value
   class Indirect extends native('INDIRECT') {
     override calculate(address: BaseValueObject, ...rest: BaseValueObject[]) {
-      const cell = address instanceof ArrayValueObject && address.getRowCount() === 1 && address.getColumnCount() === 1
-        ? address.getFirstCell() : address
+      const cell = scalar(address)
       if (cell instanceof StringValueObject) {
         const value = cell.getValue()
-        const ref = value.replace(/^'(?:[^']|'')*'(?=!)/, name => names.get(name.toLowerCase()) ?? name)
-        if (ref !== value) address = StringValueObject.create(ref)
+        const sheet = /^(?:'(?:[^']|'')*'|[^'!]+)(?=!)/.exec(value)?.[0]
+        if (sheet) {
+          // An unresolved sheet can otherwise read this sheet's same cell.
+          const label = names.get(sheet.toLowerCase())
+          if (!label) return ErrorValueObject.create(ErrorType.REF)
+          if (label !== sheet) address = StringValueObject.create(label + value.slice(sheet.length))
+        }
       }
       return super.calculate(address, ...rest)
     }
   }
   class Sheet extends native('SHEET') {
     override calculate(...args: BaseValueObject[]) {
+      if (args.length) args[0] = scalar(args[0])
       if (args[0] instanceof StringValueObject) {
         const label = names.get(args[0].getValue().toLowerCase())
         if (label) args[0] = StringValueObject.create(label)
@@ -65,6 +76,22 @@ function adaptSheetNames(functions: IFunctionService, names: ReadonlyMap<string,
       return super.calculate(...args)
     }
   }
+  class Sheets extends native('SHEETS') {
+    override maxParams = 1
+    override needsReferenceObject = true
+    override calculate(...args: BaseValueObject[]) {
+      const ref: unknown = args[0]
+      if (!ref) return super.calculate()
+      if (args[0].isError()) return args[0]
+      // The reference must actually resolve. Three-dimensional ranges
+      // are excluded before calculation rather than counted as one sheet.
+      if (!(ref instanceof BaseReferenceObject)) return ErrorValueObject.create(ErrorType.VALUE)
+      if (ref.getForcedSheetName() && !ref.getForcedSheetId()) return ErrorValueObject.create(ErrorType.REF)
+      return NumberValueObject.create(1)
+    }
+  }
+  functions.registerExecutors(new Indirect('INDIRECT'), new Sheet('SHEET'), new Sheets('SHEETS'))
+  if (!originals) return
   class FormulaText extends native('FORMULATEXT') {
     override calculate(...args: BaseValueObject[]) {
       const value = super.calculate(...args)
@@ -72,13 +99,13 @@ function adaptSheetNames(functions: IFunctionService, names: ReadonlyMap<string,
       if (!(ref instanceof BaseReferenceObject)) return value
       const { startRow, startColumn } = ref.getRangePosition()
       const original = (cell: BaseValueObject, row: number, column: number) => {
-        const source = originals.get(key(ref.getSheetId(), startRow + row, startColumn + column))
+        const source = originals?.get(key(ref.getSheetId(), startRow + row, startColumn + column))
         return source && cell instanceof StringValueObject ? StringValueObject.create(source) : cell
       }
       return value instanceof ArrayValueObject ? value.mapValue(original) : value instanceof StringValueObject ? original(value, 0, 0) : value
     }
   }
-  functions.registerExecutors(new Indirect('INDIRECT'), new Sheet('SHEET'), new FormulaText('FORMULATEXT'))
+  functions.registerExecutors(new FormulaText('FORMULATEXT'))
 }
 
 /** Only an in-memory calculation projection crosses this boundary. The result is
@@ -135,9 +162,11 @@ export const calculateXlsxHeadless: XlsxCalculator = async (input, options) => {
     const filteredRows = new Map(input.sheets.map(sheet => [sheet.id, new Set((sheet.filteredRows ?? []).map(row => row - 1))]))
     injector.get(ISheetRowFilteredService).register((unit, sheet, row) => unit === unitId && (filteredRows.get(sheet)?.has(row) ?? false))
     const functions = injector.get(IFunctionService)
-    if (originals) adaptSheetNames(functions, sheetNames, originals)
+    adaptSheetNames(functions, sheetNames, originals)
     function preflight(formula: string, location: string) {
       const code = formulaCode(formula)
+      if (/:\s*(?:''|[^\s\\/*+\-^&=<>%:,;()\[\]{}"'!]+)!/.test(code))
+        issues.push({ location, code: 'formula-reference-not-supported', message: '保留原公式：当前计算路径不能可靠计算三维或双端点工作表引用。' })
       if (/[\[\]{}]/.test(code)) issues.push({ location, code: 'formula-reference-not-supported', message: '保留原公式：当前计算路径不支持外部、结构化或数组引用。' })
       for (const match of code.matchAll(/(?<![\w.])([A-Za-z_][A-Za-z_0-9.]*)\s*\(/g)) {
         const token = (xlsxFutureFunctionName(match[1]) ?? match[1]).toUpperCase()
