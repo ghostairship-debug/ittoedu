@@ -1,6 +1,6 @@
 import type PptxGenJS from 'pptxgenjs'
 import type { glxPrintPlan } from './GlxPrint'
-import { glxOfficeSheetScript, type OfficeSheet } from './GlxOfficeSheet'
+import { glxOfficeSheetScript, type OfficeItem, type OfficeSheet } from './GlxOfficeSheet'
 
 type Plan = ReturnType<typeof glxPrintPlan>
 export type OfficeMediaSource = { types: Record<string, string>; read(url: string): Promise<string> }
@@ -74,6 +74,11 @@ async function handout(plan: Plan, read: (index: number) => Promise<OfficeSheet>
   type RunStyle = Exclude<ConstructorParameters<typeof word.TextRun>[0], string>
   const textRuns = (value: string, style?: RunStyle) => value.split('\n').map((text, i) =>
     new word.TextRun({ ...style, text, break: i ? 1 : undefined }))
+  function imageRun(item: Extract<OfficeItem, { kind: 'image' }>) {
+    const scale = Math.min(1, (plan.width - 30) * 96 / 25.4 / item.box.w, (plan.height - 30) * 96 / 25.4 / item.box.h)
+    return new word.ImageRun({ type: 'png', data: Buffer.from(item.data.split(',')[1]!, 'base64'),
+      transformation: { width: Math.round(item.box.w * scale), height: Math.round(item.box.h * scale) } })
+  }
   for (const [index] of plan.sheets.entries()) {
     const sheet = await read(index)
     if (!sheet.items.length) { warnings.push('第 ' + (index + 1) + ' 张未找到可提取的讲义内容。'); continue }
@@ -93,17 +98,20 @@ async function handout(plan: Plan, read: (index: number) => Promise<OfficeSheet>
           bold: item.bold, italics: item.italic, font: item.font, size: Math.round(Math.min(30, Math.max(10, item.size * .75)) * 2) }))
       } else if (item.kind === 'image') {
         flush()
-        const scale = Math.min(1, (plan.width - 30) * 96 / 25.4 / item.box.w, (plan.height - 30) * 96 / 25.4 / item.box.h)
-        const image = new word.ImageRun({ type: 'png', data: Buffer.from(item.data.split(',')[1]!, 'base64'),
-          transformation: { width: Math.round(item.box.w * scale), height: Math.round(item.box.h * scale) } })
-        children.push(new word.Paragraph({ children: [image] }))
+        children.push(new word.Paragraph({ children: [imageRun(item)] }))
       } else if (item.kind === 'table') {
         flush()
         children.push(new word.Table({ width: { type: word.WidthType.PERCENTAGE, size: 100 },
           // docx inserts the matching vMerge continuations at their grid columns.
-          rows: item.rows.map(row => new word.TableRow({ children: row.map(({ text, rowSpan, columnSpan }) =>
-            new word.TableCell({ rowSpan, columnSpan: columnSpan > 1 ? columnSpan : undefined,
-              children: [new word.Paragraph({ children: textRuns(text) })] })) })) }))
+          rows: item.rows.map(row => new word.TableRow({ children: row.map(({ runs, rowSpan, columnSpan }) => {
+            const inline: InstanceType<typeof word.TextRun | typeof word.ImageRun>[] = []
+            for (const run of runs) {
+              if (typeof run === 'string') inline.push(...textRuns(run))
+              else inline.push(imageRun(run))
+            }
+            return new word.TableCell({ rowSpan, columnSpan: columnSpan > 1 ? columnSpan : undefined,
+              children: [new word.Paragraph({ children: inline })] })
+          }) })) }))
       }
     }
     flush()

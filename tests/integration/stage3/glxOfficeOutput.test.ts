@@ -39,6 +39,12 @@ it('preserves merged handout columns and rendered separators between formatted r
         </tbody>
       </table>
     </article>`)
+    // The display:none row does not use up one of 甲's three rendered rows.
+    // 乙 is therefore under 金额, next to 甲, not on a line of its own.
+    const layout = await page.locator('tbody').first().evaluate(body =>
+      Array.from(body.querySelectorAll('tr'), tr => tr.cells[0]!.offsetLeft))
+    expect(layout[3]).toBe(layout[2])
+    expect(layout[3]).toBeGreaterThan(layout[0])
     const result = await glxOfficeOutput(plan, 'docx', {
       read: script => page.evaluate(script), capture: async () => { throw new Error('Unexpected slide capture') },
     })
@@ -47,17 +53,17 @@ it('preserves merged handout columns and rendered separators between formatted r
     expect(textOf(paragraphs[0]!, NS.word)).toBe('New York 15 km')
     expect(textOf(paragraphs[1]!, NS.word)).toBe('A   BC')
     expect(descendants(paragraphs[1]!, NS.word, 'br')).toHaveLength(1)
-    expect(descendants(xml, NS.word, 'gridCol')).toHaveLength(4)
+    expect(descendants(xml, NS.word, 'gridCol')).toHaveLength(6)
     const rows = descendants(xml, NS.word, 'tr').map(row => descendants(row, NS.word, 'tc'))
     expect(rows.map(row => row.map(cell => textOf(cell, NS.word)))).toEqual([
-      ['分组', '金额'], ['甲', '11', '12'], ['', '21', '22'], ['乙', '一', '31', '32'],
+      ['分组', '金额'], ['甲', '11', '12'], ['', '21', '22'], ['', '乙', '一', '31', '32'],
       ['丙', '二', '41', '42'], ['', '三', '51', '52'],
       ['丁', '61', '62'], ['', '', ''],
     ])
     const value = (cell: Element, name: string) => descendants(cell, NS.word, name)[0]?.getAttribute('w:val')
-    expect(rows[0].map(cell => value(cell, 'gridSpan'))).toEqual(['2', '2'])
-    expect(rows.slice(1, 3).map(row => value(row[0], 'gridSpan'))).toEqual(['2', '2'])
-    expect(rows.map(row => value(row[0], 'vMerge'))).toEqual([undefined, 'restart', 'continue', undefined, 'restart', 'continue', undefined, undefined])
+    expect(rows[0].map(cell => value(cell, 'gridSpan'))).toEqual(['2', '3'])
+    expect(rows.slice(1, 4).map(row => value(row[0], 'gridSpan'))).toEqual(['2', '2', '2'])
+    expect(rows.map(row => value(row[0], 'vMerge'))).toEqual([undefined, 'restart', 'continue', 'continue', 'restart', 'continue', undefined, undefined])
     expect(value(rows[7][2], 'vMerge')).toBe('continue')
   } finally { await browser.close() }
 }, 15000)
@@ -70,7 +76,8 @@ it('keeps live table captions in reading order and emits Word breaks inside cell
     const page = await browser.newPage({ offline: true })
     await page.setContent(`<article>
       <table><caption>第一轮</caption><tr><td>甲组<br>12 人</td></tr></table>
-      <table><caption style="caption-side:bottom">第二轮</caption><tr><td>乙组</td></tr></table>
+      <table><caption style="caption-side:bottom">第二轮</caption><tr><td>乙组</td>
+        <td><span style="display:block">12</span><span style="display:block">13</span></td></tr></table>
       <script>document.querySelector('caption').textContent = '本轮结果'</script>
     </article>`)
     const result = await glxOfficeOutput(plan, 'docx', {
@@ -78,8 +85,9 @@ it('keeps live table captions in reading order and emits Word breaks inside cell
     })
     const xml = new OfficePackage(result.bytes).xml('word/document.xml')
     const paragraphs = descendants(xml, NS.word, 'p')
-    expect(paragraphs.map(p => textOf(p, NS.word))).toEqual(['本轮结果', '甲组12 人', '乙组', '第二轮'])
+    expect(paragraphs.map(p => textOf(p, NS.word))).toEqual(['本轮结果', '甲组12 人', '乙组', '1213', '第二轮'])
     expect(descendants(paragraphs[1], NS.word, 'br')).toHaveLength(1)
+    expect(descendants(paragraphs[3], NS.word, 'br')).toHaveLength(1)
   } finally { await browser.close() }
 }, 15000)
 
@@ -107,7 +115,7 @@ it('preserves a visible merged heading whose spanned body cells use visibility:h
   } finally { await browser.close() }
 }, 15000)
 
-it('preserves occupancy from a hidden row and honors explicit colgroup collapse', async () => {
+it('uses laid out rows and cells and distinguishes absent column styles from collapsed columns', async () => {
   const { project } = glxObservationFixture('隐藏行跨行与显式隐藏列')
   const plan = glxPrintPlan(project, { type: 'print', output: 'docx', paper: 'A4', landscape: false, fit: 'contain' })
   const browser = await launchTestChromium()
@@ -116,24 +124,68 @@ it('preserves occupancy from a hidden row and honors explicit colgroup collapse'
     await page.setContent(`<article>
       <table>
         <tbody>
+          <tr><th>City</th><th>Value</th></tr>
           <tr hidden><td rowspan="2">Span</td><td>H</td></tr>
-          <tr><td>Visible</td></tr>
+          <tr><td>Paris</td><td hidden>H</td><td>60</td></tr>
         </tbody>
       </table>
       <table>
         <colgroup><col style="display:none"><col></colgroup>
-        <tbody><tr><td>Hidden</td><td>Shown</td></tr></tbody>
+        <tbody><tr><td>Toronto</td><td>120</td></tr></tbody>
+      </table>
+      <table>
+        <colgroup><col style="visibility:collapse"><col></colgroup>
+        <tbody><tr><td>Collapsed</td><td>200</td></tr></tbody>
       </table>
     </article>`)
+    const [first, second, third] = await page.locator('table').evaluateAll(tables =>
+      tables.map(table => Array.from(table.querySelectorAll('th,td'), cell => cell.getBoundingClientRect().toJSON())))
+    expect(first[4].left).toBe(first[0].left)
+    expect(first[6].left).toBe(first[1].left)
+    expect(second[0].width).toBeGreaterThan(0)
+    expect(third[0].width).toBe(0)
     const result = await glxOfficeOutput(plan, 'docx', {
       read: script => page.evaluate(script), capture: async () => { throw new Error('Unexpected slide capture') },
     })
     const xml = new OfficePackage(result.bytes).xml('word/document.xml')
     const tables = descendants(xml, NS.word, 'tbl')
-    const firstCells = descendants(descendants(tables[0]!, NS.word, 'tr')[0]!, NS.word, 'tc').map(c => textOf(c, NS.word))
-    expect(firstCells).toEqual(['', 'Visible'])
-    const secondCells = descendants(descendants(tables[1]!, NS.word, 'tr')[0]!, NS.word, 'tc').map(c => textOf(c, NS.word))
-    expect(secondCells).toEqual(['Shown'])
+    const values = tables.map(table => descendants(table, NS.word, 'tr')
+      .map(row => descendants(row, NS.word, 'tc').map(c => textOf(c, NS.word))))
+    expect(values).toEqual([[['City', 'Value'], ['Paris', '60']], [['Toronto', '120']], [['200']]])
+  } finally { await browser.close() }
+}, 15000)
+
+it('keeps ordinary handout images in their cells and excludes invisible answers', async () => {
+  const { project } = glxObservationFixture('看图填表')
+  const plan = glxPrintPlan(project, { type: 'print', output: 'docx', paper: 'A4', landscape: false, fit: 'contain' })
+  const png = await sharp({ create: { width: 32, height: 32, channels: 3, background: '#cb3012' } }).png().toBuffer()
+  const img = `<img width="32" height="32" alt="信号灯" src="data:image/png;base64,${png.toString('base64')}">`
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true })
+    await page.setContent(`<article><p>示范${img}</p><table>
+      <tbody><tr><td colspan="2">看图<b>${img}</b>填表</td></tr>
+      <tr><td>${img}</td><td><span style="opacity:0">2${img}</span>13</td></tr></tbody>
+      <tbody style="opacity:0"><tr><td>答案</td><td>${img}</td></tr></tbody>
+    </table></article>`)
+    expect(await page.locator('img').evaluateAll(nodes => nodes.map(img => (img as HTMLImageElement).naturalWidth)))
+      .toEqual([32, 32, 32, 32, 32])
+    const result = await glxOfficeOutput(plan, 'docx', {
+      read: script => page.evaluate(script), capture: async () => { throw new Error('Unexpected slide capture') },
+    })
+    expect(result.warnings).toEqual([])
+    const pkg = new OfficePackage(result.bytes), part = 'word/document.xml'
+    const xml = pkg.xml(part), cells = descendants(xml, NS.word, 'tc')
+    expect(cells.map(cell => textOf(cell, NS.word))).toEqual(['看图填表', '', '13'])
+    expect(cells.map(cell => descendants(cell, NS.word, 'drawing').length)).toEqual([1, 1, 0])
+    expect(descendants(cells[0], NS.word, 'r').map(run => textOf(run, NS.word) || '图')).toEqual(['看图', '图', '填表'])
+    const pictures = descendants(xml, NS.drawing, 'blip')
+    expect(pictures).toHaveLength(3)
+    const links = pkg.relationships(part)
+    for (const picture of pictures) {
+      const image = links.get(picture.getAttribute('r:embed')!)!
+      expect(await sharp(pkg.parts[image]).metadata()).toMatchObject({ format: 'png', width: 32, height: 32 })
+    }
   } finally { await browser.close() }
 }, 15000)
 
@@ -145,7 +197,7 @@ it('pads trailing hidden-origin vertical merges so later continuations stay in t
     const page = await browser.newPage({ offline: true })
     await page.setContent(`<article><table><tbody>
       <tr><td>A</td><td>B</td><td rowspan="3">C</td></tr>
-      <tr hidden><td>X</td><td rowspan="2">H</td></tr>
+      <tr style="visibility:hidden"><td>X</td><td rowspan="2">H</td></tr>
       <tr><td>D</td></tr>
     </tbody></table></article>`)
     const result = await glxOfficeOutput(plan, 'docx', {
@@ -167,7 +219,7 @@ it('emits a placeholder for a rightmost hidden-origin vertical merge', async () 
     const page = await browser.newPage({ offline: true })
     await page.setContent(`<article><table><tbody>
       <tr><td>A</td><td>B</td></tr>
-      <tr hidden><td>X</td><td rowspan="2">H</td></tr>
+      <tr style="visibility:hidden"><td>X</td><td rowspan="2">H</td></tr>
       <tr><td>D</td></tr>
     </tbody></table></article>`)
     const result = await glxOfficeOutput(plan, 'docx', {

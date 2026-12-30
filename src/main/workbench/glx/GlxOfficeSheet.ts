@@ -1,12 +1,13 @@
 import { slideMediaExtensions } from '../../../shared/workbench/glxDelivery'
 
 type Box = { x: number; y: number; w: number; h: number; rotate?: number }
-type OfficeCell = { text: string; rowSpan: number; columnSpan: number }
+type OfficeImage = { kind: 'image'; box: Box; data: string; title: string }
+type OfficeCell = { runs: (string | OfficeImage)[]; rowSpan: number; columnSpan: number }
 export type OfficeItem =
   | { kind: 'text'; box: Box; text: string; paragraph: number; heading: number; color: string; bold: boolean;
       italic: boolean; font: string; size: number; spacing: number; multiline: boolean; underline: boolean; strike: boolean;
       shadow?: { color: string; opacity: number; offset: number; angle: number; blur: number } }
-  | { kind: 'image'; box: Box; data: string; title: string }
+  | OfficeImage
   | { kind: 'fill'; box: Box; color: string; opacity: number; radius: number }
   | { kind: 'media'; box: Box; title: string; src: string; tag: 'audio' | 'video'; extension: string; cover?: string }
   | { kind: 'table'; rows: OfficeCell[][] }
@@ -74,7 +75,7 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
     }
     const fits = (box: Box, clip: Box) => box.x >= clip.x - 1 && box.y >= clip.y - 1 &&
       box.x + box.w <= clip.x + clip.w + 1 && box.y + box.h <= clip.y + clip.h + 1
-    function tableRows(table: HTMLTableElement) {
+    function tableRows(table: HTMLTableElement, clip: Box, block: string, axes: DOMMatrixReadOnly) {
       const hidden = (node: Element) => {
         const style = win.getComputedStyle(node)
         return style.display === 'none' || style.visibility !== 'visible' || style.opacity === '0'
@@ -82,19 +83,27 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
       const collapsed = new Set<number>()
       let column = 0
       for (const group of table.querySelectorAll<HTMLTableColElement>(':scope > colgroup')) {
+        // A display:none col contributes no column style. It does not hide
+        // the cells under it. Only visibility:collapse removes their slots.
+        const groupStyle = win.getComputedStyle(group)
+        if (groupStyle.display === 'none') continue
         const columns = group.querySelectorAll<HTMLTableColElement>('col')
         for (const col of columns.length ? columns : [group]) {
-          if (hidden(group) || hidden(col)) for (let i = 0; i < col.span; i++) collapsed.add(column + i)
+          const style = win.getComputedStyle(col)
+          if (style.display === 'none') continue
+          if (groupStyle.visibility === 'collapse' || style.visibility === 'collapse')
+            for (let i = 0; i < col.span; i++) collapsed.add(column + i)
           column += col.span
         }
       }
-      const explicitCollapsed = new Set(collapsed)
-      const source = [...table.rows], visibleBefore = [0]
-      for (const row of source) visibleBefore.push(visibleBefore.at(-1)! + (row.getClientRects().length && !hidden(row) ? 1 : 0))
-      const rows: (OfficeCell & { column: number; shown: boolean })[][] = []
+      // Only rendered boxes participate in the grid. A transparent row
+      // still contributes to rowSpan, unlike a row with display:none.
+      const source = [...table.rows].filter(row => row.getClientRects().length), visibleBefore = [0]
+      for (const row of source)
+        visibleBefore.push(visibleBefore.at(-1)! + (!hidden(row) && !hidden(row.parentElement!) ? 1 : 0))
+      const rows: OfficeCell[][] = []
       const occupiedUntil: number[] = []
       const visibleOccupiedUntil: number[] = []
-      const hiddenCells = new Set<number>(), shownCells = new Set<number>()
       let groupEnd = 0
       for (const [index, row] of source.entries()) {
         // A zero rowspan runs to the end of this row group. Clamp in the
@@ -103,35 +112,38 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
           while (groupEnd < source.length && source[groupEnd].parentElement === row.parentElement) groupEnd++
         }
         const rowVisible = visibleBefore[index] !== visibleBefore[index + 1]
-        const cells: (OfficeCell & { column: number; shown: boolean })[] = []
+        const cells: OfficeCell[] = []
         column = 0
         for (const cell of row.cells) {
+          if (!cell.getClientRects().length) continue
           while (occupiedUntil[column] > index) {
             if (rowVisible && (visibleOccupiedUntil[column] ?? 0) <= index) {
               const occupiedEnd = occupiedUntil[column]
-              cells.push({ column, columnSpan: 1, rowSpan: visibleBefore[occupiedEnd] - visibleBefore[index], text: '', shown: false })
+              if (!collapsed.has(column))
+                cells.push({ columnSpan: 1, rowSpan: visibleBefore[occupiedEnd] - visibleBefore[index], runs: [] })
               visibleOccupiedUntil[column] = occupiedEnd
             }
             column++
           }
           const end = cell.rowSpan ? Math.min(groupEnd, index + cell.rowSpan) : groupEnd
-          const layout = cell.getClientRects().length > 0
-          const shown = rowVisible && layout && !hidden(cell)
-          let span = 0
+          let span = 0, columnSpan = 0
           while (span < cell.colSpan && (occupiedUntil[column + span] ?? 0) <= index) {
             occupiedUntil[column + span] = end
             if (rowVisible) visibleOccupiedUntil[column + span] = end
+            if (!collapsed.has(column + span)) columnSpan++
             span++
           }
-          // visibility:hidden and opacity:0 still occupy browser layout slots;
-          // only display:none (no client rects) can collapse a column.
-          if (rowVisible) {
-            if (!layout) {
-              for (let i = 0; i < span; i++) hiddenCells.add(column + i)
-            } else if (!shown || span === 1) {
-              for (let i = 0; i < span; i++) shownCells.add(column + i)
+          if (rowVisible && columnSpan) {
+            const runs: OfficeCell['runs'] = []
+            if (!hidden(cell)) {
+              // Keep Chromium's line breaks and whitespace for text cells.
+              // innerText omits pictures but includes fully transparent answers.
+              const mixed = cell.childElementCount && [...cell.querySelectorAll('*')].some(child =>
+                child.localName === 'img' || child.localName === 'iframe' || win.getComputedStyle(child).opacity === '0')
+              if (mixed) walk(cell, clip, block, axes, { runs })
+              else runs.push(cell.innerText)
             }
-            cells.push({ column, columnSpan: span, rowSpan: visibleBefore[end] - visibleBefore[index], text: shown ? cell.innerText : '', shown })
+            cells.push({ columnSpan, rowSpan: visibleBefore[end] - visibleBefore[index], runs })
           }
           column += span
         }
@@ -140,42 +152,24 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
         // empty slots preceding that continuation to keep it in its column.
         const last = occupiedUntil.findLastIndex(end => end > index)
         for (; column <= last; column++) {
-          if (occupiedUntil[column] <= index) cells.push({ column, columnSpan: 1, rowSpan: 1, text: '', shown: false })
+          if (collapsed.has(column)) continue
+          if (occupiedUntil[column] <= index) cells.push({ columnSpan: 1, rowSpan: 1, runs: [] })
           else if ((visibleOccupiedUntil[column] ?? 0) <= index) {
             const occupiedEnd = occupiedUntil[column]
-            cells.push({ column, columnSpan: 1, rowSpan: visibleBefore[occupiedEnd] - visibleBefore[index], text: '', shown: false })
+            cells.push({ columnSpan: 1, rowSpan: visibleBefore[occupiedEnd] - visibleBefore[index], runs: [] })
             visibleOccupiedUntil[column] = occupiedEnd
           }
         }
         rows.push(cells)
       }
-      // A hidden cell opposite a visible one leaves a blank slot. A whole
-      // hidden column also shortens any group heading that spans across it,
-      // without ever erasing a visible merged cell whose entire span was hidden
-      // implicitly (explicit <colgroup>/<col> collapse stays honored).
-      for (const i of hiddenCells) if (!shownCells.has(i)) collapsed.add(i)
-      for (const row of rows) for (const cell of row) {
-        if (!cell.shown || !cell.columnSpan) continue
-        let visible = false
-        for (let i = 0; i < cell.columnSpan; i++) if (!collapsed.has(cell.column + i)) { visible = true; break }
-        if (!visible) {
-          for (let i = 0; i < cell.columnSpan; i++) {
-            if (!explicitCollapsed.has(cell.column + i)) { collapsed.delete(cell.column + i); break }
-          }
-        }
-      }
-      const result = rows.map(row => row.flatMap(({ column, columnSpan, rowSpan, text }) => {
-        let width = 0
-        for (let i = 0; i < columnSpan; i++) if (!collapsed.has(column + i)) width++
-        return width ? [{ text, rowSpan, columnSpan: width }] : []
-      }))
-      return result.some(row => row.length) ? result : []
+      return rows.some(row => row.length) ? rows : []
     }
-    function walk(element: Element, clip: Box, parent: string, axes: DOMMatrixReadOnly) {
+    function walk(element: Element, clip: Box, parent: string, axes: DOMMatrixReadOnly,
+      cell?: { runs: OfficeCell['runs']; group?: Element }) {
       const tag = element.localName
       if (['script', 'style', 'head', 'template', 'noscript', 'canvas', 'svg', 'textarea', 'select'].includes(tag)) return
       const css = win.getComputedStyle(element)
-      if (css.display === 'none' || css.visibility === 'hidden' || css.opacity === '0') return
+      if (css.display === 'none' || css.visibility !== 'visible' || css.opacity === '0') return
       const block = element.getAttribute('data-block') || parent
       const label = (block || '页面') + (element.id ? ' / #' + element.id : '')
       const bounds = element.getBoundingClientRect(), box = rect(bounds)
@@ -207,6 +201,7 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
         if (clip.w <= 0 || clip.h <= 0) return
       }
       if (tag === 'iframe') {
+        if (cell) { warnings.add(label + '的表格内嵌网页未带入讲义'); return }
         const frame = element as HTMLIFrameElement
         const child = frame.contentDocument?.body
         const position = frame.contentWindow && indices.get(frame.contentWindow)
@@ -249,12 +244,12 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
         extracted.push(media)
         return
       }
-      if (flow && tag === 'table') {
+      if (flow && tag === 'table' && !cell) {
         const table = element as HTMLTableElement
         const caption = table.caption
         const below = caption && win.getComputedStyle(caption).captionSide === 'bottom'
         if (caption && !below) walk(caption, clip, block, axes)
-        const rows = tableRows(table)
+        const rows = tableRows(table, clip, block, axes)
         if (rows.length) items.push({ kind: 'table', rows })
         if (caption && below) walk(caption, clip, block, axes)
         return
@@ -310,7 +305,9 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
             ctx.clip()
           }
           ctx.drawImage(img, left, top, w, h)
-          items.push({ kind: 'image', title, data: canvas.toDataURL('image/png'), box: crop })
+          const image: OfficeImage = { kind: 'image', title, data: canvas.toDataURL('image/png'), box: crop }
+          if (cell) cell.runs.push(image)
+          else items.push(image)
           if (!flow) { extracted.push(img); pictures.push(crop) }
         } catch { warnings.add(title + (flow ? '的图片无法带入讲义' : '的图片保留在底图中')) }
         return
@@ -326,9 +323,13 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
           fills.push(element as HTMLElement)
         }
       }
-      if (tag === 'br') { nextParagraph++; groups.clear(); return }
+      if (tag === 'br') {
+        if (cell) cell.runs.push('\n')
+        else { nextParagraph++; groups.clear() }
+        return
+      }
       for (const node of element.childNodes) {
-        if (node.nodeType === 1) { walk(node as Element, clip, block, axes); continue }
+        if (node.nodeType === 1) { walk(node as Element, clip, block, axes, cell); continue }
         if (node.nodeType !== 3 || !node.textContent) continue
         const space = !node.textContent.trim()
         if (space && !flow) continue
@@ -339,6 +340,15 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
         if (space ? !pre && !local.width : !bounds.w || !bounds.h || covered(element, local)) continue
         const raw = pre ? node.textContent : node.textContent.replace(/\s+/g, ' ')
         const text = css.textTransform === 'uppercase' ? raw.toUpperCase() : css.textTransform === 'lowercase' ? raw.toLowerCase() : raw
+        if (cell) {
+          let group = element
+          while (group.parentElement && group.localName !== 'td' && group.localName !== 'th' &&
+            ['inline', 'contents'].includes(win.getComputedStyle(group).display)) group = group.parentElement
+          if (cell.group && cell.group !== group) cell.runs.push('\n')
+          cell.group = group
+          cell.runs.push(text)
+          continue
+        }
         const color = css.color.match(/^rgb\((\d+), (\d+), (\d+)\)$/)
         const shadow = shadowOf(css.textShadow, sy)
         if (!flow && (!fits(bounds, clip) || !color || css.writingMode !== 'horizontal-tb' || css.textShadow !== 'none' && !shadow ||
