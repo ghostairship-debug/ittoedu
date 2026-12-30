@@ -25,10 +25,19 @@ function scalarKey(item: JsonValue) {
 // Compare moved records by their contents. Preserve array order and exact
 // numbers, and use this key only for detecting duplicate moves, never output.
 function slotValue(item: JsonValue): string {
+  // Repeated IDs can describe successive attempts at the same question.
+  // Compare the sequence itself without indexing those records by ID.
+  if (item.node.type === 'ArrayExpression') {
+    const values: string[] = []
+    for (const node of item.node.elements) {
+      if (!node || node.type === 'SpreadElement') return raw(item)
+      values.push(slotValue({ source: item.source, node }))
+    }
+    return '[' + values.join(',') + ']'
+  }
   const parts = jsonMembers(item)
   if (!parts) return scalarKey(item) ?? raw(item)
   const child = (key: string) => slotValue(parts.fields.get(key)!)
-  if (item.node.type === 'ArrayExpression') return '[' + parts.keys.map(child).join(',') + ']'
   return '{' + parts.keys.sort().map(key => JSON.stringify(key) + ':' + child(key)).join(',') + '}'
 }
 

@@ -38,6 +38,22 @@ it.each([
   }
 })
 
+it('compares repeated attempts in order when moving a student without an ID', () => {
+  const first = '{"id":1,"score":9}', last = '{"id":1,"score":10}'
+  const student = (tries: string) => `{"name":"Ann","tries":[${tries}]}`
+  const original = student(first + ',' + last)
+  const base = `[${original},null,null]`, local = `[null,${original},null]`
+  const moved = student(first + ', {"score":1e1,"id":1}')
+  const remote = `[null,null,${moved}]`
+  expect(mergeGlxSource('seats.json', base, local, remote)).toBeUndefined()
+  const plan = planGlxSourceMerge('seats.json', base, local, remote)
+  expect(plan.conflicts).toMatchObject([{ local, remote }])
+  plan.conflicts[0]!.resolution = remote
+  expect(mergedDocumentSource(plan)).toBe(remote)
+  const reversed = student(last + ',' + first)
+  expect(mergeGlxSource('seats.json', base, local, `[null,null,${reversed}]`)).toBe(`[null,${original},${reversed}]`)
+})
+
 it('distinguishes exact nested values while keeping independent slot changes', () => {
   const a = '{"n":1934567890123456780}', b = '{"n":1934567890123456781}'
   expect(mergeGlxSource('rows.json', `[${a},null,null]`, `[null,${a},null]`, `[null,null,${b}]`))
