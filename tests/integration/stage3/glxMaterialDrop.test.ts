@@ -45,7 +45,7 @@ function Editor() {
       title: '目标稿', blockIds: received.map(b => b.id), placements: JSON.stringify(received) })
   }})
   const { width, height } = project.deck.pages[0]
-  return <div ref={root} data-tab={tab} data-count={project.canvas.blocks.length}>
+  return <div ref={root} data-tab={tab} data-count={project.canvas.blocks.length} data-doc={snapshot.documentId}>
     <button onClick={()=>{onSelect([]);open(0)}}>来源</button>
     <button onClick={()=>{onSelect([]);open(1)}}>目标</button>
     <button onClick={()=>show(true)}>取材</button>
@@ -61,7 +61,7 @@ function Editor() {
 createRoot(document.querySelector('#editor')).render(<Editor/>)
 `
 
-it.each(['撤销后重做', '关闭不保存', '保存后关闭', '撤销保存后重做再放弃'])('缩放后混拖网页、声音和表格，跨稿剪切后接收方%s', async action => {
+it.each(['撤销后重做', '关闭不保存', '保存后关闭', '撤销保存后重做再放弃', '重开删除保存', '另存重开删除放弃'])('缩放后混拖网页、声音和表格，跨稿剪切后接收方%s', async action => {
   const target = await glxOfficeSession({ 'start.html': '<p>接收</p>', 'extra.txt':'补充' })
   const { host, root } = target
   const source = await host.createGlx(projectModel({ 'start.html': '<p>来源</p>' }))
@@ -105,7 +105,7 @@ it.each(['撤销后重做', '关闭不保存', '保存后关闭', '撤销保存�
     await page.getByText('目标', { exact: true }).click()
     await press('v')
     await wait(1, 3)
-    const { frame } = target.snapshot().canvas.blocks[0]
+    const { frame, id: targetBlockId } = target.snapshot().canvas.blocks[0]
     // The requested centre lies closer than half the frame to the page edge.
     expect([frame.x + frame.w / 2, frame.y + frame.h / 2]).toEqual([190, 134])
     const refresh = (text: string) => page.evaluate(text => (window as typeof window & { refresh(value: string): void }).refresh(text), text)
@@ -114,9 +114,13 @@ it.each(['撤销后重做', '关闭不保存', '保存后关闭', '撤销保存�
       await refresh(encode(target.owner.read()))
       await wait(1, 0)
     }
-    if (action === '保存后关闭' || action === '撤销保存后重做再放弃') {
+    if (action.startsWith('另存')) {
+      await target.save('旧位置.glx')
+      await refresh(encode(target.owner.read()))
+    }
+    if (action === '保存后关闭' || action === '撤销保存后重做再放弃' || action.includes('重开')) {
       const saved = await target.save()
-      expect(saved.canvas.blocks).toHaveLength(action === '保存后关闭' ? 3 : 0)
+      expect(saved.canvas.blocks).toHaveLength(action.startsWith('撤销') ? 0 : 3)
       await refresh(encode(target.owner.read()))
       if (action === '撤销保存后重做再放弃') {
         await target.history('redo')
@@ -130,6 +134,42 @@ it.each(['撤销后重做', '关闭不保存', '保存后关闭', '撤销保存�
       await refresh('closed')
       // The workspace receives closed before React unmounts the tab.
       await refresh(encode(lastView))
+    }
+    if (action.includes('重开')) {
+      const file = join(root, '工程.glx')
+      const open = async (path = file) => {
+        const next = await host.open(path)
+        await refresh(encode(next))
+        await page.locator('[data-doc="' + next.documentId + '"]').waitFor()
+        return next
+      }
+      // The previous file contains the same placement IDs, but Save As
+      // moved the receiving tab to a different location.
+      if (action.startsWith('另存')) await open(join(root, '旧位置.glx'))
+      const opened = await open()
+      const removed = await operateGlx(host, undefined!, { type: 'project', documentId: opened.documentId,
+        epoch: opened.epoch, baseRevision: opened.revision,
+        operations: [{ op: 'block.remove', blockId: targetBlockId }] })
+      await refresh(encode(removed))
+      await wait(1, 2)
+      await page.getByText('来源', { exact: true }).click()
+      await page.getByText(/接收工程未保留全部对象/).waitFor()
+      await page.getByText('目标', { exact: true }).click()
+      if (action === '重开删除保存') await refresh(encode(await host.saveGlx(opened.documentId)))
+      const last = host.registry.get(opened.documentId).read()
+      await host.closeIdleDocument(opened.documentId, last, true, () => false)
+      await refresh('closed')
+      if (action === '另存重开删除放弃') {
+        await page.getByText('来源', { exact: true }).click()
+        await page.getByText('移走', { exact: true }).click()
+        await wait(0, 0)
+        await page.getByText('目标', { exact: true }).click()
+        await open()
+        await wait(1, 3)
+        await press('v')
+        await wait(1, 6)
+        return
+      }
     }
     await page.getByText('来源', { exact: true }).click()
     await wait(0, 3)

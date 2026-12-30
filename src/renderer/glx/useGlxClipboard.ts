@@ -6,6 +6,7 @@ import { duplicatePlacements } from '../../core/v2/placementCopies'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
 import type { GlxDocumentScope } from '../../shared/workbench/glxDesktop'
+import { sameWorkspacePath } from '../../shared/workspaceIdentity'
 import { isEditorTextInputEvent } from '../editing/inputFocus'
 import { prepareArtwork } from './GlxInsertMenu'
 import { surfaceLocalPoint, surfaceRotation, turn, visualBounds } from './glxSurfaceGeometry'
@@ -32,13 +33,14 @@ type Props = {
 // placements, source files and all incoming relations in the author document
 // until a successful move. Never reconstruct a cut command from pasted text.
 const mime = 'application/x-guoling-placements'
-type Copy = { token: string; source: GlxClipboardSource; title: string; placements: string; count: number }
+type Copy = {
+  token: string; source: GlxClipboardSource; title: string; placements: string; count: number
+  received?: { path?: string; savedVersion?: string; closed?: boolean }
+}
 type Ticket = Copy & {
   transferred?: boolean
   destination?: Copy
   destinationMissing?: boolean
-  destinationClosed?: boolean
-  receivedFileVersion?: string
 }
 let copied: Ticket | undefined
 const delivery = new EventTarget()
@@ -55,7 +57,7 @@ export function finishGlxCut(source: GlxClipboardSource, received?: Omit<GlxClip
   let destination: Copy | undefined
   if (received?.blockIds.length) {
     const { title, placements, ...source } = received
-    destination = { token: copied.token, title, placements, source, count: 0 }
+    destination = { token: copied.token, title, placements, source, count: 0, received: {} }
   }
   copied = { ...copied, transferred: true, destination }
   delivery.dispatchEvent(new Event('complete'))
@@ -64,22 +66,33 @@ export function finishGlxCut(source: GlxClipboardSource, received?: Omit<GlxClip
 // Undo or discarding an unsaved paste invalidates the offer in the source
 // tab. A redo of the same placements can restore that offer.
 export function checkGlxCutDestination(snapshot: DocumentSnapshot, project: ProjectData, closed = false) {
-  const target = copied?.destination?.source
-  if (!copied || !target || copied.destinationClosed || snapshot.documentId !== target.documentId ||
-    snapshot.epoch !== target.epoch || snapshot.revision < target.baseRevision) return
-  // The tab can render its last draft once more between the close event
-  // and unmount. That draft no longer describes the receiving file.
-  if (closed) copied.destinationClosed = true
-  const version = snapshot.binding.kind === 'file' ? snapshot.binding.version : null
+  // After the source owner decides, the received copy still owns Ctrl+V.
+  const destination = copied?.destination ?? copied
+  if (!copied || !destination?.received) return
+  const { received, source: target } = destination
+  const { documentId, epoch, binding } = snapshot
+  const file = binding.kind === 'file' ? binding : undefined
+  if (target.documentId === documentId && target.epoch === epoch) {
+    // The closed tab can render its discarded draft once more before unmount.
+    if (received.closed || snapshot.revision < target.baseRevision) return
+  } else {
+    // Reopening the last saved location starts a new revision history.
+    if (!received.closed || !sameWorkspacePath(received.path, file?.path)) return
+    destination.source = { ...target, documentId, epoch, baseRevision: snapshot.revision }
+  }
+  received.closed = closed
   let missing: boolean
   if (closed && snapshot.dirty) {
     // Discarding edits leaves the last saved file, which can itself be
     // a save of the project with the paste undone.
-    missing = !version || copied.receivedFileVersion !== version
+    missing = !file?.version || received.savedVersion !== file.version
   } else {
     const present = new Set(project.canvas.blocks.map(block => block.id))
     missing = target.blockIds.some(id => !present.has(id))
-    if (!snapshot.dirty) copied.receivedFileVersion = !missing && version || undefined
+    if (!snapshot.dirty) {
+      received.path = file?.path
+      received.savedVersion = !missing && file?.version || undefined
+    }
   }
   if (missing === !!copied.destinationMissing) return
   copied = { ...copied, destinationMissing: missing }
