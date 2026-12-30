@@ -46,6 +46,11 @@ it('keeps a transferred trial and its reverse lookup on the sorted copy when the
   await closeTestDocuments(source.host)
   const copy = Object.keys(destination.snapshot().files).find(key => key.endsWith('/' + path))!
   await destination.edit(copy, [{ sheet, cell: 'B3', value: 3 }, { sheet, cell: 'C3', value: { formula: 'B3*3' } }])
+  // Expanding the imported chart to all pages must not change the recipient's
+  // existing sheet("Scores") script or redirect the chart back to that book.
+  const bindings = destination.snapshot().bindings
+  for (const row of [...bindings.publicCells!, ...bindings.trials!]) if (row.path === copy) delete row.pages
+  await operateGlx(destination.host, undefined!, { ...scope(destination), type: 'bindings', bindings })
   const saved = await destination.save()
   const programPath = saved.canvas.blocks[0].path
   const hit = { readingIds: ['reading-B2'], path: [] } as unknown as EditorHit
@@ -78,13 +83,19 @@ it('preserves a trial-only reader through two page transfers without exposing th
   }, { links: [], trials: [trial] })
   let current = source, pageId = 'start'
   for (const result of [56, 81]) {
-    const next = await glxOfficeSession({ [path]: await book(8, result) }, {
-      links: [], publicCells: [{ path, sheet, cells: ['C2'] }], trials: [trial],
+    const next = await glxOfficeSession({ [path]: await book(8, result), 'index.html': '<main>Recipient</main>' }, {
+      links: [], publicCells: result === 56 ? [] : [{ path, sheet, cells: ['C2'] }], trials: [trial],
     })
     await transferGlx(current.owner, next.owner, scope(next), {
       source: { ...scope(current), pageId, blockIds: [] }, pageId: 'start', pages: [pageId], includeBooks: true,
     })
     await closeTestDocuments(current.host)
+    const bindings = next.snapshot().bindings
+    for (const transferred of bindings.trials!.filter(t => t.pages)) {
+      if (result === 56) transferred.pages!.push('index.html')
+      else delete transferred.pages
+    }
+    await operateGlx(next.host, undefined!, { ...scope(next), type: 'bindings', bindings })
     const saved = await next.save()
     const copied = saved.deck.pages.find(p => p.id !== 'start')!
     const page = await play(saved, copied.path)
@@ -92,6 +103,9 @@ it('preserves a trial-only reader through two page transfers without exposing th
       expect(page.document.querySelector('output')?.textContent).toBe('6')
       expect(() => page.workbook.sheet(sheet).cell('C2')).toThrow('未开放单元格')
     } finally { page.close() }
+    const recipient = await play(saved, 'index.html')
+    try { expect(recipient.workbook.sheet(sheet).trial({ B2: 3 }).C2).toBe(result) }
+    finally { recipient.close() }
     current = next
     pageId = copied.id
   }

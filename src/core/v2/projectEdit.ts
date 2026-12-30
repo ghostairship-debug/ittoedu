@@ -135,6 +135,8 @@ export function sourceEditor({ files, bindings }: ProjectData) {
     }
     for (const view of [...bindings.publicCells ?? [], ...bindings.trials ?? []]) {
       if (view.pages?.includes(from)) view.pages.push(to)
+      const order = view.transferOrder
+      if (typeof order === 'object' && order[from]) order[to] = order[from]
     }
   }
   return { create, copy, copyView }

@@ -129,6 +129,11 @@ function remap(data: ProjectData, before: string, after: string) {
   for (const view of [...data.bindings.publicCells ?? [], ...data.bindings.trials ?? []]) {
     if (view.path === before) view.path = after
     if (view.pages) view.pages = view.pages.map(path => path === before ? after : path)
+    const order = view.transferOrder
+    if (typeof order === 'object' && order[before]) {
+      order[after] = order[before]
+      delete order[before]
+    }
   }
 }
 

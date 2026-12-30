@@ -204,7 +204,7 @@ export function updatedBindingSource(previous: BindingSource | undefined, next: 
 }
 const bookPath = sourcePath.regex(/\.xlsx$/i)
 const workbook = { path: bookPath, sheet: id, sheetAlias: id.optional(), aliases: z.record(cell, cell).optional(),
-  transferOrder: z.int().nonnegative().optional(),
+  transferOrder: z.union([z.record(sourcePath, z.int().positive()), z.int().nonnegative()]).optional(),
   pages: z.array(sourcePath).optional().describe('Allowed web source files. Omit for all, [] for none.') }
 const scalar = z.union([z.string(), z.number(), z.boolean(), z.null()])
 const movement = z.union([...workbookStructureOperations.map(schema => schema.strict()), rowPermutationSchema, columnPermutationSchema, rangeMoveSchema])
@@ -567,9 +567,23 @@ export function parseProject(input: unknown): ProjectData {
     if (histories.has(item.path)) throw new Error('duplicate-workbook-history')
     histories.add(item.path)
   }
+  let pageNames: Map<string, string> | undefined
   for (const item of [...bindings.publicCells ?? [], ...bindings.trials ?? []]) {
     if (!item.frozen) item.path = file(item.path)
     if (item.pages) item.pages = [...new Set(item.pages.map(file))]
+    const order = item.transferOrder
+    if (typeof order === 'number') {
+      // Older transfers recorded one rank for all pages copied with this row.
+      item.transferOrder = Object.fromEntries((item.pages ?? []).map(page => [page, order || 1]))
+    } else if (order) {
+      // A partial delivery can omit an original page without removing the
+      // reading from other pages. Its priority never grants access.
+      pageNames ??= new Map(Object.keys(data.files).map(path => [pathKey(path), path]))
+      item.transferOrder = Object.fromEntries(Object.entries(order).flatMap(([page, rank]) => {
+        const actual = pageNames!.get(pathKey(page))
+        return actual ? [[actual, rank]] : []
+      }))
+    }
   }
   const sheets = new Set<string>()
   for (const trial of bindings.trials ?? []) {

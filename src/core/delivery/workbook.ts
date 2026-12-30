@@ -20,7 +20,7 @@ type Selection = {
 // reader. Scripts address duplicate sheet names by occurrence. A generated
 // chart identifies its publication even when another book changes that order.
 export function publicReadings({ bindings }: Pick<ProjectData, 'bindings'>, page?: string): Selection[] {
-  return selectionsFor(bindings, pages => !pages || !!page && pages.includes(page))
+  return selectionsFor(bindings, pages => !pages || !!page && pages.includes(page), page)
 }
 
 // Both charts and trials select physical cells. Existing scripts keep the
@@ -47,13 +47,18 @@ export function readingAliases(publicCells: NonNullable<Bindings['publicCells']>
   return aliases
 }
 
-function selectionsFor(bindings: Bindings, include: (pages?: string[]) => boolean): Selection[] {
+// Copied pages retain their source order. A later grant on another page
+// must come after that page's own readings, even a trial with no public cells.
+export function readingOrder(order: Trial['transferOrder'], page?: string) {
+  if (order === undefined) return 0
+  return page && typeof order === 'object' ? order[page] ?? -1 : -1
+}
+
+function selectionsFor(bindings: Bindings, include: (pages?: string[]) => boolean, page?: string): Selection[] {
   const books = new Map<string, Map<string, Selection>>()
   const rows = [...bindings.publicCells ?? [], ...bindings.trials ?? []].filter(row => include(row.pages))
-  // A copied page can read a trial with no public cells. Keep the entire
-  // source group ahead of the recipient's globals, in its original order.
   if (rows.some(row => row.transferOrder))
-    rows.sort((a, b) => (b.transferOrder ?? 0) - (a.transferOrder ?? 0))
+    rows.sort((a, b) => readingOrder(b.transferOrder, page) - readingOrder(a.transferOrder, page))
   for (const row of rows) {
     const { path, sheet } = row
     const book = books.get(path) ?? new Map<string, Selection>()
@@ -173,7 +178,8 @@ function publish(view: Selection, result?: Awaited<ReturnType<typeof calculateSh
 
 export async function precomputeWorkbook(project: ProjectData, adapter?: WorkbookAdapter, page?: string): Promise<PublicSheets> {
   const { publicCells = [], trials = [] } = project.bindings
-  const pages = new Set([...publicCells, ...trials].flatMap(row => row.pages ?? []).filter(path => !page || path === page))
+  const pages = new Set([...publicCells, ...trials].flatMap(row => row.pages ?? Object.keys(row.transferOrder ?? {}))
+    .filter(path => !page || path === page))
   const requested = selectionsFor(project.bindings, scope => !scope || scope.some(path => pages.has(path)))
   const results = new Map<string, Awaited<ReturnType<typeof calculateSheet>>>()
   let book: { path: string; input: XlsxCalculationInput } | undefined

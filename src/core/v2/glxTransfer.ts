@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { readingOrder } from '../delivery/workbook'
 import { gestureVariableUses } from '../../shared/html/v2/glxGesture'
 import { backgroundForPage, blockOnPage, buildToc, id, pageRequirements, parseProject, projectPageRequirements, type ProjectData } from './guolingProject'
 import { deliveryFiles } from './glxDeliveryFiles'
@@ -101,20 +102,19 @@ export function addReadings(from: ProjectData['bindings'], target: ProjectData['
   // global ones, even if a source book only offers a trial. Preserve nested
   // transfers in order without granting any additional cells or pages.
   const rows = [...from.publicCells ?? [], ...from.trials ?? []]
-  const first = [...target.publicCells ?? [], ...target.trials ?? []].reduce(
-    (max, row) => row.pages ? max : Math.max(max, row.transferOrder ?? 0), 0) + 1
-  const levels = [...new Set(rows.map(row => row.transferOrder ?? 0))].sort((a, b) => a - b)
-  const orders = new Map(levels.map((level, index) => [level, first + index]))
   // freezeReadings returns detached rows in their original order, per kind.
   let reading = 0, trial = 0
   for (const source of rows) {
-    const pages = html.filter(path => !source.pages || source.pages.includes(path)).map(rename)
-    if (!pages.length) continue
+    const visible = html.filter(path => !source.pages || source.pages.includes(path))
+    if (!visible.length) continue
+    const pages = visible.map(rename)
+    // Lift every source rank (-1, 0, ...) above local rows on the new pages only.
+    const transferOrder = Object.fromEntries(visible.map((page, i) => [pages[i], readingOrder(source.transferOrder, page) + 2]))
     const view = files.has(source.path) ? source : 'cells' in source
       ? detached?.publicCells?.[reading++] : detached?.trials?.[trial++]
     if (!view || view.path !== source.path || view.sheet !== source.sheet)
       throw new Error('复制前未取得 ' + source.sheet + ' 的当前读数。')
-    const path = rename(view.path), transferOrder = orders.get(source.transferOrder ?? 0)!
+    const path = rename(view.path)
     if ('cells' in view) (target.publicCells ??= []).push({ ...view, path, pages, transferOrder })
     else (target.trials ??= []).push({ ...view, id: newId(view.id), path, pages, transferOrder })
   }
