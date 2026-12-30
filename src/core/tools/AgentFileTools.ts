@@ -146,10 +146,14 @@ export interface AgentFileOutcome {
   proofImages?: { page: number; bytes: Uint8Array }[]
   opened?: { documentId: string; kind: DocumentKind; name: string; writable: boolean }
 }
+export type CurrentMaterial = { path: string; name: string; version: string; bytes: Uint8Array }
+export type MaterialVersion = { version: string; bytes?: Uint8Array }
 export interface AgentFileService {
+  /** A newly opened document still supplies bytes for comparison with its original disk version. */
+  readCurrentMaterial?(context: AgentFileContext, raw: string, reference: 'version'): Promise<MaterialVersion>
   /** Read the authorized working copy, including unsaved source edits, for a selected preset. */
   readCurrentMaterial?(context: AgentFileContext, raw: string,
-    reference?: { fileVersion?: string; bindingVersion?: number }): Promise<{ path: string; name: string; version: string; bytes: Uint8Array }>
+    reference?: { fileVersion?: string; bindingVersion?: number }): Promise<CurrentMaterial>
   /** Project already authorized bytes for the same run as file.read. */
   workbookValues?(runId: string, source: { path: string; version: string; bytes: Uint8Array },
     signal?: AbortSignal): Promise<Extract<OfficeContentInspection, { format: 'xlsx' }>>

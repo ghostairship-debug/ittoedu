@@ -7,10 +7,10 @@ import { captureHtmlClosure } from '../htmlImport/readHtmlClosure'
 import { analyzeHtmlResources } from '../htmlImport/htmlResourceAnalysis'
 import { resourcePath, sourceResourceFiles } from '../documentSourceResources'
 import { resolveJobArtifactSource } from '../../../core/tools/HostArtifactTools'
-import { sourceFileKind } from '../../../shared/workbench/sourceFileKind'
+import { fileCapabilities, sourceFileKind } from '../../../shared/workbench/sourceFileKind'
 import path from 'node:path'
 import { promises as fs, realpathSync } from 'node:fs'
-import type { AgentFileContext, AgentFileMutationName, AgentFileOutcome, AgentFileService as AgentFilePort, AgentFileToolName } from '../../../core/tools/AgentFileTools'
+import type { AgentFileContext, AgentFileMutationName, AgentFileOutcome, AgentFileService as AgentFilePort, AgentFileToolName, CurrentMaterial, MaterialVersion } from '../../../core/tools/AgentFileTools'
 import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileSchemas, officeFileFormat, namedFile, sourceDraft } from '../../../core/tools/AgentFileTools'
 import { scopedArtifactParent } from './HostArtifactDeliveryService'
 import { docxToolInspection, officeContentSchemas, type OfficeContentToolName } from '../../../core/tools/OfficeContentTools'
@@ -612,8 +612,11 @@ export class AgentFileService implements AgentFilePort {
   }
   /** A path chosen as material follows the same live source as file.read.
    * Explicit disk inputs and already delivered attachments keep their own versions. */
+  async readCurrentMaterial(context: AgentFileContext, raw: string, expected: 'version'): Promise<MaterialVersion>
   async readCurrentMaterial(context: AgentFileContext, raw: string,
-    expected?: Pick<ExecutionFileReference, 'fileVersion' | 'bindingVersion'>) {
+    expected?: Pick<ExecutionFileReference, 'fileVersion' | 'bindingVersion'>): Promise<CurrentMaterial>
+  async readCurrentMaterial(context: AgentFileContext, raw: string,
+    expected?: Pick<ExecutionFileReference, 'fileVersion' | 'bindingVersion'> | 'version') {
     const filename = await this.authorizeTaskInput(context, raw)
     const opened = await this.host.readOpenedSource(filename, { refresh: true, assertActive: context.assertActive })
     context.assertActive?.()
@@ -621,7 +624,14 @@ export class AgentFileService implements AgentFilePort {
       return { path: filename, name: path.basename(filename), version: sourceDocumentVersion(opened),
         bytes: new TextEncoder().encode(opened.model.source) }
     }
-    return await this.readCurrentMedia(context, filename, expected) ?? this.readAuthorizedFile(context, filename)
+    if (expected === 'version' && fileCapabilities(filename).openKind === 'document') {
+      const source = await this.filenameOrDirectory(context, filename, false)
+      const binding = await this.host.artifacts.bind(source)
+      context.assertActive?.()
+      return { version: binding.fileVersion }
+    }
+    return await this.readCurrentMedia(context, filename, expected === 'version' ? undefined : expected)
+      ?? this.readAuthorizedFile(context, filename)
   }
   async readCurrentMedia(context: AgentFileContext, filename: string,
     expected?: Pick<ExecutionFileReference, 'fileVersion' | 'bindingVersion'>) {

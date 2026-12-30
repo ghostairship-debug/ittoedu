@@ -37,13 +37,13 @@ export async function changedCreationSource(run: PresetRead & { sourceVersions?:
     if (preview.sampled) continue
     const writable = run.record.input.documents.some(doc => doc.writable?.length && run.record.documentPaths?.[doc.documentId] === file)
     if (writable) continue
-    const latest = await readPresetMaterial(run, files, file).catch(() => undefined)
+    const latest = await readPresetMaterial(run, files, file, 'version').catch(() => undefined)
     run.controller.signal.throwIfAborted()
     const expected = preview.referenceVersion ?? preview.version
     if (latest && sourceVersion(latest.version) === expected) continue
     // A first preview can open the previously supplied disk original. Compare
     // its actual material version without changing any authorization to edit.
-    if (latest?.version.startsWith('document:') && expected.startsWith('sha256:')
+    if (latest?.bytes && latest.version.startsWith('document:') && expected.startsWith('sha256:')
       && 'sha256:' + sourceResourceDigest(latest.bytes) === expected) continue
     return path.relative(run.record.input.workspaceRoot!, file)
   }
