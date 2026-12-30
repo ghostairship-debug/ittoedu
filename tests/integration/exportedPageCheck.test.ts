@@ -58,7 +58,7 @@ it('settles the corrected export when its same-batch check was recorded before t
   const output = run.tools.filter(t => t.call.name === 'document.export').at(-1)!
   expect(run.tools.indexOf(second)).toBeLessThan(run.tools.indexOf(output))
   expect(second.result).toMatchObject({ data: { check: { status: 'passed' } } })
-  expect(run.status, run.remainingGoal).toBe('completed')
+  expect(run.status, run.remainingGoal?.join('\n')).toBe('completed')
 })
 
 it.each(['same-batch run', 'same-batch re-export', 'same-batch run after undo', 'same-batch re-export after undo',
@@ -132,7 +132,7 @@ it.each(['same-batch run', 'same-batch re-export', 'same-batch run after undo', 
     if (!passed || restored) expect(checks[restored ? 0 : checks.length - 1]?.result).toMatchObject({ kind: 'read',
       data: { check: { status: 'unverified', initial: { code: 'observation-stale' } } } })
     if (restored) expect(checks.at(-1)?.result).toMatchObject({ data: { check: { status: 'passed' } } })
-    expect(run.status, run.remainingGoal).toBe(passed ? 'completed' : 'partial')
+    expect(run.status, run.remainingGoal?.join('\n')).toBe(passed ? 'completed' : 'partial')
   })
 
 it('does not pin a new edit of the reader itself to its previous export', () => {
