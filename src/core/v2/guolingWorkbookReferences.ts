@@ -73,27 +73,43 @@ export function trackWorkbookReferences(bindings: ProjectData['bindings'], path:
       throw new LinkageConflictError('单元格已脱离具名区域 ' + from.field)
     if (from.offset) from.offset = { row: moved.row - updated.area.first.row, column: moved.column - updated.area.first.column }
   }
-  for (const item of [...bindings.publicCells ?? [], ...bindings.trials ?? []]) {
-    if (item.path !== path || 'frozen' in item && item.frozen) continue
-    // Authored HTML keeps using the address it originally read. Track the
-    // associated physical cell separately through each structural edit.
-    const aliases: Record<string, string> = {}
-    const shift = (cell: string) => {
-      const current = move(item.sheet, cell, edits).range
+  if (edits.format !== 'xlsx' || !edits.edits.length) return references
+  type Reading = NonNullable<typeof bindings.publicCells>[number] | NonNullable<typeof bindings.trials>[number]
+  function relocate<T extends Reading>(item: T): T[] {
+    if (item.path !== path || item.frozen) return [item]
+    // A reader can keep its original sheet name across several physical
+    // worksheets. A generated chart or trial still has one editable source.
+    const groups = new Map<string, { cells: string[]; origins: Map<string, string>; aliases: Record<string, string> }>()
+    const cells = 'cells' in item ? item.cells : [item.input, ...item.outputs]
+    const conflict = (first: string, cell: string, reason: string): never => {
+      const label = 'cells' in item ? item.figureId ? '图表' : '公开读数' : '试算 ' + item.id
+      const page = item.pages?.[0] ?? path
+      throw new LinkageConflictError(`${label}（${page}）的 ${item.sheet}!${first} 和 ${cell} ${reason}，请将这组数据一起剪切到空白区域。`)
+    }
+    for (const cell of cells) {
+      const { sheet, range: current } = move(item.sheet, cell, edits, 'field')
+      if (groups.size && !groups.has(sheet) && (!('cells' in item) || item.figureId))
+        conflict(cells[0], cell, '剪切后将跨越两个工作表')
+      if (!groups.has(sheet)) groups.set(sheet, { cells: [], aliases: {}, origins: new Map() })
+      const { cells: moved, origins, aliases } = groups.get(sheet)!
+      const previous = origins.get(current)
+      if (previous && previous !== cell) conflict(previous, cell, '剪切后将指向同一单元格')
+      origins.set(current, cell)
       const original = item.aliases?.[cell] ?? cell
       if (current !== original) aliases[current] = original
-      return current
+      moved.push(current)
     }
-    if ('cells' in item) item.cells = item.cells.map(shift)
-    else {
-      item.input = shift(item.input)
-      item.outputs = item.outputs.map(shift)
-    }
-    if (Object.keys(aliases).length) item.aliases = aliases
-    else delete item.aliases
-    const next = move(item.sheet, '', edits).sheet
-    if (next !== item.sheet) item.sheetAlias ??= item.sheet
-    item.sheet = next
+    return [...groups].map(([sheet, { cells, aliases }]) => {
+      const next = { ...item, sheet }
+      if ('cells' in next) next.cells = cells
+      else [next.input, ...next.outputs] = cells
+      if (Object.keys(aliases).length) next.aliases = aliases
+      else delete next.aliases
+      if (sheet !== item.sheet) next.sheetAlias ??= item.sheet
+      return groups.size > 1 ? structuredClone(next) : next
+    })
   }
+  if (bindings.publicCells) bindings.publicCells = bindings.publicCells.flatMap(item => relocate(item))
+  if (bindings.trials) bindings.trials = bindings.trials.flatMap(item => relocate(item))
   return references
 }

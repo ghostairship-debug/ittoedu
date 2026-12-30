@@ -14,6 +14,7 @@ import type { Worksheet } from '../../shared/workbench/xlsxProductivity'
 import { wordTargetKey } from '../../shared/workbench/workspaceOfficeLinks'
 import { FormulaSources, GlxBindingsObservation } from './GlxBindingsObservation'
 import { htmlReadingFields, stageReading, type GlxTargetField } from './GlxBindingsHtml'
+import { allChartSettings } from './glxDataFigureSettings'
 import { officePreviewPage, pptxReadingField, type OfficePoint } from './glxOfficeReading'
 import { overwrittenText } from '../../shared/html/v2/documentWrites'
 import { useGlxAiFocus } from './useGlxAiFocus'
@@ -193,7 +194,7 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
   const link = mode === 'links' ? bindings.links[index] : undefined
   const open = mode === 'publicCells' ? bindings.publicCells?.[index] : undefined
   const trial = mode === 'trials' ? bindings.trials?.[index] : undefined
-  const generated = open?.pages?.some(page => {
+  const generated = !!open?.figureId || open?.pages?.some(page => {
     const source = project.files[page]
     return typeof source === 'string' && source.includes('class="chart-settings"')
   })
@@ -349,9 +350,17 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
         const moved = new Map(open.cells.map((key, i) => [key, cells[i]]))
         const values = new Map(sheet.cells.map(c => [c.cell, c]))
         const trials = bindings.trials?.map(row => {
-          if (row.path !== open.path || row.sheet !== open.sheet || !open.pages?.some(page => !row.pages || row.pages.includes(page)))
-            return row
-          if (!row.pages || row.pages.some(page => !open.pages?.includes(page)))
+          if (row.path !== open.path || row.sheet !== open.sheet) return row
+          // Granting all pages access to a chart's cells does not make every
+          // trial on this worksheet part of that chart.
+          const linked = (row.pages ?? open.pages ?? web).filter(page => {
+            if (open.pages && !open.pages.includes(page)) return false
+            const html = files[page]
+            return typeof html === 'string' && allChartSettings(html).some(({ value }) => value.trial &&
+              (open.figureId ? value.figureId === open.figureId : !value.figureId && value.sheet === (open.sheetAlias ?? open.sheet)))
+          })
+          if (!linked.length) return row
+          if (!row.pages || linked.length !== row.pages.length)
             throw new Error('此试算还用于其他网页。先在离线试算中调整适用范围，已保留原图表。')
           const input = moved.get(row.input), outputs = row.outputs.map(key => moved.get(key))
           const cell = input && values.get(input)

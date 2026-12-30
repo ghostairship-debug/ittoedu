@@ -12,15 +12,30 @@ export interface WorkbookAdapter {
 type Bindings = ProjectData['bindings']
 type Trial = NonNullable<Bindings['trials']>[number]
 type Selection = {
-  path: string; sheet: string; name: string; occurrence: number
+  path: string; sheet: string; name: string; occurrence: number; priority: number
   publicCells: NonNullable<Bindings['publicCells']>; trial?: Trial
+}
+
+// Regrouping by file must not promote a lower-priority sheet just because
+// its book also has an unrelated publication. Ties retain workbook order.
+function byPriority(a: { priority?: number }, b: { priority?: number }) {
+  return (b.priority ?? 0) - (a.priority ?? 0)
 }
 
 // Keep sheet lookup order identical in the author's source picker and the
 // reader. Scripts address duplicate sheet names by occurrence. A generated
 // chart identifies its publication even when another book changes that order.
 export function publicReadings({ bindings }: Pick<ProjectData, 'bindings'>, page?: string): Selection[] {
-  return selectionsFor(bindings, pages => !pages || !!page && pages.includes(page), page)
+  const selections = selectionsFor(bindings, pages => !pages || !!page && pages.includes(page), 'reader', page)
+  const occurrences = new Map<string, number>()
+  for (const view of selections) {
+    // Reverse lookup and the reader both prefer the ordinary publication.
+    // A chart resolves its own keys by figureId, regardless of insertion order.
+    view.publicCells.sort((a, b) => Number(!!a.figureId) - Number(!!b.figureId))
+    view.occurrence = occurrences.get(view.name) ?? 0
+    occurrences.set(view.name, view.occurrence + 1)
+  }
+  return selections
 }
 
 // Both charts and trials select physical cells. Existing scripts keep the
@@ -54,8 +69,11 @@ export function readingOrder(order: Trial['transferOrder'], page?: string) {
   return page && typeof order === 'object' ? order[page] ?? -1 : -1
 }
 
-function selectionsFor(bindings: Bindings, include: (pages?: string[]) => boolean, page?: string): Selection[] {
+// After a cross-sheet cut, one worksheet can supply several reader names,
+// and a single reader name can get values from several physical worksheets.
+function selectionsFor(bindings: Bindings, include: (pages?: string[]) => boolean, groupBy: 'physical' | 'reader', page?: string): Selection[] {
   const books = new Map<string, Map<string, Selection>>()
+  const trials = new Map<Selection, Trial[]>()
   const rows = [...bindings.publicCells ?? [], ...bindings.trials ?? []].filter(row => include(row.pages))
   if (rows.some(row => row.transferOrder))
     rows.sort((a, b) => readingOrder(b.transferOrder, page) - readingOrder(a.transferOrder, page))
@@ -63,32 +81,102 @@ function selectionsFor(bindings: Bindings, include: (pages?: string[]) => boolea
     const { path, sheet } = row
     const book = books.get(path) ?? new Map<string, Selection>()
     books.set(path, book)
-    const view: Selection = book.get(sheet) ?? { path, sheet, name: row.sheetAlias ?? sheet, occurrence: 0, publicCells: [] }
-    book.set(sheet, view)
+    const priority = readingOrder(row.transferOrder, page)
+    const name = groupBy === 'reader' && !('cells' in row) ? trialReaderName(bindings, row) : row.sheetAlias ?? sheet
+    const key = groupBy === 'reader' ? name : sheet
+    const view: Selection = book.get(key) ?? {
+      path, sheet, name, occurrence: 0, priority, publicCells: [],
+    }
+    // A locally added trial or range must not promote a transferred sheet
+    // ahead of a namesake already used on this page.
+    if (view.priority === 0 && priority !== 0) {
+      view.priority = priority
+      view.name = name
+    }
+    book.set(key, view)
     if ('cells' in row) view.publicCells.push(row)
-    else view.trial = row
+    else if (groupBy === 'physical') view.trial = row
+    else trials.set(view, [...trials.get(view) ?? [], row])
   }
-  const occurrences = new Map<string, number>()
-  const selections = [...books.values()].flatMap(book => [...book.values()])
-  for (const view of selections) {
-    view.occurrence = occurrences.get(view.name) ?? 0
-    occurrences.set(view.name, view.occurrence + 1)
+  const views = [...books.values()].flatMap(book => [...book.values()])
+  if (groupBy === 'physical') return views
+  // Older occurrences, including other books of the same name, must stay
+  // ahead of any extra readers needed after reusing a vacated cell.
+  views.sort(byPriority)
+  const extra = views.flatMap(view => separateReaders(view, trials.get(view) ?? []))
+  return [...views, ...extra]
+}
+
+/** Keep disjoint script keys together after a cut. Reusing a key for a
+ * different cell or granting a second trial requires another reader. */
+function separateReaders(view: Selection, trials: Trial[]) {
+  if (trials.length <= 1 && view.publicCells.length <= 1) {
+    view.trial = trials[0]
+    return []
   }
-  return selections
+  const rows = view.publicCells
+  const ranges = new Map(trials.map(trial => [trial.sheet, { trial, cells: new Set([trial.input, ...trial.outputs]) }]))
+  view.publicCells = []
+  const readers = [view]
+  const sources = new Map<Selection, Map<string, { sheet: string; cell: string }>>()
+  function add(sheet: string) {
+    const next: Selection = { ...view, sheet, publicCells: [], trial: undefined }
+    readers.push(next)
+    return next
+  }
+  for (const row of rows) {
+    if (row.figureId) continue
+    const range = ranges.get(row.sheet)
+    const trial = range && row.cells.some(cell => range.cells.has(cell)) ? range.trial : undefined
+    const owner = readers.find(reader => {
+      if (trial && reader.trial && reader.trial !== trial) return false
+      const keys = sources.get(reader)
+      return !keys || row.cells.every(cell => {
+        const previous = keys.get(row.aliases?.[cell] ?? cell)
+        return !previous || previous.sheet === row.sheet && previous.cell === cell
+      })
+    }) ?? add(row.sheet)
+    const keys = sources.get(owner) ?? new Map()
+    for (const cell of row.cells) keys.set(row.aliases?.[cell] ?? cell, { sheet: row.sheet, cell })
+    sources.set(owner, keys)
+    owner.publicCells.push(row)
+    if (trial) owner.trial = trial
+  }
+  // An unaccompanied trial on the original sheet owns its ordinary name.
+  // A chart always follows the trial on its own physical source.
+  trials.sort((a, b) => Number(b.sheet === view.name) - Number(a.sheet === view.name) || a.sheet.localeCompare(b.sheet))
+  for (const trial of trials) {
+    if (readers.some(reader => reader.trial === trial)) continue
+    const owner = readers.find(reader => !reader.trial) ?? add(trial.sheet)
+    owner.trial = trial
+  }
+  for (const row of rows) if (row.figureId) {
+    const owner = readers.find(reader => reader.trial?.sheet === row.sheet) ?? view
+    owner.publicCells.push(row)
+  }
+  for (const reader of readers) reader.sheet = reader.trial?.sheet ?? reader.publicCells[0].sheet
+  return readers.slice(1)
 }
 
 type Series = {
   input: string; minimum: number; maximum: number; initial?: number
-  columns: Record<string, XlsxScalar[]>
+  columns: Record<string, XlsxScalar[]>; reported: Record<string, XlsxScalar>
 }
 type SheetValues = { name: string; cells: Record<string, XlsxScalar> }
-type Readings = SheetValues & { series?: Series; placement: SheetValues; addresses?: Record<string, string>; figureIds?: string[] }
+type FigureOverrides = { id: string; cells: SheetValues['cells']; addresses: Record<string, string> }
+type Readings = SheetValues & {
+  occurrence?: number; series?: Series; placement: SheetValues; addresses?: Record<string, string>
+  figureIds?: string[]; overrides?: FigureOverrides[]
+}
 type Books = Map<string, Readings[]>
 export type PublicSheets = Books & { pages?: Map<string, Books> }
 export const hasScopedReadings = (sheets: PublicSheets) => !!sheets.pages?.size
 // Unlike scripts, placed ranges follow the physical coordinates after a
 // structural edit. A frozen trial doesn't publish a new view of an original.
-export const placedReadings = (sheets: PublicSheets, path: string) => sheets.get(path)?.map(sheet => sheet.placement)
+export function placedReadings(sheets: PublicSheets, path: string) {
+  const views = sheets.get(path)
+  return views && [...new Set(views.map(sheet => sheet.placement))]
+}
 const keyOf = (path: string, sheet: string) => JSON.stringify([path, sheet])
 
 // Calculate each physical worksheet once for all the pages that use it.
@@ -134,29 +222,44 @@ async function calculateSheet(view: Selection, input: XlsxCalculationInput, calc
   return { cells, columns }
 }
 
-function publish(view: Selection, result?: Awaited<ReturnType<typeof calculateSheet>>): Readings {
+function publish(view: Selection, results: Map<string, Awaited<ReturnType<typeof calculateSheet>>>,
+  placed: (sheet: string) => SheetValues): Readings {
   const { name, trial } = view
   const cells: Readings['cells'] = {}
-  const placement: SheetValues = { name: view.sheet, cells: {} }
-  const declared = new Map<string, string>()
-  for (const row of view.publicCells) for (const cell of row.cells) {
-    const key = row.aliases?.[cell] ?? cell
-    if (declared.has(key) && declared.get(key) !== cell) throw new Error('重复的公开单元格别名 ' + key)
-    declared.set(key, cell)
-    if (row.frozen) {
-      if (!Object.hasOwn(row.frozen, cell)) throw new Error(name + '!' + cell + ' 缺少固定读数，请重新选择来源。')
-      // A global cell that was already shown on the canvas must still be
-      // present there after detaching. Page-scoped rows stay page-scoped.
-      cells[key] = placement.cells[cell] = row.frozen[cell]
-    } else cells[key] = placement.cells[cell] = result!.cells[cell]
+  const placement = placed(trial?.sheet ?? view.sheet)
+  const declared = new Map<string, { sheet: string; cell: string }>()
+  // A chart can change its physical source without changing the keys in its
+  // HTML. Ordinary readers retain their keys regardless of insertion order.
+  const overrides = new Map<string, FigureOverrides>()
+  for (const row of view.publicCells) {
+    const native = placed(row.sheet)
+    const values = row.frozen ?? results.get(keyOf(view.path, row.sheet))!.cells
+    for (const cell of row.cells) {
+      const key = row.aliases?.[cell] ?? cell
+      if (row.frozen && !Object.hasOwn(row.frozen, cell)) throw new Error(name + '!' + cell + ' 缺少固定读数，请重新选择来源。')
+      const value = native.cells[cell] = values[cell]
+      const previous = declared.get(key)
+      if (previous && (previous.sheet !== row.sheet || previous.cell !== cell)) {
+        if (!row.figureId) throw new Error('重复的公开单元格别名 ' + key)
+        const own: FigureOverrides = overrides.get(row.figureId) ?? { id: row.figureId, cells: {}, addresses: {} }
+        own.cells[key] = value
+        own.addresses[key] = cell
+        overrides.set(row.figureId, own)
+      } else {
+        declared.set(key, { sheet: row.sheet, cell })
+        cells[key] = value
+      }
+    }
   }
   // Script keys follow records through a sort. Show current addresses only
   // for the moved cells already published to this reader.
   const addresses = view.publicCells.some(row => row.aliases)
-    ? Object.fromEntries([...declared].filter(([key, cell]) => key !== cell)) : undefined
+    ? Object.fromEntries([...declared].flatMap(([key, { cell }]) => key !== cell ? [[key, cell]] : [])) : undefined
   const figureIds = view.publicCells.flatMap(row => row.figureId ? [row.figureId] : [])
-  const readings = { name, cells, placement, addresses, ...(figureIds.length && { figureIds }) }
+  const readings: Readings = { name, cells, placement, addresses, occurrence: view.occurrence, ...(figureIds.length && { figureIds }) }
+  if (overrides.size) readings.overrides = [...overrides.values()]
   if (!trial) return readings
+  const result = results.get(keyOf(view.path, trial.sheet))
   const { minimum, maximum, initial, frozen } = trial
   const alias = (cell: string) => trial.aliases?.[cell] ?? cell
   const input = alias(trial.input)
@@ -168,19 +271,25 @@ function publish(view: Selection, result?: Awaited<ReturnType<typeof calculateSh
     if (values?.length !== maximum - minimum + 1) throw new Error(name + '!' + key + ' 试算序列与范围不符，请重新连接原表。')
     columns[key] = values
   }
-  // A frozen trial retains only the readings that were explicitly open at
-  // detachment. A separate live publication still owns its current value.
-  if (frozen) for (const key of [input, ...Object.keys(columns)]) {
-    if (!Object.hasOwn(cells, key) && Object.hasOwn(frozen.cells, key)) cells[key] = frozen.cells[key]
+  // A chart and an ordinary script can use the same key for different cells.
+  // Restore from the trial's physical range, limited to this page's published
+  // readings or the values explicitly retained at detachment.
+  const reported: Series['reported'] = {}
+  for (const cell of [trial.input, ...trial.outputs]) {
+    const key = alias(cell)
+    if (frozen && Object.hasOwn(frozen.cells, key)) {
+      reported[key] = frozen.cells[key]
+      if (!Object.hasOwn(cells, key)) cells[key] = frozen.cells[key]
+    } else if (Object.hasOwn(placement.cells, cell)) reported[key] = placement.cells[cell]
   }
-  return { ...readings, series: { input, minimum, maximum, initial, columns } }
+  return { ...readings, series: { input, minimum, maximum, initial, columns, reported } }
 }
 
 export async function precomputeWorkbook(project: ProjectData, adapter?: WorkbookAdapter, page?: string): Promise<PublicSheets> {
   const { publicCells = [], trials = [] } = project.bindings
   const pages = new Set([...publicCells, ...trials].flatMap(row => row.pages ?? Object.keys(row.transferOrder ?? {}))
     .filter(path => !page || path === page))
-  const requested = selectionsFor(project.bindings, scope => !scope || scope.some(path => pages.has(path)))
+  const requested = selectionsFor(project.bindings, scope => !scope || scope.some(path => pages.has(path)), 'physical')
   const results = new Map<string, Awaited<ReturnType<typeof calculateSheet>>>()
   let book: { path: string; input: XlsxCalculationInput } | undefined
   for (const view of requested) {
@@ -197,9 +306,19 @@ export async function precomputeWorkbook(project: ProjectData, adapter?: Workboo
   }
   function selection(page?: string): Books {
     const books: Books = new Map()
+    // Only share a physical placement among grants visible to this page.
+    const placements = new Map<string, SheetValues>()
     for (const view of publicReadings(project, page)) {
       const group = books.get(view.path) ?? []
-      group.push(publish(view, results.get(keyOf(view.path, view.sheet))))
+      const parts = new Set<SheetValues>()
+      const reading = publish(view, results, name => {
+        const key = keyOf(view.path, name)
+        const placement = placements.get(key) ?? { name, cells: {} }
+        placements.set(key, placement)
+        parts.add(placement)
+        return placement
+      })
+      for (const placement of parts) group.push({ ...reading, placement })
       books.set(view.path, group)
     }
     return books
@@ -209,6 +328,26 @@ export async function precomputeWorkbook(project: ProjectData, adapter?: Workboo
   return output
 }
 
+/** Only use script keys and reported values available on every page of this trial. */
+export function trialReadings(bindings: Bindings, trial: Trial) {
+  return (bindings.publicCells ?? []).filter(row => row.path === trial.path && row.sheet === trial.sheet
+    && (!row.pages || trial.pages?.length && trial.pages.every(page => row.pages!.includes(page))))
+}
+
+/** A trial added after a cut can carry the original cell keys without the
+ * sheet alias. Only the selected cells shared by all its pages can name it. */
+export function trialReaderName(bindings: Bindings, trial: Trial) {
+  if (trial.sheetAlias) return trial.sheetAlias
+  const selected = new Set([trial.input, ...trial.outputs])
+  const names = new Set<string>()
+  for (const row of trialReadings(bindings, trial)) {
+    if (row.cells.some(cell => selected.has(cell) &&
+      (!trial.aliases?.[cell] || trial.aliases[cell] === (row.aliases?.[cell] ?? cell))))
+      names.add(row.sheetAlias ?? row.sheet)
+  }
+  return names.size === 1 ? names.values().next().value! : trial.sheet
+}
+
 /** Detach only the requested trial. A page-specific reading can't become a
  * global reading just because the same worksheet offers a global trial. */
 export async function freezeTrial(project: ProjectData, path: string, id: string, adapter: WorkbookAdapter) {
@@ -216,31 +355,30 @@ export async function freezeTrial(project: ProjectData, path: string, id: string
   if (!trial) throw new Error('找不到要保留的工作表试算。')
   if (trial.frozen) return trial.frozen
   const selected = new Set([trial.input, ...trial.outputs])
-  const publicCells = (project.bindings.publicCells ?? []).filter(row => row.path === path && row.sheet === trial.sheet
-    && (!row.pages || trial.pages?.length && trial.pages.every(page => row.pages!.includes(page))))
-    .map(row => ({ ...row, pages: undefined, cells: row.cells.filter(cell => selected.has(cell)) }))
+  const publicCells = trialReadings(project.bindings, trial)
+    .map(row => ({ ...row, pages: undefined, sheetAlias: trial.sheetAlias, cells: row.cells.filter(cell => selected.has(cell)) }))
   const bindings = { links: [], publicCells, trials: [{ ...trial, pages: undefined }] }
   const data = await precomputeWorkbook({ ...project, bindings }, adapter)
-  const [{ cells, series }] = data.get(path)!
-  return { cells, columns: series!.columns }
+  const [{ series }] = data.get(path)!
+  return { cells: series!.reported, columns: series!.columns }
 }
 
 /** The reader only receives authorized scalars and the selected series.
  * Trying a value never mutates the actual readings returned by cell(). */
 export function workbookScript(sheets: PublicSheets, page?: string) {
   const books = page ? sheets.pages?.get(page) ?? sheets : sheets
-  const data = [...books.values()].flat().map(({ name, cells, series, addresses, figureIds }) => ({ name, cells, series, addresses, figureIds }))
+  // Physical placements of the same reader share its script lookup slot.
+  const data = [...books.values()].flatMap(rows => [...new Map(rows.map(row => [row.cells, row])).values()])
+    .sort((a, b) => (a.occurrence ?? 0) - (b.occurrence ?? 0))
+    .map(({ name, cells, series, addresses, figureIds, overrides }) => ({ name, cells, series, addresses, figureIds, overrides }))
   if (!data.length) return ''
   const trial = data.some(sheet => sheet.series) ? `
     if (sheet.series) {
-      const {input, minimum, maximum, initial, columns} = sheet.series
-      const original = sheet.cells[input]
+      const {input, minimum, maximum, initial, columns, reported} = sheet.series
+      const original = reported[input]
       Object.assign(reader, {input, minimum, maximum, original, initial: initial ??
         (Number.isInteger(original) && original >= minimum && original <= maximum ? original : minimum),
-        restore() {
-          return Object.fromEntries([input, ...Object.keys(columns)].filter(key => Object.hasOwn(sheet.cells, key))
-            .map(key => [key, sheet.cells[key]]))
-        },
+        restore() { return { ...reported } },
         trial(values) {
           const value = values[input]
           if (!Number.isInteger(value) || value < minimum || value > maximum ||
@@ -250,9 +388,11 @@ export function workbookScript(sheets: PublicSheets, page?: string) {
       })
     }` : ''
   return `window.workbook = ((sheets) => ({sheet(name, occurrence = 0, figureId) {
-    const sheet = figureId ? sheets.find(item => item.figureIds?.includes(figureId))
+    const source = figureId ? sheets.find(item => item.figureIds?.includes(figureId))
       : Number.isSafeInteger(occurrence) && sheets.filter(item => item.name === name)[occurrence]
-    if (!sheet) throw new Error('未开放工作表 ' + name)
+    if (!source) throw new Error('未开放工作表 ' + name)
+    const own = figureId && source.overrides?.find(view => view.id === figureId)
+    const sheet = own ? { ...source, cells: { ...source.cells, ...own.cells }, addresses: { ...source.addresses, ...own.addresses } } : source
     const reader = {cell(address) {
       const key = address.toUpperCase().replaceAll('$','')
       if (!Object.hasOwn(sheet.cells,key)) throw new Error('未开放单元格 ' + key)

@@ -1,5 +1,5 @@
 import type { ProjectData } from '../../core/v2/guolingProject'
-import { publicReadings, readingAliases } from '../../core/delivery/workbook'
+import { publicReadings, readingAliases, trialReaderName } from '../../core/delivery/workbook'
 import type { GlxSourceChange } from '../../shared/workbench/glxDesktop'
 import { parseXlsxSelectionRange } from '../../shared/workbench/xlsxSelection'
 import { cellName } from '../../shared/workbench/xlsxCoordinates'
@@ -186,17 +186,19 @@ export function figurePlacement(project: ProjectData, pageId: string, stateId: s
   // A book already exposing another sheet can precede other books with
   // the same sheet name. Resolve the new chart in the reader's actual order.
   const series = trial ?? project.bindings.trials?.find(row => row.path === path && row.sheet === sheet && !row.pages)
-  const selection = { path, sheet, cells, sheetAlias: series?.sheetAlias }
+  // Use the final chart identity while resolving keys. A plain grant would
+  // get a separate reader if a sort had already reassigned these addresses.
+  const figureId = crypto.randomUUID()
+  const selection = { path, sheet, cells, figureId, sheetAlias: series && trialReaderName(project.bindings, series) }
   const bindings = { ...project.bindings, publicCells: [...project.bindings.publicCells ?? [], selection] }
-  const { name, occurrence, publicCells } = publicReadings({ bindings }).find(row => row.path === path && row.sheet === sheet)!
-  const aliases = readingAliases(publicCells.filter(row => row !== selection), cells, series)
+  const { name, occurrence, publicCells } = publicReadings({ bindings }).find(row => row.publicCells.includes(selection))!
+  const aliases = readingAliases(publicCells.filter(row => row !== selection && row.sheet === sheet), cells, series)
   const names = (keys: string[]) => {
     const moved = keys.filter(key => aliases[key])
     return { ...(name !== sheet && { sheetAlias: name }),
       ...(moved.length > 0 && { aliases: Object.fromEntries(moved.map(key => [key, aliases[key]])) }) }
   }
   const grid = config.grid.map(row => row.map(cell => aliases[cell] ?? cell))
-  const figureId = crypto.randomUUID()
   const html = '<!doctype html><meta charset="utf-8"><style>body{margin:0}</style>' +
     dataFigure({ ...config, grid, sheet: name, occurrence, figureId })
   const { block } = prepareArtwork(project, page, { html, height: config.trial ? 365 : 315 })

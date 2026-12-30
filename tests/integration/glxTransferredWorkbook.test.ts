@@ -2,6 +2,7 @@
 import { JSDOM } from 'jsdom'
 import { expect, it, vi } from 'vitest'
 import { compileDelivery } from '../../src/core/delivery'
+import { publicReadings } from '../../src/core/delivery/workbook'
 import { projectDelivery } from '../../src/core/v2/glxDeliveryScope'
 import type { ProjectData } from '../../src/core/v2/guolingProject'
 import { operateGlx } from '../../src/main/workbench/glx/GlxDesktopService'
@@ -28,6 +29,55 @@ async function play(project: ProjectData, programPath: string) {
   const { html } = await compileDelivery(projectDelivery(project, { programPath }), { workbook })
   return new JSDOM(html, { runScripts: 'dangerously' }).window
 }
+
+it.each(['cells', 'trial'])('keeps each page on its own Scores when another sheet is published (%s)', async mode => {
+  const other = 'Y.xlsx', local = 'X.xlsx'
+  const imported = await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx', sheets: [
+    { name: sheet, rows: [['Name', 'Points', 'Result'], ['A', 2, 6]] },
+    { name: 'Info', rows: [['Name', 'Points', 'Result'], ['B', 8, 99]] },
+  ] })
+  const source = await glxOfficeSession({ [other]: imported.bytes, 'index.html': '<main>Imported</main>' }, {
+    links: [], ...(mode === 'cells' ? { publicCells: [{ path: other, sheet, cells: ['C2'] }] } : { trials: [{ ...trial, path: other }] }),
+  })
+  const destination = await glxOfficeSession({ [local]: await book(8, 56), 'index.html': '<main>Recipient</main>' }, {
+    links: [], ...(mode === 'trial' && { trials: [{ ...trial, path: local }] }),
+  })
+  await transferGlx(source.owner, destination.owner, scope(destination), {
+    source: { ...scope(source), pageId: 'start', blockIds: [] }, pageId: 'start', pages: ['start'], includeBooks: true,
+  })
+  await closeTestDocuments(source.host)
+  const bindings = destination.snapshot().bindings
+  const row = mode === 'cells' ? bindings.publicCells![0] : bindings.trials!.find(item => item.pages)!
+  // A separate publication puts Y before X in workbook order, but the new
+  // grant on Scores must not displace X's existing reading on the home page.
+  const cells = bindings.publicCells ??= []
+  cells.push({ path: row.path, sheet: 'Info', cells: ['C2'] })
+  if (mode === 'cells') cells.push({ path: local, sheet, cells: ['C2'] })
+  delete row.pages
+  await operateGlx(destination.host, undefined!, { ...scope(destination), type: 'bindings', bindings })
+  if (mode === 'cells') {
+    // A manual trial on Y is another use of the transferred Scores sheet.
+    // It must not take the recipient's first slot on the home page.
+    bindings.trials = [{ ...trial, path: row.path, pages: ['index.html'] }]
+    await operateGlx(destination.host, undefined!, { ...scope(destination), type: 'bindings', bindings })
+  }
+  const saved = await destination.save()
+  const copied = saved.deck.pages.find(p => p.id !== 'start')!
+  for (const [entry, first, second] of [['index.html', 56, 6], [copied.path, 6, 56]] as const) {
+    const page = await play(saved, entry)
+    try {
+      const value = (order: number) => {
+        const view = page.workbook.sheet(sheet, order)
+        return mode === 'cells' ? view.cell('C2') : view.trial({ B2: 3 }).C2
+      }
+      expect([value(0), value(1)]).toEqual([first, second])
+      if (mode === 'cells' && entry === 'index.html') expect(page.workbook.sheet(sheet, 1).trial({ B2: 3 }).C2).toBe(6)
+      expect(page.workbook.sheet('Info').cell('C2')).toBe(99)
+      expect(publicReadings(saved, entry).find(view => view.name === sheet && view.occurrence === 0)?.path)
+        .toBe(entry === 'index.html' ? local : row.path)
+    } finally { page.close() }
+  }
+}, 45000)
 
 it('keeps a transferred trial and its reverse lookup on the sorted copy when the recipient publishes the same sheet', async () => {
   const source = await glxOfficeSession({ [path]: await book(2, 6) })

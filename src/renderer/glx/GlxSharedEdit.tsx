@@ -172,7 +172,7 @@ export function GlxWorkbookUsage({ project, path, sheet, cell, sheets }: UsagePr
       add(to.path)
     }
     for (const { entry, view, calls } of readers) {
-      const available = view.publicCells.filter(v => !v.frozen).flatMap(v => v.cells.filter(c => matches(view.sheet, c)).map(c => v.aliases?.[c] ?? c))
+      const available = view.publicCells.filter(v => !v.frozen).flatMap(v => v.cells.filter(c => matches(v.sheet, c)).map(c => v.aliases?.[c] ?? c))
       if (calls.some(c => c.cell && available.includes(c.cell))) add(entry)
       else if (available.length && calls.some(c => !c.cell)) add(entry, '（动态取格）')
     }

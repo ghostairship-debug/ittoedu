@@ -4,7 +4,7 @@ import { access } from 'node:fs/promises'
 import { forgetRecentProject, listRecentProjects, rememberRecentProject } from '../../projectPersistence'
 import { z } from 'zod'
 import { createGlxModel } from '../../../core/drivers/GlxV2Driver'
-import { readingAliases } from '../../../core/delivery/workbook'
+import { readingAliases, trialReadings } from '../../../core/delivery/workbook'
 import { documentDigest } from '../../../core/documents/documentDigest'
 import { bitmapEditSource, prepareGlxBitmap, prepareGlxImage, prepareGlxImageDisplay } from '../../../core/v2/glxImage'
 import { modelToProjectData, projectDataToGlxModel } from '../../../core/v2/glxDocumentModel'
@@ -364,10 +364,11 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
         if (trial.frozen) continue
         const previous = data.bindings.trials?.find(row => row.id === trial.id)
         if (previous?.frozen || previous && previous.path === trial.path && previous.sheet === trial.sheet &&
+          previous.pages?.length === trial.pages?.length && (!previous.pages || previous.pages.every(page => trial.pages?.includes(page))) &&
           previous.input === trial.input && previous.outputs.length === trial.outputs.length &&
           previous.outputs.every((key, i) => key === trial.outputs[i])) continue
-        const rows = input.bindings.publicCells?.filter(row => !row.pages && row.path === trial.path && row.sheet === trial.sheet)
-        if (!rows?.length) continue
+        const rows = trialReadings(input.bindings, trial)
+        if (!rows.length) continue
         const aliases = readingAliases(rows, [trial.input, ...trial.outputs], trial)
         if (Object.keys(aliases).length) trial.aliases = aliases
       }
