@@ -160,6 +160,7 @@ export class ExecutionDesktopService {
   private readonly delegationProjection: ExecutionDelegationProjection
   private unsubscribeChildJobs?: () => void
   private editSink?: (event: EditEvent) => void
+  private elementDraftRecovered?: (workspaceId: string) => void
   private externalRevoker?: (input: { workspaceId: string; conversationId: string; portIds: string[] }) => Promise<void>
   private imageRetention?: {
     prepare(input: { workspaceId: string; conversationId: string; runIds: readonly string[] }): Promise<void>
@@ -271,7 +272,10 @@ export class ExecutionDesktopService {
       } })
     this.edits.subscribe(event => this.editSink?.(event))
   }
-  setSinks(events?: (event: ExecutionEvent) => void, edits?: (event: EditEvent) => void, acp?: (event: AcpSnapshotEvent) => void) { this.eventSink = events; this.editSink = edits; this.acpSink = acp }
+  setSinks(events?: (event: ExecutionEvent) => void, edits?: (event: EditEvent) => void,
+    acp?: (event: AcpSnapshotEvent) => void, elementDraftRecovered?: (workspaceId: string) => void) {
+    this.eventSink = events; this.editSink = edits; this.acpSink = acp; this.elementDraftRecovered = elementDraftRecovered
+  }
   private bindChildJobs(owner: DelegationJobService): void {
     if (!this.unsubscribeChildJobs) this.unsubscribeChildJobs = owner.subscribeChildren?.(job => this.delegationProjection.enqueueJob(job))
   }
@@ -1594,6 +1598,11 @@ export class ExecutionDesktopService {
             await this.conversations.recoverElementDraft({ workspaceId: current.workspaceId,
               conversationId: current.conversationId, expectedRevision: current.revision })
             this.releaseElementChanges(current.conversationId)
+            // A document close event precedes this write. Only now can a live
+            // assistant list the draft as an ordinary conversation.
+            if (documentId && !this.closing) {
+              try { this.elementDraftRecovered?.(current.workspaceId) } catch { /* The draft is already durable. */ }
+            }
           } else await this.removeConversation({ workspaceId: current.workspaceId, conversationId: current.conversationId, expectedRevision: current.revision }, stopped)
         }))
       }

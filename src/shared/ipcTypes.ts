@@ -180,6 +180,7 @@ export const IPC_CHANNELS = {
   attachments: 'attachments:operate',
   execution: 'execution:operate',
   executionEvent: 'execution:event',
+  elementDraftRecovered: 'execution:element-draft-recovered',
   acpEvent: 'execution:acp-event',
   executionEdit: 'execution:edit',
   executionSettings: 'execution-settings:operate',

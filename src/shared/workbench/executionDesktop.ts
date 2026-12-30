@@ -303,6 +303,7 @@ export interface ExecutionDesktopAPI {
   subscribeAcp?(listener: (event: AcpSnapshotEvent) => void): () => void
   workspace(root: string | null): Promise<ExecutionWorkspace>
   conversations(workspaceId: string): Promise<ConversationRecord[]>
+  subscribeElementDraftRecovered?(listener: (workspaceId: string) => void): () => void
   /** `element` makes the conversation behind one element's AI card (M15): unlisted, cleared when its document closes. */
   createConversation(workspaceId: string, title?: string, home?: ConversationHomeInput, element?: ConversationElementScope): Promise<ConversationRecord>
   /** Where a conversation belongs (Owner 2026-09-24); advisory metadata that never changes its revision. */

@@ -984,6 +984,30 @@ it.each(['lookup', 'reply'] as const)('keeps the next draft when %s confirms an 
   expect(state.get('a')?.inputDraft).toBe('保留这条未发草稿')
 })
 
+it('lists a recovered card in its workspace without replacing the current composer', async () => {
+  const { api, state } = executionFixture([conversation('a', '备课')])
+  let recovered!: (id: string) => void
+  const stop = vi.fn()
+  api.subscribeElementDraftRecovered = listener => { recovered = listener; return stop }
+  const view = render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(false)}
+    captureDocuments={async () => []} prepareSend={async () => true} />)
+  const rail = within(screen.getByRole('complementary', { name: '会话列表' }))
+  await rail.findByRole('button', { name: '备课' })
+  const composer = screen.getByRole('textbox', { name: '给果铃AI发消息' })
+  fireEvent.change(composer, { target: { value: '正在写的说明' } })
+  const draft = conversation('card', '未发送的 AI 卡草稿 · 标题', '放大标题')
+  state.set(draft.conversationId, draft)
+  await act(async () => recovered('other'))
+  expect(api.conversations).not.toHaveBeenCalled()
+  await act(async () => recovered(workspace.workspaceId))
+  expect(composer).toHaveValue('正在写的说明')
+  await act(async () => fireEvent.click(rail.getByRole('button', { name: draft.title })))
+  expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue(draft.inputDraft)
+  expect(api.send).not.toHaveBeenCalled()
+  view.unmount()
+  expect(stop).toHaveBeenCalledOnce()
+})
+
 it('keeps background run hints in the rail and picker across switches without loading each conversation', async () => {
   const { api, emit } = executionFixture([conversation('a', '湖岸观察'), conversation('b', '新会话', '乙组草稿')])
   const surface = { mode: 'home', composerRef: createRef<HTMLTextAreaElement>() } as WorkbenchSurface

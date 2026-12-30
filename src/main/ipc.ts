@@ -388,7 +388,10 @@ export function registerIpcHandlers(context: IpcContext): void {
       const window = context.getMainWindow()
       if (window && !window.isDestroyed()) window.webContents.send(channel, event)
     }
-    service.setSinks(event => send(IPC_CHANNELS.executionEvent, event), event => send(IPC_CHANNELS.executionEdit, event), event => send(IPC_CHANNELS.acpEvent, event))
+    service.setSinks(event => send(IPC_CHANNELS.executionEvent, event), event => send(IPC_CHANNELS.executionEdit, event),
+      event => send(IPC_CHANNELS.acpEvent, event), workspaceId => {
+        if (generation === workspaceFileEventGeneration) send(IPC_CHANNELS.elementDraftRecovered, workspaceId)
+      })
     return service.operate(input, client)
   })
   registerSafeHandler(IPC_CHANNELS.executionSettings, context, {

@@ -409,7 +409,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const studioOpen = surface ? surface.section : standaloneStudio
   const openStudio = surface?.openStudio ?? setStandaloneStudio
   const closeStudio = surface?.closeStudio ?? (() => setStandaloneStudio(null))
-  const refreshScheduledConversations = () => {
+  const appendNewConversations = useCallback(() => {
     const ticket = generation.current
     void api?.conversations(workspaceId).then(records => {
       if (ticket === generation.current) setConversations(current => {
@@ -417,7 +417,13 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         return [...current, ...records.filter(item => !known.has(item.conversationId))]
       })
     }).catch(() => { /* A background refresh must not interrupt the active conversation. */ })
-  }
+  }, [api, workspaceId])
+  useEffect(() => {
+    if (!workspaceId) return
+    return api?.subscribeElementDraftRecovered?.(id => {
+      if (id === workspaceId) appendNewConversations()
+    })
+  }, [api, workspaceId, appendNewConversations])
   const [settingsEntry, setSettingsEntry] = useState<'default' | 'chatgpt-oauth' | { connectionId: string }>('default')
   const [externalOpen, setExternalOpen] = useState(false)
   const [historySearchOpen, setHistorySearchOpen] = useState(false)
@@ -2513,7 +2519,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         library={<StudioLibrary workspaceId={workspaceId} onInsert={insertStudioDraft}/>}
         design={<StudioDesign workspaceId={workspaceId} onInsert={insertStudioDraft}/>}
         storyboard={<StudioStoryboard workspaceId={workspaceId} onInsert={insertStudioDraft}/>}
-        schedule={<StudioSchedule workspaceId={workspaceId} api={api} settingsAPI={settingsAPI} settings={settings} onCreated={refreshScheduledConversations}/>} />
+        schedule={<StudioSchedule workspaceId={workspaceId} api={api} settingsAPI={settingsAPI} settings={settings} onCreated={appendNewConversations}/>} />
     </Suspense>
   const displayDraft = useMemo(() => studioDraftReferences(draft), [draft])
   const board = surface?.mode === 'studio' && surface.section === 'storyboard' && !acpExternal ? surface.timeline : undefined
@@ -2840,7 +2846,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     </>}
   </>
   return <section className={`execution-assistant${sessionDock.inWorkspace ? ' execution-assistant--docked' : ''}`} aria-label="创作助手">
-    {workspaceId && api && <StudioClock workspaceId={workspaceId} api={api} settingsAPI={settingsAPI} onCreated={refreshScheduledConversations} />}
+    {workspaceId && api && <StudioClock workspaceId={workspaceId} api={api} settingsAPI={settingsAPI} onCreated={appendNewConversations} />}
     {studio && (surface ? surface.studioHost && createPortal(studio, surface.studioHost) : <div className="workspace-studio-standalone">{studio}</div>)}
     {sessionDock.inWorkspace ? sessionDock.target && createPortal(sessionList, sessionDock.target) : sessionList}
     <div className="execution-assistant__main" data-welcome={homeWelcome || undefined}>
