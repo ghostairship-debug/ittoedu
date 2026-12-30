@@ -1,5 +1,4 @@
 import type PptxGenJS from 'pptxgenjs'
-import type { IRunOptions } from 'docx'
 import type { glxPrintPlan } from './GlxPrint'
 import { glxOfficeSheetScript, type OfficeSheet } from './GlxOfficeSheet'
 
@@ -72,7 +71,8 @@ async function handout(plan: Plan, read: (index: number) => Promise<OfficeSheet>
   const landscape = plan.width > plan.height
   const children: InstanceType<typeof word.Paragraph | typeof word.Table>[] = []
   const headings = [undefined, word.HeadingLevel.HEADING_1, word.HeadingLevel.HEADING_2, word.HeadingLevel.HEADING_3]
-  const textRuns = (value: string, style?: IRunOptions) => value.split('\n').map((text, i) =>
+  type RunStyle = Exclude<ConstructorParameters<typeof word.TextRun>[0], string>
+  const textRuns = (value: string, style?: RunStyle) => value.split('\n').map((text, i) =>
     new word.TextRun({ ...style, text, break: i ? 1 : undefined }))
   for (const [index] of plan.sheets.entries()) {
     const sheet = await read(index)
