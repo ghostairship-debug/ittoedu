@@ -230,6 +230,119 @@ describe('G20 S09 controlled workspace files', () => {
     expect(await fs.readFile(target, 'utf8')).toBe('Other editor')
   })
 
+  it.each(['copy', 'current', 'move', 'rename'] as const)('keeps both files when a new target appears during %s', async action => {
+    const root = await temporaryRoot('g20-files-late-')
+    const original = path.join(root, 'note.txt'), folder = path.join(root, 'target')
+    const target = action === 'rename' ? path.join(root, 'new.txt') : path.join(folder, 'note.txt')
+    await fs.mkdir(folder)
+    await fs.writeFile(original, 'Disk')
+    const files = new WorkspaceFiles({ captureCopyContent: async sourcePath =>
+      [{ sourcePath, relativePath: '', bytes: Buffer.from('Draft') }] })
+    const { workspaceId, rootEntryId } = await files.registerRoot(root)
+    const { entries } = await files.listChildren({ workspaceId, directoryEntryId: rootEntryId })
+    const sourceEntryId = accessible(entries, 'note.txt').entryId
+    const targetDirectoryId = accessible(entries, 'target').entryId
+    // Observe the last source check after target validation without substituting the publisher.
+    const lstat = fs.lstat.bind(fs)
+    let checkedTarget = false, appeared = false
+    vi.spyOn(fs, 'lstat').mockImplementation(async (...args) => {
+      if (args[0] === target) checkedTarget = true
+      if (args[0] === original && checkedTarget && !appeared) {
+        appeared = true
+        await fs.writeFile(target, 'Other editor', { flag: 'wx' })
+      }
+      return lstat(...args)
+    })
+    const input = { operationId: 'late-' + action, workspaceId, sourceEntryIds: [sourceEntryId], targetDirectoryId }
+    const result = action === 'rename' ? await files.rename({ ...input, sourceEntryId, name: 'new.txt' })
+      : action === 'move' ? await files.move(input)
+      : await files.copy({ ...input, sourceVersion: action === 'current' ? 'current' : 'disk' })
+    expect(appeared).toBe(true)
+    expect(await fs.readFile(target, 'utf8')).toBe('Other editor')
+    expect(await fs.readFile(original, 'utf8')).toBe('Disk')
+    expect(result.items[0]?.error?.code).toBe('same-name-conflict')
+    expect(await fs.readdir(folder)).toEqual(action === 'rename' ? [] : ['note.txt'])
+  })
+
+  it.each(['source', 'target'] as const)('keeps both files if the %s changes during cross-workspace verification', async side => {
+    const root = await temporaryRoot('g20-files-source-'), destination = await temporaryRoot('g20-files-target-')
+    const original = path.join(root, 'note.txt'), target = path.join(destination, 'note.txt')
+    await fs.writeFile(original, 'Disk')
+    const files = new WorkspaceFiles()
+    const { workspaceId, rootEntryId } = await files.registerRoot(root)
+    const { entries } = await files.listChildren({ workspaceId, directoryEntryId: rootEntryId })
+    const other = await files.registerRoot(destination)
+    const lstat = fs.lstat.bind(fs)
+    let changed = false, checkedSource = false
+    vi.spyOn(fs, 'lstat').mockImplementation(async (...args) => {
+      if (args[0] === original && await lstat(target).then(() => true, () => false)) checkedSource = true
+      if (!changed && checkedSource && args[0] === (side === 'source' ? target : original)) {
+        changed = true
+        await fs.writeFile(side === 'source' ? original : target, 'Edit')
+      }
+      return lstat(...args)
+    })
+    const moved = await files.move({ operationId: 'target-edited', workspaceId,
+      sourceEntryIds: [accessible(entries, 'note.txt').entryId],
+      targetWorkspaceId: other.workspaceId, targetDirectoryId: other.rootEntryId })
+    expect(changed).toBe(true)
+    expect(await fs.readFile(original, 'utf8')).toBe(side === 'source' ? 'Edit' : 'Disk')
+    expect(await fs.readFile(target, 'utf8')).toBe(side === 'source' ? 'Disk' : 'Edit')
+    expect(moved).toMatchObject({ status: 'partial', items: [{ error: { code: side + '-changed-after-copy' } }] })
+  })
+
+  it.each(['move', 'replacement', 'copy', 'create'] as const)('preserves external work during %s rollback', async action => {
+    const root = await temporaryRoot('g20-files-rollback-')
+    const original = path.join(root, 'note.txt'), folder = path.join(root, 'target')
+    const target = path.join(folder, 'note.txt')
+    await fs.mkdir(folder)
+    await fs.writeFile(original, 'Disk')
+    const files = new WorkspaceFiles({ aroundMutation: async (_action, perform) => {
+      await perform()
+      if (action === 'move') await fs.writeFile(original, 'New file', { flag: 'wx' })
+      else if (action === 'replacement') {
+        await fs.rename(target, path.join(root, 'previous.txt'))
+        await fs.writeFile(target, 'Edited', { flag: 'wx' })
+      }
+      else await fs.writeFile(target, 'Edited')
+      throw new Error('binding journal unavailable')
+    } })
+    const { workspaceId, rootEntryId } = await files.registerRoot(root)
+    const { entries } = await files.listChildren({ workspaceId, directoryEntryId: rootEntryId })
+    const input = { operationId: 'rollback-' + action, workspaceId, sourceEntryIds: [accessible(entries, 'note.txt').entryId],
+      targetDirectoryId: accessible(entries, 'target').entryId }
+    const result = action === 'create' ? await files.createFile({ ...input, name: 'note.txt', format: 'file', bytes: Buffer.from('Draft') })
+      : action === 'copy' ? await files.copy(input) : await files.move(input)
+    if (action === 'replacement') {
+      await expect(fs.access(original)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await fs.readFile(path.join(root, 'previous.txt'), 'utf8')).toBe('Disk')
+    } else expect(await fs.readFile(original, 'utf8')).toBe(action === 'move' ? 'New file' : 'Disk')
+    expect(await fs.readFile(target, 'utf8')).toBe(action === 'move' ? 'Disk' : 'Edited')
+    expect(result).toMatchObject({ status: 'partial', items: [{ error: { code: 'rollback-failed' } }] })
+  })
+
+  it('keeps a case-only rename on the same handle and removes only its own link if the source is busy', async () => {
+    const root = await temporaryRoot('g20-files-case-')
+    await fs.writeFile(path.join(root, 'Note.txt'), 'Original')
+    const files = new WorkspaceFiles()
+    const { workspaceId, rootEntryId } = await files.registerRoot(root)
+    const { entries } = await files.listChildren({ workspaceId, directoryEntryId: rootEntryId })
+    const sourceEntryId = accessible(entries, 'Note.txt').entryId
+    const renamed = await files.rename({ operationId: 'case', workspaceId, sourceEntryId, name: 'note.txt' })
+    expect(renamed).toMatchObject({ status: 'success', items: [{ entryId: sourceEntryId }] })
+    const original = path.join(root, 'note.txt')
+    const unlink = fs.unlink.bind(fs)
+    vi.spyOn(fs, 'unlink').mockImplementation(async filename => {
+      if (filename === original) throw systemError('EBUSY')
+      await unlink(filename)
+    })
+    const busy = await files.rename({ operationId: 'busy', workspaceId, sourceEntryId, name: 'next.txt' })
+    expect(busy.items[0]?.error?.code).toBe('EBUSY')
+    expect(await fs.readdir(root)).toEqual(['note.txt'])
+    expect(await fs.readFile(original, 'utf8')).toBe('Original')
+    expect((await files.resolveEntry(workspaceId, sourceEntryId)).resolvedPath).toBe(original)
+  })
+
   it('uses main-issued handles for paged create/rename/copy and replays operation IDs without overwriting', async () => {
     const root = await temporaryRoot('g20-files-basic-')
     const actions: WorkspaceMutationAction[] = []
@@ -296,9 +409,9 @@ describe('G20 S09 controlled workspace files', () => {
     const exdevSource = path.join(root, 'course')
     const files = new WorkspaceFiles({
       fileOperations: {
-        rename: async (source, target) => {
+        rename: async (source, _target, perform) => {
           if (source === exdevSource) throw systemError('EXDEV')
-          await fs.rename(source, target)
+          await perform()
         },
       },
     })
@@ -324,9 +437,9 @@ describe('G20 S09 controlled workspace files', () => {
     await fs.writeFile(path.join(root, 'corrupt', 'nested', 'data.bin'), new Uint8Array([1, 2, 3]))
     const corruptService = new WorkspaceFiles({
       fileOperations: {
-        rename: async (source, target) => {
+        rename: async (source, _target, perform) => {
           if (source === path.join(root, 'corrupt')) throw systemError('EXDEV')
-          await fs.rename(source, target)
+          await perform()
         },
         copy: async (source, target, kind) => {
           if (kind === 'directory') await fs.cp(source, target, { recursive: true, errorOnExist: true, force: false })
@@ -349,7 +462,7 @@ describe('G20 S09 controlled workspace files', () => {
     const busyPath = path.join(root, 'busy.md')
     const partialService = new WorkspaceFiles({
       fileOperations: {
-        rename: async (source, target) => { if (source === busyPath) throw systemError('EXDEV'); await fs.rename(source, target) },
+        rename: async (source, _target, perform) => { if (source === busyPath) throw systemError('EXDEV'); await perform() },
         remove: async target => { if (target === busyPath) throw systemError('EBUSY', 'file occupied'); await fs.rm(target, { recursive: true }) },
       },
     })
@@ -391,9 +504,9 @@ describe('G20 S09 controlled workspace files', () => {
     await fs.writeFile(free, 'free')
     await fs.writeFile(occupied, 'occupied')
     const files = new WorkspaceFiles({ fileOperations: {
-      rename: async (source, target) => {
+      rename: async (source, _target, perform) => {
         if (source === free || source === occupied) throw systemError('EXDEV')
-        await fs.rename(source, target)
+        await perform()
       },
       remove: async target => {
         if (target === occupied) throw systemError('EBUSY', 'occupied source')
@@ -423,9 +536,9 @@ describe('G20 S09 controlled workspace files', () => {
     const original = path.join(root, 'note.md')
     await fs.writeFile(original, 'original')
     const files = new WorkspaceFiles({
-      fileOperations: { rename: async (source, target) => {
+      fileOperations: { rename: async (source, _target, perform) => {
         if (source === original) throw systemError('EXDEV')
-        await fs.rename(source, target)
+        await perform()
       } },
       aroundMutation: async (_action, perform) => { await perform(); throw new Error('binding update failed') },
     })

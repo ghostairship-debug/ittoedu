@@ -96,7 +96,7 @@ describe('Audit existing file owners', () => {
     const f = await fixture(); await fs.writeFile(path.join(f.root, 'old.txt'), 'data')
     let fails = true
     const relocate = vi.fn(async (_input: { changes: unknown[] }) => { if (fails) { fails = false; throw new Error('metadata IO failed') } })
-    const physical = vi.fn((source: string, target: string) => fs.rename(source, target))
+    const physical = vi.fn((_source: string, _target: string, perform: () => Promise<void>) => perform())
     const files = new WorkspaceFiles({ fileOperations: { rename: physical } }), service = new WorkspaceFilesDesktopService(files, relocate)
     const root = await service.authorizeRoot(f.root), sourceEntryId = await entry(files, root, 'old.txt')
     expect((await service.operate({ type: 'rename', workspaceId: root.workspaceId, operationId: 'first', sourceEntryId, name: 'new.txt' })).status).toBe('partial')

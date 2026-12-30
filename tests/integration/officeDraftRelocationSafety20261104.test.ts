@@ -120,9 +120,9 @@ it('repairs a verified cross-volume copy after the relocation listener fails', a
       return original.apply(this, args)
     })
     try {
-      const host = new DocumentHostService(f.owner, { fileOperations: { async rename(from, to) {
+      const host = new DocumentHostService(f.owner, { fileOperations: { async rename(from, _to, perform) {
         if (from === f.source) throw Object.assign(new Error('cross-volume'), { code: 'EXDEV' })
-        await fs.rename(from, to)
+        await perform()
       } } })
       const root = await host.files.registerRoot(f.workspace)
       const list = await host.files.listChildren({ workspaceId: root.workspaceId, directoryEntryId: root.rootEntryId })

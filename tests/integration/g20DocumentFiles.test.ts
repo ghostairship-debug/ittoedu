@@ -117,8 +117,8 @@ it('S09 an interrupted physical rename repairs a cold recovery binding without r
   const { workspace, recovery } = await fixture()
   const original = path.join(workspace, 'before.md'), moved = path.join(workspace, 'after.md')
   await fs.writeFile(original, 'disk')
-  const host = new DocumentHostService(recovery, { fileOperations: { async rename(from, to) {
-    await fs.rename(from, to)
+  const host = new DocumentHostService(recovery, { fileOperations: { async rename(_from, _to, perform) {
+    await perform()
     throw new Error('Injected process-loss boundary after rename, before binding ACK')
   } } })
   const snapshot = await host.open(original)
@@ -207,7 +207,7 @@ it('a first save requested during directory movement cannot bind a file at a pat
   await fs.mkdir(original)
   let entered!: () => void, release!: () => void
   const atMove = new Promise<void>(resolve => { entered = resolve }), gate = new Promise<void>(resolve => { release = resolve })
-  const host = new DocumentHostService(recovery, { fileOperations: { async rename(from, to) { entered(); await gate; await fs.rename(from, to) } } })
+  const host = new DocumentHostService(recovery, { fileOperations: { async rename(_from, _to, perform) { entered(); await gate; await perform() } } })
   const root = await host.files.registerRoot(workspace)
   const listed = await host.files.listChildren({ workspaceId: root.workspaceId, directoryEntryId: root.rootEntryId })
   const source = listed.entries[0]

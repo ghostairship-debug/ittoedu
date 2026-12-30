@@ -35,7 +35,7 @@ export interface WorkspaceFilesDependencies {
   aroundMutation?: WorkspaceAroundMutation
   aroundOperation?: (perform: () => Promise<WorkspaceOperationResult>) => Promise<WorkspaceOperationResult>
   fileOperations?: Partial<{
-    rename: (source: string, target: string) => Promise<void>
+    rename: (source: string, target: string, perform: () => Promise<void>) => Promise<void>
     remove: (target: string) => Promise<void>
     copy: (source: string, target: string, kind: WorkspaceEntryKind) => Promise<void>
   }>
@@ -170,13 +170,11 @@ export class WorkspaceFiles {
   private readonly directoryListingFlights = new Map<string, { workspaceId: string; resolvedPath: string; invalidated: boolean; task: Promise<DirectoryListing> }>()
   private listingSequence = 0
   private readonly createId: () => string
-  private readonly renamePath: (source: string, target: string) => Promise<void>
   private readonly removePath: (target: string) => Promise<void>
   private readonly copyPath: (source: string, target: string, kind: WorkspaceEntryKind) => Promise<void>
 
   constructor(private readonly dependencies: WorkspaceFilesDependencies = {}) {
     this.createId = dependencies.createId ?? randomUUID
-    this.renamePath = dependencies.fileOperations?.rename ?? ((source, target) => fs.rename(source, target))
     this.removePath = dependencies.fileOperations?.remove ?? (target => fs.rm(target, { recursive: true, force: false }))
     this.copyPath = dependencies.fileOperations?.copy ?? (async (source, target, kind) => {
       if (kind === 'directory') await fs.cp(source, target, { recursive: true, errorOnExist: true, force: false, dereference: false })
@@ -360,24 +358,17 @@ export class WorkspaceFiles {
         await this.requireAvailableTarget(target.resolvedPath, !!input.overwrite)
         const temporary = this.temporarySibling(target.resolvedPath, input.operationId)
         await fs.writeFile(temporary, bytes, { flag: 'wx' })
+        let published: TreeSnapshot
         let attachments: Awaited<ReturnType<typeof prepareSourceAttachments>> | undefined
         try {
           if (resources)
             attachments = await prepareSourceAttachments(target.resolvedDirectoryPath, target.resolvedPath, resources, beforeCommit)
+          published = await this.snapshotTree(temporary, false)
           beforeCommit?.()
-          // createFile never authorizes a replacement. A file can appear
-          // after requireAvailableTarget, even for an ordinary desktop create.
-          try { await fs.link(temporary, target.resolvedPath) }
-          catch (error) {
-            if (!['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'ENOSYS'].includes(errorCode(error) ?? '')) throw error
-            beforeCommit?.()
-            await fs.copyFile(temporary, target.resolvedPath, constants.COPYFILE_EXCL)
-          }
-          await fs.rm(temporary, { force: true }).catch(() => {})
+          await this.renamePath(temporary, target.resolvedPath, 'file', 'staged')
         } catch (error) {
           await fs.rm(temporary, { force: true }).catch(() => {})
           await attachments?.rollback()
-          if (errorCode(error) === 'EEXIST') throw new WorkspaceFilesError('same-name-conflict', '目标已存在，默认不覆盖')
           throw error
         }
         const entry = await this.provisionalEntry(input.workspaceId, target.resolvedPath, 'file')
@@ -385,7 +376,7 @@ export class WorkspaceFiles {
           result: { status: 'success', entryId: entry.entryId, targetPath: target.resolvedPath,
             affectedPaths: [target.resolvedPath, ...(attachments?.affectedPaths ?? [])] },
           rollback: async () => {
-            await this.removePath(target.resolvedPath)
+            await this.removePublished(target.resolvedPath, published)
             await attachments?.rollback()
             this.forgetTree(input.workspaceId, target.resolvedPath)
           },
@@ -564,14 +555,18 @@ export class WorkspaceFiles {
       await this.requireAvailableTarget(target.resolvedPath, overwrite)
       await this.assertTreeClosed(workspaceId, source.resolvedPath)
       const affectedPaths = [source.resolvedPath, target.resolvedPath]
-      let rollbackResources: (() => Promise<void>) | undefined
-      if (current.length) rollbackResources = await this.copyCurrentContent(source.resolvedPath, target.resolvedPath, source.kind, operationId, current, affectedPaths, resourcePolicy, beforeCommit)
-      else await this.copyVerified(source.resolvedPath, target.resolvedPath, source.kind, operationId, beforeCommit)
+      const publication = current.length
+        ? await this.copyCurrentContent(source.resolvedPath, target.resolvedPath, source.kind, operationId, current, affectedPaths, resourcePolicy, beforeCommit)
+        : await this.copyVerified(source.resolvedPath, target.resolvedPath, source.kind, operationId, beforeCommit)
       const copied = await this.provisionalEntry(target.workspaceId, target.resolvedPath, source.kind)
       return {
           result: { status: 'success', sourceEntryId: source.entryId, entryId: copied.entryId, sourcePath: source.resolvedPath,
             targetPath: target.resolvedPath, affectedPaths, copied: current.length ? 'current-draft' : 'disk-version' },
-          rollback: async () => { await this.removePath(target.resolvedPath); await rollbackResources?.(); this.forgetTree(target.workspaceId, target.resolvedPath) },
+          rollback: async () => {
+            await this.removePublished(target.resolvedPath, publication.published)
+            if ('rollbackResources' in publication) await publication.rollbackResources()
+            this.forgetTree(target.workspaceId, target.resolvedPath)
+          },
         commit: () => this.remember(copied),
       }
     }, beforeCommit)
@@ -593,50 +588,48 @@ export class WorkspaceFiles {
       await this.assertTreeClosed(workspaceId, source.resolvedPath)
       if (workspaceId === target.workspaceId) {
         try {
+          const identity = this.entry(workspaceId, source.entryId).identity
           beforeCommit?.()
-          await this.renamePath(source.resolvedPath, target.resolvedPath)
+          await this.renamePath(source.resolvedPath, target.resolvedPath, source.kind, { identity })
           return {
             result: { status: 'success', sourceEntryId: source.entryId, entryId: source.entryId, sourcePath: source.resolvedPath,
               targetPath: target.resolvedPath, affectedPaths },
             commit: () => this.moveRememberedTree(workspaceId, source.resolvedPath, target.resolvedPath),
-            rollback: () => this.renamePath(target.resolvedPath, source.resolvedPath),
+            rollback: () => this.renamePath(target.resolvedPath, source.resolvedPath, source.kind, { identity }),
           }
         } catch (error) {
           if (errorCode(error) !== 'EXDEV') throw error
         }
       }
-      const verifiedSource = await this.copyVerified(source.resolvedPath, target.resolvedPath, source.kind, operationId, beforeCommit)
+      const { verifiedSource, published } = await this.copyVerified(source.resolvedPath, target.resolvedPath, source.kind, operationId, beforeCommit)
       let copiedIdentities: Map<string, string | undefined>
       try {
         copiedIdentities = await this.rememberedIdentities(workspaceId, source.resolvedPath, target.resolvedPath)
       } catch (error) {
-        await this.removePath(target.resolvedPath)
+        await this.removePublished(target.resolvedPath, published)
         throw error
       }
-      const sourceUnchanged = await this.snapshotTree(source.resolvedPath)
-        .then(current => JSON.stringify(current) === JSON.stringify(verifiedSource), () => false)
-      if (!sourceUnchanged) {
-        const copied = await this.issueEntry(target.workspaceId, target.resolvedPath)
-        return { result: { status: 'partial', sourceEntryId: source.entryId, entryId: copied.entryId,
-          sourcePath: source.resolvedPath, targetPath: target.resolvedPath, affectedPaths,
-          error: { code: 'source-changed-after-copy', message: '副本已验证，但源项在删除前发生变化；原件未删除，请检查两份内容' } } }
-      }
-      try { beforeCommit?.(); await this.removePath(source.resolvedPath) }
-      catch (error) {
-        const copied = await this.issueEntry(target.workspaceId, target.resolvedPath)
+      try {
+        await this.removeAfterCopy(source.resolvedPath, target.resolvedPath, verifiedSource, published, beforeCommit)
+      } catch (error) {
         const known = workspaceError(error, 'source-delete-failed')
-        return { result: { status: 'partial', sourceEntryId: source.entryId, entryId: copied.entryId,
+        const changed = known.code === 'source-changed-after-copy' || known.code === 'target-changed-after-copy'
+        const copied = known.code === 'target-changed-after-copy' ? undefined : await this.issueEntry(target.workspaceId, target.resolvedPath)
+        return { result: { status: 'partial', sourceEntryId: source.entryId, entryId: copied?.entryId,
           sourcePath: source.resolvedPath, targetPath: target.resolvedPath, affectedPaths,
-          error: { code: 'source-delete-failed', message: `副本已验证，但源项未删除：${known.message}` } } }
+          error: changed ? { code: known.code, message: known.message }
+            : { code: 'source-delete-failed', message: `副本已验证，但源项未删除：${known.message}` } } }
       }
       return {
         result: { status: 'success', sourceEntryId: source.entryId, entryId: source.entryId, sourcePath: source.resolvedPath,
           targetPath: target.resolvedPath, affectedPaths },
         commit: () => this.moveRememberedTree(workspaceId, source.resolvedPath, target.resolvedPath, copiedIdentities, target.workspaceId),
         rollback: async () => {
-          await this.copyVerified(target.resolvedPath, source.resolvedPath, source.kind, `${operationId}-rollback`)
+          if (!await this.matchesPublication(target.resolvedPath, published))
+            throw new WorkspaceFilesError('target-changed-after-copy', '目标已改变，无法恢复原位置')
+          const restored = await this.copyVerified(target.resolvedPath, source.resolvedPath, source.kind, `${operationId}-rollback`)
           const restoredIdentities = await this.rememberedIdentities(workspaceId, source.resolvedPath, source.resolvedPath)
-          await this.removePath(target.resolvedPath)
+          await this.removeAfterCopy(target.resolvedPath, source.resolvedPath, restored.verifiedSource, restored.published)
           this.updateRememberedIdentities(workspaceId, source.resolvedPath, restoredIdentities)
         },
       }
@@ -721,7 +714,83 @@ export class WorkspaceFiles {
     }
   }
 
-  private async copyVerified(source: string, target: string, kind: WorkspaceEntryKind, operationId: string, beforeCommit?: () => void): Promise<TreeSnapshot> {
+  // Staged files are siblings of the target. Direct moves may cross a volume,
+  // in which case renameOrMove takes the verified-copy path instead.
+  private async renamePath(source: string, target: string, kind: WorkspaceEntryKind, origin: 'staged' | { identity?: string }): Promise<void> {
+    const samePath = this.pathKey(source) === this.pathKey(target)
+    const perform = async () => {
+      if (origin !== 'staged' && origin.identity && origin.identity !== this.fileIdentity(await fs.lstat(source, { bigint: true })))
+        throw new WorkspaceFilesError('entry-changed', '待移动的原件已被替换，已保留当前文件')
+      if (kind === 'directory' || samePath) {
+        // Windows directory renames reject an occupied destination. Changing
+        // only the spelling of one entry must not create a second link.
+        if (!samePath) await this.requireAvailableTarget(target, false)
+        await fs.rename(source, target)
+        return
+      }
+      if (origin === 'staged') {
+        await publishNewFile(source, target)
+        await fs.unlink(source).catch(() => {})
+        return
+      }
+      const { identity } = origin
+      if (!identity) throw new WorkspaceFilesError('EXDEV', '无法核实链接身份，需校验复制后移动')
+      try { await fs.link(source, target) }
+      catch (error) {
+        if (['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS'].includes(errorCode(error) ?? ''))
+          throw new WorkspaceFilesError('EXDEV', '该位置不支持硬链接，需校验复制后移动', { cause: error })
+        throw error
+      }
+      const stillLinked = async () => {
+        const [from, to] = await Promise.all([fs.lstat(source, { bigint: true }), fs.lstat(target, { bigint: true })])
+        return this.fileIdentity(from) === identity && this.fileIdentity(to) === identity
+      }
+      if (!await stillLinked()) throw new WorkspaceFilesError('file-conflict', '移动期间文件被替换，已保留两处文件')
+      try { await fs.unlink(source) }
+      catch (error) {
+        // Undo only our own link, never a replacement or the only surviving path.
+        if (await stillLinked().catch(() => false)) await fs.unlink(target)
+        throw error
+      }
+    }
+    try {
+      const inject = this.dependencies.fileOperations?.rename
+      if (inject) await inject(source, target, perform)
+      else await perform()
+    } catch (error) {
+      if (errorCode(error) === 'EEXIST') throw new WorkspaceFilesError('same-name-conflict', '目标已存在，默认不覆盖')
+      throw error
+    }
+  }
+
+  private async matchesPublication(target: string, published: TreeSnapshot): Promise<boolean> {
+    // Linking/unlinking the temporary name changes ctime. The physical file,
+    // its content and its last write must still match the staged candidate.
+    const comparable = (snapshot: TreeSnapshot) => snapshot.map(({ ctimeNs: _, ...entry }) => entry)
+    const current = await this.snapshotTree(target, published.some(entry => entry.hash !== undefined)).catch(() => null)
+    return !!current && JSON.stringify(comparable(current)) === JSON.stringify(comparable(published))
+  }
+
+  private async removePublished(target: string, published: TreeSnapshot): Promise<void> {
+    if (!await this.matchesPublication(target, published))
+      throw new WorkspaceFilesError('target-changed-after-copy', '目标已改变，未删除外部修改')
+    await this.removePath(target)
+  }
+
+  private async removeAfterCopy(source: string, target: string, verifiedSource: TreeSnapshot, published: TreeSnapshot, beforeCommit?: () => void) {
+    const unchanged = await this.snapshotTree(source).then(current => JSON.stringify(current) === JSON.stringify(verifiedSource), () => false)
+    if (!await this.matchesPublication(target, published))
+      throw new WorkspaceFilesError('target-changed-after-copy', '副本在删除原件前已改变或移走；原件未删除，请检查两处内容')
+    // Reading the published tree can take time. A save during that read
+    // must not be deleted with the earlier source.
+    const current = unchanged && await this.snapshotTree(source, false).catch(() => null)
+    if (!current || JSON.stringify(current) !== JSON.stringify(verifiedSource.map(({ hash: _, ...entry }) => entry)))
+      throw new WorkspaceFilesError('source-changed-after-copy', '副本已验证，但源项在删除前发生变化；原件未删除，请检查两份内容')
+    beforeCommit?.()
+    await this.removePath(source)
+  }
+
+  private async copyVerified(source: string, target: string, kind: WorkspaceEntryKind, operationId: string, beforeCommit?: () => void) {
     const before = await this.snapshotTree(source)
     const temporary = this.temporarySibling(target, operationId)
     await fs.rm(temporary, { recursive: true, force: true })
@@ -733,8 +802,8 @@ export class WorkspaceFiles {
         throw new WorkspaceFilesError('copy-verification-failed', '复制后的目录结构或文件内容校验不一致')
       }
       beforeCommit?.()
-      await this.renamePath(temporary, target)
-      return before
+      await this.renamePath(temporary, target, kind, 'staged')
+      return { verifiedSource: before, published: copied }
     } catch (error) {
       await fs.rm(temporary, { recursive: true, force: true }).catch(() => {})
       throw error
@@ -743,7 +812,7 @@ export class WorkspaceFiles {
 
   private async copyCurrentContent(source: string, target: string, kind: WorkspaceEntryKind, operationId: string,
     content: readonly CapturedCopy[], affectedPaths: string[],
-    resourcePolicy?: 'copy' | 'cancel', beforeCommit?: () => void): Promise<() => Promise<void>> {
+    resourcePolicy?: 'copy' | 'cancel', beforeCommit?: () => void) {
     const temporary = this.temporarySibling(target, operationId)
     const resources: { rollback(): Promise<void> }[] = []
     const rollbackResources = async () => { for (const resource of resources.reverse()) await resource.rollback() }
@@ -752,10 +821,14 @@ export class WorkspaceFiles {
     if (kind === 'file' && 'writeGlx' in content[0]) {
       await content[0].writeGlx(temporary)
       try {
+        const published = await this.snapshotTree(temporary, false)
         beforeCommit?.()
-        await publishNewFile(temporary, target)
-      } finally { await fs.unlink(temporary).catch(() => {}) }
-      return rollbackResources
+        await this.renamePath(temporary, target, kind, 'staged')
+        return { published, rollbackResources }
+      } catch (error) {
+        await fs.unlink(temporary).catch(() => {})
+        throw error
+      }
     }
     await fs.rm(temporary, { recursive: true, force: true })
     try {
@@ -783,9 +856,10 @@ export class WorkspaceFiles {
         }
         await fs.writeFile(filename, captured.bytes)
       }
+      const published = await this.snapshotTree(temporary, false)
       beforeCommit?.()
-      await this.renamePath(temporary, target)
-      return rollbackResources
+      await this.renamePath(temporary, target, kind, 'staged')
+      return { published, rollbackResources }
     } catch (error) {
       await rollbackResources()
       await fs.rm(temporary, { recursive: true, force: true }).catch(() => {})
@@ -793,7 +867,7 @@ export class WorkspaceFiles {
     }
   }
 
-  private async snapshotTree(root: string): Promise<TreeSnapshot> {
+  private async snapshotTree(root: string, hashContent = true): Promise<TreeSnapshot> {
     const output: TreeSnapshot = []
     const visit = async (current: string, relative: string): Promise<void> => {
       const stat = await fs.lstat(current, { bigint: true })
@@ -806,7 +880,7 @@ export class WorkspaceFiles {
         return
       }
       if (!stat.isFile()) throw new WorkspaceFilesError('unsupported-entry', '仅支持普通文件和目录')
-      output.push({ relative, kind: 'file', size: Number(stat.size), hash: await this.hashFile(current), ...metadata })
+      output.push({ relative, kind: 'file', size: Number(stat.size), hash: hashContent ? await this.hashFile(current) : undefined, ...metadata })
     }
     await visit(root, '')
     return output

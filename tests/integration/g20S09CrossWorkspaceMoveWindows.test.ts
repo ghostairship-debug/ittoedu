@@ -180,8 +180,8 @@ testCase('S09-T03 does not delete a source changed after a verified cross-volume
     await fs.writeFile(original, '# Before\n')
     const removes: string[] = []
     const host = new DocumentHostService(path.join(targetRoot, 'recovery'), { fileOperations: {
-      rename: async (from, to) => {
-        await fs.rename(from, to)
+      rename: async (_from, to, perform) => {
+        await perform()
         if (to === copied) await fs.writeFile(original, '# External change after verified copy\n')
       },
       remove: async filename => { removes.push(filename); await fs.rm(filename, { recursive: true, force: false }) },
