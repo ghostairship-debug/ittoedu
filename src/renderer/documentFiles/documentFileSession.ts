@@ -636,13 +636,19 @@ export class DocumentFileSession {
     else if (capture?.documentId === saved.documentId && capture.epoch === saved.epoch) this.diskSource = capture.source
     this.observation = undefined
   }
-  private showMerge(local: SourceCandidate, observation: DocumentFileObservation) {
+  private showMerge(local: SourceCandidate, observation: DocumentFileObservation, previous?: DocumentSourceMerge) {
     if (!observation.model || !isSourceDocumentModel(observation.model)) throw new Error('磁盘文件格式已改变')
     const disk: OpenDocumentResult = { ref: this.ref, source: observation.model.source, version: { contentVersion: observation.version!, attachments: [] }, diagnostics: [] }
     const plan = planDocumentSourceMerge(this.diskSource!, local.localSource, disk.source)
+    // Choices already accepted into the current draft survive an unrelated
+    // edit. A changed answer at the same location needs a fresh choice.
+    if (previous) for (const hunk of plan.conflicts) {
+      if (previous.conflicts.some(old => old.id === hunk.id && old.resolution === hunk.local && old.remote === hunk.remote))
+        hunk.resolution = hunk.local
+    }
     this.conflictPlan = plan
     this.conflictCandidate = local
-    this.update({ conflict: disk, conflictHunks: plan.conflicts, source: mergedDocumentSource(plan), dirty: true })
+    this.update({ conflict: disk, conflictHunks: plan.conflicts.filter(hunk => hunk.resolution === null), source: mergedDocumentSource(plan), dirty: true })
     return plan
   }
   private showRetainedSourceConflicts() {
@@ -697,6 +703,19 @@ export class DocumentFileSession {
     this.showRetainedSourceConflicts()
     if (!this.sourceConflictCandidates.length) this.update({ error: null })
   }
+  private acceptedDisk(observation: DocumentFileObservation, current: DocumentSnapshot) {
+    if (current.binding.kind !== 'file' || observation.version !== current.binding.version || observation.dependenciesChanged) return false
+    if (observation.model && isSourceDocumentModel(observation.model)) this.diskSource = observation.model.source
+    this.observation = observation
+    if (!this.sourceInputRecovery && (this.conflictPlan || (observation.version !== null && this.state.conflict === 'deleted'))) {
+      this.deferredObservation = undefined
+      this.conflictPlan = null
+      this.conflictCandidate = null
+      this.update({ conflict: null, conflictHunks: [], conflictOrigin: undefined })
+      this.project()
+    }
+    return true
+  }
   private async observe(observation: DocumentFileObservation, generation = this.watchGeneration) {
     if (this.disposed || this.closeSuspended || this.savingAs || generation !== this.watchGeneration || !this.projection) return
     const current = this.projection.read().committed!
@@ -711,22 +730,15 @@ export class DocumentFileSession {
       if (this.state.conflictOrigin !== conflictOrigin) this.update({ conflictOrigin })
       return
     }
-    if (observation.version === current.binding.version && !observation.dependenciesChanged) {
-      if (observation.model && isSourceDocumentModel(observation.model)) this.diskSource = observation.model.source
-      this.observation = observation
-      if (!this.sourceInputRecovery && (this.conflictPlan || (observation.version !== null && this.state.conflict === 'deleted'))) {
-        this.deferredObservation = undefined
-        this.conflictPlan = null
-        this.conflictCandidate = null
-        this.update({ conflict: null, conflictHunks: [], conflictOrigin: undefined })
-        this.project()
-      }
-      return
-    }
+    if (this.acceptedDisk(observation, current)) return
     if (this.sourceInputRecovery) { this.deferredObservation = observation; return }
     this.deferredObservation = undefined
     if (this.state.conflictOrigin === 'earlier-disk') this.update({ conflictOrigin: undefined })
-    if (this.observation?.version === observation.version && this.state.conflict) return
+    // A background reconciliation can advance the saved baseline without
+    // saving or changing the local draft. Compare against the host's pair.
+    const base = observation.baseSource ?? this.diskSource
+    if (this.observation?.version === observation.version && this.state.conflict && this.diskSource === base) return
+    this.diskSource = base
     this.observation = observation
 
     if (!observation.model) { this.conflictPlan = null; this.update({ conflict: 'deleted', dirty: true, conflictHunks: [] }); return }
@@ -735,6 +747,8 @@ export class DocumentFileSession {
     const live = await this.projection.drain()
     if (this.disposed || this.closeSuspended || this.savingAs || generation !== this.watchGeneration) return
     if (live.binding.kind !== 'file' || live.binding.bindingVersion !== observation.bindingVersion) return
+    // Keeping the local draft advances the disk version without a new edit.
+    if (this.acceptedDisk(observation, live)) return
     if (!isSourceDocumentModel(live.model)) throw new Error('文档格式已改变')
     const candidate = { revision: live.revision, localSource: this.state.composing ? this.localSource : live.model.source }
     if (!live.dirty && !this.state.composing) { await this.reconcile('disk', candidate, observation, generation); return }
@@ -753,6 +767,7 @@ export class DocumentFileSession {
     const current = await this.projection.drain()
     if (this.disposed || this.closeSuspended || this.savingAs || (generation !== undefined && generation !== this.watchGeneration)) return false
     if (current.binding.kind !== 'file' || current.binding.bindingVersion !== observation.bindingVersion) throw new Error('文件位置已改变，请重新读取')
+    if (generation !== undefined && this.acceptedDisk(observation, current)) return false
     if (!isSourceDocumentModel(current.model)) throw new Error('文档格式已改变')
     let source = candidate.source
     if (current.revision !== candidate.revision) {
@@ -793,8 +808,18 @@ export class DocumentFileSession {
     catch (error) { this.fail(error) }
   }
   async resolveConflictHunk(id: string, choice: 'local' | 'remote', customText?: string) {
-    const plan = this.conflictPlan, hunk = plan?.conflicts.find(item => item.id === id)
+    let plan = this.conflictPlan, hunk = plan?.conflicts.find(item => item.id === id)
     if (!plan || !hunk || hunk.resolution !== null) return
+    const current = this.committedDocument
+    if (this.state.conflictOrigin !== 'session' && this.conflictCandidate && this.observation
+      && current && isSourceDocumentModel(current.model) && current.model.source !== this.conflictCandidate.localSource) {
+      // A card can undo a change while the conflict panel stays open.
+      // Apply the choice to the latest draft, never submit the old preview.
+      plan = this.showMerge({ revision: current.revision, localSource: current.model.source }, this.observation, plan)
+      const fresh = plan.conflicts.find(item => item.id === id)
+      if (!fresh || fresh.resolution !== null || fresh.local !== hunk.local || fresh.remote !== hunk.remote) return
+      hunk = fresh
+    }
     hunk.resolution = customText ?? hunk[choice]
     const conflictDrafts = { ...this.state.conflictDrafts }; delete conflictDrafts[id]
     const remaining = plan.conflicts.filter(item => item.resolution === null)
