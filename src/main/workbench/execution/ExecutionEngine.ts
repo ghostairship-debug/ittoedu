@@ -8774,7 +8774,9 @@ export class ExecutionEngine {
           if (changed) pending.push(changed)
           if (observation?.faults?.length) pending.push(...observation.faults)
           for (const tool of receipts) {
-            if (tool.result?.kind === 'error') pending.push(tool.result.message.slice(0, 600))
+            // Bound refusals settle by destination. A successful retry can arrive without another handoff.
+            if (tool.result?.kind === 'error' && !(tool.hostExpectedDocument && rejectedExport(tool)?.destination))
+              pending.push(tool.result.message.slice(0, 600))
             if (tool.observationFailure) pending.push(tool.observationFailure.message)
           }
           const material = await changedCreationSource(active, this.options.files)
