@@ -385,6 +385,9 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
   const cameraMenu = cameras && showControls, stateMenu = states && showControls
   const { code, selectors, scoped } = authoredActions(project)
   const present = presentation && loading !== 'print' ? readerPresentation(project) : undefined
+  // A saved position and a presentation stop both select their camera only
+  // after the original program accepts the turn.
+  const onArrival = progress || present?.routes
   const demo = loading !== 'print' ? readerPageDemo(project) : undefined
   const teacher = loading === 'print' ? undefined : deck.teacher
   const mix = loading === 'print' ? '' : mixControl(project)
@@ -546,12 +549,11 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
         }
         if (changed) visibility(active)` : ''}
       }
-      function go(id, camera, returning = false${shared || progress ? ', restore' : ''}${shared ? ', turn' : ''}) {
+      function go(id, camera, returning = false${shared || onArrival ? ', arrive' : ''}${shared ? ', turn' : ''}) {
         ${loading === 'print' ? 'return false' : ''}
         let page = pageFor(id)
         if (!page) throw new Error('未知页面 ' + id)
         ${gated ? 'if (!returning && !canVisit(id)) return false' : ''}
-        ${present?.routes ? 'endPresentation()' : ''}
         visit?.finish(false)
         const next = visit = {}
         next.ready = new Promise(resolve => { next.finish = resolve })
@@ -589,9 +591,10 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
         }
         return commit()
         function commit(entered = true) {` : ''}
-        ${progress ? `if (restore) {
-          ${variables ? 'next.restoring = true' : ''}
-          camera = restore()
+        ${present?.routes ? 'if (!arrive || returning) endPresentation()' : ''}
+        ${onArrival ? `if (arrive) {
+          ${progress && variables ? 'next.restoring = returning' : ''}
+          camera = arrive()
         }` : ''}
         const pageChanged = ${shared ? '!!opening || ' : ''}active !== page
         ${cameras ? `if (!returning && camera === undefined)

@@ -225,6 +225,49 @@ it('preloads one frame per program, opens partial decks and prepares separate pr
   } finally {await browser.close()}
 },20000)
 
+it('keeps the current stop and reveal when a program refuses a presentation turn', async () => {
+  const work = project(false)
+  work.canvas.blocks.push({id:'hint',pageId:'first',path:'note.html',shared:false,frame:{x:480,y:280,w:300,h:180,z:1}})
+  work.canvas.cameras = work.deck.pages.map(p => ({
+    id:p.id+'-view',pageId:p.id,name:p.title,viewport:{x:0,y:0,w:800,h:480}
+  }))
+  work.canvas.routes = [{id:'route',name:'讲解',stops:[
+    {cameraId:'first-view',revealBlockIds:['hint']},{cameraId:'last-view'}
+  ]}]
+  const {html} = await compileDelivery(work,{presentation:true})
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({offline:true,serviceWorkers:'block'})
+    page.setDefaultTimeout(3000)
+    const ready = () => page.evaluate(() => (window as unknown as {reader:Reader}).reader.ready())
+    const picker = page.locator('#present-picker')
+    const next = page.locator('#present-next')
+    const hint = page.locator('[data-block=hint]')
+    await page.setContent(html)
+    await ready()
+    await page.locator('#present-route summary').click()
+    await page.locator('[data-route]').click()
+    await ready()
+    await picker.selectOption('1')
+    expect(await ready()).toBe(false)
+    expect(await picker.inputValue()).toBe('0')
+    expect(await hint.isHidden()).toBe(true)
+    await next.click()
+    await ready()
+    expect(await hint.isVisible()).toBe(true)
+    await next.click()
+    expect(await ready()).toBe(false)
+    expect(await picker.inputValue()).toBe('0')
+    expect(await hint.isVisible()).toBe(true)
+    expect(await next.isEnabled()).toBe(true)
+    await page.frameLocator('[data-page=first] > iframe').locator('#answer').fill('橙')
+    await next.click()
+    expect(await ready()).toBe(true)
+    expect(await picker.inputValue()).toBe('1')
+    expect(await page.locator('[data-page=last]').isVisible()).toBe(true)
+  } finally { await browser.close() }
+},20000)
+
 it.each([true,false])('preserves one global state and checks the original navigation guard with moveBefore=%s', async native => {
   const {html} = await compileDelivery(project(true))
   const browser=await launchTestChromium()

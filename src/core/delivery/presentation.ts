@@ -28,7 +28,6 @@ export const previewRemote = `
  * Keep program instances and their local state alive during every rewind. */
 export function readerPresentation(project: ProjectData) {
   const routes = project.canvas.routes?.filter(route => route.stops.length) ?? []
-  const gated = project.deck.pages.some(page => page.requires)
   const choices = routes.map((r, i) => '<button data-route="' + i + '">' + escapeHtml(r.name) +
     (r.initial ? '（默认）' : '') + '</button>').join('')
   const names = new Map(project.canvas.cameras.map(c=>[c.id,c.name]))
@@ -66,9 +65,13 @@ export function readerPresentation(project: ProjectData) {
     const reveal = (${presentationProjection.toString()})
     const bar = byId('present-steps'), status = bar.querySelector('[role=status]')
     const picker = byId('present-picker')
-    picker.onchange = () => present(picker.selectedIndex)
+    picker.onchange = () => {
+      const selected = picker.selectedIndex
+      picker.selectedIndex = position
+      present(selected)
+    }
     const original = new Map()
-    let order, position, count, presenting
+    let order, position, count
     function restore() {
       for (const [block,record] of original) {
         if (block.closest('[data-page]').dataset.state === record.state) block.hidden = record.hidden
@@ -76,7 +79,7 @@ export function readerPresentation(project: ProjectData) {
       original.clear()
     }
     function endPresentation() {
-      if (!order || presenting) return
+      if (!order) return
       restore()
       order = undefined
       bar.hidden = true
@@ -86,10 +89,16 @@ export function readerPresentation(project: ProjectData) {
       while (order[n]?.camera.pageId === order[position].camera.pageId) n += step
       return n
     }
-    function present(n,total = 0) {
-      if (!order[n]) return
+    function present(n,total = 0,route = order) {
+      if (!route[n]) return
+      go(route[n].camera.pageId, undefined, false, () => showStop(route,n,total))
+    }
+    function showStop(route,n,total) {
+      if (order !== route) {
+        order = route
+        picker.replaceChildren(...order.map(({label},index) => new Option((index+1) + ' · ' + label,String(index))))
+      }
       const {camera,items} = order[n]
-      ${gated ? 'if (!canVisit(camera.pageId)) { picker.selectedIndex = position; return }' : ''}
       const page = pageFor(camera.pageId)
       restore()
       const {hiddenBlockIds,shownBlockIds} = reveal(order,n,total)
@@ -109,9 +118,7 @@ export function readerPresentation(project: ProjectData) {
       byId('present-next').disabled = n === order.length - 1 && total === items.length
       byId('present-skip').disabled = !order[pageEdge(1)]
       byId('present-start').disabled = !total && pageEdge(-1)+1 === n
-      presenting = true
-      try { go(camera.pageId, camera.block?.hidden ? null : cameras.find(item => item.id === camera.id)) }
-      finally { presenting = false }
+      return camera.block?.hidden ? null : cameras.find(item => item.id === camera.id)
     }
     function turn(step,whole) {
       const next = whole ? pageEdge(step) : position + step
@@ -120,14 +127,11 @@ export function readerPresentation(project: ProjectData) {
     }
     for (const button of byId('present-route').querySelectorAll('[data-route]')) {
       button.onclick = () => {
-        ${gated ? 'if (!canVisit(cameras.find(c => c.id === routes[button.dataset.route][0].id).pageId)) return' : ''}
-        picker.replaceChildren()
-        order = routes[button.dataset.route].map(({id,label,items},index) => {
-          picker.add(new Option((index+1) + ' · ' + label,String(index)))
+        const route = routes[button.dataset.route].map(({id,label,items}) => {
           const camera = cameras.find(item => item.id === id)
-          return {camera:{...camera,blockId:camera.block?.dataset.block},items}
+          return {camera:{...camera,blockId:camera.block?.dataset.block},label,items}
         })
-        present(0)
+        present(0,0,route)
       }
     }
     byId('present-prev').onclick = () => turn(-1)
