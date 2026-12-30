@@ -18,6 +18,7 @@ import { captureHtmlDirectoryClosure } from '../htmlImport/readHtmlClosure'
 import { inlineSourceImport, pinnedSourceFiles, selectedSourceMessage, type SourcePreview } from './sourceContext'
 import { editFormat, projectAuthorGuide, projectParts, productionChanges, type ProjectPart } from './productionProject'
 import { productionOutline, productionReader } from './productionRead'
+import { composeInquiry, inquiryGuide } from './inquiryPage'
 import { rootContainsOnly } from './ordinaryContext'
 import { resolveAuthorWrite } from './authorWrite'
 import { parseOrdinaryInput } from '../../../core/tools/ordinaryInput'
@@ -26,9 +27,13 @@ const name = z.string().trim().min(1)
 const choice = z.strictObject({
   action: z.enum(['create', 'edit', 'repair']), to: name,
   sources: z.array(name).optional(), issue: name.optional(), project: z.boolean().optional(), offline: name.optional(),
-  reply: z.boolean().optional(), lesson: z.boolean().optional(),
+  reply: z.boolean().optional(), lesson: z.boolean().optional(), layout: z.literal('inquiry').optional(),
 })
 export type Production = z.infer<typeof choice>
+
+function usesInquiry(job: Production) {
+  return job.action === 'create' && job.layout === 'inquiry' && /\.html?$/i.test(job.to)
+}
 
 // A whole, writable script or stylesheet can be the open part of a lesson.
 // Only an explicit project edit chooses the entry and forwards this original.
@@ -48,7 +53,7 @@ const trial = choice.extend({ trial: choice.shape.lesson })
 const { $schema, ...inputSchema } = z.toJSONSchema(trial.omit({ lesson: true }))
 export const productionTool: ModelToolDefinition = {
   name: 'produce', inputSchema: inputSchema as ModelJsonObject,
-  description: '委托创作工作流。create 新作，edit 修改，repair 定点返修。单页只用 to 给相对路径。用户要求实操时给 trial:true，交稿后直接试用。分件工程给 project:true、to 给入口，另交独立页时 offline 给该页路径。自动传原委托、固定材料和当前目标，无需先读。sources 可指定采用的材料路径。issue 仅补作者未知的前文、已定位的位置或新发现的问题，勿抄原文或复述要求。交稿后主会话看回执答复。单独调用。',
+  description: '委托创作工作流。create 新作，edit 修改，repair 定点返修。单页只用 to 给相对路径。新建互动课件未指定设计且适合主画面与任务同屏时，可选 layout:"inquiry" 自动排版，其余省略。用户要求实操时给 trial:true，交稿后直接试用。分件工程给 project:true、to 给入口，另交独立页时 offline 给该页路径。自动传原委托、固定材料和当前目标，无需先读。sources 可指定采用的材料路径。issue 仅补作者未知的前文、已定位的位置或新发现的问题，勿抄原文或复述要求。交稿后主会话看回执答复。单独调用。',
 }
 export const exportCopyTool: ModelToolDefinition = {
   name: 'exportCopy', inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -183,6 +188,7 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
     ? productionReader(run, files, tools, versions, editing ? job.to : undefined) : undefined
   const directory = job.project && await reader?.directory()
   const project = job.project && projectAuthorGuide(editing, job.to, job.offline)
+  const layout = usesInquiry(job) ? inquiryGuide : ''
   if (long && current && reader && original) {
     const { file, text, version } = original
     const recent = sameVersionContext(file, version, text, last)
@@ -201,7 +207,8 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
       + (reader ? '引用仅供定位。缺原文可用 read 扩读，已知的多处范围或查找同轮并读，材料足够就交稿。' : '')
       + (project || (editing
         ? '以当前稿为准。只返回 ' + editFormat + '只改必要内容，保留存档兼容及其他功能。'
-        : '只返回完整文件原文，不附代码围栏。'))
+        : layout ? '' : '只返回完整文件原文，不附代码围栏。'))
+      + layout
       + (editing && !job.project && /\.html?$/i.test(job.to) ? pageEditLayout : '')
       + (job.project && job.offline ? '使用本地标准 HTML、CSS 和 JS 原件，随入口以相对路径静态引用脚本和样式。独立页要断网运行，避免依赖服务器、运行时请求或额外构建。' : '')
       + (!editing && !job.project && /\.html?$/i.test(job.to) && sources.some(file => /\.(csv|txt)$/i.test(file))
@@ -346,8 +353,13 @@ export function unpackProduction(text: string) {
 }
 
 export function productionParts(body: string, job: Production, root: string): ProjectPart[] {
-  return job.project ? projectParts(body, root, job.action !== 'create', job.offline)
+  const parts = job.project ? projectParts(body, root, job.action !== 'create', job.offline)
     : [{ to: job.to, body: job.action === 'create' ? body : productionChanges(body) }]
+  if (usesInquiry(job)) {
+    const entry = parts.find(part => !path.relative(path.resolve(root, job.to), path.resolve(root, part.to)))
+    if (entry && typeof entry.body === 'string') entry.body = composeInquiry(entry.body)
+  }
+  return parts
 }
 
 export function productionOperations(parts: ProjectPart[], job: Production, root: string,

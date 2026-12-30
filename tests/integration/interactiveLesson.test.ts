@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { expect, it } from 'vitest'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
+import { productionParts } from '../../src/main/workbench/execution/productionWorkflow'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
 
 const source = '<!doctype html><meta charset="utf-8"><button>预测</button><!--AUTHOR_ONLY-->'
@@ -29,6 +30,42 @@ function classroom() {
   }
   return { actions, preview }
 }
+
+const inquiry = { action: 'create', to: 'lesson.html', layout: 'inquiry' } as const
+const activity = '<header><h1>向光性</h1></header><main><button id="predict">预测</button></main><aside>揭晓</aside>'
+  + '<script>document.querySelector("#predict").onclick = e => e.target.textContent = "叶片朝光弯曲"</script>'
+
+it('offers the inquiry layout and saves the author fragment and script in a standalone lesson', async () => {
+  const { preview } = classroom()
+  const job = { name: 'produce', input: inquiry }
+  const { send, requests, workspaceRoot } = await creationWorkspace(i => [job, activity][i - 1] ?? '已保存。',
+    undefined, true, preview, true)
+  const run = await send('制作向光性互动课件。')
+  expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
+  expect(requests[0].tools?.find(t => t.name === 'produce')?.inputSchema).toHaveProperty('properties.layout')
+  const author = requests[1].messages.map(m => m.content).join('\n')
+  for (const tag of ['header', 'main', 'aside']) expect(author).toContain(tag)
+  const html = await readFile(join(workspaceRoot, inquiry.to), 'utf8')
+  expect(html).toMatch(/<!doctype html>/i)
+  expect(html).toContain('data-layout="inquiry"')
+  expect(html).toContain(activity)
+})
+
+it('leaves complete documents, unstyled fragments and edits under author control', () => {
+  const root = resolve('.')
+  expect(productionParts(source, inquiry, root)[0]?.body).toBe(source)
+  expect(productionParts(activity, { action: 'create', to: inquiry.to }, root)[0]?.body).toBe(activity)
+  const edits = [{ old: '预测', text: '先预测' }]
+  expect(productionParts(JSON.stringify(edits), { ...inquiry, action: 'edit' }, root)[0]?.body).toEqual(edits)
+})
+
+it('applies the inquiry layout only to the declared project entry', () => {
+  const manuscript = '<<<file other.html>>>\n' + activity + '\n<<<file lesson.html>>>\n' + activity
+  const parts = productionParts(manuscript, { ...inquiry, project: true }, resolve('.'))
+  expect(parts[0]).toEqual({ to: 'other.html', body: activity })
+  expect(parts[1]?.body).toContain('data-layout="inquiry"')
+  expect(parts[1]?.body).toContain(activity)
+})
 
 it('keeps the saved lesson in the short handoff through actual student input', async () => {
   const { actions, preview } = classroom()
