@@ -10,7 +10,7 @@ import { embeddedWorkbookCell, shiftEmbeddedWorkbookRef, type EmbeddedWorkbookRe
 import { readLinkedCell } from '../../shared/workbench/officeCellValue'
 import type { OfficeEditContent } from '../../shared/workbench/officeFiles'
 import { bindingsSchema, type ProjectData, type ProjectSessionPort } from './guolingProject'
-import { textTarget } from './guolingLinkageTargets'
+import { linkedTextTarget } from './guolingLinkageTargets'
 import { trackWorkbookReferences } from './guolingWorkbookReferences'
 import { pathKey, sourceIndex } from './projectPaths'
 import { cacheIssues, locateScheduleRecord, planTableFields, scheduleValue, type ScheduleKey } from './tableDrivenUpdate'
@@ -291,12 +291,12 @@ function numeric(result: EmbeddedWorkbookResult, { sheet, cell }: OfficeCellRefe
 async function bindText(model: LinkageProjectSnapshot, project: ProjectData, bindings: TextBinding[],
   before: EmbeddedWorkbookResult, expectedConsumers: readonly string[]) {
   const ops: GuardedText[] = []
-  const targets = new Map<TextBinding, ReturnType<typeof textTarget>>()
+  const targets = new Map<TextBinding, ReturnType<typeof linkedTextTarget>>()
   for (const binding of bindings) {
     const { path, key, ref, prefix = '', suffix = '' } = binding
     const source = project.files[path]
     if (typeof source !== 'string') throw new Error('缺少看板源文 ' + path)
-    const target = textTarget(path, key, source, undefined, project.files)
+    const target = linkedTextTarget(path, key, source, project.files)
     targets.set(binding, target)
     const { assetId, sheet, cell } = ref
     const text = readLinkedCell(before.snapshot.inspection.sheets, ref)
@@ -315,7 +315,7 @@ async function bindText(model: LinkageProjectSnapshot, project: ProjectData, bin
 }
 
 function projectText(project: ProjectData, model: LinkageProjectSnapshot, result: EmbeddedWorkbookResult,
-  targets: Map<TextBinding, ReturnType<typeof textTarget>>) {
+  targets: Map<TextBinding, ReturnType<typeof linkedTextTarget>>) {
   const patches = new Map<string, { start: number; end: number; value: string }[]>()
   for (const [{ path, key }, target] of targets) {
     const field = model.placements[path].fields![key]

@@ -6,7 +6,7 @@ import { nanoid } from 'nanoid'
 import { updatedBindingSource, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import { publicReadings } from '../../core/delivery/workbook'
-import { recordReadings, textTarget } from '../../core/v2/guolingLinkageTargets'
+import { linkedTextTarget, recordReadings } from '../../core/v2/guolingLinkageTargets'
 import type { GlxOfficeData } from '../../shared/workbench/glxOffice'
 import { displayCell, readCell } from '../../shared/workbench/officeCellValue'
 import { cellName, position } from '../../shared/workbench/xlsxCoordinates'
@@ -17,7 +17,6 @@ import { FormulaSources, GlxBindingsObservation } from './GlxBindingsObservation
 import { htmlReadingFields, stageReading, type GlxTargetField } from './GlxBindingsHtml'
 import { allChartSettings } from './glxDataFigureSettings'
 import { officePreviewPage, pptxReadingField, type OfficePoint } from './glxOfficeReading'
-import { overwrittenText } from '../../shared/html/v2/documentWrites'
 import { useGlxAiFocus } from './useGlxAiFocus'
 import './GlxBindingsDialog.css'
 
@@ -372,7 +371,10 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
           if (!linked.length) return row
           if (!row.pages || linked.length !== row.pages.length)
             throw new Error('此试算还用于其他网页。先在离线试算中调整适用范围，已保留原图表。')
-          const input = moved.get(row.input), outputs = row.outputs.map(key => moved.get(key))
+          // Outputs not shown by this chart stay in place on the same sheet.
+          // Moving to a different sheet still needs every address mapped.
+          const sameSheet = row.path === path && row.sheet === sheet.name
+          const input = moved.get(row.input), outputs = row.outputs.map(key => moved.get(key) ?? (sameSheet ? key : undefined))
           const cell = input && values.get(input)
           if (!input || !cell || typeof cell.value !== 'number' || cell.formula || outputs.some(key => !key))
             throw new Error('新范围无法对应原试算的输入和结果，已保留原图表。')
@@ -410,9 +412,7 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
     const html = prepared?.staged?.after ?? targetSource
     if (bindings.links.some(b => b.id !== link?.id && b.to.path === to && b.to.field === key))
       throw new Error('此字段已有关联，请从列表中修改。')
-    const target = textTarget(to, key, html)
-    if (/\.html?$/i.test(to) && overwrittenText(html, target.start))
-      throw new Error('此处由网页程序更新，请在数据来源处联动。')
+    const target = linkedTextTarget(to, key, html, files)
     const value = typeof target.current === 'number' ? sheet.cells.find(c => c.cell === address)?.value
       : readCell([sheet], { sheet: sheet.name, cell: address })
     if (!cell || typeof value !== 'string' && typeof value !== 'number' || typeof target.current === 'number' && typeof value !== 'number')

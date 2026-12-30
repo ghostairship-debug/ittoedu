@@ -35,6 +35,10 @@ function visibilitySetter(loop: AnyNode, syntax: Syntax) {
   const element = ref(callback.params[0]), ordinal = ref(callback.params[1])
   if (!element || !ordinal) return
   const same = (node?: AnyNode) => node && ref(node) === element
+  // One page turn may update more than one attribute in the same loop.
+  const flags = new Set<'hidden' | 'aria-hidden' | 'display'>()
+  let name: string | undefined, marker: string | undefined
+  let selected: string | undefined
   for (const write of nodes) {
     let test: AnyNode | undefined, positive = false
     let inactive: 'hidden' | 'aria-hidden' | 'display' | undefined, active: string | undefined
@@ -65,19 +69,24 @@ function visibilitySetter(loop: AnyNode, syntax: Syntax) {
       test = test.arguments[0]
     if (test?.type !== 'BinaryExpression' || !(positive ? ['===', '=='] : ['!==', '!=']).includes(test.operator)) continue
     const cursor = ref(test.left) === ordinal ? ref(test.right) : ref(test.right) === ordinal ? ref(test.left) : undefined
-    if (!cursor) continue
+    if (!cursor || selected && cursor !== selected) continue
     const owner = enclosing(loop)
     if (owner?.type === 'FunctionDeclaration' && owner.params.length === 1 && cursor === ref(owner.params[0])) {
       for (const n of nodes) {
         if (n.type !== 'AssignmentExpression' || ref(n.right) !== cursor || enclosing(n) !== owner) continue
         const position = ref(n.left)
-        if (position && owner.id && previewSetter(syntax, position) === owner.id.name) return { name:owner.id.name, active, inactive }
+        if (position && owner.id && previewSetter(syntax, position) === owner.id.name) {
+          name = owner.id.name
+          break
+        }
       }
-    } else {
-      const setter = previewSetter(syntax, cursor)
-      if (setter) return { name:setter, active, inactive }
-    }
+    } else name = previewSetter(syntax, cursor)
+    if (!name) continue
+    selected = cursor
+    if (inactive) flags.add(inactive)
+    marker ??= active
   }
+  if (name) return { name, active: marker, inactive: flags }
 }
 
 export function sectionRoutes(html: string, syntax: Syntax) {

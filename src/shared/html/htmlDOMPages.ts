@@ -12,10 +12,10 @@ type Patch = HtmlSpan & { text: string }
 /** Element IDs changed by one page edit. A null target means the element was removed. */
 export type DOMPageChanges = Map<string, string | null>
 type Element = HtmlElementIndexEntry
-export type DOMPageInactive = { hidden: boolean; display: boolean; marker?: string }
+export type DOMPageInactive = { hidden: boolean; display: boolean; marker?: string; ariaHidden?: boolean }
 type Page = { id: string; title: string; copyId?: string; copyIssue?: string; deleteIssue?: string; inactive?: DOMPageInactive }
 type Kind = 'sections' | 'slide' | 'reveal' | 'tab'
-type Program = { ast: Syntax; selector: string; active?: string; inactive?: 'hidden' | 'aria-hidden' | 'display'
+type Program = { ast: Syntax; selector: string; active?: string; inactive?: ReadonlySet<'hidden' | 'aria-hidden' | 'display'>
   fixed: boolean; setter: boolean }
 const normalize = (value: string) => value.trim().replace(/\s+/g, ' ')
 const inRange = (span: HtmlSpan, owner: HtmlSpan) => span.start >= owner.start && span.end <= owner.end
@@ -235,7 +235,7 @@ export function domPagePlan(source: string, labels?: readonly string[], program?
   if (program?.active && !program.setter && position !== 0) return
   const displays = selected.map(el => value(el,'style').match(/(?:^|;)\s*display\s*:\s*([^;]+)/i)?.[1].trim())
   const visible = displays.flatMap((s,i) => /^none\b/i.test(s ?? '') ? [] : [i])
-  const byDisplay = visible.length === 1 && (selected.length > 1 || program?.inactive === 'display')
+  const byDisplay = visible.length === 1 && (selected.length > 1 || !!program?.inactive?.has('display'))
   const flags = ['hidden','inert','aria-hidden','aria-current','aria-selected'].flatMap(key => {
     const values = selected.map(el => attr(el,key) && value(el,key))
     const active = values.flatMap((s,i) => (key === 'aria-current' || key === 'aria-selected'
@@ -251,7 +251,14 @@ export function domPagePlan(source: string, labels?: readonly string[], program?
     pages.forEach((page, i) => {
       const hidden = !!shown && i !== shown.index, display = byDisplay && i !== visible[0]
       const missing = i !== position ? marker : undefined
-      if (hidden || display || missing) page.inactive = { hidden, display, marker: missing }
+      // Initial attributes locate the page for copying. At run time only
+      // the flags written by the actual page setter change on navigation.
+      if (program) {
+        const flags = program.inactive
+        if (hidden || display || missing || program.active && position < 0 || flags?.has('aria-hidden'))
+          page.inactive = { hidden: !!flags?.has('hidden'), display: !!flags?.has('display'), marker: program.active,
+            ariaHidden: flags?.has('aria-hidden') }
+      } else if (hidden || display || missing) page.inactive = { hidden, display, marker: missing }
     })
   }
 
@@ -369,8 +376,8 @@ export function domPagePlan(source: string, labels?: readonly string[], program?
         // After deletion down to one page there is no longer an inactive
         // sibling to copy the flag from. The setter still owns that fact.
         if (duplicate && selected.length === 1) {
-          if (program?.inactive === 'hidden') modify(el,'hidden','')
-          if (program?.inactive === 'aria-hidden') modify(el,'aria-hidden','true')
+          if (program?.inactive?.has('hidden')) modify(el,'hidden','')
+          if (program?.inactive?.has('aria-hidden')) modify(el,'aria-hidden','true')
         }
       }
       return apply(source,edits,el.full)

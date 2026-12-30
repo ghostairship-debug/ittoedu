@@ -239,6 +239,48 @@ it('restores separate fixed and live page readings after freezing a whole workbo
   await check(refrozen)
 }, 20000)
 
+it('restores a frozen trial only on pages later granted the same live cell', async () => {
+  const file = 'student.html', teacher = 'teacher.html'
+  const h = await glxOfficeSession({ [path]: await scoreBook(), [file]: '<p>Student</p>', [teacher]: '<p>Teacher</p>' }, {
+    links: [], publicCells: [{ path, sheet, cells: ['B2'], pages: [teacher] }],
+    trials: [{ ...scoreTrial, pages: [file] }],
+  })
+  await freezePageScores(h)
+  const reader = async () => {
+    const api = Function('window', workbookScript(await precomputeWorkbook(h.snapshot(), workbook), file) + 'return window.workbook')({})
+    return api.sheet(sheet)
+  }
+  expect((await reader()).restore()).toEqual({})
+  const bindings = h.snapshot().bindings
+  delete bindings.publicCells![0].pages
+  await operateGlx(h.host, undefined!, { documentId: h.documentId, epoch: h.epoch, baseRevision: h.session.revision,
+    type: 'bindings', bindings })
+  const opened = await reader()
+  expect(opened.original).toBe(85)
+  expect(opened.restore()).toEqual({ B2: 85 })
+})
+
+it('retains a trial-only reader when another tab takes its old name after the final grant is removed', async () => {
+  const file = 'trial.html'
+  const h = await glxOfficeSession({ [path]: await scoreBook(), [file]: '<p>Trial</p>' }, {
+    links: [], publicCells: [{ path, sheet, cells: ['B2'], pages: [file] }], trials: [scoreTrial],
+  })
+  const bind = (bindings: ReturnType<typeof h.snapshot>['bindings']) => operateGlx(h.host, undefined!, {
+    documentId: h.documentId, epoch: h.epoch, baseRevision: h.session.revision, type: 'bindings', bindings,
+  })
+  await freezePageScores(h)
+  await bind({ ...h.snapshot().bindings, publicCells: [] })
+  await h.edit(path, [{ type: 'sheetRename', sheet, name: 'Roster' }, { type: 'sheetAdd', name: sheet },
+    { sheet, cell: 'B2', value: 19 }])
+  await bind({ ...h.snapshot().bindings, publicCells: [{ path, sheet, cells: ['B2'], pages: [file] }] })
+  const sheets = await precomputeWorkbook(await h.save(), workbook)
+  const api = Function('window', workbookScript(sheets, file) + 'return window.workbook')({})
+  expect(api.sheet(sheet).trial({ B2: 90 })).toEqual({ B2: 90 })
+  expect(api.sheet(sheet).restore()).toEqual({})
+  expect(() => api.sheet(sheet).cell('B2')).toThrow('未开放')
+  expect(api.sheet(sheet, 1).cell('B2')).toBe(19)
+})
+
 it('keeps a revoked trial reading private when a new sheet reuses the old name and cell', async () => {
   const file = 'trial.html'
   const h = await glxOfficeSession({ [path]: await scoreBook(), [file]: '<p>Trial</p>' }, {

@@ -81,7 +81,7 @@ export function trackWorkbookReferences(bindings: ProjectData['bindings'], path:
     // The owning sheet follows a rename, but a cut only moves its cells.
     // Resolve older publications against the history before this edit.
     const name = 'cells' in item ? item.sheetAlias ?? item.sheet : trialReaderName(bindings, item)
-    const before = item.readingOrigin?.sheet ?? origin(path, name, item.sheet)
+    const before = item.readingOrigin?.sheet ?? origin.resolve(path, name, item.sheet)
     const sheet = shiftEmbeddedWorkbookRef({ sheet: before, range: '' }, edits)?.sheet ?? before
     if (item.frozen && sheet === before) return
     if (sheet !== next.sheet || group) next.readingOrigin = { sheet, ...(group && { group }) }
@@ -140,7 +140,7 @@ export function trackWorkbookReferences(bindings: ProjectData['bindings'], path:
     if (item.path === path && item.frozen) {
       // For an old trial use its physical grants before this edit. A new
       // worksheet can immediately reuse the old name and addresses.
-      const points = item.frozen.placements ?? trialPlacements(bindings, item, item.frozen.cells)
+      const points = item.frozen.placements ?? trialPlacements(item, item.frozen.cells)
       if (!points) return next
       // Fixed publications carry their own relationship. Always move the
       // live address, even if the last live grant was just withdrawn.

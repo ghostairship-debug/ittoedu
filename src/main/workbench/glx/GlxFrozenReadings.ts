@@ -11,24 +11,28 @@ const adapter: WorkbookAdapter = {
   project: bytes => projectXlsxCalculation(new OfficePackage(bytes)), calculate: calculateXlsxHeadless,
 }
 
+// Freeze the physical cells of each grant, including a chart hidden by a
+// higher-priority copy on this page. Neither script aliases nor chart lookup
+// order can identify the value that belongs to the other copy.
+async function freezeCells(project: ProjectData, grants: NonNullable<ProjectData['bindings']['publicCells']>) {
+  const live = grants.filter(row => !row.frozen)
+  if (!live.length) return
+  const publicCells = live.map(({ path, sheet, cells }) => ({ path, sheet, cells }))
+  const readings = await precomputeWorkbook({ ...project, bindings: { links: [], publicCells } }, adapter)
+  for (const row of live) {
+    const values = readings.get(row.path)?.find(view => view.placement.name === row.sheet)?.placement.cells
+    if (!values) throw new Error('无法保留读数 ' + row.path + ' · ' + row.sheet)
+    delete row.frozenReports
+    row.frozen = Object.fromEntries(row.cells.map(cell => [cell, values[cell]]))
+  }
+}
+
 /** Freeze the currently published scalars and trials together. Keep each web
  * file's own scope and aliases. Unrelated books are never recalculated. */
 export async function freezeWorkbookReadings(project: ProjectData, path: string) {
   const publicCells = structuredClone(project.bindings.publicCells ?? [])
   const trials = structuredClone(project.bindings.trials ?? [])
-  const live = publicCells.filter(row => row.path === path && !row.frozen)
-  if (live.length) {
-    // Calculate by physical address. Script aliases in disjoint page scopes
-    // can legitimately reuse the same key for different addresses.
-    const readings = await precomputeWorkbook({ ...project, bindings: { links: [],
-      publicCells: live.map(({ path, sheet, cells }) => ({ path, sheet, cells })) } }, adapter)
-    for (const row of live) {
-      const values = readings.get(path)?.find(view => view.placement.name === row.sheet)?.placement.cells
-      if (!values) throw new Error('无法保留读数 ' + path + ' · ' + row.sheet)
-      delete row.frozenReports
-      row.frozen = Object.fromEntries(row.cells.map(cell => [cell, values[cell]]))
-    }
-  }
+  await freezeCells(project, publicCells.filter(row => row.path === path))
   for (const trial of trials) {
     if (trial.path === path && !trial.frozen) trial.frozen = await freezeTrial(project, path, trial.id, adapter)
   }
@@ -93,19 +97,7 @@ export async function freezeReadings(source: ProjectData, pages: string[], paths
   const publicCells = selected(source.bindings.publicCells)
   const trials = selected(source.bindings.trials)
   const copy = { ...source, bindings: { links: [], publicCells, trials } }
-  if (publicCells.some(row => !row.frozen)) {
-    // Evaluate real formulas rather than reading cached OOXML results. Take
-    // physical addresses here: script aliases are applied on publication.
-    const sheets = await precomputeWorkbook({ ...copy, bindings: { links: [], publicCells } }, adapter)
-    for (const row of publicCells) {
-      if (row.frozen) continue
-      const values = sheets.pages?.get(row.pages[0])?.get(row.path)
-        ?.find(view => view.placement.name === row.sheet)?.placement.cells
-      if (!values) throw new Error('无法保留读数 ' + row.path + ' · ' + row.sheet)
-      delete row.frozenReports
-      row.frozen = Object.fromEntries(row.cells.map(cell => [cell, values[cell]]))
-    }
-  }
+  await freezeCells(source, publicCells)
   for (const trial of trials) trial.frozen ??= await freezeTrial(copy, trial.path, trial.id, adapter)
   retainFrozenReports(copy.bindings)
   return copy

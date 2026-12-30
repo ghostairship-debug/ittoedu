@@ -351,4 +351,15 @@ it('appends a reused key after existing same-name workbook readers and locates e
     { sourcePath: path, sheet: archive, range: 'D4' }, { sourcePath: other, sheet, range: 'B2' },
     { sourcePath: path, sheet, range: 'B2' },
   ])
+  await h.edit(path, [{ type: 'sheetRename', sheet, name: 'Roster' }, { type: 'sheetAdd', name: sheet },
+    { sheet, cell: 'B2', value: 19 }])
+  const newer = h.snapshot().bindings
+  newer.publicCells!.push({ path, sheet, cells: ['B2'] })
+  await operateGlx(h.host, undefined!, { documentId: h.documentId, epoch: h.epoch,
+    baseRevision: h.session.revision, type: 'bindings', bindings: newer })
+  const reopened = await h.save('new-tab.glx')
+  const api = await openReadings(reopened)
+  expect([0, 1, 2, 3].map(i => api.sheet(sheet, i).cell('B2'))).toEqual([88, 99, 42, 19])
+  const hit = { path: [{ name: 'output', id: 'n2' }] } as unknown as EditorHit
+  expect(bindingAtPoint(reopened, file, hit)).toMatchObject({ sourcePath: path, sheet: 'Roster', range: 'B2' })
 }, 30000)

@@ -154,31 +154,42 @@ export function textTarget(path: string, field: string, source: string, badge?: 
       if (styledHidden(el) || a.hidden !== undefined || hides(a.style ?? '')) cover = el
       if (el.name === 'svg' && el.namespace === svgNamespace) root ??= el
     }
-    if (cover) {
-      const offset = cover.sourceCodeLocation?.startOffset
-      const deck = !svg && !badge && offset !== undefined ? sharedPageSource(source) : undefined
-      const inactive = deck?.pages.find(p => p.id === '@' + offset)?.inactive
-      if (!inactive) return
-      // A scripted turn changes the page's attributes. The static slide
-      // navigator only overrides the page's display, leaving its children as-is.
+    if (cover || hidingRules.size) {
+      const deck = !svg && !badge ? sharedPageSource(source) : undefined
       const scripted = deck?.kind === 'program'
+      const key = (el: Element) => '@' + el.sourceCodeLocation?.startOffset
+      const pages = new Map(deck?.pages.map(p => [p.id, p.inactive]))
+      // The page itself may be visible while a rule hides its contents.
+      const slide = scripted ? branch.find(el => pages.get(key(el))) : cover
+      const inactive = slide && pages.get(key(slide))
+      if (!slide || !inactive) return cover ? undefined : node.namespace === svgNamespace ? root : node
+      // The static navigator only overrides the page's own display.
       for (const el of branch) {
-        const page = el === cover
+        const page = el === slide
         if (!scripted && (page ? concealed.has(el) : styledHidden(el)) ||
             el.attribs.hidden !== undefined && !(page && inactive.hidden) ||
             hides(el.attribs.style ?? '', page && inactive.display)) return
       }
       if (hidingRules.size) {
-        const original = cover.attribs, active = { ...original }
-        if (inactive.hidden) delete active.hidden
-        if (inactive.marker) active.class = (active.class ?? '') + ' ' + inactive.marker
-        // Keep sibling positions intact. Turning the page can remove a CSS
-        // match on the field or introduce one on any enclosing container.
-        cover.attribs = active
-        try {
-          const targets = scripted ? branch : [cover]
-          for (const rule of hidingRules) if (targets.some(el => is<DOM['node'], Element>(el, rule))) return
-        } finally { cover.attribs = original }
+        // Evaluate the whole turn, including selectors which depend on
+        // the previous sibling. This parse tree belongs to this field only.
+        const slides = scripted ? select('*').filter(el => pages.has(key(el))) : [slide]
+        for (const item of slides) {
+          const selected = item === slide, attrs = item.attribs
+          if (inactive.hidden) {
+            if (selected) delete attrs.hidden
+            else attrs.hidden = ''
+          }
+          if (inactive.ariaHidden) attrs['aria-hidden'] = String(!selected)
+          if (inactive.marker) {
+            const names = new Set((attrs.class ?? '').split(/\s+/).filter(Boolean))
+            if (selected) names.add(inactive.marker)
+            else names.delete(inactive.marker)
+            attrs.class = [...names].join(' ')
+          }
+        }
+        const targets = scripted ? branch : [slide]
+        for (const rule of hidingRules) if (targets.some(el => is<DOM['node'], Element>(el, rule))) return
       }
     }
     return node.namespace === svgNamespace ? root : node
@@ -193,6 +204,16 @@ export function textTarget(path: string, field: string, source: string, badge?: 
       /^(?:script|style|iframe|noscript|noembed|xmp|plaintext)$/i.test(element.name)) throw conflict()
   return { kind: 'text', start: location.startOffset, end: location.endOffset, current: child.data,
     encode: value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;') }
+}
+
+/** Validate a direct workbook link against the same page and scripts
+ * both when connecting it and when updating a previously saved link. */
+export function linkedTextTarget(path: string, field: string, source: string, files: ProjectData['files']) {
+  const current = files[path] === source ? files : { ...files, [path]: source }
+  const hit = textTarget(path, field, source, undefined, current)
+  if (hit.kind === 'text' && /\.html?$/i.test(path) && controlledTextOverwritten(current, path, field, hit.start))
+    throw new LinkageConflictError('此处由网页程序更新，请在数据来源处联动。' + path + ' · ' + field)
+  return hit
 }
 
 export function decodeTextDataUrl(url: string) {

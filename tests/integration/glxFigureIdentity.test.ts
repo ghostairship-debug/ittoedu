@@ -2,6 +2,8 @@
 import { expect, it, vi } from 'vitest'
 import { precomputeWorkbook, workbookScript } from '../../src/core/delivery/workbook'
 import type { ProjectData } from '../../src/core/v2/guolingProject'
+import { resourceContentSha256 } from '../../src/shared/resourceContent'
+import { executeGlxOffice } from '../../src/main/workbench/glx/GlxOffice'
 import { operateGlx } from '../../src/main/workbench/glx/GlxDesktopService'
 import { transferGlx } from '../../src/main/workbench/glx/GlxTransfer'
 import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
@@ -37,10 +39,15 @@ async function rebind(h: Session, file: string, book: string) {
   await run(h, { type: 'bindings', bindings })
 }
 
-async function inspect(project: ProjectData, file: string) {
+async function chart(project: ProjectData, file: string) {
   const figure = chartSettings(project.files[file] as string)!.value
   const js = workbookScript(await precomputeWorkbook(project, workbook, file), file)
   const reader = Function('window', js + 'return window.workbook')({}).sheet(figure.sheet, figure.occurrence, figure.figureId)
+  return { reader, figure }
+}
+
+async function inspect(project: ProjectData, file: string) {
+  const { reader, figure } = await chart(project, file)
   return figure.grid.flat().map(key => {
     const nodes = [{ name: 'rect', index: 0, id: '', className: '' }]
     const source = bindingAtPoint(project, file, { type: 'glx.edit.hit', request: 1, path: nodes, box: nodes,
@@ -49,6 +56,40 @@ async function inspect(project: ProjectData, file: string) {
     return [reader.cell(key), source?.sourcePath, source?.range]
   })
 }
+
+it('keeps a fixed chart distinct from a later live chart at the same address', async () => {
+  const h = await scores()
+  const a = await place(h, [['B2']])
+  const { data } = await executeGlxOffice(h.session, 'office.inspect', { path, freezeWorkbook: true }, { nativeEditor: true })
+  await run(h, { type: 'bindings', bindings: { ...h.snapshot().bindings, ...data.frozenWorkbook } })
+  await h.edit(path, [{ sheet, cell: 'B2', value: 30 }])
+  const b = await place(h, [['B2']])
+  const bindings = h.snapshot().bindings
+  delete bindings.publicCells!.find(row => row.pages?.includes(b))!.pages
+  await run(h, { type: 'bindings', bindings })
+  const saved = await h.save()
+  expect(await inspect(saved, a)).toEqual([[20, path, 'B2']])
+  expect(await inspect(saved, b)).toEqual([[30, path, 'B2']])
+})
+
+it('uses the cut trial on a reused tab without sharing reports outside the chart selection', async () => {
+  const h = await scores()
+  const trial = { id: 'manual', path, sheet, input: 'B2', outputs: ['B3', 'B4'], minimum: 20, maximum: 21 }
+  await h.edit(path, [{ sheet, cell: 'B2', value: 85 }, { sheet, cell: 'B4', value: 850 }])
+  await run(h, { type: 'bindings', bindings: { ...h.snapshot().bindings, trials: [trial] } })
+  await h.edit(path, [{ type: 'sheetRename', sheet, name: 'Archive' }, { type: 'sheetAdd', name: sheet }])
+  await h.edit(path, [{ type: 'rangeTransfer', mode: 'cut', sheet: 'Archive', range: 'B2:B4',
+    targetSheet: sheet, targetCell: 'B2', sourceVersion: resourceContentSha256(h.bytes(path)) }])
+  await h.edit(path, [{ sheet, cell: 'B4', value: { formula: 'B2*10' } }])
+  const placed = figurePlacement(h.snapshot(), 'start', undefined, path, sheet,
+    { ...figureDefaults([['B2'], ['B3']], false), trial: true }, h.snapshot().bindings.trials![0])
+  await run(h, { type: 'sources', changes: placed.sources, operations: placed.operations })
+  const { reader } = await chart(await h.save(), placed.sources[0].path)
+  expect(reader.input).toBe('B2')
+  expect(reader.trial({ B2: 21 })).toEqual({ B3: 30, B4: 210 })
+  expect(reader.restore()).toEqual({ B2: 85, B3: 30 })
+  expect(() => reader.cell('B4')).toThrow('未开放')
+}, 30000)
 
 it('keeps both scores and reverse lookups distinct after another chart publishes its rebound key to all pages', async () => {
   const h = await scores(true)
@@ -78,7 +119,20 @@ it('keeps the first copy on its own score after the second copy shares the same 
   })
   const [first, second] = h.snapshot().bindings.publicCells!
   const a = first.pages![0], b = second.pages![0]
-  await rebind(h, b, first.path)
+  // Before reconnecting the second copy, detach the first. The two grants
+  // have the same figure id but they still read different physical books.
+  await rebind(h, b, second.path)
+  const detached = await glxOfficeSession({ 'index.html': '<p>Recipient</p>' })
+  const block = h.snapshot().canvas.blocks.find(item => item.path === a)!
+  await transferGlx(h.owner, detached.owner, scope(detached), {
+    source: { ...scope(h), pageId: block.pageId, blockIds: [block.id] }, pageId: 'start',
+  })
+  const fixed = await detached.save()
+  expect(Object.keys(fixed.files).some(file => file.endsWith('.xlsx'))).toBe(false)
+  expect((await chart(fixed, fixed.canvas.blocks[0].path)).reader.cell('B2')).toBe(20)
+  const shared = h.snapshot().bindings
+  shared.publicCells![1].path = first.path
+  await run(h, { type: 'bindings', bindings: shared })
   const saved = await h.save()
   expect(await inspect(saved, a)).toEqual([[20, first.path, 'B2']])
   expect(await inspect(saved, b)).toEqual([[30, first.path, 'B3']])

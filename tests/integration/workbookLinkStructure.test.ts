@@ -6,7 +6,7 @@ import { projectEmbeddedOffice as embeddedOffice } from '../../src/main/workbenc
 import { projectEmbeddedWorkbook as run } from '../../src/main/workbench/office/embeddedWorkbookProjection'
 import { ProjectEditSession } from '../../src/core/v2/projectEdit'
 import { buildToc } from '../../src/core/v2/guolingProject'
-import { recordReadings, textTarget } from '../../src/core/v2/guolingLinkageTargets'
+import { linkedTextTarget, recordReadings, textTarget } from '../../src/core/v2/guolingLinkageTargets'
 import { sharedPageImport } from '../../src/core/v2/sharedPageImport'
 import { sharedPageSource } from '../../src/core/v2/sharedPageSource'
 import { executeGlxOffice } from '../../src/main/workbench/glx/GlxOffice'
@@ -266,14 +266,19 @@ it.each([
   { rule: '.slide.active:nth-child(2) .card{display:none}', hidden: true },
   { rule: '.slide:not(.active){opacity:0}', hidden: false },
   { rule: '.slide:nth-child(2){opacity:0}', hidden: true },
-])('checks the linked card when the duplicate is active ($rule)', async ({ rule, hidden }) => {
+  { rule: '.slide.active + .slide .card{display:none}', hidden: false },
+  { rule: '.slide:not(.active) .card{opacity:0}', hidden: true, setter: 'p.hidden=i!==pos' },
+  { rule: '.slide[aria-hidden=true] .card{display:none}', hidden: false,
+    setter: 'p.hidden=i!==pos;p.classList.toggle("active",i===pos);p.setAttribute("aria-hidden",String(i!==pos))' },
+])('checks the linked card when the duplicate is active ($rule)', async ({ rule, hidden, setter }) => {
   const { initial } = await originals()
   const page = 'index.html'
-  const html = '<style>.slide:not(.active){display:none}' + rule + '</style>' +
+  const html = '<style>' + (setter ? '' : '.slide:not(.active){display:none}') + rule + '</style>' +
     '<main><section class="slide active"><h2>甲</h2><div class="card"><output id="count">25</output></div></section>' +
-    '<section class="slide"><h2>乙</h2></section></main>' +
+    '<section class="slide"' + (setter ? ' hidden aria-hidden="true"' : '') + '><h2>乙</h2></section></main>' +
     '<script>let pos=0;function show(n){pos=n;document.querySelectorAll("section").forEach((p,i)=>{' +
-    'p.classList.toggle("active",i===pos)})}function advance(){show(pos+1)}</script><button onclick="advance()">下一页</button>'
+    (setter ?? 'p.classList.toggle("active",i===pos)') +
+    '})}function advance(){show(pos+1)}</script><button onclick="advance()">下一页</button>'
   const pages = sharedPageImport({ id: 'start', path: page, title: '报名', width: 800, height: 600 }, html)!
   expect(pages[0].view?.kind).toBe('program')
   const scope = await glxOfficeSession({ [path]: initial.bytes, [page]: html,
@@ -291,6 +296,22 @@ it.each([
   const saved = new ProjectEditSession(await scope.save()).snapshot().files[page]
   for (const key of ['count', 'count-copy']) expect(saved).toContain('<output id="' + key + '">' + (hidden ? 25 : 27) + '</output>')
 }, 30000)
+
+it('protects a linked field written by the page script while allowing other fields', async () => {
+  const { initial } = await originals()
+  const page = 'index.html'
+  const html = '<output id="count">25</output><output id="other">25</output><script src="app.js"></script>'
+  const files = { [page]: html, 'app.js': 'document.getElementById("count").textContent="25"' }
+  expect(() => linkedTextTarget(page, 'count', html, files)).toThrow('网页程序更新')
+  expect(linkedTextTarget(page, 'other', html, files).current).toBe('25')
+  const scope = await glxOfficeSession({ ...files, [path]: initial.bytes }, { links: [
+    { id: 'b', from: { path, sheet, field: 'C3' }, to: { path: page, field: 'count' } },
+  ] })
+  const revision = scope.session.revision
+  await expect(scope.edit(path, [{ sheet, cell: 'C3', value: 27 }])).rejects.toThrow('网页程序更新')
+  expect(scope.session.revision).toBe(revision)
+  expect(scope.snapshot().files[page]).toBe(html)
+})
 
 it.each([
   '.slide:nth-child(2){display:none}',
