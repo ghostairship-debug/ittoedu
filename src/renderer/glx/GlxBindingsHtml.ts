@@ -40,11 +40,15 @@ export function bindingAtPoint(project: ProjectData, path: string, hit: EditorHi
     const figure = hit.readingIds?.length && chartSettings(html)?.value
     const ids = hit.readingIds?.filter(id => /^reading-[A-Z]+[0-9]+$/.test(id))
     const source = figure && figure.sheet && ids?.length === 1
-      ? { sheet: figure.sheet, occurrence: figure.occurrence ?? 0, cell: ids[0].slice(8) } : workbookTarget(html, hit)
+      ? { sheet: figure.sheet, occurrence: figure.occurrence ?? 0, figureId: figure.figureId, cell: ids[0].slice(8) }
+      : workbookTarget(html, hit)
     if (source) {
       const reading = source.cell
-      const book = publicReadings(project, path).find(row => row.name === source.sheet && row.occurrence === source.occurrence)
-      const item = book?.publicCells.find(row => row.cells.some(cell => (row.aliases?.[cell] ?? cell) === reading))
+      const views = publicReadings(project, path)
+      const figureId = 'figureId' in source && source.figureId
+      const rows = figureId ? views.flatMap(view => view.publicCells).filter(row => row.figureId === figureId)
+        : views.find(row => row.name === source.sheet && row.occurrence === source.occurrence)?.publicCells
+      const item = rows?.find(row => row.cells.some(cell => (row.aliases?.[cell] ?? cell) === reading))
       const cell = item?.cells.find(key => (item.aliases?.[key] ?? key) === reading)
       if (item && cell) return { mode: 'publicCells', sourcePath: item.path, sheet: item.sheet, range: cell,
         targetPath: path, index: project.bindings.publicCells!.indexOf(item) }

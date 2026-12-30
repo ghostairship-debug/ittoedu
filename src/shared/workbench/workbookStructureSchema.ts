@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { position, XLSX_COLUMN_LIMIT } from './xlsxCoordinates'
+import { position, XLSX_COLUMN_LIMIT, XLSX_ROW_LIMIT } from './xlsxCoordinates'
 
 export const embeddedWorkbookOriginSchema = z.strictObject({
   projectId: z.string().min(1), assetId: z.string().min(1), name: z.string().min(1),
@@ -35,4 +35,12 @@ export const columnPermutationSchema = z.strictObject({
   type: z.literal('columnPermutation'), sheet: z.string(),
   columns: z.array(z.tuple([column, column])),
 }).refine(({ columns }) => permutation(columns))
-export const workbookStructureSchema = z.union([...workbookStructureOperations, rowPermutationSchema, columnPermutationSchema])
+const rowIndex = z.number().int().min(1).max(XLSX_ROW_LIMIT)
+const corner = z.strictObject({ row: rowIndex, column: columnIndex })
+// A completed cut has one destination, regardless of how many cells moved.
+export const rangeMoveSchema = z.strictObject({
+  type: z.literal('rangeMove'), sheet: z.string(), targetSheet: z.string(),
+  from: corner, to: corner, rows: rowIndex, columns: columnIndex,
+}).refine(({ from, to, rows, columns }) => Math.max(from.row, to.row) + rows - 1 <= XLSX_ROW_LIMIT &&
+  Math.max(from.column, to.column) + columns - 1 <= XLSX_COLUMN_LIMIT)
+export const workbookStructureSchema = z.union([...workbookStructureOperations, rowPermutationSchema, columnPermutationSchema, rangeMoveSchema])

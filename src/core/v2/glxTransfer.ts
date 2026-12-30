@@ -97,19 +97,26 @@ export function addReadings(from: ProjectData['bindings'], target: ProjectData['
   }
   for (const moved of from.workbookMoves ?? []) if (files.has(moved.path))
     (target.workbookMoves ??= []).push({ ...moved, path: rename(moved.path) })
-  // Preserve occurrence order for same-named sheets when only some travel live.
+  // sheet(name, occurrence) must see the source's books before the recipient's
+  // global ones, even if a source book only offers a trial. Preserve nested
+  // transfers in order without granting any additional cells or pages.
+  const rows = [...from.publicCells ?? [], ...from.trials ?? []]
+  const first = [...target.publicCells ?? [], ...target.trials ?? []].reduce(
+    (max, row) => row.pages ? max : Math.max(max, row.transferOrder ?? 0), 0) + 1
+  const levels = [...new Set(rows.map(row => row.transferOrder ?? 0))].sort((a, b) => a - b)
+  const orders = new Map(levels.map((level, index) => [level, first + index]))
   // freezeReadings returns detached rows in their original order, per kind.
   let reading = 0, trial = 0
-  for (const source of [...from.publicCells ?? [], ...from.trials ?? []]) {
+  for (const source of rows) {
     const pages = html.filter(path => !source.pages || source.pages.includes(path)).map(rename)
     if (!pages.length) continue
     const view = files.has(source.path) ? source : 'cells' in source
       ? detached?.publicCells?.[reading++] : detached?.trials?.[trial++]
     if (!view || view.path !== source.path || view.sheet !== source.sheet)
       throw new Error('复制前未取得 ' + source.sheet + ' 的当前读数。')
-    const path = rename(view.path)
-    if ('cells' in view) (target.publicCells ??= []).push({ ...view, path, pages })
-    else (target.trials ??= []).push({ ...view, id: newId(view.id), path, pages })
+    const path = rename(view.path), transferOrder = orders.get(source.transferOrder ?? 0)!
+    if ('cells' in view) (target.publicCells ??= []).push({ ...view, path, pages, transferOrder })
+    else (target.trials ??= []).push({ ...view, id: newId(view.id), path, pages, transferOrder })
   }
 }
 

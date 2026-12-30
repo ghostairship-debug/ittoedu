@@ -1,5 +1,5 @@
 import type { ProjectData } from '../../core/v2/guolingProject'
-import { publicReadings } from '../../core/delivery/workbook'
+import { publicReadings, readingAliases } from '../../core/delivery/workbook'
 import type { GlxSourceChange } from '../../shared/workbench/glxDesktop'
 import { parseXlsxSelectionRange } from '../../shared/workbench/xlsxSelection'
 import { cellName } from '../../shared/workbench/xlsxCoordinates'
@@ -67,7 +67,7 @@ ${chartSettingsTag(checkedFigure(config))}
     return n
   }
   try {
-    const book = config.sheet && window.workbook.sheet(config.sheet, config.occurrence)
+    const book = config.sheet && window.workbook.sheet(config.sheet, config.occurrence, config.figureId)
     const address = key => book?.addresses?.[key] ?? key
     const keys = config.grid.flat()
     const base = Object.fromEntries(keys.map(key => [key, book ? book.cell(key) : document.getElementById(key).textContent.trim()]))
@@ -189,40 +189,23 @@ export function figurePlacement(project: ProjectData, pageId: string, stateId: s
   const selection = { path, sheet, cells, sheetAlias: series?.sheetAlias }
   const bindings = { ...project.bindings, publicCells: [...project.bindings.publicCells ?? [], selection] }
   const { name, occurrence, publicCells } = publicReadings({ bindings }).find(row => row.path === path && row.sheet === sheet)!
-  // The selection uses physical addresses. Earlier pages keep their original
-  // script keys when the corresponding records move during a sort.
-  const published = new Map<string, string>()
-  for (const row of publicCells) {
-    if (row === selection) continue
-    for (const cell of row.cells) published.set(cell, row.aliases?.[cell] ?? cell)
-  }
-  for (const [cell, key] of Object.entries(series?.aliases ?? {})) published.set(cell, key)
-  const occupied = new Map([...published].map(([cell, key]) => [key, cell]))
-  const aliases: Record<string, string> = {}
-  for (const cell of cells) {
-    let key = published.get(cell)
-    if (!key) {
-      // A newly selected B2 may already name the record now at B3. Follow
-      // that chain to its unused key without changing any existing reader.
-      key = cell
-      while (occupied.has(key)) key = occupied.get(key)!
-    }
-    if (key !== cell) aliases[cell] = key
-  }
+  const aliases = readingAliases(publicCells.filter(row => row !== selection), cells, series)
   const names = (keys: string[]) => {
     const moved = keys.filter(key => aliases[key])
     return { ...(name !== sheet && { sheetAlias: name }),
       ...(moved.length > 0 && { aliases: Object.fromEntries(moved.map(key => [key, aliases[key]])) }) }
   }
   const grid = config.grid.map(row => row.map(cell => aliases[cell] ?? cell))
-  const html = '<!doctype html><meta charset="utf-8"><style>body{margin:0}</style>' + dataFigure({ ...config, grid, sheet:name, occurrence })
+  const figureId = crypto.randomUUID()
+  const html = '<!doctype html><meta charset="utf-8"><style>body{margin:0}</style>' +
+    dataFigure({ ...config, grid, sheet: name, occurrence, figureId })
   const { block } = prepareArtwork(project, page, { html, height: config.trial ? 365 : 315 })
   block.path = 'figures/' + block.id + '.html'
   block.name = config.trial ? '试算' : config.type === 'value' ? '读数' : '图表'
   const sources: GlxSourceChange[] = [{ path: block.path, after: html,
     trial: trial && { ...trial, ...names([trial.input, ...trial.outputs]) } }]
   const operations = [
-    { op: 'workbook.publish' as const, path, sheet, cells, pages: [block.path], ...names(cells) },
+    { op: 'workbook.publish' as const, path, sheet, cells, figureId, pages: [block.path], ...names(cells) },
     { op: 'block.place' as const, block },
   ]
   const state = project.canvas.states.find(s => s.pageId === pageId && (stateId ? s.id === stateId : s.initial))

@@ -284,6 +284,7 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
     const read = addresses(sheet, outputs)
     return { id: trial?.id ?? nanoid(), path, sheet: sheet.name, input: address, outputs: read,
       minimum: +min, maximum: +max, ...(initial.trim() && { initial: +initial }), ...(pages && { pages }),
+      ...(trial?.transferOrder !== undefined && { transferOrder: trial.transferOrder }),
       ...aliasInfo(trial, path, sheet.name, [address, ...read]) }
   }
   async function test() {
@@ -340,6 +341,8 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
       if (!sheet) throw new Error('请选择工作表。')
       const cells = addresses(sheet, input)
       publicCells[open ? index : publicCells.length] = { path, sheet: sheet.name, cells, ...(pages && { pages }),
+        ...(open?.figureId && { figureId: open.figureId }),
+        ...(open?.transferOrder !== undefined && { transferOrder: open.transferOrder }),
         ...aliasInfo(open, path, sheet.name, cells, generated) }
       const next = { ...bindings, publicCells }
       if (open && generated && (open.path !== path || open.sheet !== sheet.name || open.cells.some((c, i) => cells[i] !== c))) {

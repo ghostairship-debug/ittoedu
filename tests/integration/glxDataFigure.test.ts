@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { compileDelivery } from '../../src/core/delivery'
-import { precomputeWorkbook } from '../../src/core/delivery/workbook'
+import { precomputeWorkbook, workbookScript } from '../../src/core/delivery/workbook'
 import { operateGlx } from '../../src/main/workbench/glx/GlxDesktopService'
 import { executeGlxOffice } from '../../src/main/workbench/glx/GlxOffice'
 import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
@@ -27,6 +27,34 @@ it('inserts a chart from the chosen workbook when another book already exposes t
   const file = placed.sources[0].path
   const hit = { readingIds: ['reading-A1'], path: [] } as unknown as EditorHit
   expect(bindingAtPoint(h.snapshot(), file, hit)).toMatchObject({ sourcePath: path, sheet, range: 'A1' })
+})
+
+it('keeps the chart source when an earlier workbook publishes a same-named sheet later', async () => {
+  const sheet = 'Scores', first = 'first.xlsx', chosen = 'chosen.xlsx'
+  const a = await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx',
+    sheets: [{ name: 'Other', rows: [[1]] }, { name: sheet, rows: [[85]] }] })
+  const b = await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx', sheets: [{ name: sheet, rows: [[98]] }] })
+  const h = await glxOfficeSession({ [first]: a.bytes, [chosen]: b.bytes }, { links: [], publicCells: [
+    { path: first, sheet: 'Other', cells: ['A1'] }, { path: chosen, sheet, cells: ['A1'] },
+  ] })
+  const placed = figurePlacement(h.snapshot(), 'start', undefined, chosen, sheet, figureDefaults([['A1']], false))
+  const run = (args: object) => operateGlx(h.host, undefined!, { documentId: h.documentId, epoch: h.epoch,
+    baseRevision: h.session.revision, ...args })
+  await run({ type: 'sources', changes: placed.sources, operations: placed.operations })
+  const bindings = h.snapshot().bindings
+  bindings.publicCells!.push({ path: first, sheet, cells: ['A1'] })
+  await run({ type: 'bindings', bindings })
+  const saved = await h.save(), file = placed.sources[0].path
+  const config = chartSettings(saved.files[file] as string)!.value
+  const js = workbookScript(await precomputeWorkbook(saved, workbook), file)
+  const reader = Function('window', js + 'return window.workbook')({})
+  expect(reader.sheet(sheet).cell('A1')).toBe(85)
+  expect(reader.sheet(config.sheet, config.occurrence, config.figureId).cell('A1')).toBe(98)
+  expect(js).not.toContain(chosen)
+  const hit = { readingIds: ['reading-A1'], path: [] } as unknown as EditorHit
+  const origin = bindingAtPoint(saved, file, hit)
+  expect(origin).toMatchObject({ sourcePath: chosen, sheet, range: 'A1' })
+  expect(saved.bindings.publicCells![origin!.index!].figureId).toBe(config.figureId)
 })
 
 it('inserts a chart from the selected cells after sorting without changing earlier public readings', async () => {

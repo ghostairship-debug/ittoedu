@@ -17,15 +17,44 @@ type Selection = {
 }
 
 // Keep sheet lookup order identical in the author's source picker and the
-// reader. Duplicate sheet names are addressed by occurrence, never author path.
+// reader. Scripts address duplicate sheet names by occurrence. A generated
+// chart identifies its publication even when another book changes that order.
 export function publicReadings({ bindings }: Pick<ProjectData, 'bindings'>, page?: string): Selection[] {
   return selectionsFor(bindings, pages => !pages || !!page && pages.includes(page))
 }
 
+// Both charts and trials select physical cells. Existing scripts keep the
+// names of their records when a sort moves them to other addresses.
+export function readingAliases(publicCells: NonNullable<Bindings['publicCells']>, cells: string[],
+  series?: { aliases?: Record<string, string> }): Record<string, string> {
+  const published = new Map<string, string>()
+  for (const row of publicCells) {
+    for (const cell of row.cells) published.set(cell, row.aliases?.[cell] ?? cell)
+  }
+  for (const [cell, key] of Object.entries(series?.aliases ?? {})) published.set(cell, key)
+  const occupied = new Map([...published].map(([cell, key]) => [key, cell]))
+  const aliases: Record<string, string> = {}
+  for (const cell of cells) {
+    let key = published.get(cell)
+    if (!key) {
+      // A newly selected B2 may already name the record now at B3. Follow
+      // that chain to its unused key without changing any existing reader.
+      key = cell
+      while (occupied.has(key)) key = occupied.get(key)!
+    }
+    if (key !== cell) aliases[cell] = key
+  }
+  return aliases
+}
+
 function selectionsFor(bindings: Bindings, include: (pages?: string[]) => boolean): Selection[] {
   const books = new Map<string, Map<string, Selection>>()
-  for (const row of [...bindings.publicCells ?? [], ...bindings.trials ?? []]) {
-    if (!include(row.pages)) continue
+  const rows = [...bindings.publicCells ?? [], ...bindings.trials ?? []].filter(row => include(row.pages))
+  // A copied page can read a trial with no public cells. Keep the entire
+  // source group ahead of the recipient's globals, in its original order.
+  if (rows.some(row => row.transferOrder))
+    rows.sort((a, b) => (b.transferOrder ?? 0) - (a.transferOrder ?? 0))
+  for (const row of rows) {
     const { path, sheet } = row
     const book = books.get(path) ?? new Map<string, Selection>()
     books.set(path, book)
@@ -48,7 +77,7 @@ type Series = {
   columns: Record<string, XlsxScalar[]>
 }
 type SheetValues = { name: string; cells: Record<string, XlsxScalar> }
-type Readings = SheetValues & { series?: Series; placement: SheetValues; addresses?: Record<string, string> }
+type Readings = SheetValues & { series?: Series; placement: SheetValues; addresses?: Record<string, string>; figureIds?: string[] }
 type Books = Map<string, Readings[]>
 export type PublicSheets = Books & { pages?: Map<string, Books> }
 export const hasScopedReadings = (sheets: PublicSheets) => !!sheets.pages?.size
@@ -120,7 +149,8 @@ function publish(view: Selection, result?: Awaited<ReturnType<typeof calculateSh
   // for the moved cells already published to this reader.
   const addresses = view.publicCells.some(row => row.aliases)
     ? Object.fromEntries([...declared].filter(([key, cell]) => key !== cell)) : undefined
-  const readings = { name, cells, placement, addresses }
+  const figureIds = view.publicCells.flatMap(row => row.figureId ? [row.figureId] : [])
+  const readings = { name, cells, placement, addresses, ...(figureIds.length && { figureIds }) }
   if (!trial) return readings
   const { minimum, maximum, initial, frozen } = trial
   const alias = (cell: string) => trial.aliases?.[cell] ?? cell
@@ -193,7 +223,7 @@ export async function freezeTrial(project: ProjectData, path: string, id: string
  * Trying a value never mutates the actual readings returned by cell(). */
 export function workbookScript(sheets: PublicSheets, page?: string) {
   const books = page ? sheets.pages?.get(page) ?? sheets : sheets
-  const data = [...books.values()].flat().map(({ name, cells, series, addresses }) => ({ name, cells, series, addresses }))
+  const data = [...books.values()].flat().map(({ name, cells, series, addresses, figureIds }) => ({ name, cells, series, addresses, figureIds }))
   if (!data.length) return ''
   const trial = data.some(sheet => sheet.series) ? `
     if (sheet.series) {
@@ -213,8 +243,9 @@ export function workbookScript(sheets: PublicSheets, page?: string) {
         }
       })
     }` : ''
-  return `window.workbook = ((sheets) => ({sheet(name, occurrence = 0) {
-    const sheet = Number.isSafeInteger(occurrence) && sheets.filter(item => item.name === name)[occurrence]
+  return `window.workbook = ((sheets) => ({sheet(name, occurrence = 0, figureId) {
+    const sheet = figureId ? sheets.find(item => item.figureIds?.includes(figureId))
+      : Number.isSafeInteger(occurrence) && sheets.filter(item => item.name === name)[occurrence]
     if (!sheet) throw new Error('未开放工作表 ' + name)
     const reader = {cell(address) {
       const key = address.toUpperCase().replaceAll('$','')

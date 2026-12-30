@@ -74,14 +74,7 @@ export async function copyWorkbookViews(base: ProjectData, next: ProjectData, op
       }
     }
     const fixed = html.length ? await freezeReadings(base, html, files) : undefined
-    const inserted: ProjectData['bindings'] = { links: [] }
-    addReadings(base.bindings, inserted, files, html, rename, () => randomUUID(), fixed?.bindings)
-    next.bindings.links.push(...inserted.links)
-    if (inserted.workbookMoves) (next.bindings.workbookMoves ??= []).push(...inserted.workbookMoves)
-    // Scoped copies retain the same sheet(name, occurrence) order even when
-    // a project also has a global publication of the source worksheet.
-    if (inserted.publicCells) (next.bindings.publicCells ??= []).unshift(...inserted.publicCells)
-    if (inserted.trials) (next.bindings.trials ??= []).unshift(...inserted.trials)
+    addReadings(base.bindings, next.bindings, files, html, rename, () => randomUUID(), fixed?.bindings)
   }
 }
 

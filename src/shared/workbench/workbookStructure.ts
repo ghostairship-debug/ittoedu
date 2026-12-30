@@ -3,7 +3,8 @@ import type { SheetEdit } from './xlsxProductivity'
 
 export type RowPermutation = import('zod').infer<typeof import('./workbookStructureSchema').rowPermutationSchema>
 export type ColumnPermutation = import('zod').infer<typeof import('./workbookStructureSchema').columnPermutationSchema>
-export type WorkbookStructureEdit = RowPermutation | ColumnPermutation | WorkbookStructureCommand
+export type RangeMove = import('zod').infer<typeof import('./workbookStructureSchema').rangeMoveSchema>
+export type WorkbookStructureEdit = RowPermutation | ColumnPermutation | RangeMove | WorkbookStructureCommand
 export type WorkbookStructureCommand = Extract<SheetEdit, {
   type: 'sheetAdd' | 'sheetDelete' | 'sheetRename' | 'insertRows' | 'deleteRows' | 'insertColumns' | 'deleteColumns'
 }>
@@ -30,6 +31,7 @@ export function structuralWorkbookEdits(content: OfficeEditContent): WorkbookStr
 export function reverseWorkbookEdits(edits: readonly WorkbookStructureEdit[]): WorkbookStructureEdit[] {
   return [...edits].reverse().map((edit): WorkbookStructureEdit => {
     switch (edit.type) {
+      case 'rangeMove': return { ...edit, sheet: edit.targetSheet, targetSheet: edit.sheet, from: edit.to, to: edit.from }
       case 'rowPermutation': return { ...edit, rows: edit.rows.map(([a, b]) => [b, a]) }
       case 'columnPermutation': return { ...edit, columns: edit.columns.map(([a, b]) => [b, a]) }
       case 'sheetAdd': return { type: 'sheetDelete', sheet: edit.name }
@@ -46,6 +48,9 @@ function rowMoveKey(edit: RowPermutation) {
 }
 
 function sameEdit(a: WorkbookStructureEdit, b: WorkbookStructureEdit) {
+  if (a.type === 'rangeMove' && b.type === 'rangeMove')
+    return a.sheet === b.sheet && a.targetSheet === b.targetSheet && a.rows === b.rows && a.columns === b.columns
+      && a.from.row === b.from.row && a.from.column === b.from.column && a.to.row === b.to.row && a.to.column === b.to.column
   if (a.type === 'columnPermutation' && b.type === 'columnPermutation')
     return a.sheet === b.sheet && JSON.stringify(a.columns) === JSON.stringify(b.columns)
   if (a.type === 'rowPermutation' && b.type === 'rowPermutation')

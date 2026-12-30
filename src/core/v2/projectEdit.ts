@@ -64,7 +64,8 @@ const operation = z.discriminatedUnion('op', [
   object({ op: z.literal('state.add'), state }),
   object({ op: z.literal('state.update'), stateId: id, patch: state.extend({ background: pageBackground.nullable() }).omit({ id: true, pageId: true }).partial() }),
   object({ op: z.literal('state.remove'), stateId: id }),
-  publishedCells.pick({ path: true, sheet: true, cells: true, pages: true, aliases: true, sheetAlias: true }).extend({ op: z.literal('workbook.publish') }),
+  publishedCells.pick({ path: true, sheet: true, cells: true, pages: true, aliases: true, sheetAlias: true, figureId: true })
+    .extend({ op: z.literal('workbook.publish') }),
   object({ op: z.literal('binding.link'), binding }),
   object({ op: z.literal('binding.unlink'), bindingId: id }),
   object({ op: z.literal('binding.update'), bindingId: id, patch: binding.omit({ id: true }).partial() }),
@@ -627,6 +628,8 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, sources
       const added = new Set(op.cells)
       for (const view of views) {
         if (pathKey(view.path) !== pathKey(path) || view.sheet !== sheet) continue
+        // A chart owns its own source even if other pages already read these cells.
+        if (op.figureId && view.figureId !== op.figureId) continue
         const pages = view.pages?.map(pathKey)
         if (!pages || op.pages?.every(item => pages.includes(pathKey(item)))) {
           for (const cell of view.cells) added.delete(cell)
@@ -634,7 +637,7 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, sources
       }
       if (added.size) {
         const aliases = Object.fromEntries(Object.entries(op.aliases ?? {}).filter(([key]) => added.has(key)))
-        views.push({ path, sheet, cells: [...added], ...(op.pages && { pages: op.pages }),
+        views.push({ path, sheet, cells: [...added], ...(op.pages && { pages: op.pages }), ...(op.figureId && { figureId: op.figureId }),
           ...(op.sheetAlias && { sheetAlias: op.sheetAlias }), ...(Object.keys(aliases).length && { aliases }) })
       }
       break

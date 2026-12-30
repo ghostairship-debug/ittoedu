@@ -4,7 +4,7 @@ import { videoTimelineSchema } from '../../shared/html/videoTimeline'
 import { glxImageDisplaySchema, isGlxImage } from '../../shared/workbench/glxImageDisplay'
 import { canClickPlacement } from '../../shared/workbench/glxPlacementAction'
 import { wordTargetSchema } from '../../shared/workbench/officeFields'
-import { columnPermutationSchema, rowPermutationSchema, workbookStructureOperations } from '../../shared/workbench/workbookStructureSchema'
+import { columnPermutationSchema, rangeMoveSchema, rowPermutationSchema, workbookStructureOperations } from '../../shared/workbench/workbookStructureSchema'
 import { position } from '../../shared/workbench/xlsxCoordinates'
 import { isSourcePath, pathKey, sourceIndex } from './projectPaths'
 export { followAnchors } from './placementCopies'
@@ -204,10 +204,12 @@ export function updatedBindingSource(previous: BindingSource | undefined, next: 
 }
 const bookPath = sourcePath.regex(/\.xlsx$/i)
 const workbook = { path: bookPath, sheet: id, sheetAlias: id.optional(), aliases: z.record(cell, cell).optional(),
+  transferOrder: z.int().nonnegative().optional(),
   pages: z.array(sourcePath).optional().describe('Allowed web source files. Omit for all, [] for none.') }
 const scalar = z.union([z.string(), z.number(), z.boolean(), z.null()])
-const movement = z.union([...workbookStructureOperations.map(schema => schema.strict()), rowPermutationSchema, columnPermutationSchema])
-export const publishedCells = object({ ...workbook, cells: z.array(cell).min(1), frozen: z.record(cell, scalar).optional() })
+const movement = z.union([...workbookStructureOperations.map(schema => schema.strict()), rowPermutationSchema, columnPermutationSchema, rangeMoveSchema])
+export const publishedCells = object({ ...workbook, cells: z.array(cell).min(1), figureId: id.optional(),
+  frozen: z.record(cell, scalar).optional() })
 const scheduleField = { field: id, column: id, badge: id.optional() }
 export const bindingsSchema = object({
   links: z.array(binding),

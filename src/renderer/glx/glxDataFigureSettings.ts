@@ -5,7 +5,7 @@ const schema = z.object({
   maximum: z.string(), header: z.boolean(), category: z.boolean(),
   columns: z.array(z.object({ color: z.string(), enabled: z.boolean() })),
   grid: z.array(z.array(z.string()).min(1)).min(1),
-  sheet: z.string().optional(), occurrence: z.number().optional(),
+  sheet: z.string().optional(), occurrence: z.number().optional(), figureId: z.string().optional(),
   trial: z.boolean(), threshold: z.string(), below: z.string(), above: z.string(),
 })
 export type DataFigure = z.infer<typeof schema>

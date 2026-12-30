@@ -4,6 +4,7 @@ import { access } from 'node:fs/promises'
 import { forgetRecentProject, listRecentProjects, rememberRecentProject } from '../../projectPersistence'
 import { z } from 'zod'
 import { createGlxModel } from '../../../core/drivers/GlxV2Driver'
+import { readingAliases } from '../../../core/delivery/workbook'
 import { documentDigest } from '../../../core/documents/documentDigest'
 import { bitmapEditSource, prepareGlxBitmap, prepareGlxImage, prepareGlxImageDisplay } from '../../../core/v2/glxImage'
 import { modelToProjectData, projectDataToGlxModel } from '../../../core/v2/glxDocumentModel'
@@ -339,7 +340,12 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
           const active = trials.find(row => pathKey(row.path) === pathKey(trial.path) && row.sheet.toUpperCase() === trial.sheet.toUpperCase())
           if (!active) trials.push({ ...trial, pages: [path] })
           else if (active.id !== trial.id) throw new Error('此工作表已有试算，请从数据联动中修改原配置。')
-          else if (active.pages && !active.pages.includes(path)) active.pages.push(path)
+          else {
+            // An older manual trial may lack the script keys resolved by the
+            // chart. Keep the user's range, initial value and existing keys.
+            if (!active.frozen && trial.aliases) active.aliases = { ...trial.aliases, ...active.aliases }
+            if (active.pages && !active.pages.includes(path)) active.pages.push(path)
+          }
         }
       }
       if (input.operations) data = prepareProjectEdit(data, baseRevision, {
@@ -351,6 +357,19 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
       if (change) {
         if (!Object.hasOwn(data.files, change.path) || data.files[change.path] !== change.before) throw new Error('绑定的原件已变化，请重新读取。')
         data.files[change.path] = change.after
+      }
+      // The binding dialog selects physical cells. Match the names already
+      // published to scripts, just as when placing a chart directly.
+      for (const trial of input.bindings.trials ?? []) {
+        if (trial.frozen) continue
+        const previous = data.bindings.trials?.find(row => row.id === trial.id)
+        if (previous?.frozen || previous && previous.path === trial.path && previous.sheet === trial.sheet &&
+          previous.input === trial.input && previous.outputs.length === trial.outputs.length &&
+          previous.outputs.every((key, i) => key === trial.outputs[i])) continue
+        const rows = input.bindings.publicCells?.filter(row => !row.pages && row.path === trial.path && row.sheet === trial.sheet)
+        if (!rows?.length) continue
+        const aliases = readingAliases(rows, [trial.input, ...trial.outputs], trial)
+        if (Object.keys(aliases).length) trial.aliases = aliases
       }
       data.bindings = input.bindings
     }
