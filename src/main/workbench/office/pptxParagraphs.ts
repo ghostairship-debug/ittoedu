@@ -157,18 +157,28 @@ function positionsOf(values: string[], start: number, end: number) {
   return positions
 }
 
-function splitEdits(original: string[], lines: string[], span: ParagraphEdit, allowRepeated: boolean, moves: Map<number, number>) {
+// A soft break occupies a line in the editor but stays inside its paragraph
+// in the file. Both text edits and action labels need the same line spans.
+function* intactParagraphs(original: string[], lines: string[], span: ParagraphEdit, allowRepeated: boolean) {
   const { first, end, line, limit } = span
-  if (first === end || line === limit) return [span]
-  const matches: ParagraphMatch[] = []
+  if (first === end || line === limit) return
   const before = positionsOf(original, first, end), after = positionsOf(lines, line, limit)
   for (const [text, indices] of before) {
     if (!text || !allowRepeated && indices.length > 1) continue
     const block = text.split('\n')
-    const targets = after.get(block[0])
-    if (targets?.length !== indices.length || !targets.every(at => at + block.length <= limit
-      && block.every((part, n) => lines[at + n] === part))) continue
-    indices.forEach((source, n) => matches.push({ source, at: targets[n], length: block.length }))
+    const starts = after.get(block[0])
+    if (!starts) continue
+    const targets = block.length === 1 ? starts : starts.filter(at => at + block.length <= limit
+      && block.every((part, n) => lines[at + n] === part))
+    if (targets.length !== indices.length) continue
+    yield { indices, targets, length: block.length }
+  }
+}
+
+function splitEdits(original: string[], lines: string[], span: ParagraphEdit, allowRepeated: boolean, moves: Map<number, number>) {
+  const matches: ParagraphMatch[] = []
+  for (const { indices, targets, length } of intactParagraphs(original, lines, span, allowRepeated)) {
+    indices.forEach((source, n) => matches.push({ source, at: targets[n], length }))
   }
   return gapsBetweenMatches(span, matches, moves)
 }
@@ -194,17 +204,16 @@ function gapsBetweenMatches(span: ParagraphEdit, matches: ParagraphMatch[], move
 
 // Keep intact paragraphs in their original XML slots before editing the gaps.
 // An action can move across another action even when one of the labels repeats.
-function actionMatches(paragraphs: Element[], original: string[], lines: string[]): ParagraphMatch[] {
-  if (original.some(text => text.includes('\n'))) return []
-  const before = positionsOf(original, 0, original.length)
-  const after = positionsOf(lines, 0, lines.length)
-  const linked = [...before].filter(([text, rows]) => text && after.get(text)?.length === rows.length
-    && rows.every(i => descendants(paragraphs[i], NS.drawing, '*').some(node => node.localName.startsWith('hlink'))))
-  if (!linked.some(([, rows]) => rows.length > 1)) return []
+function actionMatches(paragraphs: Element[], original: string[], lines: string[], span: ParagraphEdit, prefix: number): ParagraphMatch[] {
+  const intact = [...intactParagraphs(original, lines, span, true)]
+  const linked = intact.filter(({ indices }) => indices.every(i =>
+    descendants(paragraphs[i], NS.drawing, '*').some(node => node.localName.startsWith('hlink'))))
+  if (!linked.some(({ indices }) => indices.length > 1)) return []
 
+  const unique = new Map<number, number>()
+  for (const { indices, targets } of intact) if (indices.length === 1) unique.set(indices[0], targets[0])
   const matches = new Map<number, number>()
-  for (const [label, rows] of linked) {
-    const targets = after.get(label)!
+  for (const { indices: rows, targets, length } of linked) {
     if (rows.length === 1) {
       matches.set(targets[0], rows[0])
       continue
@@ -212,27 +221,28 @@ function actionMatches(paragraphs: Element[], original: string[], lines: string[
 
     // Each button ends a section. An intact, unique heading can identify its
     // section through a new prompt or repeated subtitle, irrespective of row.
-    const section = new Map<string, number>()
+    const section = new Map<number, { owner: number; source: number }>()
     rows.forEach((end, index) => {
-      for (let i = index ? rows[index - 1] + 1 : 0; i < end; i++) {
-        const text = original[i]
-        if (text && before.get(text)?.length === 1 && after.get(text)?.length === 1) section.set(text, index)
+      // An unchanged opening title belongs to the whole menu.
+      for (let i = index ? rows[index - 1] + 1 : prefix; i < end; i++) {
+        const at = unique.get(i)
+        if (at !== undefined) section.set(at, { owner: index, source: i })
       }
     })
     const headings = new Map<number, number>()
     const order = targets.map((end, index) => {
-      const start = index ? targets[index - 1] + 1 : 0
-      const anchors: number[] = []
+      const start = index ? targets[index - 1] + length : 0
+      const anchors: [number, number][] = []
       let owner: number | undefined
       for (let at = start; at < end; at++) {
-        const source = section.get(lines[at])
-        if (source === undefined) continue
+        const anchor = section.get(at)
+        if (!anchor) continue
         // Swapping a room or a duration alone does not move the lesson.
-        if (owner !== undefined && owner !== source) return index
-        owner = source
-        if (owner !== index) anchors.push(at)
+        if (owner !== undefined && owner !== anchor.owner) return index
+        owner = anchor.owner
+        if (owner !== index) anchors.push([at, anchor.source])
       }
-      for (const at of anchors) headings.set(at, before.get(lines[at])![0])
+      for (const [at, source] of anchors) headings.set(at, source)
       return owner ?? index
     })
     // A partial shift can simply be renumbering. Change the order of the
@@ -241,21 +251,22 @@ function actionMatches(paragraphs: Element[], original: string[], lines: string[
     if (permutation) for (const [at, source] of headings) matches.set(at, source)
     targets.forEach((at, index) => matches.set(at, rows[permutation ? order[index] : index]))
   }
-  return [...matches].map(([at, source]) => ({ at, source, length: 1 }))
+  return [...matches].map(([at, source]) => ({ at, source, length: original[source].split('\n').length }))
 }
 
 function paragraphEdits(paragraphs: Element[], original: string[], lines: string[]) {
   const moves = new Map<number, number>()
-  const actions = actionMatches(paragraphs, original, lines)
+  const full = { first: 0, end: original.length, line: 0, limit: lines.length }
   // Preserve intact paragraphs on either side of the edit, including their
   // actions and bindings. A new line above a chart value must not inherit it.
-  let first = 0, end = original.length, line = 0, limit = lines.length
-  while (!actions.length && first < end) {
+  let { first, end, line, limit } = full
+  while (first < end) {
     const block = original[first].split('\n')
     if (!block.every((value, i) => value === lines[line + i])) break
     first++
     line += block.length
   }
+  const actions = actionMatches(paragraphs, original, lines, full, first)
   while (!actions.length && first < end) {
     const block = original[end - 1].split('\n')
     const start = limit - block.length
@@ -265,8 +276,7 @@ function paragraphEdits(paragraphs: Element[], original: string[], lines: string
   }
   // Keep unique paragraphs first. Within each gap only pair repeated labels
   // if every occurrence survives in order, never across an intact question.
-  const span = { first, end, line, limit }
-  const gaps = actions.length ? gapsBetweenMatches(span, actions, moves) : [span]
+  const gaps = actions.length ? gapsBetweenMatches(full, actions, moves) : [{ first, end, line, limit }]
   const edits = gaps.flatMap(gap => splitEdits(original, lines, gap, false, moves))
     .flatMap(gap => splitEdits(original, lines, gap, true, moves))
   return { edits, moves }

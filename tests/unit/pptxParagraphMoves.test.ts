@@ -1,5 +1,6 @@
 // @vitest-environment node
 import PptxGenJS from 'pptxgenjs'
+import { strFromU8, strToU8 } from 'fflate'
 import { expect, it } from 'vitest'
 import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { descendants, NS, OfficePackage, textOf } from '../../src/main/workbench/office/officePackage'
@@ -10,13 +11,20 @@ type Row = [text: string, slide?: number]
 async function reorder(rows: Row[], lines: string[]) {
   const deck = new PptxGenJS()
   deck.addSlide().addText(rows.map(([text, slide], i) => ({
-    text, options: { breakLine: i < rows.length - 1, ...(slide && { hyperlink: { slide }, bold: slide === 2 }) },
+    text: text.replaceAll('\n', '[br]'),
+    options: { breakLine: i < rows.length - 1, ...(slide && { hyperlink: { slide }, bold: slide === 2 }) },
   })), { x: 1, y: 1, w: 7, h: 5 })
   for (const title of ['Phonics', 'Reading', 'Schedule']) deck.addSlide().addText(title, { x: 1, y: 1, w: 7, h: 5 })
   const bytes = await deck.write({ outputType: 'uint8array' })
   if (!(bytes instanceof Uint8Array)) throw new Error('Expected PPTX bytes')
-  const { part, partVersion, shapes } = inspectPptx(new OfficePackage(bytes)).slides[0]
-  const saved = await applyOfficeContent(bytes, { format: 'pptx', operation: 'edit', edits: [
+  const source = new OfficePackage(bytes)
+  if (rows.some(([text]) => text.includes('\n'))) {
+    // PptxGenJS normally emits separate paragraphs for newlines.
+    const slide = 'ppt/slides/slide1.xml'
+    source.setBinary(slide, strToU8(strFromU8(source.parts[slide]).replaceAll('[br]', '</a:t></a:r><a:br/><a:r><a:t>')))
+  }
+  const { part, partVersion, shapes } = inspectPptx(source).slides[0]
+  const saved = await applyOfficeContent(source.save(), { format: 'pptx', operation: 'edit', edits: [
     { type: 'text', slide: 0, part, partVersion, shapeId: shapes[0].shapeId, text: lines.join('\n') },
   ] })
   const pkg = new OfficePackage(saved.bytes)
@@ -39,6 +47,19 @@ it('keeps each lesson jump on its own title when it crosses repeated schedule li
     ['Schedule', 'ppt/slides/slide4.xml'], ['Reading', 'ppt/slides/slide3.xml'],
   ])
   expect(shape.runs[2][0].style.bold).toBe(true)
+})
+
+it.each([
+  { change: 'a fixed menu heading', intro: ['Course map'], footer: [], prefix: '' },
+  { change: 'an unrelated soft break', intro: [], footer: ['Note\nFooter'], prefix: '' },
+  { change: 'multi-line titles sharing their first line', intro: [], footer: [], prefix: 'Lesson\n' },
+])('keeps answer destinations when swapping lessons with $change', async ({ intro, footer, prefix }) => {
+  const plain = (text: string): Row => [text]
+  const first = prefix + 'Phonics', second = prefix + 'Reading'
+  const { links } = await reorder([
+    ...intro.map(plain), [first], ['Answers', 2], [second], ['Answers', 3], ...footer.map(plain),
+  ], [...intro, second, 'Answers', first, 'Answers', ...footer])
+  expect(links).toEqual([['Answers', 'ppt/slides/slide3.xml'], ['Answers', 'ppt/slides/slide2.xml']])
 })
 
 it.each([
