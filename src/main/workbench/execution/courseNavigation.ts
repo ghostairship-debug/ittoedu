@@ -1,0 +1,154 @@
+// Keep the page cursor with its actual DOM in the entry. The existing GLX
+// shared-page bridge can then address a page even in a split-source project.
+export const courseCursor = `
+const courseSlides = document.querySelectorAll('section.slide')
+let courseAt = 0
+function courseGo(n) {
+  if (n < 0 || n >= courseSlides.length) return
+  courseAt = n
+  courseSlides.forEach((slide,i) => slide.classList.toggle('active',i === courseAt))
+  window.onLessonPage?.(courseAt)
+}
+document.getElementById('course-next').onclick = () => {
+  if (window.advanceLesson?.()) return
+  courseGo(courseAt + 1)
+}
+document.getElementById('course-back').onclick = () => courseGo(courseAt - 1)
+`
+
+export const courseNavigation = `
+const pages = Array.from(courseSlides)
+const flow = document.body.dataset.course
+const action = name => document.querySelector('[data-act="'+name+'"]')
+const back = action('back'), next = action('next'), ref = action('reference')
+const menu = document.querySelector('.c-menu'), panel = document.querySelector('.c-reference')
+const title = slide => slide.querySelector('.c-heading h1').textContent
+const predict = pages.find(page => page.querySelector('[data-predict]'))
+const steps = slide => Array.from(slide.querySelectorAll('.c-step'))
+const step = slide => steps(slide).find(el => el.hidden)
+const links = []
+let resume
+for (const [index, slide] of pages.entries()) {
+  const name = (index+1) + ' · ' + title(slide)
+  for (const container of ['.c-progress','.c-menu-list']) {
+    const b = document.createElement('button')
+    b.dataset.to = index
+    b.setAttribute('aria-label',name)
+    b.title = name
+    if (container === '.c-menu-list') b.textContent = name
+    b.onclick = () => { menu.close(); courseGo(index) }
+    document.querySelector(container).append(b)
+    links.push(b)
+  }
+}
+function example() {
+  return pages.slice(0,courseAt).findLastIndex(page => steps(page).length > 0)
+}
+function reference() {
+  if (resume != null) return '返回课堂'
+  if (flow === 'reading' && courseAt > 0) return '回看原文'
+  if (flow === 'practice' && example() >= 0) return '回看例题'
+  if (flow === 'explore' && predict && courseAt > pages.indexOf(predict)) return '最初的猜想'
+  return ''
+}
+function paint() {
+  const slide = pages[courseAt]
+  const pending = step(slide)
+  ref.textContent = reference()
+  ref.hidden = !ref.textContent
+  back.disabled = !courseAt
+  next.textContent = pending ? '展开下一步' : resume != null ? '返回课堂' :
+    courseAt === pages.length-1 ? '本课回顾' : '下一页 →'
+  document.querySelector('.c-count').textContent = (courseAt + 1) + ' / ' + pages.length
+  for (const link of links) {
+    if (Number(link.dataset.to) === courseAt) {
+      link.setAttribute('aria-current','step')
+      link.dataset.seen = ''
+    } else link.removeAttribute('aria-current')
+  }
+}
+function showRecord(onlyGuess) {
+  panel.querySelector('h2').textContent = onlyGuess ? '最初的猜想' : '本课回顾'
+  const body = panel.querySelector('article')
+  body.replaceChildren()
+  for (const page of onlyGuess ? [predict] : pages) {
+    const answer = readAnswer(page)
+    if (!answer && !onlyGuess) continue
+    const row = document.createElement('div')
+    const label = document.createElement('strong')
+    label.textContent = (page === predict ? '初次选择 · ' : '') + title(page)
+    const text = document.createElement('p')
+    text.textContent = answer ? answer.label : '还没有记录猜想。'
+    row.append(label,text)
+    if (answer && (!onlyGuess || courseAt === pages.length-1)) {
+      const why = document.createElement('p')
+      why.textContent = (answer.correct ? '✓ ' : '再想一想 · ') + answer.feedback
+      why.style.color = answer.correct ? 'var(--right)' : 'var(--wrong)'
+      row.append(why)
+    }
+    const revisit = document.createElement('button')
+    revisit.textContent = '回到第 ' + (pages.indexOf(page)+1) + ' 页'
+    revisit.onclick = () => { panel.close(); courseGo(pages.indexOf(page)) }
+    row.append(revisit)
+    body.append(row)
+  }
+  if (!body.childElementCount) {
+    for (const [index,page] of pages.entries()) {
+      const revisit = document.createElement('button')
+      revisit.textContent = index+1 + ' · ' + title(page)
+      revisit.onclick = () => { panel.close(); courseGo(index) }
+      body.append(revisit)
+    }
+  }
+  panel.showModal()
+}
+function returnFromReference() {
+  const target = resume.from
+  resume = undefined
+  courseGo(target)
+}
+ref.onclick = () => {
+  if (resume != null) return returnFromReference()
+  if (flow === 'explore') return showRecord(true)
+  const target = flow === 'reading' ? 0 : example()
+  if (target < 0) return
+  resume = { from:courseAt, target }
+  courseGo(target)
+}
+action('menu').onclick = () => menu.showModal()
+action('restart').onclick = () => location.reload()
+for (const dialog of [menu,panel]) dialog.querySelector('button').onclick = () => dialog.close()
+window.advanceLesson = () => {
+  const item = step(pages[courseAt])
+  if (item) {
+    item.hidden = false
+    item.dispatchEvent(new CustomEvent('course-step',{bubbles:true}))
+    paint()
+    item.scrollIntoView({block:'nearest'})
+  } else if (resume != null) returnFromReference()
+  else if (courseAt === pages.length-1) showRecord(false)
+  else return false
+  return true
+}
+window.onLessonPage = index => {
+  if (resume && resume.target !== index) resume = undefined
+  paint()
+  window.scrollTo(0,0)
+  pages[index].dispatchEvent(new CustomEvent('course-enter',{bubbles:true}))
+}
+document.addEventListener('course-clear', () => { ref.textContent = reference() })
+document.addEventListener('course-wrong', () => {
+  if (flow !== 'practice' || ref.hidden) return
+  ref.textContent = '看例题再试'
+})
+document.addEventListener('keydown', event => {
+  if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
+      event.target.isContentEditable || event.target.closest('input,textarea,select,button,[role=slider],dialog') ||
+      menu.open || panel.open) return
+  if (['ArrowRight','PageDown','ArrowLeft','PageUp'].includes(event.key)) {
+    event.preventDefault()
+    ;(event.key === 'ArrowRight' || event.key === 'PageDown' ? next : back).click()
+  }
+})
+paint()
+`

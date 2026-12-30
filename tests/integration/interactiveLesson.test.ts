@@ -6,6 +6,7 @@ import { expect, it } from 'vitest'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
 import { productionParts } from '../../src/main/workbench/execution/productionWorkflow'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
+import { sharedPageSource } from '../../src/core/v2/sharedPageSource'
 
 const source = '<!doctype html><meta charset="utf-8"><button>预测</button><!--AUTHOR_ONLY-->'
 const create = { name: 'produce', input: { action: 'create', to: 'lesson.html', trial: true } }
@@ -110,6 +111,41 @@ it('applies the inquiry layout only to the declared project entry', () => {
   expect(parts[0]).toEqual({ to: 'other.html', body: activity })
   expect(parts[1]?.body).toContain('data-layout="inquiry"')
   expect(parts[1]?.body).toContain(activity)
+})
+
+it('assembles an editable multi-page course and exports the same activities with no design round-trip', async () => {
+  const job = { name: 'produce', input: {action:'create',to:'source/index.html',project:true,offline:'lesson.html',layout:'explore'} }
+  const input = {title:'光影',theme:'studio',pages:[
+    {title:'猜一猜',main:'<p>朝哪里移动？</p>',choices:[{html:'左',correct:true,feedback:'看光源'}]},
+    {title:'自己试',main:'<input type="range" id="lamp">',steps:['从左起','向右移']},
+    {title:'说一说',main:'<textarea></textarea>'},
+  ],script:'document.getElementById("lamp").oninput = e => e.target.title=e.target.value'}
+  const {send,requests,workspaceRoot} = await creationWorkspace(i =>
+    [job,{name:'composeCourse',input}][i-1] ?? '已交付。', undefined, true, classroom().preview, true)
+  const run = await send('制作完整光影互动课，保留分件并另交独立页。')
+  expect(run.status,JSON.stringify(run.remainingGoal)).toBe('completed')
+  expect(requests).toHaveLength(3)
+  expect(requests[1].tools?.map(t=>t.name)).toEqual(['composeCourse'])
+  expect(JSON.stringify(requests[1])).not.toContain('data:image')
+  const entry = await readFile(join(workspaceRoot,job.input.to),'utf8')
+  expect(sharedPageSource(entry)?.pages.map(p=>p.title)).toEqual(input.pages.map(p=>p.title))
+  expect(entry).toContain('data-predict')
+  expect(await readFile(join(workspaceRoot,'source/lesson.js'),'utf8')).toContain(input.script)
+  const offline = await readFile(join(workspaceRoot,'lesson.html'),'utf8')
+  expect(offline).toContain('向右移')
+  expect(offline).not.toContain('src="lesson.js"')
+})
+
+it('lets authors opt out after selection and bypasses layouts for unselected work', async () => {
+  for (const layout of ['course','inquiry',undefined]) {
+    const job = {name:'produce',input:{action:'create',to:'index.html',layout}}
+    const result = layout === 'inquiry' ? {name:'fillInquiry',input:{fullPage:source}} : source
+    const {send,requests,workspaceRoot} = await creationWorkspace(i=>[job,result][i-1] ?? '已保存。',undefined,true,classroom().preview,true)
+    const run = await send('按我的设计自制一份折纸互动网页。')
+    expect(run.status).toBe('completed')
+    expect(await readFile(join(workspaceRoot,'index.html'),'utf8')).toBe(source)
+    if (!layout) expect(requests[1].tools?.length ?? 0).toBe(0)
+  }
 })
 
 it('recognizes the authored page or fragment inside a single delivery fence before layout', () => {

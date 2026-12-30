@@ -13,7 +13,8 @@ const fields = z.object({
   css: z.string().optional(), script: z.string().optional(),
 })
 // Keep earlier submissions readable. New authors only supply lesson material.
-const { $schema, ...schema } = z.toJSONSchema(fields.omit({ css: true }))
+const { $schema, ...schema } = z.toJSONSchema(fields.omit({ css: true }).partial()
+  .extend({ fullPage: z.string().optional().describe('仅不适配时交完整 HTML，省略其他字段') }))
 
 // A terminal author response, not another turn or a tool that can write files.
 export const inquirySubmission = {
@@ -22,7 +23,9 @@ export const inquirySubmission = {
     description: '交稿即完成。title 课题，main 图文，aside 问题。用无样式 HTML。单题点选交 choices，html 只写选项文字或图。深绿黑板自动排版、编号、讲评和重来。特殊互动可补 script。',
   } satisfies ModelToolDefinition,
   body(args: string) {
-    const { title, main, aside, choices, css, script } = fields.parse(JSON.parse(args))
+    const input = JSON.parse(args)
+    if (typeof input?.fullPage === 'string' && htmlDocumentKind(input.fullPage) === 'document') return input.fullPage
+    const { title, main, aside, choices, css, script } = fields.parse(input)
     const options = choices?.map(({ html, feedback, correct }) =>
       '<button type="button" data-feedback="' + escapeHtmlAttribute(feedback, '"')
         + '" data-correct="' + correct + '">' + html + '</button>').join('\n') ?? ''

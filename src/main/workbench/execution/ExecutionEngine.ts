@@ -4625,7 +4625,7 @@ export class ExecutionEngine {
     if (submission) tools.push(submission.tool)
     // Layout was already chosen by produce. Scope the response format to this
     // author only, leaving ordinary turns and plain text continuation untouched.
-    const form = submission && ['openai-chat', 'openai-responses', 'chatgpt-responses'].includes(effectiveModelProtocol(selection))
+    const form = submission?.tool.name === 'fillInquiry' && ['openai-chat', 'openai-responses', 'chatgpt-responses'].includes(effectiveModelProtocol(selection))
       && (selection.parameters?.tool_choice ?? 'auto') === 'auto'
       ? { ...selection, parameters: { ...selection.parameters, tool_choice: 'required' } } : selection
     const parts: ProjectPart[] = []
@@ -4675,8 +4675,11 @@ export class ExecutionEngine {
       }
       const event = node.completed
       const call = event?.toolCalls.length === 1 && event.toolCalls[0]
+      let assembled: ProjectPart[] | undefined
       if (call && submission && call.name === submission.tool.name) {
-        response = submission.body(call.argumentsText)
+        const result = submission.body(call.argumentsText)
+        if (typeof result === 'string') response = result
+        else assembled = result
       } else if (event?.toolCalls.length) {
         if (!reader || event.toolCalls.some(t => t.name !== reader.tool.name))
           throw new Error('本次作者仅能使用已提供的读取能力。')
@@ -4693,12 +4696,12 @@ export class ExecutionEngine {
         continue
       }
       const draft = unpackProduction(response ?? '')
-      if (!draft.body.trim()) throw new Error('未收到完整作品，未写入。')
+      if (!assembled && !draft.body.trim()) throw new Error('未收到完整作品，未写入。')
       note ??= draft.note
-      const batch = job.project ? splitProjectBatch(draft.body) : { body: draft.body, more: false }
+      const batch = job.project && !assembled ? splitProjectBatch(draft.body) : { body: draft.body, more: false }
       if (evidence && note && /^\[\s*\]$/.test(batch.body.trim()))
         return { operations: [], versions, note, reviewed: evidence.revision }
-      parts.push(...productionParts(batch.body, job, root))
+      parts.push(...(assembled ?? productionParts(batch.body, job, root)))
       if (!batch.more) {
         // Keep the actual author's source and submission together. A new reviewer with
         // just the image cannot tell which behaviour a changed parameter controls.
