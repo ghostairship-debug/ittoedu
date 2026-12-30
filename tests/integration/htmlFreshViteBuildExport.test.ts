@@ -232,6 +232,53 @@ it.each(['main.ts', 'main.tsx'])('exports a text edit from a live Vite %s offlin
   expect(await fs.readFile(output, 'utf8')).toContain(oldPage)
 }, 45_000)
 
+it('builds Vite-only JavaScript with the selected unsaved stylesheet and module, preserving both originals', async () => {
+  const { root, host, choose, publish, output } = await fixture(false, source.replace('main.ts', 'main.js'))
+  const original = {
+    'main.js': 'import "./screen.css";document.querySelector("main").textContent="disk-message"+import.meta.env.MODE',
+    'screen.css': 'main { color: #dabc39; }',
+  }
+  const drafts = new Map<string, string>()
+  for (const [name, contents] of Object.entries(original)) {
+    const file = path.join(root, 'src', name)
+    await fs.writeFile(file, contents)
+    const { documentId, epoch, revision } = await host.open(file)
+    const text = contents.replace('disk-message', 'teacher-draft').replace('#dabc39', '#527bed')
+    const result = await host.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: name, actor: 'human',
+      mutation: { type: 'command', command: { type: 'markdown.replace', source: text } } })
+    expect(result.status).toBe('applied')
+    drafts.set(documentId, text)
+  }
+  choose('取消')
+  expect(await publish()).toBeNull()
+  expect(build).not.toHaveBeenCalled()
+  expect(dialog.showSaveDialog).not.toHaveBeenCalled()
+  const real = await vi.importActual<typeof import('../../src/main/workbench/htmlImport/localViteBuild')>(
+    '../../src/main/workbench/htmlImport/localViteBuild')
+  build.mockImplementation(real.runViteBuild)
+  vi.stubEnv('PATH', [path.resolve('node_modules/.bin'), process.env.PATH].join(path.delimiter))
+  onTestFinished(() => { vi.unstubAllEnvs() })
+  choose('构建当前稿')
+  expect(await publish()).toMatchObject({ path: output, warning: expect.stringContaining('当前稿') })
+  const html = await fs.readFile(output, 'utf8')
+  expect(html).toContain('teacher-draft')
+  expect(html).toContain('production')
+  expect(html).toContain('527bed')
+  expect(html).not.toContain('import.meta.env')
+  for (const [name, contents] of Object.entries(original))
+    expect(await fs.readFile(path.join(root, 'src', name), 'utf8')).toBe(contents)
+  for (const [id, text] of drafts)
+    expect(await host.internalAPI.read(id)).toMatchObject({ dirty: true, undoDepth: 1, model: { source: text } })
+}, 30_000)
+
+it('does not request a Vite build for a literal example in a portable module', async () => {
+  const { root, publish, output } = await fixture(false, source.replace('main.ts', 'main.js'))
+  await fs.writeFile(path.join(root, 'src/main.js'), 'document.title = "import.meta.env.MODE"; // import.meta.glob("./*.js")')
+  expect(await publish()).toMatchObject({ path: output })
+  expect(dialog.showMessageBox).not.toHaveBeenCalled()
+  expect(build).not.toHaveBeenCalled()
+})
+
 it('builds a chosen draft or disk version without saving modules or consuming later edits', async () => {
   const { host, choose, root, publish, output } = await fixture(true)
   const file = path.join(root, 'src/main.ts')

@@ -4,7 +4,7 @@ import { UserFacingError } from '../../../shared/errors'
 import type { HtmlDocumentExportRequest } from '../../../shared/workbench/htmlDocumentExport'
 import { writeHtmlFile } from '../../fileDialogs'
 import type { DocumentHostService } from '../DocumentHostService'
-import { captureViteExport, type HtmlBuildControl } from './viteExport'
+import { captureViteExport, usesViteTransforms, type HtmlBuildControl } from './viteExport'
 import { portableHtmlWarnings, preparePortableHtml } from './preparePortableHtml'
 
 export async function exportHtmlDocument(window: BrowserWindow, documents: DocumentHostService,
@@ -12,17 +12,23 @@ export async function exportHtmlDocument(window: BrowserWindow, documents: Docum
   const capture = (build?: string, frozenEntry?: string) => documents.captureHtmlExport(input, build, frozenEntry).catch(error => {
     throw new UserFacingError('未能读取网页当前稿', error instanceof Error ? error.message : '文档不可用。', '请确认网页及所需文件仍可用后重试。')
   })
-  let captured = await capture(), bytes: Uint8Array
+  let captured = await capture(), bytes: Uint8Array | undefined
   let build: Awaited<ReturnType<typeof captureViteExport>>
   const warnings: string[] = []
   const options = { readerProfile: input.readerProfile, signal: control?.signal }
-  try { bytes = await preparePortableHtml(captured, warnings, options) }
-  catch (error) {
-    if (!(error instanceof UserFacingError)) throw error
+  let directError: UserFacingError | undefined
+  if (!captured.sourcePath || path.basename(captured.sourcePath).toLowerCase() !== 'index.html' || !usesViteTransforms(captured.closure)) {
+    try { bytes = await preparePortableHtml(captured, warnings, options) }
+    catch (error) {
+      if (!(error instanceof UserFacingError)) throw error
+      directError = error
+    }
+  }
+  if (!bytes) {
     build = await captureViteExport(window, documents, input, captured.sourcePath, capture, control)
-    if (build === undefined) throw error
     if (build === null || control?.signal.aborted) return null
-    captured = build.captured
+    if (build) captured = build.captured
+    else if (directError) throw directError
     warnings.length = 0
     bytes = await preparePortableHtml(captured, warnings, options)
   }

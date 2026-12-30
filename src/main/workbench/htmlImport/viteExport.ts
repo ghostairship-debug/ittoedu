@@ -3,6 +3,9 @@ import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { UserFacingError } from '../../../shared/errors'
+import { webModuleCompilationInput } from '../../../shared/html/modules/moduleGraph'
+import { parseSourceSyntax, type SourceSyntaxNode } from '../../../shared/html/modules/sourceSyntax'
+import type { HtmlModuleDocument } from '../../../shared/html/modules/contracts'
 import type { HtmlDocumentExportRequest } from '../../../shared/workbench/htmlDocumentExport'
 import type { DocumentHostService } from '../DocumentHostService'
 import { readViteDevScript } from '../htmlPreview/localDevelopment'
@@ -13,6 +16,28 @@ import { readViteBuild, runViteBuild, viteBuildPlan } from './localViteBuild'
 export interface HtmlBuildControl {
   signal: AbortSignal
   started(): void
+}
+
+// These Vite expressions are valid JavaScript even without the build, but the
+// browser's import.meta does not supply them. Inspect executable module syntax
+// only; a comment or example in an ordinary page must not request a build.
+export function usesViteTransforms(document: HtmlModuleDocument) {
+  const candidate = (text: string) => text.includes('import') && text.includes('meta') && /\b(env|glob)\b/.test(text)
+  if (!candidate(document.html) && !Object.values(document.modules ?? {}).some(candidate)) return false
+  const graph = webModuleCompilationInput(document)
+  function visit(value: unknown): boolean {
+    if (Array.isArray(value)) return value.some(visit)
+    if (!value || typeof value !== 'object' || !('type' in value)) return false
+    const node = value as SourceSyntaxNode
+    if (node.type === 'MemberExpression') {
+      const owner = node.object as SourceSyntaxNode, property = node.property as SourceSyntaxNode
+      const key = node.computed ? property.value : property.name
+      if (owner.type === 'MetaProperty' && (owner.meta as SourceSyntaxNode).name === 'import'
+        && (key === 'env' || key === 'glob')) return true
+    }
+    return Object.values(node).some(visit)
+  }
+  return !!graph && Object.values(graph.input.files).some(text => candidate(text) && visit(parseSourceSyntax(text)))
 }
 
 /** The build and its dependency capture share a lifetime. Only captured bytes
