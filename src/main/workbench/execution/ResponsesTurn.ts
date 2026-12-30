@@ -52,6 +52,8 @@ function historyTools(tools: ModelToolDefinition[]) {
   const compact = tools.some(t => t.name === 'write')
   return tools.flatMap(t => {
     if (!compact) return [t.name]
+    // produce delegates through the same file services as read and write.
+    if (t.name === 'produce') return []
     if (t.name === 'read') return ['file.read']
     if (t.name === 'write') return ['file.write', 'file.patch']
     if (t.name !== 'run') return [t.name]
@@ -69,7 +71,9 @@ export function rememberResponsesTurn(scope: string, record: ExecutionRunRecord,
     || record.workflow || record.initialPayload?.delivery.status !== 'sent') return
   // A short post-edit review request omits the manuscript and the original guidance.
   // Never anchor a future delta prefix on a synthesized review context.
-  const expectedGuidance = context.liveStart ? prior?.guidance : String(record.messages[0]?.content)
+  // A joined prefix retains its first system message. Later instructions
+  // (for example, after opening a newly created page) live in the suffix.
+  const expectedGuidance = context.liveStart ? prior?.messages[0]?.content : String(record.messages[0]?.content)
   if (context.messages[0]?.role !== 'system' || context.messages[0].content !== expectedGuidance) return
   const history = new Map(context.history)
   const submitted = record.input.inputContext!.context
@@ -98,7 +102,9 @@ export function rememberResponsesTurn(scope: string, record: ExecutionRunRecord,
       part && typeof part === 'object' && !Array.isArray(part) && part.type === 'image_url'))
       sources.add(contextMessageId(record.runId, index))
   }
-  const toolNames = historyTools(tools)
+  // An inherited preview still belongs to its original service, even if
+  // the latest turn only read the saved observation from history.
+  const toolNames = [...new Set([...(context.liveStart && prior ? prior.toolNames : []), ...historyTools(tools)])]
   return { scope, history, messages, latest: latestObservationCapture(messages), sources, toolNames,
     guidance: String(record.messages[0]!.content) } satisfies ResponsesTurn
 }

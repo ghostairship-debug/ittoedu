@@ -5043,8 +5043,11 @@ export class ExecutionEngine {
     // A cached window is optional. Discard it before compressing any part of
     // the user's new turn, including on a provider size rejection.
     if (active.priorTurn) {
+      // tools.load can restore a folded operation from this run's grants.
+      // Use those grants only for history matching, never as the sent menu.
+      const available = active.ordinary && tools.some(t => t.name === LOAD_TOOLS) ? active.tools : tools
       const joined = !force && !record.compacted && !record.steering?.length
-        && extendResponsesTurn(active.priorTurn, authorMessages(active, projection.messages), tools, active.submittedPage?.update)
+        && extendResponsesTurn(active.priorTurn, authorMessages(active, projection.messages), available, active.submittedPage?.update)
       if (joined) {
         const prepared = this.preparePayload(record.input.selection, joined.messages, tools,
           { key: 'conversation:' + active.affinityConversationId + ':main' }, preparation.tokens)
@@ -5052,7 +5055,7 @@ export class ExecutionEngine {
         const compacted = compactObservationWindow(active.priorTurn.messages)
         if (compacted.messages.some((message, index) => message !== active.priorTurn!.messages[index])) {
           const compactedTurn = { ...active.priorTurn, messages: compacted.messages, latest: compacted.latest }
-          const rebuilt = extendResponsesTurn(compactedTurn, authorMessages(active, projection.messages), tools, active.submittedPage?.update)
+          const rebuilt = extendResponsesTurn(compactedTurn, authorMessages(active, projection.messages), available, active.submittedPage?.update)
           if (rebuilt) {
             const rebuiltPrepared = this.preparePayload(record.input.selection, rebuilt.messages, tools,
               { key: 'conversation:' + active.affinityConversationId + ':main' }, preparation.tokens)

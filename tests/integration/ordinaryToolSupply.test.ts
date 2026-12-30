@@ -99,11 +99,14 @@ function expectStaticTools(packets: (Body | Wire)[], extra: readonly OrdinaryToo
 }
 
 function expectAuthorTools(packets: (Body | Wire)[], extra: string[] = []) {
-  const names = ['write', 'read', ...extra, 'tools.load'].map(wire)
+  const names = ['produce', 'read', 'write', ...extra, 'tools.load'].map(wire)
   const first = packets[0]
   const definitions = 'input' in first ? first.tools : first.tools!.map(t => t.function)
   expect(definitions.map(t => t.name)).toEqual(names)
-  expect(definitions[0].parameters).toMatchObject({ additionalProperties: false, properties: {
+  expect(definitions[0].parameters).toMatchObject({ additionalProperties: false, required: ['action', 'to'], properties: {
+    action: { enum: ['create', 'edit', 'repair'] }, to: { type: 'string' },
+  } })
+  expect(definitions[2].parameters).toMatchObject({ additionalProperties: false, properties: {
     to: { type: 'string' }, body: expect.any(Object), finish: { type: 'boolean' },
   } })
   expect(definitions[1].parameters).toMatchObject({ additionalProperties: false, properties: {
@@ -364,7 +367,7 @@ it('reads a located source and creates one named page without a discovery turn',
   const { documents, workspace, send, bodies } = await desktop((_, i) => replies[i] ?? '结束。')
   await writeFile(join(workspace.rootPath, '排期.txt'), '开放日限额 9 席。')
   const run = await send('根据排期.txt 做一个报名网页。')
-  expect(String(bodies[0].messages[0].content)).toContain('达到当前要求后及时交付')
+  expect(String(bodies[0].messages[0].content)).toContain('交齐后根据回执简答')
   expect(bodies[1].messages.slice(0, bodies[0].messages.length)).toEqual(bodies[0].messages)
   expect(JSON.stringify(bodies[1])).not.toContain('project.read')
   expectAuthorTools(bodies)
@@ -2473,11 +2476,12 @@ it('answers a directory question through read without expanding the author menu'
   const unused = async (): Promise<never> => { throw Error('A directory read needs no preview') }
   enableDelivery(h, { htmlActions: { execute: unused, readResource: unused } })
   const run = await h.send('当前目录里有哪些文件？')
-  expectAuthorTools(h.bodies, ['run'])
+  expectAuthorTools(h.bodies)
   expect(parameters(h.bodies[0], 'tools.load')).toMatchObject({ required: ['names'], properties: { names: { minItems: 1 } } })
   expect(parameters(h.bodies[0], 'local.run')).toBeUndefined()
   expect(Buffer.byteLength(JSON.stringify(h.bodies[0].tools), 'utf8')).toBeLessThanOrEqual(15_000)
-  expect(parameters(h.bodies[0], 'run')).toMatchObject({ properties: { page: { type: 'string' }, input: { type: 'array' } } })
+  expect(h.bodies[0].tools?.find(t => t.function.name === wire('tools.load'))?.function.description).toContain('run')
+  expect(parameters(h.bodies[0], 'run')).toBeUndefined()
   expect(parameters(h.bodies[0], 'write')).toMatchObject({ properties: { offline: expect.any(Object) } })
   expect(run.tools).toMatchObject([
     { call: { name: 'file.list', input: { path: '.' } }, result: { kind: 'read', data: { entries: [] } } },
@@ -2488,11 +2492,12 @@ it('answers a directory question through read without expanding the author menu'
 it('retains the author menu and adds only the named, authorized service definitions', async () => {
   const names = ['file.list', 'file.read', 'file.grep', 'file.write', 'file.patch', ...deliveryTools,
     'view.observe', 'view.check', 'ask_user', 'html.create', 'agent.explore']
-  const h = await desktop((_, i) => [load(...names), { name: 'file.list', input: {} }, '工作区为空。'][i])
+  const h = await desktop((_, i) => [load(...names, 'run'), { name: 'file.list', input: {} }, '工作区为空。'][i])
   const unused = async (): Promise<never> => { throw Error('A directory read needs no preview') }
   enableDelivery(h, { htmlActions: { execute: unused, readResource: unused } })
   const run = await h.send('核对指定工具并列出目录。')
-  expectAuthorTools(h.bodies.slice(0, 1), ['run'])
+  expectAuthorTools(h.bodies.slice(0, 1))
+  expect(parameters(h.bodies[1], 'run')).toMatchObject({ properties: { page: { type: 'string' }, input: { type: 'array' } } })
   expectOrdinaryRead(h.bodies[1])
   expect(parameters(h.bodies[1], 'html.create')).toMatchObject({ properties: { steps: { type: 'array' } } })
   expect(parameters(h.bodies[1], 'view.check')).toMatchObject({ properties: { steps: { type: 'array' } } })
@@ -2501,12 +2506,12 @@ it('retains the author menu and adds only the named, authorized service definiti
     note: { type: 'string' }, check: { type: 'object' },
   } })
   const added = new Set(names.map(wire))
-  expect(h.bodies[1].tools?.filter(t => !added.has(t.function.name))).toEqual(h.bodies[0].tools)
+  expect(h.bodies[1].tools?.filter(t => !added.has(t.function.name) && t.function.name !== wire('run'))).toEqual(h.bodies[0].tools)
   const extensions = h.bodies[1].tools?.filter(t => added.has(t.function.name))
   expectStaticTools([{ ...h.bodies[1], tools: extensions }], [...deliveryTools, 'view.observe', 'view.check'], undefined, 'expanded')
   expect(h.bodies[2].tools).toEqual(h.bodies[1].tools)
   expect(run.tools).toMatchObject([
-    { call: { name: 'tools.load' }, result: { kind: 'read', data: { loaded: names } } },
+    { call: { name: 'tools.load' }, result: { kind: 'read', data: { loaded: [...names, 'run'] } } },
     { call: { name: 'file.list' }, result: { kind: 'read', data: { entries: [] } } },
   ])
   expect(run.messages.at(-1)?.content).toBe('工作区为空。')
@@ -2519,11 +2524,12 @@ it('keeps the Luna prefix and resolves only the submitted observation after the 
   const h = await desktop((body, i) => {
     const request = body as unknown as Wire
     requests.push(request)
-    if (i === 0) return nativeReply(i, [write(path, page, false)])
+    if (i === 0) return nativeReply(i, [write(path, page, false), load('run')])
     if (i === 1 || i === 2) return nativeReply(i, [{ name: 'run', input: { page: path } }])
     if (i === 3) sourceId = JSON.parse(request.input.findLast(item => item.type === 'function_call_output')!.output!).data.fullObservationSource.sourceId
-    if (i === 4) return nativeReply(i, [{ name: 'file.read', input: { source: 'history', sourceId, imageIndexes: [0] } }])
-    if (i === 5) return nativeReply(i, [{ name: 'file.read', input: { source: 'history', sourceId: sourceId + '#/data/fullObservation/elements' } }])
+    if (i === 4) return nativeReply(i, [load('file.read')])
+    if (i === 5) return nativeReply(i, [{ name: 'file.read', input: { source: 'history', sourceId, imageIndexes: [0] } }])
+    if (i === 6) return nativeReply(i, [{ name: 'file.read', input: { source: 'history', sourceId: sourceId + '#/data/fullObservation/elements' } }])
     return nativeReply(i, '已核对。')
   }, 'gpt-6-luna')
   const readResource = vi.fn(async () => ({ mimeType: 'image/png', bytes: png }))
@@ -2542,9 +2548,9 @@ it('keeps the Luna prefix and resolves only the submitted observation after the 
   await writeFile(join(h.workspace.rootPath, '报名说明.txt'), scheduleText)
   const first = await h.send('创建报名网页，查看两次。')
   expect(first.tools.map(t => [t.origin ?? 'model', t.call.name])).toEqual([
-    ['model', 'file.write'], ['host', 'view.observe'], ['model', 'view.observe'], ['model', 'view.observe'],
+    ['model', 'file.write'], ['model', 'tools.load'], ['host', 'view.observe'], ['model', 'view.observe'], ['model', 'view.observe'],
   ])
-  expect(first.tools[1].call.input).toMatchObject({ detail: 'state' })
+  expect(first.tools[2].call.input).toMatchObject({ detail: 'state' })
   expect(sourceId).toBeTruthy()
   const images = (i: number) => JSON.stringify(requests[i].input).match(/"type":"input_image"/g)?.length
   expect(images(2)).toBe(1)
@@ -2554,25 +2560,27 @@ it('keeps the Luna prefix and resolves only the submitted observation after the 
   const { documentId, epoch, revision } = h.documents.registry.list()[0]!
   const pageInput = { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' as const }] }] }
   const second = await h.send('复核上次原图和控件。', pageInput)
-  expect(requests[3].tools.map(tool => tool.name)).toContain(wire('tools.load'))
-  expect(requests[4].tools.map(tool => tool.name)).not.toContain(wire('tools.load'))
+  expectAuthorTools(requests.slice(1, 4), ['run'])
+  expectAuthorTools(requests.slice(4, 5))
+  expectAuthorTools(requests.slice(5), ['file.read'])
   for (const [i, request] of requests.slice(1).entries())
     expect(request.input.slice(0, requests[i].input.length)).toEqual(requests[i].input)
-  expect(second.tools[0].result, JSON.stringify(second.tools.map(t => [t.call, t.result]).slice(0,2)).slice(0,900)).toMatchObject({ kind: 'read', data: { imagesPrepared: 1 } })
+  expect(second.tools[0].result).toMatchObject({ kind: 'read', data: { loaded: ['file.read'] } })
+  expect(second.tools[1].result).toMatchObject({ kind: 'read', data: { imagesPrepared: 1 } })
   expect(readResource).toHaveBeenCalledTimes(2)
-  expect(images(5)).toBe(2)
-  const fresh = requests[5].input.slice(requests[4].input.length)
+  expect(images(6)).toBe(2)
+  const fresh = requests[6].input.slice(requests[5].input.length)
   expect(JSON.stringify(fresh)).toContain('data:image/png;base64,' + png.toString('base64'))
   expect(fresh.find(item => item.type === 'function_call_output')?.output).not.toContain('base64')
   expect(JSON.stringify(fresh).match(/最后一个控件/g) ?? []).toHaveLength(0)
-  expect(second.tools[1].result).toMatchObject({ kind: 'read', data: { text: JSON.stringify([{ handle: 'current-2', text: '最后一个控件' }]) } })
+  expect(second.tools[2].result).toMatchObject({ kind: 'read', data: { text: JSON.stringify([{ handle: 'current-2', text: '最后一个控件' }]) } })
   // A real capability disappearing is different from folding the catalog.
   const grant = h.documents.tools.ordinaryTools.bind(h.documents.tools)
   vi.spyOn(h.documents.tools, 'ordinaryTools').mockImplementation(options => grant(options).filter(tool => !tool.name.startsWith('view.')))
   await h.send('现在仅根据源码说明。', pageInput)
-  expect(requests[7].tools.map(tool => tool.name)).not.toContain(wire('view.observe'))
-  expect(requests[7].input.some(item => item.type === 'function_call')).toBe(false)
-  expect(images(7)).toBeUndefined()
+  expect(requests[8].tools.map(tool => tool.name)).not.toContain(wire('view.observe'))
+  expect(requests[8].input.some(item => item.type === 'function_call')).toBe(false)
+  expect(images(8)).toBeUndefined()
 })
 
 it('keeps the Luna prefix within each turn, carrying only the last automatic preview and explicit high detail', async () => {
@@ -2585,10 +2593,11 @@ it('keeps the Luna prefix within each turn, carrying only the last automatic pre
   const originals: { source: 'history'; sourceId: string; imageIndexes: number[] }[] = []
   const h = await desktop((body, i) => {
     requests.push(body as unknown as Wire)
-    if (i === 0) return nativeReply(i, [write(path, page, false)])
+    if (i === 0) return nativeReply(i, [write(path, page, false), load('run')])
     if ([1, 2, 3].includes(i)) return nativeReply(i, [{ name: 'run', input: { page: path } }, ...(i === 3 ? [load('view.observe')] : [])])
-    if (i === 4 || i === 6) return nativeReply(i, [{ name: 'view.observe', input: { path, ...(i === 4 && { detail: 'high' }) } }])
-    if (i === 7) return nativeReply(i, originals.slice(0, 2).map(input => ({ name: 'file.read', input })))
+    if (i === 6) return nativeReply(i, [load('view.observe', 'file.read')])
+    if (i === 4 || i === 7) return nativeReply(i, [{ name: 'view.observe', input: { path, ...(i === 4 && { detail: 'high' }) } }])
+    if (i === 8) return nativeReply(i, originals.slice(0, 2).map(input => ({ name: 'file.read', input })))
     return nativeReply(i, '已核对。')
   }, 'gpt-6-luna')
   const captures = [a, b, c, a, c], resources = new Map<string, Buffer>()
@@ -2620,14 +2629,15 @@ it('keeps the Luna prefix within each turn, carrying only the last automatic pre
   await h.send('再看第三个画面，调取前两个画面的原图。', {
     documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }],
   })
-  expect(requests).toHaveLength(9)
-  for (const i of [1, 2, 3, 4, 5, 6, 7, 8])
+  expect(requests).toHaveLength(10)
+  for (const i of [1, 2, 3, 4, 5, 6, 7, 8, 9])
     expect(requests[i].input.slice(0, requests[i - 1].input.length)).toEqual(requests[i - 1].input)
   expect(images(6).map(image => image.detail)).toEqual(['auto', 'auto', 'auto', 'high'])
   expect(images(6)).toEqual(before)
   expect(images(7)).toEqual(images(6))
-  expect(JSON.stringify(requests[7].input.slice(requests[6].input.length))).toContain('current-5')
-  expect(images(8).slice(before.length).map(image => image.image_url)).toEqual([png(a), png(b)])
+  expect(images(8)).toEqual(images(7))
+  expect(JSON.stringify(requests[8].input.slice(requests[7].input.length))).toContain('current-5')
+  expect(images(9).slice(before.length).map(image => image.image_url)).toEqual([png(a), png(b)])
 })
 
 it('keeps an ordinary conversation prefix only within the same authority', async () => {
@@ -2711,7 +2721,9 @@ it.each(['immediate', 'after chat', 'after 413'])('keeps a small page out of a w
     packets.push(body as unknown as Wire)
     if (!i) return nativeReply(i, [write(path, source)])
     if (i === 2 && mode === 'after 413') return new Response(null, { status: 413 })
-    if (i === (mode === 'immediate' ? 2 : 3)) return nativeReply(i, [{ name: 'file.write', input: { path, mode: 'replace', content: source.replace(title, next) } }])
+    const prepareWrite = mode === 'immediate' ? 2 : 3
+    if (i === prepareWrite) return nativeReply(i, [loadWrite])
+    if (i === prepareWrite + 1) return nativeReply(i, [{ name: 'file.write', input: { path, mode: 'replace', content: source.replace(title, next) } }])
     return nativeReply(i, '完成。')
   }, 'gpt-6-luna')
   enableDelivery(h)
@@ -2722,18 +2734,22 @@ it.each(['immediate', 'after chat', 'after 413'])('keeps a small page out of a w
     actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source: human } } })
   if (mode === 'after chat') await h.send('先说明一下早场。', { documents: [{ documentId, epoch, revision: revision + 1, writable: [{ kind: 'document' }] }] })
   const edited = await h.send('改为晚场，保留署名。', { documents: [{ documentId, epoch, revision: revision + 1, writable: [{ kind: 'document' }] }] })
+  expect(edited.tools).toMatchObject([
+    { call: loadWrite, result: { kind: 'read', data: { loaded: ['file.write'] } } },
+    { call: { name: 'file.write', input: { mode: 'replace' } }, result: { kind: 'read', data: { status: 'applied', saved: false } } },
+  ])
   const fresh = JSON.stringify(packets[2].input.slice(packets[1].input.length))
   expect(fresh).toContain('By hand')
   expect(fresh).not.toMatch(/创作源码目录/)
   if (mode !== 'after 413') expect(fresh).not.toContain('do not resend')
   else {
-    expect(packets).toHaveLength(5)
+    expect(packets).toHaveLength(6)
     expect(JSON.stringify(packets[3].input)).toContain('创作源码目录')
-    expect(edited.tools).toMatchObject([{ call: { name: 'file.write', input: { mode: 'replace' } },
-      result: { kind: 'read', data: { status: 'applied', saved: false } } }])
     expect(packets[4].input.filter(item => item.type === 'function_call_output')).toHaveLength(1)
+    expect(packets[5].input.filter(item => item.type === 'function_call_output')).toHaveLength(2)
     expectAuthorTools(packets.slice(0, 2))
-    expectStaticTools(packets.slice(2), deliveryTools, undefined, 'revision')
+    expectAuthorTools(packets.slice(2, 4))
+    expectAuthorTools(packets.slice(4), ['file.write'])
   }
   expect(h.documents.registry.get(documentId).read()).toMatchObject({ dirty: true, model: { source: human.replace(title, next) } })
   expect(await readFile(join(h.workspace.rootPath, path), 'utf8')).toBe(source)
@@ -2744,21 +2760,23 @@ it.each(['gpt-6.3-astra', 'gpt-6-luna'])('reuses the accepted native prefix acro
   const path = 'meeting.html', filenameLabel = '人工作者东坡'
   const source = '<!doctype html><title>初稿</title><body><div id="place">南厅</div>\n<script>'
     + '/* keep the artwork */\n'.repeat(1500) + 'function seats(){return 13}\n</script></body>'
+  const editNames = ['file.patch', 'file.save']
   const packets: Wire[] = []
   const h = await desktop(async (body, i) => {
     const request = body as unknown as Wire
     packets.push(request)
-    if (i === 7) await inFlightEdit()
-    if (i === 11) return new Response(null, { status: 413 })
+    if (i === 8) await inFlightEdit()
+    if (i === 13) return new Response(null, { status: 413 })
+    if (i === 0) return nativeReply(i, [write(path, source, false), load('run')])
+    if (i === 5 || i === 9) return nativeReply(i, [load(...editNames)])
     const call: Record<number, Call> = {
-      0: write(path, source, false),
       1: { name: 'run', input: { argv: [process.execPath, '--version'] } },
       2: patch(path, '南厅', '北厅'),
       3: { name: 'read', input: { from: path, find: ['北厅'] } },
-      5: { name: 'file.patch', input: { path, oldText: 'return 13', newText: 'return 17' } },
-      8: { name: 'file.patch', input: { path, oldText: 'return 17', newText: 'return 21' } },
+      6: { name: 'file.patch', input: { path, oldText: 'return 13', newText: 'return 17' } },
+      10: { name: 'file.patch', input: { path, oldText: 'return 17', newText: 'return 21' } },
     }
-    if ([6, 9].includes(i)) return nativeReply(i, [{ name: 'file.save', input: { target: latestTarget(request) } }])
+    if ([7, 11].includes(i)) return nativeReply(i, [{ name: 'file.save', input: { target: latestTarget(request) } }])
     return nativeReply(i, call[i] ? [call[i]] : '已完成本轮。')
   }, model)
   // The host still prepares and approves the operation. No process is launched.
@@ -2798,14 +2816,14 @@ it.each(['gpt-6.3-astra', 'gpt-6-luna'])('reuses the accepted native prefix acro
   expect(startLocal).toHaveBeenCalledWith(expect.objectContaining({ intent: expect.objectContaining({
     command: process.execPath, args: ['--version'],
   }) }))
-  expect(created.tools.map(t => t.call.name)).toEqual(['file.write', 'local.run', 'file.read', 'file.patch', 'file.save', 'file.grep'])
-  expect(created.tools[4]).toMatchObject({ origin: 'host', result: { kind: 'read', data: { status: 'saved' } } })
+  expect(created.tools.map(t => t.call.name)).toEqual(['file.write', 'tools.load', 'local.run', 'file.read', 'file.patch', 'file.save', 'file.grep'])
+  expect(created.tools[5]).toMatchObject({ origin: 'host', result: { kind: 'read', data: { status: 'saved' } } })
   expect(await readFile(join(h.workspace.rootPath, path), 'utf8')).toBe(source.replace('南厅', '北厅'))
-  expect(created.tools[5].result?.kind).toBe('read')
-  expect(JSON.stringify(created.tools[5].result)).toContain('北厅')
-  expect(created.tools[1].result).toMatchObject({ kind: 'read', data: { terminal: false, status: 'running' } })
-  expect(created.tools[2]).toMatchObject({
-    origin: 'host', requestId: created.tools[1].requestId,
+  expect(created.tools[6].result?.kind).toBe('read')
+  expect(JSON.stringify(created.tools[6].result)).toContain('北厅')
+  expect(created.tools[2].result).toMatchObject({ kind: 'read', data: { terminal: false, status: 'running' } })
+  expect(created.tools[3]).toMatchObject({
+    origin: 'host', requestId: created.tools[2].requestId,
     call: { input: { source: 'jobs', job: startLocal.mock.calls[0][0].jobId, waitMs: expect.any(Number) } },
     result: { kind: 'read', data: { terminal: true, status: 'ready', snapshot: { exitCode: 0, summary: process.version } } },
   })
@@ -2826,7 +2844,7 @@ it.each(['gpt-6.3-astra', 'gpt-6-luna'])('reuses the accepted native prefix acro
   const two = await continueEditing()
   const finalSource = after.replace('return 17', 'return 21')
   expect(await readFile(file, 'utf8')).toBe(finalSource)
-  expect(packets).toHaveLength(11)
+  expect(packets).toHaveLength(13)
   const afterLocal = JSON.stringify(packets[2].input.slice(packets[1].input.length))
   expect(afterLocal).toContain('ready')
   expect(afterLocal).toContain(process.version)
@@ -2839,13 +2857,13 @@ it.each(['gpt-6.3-astra', 'gpt-6-luna'])('reuses the accepted native prefix acro
     expect(request.prompt_cache_key).toBe(packets[0].prompt_cache_key)
     expect(JSON.stringify(request.input.slice(0, packets[i].input.length)) === JSON.stringify(packets[i].input), 'prefix ' + (i + 1)).toBe(true)
   }
-  const fresh = JSON.stringify(packets[8].input.slice(packets[7].input.length))
+  const fresh = JSON.stringify(packets[9].input.slice(packets[8].input.length))
   expect(fresh).toContain('变动处的当前片段')
   expect(fresh).toContain(filenameLabel)
   expect(two.initialPayload!.userMessageIndex).toBeGreaterThan(one.initialPayload!.userMessageIndex!)
   expect(two.initialPayload!.automaticContext.some(message => message.provenance.kind === 'history'
     && message.provenance.id.startsWith('run:' + created.runId + ':'))).toBe(true)
-  expect(two.tools.map(tool => tool.call.name)).toEqual(['file.patch', 'file.save'])
+  expect(two.tools.map(tool => tool.call.name)).toEqual(['tools.load', 'file.patch', 'file.save'])
   // A short excerpt near the new title can contain adjacent source. Neither
   // prior tool calls nor the whole previous page should enter the new journal.
   expect(two.messages.some(m => m.role === 'assistant' && JSON.stringify(m).includes('keep the artwork'))).toBe(false)
@@ -2853,18 +2871,23 @@ it.each(['gpt-6.3-astra', 'gpt-6-luna'])('reuses the accepted native prefix acro
   const fallback = await h.send('解释最新名额。', { documents: [
     { documentId, epoch, revision: session.read().revision, writable: [{ kind: 'document' }] },
   ] })
-  expect(packets[11].input.some(item => item.type === 'function_call')).toBe(true)
-  expect(packets[12].input.some(item => item.type === 'function_call')).toBe(false)
-  expect(JSON.stringify(packets[12].input)).toContain('seats@')
-  expect(JSON.stringify(packets[12].input)).toContain(filenameLabel)
+  expect(packets[13].input.some(item => item.type === 'function_call')).toBe(true)
+  expect(packets[14].input.some(item => item.type === 'function_call')).toBe(false)
+  expect(JSON.stringify(packets[14].input)).toContain('seats@')
+  expect(JSON.stringify(packets[14].input)).toContain(filenameLabel)
   expect(fallback.tools).toHaveLength(0)
   await h.send('只看当前内容。', { permission: 'read-only', documents: [
     { documentId, epoch, revision: session.read().revision, writable: [] },
   ] })
-  expectAuthorTools(packets.slice(0, 5), ['run'])
-  expectStaticTools(packets.slice(5, 13), [...deliveryTools, 'local.run'], undefined, 'revision')
-  expectStaticTools(packets.slice(13), [...deliveryTools, 'local.run'])
-  expect(packets[13].input.some(item => item.type === 'function_call')).toBe(false)
+  expectAuthorTools(packets.slice(0, 1))
+  expectAuthorTools(packets.slice(1, 5), ['run'])
+  for (const i of [5, 9]) {
+    expectAuthorTools(packets.slice(i, i + 1))
+    expectAuthorTools(packets.slice(i + 1, i + 4), editNames)
+  }
+  expectAuthorTools(packets.slice(13, 15))
+  expectStaticTools(packets.slice(15), [...deliveryTools, 'local.run'])
+  expect(packets[15].input.some(item => item.type === 'function_call')).toBe(false)
   await h.service.releaseTimelineClient('view')
   expect(await h.documents.registry.close(documentId)).toBe(true)
   expect(await h.documents.internalAPI.open(file)).toMatchObject({ dirty: false, model: { source: finalSource } })
@@ -2964,18 +2987,20 @@ it('preserves a saved human title through indexed Responses reads, two patches a
   const changes = [blocks[0].replace('08', '10'), blocks[1].replace('17', '19')]
   const original = '<!doctype html><title>园艺社手改</title><body><script>' + '/* distant source */\n'.repeat(1700)
     + blocks.join('\n') + '\n</script></body>'
+  const edits = ['file.read', 'file.patch', 'file.save']
   const requests: Wire[] = []
   const h = await desktop((body, i) => {
     if (!i) return nativeReply(i, '收到。')
     const request = body as unknown as Wire
     requests.push(request)
-    if (i === 1) {
+    if (i === 1) return nativeReply(i, [load(...edits)])
+    if (i === 2) {
       const text = request.input.flatMap(item => item.content?.map(p => p.text) ?? []).join('\n')
       return nativeReply(i, ['startTime', 'endTime'].map((name, j) => ({ name: 'file.read',
         input: { path, offset: Number(text.match(new RegExp(name + '@(\\d+)'))?.[1]), limit: blocks[j].length } })))
     }
-    if (i === 2) return nativeReply(i, blocks.map((oldText, j) => ({ name: 'file.patch', input: { path, oldText, newText: changes[j] } })))
-    if (i === 3) return nativeReply(i, [{ name: 'file.save', input: { target: latestTarget(request) } }])
+    if (i === 3) return nativeReply(i, blocks.map((oldText, j) => ({ name: 'file.patch', input: { path, oldText, newText: changes[j] } })))
+    if (i === 4) return nativeReply(i, [{ name: 'file.save', input: { target: latestTarget(request) } }])
     return nativeReply(i, '已保存新时间。')
   }, 'gpt-6.3-astra')
   enableDelivery(h)
@@ -2984,23 +3009,24 @@ it('preserves a saved human title through indexed Responses reads, two patches a
   await writeFile(filename, original)
   const { documentId, epoch, revision } = await h.documents.open(filename)
   const run = await h.send('保留标题，调整两处时间并保存。', { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
-  expectStaticTools(requests, deliveryTools, undefined, 'revision')
-  expect(run.tools.map(tool => tool.call.name)).toEqual(['file.read', 'file.read', 'file.patch', 'file.patch', 'file.save'])
+  expectAuthorTools(requests.slice(0, 1))
+  expectAuthorTools(requests.slice(1), edits)
+  expect(run.tools.map(tool => tool.call.name)).toEqual(['tools.load', 'file.read', 'file.read', 'file.patch', 'file.patch', 'file.save'])
   expect(run.tools.at(-1)?.result).toMatchObject({ kind: 'read', data: { status: 'saved' } })
   expect(await readFile(filename, 'utf8')).toBe(original.replace(blocks[0], changes[0]).replace(blocks[1], changes[1]))
-  expect(requests).toHaveLength(4)
+  expect(requests).toHaveLength(5)
   const first = JSON.stringify(requests[0].input)
   expect(first).toContain('园艺社手改')
   expect(first.includes('distant source')).toBe(false)
-  for (const [i, block] of blocks.entries()) expect(run.tools[i].result).toMatchObject({ kind: 'read', data: { text: block } })
+  for (const [i, block] of blocks.entries()) expect(run.tools[i + 1].result).toMatchObject({ kind: 'read', data: { text: block } })
   for (const [i, request] of requests.slice(1).entries()) {
     expect(request.prompt_cache_key).toBe(requests[0].prompt_cache_key)
     expect(request.input.slice(0, requests[i].input.length)).toEqual(requests[i].input)
   }
-  const delta = JSON.stringify(requests[2].input.slice(requests[1].input.length))
+  const delta = JSON.stringify(requests[3].input.slice(requests[2].input.length))
   expect(delta.match(/10:00|19:00/g)).toHaveLength(2)
   expect(delta).not.toContain('documentResult')
-  expect(latestTarget(requests[2])).toBeTruthy()
+  expect(latestTarget(requests[3])).toBeTruthy()
 })
 
 it('keeps a native Responses prefix through observing the newly written page, editing and saving in the ordinary desktop path', async () => {
@@ -3009,11 +3035,11 @@ it('keeps a native Responses prefix through observing the newly written page, ed
   const h = await desktop((body, i) => {
     const request = body as unknown as Wire
     requests.push(request)
+    if (!i) return nativeReply(i, [write(path, page, false), load('run')])
     const call = [
-      write(path, page, false),
       { name: 'run', input: { page: path, detail: 'state' } },
       patch(path, '9 席', '8 席'),
-    ][i]
+    ][i - 1]
     return nativeReply(i, call ? [call] : '已保存 8 席。')
   }, 'gpt-6.3-astra')
   const observed: string[] = []
@@ -3032,7 +3058,7 @@ it('keeps a native Responses prefix through observing the newly written page, ed
   expect(observed).toEqual([page, page, updated])
   expect(JSON.stringify(requests[2].input.slice(requests[1].input.length))).toContain('报名 9 席')
   expect(run.tools.map(t => [t.origin ?? 'model', t.call.name])).toEqual([
-    ['model', 'file.write'], ['host', 'view.observe'], ['model', 'view.observe'],
+    ['model', 'file.write'], ['model', 'tools.load'], ['host', 'view.observe'], ['model', 'view.observe'],
     ['model', 'file.patch'], ['host', 'file.save'], ['host', 'view.observe'],
   ])
   expect(run.tools.at(-2)?.result).toMatchObject({ kind: 'read', data: { status: 'saved' } })
@@ -3040,7 +3066,8 @@ it('keeps a native Responses prefix through observing the newly written page, ed
   expect(requests).toHaveLength(4)
   expect(requests[0].prompt_cache_key).toBeTruthy()
   expect(requests[0].input[0].role).toBe('developer')
-  expectAuthorTools(requests, ['run'])
+  expectAuthorTools(requests.slice(0, 1))
+  expectAuthorTools(requests.slice(1), ['run'])
   expect(requests[2].tools.find(tool => tool.name === wire('write'))).toMatchObject({ parameters: { properties: {
     offline: expect.any(Object), finish: { type: 'boolean' }, note: { type: 'string' },
   } } })
