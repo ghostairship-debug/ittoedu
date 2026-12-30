@@ -38,20 +38,21 @@ export function productionReader(run: PresetRead, files: AgentFileService, tools
     conversationHome: input.conversationHome, conversationHomeRoot: input.conversationHomeRoot }
   const cursors = new Map<string, ModelToolCall>()
   const relative = (file: string) => path.relative(root, file).split(path.sep).join('/') || '.'
-  function remember(file: string, version: string, sampled: boolean, offset?: number, text?: string, toEnd = false, limit?: number) {
+  function remember(file: string, version: string, sampled: boolean, offset?: number, text?: string, toEnd = false, lastPage = false) {
     file = sourceVersionKey(versions, file)
-    const last = versions.get(file)
-    // Only a full read replaces a full basis. A new read cannot supersede
-    // evidence already used by a submitted part.
-    const preview = last && sampled ? last : { ...(last?.referenceVersion || last?.referenceOnly ? last : {}), version, sampled }
+    const preview = versions.get(file) ?? { version, sampled }
     versions.set(file, preview)
-    if (!preview.sampled || offset === undefined || text === undefined) return
-    const ranges = preview.ranges ??= []
-    // A reread of the same range may return fewer characters after a hand edit.
-    const prior = preview.referenceVersion ? -1 : ranges.findIndex(item => item.offset === offset && item.limit === limit)
-    const range = { offset, text, toEnd, limit }
-    if (prior >= 0) ranges[prior] = range
-    else ranges.push(range)
+    if (offset === undefined || text === undefined) return
+    // A narrower excerpt cannot advance a whole-file patch basis. Reading
+    // exactly [0, length) does cover it, without claiming future appends.
+    if (!preview.sampled && sampled && !(offset === 0 && lastPage)) return
+    const kept = (preview.ranges ?? []).filter(range => range.submitted || range.offset < offset
+      || !lastPage && range.offset + range.text.length > offset + text.length)
+    if (!kept.length || !sampled || offset === 0 && lastPage) preview.version = version
+    preview.sampled = sampled
+    if (sampled) kept.push({ offset, text, toEnd })
+    if (kept.length) preview.ranges = kept
+    else delete preview.ranges
   }
   async function one(query: unknown) {
     signal.throwIfAborted()
@@ -80,7 +81,7 @@ export function productionReader(run: PresetRead, files: AgentFileService, tools
       // A directory search locates candidates. A search of one selected
       // file delivers these exact passages, not the whole file.
       for (const m of page.matches) remember(m.path, m.version, true,
-        m.path === page.path ? m.excerptOffset : undefined, m.excerpt, false, m.excerpt.length)
+        m.path === page.path ? m.excerptOffset : undefined, m.excerpt)
       const overview = grepOverview(page)
       const matches = overview && overview.excerpts.length < page.matches.length
         ? [title + ' 命中位置 ' + page.matches.map(m => m.offset).join(','),
@@ -92,7 +93,7 @@ export function productionReader(run: PresetRead, files: AgentFileService, tools
     }
     if (typeof page.text !== 'string' || !page.version) throw new Error('未取得原文。')
     const toEnd = !next && (limit === undefined || page.text.length < limit)
-    remember(page.path, page.version, !!page.offset || !toEnd, page.offset ?? 0, page.text, toEnd, limit)
+    remember(page.path, page.version, !!page.offset || !toEnd, page.offset ?? 0, page.text, toEnd, !next)
     return title + ' [' + page.offset + ',' + ((page.offset ?? 0) + page.text.length) + ')/' + page.total + '\n' + page.text + more
   }
   async function read(input: unknown): Promise<string> {

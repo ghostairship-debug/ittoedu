@@ -47,3 +47,46 @@ it.each([false, true])('keeps a named source current when a single response also
     expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
   }
 })
+
+it.each([
+  { split: false, changed: false }, { split: false, changed: true },
+  { split: true, changed: false }, { split: true, changed: true },
+])('checks an author-read notice before writing any dependent page (notice first: $split, hand edit: $changed)', async ({ split, changed }) => {
+  const original = '<!doctype html><h1>TBD</h1>'
+  const fix = '<<<patch notice.txt>>>\n[{"old":"Sighned","text":"Signed"}]'
+  const work = await creationWorkspace(async turn => {
+    if (turn === 1) return { name: 'produce', input: { action: 'edit', project: true, to: 'index.html', offline: 'show.html' } }
+    if (turn === 2) return { name: 'read', input: { from: 'notice.txt' } }
+    if (turn === 3 && split) return fix + '\n<<<more>>>'
+    if (turn === (split ? 4 : 3)) {
+      if (changed) {
+        const edit = await work.host.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, actor: 'human',
+          operationId: randomUUID(), mutation: { type: 'command', command: { type: 'markdown.replace', source: 'STOP\nSighned' } } })
+        expect(edit.status).toBe('applied')
+      }
+      return '<<<file notice.html>>>\n<!doctype html><h1>OPEN</h1>\n'
+        + (split ? '' : fix + '\n') + '<<<patch index.html>>>\n[{"old":"TBD","text":"OPEN"}]'
+    }
+    return '已核对回执。'
+  }, undefined, true, undefined, true)
+  const page = join(work.workspaceRoot, 'index.html'), notice = join(work.workspaceRoot, 'notice.txt')
+  const bulletin = join(work.workspaceRoot, 'notice.html'), output = join(work.workspaceRoot, 'show.html')
+  await writeFile(page, original)
+  await writeFile(notice, 'OPEN\nSighned')
+  const primary = await work.host.open(page)
+  const { documentId, epoch, revision } = await work.host.open(notice)
+  const run = await work.send('根据 notice.txt 当前通知制作公告 notice.html，更新 index.html 标题，改正通知里的 Sighned 拼写，导出 show.html。')
+  expect(work.requests[2]?.messages.at(-1)?.content).toContain('OPEN\nSighned')
+  if (changed) {
+    expect(run.tools.some(t => t.result?.kind === 'error' && t.result.code === 'pinned-source-changed')).toBe(true)
+    expect(await work.host.internalAPI.read(documentId)).toMatchObject({ dirty: true, model: { source: 'STOP\nSighned' } })
+    expect((await work.host.internalAPI.read(primary.documentId)).model).toMatchObject({ source: original })
+    expect(await readFile(page, 'utf8')).toBe(original)
+    for (const file of [bulletin, output]) await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(run.status).not.toBe('completed')
+  } else {
+    expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
+    expect((await work.host.internalAPI.read(documentId)).model).toMatchObject({ source: 'OPEN\nSigned' })
+    for (const file of [page, bulletin, output]) expect(await readFile(file, 'utf8')).toContain('<h1>OPEN</h1>')
+  }
+})

@@ -23,7 +23,7 @@ const sourceBudget = 8_000
 export type SourcePreview = {
   version: string; sampled: boolean
   /** Verbatim UTF-16 ranges actually sent to the author, distinct from search hints. */
-  ranges?: { offset: number; text: string; toEnd: boolean; limit?: number }[]
+  ranges?: { offset: number; text: string; toEnd: boolean; submitted?: true }[]
   /** A selected material or dependency, even if it can also be edited. */
   referenceOnly?: true
   /** Reference for new work only. It never advances the original rewrite basis. */
@@ -56,10 +56,11 @@ export async function changedCreationSource(run: PresetRead & { sourceVersions?:
     run.controller.signal.throwIfAborted()
     if (latest) {
       const version = sourceVersion(latest.version)
-      if (!preview.ranges?.length) {
-        if (version === (preview.referenceVersion ?? preview.version)) continue
-      } else if (preview.sampled || version === preview.version) {
-        // A hand edit outside the requested range does not supersede its text.
+      // A later part may have used the whole file after an earlier excerpt.
+      // Both the submitted version and those passages must still apply.
+      const whole = preview.referenceVersion ?? (preview.sampled ? undefined : preview.version)
+      if (!whole || version === whole) {
+        if (!preview.ranges?.length) continue
         const current = new TextDecoder('utf-8', { ignoreBOM: true }).decode(latest.bytes)
         if (preview.ranges.every(({ offset, text, toEnd }) => current.startsWith(text, offset)
           && (!toEnd || offset + text.length === current.length))) continue

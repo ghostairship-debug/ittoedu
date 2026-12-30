@@ -115,11 +115,6 @@ export async function productionInput(run: PresetRun, files: AgentFileService, j
       path.relative(path.resolve(root, file), target)) : sources, versions),
     job.project && reader?.directory(),
   ])
-  // A named or pinned material can supply an entry and itself receive a
-  // correction in the same response. Preserve that role across rereads.
-  if (job.project && material) for (const [file, source] of versions) {
-    if (normalizeWorkspacePath(file) !== normalizeWorkspacePath(target)) source.referenceOnly = true
-  }
   const project = job.project && projectAuthorGuide(editing, job.to, job.offline)
   if (long && current && reader && original) {
     const { file, text, version } = original
@@ -230,11 +225,13 @@ export function productionParts(body: string, job: Production, root: string,
   // A later full read can inform a new patch, but cannot change the
   // material used by an earlier submission.
   if (job.project) for (const [file, source] of versions) {
-    // A target owns its patch basis unless it also supplies another part.
-    // A dependency of an earlier batch stays bound even if later edited.
+    // Any non-entry material actually read can also be a patch target.
+    // Directory search hints do not supply a passage.
     if (source.sampled && !source.ranges?.length) continue
-    if (targets.has(normalizeWorkspacePath(file)) && !(source.referenceOnly && targets.size > 1)) continue
-    source.referenceVersion ??= source.version
+    if (targets.has(normalizeWorkspacePath(file)) && (targets.size === 1 || !path.relative(path.resolve(root, job.to), file))) continue
+    source.referenceOnly = true
+    if (!source.sampled) source.referenceVersion ??= source.version
+    for (const range of source.ranges ?? []) range.submitted = true
   }
   // Later batches may reread a hand-edited file. That read cannot rebase a patch already submitted.
   return parts.map(part => typeof part.body === 'string' ? part
@@ -263,7 +260,7 @@ export function productionOperations(parts: SubmittedPart[], job: Production, ro
     const submission = resolveAuthorWrite({ to: part.to, body: part.body }, tools, { targets: new Set(), root })
     const authorVersion = version.startsWith('document:') ? version : undefined
     const key = sourceVersionKey(versions, file)
-    if (!versions.get(key)?.referenceVersion) versions.delete(key)
+    if (!versions.get(key)?.referenceOnly) versions.delete(key)
     return { main, authorVersion, call: { name: 'file.patch', input: parseOrdinaryInput('file.patch',
       { ...submission.call.input as object, ...(!authorVersion && { expectedVersion: version }) }) } }
   })
@@ -281,10 +278,7 @@ export function acceptProductionPatch(versions: Map<string, SourcePreview> | und
   if (!edit.path || !edit.beforeVersion || !edit.afterVersion || (edit.status !== 'written' && edit.status !== 'applied')) return
   const source = sourceVersionAt(versions, edit.path)
   if (!source?.referenceOnly) return
-  // Before dispatch, changedCreationSource also checks every submitted range
-  // against a later full read. Its exact version can own this patch too.
-  const reread = source.ranges?.length && !source.sampled && source.version === edit.beforeVersion
-  if (source.referenceVersion !== edit.beforeVersion && !reread) return
+  if ((source.referenceVersion ?? source.version) !== edit.beforeVersion) return
   source.referenceVersion = edit.afterVersion
   delete source.ranges
   source.sampled = false
