@@ -917,8 +917,10 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       }
       return
     }
-    if (source && resolveResourcePath('', source.reference)) {
-      const result = rewriteSingleUrl(source.reference, 'js-string', sink.documentBase ?? baseDir, sink, siblings, false, 'image')
+    const media = closureProof.mediaSources.get(value)
+    const reference = media ?? source?.reference
+    if (reference && resolveResourcePath('', reference)) {
+      const result = rewriteSingleUrl(reference, 'js-string', sink.documentBase ?? baseDir, sink, siblings, false, media ? 'media' : 'image')
       if (result.changed) writeString(value, result.value)
       return
     }

@@ -266,14 +266,14 @@ export class ReaderSources {
       if (mime && value !== undefined) edits.push({ start, end,
         value: JSON.stringify('data:' + mime + ';base64,' + Buffer.from(value).toString('base64')) })
     }
-    for (const source of resources.images) {
+    for (const source of resources.assets) {
       const { start, end } = source
       if ('reference' in source) {
         const ref = source.reference
         try { edits.push({ start, end, value: JSON.stringify(this.assetUrl(owner, ref)) }) }
         catch (error) {
           if (!(error instanceof SourcePathError) || error.reason !== 'missing-source') throw error
-          this.diagnostics.push('脚本图片未找到，保留原引用 ' + ref)
+          this.diagnostics.push('脚本资源未找到，保留原引用 ' + ref)
         }
         continue
       }

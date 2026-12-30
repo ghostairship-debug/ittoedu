@@ -52,9 +52,9 @@ export function deliveryFiles(project: ProjectData, roots: Set<string>, dependen
     if (context && resources) {
       for (const { reference, moduleAsset } of resources.fetches)
         follow(moduleAsset ? path : context.owner, reference, undefined, 'data')
-      for (const image of resources.images) {
-        if ('reference' in image) follow(context.owner, image.reference)
-        else for (const { path } of image.entries) include(path)
+      for (const asset of resources.assets) {
+        if ('reference' in asset) follow(context.owner, asset.reference)
+        else for (const { path } of asset.entries) include(path)
       }
     }
     if (context?.module === false && path === context.owner) {

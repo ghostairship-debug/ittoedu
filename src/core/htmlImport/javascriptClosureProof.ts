@@ -25,6 +25,7 @@ export interface JavaScriptClosureProof {
   urlInput(node: JsNode): ClosureProof
   localUrlPrefix(node: JsNode): string | undefined
   imageSources: Map<JsNode, { reference: string } | { directory: string }>
+  mediaSources: Map<JsNode, string>
   auditedNode(node: JsNode): boolean
   styleReceiver(node: JsNode): boolean
   dataReceiver(node: JsNode): boolean
@@ -563,10 +564,15 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     return collect(node) && text.endsWith('/') && !/^(?:[a-z][a-z\d+.-]*:|\/|\\)/i.test(text) && !/[?#]/.test(text)
       && !/(?:^|\/)\.{1,2}\/$/.test(text) ? text : undefined
   }
-  // Bind at the actual image URL consumer, including inside callbacks where
+  // Bind at the actual URL consumer, including inside callbacks where
   // another function can have a same-named local. Do not rewrite the original
   // prefix, filenames, similarly named records, or a user-defined Image.
   const imageSources: JavaScriptClosureProof['imageSources'] = new Map()
+  const mediaSources: JavaScriptClosureProof['mediaSources'] = new Map()
+  const rememberMedia = (value?: JsNode) => {
+    const reference = value && staticKey(value)
+    if (value && reference) mediaSources.set(value, reference)
+  }
   for (const write of writes) {
     if (write.type !== 'AssignmentExpression' || write.operator !== '=' || inLibrary(write)) continue
     const left = write.left as JsNode
@@ -578,11 +584,12 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     const callee = init.callee as JsNode | undefined
     if (!callee) continue
     const object = callee.object as JsNode | undefined
-    const image = init.type === 'NewExpression' && callee.type === 'Identifier' && callee.name === 'Image' && !bindingOf(callee)
-      || init.type === 'CallExpression' && object?.type === 'Identifier' && object.name === 'document' && !bindingOf(object)
-        && memberName(callee) === 'createElement' && (init.arguments as JsNode[])[0]?.value === 'img'
-    if (!image) continue
+    const constructor = init.type === 'NewExpression' && callee.type === 'Identifier' && !bindingOf(callee) ? callee.name : undefined
+    const tag = init.type === 'CallExpression' && object?.type === 'Identifier' && object.name === 'document' && !bindingOf(object)
+      && memberName(callee) === 'createElement' ? (init.arguments as JsNode[])[0]?.value : undefined
     const value = write.right as JsNode
+    if (constructor === 'Audio' || tag === 'audio' || tag === 'video') rememberMedia(value)
+    if (constructor !== 'Image' && tag !== 'img') continue
     const reference = staticKey(value)
     if (reference !== undefined) imageSources.set(value, { reference })
     else {
@@ -1029,6 +1036,8 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
       }
     }
     const name = node.type === 'MemberExpression' ? memberName(node) : node.type === 'Identifier' && !bindingOf(node) ? String(node.name) : undefined
+    if (name === 'Audio' && node.type === 'Identifier' && parent.type === 'NewExpression' && parent.callee === node)
+      rememberMedia((parent.arguments as JsNode[])[0])
     if (node.type === 'MemberExpression' && node.computed && name === undefined
       && !dataReceiver(node.object as JsNode)
       && !scalarRead(node, parent)
@@ -1094,6 +1103,7 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
     urlInput: node => resourceProof(evaluate(node)),
     localUrlPrefix,
     imageSources,
+    mediaSources,
     auditedNode: node => !!audited && !frameworkError && inLibrary(node),
     internalSink(node) {
       if (!audited || frameworkError) return UNKNOWN_PROOF

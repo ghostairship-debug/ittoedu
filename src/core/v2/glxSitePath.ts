@@ -38,29 +38,34 @@ export function classicTableImports(code: string) {
   } catch { return [] }
 }
 
-type ScriptImage = { start: number; end: number } & (
+type ScriptAsset = { start: number; end: number } & (
   { reference: string } | { directory: string; entries: Iterable<{ reference: string; path: string }> }
 )
 
 /** The reader and the scoped project projection must agree about script dependencies. */
 export function glxScriptResources(code: string, files: ProjectData['files'],
   context: { owner: string; workbookResponse: boolean; module: boolean }) {
-  if (!code.includes('fetch') && (!code.includes('src') || !(code.includes('Image') || code.includes('createElement')))) return
+  if (!code.includes('fetch') && !code.includes('Audio') &&
+    (!code.includes('src') || !(code.includes('Image') || code.includes('createElement')))) return
   const root = parseSourceSyntax(code)
   if (!root) return
   const proof = analyzeJavaScriptClosure(root)
-  const images: ScriptImage[] = []
+  const assets: ScriptAsset[] = []
+  for (const [{ start, end }, reference] of proof.mediaSources) {
+    if (resolveResourcePath('', reference) && /^(audio|video)\//.test(mediaTypeForPath(reference)))
+      assets.push({ start, end, reference })
+  }
   for (const [{ start, end }, source] of proof.imageSources) {
     if ('reference' in source) {
       const { reference } = source
       if (resolveResourcePath('', reference) && mediaTypeForPath(reference).startsWith('image/'))
-        images.push({ start, end, reference })
+        assets.push({ start, end, reference })
     } else {
       const { directory } = source
       const base = context.owner.slice(0, context.owner.lastIndexOf('/') + 1)
       const folder = resolveRelative(base, directory)
-      if (folder) images.push({ start, end, directory, entries: imageDirectoryEntries(Object.keys(files), folder, directory) })
+      if (folder) assets.push({ start, end, directory, entries: imageDirectoryEntries(Object.keys(files), folder, directory) })
     }
   }
-  return { images, fetches: staticDataFetches(proof, context) }
+  return { assets, fetches: staticDataFetches(proof, context) }
 }
