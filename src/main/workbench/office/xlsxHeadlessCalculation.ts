@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type {} from '@univerjs/engine-formula/facade'
+import type { BaseFunction, BaseValueObject, IFunctionService } from '@univerjs/engine-formula'
 import type {} from '@univerjs/sheets/facade'
 import type {} from '@univerjs/sheets-formula/facade'
 
@@ -35,6 +36,51 @@ function calculationFormula(formula: string, sheetNames: ReadonlyMap<string, str
     (token, sheet: string | undefined) => sheet ? sheetNames.get(sheet.toLowerCase()) ?? token : token)
 }
 
+const key = (sheet: string, row: number, column: number) => `${sheet}:${row}:${column}`
+
+// These functions consume or expose names as text. Keep the translation local
+// to this workbook's executors, after the formula has evaluated its arguments.
+function adaptSheetNames(functions: IFunctionService, names: ReadonlyMap<string, string>,
+  originals: ReadonlyMap<string, string>) {
+  const { StringValueObject, ArrayValueObject, BaseReferenceObject } = require('@univerjs/engine-formula') as typeof import('@univerjs/engine-formula')
+  const native = (name: string) => functions.getExecutor(name)!.constructor as typeof BaseFunction
+  class Indirect extends native('INDIRECT') {
+    override calculate(address: BaseValueObject, ...rest: BaseValueObject[]) {
+      const cell = address instanceof ArrayValueObject && address.getRowCount() === 1 && address.getColumnCount() === 1
+        ? address.getFirstCell() : address
+      if (cell instanceof StringValueObject) {
+        const value = cell.getValue()
+        const ref = value.replace(/^'(?:[^']|'')*'(?=!)/, name => names.get(name.toLowerCase()) ?? name)
+        if (ref !== value) address = StringValueObject.create(ref)
+      }
+      return super.calculate(address, ...rest)
+    }
+  }
+  class Sheet extends native('SHEET') {
+    override calculate(...args: BaseValueObject[]) {
+      if (args[0] instanceof StringValueObject) {
+        const label = names.get(args[0].getValue().toLowerCase())
+        if (label) args[0] = StringValueObject.create(label)
+      }
+      return super.calculate(...args)
+    }
+  }
+  class FormulaText extends native('FORMULATEXT') {
+    override calculate(...args: BaseValueObject[]) {
+      const value = super.calculate(...args)
+      const ref: unknown = args[0]
+      if (!(ref instanceof BaseReferenceObject)) return value
+      const { startRow, startColumn } = ref.getRangePosition()
+      const original = (cell: BaseValueObject, row: number, column: number) => {
+        const source = originals.get(key(ref.getSheetId(), startRow + row, startColumn + column))
+        return source && cell instanceof StringValueObject ? StringValueObject.create(source) : cell
+      }
+      return value instanceof ArrayValueObject ? value.mapValue(original) : value instanceof StringValueObject ? original(value, 0, 0) : value
+    }
+  }
+  functions.registerExecutors(new Indirect('INDIRECT'), new Sheet('SHEET'), new FormulaText('FORMULATEXT'))
+}
+
 /** Only an in-memory calculation projection crosses this boundary. The result is
  * returned after its own instance finishes; no callback owns an OfficePackage. */
 export const calculateXlsxHeadless: XlsxCalculator = async (input, options) => {
@@ -61,20 +107,26 @@ export const calculateXlsxHeadless: XlsxCalculator = async (input, options) => {
     const unitId = `office-calc-${randomUUID()}`
     const data: Record<string, Partial<import('@univerjs/core').IWorksheetData>> = {}
     const sheetNames = new Map<string, string>()
-    for (const { name } of input.sheets) {
-      const quoted = "'" + name.replaceAll("'", "''") + "'"
-      sheetNames.set(name.toLowerCase(), name)
-      sheetNames.set(quoted.toLowerCase(), quoted)
+    const quote = (name: string) => "'" + name.replaceAll("'", "''") + "'"
+    const originals = input.sheets.some(sheet => sheet.name.includes('!')) ? new Map<string, string>() : undefined
+    for (const [i, { name }] of input.sheets.entries()) {
+      // Univer splits even quoted labels at '!'. A backslash is illegal in
+      // Excel sheet names, so this private label cannot shadow another sheet.
+      const label = name.includes('!') ? '\\' + unitId.slice(-12) + i : name
+      sheetNames.set(name.toLowerCase(), label)
+      sheetNames.set(quote(name).toLowerCase(), quote(label))
     }
     for (const sheet of input.sheets) {
       const cellData: Record<number, Record<number, import('@univerjs/core').ICellData>> = {}
       for (const cell of sheet.cells) {
         const row = cellData[cell.row - 1] ??= {}
+        if (originals && cell.formula?.includes('!'))
+          originals.set(key(sheet.id, cell.row - 1, cell.column - 1), '=' + cell.formula.replace(/^=/, ''))
         row[cell.column - 1] = cell.formula !== undefined ? { f: '=' + calculationFormula(cell.formula, sheetNames) }
           : { v: cell.value, ...(typeof cell.value === 'number' ? { t: CellValueType.NUMBER }
             : typeof cell.value === 'boolean' ? { t: CellValueType.BOOLEAN } : { t: typeof cell.value === 'string' && excelErrors.has(cell.value) && !cell.error ? CellValueType.FORCE_STRING : CellValueType.STRING }) }
       }
-      data[sheet.id] = { id: sheet.id, name: sheet.name, rowCount: 1048576, columnCount: 16384, cellData,
+      data[sheet.id] = { id: sheet.id, name: sheetNames.get(sheet.name.toLowerCase())!, rowCount: 1048576, columnCount: 16384, cellData,
         rowData: Object.fromEntries((sheet.hiddenRows ?? []).map(row => [row - 1, { hd: 1 as const }])) }
     }
     const workbook = api.createWorkbook({ id: unitId, name: 'Office calculation', sheetOrder: input.sheets.map(sheet => sheet.id),
@@ -83,6 +135,7 @@ export const calculateXlsxHeadless: XlsxCalculator = async (input, options) => {
     const filteredRows = new Map(input.sheets.map(sheet => [sheet.id, new Set((sheet.filteredRows ?? []).map(row => row - 1))]))
     injector.get(ISheetRowFilteredService).register((unit, sheet, row) => unit === unitId && (filteredRows.get(sheet)?.has(row) ?? false))
     const functions = injector.get(IFunctionService)
+    if (originals) adaptSheetNames(functions, sheetNames, originals)
     function preflight(formula: string, location: string) {
       const code = formulaCode(formula)
       if (/[\[\]{}]/.test(code)) issues.push({ location, code: 'formula-reference-not-supported', message: '保留原公式：当前计算路径不支持外部、结构化或数组引用。' })
@@ -94,7 +147,6 @@ export const calculateXlsxHeadless: XlsxCalculator = async (input, options) => {
         if (['SUBTOTAL', 'AGGREGATE'].includes(token) && input.sheets.some(sheet => sheet.visibilityUnsupported)) issues.push({ location, code: 'formula-filter-not-supported', message: '保留原公式：当前筛选规则不能可靠投影到隐藏行敏感的计算。' })
       }
     }
-    const key = (sheet: string, row: number, column: number) => `${sheet}:${row}:${column}`
     const unavailable = new Set<string>()
     for (const sheet of input.sheets) for (const cell of sheet.cells) if (cell.formula !== undefined) {
       const before = issues.length
