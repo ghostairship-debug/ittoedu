@@ -13,10 +13,7 @@ import { DocumentDeliveryOperationStore } from '../../src/main/workbench/deliver
 import { buildHtmlDocumentDelivery } from '../../src/main/workbench/delivery/htmlDocumentDelivery'
 import { resolveExportDestination, workbenchExportWriter } from '../../src/main/workbench/workbenchDeliveryAdapters'
 
-it('exports an opened HTML draft with its picture through the ordinary document target, preserving the source', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'html-delivery-'))
-  const workspaceRoot = path.join(root, 'workspace')
-  await mkdir(workspaceRoot)
+function deliveryHost(root: string, workspaceRoot: string) {
   const host = new DocumentHostService(path.join(root, 'documents'))
   const gateway = host.tools, access = (runId: string) => gateway.runFileAccess(runId)
   const service = new DocumentDeliveryService({
@@ -34,6 +31,38 @@ it('exports an opened HTML draft with its picture through the ordinary document 
   })
   gateway.configureHostServices({ deliveries: service })
   const fileAccess = { permission: 'workspace' as const, workspaceRoot }
+  return { host, gateway, fileAccess }
+}
+
+it('directs Vite transforms to the interactive exporter before document.export writes an unusable page', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'vite-delivery-'))
+  const workspaceRoot = path.join(root, 'workspace')
+  await mkdir(workspaceRoot)
+  const { host, gateway, fileAccess } = deliveryHost(root, workspaceRoot)
+  const runId = 'vite-export'
+  try {
+    await writeFile(path.join(workspaceRoot, 'package.json'), JSON.stringify({ scripts: { dev: 'vite', build: 'vite build' } }))
+    await writeFile(path.join(workspaceRoot, 'index.html'), '<main></main><script type="module" src="./app.js"></script>')
+    await writeFile(path.join(workspaceRoot, 'app.js'), 'document.querySelector("main").textContent = import.meta.env.MODE')
+    await gateway.beginRun({ runId, actor: 'agent', documents: [], fileAccess })
+    const file = await host.agentFiles.execute({ runId, ...fileAccess }, 'file.open', { path: 'index.html' }, 'open')
+    const { target } = await gateway.completeOpenedDocument(runId, file.opened!, { selection: 'select' })
+    const call = { name: 'document.export', input: { target, destination: 'reader.html' } }
+    expect(await gateway.execute(runId, 'publish', call)).toMatchObject({
+      kind: 'error', code: 'delivery-rejected', message: expect.stringMatching(/Vite.*导出离线网页/),
+    })
+    await expect(readFile(path.join(workspaceRoot, 'reader.html'))).rejects.toMatchObject({ code: 'ENOENT' })
+  } finally {
+    await gateway.stop(runId)
+    await rm(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+}, 25_000)
+
+it('exports an opened HTML draft with its picture through the ordinary document target, preserving the source', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'html-delivery-'))
+  const workspaceRoot = path.join(root, 'workspace')
+  await mkdir(workspaceRoot)
+  const { host, gateway, fileAccess } = deliveryHost(root, workspaceRoot)
   const filename = path.join(workspaceRoot, '活动.html')
   const source = '<img src="toy.png"><button onclick="this.textContent=42">查看</button>' +
     '<input><output></output><script>document.querySelector("output").innerHTML=document.querySelector("input").value</script>'

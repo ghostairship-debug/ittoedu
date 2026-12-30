@@ -45,17 +45,26 @@ export function usesViteTransforms(document: HtmlModuleDocument) {
   return !!graph && Object.values(graph.input.files).some(text => candidate(text) && visit(parseSourceSyntax(text)))
 }
 
+/** Both export paths recognize the same project without executing its scripts. */
+export async function readViteExportProject(sourcePath: string | undefined, requiredTransforms?: HtmlModuleDocument) {
+  if (!sourcePath || path.basename(sourcePath).toLowerCase() !== 'index.html') return
+  if (requiredTransforms && !usesViteTransforms(requiredTransforms)) return
+  const root = path.dirname(sourcePath)
+  const spec = await readViteBuild(root)
+  if (!spec && !await readViteDevScript(root)) return
+  return { root, spec, sourcePath }
+}
+
 /** The build and its dependency capture share a lifetime. Only captured bytes
  * leave the temporary directory, never file handles or an implicit fallback. */
 export async function captureViteExport(
   window: BrowserWindow, documents: DocumentHostService, input: HtmlDocumentExportRequest,
-  sourcePath: string | undefined, capture: (entry: string, frozenEntry?: string) => ReturnType<DocumentHostService['captureHtmlExport']>,
+  filename: string | undefined, capture: (entry: string, frozenEntry?: string) => ReturnType<DocumentHostService['captureHtmlExport']>,
   control?: HtmlBuildControl,
 ) {
-  if (!sourcePath || path.basename(sourcePath).toLowerCase() !== 'index.html') return
-  const root = path.dirname(sourcePath)
-  const spec = await readViteBuild(root)
-  if (!spec && !await readViteDevScript(root)) return
+  const project = await readViteExportProject(filename)
+  if (!project) return
+  const { root, spec, sourcePath } = project
   const previous = await resolveHtmlPreviewResource(root, 'dist/index.html')
   const existing = previous && previous !== sourcePath ? previous : undefined
   const existingBuildRoot = await fs.realpath(path.join(root, 'dist')).catch(() => undefined)
