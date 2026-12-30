@@ -13,7 +13,7 @@ import { htmlDocumentExportSchema } from '../../src/shared/workbench/htmlDocumen
 import { launchTestChromium } from '../helpers/launchTestChromium'
 import { closeTestDocuments } from '../helpers/closeTestDocuments'
 
-const dialog = vi.hoisted(() => ({ showSaveDialog: vi.fn() }))
+const dialog = vi.hoisted(() => ({ showSaveDialog: vi.fn(), showMessageBox: vi.fn() }))
 vi.mock('electron', () => ({ dialog, app: undefined }))
 const parent = {} as BrowserWindow
 let root: string, destination: string, host: DocumentHostService
@@ -241,4 +241,23 @@ it('honors native cancel and prevents exporting over the source or embedded HTML
   }
   expect(await fs.readFile(source, 'utf8')).toContain('child.html')
   expect(await fs.readFile(nested, 'utf8')).toBe('<p>原件</p>')
+})
+
+it('protects the original child page as well as the selected Vite build during export', async () => {
+  const source = path.join(root, 'index.html'), chapter = path.join(root, 'chapter.html')
+  const built = path.join(root, 'dist', 'index.html')
+  await fs.mkdir(path.dirname(built))
+  await fs.writeFile(path.join(root, 'package.json'), JSON.stringify({ scripts: { dev: 'vite' } }))
+  await fs.writeFile(source, '<title>%MODE%</title><iframe src="chapter.html"></iframe>')
+  await fs.writeFile(chapter, '<p>可编辑的分章原稿</p>')
+  await fs.writeFile(built, '<p>已有构建的整课</p>')
+  const input = request(await host.open(source))
+  dialog.showMessageBox.mockResolvedValue({ response: 0 })
+  for (const filePath of [chapter, built]) {
+    dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath })
+    await expect(exportHtmlDocument(parent, host, input)).rejects.toThrow('不能覆盖')
+  }
+  expect(await fs.readFile(chapter, 'utf8')).toBe('<p>可编辑的分章原稿</p>')
+  expect(await exportHtmlDocument(parent, host, input)).toMatchObject({ path: destination })
+  expect(await fs.readFile(destination, 'utf8')).toContain('已有构建的整课')
 })

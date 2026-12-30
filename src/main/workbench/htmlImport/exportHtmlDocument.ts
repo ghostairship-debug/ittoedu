@@ -9,9 +9,20 @@ import { portableHtmlWarnings, preparePortableHtml } from './preparePortableHtml
 
 export async function exportHtmlDocument(window: BrowserWindow, documents: DocumentHostService,
   input: HtmlDocumentExportRequest, control?: HtmlBuildControl) {
-  const capture = (build?: string, frozenEntry?: string) => documents.captureHtmlExport(input, build, frozenEntry).catch(error => {
-    throw new UserFacingError('未能读取网页当前稿', error instanceof Error ? error.message : '文档不可用。', '请确认网页及所需文件仍可用后重试。')
-  })
+  const sourcePaths: string[] = []
+  const capture = async (build?: string, frozenEntry?: string) => {
+    const page = await documents.captureHtmlExport(input, build, frozenEntry).catch(error => {
+      throw new UserFacingError('未能读取网页当前稿', error instanceof Error ? error.message : '文档不可用。', '请确认网页及所需文件仍可用后重试。')
+    })
+    // A build replaces the bytes to package. Both it and the author's
+    // original page can have local children that must remain untouched.
+    const entry = build ?? page.sourcePath
+    if (entry) {
+      sourcePaths.push(entry)
+      for (const name of page.closure.siblingFiles.keys()) sourcePaths.push(path.resolve(path.dirname(entry), name))
+    }
+    return page
+  }
   let captured = await capture(), bytes: Uint8Array | undefined
   let build: Awaited<ReturnType<typeof captureViteExport>>
   const warnings: string[] = []
@@ -34,12 +45,7 @@ export async function exportHtmlDocument(window: BrowserWindow, documents: Docum
   }
   if (control?.signal.aborted) return null
   const { filename, sourcePath, closure } = captured
-  const sourcePaths = documents.registry.listIdentities().flatMap(({ binding }) => binding.kind === 'file' ? [binding.path] : [])
-  if (sourcePath) {
-    sourcePaths.push(sourcePath)
-    if (build) sourcePaths.push(build.entry)
-    for (const name of closure.siblingFiles.keys()) sourcePaths.push(path.resolve(path.dirname(build?.entry ?? sourcePath), name))
-  }
+  for (const { binding } of documents.registry.listIdentities()) if (binding.kind === 'file') sourcePaths.push(binding.path)
   const result = await writeHtmlFile(window, path.parse(filename).name + ' - 离线.html', {
     bytes, sourcePaths, existingBuildRoot: build?.existingBuildRoot, signal: control?.signal,
   }, sourcePath)
