@@ -137,10 +137,51 @@ it('assembles an editable multi-page course and exports the same activities with
   expect(offline).not.toContain('src="lesson.js"')
 })
 
-it('keeps a custom project with a preface when the author opts out of assembly', async () => {
+it('builds a named section course in a single author turn without a catalog lookup', async () => {
+  const job = { name:'produce', input:{action:'create',to:'index.html',layout:'sections'} }
+  const input = {title:'看与说',pages:[
+    {title:'活动一',chapter:'看图',main:'图'},
+    {title:'活动二',steps:['比较']},
+    {title:'活动三',chapter:'说说看',aside:'试说'},
+  ]}
+  const {send,requests,workspaceRoot} = await creationWorkspace(i =>
+    [job,{name:'composeCourse',input}][i-1] ?? '已交付。', undefined,true,classroom().preview,true)
+  expect((await send('做一个可以从两个环节任选开始的互动课堂。')).status).toBe('completed')
+  expect(requests).toHaveLength(3)
+  expect(requests.map(r=>r.selection.parameters?.tool_choice)).toEqual([undefined,'required',undefined])
+  const html = await readFile(join(workspaceRoot,'index.html'),'utf8')
+  expect(html).toContain('<button data-to="2">说说看</button>')
+  expect(html).not.toContain('<dialog class="c-menu"')
+  expect(sharedPageSource(html)?.pages.map(p => p.title)).toEqual(input.pages.map(p => p.title))
+})
+
+it('accepts a repeated standalone destination without manufacturing a second project', async () => {
+  const job = {name:'produce',input:{action:'create',to:'index.html',offline:'index.html',layout:'quest'}}
+  const input = {title:'抉择',pages:[{title:'开始',paths:{向前:'结果'}},{title:'结果',paths:{}}]}
+  const {send,workspaceRoot,requests} = await creationWorkspace(i=>
+    [job,{name:'composeCourse',input}][i-1] ?? '已保存。',undefined,true,classroom().preview,true)
+  expect((await send('按自己的决定推进故事，离线看。')).status).toBe('completed')
+  expect(requests).toHaveLength(3)
+  expect(await readFile(join(workspaceRoot,'index.html'),'utf8')).toContain('data-nav="story"')
+})
+
+it('retains the chosen course when the source project is named by folder and a separate offline page', async () => {
+  const job = {name:'produce',input:{action:'create',to:'源工程',offline:'index.html',layout:'sections'}}
+  const input = {title:'实验',pages:[{title:'一',chapter:'观察'},{title:'二',chapter:'验证'}]}
+  const {send,workspaceRoot,requests} = await creationWorkspace(i=>
+    [job,{name:'composeCourse',input}][i-1] ?? '已保存。',undefined,true,classroom().preview,true)
+  const run = await send('课堂板块可以任选，离线看。')
+  expect(run.status,JSON.stringify(run.remainingGoal)).toBe('completed')
+  expect(requests[1].tools?.map(t=>t.name)).toEqual(['composeCourse'])
+  for (const file of ['源工程/index.html','index.html']) {
+    expect(await readFile(join(workspaceRoot,file),'utf8')).toContain('<button data-to="1">验证</button>')
+  }
+})
+
+it.each([true,false])('keeps a custom project with a preface when the author opts out of assembly (form %s)', async form => {
   const job = {name:'produce',input:{action:'create',to:'index.html',project:true,layout:'course'}}
   const result = '这份课件使用自定场景。\n\n<<<file index.html>>>\n' + source + '\n<<<file data.js>>>\nconst data = [1,2]'
-  const {send,workspaceRoot} = await creationWorkspace(i=>[job,result][i-1] ?? '已保存。',undefined,true,classroom().preview,true)
+  const {send,workspaceRoot} = await creationWorkspace(i=>[job,form ? {name:'composeCourse',input:{source:result}} : result][i-1] ?? '已保存。',undefined,true,classroom().preview,true)
   expect((await send('用自定场景交折纸课。')).status).toBe('completed')
   expect(await readFile(join(workspaceRoot,'index.html'),'utf8')).toBe(source)
   expect(await readFile(join(workspaceRoot,'data.js'),'utf8')).toBe('const data = [1,2]')
@@ -149,7 +190,8 @@ it('keeps a custom project with a preface when the author opts out of assembly',
 it('lets authors opt out after selection and bypasses layouts for unselected work', async () => {
   for (const layout of ['course','inquiry',undefined]) {
     const job = {name:'produce',input:{action:'create',to:'index.html',layout}}
-    const result = layout === 'inquiry' ? {name:'fillInquiry',input:{fullPage:source}} : source
+    const result = layout === 'inquiry' ? {name:'fillInquiry',input:{fullPage:source}}
+      : layout === 'course' ? {name:'composeCourse',input:{source}} : source
     const {send,requests,workspaceRoot} = await creationWorkspace(i=>[job,result][i-1] ?? '已保存。',undefined,true,classroom().preview,true)
     const run = await send('按我的设计自制一份折纸互动网页。')
     expect(run.status).toBe('completed')

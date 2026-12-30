@@ -13,8 +13,10 @@ type Plan = {pages: Material[]; lab?: unknown; nav?: Route}
 
 export function resolveRoute(flow: CourseFlow, input: Plan): Route {
   if (input.nav) return input.nav
-  if (routes.some(n => n === flow)) return flow as Route
+  // An authored decision graph needs traversal history. Inferring a map
+  // here would let students open outcomes directly and skip each decision.
   if (input.pages.some(p => p.paths)) return 'story'
+  if (routes.some(n => n === flow)) return flow as Route
   if (input.pages.some(p => p.chapter)) return 'sections'
   if (input.lab) return 'lab'
   return 'deck'
@@ -79,22 +81,87 @@ body[data-nav=story] [data-frame=panorama] .c-scene::after{display:none}
 }`},
 ]
 
-// A named local override wins. Otherwise, prioritize the active environment,
-// then the most specific matching content shape, then a stable tie break.
-export function chooseRecipe(page: Material, nav: Route, catalog = pageRecipes): Recipe {
-  const override = page.frame && catalog.find(r => r.id === page.frame)
-  if (override) return override
-  const facts = pageFacts(page, nav)
-  let best = pageRecipes[0]!
-  let score = -1
-  for (const recipe of catalog) {
-    const keys = Object.keys(recipe.when) as (keyof typeof facts)[]
-    if (!keys.every(k => facts[k] === recipe.when[k])) continue
-    const weight = keys.length + (recipe.when.nav ? Object.keys(facts).length : 0)
-    if (weight > score || weight === score && recipe.id < best.id) {
-      best = recipe
+// Concrete whole-course variants are also host data. Adding designs never
+// changes produce.layout or composeCourse's input schema.
+type CourseFacts = {
+  nav:Route; flow:CourseFlow; artwork:boolean; branch:boolean; chapters:boolean
+  assessment:boolean; lab:boolean; single:boolean; long:boolean; custom:boolean
+}
+export type Preset = {
+  id:string; when:Partial<CourseFacts>; theme:'chalk'|'studio'|'field'|'press'; css?:string
+}
+
+export const coursePresets: Preset[] = [
+  {id:'board',when:{},theme:'chalk'},
+  {id:'observation',when:{flow:'explore'},theme:'field'},
+  {id:'practice',when:{flow:'practice'},theme:'studio'},
+  {id:'workbook',when:{nav:'sections'},theme:'press'},
+  {id:'storybook',when:{nav:'story'},theme:'studio'},
+  {id:'mission',when:{nav:'quest'},theme:'studio'},
+  {id:'bench',when:{nav:'lab'},theme:'field'},
+  {id:'archive',when:{nav:'dossier'},theme:'field'},
+  {id:'theatre',when:{nav:'story',artwork:false,custom:false},theme:'studio',css:`
+/* An unillustrated scene becomes a recital stage, using only its own text. */
+body[data-preset=theatre]{
+  overflow-x:hidden;background:radial-gradient(ellipse at 50% 66%,#543046 0%,#210f22 47%,#0e0b18 81%)
+}
+body[data-preset=theatre]::before,body[data-preset=theatre]::after{
+  content:"";display:block;pointer-events:none;position:absolute;inset:0;z-index:-1
+}
+body[data-preset=theatre]::before{
+  background:repeating-linear-gradient(90deg,#240c1c,#681e31 2%,#a63e46 5%,#50142a 7%,#2a0b1b 9%);
+  mask-image:linear-gradient(90deg,#000,#0004 12%,transparent 27%,transparent 73%,#0004 88%,#000)
+}
+body[data-preset=theatre]::after{
+  background:conic-gradient(from 156deg at 39% -10%,transparent,#ffce8930 10deg,#ffce891a 31deg,transparent 46deg),
+    conic-gradient(from 131deg at 76% -12%,transparent,#ffe8b512 57deg,#ffeab224 75deg,transparent 88deg),
+    radial-gradient(ellipse 44% 4% at 50% 86%,#feb77829,transparent)
+}
+body[data-preset=theatre] .c-heading{align-self:center;text-align:center}
+body[data-preset=theatre] .c-heading h1{font-size:clamp(22px,2vw,36px);color:#ffcf90;letter-spacing:.22em}
+body[data-preset=theatre] .slide.active .c-body{justify-content:center;gap:5svh;text-align:center;margin:auto;width:min(94%,45em)}
+body[data-preset=theatre] .c-scene{font:600 clamp(30px,min(4.1vw,7svh),80px)/1.62 'STZhongsong','KaiTi',serif;text-wrap:balance;color:#fff6e0}
+body[data-preset=theatre] .c-task{font-size:1.02em;color:#ffdfca}
+body[data-preset=theatre] .c-paths{justify-content:center;gap:1em;margin-top:.8em}
+body[data-preset=theatre] .c-paths button{background:#411828af;border:1px solid #f1c7929c}
+body[data-preset=theatre] .c-step{text-align:left}
+@media(prefers-reduced-motion:no-preference){
+  @keyframes voice-light{from{opacity:.38}to{opacity:1}}
+  @keyframes speak{from{opacity:0;transform:translateY(.5em);filter:blur(6px)}}
+  body[data-preset=theatre]::after{animation:voice-light 5s ease-in-out infinite alternate}
+  body[data-preset=theatre] .slide.active .c-scene{animation:speak .65s both}
+}
+`},
+]
+
+// Match the active teaching environment first. Never rank by title keywords
+// or by the order in which files happened to be loaded.
+function select<T extends {nav:Route}, V extends {id:string;when:Partial<T>}>(facts:T, catalog:V[], fallback:V) {
+  let best = fallback, score = -1
+  for (const item of catalog) {
+    const keys = Object.keys(item.when) as (keyof T)[]
+    if (!keys.every(k => facts[k] === item.when[k])) continue
+    const weight = keys.length + (item.when.nav ? Object.keys(facts).length : 0)
+    if (weight > score || weight === score && item.id < best.id) {
+      best = item
       score = weight
     }
   }
   return best
+}
+
+export function choosePreset(flow: CourseFlow, input:Plan & {script?:string;css?:string}, catalog = coursePresets) {
+  const { pages } = input
+  const facts:CourseFacts = {
+    flow,nav:resolveRoute(flow,input),single:pages.length===1,long:pages.length>10,
+    artwork:pages.some(p => !!p.compare || /<(?:img|picture|svg|canvas|video|iframe)\b/i.test((p.main??'')+(p.aside??''))),
+    branch:pages.some(p => !!p.paths),chapters:pages.some(p => !!p.chapter),lab:!!input.lab,
+    assessment:pages.some(p=>!!(p.choices?.length || p.order?.length)),custom:!!(input.css || input.script),
+  }
+  return select(facts,catalog,coursePresets[0]!)
+}
+
+export function chooseRecipe(page: Material, nav: Route, catalog = pageRecipes): Recipe {
+  const override = page.frame && catalog.find(r => r.id === page.frame)
+  return override || select(pageFacts(page,nav),catalog,pageRecipes[0]!)
 }

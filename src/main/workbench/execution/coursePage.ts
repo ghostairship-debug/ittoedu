@@ -8,7 +8,7 @@ import { courseCursor, courseNavigation } from './courseNavigation'
 import { courseStyle } from './courseStyle'
 import { courseMotion } from './courseMotion'
 import { courseThemes } from './courseThemes'
-import { chooseRecipe, resolveRoute, routes, type CourseFlow, type Recipe } from './courseRecipes'
+import { choosePreset, chooseRecipe, resolveRoute, routes, type CourseFlow, type Recipe } from './courseRecipes'
 import { pathButtons, pressStyle, routeSurface } from './courseRoutes'
 import { labSchema, labSurface } from './courseLab'
 import { questSurface } from './courseQuest'
@@ -17,7 +17,7 @@ import { dossierSurface } from './courseDossier'
 const guide: Record<CourseFlow,string> = {
   explore:'先记录首题初猜，末尾讲评。', reading:'可随时返回首页原文。', practice:'可回看最近的分步例题。',
   course:'', sections:'每个板块首项写 chapter 名，可直接选讲。', linear:'依次推进，无跳页。',
-  story:'故事按序推进。分岔处 paths 写选项到目标标题的映射，空对象收束。',
+  story:'按选择推进，空 paths 收束，可沿原路返回。',
   lab:'lab 给横轴名、取值和对应测量序列，常驻实验台。', dossier:'各项为可收藏、对照的线索，末项作判定。',
   quest:'每项为地图任务，挑战成功收集星星。',
 }
@@ -36,23 +36,25 @@ const course = z.object({
   lab:labSchema.optional(), css:z.string().optional(), script:z.string().optional(),
 })
 
-// Offer the parts needed for this intent. Direct overrides are accepted by
-// the same parser regardless of which fields are advertised to this author.
+// One content contract for every teaching intent. A custom manuscript goes
+// back through the normal HTML / split-project path without a second turn.
 export function courseSubmission(flow: CourseFlow, to: string, project = false) {
-  const page = pageSchema.omit({
-    ...(flow === 'sections' || flow === 'course' ? {} : {chapter:true}),
-    ...(flow === 'story' || flow === 'course' ? {} : {paths:true}),
+  const form = course.partial().extend({
+    source:z.string().optional().describe(project
+      ? '自制工程可只交 source，每件以独立一行 <<<file 相对路径>>> 开头，入口 '+to
+      : '自制整页可只交 source，填完整 HTML'),
   })
-  const form = (flow === 'lab' ? course : course.omit({lab:true})).extend({pages:z.array(page).min(1)})
   const { $schema, ...schema } = z.toJSONSchema(form)
   return {
     tool:{
       name:'composeCourse', inputSchema:schema as ModelJsonObject,
-      description:'一次交整课。' + guide[flow]
-        + 'main、aside 可放 HTML。steps 用“展开下一步”揭示，compare 对照 main，choices 单选，不评分省 correct，order 交正确顺序。可换 nav、以 frame 指定 split 或 stack，或自写样式与互动。',
+      description:'交 title 和 pages 即可。' + guide[flow]
+        + 'main、aside 可放 HTML。steps 逐步揭示，compare 对照 main，choices 单选，不评分省 correct，order 给正确顺序。chapter 分组，paths 按钮指向标题。可另配导航、样式和脚本。',
     } satisfies ModelToolDefinition,
     body(args:string) {
-      const input = course.parse(JSON.parse(args))
+      const data = JSON.parse(args)
+      if (typeof data?.source === 'string' && data.source.trim()) return data.source as string
+      const input = course.parse(data)
       const nav = resolveRoute(flow,input)
       const {pages} = input
       const steps = pages.flatMap((p,i) => p.steps?.length ? [i+1] : [])
@@ -93,15 +95,15 @@ export function composeCourse(input:z.infer<typeof course>, flow:CourseFlow, to:
   const classic = nav === 'deck'
   const recipes = pages.map(p => chooseRecipe(p,nav))
   const body = pages.map((_,i) => scene(pages,i,i === predict,recipes[i]!)).join('\n\n')
-  const theme = input.theme ?? (nav === 'sections' ? 'press' : nav === 'story' || nav === 'quest' || flow === 'practice' ? 'studio'
-    : nav === 'lab' || nav === 'dossier' || flow === 'explore' ? 'field' : 'chalk')
+  const preset = choosePreset(flow,input)
+  const theme = input.theme ?? preset.theme
   const surfaces = [routeSurface(nav,pages)]
   if (input.lab) surfaces.push(labSurface(input.lab))
   if (nav === 'quest') surfaces.push(questSurface)
   if (nav === 'dossier') surfaces.push(dossierSurface)
   const css = [courseStyle, interactive ? activityStyle : '', ...new Set(recipes.map(r => r.css)),
     theme === 'press' ? '' : courseThemes[theme], ...surfaces.map(s => s.css),
-    theme === 'press' ? pressStyle : '', input.css].join('\n')
+    theme === 'press' ? pressStyle : '', preset.css, input.css].join('\n')
   const script = ';(() => {\n' + (interactive ? activityScript : 'function readAnswers() {return []}\n')
     + courseNavigation + '\n;' + surfaces.map(s => s.script).join('\n;')
     + '\n;' + courseMotion(theme === 'press' ? 'field' : theme,!input.script && /<svg\b/i.test(body)) + '\n})();\n' + (input.script ?? '')
@@ -114,7 +116,7 @@ export function composeCourse(input:z.infer<typeof course>, flow:CourseFlow, to:
 <title>${title}</title>
 ${project ? '<link rel="stylesheet" href="lesson.css">' : '<style>'+css.replace(/<\/style/gi,'<\\/style')+'</style>'}
 </head>
-<body data-course="${flow}" data-nav="${nav}">
+<body data-course="${flow}" data-nav="${nav}" data-preset="${preset.id}">
 <header class="c-top">${classic ? '<button data-act="menu">☰ 目录</button>' : home ? '<button data-act="home">'+home+'</button>' : ''}<strong>${title}</strong><button data-act="reference" hidden></button>${classic ? '' : '<button data-act="restart">重新开课</button>'}</header>
 ${surfaces.map(s => s.html).join('\n')}
 <main class="c-deck">

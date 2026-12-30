@@ -4625,7 +4625,7 @@ export class ExecutionEngine {
     if (submission) tools.push(submission.tool)
     // Layout was already chosen by produce. Scope the response format to this
     // author only, leaving ordinary turns and plain text continuation untouched.
-    const form = submission?.tool.name === 'fillInquiry' && ['openai-chat', 'openai-responses', 'chatgpt-responses'].includes(effectiveModelProtocol(selection))
+    const form = submission && ['openai-chat', 'openai-responses', 'chatgpt-responses'].includes(effectiveModelProtocol(selection))
       && (selection.parameters?.tool_choice ?? 'auto') === 'auto'
       ? { ...selection, parameters: { ...selection.parameters, tool_choice: 'required' } } : selection
     const parts: ProjectPart[] = []

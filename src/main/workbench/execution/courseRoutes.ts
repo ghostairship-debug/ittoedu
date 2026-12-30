@@ -30,7 +30,11 @@ export function pathButtons(paths: Record<string,string> | undefined, pages: {ti
 
 const chapterScript = `
 const chapters = Array.from(document.querySelectorAll('.c-chapters button'))
-for (const b of chapters) b.onclick = () => courseGo(+b.dataset.to)
+const positions = new Map()
+for (const b of chapters) b.onclick = () => {
+  const at = b.hasAttribute('aria-current') ? undefined : positions.get(b)
+  courseGo(at ?? +b.dataset.to)
+}
 function markChapter() {
   const here = chapters.findLast(b => +b.dataset.to <= courseAt)
   for (const b of chapters) {
@@ -38,6 +42,7 @@ function markChapter() {
     else b.removeAttribute('aria-current')
   }
   if (here) {
+    positions.set(here,courseAt)
     const list = here.parentElement
     if (list.scrollWidth > list.clientWidth) list.scrollLeft = here.offsetLeft-(list.clientWidth-here.offsetWidth)/2
   }

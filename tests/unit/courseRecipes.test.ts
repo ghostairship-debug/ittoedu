@@ -1,0 +1,85 @@
+import { expect, it } from 'vitest'
+import { courseSubmission } from '../../src/main/workbench/execution/coursePage'
+import { choosePreset, chooseRecipe, coursePresets, pageRecipes, resolveRoute, type Recipe, type Preset } from '../../src/main/workbench/execution/courseRecipes'
+
+function assembled(result:ReturnType<ReturnType<typeof courseSubmission>['body']>) {
+  if (typeof result === 'string') throw new Error('Expected a composed course')
+  return result.parts
+}
+
+it('uses structure and author overrides rather than the subject or words in a title', () => {
+  const a = {title:'任务地图 · 实验台',main:'<p>甲</p>'}
+  expect(resolveRoute('course',{pages:[a]})).toBe('deck')
+  expect(resolveRoute('course',{pages:[a,{chapter:'乙'}]})).toBe('sections')
+  expect(resolveRoute('course',{pages:[{...a,paths:{乙:'丙'}}]})).toBe('story')
+  const graph = {pages:[{...a,paths:{乙:'丙'}}]}
+  expect(resolveRoute('quest',graph)).toBe('story')
+  expect(resolveRoute('quest',{...graph,nav:'sections'})).toBe('sections')
+  expect(resolveRoute('course',{pages:[a],lab:{}})).toBe('lab')
+  expect(resolveRoute('reading',{nav:'linear',pages:[{chapter:'甲'}]})).toBe('linear')
+  expect(chooseRecipe({main:'<svg></svg>',aside:'甲'},'story').id).toBe('panorama')
+  expect(chooseRecipe({main:'<svg></svg>',frame:'split'},'story').id).toBe('split')
+  expect(chooseRecipe({main:'甲',steps:['乙'],choices:[{}]},'sections').stepsWithScene).toBe(true)
+})
+
+it('keeps hundreds of local alternatives out of the author interface and only ships selected styles', () => {
+  const tool = () => courseSubmission('sections','index.html')
+  const before = tool().tool
+  // Synthetic shape combinations, not a claim of 512 distinct published designs.
+  const extra:Recipe[] = Array.from({length:512},(_,n) => ({
+    id:'variant-'+n,
+    when:{nav:'sections',choices:!!(n&1),order:!!(n&2),steps:!!(n&4),picture:!!(n&8),
+      compare:!!(n&16),paths:!!(n&32),aside:!!(n&64),quote:!!(n&128),table:!!(n&256)},
+    css:'.probe-'+n+'{color:teal}',
+  }))
+  const page = {title:'甲',chapter:'乙',main:'<table></table>',aside:'丙',steps:['丁'],choices:[{html:'戊'}]}
+  const wanted = 256+64+4+1
+  const saved = pageRecipes.length
+  try {
+    pageRecipes.push(...extra)
+    expect(tool().tool).toEqual(before)
+    expect(chooseRecipe(page,'sections').id).toBe('variant-'+wanted)
+    expect(chooseRecipe(page,'sections',[...pageRecipes].reverse()).id).toBe('variant-'+wanted)
+    expect(chooseRecipe({...page,frame:'stack'},'sections').id).toBe('stack')
+    const html = String(assembled(tool().body(JSON.stringify({title:'测试',pages:[page]})))[0]!.body)
+    expect(html.match(/\.probe-\d+/g)).toEqual(['.probe-'+wanted])
+    expect(html).toContain('丁')
+    expect(html).toContain('戊')
+  } finally { pageRecipes.length = saved }
+})
+
+it('selects a matching whole course without sending the library to the author', () => {
+  const examples = Array.from({length:512},(_,i):Preset=>({
+    id:'option-'+i,theme:'field',css:'.only-'+i+'{color:blue}',
+    when:{nav:i&256?'story':'deck',artwork:!!(i&1),branch:!!(i&2),chapters:!!(i&4),
+      assessment:!!(i&8),lab:!!(i&16),single:!!(i&32),long:!!(i&64),custom:!!(i&128)},
+  }))
+  const data = {pages:[{title:'甲',main:'出发',paths:{走:'乙'}},{title:'乙'}],title:'无图故事'}
+  const before = courseSubmission('course','index.html').tool
+  expect(choosePreset('course',data).id).toBe('theatre')
+  const length = coursePresets.length
+  try {
+    coursePresets.push(...examples)
+    const submit = courseSubmission('course','index.html')
+    expect(submit.tool).toEqual(before)
+    expect(choosePreset('course',data,[...coursePresets].reverse()).id).toBe('option-258')
+    expect(String(assembled(submit.body(JSON.stringify(data)))[0]!.body).match(/\.only-\d+/g)).toEqual(['.only-258'])
+    expect(choosePreset('course',{...data,pages:[{...data.pages[0],main:'<img alt="图">'}]}).id).toBe('option-291')
+  } finally { coursePresets.length = length }
+})
+
+it('keeps custom styling, scripts and nested scene paths when composing a course', () => {
+  const args = {title:'风',pages:[{chapter:'开场',title:'一',paths:{'甲':'三','乙':'二'}},
+    {title:'二',main:'<canvas id="custom"></canvas>'},{title:'三',paths:{}}],
+    nav:'sections',theme:'press',css:'#custom{display:block}',script:'window.author = 1'}
+  const author = courseSubmission('reading','src/index.html',true)
+  const schema = author.tool.inputSchema
+  for (const name of ['paths','chapter']) expect(schema).toHaveProperty('properties.pages.items.properties.'+name)
+  expect(schema).toHaveProperty('properties.lab')
+  const parts = assembled(author.body(JSON.stringify(args)))
+  expect(parts.map(p => p.to)).toEqual(['src/index.html','src/lesson.css','src/lesson.js'])
+  expect(parts[0]!.body).toContain('data-to="2">甲')
+  expect(parts[0]!.body).toContain('id="custom"')
+  expect(parts[1]!.body).toContain(args.css)
+  expect(parts[2]!.body).toContain(args.script)
+})
