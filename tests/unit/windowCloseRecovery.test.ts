@@ -65,6 +65,7 @@ vi.mock('../../src/main/workbench/execution/ExecutionDesktopService', () => ({ e
 vi.mock('../../src/main/workbench/external/externalDesktopService', () => ({ externalMcpService: async () => ({ stopForDocument: controls.stopExternal }) }))
 
 import { createMainWindow } from '../../src/main/createWindow'
+import { isAllowedHtmlPreviewFrameUrl } from '../../src/main/security'
 
 async function openWindow() {
   const state = { attachWindow: vi.fn(), detachWindow: vi.fn(), isDirty: () => controls.dirty, setDirty: vi.fn() }
@@ -87,6 +88,36 @@ beforeEach(() => {
   controls.clearRecovery.mockClear(); controls.clearFrames.mockReset(); controls.releaseLeases.mockReset()
 })
 afterEach(() => { ipcMain.removeAllListeners(); vi.useRealTimers() })
+
+it('keeps input history in the focused preview, routes other shortcuts to the author and drops late focus reads', async () => {
+  const { window } = await openWindow()
+  const url = 'courseware-preview://example.app/entry.html'
+  const frame = { url, executeJavaScript: vi.fn(async () => true) }
+  const contents = Object.assign(window.webContents, { focusedFrame: frame, isDestroyed: () => false,
+    undo: vi.fn(), redo: vi.fn() })
+  const allowed = vi.mocked(isAllowedHtmlPreviewFrameUrl).mockImplementation(candidate => candidate === url)
+  const press = (key: string) => {
+    const preventDefault = vi.fn()
+    contents.emit('before-input-event', { preventDefault } as Electron.Event,
+      { key, type: 'keyDown', control: true } as Electron.Input)
+    expect(preventDefault).toHaveBeenCalledOnce()
+  }
+  try {
+    press('z'); await settle()
+    press('y'); await settle()
+    expect(contents.undo).toHaveBeenCalledOnce()
+    expect(contents.redo).toHaveBeenCalledOnce()
+    expect(contents.executeJavaScript).not.toHaveBeenCalled()
+
+    frame.executeJavaScript.mockResolvedValue(false)
+    press('z'); await settle()
+    expect(contents.executeJavaScript).toHaveBeenCalledWith(expect.stringContaining('"direction":"undo"'), true)
+    press('y')
+    Object.assign(contents, { focusedFrame: { ...frame } })
+    await settle()
+    expect(contents.executeJavaScript).toHaveBeenCalledOnce()
+  } finally { allowed.mockReset() }
+})
 
 describe('window close recovery handshake', () => {
   it.each(['preserve', 'save', 'discard'] as const)('waits for return-to-editing from an open recovery dialog after the %s renderer is ready', async mode => {

@@ -188,19 +188,29 @@ export async function createMainWindow(
   )
 
   window.webContents.on('before-input-event', (event, input) => {
-    const focusedPreviewUrl = window.webContents.focusedFrame?.url ?? ''
-    const focusedPreview = isAllowedHtmlPreviewFrameUrl(focusedPreviewUrl, window.webContents.id)
+    const contents = window.webContents
+    const frame = contents.focusedFrame
+    const focusedPreviewUrl = frame?.url ?? ''
+    const focusedPreview = isAllowedHtmlPreviewFrameUrl(focusedPreviewUrl, contents.id)
     const shortcut = input.type === 'keyDown' && !input.isAutoRepeat ? editorShortcut({ key: input.key,
       ctrlKey: input.control, metaKey: input.meta, shiftKey: input.shift, altKey: input.alt, isComposing: input.isComposing }) : undefined
     const historyDirection = focusedPreview && (shortcut === 'undo' || shortcut === 'redo') ? shortcut : null
-    if (historyDirection) {
+    if (historyDirection && frame) {
       event.preventDefault()
-      // The physical shortcut is observed by Main, not reported by untrusted page JS.
-      if (!window.isDestroyed()) {
+      // Main owns the physical shortcut. A live form edits its own history,
+      // even when the author document also has an undoable change.
+      void frame.executeJavaScript(`(() => {
+        let node = document.activeElement
+        while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement
+        return !!(node?.isContentEditable || node?.matches('input, textarea, select, [role="textbox"]'))
+      })()`).then(editing => {
+        if (window.isDestroyed() || contents.isDestroyed() || contents.focusedFrame !== frame
+          || frame.url !== focusedPreviewUrl || !isAllowedHtmlPreviewFrameUrl(focusedPreviewUrl, contents.id)) return
+        if (editing) return contents[historyDirection]()
         const detail = JSON.stringify({ url: focusedPreviewUrl, direction: historyDirection })
-        void window.webContents.executeJavaScript(
-          `window.dispatchEvent(new CustomEvent('courseware:html-preview-history', { detail: ${detail} }))`, true).catch(() => undefined)
-      }
+        return contents.executeJavaScript(
+          `window.dispatchEvent(new CustomEvent('courseware:html-preview-history', { detail: ${detail} }))`, true)
+      }).catch(() => undefined)
       return
     }
     const saveShortcut = shortcut === 'save'
