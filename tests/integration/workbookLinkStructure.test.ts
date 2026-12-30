@@ -4,6 +4,11 @@ import { applyLinkagePlan, planOfficeField, planProgramCell, planWorkbookUnbindi
   type LinkageProjectSnapshot, type OfficeRenderer, WorkspaceViewConflict } from '../../src/core/office/linkage'
 import { projectEmbeddedOffice as embeddedOffice } from '../../src/main/workbench/office/embeddedOfficeProjection'
 import { projectEmbeddedWorkbook as run } from '../../src/main/workbench/office/embeddedWorkbookProjection'
+import { ProjectEditSession } from '../../src/core/v2/projectEdit'
+import { executeGlxOffice } from '../../src/main/workbench/glx/GlxOffice'
+import { separatePlacement } from '../../src/main/workbench/glx/GlxPlacedSource'
+import { applyProjectEditToSession } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
+import { duplicatePages } from '../../src/renderer/glx/glxPageOperations'
 import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { resourceContentSha256 } from '../../src/shared/resourceContent'
 import type { WorkbookStructureCommand } from '../../src/shared/workbench/workbookStructure'
@@ -157,6 +162,36 @@ it('keeps the linked version on a newly ambiguous record unless this exact revis
   await expect(refresh(changed.bytes, review.version)).rejects.toThrow(WorkspaceViewConflict)
   expect(capacity(await refresh(back.bytes, review.version))).toBe(16)
 })
+
+it('keeps live workbook fields on copied pages, private layers and a later detached layer after saving and reopening', async () => {
+  const { initial } = await originals()
+  const html = (value: number) => '<output id="count">实报 ' + value + ' 人</output><p>上期 25 人</p>'
+  const files = ['index.html', 'private.html', 'shared.html']
+  const scope = await glxOfficeSession({ ...Object.fromEntries(files.map(file => [file, html(25)])), [path]: initial.bytes }, {
+    links: files.map(file => ({ id: file, from: { path, sheet, field: 'C3' },
+      to: { path: file, field: 'count', prefix: '实报 ', suffix: ' 人' } })),
+    publicCells: [{ path, sheet, cells: ['C3'], pages: ['index.html'], aliases: { C3: 'B2' }, sheetAlias: '原报名' }],
+  })
+  const draft = scope.snapshot()
+  for (const id of ['private', 'shared']) draft.canvas.blocks.push({ id, pageId: 'start', path: id + '.html',
+    shared: id === 'shared', frame: { x: 0, y: 0, w: 120, h: 40, z: 1 } })
+  await scope.session.commit(draft, scope.session.revision)
+  const { operations, copies: [pageId] } = duplicatePages(scope.snapshot(), ['start'])
+  await applyProjectEditToSession(scope.owner, { operationId: 'copy', expectedRevision: scope.session.revision, operations }, { actor: 'human' })
+  await scope.edit(path, [{ sheet, cell: 'C3', value: 27 }])
+  const next = scope.snapshot()
+  const copy = next.deck.pages.find(page => page.id === pageId)!
+  expect(next.files[copy.path]).toBe(html(27))
+  expect(next.bindings.publicCells).toMatchObject([{ pages: ['index.html', copy.path], aliases: { C3: 'B2' }, sheetAlias: '原报名' }])
+  separatePlacement(next, 'shared.html', pageId + ':shared', pageId)
+  await scope.session.commit(next, scope.session.revision)
+  const cold = new ProjectEditSession(await scope.save())
+  await executeGlxOffice(cold, 'office.edit', { path, content: { format: 'xlsx', edits: [{ sheet, cell: 'C3', value: 31 }] } },
+    { expectedRevision: cold.revision })
+  const final = cold.snapshot()
+  expect(final.bindings.links).toHaveLength(6)
+  for (const item of [...final.deck.pages, ...final.canvas.blocks]) expect(final.files[item.path]).toBe(html(31))
+}, 30000)
 
 it('keeps a chosen caption separate from the program, a script and a second identical value', async () => {
   const { initial } = await originals()

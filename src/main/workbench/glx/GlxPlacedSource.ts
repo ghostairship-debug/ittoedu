@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { posix } from 'node:path'
 import { blockOnPage, entryPage, type ProjectData } from '../../../core/v2/guolingProject'
 import { deliveryFiles, htmlOwner, localReference } from '../../../core/v2/glxDeliveryFiles'
@@ -16,10 +15,6 @@ function copyView(project: ProjectData, path: string) {
   let copy = stem + ' 副本' + ext
   for (let n = 2; names.has(pathKey(copy)); n++) copy = stem + ' 副本' + n + ext
   sourceEditor(project).copyView(path, copy)
-  const { links } = project.bindings
-  for (const link of links.filter(item => item.to.path === path)) {
-    links.push({ ...structuredClone(link), id: randomUUID(), to: { ...link.to, path: copy } })
-  }
   return copy
 }
 

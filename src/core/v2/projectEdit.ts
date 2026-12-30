@@ -64,7 +64,7 @@ const operation = z.discriminatedUnion('op', [
   object({ op: z.literal('state.add'), state }),
   object({ op: z.literal('state.update'), stateId: id, patch: state.extend({ background: pageBackground.nullable() }).omit({ id: true, pageId: true }).partial() }),
   object({ op: z.literal('state.remove'), stateId: id }),
-  publishedCells.pick({ path: true, sheet: true, cells: true, pages: true }).extend({ op: z.literal('workbook.publish') }),
+  publishedCells.pick({ path: true, sheet: true, cells: true, pages: true, aliases: true, sheetAlias: true }).extend({ op: z.literal('workbook.publish') }),
   object({ op: z.literal('binding.link'), binding }),
   object({ op: z.literal('binding.unlink'), bindingId: id }),
   object({ op: z.literal('binding.update'), bindingId: id, patch: binding.omit({ id: true }).partial() }),
@@ -128,6 +128,10 @@ export function sourceEditor({ files, bindings }: ProjectData) {
   // Clipboard transfers decide separately which readings travel or freeze.
   function copyView(from: string, to: string) {
     copy(from, to)
+    // Incoming fields follow the new view. Consumers of the original still read the original.
+    for (const link of bindings.links.filter(item => item.to.path === from)) {
+      bindings.links.push({ ...structuredClone(link), id: crypto.randomUUID(), to: { ...link.to, path: to } })
+    }
     for (const view of [...bindings.publicCells ?? [], ...bindings.trials ?? []]) {
       if (view.pages?.includes(from)) view.pages.push(to)
     }
@@ -628,7 +632,11 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, sources
           for (const cell of view.cells) added.delete(cell)
         }
       }
-      if (added.size) views.push({ path, sheet, cells: [...added], ...(op.pages && { pages: op.pages }) })
+      if (added.size) {
+        const aliases = Object.fromEntries(Object.entries(op.aliases ?? {}).filter(([key]) => added.has(key)))
+        views.push({ path, sheet, cells: [...added], ...(op.pages && { pages: op.pages }),
+          ...(op.sheetAlias && { sheetAlias: op.sheetAlias }), ...(Object.keys(aliases).length && { aliases }) })
+      }
       break
     }
     case 'binding.link': links.push(op.binding); break
