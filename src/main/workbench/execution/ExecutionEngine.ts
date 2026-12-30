@@ -1,6 +1,7 @@
 import { executionFileContextSchema, formatExecutionFileContext, isExecutionFileContext } from '../../../shared/workbench/fileContext'
 import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
 import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
+import { sourceResourceFiles } from '../documentSourceResources'
 import { documentSourceReplacement } from '../../../shared/document/sourceMerge'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { programWritingContext } from './programWritingContext'
@@ -300,6 +301,7 @@ interface ActiveRun {
     rewriteSource?: string; changeNoticeIncomplete?: boolean; files?: PresentedSource[]; versions?: Map<string, string> }
   htmlTarget?: string
   copySource?: { source: string; resources: DocumentResources }
+  boundPageResources?: DocumentResources
   ordinary: boolean
   pendingWorkflowDiscovery?: { request: WorkflowComposition; decision: Discovery }
   studioBindings?: ReadonlyMap<string, WorkflowMaterialInput[]>
@@ -742,6 +744,29 @@ function workspaceCopyCall(input: unknown): ModelToolCall | undefined {
   if (!copy) return
   return { name: 'file.copy', input: { sources: [copy.from], destination: path.dirname(copy.path), name: path.basename(copy.path),
     sourceVersion: 'current', prepareParent: copy.prepareParent ?? true } }
+}
+
+// An external page grants its retained resources, not its directory. A separately
+// supplied companion can replace only the same resource in this submission.
+function boundPageResources(input: ExecutionStart, documents: DocumentSnapshot[]): DocumentResources | undefined {
+  if (!input.workspaceRoot || documents.length < 2) return
+  const [page, other] = documents.filter(isHtmlDocument)
+  if (!page || other || page.binding.kind !== 'file' || isInsideRoot(input.workspaceRoot, page.binding.path)) return
+  const matches = (doc: DocumentSnapshot) => input.documents.some(ref => ref.documentId === doc.documentId
+    && ref.epoch === doc.epoch && ref.revision === doc.revision && !ref.selection?.length && !ref.htmlReferences?.length)
+  if (!matches(page)) return
+  const base = path.dirname(page.binding.path)
+  const files = sourceResourceFiles(page.model.resources)
+  const names = new Map([...files.keys()].map(name => [normalizeWorkspacePath(path.resolve(base, name)), name]))
+  let linked = false
+  for (const doc of documents) {
+    if (doc === page || doc.binding.kind !== 'file' || doc.model.kind !== 'text' || !matches(doc)) continue
+    const name = names.get(normalizeWorkspacePath(doc.binding.path))
+    if (!name) continue
+    files.set(name, new TextEncoder().encode(doc.model.source))
+    linked = true
+  }
+  if (linked) return { assets: Object.fromEntries(files), components: {} }
 }
 
 // An explicit copy call identifies its source and destination. The current unsaved page
@@ -3346,6 +3371,7 @@ export class ExecutionEngine {
         history: { workspaceInput, previousPage, priorMessages: suppliedHistory?.messages, deliveredReplies, recentTurn: this.recentTurn },
       }, automatic, fileMessage)
       const { newWorkspace, editingProgram, workspaceTools, revisionTarget, responsesScope, priorTurn, submittedPage, editSelection } = context
+      const boundResources = ordinaryRequest ? boundPageResources(frozen, documents) : undefined
       if (submittedPage && documents.length > 1) {
         const focus = documents.find(doc => doc.documentId === submittedPage.documentId && doc.revision === submittedPage.revision)
         if (focus) (initialDocumentFacts ??= new Map()).set(focus.documentId, JSON.stringify(documentSnapshotFacts(focus)))
@@ -3391,7 +3417,7 @@ export class ExecutionEngine {
             officePreview: newWorkspace || editingProgram || (reference?.kind === 'text' && /\.html?$/i.test(reference.name)
               && !direct && !options?.delegatedBy && !options?.frozenReview && !continuation),
             linkedPages: newWorkspace || editingProgram ? await linkedWebPages(attachments, this.options.materials)
-              : ordinaryRequest && copySource && !production ? pageImageLinks(attachments) : undefined,
+              : ordinaryRequest && (copySource || boundResources) && !production ? pageImageLinks(attachments) : undefined,
           })
           this.timing(timingIdentity, `${runId}:payload:end`, 'payload.compile.finished', { detail: {
             outcome: 'completed', serializedBytes: compiled.manifest.totals.serializedBytes,
@@ -3457,6 +3483,7 @@ export class ExecutionEngine {
       preparationSignal.throwIfAborted()
       if (this.closing) throw new Error('应用正在关闭；已保留准备记录，未发送模型请求')
       const active: ActiveRun = { record, priorPageReply: options?.pageReply, affinityConversationId, responsesScope, priorTurn, lastSourceEdit: lastEdit, contextScale: 1, forceCompaction: false, contextMessages: [], deliveredFileReads: new Set(), contextImageSources: new Map(),
+        boundPageResources: boundResources,
         textOnly, workspaceInput, deliveredReplies, htmlBinding, copySource, submittedPage, htmlTarget: htmlBinding ? reference?.target : undefined, editingProgram, ordinary: ordinaryRequest, currentDocumentFacts: initialDocumentFacts,
         studioBindings, fixedStudio, pageDrafts: new EffectivePageDraftStore(), inlinedHtmlFiles: new Set(), pageWaits: [],
         modelImages: new ExecutionModelImageProjection(), assemblyRoot, previousAssemblyInputs, readOnlyRoots,
@@ -5340,6 +5367,7 @@ export class ExecutionEngine {
           const directory = path.dirname(filePreflight.paths[0]!)
           filePreflight.paths.push(...Object.keys(projectAssets).map(name => path.resolve(directory, name)))
         }
+        if (html && create?.inlineImages) selectedPage ??= active.boundPageResources
         if (html && !selectedPage && active.copySource && original) htmlCopyFrom = record.documentPaths?.[original.documentId]
       }
       // This is the user's decision to keep the input, not an attempted
