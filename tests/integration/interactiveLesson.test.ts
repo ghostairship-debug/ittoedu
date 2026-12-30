@@ -127,6 +127,7 @@ it('assembles an editable multi-page course and exports the same activities with
   expect(requests).toHaveLength(3)
   expect(requests[1].tools?.map(t=>t.name)).toEqual(['composeCourse'])
   expect(JSON.stringify(requests[1])).not.toContain('data:image')
+  expect(JSON.stringify(requests[2].messages)).toContain('第 2 页用“展开下一步”')
   const entry = await readFile(join(workspaceRoot,job.input.to),'utf8')
   expect(sharedPageSource(entry)?.pages.map(p=>p.title)).toEqual(input.pages.map(p=>p.title))
   expect(entry).toContain('data-predict')
@@ -134,6 +135,15 @@ it('assembles an editable multi-page course and exports the same activities with
   const offline = await readFile(join(workspaceRoot,'lesson.html'),'utf8')
   expect(offline).toContain('向右移')
   expect(offline).not.toContain('src="lesson.js"')
+})
+
+it('keeps a custom project with a preface when the author opts out of assembly', async () => {
+  const job = {name:'produce',input:{action:'create',to:'index.html',project:true,layout:'course'}}
+  const result = '这份课件使用自定场景。\n\n<<<file index.html>>>\n' + source + '\n<<<file data.js>>>\nconst data = [1,2]'
+  const {send,workspaceRoot} = await creationWorkspace(i=>[job,result][i-1] ?? '已保存。',undefined,true,classroom().preview,true)
+  expect((await send('用自定场景交折纸课。')).status).toBe('completed')
+  expect(await readFile(join(workspaceRoot,'index.html'),'utf8')).toBe(source)
+  expect(await readFile(join(workspaceRoot,'data.js'),'utf8')).toBe('const data = [1,2]')
 })
 
 it('lets authors opt out after selection and bypasses layouts for unselected work', async () => {

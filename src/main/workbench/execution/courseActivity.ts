@@ -3,7 +3,7 @@ import { escapeHtmlAttribute, escapeHtmlText } from '../../../shared/html/htmlSo
 export function activityMarkup(page: {
   main?: string
   compare?: string
-  choices?: { html: string, correct: boolean, feedback: string }[]
+  choices?: { html: string, correct?: boolean, feedback?: string }[]
   order?: string[]
 }, predict: boolean): { scene: string, task: string } {
   const { main = '', compare, choices, order } = page
@@ -25,17 +25,18 @@ export function activityMarkup(page: {
   let task = ''
   if (choices?.length) {
     const options = choices.map(({ html, correct, feedback }, i) =>
-      `<button type="button" class="c-option" aria-pressed="false" data-correct="${correct}" data-feedback="${escapeHtmlAttribute(feedback, '"')}">`
+      `<button type="button" class="c-option" aria-pressed="false" data-correct="${correct === true}" data-feedback="${escapeHtmlAttribute(feedback ?? '', '"')}">`
       + `<span class="c-index">${String.fromCharCode(65 + i)}</span><span class="c-label">${html}</span></button>`)
     task = `<div class="c-activity"${predict ? ' data-predict' : ''}>
       <div class="c-items">${options.join('\n')}</div>
       <div class="c-tools"><span>${predict ? '先选一个，记下最初的猜想' : '单选 · 可改选'}</span>${reset}</div>
       ${review}
     </div>`
-  } else if (order?.length) {
+  }
+  if (order?.length) {
     const tiles = order.map(text => '<button type="button" class="c-tile" aria-pressed="false">'
       + `<span class="c-index"></span><span class="c-label">${escapeHtmlText(text)}</span></button>`)
-    task = `<div class="c-activity">
+    task += `<div class="c-activity">
       <div class="c-order-progress" aria-live="polite"></div>
       <div class="c-items" hidden>${tiles.join('\n')}</div>
       <div class="c-tools">
@@ -50,7 +51,10 @@ export function activityMarkup(page: {
 
 export const activityScript = `
 const courseAnswers = new WeakMap()
-function readAnswer(slide) { return courseAnswers.get(slide) }
+function readAnswers(slide, onlyGuess) {
+  return Array.from(slide.querySelectorAll(onlyGuess ? '[data-predict]' : '.c-activity'))
+    .map(a => courseAnswers.get(a)).filter(Boolean)
+}
 const reduceActivity = window.matchMedia?.('(prefers-reduced-motion: reduce)')
 function cue(node, frames, duration = 230) {
   for (const old of node.getAnimations?.() ?? []) if (old.id === 'course-response') old.cancel()
@@ -126,7 +130,7 @@ for (const activity of document.querySelectorAll('section.slide .c-activity')) {
     cue(review, [{opacity:0, transform:'translateY(-.55em)'}, {opacity:1, transform:'none'}])
   }
   function grade(answer, item) {
-    courseAnswers.set(slide, answer)
+    courseAnswers.set(activity, answer)
     review.dataset.result = answer.correct ? 'right' : 'wrong'
     if (item) item.dataset.result = review.dataset.result
     cue(item?.querySelector('.c-index') ?? progress, answer.correct
@@ -137,8 +141,9 @@ for (const activity of document.querySelectorAll('section.slide .c-activity')) {
   }
   const check = activity.querySelector('.c-check')
   if (!check) {
+    const graded = new Set(buttons.map(b => b.dataset.correct)).size > 1
     reset.addEventListener('click', () => {
-      courseAnswers.delete(slide)
+      courseAnswers.delete(activity)
       clearReview()
       reset.disabled = true
       for (const button of buttons) button.setAttribute('aria-pressed', 'false')
@@ -151,12 +156,16 @@ for (const activity of document.querySelectorAll('section.slide .c-activity')) {
       const body = option.querySelector('.c-label')
       const text = body.innerText?.trim() || body.querySelector('[aria-label]')?.getAttribute('aria-label')
         || body.querySelector('img')?.alt || body.querySelector('title')?.textContent || body.textContent.trim()
-      const answer = { label: (letter + ' ' + text).trim(), feedback: option.dataset.feedback, correct: option.dataset.correct === 'true' }
+      const answer = { label: (letter + ' ' + text).trim(), feedback: option.dataset.feedback, correct: graded ? option.dataset.correct === 'true' : undefined }
       if (activity.hasAttribute('data-predict')) {
-        if (!readAnswer(slide)) courseAnswers.set(slide, answer)
+        if (!courseAnswers.get(activity)) courseAnswers.set(activity, answer)
         cue(option.querySelector('.c-index'), {transform:['scale(.8)','scale(1)']})
-        show('已记下最初的猜想 ' + readAnswer(slide).label[0], '现在选的是 ' + letter)
-      } else grade(answer, option)
+        show('已记下最初的猜想 ' + courseAnswers.get(activity).label[0], '现在选的是 ' + letter)
+      } else if (graded) grade(answer, option)
+      else {
+        courseAnswers.set(activity,answer)
+        show('已记录 ' + letter, answer.feedback)
+      }
     })
     continue
   }
@@ -177,7 +186,7 @@ for (const activity of document.querySelectorAll('section.slide .c-activity')) {
     cue(to, {transform:['translate(' + dx + 'px,' + dy + 'px)', 'translate(0,0)'], zIndex:['2','2']}, 310)
   }
   function refreshOrder() {
-    courseAnswers.delete(slide)
+    courseAnswers.delete(activity)
     clearReview()
     cue(progress)
     delete progress.dataset.result

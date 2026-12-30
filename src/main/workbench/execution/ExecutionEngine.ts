@@ -4679,7 +4679,7 @@ export class ExecutionEngine {
       if (call && submission && call.name === submission.tool.name) {
         const result = submission.body(call.argumentsText)
         if (typeof result === 'string') response = result
-        else assembled = result
+        else { assembled = result.parts; note = result.note }
       } else if (event?.toolCalls.length) {
         if (!reader || event.toolCalls.some(t => t.name !== reader.tool.name))
           throw new Error('本次作者仅能使用已提供的读取能力。')

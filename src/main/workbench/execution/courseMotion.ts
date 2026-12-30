@@ -209,7 +209,34 @@ for (let i=0; i<3; i++) {
 }
 `
 
-export function courseMotion(theme: string): string {
+// Keep custom animation and artwork on their own timeline.
+const diagrams = `
+  function illustrate(root) {
+    for (const svg of root.querySelectorAll('svg')) {
+      if (!svg.clientWidth || svg.matches('[style],[class],[id]') ||
+          svg.querySelector('style, defs, image, animate, animateTransform, foreignObject')) continue
+      // Plain SVG labels inherit black ink by default, including on dark boards.
+      const pen = svg.querySelector('text:not([fill])')
+      if (pen && getComputedStyle(pen).fill === 'rgb(0, 0, 0)' &&
+          !svg.querySelector('rect, polygon') && getComputedStyle(svg).backgroundColor === 'rgba(0, 0, 0, 0)') {
+        svg.style.backgroundColor = '#fffdf4'
+      }
+      if (reduced.matches || !svg.animate) continue
+      const lines = svg.querySelectorAll('line, polyline[points], path[d]')
+      for (const [i,node] of lines.entries()) {
+        const style = getComputedStyle(node)
+        if (style.stroke === 'none' || style.strokeDasharray !== 'none' || node.getAnimations().length) continue
+        let length
+        try { length = node.getTotalLength() } catch { continue }
+        if (!length) continue
+        node.animate({strokeDasharray:[length+'px',length+'px'],strokeDashoffset:[length+'px','0px']},
+          {id:'course-pen',delay:Math.min(i,6)*35,fill:'backwards',duration:480,easing:'ease-in-out'})
+      }
+    }
+  }
+`
+
+export function courseMotion(theme: string, plainDiagrams = false): string {
   return `
 ;(() => {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
@@ -288,14 +315,22 @@ export function courseMotion(theme: string): string {
     active.set(kind,stop)
     frame = requestAnimationFrame(draw)
   }
-  function clear() { for (const stop of active.values()) stop() }
+  ${plainDiagrams ? diagrams : ''}
+  function clear() {
+    for (const stop of active.values()) stop()
+    ${plainDiagrams ? "for (const a of document.getAnimations()) if (a.id === 'course-pen') a.cancel()" : ''}
+  }
   function enter(slide) {
     clear()
     play(slide?.querySelector('.c-heading h1'),'heading')
+    ${plainDiagrams ? 'if (slide) illustrate(slide)' : ''}
   }
   reduced.addEventListener('change',clear)
   document.addEventListener('course-enter',e => enter(e.target))
-  document.addEventListener('course-step',e => play(e.target,'step'))
+  document.addEventListener('course-step',e => {
+    play(e.target,'step')
+    ${plainDiagrams ? 'illustrate(e.target)' : ''}
+  })
   document.addEventListener('click',e => {
     const reset = e.target.closest('.c-activity .c-reset')
     if (reset) play(reset.closest('.c-activity').querySelector('.c-items'),'reset')

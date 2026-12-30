@@ -22,7 +22,7 @@ const pageSchema = z.object({
   title: z.string(), main: z.string().optional(), aside: z.string().optional(),
   steps: z.array(z.string()).optional(), compare: z.string().optional(),
   order: z.array(z.string()).optional(),
-  choices: z.array(z.object({html:z.string(), correct:z.boolean(), feedback:z.string()})).optional(),
+  choices: z.array(z.object({html:z.string(), correct:z.boolean().optional(), feedback:z.string().optional()})).optional(),
 })
 const course = z.object({
   title: z.string(), pages: z.array(pageSchema).min(1),
@@ -36,20 +36,35 @@ export function courseSubmission(flow: CourseFlow, to: string, project = false) 
     tool: {
       name: 'composeCourse', inputSchema: schema as ModelJsonObject,
       description: '一次交整课，自动分页导航、讲评与重来。' + guide
-        + 'main、aside 放任意 HTML 图文与任务。按需给 steps 逐步揭示，compare 与 main 滑动对照，choices 点选，order 按正确顺序交自动打乱。可自写互动，用 script。默认 ' + theme + '，可换画风。',
+        + 'main、aside 放任意 HTML 图文与任务。按需给 steps 用“展开下一步”逐条揭示，compare 对照 main，choices 单选（不判分可省 correct），order 交正确顺序。可自写 script。默认 ' + theme + '，可换画风。',
     } satisfies ModelToolDefinition,
-    body: (args: string) => composeCourse(course.parse(JSON.parse(args)),flow,to,project),
+    body(args: string) {
+      const input = course.parse(JSON.parse(args))
+      const { pages } = input
+      const steps = pages.flatMap((p,i) => p.steps?.length ? [i+1] : [])
+      const predict = flow === 'explore' ? pages.findIndex(p => p.choices?.length) : -1
+      const note = [
+        '装配了 ' + pages.length + ' 页，目录可重新开课',
+        predict >= 0 && '第 ' + (predict+1) + ' 页记初猜，末页可回顾',
+        steps.length && '第 ' + steps.join('、') + ' 页用“展开下一步”',
+        project && '教学内容在入口，各页分段',
+      ].filter(Boolean).join('。')
+      return { parts:composeCourse(input,flow,to,project), note }
+    },
   }
 }
 
 function scene(page: z.infer<typeof pageSchema>, i: number, predict: boolean) {
   const { scene, task } = activityMarkup(page,predict)
   const steps = page.steps?.map(s => '<div class="c-step" hidden>' + s + '</div>').join('\n') ?? ''
-  const activity = (page.aside ?? '') + (steps ? '<div class="c-steps">' + steps + '</div>' : '') + task
+  const reveals = steps ? '<div class="c-steps">' + steps + '</div>' : ''
+  // Keep the evidence next to the scene when students also have a task.
+  const visual = scene + (task && scene ? reveals : '')
+  const activity = (page.aside ?? '') + (task && scene ? '' : reveals) + task
   return `<section class="slide${i === 0 ? ' active' : ''}" id="lesson-${i+1}">
 <header class="c-heading"><small class="c-kicker">${String(i+1).padStart(2,'0')}</small><h1>${text(page.title)}</h1></header>
 <div class="c-body">
-${scene ? '<div class="c-scene">' + scene + '</div>' : ''}
+${visual ? '<div class="c-scene">' + visual + '</div>' : ''}
 ${activity ? '<div class="c-task">' + activity + '</div>' : ''}
 </div>
 </section>`
@@ -63,8 +78,8 @@ export function composeCourse(input: z.infer<typeof course>, flow: CourseFlow, t
   const body = pages.map((p,i) => scene(p,i,i === predict)).join('\n\n')
   const theme = input.theme ?? flows[flow].theme
   const css = courseStyle + (interactive ? activityStyle : '') + courseThemes[theme]
-  const script = ';(() => {\n' + (interactive ? activityScript : 'function readAnswer() {}\n')
-    + courseNavigation + '\n;' + courseMotion(theme) + '\n})();\n' + (input.script ?? '')
+  const script = ';(() => {\n' + (interactive ? activityScript : 'function readAnswers() {return []}\n')
+    + courseNavigation + '\n;' + courseMotion(theme,!input.script && /<svg\b/i.test(body)) + '\n})();\n' + (input.script ?? '')
   const html = `<!doctype html>
 <html lang="zh-CN">
 <head>

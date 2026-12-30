@@ -32,7 +32,9 @@ export type ProjectPart = { to: string; body: string | z.infer<typeof difference
 // file service. It still checks the resolved target, grant and current version.
 export function projectParts(body: string, root: string, editing: boolean, offline?: string): ProjectPart[] {
   const headers = [...body.matchAll(/^<<<(file|patch)[ \t]+([^<>\r\n]+?)>>>[ \t]*\r?$/gm)]
-  if (!headers.length || body.slice(0, headers[0]!.index).trim()) throw new Error('需要按文件交原文或局改。')
+  // In a new project, a preface before the first file belongs to no file.
+  // The writer still requires the requested entry and validates every target.
+  if (!headers.length || (editing && body.slice(0, headers[0]!.index).trim())) throw new Error('需要按文件交原文或局改。')
   const targets = new Set<string>()
   const destination = offline && normalizeWorkspacePath(path.resolve(root, offline))
   return headers.map((header, i) => {

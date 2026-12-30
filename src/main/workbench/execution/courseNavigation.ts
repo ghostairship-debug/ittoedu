@@ -72,15 +72,18 @@ function showRecord(onlyGuess) {
   const body = panel.querySelector('article')
   body.replaceChildren()
   for (const page of onlyGuess ? [predict] : pages) {
-    const answer = readAnswer(page)
-    if (!answer && !onlyGuess) continue
+    const answers = readAnswers(page, onlyGuess)
+    if (!answers.length && !onlyGuess) continue
     const row = document.createElement('div')
     const label = document.createElement('strong')
     label.textContent = (page === predict ? '初次选择 · ' : '') + title(page)
-    const text = document.createElement('p')
-    text.textContent = answer ? answer.label : '还没有记录猜想。'
-    row.append(label,text)
-    if (answer && (!onlyGuess || courseAt === pages.length-1)) {
+    row.append(label)
+    if (!answers.length) row.append('还没有记录猜想。')
+    for (const answer of answers) {
+      const text = document.createElement('p')
+      text.textContent = answer.label
+      row.append(text)
+      if (answer.correct == null || onlyGuess && courseAt !== pages.length-1) continue
       const why = document.createElement('p')
       why.textContent = (answer.correct ? '✓ ' : '再想一想 · ') + answer.feedback
       why.style.color = answer.correct ? 'var(--right)' : 'var(--wrong)'
@@ -103,20 +106,25 @@ function showRecord(onlyGuess) {
   panel.showModal()
 }
 function returnFromReference() {
-  const target = resume.from
+  const {from, top} = resume
   resume = undefined
-  courseGo(target)
+  courseGo(from)
+  window.scrollTo(0, top)
+  pages[from].querySelector('.c-feedback:not([hidden])')?.scrollIntoView({block:'nearest'})
 }
 ref.onclick = () => {
   if (resume != null) return returnFromReference()
   if (flow === 'explore') return showRecord(true)
   const target = flow === 'reading' ? 0 : example()
   if (target < 0) return
-  resume = { from:courseAt, target }
+  resume = { from:courseAt, target, top:window.scrollY }
   courseGo(target)
 }
 action('menu').onclick = () => menu.showModal()
-action('restart').onclick = () => location.reload()
+action('restart').onclick = () => {
+  if (window.reader?.restart) window.reader.restart()
+  else location.reload()
+}
 for (const dialog of [menu,panel]) dialog.querySelector('button').onclick = () => dialog.close()
 window.advanceLesson = () => {
   const item = step(pages[courseAt])
