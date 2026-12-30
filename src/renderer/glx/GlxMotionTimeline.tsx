@@ -10,7 +10,7 @@ import { GlxDrawPath, GlxMotionCurve, GlxMotionPath, motionGeometry } from './Gl
 import { GlxMotionPose } from './GlxMotionPose'
 import { pathEffect } from '../../shared/html/v2/glxMotionCurve'
 import { applyMotion, commitMotion, type MotionStart, type MotionWorkspace } from './glxMotionApply'
-import { useTimelinePreview } from './glxTimelinePreview'
+import { useTimelinePreview, type TimelinePosition } from './glxTimelinePreview'
 import { canWriteFrame, requestInlineHit } from './glxInlineTarget'
 import './glxMotionTimeline.css'
 
@@ -38,7 +38,7 @@ const match = (t: GlxMotionTrack, path: EditorHit['path']) => t.path.length === 
   t.path.every((part, i) => part.index === path[i].index && part.name === path[i].name && part.id === path[i].id)
 const endOf = (track: GlxMotionTrack) => (track.delay ?? 0) + (track.duration ?? 0) *
   (track.iterations === Infinity ? 1 : track.iterations ?? 1)
-function stopPosition(track: GlxMotionTrack, percent: number, time: number): { time: number; endpoint?: number } {
+function stopPosition(track: GlxMotionTrack, percent: number, time: number): TimelinePosition {
   const duration = track.duration ?? 0, delay = track.delay ?? track.previewDelay ?? 0
   const count = track.iterations === Infinity ? 1 : track.iterations ?? 1
   const lap = duration ? clamp(Math.floor((time - delay) / duration), 0, Math.ceil(count) - 1) : 0
@@ -51,8 +51,10 @@ function stopPosition(track: GlxMotionTrack, percent: number, time: number): { t
     if (track.direction?.startsWith('alternate') && lap + 1 < count) return { time: delay + (lap + 1) * duration }
     if (track.iterations !== Infinity && Number.isInteger(count) && (track.fill === 'both' || track.fill === 'forwards'))
       return { time: delay + count * duration }
-    // With no held end, stay one browser clock tick inside a complete lap.
-    return { time: delay + Math.min(lap + 1, Math.floor(count)) * duration - Math.min(.000001, duration / 2), endpoint: percent }
+    // A tick before the end can still be a whole step away. Let this
+    // track's preview finish and hold the selected complete lap.
+    const iterations = Math.min(lap + 1, Math.floor(count))
+    return { time: delay + iterations * duration, lapEnd: { id: track.id, iterations } }
   }
   return { time: delay + (lap + offset) * duration }
 }
@@ -121,7 +123,7 @@ export function GlxMotionTimeline({ source, motionFiles, hit, pageId, getFrame, 
   const [property, choose] = useState('')
   const [error, report] = useState('')
   const [drag, move] = useState<Drag>()
-  const pendingSeek = useRef<number | undefined>(undefined)
+  const pendingSeek = useRef<TimelinePosition | undefined>(undefined)
   const pending = useRef<Promise<boolean> | null>(null)
   const composing = useRef(false)
   const [busy, wait] = useState(false)
@@ -154,10 +156,10 @@ export function GlxMotionTimeline({ source, motionFiles, hit, pageId, getFrame, 
   // A click on another track may also switch the preview group. Sample its
   // keyframe after the previous group's clock has detached from the page.
   useLayoutEffect(() => {
-    const time = pendingSeek.current
-    if (time !== undefined) {
+    const stop = pendingSeek.current
+    if (stop !== undefined) {
       pendingSeek.current = undefined
-      player.seek(time)
+      player.seek(stop)
     }
   }, [selected])
   useGlxAiFocus(open && selected ? { kind: 'timeline', source: selected.label || selected.selector,
@@ -209,7 +211,7 @@ export function GlxMotionTimeline({ source, motionFiles, hit, pageId, getFrame, 
       if (!ok) return
       choose('offset-distance')
       selectStop(100)
-      player.place(1)
+      player.place({ time: 1 })
     })
   }
   function commit(write: () => MotionWrite | {source: string; hit?: EditorHit}, input?: Draft) {
@@ -277,7 +279,7 @@ export function GlxMotionTimeline({ source, motionFiles, hit, pageId, getFrame, 
     selectStop(undefined)
     choose('')
     report('')
-    player.seek(seconds)
+    player.seek({ time: seconds })
   }
   function changeTrack(track: GlxMotionTrack, at?: number) {
     if (blocked) return
@@ -290,19 +292,14 @@ export function GlxMotionTimeline({ source, motionFiles, hit, pageId, getFrame, 
       setDraw(!stay && at === undefined && !!track.curve?.canvas && !!track.curve.d)
       applyTo('one')
       if (!stay) player.stop()
-      if (at !== undefined) pendingSeek.current = stopPosition(track, at, group.includes(track) ? player.position : 0).time
+      if (at !== undefined) pendingSeek.current = stopPosition(track, at, group.includes(track) ? player.position : 0)
     }
-    else if (at !== undefined && !draw) player.seek(stopPosition(track, at, player.position).time)
+    else if (at !== undefined && !draw) player.seek(stopPosition(track, at, player.position))
   }
   function positionActor(track: GlxMotionTrack, value: number, translate?: string) {
     if (blocked) return
-    // WAAPI progress includes easing. Identify the one-tick offset by its
-    // actual seek time, and keep that endpoint selected for subsequent drags.
-    const stop = track === selected && (selectedStop === 0 || selectedStop === 100)
-      ? stopPosition(track, selectedStop, player.position) : undefined
-    const endpoint = stop?.time === player.position ? stop.endpoint : undefined
-    const at = endpoint ?? posePercent(track, value)
-    if (endpoint === undefined) changeTrack(track)
+    const at = posePercent(track, value)
+    if (track !== selected || selectedStop !== at) changeTrack(track)
     if (translate === undefined) return
     if (!track.editableFrames) return report('此轨的关键帧由程序控制，请在原件中调整。')
     const existing = track.frames.find(row => row.percent === at)
@@ -312,7 +309,7 @@ export function GlxMotionTimeline({ source, motionFiles, hit, pageId, getFrame, 
   }
   function focusStop(n?: number) {
     selectStop(n)
-    if (n !== undefined && selected) player.place(stopPosition(selected, n, player.position).time)
+    if (n !== undefined && selected) player.place(stopPosition(selected, n, player.position))
   }
   function updateFrame(change: FrameEdit) {
     if (!selected) return

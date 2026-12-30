@@ -3,10 +3,12 @@ import type { GlxMotionTrack } from '../../shared/html/v2/glxMotionTypes'
 import { canWriteFrame } from './glxInlineTarget'
 
 let sequence = 0
-type Sample = { frame: HTMLIFrameElement; host: Window; session: number; measuring?: number }
+type LapEnd = { id: string; iterations: number }
+export type TimelinePosition = { time: number; lapEnd?: LapEnd }
+type Sample = { frame: HTMLIFrameElement; host: Window; session: number; measuring?: number; lapEnd?: LapEnd }
 type Pose = { x: number; y: number; width: number; height: number; percent: number }
 export type TimelineStill = { frame: HTMLIFrameElement; poses: (Pose | null)[] }
-export type TimelineSample = { name?: string } & Pick<GlxMotionTrack, 'path' | 'imageIndex' | 'frames' | 'kind' | 'duration' | 'delay' |
+export type TimelineSample = { id?: string; name?: string } & Pick<GlxMotionTrack, 'path' | 'imageIndex' | 'frames' | 'kind' | 'duration' | 'delay' |
   'direction' | 'easing' | 'fill' | 'iterations' | 'previewDelay'>
 
 /** A single, author-only preview. Keep the visual tracks in the frame while
@@ -18,7 +20,7 @@ export function useTimelinePreview(tracks: TimelineSample[], getFrame: (() => HT
   const [position, move] = useState(0)
   const [running, run] = useState(false)
   const [still, show] = useState<TimelineStill>()
-  const held = useRef<number | undefined>(undefined)
+  const held = useRef<TimelinePosition | undefined>(undefined)
   function pause() {
     cancelAnimationFrame(raf.current)
     raf.current = 0
@@ -52,9 +54,9 @@ export function useTimelinePreview(tracks: TimelineSample[], getFrame: (() => HT
   }, [report, tracks])
   const available = !!getFrame && tracks.length > 0 && tracks.every(track => track.duration !== undefined && (track.delay ?? track.previewDelay) !== undefined &&
     track.frames.length > 0 && track.path.length > 0)
-  function sample(time: number, measure = false) {
+  function sample(time: number, measure = false, lapEnd?: LapEnd) {
     move(time)
-    held.current = measure && available ? time : undefined
+    held.current = measure && available ? { time, lapEnd } : undefined
     show(undefined)
     if (!available) return false
     const frame = getFrame?.(), host = frame?.contentWindow
@@ -63,15 +65,23 @@ export function useTimelinePreview(tracks: TimelineSample[], getFrame: (() => HT
       report('画面正在同步或已经改变，请等待更新或重新选择。')
       return false
     }
-    const init = session.current?.host !== host
+    const init = session.current?.host !== host || session.current.lapEnd !== lapEnd
     if (init) {
       clear()
-      session.current = { frame, host, session: ++sequence }
+      session.current = { frame, host, session: ++sequence, lapEnd }
     }
-    session.current!.measuring = held.current
+    session.current!.measuring = held.current?.time
     host.postMessage({ type: 'glx.edit.timeline', session: session.current!.session, time, measure,
-      tracks: init ? tracks.map(({ name, path, imageIndex, frames, kind, duration, delay, previewDelay, direction, easing, fill, iterations }) =>
-        ({ name, path, imageIndex, frames, kind, duration, delay: delay ?? previewDelay, direction, easing, fill, iterations })) : undefined }, '*')
+      tracks: init ? tracks.map(({ id, name, path, imageIndex, frames, kind, duration, delay, previewDelay, direction, easing, fill, iterations }) => {
+        // Only the selected preview holds this lap. Scrubbing and playback
+        // rebuild the original timing, as does an edit that moves its end.
+        if (lapEnd && id === lapEnd.id && duration !== undefined && lapEnd.iterations <= (iterations ?? 1) &&
+          time === (delay ?? previewDelay ?? 0) + lapEnd.iterations * duration) {
+          iterations = lapEnd.iterations
+          fill = 'both'
+        }
+        return { name, path, imageIndex, frames, kind, duration, delay: delay ?? previewDelay, direction, easing, fill, iterations }
+      }) : undefined }, '*')
     return true
   }
   // A source edit can patch CSS in place or replace the entire script frame.
@@ -86,7 +96,7 @@ export function useTimelinePreview(tracks: TimelineSample[], getFrame: (() => HT
       const frame = getFrame?.()
       if (!frame || !canWriteFrame(frame) || held.current === undefined) return
       observer.disconnect()
-      sample(held.current, true)
+      sample(held.current.time, true, held.current.lapEnd)
     }
     if (host) observer.observe(host, { childList: true, subtree: true, attributes: true,
       attributeFilter: ['data-awaiting', 'data-syncing', 'data-stale'] })
@@ -105,14 +115,14 @@ export function useTimelinePreview(tracks: TimelineSample[], getFrame: (() => HT
     }
     raf.current = requestAnimationFrame(tick)
   }
-  function seek(time: number) { pause(); sample(time, true) }
-  function place(time: number) {
-    if (held.current === undefined) return move(time)
-    held.current = time
+  function seek({ time, lapEnd }: TimelinePosition) { pause(); sample(time, true, lapEnd) }
+  function place(stop: TimelinePosition) {
+    if (held.current === undefined) return move(stop.time)
+    held.current = stop
     const frame = getFrame?.()
-    if (frame && canWriteFrame(frame)) seek(time)
-    else move(time)
+    if (frame && canWriteFrame(frame)) seek(stop)
+    else move(stop.time)
   }
-  return { available, running, position, play, still, pause() { seek(position) }, place, seek,
+  return { available, running, position, play, still, pause() { seek({ time: position }) }, place, seek,
     stop(reset = true) { pause(); clear(); held.current = undefined; show(undefined); if (reset) move(0) } }
 }

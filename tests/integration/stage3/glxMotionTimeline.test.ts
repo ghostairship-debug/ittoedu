@@ -152,10 +152,15 @@ it('keeps the chosen loop endpoint through repeated drags and WAAPI easing', asy
       div { position:absolute; left:60px; width:64px; height:40px }
       #fast { top:40px; animation:loop .1s linear infinite }
       @keyframes loop { from{translate:0px} to{translate:240px} }
+      #stepped { top:220px; animation:stepsLoop 1s steps(1,end) infinite }
+      @keyframes stepsLoop { from{translate:0px} to{translate:240px} }
       #ball { top:140px }
-    </style><div id="fast">甲</div><div id="ball">乙</div><script>
+      #stair { top:300px }
+    </style><div id="fast">甲</div><div id="stepped">丙</div><div id="ball">乙</div><div id="stair">丁</div><script>
       document.getElementById('ball').animate({translate:['0px','240px']},
         {duration:1000,iterations:Infinity,easing:'linear(0, 0 90%, 1)'})
+      document.getElementById('stair').animate({translate:['0px','120px','240px']},
+        {duration:1000,iterations:Infinity,easing:'steps(2,end)'})
     </script>`
     const preview = source + '<script>' + glxEditorBridgeScript(source) + '</script>'
     const { path } = glxMotionTracks(source)[0]
@@ -167,7 +172,7 @@ it('keeps the chosen loop endpoint through repeated drags and WAAPI easing', asy
     const doc = page.frameLocator('iframe')
     await doc.locator('#fast').waitFor()
     await page.getByRole('button', { name: '动画时间轴' }).click()
-    for (const [i, id] of ['#fast', '#ball'].entries()) {
+    for (const [i, id] of ['#fast', '#stepped', '#ball', '#stair'].entries()) {
       const actor = doc.locator(id)
       const position = () => actor.evaluate(el => Math.round(el.getBoundingClientRect().x))
       await page.locator('.glx-time-row').nth(i).locator('.glx-time-diamond').last().click()
@@ -182,11 +187,15 @@ it('keeps the chosen loop endpoint through repeated drags and WAAPI easing', asy
         await expect.poll(() => page.evaluate(() => Reflect.get(window, 'writes'))).toBe(i * 2 + n)
         await expect.poll(position).toBe(300 + 30 * n)
         const track = glxMotionTracks(await page.evaluate(() => Reflect.get(window, 'source')))[i]
-        expect.soft(track.frames.map(f => f.percent)).toEqual([0, 100])
+        expect.soft(track.iterations).toBe(Infinity)
+        expect.soft(track.frames.map(f => f.percent)).toEqual(id === '#stair' ? [0, 50, 100] : [0, 100])
+        if (id === '#stair') expect.soft(track.frames[1].values.translate).toBe('120px')
         expect.soft(track.frames.at(-1)?.values.translate?.split(' ').map(v => Math.round(parseFloat(v))))
           .toEqual([240 + 30 * n, 20 * n])
       }
     }
+    await page.getByLabel('播放头').press('End')
+    await expect.poll(() => doc.locator('#stair').evaluate(el => el.getBoundingClientRect().x)).toBe(60)
   } finally { await browser.close() }
 }, 20_000)
 
