@@ -175,6 +175,7 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
       const bounds = element.getBoundingClientRect(), box = rect(bounds)
       // Browser rectangles already include all translations. Only the linear
       // part of the transform is needed to recover orientation and scale.
+      const parentAxes = axes
       if (css.rotate && css.rotate !== 'none') axes = axes.rotate(parseFloat(css.rotate))
       if (css.scale && css.scale !== 'none') {
         const [x, y = x] = css.scale.split(' ').map(Number)
@@ -268,10 +269,10 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
         }
         try {
           const canvas = doc.createElement('canvas')
-          // A GLX crop moves the full image behind a fixed window. Use the
-          // window's local coordinates, independent of the print sheet zoom.
+          // Both GLX crops and ordinary HTML can place a larger image behind
+          // the parent's clipping window.
           const parent = img.parentElement
-          const frame = flow && parent && img.offsetParent === parent && css.position === 'absolute'
+          const frame = flow && parent && (css.position === 'absolute' ? img.offsetParent === parent : css.position !== 'fixed')
             && win.getComputedStyle(parent).overflow === 'hidden' ? parent : undefined
           const cover = css.objectFit === 'cover'
           const iw = frame ? parseFloat(css.width)
@@ -297,9 +298,29 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
               top = inset(position.y, ih - h)
             }
           }
-          if (flow) {
-            box.w = frame?.clientWidth ?? (cover ? iw : w)
-            box.h = frame?.clientHeight ?? (cover ? ih : h)
+          let placement: DOMMatrixReadOnly | undefined
+          if (frame) {
+            // The actual center includes margins, individual translate and
+            // transform-origin. Undo the enclosing scale/rotation only once.
+            const outer = frame.getBoundingClientRect()
+            const local = parentAxes.inverse()
+            const center = local.transformPoint({
+              x: bounds.x - outer.x + (bounds.width - outer.width) / 2,
+              y: bounds.y - outer.y + (bounds.height - outer.height) / 2,
+            })
+            const x = frame.offsetWidth / 2 - frame.clientLeft + center.x
+            const y = frame.offsetHeight / 2 - frame.clientTop + center.y
+            const t = local.multiply(axes)
+            const width = Math.abs(t.a) * iw + Math.abs(t.c) * ih
+            const height = Math.abs(t.b) * iw + Math.abs(t.d) * ih
+            const visible = intersect({ x: x - width / 2, y: y - height / 2, w: width, h: height },
+              { x: 0, y: 0, w: frame.clientWidth, h: frame.clientHeight })
+            box.w = visible.w
+            box.h = visible.h
+            placement = new DOMMatrixReadOnly([t.a, t.b, t.c, t.d, x - visible.x, y - visible.y]).translate(-iw / 2, -ih / 2)
+          } else if (flow) {
+            box.w = cover ? iw : w
+            box.h = cover ? ih : h
           } else if (rotate) {
             const point = center(bounds)
             Object.assign(box, { x: point.x - iw * sx / 2, y: point.y - ih * sy / 2, w: iw * sx, h: ih * sy, rotate })
@@ -315,12 +336,8 @@ async function readSheet(index: number, flow: boolean, types: Record<string, str
           ctx.scale(canvas.width / crop.w, canvas.height / crop.h)
           ctx.translate(box.x - crop.x, box.y - crop.y)
           ctx.scale(scaleX, scaleY)
-          if (frame) {
-            const [ox, oy] = css.transformOrigin.split(' ').map(parseFloat)
-            const t = new DOMMatrixReadOnly(css.transform === 'none' ? undefined : css.transform)
-            ctx.translate(parseFloat(css.left) + ox, parseFloat(css.top) + oy)
-            ctx.transform(t.a, t.b, t.c, t.d, t.e, t.f)
-            ctx.translate(-ox, -oy)
+          if (placement) {
+            ctx.transform(placement.a, placement.b, placement.c, placement.d, placement.e, placement.f)
             ctx.rect(0, 0, iw, ih)
             ctx.clip()
           }

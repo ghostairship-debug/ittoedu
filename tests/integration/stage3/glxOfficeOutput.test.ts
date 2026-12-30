@@ -165,21 +165,26 @@ it('embeds only the visible crop of a handout picture inside and outside tables'
   const picture = (side: string) => `<img width="100" height="100" style="object-fit:cover;object-position:${side} center" src="${src}">`
   const cropped = (rotation: number, flipX = false) => renderGlxImage(src, { frame: { w: 100, h: 100 },
     image: { rotation, flipX, crop: { left: 0, top: 0, right: rotation ? 0 : .5, bottom: rotation ? .5 : 0 } } })
+  const positioned = (offset: string) => '<div data-block="positioned" style="position:relative;overflow:hidden;width:100px;height:100px">' +
+    `<img src="${src}" width="100" height="100" style="position:absolute;object-fit:cover;object-position:left;${offset}"></div>`
   const browser = await launchTestChromium()
   try {
     const page = await browser.newPage({ offline: true })
     await page.setContent(`<article><table><tr><td>${picture('left')}</td><td>${picture('calc(50% + 50px)')}</td></tr></table>
       <p>${picture('right')}</p><div style="display:flex">
       ${[cropped(0), cropped(0, true), cropped(90)].map(html => '<div data-block="crop" style="width:100px;height:100px">' + html + '</div>').join('')}
+      ${positioned('left:100%;top:0;margin-left:-100px')}
+      ${positioned('left:50%;top:50%;translate:-50% -50%')}
+      <div data-block="clipped" style="overflow:hidden;width:100px;height:100px"><img style="display:block" src="${src}"></div>
       </div></article>`)
     const visible = async (bytes: Uint8Array) => {
       const image = sharp(bytes)
       const { width, height } = await image.metadata()
       const { channels } = await image.stats()
-      return [width, height, channels[0].max, channels[2].max]
+      return [width, height, channels[0].max, channels[2].max, channels[3]?.min ?? 255]
     }
-    const blue = [100, 100, 0, 255], red = [100, 100, 255, 0]
-    const expected = [blue, blue, red, blue, red, blue]
+    const blue = [100, 100, 0, 255, 255], red = [100, 100, 255, 0, 255]
+    const expected = [blue, blue, red, blue, red, blue, blue, blue, blue]
     const views = page.locator('td img, p img, [data-block]')
     for (const [i, pixels] of expected.entries()) expect(await visible(await views.nth(i).screenshot())).toEqual(pixels)
     const result = await glxOfficeOutput(plan, 'docx', {
