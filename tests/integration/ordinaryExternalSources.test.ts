@@ -133,8 +133,18 @@ it.each([true, false])('runs a single illustrated submission through approval, e
   expect(f.record.status, JSON.stringify(f.record.tools.filter(t => t.result?.kind === 'error'))).toBe('completed')
   expect(f.waitForResult, JSON.stringify(f.record.tools.map(t => [t.call.name, t.result]))).toBe(true)
   expect(f.approvals).toEqual(['image.generate'])
-  if (finish) expect(f.packets).toHaveLength(1)
-  else expect(f.packets).toHaveLength(2)
+  // A finished submission hands a short receipt to the conversation for its reply.
+  // An open submission instead keeps the editable page in the next author turn.
+  expect(f.packets).toHaveLength(2)
+  const followup = f.packets[1].messages
+  if (finish) {
+    const receipt = followup.at(-1)?.content
+    expect(receipt).toContain('工作流回执')
+    expect(receipt).toContain(join(f.root, 'index.html'))
+    expect(receipt).toContain('网页预览加载成功')
+  } else {
+    expect(followup.some(m => typeof m.content === 'string' && m.content.includes('"savedPage"'))).toBe(true)
+  }
   expect(f.record.tools.filter(t => t.origin !== 'host').map(t => t.call.name)).toEqual(['html.create'])
   const [parent, art, write, desktop, mobile] = f.record.tools
   expect([art, write, desktop, mobile].map(t => t.call.name)).toEqual(['image.generate', 'file.write', 'view.observe', 'view.observe'])
