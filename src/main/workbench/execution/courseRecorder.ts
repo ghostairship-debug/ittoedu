@@ -647,13 +647,34 @@ function showCursor(){
   if(counter)counter.textContent='第 '+(cursor+1)+' 次　/　共 '+ticks.length+' 次'
   raw.forEach((r,i)=>r.classList.toggle('r-current',i===cursor))
 }
-function mark(which) {
+function selectReading(i,A,B) {
   stop()
-  const changed=which==='A'?a!==cursor:b!==cursor
-  if(which==='A')a=cursor;else b=cursor
-  if(changed)resetJudgment()
-  if(!compare(a,b))aligned=false
-  read(cursor);updateWork()
+  const changed=a!==A || b!==B
+  if(changed){
+    a=A;b=B;resetJudgment()
+    if(!compare(a,b))aligned=false
+  }
+  read(i)
+  if(changed)updateWork()
+}
+function mark(which){seek(cursor,which)}
+function clear(){selectReading(cursor,null,null)}
+document.addEventListener('labselect',({detail})=>{
+  if(!detail)return
+  const {i=cursor,a:A=a,b:B=b}=detail
+  const valid=n=>Number.isInteger(n) && n>=0 && n<=limit()
+  if(!valid(i) || (A!==null && !valid(A)) || (B!==null && !valid(B)))return
+  if(i!==cursor || A!==a || B!==b)selectReading(i,A,B)
+})
+let reported
+function reportReading(){
+  const count=limit()+1
+  const key=[courseAt,cursor,a,b,count].join(',')
+  if(reported===key)return
+  reported=key
+  document.dispatchEvent(new CustomEvent('labchange',{detail:{
+    i:cursor,a,b,x:ticks.slice(0,count),series:series.map(col=>col.slice(0,count))
+  }}))
 }
 function stop(){
   clearInterval(timer);timer=null
@@ -673,13 +694,10 @@ function toggle(){
   onObservation?.()
 }
 function seek(i,pin){
-  stop()
   i=Math.min(i,limit())
-  if(pin){cursor=i;mark(pin)}
-  else read(i)
+  selectReading(i,pin==='A'?i:a,pin==='B'?i:b)
 }
 function resetJudgment(){answer=proof=undefined;reason=['','']}
-function clear(){aligned=false;a=b=null;resetJudgment();seek(cursor);updateWork()}
 function read(i){
   cursor=Math.min(limit(),Math.max(0,i))
   now.textContent=fmt(ticks[cursor])
@@ -700,6 +718,9 @@ function read(i){
     work.querySelectorAll('.r-num').forEach((node,j)=>node.textContent=hideMeters?'？':fmt(series[j][cursor])+suffix(labels[j]))
   }
   onObservation?.()
+  // The author's listener may be in a later script tag. Publish the latest selection.
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',reportReading,{once:true})
+  else queueMicrotask(reportReading)
 }
 const visibleScale=limits(last)
 const fullScale=limits(last+1)

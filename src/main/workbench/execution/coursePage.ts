@@ -15,6 +15,7 @@ import { courseMotion } from './courseMotion'
 import { courseThemes } from './courseThemes'
 import { choosePreset, chooseRecipe, resolveRoute, routes, type CourseFlow, type Recipe } from './courseRecipes'
 import { pathButtons, pressStyle, routeSurface } from './courseRoutes'
+import { labLayout } from './courseLabLayout'
 import { labSchema, labSurface } from './courseLab'
 import { canRecord, observationPages, recorderSurface } from './courseRecorder'
 import { questSurface } from './courseQuest'
@@ -59,7 +60,7 @@ export function courseSubmission(flow: CourseFlow, to: string, project = false, 
   // submissions and rich option fragments remain valid at the import boundary.
   const choice = option.omit({html:true}).extend({label:z.string()})
   const content = pageSchema.extend({choices:z.array(choice).optional()})
-  const manuscript = z.array(edition ? content.omit({paths:true,frame:true}) : content.omit({chart:true})).min(1)
+  const manuscript = z.array(measurement ? content.pick({title:true,main:true,aside:true,steps:true,choices:true}) : edition ? content.omit({paths:true,frame:true}) : content.omit({chart:true})).min(1)
   const pages = project ? manuscript.describe('整套自制工程可放在唯一场景的 main，每件以独立一行 <<<file 相对路径>>> 开头，入口 '+to) : manuscript
   const {title, grade, theme, css, script, setting} = course.shape
   const specialized = flow === 'dossier' || flow === 'quest' || flow === 'story'
@@ -70,7 +71,7 @@ export function courseSubmission(flow: CourseFlow, to: string, project = false, 
     custom:z.object({css,script}).optional(),
   }) : measurement ? z.object({
     title, grade, lab:labSchema,
-    custom:custom.extend({pages:pages.optional(),nav:course.shape.nav}).optional().describe('提供 pages 会取代内置教学活动。'),
+    custom:z.object({theme, pages:pages.optional(),css,script}).optional().describe('pages 自编右侧各幕（main 可写 HTML），替换默认教学流程。css、script 自由改造全课。'),
   }) : z.object({
     title, ...(specialized ? {} : {grade}), pages,
     ...(specialized ? {} : {group:course.shape.group}),
@@ -82,7 +83,7 @@ export function courseSubmission(flow: CourseFlow, to: string, project = false, 
     tool:{
       name:measurement?'recordExperiment':'composeCourse', inputSchema:schema as ModelJsonObject,
       description:edition ? '交标题和整课 pages。main、aside 可写 HTML，steps 逐步展开，compare 对读，order 正序，choices 默认单选，pick 可多选、圈原文或延后核对。chart 点选比较。自制整页可放唯一页的 main。'
-        : measurement ? '双组数据自动生成动态实物、曲线读数、区间变化、随选段判答与改答、等长挑战和回放。'
+        : measurement ? '探究工坊。lab.values 为递增横坐标，series 给两组同尺度读数。自带实物、双线图、拖读回放、任选 A/B 算差值，默认配取证改答和挑战。原创交互可监听 document 的 labchange，detail 为 {i,a,b,x,series}（游标和 A/B 下标从 0 起，未标为 null，x 与两行数值为可见数据）。向 document 派发 labselect 传 detail:{i,a,b} 可反控，字段可省。'
         : guide[flow] + '可写 HTML。steps 分步，compare 对照 main，order 正序。choices 单选即评，pick 依次为多选、原文圈选、确认单选。',
     } satisfies ModelToolDefinition,
     body(args:string) {
@@ -183,12 +184,15 @@ export function composeCourse(input:z.infer<typeof course>, flow:CourseFlow, to:
     swipe:pages.some((p,i)=>p.compare && recipes[i]!.id !== 'parallel'),
     parallel:recipes.some(r=>r.id === 'parallel'),
   })
+  // Keep editable author code in the saved document, separate from the runtime.
+  const separate = instrument && !project
   const css = [courseStyle, activity.css, ...new Set(recipes.map(r => r.css)),
     custom || (design && !original) || instrument || theme === 'press' ? '' : courseThemes[theme], ...surfaces.map(s => s.css),
-    !custom && (!design || original) && !instrument && theme === 'press' ? pressStyle : '', preset?.css, input.css].join('\n')
+    !custom && (!design || original) && !instrument && theme === 'press' ? pressStyle : '', preset?.css,
+    instrument && !guided ? labLayout : '', separate ? '' : input.css].join('\n')
   const script = ';(() => {\n' + activity.script
     + courseNavigation + '\n;' + surfaces.map(s => s.script).join('\n;')
-    + '\n;' + (custom || instrument || design ? '' : courseMotion(theme === 'press' ? 'field' : theme,!input.script && /<svg\b/i.test(body))) + '\n})();\n' + (input.script ?? '')
+    + '\n;' + (custom || instrument || design ? '' : courseMotion(theme === 'press' ? 'field' : theme,!input.script && /<svg\b/i.test(body))) + '\n})();\n' + (separate ? '' : input.script ?? '')
   const home = nav === 'quest' ? '任务地图' : nav === 'dossier' ? '调查桌' : ''
   const html = `<!doctype html>
 <html lang="zh-CN">
@@ -196,7 +200,7 @@ export function composeCourse(input:z.infer<typeof course>, flow:CourseFlow, to:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title}</title>
-${project ? '<link rel="stylesheet" href="lesson.css">' : '<style>'+css.replace(/<\/style/gi,'<\\/style')+'</style>'}
+${project ? '<link rel="stylesheet" href="lesson.css">' : '<style>'+css.replace(/<\/style/gi,'<\\/style')+'</style>'}${separate && input.css ? '\n<style id="lesson-style">'+input.css.replace(/<\/style/gi,'<\\/style')+'</style>' : ''}
 </head>
 <body data-course="${flow}" data-nav="${nav}" data-preset="${custom?.name ?? preset?.id}"${custom ? ' data-edition="'+custom.name+'"' : ''}${design ? ' data-look="'+design.look+'" data-stageview="'+design.stage+'"' : ''}${bench ? ' data-bench' : ''}>
 <header class="c-top">${classic ? '<button data-act="menu">☰ 目录</button>' : home ? '<button data-act="home">'+home+'</button>' : ''}<strong>${title}</strong><button data-act="reference" hidden></button>${classic ? '' : '<button data-act="restart">重新开课</button>'}</header>
@@ -214,7 +218,7 @@ ${classic ? '<dialog class="c-menu" aria-label="课程目录"><div class="c-dial
   <div class="c-dialog-head"><h2></h2><button>关闭</button></div><article></article>
 </dialog>
 <script>${courseCursor}</script>
-${project ? '<script src="lesson.js"></script>' : '<script>'+script.replace(/<\/script/gi,'<\\/script')+'</script>'}
+${project ? '<script src="lesson.js"></script>' : '<script>'+script.replace(/<\/script/gi,'<\\/script')+'</script>'}${separate && input.script ? '\n<script id="lesson-script">'+input.script.replace(/<\/script/gi,'<\\/script')+'</script>' : ''}
 </body>
 </html>`
   const parts:ProjectPart[] = [{to,body:html}]

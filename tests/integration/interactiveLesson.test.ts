@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
 import { productionParts } from '../../src/main/workbench/execution/productionWorkflow'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
+import { courseSubmission } from '../../src/main/workbench/execution/coursePage'
 import { sharedPageSource } from '../../src/core/v2/sharedPageSource'
 
 const source = '<!doctype html><meta charset="utf-8"><button>预测</button><!--AUTHOR_ONLY-->'
@@ -184,6 +185,28 @@ it('offers measurement directly and assembles an editable experiment from data w
   expect(html).toContain('data-preset="instrument"')
   expect(html).toContain('<tr><th>5</th><td>4</td><td>5</td></tr>')
   expect(sharedPageSource(html)?.pages).toHaveLength(4)
+})
+
+it('edits a custom experiment from its current data, panels and author code without rereading the instrument', async () => {
+  const built = courseSubmission('lab','lesson.html').body(JSON.stringify({
+    title:'双线记录', lab:{axis:'站点',values:[1,2,3],series:[{label:'北',values:[6,7,3]},{label:'南',values:[9,2,1]}]},
+    custom:{pages:[{title:'取样',main:'<output id="mark">原说明</output>'}],
+      css:'#mark{color:teal}',script:"document.addEventListener('labchange',e=>document.getElementById('mark').value=e.detail.i)"},
+  }))
+  if (typeof built === 'string') throw Error('expected assembled course')
+  const current = built.parts[0]!.body.replace('原说明','手改说明')
+  const edit = {name:'produce',input:{action:'edit',to:'lesson.html'}}
+  const patch = JSON.stringify([{old:'手改说明',text:'站点编号'}])
+  const {send,requests,workspaceRoot} = await creationWorkspace(i=>[edit,patch][i-1] ?? '已改。',undefined,true,classroom().preview,true)
+  await writeFile(join(workspaceRoot,'lesson.html'),current)
+  expect((await send('把 lesson.html 中取样的说明改成站点编号。')).status).toBe('completed')
+  const source = requests[1].messages.map(m=>m.content).join('\n')
+  expect(source).toContain('手改说明')
+  expect(source).toContain('#mark{color:teal}')
+  expect(source).toContain("document.addEventListener('labchange',e=>")
+  expect(source).toContain('<tr><th>2</th><td>7</td><td>2</td></tr>')
+  expect(source).not.toContain('function reportReading()')
+  expect(await readFile(join(workspaceRoot,'lesson.html'),'utf8')).toBe(current.replace('手改说明','站点编号'))
 })
 
 it('retains the chosen course when the source project is named by folder and a separate offline page', async () => {
