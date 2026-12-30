@@ -119,6 +119,36 @@ it.each(['after', 'before', 'unchanged'])('keeps a notice as the first patch bas
   }
 })
 
+it('updates the entry after rereading a hand-edited footer and correcting it outside the submitted range', async () => {
+  const original = '说明\nOPEN\n教务处处'
+  const f = await creationWorkspace(async turn => {
+    if (turn === 1) return { name: 'produce', input: { action: 'edit', project: true, to: 'index.html' } }
+    if (turn === 2) return { name: 'read', input: { from: 'notice.txt', range: [3, 7] } }
+    if (turn === 3) return '<<<patch index.html>>>\n[{"old":"待定","text":"OPEN"}]\n<<<more>>>'
+    if (turn === 4) {
+      const hand = await f.host.internalAPI.dispatch({
+        documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+        mutation: { type: 'command', command: { type: 'markdown.replace', source: original + '!' } },
+      })
+      expect(hand.status).toBe('applied')
+      return { name: 'read', input: { from: 'notice.txt' } }
+    }
+    if (turn === 5) return '<<<patch notice.txt>>>\n[{"old":"教务处处","text":"教务处"}]'
+    return '已核对交付回执。'
+  }, undefined, true, undefined, true)
+  const file = join(f.workspaceRoot, 'index.html'), notice = join(f.workspaceRoot, 'notice.txt')
+  await writeFile(file, '<!doctype html><h1>待定</h1>')
+  await writeFile(notice, original)
+  const { documentId, epoch, revision } = await f.host.open(notice)
+  const run = await f.send('按 notice.txt 第二行更新 index.html 标题，并修正通知尾注的错字。')
+  const excerpt = f.requests[2]?.messages.at(-1)?.content
+  expect(excerpt).toContain('\nOPEN')
+  expect(excerpt).not.toContain('教务处处')
+  expect(f.requests[4]?.messages.at(-1)?.content).toContain(original + '!')
+  expect((await f.host.internalAPI.read(documentId)).model.source).toBe('说明\nOPEN\n教务处!')
+  expect(await readFile(file, 'utf8'), JSON.stringify(run.remainingGoal)).toContain('<h1>OPEN</h1>')
+})
+
 it('settles an earlier notice page after its project corrects the source signature and updates the entry', async () => {
   const f = await creationWorkspace(turn => {
     if (turn === 1) return { name: 'produce', input: {

@@ -110,3 +110,43 @@ it.each(['outside range', 'single file search'])('checks the text supplied from 
       expect(await readFile(join(work.workspaceRoot, file), 'utf8')).toContain('<h1>OPEN</h1>')
   }
 })
+
+it.each(['cursor', 'past end', 'exact end', 'exact from zero', 'reread'])(
+  'tracks the requested notice range through its last page (%s)', async mode => {
+    const paged = mode === 'cursor', reread = mode === 'reread'
+    const original = paged ? 'x'.repeat(128_000) + '  OPEN' : '说明\nOPEN'
+    const range = mode === 'past end' ? [3, 700] : [mode === 'exact from zero' ? 0 : 3, 7]
+    const read = { name: 'read', input: { from: 'notice.txt', ...(!paged && { range }) } }
+    const submit = paged || reread ? 4 : 3
+    const work = await noticeWorkspace(async (turn, request) => {
+      if (turn === 1)
+        return { name: 'produce', input: { action: 'create', to: 'index.html', project: true, offline: 'show.html' } }
+      if (turn === 2) return read
+      if (turn === 3 && paged) {
+        const cursor = /nextCursor=([^\s]+)/.exec(String(request.messages.at(-1)?.content))?.[1]
+        return { name: 'read', input: { from: cursor } }
+      }
+      if (turn === 3 && reread) {
+        await writeFile(notice, '说明\nOFF')
+        return read
+      }
+      if (turn === submit) return page(reread ? 'OFF' : 'OPEN')
+      if (turn === submit + 1) {
+        if (!reread) await writeFile(notice, original + ' → CANCELLED')
+        return css
+      }
+      return '已核对交付回执。'
+    })
+    const notice = join(work.workspaceRoot, 'notice.txt')
+    await writeFile(notice, original)
+    const run = await work.send('按 notice.txt 读到的通知制作 index.html 和独立网页 show.html。')
+    expect(work.requests[submit - 1]?.messages.at(-1)?.content).toContain(reread ? 'OFF' : 'OPEN')
+    if (paged || mode === 'past end') {
+      expect(run.status).toBe('partial')
+      expect(run.tools.some(t => t.result?.kind === 'error' && t.result.code === 'pinned-source-changed')).toBe(true)
+      expect(await readdir(work.workspaceRoot)).toEqual(['notice.txt'])
+    } else {
+      expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
+      expect(await readFile(join(work.workspaceRoot, 'show.html'), 'utf8')).toContain(reread ? '<h1>OFF</h1>' : '<h1>OPEN</h1>')
+    }
+  })

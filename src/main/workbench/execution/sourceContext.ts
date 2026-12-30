@@ -23,8 +23,8 @@ const sourceBudget = 8_000
 export type SourcePreview = {
   version: string; sampled: boolean
   /** Verbatim UTF-16 ranges actually sent to the author, distinct from search hints. */
-  ranges?: { offset: number; text: string; toEnd: boolean }[]
-  /** This source informed another submission even if it can also be edited. */
+  ranges?: { offset: number; text: string; toEnd: boolean; limit?: number }[]
+  /** A selected material or dependency, even if it can also be edited. */
   referenceOnly?: true
   /** Reference for new work only. It never advances the original rewrite basis. */
   referenceVersion?: string
