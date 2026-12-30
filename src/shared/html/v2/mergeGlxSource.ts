@@ -2,6 +2,8 @@ import { scanHtmlSource } from '../htmlSourceScanner'
 import { mergedDocumentSource, planDocumentSourceMerge } from '../../document/sourceMerge'
 import { planProgramScriptMerge } from '../programScriptMerge'
 import { mergeCoeditHtml } from './coeditThreeWayMerge'
+import { planJsonMerge } from './mergeGlxJson'
+import { planSvgMerge } from './mergeGlxSvg'
 
 /** Show the first difference, even in minified sources with long identical prefixes. */
 export function glxConflictExcerpt(human: string, proposal: string) {
@@ -16,18 +18,9 @@ export function glxConflictExcerpt(human: string, proposal: string) {
 export function planGlxSourceMerge(path: string, base: string, human: string, external: string) {
   const html = /\.html?$/i.test(path)
   if (html || /\.[cm]?js$/i.test(path)) return planProgramScriptMerge(base, human, external, html ? 'html' : 'module')
-  const fields = []
-  if (/\.json$/i.test(path)) {
-    // Keep quoted strings (including escapes) and individual scalars intact without reserializing the source.
-    for (const match of base.matchAll(/"(?:\\.|[^"\\])*"|[^"{}[\],:\s]+/g))
-      fields.push({ from: match.index, to: match.index + match[0].length })
-  } else if (/\.svg$/i.test(path)) {
-    for (const { kind, rawKind, span } of scanHtmlSource(base).tokens) {
-      if ((kind === 'text' || rawKind === 'rcdata') && base.slice(span.start, span.end).trim())
-        fields.push({ from: span.start, to: span.end, includeBoundaryInsertions: true })
-    }
-  }
-  return planDocumentSourceMerge(base, human, external, fields)
+  if (/\.json$/i.test(path)) return planJsonMerge(base, human, external)
+  if (/\.svg$/i.test(path)) return planSvgMerge(base, human, external)
+  return planDocumentSourceMerge(base, human, external)
 }
 
 export function mergeGlxSource(path: string, base: string, human: string, external: string) {

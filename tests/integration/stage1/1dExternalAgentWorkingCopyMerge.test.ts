@@ -84,17 +84,18 @@ describe('外接 Agent 持有一个不可变基稿和独立标准文件目录', 
   })
 
   it.each([
-    ['map.svg', '<svg><text>北京</text><text>上海</text></svg>', '南京', '北海'],
-    ['map.svg', '<svg><text><tspan>北京</tspan></text><text>上海</text></svg>', '老北京', '北京站'],
-    ['cities.json', '[{"city":"北京","next":"上海"}]', '南京', '北海'],
-    ['cities.json', JSON.stringify({ card: { label: JSON.stringify({ city: '北京' }) }, next: '上海' }), '南京', '北海'],
-  ])('不把同一字段的两处修改拼成第三个地名，核对时可单选并保留其他改动 %s %s', async (path, base, local, remote) => {
+    ['map.svg', '<svg><text>北京</text><text>上海</text></svg>', '北京', '南京', '北海'],
+    ['map.svg', '<svg><text><tspan>北京</tspan></text><text>上海</text></svg>', '北京', '老北京', '北京站'],
+    ['cities.json', '[{"city":"北京","next":"上海"}]', '北京', '南京', '北海'],
+    ['cities.json', JSON.stringify({ card: { label: JSON.stringify({ city: '北京' }) }, next: '上海' }), '北京', '南京', '北海'],
+    ['weather.json', '{"temp":12,"city":"上海"}', '12', '-12', '12.5'],
+  ])('不把同一字段的两处修改拼成第三个值，核对时可单选并保留其他改动 %s %s', async (path, base, before, local, remote) => {
     const session = draft(), next = session.snapshot()
     next.files[path] = base
     session.commit(next, session.revision)
     const copy = await GlxWorkingCopyBridge.materialize(session)
-    const human = base.replace('北京', local)
-    const external = base.replace('北京', remote).replace('上海', '杭州')
+    const human = base.replace(before, local)
+    const external = base.replace(before, remote).replace('上海', '杭州')
     try {
       next.files[path] = human
       session.commit(next, session.revision)
@@ -108,6 +109,47 @@ describe('外接 Agent 持有一个不可变基稿和独立标准文件目录', 
       expect(plan.apply([{ id, choice: 'local' }]).project.files[path]).toBe(human.replace('上海', '杭州'))
       expect(plan.apply([{ id, choice: 'returned' }]).project.files[path]).toBe(external)
     } finally { await copy.release() }
+  })
+
+  it('JSON 追加字段和换序后按键及记录 ID 保留手改和原文字面量', async () => {
+    const session = draft(), next = session.snapshot()
+    next.files['cities.json'] = '{"city":"北京"}'
+    next.files['point.json'] = '{"id":1,"x":1}'
+    next.files['route.json'] = '[{"id":1,"x":1},{"id":2,"x":1}]'
+    session.commit(next, session.revision)
+    const copy = await GlxWorkingCopyBridge.materialize(session)
+    try {
+      next.files['cities.json'] = '{"city":"南京"}'
+      next.files['data/input.json'] = '{"count":13}'
+      next.files['point.json'] = '{"id":1,"x":2}'
+      next.files['route.json'] = '[{"id":1,"x":2.0},{"id":2,"x":1}]'
+      session.commit(next, session.revision)
+      await writeFile(join(copy.root, 'cities.json'), '{"city":"北京","next":"上海"}')
+      await writeFile(join(copy.root, 'data/input.json'), '{"count":13, "before": 12}')
+      await writeFile(join(copy.root, 'point.json'), '{"x":1,"id":1}')
+      await writeFile(join(copy.root, 'route.json'), '[{"id":2,"x":1}, {"id":1,"x":1}]\n')
+      expect((await copy.merge()).status).toBe('applied')
+      expect(session.snapshot().files).toMatchObject({
+        'cities.json': '{"city":"南京","next":"上海"}',
+        'data/input.json': '{"count":13, "before": 12}',
+        'point.json': '{"x":2,"id":1}',
+        'route.json': '[{"id":2,"x":1}, {"id":1,"x":2.0}]\n',
+      })
+    } finally { await copy.release() }
+  })
+
+  it('JSON 无标识记录重排时让用户选择，不把第一行手改移到另一条记录', () => {
+    const project = draft().snapshot(), path = 'route.json'
+    const base = '[{"city":"北京","x":1},{"city":"上海","x":1}]'
+    const local = '[{"city":"北京","x":2},{"city":"上海","x":1}]'
+    const returned = '[{"city":"上海","x":1},{"city":"北京","x":1}]'
+    project.files[path] = local
+    const plan = prepareExternalMerge({ project, sessionId: 'route', revision: 1,
+      base: { [path]: base }, incoming: { [path]: returned } })
+    expect(plan.review.items).toMatchObject([{ path, kind: 'conflict', local, returned }])
+    const id = plan.review.items[0]!.id
+    expect(plan.apply([{ id, choice: 'local' }]).project.files[path]).toBe(local)
+    expect(plan.apply([{ id, choice: 'returned' }]).project.files[path]).toBe(returned)
   })
 
   it('同文件的不同图层文字、样式与 JSON 字段可以同时改，撤销回到手稿', async () => {
