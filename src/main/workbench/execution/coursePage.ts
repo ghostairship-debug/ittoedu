@@ -17,10 +17,10 @@ import { dossierSurface } from './courseDossier'
 
 const guide: Record<CourseFlow,string> = {
   explore:'先记录首题初猜，末尾讲评。', reading:'可随时返回首页原文。', practice:'可回看最近的分步例题。',
-  course:'', sections:'每个板块首项写 chapter 名，可直接选讲。', linear:'依次推进，无跳页。',
+  course:'', sections:'板块首项写 chapter 名，自动生成选讲入口，跨板块续讲和保留作答。', linear:'依次推进，无跳页。',
   story:'每项一幕，main 台词，aside 情景，paths 的键为选项、值为目标幕标题，空对象收束。内置回退和重演。',
-  lab:'lab 给横轴名、取值和对应测量序列，常驻实验台。', dossier:'各项为可收藏、对照的线索，末项作判定。',
-  quest:'每项为地图任务，挑战成功收集星星。',
+  lab:'用 lab 交数据，pages 交观察问题与任务。', dossier:'各项为可收藏、对照的线索，末项作判定。',
+  quest:'每项为可选的地图任务，答对点亮，改错撤星。',
 }
 
 const pageSchema = z.object({
@@ -40,17 +40,21 @@ const course = z.object({
 // One content contract for every teaching intent. A custom manuscript goes
 // back through the normal HTML / split-project path without a second turn.
 export function courseSubmission(flow: CourseFlow, to: string, project = false) {
-  const standalone = project ? '特制工程可用唯一一项 main 交原稿，每件以独立一行 <<<file 相对路径>>> 开头，入口 '+to
-    : '特制整页可用唯一一项 main 交完整 HTML 文档'
-  const form = course.extend({
-    pages:course.shape.pages.describe('按教学顺序填写场景。'+standalone),
-  })
+  // The selected activity leads with its data. Its controls are provided
+  // by the host, even if the original request also describes the final file.
+  const fields = flow === 'lab' ? z.object({
+    lab:labSchema.describe('自动绘图、拖动读数、逐点播放，任意两点记 A/B 和计算差值，跨任务保留。').optional(),
+    ...course.omit({lab:true}).shape,
+  }) : course
+  const form = project ? fields.extend({
+    pages:course.shape.pages.describe('整套自制工程可放在唯一场景的 main，每件以独立一行 <<<file 相对路径>>> 开头，入口 '+to),
+  }) : fields
   const { $schema, ...schema } = z.toJSONSchema(form)
   return {
     tool:{
       name:'composeCourse', inputSchema:schema as ModelJsonObject,
-      description:'交 title 和 pages 即可。' + guide[flow]
-        + 'main、aside 可放图文。steps 逐步揭示，compare 对照 main，choices 单选，不评分省 correct，order 给正确顺序。可另配导航、样式和脚本。',
+      description:guide[flow] + '按场景填教学稿。'
+        + 'main、aside 填图文，可自定 HTML。steps 逐步揭示，compare 对照 main，choices 单选可改答，不评分省 correct，order 给正确顺序。',
     } satisfies ModelToolDefinition,
     body(args:string) {
       const data = JSON.parse(args)
