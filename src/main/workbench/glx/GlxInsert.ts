@@ -216,28 +216,28 @@ async function insert(session: DocumentSession, originals: Source | Source[], in
     throw new Error('当前工程已改变，请重新选择插入位置')
   const key = driver.key
   const operationId = randomUUID()
-  const staged = new Map<string, Awaited<ReturnType<typeof AttachmentService.importSelectedMedia>>>()
+  type StagedMedia = Awaited<ReturnType<typeof AttachmentService.importSelectedMedia>>
+  const staged: StagedMedia[] = []
   let submitted = false
   try {
-    const imports: Array<{ source: Source; members: Map<string, Member> }> = []
+    const imports: Array<{ source: Source; members: Map<string, Uint8Array | StagedMedia> }> = []
     for (const source of sources) {
-      const members = new Map(source.siblings).set(source.name, source.content)
-      const added: string[] = []
+      const members = new Map<string, Uint8Array | StagedMedia>()
+      const start = staged.length
       try {
-        for (const member of members.values()) {
-          if (!('mediaFile' in member) || staged.has(member.mediaFile)) continue
-          staged.set(member.mediaFile, await AttachmentService.importSelectedMedia(member.mediaFile,
-            { directory: driver.mediaDirectory, key }))
-          added.push(member.mediaFile)
+        // GLX stores one stream per logical member. Separate web originals
+        // can use the same disk file under their own relative paths.
+        for (const [name, member] of new Map(source.siblings).set(source.name, source.content)) {
+          if (!('mediaFile' in member)) { members.set(name, member); continue }
+          const media = await AttachmentService.importSelectedMedia(member.mediaFile, { directory: driver.mediaDirectory, key })
+          staged.push(media)
+          members.set(name, media)
         }
         imports.push({ source, members })
       } catch (error) {
         if (!skipped) throw error
-        // Roll back only this original's new streams. Earlier accepted
-        // originals may reference the same local media.
-        for (const path of added) {
-          const { ref, previous } = staged.get(path)!
-          staged.delete(path)
+        // Only discard the skipped original's streams.
+        for (const { ref, previous } of staged.splice(start)) {
           await driver.discardMediaImport(ref, previous).catch(() => undefined)
         }
         skipped.push(source.name + ' · ' + (error instanceof Error ? error.message : String(error)))
@@ -254,7 +254,7 @@ async function insert(session: DocumentSession, originals: Source | Source[], in
         const folder = path.posix.dirname(file) + '/'
         for (const [name, member] of members) {
           const logical = name === source.name ? file : folder + name
-          if ('mediaFile' in member) media[logical] = staged.get(member.mediaFile)!.ref
+          if ('ref' in member) media[logical] = member.ref
           else assets[logical] = member
         }
         return file
@@ -263,7 +263,7 @@ async function insert(session: DocumentSession, originals: Source | Source[], in
       if (!input.libraryOnly) for (const [index, { source }] of imports.entries())
         next = place(next, input, source, files[index], operationId, index)
       const updated = projectDataToGlxModel(next, model)
-      for (const { ref, stream, previous } of staged.values()) driver.registerMedia(ref, stream, previous)
+      for (const { ref, stream, previous } of staged) driver.registerMedia(ref, stream, previous)
       submitted = true
       return updated
     })
@@ -274,7 +274,7 @@ async function insert(session: DocumentSession, originals: Source | Source[], in
     return session.read()
   } finally {
     // If the durable write's outcome is unknown, leave its sources available for recovery.
-    if (!submitted) for (const { ref, previous } of staged.values()) await driver.discardMediaImport(ref, previous).catch(() => undefined)
+    if (!submitted) for (const { ref, previous } of staged) await driver.discardMediaImport(ref, previous).catch(() => undefined)
   }
 }
 
