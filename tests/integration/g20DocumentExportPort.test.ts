@@ -165,6 +165,14 @@ it('updates explicitly named exports of the current document across UI tasks, re
   expect(await service.export({ ...base, epoch: document.epoch, destination: filename,
     runId: 'new-epoch-task', operationId: 'new-epoch', requestDigest: 'new-epoch' })).toMatchObject({ status: 'rejected' })
   document.epoch = 'epoch'
+  // Restoring a first edition from a separate copy is a new file at the old path.
+  const restored = path.join(root, 'first-edition.html')
+  await fs.writeFile(restored, '<html>first</html>')
+  await fs.rename(restored, filename)
+  source = '<html>third</html>'
+  expect(await service.export({ ...base, destination: filename, operationId: 'restored', requestDigest: 'restored' }))
+    .toMatchObject({ status: 'rejected', destinationConflict: true })
+  expect(await fs.readFile(filename, 'utf8')).toBe('<html>first</html>')
   await fs.writeFile(filename, '<html>human</html>')
   expect(await service.export({ ...base, destination: filename, runId: 'after-human', operationId: 'human', requestDigest: 'human' })).toMatchObject({ status: 'rejected' })
   expect(await fs.readFile(filename, 'utf8')).toBe('<html>human</html>')

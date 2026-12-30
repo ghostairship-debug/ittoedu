@@ -87,13 +87,15 @@ export class DocumentDeliveryOperationStore {
       const receipt = record.receipt as ExportReceipt | undefined
       if (record.status !== 'completed' || receipt?.status !== 'written'
         || receipt.format !== input.format || receipt.fileVersion !== input.fileVersion) continue
+      // A user can put a separate copy of an earlier export back at this path.
+      // Its bytes match a receipt, but the original editor does not own that file.
+      if (record.publicationIdentity && input.publicationIdentity !== record.publicationIdentity) continue
       const continued = record.runId !== input.runId && input.taskRunIds?.includes(record.runId)
       const sameSession = receipt.documentId === input.documentId && (continued ||
         receipt.epoch === input.epoch && (record.runId === input.runId || input.explicitDestination))
       const sameSource = record.exportSource && input.exportSource
         && key(record.exportSource.path) === key(input.exportSource.path)
         && record.exportSource.projectId === input.exportSource.projectId
-        && (!record.publicationIdentity || input.publicationIdentity === record.publicationIdentity)
       // A selected reuse stays on this very run and binding. Only an explicitly
       // named destination can refresh a matching source after a cold open.
       if (input.reuseDestination
