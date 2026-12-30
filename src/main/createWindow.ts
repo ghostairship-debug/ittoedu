@@ -221,7 +221,7 @@ export async function createMainWindow(
     window.setProgressBar(2, { mode: 'indeterminate' })
     let closeSaveDirectory: SaveDirectoryContext | undefined
     const recoveryPorts = {
-      list: () => documentHost().registry.list(),
+      list: () => documentHost().registry.listHeads(),
       drain: async () => { await Promise.all(documentHost().registry.listIdentities().map(snapshot => documentHost().registry.get(snapshot.documentId).drainIdentity())) },
       withWriteBarrier: <T>(ids: readonly string[], work: () => Promise<T>) => documentHost().tools.withWriteTaskBarrier(ids, work),
       stopWriters: async (ids: readonly string[]) => {

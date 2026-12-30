@@ -381,7 +381,7 @@ export class ExecutionDesktopService {
       const inFlight = runs.filter(run => ['queued', 'running', 'stopping'].includes(run.status))
       for (const record of inFlight) {
         for (const reference of record.input.documents) {
-          if (!this.options.documents.registry.list().some(document => document.documentId === reference.documentId)) {
+          if (!this.options.documents.registry.has(reference.documentId)) {
             // Preserve the durable identity needed for receipt lookup. A conflicting open binding remains an explicit gap.
             const restored = await this.options.documents.internalAPI.restore(reference.documentId).catch(() => undefined)
             if (restored) await this.engine.observeDocumentSnapshot(restored)
@@ -1169,7 +1169,7 @@ export class ExecutionDesktopService {
       '请先处理已打开文件和恢复稿，再继续原任务；未保存修改未被覆盖。')
     const recoverable = await this.options.documents.internalAPI.recoverySummaries!()
     for (const recovery of recoverable.filter(snapshot => trusted.has(snapshot.documentId))) {
-      const live = this.options.documents.registry.list()
+      const live = this.options.documents.registry.listIdentities()
       const recoveryPath = recovery.binding.kind === 'file' ? recovery.binding.path : null
       if (recoveryPath && live.some(snapshot => snapshot.documentId !== recovery.documentId
         && snapshot.binding.kind === 'file' && pathKey(snapshot.binding.path) === pathKey(recoveryPath))) throw conflict()
@@ -1187,8 +1187,7 @@ export class ExecutionDesktopService {
     while (source && !ownRuns.has(source.runId)) { ownRuns.add(source.runId); source = source.taskContinuedFrom ? byId.get(source.taskContinuedFrom) : undefined }
     try {
       return await Promise.all(documents.map(async reference => {
-        const live = this.options.documents.registry.list().find(snapshot => snapshot.documentId === reference.documentId)
-        if (live) return continueDocumentTargets(this.options.documents.registry.get(reference.documentId), reference, ownRuns)
+        if (this.options.documents.registry.has(reference.documentId)) return continueDocumentTargets(this.options.documents.registry.get(reference.documentId), reference, ownRuns)
         const binding = [...lineage].reverse().map(run => run.documentBindings?.[reference.documentId]).find(Boolean)
         if (!binding) throw refused('原任务没有可用的正式保存关联。请对当前打开的文件重新授权续作。')
         const reopened = await this.options.documents.open(binding.path)

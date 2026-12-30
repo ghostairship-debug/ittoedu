@@ -296,7 +296,7 @@ export class DocumentSession {
     return this.cachedProjectId
   }
 
-  private readHead(): DocumentSnapshotHead {
+  readHead(): DocumentSnapshotHead {
     const projectId = this.projectIdOf(this.state.model)
     return { documentId: this.documentId, epoch: this.state.epoch, revision: this.state.revision, sequence: this.state.sequence,
       binding: structuredClone(this.state.binding), kind: this.state.model.kind,

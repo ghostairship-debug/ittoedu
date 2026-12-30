@@ -179,7 +179,7 @@ export class DocumentHostService {
       aroundOperation: perform => this.fileCoordinator.withFileOperation(perform),
       captureCopyContent: async (source, kind) => {
         const captured = []
-        for (const observed of this.registry.list()) {
+        for (const observed of this.registry.listIdentities()) {
           if (observed.binding.kind !== 'file') continue
           const relative = path.relative(source, observed.binding.path)
           if (kind === 'file' ? canonicalKey(source) !== canonicalKey(observed.binding.path)
@@ -851,8 +851,8 @@ export class DocumentHostService {
   async matchesSavedDocument(sourceDocumentId: string, currentDocumentId: string): Promise<boolean> {
     const source = await this.journal.inspect(sourceDocumentId)
     if (!source || source.binding.kind !== 'file' || !isGlxV2Model(source.model) || source.savedRevision === null) return false
-    const current = this.registry.list().find(snapshot => snapshot.documentId === currentDocumentId)
-    if (!current) return false
+    if (!this.registry.has(currentDocumentId)) return false
+    const current = this.registry.get(currentDocumentId).readHead()
     return matchesSavedDocument({ kind: 'glx-v2', path: source.binding.path, projectId: JSON.parse(source.model.source).projectId,
       epoch: source.epoch, savedRevision: source.savedRevision, fileVersion: source.binding.version }, current)
   }
@@ -861,7 +861,8 @@ export class DocumentHostService {
   async lookupSave(documentId: string, identity: DocumentSaveIdentity): Promise<SaveReceipt | null> {
     const proof = await this.journal.lookupSave(documentId, identity)
     if (!proof) return null
-    let current = this.registry.list().find(value => value.documentId === documentId)
+    let current: Pick<DocumentSnapshot, 'binding' | 'revision' | 'dirty'> | undefined = this.registry.has(documentId)
+      ? this.registry.get(documentId).readIdentity() : undefined
     if (current && (documentDigest(current.binding) === documentDigest(proof.sourceBinding)
       || documentDigest(current.binding) === documentDigest(proof.binding))) {
       await this.registry.withFileBindings([documentId], [proof.binding], async leases => {

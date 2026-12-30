@@ -33,7 +33,8 @@ async function fixture() {
   }
   const order: string[] = []
   const ports: DocumentClosePorts = {
-    list: () => host.registry.list(), drain: async () => { for (const snapshot of host.registry.list()) await host.registry.get(snapshot.documentId).drain() },
+    list: () => host.registry.listHeads(),
+    drain: async () => { for (const snapshot of host.registry.listIdentities()) await host.registry.get(snapshot.documentId).drainIdentity() },
     rendererDirty: async () => true, confirm: () => 'discard',
     prepareRenderer: vi.fn(async mode => { order.push(mode); return true }),
     save: vi.fn(id => host.saveToPath(id)),

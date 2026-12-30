@@ -1,8 +1,9 @@
 import { z } from 'zod'
-import type { DocumentSnapshot } from './document'
+import type { DocumentSnapshot, DocumentSnapshotHead } from './document'
 
-export function isHtmlDocument({ model, binding }: Pick<DocumentSnapshot, 'model' | 'binding'>): boolean {
-  return model.kind === 'text' && /\.html?$/i.test(binding.kind === 'file' ? binding.path : binding.suggestedName)
+export function isHtmlDocument(snapshot: Pick<DocumentSnapshot, 'model' | 'binding'> | Pick<DocumentSnapshotHead, 'kind' | 'binding'>): boolean {
+  const { binding } = snapshot
+  return ('model' in snapshot ? snapshot.model.kind : snapshot.kind) === 'text' && /\.html?$/i.test(binding.kind === 'file' ? binding.path : binding.suggestedName)
 }
 
 /** Main resolves the exact current draft and its resources. No input or output paths cross this request. */

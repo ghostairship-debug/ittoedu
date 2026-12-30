@@ -50,7 +50,7 @@ vi.mock('../../src/main/windowVisibility', () => ({ BACKGROUND_E2E_WINDOW_ORIGIN
 import { ipcMain, dialog } from 'electron'
 vi.mock('../../src/main/workbench/documentHost', () => ({
   documentHost: () => ({
-    registry: { list: () => controls.documents, get: (id: string) => ({ drain: async () => { controls.order.push('drain'); return controls.documents.find(document => document.documentId === id) } }) },
+    registry: { listHeads: () => controls.documents, listIdentities: () => controls.documents, get: (id: string) => ({ drainIdentity: async () => { controls.order.push('drain'); return controls.documents.find(document => document.documentId === id) } }) },
     tools: { withWriteTaskBarrier: async (_ids: string[], work: () => Promise<unknown>) => {
       controls.order.push('barrier-enter')
       controls.maxBarrierDepth = Math.max(controls.maxBarrierDepth, ++controls.barrierDepth)

@@ -1,8 +1,9 @@
 import type { DocumentSnapshot } from '../../shared/workbench/document'
 
 export type DocumentCloseChoice = 'save' | 'discard' | 'preserve' | 'cancel'
+type CloseSnapshot = Pick<DocumentSnapshot, 'documentId' | 'epoch' | 'revision' | 'dirty' | 'saving'>
 export interface DocumentClosePorts {
-  list(): readonly DocumentSnapshot[]
+  list(): readonly CloseSnapshot[]
   drain(): Promise<void>
   rendererDirty(): Promise<boolean>
   confirm(): DocumentCloseChoice | Promise<DocumentCloseChoice>
@@ -10,7 +11,7 @@ export interface DocumentClosePorts {
   /** Save/preserve flush input; discard only suspends input owners until Main closes or resumes them. */
   prepareRenderer(mode: 'save' | 'preserve' | 'discard', documentIds?: readonly string[], finalizeInputs?: boolean): Promise<boolean>
   save(documentId: string): Promise<DocumentSnapshot | null>
-  discard?(snapshots: readonly DocumentSnapshot[]): Promise<boolean>
+  discard?(snapshots: readonly CloseSnapshot[]): Promise<boolean>
   withWriteBarrier?<T>(documentIds: readonly string[], work: () => Promise<T>): Promise<T>
   stopWriters?(documentIds: readonly string[]): Promise<void>
   /** Focus the retained document; reporting must never change close/save outcomes. */

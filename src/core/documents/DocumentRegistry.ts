@@ -43,6 +43,8 @@ export class DocumentRegistry {
   }
 
   list(): ReturnType<DocumentSession['read']>[] { return [...this.sessions.values()].map(session => session.read()) }
+  /** Read the current clocks and bindings without copying open drafts or their media. */
+  listHeads(): ReturnType<DocumentSession['readHead']>[] { return [...this.sessions.values()].map(session => session.readHead()) }
   /** Locate an open owner before asking that owner to settle and capture its content. */
   listIdentities(): ReturnType<DocumentSession['readIdentity']>[] { return [...this.sessions.values()].map(session => session.readIdentity()) }
   findOpenFile(filename: string): DocumentSession | undefined {

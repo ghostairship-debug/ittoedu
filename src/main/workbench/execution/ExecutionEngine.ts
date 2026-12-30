@@ -1267,7 +1267,7 @@ export class ExecutionEngine {
       && tool.effectTargets[0]!.target.kind === 'document')
     if (!original) return call
     const oldId = original.effectTargets![0]!.documentId
-    const rebound = continuationDocumentIds(previous, this.options.registry.list()).get(oldId) ?? oldId
+    const rebound = continuationDocumentIds(previous, this.options.registry.listHeads()).get(oldId) ?? oldId
     holder[key] = await this.options.gateway.issueTarget(active.record.runId, rebound, { kind: 'document' })
     this.options.gateway.allowCreationCoedit(active.record.runId, rebound)
     return { ...call, input }
@@ -2548,8 +2548,8 @@ export class ExecutionEngine {
         && !['optional', 'diagnostic'].includes(String((tool.call.input as { purpose?: unknown } | null)?.purpose))
       return { ...tool, sourceRunId: run.runId, ...(retired ? { retiredReadAttempt: { verificationRequired: required } } : {}) }
     }))
-    const currentIds = continuationDocumentIds(lineage, this.options.registry.list())
-    const snapshots = this.options.registry.list()
+    const snapshots = this.options.registry.listHeads()
+    const currentIds = continuationDocumentIds(lineage, snapshots)
     for (const tool of tools) {
       if (!tool.writeScopes?.length && tool.effectTargets?.length && tool.state === 'returned'
         && toolFailed(tool.call.name, tool.result)
@@ -2565,7 +2565,7 @@ export class ExecutionEngine {
         const snapshot = currentId ? snapshots.find(value => value.documentId === currentId) : undefined
         // Saved GLX identity preserves authored identities across an explicit
         // reopen. Source offsets have no such proof and keep their original epoch.
-        return snapshot && isGlxV2Model(snapshot.model) && currentId !== scope.documentId
+        return snapshot && snapshot.projectId && currentId !== scope.documentId
           && !scope.paths.some(path => path.includes('@range'))
           ? { ...scope, documentId: snapshot.documentId, epoch: snapshot.epoch } : scope
       })
@@ -2801,7 +2801,7 @@ export class ExecutionEngine {
         while (source && !ownRuns.has(source.runId)) { ownRuns.add(source.runId); source = source.taskContinuedFrom ? byId.get(source.taskContinuedFrom) : undefined }
       }
       await this.mapStartTargets(frozen, ownRuns)
-      continuedDocumentIds = continuationDocumentIds(lineage, this.options.registry.list())
+      continuedDocumentIds = continuationDocumentIds(lineage, this.options.registry.listHeads())
       if (continuation.sameTask && previous.input.instruction === frozen.instruction) {
         const settled = await this.settlementRecord(previous)
         // Only the same captured content may acknowledge its old outcome. A new target or a job/file continuation runs normally.
@@ -3446,7 +3446,7 @@ export class ExecutionEngine {
       // Keep the original submission intact and the corrections after it, also on payload recompilation.
       if (contentOutput && selectionAdjustments.length) record.messages.push(...selectionAdjustments)
       if (record.workingNote?.experienceFlows && verifiedLineage) record.workingNote.experienceFlows = rebindExperienceFlowDecisions(
-        record.workingNote.experienceFlows, continuationDocumentIds([...verifiedLineage, record], this.options.registry.list()))
+        record.workingNote.experienceFlows, continuationDocumentIds([...verifiedLineage, record], this.options.registry.listHeads()))
       if (inheritedWorkflow) {
         record.workflow = validateWorkflowState(inheritedWorkflow)
         record.workflow.reviewedInput ??= { runId: continuation!.runId, steeringCount: 0 }
@@ -4135,7 +4135,7 @@ export class ExecutionEngine {
       throw new Error('目标续作来源必须是本会话已提供的历史运行；continuationRunId 可使用历史 runId 或已返回的 run:<runId>:<消息序号> sourceId。未承接其他会话或未知来源。')
     const note = await this.goalNote(source) ?? initialWorkingNote(source.input)
     const current = record.workingNote ?? initialWorkingNote(record.input)
-    const currentIds = continuationDocumentIds(await this.continuationLineage(source, true), this.options.registry.list())
+    const currentIds = continuationDocumentIds(await this.continuationLineage(source, true), this.options.registry.listHeads())
     const experienceFlows = mergeExperienceFlowDecisions(rebindExperienceFlowDecisions(note.experienceFlows, currentIds), current.experienceFlows)
     record.goalContinuationRunId = source.runId
     record.workingNote = { ...note, goal: studioModelInstruction(source, note.goal),
@@ -4374,7 +4374,7 @@ export class ExecutionEngine {
   private async refreshUnresolvedEffects(active: ActiveRun, inFlightCallId?: string): Promise<void> {
     await this.reconcileReceipts(active.record, inFlightCallId)
     const lineage = await this.continuationLineage(active.record, true)
-    const ids = continuationDocumentIds(lineage, this.options.registry.list())
+    const ids = continuationDocumentIds(lineage, this.options.registry.listHeads())
     const unknown = lineage.flatMap(run => run.tools.filter(tool => this.possiblyInvokedTool(tool)
       && serviceToolOutcome(tool.call.name, tool.result)?.status !== 'pending'
       && !['read', 'inspect', 'listChildren'].includes(tool.call.name)))
@@ -6040,7 +6040,7 @@ export class ExecutionEngine {
             // Only this advisory lookup is optional; persistence failures remain real.
             if (record.workingNote?.experienceFlows) try {
               record.workingNote.experienceFlows = rebindExperienceFlowDecisions(record.workingNote.experienceFlows,
-                continuationDocumentIds(await this.continuationLineage(record, true), this.options.registry.list()))
+                continuationDocumentIds(await this.continuationLineage(record, true), this.options.registry.listHeads()))
             } catch {
               tool.result = { ...tool.result, data: { ...tool.result.data as object,
                 experienceFlowNotice: '原体验判断保留；旧任务身份来源暂不可读，尚未绑定到当前会话。可基于当前作品重新确认判断，文件打开本身已成功。' } }
@@ -6200,7 +6200,7 @@ export class ExecutionEngine {
     const tools = lineage.flatMap(run => run.tools)
     // A guarded program save is the only automatic delivery for that creation.
     const plannedCreates = new Set(lineage.flatMap(run => plannedWorkflowCreates(run.workflow)))
-    const currentIds = continuationDocumentIds(lineage, this.options.registry.list())
+    const currentIds = continuationDocumentIds(lineage, this.options.registry.listHeads())
     for (const created of tools) {
       if (active.stopped || active.controller.signal.aborted) break
       if (plannedCreates.has(created.callId) || !['file.create', 'file.write'].includes(created.call.name) || created.state !== 'returned' || !fileCreated(created.call.name, created.result)) continue

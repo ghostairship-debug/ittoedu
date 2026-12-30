@@ -110,7 +110,7 @@ it('CA-055 settles the original pure file observation after a successful same-in
   const write = { callId: 'w', call: { name: 'file.write', input: { path: 'a.txt', content: 'x' } }, state: 'executing' }
   const previous = { runId: 'old', input: { conversationId: 'c', documents: [] }, tools: [read, write] }
   const current = { runId: 'new', taskContinuedFrom: 'old', input: { conversationId: 'c', documents: [] }, tools: [{ ...read, state: 'returned', result: { kind: 'read', data: 'x' } }] }
-  const h = Object.assign(Object.create(ExecutionEngine.prototype), { options: { registry: { list: () => [] } }, read: async () => previous, reconcileReceipts: async () => {} })
+  const h = Object.assign(Object.create(ExecutionEngine.prototype), { options: { registry: { listHeads: () => [] } }, read: async () => previous, reconcileReceipts: async () => {} })
   const settled = await (h as any).settlementRecord(current)
   expect(settled.tools.map((tool: any) => `${tool.sourceRunId}:${tool.callId}`)).toEqual(['old:w', 'new:r'])
 })
@@ -122,7 +122,7 @@ it('CA-053 consumes an accepted adjustment arriving during terminal body-stream 
   const active = { record, tools: [], contextMessages: [], streams: new Map(), controller: new AbortController(), stopped: false, permission: 'workspace' } as any
   const h = Object.assign(Object.create(ExecutionEngine.prototype), {
     active: new Map([['r', active]]), displayBuffers: new Map(), browserPauses: new Map(), id: () => `id-${++ids}`, now: () => 1,
-    options: { registry: { list: () => [] }, runs: { read: async () => structuredClone(record) },
+    options: { registry: { listHeads: () => [] }, runs: { read: async () => structuredClone(record) },
       gateway: { currentDocumentFacts: async () => [], stop: async () => {} }, serializePayload: () => '{}',
       observeBodyStreaming: async () => { entered(); await evidence }, provider: { async *stream(request: any) { modelCalls++; yield { requestId: request.requestId, type: 'response.completed', responseId: 'response', assistant: { role: 'assistant', content: modelCalls === 1 ? null : '已按调整完成' }, finishReason: modelCalls === 1 ? 'length' : 'stop',
         toolCalls: modelCalls === 1 ? [{ id: 'edit', name: 'text.replace', argumentsText: '{"target":"fixture-target","content":"changed"}' }] : [] } } } },
