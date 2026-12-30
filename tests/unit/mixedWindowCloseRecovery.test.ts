@@ -81,7 +81,7 @@ describe('Mixed window close with unresolved input', () => {
         baseRevision: latest.revision, operationId: 'edit-during-confirmation', actor: 'human',
         mutation: { type: 'command', command: { type: 'markdown.replace', source: '确认期间到达的新稿' } } })
       expect(result.status).toBe('applied')
-      return 'discard'
+      return 'discard' as const
     }
     f.ports.onBlocked = vi.fn()
     expect(await prepareDocumentWindowClose(f.ports)).toBe(false)
