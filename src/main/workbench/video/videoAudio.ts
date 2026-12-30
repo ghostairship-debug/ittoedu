@@ -24,7 +24,7 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
   const clock = globals[Symbol.for('guoling.export.clock')] as { time: number; offset: number } | undefined
   const now = () => clock ? clock.time : performance.now() / 1000
   const host = topAudio()
-  const contexts = (host?.capture ?? capture)(now, clock, duration, window)
+  const contexts = (host?.capture ?? capture)(now, clock, duration, window, host?.routed)
   const departed: ReturnType<typeof contexts.finish>[] = []
   const { warnings } = contexts
   const clips: Clip[] = []
@@ -65,7 +65,8 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
     if (!window.top || window === window.top) return
     try {
       return Reflect.get(window.top, Symbol.for('guoling.export.audio')) as
-        { source: typeof source; keep: typeof keep; capture: typeof capture; timeOrigin: number } | undefined
+        { source: typeof source; keep: typeof keep; capture: typeof capture; timeOrigin: number
+          routed: WeakMap<HTMLMediaElement, number> } | undefined
     } catch { return } // Sandboxed scenes keep their own recorder.
   }
   function source(src: string): Promise<AudioBuffer | undefined> {
@@ -80,7 +81,7 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
     for (const { element, ...clip } of events) {
       // Web Audio takes over only from the instant the element is routed.
       const routedAt = element && contexts.routed.get(element)
-      if (routedAt !== undefined) clip.end = Math.min(clip.end, routedAt)
+      if (routedAt !== undefined) clip.end = Math.min(clip.end, (routedAt - performance.timeOrigin) / 1000)
       // A silent video has no audio stream and decodeAudioData rejects it.
       if (element instanceof HTMLAudioElement || element && Reflect.get(element, 'webkitAudioDecodedByteCount'))
         clip.expectAudio = true
@@ -263,7 +264,7 @@ function installAudio(capture: typeof captureContexts, duration: number, sampleR
   }
 
   globals[Symbol.for('guoling.export.audio')] = { media, step: contexts.step, finish, read, source, keep,
-    capture, timeOrigin: performance.timeOrigin,
+    capture, routed: contexts.routed, timeOrigin: performance.timeOrigin,
     bindVideoMix: clock ? bindVideoMix : undefined }
 }
 

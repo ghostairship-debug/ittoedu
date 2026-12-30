@@ -1,10 +1,9 @@
 // Installed in the export document before its own scripts. This function is
 // serialized into the page, so all runtime dependencies must remain local.
 export function captureContexts(now: () => number, clock: { readonly offset: number } | undefined,
-  duration: number, target = window) {
+  duration: number, target = window, routed = new WeakMap<HTMLMediaElement, number>()) {
   type Clip = { time: number, buffer: AudioBuffer }
   const warnings = new Set<string>()
-  const routed = new WeakMap<HTMLMediaElement, number>()
   const clips: Clip[] = []
   const tracks = new Set<{ step(time: number): Promise<void>, finish(time: number): Promise<void> }>()
   const steppedContexts = new WeakSet<OfflineAudioContext>()
@@ -110,6 +109,12 @@ export function captureContexts(now: () => number, clock: { readonly offset: num
     return context
   }
 
+  // A parent mixer may take over media playing in a child frame. Store
+  // the switch in absolute milliseconds, independent of either time origin.
+  function route(media: HTMLMediaElement) {
+    routed.set(media, target.performance.timeOrigin + now() * 1000)
+  }
+
   // Only tap audio connected to this document's own AudioContext. The
   // destination still plays normally and no device or system input is opened.
   function live(context: AudioContext) {
@@ -150,7 +155,7 @@ export function captureContexts(now: () => number, clock: { readonly offset: num
     const createSource = context.createMediaElementSource.bind(context)
     context.createMediaElementSource = media => {
       const source = createSource(media)
-      routed.set(media, now())
+      route(media)
       return source
     }
     Object.defineProperty(context, 'destination', { get: destination })
@@ -173,7 +178,7 @@ export function captureContexts(now: () => number, clock: { readonly offset: num
         construct(target, args, type) {
           if (clock) return mediaSource(args[0], args[1].mediaElement)
           const node = Reflect.construct(target, args, type)
-          routed.set(node.mediaElement, now())
+          route(node.mediaElement)
           return node
         }
       })
