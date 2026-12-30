@@ -3,6 +3,7 @@ import { documentOperationDigest } from '../../../core/documents/documentDigest'
 import { csvModule } from '../../../core/delivery/esbuildRuntime'
 import type { HtmlSourceEditOutcome } from '../../../shared/html/sourceEditCommands'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
+import { escapeHtmlAttribute } from '../../../shared/html/htmlSourceEscaping'
 import { observeInlineText, observedTextSetup } from '../../../shared/html/observedText'
 import { canvasRowObserver, observeCanvasRows } from '../../../shared/html/v2/glxCanvasRows'
 import { refreshHtmlAuthoringConsumer } from '../../../shared/html/htmlAuthoringRecords'
@@ -218,9 +219,6 @@ function bindDraftOrigin(directory: string, fileKey: string, draftKey: string) {
 // author's source, raw CSV response or a project's own development loader.
 function projectCsvImports(html: string, lease: ActiveLease, files?: readonly string[]) {
   if (!files?.length) return html
-  const first = scanHtmlSource(html).tokens.find(token => token.kind === 'start-tag' && token.name === 'script'
-    && !token.attributes?.some(a => a.name === 'type' && a.decodedValue?.trim().toLowerCase() === 'importmap'))
-  if (!first) return html
   const imports = Object.fromEntries(files.flatMap((name, index) => {
     const file = name.split(/[?#]/, 1)[0]!
     const url = htmlPreviewFileUrl(lease.token, file)
@@ -233,7 +231,29 @@ function projectCsvImports(html: string, lease: ActiveLease, files?: readonly st
     return [[requested.href, module], [site.href, module]]
   }))
   const map = '<script type="importmap">' + JSON.stringify({ imports }).replaceAll('<', '\\u003c') + '</script>'
-  return html.slice(0, first.span.start) + map + html.slice(first.span.start)
+  // A locally edited frame lives in srcdoc and never requests a separate
+  // document. Each such document needs its own map before its first script.
+  function project(source: string): string {
+    let result = '', cursor = 0, inserted = false
+    for (const token of scanHtmlSource(source).tokens) {
+      if (token.kind !== 'start-tag') continue
+      if (!inserted && token.name === 'script' &&
+        !token.attributes?.some(a => a.name === 'type' && a.decodedValue?.trim().toLowerCase() === 'importmap')) {
+        result += source.slice(cursor, token.span.start) + map
+        cursor = token.span.start
+        inserted = true
+      }
+      if (token.name !== 'iframe') continue
+      const frame = token.attributes?.find(a => a.name === 'srcdoc')
+      if (!frame?.valueSpan || !frame.decodedValue) continue
+      const child = project(frame.decodedValue)
+      if (child === frame.decodedValue) continue
+      result += source.slice(cursor, frame.valueSpan.start) + escapeHtmlAttribute(child, frame.quote)
+      cursor = frame.valueSpan.end
+    }
+    return result + source.slice(cursor)
+  }
+  return project(html)
 }
 
 export function injectEarlyPreviewAgent(source: string, script: string, observe: boolean): string {

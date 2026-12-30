@@ -10,14 +10,18 @@ import { DocumentHostService } from '../../src/main/workbench/DocumentHostServic
 import { HtmlPreviewService } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
 import { htmlInspectionSources } from '../../src/main/workbench/observation/htmlInspectionSource'
 import { preparePortableHtml } from '../../src/main/workbench/htmlImport/preparePortableHtml'
+import { scanHtmlSource } from '../../src/shared/html/htmlSourceScanner'
+import { inlineHtmlFrameSource } from '../../src/shared/html/htmlFrameAuthoring'
+import { escapeHtmlAttribute } from '../../src/shared/html/htmlSourceEscaping'
 
-async function fixture() {
+async function fixture(withAgent = false) {
   const root = await fs.mkdtemp(path.join(tmpdir(), 'html-current-source-'))
   const host = new DocumentHostService(path.join(root, 'journal'))
   const owner = { processId: 4, frameToken: 'main', documentToken: 'active' }
   const policy = new PreviewNetworkPolicy()
   policy.activateDocument(owner)
   const preview = new HtmlPreviewService({
+    agentBundlePath: withAgent ? path.join(root, 'agent.js') : undefined,
     readDocument: id => host.registry.get(id).drain(),
     readDocumentIdentity: id => host.registry.get(id).drainIdentity(),
     readOpenedSource: filename => host.readOpenedSource(filename),
@@ -256,5 +260,38 @@ it('maps CSV module URLs in both the entry and the local frame that runs the imp
   }
   await mapped('', '/parts/data.csv')
   await mapped('parts/chapter.html', './data.csv')
+  expect(await fs.readFile(file('parts/chapter.html'), 'utf8')).toBe(frame)
+})
+
+it.each([false, true])('keeps live CSV imports inside a locally edited srcdoc (agent %s)', async withAgent => {
+  const { file, open, edit } = await fixture(withAgent)
+  await fs.mkdir(file('parts'))
+  const frame = '<h1>chapter</h1><script type="module">import rows from "./data.csv";document.title=rows[0].title</script>'
+  const entry = '<iframe src="parts/chapter.html"></iframe>'
+  await fs.writeFile(file('index.html'), entry)
+  await fs.writeFile(file('parts/chapter.html'), frame)
+  await fs.writeFile(file('parts/data.csv'), 'title\ndisk')
+  const parent = new URL('https://preview.invalid/index.html')
+  const local = inlineHtmlFrameSource(frame.replace('chapter', 'edited'), new URL('parts/chapter.html', parent), parent)
+  const source = await edit('index.html', html => html.replace('></iframe>', ` srcdoc="${escapeHtmlAttribute(local, '"')}"></iframe>`))
+  await edit('parts/data.csv', () => 'title\nlatest')
+  const { get, lease, capture } = await open()
+  const body = await (await get()).text()
+  const child = scanHtmlSource(body).tokens.find(t => t.kind === 'start-tag' && t.name === 'iframe')!
+    .attributes!.find(a => a.name === 'srcdoc')!.decodedValue!
+  expect(child).toContain('<h1>edited</h1>')
+  const map = /<script type="importmap">(.*?)<\/script>/.exec(child)!
+  expect(map.index).toBeLessThan(child.indexOf('import rows'))
+  const url = new URL('parts/data.csv', lease.url).href
+  const module = await get(JSON.parse(map[1]).imports[url])
+  expect(module.headers.get('content-type')).toMatch(/^text\/javascript/)
+  expect(await module.text()).toContain('latest')
+  expect(await (await get(url)).text()).toBe('title\nlatest')
+  const captured = await capture()
+  expect(captured.text).toBe(source)
+  const standalone = new TextDecoder().decode(await preparePortableHtml(captured))
+  expect(standalone).toContain('latest')
+  expect(standalone).not.toContain(lease.url)
+  expect(await fs.readFile(file('index.html'), 'utf8')).toBe(entry)
   expect(await fs.readFile(file('parts/chapter.html'), 'utf8')).toBe(frame)
 })
