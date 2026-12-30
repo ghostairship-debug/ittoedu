@@ -291,6 +291,7 @@ it('protects local navigation in srcdoc without blocking new files or unrelated 
   await fs.writeFile(destination, '<p>Replace me</p>')
   await fs.writeFile(source, `<iframe srcdoc='<a href="old.html#first">Previous</a>'></iframe>
     <a href="future.html">Next</a><a href="https://example.org/copy.html">Web</a>
+    <form action="future.html"><button type="button" formaction="copy.html">Demo</button><input formaction="copy.html"></form>
     <script>const example = '<a href="copy.html">Demo</a>'</script>`)
   const input = request(await host.open(source))
   dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: old })

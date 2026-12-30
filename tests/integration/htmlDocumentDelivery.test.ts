@@ -36,6 +36,7 @@ function deliveryHost(root: string, workspaceRoot: string) {
 
 it.each([
   ['versions', 'iframe'], ['alias', 'iframe'], ['versions', 'download'], ['alias', 'child link'],
+  ['versions', 'form action'], ['alias', 'button formaction'], ['versions', 'input formaction'],
 ])('keeps an earlier export through %s as a %s after reopening the source', async (folder, usage) => {
   const root = await mkdtemp(path.join(tmpdir(), 'html-reused-export-'))
   const workspaceRoot = path.join(root, 'workspace')
@@ -61,6 +62,9 @@ it.each([
 
     let link = `<iframe src="${folder}/show.html"></iframe>`
     if (usage === 'download') link = '<a href="versions/show.html" download>Download previous edition</a>'
+    if (usage === 'form action') link = '<form action="versions/show.html"><button>Previous edition</button></form>'
+    if (usage === 'button formaction') link = '<form><button formaction="alias/show.html#first">Previous edition</button></form>'
+    if (usage === 'input formaction') link = '<form><input type="submit" formaction="versions/show.html" value="Previous edition"></form>'
     if (usage === 'child link') {
       await mkdir(path.join(workspaceRoot, 'pages'))
       await writeFile(path.join(workspaceRoot, 'pages', 'menu.html'),

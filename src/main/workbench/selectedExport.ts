@@ -22,7 +22,7 @@ export function htmlNavigationPaths(entry: string, html: string, files: Readonly
       ? new URL('.' + reference, root) : new URL(reference, base)
   }
   function collect(source: string, page: URL) {
-    if (!/\b(?:href|srcdoc)\s*=/i.test(source)) return
+    if (!/\b(?:href|srcdoc|action|formaction)\s*=/i.test(source)) return
     const { tokens } = scanHtmlSource(source)
     let base = page
     for (const tag of tokens) {
@@ -37,11 +37,21 @@ export function htmlNavigationPaths(entry: string, html: string, files: Readonly
         const child = tag.attributes?.find(attr => attr.name === 'srcdoc')?.decodedValue
         if (child) collect(child, base)
       }
-      if (tag.name !== 'a' && tag.name !== 'area') continue
-      const href = tag.attributes?.find(attr => attr.name === 'href' || attr.name === 'xlink:href')?.decodedValue?.trim()
-      if (!href) continue
+      let attribute: string
+      if (tag.name === 'a' || tag.name === 'area') attribute = 'href'
+      else if (tag.name === 'form') attribute = 'action'
+      else if (tag.name === 'button' || tag.name === 'input') {
+        const type = tag.attributes?.find(attr => attr.name === 'type')?.decodedValue?.toLowerCase()
+        // Buttons submit by default. Only submit and image inputs do.
+        if (tag.name === 'button' && (type === 'reset' || type === 'button')) continue
+        if (tag.name === 'input' && type !== 'submit' && type !== 'image') continue
+        attribute = 'formaction'
+      } else continue
+      const reference = tag.attributes?.find(attr => attr.name === attribute
+        || attribute === 'href' && attr.name === 'xlink:href')?.decodedValue?.trim()
+      if (!reference) continue
       try {
-        const url = resolve(href, base)
+        const url = resolve(reference, base)
         if (url.protocol === 'file:' && !url.host) paths.add(fileURLToPath(url))
       } catch { /* Keep invalid links as authored. */ }
     }
