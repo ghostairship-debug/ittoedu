@@ -63,9 +63,25 @@ function moduleUsesVite(code: string, singleFile: boolean) {
   // import.meta belongs to one module. A local default only protects reads
   // after its initializer, including reads in a function called afterwards.
   let suppliedEnv = false
+  let pendingCall: { atAwait?: boolean } | undefined
   let scopes: Syntax | undefined
   const initializedObjects = new Set<AnyNode>()
+  const pendingDefaults = new Map<AnyNode, boolean>()
   const bindings = new Map<unknown, SourceSyntaxNode>()
+  function bindingOf(node: SourceSyntaxNode) {
+    scopes ??= syntax([{ root: program as unknown as AnyNode, code, offset: 0, module: true }])
+    return scopes.bindingAt(node as unknown as AnyNode, String(node.name))
+  }
+  function knownObject(value?: SourceSyntaxNode) {
+    if (value?.type === 'ObjectExpression') return true
+    if (value?.type !== 'Identifier' || !initializedObjects.size) return false
+    const id = bindingOf(value)
+    return !!id && initializedObjects.has(id)
+  }
+  function promiseKey(value: SourceSyntaxNode | null) {
+    if (!value || !pendingDefaults.size) return
+    return value.type === 'Identifier' ? bindingOf(value) : value as unknown as AnyNode
+  }
   if (singleFile) for (const item of program.body as SourceSyntaxNode[]) {
     const declaration = (item.declaration ?? item) as SourceSyntaxNode
     if (declaration.type === 'FunctionDeclaration' && declaration.id)
@@ -87,6 +103,17 @@ function moduleUsesVite(code: string, singleFile: boolean) {
         return visit(test, node, moduleScope)
       }
       if (node.type === 'TryStatement' && node.handler) return visit(node.finalizer, node)
+      if (node.type === 'AwaitExpression') {
+        const argument = node.argument as SourceSyntaxNode
+        const required = visit(argument, node, moduleScope)
+        if (pendingCall) pendingCall.atAwait ??= suppliedEnv
+        const promise = promiseKey(argument)
+        if (promise && pendingDefaults.has(promise)) {
+          suppliedEnv = pendingDefaults.get(promise)!
+          pendingDefaults.delete(promise)
+        }
+        return required
+      }
       if (node.type === 'UnaryExpression' && node.operator === 'delete' && viteMember(node.argument) === 'env') suppliedEnv = false
       if (node.type === 'AssignmentExpression') {
         const left = node.left as SourceSyntaxNode
@@ -98,16 +125,17 @@ function moduleUsesVite(code: string, singleFile: boolean) {
           let fallback = right
           while (fallback.type === 'LogicalExpression' && (fallback.operator === '??' || fallback.operator === '||'))
             fallback = fallback.right as SourceSyntaxNode
-          suppliedEnv = fallback.type === 'ObjectExpression'
-          if (fallback.type === 'Identifier') {
-            // Resolve the actual const, including captured defaults and parameter shadowing.
-            scopes ??= syntax([{ root: program as unknown as AnyNode, code, offset: 0, module: true }])
-            const id = scopes.bindingAt(fallback as unknown as AnyNode, String(fallback.name))
-            suppliedEnv = !!id && initializedObjects.has(id)
-          }
+          suppliedEnv = knownObject(fallback)
           return false
         }
-        if (moduleScope && left.type === 'Identifier') bindings.delete(left.name)
+        if (left.type === 'Identifier') {
+          if (moduleScope) bindings.delete(left.name)
+          const id = (initializedObjects.size || pendingDefaults.size) && bindingOf(left)
+          if (id && node.operator !== '??=' && node.operator !== '||=') {
+            pendingDefaults.delete(id)
+            if (node.operator !== '=' || !knownObject(node.right as SourceSyntaxNode)) initializedObjects.delete(id)
+          }
+        }
       }
       // Follow direct module calls only. A callback or a same-named local in
       // a nested scope does not establish that the module function ran.
@@ -120,17 +148,46 @@ function moduleUsesVite(code: string, singleFile: boolean) {
       }
       if (node.type === 'CallExpression') {
         const callee = node.callee as SourceSyntaxNode
+        const args = node.arguments as SourceSyntaxNode[]
+        const result = (parent?.type === 'VariableDeclarator' ? parent.id : node) as AnyNode
+        // The aggregate can itself be awaited directly or saved for later.
+        if (callee.type === 'MemberExpression' && !callee.computed && (callee.object as SourceSyntaxNode).name === 'Promise'
+          && (callee.property as SourceSyntaxNode).name === 'all' && args[0]?.type === 'ArrayExpression') {
+          if (visit(args, node, moduleScope)) return true
+          for (const item of args[0].elements as (SourceSyntaxNode | null)[]) {
+            const promise = promiseKey(item)
+            if (promise && pendingDefaults.has(promise)) pendingDefaults.set(result, pendingDefaults.get(promise)!)
+          }
+          return false
+        }
         const fn = callee.type === 'Identifier' && moduleScope ? bindings.get(callee.name) : callee
         if (fn && !fn.generator && ['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'].includes(fn.type)) {
-          const args = node.arguments as SourceSyntaxNode[]
           if (visit(args, node, moduleScope)) return true
+          const parameters: AnyNode[] = []
           for (const [i, param] of (fn.params as SourceSyntaxNode[]).entries()) {
-            const arg = args[i]
+            let arg = args[i]
             if (arg?.type === 'SpreadElement') break
-            if (param.type === 'AssignmentPattern' && (!arg || arg.type === 'Identifier' && arg.name === 'undefined')
-              && visit(param.right, param)) return true
+            const id = (param.type === 'AssignmentPattern' ? param.left : param) as AnyNode
+            if (param.type === 'AssignmentPattern' && (!arg || arg.type === 'Identifier' && arg.name === 'undefined')) {
+              arg = param.right as SourceSyntaxNode
+              if (visit(arg, param)) return true
+            }
+            if (id.type === 'Identifier' && knownObject(arg)) {
+              parameters.push(id)
+              initializedObjects.add(id)
+            }
           }
-          return visit(fn.body, fn)
+          // Only the synchronous prefix has run when the caller gets the promise.
+          const outer = pendingCall
+          pendingCall = fn.async ? {} : undefined
+          const required = visit(fn.body, fn)
+          if (pendingCall?.atAwait !== undefined && pendingCall.atAwait !== suppliedEnv) {
+            pendingDefaults.set(result, suppliedEnv)
+            suppliedEnv = pendingCall.atAwait
+          }
+          pendingCall = outer
+          for (const id of parameters) initializedObjects.delete(id)
+          return required
         }
       }
       if (node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression') return false
