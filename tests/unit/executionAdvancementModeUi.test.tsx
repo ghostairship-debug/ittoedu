@@ -5,6 +5,7 @@ import type { ConversationRecord, ExecutionAdvancementMode } from '../../src/sha
 import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
 import type { ExecutionDesktopAPI, ExecutionSubmissionRecord } from '../../src/shared/workbench/executionDesktop'
 import { emptyExecutionProjection, type ExecutionEvent } from '../../src/shared/workbench/executionEvents'
+import { executionInputMessages } from '../../src/shared/workbench/executionInputMessages'
 import type { ExecutionSettingsAPI } from '../../src/shared/workbench/executionSettingsDesktop'
 import type { ExecutionSettingsView } from '../../src/shared/workbench/executionSettings'
 
@@ -113,9 +114,27 @@ it('keeps an unsent draft through a running mode event and adjusts using the act
   expect(adjust).toBeEnabled()
   fireEvent.click(adjust)
   await waitFor(() => expect(f.api.send).toHaveBeenCalledTimes(1))
-  expect(vi.mocked(f.api.send).mock.calls[0][0]).toMatchObject({ mode: 'adjust', text: '先让我确认当前图示', documents: [], attachments: [] })
+  expect(vi.mocked(f.api.send).mock.calls[0][0]).toMatchObject({ mode: 'adjust', steeringRunId: 'run', text: '先让我确认当前图示', documents: [], attachments: [] })
   expect(vi.mocked(f.api.send).mock.calls[0][0].advancementMode).toBeUndefined()
   expect(f.api.setAdvancementMode).not.toHaveBeenCalled()
+})
+
+it('keeps the clicked task identity across revision retries and retains text when the next task has taken over', async () => {
+  const draft = '只调整第一项'
+  const f = fixture({ run: 'running', draft })
+  vi.mocked(f.api.send).mockImplementationOnce(async input => {
+    const current = f.readConversation()
+    current.revision = input.expectedRevision + 1
+    current.runIndex.builtinRunIds.push('next-run')
+    throw new Error(executionInputMessages['conversation-draft-changed'][0])
+  }).mockRejectedValueOnce(new Error('原任务已结束或切换，补充输入已保留。'))
+  f.view()
+  fireEvent.click(await screen.findByRole('button', { name: '调整当前任务' }))
+  await waitFor(() => expect(f.api.submission).toHaveBeenCalled())
+  const calls = vi.mocked(f.api.send).mock.calls.map(([input]) => input)
+  expect(calls.map(input => input.steeringRunId)).toEqual(['run', 'run'])
+  expect(calls[1].submissionId).toBe(calls[0].submissionId)
+  expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue(draft)
 })
 
 it('continues a failed task without copying its old selector value', async () => {

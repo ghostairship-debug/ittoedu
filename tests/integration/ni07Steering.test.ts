@@ -116,9 +116,27 @@ async function fixture(boundary: 'provider' | 'approval' | 'question' | 'finish'
   })])
   const current = await service.operate({ type: 'conversation', workspaceId: space.workspace.workspaceId, conversationId: conversation.conversationId }) as { revision: number }
   const adjustment: ExecutionSendInput & { type: 'send' } = { type: 'send', workspaceId: space.workspace.workspaceId, conversationId: conversation.conversationId, expectedRevision: current.revision,
-    submissionId: randomUUID(), text: '后续改为 STEER，保留人工前缀', mode: 'adjust', ...(boundary === 'approval' ? { permission: 'ask' as const } : {}), documents: [{ documentId: other.documentId, epoch: other.epoch, revision: other.revision, writable: [{ kind: 'document' }] }] }
+    submissionId: randomUUID(), text: '后续改为 STEER，保留人工前缀', mode: 'adjust', steeringRunId: started.run!.runId,
+    ...(boundary === 'approval' ? { permission: 'ask' as const } : {}), documents: [{ documentId: other.documentId, epoch: other.epoch, revision: other.revision, writable: [{ kind: 'document' }] }] }
   return { root, documents, original, other, service, options, started, adjustment, release, payloads, approvals, newApproval, requestGap, releaseRequest }
 }
+
+it('retains an adjustment draft when another task owns the latest conversation revision or the target has ended', async () => {
+  const h = await fixture()
+  const { workspaceId, conversationId, expectedRevision, text, submissionId } = h.adjustment
+  const draft = await h.service.operate({ type: 'draft', workspaceId, conversationId, expectedRevision, text, documents: [] }) as { revision: number }
+  const send = { ...h.adjustment, documents: [], expectedRevision: draft.revision }
+  await expect(h.service.operate({ ...send, steeringRunId: randomUUID() })).rejects.toThrow('原任务已结束或切换')
+  expect((await h.service.engine.read(h.started.run!.runId))!.steering).toBeUndefined()
+  const stopping = h.service.engine.stop(h.started.run!.runId)
+  h.release.resolve()
+  await stopping
+  const current = await h.service.operate({ type: 'conversation', workspaceId, conversationId }) as { revision: number }
+  await expect(h.service.operate({ ...send, expectedRevision: current.revision })).rejects.toThrow('原任务已结束或切换')
+  expect(await h.service.operate({ type: 'submission', workspaceId, conversationId, submissionId })).toBeNull()
+  expect(await h.service.operate({ type: 'conversation', workspaceId, conversationId })).toMatchObject({ inputDraft: text })
+  expect(await h.service.runs.list()).toHaveLength(1)
+})
 
 it('adjusts the same run at a real write gap, ignores a temporary selection, keeps human edits and confirms the same submission without replay', async () => {
   const h = await fixture(), session = h.documents.registry.get(h.original.documentId)
@@ -133,6 +151,7 @@ it('adjusts the same run at a real write gap, ignores a temporary selection, kee
   expect(acknowledged.run!.input.documents).toEqual(h.started.run!.input.documents)
   const repeated = await h.service.operate(h.adjustment) as ExecutionSendResult
   expect(repeated.run!.runId).toBe(h.started.run!.runId); expect(repeated.run!.steering).toHaveLength(1)
+  await expect(h.service.operate({ ...h.adjustment, steeringRunId: randomUUID() })).rejects.toThrow('同一提交编号')
   h.release.resolve()
   const final = await h.service.engine.wait(h.started.run!.runId)
   expect(final.status, JSON.stringify(final.failure)).toBe('completed')

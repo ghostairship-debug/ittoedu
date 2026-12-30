@@ -1349,6 +1349,41 @@ it('recovers a document-close cancellation as a new draft without old or automat
   expect(sent.retryOfRunId).toBeUndefined()
 })
 
+it('keeps a closed document screenshot numbered as history when another picture is added', async () => {
+  const { api } = executionFixture([conversation('a', '补充参考图')])
+  const viewport = { width: 800, height: 450 }, crop = { x: 20, y: 15, width: 30, height: 60 }
+  const region: VisualRegion = { mode: 'brush', viewport, crop, candidates: [], capturedAt: 1 }
+  const closed: ExecutionSubmissionRecord = { ...queuedSubmission('closed'), text: '把①的标题左移，其他图片只参考', state: 'cancelled',
+    documents: [{ documentId: 'old', epoch: 'then', revision: 1, pinned: true, writable: [{ kind: 'document' }] }],
+    attachments: [{ attachmentId: 'first', representationId: 'rep', role: 'reference', delivery: 'inline',
+      region: { ...region, id: 'original', number: 1, file: '旧稿.html', documentId: 'old', revision: 1,
+        candidates: [{ kind: 'html', id: '#old', from: 0, to: 15 }] } }],
+    failure: { code: 'document-close-cancelled', message: '已取消：关联文档正在关闭。' } }
+  vi.mocked(api.submissions).mockResolvedValue([closed])
+  vi.stubGlobal('desktopAPI', { attachments: { receive: async () => ({ id: 'second', representations: [{ id: 'rep', kind: 'image' }] }) } })
+  const mounted = vi.spyOn(RegionDraftModel.prototype, 'mount')
+  try {
+    render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} prepareSend={async () => true}
+      captureDocuments={async () => [{ documentId: 'another', epoch: 'now', revision: 1, writable: [{ kind: 'document' }] }]} />)
+    fireEvent.click(await screen.findByText('文档关闭前未发送的消息（1）'))
+    fireEvent.click(await screen.findByRole('button', { name: '恢复到输入框' }))
+    expect(await screen.findByDisplayValue(closed.text)).toBeVisible()
+    const draft = mounted.mock.contexts.at(-1) as RegionDraftModel
+    expect(draft.slots.map(slot => slot.number)).toEqual([1])
+    expect(screen.getByRole('group', { name: /选区 ① .*仅作画面参考/ })).toBeVisible()
+    act(() => draft.capture({ id: 'extra', delivery: 'image', result: Promise.resolve({ bytes: new Uint8Array([1]), region }) }))
+    await screen.findByRole('button', { name: '取消固定 ②' })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
+    const sent = vi.mocked(api.send).mock.calls[0]![0]
+    expect(sent).toMatchObject({ text: closed.text, documents: [], fileContext: { references: [] }, attachments: [
+      { attachmentId: 'first', role: 'reference', region: { number: 1, originMessage: 'closed', file: '旧稿.html', candidates: [], crop } },
+      { attachmentId: 'second', region: { number: 2 } },
+    ] })
+    expect(sent.attachments?.[0].region?.documentId).toBeUndefined()
+  } finally { mounted.mockRestore() }
+})
+
 it('identifies restorable attachments in both the failed card and confirmation, without reading their bodies', async () => {
   const { api } = executionFixture([conversation('a', '旧稿恢复', '核对集合时间')])
   const snapshot = vi.fn(async (id: string) => {

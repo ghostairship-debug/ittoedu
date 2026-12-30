@@ -143,7 +143,7 @@ export const executionDesktopRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('delete-conversation'), ...identity, expectedRevision: index }).strict(),
   z.object({ type: z.literal('send'), ...identity, submissionId: z.uuid(), expectedRevision: index, text: z.string(), documents: z.array(executionDocumentReferenceSchema), attachments: z.array(inputAttachmentReferenceSchema).default([]), mode: executionSubmissionModeSchema.default('queue'), retryOfRunId: id.optional(), disclosedSettings: disclosedSettingsSchema.optional(), permission: executionPermissionModeSchema.optional(),
     orchestration: z.literal('workflow').optional(), studioPlan: studioPlanSchema.optional(), directOutput: z.enum(executionDirectOutputs).optional(),
-    editPageId: id.optional(),
+    editPageId: id.optional(), steeringRunId: id.optional(),
     advancementMode: executionAdvancementModeSchema.optional(), contentOutput: executionContentOutputSchema.optional(),
     materials: executionMaterialsSchema.optional(), webAuthorization: webTaskAuthorizationSchema.optional(), fileContext: executionFileContextSchema.optional(),
     clientTiming: z.object({ click: rendererTimingStampSchema, invoke: rendererTimingStampSchema }).strict().optional() }).strict(),
@@ -208,6 +208,8 @@ export interface ExecutionSendInput {
   fileContext?: ExecutionFileContext
   attachments?: InputAttachmentReference[]
   mode?: ExecutionSubmissionMode
+  /** The run shown when the user chose to adjust it. A newer conversation revision cannot retarget it. */
+  steeringRunId?: string
   /** Explicit continuation of a terminal run. Repeated requests for that run reuse its child submission. */
   retryOfRunId?: string
   /** Renderer route precondition; Main rejects a changed route before accepting this submission. */

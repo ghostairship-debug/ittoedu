@@ -726,6 +726,7 @@ export class ExecutionDesktopService {
     return createHash('sha256').update(JSON.stringify({ workspaceId: input.workspaceId, conversationId: input.conversationId,
       text: input.text, advancementMode: input.advancementMode ?? null, documents: input.documents, attachments: input.attachments ?? [], mode: input.mode ?? 'queue',
       retryOfRunId: input.retryOfRunId ?? null, permission: input.permission ?? DEFAULT_PERMISSION_MODE,
+      ...(input.steeringRunId ? { steeringRunId: input.steeringRunId } : {}),
       ...(input.studioPlan ? { studioPlan: input.studioPlan } : {}),
       ...(input.orchestration ? { orchestration: input.orchestration } : {}),
       ...(input.directOutput ? { directOutput: input.directOutput } : {}),
@@ -1304,15 +1305,20 @@ export class ExecutionDesktopService {
     if (input.directOutput && current.element && (current.element.documentId.startsWith('studio:')
       || current.element.documentId !== input.contentOutput?.documentId))
       throw refused('当前编辑卡与目标不一致，请从原选区改写正文，或从会话新建网页。')
-    const adjustmentRun = !previous && input.mode === 'adjust' ? await this.activeRun(current) : null
-    if (adjustmentRun?.input.directOutput) throw refused('网页正在生成或改写，请将新要求加入队列。')
-    if (adjustmentRun) return this.steerSubmission(input, current, digest, adjustmentRun)
+    if (input.mode === 'adjust') {
+      // A revision retry may land after the next queued task has taken over.
+      const original = await this.activeRun(current)
+      if (!original || original.runId !== input.steeringRunId || original.status === 'stopping')
+        throw refused('原任务已结束或切换，补充输入已保留。请核对当前任务后再发送。')
+      if (original.input.directOutput) throw refused('网页正在生成或改写，请将新要求加入队列。')
+      return this.steerSubmission(input, current, digest, original)
+    }
     if (previous && await this.activeRun(current)) throw refused('当前会话仍有运行中的任务，请等待结束后继续原任务')
     if (previous && (current.inputDraft && current.inputDraft !== input.text
       || current.inputAttachments.length && JSON.stringify(current.inputAttachments) !== JSON.stringify(input.attachments ?? [])
       || !this.samePinnedDraftReferences(current, input.documents)))
       throw refused('输入框已有另一份草稿，请先处理后再继续原任务')
-    const queuedBehindRun = !previous && input.mode !== 'adjust'
+    const queuedBehindRun = !previous
       ? current.runIndex.builtinRunIds.findLast(id => pending.includes(id)) : undefined
     this.timing(input.conversationId, input.submissionId, `${input.submissionId}:prepare:start`, 'submission.prepare.started')
     let record: StoredExecutionSubmission
@@ -1369,13 +1375,6 @@ export class ExecutionDesktopService {
     }
     if (queuedBehindRun) {
       await this.startNext(record.conversationId)
-      return this.submissionResult((await this.submissions.read(record.submissionId))!)
-    }
-    if (record.mode === 'adjust' && await this.activeRun(await this.required(input.workspaceId, input.conversationId))) {
-      // The conversation serial owner admitted a new live run during preparation.
-      // Keep this input for an explicit next task; never stop that run to pretend steering.
-      await this.submissions.update(record.submissionId, { state: 'failed', updatedAt: Date.now(), failure: { code: 'steering-raced-start', message: '任务开始时机已变化；输入保留，请再次调整当前任务。' } })
-      await this.restoreFailedDraft(record)
       return this.submissionResult((await this.submissions.read(record.submissionId))!)
     }
     await this.startNext(record.conversationId, undefined, true)

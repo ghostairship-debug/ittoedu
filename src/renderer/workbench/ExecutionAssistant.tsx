@@ -1888,7 +1888,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const fileCapture = captureFiles()
     const capturedReferences = structuredClone(documentsRef.current)
     try {
-      if (retry) request = { workspaceId: retry.workspaceId, conversationId: retry.conversationId, submissionId: retry.submissionId,
+      // A stored adjustment can include the original task's references. Confirmation resends only the user's text.
+      if (retry?.mode === 'adjust') request = { workspaceId: retry.workspaceId, conversationId: retry.conversationId,
+        submissionId: retry.submissionId, expectedRevision: selected.revision, text: retry.text, documents: [], attachments: [],
+        mode: 'adjust', steeringRunId: retry.steeringRunId, permission: retry.permission, advancementMode: retry.advancementMode }
+      else if (retry) request = { workspaceId: retry.workspaceId, conversationId: retry.conversationId, submissionId: retry.submissionId,
         expectedRevision: selected.revision, text: retry.text, documents: structuredClone(retry.documents), attachments: structuredClone(retry.attachments),
         mode: retry.mode, ...(retry.retryOfRunId ? { retryOfRunId: retry.retryOfRunId } : {}), ...(retry.permission ? { permission: retry.permission } : {}), ...(retry.contentOutput ? { contentOutput: retry.contentOutput } : {}),
         ...(retry.directOutput ? { directOutput: retry.directOutput } : {}),
@@ -1928,8 +1932,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           ...(source.materials ? { materials: structuredClone(source.materials) } : {}), ...(source.fileContext ? { fileContext: structuredClone(source.fileContext) } : {}) }
       }
       else if (mode === 'adjust') {
-        const original = runRef.current
-        if (!original || !['queued', 'running'].includes(original.status)) throw new Error('当前任务已结束，补充输入已保留，请作为新任务发送')
+        const original = run
+        if (!original || original.input.conversationId !== selected.conversationId || !['queued', 'running'].includes(original.status))
+          throw new Error('当前任务已结束，补充输入已保留，请作为新任务发送')
         if (attachmentsRef.current.length || permission !== recordedPermissionMode(original.input.permission))
           throw new Error('新增材料或权限请加入队列作为新任务。')
         const persisted = await persist()
@@ -1937,7 +1942,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         if (!current || !persisted || current.conversationId !== selected.conversationId || persisted.conversationId !== selected.conversationId) throw new Error('会话已切换，消息没有发送。')
         // Main owns the original run's documents, provider and authority. A text adjustment captures none anew.
         request = { workspaceId: current.workspaceId, conversationId: current.conversationId, submissionId: crypto.randomUUID(),
-          expectedRevision: current.revision, text: draftRef.current, documents: [], attachments: [], mode: 'adjust', permission }
+          expectedRevision: current.revision, text: draftRef.current, documents: [], attachments: [], mode: 'adjust', steeringRunId: original.runId, permission }
       }
       else {
         const office = !studioPlan && !contentOutput && !command?.orchestration
@@ -1986,6 +1991,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const now = Date.now()
         mergeSubmissions({ submissionId: request.submissionId, workspaceId: request.workspaceId, conversationId: request.conversationId,
           state: 'starting', mode, text: request.text, documents: request.documents, attachments: request.attachments ?? [],
+          ...(request.steeringRunId ? { steeringRunId: request.steeringRunId } : {}),
           ...(request.editPageId ? { editPageId: request.editPageId } : {}),
           ...(request.studioPlan ? { studioPlan: request.studioPlan } : {}),
           ...(request.orchestration ? { orchestration: request.orchestration } : {}),
@@ -2043,6 +2049,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const reason = failure instanceof Error ? failure.message : '消息没有发送。'
         mergeSubmissions({ submissionId: request.submissionId, workspaceId: request.workspaceId, conversationId: request.conversationId,
           state: 'failed', mode: request.mode ?? 'queue', text: request.text, documents: request.documents, attachments: request.attachments ?? [],
+          ...(request.steeringRunId ? { steeringRunId: request.steeringRunId } : {}),
           ...(request.editPageId ? { editPageId: request.editPageId } : {}),
           ...(request.permission ? { permission: request.permission } : {}),
           ...(request.studioPlan ? { studioPlan: request.studioPlan } : {}),
@@ -3024,7 +3031,13 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
                 <div className="execution-assistant__submission-actions">
                   <button type="button" disabled={queueExecutionDisabled || attachmentBusy}
                     onClick={() => void restoreSubmission({ ...item, documents: [], fileContext: undefined,
-                      attachments: item.attachments.map(({ region: _region, ...ref }) => ref) })}>恢复到输入框</button>
+                      attachments: item.attachments.map(({ region, ...ref }) => {
+                        if (!region) return ref
+                        // Keep the numbers in the recovered text tied to the original pictures, never to a live target.
+                        const { id, number, pinned, capturedAt, mode, viewport, crop, file, page, pageName, sheet, time } = region
+                        return { ...ref, role: 'reference' as const, region: { id, number, pinned, capturedAt, mode, viewport, crop,
+                          file, page, pageName, sheet, time, originMessage: region.originMessage ?? item.submissionId, candidates: [] } }
+                      }) })}>恢复到输入框</button>
                 </div>
               </>}
             </article>)}
@@ -3279,7 +3292,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       message={pendingRestore?.state === 'queued'
         ? '撤回后，这条消息将移出队列，替换输入框中的文字、附件和引用。保留当前输入会让消息继续排队。'
         : pendingRestore && closedBeforeSend(pendingRestore)
-          ? '取回的文字和附件会替换当前输入，原文档和选区不会恢复。也可以先保留当前输入，稍后再取回消息。'
+          ? '取回的文字和附件会替换当前输入，选区截图仅供参考，请重新选择要修改的文档。也可以先保留当前输入，稍后再取回消息。'
           : '恢复这条消息会替换当前文字、附件和引用。可以先保留当前输入，原消息仍在历史中。'}
       confirmLabel={pendingRestore?.state === 'queued' ? '撤回并替换' : '替换为这条消息'} cancelLabel="保留当前输入"
       details={pendingRestore && <pre className="execution-assistant__restore-preview">{restoreAttachmentSummary(pendingRestore, restoreAttachmentNames)}{pendingRestore.text}</pre>}
