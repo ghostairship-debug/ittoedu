@@ -78,6 +78,67 @@ it.each(['unchanged', 'changed', 'reread after patch'])('checks separate materia
   }
 })
 
+it.each(['after', 'before', 'unchanged'])('keeps a notice as the first patch basis when it becomes a later patch target (reread: %s)', async timing => {
+  const before = '<!doctype html>\n<h1>待定</h1>\n'
+  const title = timing === 'before' ? '临时停课' : '下午课'
+  const f = await creationWorkspace(async turn => {
+    if (turn === 1) return { name: 'produce', input: {
+      action: 'edit', project: true, to: 'index.html', sources: ['notice.txt'], offline: 'show.html',
+    } }
+    if (turn === 2 && timing === 'before' || turn === 3 && timing === 'after') {
+      await writeFile(notice, '临时停课\n教务处处')
+      return { name: 'read', input: { from: 'notice.txt' } }
+    }
+    if (turn === (timing === 'before' ? 3 : 2))
+      return '<<<patch index.html>>>\n[{"old":"待定","text":"' + title + '"}]\n<<<more>>>'
+    if (turn === (timing === 'unchanged' ? 3 : 4))
+      return '<<<patch notice.txt>>>\n[{"old":"教务处处","text":"教务处"}]'
+    return '已核对交付回执。'
+  }, undefined, true, undefined, true)
+  const file = join(f.workspaceRoot, 'index.html'), notice = join(f.workspaceRoot, 'notice.txt')
+  const output = join(f.workspaceRoot, 'show.html')
+  await writeFile(file, before)
+  await writeFile(notice, '下午课\n教务处处')
+  const { documentId } = await f.host.open(file)
+  const run = await f.send('按 notice.txt 的通知更新 index.html 标题，另改正通知尾注的错字，导出 show.html。')
+  expect(JSON.stringify(f.requests[1]?.messages)).toContain('下午课')
+  if (timing !== 'unchanged') expect(JSON.stringify(f.requests[timing === 'before' ? 2 : 3]?.messages)).toContain('临时停课')
+  const source = (await f.host.internalAPI.read(documentId)).model.source
+  if (timing === 'after') {
+    expect(source).toBe(before)
+    expect(await readFile(file, 'utf8')).toBe(before)
+    expect(await readFile(notice, 'utf8')).toContain('临时停课')
+    await expect(readFile(output)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(run.status).not.toBe('completed')
+  } else {
+    expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
+    expect(source).toBe(before.replace('待定', title))
+    expect(await readFile(file, 'utf8')).toBe(source)
+    expect(await readFile(notice, 'utf8')).toBe(title + '\n教务处')
+    expect(await readFile(output, 'utf8')).toContain(title)
+  }
+})
+
+it('settles an earlier notice page after its project corrects the source signature and updates the entry', async () => {
+  const f = await creationWorkspace(turn => {
+    if (turn === 1) return { name: 'produce', input: {
+      action: 'edit', project: true, to: 'index.html', sources: ['notice.txt'],
+    } }
+    if (turn === 2) return '<<<file notice.html>>>\n<!doctype html><h1>下午课</h1>\n<<<more>>>'
+    if (turn === 3) return '<<<patch notice.txt>>>\n[{"old":"教务处处","text":"教务处"}]\n'
+      + '<<<patch index.html>>>\n[{"old":"待定","text":"下午课"}]'
+    return '已更新两个页面及通知。'
+  }, undefined, true, undefined, true)
+  const file = join(f.workspaceRoot, 'index.html'), notice = join(f.workspaceRoot, 'notice.txt')
+  await writeFile(file, '<!doctype html><h1>待定</h1>')
+  await writeFile(notice, '下午课\n教务处处')
+  const run = await f.send('按 notice.txt 制作单独的 notice.html 通知页并更新 index.html 标题，另改正通知尾注的错字。')
+  expect(await readFile(join(f.workspaceRoot, 'notice.html'), 'utf8')).toContain('下午课')
+  expect(await readFile(notice, 'utf8')).toBe('下午课\n教务处')
+  expect(await readFile(file, 'utf8')).toContain('下午课')
+  expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
+})
+
 it.each([false, true])('uses a previously edited writable document as a reference for the next job (hand edit: %s)', async changed => {
   const f = await creationWorkspace(async turn => {
     if (turn === 1) return { name: 'produce', input: { action: 'edit', to: 'notice.txt' } }

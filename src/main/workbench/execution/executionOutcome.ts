@@ -704,8 +704,11 @@ function deliveryInput(tool:ExecutionToolRecord):{format?:string;destination?:st
   return tool.call.name==='task.finish'?input?.delivery??null:input
 }
 export function writtenCompanion(record: ExecutionRunRecord, tool: ExecutionToolRecord) {
+  if (tool.origin === 'host') return boundExportReceipt(record, tool)
+}
+export function boundExportReceipt(record: ExecutionRunRecord, tool: ExecutionToolRecord) {
   const expected = tool.hostExpectedDocument
-  if (tool.origin !== 'host' || tool.call.name !== 'document.export' || !expected) return
+  if (tool.call.name !== 'document.export' || !expected) return
   const receipt = exportFact(tool.call.name, tool.result), input = deliveryInput(tool)
   if (receipt?.status === 'written' && receipt.documentId === expected.documentId && receipt.epoch === expected.epoch
     && receipt.exportedRevision === expected.revision && receipt.format === input?.format
@@ -911,6 +914,32 @@ function coversRevisionCheck(request: unknown, action: ViewCheckInput, receipt: 
   })
 }
 
+function reviewedVersion(tool: ExecutionToolRecord) {
+  if (tool.call.name === 'view.check' && tool.result?.kind === 'read')
+    return (tool.result.data as { reviewedFileVersion?: string } | null)?.reviewedFileVersion
+}
+
+// The author journals write + run together, but dispatches run after the
+// host export. Reorder only the settlement slice, keeping sibling checks in order.
+function orderDeferredChecks(record: ExecutionRunRecord, later: ExecutionToolRecord[], target: string, documentId: string) {
+  for (let i = later.length - 2; i >= 0; i--) {
+    const check = later[i]!
+    const version = reviewedVersion(check)
+    if (!version || check.origin === 'host') continue
+    const action = check.call.input as ViewCheckInput
+    if (!('path' in action) || deliveryPath(record, action.path) !== target) continue
+    const index = later.findIndex((tool, j) => {
+      if (j <= i || tool.requestId !== check.requestId) return false
+      const receipt = boundExportReceipt(record, tool)
+      return receipt?.format === 'html-offline' && currentExport(receipt) && receipt.fileVersion === version
+        && deliveryDocumentId(record, receipt.documentId) === documentId && !!receipt.path && deliveryPath(record, receipt.path) === target
+    })
+    if (index < 0) continue
+    later.splice(i, 1)
+    later.splice(index, 0, check)
+  }
+}
+
 // A write may have been applied even when its requested follow-up was never
 // dispatched. Only later receipts can settle that intent, never a chat reply.
 export function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCompletionIssue[] {
@@ -930,8 +959,11 @@ export function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCom
           && deliveryPath(record, next.destination) === deliveryPath(record, intent.destination!)
       }) : undefined
     const source = retry ?? patch
-    const paired = record.tools.find(t => t.origin === 'host' && t.callId === source.callId + ':export')
-    const companion = paired && writtenCompanion(record, paired)
+    // An explicit re-export owns its own check and receipt. There is no
+    // preceding edit or separate host export in this case.
+    const reexport = source.call.name === 'document.export'
+    const paired = reexport ? source : record.tools.find(t => t.origin === 'host' && t.callId === source.callId + ':export')
+    const companion = paired && boundExportReceipt(record, paired)
     const destination = intent.reuseDestination ? paired && deliveryInput(paired)?.destination : intent.destination
     const target = deliveryPath(record, destination ?? intent.path)
     const label = destination ?? (intent.reuseDestination ? '原离线目标' : intent.path)
@@ -948,7 +980,7 @@ export function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCom
     const delivered = companion && currentExport(companion) && companion.documentId === sourceId
       && companion.path && deliveryPath(record, companion.path) === target
     const creating = patch.call.name === 'file.write'
-    const later = record.tools.slice((retry ? record.tools.indexOf(retry) : index) + 1)
+    const later = record.tools.slice(reexport ? index : (retry ? record.tools.indexOf(retry) : index) + 1)
     const missing: string[] = []
     const required = new Set(creating || intent.preserveDraft ? [] : [documentId])
     // After assembly the exact open members are known. Independent edits in
@@ -961,6 +993,7 @@ export function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCom
       if (edit) required.add(deliveryDocumentId(record, edit.documentId))
     }
     let exported = !destination && !intent.reuseDestination, checked = intent.check === undefined
+    if (!checked && destination) orderDeferredChecks(record, later, target, documentId)
     let exportedVersion: ExportReceipt['fileVersion']
     for (const tool of later) {
       const saved = saveFact(tool.call.name, tool.result)
@@ -989,8 +1022,7 @@ export function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCom
       if (checked || !exported || check?.status !== 'passed') continue
       // A passed action on a replacement at the same path is not a review
       // of the delivered page, even if the host scheduled it automatically.
-      if (exportedVersion && (tool.result?.kind !== 'read'
-        || (tool.result.data as { reviewedFileVersion?: string }).reviewedFileVersion !== exportedVersion)) continue
+      if (exportedVersion && reviewedVersion(tool) !== exportedVersion) continue
       // Its own successful review remains a fact about this delivery, even
       // after a later edit starts a different review on the next revision.
       const action = tool.call.input as ViewCheckInput
@@ -1011,7 +1043,7 @@ export function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCom
     if (missing.length) pending.set(JSON.stringify([documentId, target, missing]), {
       name: patch.call.name, status: 'unverified', code: 'revision-delivery-pending', documentId,
       callId: patch.callId, requestId: patch.requestId, receiptCallId: patch.callId,
-      message: (creating ? '新建后' : '局改后') + '尚未确认完成' + missing.join('、') + '。',
+      message: (reexport ? '重导后' : creating ? '新建后' : '局改后') + '尚未确认完成' + missing.join('、') + '。',
     })
   }
   return [...pending.values()]

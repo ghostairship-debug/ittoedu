@@ -15,7 +15,7 @@ import { sourceVersionKey, type SourcePreview } from './sourceContext'
 type Page = {
   path: string; nextCursor?: string
   entries?: { name: string; kind: string }[]
-  matches?: { path: string; version: string; offset: number; excerpt: string }[]
+  matches?: { path: string; version: string; offset: number; excerptOffset: number; excerpt: string }[]
   excludedCount?: number; failedCount?: number
   version?: string; offset?: number; total?: number; text?: string
 }
@@ -38,12 +38,19 @@ export function productionReader(run: PresetRead, files: AgentFileService, tools
     conversationHome: input.conversationHome, conversationHomeRoot: input.conversationHomeRoot }
   const cursors = new Map<string, ModelToolCall>()
   const relative = (file: string) => path.relative(root, file).split(path.sep).join('/') || '.'
-  function remember(file: string, version: string, sampled: boolean) {
+  function remember(file: string, version: string, sampled: boolean, offset?: number, text?: string, toEnd = false) {
     file = sourceVersionKey(versions, file)
     const last = versions.get(file)
-    // A new search excerpt must not acknowledge a concurrent hand edit
-    // on behalf of an author who only received the older full version.
-    if (!last || !sampled) versions.set(file, { ...last, version, sampled })
+    // Only a full read replaces a full basis. A new read cannot supersede
+    // evidence already used by a submitted part.
+    const preview = last && sampled ? last : { ...(last?.referenceVersion ? last : {}), version, sampled }
+    versions.set(file, preview)
+    if (!preview.sampled || offset === undefined || !text) return
+    const ranges = preview.ranges ??= []
+    const prior = preview.referenceVersion ? -1 : ranges.findIndex(item => item.offset === offset
+      && (item.text.length === text.length || item.toEnd && toEnd))
+    if (prior >= 0) ranges[prior] = { offset, text, toEnd }
+    else ranges.push({ offset, text, toEnd })
   }
   async function one(query: unknown) {
     signal.throwIfAborted()
@@ -51,6 +58,7 @@ export function productionReader(run: PresetRead, files: AgentFileService, tools
     const name = call.name
     if (name !== 'file.read' && name !== 'file.grep' && name !== 'file.list') throw new Error('此节点只能读取。')
     const args = call.input as { path: string; limit?: number }
+    const openEnded = args.limit === undefined
     if (name === 'file.read') {
       const kind = fileCapabilities(args.path).sourceKind
       // file.read on a structured document can also open it in the editor.
@@ -66,7 +74,10 @@ export function productionReader(run: PresetRead, files: AgentFileService, tools
     const title = relative(page.path)
     if (page.entries) return title + '\n' + page.entries.map(e => e.name + (e.kind === 'folder' ? '/' : '')).join('\n') + more
     if (page.matches) {
-      for (const m of page.matches) remember(m.path, m.version, true)
+      // A directory search locates candidates. A search of one selected
+      // file delivers these exact passages, not the whole file.
+      for (const m of page.matches) remember(m.path, m.version, true,
+        m.path === page.path ? m.excerptOffset : undefined, m.excerpt)
       const overview = grepOverview(page)
       const matches = overview && overview.excerpts.length < page.matches.length
         ? [title + ' 命中位置 ' + page.matches.map(m => m.offset).join(','),
@@ -77,7 +88,7 @@ export function productionReader(run: PresetRead, files: AgentFileService, tools
       return (matches.join('\n') || '未命中') + more
     }
     if (typeof page.text !== 'string' || !page.version) throw new Error('未取得原文。')
-    remember(page.path, page.version, !!page.offset || !!next)
+    remember(page.path, page.version, !!page.offset || !!next, page.offset ?? 0, page.text, !next && openEnded)
     return title + ' [' + page.offset + ',' + ((page.offset ?? 0) + page.text.length) + ')/' + page.total + '\n' + page.text + more
   }
   async function read(input: unknown): Promise<string> {

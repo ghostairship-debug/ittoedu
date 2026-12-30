@@ -137,7 +137,7 @@ import { explorationTool, explorationInput, acceptExploration, beginExploration,
 import { authorReadReceipts, offerExcerpt, readPassages, resolveAuthorRead } from './authorRead'
 import { authorCorrection, resolveAuthorWrite } from './authorWrite'
 import { splitProjectBatch } from './productionProject'
-import { continueManuscript, exportCopyTool, lastSourceEdit, type LastSourceEdit, productionOperations, productionParts, productionChoice, productionInput, productionTool, unpackProduction, type Production } from './productionWorkflow'
+import { acceptProductionPatch, continueManuscript, exportCopyTool, lastSourceEdit, type LastSourceEdit, productionOperations, productionParts, productionChoice, productionInput, productionTool, unpackProduction, type Production } from './productionWorkflow'
 import { selectedWorkflowItems } from './workspaceWorkflowMaterials'
 import { resolveAuthorRun } from './authorRun'
 import { checkDiscovery, isHandoffLookup, loadOrdinaryTools, planDiscovery, prepareOrdinaryEntry } from './ordinaryEntry'
@@ -8361,6 +8361,7 @@ export class ExecutionEngine {
         const reused = new Set<ExecutionToolRecord>()
         let inspection: PageInspection | undefined
         const authorVersions = new Map<string, string>()
+        const priorPages = batch.production && new Map(active.writtenPageSources)
         const parallelReads = new Set(calls.filter(tool => tool.state === 'pending'
           && !record.input.fileContext?.officeCard
           && ['read', 'inspect', 'listChildren', 'skills.list', 'skills.read'].includes(tool.call.name)))
@@ -8566,7 +8567,17 @@ export class ExecutionEngine {
                   message: error instanceof Error ? error.message : '无法定位当前稿，请重新读取。' }).then(() => undefined)
               }
             }
-            if (!parallelReads.has(tool)) return this.execute(active, tool, undefined, { historyGroup: patchGroup, steeringAtDispatch, authorVersion }).then(() => undefined)
+            if (!parallelReads.has(tool)) {
+              await this.execute(active, tool, undefined, { historyGroup: patchGroup, steeringAtDispatch, authorVersion })
+              if (productionPatch) {
+                acceptProductionPatch(active.sourceVersions, tool.result)
+                // Earlier pages in this submission share the same authorized edits.
+                // A different submission must keep its own evidence.
+                for (const [file, sources] of active.writtenPageSources ?? [])
+                  if (sources !== priorPages?.get(file)) acceptProductionPatch(sources, tool.result)
+              }
+              return
+            }
             if (active.stopped || active.controller.signal.aborted)
               return { kind: 'error' as const, code: 'run-stopped', message: '运行已停止' }
             // Parallel reads need the same durable invocation and receipt boundary as serial tools.
@@ -8698,6 +8709,18 @@ export class ExecutionEngine {
               && !path.relative(receipt.path, path.resolve(record.input.workspaceRoot!, page))
             await this.execute(active, view, confirmed ? undefined : {
               kind: 'error', code: 'delivery-incomplete', message: '本批未确认指定交付页，未在旧文件上操作。' }, { steeringAtDispatch })
+            const check = viewCheckReceipt(view)
+            const failed = check?.initial?.kind === 'error' ? check.initial : check?.steps.at(-1)?.result ?? view.result
+            const stalePage = failed?.kind === 'error' && failed.code === 'observation-stale' ? failed : undefined
+            if (stalePage || check && check.status !== 'passed' && check.expectedSteps?.length) {
+              // Keep the requested check on its delivery so a later retry can settle it.
+              if (check && source?.revisionDelivery && source.revisionDelivery.check === undefined)
+                source.revisionDelivery.check = view.call.input
+              else if (check && !source && output && confirmed && receipt?.path && batch.deliveryEntry)
+                output.revisionDelivery = { documentId: receipt.documentId, path: batch.deliveryEntry,
+                  destination: receipt.path, check: view.call.input, preserveDraft: true }
+              else if (stalePage) view.observationFailure = { message: stalePage.message }
+            }
           }
         }
         // Keep all native call/output pairs together before appending host data.

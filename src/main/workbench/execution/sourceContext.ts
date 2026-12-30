@@ -22,7 +22,9 @@ export function projectSourceImports(sources: readonly string[]) {
 const sourceBudget = 8_000
 export type SourcePreview = {
   version: string; sampled: boolean
-  /** The submitted production targets have already been removed from this set. */
+  /** Verbatim UTF-16 ranges actually sent to the author, distinct from search hints. */
+  ranges?: { offset: number; text: string; toEnd: boolean }[]
+  /** This source informed another submission even if it can also be edited. */
   referenceOnly?: true
   /** Reference for new work only. It never advances the original rewrite basis. */
   referenceVersion?: string
@@ -47,13 +49,23 @@ export function sourceVersionAt<T>(versions: ReadonlyMap<string, T> | undefined,
 export async function changedCreationSource(run: PresetRead & { sourceVersions?: ReadonlyMap<string, SourcePreview> },
   files: AgentFileService | undefined): Promise<string | undefined> {
   for (const [file, preview] of run.sourceVersions ?? []) {
-    if (preview.sampled) continue
+    if (preview.sampled && !preview.ranges?.length) continue
     const writable = run.record.input.documents.some(doc => doc.writable?.length && sameWorkspacePath(run.record.documentPaths?.[doc.documentId], file))
     if (writable && !preview.referenceOnly) continue
     const latest = await readPresetMaterial(run, files, file).catch(() => undefined)
     run.controller.signal.throwIfAborted()
-    if (!latest || sourceVersion(latest.version) !== (preview.referenceVersion ?? preview.version))
-      return path.relative(run.record.input.workspaceRoot!, file)
+    if (latest) {
+      const version = sourceVersion(latest.version)
+      if (!preview.ranges?.length) {
+        if (version === (preview.referenceVersion ?? preview.version)) continue
+      } else if (preview.sampled || version === preview.version) {
+        // A hand edit outside the requested range does not supersede its text.
+        const current = new TextDecoder('utf-8', { ignoreBOM: true }).decode(latest.bytes)
+        if (preview.ranges.every(({ offset, text, toEnd }) => current.startsWith(text, offset)
+          && (!toEnd || offset + text.length === current.length))) continue
+      }
+    }
+    return path.relative(run.record.input.workspaceRoot!, file)
   }
 }
 

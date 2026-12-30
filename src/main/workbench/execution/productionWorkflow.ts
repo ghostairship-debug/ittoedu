@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { z } from 'zod'
 import { splitsSurrogate } from '../../../shared/document/sourceMerge'
-import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
+import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
 import { persistedFilePath } from '../../../core/tools/modelToolResult'
 import { hasPageQuote, htmlReferenceFacts } from './ordinaryReply'
 import type { ModelChatMessage, ModelJsonObject, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
@@ -219,13 +219,16 @@ export function unpackProduction(text: string) {
 type SubmittedPart = ProjectPart & { version?: string }
 
 export function productionParts(body: string, job: Production, root: string,
-  versions: Map<string, SourcePreview>, targets?: Set<string>): SubmittedPart[] {
+  versions: Map<string, SourcePreview>, targets = new Set<string>()): SubmittedPart[] {
   const parts = job.project ? projectParts(body, root, job.action !== 'create', job.offline, targets)
     : [{ to: job.to, body: job.action === 'create' ? body : productionChanges(body) }]
   // A later full read can inform a new patch, but cannot change the
   // material used by an earlier submission.
-  if (job.project) {
-    for (const source of versions.values()) if (!source.sampled) source.referenceVersion ??= source.version
+  if (job.project) for (const [file, source] of versions) {
+    // A submitted target owns its patch basis. A source used before it
+    // became a target also remains a dependency of that earlier batch.
+    if (targets.has(normalizeWorkspacePath(file)) || source.sampled && !source.ranges?.length) continue
+    source.referenceVersion ??= source.version
   }
   // Later batches may reread a hand-edited file. That read cannot rebase a patch already submitted.
   return parts.map(part => typeof part.body === 'string' ? part
@@ -253,7 +256,8 @@ export function productionOperations(parts: SubmittedPart[], job: Production, ro
     if (!version) throw new Error('未取得局改原件版本，请先读取：' + part.to)
     const submission = resolveAuthorWrite({ to: part.to, body: part.body }, tools, { targets: new Set(), root })
     const authorVersion = version.startsWith('document:') ? version : undefined
-    versions.delete(sourceVersionKey(versions, file))
+    const key = sourceVersionKey(versions, file)
+    if (!versions.get(key)?.referenceVersion) versions.delete(key)
     return { main, authorVersion, call: { name: 'file.patch', input: parseOrdinaryInput('file.patch',
       { ...submission.call.input as object, ...(!authorVersion && { expectedVersion: version }) }) } }
   })
@@ -261,4 +265,18 @@ export function productionOperations(parts: SubmittedPart[], job: Production, ro
   // A writable editor can still be a reference for a different file.
   for (const source of versions.values()) source.referenceOnly = true
   return result.sort((a, b) => Number(a.main) - Number(b.main))
+}
+
+// Only a confirmed edit of the version we used can advance that reference.
+// A later editor snapshot may already include another person's changes.
+export function acceptProductionPatch(versions: Map<string, SourcePreview> | undefined, result: ExecutionToolRecord['result']) {
+  if (!versions?.size || result?.kind !== 'read') return
+  const edit = result.data as { path?: string; status?: string; beforeVersion?: string; afterVersion?: string }
+  if (!edit.path || !edit.beforeVersion || !edit.afterVersion || (edit.status !== 'written' && edit.status !== 'applied')) return
+  const source = sourceVersionAt(versions, edit.path)
+  if (source?.referenceOnly && source.referenceVersion === edit.beforeVersion) {
+    source.referenceVersion = edit.afterVersion
+    delete source.ranges
+    source.sampled = false
+  }
 }
