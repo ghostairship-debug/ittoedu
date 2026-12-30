@@ -1,6 +1,6 @@
 import { documentSourceEdits, planDocumentSourceMerge, type DocumentSourceMerge } from '../../document/sourceMerge'
 import { indexHtmlElements, scanHtmlSource, type HtmlSourceToken } from '../htmlSourceScanner'
-import { businessAttribute, mergeCoeditHtml } from './coeditThreeWayMerge'
+import { businessAttribute, mergeCoeditHtml, svgGroupLabels } from './coeditThreeWayMerge'
 
 function markers(source: string, tokens: readonly HtmlSourceToken[]) {
   const keys: string[] = []
@@ -16,7 +16,7 @@ function markers(source: string, tokens: readonly HtmlSourceToken[]) {
     const id = attrs.find(a => a.name === 'id')?.decodedValue
     for (const { name, decodedValue: value } of attrs) {
       if (!value || !(businessAttribute({ name, value }) ||
-        token.name === 'g' && name === 'aria-label' && value.trim())) continue
+        token.name === 'g' && svgGroupLabels.some(label => label === name) && value.trim())) continue
       const key = name + ':' + value
       business.set(key, business.has(key) ? -1 : keys.length)
     }
@@ -84,7 +84,7 @@ export function planSvgMerge(base: string, human: string, external: string): Doc
     // while data-key moves with the label. Repeated keys prove neither.
     for (const [key, i] of original.business) {
       // A renamed group alone doesn't show that anything moved.
-      if (key.startsWith('aria-label:') && !business.has(key)) continue
+      if (svgGroupLabels.some(label => key.startsWith(label + ':')) && !business.has(key)) continue
       if (i >= 0 && business.get(key) !== i) return true
     }
     // A caption can move while another is replaced, even at equal length.

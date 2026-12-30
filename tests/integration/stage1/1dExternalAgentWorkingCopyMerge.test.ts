@@ -89,6 +89,8 @@ describe('外接 Agent 持有一个不可变基稿和独立标准文件目录', 
     ['cities.json', '[{"city":"北京","next":"上海"}]', '北京', '南京', '北海'],
     ['cities.json', JSON.stringify({ card: { label: JSON.stringify({ city: '北京' }) }, next: '上海' }), '北京', '南京', '北海'],
     ['weather.json', '{"temp":12,"city":"上海"}', '12', '-12', '12.5'],
+    ['theme.css', '.card{left:-20px;content:"上海"}', '-20px', '-80px', '20px'],
+    ['home.html', '<style>.card{left:-20px}</style><p>上海</p>', '-20px', '-80px', '20px'],
   ])('不把同一字段的两处修改拼成第三个值，核对时可单选并保留其他改动 %s %s', async (path, base, before, local, remote) => {
     const session = draft(), next = session.snapshot()
     next.files[path] = base
@@ -136,6 +138,63 @@ describe('外接 Agent 持有一个不可变基稿和独立标准文件目录', 
         'route.json': '[{"id":2,"x":1}, {"id":1,"x":2.0}]\n',
       })
     } finally { await copy.release() }
+  })
+
+  it.each(['lists', 'records', 'groups', 'reused IDs'])('JSON 同一学员移往不同组时选择一次，保留独立的标题修改 %s', shape => {
+    const project = draft().snapshot(), path = 'groups.json'
+    const ann = { id: 42, name: 'Ann' }
+    const roster = (room: string) => {
+      const groups = ['A', 'B', 'C'].map((id, index) => ({ id: shape === 'reused IDs' ? 42 + index : id, members: id === room ? [ann] : [] }))
+      if (shape === 'reused IDs') groups.push({ id: 45, members: [{ id: 42, name: 'Bob' }] })
+      const rooms = shape === 'groups' || shape === 'reused IDs' ? groups : Object.fromEntries(groups.map(({ id, members }) =>
+        [id, shape === 'lists' ? members : { members }]))
+      return JSON.stringify({ rooms, title: 'Before' })
+    }
+    for (const [here, there] of [['B', 'C'], ['C', 'B']]) {
+      const local = roster(here), returned = roster(there).replace('Before', 'After')
+      project.files[path] = local
+      const plan = prepareExternalMerge({ project, sessionId: 'rooms', revision: 1,
+        base: { [path]: roster('A') }, incoming: { [path]: returned } })
+      expect(plan.review.items).toMatchObject([{ path, kind: 'conflict' }])
+      const id = plan.review.items[0]!.id
+      expect(plan.apply([{ id, choice: 'local' }]).project.files[path]).toBe(local.replace('Before', 'After'))
+      expect(plan.apply([{ id, choice: 'returned' }]).project.files[path]).toBe(returned)
+    }
+  })
+
+  it.each(['A', 'B'])('JSON 从待分配名单调到不同层级的组时仍只保留一条记录，外部放入 %s', room => {
+    const project = draft().snapshot(), path = 'groups.json'
+    const ann = { id: 42, name: 'Ann' }
+    const roster = (destination: string) => JSON.stringify({
+      pool: destination === 'pool' ? [ann] : [], A: { members: destination === 'A' ? [ann] : [] },
+      title: 'Before', B: { members: destination === 'B' ? [ann] : [] },
+    })
+    const local = roster('A'), incoming = roster(room).replace('Before', 'After')
+    project.files[path] = local
+    const plan = prepareExternalMerge({ project, sessionId: 'pool', revision: 1,
+      base: { [path]: roster('pool') }, incoming: { [path]: incoming } })
+    if (room === 'A') {
+      expect(plan.review.items.some(item => item.kind === 'conflict')).toBe(false)
+      expect(plan.apply([]).project.files[path]).toBe(incoming)
+      return
+    }
+    expect(plan.review.items).toMatchObject([{ path, kind: 'conflict' }])
+    const id = plan.review.items[0]!.id
+    expect(plan.apply([{ id, choice: 'local' }]).project.files[path]).toBe(local.replace('Before', 'After'))
+    expect(plan.apply([{ id, choice: 'returned' }]).project.files[path]).toBe(incoming)
+  })
+
+  it('JSON 不同学员各自调组时仍能合入', () => {
+    const project = draft().snapshot(), path = 'groups.json'
+    const ann = { id: 42, name: 'Ann' }, bill = { id: 43, name: 'Bill' }
+    const roster = (first: boolean, second: boolean) => JSON.stringify({
+      A: first ? [] : [ann], B: first ? [ann] : [], C: second ? [] : [bill], D: second ? [bill] : [],
+    })
+    project.files[path] = roster(true, false)
+    const plan = prepareExternalMerge({ project, sessionId: 'rooms', revision: 1,
+      base: { [path]: roster(false, false) }, incoming: { [path]: roster(false, true) } })
+    expect(plan.review.items).toMatchObject([{ path, kind: 'changed' }])
+    expect(plan.apply([]).project.files[path]).toBe(roster(true, true))
   })
 
   it('JSON 无标识记录重排时让用户选择，不把第一行手改移到另一条记录', () => {

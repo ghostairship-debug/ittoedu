@@ -1,5 +1,5 @@
 import { parseExpressionAt, type AnyNode } from 'acorn'
-import { planDocumentSourceMerge, type DocumentSourceMerge } from '../../document/sourceMerge'
+import { mergedDocumentSource, planDocumentSourceMerge, type DocumentSourceMerge } from '../../document/sourceMerge'
 
 type JsonValue = { source: string; node: AnyNode }
 const raw = ({ source, node }: JsonValue) => source.slice(node.start, node.end)
@@ -43,7 +43,7 @@ function slotValue(item: JsonValue): string {
 
 // Match object members by key and records by an explicit ID. Never infer a
 // destination from a repeated number or caption. Keep all original spelling.
-function jsonMembers({ source, node }: JsonValue) {
+function jsonFields({ source, node }: JsonValue) {
   if (node.type !== 'ObjectExpression' && node.type !== 'ArrayExpression') return
   const fields = new Map<string, JsonValue>()
   let indexed = false
@@ -68,6 +68,13 @@ function jsonMembers({ source, node }: JsonValue) {
     if (fields.has(key)) return
     fields.set(key, { source, node: value })
   }
+  return { fields, indexed }
+}
+
+function jsonMembers(item: JsonValue) {
+  const members = jsonFields(item)
+  if (!members) return
+  const { source, node } = item, { fields, indexed } = members
   // A gap contains all separators, formatting and any new siblings between
   // two retained values. No serialization of authored values is involved.
   function gaps(keys: readonly string[]) {
@@ -87,6 +94,59 @@ function jsonMembers({ source, node }: JsonValue) {
 }
 
 type Members = NonNullable<ReturnType<typeof jsonMembers>>
+// Moving the same record out of one list and into two different lists looks
+// like three independent field edits. Compare its owner at their common parent.
+type ListPath = { key: string; node: AnyNode }[]
+function recordOwners(root: JsonValue) {
+  const owners = new Map<string, Map<string, ListPath>>()
+  function visit(item: JsonValue, path: ListPath) {
+    const members = jsonFields(item)
+    if (!members) return
+    const list = item.node.type === 'ArrayExpression' && JSON.stringify(path.map(step => step.key))
+    for (const [key, child] of members.fields) {
+      if (child.node.type !== 'ArrayExpression' && child.node.type !== 'ObjectExpression') continue
+      if (list && child.node.type === 'ObjectExpression') {
+        const id = key.startsWith('id:') ? key : slotValue(child)
+        const locations = owners.get(id) ?? new Map<string, ListPath>()
+        locations.set(list, path)
+        owners.set(id, locations)
+      }
+      visit(child, [...path, { key, node: child.node }])
+    }
+  }
+  visit(root, [{ key: '', node: root.node }])
+  return owners
+}
+
+function competingLists(base: JsonValue, local: JsonValue, remote: JsonValue) {
+  const conflicts = new Map<AnyNode, Set<string>>()
+  const original = recordOwners(base)
+  if (!original.size) return conflicts
+  const left = recordOwners(local), right = recordOwners(remote)
+  const same = (a: ListPath, b: ListPath) => a.length === b.length && a.every(({ key }, i) => b[i].key === key)
+  for (const [id, locations] of original) {
+    const mine = left.get(id), theirs = right.get(id)
+    if (!mine || !theirs) continue
+    // Other lists may use the same ID. Remove stationary occurrences before
+    // deciding whether the remaining record has one verifiable move per side.
+    for (const list of locations.keys()) if (mine.has(list) && theirs.has(list)) {
+      locations.delete(list); mine.delete(list); theirs.delete(list)
+    }
+    if (locations.size !== 1 || mine.size !== 1 || theirs.size !== 1) continue
+    const [before] = locations.values(), [a] = mine.values(), [c] = theirs.values()
+    if (same(a, c) || same(a, before) || same(c, before)) continue
+    // The two destinations and their source must be decided together. Other
+    // fields of the same container can still be merged normally.
+    let i = 0
+    while (before[i + 1] && a[i + 1]?.key === before[i + 1].key && c[i + 1]?.key === before[i + 1].key) i++
+    const container = before[i].node
+    const keys = conflicts.get(container) ?? new Set<string>()
+    for (const path of [before, a, c]) if (path[i + 1]) keys.add(path[i + 1].key)
+    conflicts.set(container, keys)
+  }
+  return conflicts
+}
+
 function combinedLayout(base: Members, left: Members, right: Members) {
   if (base.layout === left.layout) return right
   if (base.layout === right.layout || left.layout === right.layout) return left
@@ -104,6 +164,7 @@ function combinedLayout(base: Members, left: Members, right: Members) {
 
 export function planJsonMerge(base: string, local: string, remote: string) {
   const plan: DocumentSourceMerge = { base: '', edits: [], conflicts: [] }
+  let competing: ReturnType<typeof competingLists>
   const conflict = (before: string, mine: string, theirs: string, label: string) => {
     const from = plan.base.length
     plan.conflicts.push({ id: 'conflict-' + from, label, from, to: from + before.length, base: before, local: mine, remote: theirs,
@@ -146,22 +207,40 @@ export function planJsonMerge(base: string, local: string, remote: string) {
     // Both sides can clear the same slot and move its value to different
     // destinations. Applying both moves would duplicate that value.
     if (moves) for (const value of moves.displaced) if (moves.local.has(value) && moves.remote.has(value)) return ask()
+    const destinations = competing.get(b.node)
+    if (destinations && [...destinations].some(key => !original.fields.has(key) || !left.fields.has(key) || !right.fields.has(key)))
+      return ask()
+    const start = plan.base.length, first = plan.conflicts.length
     for (const [i, key] of layout.keys.entries()) {
       plan.base += layout.parts[i]
       const prev = original.fields.get(key), a = left.fields.get(key), c = right.fields.get(key)
       const label = path + ' · ' + key
-      if (prev && a && c) merge(prev, a, c, label)
+      if (prev && a && c && destinations?.has(key)) conflict(raw(prev), raw(a), raw(c), label)
+      else if (prev && a && c) merge(prev, a, c, label)
       else if (a && c && raw(a) !== raw(c)) conflict('', raw(a), raw(c), label)
       else plan.base += raw(layout.fields.get(key)!)
     }
     plan.base += layout.parts[layout.keys.length]
+    if (destinations) {
+      // Couple the affected fields into a single choice. Both alternatives
+      // include every independent edit, even between the destination keys.
+      const section = plan.base.slice(start), changes = plan.conflicts.splice(first)
+      plan.base = plan.base.slice(0, start)
+      const choose = (side: 'local' | 'remote') => mergedDocumentSource({ base: section, conflicts: [],
+        edits: changes.map(h => ({ from: h.from - start, to: h.to - start, text: h[side] })) })
+      conflict(before, choose('local'), choose('remote'), path)
+    }
   }
   function root(source: string) {
     const node = parseExpressionAt(source, 0, { ecmaVersion: 'latest' })
     if (source.slice(node.end).trim()) throw new Error('JSON 后还有内容')
     return { source, node: { ...node, start: 0, end: source.length } }
   }
-  try { merge(root(base), root(local), root(remote)) }
+  try {
+    const original = root(base), left = root(local), right = root(remote)
+    competing = competingLists(original, left, right)
+    merge(original, left, right)
+  }
   catch { return planDocumentSourceMerge(base, local, remote, [{ from: 0, to: base.length, includeBoundaryInsertions: true }]) }
   return plan
 }

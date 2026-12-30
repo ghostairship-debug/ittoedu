@@ -324,6 +324,31 @@ it('continues consecutive disk writes and patches on opening, preserving later u
   expect(await fs.readFile(file, 'utf8')).toBe(human.replace('Night', 'Midnight'))
 })
 
+it.each([
+  ['theme.css', '.card{color:#fababc;left:10px}', '#fababc', '#00babc', '#faba55'],
+  ['quiz.ts', 'const left: number = -20; const top = 10', '-20', '-80', '20'],
+])('does not invent a third value in %s after an unsaved edit to one value', async (name, original, before, mine, theirs) => {
+  const { service, invoke, host, workspace, allowWrites } = await fixture()
+  allowWrites()
+  const file = path.join(workspace, name)
+  await fs.writeFile(file, original)
+  await service.prepareManagedTask({ documents: [] })
+  await host.open(file)
+  expect((await invoke('file.read', { path: name })).isError).toBe(false)
+  const doc = host.registry.findOpenFile(file)!
+  const { documentId, epoch, revision } = doc.readIdentity()
+  const human = original.replace(before, mine)
+  const edited = await host.internalAPI.dispatch({ actor: 'human', operationId: crypto.randomUUID(), documentId, epoch, baseRevision: revision,
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: human } } })
+  expect(edited.status).toBe('applied')
+  const write = (content: string) => invoke('file.write', { path: name, mode: 'replace', content })
+  expect((await write(original.replace(before, theirs))).isError).toBe(true)
+  expect(doc.read().model).toMatchObject({ source: human })
+  expect((await write(original.replace('10', '16'))).isError).toBe(false)
+  expect(doc.read().model).toMatchObject({ source: human.replace('10', '16') })
+  expect(await fs.readFile(file, 'utf8')).toBe(original)
+})
+
 it('keeps edits made after the first read across later patches and rewrites without adopting another author’s changes', async () => {
   const { service, invoke, host, workspace, allowWrites } = await fixture()
   allowWrites()

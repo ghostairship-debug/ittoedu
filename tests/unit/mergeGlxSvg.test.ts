@@ -30,9 +30,9 @@ it.each(['data-key', 'data-id', 'data-item="station" data-key'])('keeps an edite
   expect(mergeGlxSource('map.svg', base, moved, edit)).toBe(expected)
 })
 
-it.each(['aria-label', 'title'])('keeps identical captions with the SVG group named by its %s across a move and transform change', key => {
+it.each(['aria-label', 'aria-labelledby', 'title'])('keeps identical captions with the SVG group named by its %s across a move and transform change', key => {
   const group = (name: string, x: number, text = 'Entry') => {
-    const label = key === 'aria-label' ? ` aria-label="${name}">` : `><title>${name}</title>`
+    const label = key === 'title' ? `><title>${name}</title>` : ` ${key}="${name}">`
     return `<g transform="translate(${x} 20)"${label}<text>${text}</text></g>`
   }
   const base = `<svg>${group('North', 10)}${group('West', 50)}</svg>`

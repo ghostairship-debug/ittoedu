@@ -1,6 +1,7 @@
-import { parseExpressionAt } from 'acorn'
+import { parseExpressionAt, type AnyNode } from 'acorn'
 import { mergedDocumentSource, planDocumentSourceMerge, type DocumentSourceMerge } from '../document/sourceMerge'
 import { styleRules } from './htmlSourceStructure'
+import { parseSourceSyntax } from './modules/sourceSyntax'
 import { programDataDeclarations } from './programDataRows'
 import { scripts, syntax } from './programRouteSyntax'
 
@@ -124,26 +125,47 @@ function mergeRows(base: Rows, local: Rows, remote: Rows, competing: Set<string>
   return mergedDocumentSource(replay) === local.text ? plan : unresolved()
 }
 
-// A color is one value, even inside a gradient. Leave selectors, comments,
-// quoted text and URL fragments out of the list of paints.
-function colorRanges(declarations: string, offset: number) {
+// Keep the sign and unit with the dimension, and each paint with its own
+// components. Ignore numbers in identifiers, comments, strings and URLs.
+function styleValues(declarations: string, offset: number) {
   const ranges = []
-  const tokens = /\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\burl\([^)]*\)|(#[\da-f]{3,4}(?![\w-])|#[\da-f]{6}(?:[\da-f]{2})?(?![\w-])|\b(?:rgba?|hsla?|hwb|(?:ok)?l(?:ab|ch)|color)\([^()]*\))/gi
+  const tokens = /\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\\.|(\b(?:url|rgba?|hsla?|hwb|(?:ok)?l(?:ab|ch)|color)\()|([()])|(#[\da-f]{3,4}(?![\w-])|#[\da-f]{6}(?:[\da-f]{2})?(?![\w-])|(?<![\w.#-])[+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?(?:[a-z]+|%)?)/gi
+  let depth = 0, paint = -1
   for (const match of declarations.matchAll(tokens)) {
-    if (!match[1]) continue
+    const [, fn, paren, value] = match
     const from = offset + match.index
-    ranges.push({ from, to: from + match[1].length })
+    // Nested var() and calc() are part of the enclosing colour. A gradient
+    // still contains distinct paints that can be changed independently.
+    if (depth) {
+      if (fn || paren === '(') depth++
+      else if (paren === ')' && --depth === 0 && paint >= 0) ranges.push({ from: paint, to: from + 1 })
+    } else if (fn) {
+      depth = 1
+      paint = fn.toLowerCase() === 'url(' ? -1 : from
+    } else if (value) ranges.push({ from, to: from + value.length })
   }
   return ranges
 }
 
-export function stylesheetColorRanges(source: string, offset = 0) {
-  return styleRules(source, offset).flatMap(rule => colorRanges(rule.declarations, rule.address.from))
+function stylesheetValues(source: string, offset = 0) {
+  return styleRules(source, offset).flatMap(rule => styleValues(rule.declarations, rule.address.from))
 }
 
-export function planProgramScriptMerge(base: string, local: string, remote: string, kind: 'html' | 'module' = 'module') {
+export function planProgramSourceMerge(path: string, base: string, local: string, remote: string) {
+  if (/\.html?$/i.test(path)) return planProgramScriptMerge(base, local, remote, 'html')
+  if (/\.[cm]?js$/i.test(path)) return planProgramScriptMerge(base, local, remote)
+  if (/\.(?:[cm]?ts|[jt]sx)$/i.test(path)) return planProgramScriptMerge(base, local, remote, 'typed')
+  return planDocumentSourceMerge(base, local, remote, /\.css$/i.test(path) ? stylesheetValues(base) : [])
+}
+
+export function planProgramScriptMerge(base: string, local: string, remote: string, kind: 'html' | 'module' | 'typed' = 'module') {
   if (base === local || base === remote || local === remote) return planDocumentSourceMerge(base, local, remote)
   const parsed = (text: string) => {
+    if (kind === 'typed') {
+      const root = parseSourceSyntax(text)
+      const ast = syntax(root ? [{ code: text, offset: 0, module: true, root: root as unknown as AnyNode }] : [])
+      return { ast, tokens: [], opaque: root ? [] : [{ from: 0, to: text.length }] }
+    }
     const { inputs, data, opaque, tokens } = scripts(text, kind)
     for (const block of data) {
       try {
@@ -161,10 +183,10 @@ export function planProgramScriptMerge(base: string, local: string, remote: stri
   const values = opaque
   for (const token of tokens) {
     const { start, end } = token.span
-    if (token.rawKind === 'style') for (const range of stylesheetColorRanges(base.slice(start, end), start)) values.push(range)
+    if (token.rawKind === 'style') for (const range of stylesheetValues(base.slice(start, end), start)) values.push(range)
     for (const attr of token.attributes ?? []) if (attr.name === 'style' && attr.valueSpan) {
       const { start, end } = attr.valueSpan
-      for (const range of colorRanges(base.slice(start, end), start)) values.push(range)
+      for (const range of styleValues(base.slice(start, end), start)) values.push(range)
     }
   }
   for (const node of ast.nodes) {

@@ -17,6 +17,7 @@ describe('returning a program copy', () => {
     ['quiz.js', 'const score=-20; const other=10', '-20', '-80', '20'],
     ['index.html', '<script>document.title=-20</script>', '-20', '-80', '20'],
     ['theme.css', '.answer{color:#fababc}', '#fababc', '#00babc', '#faba55'],
+    ['theme.css', '.answer{color:rgb(var(--r),30,40)}', 'rgb(var(--r),30,40)', 'rgb(var(--r),31,40)', 'rgb(var(--r),30,42)'],
     ['index.html', '<p style="color:#fababc">Answer</p>', '#fababc', '#00babc', '#faba55'],
     ['index.html', '<style>.answer{color:rgb(22,33,44)}</style>', 'rgb(22,33,44)', 'rgb(11,33,44)', 'rgb(22,33,55)'],
   ])('asks which value to keep instead of synthesizing a third one in %s: %s', (file, original, value, left, right) => {
@@ -27,6 +28,19 @@ describe('returning a program copy', () => {
     expect(mergedDocumentSource(plan)).toBe(mine)
     plan.conflicts[0]!.resolution = right
     expect(mergedDocumentSource(plan)).toBe(incoming)
+  })
+
+  it('keeps signed dimensions together in inline style, preserving independent changes', () => {
+    const base = '<p style="left:-20px;top:14px">Answer</p>'
+    const local = base.replace('-20px', '-80px')
+    for (const value of ['20px', '-20%']) {
+      const remote = base.replace('-20px', value).replace('14px', '22px')
+      const plan = planGlxSourceMerge('index.html', base, local, remote)
+      expect(plan.conflicts).toMatchObject([{ base: '-20px', local: '-80px', remote: value }])
+      expect(mergedDocumentSource(plan)).toBe(local.replace('14px', '22px'))
+      plan.conflicts[0]!.resolution = value
+      expect(mergedDocumentSource(plan)).toBe(remote)
+    }
   })
 
   it('keeps edits to separate colors in one gradient and separate operands independent', () => {

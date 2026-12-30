@@ -102,6 +102,7 @@ const semanticAttribute = (a: Html.Element['attrs'][number]) =>
   ((a.name === 'class' || parentSemantics.includes(a.name)) && !!a.value) || businessAttribute(a)
 
 const svgGroup = (node: Html.Element) => node.tagName === 'g' && node.namespaceURI === 'http://www.w3.org/2000/svg'
+export const svgGroupLabels = ['aria-label', 'aria-labelledby'] as const
 
 function groupTitle(node: Html.Element) {
   if (!svgGroup(node)) return
@@ -143,8 +144,10 @@ function identity(node: Html.Element, group: Html.Element[]) {
   // A group's own accessible name can distinguish identical captions even
   // when both its drawing order and transform changed.
   if (svgGroup(node)) {
-    const label = attr(node, 'aria-label')
-    if (label?.trim()) keys.push(other => svgGroup(other) && attr(other, 'aria-label') === label)
+    for (const name of svgGroupLabels) {
+      const label = attr(node, name)
+      if (label?.trim()) keys.push(other => svgGroup(other) && attr(other, name) === label)
+    }
     const title = groupTitle(node)
     if (title) keys.push(other => groupTitle(other) === title)
   }

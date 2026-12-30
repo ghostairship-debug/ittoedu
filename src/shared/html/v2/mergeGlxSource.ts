@@ -1,6 +1,6 @@
 import { scanHtmlSource } from '../htmlSourceScanner'
-import { mergedDocumentSource, planDocumentSourceMerge } from '../../document/sourceMerge'
-import { planProgramScriptMerge, stylesheetColorRanges } from '../programScriptMerge'
+import { mergedDocumentSource } from '../../document/sourceMerge'
+import { planProgramSourceMerge } from '../programScriptMerge'
 import { mergeCoeditHtml } from './coeditThreeWayMerge'
 import { planJsonMerge } from './mergeGlxJson'
 import { planSvgMerge } from './mergeGlxSvg'
@@ -16,12 +16,9 @@ export function glxConflictExcerpt(human: string, proposal: string) {
 
 /** Both the automatic checkout and the per-field review use the same conflict ranges. */
 export function planGlxSourceMerge(path: string, base: string, human: string, external: string) {
-  const html = /\.html?$/i.test(path)
-  if (html || /\.[cm]?js$/i.test(path)) return planProgramScriptMerge(base, human, external, html ? 'html' : 'module')
   if (/\.json$/i.test(path)) return planJsonMerge(base, human, external)
   if (/\.svg$/i.test(path)) return planSvgMerge(base, human, external)
-  if (/\.css$/i.test(path)) return planDocumentSourceMerge(base, human, external, stylesheetColorRanges(base))
-  return planDocumentSourceMerge(base, human, external)
+  return planProgramSourceMerge(path, base, human, external)
 }
 
 export function mergeGlxSource(path: string, base: string, human: string, external: string) {

@@ -16,7 +16,7 @@ import { TextDriver } from '../../../core/drivers/TextDriver'
 import { isSourceDocumentModel, sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
 import { sourceFileKind } from '../../../shared/workbench/sourceFileKind'
 import { normalizeWorkspacePath, sameWorkspacePath as samePath } from '../../../shared/workspaceIdentity'
-import { planProgramScriptMerge } from '../../../shared/html/programScriptMerge'
+import { planProgramSourceMerge } from '../../../shared/html/programScriptMerge'
 import { documentSourceEdits, mergedDocumentSource, planDocumentSourceMerge } from '../../../shared/document/sourceMerge'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { HTML_AUTHORING_DATA_ID } from '../../../shared/html/htmlAuthoringRecords'
@@ -288,9 +288,7 @@ export class AgentFileText {
         // that commit also retained the user's changes. Keep them on the next rewrite.
         const html = /\.html?$/i.test(filename)
         const source = html ? (text: string) => htmlAuthorRead(text).source : (text: string) => text
-        const plan = html || /\.[cm]?js$/i.test(filename)
-          ? planProgramScriptMerge(source(base), source(current.source), source(content), html ? 'html' : 'module')
-          : planDocumentSourceMerge(base, current.source, content)
+        const plan = planProgramSourceMerge(filename, source(base), source(current.source), source(content))
         if (plan.conflicts.length) throw new Error('当前稿同处已修改，未覆盖。请先读当前内容，再按实际差异调整。')
         return this.commit(context, filename, current, mergedDocumentSource(plan), operationId, undefined, true)
       }
