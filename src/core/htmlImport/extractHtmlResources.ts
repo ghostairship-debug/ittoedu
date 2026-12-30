@@ -1,6 +1,7 @@
 import { fetchDataMime, moduleUrlLiteral as staticModuleUrl, staticDataFetch, staticString } from './staticDataFetch'
 import { extensionOf, imageDirectoryEntries, mediaTypeForPath } from './resourceMedia'
 import { childModuleDocumentPath } from '../../shared/html/modules/modulePath'
+import { localModulePath } from '../../shared/html/modules/moduleGraph'
 import { localJsonImportEdits } from '../../shared/html/modules/moduleMetadata'
 import { resolveRelative, resolveResourcePath, resolveSitePath } from '../../shared/html/resourcePath'
 import { parseHtmlStartTag, readHtmlRawText, scanHtmlSource } from '../../shared/html/htmlSourceScanner'
@@ -1025,11 +1026,14 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
         return
       }
       if (alias || reference && /^(?:\.{1,2}\/|\/(?!\/))/.test(reference)) {
-        const specifier = alias || reference!, base = alias ? '' : baseDir
+        // Import-map targets are relative to the document, not a linked script.
+        const specifier = alias || reference!, base = alias ? sink.documentBase ?? '' : baseDir
         collectModule(specifier, base, outputSink, siblings)
         const key = resolveResourcePath(base, specifier)
         if (key) {
-          const url = key + (specifier.match(/[?#].*$/)?.[0] ?? '')
+          // Keep query and fragment identity but allocate just one alias for
+          // spellings that the module compiler resolves to the same URL.
+          const url = localModulePath(specifier, base ? base + '/__document.html' : '', true) ?? key
           if (/\.csv$/i.test(key)) (sink.csvImports ??= new Set()).add(url)
           // A classic script may move from a subdirectory into the HTML
           // itself. Bind its original URL before that base is lost.
@@ -1290,7 +1294,8 @@ function attributeUsage(tag: StartTag, attribute: string, parent: string | null)
   return 'unknown'
 }
 
-function rewriteAttributes(tag: StartTag, baseDir: string, sink: Sink, siblings: Map<string, Uint8Array>, href: boolean, parent: string | null = null) {
+function rewriteAttributes(tag: StartTag, baseDir: string, sink: Sink, siblings: Map<string, Uint8Array>,
+  handlerAliases: Sink['moduleAliases'], href: boolean, parent: string | null = null) {
   for (const attribute of tag.attrs) {
     if (!attribute.hasValue || attribute.drop) continue
     if (attribute.name === 'src' || attribute.name === 'poster' || (href && attribute.name === 'href')) {
@@ -1312,7 +1317,12 @@ function rewriteAttributes(tag: StartTag, baseDir: string, sink: Sink, siblings:
       attribute.changed = true
     } else if (/^on[a-z]+$/i.test(attribute.name)) {
       const decoded = decodeEntities(attribute.rawValue), prefix = 'function __guoling_handler(event){', suffix = '\n}'
+      // A moved button resolves import() at click time. Keep the earlier
+      // script parser's active bindings separate from the handler's map.
+      const active = sink.moduleAliases
+      sink.moduleAliases = handlerAliases
       const next = rewriteJavaScript(prefix + decoded + suffix, 'script', baseDir, sink, siblings, `事件 ${attribute.name}`).slice(prefix.length, -suffix.length)
+      sink.moduleAliases = active
       if (next !== decoded) { attribute.value = next; attribute.changed = true }
     }
   }
@@ -1396,7 +1406,7 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
   sink.workbookResponse = false
   sink.domElements = new Map(); sink.moduleAliases = new Map()
   const framePaths = new Map<number, string>()
-  const importMaps = new Map<number, Record<string, unknown>>(), bound = new Set<string>()
+  const importMaps = new Map<number, string[]>(), handlerAliases: Sink['moduleAliases'] = new Map()
   const metadata = (node: DefaultTreeAdapterTypes.Node): void => {
     if ('tagName' in node) {
       if (node.tagName === 'iframe' && documentPath !== undefined && node.sourceCodeLocation)
@@ -1413,8 +1423,15 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
         try {
           const body = node.childNodes.map(child => child.nodeName === '#text' ? (child as DefaultTreeAdapterTypes.TextNode).value : '').join('')
           const imports = JSON.parse(body).imports ?? {}
-          importMaps.set(node.sourceCodeLocation.startOffset, imports)
-          for (const name of Object.keys(imports)) sink.moduleAliases.set(name, undefined)
+          const names: string[] = []
+          for (const [name, target] of Object.entries(imports)) {
+            if (handlerAliases.has(name)) continue
+            names.push(name)
+            sink.moduleAliases.set(name, undefined)
+            handlerAliases.set(name, typeof target !== 'string' ? undefined
+              : resolveResourcePath(baseDir, target) ? target : /^data:/i.test(target) ? { embedded: target } : undefined)
+          }
+          importMaps.set(node.sourceCodeLocation.startOffset, names)
         } catch { addDiagnostic(sink, 'warning', 'importmap-parse', '本地模块别名表无法解析，原文已保留') }
       }
     }
@@ -1561,12 +1578,12 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
         } else if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(decoded) && !decoded.startsWith('#')) {
           addDiagnostic(sink, 'warning', 'missing-relative-resource', `找不到相对资源 ${clip(decoded, 180)}，已保留引用`, key ?? decoded)
         }
-        if (managed) rewriteAttributes(tag, baseDir, sink, siblings, false)
+        if (managed) rewriteAttributes(tag, baseDir, sink, siblings, handlerAliases, false)
         parts.push(tag.attrs.some(attribute => attribute.changed) ? rebuildStart(tag, tag.selfClosing) : html.slice(tagStart, tag.end))
         i = tag.end
         continue
       }
-      if (managed) rewriteAttributes(tag, baseDir, sink, siblings, true)
+      if (managed) rewriteAttributes(tag, baseDir, sink, siblings, handlerAliases, true)
       parts.push(tag.attrs.some(attribute => attribute.changed) ? rebuildStart(tag, tag.selfClosing) : html.slice(tagStart, tag.end))
       i = tag.end
       continue
@@ -1580,14 +1597,11 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
       let inlined = false
       // Only a preceding, parser-active map can supply an embedded module.
       // Later maps cannot replace a binding that the browser already has.
-      const imports = importMaps.get(tagStart)
-      if (imports) for (const [alias, target] of Object.entries(imports)) {
-        if (bound.has(alias)) continue
-        bound.add(alias)
-        if (typeof target !== 'string') continue
-        const key = resolveResourcePath(baseDir, target)
-        if (key) sink.moduleAliases.set(alias, key)
-        else if (/^data:/i.test(target)) sink.moduleAliases.set(alias, { embedded: target })
+      for (const alias of importMaps.get(tagStart) ?? []) {
+        const target = handlerAliases.get(alias)
+        // An embedded graph checked against a later handler map may still
+        // have unresolved dependencies at this earlier script position.
+        sink.moduleAliases.set(alias, typeof target === 'object' ? { embedded: target.embedded } : target)
       }
       if (javascriptKind(attributeBy(tag.attrs, 'type')?.rawValue ?? null) === 'module' && baseDir) {
         const existing = attributeBy(tag.attrs, MODULE_BASE_ATTRIBUTE)
@@ -1644,7 +1658,7 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
       i = raw.closeEnd
       continue
     }
-    rewriteAttributes(tag, baseDir, sink, siblings, tag.name === 'image' || tag.name === 'feimage' || tag.name === 'use', mediaParent)
+    rewriteAttributes(tag, baseDir, sink, siblings, handlerAliases, tag.name === 'image' || tag.name === 'feimage' || tag.name === 'use', mediaParent)
     if (tag.name === 'image' || tag.name === 'feimage' || tag.name === 'use') {
       const xlink = attributeBy(tag.attrs, 'xlink:href')
       if (xlink?.hasValue) {
