@@ -245,6 +245,8 @@ export interface OfficeCalculation {
 export interface OfficeContentResult {
   format: OfficeFormat; bytes: Uint8Array; changedParts: string[]; diagnostics: OfficeDiagnostic[]; calculation?: OfficeCalculation
   xlsxProductivity?: OfficeRequest<'xlsx', 'edit'>['edits']
+  /** Ordered movement for XLSX edits. An empty array means a known, unchanged structure. */
+  workbookMoves?: import('./workbookStructure').WorkbookStructureEdit[]
 }
 /** Coordinates are points in the object's parent space; 72 points equal one inch. */
 export interface PptxObjectFrame { x: number; y: number; width: number; height: number; rotation: number }

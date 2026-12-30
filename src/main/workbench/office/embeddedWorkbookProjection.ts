@@ -16,8 +16,7 @@ export async function projectEmbeddedWorkbook({ id, name, bytes, expectedVersion
   const transfer = content?.edits.find(edit => 'type' in edit && edit.type === 'rangeTransfer')
   if (transfer && 'sourceVersion' in transfer && transfer.sourceVersion !== before)
     throw new Error('复制后工作簿已改变，请重新复制。')
-  const workbookMoves: NonNullable<EmbeddedWorkbookResult['workbookMoves']> = []
-  const prepared = content ? await applyOfficeContent(bytes, { ...content, operation: 'edit' }, undefined, workbookMoves)
+  const prepared = content ? await applyOfficeContent(bytes, { ...content, operation: 'edit' })
     : bytes === undefined ? await applyOfficeContent(undefined, blankOfficeContent('xlsx')) : undefined
   const source = prepared?.bytes ?? bytes!
   const pkg = new OfficePackage(source)
@@ -40,7 +39,8 @@ export async function projectEmbeddedWorkbook({ id, name, bytes, expectedVersion
     bytes: outgoing ?? source, inspection, history: { undoDepth: 0, redoDepth: 0, entries: [] },
     ...(diagnostics.length ? { diagnostics } : {}),
   }
-  const result: EmbeddedWorkbookResult = { snapshot, ...(workbookMoves.length && { workbookMoves }) }
+  const workbookMoves = prepared?.workbookMoves
+  const result: EmbeddedWorkbookResult = { snapshot, ...(workbookMoves?.length && { workbookMoves }) }
   // A merge can strip every cached value. Its edges still have to be checked
   // against the mismatches recorded on the untouched incoming workbook.
   if (cacheCheck.cacheMismatches.length) result.cacheMismatches = cacheCheck.cacheMismatches

@@ -13,7 +13,7 @@ import type { OfficeCandidatePlan } from '../../../shared/workbench/officeCandid
 import type { OfficeCardTarget } from '../../../shared/workbench/fileContext'
 import { officeContentRequestSchema, type OfficeCalculation, type OfficeContentInspection, type OfficeContentRequest, type OfficeContentResult, type OfficeDiagnostic, type OfficeFormat, type OfficeHistoryEntry, type OfficeHistorySnapshot } from '../../../shared/workbench/officeFiles'
 import type { OfficeObjectEdit } from '../../../shared/workbench/officeObjectEdit'
-import { structuralWorkbookEdits, type WorkbookStructureEdit } from '../../../shared/workbench/workbookStructure'
+import type { WorkbookStructureEdit } from '../../../shared/workbench/workbookStructure'
 import { xlsxAxisChange } from '../../../shared/workbench/xlsxReferenceSyntax'
 import { validateOfficeCandidate } from './officeCandidate'
 import { OfficeDraftMergeConflict } from './officeDraftMergeError'
@@ -421,7 +421,7 @@ export class OfficeFileService {
     this.active(context)
     const prepared = await applyOfficeContentOffThread(current, request, context.signal)
     this.active(context)
-    const workbookEdits = structuralWorkbookEdits(request)
+    const workbookEdits = prepared.workbookMoves
     if (draft) return this.stageContent(draft, binding, current, prepared, request.format, context, { workbookEdits, requireUnchangedVersion: Boolean(transfer) })
     return this.saveDirectEdit(binding, current, prepared, context, workbookEdits)
   }
