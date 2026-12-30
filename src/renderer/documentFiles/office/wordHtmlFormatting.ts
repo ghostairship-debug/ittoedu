@@ -47,7 +47,8 @@ export function readWordHtmlHyperlink(value: string | null): string | undefined 
   if (url.length > 2048 || /[\u0000-\u0020\u007f]/.test(url) || !/^(?:https?:\/\/|mailto:)/i.test(url)) return undefined
   try {
     const parsed = new URL(url)
-    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname || parsed.protocol === 'mailto:' && parsed.pathname ? url : undefined
+    if (parsed.protocol === 'mailto:') return parsed.pathname || parsed.search ? url : undefined
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname ? url : undefined
   } catch { return undefined }
 }
 function inheritedStyle(element: HTMLElement, property: 'textAlign' | 'textIndent' | 'lineHeight' | 'fontSize') {

@@ -43,6 +43,26 @@ async function commit(bytes: Uint8Array, f: ReturnType<typeof fixture>) {
 }
 describe('Word hyperlink round trip', () => {
   const old = 'https://example.com/A', updated = 'https://example.com/B', other = 'https://example.com/guide'
+  it('keeps a mail link without a preset recipient when cut and pasted into another paragraph', async () => {
+    const url = 'mailto:?subject=OldNotice&body=Room%201'
+    const { bytes } = await applyOfficeContent(await documentBytes(''), { format: 'docx', operation: 'edit', edits: [
+      { type: 'hyperlink', index: 0, from: 0, to: 9, url },
+    ] })
+    const f = fixture(inspect(bytes)), data = new Map<string, string>()
+    const clipboardData = { clearData: () => data.clear(), setData: (type: string, value: string) => data.set(type, value),
+      getData: (type: string) => data.get(type) ?? '' }
+    select(f, 0, 0, 9)
+    fireEvent.cut(f.editor.view.dom, { clipboardData })
+    select(f, 1)
+    fireEvent.paste(f.editor.view.dom, { clipboardData })
+    expect(f.error).not.toHaveBeenCalled()
+    const edits = f.changed.mock.calls.flatMap(([batch]) => batch)
+    const saved = await applyOfficeContent(bytes, { format: 'docx', operation: 'edit', edits })
+    const [source, target] = inspect(saved.bytes).paragraphs
+    expect(source.text).toBe(' first')
+    expect(target.runs?.filter(run => run.text)).toMatchObject([{ text: 'Preserved', hyperlink: url }])
+  })
+
   it.each(['', '新版'])('splits immediately after replacing the last mail link with "%s", before a save', async replacement => {
     const { bytes } = await applyOfficeContent(await documentBytes('前旧版后'), { format: 'docx', operation: 'edit', edits: [
       { type: 'hyperlink', index: 1, from: 1, to: 3, url: 'mailto:?subject=OldNotice' },
