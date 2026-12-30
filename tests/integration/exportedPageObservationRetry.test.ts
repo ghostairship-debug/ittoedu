@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { JSDOM } from 'jsdom'
 import { expect, it, onTestFinished } from 'vitest'
@@ -95,4 +95,59 @@ it('records applied actions without asserting the result of an unchecked submit'
     data: { check: { status: 'unverified', appliedSteps: [0, 1], expectedSteps: [0], matchedSteps: [0] } },
   })
   expect(run.status, run.remainingGoal?.join('\n')).toBe('completed')
+})
+
+it.each(['missing', 'Reset', 'Submit'])('only settles the requested delivery action when it ran (%s)', async retry => {
+  const prior = '<!doctype html><button id="previous">Submit</button>'
+  const delivered = retry === 'missing' ? '<!doctype html><h1>Survey</h1>'
+    : '<!doctype html><button id="send">Submit</button><button id="clear">Reset</button>'
+  const clicks: string[] = []
+  const preview: HostToolServices['htmlActions'] = {
+    readResource,
+    execute: async (_, { documentId, epoch, revision, binding }, action) => {
+      if (binding.kind !== 'file') throw Error('Expected a file')
+      const dom = new JSDOM(await readFile(binding.path, 'utf8'))
+      try {
+        const document = dom.window.document
+        const click = action.name === 'html.click'
+        if (click) {
+          const button = document.getElementById((action.input as { handle: string }).handle)!
+          button.addEventListener('click', () => clicks.push(basename(binding.path) + '/' + button.textContent))
+          button.click()
+        }
+        return { source: 'isolated-html-preview', identity: { documentId, epoch, revision },
+          detail: 'state', viewport: { width: 1280, height: 800 }, readyState: 'complete', errors: [],
+          elements: [...document.querySelectorAll('button')].map(button => ({
+            handle: button.id, label: button.textContent, tag: 'button', role: 'button',
+          })),
+          ...(click && { actionReceipt: { dispatch: 'dispatched', application: 'applied', observation: 'complete' } }) }
+      } finally { dom.window.close() }
+    },
+  }
+  const click = (target: string | { handle: string }) => ({ name: 'run', input: {
+    page: 'show.html', detail: 'state', input: [{ target }],
+  } })
+  const { workspaceRoot, send } = await creationWorkspace(turn => {
+    if (retry === 'missing') return turn === 1 ? [write(delivered), click('Submit')] : '本轮结束。'
+    if (turn === 1) return observe('prior.html', 1280)
+    if (turn === 2) return [write(delivered), click({ handle: 'previous' })]
+    if (turn === 3) return click(retry)
+    return '本轮结束。'
+  }, undefined, false, preview, true)
+  if (retry !== 'missing') await writeFile(join(workspaceRoot, 'prior.html'), prior)
+  const run = await send('导出 show.html，并在交付页上点一次 Submit。')
+  const checks = run.tools.filter(t => t.call.name === 'view.check')
+  if (retry === 'missing') {
+    expect(clicks).toEqual([])
+    expect(checks[0]?.result).toMatchObject({ data: { check: { appliedSteps: [],
+      steps: [{ result: { code: 'view-check-target-missing' } }] } } })
+  } else {
+    expect(run.tools.find(t => t.call.name === 'view.observe')?.result).toMatchObject({
+      data: { elements: [{ handle: 'previous', label: 'Submit' }] },
+    })
+    expect(checks[0]?.result).toMatchObject({ data: { check: { initial: { code: 'observation-stale' } } } })
+    expect(checks[1]?.result).toMatchObject({ data: { check: { appliedSteps: [0] } } })
+    expect(clicks).toEqual(['show.html/' + retry])
+  }
+  expect(run.status, run.remainingGoal?.join('\n')).toBe(retry === 'Submit' ? 'completed' : 'partial')
 })

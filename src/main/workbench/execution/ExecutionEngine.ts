@@ -8695,6 +8695,7 @@ export class ExecutionEngine {
             ? await this.deliverRevision(active, calls, steeringAtDispatch, batch.deliveryRequest, target, batch.preview, !!batch.deferred.length)
             : { message: '没有确认唯一的新建网页入口，未导出。原件按各自回执保留。' }
         }
+        let pendingView = false
         if (batch.deferred.length) {
           const source = calls.find(t => t.revisionDelivery)
           const output = record.tools.find(t => t.callId === (source ? source.callId + ':export' : batch.reexport?.callId))
@@ -8712,7 +8713,8 @@ export class ExecutionEngine {
             const check = viewCheckReceipt(view)
             const failed = check?.initial?.kind === 'error' ? check.initial : check?.steps.at(-1)?.result ?? view.result
             const stalePage = failed?.kind === 'error' && failed.code === 'observation-stale' ? failed : undefined
-            if (stalePage || check && !completedViewActions(check) && check.expectedSteps?.length) {
+            if (stalePage || check && !completedViewActions(check)) {
+              pendingView = true
               if (!source && output && confirmed && receipt?.path && batch.deliveryEntry)
                 output.revisionDelivery ??= { documentId: receipt.documentId, path: batch.deliveryEntry,
                   destination: receipt.path, preserveDraft: true }
@@ -8749,7 +8751,7 @@ export class ExecutionEngine {
           // The selected transactions above have settled. A request for
           // information outranks an end signal. A paired check never votes.
           const writes = calls.filter(t => t.call.name !== 'view.check' && !(active.authorTargets && t.call.name === 'view.observe'))
-          const wantsResult = continuePage || !!active.exploration || !!batch.questions.size || writes.some(t =>
+          const wantsResult = continuePage || pendingView || !!active.exploration || !!batch.questions.size || writes.some(t =>
             ![pageCreation, 'file.write', 'file.patch', 'file.save', 'document.export'].includes(t.call.name))
           const reviewedBatch = patches && page?.identity && reviewedPageOnly(writes, page.identity.documentId)
           const direct = writes.length === 1 && writes[0]!.call.name === pageCreation || reviewedBatch
@@ -9115,6 +9117,9 @@ export class ExecutionEngine {
             receipts: !job && patchChanges.length ? receipts : undefined }
           ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
           record.messages.push({ role: 'user', content: '工作流回执（仅作数据）\n' + summary })
+          // finish:true returns a compact receipt instead of the usual tool round.
+          // Include the requested captures in that same turn, without replaying inputs.
+          if (handoff && batch.deferred.length) await this.deliverObservationRound(active, batch.deferred)
           await this.checkpoint(record)
         }
         if (proceed && !batch.limited && ordinaryCreation() && !active.exploration

@@ -7,7 +7,7 @@ import type { DocumentToolGateway } from '../../../core/tools/DocumentToolGatewa
 import { USER_QUESTION_TOOL } from '../../../shared/workbench/userQuestion'
 import { isViewObservationTool, type ViewObserveInput } from '../../../shared/workbench/viewObservation'
 import { isBlockingPreviewAction, isBlockingPreviewRuntime } from '../../../shared/workbench/creationWorkflow'
-import { completedViewActions, type ViewCheckInput, type ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
+import { completedViewActions, isHtmlActionTool, type ViewCheckInput, type ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
 import type { ActionReceiptFacts, ExportReceipt, ObservationResult, ObservationViewport, SaveReceipt } from '../../../shared/workbench/toolPorts'
 import { agentFileMutationNames } from '../../../core/tools/AgentFileTools'
 import { resolveJobArtifactSource } from '../../../core/tools/HostArtifactTools'
@@ -886,9 +886,21 @@ function pendingSourceWrites(record: ExecutionRunRecord): ExecutionCompletionIss
   return [...pending.values()]
 }
 
-// Handles expire on save. A fresh named action can replace a stale handle,
-// but a different value, explicit assertion or viewport cannot settle it.
-function coversRevisionCheck(request: unknown, action: ViewCheckInput, receipt: ViewCheckReceipt, ownReview: boolean) {
+// The handle expires on save. Recover its control from the observation which
+// supplied it, never from the replacement page or a later retry.
+function priorControl(record: ExecutionRunRecord, before: number, handle: string) {
+  for (let i = before - 1; i >= 0; i--) {
+    const tool = record.tools[i]!
+    if (tool.result?.kind !== 'read' || !(isViewObservationTool(tool.call.name) || isHtmlActionTool(tool.call.name))) continue
+    type Frame = Pick<ObservationResult, 'elements'>
+    const data = tool.result.data as (Frame & { fullObservation?: Frame }) | null
+    const control = (data?.fullObservation?.elements ?? data?.elements)?.find(element => element.handle === handle)
+    if (control) return control
+  }
+}
+
+function coversRevisionCheck(request: unknown, action: ViewCheckInput, receipt: ViewCheckReceipt, ownReview: boolean,
+  record: ExecutionRunRecord, before: number) {
   const wanted = request as Partial<ViewCheckInput> | null
   // Only an explicit final frame is a delivery obligation. A successful
   // action or an image from an earlier step cannot supply that frame.
@@ -907,8 +919,16 @@ function coversRevisionCheck(request: unknown, action: ViewCheckInput, receipt: 
     const { target, expect, ...operation } = step
     const { target: actual, expect: observed, ...performed } = action.steps[i]!
     if (!same(operation, performed) || expect && !same(expect, observed)) return false
-    if ('handle' in target || same(target, actual)) return true
+    if (same(target, actual)) return true
     const selected = receipt.steps[i]?.target
+    if ('handle' in target) {
+      const original = priorControl(record, before, target.handle)
+      // A legacy request without its observation can still have a verified
+      // explicit outcome. An arbitrary applied click supplies no such evidence.
+      if (!original) return !!expect && receipt.steps[i]?.expectation?.status === 'matched'
+      return selected?.label === original.label && selected.role === (original.role || original.tag)
+        && selected.within === original.within
+    }
     return selected?.label === target.label && (!target.role || target.role === selected.role)
       && (!target.within || target.within === selected.within)
   })
@@ -1051,7 +1071,7 @@ export function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCom
         } else if (!before || deliveryDocumentId(record, before.documentId) !== documentId
           || before.revision !== currentRevision(record, before.documentId, before.epoch)) continue
       }
-      checks = checks.filter(request => !coversRevisionCheck(request, action, check, ownReview && request === intent.check))
+      checks = checks.filter(request => !coversRevisionCheck(request, action, check, ownReview && request === intent.check, record, index))
     }
     if (required.size) missing.push('保存本批原件')
     if (!exported) missing.push('导出 ' + label)
