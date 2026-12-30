@@ -55,7 +55,9 @@ it.each([false, true])('keeps a versioned table import from a classic script in 
   const body = await (await get()).text()
   const map = JSON.parse(/<script type="importmap">(.*?)<\/script>/.exec(body)![1])
   const url = new URL('./data/值.csv?v=1', lease.url).href
-  expect(Object.keys(map.imports)).toEqual([url])
+  const site = new URL('/data/值.csv?v=1', lease.url).href
+  expect(Object.keys(map.imports)).toEqual([url, site])
+  expect(map.imports[site]).toBe(map.imports[url])
   const module = await get(map.imports[url])
   expect(module.headers.get('content-type')).toMatch(/^text\/javascript/)
   expect(await module.text()).toContain('002')

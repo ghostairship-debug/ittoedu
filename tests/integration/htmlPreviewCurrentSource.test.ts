@@ -189,12 +189,14 @@ it('refreshes CSV module bindings after an unsaved script switches tables and ex
   await fs.writeFile(file('new.csv'), 'name\n磁盘')
   const { get, lease, capture } = await open()
   const bindings = async () => JSON.parse(/<script type="importmap">(.*?)<\/script>/.exec(await (await get()).text())![1]).imports
-  expect(Object.keys(await bindings())).toEqual([new URL('old.csv', lease.url).href])
+  expect(Object.keys(await bindings())).toEqual([new URL('old.csv', lease.url).href, new URL('/old.csv', lease.url).href])
   await edit('main.js', source => source.replace('old.csv', 'new.csv'))
   await edit('new.csv', source => source.replace('磁盘', '新稿'))
   const imports = await bindings()
   const url = new URL('new.csv', lease.url).href
-  expect(Object.keys(imports)).toEqual([url])
+  const site = new URL('/new.csv', lease.url).href
+  expect(Object.keys(imports)).toEqual([url, site])
+  expect(imports[site]).toBe(imports[url])
   expect(await (await get(imports[url])).text()).toContain('新稿')
   expect(await (await get('new.csv')).text()).toBe('name\n新稿')
   await fs.mkdir(file('reader'))
@@ -223,11 +225,36 @@ it('keeps fetch raw when two modules import the same edited table in preview', a
   const entry = await (await get()).text()
   const map = JSON.parse(/<script type="importmap">(.*?)<\/script>/.exec(entry)![1])
   const url = new URL('data/rows.csv', lease.url).href
-  expect(Object.keys(map.imports)).toEqual([url])
+  const site = new URL('/data/rows.csv', lease.url).href
+  expect(Object.keys(map.imports)).toEqual([url, site])
+  expect(map.imports[site]).toBe(map.imports[url])
   const module = await get(map.imports[url])
   expect(module.headers.get('content-type')).toMatch(/^text\/javascript/)
   expect(await module.text()).toContain('改稿')
   const raw = await get('data/rows.csv')
   expect(raw.headers.get('content-type')).toMatch(/^text\/csv/)
   expect(await raw.text()).toBe(csv)
+})
+
+it('maps CSV module URLs in both the entry and the local frame that runs the import', async () => {
+  const { file, open, edit } = await fixture()
+  await fs.mkdir(file('parts'))
+  const frame = '<script type="module">import rows from "./data.csv";document.body.textContent=rows[0].title</script>'
+  await fs.writeFile(file('index.html'), '<iframe src="parts/chapter.html"></iframe><script type="module">import rows from "/parts/data.csv"</script>')
+  await fs.writeFile(file('parts/chapter.html'), frame)
+  await fs.writeFile(file('parts/data.csv'), 'title\n磁盘')
+  const draft = await edit('parts/data.csv', () => 'title\n当前稿')
+  const { get, lease } = await open()
+  const mapped = async (page: string, specifier: string) => {
+    const source = await (await get(page)).text()
+    const { imports } = JSON.parse(/<script type="importmap">(.*?)<\/script>/.exec(source)![1])
+    const url = new URL(specifier, new URL(page, lease.url)).href
+    const module = await get(imports[url])
+    expect(module.headers.get('content-type')).toMatch(/^text\/javascript/)
+    expect(await module.text()).toContain('当前稿')
+    expect(await (await get(url)).text()).toBe(draft)
+  }
+  await mapped('', '/parts/data.csv')
+  await mapped('parts/chapter.html', './data.csv')
+  expect(await fs.readFile(file('parts/chapter.html'), 'utf8')).toBe(frame)
 })

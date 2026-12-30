@@ -221,10 +221,16 @@ function projectCsvImports(html: string, lease: ActiveLease, files?: readonly st
   const first = scanHtmlSource(html).tokens.find(token => token.kind === 'start-tag' && token.name === 'script'
     && !token.attributes?.some(a => a.name === 'type' && a.decodedValue?.trim().toLowerCase() === 'importmap'))
   if (!first) return html
-  const imports = Object.fromEntries(files.map((name, index) => {
+  const imports = Object.fromEntries(files.flatMap((name, index) => {
     const file = name.split(/[?#]/, 1)[0]!
     const url = htmlPreviewFileUrl(lease.token, file)
-    return [new URL(url + name.slice(file.length)).href, url + '?csv=' + lease.token + '&id=' + index]
+    const requested = new URL(url + name.slice(file.length))
+    // A root-relative script resolves even its relative imports at the site
+    // root. Both URL spellings refer to the same version of the same table.
+    const site = new URL(requested)
+    site.pathname = site.pathname.slice(`/${lease.token}/file`.length)
+    const module = url + '?csv=' + lease.token + '&id=' + index
+    return [[requested.href, module], [site.href, module]]
   }))
   const map = '<script type="importmap">' + JSON.stringify({ imports }).replaceAll('<', '\\u003c') + '</script>'
   return html.slice(0, first.span.start) + map + html.slice(first.span.start)
@@ -818,13 +824,19 @@ export class HtmlPreviewService implements HtmlPreviewHost {
           if (normalized !== original) bytes = new TextEncoder().encode(normalized)
         } catch { /* Keep unsupported CSS bytes intact; they do not gain remote access. */ }
       }
-      if (bytes && contentType.startsWith('text/html') && this.options.agentBundlePath) {
+      const frameImports = contentType.startsWith('text/html') ? lease.csvImports() : undefined
+      if (bytes && contentType.startsWith('text/html') && (this.options.agentBundlePath || frameImports?.length)) {
         try {
           const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
           // A local edit can fork this exact source into the selected iframe's
-          // native srcdoc. Never materialize the instrumented preview bytes.
-          lease.frameSources[target.relativePath] = { html: source, base: target.relativePath }
-          bytes = new TextEncoder().encode(decorateHtmlFrameAuthoring(source))
+          // native srcdoc. Keep both the bridge and the import map out of it.
+          let frame = source
+          if (this.options.agentBundlePath) {
+            lease.frameSources[target.relativePath] = { html: source, base: target.relativePath }
+            frame = decorateHtmlFrameAuthoring(source)
+          }
+          // Import maps belong to a document and do not propagate to frames.
+          bytes = new TextEncoder().encode(projectCsvImports(frame, lease, frameImports))
         } catch { /* Unsupported encodings keep their original response bytes. */ }
       }
       const current = await this.snapshotFor(lease)
