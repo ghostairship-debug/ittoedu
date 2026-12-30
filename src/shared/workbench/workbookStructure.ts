@@ -12,14 +12,17 @@ export type WorkbookStructureCommand = Extract<SheetEdit, {
  * a known discontinuity, never an instruction to read a recycled address. */
 export type WorkbookChanges = Record<string, WorkbookStructureEdit[] | null>
 
+export function isWorkbookStructureCommand(edit: SheetEdit): edit is WorkbookStructureCommand {
+  return 'type' in edit && (
+    edit.type === 'sheetAdd' || edit.type === 'sheetDelete' || edit.type === 'sheetRename' && edit.name !== edit.sheet ||
+    edit.type === 'insertRows' || edit.type === 'deleteRows' || edit.type === 'insertColumns' || edit.type === 'deleteColumns'
+  )
+}
+
 /** The history carries only structural intent. Cell values, style changes
  * and formulas already belong to the saved workbook. */
 export function structuralWorkbookEdits(content: OfficeEditContent): WorkbookStructureEdit[] | undefined {
-  if (content.format !== 'xlsx') return
-  return content.edits.filter((edit): edit is WorkbookStructureCommand => 'type' in edit && (
-    edit.type === 'sheetAdd' || edit.type === 'sheetDelete' || edit.type === 'sheetRename' && edit.name !== edit.sheet ||
-    edit.type === 'insertRows' || edit.type === 'deleteRows' || edit.type === 'insertColumns' || edit.type === 'deleteColumns'
-  ))
+  if (content.format === 'xlsx') return content.edits.filter(isWorkbookStructureCommand)
 }
 
 /** Inverse movement for a saved undo. This maps coordinates only. The file

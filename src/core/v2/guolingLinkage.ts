@@ -9,7 +9,6 @@ import type { EmbeddedOfficeSnapshot } from '../../shared/workbench/embeddedOffi
 import { embeddedWorkbookCell, shiftEmbeddedWorkbookRef, type EmbeddedWorkbookResult, type WorkbookReferenceChange } from '../../shared/workbench/embeddedWorkbook'
 import { readLinkedCell } from '../../shared/workbench/officeCellValue'
 import type { OfficeEditContent } from '../../shared/workbench/officeFiles'
-import { structuralWorkbookEdits } from '../../shared/workbench/workbookStructure'
 import { bindingsSchema, type ProjectData, type ProjectSessionPort } from './guolingProject'
 import { textTarget } from './guolingLinkageTargets'
 import { trackWorkbookReferences } from './guolingWorkbookReferences'
@@ -348,7 +347,7 @@ export async function applyGuolingLinkage(session: ProjectSessionPort,
   const request = { id: path, name: path.split('/').at(-1), bytes, expectedVersion: workbookVersion }
   const result = prepared ?? await adapters.workbook({ ...request, content })
   const { snapshot } = result
-  const edits = [...(content && structuralWorkbookEdits(content)) ?? [], ...result.rowMoves ?? []]
+  const edits = result.workbookMoves ?? []
   const moves = { format: 'xlsx' as const, edits }
   const group = groupFor(scheduleGroups(project.bindings), path)
   const refs = trackWorkbookReferences(project.bindings, path, bytes, snapshot.bytes, moves)

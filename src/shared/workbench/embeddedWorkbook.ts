@@ -23,7 +23,7 @@ export const scheduleKeySchema = z.strictObject({
 export type ScheduleKey = z.infer<typeof scheduleKeySchema>
 
 export interface EmbeddedWorkbookResult {
-  rowMoves?: import('./workbookStructure').RowPermutation[]
+  workbookMoves?: import('./workbookStructure').WorkbookStructureEdit[]
   /** Original caches that disagree with a successful calculation. Never expose their contents. */
   cacheMismatches?: { sheet: string; cell: string }[]
   /** Edges between formula cells in the original calculation, only needed for stale caches. */

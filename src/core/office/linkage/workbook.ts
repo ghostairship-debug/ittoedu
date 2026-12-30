@@ -422,9 +422,12 @@ async function planWorkbookRevision(model: Model, source: Source, run: WorkbookR
   if ('content' in change && change.version !== undefined && asset.workbookVersion !== change.version)
     throw new LinkageConflictError('内嵌工作簿已改变，请重新读取后再修改。')
   const content = 'content' in change ? change.content : undefined
-  let structure = 'link' in change ? change.structure : structuralWorkbookEdits(change.content)
+  // A sort may move the trial input out of a row that a later edit deletes.
+  // Wait for the actual permutations before resolving these references.
+  const sorted = content?.format === 'xlsx' && content.edits.some(edit => 'type' in edit && edit.type === 'sortRange')
+  let structure = 'link' in change ? change.structure : sorted ? undefined : structuralWorkbookEdits(change.content)
   // The saved workbook already contains these edits. Only its readers move.
-  let references: WorkbookReferenceChange | undefined = structure?.length ? { format: 'xlsx', edits: structure } : content
+  let references: WorkbookReferenceChange | undefined = structure?.length ? { format: 'xlsx', edits: structure } : sorted ? undefined : content
   const instances = Object.values(model.placements)
   const collectPrograms = () => instances.flatMap(instance => {
     const links = instance.programs ?? []
@@ -434,7 +437,7 @@ async function planWorkbookRevision(model: Model, source: Source, run: WorkbookR
     return [{ placement: instance, link: next, links: links.map(item => item === link ? next : item) }]
   })
   let programs = collectPrograms()
-  const firstTrial = programs.find(program => program.link.input !== undefined)
+  const firstTrial = sorted ? undefined : programs.find(program => program.link.input !== undefined)
   const first = firstTrial && trialSelection(firstTrial.link)
   const result = await run({ ...source, bytes: 'bytes' in change ? change.bytes : source.bytes,
     content, expectedVersion: change.version, selection: first })
@@ -464,7 +467,7 @@ async function planWorkbookRevision(model: Model, source: Source, run: WorkbookR
         if (ref.assetId === source.id && 'sheet' in ref) record(ref.sheet, ref.cell)
     structure = await change.review(snapshot, readings, async () => (await run(source)).snapshot,
       source.id, change.link.path, change.confirmView)
-  } else if (content && result.rowMoves?.length) structure = result.rowMoves
+  } else if (content && result.workbookMoves?.length) structure = result.workbookMoves
   if (structure?.length && references?.edits !== structure) {
     references = { format: 'xlsx', edits: structure }
     programs = collectPrograms()

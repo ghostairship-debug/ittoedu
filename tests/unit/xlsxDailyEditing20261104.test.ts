@@ -57,10 +57,10 @@ describe('Excel daily range operations preserve package semantics', () => {
     const sort = (range: string) => projectEmbeddedWorkbook({ id: 'book', bytes, content: { format: 'xlsx', edits: [
       { type: 'sortRange', sheet: 'Data', range, column: 2, direction: 'asc', header: true },
     ] } })
-    const { rowMoves, snapshot } = await sort('A1:B4')
-    expect(rowMoves).toEqual([{ type: 'rowPermutation', sheet: 'Data', rows: [[3, 2], [4, 3], [2, 4]], fixed: expect.arrayContaining(['D']) }])
+    const { workbookMoves, snapshot } = await sort('A1:B4')
+    expect(workbookMoves).toEqual([{ type: 'rowPermutation', sheet: 'Data', rows: [[3, 2], [4, 3], [2, 4]], fixed: expect.arrayContaining(['D']) }])
     expect(snapshot.inspection.sheets[0].cells.filter(c => /^[AD][234]$/.test(c.cell)).map(c => c.value)).toEqual(['乙', 1, '丙', 2, '甲', 3])
-    expect((await sort('B1:B4')).rowMoves).toBeUndefined()
+    expect((await sort('B1:B4')).workbookMoves).toBeUndefined()
   })
 
   it('sorts values and their cell styles together inside the selected rectangle, retaining the header and outside data', async () => {
