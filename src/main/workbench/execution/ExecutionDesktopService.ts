@@ -984,6 +984,7 @@ export class ExecutionDesktopService {
     })
     const settings = await this.options.settings.read()
     const cli = input.brainExecutor && input.brainExecutor.kind !== 'raw-model' ? input.brainExecutor : undefined
+    if (cli && !this.engine.hasBrainExecutor(cli.kind)) throw executionInputError('executor-unavailable')
     // The compiler needs a frozen model identity and capabilities even for a
     // local CLI. This descriptor is never sent to a provider or credential store.
     let selection: Awaited<ReturnType<typeof select>> = cli ? {

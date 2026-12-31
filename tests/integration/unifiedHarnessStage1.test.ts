@@ -694,3 +694,23 @@ it('runs the original native ACP session in one graph node and cancels it once',
   expect(events.filter(e => e.type === 'run.end')).toMatchObject([{ data: { status: 'stopped' } }])
   expect(record.runIndex.externalRunIds).toHaveLength(1)
 })
+
+it('refuses an unwired controlled ACP executor at desktop send without falling back to another provider', async () => {
+  const { service, workspace, packets } = await desktop()
+  const listed = await service.operate({ type: 'conversations', workspaceId: workspace.workspaceId }) as ConversationRecord[]
+  const conversation = listed[0]
+  await expect(service.operate({
+    type: 'send', workspaceId: workspace.workspaceId, conversationId: conversation.conversationId,
+    submissionId: randomUUID(), text: '制作报名页，保存到 index.html',
+    expectedRevision: conversation.revision, mode: 'queue', permission: 'workspace',
+    brainExecutor: { kind: 'antigravity-cli', openAgentExecutor: 'antigravity-cli' },
+    documents: [], attachments: [], fileContext: { references: [], openFiles: [] },
+  })).rejects.toMatchObject({
+    code: 'execution-executor-unavailable',
+    message: '当前选择的执行器尚未在桌面端接通，本次未发送请求。',
+    suggestion: expect.stringContaining('不会自动切换供应商'),
+  })
+  expect(packets).toHaveLength(0)
+  const after = await service.operate({ type: 'conversation', workspaceId: workspace.workspaceId, conversationId: conversation.conversationId }) as ConversationRecord
+  expect(after.runIndex.builtinRunIds).toHaveLength(0)
+})

@@ -955,7 +955,7 @@ export class ExecutionEngine {
     this.brains = {
       'raw-model': new RawModelExecutor({ request: input => (input as RawModelRequest & NativeTurn).nativeStream(input) }),
       'codex-cli': new CodexAppServerExecutor(options.codex),
-      'antigravity-cli': new AcpCliExecutor(options.antigravity),
+      ...(options.antigravity?.mcpServer && { 'antigravity-cli': new AcpCliExecutor(options.antigravity) }),
       ...(options.claude && { 'claude-cli': new ClaudeCliExecutor(options.claude) }),
       ...options.brainExecutors,
     }
@@ -3518,6 +3518,8 @@ export class ExecutionEngine {
     const failure = stopped.find(result => result.status === 'rejected')
     if (failure) throw failure.reason
   }
+
+  hasBrainExecutor(kind: BrainExecutorKind): boolean { return Boolean(this.brains[kind]) }
 
   /** Accept one user adjustment without stopping/replacing the run or its frozen authority. */
   async steer(runId: string, submissionId: string, text: string, advancementMode?: ExecutionAdvancementMode): Promise<ExecutionRunRecord> {

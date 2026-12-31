@@ -14,6 +14,7 @@ export const executionInputMessages = {
   'attachment-unavailable': ['有附件尚无可发送的表示，或其快照已不可读取。', '在附件卡中完成提取；若仍失败，移除该卡并重新添加附件后重试。'],
   'conversation-draft-changed': ['本条消息的草稿已在另一处更新。', '核对输入框中的文字和附件后再次发送，会按会话的最新记录处理。'],
   'submission-conflict': ['同一提交编号已用于不同消息，本次未重复发送。', '保留当前输入，核对消息列表后重新发送。'],
+  'executor-unavailable': ['当前选择的执行器尚未在桌面端接通，本次未发送请求。', '请改选“果铃内置 AI”或“Codex CLI（工作流受控）”，如需使用 Antigravity 请切到外部会话（原生 ACP 直连）；系统不会自动切换供应商。'],
 } as const satisfies Record<string, readonly [string, string]>
 
 export type ExecutionInputErrorCode = keyof typeof executionInputMessages

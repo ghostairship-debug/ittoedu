@@ -99,52 +99,47 @@ async function chooseCodex() {
   const select = await screen.findByRole('combobox', { name: '执行器' })
   await waitFor(() => expect(select).toBeEnabled())
   expect(select).toHaveDisplayValue('果铃内置 AI')
+  expect(within(select).getAllByRole('option').map(option => option.getAttribute('value'))).toEqual(['raw-model', 'codex-cli'])
   change(select, 'codex-cli')
-  expect(select).toHaveDisplayValue('受控 Codex（统一工作流）')
+  expect(select).toHaveDisplayValue('Codex CLI（工作流受控）')
   return select
 }
 
-it('无内置连接也能切换两个受控 CLI，切回内置后恢复连接检查，原生 ACP 独立发送', async () => {
+it('桌面端仅暴露已就绪受控执行器，无内置连接也能走受控 Codex，切回内置后恢复连接检查，原生 ACP 独立发送', async () => {
   const { executionDesktop, sendAcp, prepareSend, connect } = assistant()
   const select = await chooseCodex()
   const input = screen.getByRole('textbox', { name: '给果铃AI发消息' })
-  for (const kind of ['codex-cli', 'antigravity-cli']) {
-    if (kind === 'antigravity-cli') {
-      change(select, kind)
-      expect(select).toHaveDisplayValue('受控 Antigravity（统一工作流）')
-    }
-    expect(screen.queryByText(/尚未连接对话模型|未配置对话模型|连接模型后即可开始对话/)).toBeNull()
-    change(input, '修改动画 ' + kind)
-    expect(button('发送')).toBeEnabled()
-    fireEvent.click(button('发送'))
-    await waitFor(() => expect(input).toHaveValue(''))
-    expect(executionDesktop).toHaveBeenLastCalledWith(expect.objectContaining({
-      type: 'send', mode: 'queue', text: '修改动画 ' + kind, brainExecutor: { kind, openAgentExecutor: kind },
-    }))
-    expect(select).toHaveValue(kind)
-  }
+  expect(screen.queryByText(/尚未连接对话模型|未配置对话模型|连接模型后即可开始对话/)).toBeNull()
+  change(input, '修改动画 codex-cli')
+  expect(button('发送')).toBeEnabled()
+  fireEvent.click(button('发送'))
+  await waitFor(() => expect(input).toHaveValue(''))
+  expect(executionDesktop).toHaveBeenLastCalledWith(expect.objectContaining({
+    type: 'send', mode: 'queue', text: '修改动画 codex-cli', brainExecutor: { kind: 'codex-cli', openAgentExecutor: 'codex-cli' },
+  }))
+  expect(select).toHaveValue('codex-cli')
   expect(sendAcp).not.toHaveBeenCalled()
-  expect(prepareSend).toHaveBeenCalledTimes(2)
+  expect(prepareSend).toHaveBeenCalledTimes(1)
   change(select, 'raw-model')
   change(input, '用内置模型继续')
   fireEvent.click(button('发送'))
   await screen.findByText(/尚未配置可用的对话模型/)
-  expect(executionDesktop).toHaveBeenCalledTimes(2)
+  expect(executionDesktop).toHaveBeenCalledTimes(1)
   expect(input).toHaveValue('用内置模型继续')
   connect()
   await screen.findByText('内置测试模型')
   fireEvent.click(button('发送'))
   await waitFor(() => expect(input).toHaveValue(''))
-  expect(executionDesktop).toHaveBeenCalledTimes(3)
-  expect(executionDesktop.mock.calls[2][0]).not.toHaveProperty('brainExecutor')
-  expect(executionDesktop.mock.calls[2][0].disclosedSettings?.roles.conversation?.model).toBe('内置测试模型')
+  expect(executionDesktop).toHaveBeenCalledTimes(2)
+  expect(executionDesktop.mock.calls[1][0]).not.toHaveProperty('brainExecutor')
+  expect(executionDesktop.mock.calls[1][0].disclosedSettings?.roles.conversation?.model).toBe('内置测试模型')
   fireEvent.click(button('选择 Agent'))
   fireEvent.click(screen.getByRole('menuitemradio', { name: /Codex/ }))
   await waitFor(() => expect(select).not.toBeInTheDocument())
   change(input, '外部会话')
   fireEvent.click(button('发送'))
   await waitFor(() => expect(sendAcp).toHaveBeenCalledOnce())
-  expect(executionDesktop).toHaveBeenCalledTimes(3)
+  expect(executionDesktop).toHaveBeenCalledTimes(2)
 })
 
 // jsdom lacks modal dialogs, layout, image decoding and canvas encoding.

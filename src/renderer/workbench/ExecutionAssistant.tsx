@@ -312,11 +312,10 @@ export function documentsForPermission(documents: readonly ExecutionDocumentRefe
 
 const executorNames = {
   'raw-model': '果铃内置 AI',
-  'codex-cli': '受控 Codex',
-  'antigravity-cli': '受控 Antigravity',
+  'codex-cli': 'Codex CLI',
 } as const
 type ExecutorKind = keyof typeof executorNames
-const executorLabel = (kind: ExecutorKind) => executorNames[kind] + (kind === 'raw-model' ? '' : '（统一工作流）')
+const executorLabel = (kind: ExecutorKind) => executorNames[kind] + (kind === 'raw-model' ? '' : '（工作流受控）')
 
 function defaultExecutionAPI(): ExecutionDesktopAPI | undefined {
   return (window.desktopAPI as typeof window.desktopAPI & { execution?: ExecutionDesktopAPI }).execution
