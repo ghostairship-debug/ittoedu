@@ -1,0 +1,104 @@
+import type { AgentMessage } from '@earendil-works/pi-agent-core'
+import type { AssistantMessage, ImageContent } from '@earendil-works/pi-ai'
+import type { ModelAssistantMessage, ModelEvent, ModelProvider, ModelSelection, ModelUsage } from '../../../../shared/workbench/modelProvider'
+import type { ImageModelSelection } from '../../../../shared/workbench/images'
+import type { VideoOptions } from '../../../../shared/workbench/videoExport'
+import type { DocumentHostService } from '../../DocumentHostService'
+import type { DocumentDeliveryServicePort } from '../../../../shared/workbench/toolPorts'
+import type { ImageProviderPort } from '../../images/ImageProviderPort'
+import type { MediaCapabilityService } from '../../media/MediaCapabilityService'
+import type { ExecutionRunStore } from '../ExecutionRunStore'
+import type { BrainEventWriter } from '../executors/types'
+import type { CodexAppServerExecutor } from '../executors/CodexAppServerExecutor'
+import type { AuthorSessionStore } from './AuthorSessionStore'
+
+export type GuolingAssistant = AssistantMessage & {
+  guolingNativeResponses?: ModelAssistantMessage['nativeResponses']
+  guolingNativeAnthropic?: ModelAssistantMessage['nativeAnthropic']
+  guolingNativeChat?: ModelAssistantMessage
+  guolingUsage?: ModelUsage
+  guolingFailure?: Extract<ModelEvent, { type: 'response.failed' }>['failure']
+}
+export interface ModelChannel {
+  provider: ModelProvider
+  selection: ModelSelection
+  onEvent?(event: ModelEvent): void
+}
+export type NodeName = 'main_session' | 'author' | 'host_deliver' | 'final_reply' | 'open_agent'
+export interface DeliveryPlan {
+  to: string
+  offline?: string
+  playback?: string
+  mp4?: string
+  save?: boolean
+  video?: Partial<VideoOptions>
+}
+export type Produce = DeliveryPlan & {
+  action: 'create' | 'edit'
+  mode?: 'html' | 'project' | 'animation'
+  instruction?: string
+  needReply?: boolean
+}
+export type Handoff = Produce | (DeliveryPlan & { action: 'deliver' }) | { action: 'open_task'; instruction: string }
+export type TargetKind = 'source' | 'html-offline' | 'playback-html' | 'mp4'
+export interface TargetReceipt {
+  kind: TargetKind
+  destination: string
+  status: 'delivered' | 'failed' | 'skipped'
+  revision?: number
+  operationId?: string
+  error?: string
+  repairable?: boolean
+  unknown?: boolean
+}
+export interface DeliveryResult {
+  status: 'completed' | 'partial'
+  targets: TargetReceipt[]
+  missing: TargetKind[]
+}
+export interface SourceCommit {
+  path: string
+  documentId: string
+  revision: number
+  savedVersion?: string
+}
+export interface ThinHost {
+  /** Frozen, authorized project directory. The desktop owner retains per-file approvals. */
+  workspaceRoot: string
+  documents: DocumentHostService
+  delivery: Pick<DocumentDeliveryServicePort, 'save' | 'export'>
+  authorize(path: string, access: 'read' | 'write', runId: string): Promise<void>
+  media?: Pick<MediaCapabilityService, 'start' | 'readResource'>
+  image?: { provider: ImageProviderPort; selection: ImageModelSelection }
+}
+export interface ThinRuntimeOptions {
+  host: ThinHost
+  store: ExecutionRunStore
+  authors: AuthorSessionStore
+  model: ModelChannel
+  authorModel?: ModelChannel
+  codex?: Pick<CodexAppServerExecutor, 'runTurn'>
+  allowOpenAgent?: boolean
+  onBrainEvent?: BrainEventWriter
+  onNode?(node: NodeName): void
+}
+export interface ThinRun {
+  runId: string
+  conversationId: string
+  workKey?: string
+  instruction: string
+  images?: ImageContent[]
+  mainMessages?: AgentMessage[]
+  direct?: Exclude<Handoff, { action: 'open_task' }>
+  authorEngine?: 'pi' | 'codex'
+  signal?: AbortSignal
+  pauseBefore?: NodeName
+  resume?: boolean
+}
+export interface ThinResult {
+  status: 'completed' | 'partial' | 'paused'
+  repairRounds: number
+  reply?: string
+  delivery?: DeliveryResult
+  pausedAt?: NodeName
+}

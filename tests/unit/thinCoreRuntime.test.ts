@@ -1,0 +1,492 @@
+// @vitest-environment node
+import { randomUUID } from 'node:crypto'
+import { promises as fs } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, expect, it, vi } from 'vitest'
+import { normalizeContext } from '@earendil-works/pi-ai'
+import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
+import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
+import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
+import { AnthropicMessagesProvider } from '../../src/main/workbench/providers/AnthropicMessagesProvider'
+import { OpenAIChatProvider } from '../../src/main/workbench/providers/OpenAIChatProvider'
+import { SpeechMediaJobAdapter } from '../../src/main/workbench/media/SpeechMediaJobAdapter'
+import { KokoroSpeechSynthesizer } from '../../src/main/workbench/media/KokoroSpeechSynthesizer'
+import { ChatGPTImageProvider } from '../../src/main/workbench/images/ChatGPTImageProvider'
+import { ChatGPTResponsesProvider, OpenAIResponsesProvider, CHATGPT_RESPONSES_BASE_URL } from '../../src/main/workbench/providers/ChatGPTResponsesProvider'
+import { routeModelProviders, serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
+import { MediaCapabilityService } from '../../src/main/workbench/media/MediaCapabilityService'
+import { LocalSoundMediaJobAdapter } from '../../src/main/workbench/media/LocalSoundMediaJobAdapter'
+import { AuthorSessionStore, ThinExecutionGraph, HostNodeTools, HostDeliveryCoordinator, createGuolingStreamFn,
+  computeMinimalHumanDiff, hasStablePrefix, providerMessages, piModel, type GuolingAssistant, type ThinHost,
+  type ThinRuntimeOptions, type ThinRun } from '../../src/main/workbench/execution/thin'
+import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
+import type { DeliveryExportReceipt } from '../../src/shared/workbench/documentDelivery'
+
+const roots: string[] = []
+afterEach(async () => {
+  vi.restoreAllMocks()
+  for (const dir of roots.splice(0)) await fs.rm(dir, { recursive: true, force: true, maxRetries: 4 })
+})
+
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEUlEQVQImWP4z8AARwgWOgcA9TEL9UV+YsgAAAAASUVORK5CYII='
+const dataUrl = 'data:image/png;base64,' + png
+const to = 'index.html'
+const source = '<!doctype html><html><body>原文</body></html>'
+const oauth: ModelSelection = { model: 'gpt-5.4', connection: { id: 'channel', revision: 1, provider: 'openai',
+  protocol: 'chatgpt-responses', baseURL: CHATGPT_RESPONSES_BASE_URL, auth: { kind: 'oauth', credentialRef: 'fixture' },
+  accountId: 'test-account', billing: { kind: 'subscription' },
+  capabilities: { stream: 'supported', tools: 'supported', reasoning: 'supported', vision: 'supported' } } }
+const api: ModelSelection = { model: oauth.model, apiProtocol: 'openai-responses', connection: { ...oauth.connection,
+  protocol: 'openai-responses', baseURL: 'https://api.openai.com/v1', auth: { kind: 'api-key', credentialRef: 'fixture' } } }
+const credentials = async () => ({ accessToken: 'fixture-token', accountId: oauth.connection.accountId })
+const call = (name: string, input: object) => ({ id: randomUUID(), name, argumentsText: JSON.stringify(input) })
+const start = (overrides: Partial<ThinRun> = {}): ThinRun => ({
+  runId: randomUUID(), conversationId: 'c', workKey: 'work', instruction: '制作网页', ...overrides })
+const create = { action: 'create' as const, to }
+const write = (text = source) => call('write', { to, text })
+
+function script(...answers: (string | ReturnType<typeof call>[])[]) {
+  const requests: ModelRequest[] = []
+  const provider: ModelProvider = { async *stream(request) {
+    requests.push(structuredClone(request))
+    const answer = answers.shift()
+    if (answer === undefined) throw new Error('多余模型请求 ' + requests.length)
+    const text = typeof answer === 'string' ? answer : null
+    yield { type: 'response.completed', requestId: request.requestId, sequence: 1, responseId: randomUUID(),
+      assistant: { role: 'assistant', content: text }, nativeResponse: {}, finishReason: text ? 'stop' : 'tool_calls',
+      toolCalls: typeof answer === 'string' ? [] : answer }
+  } }
+  return { requests, provider, selection: { ...api, apiProtocol: 'openai-chat' as const } }
+}
+
+async function fixture(model = script(), existing?: string) {
+  const root = existing ?? await fs.mkdtemp(path.join(os.tmpdir(), 'thin-core-'))
+  if (!existing) roots.push(root)
+  const workspaceRoot = path.join(root, 'work')
+  await fs.mkdir(workspaceRoot, { recursive: true })
+  const documents = new DocumentHostService(path.join(root, 'journals'))
+  const delivery = new DocumentDeliveryService({
+    documents: { read: documents.internalAPI.read,
+      saveWithFact: documents.saveWithFact.bind(documents),
+      withFileLease: (id, work) => documents.registry.get(id).withFileLease(lease => work(lease.read)) },
+    operations: new DocumentDeliveryOperationStore(path.join(root, 'operations')),
+    workspaceRoot: () => workspaceRoot, authorize: async () => {},
+    resolveSaveDestination: async ({ requested }) => requested,
+    resolveExportDestination: async ({ requested }) => requested ?? null,
+    buildHtml: async (_, snapshot) => ({ bytes: Buffer.from(snapshot.model.source), warnings: [] }),
+    writer: { inspect: async () => null, async writeNew(file, bytes) {
+      await fs.writeFile(file, bytes, { flag: 'wx' })
+      return { fileVersion: 'test-version' }
+    } },
+  })
+  const host: ThinHost = { workspaceRoot, documents, delivery, authorize: async () => {} }
+  const authors = new AuthorSessionStore(path.join(root, 'authors'))
+  const store = new ExecutionRunStore(path.join(root, 'runs'))
+  const nodes: string[] = []
+  const options: ThinRuntimeOptions = { host, authors, store, model, onNode: node => nodes.push(node) }
+  return { root, host, authors, store, nodes, options, file: (name = to) => path.join(workspaceRoot, name),
+    graph: () => new ThinExecutionGraph(options) }
+}
+
+const reasoning = { type: 'reasoning', id: 'rs_1', encrypted_content: 'opaque+/=signature', summary: [{ type: 'summary_text', text: '摘要' }] }
+type Wire = { input: Record<string, unknown>[]; tools?: unknown[]; prompt_cache_key?: string; instructions?: string }
+function responses(selection: ModelSelection, ...answers: (string | ReturnType<typeof call>[])[]) {
+  const payloads: Wire[] = [], headers: Headers[] = [], endpoints: string[] = [], events: ModelEvent[] = []
+  const fetch: typeof globalThis.fetch = async (url, init) => {
+    endpoints.push(String(url))
+    payloads.push(JSON.parse(String(init?.body)))
+    headers.push(new Headers(init?.headers))
+    const answer = answers.shift()
+    if (answer === undefined) throw new Error('多余请求')
+    const id = 'resp_' + randomUUID()
+    const output = typeof answer === 'string'
+      ? [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: answer }] }]
+      : [reasoning, ...answer.map(c => ({ type: 'function_call', call_id: c.id, name: c.name, arguments: c.argumentsText }))]
+    const usage = { input_tokens: 101, output_tokens: 41, total_tokens: 142, input_tokens_details: { cached_tokens: 80 },
+      output_tokens_details: { reasoning_tokens: 8 } }
+    const chunks = [{ type: 'response.created', response: { id } },
+      ...(typeof answer === 'string' ? [{ type: 'response.output_text.delta', delta: answer }] : []),
+      { type: 'response.completed', response: { id, status: 'completed', output, usage } }]
+    return new Response(chunks.map(chunk => 'data: ' + JSON.stringify(chunk) + '\n\n').join(''),
+      { headers: { 'Content-Type': 'text/event-stream' } })
+  }
+  const unused = script().provider
+  const provider = routeModelProviders({ 'chatgpt-responses': new ChatGPTResponsesProvider({ fetch, credentialResolver: credentials }),
+    'openai-responses': new OpenAIResponsesProvider({ fetch, credentialResolver: async () => 'test-api-key' }),
+    'openai-chat': unused, 'anthropic-messages': unused })
+  return { payloads, headers, endpoints, events, model: { provider, selection, onEvent: (ev: ModelEvent) => events.push(ev) } }
+}
+
+it('runs OAuth text, tools, user images and image generation/edit through the real Codex adapters', async () => {
+  const f = await fixture()
+  const wire = responses(oauth, [call('image', { to: 'red.png', prompt: 'red' })],
+    [call('image', { to: 'edited.png', prompt: 'edit', references: ['red.png'] })], [write()], '交稿')
+  f.options.model = wire.model
+  const images: { url: string; headers: Headers; body: string }[] = []
+  f.host.image = { selection: { connection: oauth.connection, imageModel: 'gpt-image-2' },
+    provider: new ChatGPTImageProvider({ credentialResolver: credentials, fetch: async (url, init) => {
+      images.push({ url: String(url), headers: new Headers(init?.headers), body: String(init?.body) })
+      return Response.json({ created: 1, data: [{ b64_json: png }] })
+    } }) }
+  const run = await f.graph().run(start({ direct: create, images: [{ type: 'image', mimeType: 'image/png', data: png }] }))
+  expect(run).toMatchObject({ status: 'completed', reply: '交稿', repairRounds: 0 })
+  expect(f.nodes).toEqual(['author', 'host_deliver'])
+  expect(wire.endpoints).toEqual(Array(4).fill(CHATGPT_RESPONSES_BASE_URL + '/responses'))
+  expect((await f.authors.load('c', 'work')).messages.filter(m => m.role === 'toolResult' && m.isError)).toEqual([])
+  expect(images.map(i => i.url)).toEqual(['generations', 'edits'].map(op => CHATGPT_RESPONSES_BASE_URL + '/images/' + op))
+  for (const h of [...images.map(i => i.headers), ...wire.headers]) {
+    expect(h.get('authorization')).toBe('Bearer fixture-token')
+    expect(h.get('chatgpt-account-id')).toBe('test-account')
+  }
+  expect(wire.headers[0].get('session-id')).toBeTruthy()
+  expect(new Set(wire.headers.map(h => h.get('session-id'))).size).toBe(1)
+  expect(JSON.parse(images[1].body).images).toEqual([{ image_url: dataUrl }])
+  expect((await fs.readFile(f.file('edited.png'))).toString('base64')).toBe(png)
+  expect(JSON.stringify(wire.payloads[0].input).split(dataUrl)).toHaveLength(2)
+  expect(JSON.stringify(wire.payloads[2].input).split(dataUrl)).toHaveLength(4)
+  expect(wire.events.filter(ev => ev.type === 'text.delta')).toMatchObject([{ text: '交稿' }])
+  const history = await f.authors.load('c', 'work')
+  expect(history.messages.at(-1)).toMatchObject({ usage: { input: 21, output: 41, cacheRead: 80, reasoning: 8, totalTokens: 142 },
+    guolingUsage: { inputTokens: 101, cachedInputTokens: 80, outputTokens: 41, reasoningTokens: 8, totalTokens: 142 } })
+})
+
+it.each([api, oauth])('keeps the exact request prefix after restart and a one-line human edit on $connection.protocol', async selection => {
+  const large = '<body>\n' + 'unchanged paragraph\n'.repeat(4300) + '人工改前\n作者改前\n</body>'
+  const old = await fixture()
+  const first = responses(selection, [write(large)], '首创完成')
+  old.options.model = first.model
+  expect((await old.graph().run(start({ direct: create }))).status).toBe('completed')
+  const prior = await old.authors.load('c', 'work')
+  expect(prior.files[to].text).toBe(large)
+  await fs.writeFile(old.file(), large.replace('人工改前', '人工改后'))
+  const fresh = await fixture(script(), old.root)
+  const next = responses(selection, [call('patch', { to, changes: [{ old: '作者改前', text: '作者改后' }] })], '续改完成')
+  fresh.options.model = next.model
+  const run = await fresh.graph().run(start({ instruction: '改作者行', direct: { action: 'edit', to } }))
+  expect(run.status).toBe('completed')
+  const previous = first.payloads[1], current = next.payloads[0]
+  expect(JSON.stringify(current.input.slice(0, previous.input.length))).toBe(JSON.stringify(previous.input))
+  expect(current.input).toContainEqual(reasoning)
+  expect(JSON.stringify(current.tools)).toBe(JSON.stringify(previous.tools))
+  expect(current.instructions).toBe(previous.instructions)
+  if (selection === api) {
+    expect(current.prompt_cache_key).toBeTruthy()
+    expect(current.prompt_cache_key).toBe(previous.prompt_cache_key)
+  } else expect(next.headers[0].get('session-id')).toBe(first.headers[0].get('session-id'))
+  const suffix = JSON.stringify(current.input.slice(previous.input.length))
+  expect(suffix).toContain('@@')
+  expect(suffix).toContain('-人工改前')
+  expect(suffix).toContain('+人工改后')
+  expect(suffix).not.toContain('unchanged paragraph')
+  expect(suffix.length).toBeLessThan(600)
+  const saved = await fresh.authors.load('c', 'work')
+  expect(hasStablePrefix(prior.messages, saved.messages)).toBe(true)
+  expect(saved.messages.find(m => m.role === 'assistant')).toMatchObject({ guolingNativeResponses: { output: [reasoning, expect.anything()] } })
+  expect(await fs.readFile(fresh.file(), 'utf8')).toContain('人工改后\n作者改后')
+  expect((await fresh.host.documents.readOpenedSource(fresh.file()))?.dirty).toBe(false)
+  expect((await fresh.authors.load('another', 'work')).messages).toHaveLength(0)
+  expect(computeMinimalHumanDiff(large.replaceAll('\n', ''), large.replaceAll('\n', '').replace('人工改前', '人工改后')).length).toBeLessThan(400)
+})
+
+it('rejects whole-page writes and seals the main batch on handoff, including mixed and unknown sibling calls', async () => {
+  const model = script(
+    [call('patch', { to: 'bad.html', text: source }), call('patch', { to: 'plain.txt', text: '允许' })],
+    [call('produce', { ...create, needReply: true }), call('patch', { to: 'late.txt', text: '不允许' }), call('run', {})],
+    '只依据回执简答')
+  const f = await fixture(model)
+  const author = script([write()], '已交稿')
+  f.options.authorModel = author
+  const run = await f.graph().run(start())
+  expect(f.nodes).toEqual(['main_session', 'author', 'host_deliver', 'final_reply'])
+  expect(run.reply).toBe('只依据回执简答')
+  expect(model.requests).toHaveLength(3)
+  expect(model.requests[0].tools?.map(t => t.name)).toEqual(['read', 'patch', 'produce', 'deliver'])
+  expect(JSON.stringify(model.requests[1].messages)).toContain('主会话禁止整写')
+  expect(model.requests[2].tools).toEqual([])
+  expect(JSON.stringify(model.requests[2].messages)).toContain('delivered')
+  expect(author.requests[0].tools?.map(t => t.name)).toEqual(['read', 'write', 'patch', 'observe', 'speak', 'sound', 'image'])
+  expect(await fs.readFile(f.file('plain.txt'), 'utf8')).toBe('允许')
+  expect(await fs.readdir(f.host.workspaceRoot)).toEqual(['index.html', 'plain.txt'])
+})
+
+function stubExports(host: ThinHost, fail: (kind: string) => string | undefined) {
+  const kinds: string[] = []
+  host.delivery = { save: host.delivery.save.bind(host.delivery), async export(input): Promise<DeliveryExportReceipt> {
+    kinds.push(input.format)
+    const reason = fail(input.format)
+    const destination = input.format === 'html-offline' ? path.join(host.workspaceRoot, '合理另存.html') : input.destination
+    return { status: reason ? 'failed' : 'written', path: reason ? undefined : destination, reason, format: input.format,
+      documentId: input.documentId, epoch: input.epoch, currentRevision: input.revision, exportedRevision: input.revision, warnings: [] }
+  } }
+  return kinds
+}
+
+it('rejects aliased paths before accepting handoff and retries exactly one missing output without chasing the old path', async () => {
+  const f = await fixture()
+  const main = new HostNodeTools(f.host, 'r', 'main_session')
+  const invoke = (name: string, input: Record<string, unknown>) => main.brain.execute({ callId: randomUUID(), name, input }, new AbortController().signal)
+  for (const key of ['offline', 'playback', 'mp4']) {
+    const bad = await invoke('produce', { ...create, [key]: key === 'offline' ? to : './sub/../index.html' })
+    expect(bad.isError).toBe(true)
+    expect(bad.text).toContain('同一文件')
+  }
+  expect((await invoke('deliver', { to, offline: to })).isError).toBe(true)
+  await fs.writeFile(f.file(), source)
+  let broken = true
+  const kinds = stubExports(f.host, k => k === 'mp4' && broken ? '编码器不可用' : undefined)
+  const coordinator = new HostDeliveryCoordinator(f.host)
+  const plan = { to, offline: 'original.html', playback: 'play.html', mp4: 'film.mp4', video: { duration: 65 } }
+  const first = await coordinator.deliver('r', plan)
+  expect(first).toMatchObject({ status: 'partial', missing: ['mp4'] })
+  expect(first.targets).toHaveLength(4)
+  expect(first.targets.find(t => t.kind === 'html-offline')).toMatchObject({ destination: f.file('合理另存.html'), status: 'delivered' })
+  expect(first.targets.find(t => t.kind === 'playback-html')?.status).toBe('delivered')
+  broken = false
+  const fixed = await coordinator.deliver('r', plan, { previous: first, only: 'mp4' })
+  expect(fixed).toMatchObject({ status: 'completed', missing: [] })
+  expect(fixed.targets.find(t => t.kind === 'html-offline')).toEqual(first.targets.find(t => t.kind === 'html-offline'))
+  expect(kinds).toEqual(['html-offline', 'mp4', 'playback-html', 'mp4'])
+})
+
+it('delivers a dirty current document through real save and export with no author or extra main turn', async () => {
+  const main = script([call('deliver', { to, offline: 'copy.html' })])
+  const f = await fixture(main)
+  await fs.writeFile(f.file(), source)
+  const doc = await f.host.documents.open(f.file())
+  const edited = source.replace('原文', '未保存的手改')
+  await f.host.documents.internalAPI.dispatch({ documentId: doc.documentId, actor: 'human', operationId: randomUUID(),
+    epoch: doc.epoch, baseRevision: doc.revision, mutation: { type: 'command', command: { type: 'markdown.replace', source: edited } } })
+  const author = script()
+  f.options.authorModel = author
+  const run = await f.graph().run(start())
+  expect(run).toMatchObject({ status: 'completed', delivery: { missing: [] } })
+  expect(f.nodes).toEqual(['main_session', 'host_deliver'])
+  expect(author.requests).toHaveLength(0)
+  expect(main.requests).toHaveLength(1)
+  expect(await fs.readFile(f.file(), 'utf8')).toBe(edited)
+  expect(await fs.readFile(f.file('copy.html'), 'utf8')).toBe(edited)
+})
+
+it('shares author tools with controlled Codex and carries actual PNG bytes through observe beyond 30 seconds', async () => {
+  const f = await fixture()
+  const video = await import('../../src/main/workbench/video/exportVideo')
+  const sample = vi.spyOn(video, 'samplePageFrames').mockResolvedValue({ duration: 90, warnings: [], errors: [],
+    frames: [{ seconds: 62, width: 4, height: 3, url: dataUrl, pixelHash: 'fixture' }] })
+  const apiTools = new HostNodeTools(f.host, 'api', 'author', to)
+  const graph = f.graph()
+  f.options.codex = { async runTurn(req) {
+    expect(req.mode).toBe('controlled')
+    expect(req.toolProjection.codexDynamicTools).toEqual(apiTools.projection.apiTools)
+    const invoke = (name: string, input: Record<string, unknown>) =>
+      req.toolExecutor!.execute({ name, input, callId: randomUUID() }, req.signal)
+    expect((await invoke('write', { to, text: source })).isError).toBeFalsy()
+    const pending = invoke('observe', { times: [62], region: { x: 0, y: 0, width: 4, height: 3 }, includeAudio: true })
+    expect(graph.steer('检查第 62 秒')).toBe(true)
+    const frame = await pending
+    expect(frame.images).toEqual([{ imageUrl: dataUrl }])
+    expect(frame.text).toContain('检查第 62 秒')
+    expect(sample.mock.calls[0][2]).toEqual([62])
+    expect(sample.mock.calls[0][5]).toMatchObject({ includeAudio: true, region: { width: 4 } })
+    await expect(invoke('run', {})).rejects.toThrow('未准入')
+    return { text: 'CLI 交稿', outcome: 'completed' }
+  } }
+  const run = await graph.run(start({ direct: create, authorEngine: 'codex' }))
+  expect(run).toMatchObject({ status: 'completed', reply: 'CLI 交稿' })
+  const history = await f.authors.load('c', 'work')
+  expect(history.messages.find(m => m.role === 'toolResult' && m.toolName === 'observe')).toMatchObject({
+    content: [expect.anything(), { type: 'image', data: png, mimeType: 'image/png' }],
+  })
+})
+
+it('only the graph sends an objective export error back to the author, capped at three repairs', async () => {
+  const author = script([write()], '首稿', '修一', '修二', '修三')
+  const f = await fixture(author)
+  const exports = stubExports(f.host, () => '导出画面采样结果为全程静止')
+  const run = await f.graph().run(start({ direct: { ...create, mp4: 'test.mp4', video: { duration: 70 } } }))
+  expect(run).toMatchObject({ status: 'partial', repairRounds: 3, delivery: { missing: ['mp4'] } })
+  expect(f.nodes).toEqual(Array(4).fill(['author', 'host_deliver']).flat())
+  expect(exports).toEqual(Array(4).fill('mp4'))
+  expect(author.requests).toHaveLength(5)
+  for (const req of author.requests.slice(2)) expect(req.messages.at(-1)?.content).toContain('全程静止')
+})
+
+it('resumes a native pause before delivery from disk and never replays the author or a completed graph', async () => {
+  const f = await fixture(script([write()], '准备交付'))
+  const input = start({ direct: create, pauseBefore: 'host_deliver' })
+  expect(await f.graph().run(input)).toMatchObject({ status: 'paused', pausedAt: 'host_deliver' })
+  const next = await fixture(script(), f.root)
+  expect((await next.graph().run({ ...input, resume: true })).status).toBe('completed')
+  expect((await next.graph().run(input)).status).toBe('completed')
+  expect(next.nodes).toEqual(['host_deliver'])
+})
+
+it('preserves native Anthropic signatures, tool input and vision blocks after JSON persistence', async () => {
+  const selection: ModelSelection = { ...api, model: 'claude', outputLimit: 512, apiProtocol: 'anthropic-messages',
+    connection: { ...api.connection, protocol: 'anthropic-messages', provider: 'anthropic', baseURL: 'https://api.anthropic.com/v1' } }
+  const chunks = [
+    { type: 'message_start', message: { id: 'msg', role: 'assistant', content: [] } },
+    { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '思考', signature: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'opaque-signature' } },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 't', name: 'observe', input: {} } },
+    { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"times":[45]}' } },
+    { type: 'content_block_stop', index: 1 },
+    { type: 'message_delta', delta: { stop_reason: 'tool_use' } }, { type: 'message_stop' },
+  ]
+  const provider = new AnthropicMessagesProvider({ credentialResolver: async () => 'test',
+    fetch: async () => new Response(chunks.map(c => 'data: ' + JSON.stringify(c) + '\n\n').join(''),
+      { headers: { 'Content-Type': 'text/event-stream' } }) })
+  const context = normalizeContext({ messages: [{ role: 'user', content: '观察', timestamp: 0 }] })
+  const stream = await createGuolingStreamFn({ provider, selection })(piModel(selection), context)
+  const deltas = []
+  for await (const ev of stream) if ('delta' in ev) deltas.push(ev.delta)
+  expect(deltas).toContain('{"times":[45]}')
+  const answer: GuolingAssistant = JSON.parse(JSON.stringify(await stream.result()))
+  expect(answer.stopReason).toBe('toolUse')
+  expect(answer.guolingNativeAnthropic?.content[0].signature).toBe('opaque-signature')
+  const messages = providerMessages([...context.messages, answer, { role: 'toolResult', toolCallId: 't', toolName: 'observe',
+    content: [{ type: 'image', mimeType: 'image/png', data: png }], isError: false, timestamp: 0 }], selection)
+  const payload = JSON.parse(serializeModelPayload({ messages, selection }))
+  expect(payload.messages[1].content).toEqual(answer.guolingNativeAnthropic?.content)
+  expect(payload.messages[2].content[0]).toMatchObject({ type: 'tool_result', content: [{ type: 'image', source: { data: png } }] })
+})
+
+it('steers an active Pi turn through the real Chat adapter and ends without a second tool loop', async () => {
+  const f = await fixture()
+  const graph = f.graph()
+  const bodies: string[] = []
+  const selection: ModelSelection = { ...api, apiProtocol: 'openai-chat', connection: { ...api.connection, protocol: 'openai-chat' } }
+  const provider = new OpenAIChatProvider({ credentialResolver: async () => 'test', fetch: async (_, init) => {
+    bodies.push(String(init?.body))
+    const chunk = { id: 'chat', model: selection.model, choices: [{ index: 0, finish_reason: 'stop',
+      delta: { role: 'assistant', content: bodies.length === 1 ? '收到' : '已更正' } }] }
+    return new Response('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } })
+  } })
+  f.options.model = { selection, provider, onEvent: ev => {
+    if (ev.type === 'text.delta' && ev.text === '收到') expect(graph.steer('新要求')).toBe(true)
+  } }
+  expect((await graph.run(start())).reply).toBe('已更正')
+  expect(f.nodes).toEqual(['main_session'])
+  expect(bodies).toHaveLength(2)
+  expect(JSON.parse(bodies[1]).messages.at(-1)).toMatchObject({ role: 'user', content: '新要求' })
+  expect(graph.steer('晚到')).toBe(false)
+})
+
+it('ends truncated, failed and cancelled streams once and never replays an unknown outcome', async () => {
+  for (const mode of ['truncated', 'failed', 'cancelled']) {
+    const controller = new AbortController()
+    let calls = 0
+    const provider: ModelProvider = { async *stream(request, options) {
+      calls++
+      expect(options?.signal).toBe(controller.signal)
+      yield { type: 'text.delta', requestId: request.requestId, sequence: 1, text: 'partial' }
+      if (mode === 'cancelled') controller.abort()
+      if (mode === 'failed') yield { type: 'response.failed', requestId: request.requestId, sequence: 2,
+        failure: { kind: 'transport', outcome: 'unknown', code: 'lost', message: '结果未知' } }
+    } }
+    const stream = await createGuolingStreamFn({ provider, selection: api })(piModel(api),
+      normalizeContext({ messages: [{ role: 'user', content: '测试', timestamp: 1 }] }), { signal: controller.signal })
+    const events = []
+    for await (const ev of stream) events.push(ev.type)
+    expect(events).toEqual(['start', 'text_start', 'text_delta', 'error'])
+    expect((await stream.result()).stopReason).toBe(mode === 'cancelled' ? 'aborted' : 'error')
+    expect(calls).toBe(1)
+  }
+})
+
+it('uses real media jobs and measured WAV durations for a local effect and the Kokoro cast with a fixture synthesizer', async () => {
+  const f = await fixture()
+  const speech = new SpeechMediaJobAdapter({ directory: path.join(f.root, 'speech'), kokoro: f.root })
+  const media = new MediaCapabilityService([speech, new LocalSoundMediaJobAdapter('sfx', path.join(f.root, 'fx'))])
+  media.beginRun('audio', { writable: true, ...speech.localRoute({ engine: 'kokoro', role: '女1', speed: 1 }, 'workspace') })
+  f.host.media = media
+  const tools = new HostNodeTools(f.host, 'audio', 'author', to)
+  const invoke = async (name: string, input: Record<string, unknown>) => {
+    const reply = await tools.brain.execute({ callId: randomUUID(), name, input }, new AbortController().signal)
+    expect(reply.isError, reply.text).toBeFalsy()
+    return JSON.parse(reply.text)
+  }
+  const clip = await invoke('sound', { to: 'fx/click.wav', kind: 'sfx', prompt: 'click', durationSeconds: 0.3 })
+  const wav = await fs.readFile(f.file(clip.path))
+  expect(wav.toString('ascii', 0, 4)).toBe('RIFF')
+  expect(clip.durationSeconds).toBeCloseTo(0.3)
+  vi.spyOn(KokoroSpeechSynthesizer.prototype, 'voices').mockResolvedValue([
+    { culture: 'en-US', name: 'af_heart' }, { culture: 'en-US', name: 'am_michael' }])
+  vi.spyOn(KokoroSpeechSynthesizer.prototype, 'synthesize').mockResolvedValue(wav)
+  const lines = await invoke('speak', { lines: ['女1', '男1', '女1'].map((role, i) =>
+    ({ role, text: 'hello', language: 'en', to: 'voices/' + i + '.wav' })) })
+  expect(lines.map((line: { voice: string }) => line.voice)).toEqual(['af_heart', 'am_michael', 'af_heart'])
+  for (const line of lines) {
+    expect(line.durationSeconds).toBeCloseTo(0.3)
+    expect((await fs.stat(f.file(line.path))).size).toBeGreaterThan(44)
+  }
+  media.endRun('audio')
+})
+
+it('feeds actual saved script syntax errors back once, then saves the repaired revision', async () => {
+  const model = script([write('<html><script>const x = ;</script></html>')], '初稿',
+    [call('patch', { to, changes: [{ old: 'const x = ;', text: 'const x = 7;' }] })], '修复')
+  const f = await fixture(model)
+  const run = await f.graph().run(start({ direct: create }))
+  expect(run).toMatchObject({ status: 'completed', repairRounds: 1 })
+  expect(f.nodes).toEqual(['author', 'host_deliver', 'author', 'host_deliver'])
+  expect(model.requests[2].messages.at(-1)?.content).toContain('error')
+  expect(await fs.readFile(f.file(), 'utf8')).toContain('const x = 7;')
+})
+
+it('preserves edits made during authoring, rejects overlapping hunks atomically and resumes the dirty draft', async () => {
+  const f = await fixture()
+  await fs.writeFile(f.file(), source)
+  const tools = new HostNodeTools(f.host, 'r', 'author', to)
+  const invoke = (name: string, input: Record<string, unknown>) => tools.brain.execute(
+    { name, input, callId: randomUUID() }, new AbortController().signal)
+  await invoke('read', { from: to })
+  const doc = (await f.host.documents.readOpenedSource(f.file()))!
+  await f.host.documents.internalAPI.dispatch({ documentId: doc.documentId, epoch: doc.epoch, actor: 'human',
+    operationId: randomUUID(), baseRevision: doc.revision, mutation: { type: 'command',
+      command: { type: 'markdown.replace', source: source.replace('<body>', '<body class="manual">') } } })
+  const bad = await invoke('patch', { to, changes: [{ old: '原文', text: '禁止' }, { old: '<body>', text: '<body id="other">' }] })
+  expect(bad.isError).toBe(true)
+  expect(bad.text).toContain('第 2')
+  const good = await invoke('patch', { to, changes: [{ old: '原文', text: '新文' }] })
+  expect(good.isError, good.text).toBeFalsy()
+  const current = await f.host.documents.internalAPI.read(doc.documentId)
+  expect(current.model.source).toContain('<body class="manual">新文')
+  expect(current.dirty).toBe(true)
+  const restart = await fixture(script(), f.root)
+  const run = await new HostDeliveryCoordinator(restart.host).deliver('r', { to }, { commits: [...tools.commits.values()] })
+  expect(run, JSON.stringify(run)).toMatchObject({ status: 'completed' })
+  expect(await fs.readFile(f.file(), 'utf8')).toBe(current.model.source)
+})
+
+it('routes only explicitly enabled open tasks to the native executor and blocks trailing mutations', async () => {
+  const model = script([call('open_task', { instruction: '在授权范围探索' }), call('patch', { to: 'late.txt', text: 'late' })])
+  const f = await fixture(model)
+  f.options.allowOpenAgent = true
+  f.options.codex = { async runTurn(req) {
+    expect(req).toMatchObject({ mode: 'open', cwd: f.host.workspaceRoot, toolProjection: { profile: 'open-agent', apiTools: [] } })
+    return { outcome: 'completed', text: '已结束' }
+  } }
+  expect((await f.graph().run(start())).reply).toBe('已结束')
+  expect(f.nodes).toEqual(['main_session', 'open_agent'])
+  expect(await fs.readdir(f.host.workspaceRoot)).toEqual([])
+})
+
+it('does not reissue an export of unknown outcome when another target fails a hard check', async () => {
+  const f = await fixture(script([write()], '交稿'))
+  const operations: string[] = []
+  f.host.delivery = { save: f.host.delivery.save.bind(f.host.delivery), async export(input) {
+    operations.push(input.operationId)
+    if (input.format === 'html-offline') throw Object.assign(new Error('落盘结果未知'), { code: 'tool-outcome-unknown' })
+    return { status: 'failed', format: input.format, reason: 'MP4 要求有声，但未捕获到任何音轨（0 条）。',
+      documentId: input.documentId, epoch: input.epoch, currentRevision: input.revision, warnings: [] }
+  } }
+  const input = start({ direct: { ...create, offline: 'copy.html', mp4: 'out.mp4', video: { duration: 61 } } })
+  const run = await f.graph().run(input)
+  expect(run).toMatchObject({ status: 'partial', repairRounds: 0, delivery: { missing: ['html-offline', 'mp4'] } })
+  expect(run.delivery?.targets[1]).toMatchObject({ unknown: true, operationId: operations[0] })
+  expect((await f.graph().run(input)).delivery).toEqual(run.delivery)
+  expect(operations).toHaveLength(2)
+})

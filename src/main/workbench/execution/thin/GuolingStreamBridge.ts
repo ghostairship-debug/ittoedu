@@ -1,0 +1,225 @@
+import { randomUUID } from 'node:crypto'
+import type { AgentMessage, StreamFn } from '@earendil-works/pi-agent-core'
+import type { ImageContent, Model, Api, ToolCall, Usage, TextContent } from '@earendil-works/pi-ai'
+import { modelAcceptsImages, type ModelChatMessage, type ModelJsonObject, type ModelSelection,
+  type ModelUsage } from '../../../../shared/workbench/modelProvider'
+import { effectiveModelProtocol } from '../../../../shared/workbench/modelRouting'
+import { errorMessage, isObject } from '../executors/types'
+import type { GuolingAssistant, ModelChannel } from './types'
+
+const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+
+export function piModel(selection: ModelSelection): Model<Api> {
+  const { connection, model } = selection
+  return { id: model, name: model, api: effectiveModelProtocol(selection), provider: connection.provider,
+    baseUrl: connection.baseURL, input: modelAcceptsImages(connection.capabilities.vision) ? ['text', 'image'] : ['text'],
+    reasoning: connection.capabilities.reasoning === 'supported', cost, contextWindow: selection.contextWindow ?? 0,
+    maxTokens: selection.outputLimit ?? 0 }
+}
+
+export function piUsage(usage?: ModelUsage): Usage {
+  const { inputTokens = 0, outputTokens = 0, cachedInputTokens = 0, cacheWriteInputTokens = 0 } = usage ?? {}
+  return { input: Math.max(0, inputTokens - cachedInputTokens - cacheWriteInputTokens), output: outputTokens,
+    cacheRead: cachedInputTokens, cacheWrite: cacheWriteInputTokens, reasoning: usage?.reasoningTokens,
+    totalTokens: usage?.totalTokens ?? inputTokens + outputTokens, cost: { ...cost, total: 0 } }
+}
+
+export function imageUrl(image: ImageContent) {
+  return 'data:' + image.mimeType + ';base64,' + image.data
+}
+
+export function imageContent(url: string): ImageContent {
+  const match = /^data:(image\/[\w.+-]+);base64,/.exec(url)
+  if (!match) throw new Error('缺少图像数据')
+  return { type: 'image', mimeType: match[1], data: url.slice(match[0].length) }
+}
+
+function parts(content: (TextContent | ImageContent)[], vision: boolean): ModelJsonObject[] {
+  return content.map((part): ModelJsonObject => {
+    if (part.type === 'text') return { type: 'text', text: part.text }
+    if (!vision) return { type: 'text', text: '[当前模型不支持图片]' }
+    return { type: 'image_url', image_url: { url: imageUrl(part) } }
+  })
+}
+
+/** Responses and Chat require string tool outputs. Send images after the entire batch
+ * so each call has its paired result before the next user message. */
+export function providerMessages(messages: readonly AgentMessage[], selection?: ModelSelection) {
+  const protocol = selection && effectiveModelProtocol(selection)
+  const responses = protocol?.endsWith('-responses')
+  const vision = !selection || modelAcceptsImages(selection.connection.capabilities.vision)
+  const out: ModelChatMessage[] = []
+  const pictures: ModelJsonObject[] = []
+  const flush = () => { if (pictures.length) out.push({ role: 'user', content: pictures.splice(0) }) }
+  let foreignCalls = false
+  for (const message of messages) {
+    if (message.role !== 'toolResult') flush()
+    if (message.role === 'system') {
+      out.push({ role: 'system', content: typeof message.content === 'string' ? message.content : message.content.map(c => c.text).join('') })
+    } else if (message.role === 'user') {
+      out.push({ role: 'user', content: typeof message.content === 'string' ? message.content : parts(message.content, vision) })
+    } else if (message.role === 'assistant') {
+      // Retain interrupted previews in the journal, never present them as executable calls.
+      if (message.stopReason === 'aborted' || message.stopReason === 'error') continue
+      const { guolingNativeResponses, guolingNativeAnthropic, guolingNativeChat } = message as GuolingAssistant
+      const text = message.content.filter(c => c.type === 'text').map(c => c.text).join('')
+      foreignCalls = false
+      if (guolingNativeResponses && guolingNativeResponses.protocol === protocol) {
+        out.push({ role: 'assistant', content: text || null, nativeResponses: guolingNativeResponses })
+        continue
+      }
+      if (guolingNativeAnthropic && protocol === 'anthropic-messages') {
+        out.push({ role: 'assistant', content: text || null, nativeAnthropic: guolingNativeAnthropic })
+        continue
+      }
+      if (guolingNativeChat && protocol === 'openai-chat') {
+        out.push(guolingNativeChat)
+        continue
+      }
+      const calls = message.content.filter(c => c.type === 'toolCall').map(c => ({
+        id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.arguments) } }))
+      if (responses && calls.length) {
+        // A previous CLI turn has no Responses item identity. Never invent one.
+        foreignCalls = true
+        out.push({ role: 'assistant', content: text + JSON.stringify(calls) })
+      } else if (text || calls.length) out.push({ role: 'assistant', content: text || null, ...(calls.length && { tool_calls: calls }) })
+    } else {
+      const blocks = parts(message.content, vision)
+      if (foreignCalls) out.push({ role: 'user', content: [{ type: 'text', text: '工具回执 ' + message.toolCallId }, ...blocks] })
+      else if (protocol === 'anthropic-messages')
+        out.push({ role: 'tool', tool_call_id: message.toolCallId, is_error: message.isError, content: blocks })
+      else {
+        const text = blocks.filter(p => p.type === 'text').map(p => p.text).join('\n')
+        out.push({ role: 'tool', tool_call_id: message.toolCallId, content: text })
+        const images = blocks.filter(p => p.type === 'image_url')
+        if (images.length) pictures.push({ type: 'text', text: '工具附图 ' + message.toolCallId }, ...images)
+      }
+    }
+  }
+  flush()
+  return out
+}
+
+function toolCall(call: { id: string; name: string; argumentsText?: string; input?: unknown }): ToolCall {
+  const raw = call.argumentsText ?? call.input
+  const input = typeof raw === 'string' ? JSON.parse(raw) : raw
+  if (!isObject(input)) throw new Error('工具参数不是对象 ' + call.name)
+  return { type: 'toolCall', id: call.id, name: call.name, arguments: input as ModelJsonObject }
+}
+
+/** Exactly one provider request. Pi owns tool execution and continuation.
+ * Both Pi packages are import-only ESM in the desktop CommonJS build. */
+export function createGuolingStreamFn(channel: ModelChannel, sessionAffinity?: { key: string }): StreamFn {
+  return async (model, context, options) => {
+    const { createAssistantMessageEventStream, collapseSystemMessages, getCurrentTools } = await import('@earendil-works/pi-ai')
+    const stream = createAssistantMessageEventStream()
+    const { signal } = options ?? {}
+    const partial: GuolingAssistant = { role: 'assistant', api: model.api, provider: model.provider, model: model.id,
+      timestamp: Date.now(), content: [], usage: piUsage(), stopReason: 'pending' }
+    const fail = (cause: unknown) => {
+      if (partial.stopReason !== 'pending') return
+      const reason = signal?.aborted || partial.guolingFailure?.kind === 'aborted' ? 'aborted' : 'error'
+      partial.stopReason = reason
+      partial.errorMessage = errorMessage(cause)
+      stream.push({ type: 'error', reason, error: partial })
+      stream.end()
+    }
+    const abort = () => fail(signal?.reason ?? '已取消')
+    async function run() {
+      signal?.throwIfAborted()
+      signal?.addEventListener('abort', abort, { once: true })
+      const { messages } = collapseSystemMessages(context)
+      const tools = getCurrentTools(messages).map(t => ({ name: t.name, description: t.description,
+        inputSchema: t.parameters as ModelJsonObject }))
+      const request = { requestId: randomUUID(), selection: channel.selection, tools,
+        sessionAffinity: sessionAffinity ?? (options?.sessionId ? { key: options.sessionId } : undefined),
+        messages: providerMessages(messages, channel.selection) }
+      stream.push({ type: 'start', partial })
+      const previews = new Map<number, number>()
+      let textIndex: number | undefined, thinkingIndex: number | undefined
+      function appendText(delta: string) {
+        if (textIndex === undefined) {
+          textIndex = partial.content.push({ type: 'text', text: '' }) - 1
+          stream.push({ type: 'text_start', contentIndex: textIndex, partial })
+        }
+        const block = partial.content[textIndex]
+        if (block.type === 'text') block.text += delta
+        stream.push({ type: 'text_delta', contentIndex: textIndex, delta, partial })
+      }
+      function startTool(index: number, id = '', name = '') {
+        let contentIndex = previews.get(index)
+        if (contentIndex === undefined) {
+          contentIndex = partial.content.push({ type: 'toolCall', id, name, arguments: {} }) - 1
+          previews.set(index, contentIndex)
+          stream.push({ type: 'toolcall_start', contentIndex, partial })
+        }
+        return contentIndex
+      }
+      for await (const ev of channel.provider.stream(request, { signal })) {
+        signal?.throwIfAborted()
+        channel.onEvent?.(ev)
+        signal?.throwIfAborted()
+        if ('usage' in ev && ev.usage) {
+          partial.guolingUsage = { ...partial.guolingUsage, ...ev.usage }
+          partial.usage = piUsage(partial.guolingUsage)
+        }
+        switch (ev.type) {
+          case 'response.started': partial.responseId = ev.responseId; break
+          case 'response.failed':
+            partial.guolingFailure = ev.failure
+            return fail(ev.failure.message)
+          case 'text.delta': appendText(ev.text); break
+          case 'reasoning.delta': {
+            if (thinkingIndex === undefined) {
+              thinkingIndex = partial.content.push({ type: 'thinking', thinking: '' }) - 1
+              stream.push({ type: 'thinking_start', contentIndex: thinkingIndex, partial })
+            }
+            const block = partial.content[thinkingIndex]
+            if (block.type === 'thinking') block.thinking += ev.text
+            stream.push({ type: 'thinking_delta', contentIndex: thinkingIndex, delta: ev.text, partial })
+            break
+          }
+          case 'tool.delta': {
+            const contentIndex = startTool(ev.index, ev.id, ev.name)
+            stream.push({ type: 'toolcall_delta', contentIndex, delta: ev.argumentsDelta, partial })
+            break
+          }
+          case 'response.completed': {
+            partial.responseId = ev.responseId
+            partial.responseModel = ev.actualModel
+            partial.rawStopReason = ev.finishReason
+            partial.guolingNativeResponses = ev.assistant.nativeResponses
+            partial.guolingNativeAnthropic = ev.assistant.nativeAnthropic
+            if (effectiveModelProtocol(channel.selection) === 'openai-chat' && ev.assistant.tool_calls)
+              partial.guolingNativeChat = ev.assistant
+            if (thinkingIndex !== undefined) {
+              const block = partial.content[thinkingIndex]
+              if (block.type === 'thinking') stream.push({ type: 'thinking_end', contentIndex: thinkingIndex, content: block.thinking, partial })
+            }
+            if (textIndex === undefined && ev.assistant.content) appendText(ev.assistant.content)
+            if (textIndex !== undefined) {
+              const content = ev.assistant.content ?? ''
+              partial.content[textIndex] = { type: 'text', text: content }
+              stream.push({ type: 'text_end', contentIndex: textIndex, content, partial })
+            }
+            const calls = ev.toolCalls.map(toolCall)
+            if ([...previews.keys()].some(i => !calls[i])) throw new Error('工具调用未完整返回')
+            calls.forEach((call, i) => {
+              const contentIndex = startTool(i, call.id, call.name)
+              partial.content[contentIndex] = call
+              stream.push({ type: 'toolcall_end', contentIndex, toolCall: call, partial })
+            })
+            const reason = ev.finishReason === 'length' ? 'length' : calls.length ? 'toolUse' : 'stop'
+            partial.stopReason = reason
+            stream.push({ type: 'done', reason, message: partial })
+            stream.end()
+            return
+          }
+        }
+      }
+      fail('模型流未返回终态，结果未知')
+    }
+    void run().catch(fail).finally(() => signal?.removeEventListener('abort', abort))
+    return stream
+  }
+}
