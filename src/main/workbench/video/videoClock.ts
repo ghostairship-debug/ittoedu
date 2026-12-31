@@ -495,8 +495,12 @@ function installVideoClock(observeAudio: typeof observeNewAudio, awaitScenes: bo
       lastFrame = now
       // Canvas/WebGL can use the decoded video as a texture during rAF.
       // Scripts can also replace or scrub that video inside the callback.
-      if (frames.size) await sampleMedia()
-      for (const [id, callback] of [...frames]) {
+      const filmFrame = Reflect.get(window, key).filmFrame
+      if (frames.size || filmFrame) await sampleMedia()
+      // A callback requested inside draw belongs to the next animation frame.
+      const callbacks = [...frames]
+      if (filmFrame) await filmFrame(now / 1000)
+      for (const [id, callback] of callbacks) {
         if (!frames.delete(id)) continue
         callback.call(window, now)
         await Promise.resolve()

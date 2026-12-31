@@ -1,11 +1,13 @@
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
 import { createSearchRouter } from '../network/searchService'
 import { freezeSearchSelection } from '../network/SearchRouter'
 import { WebResearchService } from '../network/WebResearchService'
-import { executionSettingsRequestSchema, type ChatGPTUsage, type DiscoveredModel, type DiscoveredModels,
+import { executionSettingsRequestSchema, executionSettingsRolesSchema, type ChatGPTUsage, type DiscoveredModel, type DiscoveredModels,
   type DiscoveredReasoningEffort } from '../../../shared/workbench/executionSettingsDesktop'
-import { ExecutionSettingsError, ExecutionSettingsStore } from './ExecutionSettingsStore'
+import { ExecutionSettingsError, ExecutionSettingsStore, profileUpdateSchema } from './ExecutionSettingsStore'
+import { kokoroInstallationActionSchema, localSpeechPreviewSchema } from '../../../shared/workbench/speechSettings'
 import { createElectronCredentialEncryption } from './providerCredentials'
 import { DesktopOperationError } from '../../errors'
 import { OAuthDesktopService } from './OAuthDesktopService'
@@ -21,6 +23,14 @@ import { AnthropicMessagesProvider } from './AnthropicMessagesProvider'
 import { routeModelProviders } from './ModelProviderRouter'
 import { ModelCapabilityProbe } from './ModelCapabilityProbe'
 import { diagnosticLog } from '../../diagnosticLog'
+import { desktopSpeech } from '../media/LocalSpeech'
+
+const desktopRequestSchema = executionSettingsRequestSchema.or(z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('local-speech-voices') }),
+  z.strictObject({ type: z.literal('kokoro-installation'), action: kokoroInstallationActionSchema }),
+  z.strictObject({ type: z.literal('preview-local-speech'), input: localSpeechPreviewSchema }),
+  z.strictObject({ type: z.literal('save-profile'), input: profileUpdateSchema.extend({ roles: executionSettingsRolesSchema }) }),
+]))
 
 const actualModelId = /^[A-Za-z0-9][A-Za-z0-9._:/+-]*$/
 const modelCatalogFreshnessMs = 60 * 60 * 1000
@@ -127,11 +137,26 @@ export class ExecutionSettingsDesktopService {
     private readonly oauth?: OAuthDesktopService, private readonly clientVersion = '1.0.0') {}
   async operate(raw: unknown) {
     try {
-      const parsed = executionSettingsRequestSchema.safeParse(raw)
+      const parsed = desktopRequestSchema.safeParse(raw)
       if (!parsed.success) throw new ExecutionSettingsError('invalid-settings-request', '连接设置请求无效，未修改配置。')
       const input = parsed.data
       switch (input.type) {
         case 'read': return await this.store.read({ includeAccountEmails: true })
+        case 'local-speech-voices': return await desktopSpeech.inventory()
+        case 'kokoro-installation': {
+          try { return await desktopSpeech.kokoroInstallation(input.action) }
+          catch {
+            throw new DesktopOperationError('kokoro-installation-failed', '本机语音包操作未完成',
+              '无法确认 Kokoro 语音包的安装状态。', '请重新打开配音设置查看进度。')
+          }
+        }
+        case 'preview-local-speech': {
+          try { return await desktopSpeech.preview(input.input) }
+          catch (error) {
+            throw new DesktopOperationError('local-speech-failed', '本机试听未完成',
+              error instanceof Error ? error.message : '本机声库未返回录音。', '请检查本机声库或切换声音后重试。')
+          }
+        }
         case 'chatgpt-usage': return await this.chatGPTUsage(input.id, input.revision)
         case 'test-search': {
           const credentialResolver = (connection: Readonly<ModelConnectionSnapshot>) => this.store.resolveCredential(connection)
@@ -173,6 +198,7 @@ export class ExecutionSettingsDesktopService {
         case 'oauth-login-cancel': return await this.requireOAuth().cancel(input.loginId)
       }
     } catch (error) {
+      if (error instanceof DesktopOperationError) throw error
       if (error instanceof ChatGPTOAuthError) {
         const failure = oauthSettingsFailure(error)
         throw new DesktopOperationError(failure.code, 'ChatGPT 登录状态未就绪', failure.message, failure.suggestion)

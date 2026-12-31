@@ -9,6 +9,10 @@ import { waitForModelOperation } from '../providers/OpenAIChatProvider'
 import { MediaSubmissionError, speechEngine, type GeneratedMediaResource, type MediaCapability, type MediaLocalSpeechCapability, type MediaConnectionCapability, type MediaGenerateInput,
   type MediaJobAdapter, type MediaJobStart, type SpeechFormat } from './MediaCapabilityService'
 import type { LocalSpeechSynthesizer } from './WindowsSpeechSynthesizer'
+import { LocalSpeech, type LocalSpeechRequest } from './LocalSpeech'
+import type { LocalSpeechSelection } from '../../../shared/workbench/speechSettings'
+import type { ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
+import { LocalSpeechCast } from '../execution/speechCast'
 
 export interface SpeechMediaJobAdapterOptions {
   directory: string
@@ -16,7 +20,10 @@ export interface SpeechMediaJobAdapterOptions {
   resolveConnection?(capability: MediaConnectionCapability, runId: string): Promise<Readonly<ModelConnectionSnapshot>>
   credentialResolver?(connection: Readonly<ModelConnectionSnapshot>): Promise<string>
   fetch?: typeof fetch
+  desktop?: LocalSpeech
   local?: LocalSpeechSynthesizer
+  /** Host-selected directory of an already installed, optional Windows voice pack. */
+  kokoro?: string
 }
 
 interface SpeechReceipt {
@@ -44,22 +51,30 @@ function audioMatches(bytes: Uint8Array, format: SpeechFormat): boolean {
 
 /**
  * One speech resource owner for explicitly selected remote API and desktop
- * Windows synthesis. Neither route falls back to the other after a failure.
+ * local synthesis. Neither route falls back to the other after a failure.
  */
 export class SpeechMediaJobAdapter implements MediaJobAdapter {
   readonly kind = 'speech' as const
-  constructor(private readonly options: SpeechMediaJobAdapterOptions) {}
+  private readonly desktop: LocalSpeech
+  private readonly casts = new Map<string, LocalSpeechCast>()
+  constructor(private readonly options: SpeechMediaJobAdapterOptions) {
+    this.desktop = options.desktop ?? new LocalSpeech(options.local, options.kokoro)
+  }
 
-  async discoverLocal(): Promise<{ capability?: MediaLocalSpeechCapability; reason?: string }> {
-    if (!this.options.local) return { reason: '本机语音合成尚未接入' }
-    try {
-      const voices = await this.options.local.voices()
-      if (!voices.length) return { reason: 'Windows 本机没有可用的已启用语音声库' }
-      const preferred = voices.find(voice => /^en-US$/i.test(voice.culture)) ?? voices.find(voice => /^en(?:-|$)/i.test(voice.culture)) ?? voices[0]!
-      return { capability: { kind: 'speech', route: 'windows-local', model: 'Windows.SystemSpeech', verified: true, billing: 'local',
-        speech: { voices: voices.map(voice => voice.name), defaultVoice: preferred.name, formats: ['wav'], defaultFormat: 'wav', instructions: false,
-          voiceCultures: Object.fromEntries(voices.map(voice => [voice.name, voice.culture])) } } }
-    } catch (error) { return { reason: error instanceof Error ? error.message : 'Windows 本机语音声库无法读取' } }
+  async discoverLocal(selection?: LocalSpeechSelection, request?: LocalSpeechRequest):
+    Promise<{ capability?: MediaLocalSpeechCapability; reason?: string }> {
+    try { return { capability: await this.desktop.capability(selection, request) } }
+    catch (error) { return { reason: error instanceof Error ? error.message : '本机语音声库无法读取' } }
+  }
+
+  localRoute(selection: LocalSpeechSelection | undefined, permission: ExecutionPermissionMode) {
+    const frozen = structuredClone(selection)
+    const preparation: LocalSpeechRequest['preparation'] = {}
+    return {
+      loadLocalSpeech: () => this.discoverLocal(frozen),
+      resolveLocalSpeech: (input: MediaGenerateInput, signal: AbortSignal, writable: boolean) =>
+        this.discoverLocal(frozen, { input, signal, preparation, permission: writable ? permission : 'read-only' }),
+    }
   }
 
   private async persist(input: { runId: string; capability: MediaLocalSpeechCapability | MediaConnectionCapability; voice: string; format: SpeechFormat;
@@ -80,7 +95,8 @@ export class SpeechMediaJobAdapter implements MediaJobAdapter {
     await fs.writeFile(path.join(this.options.directory, `${resourceId}.${input.format}`), admitted.bytes, { flag: 'wx' })
     await fs.writeFile(path.join(this.options.directory, `${resourceId}.json`), JSON.stringify(receipt), { flag: 'wx' })
     return { jobId: resourceId, status: 'ready', engine: speechEngine(input.capability), configuredModel: input.capability.model,
-      voice: input.voice, resources: [resource], ...(input.providerRequestId ? { providerRequestId: input.providerRequestId } : {}) }
+      voice: input.voice, resources: [resource], ...(input.speed !== undefined ? { speed: input.speed } : {}),
+      ...(input.providerRequestId ? { providerRequestId: input.providerRequestId } : {}) }
   }
 
   async submit(input: MediaGenerateInput & { runId: string; capability: MediaCapability; signal: AbortSignal }): Promise<MediaJobStart> {
@@ -92,30 +108,25 @@ export class SpeechMediaJobAdapter implements MediaJobAdapter {
         throw new MediaSubmissionError('not-sent', '当前连接没有已验证的语音模型、声音角色与格式')
       if (input.instructions !== undefined && (capability.route === 'windows-local' || speech.instructions !== true))
         throw new MediaSubmissionError('not-sent', '当前语音引擎不支持表演 instructions；如需情绪、语调或风格，请明确选择已声明支持该能力的语音通道')
-      if (input.speed !== undefined && (capability.route === 'windows-local' || !speech.speed))
+      if (input.speed !== undefined && !speech.speed)
         throw new MediaSubmissionError('not-sent', '当前语音引擎不支持 speed 语速参数；请使用默认速度或明确选择已声明支持该参数的语音通道')
       if (speech.maxInputCharacters !== undefined && input.prompt.length > speech.maxInputCharacters)
         throw new MediaSubmissionError('not-sent', `当前语音模型台词最多 ${speech.maxInputCharacters} 字符，请分段生成录音`)
       if (input.speed !== undefined && speech.speed && (input.speed < speech.speed.min || input.speed > speech.speed.max))
         throw new MediaSubmissionError('not-sent', `当前语音模型 speed 语速范围为 ${speech.speed.min}–${speech.speed.max}`)
-      let voice = input.voice ?? speech.defaultVoice
+      const voice = input.voice ?? speech.defaultVoice
       const format = input.format ?? speech.defaultFormat
-      if (capability.route === 'windows-local' && !input.voice && input.language) {
-        const language = input.language.toLowerCase()
-        const matches = (culture: string) => culture.toLowerCase() === language || culture.toLowerCase().startsWith(`${language}-`)
-        voice = speech.voices.find(name => matches(speech.voiceCultures?.[name] ?? '')) ?? ''
-        if (!voice) throw new MediaSubmissionError('not-sent', `Windows 本机没有支持 ${input.language} 的可用声音角色`)
-      }
       if (!speech.voices.includes(voice) || !speech.formats.includes(format) || !['mp3', 'wav'].includes(format))
         throw new MediaSubmissionError('not-sent', '当前语音模型不支持所选声音角色或音频格式')
       if (input.durationSeconds !== undefined || input.referenceResources?.length)
         throw new MediaSubmissionError('not-sent', '当前语音通道按台词生成录音，不支持指定时长或参考音频；请调整台词或选用已配置支持该能力的通道')
       if (capability.route === 'windows-local') {
-        if (!this.options.local) throw new MediaSubmissionError('not-sent', 'Windows 本机语音合成尚未接入')
-        let bytes: Uint8Array
-        try { bytes = await this.options.local.synthesize({ text: input.prompt, voice }, input.signal) }
-        catch (error) { throw new MediaSubmissionError('rejected', error instanceof Error ? error.message : 'Windows 本机语音合成失败') }
-        return this.persist({ runId: input.runId, capability, voice, format, bytes, signal: input.signal })
+        const cast = this.casts.get(input.runId) ?? new LocalSpeechCast()
+        this.casts.set(input.runId, cast)
+        const result = await this.desktop.synthesize(capability, input, input.signal, cast).catch(error => {
+          throw new MediaSubmissionError('rejected', error instanceof Error ? error.message : '本机语音合成失败')
+        })
+        return this.persist({ runId: input.runId, capability, format, ...result, signal: input.signal })
       }
       if (!this.options.resolveConnection || !this.options.credentialResolver) throw new MediaSubmissionError('not-sent', '远程语音 API 连接尚未配置')
       const connection = await waitForModelOperation(() => this.options.resolveConnection!(capability, input.runId), input.signal)
@@ -154,7 +165,7 @@ export class SpeechMediaJobAdapter implements MediaJobAdapter {
   }
 
   /** The owning service aborts every active submit signal before calling this hook. */
-  async cancelRun(_runId: string): Promise<void> {}
+  async cancelRun(runId: string): Promise<void> { this.casts.delete(runId) }
 
   async readResource(runId: string, resourceId: string): Promise<HostMediaInput> {
     if (!validResourceId(resourceId)) throw new Error('语音资源句柄无效')

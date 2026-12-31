@@ -4,7 +4,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { searchSettingsSchema, defaultSearchSettings } from '../../../shared/workbench/searchSettings'
-import { speechGenerationSelectionSchema } from '../../../shared/workbench/speechSettings'
+import { localSpeechSelectionSchema, speechGenerationSelectionSchema } from '../../../shared/workbench/speechSettings'
 import { needsVisionRole, type ModelConnectionSnapshot, type ModelJson, type ModelSelection } from '../../../shared/workbench/modelProvider'
 import { bodyStreamingIdentity, bodyStreamingRecord, type BodyStreamingObservation } from '../../../shared/workbench/bodyStreaming'
 import { modelCapabilityIdentity, modelCapabilityRecord, modelCapabilitySelection, probedModelCapabilities,
@@ -39,7 +39,11 @@ const selectionSchema = z.object({ connectionId: identity, model: identity, para
   followOAuthDefault: z.literal(true).optional() }).strict()
 const rolesSchema = z.object({ conversation: selectionSchema.nullable(), vision: selectionSchema.nullable(),
   imageGenerate: selectionSchema.nullable(), imageEdit: selectionSchema.nullable(), compression: selectionSchema.nullable().optional() }).strict()
-const profileSchema = z.object({ revision: z.number().int().nonnegative(), updatedAt: z.string().datetime(), roles: rolesSchema, search: searchSettingsSchema.optional(), speech: speechGenerationSelectionSchema.nullable().optional(), nativeConcurrencyLimit: executionNativeConcurrencySchema.optional() }).strict()
+const profileSchema = z.object({ revision: z.number().int().nonnegative(), updatedAt: z.string().datetime(), roles: rolesSchema,
+  search: searchSettingsSchema.optional(), speech: speechGenerationSelectionSchema.nullable().optional(),
+  localSpeech: localSpeechSelectionSchema.nullable().optional(),
+  nativeConcurrencyLimit: executionNativeConcurrencySchema.optional() }).strict()
+export const profileUpdateSchema = profileSchema.omit({ revision: true, updatedAt: true }).extend({ expectedRevision: profileSchema.shape.revision.optional() })
 const observationSchema = z.object({ requestId: identity, operationId: identity, observedAt: z.number().finite().nonnegative(), result: z.enum(['progressive', 'operation-only']) }).strict()
 const bodyStreamingSchema = z.object({ connectionId: identity, connectionRevision: z.number().int().positive(), model: identity,
   parametersKey: z.string(), latest: observationSchema, progressive: observationSchema.optional() }).strict()
@@ -475,7 +479,7 @@ export class ExecutionSettingsStore {
     const supplied = structuredClone(input)
     return this.serial(async () => {
       let parsed: SaveExecutionProfile
-      try { parsed = z.object({ expectedRevision: z.number().int().nonnegative().optional(), roles: rolesSchema, search: searchSettingsSchema.optional(), speech: speechGenerationSelectionSchema.nullable().optional(), nativeConcurrencyLimit: executionNativeConcurrencySchema.optional() }).strict().parse(supplied) }
+      try { parsed = profileUpdateSchema.parse(supplied) }
       catch { throw new ExecutionSettingsError('invalid-profile', '模型角色配置无效，原配置已保留。') }
       const state = await this.load()
       if (parsed.expectedRevision !== undefined && parsed.expectedRevision !== state.profile.revision) throw new ExecutionSettingsError('stale-profile', '模型角色配置已改变，请刷新后保存。')
@@ -514,9 +518,9 @@ export class ExecutionSettingsStore {
         const catalog = state.modelCatalogs.find(catalog => catalog.connectionId === id && catalog.connectionRevision === connection.revision)
         parsed.roles = this.resolveOAuthModelDefaults(parsed.roles, connection, catalog?.models ?? [])
       }
-      state.profile = { revision: state.profile.revision + 1, updatedAt: this.now().toISOString(),
-        ...(parsed.speech !== undefined ? { speech: parsed.speech }
-          : state.profile.speech !== undefined ? { speech: state.profile.speech } : {}),
+      state.profile = { ...state.profile, revision: state.profile.revision + 1, updatedAt: this.now().toISOString(),
+        ...(parsed.speech !== undefined ? { speech: parsed.speech } : {}),
+        ...(parsed.localSpeech !== undefined ? { localSpeech: parsed.localSpeech } : {}),
         nativeConcurrencyLimit: parsed.nativeConcurrencyLimit ?? state.profile.nativeConcurrencyLimit ?? DEFAULT_NATIVE_CONCURRENCY_LIMIT,
         search: (parsed.search ?? state.profile.search ?? defaultSearchSettings()) as import('../../../shared/workbench/searchSettings').SearchSettings, roles: { ...parsed.roles,
         ...(!Object.hasOwn(parsed.roles, 'compression') && state.profile.roles.compression !== undefined

@@ -1,4 +1,5 @@
 import { parse } from 'acorn'
+import { createHash } from 'node:crypto'
 import { threeModule } from './threeModule'
 import { basename, dirname } from 'node:path'
 import type { DefaultTreeAdapterTypes } from 'parse5'
@@ -78,10 +79,34 @@ export type RawTextReader = (filename: string) => Promise<string>
 
 export const inlineThreeGuide = '新建单页可在内联模块中直接 import * as THREE from "three"，宿主随页内嵌 Three.js r185，无需 CDN。'
 
-export async function packageHtmlModules(html: string, readText?: RawTextReader, entry?: string): Promise<string> {
+// Only the exact previous host bundles may be replaced in a playback copy.
+// Locally edited data modules, scopes and mappings belong to the author.
+const oldFilmBundles = new Set([
+  // Previous tsc and esbuild builds, with and without whitespace minification.
+  'b9d036af036b87516ac02bb1a815d0d363c580324f5b698f13f505ef869a0bc3',
+  '27e5bd553243ecb24bd4b8076ccd5b85f4e6dcf5e0dc0e16ece182d43037e2fa',
+  'ab8596af2e01b47f5dc4a3738427781d3cca6700a5140983da017f021c1d0059',
+  // ecdf6b464
+  '9f1ff78aba04e039c92f91890b830a5efc7fbcd36f09529356d9e5fa03ad92d2',
+  '16e5e7270f3b765a722a7d3571ad9db824874c4e7e25e58b1273c7a7f4fc173b',
+])
+
+export async function packageHtmlModules(html: string, readText?: RawTextReader, entry?: string, filmOnly = false): Promise<string> {
   if (!html.includes('import') || (!html.includes('three') && !html.includes('guoling/') && !html.includes('?raw') && !html.includes('\\'))) return html
   const { maps, modules, ids, headEnd, base } = scripts(html)
-  if (base) return html
+  if (html.includes('guoling/film')) for (const map of maps) {
+    const location = map.sourceCodeLocation
+    if (!location?.startTag || !location.endTag) continue
+    let mapping
+    try { mapping = JSON.parse(scriptText(map)) } catch { continue }
+    const url = mapping?.imports?.['guoling/film']
+    if (typeof url !== 'string' || !url.startsWith('data:text/javascript;base64,') ||
+      !oldFilmBundles.has(createHash('sha256').update(url).digest('hex'))) continue
+    const start = location.startTag.endOffset, end = location.endTag.startOffset
+    mapping.imports['guoling/film'] = 'data:text/javascript;base64,' + Buffer.from(filmModule()).toString('base64')
+    const body = JSON.stringify(mapping).replaceAll('<', '\\u003c')
+    return packageHtmlModules(html.slice(0, start) + body + html.slice(end), readText, entry, filmOnly)
+  }
   const imports: Record<string, string> = {}
   let at = html.length, snapshots = '', index = 0
   for (const node of modules) {
@@ -94,6 +119,7 @@ export async function packageHtmlModules(html: string, readText?: RawTextReader,
     for (const item of program.body) {
       if (item.type !== 'ImportDeclaration' || item.attributes.length || typeof item.source.value !== 'string') continue
       const key = item.source.value
+      if ((base || filmOnly) && key !== 'guoling/film') continue
       const file = readText && rawFile(key)
       if (!file && key !== 'three' && key !== 'guoling/film' && key !== 'guoling/voice') continue
       if (imports[key] || mappedByPage(maps, key)) continue

@@ -1,19 +1,128 @@
 import { DismissibleError } from '../ui/DismissibleError'
-import { useEffect, useState } from 'react'
+import { KokoroInstaller } from './KokoroInstaller'
+import { useCallback, useEffect, useState } from 'react'
 import type { ExecutionSettingsView } from '../../shared/workbench/executionSettings'
 import type { ExecutionSettingsAPI } from '../../shared/workbench/executionSettingsDesktop'
-import { speechGenerationSelectionSchema, type SpeechGenerationSelection } from '../../shared/workbench/speechSettings'
+import { kokoroRoles, kokoroSpeed, localSpeechLanguages, speechGenerationSelectionSchema, type LocalSpeechInventory,
+  type LocalSpeechPreview, type LocalSpeechSelection, type LocalSpeechSettingsAPI, type SpeechGenerationSelection } from '../../shared/workbench/speechSettings'
 
 const blankSelection = (): SpeechGenerationSelection => ({ connectionId: '', model: '', voice: '', format: 'mp3',
   supportsInstructions: false, supportsSpeed: false })
 const field = { display: 'grid', gap: 5, minWidth: 0 } as const
 
-export function SpeechSettingsSection({ settings, api, onSaved, disabled = false }: {
+interface SpeechSettingsProps {
   settings: ExecutionSettingsView
-  api: Pick<ExecutionSettingsAPI, 'read' | 'saveProfile'>
+  api: Pick<ExecutionSettingsAPI, 'read' | 'saveProfile'> & LocalSpeechSettingsAPI
   onSaved(value: ExecutionSettingsView): void
   disabled?: boolean
-}) {
+}
+
+const languageNames = { 'zh-CN': '普通话', 'en-US': '美式英语', 'en-GB': '英式英语' }
+const localDefault = (engine: string): LocalSpeechSelection =>
+  engine === 'kokoro' ? { engine, role: '女1', speed: 1 } : { engine: 'windows' }
+
+function LocalSpeechSettings({ settings, api, onSaved, disabled }: SpeechSettingsProps) {
+  const [inventory, setInventory] = useState<LocalSpeechInventory>()
+  const [edit, setEdit] = useState<LocalSpeechSelection | null>()
+  const [language, setLanguage] = useState<LocalSpeechPreview['language']>('zh-CN')
+  const [preview, setPreview] = useState<{ voice: string; wavBase64: string }>()
+  const [busy, setBusy] = useState<'preview' | 'save'>()
+  const [error, setError] = useState(''), [status, setStatus] = useState('')
+  useEffect(() => {
+    let active = true
+    api.localSpeechVoices?.().then(value => { if (active) setInventory(value) },
+      () => { if (active) setError('无法读取本机声库，请重新打开设置后再试。') })
+    return () => { active = false }
+  }, [api.localSpeechVoices])
+  const installed = useCallback((current: LocalSpeechInventory) => {
+    setInventory(current)
+    setStatus('Kokoro 已安装，可离线试听。')
+  }, [])
+  const saved = settings.profile.localSpeech
+  const choice = edit === undefined ? saved : edit
+  const draft = choice ?? localDefault(inventory?.defaultEngine ?? 'windows')
+  const needsPack = draft.engine === 'kokoro' && !!inventory?.kokoro.reason
+  const missingVoice = draft.engine === 'windows' && draft.voice && !inventory?.windows.voices.some(v => v.name === draft.voice)
+  const unavailable = inventory?.[draft.engine].reason || (missingVoice ? '已保存的 Windows 声音不可用，请重新选择。' : '')
+  const change = (selection: LocalSpeechSelection | null) => {
+    setEdit(selection); setPreview(undefined); setError(''); setStatus('')
+  }
+  const listen = async () => {
+    if (!api.previewLocalSpeech) return
+    setBusy('preview'); setError(''); setPreview(undefined)
+    try { setPreview(await api.previewLocalSpeech({ selection: draft, language })) }
+    catch (cause) { setError(cause instanceof Error ? cause.message : '本机试听失败，请检查声库。') }
+    finally { setBusy(undefined) }
+  }
+  const save = async () => {
+    setBusy('save'); setError(''); setStatus('')
+    try {
+      await api.saveProfile({ expectedRevision: settings.profile.revision, roles: settings.profile.roles, localSpeech: choice ?? null })
+      onSaved(await api.read())
+      setEdit(undefined); setStatus('本机配音已保存，新任务生效。')
+    } catch (cause) { setError(cause instanceof Error ? cause.message : '本机配音设置未保存。') }
+    finally { setBusy(undefined) }
+  }
+  return <section aria-label="本机配音" className="settings-service">
+    <h3>本机配音</h3>
+    {!inventory && !error && <small>正在读取本机声库…</small>}
+    {inventory && <fieldset disabled={!!busy || disabled} style={{ display: 'grid', gap: 10, margin: 0, padding: 0, border: 0 }}>
+      <div className="settings-service-fields">
+        <label>本机声库<select aria-label="本机声库" value={choice?.engine ?? 'auto'}
+          onChange={event => change(event.target.value === 'auto' ? null
+            : event.target.value === saved?.engine ? saved : localDefault(event.target.value))}>
+          <option value="auto">自动选择</option>
+          <option value="windows" disabled={!!inventory.windows.reason}>Windows 系统语音{inventory.windows.reason && '（不可用）'}</option>
+          <option value="kokoro" disabled={!!inventory.kokoro.reason && !api.kokoroInstallation}>
+            Kokoro 1.0{inventory.kokoro.reason ? '（需安装）' : '（已安装）'}
+          </option>
+        </select></label>
+        {choice && (draft.engine === 'kokoro' ? <>
+          <label>默认角色<select aria-label="默认角色" value={draft.role}
+            onChange={event => change({ ...draft, role: event.target.value as typeof draft.role })}>
+            {kokoroRoles.map(role => <option key={role}>{role}</option>)}
+          </select></label>
+          <label>默认语速 · {draft.speed.toFixed(2)} 倍<input aria-label="默认语速" type="range" {...kokoroSpeed}
+            step="0.05" value={draft.speed} style={{ accentColor: 'var(--accent)', width: '100%' }}
+            onChange={event => change({ ...draft, speed: event.target.valueAsNumber })} /></label>
+        </> : <label>系统声音<select aria-label="系统声音" value={draft.voice ?? ''} style={{ minWidth: 0 }}
+          onChange={event => change(event.target.value ? { engine: 'windows', voice: event.target.value } : { engine: 'windows' })}>
+          <option value="">按语言自动选择</option>
+          {missingVoice && <option value={draft.voice} disabled>{draft.voice}（不可用）</option>}
+          {inventory.windows.voices.map(v => <option key={v.name} value={v.name}>{v.name} · {v.culture}</option>)}
+        </select></label>)}
+      </div>
+      {!choice ? <small>英语和分角色台词优先使用 Kokoro。完全访问任务首次需要时会自动下载安装，其他权限请先在此安装。仅在本机合成 WAV。</small>
+        : unavailable ? <small>{unavailable}</small> : <small>{draft.engine === 'kokoro'
+        ? '同一编号在每种语言中都有对应音色。台词指定角色时优先使用指定角色。'
+        : '台词指定语言时，优先使用该语言的系统声音。'} 本机合成 WAV，不调用语音 API。</small>}
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+        {draft.engine === 'kokoro' && !needsPack && <label>试听语言 <select aria-label="试听语言" value={language}
+          onChange={event => { setLanguage(event.target.value as typeof language); setPreview(undefined); setError('') }}>
+          {localSpeechLanguages.map(lang => <option key={lang} value={lang}>{languageNames[lang]}</option>)}
+        </select></label>}
+        <button type="button" disabled={!!unavailable} onClick={() => void listen()}>{busy === 'preview' ? '正在合成…' : '试听音色'}</button>
+        <button type="button" className="primary-button" disabled={choice?.engine === 'windows' && !!unavailable} onClick={() => void save()}>保存本机配音</button>
+        {draft.engine === 'windows' && !inventory.kokoro.reason && <button type="button"
+          onClick={() => change(saved?.engine === 'kokoro' ? saved : localDefault('kokoro'))}>使用 Kokoro</button>}
+        {status && <span role="status">{status}</span>}
+      </div>
+      {preview && <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+        <audio aria-label="本机试听录音" controls autoPlay style={{ height: 36, maxWidth: '100%' }}
+          src={`data:audio/wav;base64,${preview.wavBase64}`} onError={() => setError('无法播放试听录音，请重新试听。')} />
+        <small>{preview.voice}</small>
+      </div>}
+    </fieldset>}
+    <DismissibleError message={error} onDismiss={() => setError('')} />
+    {inventory?.kokoro.reason && (api.kokoroInstallation && api.localSpeechVoices
+      ? <KokoroInstaller install={api.kokoroInstallation} voices={api.localSpeechVoices} onReady={installed} disabled={disabled} />
+      : <details><summary>如何使用 Kokoro</summary>
+        <small>已安装的可信语音包放在 %LOCALAPPDATA%\Guoling\voices\kokoro，或通过配套启动器加载。</small>
+      </details>)}
+  </section>
+}
+
+export function SpeechSettingsSection({ settings, api, onSaved, disabled = false }: SpeechSettingsProps) {
   const saved = settings.profile.speech
   const [enabled, setEnabled] = useState(Boolean(saved))
   const [draft, setDraft] = useState<SpeechGenerationSelection>(() => saved ?? blankSelection())
@@ -39,7 +148,9 @@ export function SpeechSettingsSection({ settings, api, onSaved, disabled = false
     } catch (cause) { setError(cause instanceof Error ? cause.message : '语音配置未保存') }
     finally { setBusy(false) }
   }
-  return <section aria-label="语音 API（OpenAI兼容）" className="settings-service">
+  return <>
+  {api.localSpeechVoices && api.previewLocalSpeech && <LocalSpeechSettings settings={settings} api={api} onSaved={onSaved} disabled={disabled} />}
+  <section aria-label="语音 API（OpenAI兼容）" className="settings-service">
     <h3 style={{ fontSize: 14, margin: '0 0 8px' }}>语音 API（OpenAI兼容）</h3>
     <fieldset disabled={busy || disabled} style={{ border: 0, padding: 0, margin: 0, display: 'grid', gap: 10 }}>
       <label><input aria-label="启用语音 API" type="checkbox" checked={enabled} onChange={event => { setEnabled(event.target.checked); setStatus('') }} /> 启用语音 API</label>
@@ -75,4 +186,5 @@ export function SpeechSettingsSection({ settings, api, onSaved, disabled = false
     </fieldset>
     <DismissibleError message={error} onDismiss={() => setError('')} />
   </section>
+  </>
 }

@@ -3,7 +3,7 @@ import type { WebFrameMain } from 'electron'
 import type { VideoAudio } from '../../../shared/html/videoAudio'
 import { connectVideoAudio } from '../../../shared/html/videoAudioRuntime'
 import { captureContexts } from './audioContextCapture'
-import { captureFilmCues, describeSound, listenRadius, trackNames } from './filmListen'
+import { captureFilmCues, measureSound, listenRadius, trackNames } from './filmListen'
 import { observeNewAudio, runFrameScript } from './videoClock'
 
 const sampleRate = 48_000
@@ -382,19 +382,20 @@ async function prepareAudio(frames: readonly WebFrameMain[], signal?: AbortSigna
 
 async function sampleLevels({ read, played, plan }: Awaited<ReturnType<typeof prepareAudio>>,
   seconds: number[], duration: number, signal?: AbortSignal) {
-  const results: { seconds: number; sound: string }[] = []
+  const results: { seconds: number; sound: string; from: number; to: number; measurement?: ReturnType<typeof measureSound> }[] = []
   for (const time of seconds) {
     signal?.throwIfAborted()
     const offset = Math.round(Math.max(0, time - listenRadius) * sampleRate)
     const count = Math.round(Math.min(duration, time + listenRadius) * sampleRate) - offset
-    let sound = '无法取样'
+    let measurement: ReturnType<typeof measureSound> | undefined
     if (count > 0 && (played || plan.audio)) {
       try {
         const tracks = await Promise.all(Object.keys(trackNames).map(track => read(offset, count, track)))
-        sound = describeSound(tracks, !!plan.warnings.length)
+        measurement = measureSound(tracks, !!plan.warnings.length)
       } catch { signal?.throwIfAborted() }
     }
-    results.push({ seconds: time, sound })
+    results.push({ seconds: time, from: offset / sampleRate, to: (offset + count) / sampleRate,
+      sound: measurement?.sound ?? '无法取样', measurement })
   }
   return results
 }

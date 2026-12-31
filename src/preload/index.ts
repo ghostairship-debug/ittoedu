@@ -328,6 +328,9 @@ const desktopAPI = Object.freeze<DesktopAPI>({
     saveKey: key => invoke(IPC_CHANNELS.pixabaySettings, { type: 'save-key', key }),
   },
   executionSettings: {
+    localSpeechVoices: () => invoke(IPC_CHANNELS.executionSettings, { type: 'local-speech-voices' }),
+    kokoroInstallation: action => invoke(IPC_CHANNELS.executionSettings, { type: 'kokoro-installation', action }),
+    previewLocalSpeech: input => invoke(IPC_CHANNELS.executionSettings, { type: 'preview-local-speech', input }),
     testSearch: query => invoke(IPC_CHANNELS.executionSettings, { type: 'test-search', query }),
     startOAuthLogin: (id, revision) => invoke(IPC_CHANNELS.executionSettings, { type: 'oauth-login-start', id, revision }),
     oauthLoginStatus: loginId => invoke(IPC_CHANNELS.executionSettings, { type: 'oauth-login-status', loginId }),

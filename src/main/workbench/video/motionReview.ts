@@ -2,6 +2,30 @@ import { reviewClockSteps, videoFrameCount } from './videoClock'
 
 type Span = { start: number; end?: number }
 
+export type ObservationSelection = {
+  times?: number[]
+  range?: [number, number]
+  count?: number
+  region?: { x: number; y: number; width: number; height: number }
+}
+
+// Explicit requests do not receive the automatic before/after thumbnails
+// used by motionReviewTimes. Preserve absolute instants until capture.
+export function observationTimes({ times, range, count = 5 }: ObservationSelection) {
+  if (times && range) throw new Error('请单独指定 times 或 range。')
+  if (range) {
+    const [start, end] = range
+    if (range.length !== 2 || !(end > start) || start < 0 || !Number.isFinite(end))
+      throw new Error('range 需要有效的起止秒数。')
+    if (!Number.isInteger(count) || count < 2 || count > 16) throw new Error('区间均匀采样需要 2 至 16 帧。')
+    return Array.from({ length: count }, (_, i) => i === count - 1 ? end : start + (end - start) * i / (count - 1))
+  }
+  if (!times) return [0]
+  if (!times.length || times.length > 16 || !times.every(t => Number.isFinite(t) && t >= 0))
+    throw new Error('times 需要 1 至 16 个非负秒数。')
+  return times
+}
+
 // Select on the same grid as reviewClockSteps and the encoder. Across a cut
 // the first or last tick can be the *only* visible part of a short gesture.
 // Spend the thumbnail budget at both edges before filling in longer spans.

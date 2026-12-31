@@ -4,15 +4,17 @@ import type { MediaConnectionCapability } from './media/MediaCapabilityService'
 
 /** Capture the explicitly configured speech role, independently of conversation/images. */
 export function freezeSpeechSelection(view: ExecutionSettingsView): SpeechSelectionSnapshot {
+  const local: SpeechSelectionSnapshot = {}
+  if (view.profile.localSpeech) local.local = structuredClone(view.profile.localSpeech)
   const selected = view.profile.speech
-  if (!selected) return { unavailableReason: '未配置语音 API；本机语音可独立使用。' }
+  if (!selected) return { ...local, unavailableReason: '未配置语音 API；本机语音可独立使用。' }
   const entry = view.connections.find(value => value.connection.id === selected.connectionId)
   if (!entry || entry.revoked || !entry.hasCredential)
-    return { unavailableReason: '所选语音 API 连接没有可用凭据或已撤销。' }
+    return { ...local, unavailableReason: '所选语音 API 连接没有可用凭据或已撤销。' }
   const connection = entry.connection
   if (connection.auth.kind !== 'api-key' || !['openai-chat', 'openai-responses'].includes(connection.protocol))
-    return { unavailableReason: '语音 API 需要 OpenAI 兼容 Speech 接口的 API Key 连接；当前登录方式未接入该接口。' }
-  return { selection: structuredClone(selected), connection: structuredClone(connection) }
+    return { ...local, unavailableReason: '语音 API 需要 OpenAI 兼容 Speech 接口的 API Key 连接；当前登录方式未接入该接口。' }
+  return { ...local, selection: structuredClone(selected), connection: structuredClone(connection) }
 }
 
 export function speechConnectionCapability(snapshot: SpeechSelectionSnapshot): MediaConnectionCapability | undefined {

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { inspectHtmlSource, type HtmlSourceNode } from '../../../shared/html/htmlSourceStructure'
 import { filmSourceExcerpts } from './filmSourceExcerpts'
+import { movieSourceTimes } from './movieSourceTimes'
 
 const track = z.enum(['speech', 'music', 'sfx', 'other'])
 export const filmQuery = z.strictObject({
@@ -91,6 +92,10 @@ export function readFilmAudio(source: string, { audio, tracks }: z.infer<typeof 
     selected.push(cue)
     parts.push((prior ? '此前起播，时长未标 ' : '') + '[' + cue.from + ',' + cue.to + ')\n' + source.slice(cue.from, cue.to))
   }
-  if (!selected.length) return '该时段未找到相应的 data-at 标签。'
-  return parts.join('\n') + filmSourceExcerpts(source, roots, selected, start, stop)
+  const hints = movieSourceTimes(source, roots, [{ from: 0, to: source.length }])
+    .filter(hint => hint.start < stop && (hint.end === undefined ? hint.start >= start : hint.end > start))
+    .map(({ label, start, end }) => label + ' ' + start + (end === undefined ? '' : '–' + end) + ' 秒')
+  const text = selected.length ? parts.join('\n') + filmSourceExcerpts(source, roots, selected, start, stop)
+    : '该时段未找到相应的 data-at 标签。'
+  return text + (hints.length ? '\n原稿时间线索（仅供定位）\n' + hints.join('\n') : '')
 }

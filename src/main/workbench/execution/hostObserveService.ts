@@ -1,0 +1,45 @@
+import type { DocumentSnapshot } from '../../../shared/workbench/document'
+import type { DocumentHostService } from '../DocumentHostService'
+import { samplePageFrames } from '../video/exportVideo'
+import { observationTimes, type ObservationSelection } from '../video/motionReview'
+
+export type ObserveWorkInput = ObservationSelection & {
+  host: DocumentHostService
+  snapshot: DocumentSnapshot
+  signal?: AbortSignal
+  /** Fallback only for pages without a registered film duration. */
+  duration?: number
+  fps?: number
+  width?: number
+  height?: number
+  includeAudio?: boolean
+}
+
+/** Read the supplied live revision in an isolated renderer. Coordinates are
+ * viewport pixels. A duplicate points to the first matching frame in seconds. */
+export async function observeWork(input: ObserveWorkInput) {
+  const { host, snapshot, signal = new AbortController().signal, width = 1024, height = 576,
+    duration, fps = 30, region, includeAudio } = input
+  signal.throwIfAborted()
+  const seconds = observationTimes(input)
+  if (![width, height].every(v => Number.isInteger(v) && v >= 2 && v <= 1920) ||
+    !Number.isFinite(fps) || fps <= 0 || fps > 60) throw new Error('观察视口尺寸或帧率无效。')
+  if (region) {
+    const { x, y, width: w, height: h } = region
+    if (![x, y, w, h].every(Number.isInteger) || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > width || y + h > height)
+      throw new Error('region 必须是观察视口内的整数像素矩形。')
+  }
+  const result = await samplePageFrames(host, snapshot, seconds, signal, undefined,
+    { width, height, duration, fps, region, includeAudio })
+  const seen = new Map<string, number>()
+  const frames = result.frames.map(frame => {
+    const { pixelHash, width, height } = frame
+    if (!pixelHash || !width || !height) throw new Error('未取得完整的观察帧像素。')
+    const duplicateOf = seen.get(pixelHash)
+    if (duplicateOf === undefined) seen.set(pixelHash, frame.seconds)
+    return { ...frame, width, height, pixelHash, duplicate: duplicateOf !== undefined, duplicateOf }
+  })
+  return { revision: snapshot.revision, duration: result.duration, fps, frames,
+    errors: result.errors ?? [], warnings: result.warnings,
+    ...(includeAudio && { audio: { tracks: result.tracks, levels: result.levels } }) }
+}

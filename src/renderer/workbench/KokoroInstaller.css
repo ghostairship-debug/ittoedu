@@ -1,0 +1,24 @@
+.kokoro-installer {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel-bg);
+}
+.kokoro-installer__row,
+.kokoro-installer__progress {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+.kokoro-installer__progress progress {
+  accent-color: var(--accent);
+  flex: 1 1 140px;
+  min-width: 0;
+  height: 12px;
+}
+.kokoro-installer__progress small { font-variant-numeric: tabular-nums; }

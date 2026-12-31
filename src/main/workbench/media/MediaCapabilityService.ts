@@ -5,6 +5,7 @@
  */
 import type { HostMediaInput } from '../../../core/tools/mediaResource'
 import { localSoundNotation } from '../../../shared/workbench/localSoundCues'
+import { kokoroSpeed } from '../../../shared/workbench/speechSettings'
 
 const localSoundKinds = ['music', 'sfx'] as const
 export type LocalSoundKind = typeof localSoundKinds[number]
@@ -33,6 +34,7 @@ export interface SpeechCapability {
   formats: readonly SpeechFormat[]
   defaultFormat: SpeechFormat
   voiceCultures?: Readonly<Record<string, string>>
+  roleHint?: string
   instructions?: boolean
   speed?: { min: number; max: number; default: number }
   maxInputCharacters?: number
@@ -41,7 +43,7 @@ export interface SpeechCapability {
 export interface MediaLocalSpeechCapability {
   kind: 'speech'
   route: 'windows-local'
-  model: 'Windows.SystemSpeech'
+  model: 'Windows.SystemSpeech' | 'Kokoro-82M v1.0'
   verified: true
   billing: 'local'
   speech: SpeechCapability
@@ -118,6 +120,8 @@ interface RunState {
   writable: boolean
   capabilities: ReadonlyMap<CapabilityKey, MediaCapability>
   prepareLocalSpeech?: (signal?: AbortSignal) => Promise<boolean>
+  resolveLocalSpeech?: (input: MediaGenerateInput, signal: AbortSignal, writable: boolean) =>
+    Promise<{ capability?: MediaLocalSpeechCapability; reason?: string }>
   unavailableReasons?: Partial<Record<CapabilityKey, string>>
   controllers: Set<AbortController>
 }
@@ -148,10 +152,19 @@ function validInput(input: MediaGenerateInput, localSound: boolean): string | nu
   if (input.referenceResources !== undefined && (input.referenceResources.length > 5
     || input.referenceResources.some(value => typeof value !== 'string' || !value || value.length > 512))) return '参考素材句柄无效'
   if (input.voice !== undefined && (typeof input.voice !== 'string' || !input.voice.trim() || input.voice.length > 200)) return '语音角色无效'
+  if (input.role !== undefined && (typeof input.role !== 'string' || !input.role.trim())) return '配音角色名无效'
   if (input.format !== undefined && !['mp3', 'wav'].includes(input.format)) return '语音格式无效'
   if (input.engine !== undefined && !speechEngines.includes(input.engine)) return '语音引擎无效'
   if (input.instructions !== undefined && (typeof input.instructions !== 'string' || !input.instructions.trim() || input.instructions.length > 4096)) return '语音表演说明为空或超过 4096 字符'
   if (input.speed !== undefined && (!Number.isFinite(input.speed) || input.speed < 0.25 || input.speed > 4)) return '语音速度须在 0.25–4.0 之间'
+  // Reject impossible local takes before a job can request a model download.
+  if (input.kind === 'speech' && input.engine !== 'remote') {
+    if (input.format === 'mp3') return '本机配音只支持 WAV 格式'
+    if (input.instructions !== undefined) return '本机配音不支持表演 instructions，请明确选择支持表演指令的语音 API'
+    if (input.durationSeconds !== undefined || input.referenceResources?.length) return '本机配音不支持指定时长或参考音频'
+    if (input.speed !== undefined && (input.speed < kokoroSpeed.min || input.speed > kokoroSpeed.max))
+      return `本机配音 speed 语速范围为 ${kokoroSpeed.min}–${kokoroSpeed.max}`
+  }
   if (localSound) {
     if (input.engine === 'remote' || input.format === 'mp3' || input.referenceResources?.length)
       return '本机配乐和音效仅生成 WAV，不支持远程引擎或参考素材'
@@ -171,6 +184,7 @@ export class MediaCapabilityService {
 
   /** The caller has already resolved the real Connection and frozen run scope. */
   beginRun(runId: string, input: { writable: boolean; capabilities?: readonly MediaCapability[]; unavailableReasons?: Partial<Record<CapabilityKey, string>>
+    resolveLocalSpeech?: RunState['resolveLocalSpeech']
     loadLocalSpeech?: (signal?: AbortSignal) => Promise<{ capability?: MediaLocalSpeechCapability; reason?: string
       approval?: 'denied' | 'interrupted' }> }): void {
     if (this.runs.has(runId)) throw new Error('媒体任务已开始')
@@ -181,7 +195,8 @@ export class MediaCapabilityService {
       if (!kinds.includes(capability.kind) || capabilities.has(key)) throw new Error('媒体连接能力重复或无效')
       capabilities.set(key, structuredClone(capability))
     }
-    const run: RunState = { stopped: false, writable: input.writable, capabilities, unavailableReasons: structuredClone(input.unavailableReasons), controllers: new Set() }
+    const run: RunState = { stopped: false, writable: input.writable, capabilities, resolveLocalSpeech: input.resolveLocalSpeech,
+      unavailableReasons: structuredClone(input.unavailableReasons), controllers: new Set() }
     const load = input.loadLocalSpeech
     if (load && !capabilities.has('speech:local')) {
       // Enumerating installed voices starts a Windows helper. Only a media request needs those facts.
@@ -193,8 +208,12 @@ export class MediaCapabilityService {
         const ready = load(signal).then(({ capability, reason, approval }) => {
           if (signal?.aborted || approval === 'interrupted') return false
           if (capability) capabilities.set('speech:local', structuredClone(capability))
-          else if (reason) (run.unavailableReasons ??= {})['speech:local'] = reason
-          run.prepareLocalSpeech = undefined
+          else {
+            capabilities.delete('speech:local')
+            if (reason) (run.unavailableReasons ??= {})['speech:local'] = reason
+          }
+          // A managed pack may be installed while this run is still active.
+          if (!run.resolveLocalSpeech || approval === 'denied') run.prepareLocalSpeech = undefined
           return true
         }, error => {
           if (signal?.aborted) return false
@@ -212,7 +231,7 @@ export class MediaCapabilityService {
   supportsLocalSpeech(runId: string) {
     const run = this.runs.get(runId)
     return !!run?.writable && !run.stopped && !!this.adapters.get('speech')?.readResource
-      && (!!run.prepareLocalSpeech || run.capabilities.has('speech:local'))
+      && (!!run.resolveLocalSpeech || !!run.prepareLocalSpeech || run.capabilities.has('speech:local'))
   }
 
   supportsLocalSound(runId: string) {
@@ -250,21 +269,28 @@ export class MediaCapabilityService {
     const bad = validInput(input, run.capabilities.get(input.kind)?.route === 'local-synthesis')
     if (bad) return { status: 'rejected', kind: input.kind, reason: bad }
     if (run.stopped || options?.signal?.aborted) return { status: 'rejected', kind: input.kind, reason: '任务已停止' }
-    if (!run.writable) return { status: 'rejected', kind: input.kind, reason: '当前任务没有媒体生成授权' }
     const key = capabilityKey(input.kind, input.engine)
-    if (key === 'speech:local' && run.prepareLocalSpeech) {
-      const ready = await run.prepareLocalSpeech(options?.signal)
-      if (run.stopped || this.runs.get(runId) !== run || options?.signal?.aborted) return { status: 'rejected', kind: input.kind, reason: '任务已停止' }
-      if (!ready) return { status: 'rejected', kind: input.kind, reason: '语音准备已中止' }
-    }
-    const capability = run.capabilities.get(key), adapter = this.adapters.get(input.kind)
-    const diagnostic = (!capability ? run.unavailableReasons?.[key] ?? (input.engine !== 'remote' ? run.unavailableReasons?.[input.kind] : undefined) : undefined) ?? capabilityDiagnostic(capability)
-    if (diagnostic || !capability || !adapter) return { status: 'not-configured', kind: input.kind, reason: diagnostic ?? '当前连接没有已验证可用的媒体生成通道' }
     const controller = new AbortController()
     const onAbort = () => controller.abort()
     options?.signal?.addEventListener('abort', onAbort, { once: true })
     run.controllers.add(controller)
     try {
+      // A discovery snapshot may predate an installation, or describe a
+      // different language. Resolve the actual line without changing siblings.
+      let resolved
+      if (key === 'speech:local' && run.resolveLocalSpeech)
+        resolved = await run.resolveLocalSpeech(input, controller.signal, run.writable)
+      if (!run.writable) return { status: 'rejected', kind: input.kind,
+        reason: '当前任务没有媒体生成授权' + (resolved?.reason ? '。' + resolved.reason : '') }
+      if (key === 'speech:local' && !resolved && run.prepareLocalSpeech && !await run.prepareLocalSpeech(controller.signal))
+        return { status: 'rejected', kind: input.kind, reason: '语音准备已中止' }
+      if (run.stopped || this.runs.get(runId) !== run || controller.signal.aborted)
+        return { status: 'rejected', kind: input.kind, reason: '任务已停止' }
+      const capability = resolved ? resolved.capability : run.capabilities.get(key)
+      const adapter = this.adapters.get(input.kind)
+      const diagnostic = (!capability ? resolved?.reason ?? run.unavailableReasons?.[key]
+        ?? (input.engine !== 'remote' ? run.unavailableReasons?.[input.kind] : undefined) : undefined) ?? capabilityDiagnostic(capability)
+      if (diagnostic || !capability || !adapter) return { status: 'not-configured', kind: input.kind, reason: diagnostic ?? '当前连接没有已验证可用的媒体生成通道' }
       const job = await adapter.submit({ ...structuredClone(input), runId, capability: structuredClone(capability), signal: controller.signal })
       // A provider may finish after Stop. Preserve its job fact, but do not
       // make it an actionable result for the stopped task.

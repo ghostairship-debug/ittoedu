@@ -7,6 +7,7 @@ import { compileDelivery } from '../../../core/delivery'
 import { minify } from '../../../core/delivery/html'
 import type { ArtifactGroupInput } from '../../../core/tools/artifactGroup'
 import { compileHtmlModules } from './compileHtmlModules'
+import { packageHtmlModules } from './packagedModules'
 import type { HtmlDocumentExportRequest } from '../../../shared/workbench/htmlDocumentExport'
 import { ToolError } from '../../../core/tools/ToolError'
 import { UserFacingError } from '../../../shared/errors'
@@ -63,10 +64,14 @@ export async function preparePortableHtml(group: ArtifactGroupInput | OfflineDoc
   const offline = 'closure' in group
   const error = (reason: string) => unavailable(reason, offline)
   if (group.text === undefined) throw error('HTML 入口无法解码。')
-  const closure = offline ? group.closure : extractHtmlResources({ html: group.text, siblingFiles: group.siblingFiles, portableData: true })
   const siblings = offline ? group.closure.siblingFiles : group.siblingFiles
-  const globals = materialScriptGlobals(siblings ? group.text : closure.html, siblings, closure.localReferences)
-  if (hasMaterialPlaceholder(group.text, 'html', globals) || !siblings && hasMaterialPlaceholder(closure.html, 'html', globals)
+  // Sealed groups can bypass DocumentHostService. Resolve only the built-in
+  // film module here, using the same captured dependencies and no disk reads.
+  const text = group.text.includes('guoling/film') ? await packageHtmlModules(group.text, undefined, undefined, true) : group.text
+  const closure = offline && text === group.text ? group.closure
+    : extractHtmlResources({ html: text, siblingFiles: siblings, portableData: true })
+  const globals = materialScriptGlobals(siblings ? text : closure.html, siblings, closure.localReferences)
+  if (hasMaterialPlaceholder(text, 'html', globals) || !siblings && hasMaterialPlaceholder(closure.html, 'html', globals)
     || closure.localReferences.some(name => {
       const bytes = siblings?.get(name)
       return bytes && hasMaterialFilePlaceholder(name, bytes, globals)
@@ -100,8 +105,8 @@ export async function preparePortableHtml(group: ArtifactGroupInput | OfflineDoc
     warnings.push(...result.diagnostics)
     return encodePortableHtml(result.html)
   }
-  if (!closure.localReferences.length) return offline ? finish(refreshHtmlAuthoringConsumer(group.text)) : group.bytes
-  const { page, embed, embedScript } = embedHtmlMedia(group.text, closure, warnings, offline)
+  if (!closure.localReferences.length) return offline || text !== group.text ? finish(refreshHtmlAuthoringConsumer(text)) : group.bytes
+  const { page, embed, embedScript } = embedHtmlMedia(text, closure, warnings, offline)
   const embedModules = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).map(([key, code]) =>
     [key, /\.css$/i.test(key) ? embed(code) : /\.(?:csv|json)$/i.test(key) ? code : embedScript(code)]))
   const overrides = closure.moduleOverrides && Object.fromEntries(Object.entries(closure.moduleOverrides)

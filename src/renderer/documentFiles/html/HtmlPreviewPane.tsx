@@ -1385,7 +1385,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
           boxSizing: 'border-box', border: '1px dashed #187569', background: '#209a891a', zIndex: 10 }} />}
         <iframe ref={frame} data-document-id={committed.documentId} data-epoch={committed.epoch}
           data-revision={canReadPage ? lease.revision : undefined} data-linked-source-version={lease.linkedSourceVersion} title="HTML 预览" src={lease.url} sandbox={previewSandbox} referrerPolicy="no-referrer"
-          onPointerDown={pickPreview} onDoubleClick={pickPreview}
+          allowFullScreen={source.includes('guoling/film')} onPointerDown={pickPreview} onDoubleClick={pickPreview}
           data-authoring-active={editMode || modePending || contentEditing || inspecting || hand || undefined}
           style={{ pointerEvents: hand || marginBox || modePending || modeIssue || gestureFrame && transform.current?.gesture.mode !== 'drag'
             ? 'none' : undefined, left: canvas.left, top: canvas.top,

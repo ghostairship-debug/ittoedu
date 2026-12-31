@@ -40,7 +40,7 @@ import { BrowserActionApprovals, type BrowserActionApproval, type BrowserTaskAct
 import { MediaCapabilityService } from './media/MediaCapabilityService'
 import { LocalSoundMediaJobAdapter } from './media/LocalSoundMediaJobAdapter'
 import { SpeechMediaJobAdapter } from './media/SpeechMediaJobAdapter'
-import { WindowsSpeechSynthesizer } from './media/WindowsSpeechSynthesizer'
+import { desktopSpeech } from './media/LocalSpeech'
 import { freezeSpeechSelection, speechConnectionCapability } from './speechSelection'
 import { DelegationJobService } from './delegation/DelegationJobService'
 import { AcpDelegationRunner } from './delegation/AcpDelegationRunner'
@@ -291,7 +291,7 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
     } })
   const speechSelections = new Map<string, SpeechSelectionSnapshot>()
   const mediaDirectory = path.join(directory, 'media')
-  const speech = new SpeechMediaJobAdapter({ directory: mediaDirectory, local: new WindowsSpeechSynthesizer(),
+  const speech = new SpeechMediaJobAdapter({ directory: mediaDirectory, desktop: desktopSpeech,
     resolveConnection: async (capability, runId) => {
       const connection = speechSelections.get(runId)?.connection
       if (!connection || connection.id !== capability.connectionId || connection.revision !== capability.connectionRevision)
@@ -585,13 +585,9 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
         approvals.beginRun(grant.runId, input => !controller.signal.aborted && browserTaskActionWithinGrant(grant, input))
         const remoteSpeech = speechConnectionCapability(speechSelection)
         controller.signal.throwIfAborted()
-        media.beginRun(grant.runId, { writable: grant.actor === 'agent' && !!grant.fileAccess && grant.fileAccess.permission !== 'read-only',
-          capabilities: remoteSpeech ? [remoteSpeech] : [], loadLocalSpeech: async signal => {
-            signal?.throwIfAborted()
-            const result = await speech.discoverLocal()
-            signal?.throwIfAborted()
-            return result
-          },
+        const permission = grant.actor === 'agent' ? grant.fileAccess?.permission ?? 'read-only' : 'read-only'
+        media.beginRun(grant.runId, { writable: permission !== 'read-only',
+          capabilities: remoteSpeech ? [remoteSpeech] : [], ...speech.localRoute(speechSelection.local, permission),
           unavailableReasons: remoteSpeech ? {} : { 'speech:remote': speechSelection.unavailableReason ?? '本次任务未配置远程语音 API。' } })
       } catch (error) {
         controller.abort(); deliverySignals.delete(grant.runId)

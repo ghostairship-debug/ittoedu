@@ -84,6 +84,7 @@ export interface DesktopAPI {
   workflowLibrary?: import('./workbench/workflowLibrary').WorkflowLibraryAPI
   externalMcp?: import('./workbench/external').ExternalMcpAPI
   executionSettings?: import('./workbench/executionSettingsDesktop').ExecutionSettingsAPI
+    & import('./workbench/speechSettings').LocalSpeechSettingsAPI
   pixabaySettings?: import('./workbench/pixabaySettingsDesktop').PixabaySettingsAPI
   workspaceFiles?: import('./workbench/workspaceFiles').WorkspaceFilesAPI
   studioFiles?: import('./workbench/studioFiles').StudioFilesAPI

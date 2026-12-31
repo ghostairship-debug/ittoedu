@@ -2,7 +2,7 @@ import type { ModelConnectionSnapshot, ModelJsonObject, ModelSelection } from '.
 import { effectiveModelProtocol } from './modelRouting'
 import type { BodyStreamingRecord } from './bodyStreaming'
 import type { ModelCapabilityRecord } from './modelCapabilities'
-import type { SpeechGenerationSelection } from './speechSettings'
+import type { LocalSpeechSelection, SpeechGenerationSelection } from './speechSettings'
 
 export const executionRoles = ['conversation', 'vision', 'imageGenerate', 'imageEdit', 'compression'] as const
 /** Conversation covers dialogue and planning; the other model roles remain independent. */
@@ -29,6 +29,7 @@ export interface ExecutionProfile {
   search?: import('./searchSettings').SearchSettings
   /** An explicit remote speech route; ordinary text/image roles never enable it. */
   speech?: SpeechGenerationSelection | null
+  localSpeech?: LocalSpeechSelection | null
   /** Frozen when a new root task starts; its descendants share this capacity. */
   nativeConcurrencyLimit?: number
   roles: Record<Exclude<ExecutionRole, 'compression'>, ExecutionRoleSelection | null> & { compression?: ExecutionRoleSelection | null }
@@ -72,6 +73,7 @@ export interface SaveExecutionProfile {
   search?: import('./searchSettings').SearchSettings
   /** Omission preserves the saved route; null explicitly disables the remote speech API. */
   speech?: SpeechGenerationSelection | null
+  localSpeech?: LocalSpeechSelection | null
   nativeConcurrencyLimit?: number
 }
 export interface ExecutionSelectionSnapshot extends ModelSelection {

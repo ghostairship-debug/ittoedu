@@ -5,6 +5,29 @@ import { htmlOwner, localReference } from '../../../shared/html/v2/glxLocalRefer
 import type { ExecutionRunRecord, ExecutionStart } from '../../../shared/workbench/execution'
 import { normalizeWorkspacePath, sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import { contextSourceIndex } from './ExecutionContextProjection'
+import { localRoleVoice } from '../media/KokoroSpeechSynthesizer'
+
+/** One live cast per run. Reserve synchronously before synthesis so concurrent
+ * lines cannot both claim the same voice. Keep voice IDs for later retakes. */
+export class LocalSpeechCast {
+  private readonly roles = new Map<string, Map<string, string>>()
+
+  assign(culture: string, names: readonly string[], role: string, explicit?: string) {
+    const key = role.trim().normalize('NFKC').toLowerCase()
+    const cast = this.roles.get(culture) ?? new Map<string, string>()
+    this.roles.set(culture, cast)
+    const previous = cast.get(key)
+    if (previous && (!explicit || explicit === previous) && names.includes(previous)) return previous
+    const used = new Set(cast.values())
+    const first = explicit ?? localRoleVoice(names, key)
+    const voice = first && !used.has(first) ? first
+      : names.find(name => !used.has(name))
+    if (!voice || explicit && voice !== explicit)
+      throw new Error(`当前 ${culture} 声库无法为「${role}」分配独立声音。请另选音色，或切换到有足够音色的 Kokoro 声库或语音 API。`)
+    cast.set(key, voice)
+    return voice
+  }
+}
 
 type SpeakingVoice = Pick<ArtifactDeliveryResult, 'role' | 'voice'>
 export type SpeechCast = {
@@ -67,7 +90,7 @@ export function speechCastSources(input: Pick<ExecutionStart, 'inputContext' | '
       groups.get(key)!.files.push(name)
     }
     return {
-      hint: groups.size ? '上次配音（已核当前文件；续录沿用原 role，用户指定换声时按新要求）\n'
+      hint: groups.size ? '上次配音（已核当前文件；同语言续录沿用原 role 和 voice，用户指定换声时按新要求）\n'
         + JSON.stringify([...groups.values()]) : '',
       match(source) {
         const receipt = receipts.get(normalizeWorkspacePath(source.path))
