@@ -11,8 +11,8 @@ const localSoundKinds = ['music', 'sfx'] as const
 export type LocalSoundKind = typeof localSoundKinds[number]
 export type GeneratedMediaKind = 'speech' | 'video' | LocalSoundKind
 export type SpeechFormat = 'mp3' | 'wav'
-export type SpeechEngine = 'local' | 'remote'
-type CapabilityKey = GeneratedMediaKind | 'speech:local' | 'speech:remote'
+export type SpeechEngine = 'local' | 'remote' | 'codex'
+type CapabilityKey = GeneratedMediaKind | `speech:${SpeechEngine}`
 
 export interface MediaConnectionCapability {
   route?: 'remote'
@@ -48,6 +48,14 @@ export interface MediaLocalSpeechCapability {
   billing: 'local'
   speech: SpeechCapability
 }
+export interface CodexSoundCapability {
+  kind: 'speech'
+  route: 'codex-sound'
+  model: 'OpenAI Sound'
+  verified: true
+  billing: 'subscription'
+  speech: SpeechCapability
+}
 export interface MediaLocalSoundCapability {
   kind: LocalSoundKind
   route: 'local-synthesis'
@@ -57,7 +65,7 @@ export interface MediaLocalSoundCapability {
   cues: readonly string[]
   speech?: never
 }
-export type MediaCapability = MediaConnectionCapability | MediaLocalSpeechCapability | MediaLocalSoundCapability
+export type MediaCapability = MediaConnectionCapability | MediaLocalSpeechCapability | CodexSoundCapability | MediaLocalSoundCapability
 
 export interface MediaGenerateInput {
   kind: GeneratedMediaKind
@@ -127,10 +135,11 @@ interface RunState {
 }
 
 const kinds = ['speech', 'video', ...localSoundKinds] as const
-const speechEngines = ['local', 'remote'] as const
+const speechEngines = ['local', 'remote', 'codex'] as const
 const capabilityKey = (kind: GeneratedMediaKind, engine?: SpeechEngine): CapabilityKey => kind === 'speech' ? `speech:${engine ?? 'local'}` : kind
 export const speechEngine = (capability: MediaCapability): SpeechEngine =>
-  capability.route === 'windows-local' || capability.route === 'local-synthesis' ? 'local' : 'remote'
+  capability.route === 'codex-sound' ? 'codex' :
+    capability.route === 'windows-local' || capability.route === 'local-synthesis' ? 'local' : 'remote'
 
 function capabilityDiagnostic(capability: MediaCapability | undefined): string | undefined {
   if (!capability?.verified) return '当前连接没有已验证可用的媒体生成通道'
@@ -158,7 +167,7 @@ function validInput(input: MediaGenerateInput, localSound: boolean): string | nu
   if (input.instructions !== undefined && (typeof input.instructions !== 'string' || !input.instructions.trim() || input.instructions.length > 4096)) return '语音表演说明为空或超过 4096 字符'
   if (input.speed !== undefined && (!Number.isFinite(input.speed) || input.speed < 0.25 || input.speed > 4)) return '语音速度须在 0.25–4.0 之间'
   // Reject impossible local takes before a job can request a model download.
-  if (input.kind === 'speech' && input.engine !== 'remote') {
+  if (input.kind === 'speech' && (!input.engine || input.engine === 'local')) {
     if (input.format === 'mp3') return '本机配音只支持 WAV 格式'
     if (input.instructions !== undefined) return '本机配音不支持表演 instructions，请明确选择支持表演指令的语音 API'
     if (input.durationSeconds !== undefined || input.referenceResources?.length) return '本机配音不支持指定时长或参考音频'
@@ -166,7 +175,7 @@ function validInput(input: MediaGenerateInput, localSound: boolean): string | nu
       return `本机配音 speed 语速范围为 ${kokoroSpeed.min}–${kokoroSpeed.max}`
   }
   if (localSound) {
-    if (input.engine === 'remote' || input.format === 'mp3' || input.referenceResources?.length)
+    if (input.engine && input.engine !== 'local' || input.format === 'mp3' || input.referenceResources?.length)
       return '本机配乐和音效仅生成 WAV，不支持远程引擎或参考素材'
     if (input.voice || input.role || input.language || input.instructions || input.speed !== undefined)
       return '配乐和音效不使用语音参数，请填乐谱、分层音效或预设名'
@@ -234,6 +243,17 @@ export class MediaCapabilityService {
       && (!!run.resolveLocalSpeech || !!run.prepareLocalSpeech || run.capabilities.has('speech:local'))
   }
 
+  usesCodexSound(runId: string) {
+    return this.runs.get(runId)?.capabilities.has('speech:codex') === true
+  }
+
+  /** Author takes require WAV. Keep the general media API's explicit engine contract. */
+  authorSpeechEngine(runId: string): SpeechEngine {
+    if (this.usesCodexSound(runId)) return 'codex'
+    const remote = this.runs.get(runId)?.capabilities.get('speech:remote')
+    return remote?.speech?.formats.includes('wav') && !capabilityDiagnostic(remote) ? 'remote' : 'local'
+  }
+
   supportsLocalSound(runId: string) {
     const run = this.runs.get(runId)
     return !!run?.writable && !run.stopped && localSoundKinds.every(kind =>
@@ -248,7 +268,8 @@ export class MediaCapabilityService {
     if (!run.stopped && run.prepareLocalSpeech && !await run.prepareLocalSpeech(options?.signal))
       throw new Error('语音准备已中止')
     if (run.stopped || this.runs.get(runId) !== run) throw new Error('任务已停止')
-    const entries = [{ kind: 'speech' as const, engine: 'local' as const }, { kind: 'speech' as const, engine: 'remote' as const },
+    const entries = [...(this.usesCodexSound(runId) ? [{ kind: 'speech', engine: 'codex' } as const] : []),
+      { kind: 'speech' as const, engine: 'local' as const }, { kind: 'speech' as const, engine: 'remote' as const },
       { kind: 'video' as const, engine: undefined }, ...localSoundKinds.filter(kind => kind === 'music' || run.capabilities.has(kind)).map(kind => ({ kind, engine: undefined }))]
     return entries.map(({ kind, engine }) => {
       const key = capabilityKey(kind, engine), capability = run.capabilities.get(key)
@@ -266,6 +287,8 @@ export class MediaCapabilityService {
 
   async start(runId: string, input: MediaGenerateInput, options?: { signal?: AbortSignal }): Promise<MediaStartResult> {
     const run = this.requireRun(runId)
+    if (input.kind === 'speech' && input.engine === undefined && this.usesCodexSound(runId))
+      input = { ...input, engine: 'codex' }
     const bad = validInput(input, run.capabilities.get(input.kind)?.route === 'local-synthesis')
     if (bad) return { status: 'rejected', kind: input.kind, reason: bad }
     if (run.stopped || options?.signal?.aborted) return { status: 'rejected', kind: input.kind, reason: '任务已停止' }

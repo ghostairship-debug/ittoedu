@@ -10,7 +10,7 @@
       "type": "string"
     },
     "done": {
-      "description": "仅作品已完成时设为 true，默认继续创作。",
+      "description": "常规单文件一次写完设为 true。分步制作时仅在最后一次 write 或 patch 设为 true。",
       "$ref": "#/$defs/__schema0"
     }
   },

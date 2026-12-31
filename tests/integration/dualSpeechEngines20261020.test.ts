@@ -5,6 +5,8 @@ import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MediaCapabilityService, type MediaCapability, type MediaConnectionCapability } from '../../src/main/workbench/media/MediaCapabilityService'
 import { SpeechMediaJobAdapter } from '../../src/main/workbench/media/SpeechMediaJobAdapter'
+import { codexSoundCapability } from '../../src/main/workbench/media/CodexSound'
+import { CodexAppServerClient } from '../../src/main/workbench/execution/executors/CodexAppServerClient'
 import type { LocalSpeechSynthesizer } from '../../src/main/workbench/media/WindowsSpeechSynthesizer'
 import type { ModelConnectionSnapshot } from '../../src/shared/workbench/modelProvider'
 
@@ -53,6 +55,28 @@ async function fixture(fetchImpl?: typeof fetch, localImpl?: LocalSpeechSynthesi
   service.beginRun('author', { writable: true, capabilities })
   return { service, adapter, directory, local, fetcher, resolveConnection, credentialResolver, capabilities }
 }
+
+it('never buys or resubmits speech if Codex Sound loses the reply and keeps explicit offline speech available', async () => {
+  const f = await fixture()
+  f.service.beginRun('sound', { writable: true, capabilities: [...f.capabilities, codexSoundCapability] })
+  const init = vi.spyOn(CodexAppServerClient.prototype, 'initialize').mockResolvedValue({})
+  const rpc = vi.spyOn(CodexAppServerClient.prototype, 'request').mockImplementation(async method => {
+    if (method === 'account/read') return { account: { type: 'chatgpt' } }
+    if (method === 'thread/start') return { thread: { id: 'test' } }
+    throw new Error('lost response')
+  })
+  try {
+    const take = { kind: 'speech' as const, prompt: 'Hello!' }
+    expect(await f.service.start('sound', take)).toMatchObject({ status: 'unknown' })
+    expect(rpc.mock.calls.filter(([method]) => method === 'mcpServer/tool/call').map(([, args]) => args.tool))
+      .toEqual(['sound.extend_audio'])
+    expect(f.local.synthesize).not.toHaveBeenCalled()
+    expect(f.resolveConnection).not.toHaveBeenCalled()
+    expect(f.credentialResolver).not.toHaveBeenCalled()
+    expect(f.fetcher).not.toHaveBeenCalled()
+    expect(await f.service.start('sound', { ...take, engine: 'local' })).toMatchObject({ status: 'started', job: { engine: 'local' } })
+  } finally { rpc.mockRestore(); init.mockRestore() }
+})
 
 it('discovers two independent engines and keeps an omitted engine local even when only a remote connection is configured', async () => {
   const f = await fixture()

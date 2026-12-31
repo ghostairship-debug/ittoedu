@@ -40,11 +40,17 @@
           "type": "string",
           "enum": [
             "local",
-            "remote"
+            "remote",
+            "codex"
           ]
         },
         "instructions": {
           "$ref": "#/$defs/__schema1"
+        },
+        "durationSeconds": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 180
         }
       },
       "required": [

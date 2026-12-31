@@ -37,7 +37,7 @@ const call = (name: string, input: object) => ({ name, input })
 const produce = (options = {}) => call('produce', { action: 'create', to, ...options })
 const write = (text = page, file = to) => call('write', { to: file, text })
 const finalWrite = () => call('write', { to, text: page, done: true })
-const authorTools = ['read', 'write', 'patch', 'observe', 'speak', 'sound', 'image']
+const authorTools = ['read', 'write', 'patch', 'speak', 'sound', 'image']
 const encrypted = { type: 'reasoning', id: 'rs_1', encrypted_content: 'opaque+/=signature', summary: [] }
 type Packet = { input: { type?: string; content?: { type: string; image_url?: string }[] }[]; tools?: { name: string }[] }
 type Step = string | ReturnType<typeof call>[] | ((p: Packet) => Promise<string | ReturnType<typeof call>[]>)
@@ -162,6 +162,15 @@ it('2 rejects aliasing before dispatch and settles distinct source and standalon
   expect(run.tools.filter(t => t.origin === 'host').map(t => t.call.name)).toEqual(['document.save', 'document.export'])
 })
 
+it('reports rejected calls without a committed change as partial even after an affirmative reply', async () => {
+  const f = await fixture([[call('office.edit', { path: 'book.xlsx', content: {} })], [call('patch', { to, text: page })], '已完成'])
+  const run = await f.run()
+  expect(run.status).toBe('partial')
+  expect(run.tools.map(t => t.result)).toMatchObject([{ kind: 'error' }, { kind: 'error' }])
+  expect(run.remainingGoal?.join(' ')).toContain('主会话禁止整写')
+  await expect(readFile(f.file())).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
 it('3 bypasses author on deliver and skips every provider on direct delivery', async () => {
   const f = await fixture([[call('deliver', { to, offline: 'out.html' })]])
   await writeFile(f.file(), page)
@@ -193,8 +202,9 @@ it('4 observes the current animation at four real clock positions without hidden
         url: 'data:image/png;base64,' + bytes.toString('base64') }
     }) }
   }
-  const f = await fixture([[produce({ mode: 'animation' })], [write(film)], [call('observe', { times })], '完成'], sample)
+  const f = await fixture([[produce({ mode: 'animation', observe: true })], [write(film)], [call('observe', { times })], '完成'], sample)
   completed(await f.run())
+  expect(names(f.packets[1])).toEqual(['read', 'write', 'patch', 'observe', 'speak', 'sound', 'image'])
   expect(f.packets).toHaveLength(4)
   const frames = (await f.history()).messages.flatMap(m => m.role === 'toolResult' && m.toolName === 'observe'
     ? m.content.flatMap(c => c.type === 'image' && c.mimeType === 'image/png' ? [c.data] : []) : [])

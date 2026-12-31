@@ -166,7 +166,7 @@ export class HostDeliveryCoordinator {
         receipt.fact = { status: 'saved', path: file, documentId: doc.documentId, epoch: doc.epoch,
           savedRevision: doc.revision, currentRevision: doc.revision, fileVersion: doc.binding.version, dirty: false, warnings: [] }
         if (isHtmlDocument(doc)) {
-          const { syntaxErrors, missing } = await savedPageAnalysis(root, file, doc.model.source)
+          const { syntaxErrors, missing } = await savedPageAnalysis(root, file, doc.model.source, doc.model.resources)
           Object.assign(receipt.fact, { syntaxErrors, missing })
         }
       }

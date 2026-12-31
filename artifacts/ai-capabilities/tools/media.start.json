@@ -1,6 +1,6 @@
 {
   "catalog": "service",
-  "description": "用 discover 返回的引擎生成音频。music 配乐和 sfx 音效在本机合成 WAV，durationSeconds 可指定秒数。普通朗读优先选本机 engine:local，剧情、角色或情绪需要且所配置 API 支持时选 engine:remote，按能力传 instructions/speed。省略 engine 仅选本机。语音的 voice/format 取自对应引擎。job.status 为 ready 时音频已生成，无需再等作业。job.jobId 只标识媒体回执。直接把 job.resources[].source 原样交给 file.save，不当作 compute 输入路径。失败不自动换引擎，所需表现能力不可用时如实说明，不把普通朗读当成角色表演。",
+  "description": "语音省略 engine 沿用用户默认配音。离线指定 local，已启用的 Codex Sound 为 codex，另行配置的语音 API 为 remote。按 discover 的引擎能力选择 voice、format、instructions 和 speed。Codex Sound 用 instructions 描述每句的语气、节奏和重音。music 配乐和 sfx 音效在本机合成 WAV，durationSeconds 可指定秒数。job.status 为 ready 时音频已生成，无需再等作业。job.jobId 只标识媒体回执。直接把 job.resources[].source 原样交给 file.save，不当作 compute 输入路径。失败不自动换引擎，所需表现能力不可用时如实说明。",
   "inputSchema": {
     "$defs": {
       "__schema0": {
@@ -18,7 +18,8 @@
       "engine": {
         "enum": [
           "local",
-          "remote"
+          "remote",
+          "codex"
         ],
         "type": "string"
       },
@@ -30,7 +31,7 @@
         "type": "string"
       },
       "instructions": {
-        "description": "仅声明支持该能力的语音 API 使用：情绪、语调、角色表演等要求，不是要朗读的台词。",
+        "description": "仅限支持表演的引擎。这里写情绪、语调、重音和停顿，台词另填 prompt。",
         "maxLength": 4096,
         "minLength": 1,
         "type": "string"

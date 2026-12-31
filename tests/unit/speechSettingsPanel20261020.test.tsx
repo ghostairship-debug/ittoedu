@@ -24,6 +24,15 @@ function fixture() {
   return { state, api, onSaved: vi.fn() }
 }
 
+it('switches the Codex Sound preference independently of the speech API', async () => {
+  const f = fixture()
+  const api = { ...f.api, setCodexSoundDefault: vi.fn(async (enabled: boolean) => { f.state.codexSound = enabled }) }
+  render(<SpeechSettingsSection settings={f.state} api={api} onSaved={f.onSaved} />)
+  fireEvent.click(screen.getByRole('checkbox', { name: '新任务默认使用 Codex Sound 配音' }))
+  await waitFor(() => expect(f.onSaved).toHaveBeenCalledWith(expect.objectContaining({ codexSound: true })))
+  expect(f.api.saveProfile).not.toHaveBeenCalled()
+})
+
 it('starts without a supplier preset and saves explicit model, voice, format and optional capabilities without a generation request', async () => {
   const f = fixture()
   render(<SpeechSettingsSection settings={f.state} api={f.api} onSaved={f.onSaved} />)

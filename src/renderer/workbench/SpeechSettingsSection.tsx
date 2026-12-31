@@ -21,6 +21,26 @@ const languageNames = { 'zh-CN': '普通话', 'en-US': '美式英语', 'en-GB': 
 const localDefault = (engine: string): LocalSpeechSelection =>
   engine === 'kokoro' ? { engine, role: '女1', speed: 1 } : { engine: 'windows' }
 
+function CodexSoundSettings({ settings, api, onSaved, disabled }: SpeechSettingsProps) {
+  const [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const change = async (enabled: boolean) => {
+    if (!api.setCodexSoundDefault) return
+    setBusy(true); setError('')
+    try {
+      await api.setCodexSoundDefault(enabled)
+      onSaved(await api.read())
+    } catch (cause) { setError(cause instanceof Error ? cause.message : '无法更新 Codex Sound 配音设置。') }
+    finally { setBusy(false) }
+  }
+  return <section aria-label="默认配音" className="settings-service">
+    <h3>默认配音</h3>
+    <label><input type="checkbox" checked={!!settings.codexSound} disabled={busy || disabled}
+      onChange={event => void change(event.target.checked)} /> 新任务默认使用 Codex Sound 配音</label>
+    <small>通过本机 Codex 已登录的 ChatGPT 账号联网发送台词，使用订阅额度。失败时不会改用付费 API。关闭后恢复本机默认配音。</small>
+    <DismissibleError message={error} onDismiss={() => setError('')} />
+  </section>
+}
+
 function LocalSpeechSettings({ settings, api, onSaved, disabled }: SpeechSettingsProps) {
   const [inventory, setInventory] = useState<LocalSpeechInventory>()
   const [edit, setEdit] = useState<LocalSpeechSelection | null>()
@@ -149,6 +169,7 @@ export function SpeechSettingsSection({ settings, api, onSaved, disabled = false
     finally { setBusy(false) }
   }
   return <>
+  {api.setCodexSoundDefault && <CodexSoundSettings settings={settings} api={api} onSaved={onSaved} disabled={disabled} />}
   {api.localSpeechVoices && api.previewLocalSpeech && <LocalSpeechSettings settings={settings} api={api} onSaved={onSaved} disabled={disabled} />}
   <section aria-label="语音 API（OpenAI兼容）" className="settings-service">
     <h3 style={{ fontSize: 14, margin: '0 0 8px' }}>语音 API（OpenAI兼容）</h3>

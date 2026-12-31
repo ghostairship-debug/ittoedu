@@ -249,7 +249,7 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
           const root = this.options.workspaceRoot?.(input.runId)
           if (root && isInsideRoot(root, snapshot.binding.path)) {
             const { savedPageAnalysis } = await import('../execution/effectivePageDraft.js')
-            const analysis = await savedPageAnalysis(root, snapshot.binding.path, snapshot.model.source)
+            const analysis = await savedPageAnalysis(root, snapshot.binding.path, snapshot.model.source, snapshot.model.resources)
             receipt.missing = analysis.missing
             if (analysis.syntaxErrors.length) receipt.syntaxErrors = analysis.syntaxErrors
           }

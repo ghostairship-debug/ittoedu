@@ -28,13 +28,14 @@ export const workbenchServiceSchemas = {
     prompt: contentText.describe('语音填台词原文。配乐和音效按 media.discover 的 notation 自写，或从 cues 选预设名，可加 #正整数 选择变体。'),
     durationSeconds: z.number().positive().optional(), language: z.string().min(1).optional(),
     voice: z.string().min(1).max(200).optional(), role: handle.optional(), format: z.enum(['mp3', 'wav']).optional(),
-    engine: z.enum(['local', 'remote']).optional(),
-    instructions: z.string().trim().min(1).max(4096).describe('仅声明支持该能力的语音 API 使用：情绪、语调、角色表演等要求，不是要朗读的台词。').optional(),
+    engine: z.enum(['local', 'remote', 'codex']).optional(),
+    instructions: z.string().trim().min(1).max(4096).describe('仅限支持表演的引擎。这里写情绪、语调、重音和停顿，台词另填 prompt。').optional(),
     speed: z.number().min(0.25).max(4).optional(),
     referenceResources: z.array(handle).optional() }).strict(),
   ...assetSourceSchemas,
 } as const
 export type WorkbenchServiceToolName = keyof typeof workbenchServiceSchemas
+export type WorkbenchMediaInput = z.infer<typeof workbenchServiceSchemas['media.start']>
 export const isWorkbenchServiceTool = (name: string): name is WorkbenchServiceToolName => Object.hasOwn(workbenchServiceSchemas, name)
 const descriptions: Record<WorkbenchServiceToolName, string> = {
   'delegate.start': '兼容入口：通过现有 Codex ACP 渠道把点名来源冻结到独立工作副本，沿原Job保存与封存成果。默认取当前打开稿；sourceVersion=disk选磁盘版。模型配置沿Agent原生设置，不再使用独立固定模型循环；缺少ACP入口时明确blocked，不安装、不换渠道。新Workflow用delegate.acp明确executor。',
@@ -44,8 +45,8 @@ const descriptions: Record<WorkbenchServiceToolName, string> = {
   'web.search': '使用已授权搜索连接查询公开网页；未配置连接时明确反馈，不编造搜索结果。',
   'web.open': '打开公网 http(s) 页面或本任务搜索来源；裸公网域名自动使用 https。相对素材路径请使用 file.*，此工具不读取本地文件。返回正文、URL 和版本；逐跳校验公网目标，长文用 offset 续读。',
   'mcp.invoke': '调用当前任务发现且获授权的外部 MCP 工具；外部写操作需宿主逐项核准，未知结果不自动重发。',
-  'media.discover': '列出语音、视频、配乐、音效的可用状态、声音写法 notation 和预设名 cues。语音分别披露本机与语音 API 的配置依据、语言、声音、格式、费用类型和表演参数。配置可调用不等于已完成供应商实调。不从文本或图片登录推断语音可用。不可用时明确返回，不模拟生成。',
-  'media.start': '用 discover 返回的引擎生成音频。music 配乐和 sfx 音效在本机合成 WAV，durationSeconds 可指定秒数。普通朗读优先选本机 engine:local，剧情、角色或情绪需要且所配置 API 支持时选 engine:remote，按能力传 instructions/speed。省略 engine 仅选本机。语音的 voice/format 取自对应引擎。job.status 为 ready 时音频已生成，无需再等作业。job.jobId 只标识媒体回执。直接把 job.resources[].source 原样交给 file.save，不当作 compute 输入路径。失败不自动换引擎，所需表现能力不可用时如实说明，不把普通朗读当成角色表演。',
+  'media.discover': '列出语音、视频、配乐、音效的可用状态、声音写法 notation 和预设名 cues。语音按引擎列出配置依据、语言、声音、格式、费用类型和表演参数。配置可调用不等于已完成供应商实调。不从文本或图片登录推断语音可用。不可用时明确返回，不模拟生成。',
+  'media.start': '语音省略 engine 沿用用户默认配音。离线指定 local，已启用的 Codex Sound 为 codex，另行配置的语音 API 为 remote。按 discover 的引擎能力选择 voice、format、instructions 和 speed。Codex Sound 用 instructions 描述每句的语气、节奏和重音。music 配乐和 sfx 音效在本机合成 WAV，durationSeconds 可指定秒数。job.status 为 ready 时音频已生成，无需再等作业。job.jobId 只标识媒体回执。直接把 job.resources[].source 原样交给 file.save，不当作 compute 输入路径。失败不自动换引擎，所需表现能力不可用时如实说明。',
   ...assetSourceDescriptions,
 }
 export interface WorkbenchServiceToolContext extends AssetSourceToolContext {

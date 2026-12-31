@@ -31,6 +31,7 @@ export interface KokoroInstallation {
 }
 
 export interface LocalSpeechSettingsAPI {
+  setCodexSoundDefault?(enabled: boolean): Promise<void>
   localSpeechVoices?(): Promise<LocalSpeechInventory>
   kokoroInstallation?(action: KokoroInstallationAction): Promise<KokoroInstallation>
   previewLocalSpeech?(input: LocalSpeechPreview): Promise<{ voice: string; wavBase64: string }>
@@ -49,6 +50,7 @@ export const speechGenerationSelectionSchema = z.object({
 export type SpeechGenerationSelection = z.infer<typeof speechGenerationSelectionSchema>
 /** Host-owned snapshot stored with the accepted task; contains no credential bytes. */
 export interface SpeechSelectionSnapshot {
+  codexSound?: boolean
   local?: LocalSpeechSelection
   selection?: SpeechGenerationSelection
   connection?: ModelConnectionSnapshot

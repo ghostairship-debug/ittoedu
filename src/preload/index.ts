@@ -328,6 +328,7 @@ const desktopAPI = Object.freeze<DesktopAPI>({
     saveKey: key => invoke(IPC_CHANNELS.pixabaySettings, { type: 'save-key', key }),
   },
   executionSettings: {
+    setCodexSoundDefault: enabled => invoke(IPC_CHANNELS.executionSettings, { type: 'set-codex-sound-default', enabled }),
     localSpeechVoices: () => invoke(IPC_CHANNELS.executionSettings, { type: 'local-speech-voices' }),
     kokoroInstallation: action => invoke(IPC_CHANNELS.executionSettings, { type: 'kokoro-installation', action }),
     previewLocalSpeech: input => invoke(IPC_CHANNELS.executionSettings, { type: 'preview-local-speech', input }),

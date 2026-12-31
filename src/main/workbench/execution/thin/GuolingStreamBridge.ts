@@ -88,6 +88,8 @@ export function providerMessages(messages: readonly AgentMessage[], selection?: 
       } else if (text || calls.length) out.push({ role: 'assistant', content: text || null, ...(calls.length && { tool_calls: calls }) })
     } else {
       const blocks = parts(message.content, vision)
+      const proof = (message.details as { pictures?: ModelJsonObject[] } | undefined)?.pictures
+      if (proof?.length) pictures.push(...proof)
       if (foreignCalls) out.push({ role: 'user', content: [{ type: 'text', text: '工具回执 ' + message.toolCallId }, ...blocks] })
       else if (protocol === 'anthropic-messages')
         out.push({ role: 'tool', tool_call_id: message.toolCallId, is_error: message.isError, content: blocks })

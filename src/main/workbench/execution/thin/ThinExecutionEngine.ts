@@ -32,6 +32,7 @@ import { AuthorSessionStore } from './AuthorSessionStore'
 import { ThinExecutionGraph } from './ThinExecutionGraph'
 import { runStudioWorkflow } from './StudioWorkflow'
 import { DesktopInput } from './DesktopInput'
+import { officeCardAuxiliaryAllowed, officeSelectionLocked } from '../officeCardScope'
 import { TurnJournal } from './TurnJournal'
 import type { ThinHost, ThinRun } from './types'
 
@@ -443,11 +444,22 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
           const { binding } = await this.options.documents.internalAPI.read(documentId)
           if (binding.kind === 'file') boundPaths[documentId] = binding.path
         }
-        record.documentPaths = boundPaths
+        record.documentPaths = { ...boundPaths }
+        const card = input.fileContext?.officeCard
+        if (card?.project) {
+          const ref = input.documents.length === 1 && input.documents[0]
+          if (!ref || ref.documentId !== card.project.documentId || ref.epoch !== card.project.epoch
+            || !this.options.documents.registry.get(ref.documentId).glx)
+            throw new Error('原件所属工程已改变，请在当前工程中重新选择。')
+        } else if (card) boundPaths.officeCard = await this.options.documents.agentFiles.verifyOfficeDraftTarget(card)
+        for (const [i, file] of (input.boundReadPaths ?? []).entries()) boundPaths['material:' + i] = file
+        if (input.fileContext && (card || input.fileContext.references.length))
+          this.options.documents.agentFiles.captureOfficeDraftTargets(runId, input.fileContext)
         const permission = recordedPermissionMode(input.permission)
         await gateway.beginRun({ runId, actor: 'agent', documents: input.documents, holdHumanEditing: false,
           searchSelection: input.selection, speechSelection: input.speechSelection, toolSelections: input.toolSelections,
           delegatedBy: options.delegatedBy, delegatedDocument: options.documentGrant, frozenReview: options.frozenReview,
+          projectOfficeCard: card?.project ? card : undefined,
           userInitiatedCandidate: options.userInitiatedCandidate, contentOutput: input.contentOutput,
           webAuthorization: input.webAuthorization, disclosedSettings: input.disclosedSettings,
           materialIds: Array.from(messageAttachments(input.inputContext?.attachments ?? []), a => a.attachmentId),
@@ -478,6 +490,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
         signal.removeEventListener('abort', stop)
         unsubscribe?.()
         if (begun) await gateway.stop(runId).catch(error => this.recoveryIssues.set(runId, errorMessage(error)))
+        if (input.fileContext || options.delegatedBy) this.options.documents.agentFiles?.releaseRun(runId)
         try {
           if (published) await this.settle(record, log)
         } finally {
@@ -505,6 +518,11 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
       workspaceRoot: input.workspaceRoot ?? '', documents: this.options.documents,
       delivery: this.delivery, media: this.options.media, samplePageFrames: this.options.samplePageFrames,
       imageFor: op => this.options.imageFor?.(input, op), mainTools: desktop.tools,
+      missingToolError: name => {
+        const card = input.fileContext?.officeCard
+        if (card && officeSelectionLocked(card, record.tools) && !officeCardAuxiliaryAllowed(name))
+          return { kind: 'error', code: 'office-selection', message: '仅修改选区，不能用其他写入工具绕过范围限制。' }
+      },
       selectionOnly: desktop.selectionOnly, onCommit: commit => log.commit(commit),
       onDelivery: target => log.delivered(target),
       authorize: async (file, access) => {
@@ -533,6 +551,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
     }
     const result = await graph.run(turn)
     if (result.delivery) log.remaining(result.delivery)
+    else if (result.unresolved?.length) record.remainingGoal = result.unresolved
     record.status = result.status === 'paused' ? 'interrupted' : result.status
     if (result.delivery || turn.authorEngine === 'codex' || turn.chooseEntry) {
       const receipts = result.delivery?.targets.filter(t => t.status === 'delivered').map(t => t.destination) ?? []

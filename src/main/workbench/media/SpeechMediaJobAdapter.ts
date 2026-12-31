@@ -6,13 +6,14 @@ import type { ModelConnectionSnapshot } from '../../../shared/workbench/modelPro
 import { prepareMediaResource, wavDuration } from '../admittedMediaResource'
 import { modelFetch } from '../providers/modelFetch'
 import { waitForModelOperation } from '../providers/OpenAIChatProvider'
-import { MediaSubmissionError, speechEngine, type GeneratedMediaResource, type MediaCapability, type MediaLocalSpeechCapability, type MediaConnectionCapability, type MediaGenerateInput,
+import { MediaSubmissionError, speechEngine, type GeneratedMediaResource, type MediaCapability, type MediaLocalSpeechCapability, type CodexSoundCapability, type MediaConnectionCapability, type MediaGenerateInput,
   type MediaJobAdapter, type MediaJobStart, type SpeechFormat } from './MediaCapabilityService'
 import type { LocalSpeechSynthesizer } from './WindowsSpeechSynthesizer'
 import { LocalSpeech, type LocalSpeechRequest } from './LocalSpeech'
 import type { LocalSpeechSelection } from '../../../shared/workbench/speechSettings'
 import type { ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
 import { LocalSpeechCast } from '../execution/speechCast'
+import { synthesizeCodexSound } from './CodexSound'
 
 export interface SpeechMediaJobAdapterOptions {
   directory: string
@@ -28,7 +29,7 @@ export interface SpeechMediaJobAdapterOptions {
 
 interface SpeechReceipt {
   runId: string
-  route?: 'remote' | 'windows-local'
+  route?: 'remote' | 'windows-local' | 'codex-sound'
   connectionId?: string
   connectionRevision?: number
   model: string
@@ -50,8 +51,8 @@ function audioMatches(bytes: Uint8Array, format: SpeechFormat): boolean {
 }
 
 /**
- * One speech resource owner for explicitly selected remote API and desktop
- * local synthesis. Neither route falls back to the other after a failure.
+ * All speech engines persist through one resource owner. A failed request
+ * never changes the selected engine or billing channel.
  */
 export class SpeechMediaJobAdapter implements MediaJobAdapter {
   readonly kind = 'speech' as const
@@ -77,7 +78,8 @@ export class SpeechMediaJobAdapter implements MediaJobAdapter {
     }
   }
 
-  private async persist(input: { runId: string; capability: MediaLocalSpeechCapability | MediaConnectionCapability; voice: string; format: SpeechFormat;
+  private async persist(input: { runId: string; capability: MediaLocalSpeechCapability | MediaConnectionCapability | CodexSoundCapability; voice: string; format: SpeechFormat;
+    continuation?: Uint8Array;
     bytes: Uint8Array; signal: AbortSignal; providerRequestId?: string; instructions?: string; speed?: number }): Promise<MediaJobStart> {
     input.signal.throwIfAborted()
     if (!audioMatches(input.bytes, input.format)) throw new MediaSubmissionError('unknown', '语音通道未返回所选格式的完整音频；不会把响应当作可用录音或自动重试')
@@ -87,11 +89,12 @@ export class SpeechMediaJobAdapter implements MediaJobAdapter {
     const resource: GeneratedMediaResource = { resourceId, source: `media:${resourceId}`, filename,
       mimeType: admitted.meta.mimeType, byteLength: admitted.bytes.byteLength, ...(durationSeconds !== undefined ? { durationSeconds } : {}) }
     const receipt: SpeechReceipt = { runId: input.runId, route: input.capability.route ?? 'remote', model: input.capability.model,
-      ...(input.capability.route !== 'windows-local' ? { connectionId: input.capability.connectionId, connectionRevision: input.capability.connectionRevision } : {}),
+      ...('connectionId' in input.capability ? { connectionId: input.capability.connectionId, connectionRevision: input.capability.connectionRevision } : {}),
       voice: input.voice, format: input.format, resource, ...(input.providerRequestId ? { providerRequestId: input.providerRequestId } : {}),
       ...(input.instructions !== undefined ? { instructions: input.instructions } : {}), ...(input.speed !== undefined ? { speed: input.speed } : {}) }
     input.signal.throwIfAborted()
     await fs.mkdir(this.options.directory, { recursive: true })
+    if (input.continuation) await fs.writeFile(path.join(this.options.directory, resourceId + '.dat'), input.continuation, { flag: 'wx', mode: 0o600 })
     await fs.writeFile(path.join(this.options.directory, `${resourceId}.${input.format}`), admitted.bytes, { flag: 'wx' })
     await fs.writeFile(path.join(this.options.directory, `${resourceId}.json`), JSON.stringify(receipt), { flag: 'wx' })
     return { jobId: resourceId, status: 'ready', engine: speechEngine(input.capability), configuredModel: input.capability.model,
@@ -118,8 +121,18 @@ export class SpeechMediaJobAdapter implements MediaJobAdapter {
       const format = input.format ?? speech.defaultFormat
       if (!speech.voices.includes(voice) || !speech.formats.includes(format) || !['mp3', 'wav'].includes(format))
         throw new MediaSubmissionError('not-sent', '当前语音模型不支持所选声音角色或音频格式')
-      if (input.durationSeconds !== undefined || input.referenceResources?.length)
+      if (input.durationSeconds !== undefined && capability.route !== 'codex-sound' || input.referenceResources?.length)
         throw new MediaSubmissionError('not-sent', '当前语音通道按台词生成录音，不支持指定时长或参考音频；请调整台词或选用已配置支持该能力的通道')
+      if (capability.route === 'codex-sound') {
+        const cast = this.casts.get(input.runId) ?? new LocalSpeechCast()
+        this.casts.set(input.runId, cast)
+        const assigned = input.role ? cast.assign('codex-sound', speech.voices, input.role, input.voice) : voice
+        await fs.mkdir(this.options.directory, { recursive: true })
+        const sound = await synthesizeCodexSound(input, assigned, input.signal, this.options.directory)
+        attempted = true
+        return await this.persist({ runId: input.runId, capability, voice: assigned, format, ...sound,
+          signal: input.signal, instructions: input.instructions })
+      }
       if (capability.route === 'windows-local') {
         const cast = this.casts.get(input.runId) ?? new LocalSpeechCast()
         this.casts.set(input.runId, cast)

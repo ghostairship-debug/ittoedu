@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { normalizeContext } from '@earendil-works/pi-ai'
+import { wavFixture } from '../helpers/glxMediaResources'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
 import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
@@ -207,7 +208,7 @@ it('rejects whole-page writes and seals the main batch on handoff, including mix
   expect(JSON.stringify(model.requests[1].messages)).toContain('主会话禁止整写')
   expect(model.requests[2].tools).toEqual([])
   expect(JSON.stringify(model.requests[2].messages)).toContain('delivered')
-  expect(author.requests[0].tools?.map(t => t.name)).toEqual(['read', 'write', 'patch', 'observe', 'speak', 'sound', 'image'])
+  expect(author.requests[0].tools?.map(t => t.name)).toEqual(['read', 'write', 'patch', 'speak', 'sound', 'image'])
   expect(await fs.readFile(f.file('plain.txt'), 'utf8')).toBe('允许')
   expect(await fs.readdir(f.host.workspaceRoot)).toEqual(['index.html', 'plain.txt'])
 })
@@ -313,12 +314,50 @@ it('checks relative assets against the workspace and only parses executable scri
   expect((await writeFile('bad.mjs', 'const x = ;')).checks.syntaxErrors[0]).toContain('bad.mjs: SyntaxError')
 })
 
-it('shares limited animation tools with controlled Codex and carries actual PNG bytes through observe beyond 30 seconds', async () => {
+it.each(['html', 'animation', 'project'] as const)('offers observe only on explicit %s handoff', async mode => {
+  const f = await fixture()
+  for (const observe of [undefined, false, true]) {
+    const tools = new HostNodeTools(f.host, 'run', 'author', to, undefined, { mode, observe })
+    expect(tools.projection.admittedNames.has('observe')).toBe(observe === true)
+    expect(tools.systemPrompt).toContain('write(done: true)')
+    if (observe) expect(tools.systemPrompt).toContain('尽可能少用')
+  }
+})
+
+it('gives a cold author a small live draft as the patch basis without repeating it', async () => {
+  const model = script([call('produce', { action: 'edit', to, mode: 'html' })],
+    [call('patch', { to, changes: [{ old: '手改', text: '修订' }], done: true })])
+  const f = await fixture(model)
+  await fs.writeFile(f.file(), source)
+  const doc = await f.host.documents.open(f.file())
+  const manual = source.replace('原文', '手改').padEnd(32_768)
+  await f.host.documents.internalAPI.dispatch({ documentId: doc.documentId, epoch: doc.epoch, actor: 'human',
+    operationId: randomUUID(), baseRevision: doc.revision,
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: manual } } })
+  const session = { files: {}, messages: [] }
+  const tools = new HostNodeTools(f.host, 'run', 'author', to, session)
+  const signal = new AbortController().signal
+  expect(await tools.environmentFacts(false, signal)).toContain(manual)
+  expect(session.files).toMatchObject({ [to]: { text: manual } })
+  expect(await tools.environmentFacts(true, signal)).toBe('')
+  expect((await f.graph().run(start())).status).toBe('completed')
+  expect(model.requests).toHaveLength(2)
+  expect(model.requests[1].messages.at(-1)?.content).toContain(manual)
+  expect(await fs.readFile(f.file(), 'utf8')).toBe(manual.replace('手改', '修订'))
+  await fs.writeFile(f.file('long.txt'), '大稿'.repeat(16_385))
+  for (const name of ['long.txt', 'book.glx', 'photo.png']) {
+    const other = new HostNodeTools(f.host, 'run', 'author', name, session)
+    expect(await other.environmentFacts(false, signal)).not.toContain('当前稿源码')
+    expect(session.files).not.toHaveProperty([name])
+  }
+})
+
+it('shares opted-in tools with controlled Codex and carries PNG bytes through repeated observations', async () => {
   const f = await fixture()
   const video = await import('../../src/main/workbench/video/exportVideo')
   const sample = vi.spyOn(video, 'samplePageFrames').mockResolvedValue({ duration: 90, warnings: [], errors: [],
     frames: [{ seconds: 62, width: 4, height: 3, url: dataUrl, pixelHash: 'fixture' }] })
-  const apiTools = new HostNodeTools(f.host, 'api', 'author', to)
+  const apiTools = new HostNodeTools(f.host, 'api', 'author', to, undefined, { observe: true })
   const graph = f.graph()
   f.options.codex = { async runTurn(req) {
     expect(req.mode).toBe('controlled')
@@ -326,8 +365,9 @@ it('shares limited animation tools with controlled Codex and carries actual PNG 
     const invoke = (name: string, input: Record<string, unknown>) =>
       req.toolExecutor!.execute({ name, input, callId: randomUUID() }, req.signal)
     expect((await invoke('write', { to, text: source })).isError).toBeFalsy()
-    for (const input of [{ region: { x: 0, y: 0, width: 4, height: 3 } }, { width: 641 }, { height: 361 },
-      { times: Array(7).fill(0) }, { count: 7 }]) expect((await invoke('observe', input)).isError).toBe(true)
+    for (const input of [{ region: { x: 637, y: 0, width: 4, height: 3 } }, { width: 1281 }, { height: 721 },
+      { width: 159 }, { height: 89 }, { times: Array(9).fill(0) }, { count: 9 }])
+      expect((await invoke('observe', input)).isError).toBe(true)
     expect(sample).not.toHaveBeenCalled()
     const pending = invoke('observe', { times: [62], includeAudio: true })
     expect(graph.steer('检查第 62 秒')).toBe(true)
@@ -335,22 +375,39 @@ it('shares limited animation tools with controlled Codex and carries actual PNG 
     expect(frame.images).toEqual([{ imageUrl: dataUrl }])
     expect(frame.text).toContain('检查第 62 秒')
     expect(sample.mock.calls[0][2]).toEqual([62])
-    expect(frame.text).toContain('"observeRemaining":1')
-    expect(sample.mock.calls[0][5]).toMatchObject({ includeAudio: true, width: 512, height: 288, region: undefined })
+    expect(JSON.parse(frame.text.split('\n用户补充：')[0]!)).not.toHaveProperty('observeRemaining')
+    expect(sample.mock.calls[0][5]).toMatchObject({ includeAudio: true, width: 640, height: 360, region: undefined })
     const last = await invoke('observe', { range: [62, 63], count: 1 })
-    expect(JSON.parse(last.text).observeRemaining).toBe(0)
+    expect(last.images).toEqual([{ imageUrl: dataUrl }])
     expect(sample.mock.calls[1][2]).toEqual([62])
-    expect(await invoke('observe', {})).toMatchObject({ isError: true, text: expect.stringContaining('本轮观察次数已用完') })
-    expect(sample).toHaveBeenCalledTimes(2)
+    const region = { x: 0, y: 0, width: 4, height: 3 }
+    expect((await invoke('observe', { region, width: 1280, height: 720, range: [0, 7], count: 8 })).images).toEqual([{ imageUrl: dataUrl }])
+    expect(sample.mock.calls[2][5]).toMatchObject({ width: 1280, height: 720, region })
+    expect(sample.mock.calls[2][2]).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
+    expect((await invoke('observe', { times: [0, 1, 2, 3, 4, 5, 6, 7] })).isError).toBeFalsy()
+    expect(sample).toHaveBeenCalledTimes(4)
     await expect(invoke('run', {})).rejects.toThrow('未准入')
     return { text: 'CLI 交稿', outcome: 'completed' }
   } }
-  const run = await graph.run(start({ direct: { ...create, mode: 'animation' }, authorEngine: 'codex' }))
+  const run = await graph.run(start({ direct: { ...create, mode: 'animation', observe: true }, authorEngine: 'codex' }))
   expect(run).toMatchObject({ status: 'completed', reply: 'CLI 交稿' })
   const history = await f.authors.load('c', 'work')
   expect(history.messages.find(m => m.role === 'toolResult' && m.toolName === 'observe' && !m.isError)).toMatchObject({
     content: [expect.anything(), { type: 'image', data: png, mimeType: 'image/png' }],
   })
+})
+
+it('keeps a controlled author partial when its only edit failed', async () => {
+  const f = await fixture()
+  f.options.codex = { async runTurn(req) {
+    const edit = await req.toolExecutor!.execute({ callId: randomUUID(), name: 'patch',
+      input: { to, changes: [{ old: '原文', text: '修订' }], done: true } }, req.signal)
+    expect(edit.isError).toBe(true)
+    return { text: '已完成', outcome: 'completed' }
+  } }
+  const run = await f.graph().run(start({ direct: create, authorEngine: 'codex' }))
+  expect(run).toMatchObject({ status: 'partial', unresolved: [expect.stringContaining('未找到待改文件')] })
+  expect(f.nodes).toEqual(['author'])
 })
 
 it('does not route a localized diagnostic back to the author without a structured cause', async () => {
@@ -448,6 +505,34 @@ it('ends truncated, failed and cancelled streams once and never replays an unkno
   }
 })
 
+it('offers Sound direction only to an enabled author and forwards the performance separately from the spoken line', async () => {
+  const f = await fixture()
+  const bytes = wavFixture()
+  const wav = { filename: 'speech.wav', mimeType: 'audio/wav' }
+  const submit = vi.fn(async () => ({ jobId: 'speech_take', status: 'ready' as const, configuredModel: 'OpenAI Sound',
+    resources: [{ resourceId: 'speech_take', source: 'media:speech_take', ...wav, byteLength: bytes.length, durationSeconds: 1 }] }))
+  const media = new MediaCapabilityService([{ kind: 'speech', submit, cancelRun: async () => {},
+    readResource: async () => ({ ...wav, bytes }) }])
+  media.beginRun('enabled', { writable: true, capabilities: [{ kind: 'speech', route: 'codex-sound', model: 'OpenAI Sound',
+    verified: true, billing: 'subscription', speech: { defaultVoice: '女1', voices: ['女1'], instructions: true, formats: ['wav'], defaultFormat: 'wav' } }] })
+  media.beginRun('local', { writable: true })
+  f.host.media = media
+  const author = new HostNodeTools(f.host, 'enabled', 'author', to)
+  const guide = (tools: HostNodeTools) => tools.tools.find(t => t.name === 'speak')?.description
+  expect(guide(author)).toContain('Codex Sound')
+  expect(guide(new HostNodeTools(f.host, 'local', 'author', to))).not.toContain('Codex Sound')
+  const line = { text: '真的？', language: 'zh-CN', role: '狐狸', instructions: '先压低声音，尾音扬起', durationSeconds: 1.4, to: 'line.wav' }
+  const reply = await author.brain.execute({ callId: randomUUID(), name: 'speak', input: { lines: [line] } }, new AbortController().signal)
+  expect(reply.isError, reply.text).toBeFalsy()
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({ engine: 'codex', prompt: line.text, instructions: line.instructions,
+    role: line.role, language: line.language, durationSeconds: 1.4, format: 'wav' }))
+  expect(JSON.parse(reply.text)).toMatchObject([{ path: 'line.wav', durationSeconds: 1, model: 'OpenAI Sound' }])
+  const invalid = await author.brain.execute({ callId: randomUUID(), name: 'speak',
+    input: { lines: [{ ...line, to: 'long.wav', durationSeconds: 181 }] } }, new AbortController().signal)
+  expect(invalid.isError).toBe(true)
+  expect(submit).toHaveBeenCalledTimes(1)
+})
+
 it('uses real media jobs and measured WAV durations for a local effect and the Kokoro cast with a fixture synthesizer', async () => {
   const f = await fixture()
   const speech = new SpeechMediaJobAdapter({ directory: path.join(f.root, 'speech'), kokoro: f.root })
@@ -474,7 +559,40 @@ it('uses real media jobs and measured WAV durations for a local effect and the K
     expect(line.durationSeconds).toBeCloseTo(0.3)
     expect((await fs.stat(f.file(line.path))).size).toBeGreaterThan(44)
   }
+  const html = '<base href="../"><audio data-at="0" src="voices/0.wav"></audio>'
+    + '<audio src="voices/1.wav" data-at="1" data-duration="0.2" data-video-track="other"></audio>'
+    + '<audio src="voices/2.wav"></audio><template><audio data-at="2" src="voices/2.wav"></audio></template>'
+  const entry = 'pages/film.html'
+  await invoke('write', { to: entry, text: html })
+  const written = await fs.readFile(f.file(entry), 'utf8')
+  expect(written).toContain(`data-video-track="speech" data-duration="${lines[0].durationSeconds}" data-recorded-duration="${lines[0].durationSeconds}"`)
+  expect(written).toContain('data-duration="0.2" data-video-track="other"')
+  expect(written).toContain(`data-duration="0.2" data-video-track="other" data-recorded-duration="${lines[1].durationSeconds}"`)
+  expect(written).toContain('<audio src="voices/2.wav"></audio><template><audio data-at="2" src="voices/2.wav"></audio></template>')
+  await invoke('patch', { to: entry, changes: [
+    { old: '<audio src="voices/2.wav">', text: '<audio data-at="2" src="fx/click.wav?take=2">' }] })
+  const patched = await f.host.documents.readOpenedSource(f.file(entry))
+  expect(patched?.model.source).toContain(`data-video-track="sfx" data-duration="${clip.durationSeconds}" data-recorded-duration="${clip.durationSeconds}"`)
+  expect(patched?.model.source).toContain('data-duration="0.2" data-video-track="other"')
   media.endRun('audio')
+})
+
+it('delivers a captured dynamic image directory and still reports a missing individual image', async () => {
+  const f = await fixture()
+  await fs.mkdir(f.file('paint'))
+  await fs.writeFile(f.file('paint/color.png'), Buffer.from(png, 'base64'))
+  const html = '<script>function show(name){ const brush = new Image(); brush.src = "./paint/" + name + ".png" }</script>'
+  await fs.writeFile(f.file(), html)
+  const doc = await f.host.documents.open(f.file())
+  expect(doc.model.resources.assets['paint/color.png']).toBeDefined()
+  const deliver = () => new HostDeliveryCoordinator(f.host).deliver(randomUUID(), { to })
+  expect(await deliver()).toMatchObject({ status: 'completed', targets: [{ fact: { missing: [] } }] })
+  await f.host.documents.internalAPI.dispatch({ documentId: doc.documentId, epoch: doc.epoch,
+    actor: 'human', operationId: randomUUID(), baseRevision: doc.revision,
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: html + '<img src="paint/missing.png">' } } })
+  expect(await deliver()).toMatchObject({ status: 'partial', targets: [
+    { failureCode: 'missing-resource', fact: { missing: ['paint/missing.png'] } },
+  ] })
 })
 
 it('feeds actual saved script syntax errors back once, then saves the repaired revision', async () => {

@@ -9,6 +9,7 @@ import type { ImageGenerationRequest, ImageJobSnapshot, ImageModelSelection } fr
 import { parseGeneratedImageReference } from '../../shared/workbench/images'
 import type { HostImageInput, HostImageReference, HostImageRunOptions } from './imageResource'
 import type { HostMediaInput } from './mediaResource'
+import type { WorkbenchMediaInput } from './WorkbenchServiceTools'
 import type { AssetSource } from '../../shared/contracts/media-v1'
 import type { ComputeArtifact, ComputeJobInput, ComputeJobSnapshot, ComputeProgramMember } from '../../shared/workbench/compute'
 import { isProjectPythonScript, scriptDependencies } from './projectPythonScript'
@@ -153,8 +154,7 @@ export interface HostToolServices {
   }
   media?: {
     discover(runId: string, options?: { signal?: AbortSignal }): unknown
-    start(runId: string, input: { kind: 'speech' | 'video' | 'music' | 'sfx'; prompt: string; durationSeconds?: number; language?: string;
-      voice?: string; role?: string; format?: 'mp3' | 'wav'; referenceResources?: readonly string[] }, options?: { signal?: AbortSignal }): Promise<unknown>
+    start(runId: string, input: WorkbenchMediaInput, options?: { signal?: AbortSignal }): Promise<unknown>
     readResource?(runId: string, resourceId: string): Promise<HostMediaInput>
   }
   /** Open-license image libraries; candidates and previews belong to one run. */
@@ -1307,9 +1307,7 @@ export class HostToolCoordinator {
     return this.services.media ? { kind: 'read', data: await this.services.media.discover(runId, { signal }) }
       : this.serviceUnavailable('媒体生成服务尚未配置')
   }
-  async mediaStart(runId: string, input: { kind: 'speech' | 'video' | 'music' | 'sfx'; prompt: string; durationSeconds?: number; language?: string;
-    voice?: string; role?: string; format?: 'mp3' | 'wav'; engine?: 'local' | 'remote'; instructions?: string; speed?: number;
-    referenceResources?: readonly string[] }, signal = mediaOperationSignal.getStore()): Promise<ToolResult> {
+  async mediaStart(runId: string, input: WorkbenchMediaInput, signal = mediaOperationSignal.getStore()): Promise<ToolResult> {
     this.writableRun(runId)
     return this.services.media ? { kind: 'read', data: await this.services.media.start(runId, input, { signal }) }
       : this.serviceUnavailable('媒体生成服务尚未配置')

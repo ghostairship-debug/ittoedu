@@ -26,6 +26,7 @@ import { diagnosticLog } from '../../diagnosticLog'
 import { desktopSpeech } from '../media/LocalSpeech'
 
 const desktopRequestSchema = executionSettingsRequestSchema.or(z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('set-codex-sound-default'), enabled: z.boolean() }),
   z.strictObject({ type: z.literal('local-speech-voices') }),
   z.strictObject({ type: z.literal('kokoro-installation'), action: kokoroInstallationActionSchema }),
   z.strictObject({ type: z.literal('preview-local-speech'), input: localSpeechPreviewSchema }),
@@ -142,6 +143,7 @@ export class ExecutionSettingsDesktopService {
       const input = parsed.data
       switch (input.type) {
         case 'read': return await this.store.read({ includeAccountEmails: true })
+        case 'set-codex-sound-default': return await this.store.setCodexSoundDefault(input.enabled)
         case 'local-speech-voices': return await desktopSpeech.inventory()
         case 'kokoro-installation': {
           try { return await desktopSpeech.kokoroInstallation(input.action) }

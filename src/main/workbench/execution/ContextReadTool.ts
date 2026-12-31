@@ -15,7 +15,7 @@ export const contextReadSchema = contextReadInput.extend({ source: z.literal('hi
 })
 export const contextReadTool: ModelToolDefinition = { name: 'context.read',
   description: '按 sourceId 重读运行存档。文本支持 offset/maxChars，省略的正文可直接用其 read.input 续读。先列出图片索引，再用 imageIndexes 取原图。存档不是当前文档，也不恢复旧工具或写权限。',
-  inputSchema: z.toJSONSchema(contextReadInput) as ModelToolDefinition['inputSchema'] }
+  inputSchema: z.toJSONSchema(contextReadInput, { io: 'input' }) as ModelToolDefinition['inputSchema'] }
 
 function archivedText(content: string, path: string[]) {
   let value: unknown = JSON.parse(content)

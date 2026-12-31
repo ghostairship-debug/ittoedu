@@ -10,6 +10,7 @@ import { advanceAuthorSource, applySourceEdits, planSourceEdit } from '../../../
 import { javascriptKind } from '../../../../core/htmlImport/extractHtmlResources'
 import { htmlBaseHref, readHtmlSourceDocument } from '../../../../shared/html/htmlSourceParser'
 import { resolveHtmlBase, resolveRelative } from '../../../../shared/html/resourcePath'
+import { fileCapabilities } from '../../../../shared/workbench/sourceFileKind'
 import type { DocumentSnapshot } from '../../../../shared/workbench/document'
 import type { ModelJsonObject } from '../../../../shared/workbench/modelProvider'
 import { localSoundCues, localSoundNotation } from '../../../../shared/workbench/localSoundCues'
@@ -19,6 +20,7 @@ import type { MediaGenerateInput } from '../../media/MediaCapabilityService'
 import { errorMessage, type BrainToolExecutor } from '../executors/types'
 import { scopedArtifactParent, type SoundWriteReceipt } from '../HostArtifactDeliveryService'
 import { readFilmAudio } from '../filmRead'
+import { completeSoloAudio, type SoloAudio } from '../soloAudio'
 import { authorFile, type AuthorSession } from './AuthorSessionStore'
 import { imageContent, imageUrl } from './GuolingStreamBridge'
 import { authorizedFile, projectPath, readSource, validateDeliveryPaths } from './HostDeliveryCoordinator'
@@ -26,17 +28,17 @@ import type { Handoff, Produce, SourceCommit, ThinHost } from './types'
 
 export type { GuolingToolProjection, BrainToolExecutor }
 
-const MAX_AUTHOR_OBSERVES = 2
 const authorBrief = `你是作品的独立作者。按用户要求直接创作，保留当前稿里的手改。所有路径相对工程根目录。
-先备好所需素材再写整稿，大稿可渐进 write + patch。回执有 syntaxErrors 时直接 patch 修好。最后一次写改可传 done:true 交稿，还需操作时省略。作品就绪直接简答结束，宿主负责保存和交付。`
+常规单文件一次 write(done: true) 完整交稿，无需续轮。局改用 patch(done: true)。仅多文件工程、超长复杂作品、还需素材或观察、checks.syntaxErrors 报错待修时省略 done，分步 write 或 patch，最后一次设 done: true。宿主负责保存和交付。`
+const observeGuide = '尽可能少用，仅在存在明确报错或可大幅改善的明显视觉缺陷（白屏、截断、遮挡、严重穿帮、图片裁切错位、音画脱节）时调用与返修，不做微小像素或透明度微调。'
 export const AUTHOR_SYSTEM_PROMPT = `${authorBrief}
-需要配音、音效或图片时先完成素材。完稿后才按需 observe，只抽最可能出问题的关键时刻，每次最多 6 帧低分辨率全画幅，每轮最多 ${MAX_AUTHOR_OBSERVES} 次。
-只修运行报错、白屏、文字或字幕截断重叠、角色或构图严重穿帮、图片裁切错位、音画脱节等明显硬伤。无硬伤直接交稿，严禁微调像素或透明度。
+需要配音、音效或图片时先完成素材。
 纯代码动画必须按宿主统一时钟绘制：import { film } from 'guoling/film'; film(duration, (t, progress) => { ... })
-音轨使用 audio[data-at]，按实测秒数标注 data-duration，同步对白、口型和动作。绝不自写播放控件，宿主提供画面点播、暂停和底部自动隐藏时间轴。`
+音轨使用 audio[src][data-at]，宿主补入本轮录音实长和类别。按实测秒数同步对白、口型和动作。绝不自写播放控件，宿主提供画面点播、暂停和底部自动隐藏时间轴。`
 
 export const MAIN_SYSTEM_PROMPT = `可直接回答、轻读或局改。创作和较大修改交给 produce，明确指定 mode。${produceModeGuide}
 用户明确要按当前稿直接导出或交付、不改原稿时直接调用 deliver，不要先反复 read。无需保存原稿时传 save:false。交接即结束，不要在同批追加操作。只有用户还需要额外答复时才设 needReply。`
+const selectionBrief = '仅处理本次授权目标，保留人工修改。根据工具回执区分已改草稿、已保存和未应用。'
 
 const { main_session: { read: mainRead, patch: mainPatch, produce, deliver },
   author: { read, write, patch, observe, speak, sound, image } } = nodeSchemas
@@ -103,7 +105,6 @@ function sourceChecks(name: string, source: string) {
 
 export class HostNodeTools {
   readonly systemPrompt: string
-  private observeCount = 0
   readonly tools: AgentTool<object, unknown>[]
   readonly projection: GuolingToolProjection
   readonly brain: BrainToolExecutor
@@ -113,11 +114,13 @@ export class HostNodeTools {
 
   constructor(private readonly host: ThinHost, private readonly runId: string,
     private readonly node: 'main_session' | 'author', private readonly target?: string,
-    session?: AuthorSession, options: Pick<Produce, 'mode' | 'mp4'> & { allowOpenAgent?: boolean } = {}) {
+    session?: AuthorSession, options: Pick<Produce, 'mode' | 'mp4' | 'observe'> & { allowOpenAgent?: boolean } = {},
+    private readonly recordings: SoloAudio[] = []) {
     this.files = session?.files ?? {}
     const simple = options.mode === 'html' && !options.mp4
-    this.systemPrompt = node === 'main_session' ? MAIN_SYSTEM_PROMPT : simple ? authorBrief : AUTHOR_SYSTEM_PROMPT
-    this.tools = node === 'author' ? this.authorTools(simple)
+    this.systemPrompt = node === 'main_session' ? (host.selectionOnly ? selectionBrief : MAIN_SYSTEM_PROMPT) : (simple ? authorBrief : AUTHOR_SYSTEM_PROMPT)
+      + (options.observe === true ? '\nobserve ' + observeGuide : '')
+    this.tools = node === 'author' ? this.authorTools(simple, options.observe === true)
       : [...(host.selectionOnly ? [] : this.mainTools(!!options.allowOpenAgent)), ...host.mainTools ?? []]
     this.projection = projectNodeTools(this.tools.map(({ name, description, parameters }) =>
       ({ name, description, inputSchema: parameters as ModelJsonObject })), node === 'author' ? 'author' : 'main-session')
@@ -160,23 +163,28 @@ export class HostNodeTools {
     ]
   }
 
-  private authorTools(simple: boolean) {
+  private authorTools(simple: boolean, canObserve: boolean) {
     const editing = [
       tool('read', '读当前稿。from 默认入口，start/end 是从零开始的字符区间，find 查词，directory 列目录，audio 给起止秒查音轨与时间线索。',
         read, (p, s) => this.read(p, s), 'parallel'),
-      tool('write', '创建或整体写入一个工程源文件，立即可编辑。已有稿先读再改，局改用 patch。', write, (p, s) => this.edit(p, s)),
+      tool('write', '常规单文件一次完整写入并设 done: true。已有稿未随上下文提供时先读，局改用 patch。', write, (p, s) => this.edit(p, s)),
       tool('patch', '在同一当前稿上用唯一 old 一次精确替换多处。冲突时整批不写。', patch, (p, s) => this.edit(p, s)),
     ]
+    if (canObserve) editing.push(tool('observe', '按 times 秒或 range 起止秒抽帧，单次最多 8 帧。默认 640×360，region 按视口像素裁剪，includeAudio 返回音轨和能量。' + observeGuide,
+      observe, (p, s) => this.observe(p, s), 'parallel'))
     const picture = tool('image', '生成图片，或用 references 中的工程内图片改图。返回文件和图像。', image, (p, s) => this.image(p, s))
     if (simple) return [...editing, picture]
+    const engine = this.host.media?.authorSpeechEngine?.(this.runId)
+    const speechGuide = engine === 'codex'
+      ? '默认在线使用 OpenAI Sound（Codex Sound）。text 只写台词，instructions 指导语气、节奏和重音，语速用文字描述。voice 可选女1、男1、女2、男2，按需传 durationSeconds（最多 180 秒）。'
+      : engine === 'remote' ? '默认使用已配置的在线语音 API，按通道能力提供 instructions，省略 durationSeconds。' : ''
     return [...editing,
-      tool('observe', `完稿后按 times 秒或 range 起止秒抽查关键时刻，仅看明显硬伤。默认 512×288 全画幅，每次最多 6 帧，每轮最多 ${MAX_AUTHOR_OBSERVES} 次。includeAudio 返回音轨和能量。`,
-        observe, (p, s) => this.observe(p, s), 'parallel'),
-      tool('speak', '批量配音，每句给独立 WAV 路径 to，按角色 role、语言 language 选择本机 Kokoro 或指定声音和引擎。返回实测秒数。',
+      tool('speak', '批量配音，每句给独立 WAV 路径 to、固定角色 role 和语言 language，返回实测秒数。' + speechGuide
+        + '仅用户要求离线或未配置在线通道时使用本机 Kokoro，指定 engine:local 并省略 instructions 和 durationSeconds。',
         speak, async ({ lines }, signal) => {
           const clips = []
           for (const { to, text, ...options } of lines) {
-            try { clips.push(await this.audio(to, { ...options, prompt: text, kind: 'speech', format: 'wav' }, signal)) }
+            try { clips.push(await this.audio(to, { ...options, engine: options.engine ?? engine, prompt: text, kind: 'speech', format: 'wav' }, signal)) }
             catch (e) {
               signal.throwIfAborted()
               return { ...result({ clips, failed: to, error: errorMessage(e) }), isError: true }
@@ -223,9 +231,15 @@ export class HostNodeTools {
       const list = entries.slice(0, 40).map(e => e.name + (e.isDirectory() ? '/' : ''))
       facts.push('工作区根目录' + (entries.length > 40 ? '（前 40 项）' : '') + '：' + JSON.stringify(list))
     }
+    const kind = fileCapabilities(name).sourceKind
+    if (!kind || kind === 'glx-v2') return facts.join('\n')
     const doc = await readSource(this.host, this.runId, name, signal)
     facts.push('目标文件 ' + JSON.stringify(name) + (doc
       ? ` 已有（${doc.model.source.length} 字符，修订号 ${doc.revision}）` : ' 新建（尚未存在）'))
+    if (!continuing && doc && doc.model.source.length <= 32_768) {
+      this.files[name] = authorFile(doc.model.source, doc.revision)
+      facts.push('当前稿源码（已读，可直接 patch）\n' + doc.model.source)
+    }
     return facts.join('\n')
   }
 
@@ -265,6 +279,10 @@ export class HostNodeTools {
     return result({ ...facts, start, text: source.slice(start, end) })
   }
 
+  private completeAudio(name: string, source: string) {
+    return this.recordings.length && /\.html?$/i.test(name) ? completeSoloAudio(source, name, this.recordings) : source
+  }
+
   private async edit(input: z.infer<typeof mainPatch>, signal: AbortSignal) {
     const { to, changes, text } = input
     const main = this.node === 'main_session', plain = /\.(md|txt|json|csv)$/i.test(to)
@@ -283,6 +301,7 @@ export class HostNodeTools {
     let modified = true
     if (!doc) {
       if (changes) throw new Error('未找到待改文件 ' + name)
+      next = this.completeAudio(name, next)
       const active = () => signal.throwIfAborted()
       const dir = await scopedArtifactParent(this.host.workspaceRoot, path.dirname(file), active)
       const parent = await docs.files.registerRoot(dir)
@@ -304,7 +323,7 @@ export class HostNodeTools {
           size + source.slice(from, to).replace(/\s/g, '').length, 0) >= source.replace(/\s/g, '').length)
           throw new Error('主会话禁止整件替换，请用 produce')
         const applied = applySourceEdits(source, plan)
-        next = applied.source
+        next = this.completeAudio(name, applied.source)
         notice = applied.advisories.map(a => a.message).join('\n') || undefined
         if (previous !== undefined) {
           try { acknowledged = advanceAuthorSource(previous, source, next) }
@@ -351,19 +370,11 @@ export class HostNodeTools {
   }
 
   private async observe(p: z.infer<typeof observe>, signal: AbortSignal) {
-    if (this.observeCount >= MAX_AUTHOR_OBSERVES)
-      throw new Error(`本轮观察次数已用完（最多 ${MAX_AUTHOR_OBSERVES} 次），请基于已有画面完成最终必要修改或直接交稿。`)
-    const observeRemaining = MAX_AUTHOR_OBSERVES - ++this.observeCount
-    try {
-      const snapshot = await this.current(p.from, signal)
-      const { observeWork } = await import('../hostObserveService.js')
-      const { frames, ...info } = await observeWork({ ...p, range: p.range as [number, number] | undefined,
-        host: this.host.documents, snapshot, signal, samplePageFrames: this.host.samplePageFrames })
-      return result({ ...info, observeRemaining, frames: frames.map(({ url, ...facts }) => facts) }, frames.map(f => imageContent(f.url)))
-    } catch (e) {
-      this.observeCount--
-      throw e
-    }
+    const snapshot = await this.current(p.from, signal)
+    const { observeWork } = await import('../hostObserveService.js')
+    const { frames, ...info } = await observeWork({ ...p, range: p.range as [number, number] | undefined,
+      host: this.host.documents, snapshot, signal, samplePageFrames: this.host.samplePageFrames })
+    return result({ ...info, frames: frames.map(({ url, ...facts }) => facts) }, frames.map(f => imageContent(f.url)))
   }
 
   private async newAsset(to: string, signal: AbortSignal) {
@@ -400,7 +411,10 @@ export class HostNodeTools {
     })
     const durationSeconds = written.durationSeconds ?? resource.durationSeconds
     if (durationSeconds === undefined) throw new Error('录音已写入但未取得时长 ' + written.path)
-    return { path: this.relative(written.path), durationSeconds, role: input.role, voice: job.voice, model: job.configuredModel }
+    const name = this.relative(written.path)
+    if (input.kind !== 'video') this.recordings.push({ kind: input.kind,
+      result: { kind: 'read', data: { status: written.status, relativePath: name, durationSeconds } } })
+    return { path: name, durationSeconds, role: input.role, voice: job.voice, model: job.configuredModel }
   }
 
   private async image(p: z.infer<typeof image>, signal: AbortSignal) {

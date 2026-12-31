@@ -4,6 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
+import { ExecutionSettingsDesktopService } from '../../src/main/workbench/providers/executionSettingsService'
+import { freezeSpeechSelection } from '../../src/main/workbench/speechSelection'
 import { executionSettingsRequestSchema } from '../../src/shared/workbench/executionSettingsDesktop'
 import type { ExecutionConnectionConfiguration, ExecutionProfile } from '../../src/shared/workbench/executionSettings'
 
@@ -27,6 +29,22 @@ async function fixture() {
   const options = { directory, encryption }
   return { directory, encryption, options, store: new ExecutionSettingsStore(options) }
 }
+
+it('persists Codex Sound for new tasks without changing the shared profile or a previous task', async () => {
+  const f = await fixture(), service = new ExecutionSettingsDesktopService(f.store)
+  const key = await f.store.saveConnection({ connection, apiKey: 'fixture' })
+  await f.store.saveProfile({ roles, localSpeech: { engine: 'windows' }, speech: speech(key.connection.id) })
+  const original = await f.store.read()
+  expect(original.codexSound).toBeFalsy()
+  await service.operate({ type: 'set-codex-sound-default', enabled: true })
+  const reopened = new ExecutionSettingsStore(f.options), view = await reopened.read()
+  expect(view.profile).toEqual(original.profile)
+  const frozen = freezeSpeechSelection(view)
+  expect(frozen).toMatchObject({ codexSound: true, local: original.profile.localSpeech, selection: original.profile.speech })
+  await service.operate({ type: 'set-codex-sound-default', enabled: false })
+  expect(freezeSpeechSelection(await reopened.read())).toEqual(freezeSpeechSelection(original))
+  expect(frozen.codexSound).toBe(true)
+})
 
 it('stores speech only after explicit selection, preserves it through old saves, and cold reads the same configuration', async () => {
   const f = await fixture()

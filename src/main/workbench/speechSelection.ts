@@ -5,6 +5,7 @@ import type { MediaConnectionCapability } from './media/MediaCapabilityService'
 /** Capture the explicitly configured speech role, independently of conversation/images. */
 export function freezeSpeechSelection(view: ExecutionSettingsView): SpeechSelectionSnapshot {
   const local: SpeechSelectionSnapshot = {}
+  if (view.codexSound) local.codexSound = true
   if (view.profile.localSpeech) local.local = structuredClone(view.profile.localSpeech)
   const selected = view.profile.speech
   if (!selected) return { ...local, unavailableReason: '未配置语音 API；本机语音可独立使用。' }

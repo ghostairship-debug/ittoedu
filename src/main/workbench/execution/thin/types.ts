@@ -2,6 +2,7 @@ import type { AgentMessage } from '@earendil-works/pi-agent-core'
 import type { AssistantMessage, ImageContent } from '@earendil-works/pi-ai'
 import type { ModelAssistantMessage, ModelEvent, ModelProvider, ModelSelection, ModelUsage } from '../../../../shared/workbench/modelProvider'
 import type { ImageModelSelection } from '../../../../shared/workbench/images'
+import type { ToolResult } from '../../../../shared/workbench/tools'
 import type { VideoOptions } from '../../../../shared/workbench/videoExport'
 import type { DocumentHostService } from '../../DocumentHostService'
 import type { DocumentDeliveryServicePort } from '../../../../shared/workbench/toolPorts'
@@ -36,6 +37,7 @@ export interface DeliveryPlan {
 export type Produce = DeliveryPlan & {
   action: 'create' | 'edit'
   mode?: 'html' | 'project' | 'animation'
+  observe?: boolean
   instruction?: string
   needReply?: boolean
 }
@@ -73,11 +75,12 @@ export interface ThinHost {
   authorize(path: string, access: 'read' | 'write', runId: string): Promise<void>
   samplePageFrames?: import('../hostObserveService').FrameSampler
   mainTools?: import('@earendil-works/pi-agent-core').AgentTool<object, unknown>[]
+  missingToolError?(name: string): Extract<ToolResult, { kind: 'error' }> | undefined
   selectionOnly?: boolean
   onCommit?(commit: SourceCommit): Promise<void>
   onDelivery?(target: TargetReceipt): Promise<void>
   imageFor?(operation: 'generate' | 'edit'): ThinHost['image']
-  media?: Pick<MediaCapabilityService, 'start' | 'readResource'>
+  media?: Pick<MediaCapabilityService, 'start' | 'readResource'> & Partial<Pick<MediaCapabilityService, 'authorSpeechEngine'>>
   image?: { provider: ImageProviderPort; selection: ImageModelSelection }
 }
 export interface ThinRuntimeOptions {
@@ -114,6 +117,7 @@ export interface ThinRun {
   resume?: boolean
 }
 export interface ThinResult {
+  unresolved?: string[]
   status: 'completed' | 'partial' | 'paused'
   repairRounds: number
   reply?: string

@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { docxCardReplacementSchema, docxCardTextRange, officeContentSchemas, xlsxCardMatrixSchema, xlsxCardRectangle } from '../../../core/tools/OfficeContentTools'
 import type { OfficeCardTarget } from '../../../shared/workbench/fileContext'
+import type { ExecutionToolRecord } from '../../../shared/workbench/execution'
 import type { ModelToolCall } from '../../../shared/workbench/tools'
 import { isOrdinaryTool, ordinaryToolCapability, ordinaryToolEffect } from '../../../core/tools/ordinaryTools'
 import { xlsxRangeTransferBounds } from '../../../shared/workbench/xlsxRangeTransfer'
@@ -23,6 +24,38 @@ export function validateOfficeCardPath(target: OfficeCardTarget, filename: strin
   const expected = path.resolve(target.path), actual = path.resolve(filename)
   if (process.platform === 'win32' ? expected.toLowerCase() !== actual.toLowerCase() : expected !== actual)
     throw new Error('此编辑卡仅能操作打开时选中的文件。')
+}
+
+export function officeSelectionLocked(card: OfficeCardTarget, tools: readonly ExecutionToolRecord[]) {
+  return card.restrictToSelection || tools.some(t => !t.officeSelectionForCall &&
+    ['office.edit', 'office.deepEdit', 'office.acceptCandidate'].includes(t.call.name) &&
+    (t.call.input as { onlySelection?: boolean })?.onlySelection === true)
+}
+
+/** Only this card's own confined writes can advance captured cell coordinates.
+ * Matrix shorthand binds this operation even on an otherwise unlocked card. */
+export function prepareOfficeCardEdit(card: OfficeCardTarget, tool: ExecutionToolRecord, prior: readonly ExecutionToolRecord[]) {
+  const { call } = tool
+  if (call.name !== 'office.edit' && call.name !== 'office.deepEdit' && call.name !== 'office.acceptCandidate') return
+  const matrix = expandOfficeCardMatrix(card, call)
+  const expanded = matrix ?? expandOfficeCardReplacement(card, call)
+  if (expanded) call.input = expanded
+  const input = officeContentSchemas[call.name].parse(call.input)
+  const locked = officeSelectionLocked(card, prior) || input.onlySelection
+  if (!locked && !expanded) return
+  bindOfficeCardEdit(card, call)
+  const selection = card.selection
+  const stable = selection?.format === 'xlsx' || selection?.format === 'pptx' && !selection.text
+  const last = stable && prior.findLast(t => t.result?.kind === 'read' && t.call.name.startsWith('office.')
+    && (t.call.input as { onlySelection?: boolean })?.onlySelection)
+  const previous = last && last.result?.kind === 'read'
+    ? (last.result.data as { binding?: { fileVersion?: string } }).binding?.fileVersion : undefined
+  const cells = selection?.format === 'xlsx' || selection?.format === 'pptx' && selection.tableCells
+  const expectedVersion = (stable && !cells && !card.project ? input.expectedVersion : undefined) ?? previous ?? card.fileVersion
+  if (input.expectedVersion && input.expectedVersion !== expectedVersion)
+    throw new Error(cells ? '表格选区版本已变化。请重新选中要修改的单元格。' : '精确文字选区已变化，请核对原文字范围。')
+  if (matrix && !locked) tool.officeSelectionForCall = true
+  call.input = { ...input, ...((locked || matrix) && { onlySelection: true }), expectedVersion }
 }
 
 /** Expand one actual edit operation before the normal cell scope, version,

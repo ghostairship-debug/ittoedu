@@ -71,7 +71,7 @@
       "name": "execution.main_session.produce",
       "file": "execution.main_session.produce.schema.json",
       "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
-      "sha256": "f9bd862b19e99625f7a56edcdc5b28fe9795801b973906a81feac669a9476f44"
+      "sha256": "481fd571e825b6d5453ca5d6d360b3e336c8729c7f5798976ba01bfdc2f50de2"
     },
     {
       "name": "execution.main_session.deliver",
@@ -89,25 +89,25 @@
       "name": "execution.author.write",
       "file": "execution.author.write.schema.json",
       "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
-      "sha256": "28fe4cdd54c047c046d14d569761c6d5f96b206ef2613ef3b61b06499aa2deea"
+      "sha256": "93dcc77f3a0cd752c77a70e102fb12cef18a3431308e4858eec2ba9a4ac6aafc"
     },
     {
       "name": "execution.author.patch",
       "file": "execution.author.patch.schema.json",
       "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
-      "sha256": "15b4c28050a1f203920a3af7a9ff062a473ff4087a68304b57a8619972905102"
+      "sha256": "6ac9e343761bddf9d81e1a278b63d03895678479f729f6ecd3875e7293c2b542"
     },
     {
       "name": "execution.author.observe",
       "file": "execution.author.observe.schema.json",
       "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
-      "sha256": "b904251fdb14f4a5b4d132ed00848f51137c813fbc3df9cefe9262e8069e3f8b"
+      "sha256": "e5895347ff982f9a060d1f5088e1181de4f45e457f9e9f8c4270bf80d2a15f9e"
     },
     {
       "name": "execution.author.speak",
       "file": "execution.author.speak.schema.json",
       "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
-      "sha256": "f22854575acb0215b1d2b6961af2acf0ce5ae04716262f01cf83e7b197099f44"
+      "sha256": "ce13abe9b8aa26d34d0054ccb6a40770cf1a071fc4590a4be6294feeb8e1d9a6"
     },
     {
       "name": "execution.author.sound",

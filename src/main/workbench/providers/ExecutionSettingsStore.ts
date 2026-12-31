@@ -89,6 +89,33 @@ const isMissing = (error: unknown) => (error as NodeJS.ErrnoException)?.code ===
 export class ExecutionSettingsError extends Error {
   constructor(readonly code: string, message: string) { super(message); this.name = 'ExecutionSettingsError' }
 }
+
+async function writeSettingsFile(filename: string, value: unknown) {
+  const temporary = `${filename}.${randomUUID()}.tmp`
+  try {
+    await fs.mkdir(path.dirname(filename), { recursive: true })
+    const handle = await fs.open(temporary, 'wx', 0o600)
+    try { await handle.writeFile(JSON.stringify(value)); await handle.sync() } finally { await handle.close() }
+    await fs.rename(temporary, filename)
+  } catch {
+    await fs.rm(temporary, { force: true }).catch(() => undefined)
+    throw new ExecutionSettingsError('settings-write-failed', '连接配置未保存，原配置已保留。')
+  }
+}
+
+// Older installations share the settings directory and strictly parse the v1 profile.
+const soundPreference = (directory: string) => path.join(directory, 'codex-sound.json')
+export async function setCodexSoundDefault(directory: string, enabled: boolean) {
+  await writeSettingsFile(soundPreference(directory), { enabled })
+}
+async function codexSoundDefault(directory: string): Promise<boolean> {
+  try { return JSON.parse(await fs.readFile(soundPreference(directory), 'utf8'))?.enabled === true }
+  catch (error) {
+    if (!isMissing(error)) console.warn('无法读取 Codex Sound 配音偏好，已保留原文件并使用本机默认配音。')
+    return false
+  }
+}
+
 export interface ExecutionSettingsStoreOptions {
   directory: string
   encryption: CredentialEncryptionPort
@@ -202,17 +229,11 @@ export class ExecutionSettingsStore {
       return state
     } catch { throw new ExecutionSettingsError('settings-corrupt', '连接配置损坏或版本不受支持，未覆盖原文件。') }
   }
-  private async persist(state: StoredState): Promise<void> {
-    const temporary = `${this.filename}.${randomUUID()}.tmp`
-    try {
-      await fs.mkdir(path.dirname(this.filename), { recursive: true })
-      const handle = await fs.open(temporary, 'wx', 0o600)
-      try { await handle.writeFile(JSON.stringify(state)); await handle.sync() } finally { await handle.close() }
-      await fs.rename(temporary, this.filename)
-    } catch {
-      await fs.rm(temporary, { force: true }).catch(() => undefined)
-      throw new ExecutionSettingsError('settings-write-failed', '连接配置未保存，原配置已保留。')
-    }
+  private persist(state: StoredState): Promise<void> {
+    return writeSettingsFile(this.filename, state)
+  }
+  setCodexSoundDefault(enabled: boolean): Promise<void> {
+    return this.serial(() => setCodexSoundDefault(this.options.directory, enabled))
   }
   private current(state: StoredState, id: string): StoredRevision | undefined {
     for (let index = state.revisions.length - 1; index >= 0; index--) if (state.revisions[index]!.connection.id === id) return state.revisions[index]
@@ -222,7 +243,7 @@ export class ExecutionSettingsStore {
     return this.serial(async () => {
       const state = await this.load(), latest = new Map<string, StoredRevision>()
       for (const entry of state.revisions) latest.set(entry.connection.id, entry)
-      const secureStorageAvailable = await this.available()
+      const [secureStorageAvailable, codexSound] = await Promise.all([this.available(), codexSoundDefault(this.options.directory)])
       const connections = await Promise.all([...latest.values()].map(async entry => {
         const view = expose(entry, state)
         if (options?.includeAccountEmails && secureStorageAvailable && view.hasCredential && supportsChatGPTOAuthImages(view.connection)) {
@@ -242,7 +263,7 @@ export class ExecutionSettingsStore {
       const chat = await preview(conversation)
       const withImages = chat && needsVisionRole(chat.connection.capabilities.vision) && vision ? await preview(vision) : chat
       const audioInput = { conversation: !!chat && supportsWavInput(chat), withImages: !!withImages && supportsWavInput(withImages) }
-      return { connections, ...(audioInput.conversation || audioInput.withImages ? { audioInput } : {}),
+      return { connections, ...(codexSound ? { codexSound } : {}), ...(audioInput.conversation || audioInput.withImages ? { audioInput } : {}),
         profile: { ...structuredClone(state.profile), nativeConcurrencyLimit: state.profile.nativeConcurrencyLimit ?? DEFAULT_NATIVE_CONCURRENCY_LIMIT, search: (structuredClone(state.profile.search) ?? defaultSearchSettings()) as import('../../../shared/workbench/searchSettings').SearchSettings }, bodyStreamingObservations: structuredClone(state.bodyStreamingObservations),
         capabilityRecords: structuredClone(state.capabilityRecords), modelFavorites: structuredClone(state.modelFavorites), secureStorageAvailable }
     })

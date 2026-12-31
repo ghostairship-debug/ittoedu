@@ -52,6 +52,8 @@ export interface ExecutionConnectionView {
   revoked: boolean
 }
 export interface ExecutionSettingsView {
+  /** Device preference for new tasks, independent of the API key profile. */
+  codexSound?: boolean
   /** Main-owned preview for the two submission routes. Rechecked against the frozen selection. */
   audioInput?: { conversation: boolean; withImages: boolean }
   modelFavorites?: ExecutionModelFavorite[]

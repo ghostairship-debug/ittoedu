@@ -4,7 +4,7 @@ import type { ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
 import { committedFact, persistedFilePath, savedFilePath, saveFact } from '../../../core/tools/modelToolResult'
 import { plannedWorkflowProduct, workflowTaskIdentity } from '../../../core/tools/WorkflowIntent'
 import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
-import { sourceDocumentVersion } from '../../../shared/workbench/document'
+import { sourceDocumentVersion, type DocumentResources } from '../../../shared/workbench/document'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import type { ToolResult } from '../../../shared/workbench/tools'
@@ -112,14 +112,14 @@ export function resolveEffectivePageDraft(input: {
   return draft
 }
 
-async function analyzePageSource(root: ExecutionRunRecord['input']['workspaceRoot'], file: string, source: string) {
-  const collected = await collectPageFiles(source, [], undefined, false)
+async function analyzePageSource(root: ExecutionRunRecord['input']['workspaceRoot'], file: string, source: string, resources?: DocumentResources) {
+  const collected = await collectPageFiles(source, [], undefined, false, undefined, undefined, undefined, resources)
   const absent = collected.missing.length ? await missingDiskReferences(root, file, collected.missing) : []
   return { missing: absent, syntaxErrors: collected.syntaxErrors ?? [] }
 }
 
-export async function savedPageAnalysis(root: string, file: string, source: string) {
-  const { missing, syntaxErrors } = await analyzePageSource(root, file, source)
+export async function savedPageAnalysis(root: string, file: string, source: string, resources?: DocumentResources) {
+  const { missing, syntaxErrors } = await analyzePageSource(root, file, source, resources)
   return { missing: missingPageResources(source, missing), syntaxErrors }
 }
 
