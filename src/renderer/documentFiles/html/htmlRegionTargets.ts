@@ -16,6 +16,15 @@ interface Owner {
 const owners = new WeakMap<HTMLIFrameElement, Owner>()
 export { resolveHtmlProbe }
 
+// HtmlPreviewPane only publishes a revision while the displayed page is readable.
+export function htmlPreviewSource(frame: HTMLIFrameElement) {
+  const { documentId, epoch, revision, linkedSourceVersion } = frame.dataset
+  if (!documentId || !epoch || revision === undefined) return
+  return { documentId, epoch, revision: Number(revision), linkedSourceVersion,
+    current: () => frame.dataset.documentId === documentId && frame.dataset.epoch === epoch
+      && frame.dataset.revision === revision && frame.dataset.linkedSourceVersion === linkedSourceVersion }
+}
+
 /** Only a mounted, up-to-date document preview participates. Other iframes are opaque. */
 export function registerHtmlInspection(frame: HTMLIFrameElement, owner: Owner) {
   owners.set(frame, owner)
@@ -46,6 +55,28 @@ export async function inspectHtmlAt(frame: HTMLIFrameElement, points: Point[], a
   const probes = await owner.broker.inspect(local, ancestors, ancestors, regionPhoto)
   if (owners.get(frame) !== owner) return []
   return probes.map(probe => ({ probe, node: resolveHtmlProbe(owner.analysis, probe) }))
+}
+
+/** One read-only observation. Keep the instance path from that same probe
+ * instead of asking the (possibly animated) inspector for a second hit. */
+export async function inspectHtmlCitation(frame: HTMLIFrameElement, point: Point) {
+  const owner = owners.get(frame)
+  if (!owner) return
+  const [hit] = await inspectHtmlAt(frame, [point], false)
+  if (!hit || owners.get(frame) !== owner) return
+  const { probe, node } = hit, { path, output, mediaTime } = probe
+  const last = path.at(-1)!
+  const container = path.slice(0, -1).findLastIndex(step => !!step.id)
+  const parent = node && container > 1 ? resolveHtmlProbe(owner.analysis,
+    { ...probe, path: path.slice(0, container + 1), directText: '' }) : undefined
+  const steps = path.map(step => step.name + (step.id ? '#' + step.id :
+    (step.classes ? '.' + step.classes.split(/\s+/).join('.') : '') + ':nth-child(' + (step.index + 1) + ')'))
+  const selector = steps.slice(2).join(' > ') || last.name
+  return {
+    selector, address: node?.address, canvas: last.name === 'canvas',
+    container: parent?.address && { selector: steps[container], address: parent.address },
+    output, mediaTime,
+  }
 }
 
 /** The host chooses the exact static source range. The page supplies only the

@@ -110,7 +110,7 @@
         "type": "integer"
       },
       "__schema12": {
-        "description": "Excel 只读试算。如 {sheet:\"用量\",inputs:{C3:10},read:[\"D3\",\"E3\"]}。返回变更前后的结果和公式，不写入原件。",
+        "description": "Excel 同表试算。如 {sheet:\"用量\",inputs:{C3:10},read:[\"D3\",\"E3\"]}。返回前后结果和公式，不写入原件。",
         "properties": {
           "inputs": {
             "$ref": "#/$defs/__schema14"

@@ -417,6 +417,10 @@
                 "reveal"
               ],
               "type": "string"
+            },
+            "partial": {
+              "const": true,
+              "type": "boolean"
             }
           },
           "required": [

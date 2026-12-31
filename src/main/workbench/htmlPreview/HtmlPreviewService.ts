@@ -7,6 +7,8 @@ import { escapeHtmlAttribute } from '../../../shared/html/htmlSourceEscaping'
 import { observeInlineText, observedTextSetup } from '../../../shared/html/observedText'
 import { canvasRowObserver, observeCanvasRows } from '../../../shared/html/v2/glxCanvasRows'
 import { refreshHtmlAuthoringConsumer } from '../../../shared/html/htmlAuthoringRecords'
+import { isRawTextModule } from '../../../core/htmlImport/extractHtmlResources'
+import { packageHtmlModules } from '../htmlImport/packagedModules'
 import { htmlSaveAnalysis } from '../htmlImport/htmlSaveAnalysis'
 import { LocalDevelopment, readViteDevScript, type ConfirmDevelopment } from './localDevelopment'
 import type { ProjectSource } from '../viteProjectCopy'
@@ -217,7 +219,7 @@ function bindDraftOrigin(directory: string, fileKey: string, draftKey: string) {
 // Electron's protocol handler does not retain Request.destination. An import
 // map allows a module and fetch() to use the same file without changing the
 // author's source, raw CSV response or a project's own development loader.
-function projectCsvImports(html: string, lease: ActiveLease, files?: readonly string[]) {
+function projectDataImports(html: string, lease: ActiveLease, files?: readonly string[]) {
   if (!files?.length) return html
   const imports = Object.fromEntries(files.flatMap((name, index) => {
     const file = name.split(/[?#]/, 1)[0]!
@@ -227,7 +229,7 @@ function projectCsvImports(html: string, lease: ActiveLease, files?: readonly st
     // root. Both URL spellings refer to the same version of the same table.
     const site = new URL(requested)
     site.pathname = site.pathname.slice(`/${lease.token}/file`.length)
-    const module = url + '?csv=' + lease.token + '&id=' + index
+    const module = url + (isRawTextModule(name) ? '?textModule=' : '?csv=') + lease.token + '&id=' + index
     return [[requested.href, module], [site.href, module]]
   }))
   const map = '<script type="importmap">' + JSON.stringify({ imports }).replaceAll('<', '\\u003c') + '</script>'
@@ -416,6 +418,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     } else {
       const draft = createDraftHtmlPreviewResources()
       collectResources = draft.collect
+      readLocalFiles = draft.localFiles
       csvImports = draft.csvImports
       readDraftResource = draft.read
     }
@@ -806,13 +809,18 @@ export class HtmlPreviewService implements HtmlPreviewHost {
         || projected.resourceUrls.some((url, index) => url !== resourceUrls[index])) {
         const script = this.options.agentBundlePath
           ? `<script src="/${lease.token}/_agent/${HTML_PREVIEW_AGENT_PATH}"></script>` : ''
-        const assets = projectCompiledHtmlPreviewAssets(source, id =>
+        const runtime = development ? source : await packageHtmlModules(source, undefined, lease.entryRealPath)
+        const assets = projectCompiledHtmlPreviewAssets(runtime, id =>
           `${htmlPreviewOrigin(lease.token)}/${lease.token}/_embedded/asset-${encodeURIComponent(id)}`)
         const entry = development ? await developmentEntry(development, assets.source) : assets.source
         const normalized = normalizeHtmlPreviewMediaReferences(entry, resourceUrls)
-        const body = script ? injectEarlyPreviewAgent(normalized, script, !development) : normalized
+        // A preview reads the recording through this document's resource
+        // lease. Portable pages already carry the audio and need no fetch.
+        const reader = !development && runtime.includes('guoling/voice')
+          ? '<script>window[Symbol.for("guoling.preview.voice")]=src=>fetch(src,{mode:"same-origin"}).then(r=>r.arrayBuffer())</script>' : ''
+        const body = script || reader ? injectEarlyPreviewAgent(normalized, script + reader, !development) : normalized
         projected = { source, resourceUrls, assets: assets.assets, csvImports,
-          body: projectCsvImports(body, lease, csvImports) }
+          body: projectDataImports(body, lease, csvImports) }
         lease.entryProjection = projected
       }
       lease.embeddedAssets = projected.assets
@@ -830,7 +838,14 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       const held = lease.readDraftResource?.(snapshot, target.relativePath) ?? lease.openedSources?.get(filename)
       if (lease.readDraftResource && !held) { lease.missingDraftResource = true; return notFound(method) }
       let bytes: Uint8Array | null = method === 'HEAD' ? null : held ?? new Uint8Array(await fs.readFile(filename))
-      if (contentType.startsWith('text/csv') && target.hasQuery && new URL(request.url).searchParams.get('csv') === lease.token) {
+      const query = target.hasQuery ? new URL(request.url).searchParams : undefined
+      const id = query?.get('id')
+      const binding = id && lease.csvImports()?.[Number(id)]
+      if (binding && query?.get('textModule') === lease.token && isRawTextModule(binding)
+        && binding.split('?', 1)[0] === target.relativePath) {
+        contentType = 'text/javascript; charset=utf-8'
+        if (bytes) bytes = new TextEncoder().encode('export default ' + JSON.stringify(new TextDecoder('utf-8', { fatal: true }).decode(bytes)))
+      } else if (contentType.startsWith('text/csv') && query?.get('csv') === lease.token) {
         contentType = 'text/javascript; charset=utf-8'
         if (bytes) {
           const { contents } = await csvModule(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
@@ -856,7 +871,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
             frame = decorateHtmlFrameAuthoring(source)
           }
           // Import maps belong to a document and do not propagate to frames.
-          bytes = new TextEncoder().encode(projectCsvImports(frame, lease, frameImports))
+          bytes = new TextEncoder().encode(projectDataImports(frame, lease, frameImports))
         } catch { /* Unsupported encodings keep their original response bytes. */ }
       }
       const current = await this.snapshotFor(lease)

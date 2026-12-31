@@ -62,6 +62,7 @@ const IPC_CHANNELS = {
   selectVideos: 'asset:select-videos',
   exportHtml: 'export:write-html',
   exportVideo: 'export:video',
+  sampleRegionFrames: 'region:sample-frames',
   cancelVideoExport: 'export:cancel-video',
   videoExportProgress: 'export:video-progress',
   htmlBuildStarted: 'export:html-build-started',
@@ -441,6 +442,7 @@ const desktopAPI = Object.freeze<DesktopAPI>({
   selectVideos: () => invoke(IPC_CHANNELS.selectVideos),
   exportHtml: (input) => invoke(IPC_CHANNELS.exportHtml, input),
   exportVideo: input => invoke(IPC_CHANNELS.exportVideo, input),
+  sampleRegionFrames: input => invoke(IPC_CHANNELS.sampleRegionFrames, input),
   cancelVideoExport: requestId => invoke(IPC_CHANNELS.cancelVideoExport, requestId),
   onVideoExportProgress: handler => {
     const receive = (_event: Electron.IpcRendererEvent, value: VideoExportProgress) => handler(value)

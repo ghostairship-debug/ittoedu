@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { SUPPORTED_AUDIO_MIME_TYPES, SUPPORTED_VIDEO_MIME_TYPES } from '../constants'
 import { visualRegionSchema } from './visualRegion'
+import { pictureLayersSchema } from '../html/pictureLayers'
 import type { ModelChatMessage, ModelSelection, ModelToolDefinition } from './modelProvider'
 import type { ToolTarget } from './tools'
 import type { MaterialExtraction, PdfMaterialPage, PdfMaterialSummary } from '../materialExtraction'
@@ -47,7 +48,13 @@ export function originalMedia(snapshot: AttachmentSnapshot) {
   return file?.kind === 'file' && attachmentMediaType(file.mediaType) ? file : undefined
 }
 
-export const inputAttachmentReferenceSchema = z.object({ attachmentId: z.uuid(), representationId: z.string().min(1), role: z.enum(['reference', 'target']).optional(), delivery: z.enum(['source', 'inline']).optional(), region: visualRegionSchema.optional() }).strict()
+const imageReference = { attachmentId: z.uuid(), representationId: z.string().min(1) }
+export const inputAttachmentReferenceSchema = z.object({
+  ...imageReference, role: z.enum(['reference', 'target']).optional(), delivery: z.enum(['source', 'inline']).optional(),
+  region: visualRegionSchema.optional(),
+  // Local editing source for this reference. Only the outer, composited picture and region label go to the model.
+  drawing: z.object({ ...imageReference, layers: pictureLayersSchema }).strict().optional(),
+}).strict()
 export type InputAttachmentReference = z.infer<typeof inputAttachmentReferenceSchema>
 // One historical picture can be cited twice, and updating a citation may replace its image.
 export function inputAttachmentIdentity(ref: InputAttachmentReference) {
@@ -88,6 +95,8 @@ export interface PayloadManifest {
   userMessageIndex?: number
   userText: { messageIndex: number; characters: number; digest: string } | null
   automaticContext: { messageIndex: number; provenance: InputContextProvenance; digest: string; serializedBytes: number }[]
+  regionAttachmentCount?: number
+  retainedAttachments?: string[]
   explicitAttachments: { messageIndex: number; contentIndex: number; contentDigest?: string; attachmentId: string; representationId: string; name: string; role?: 'reference' | 'target'; delivery?: 'source' | 'inline'; previewCharacters?: number; originalDigest: string; representationDigest: string; mediaType: string; provenance: AttachmentProvenance }[]
   tools: { name: string; digest: string }[]
   delivery: { status: 'prepared' } | { status: 'sent'; requestId: string; acceptedAt: number }

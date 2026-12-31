@@ -3,10 +3,34 @@ import type { AgentFileContext } from '../../../core/tools/AgentFileTools'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { DocumentHostService } from '../DocumentHostService'
 import { portableHtmlWarnings, preparePortableHtml } from '../htmlImport/preparePortableHtml'
+import { packageHtmlModules } from '../htmlImport/packagedModules'
 import { captureHtmlClosure } from '../htmlImport/readHtmlClosure'
 import { readViteExportProject, usesViteTransforms } from '../htmlImport/viteExport'
 import { sourceResourceFiles } from '../documentSourceResources'
 import { htmlNavigationPaths } from '../selectedExport'
+
+// Only saved-revision delivery is pinned to the old table. A dirty script
+// can legitimately change both the bytes and the set of imported files.
+export function htmlCaptureStatus(host: DocumentHostService, snapshot: DocumentSnapshot,
+  captured: ReadonlyMap<string, Uint8Array>) {
+  const base = snapshot.binding.kind === 'file' ? path.dirname(snapshot.binding.path) : undefined
+  let draft = snapshot.dirty
+  if (base) for (const [name, bytes] of captured) {
+    const session = host.registry.findOpenFile(path.resolve(base, name))
+    if (!session?.readIdentity().dirty) continue
+    const { model } = session.read()
+    if (model.kind !== 'text' || Buffer.compare(Buffer.from(model.source), bytes)) return 'mismatch'
+    draft = true
+  }
+  if (draft) return 'draft'
+  const saved = sourceResourceFiles(snapshot.model.resources)
+  if (saved.size !== captured.size) return 'mismatch'
+  for (const [name, expected] of saved) {
+    const actual = captured.get(name)
+    if (!actual || Buffer.compare(actual, expected)) return 'mismatch'
+  }
+  return 'saved'
+}
 
 /** Use the same current document and local dependency capture as manual
  * export. A grant to a single external file gives no access to neighbours.
@@ -21,10 +45,11 @@ export async function buildHtmlDocumentDelivery(host: DocumentHostService, snaps
     try { await host.agentFiles.authorizeTaskInput(access, base); inRoot = true }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'file-not-authorized') throw error }
   }
+  const text = inRoot ? model.source : await packageHtmlModules(model.source)
   const captured = inRoot
     ? await host.captureHtmlExport({ type: 'html-document', documentId, epoch, revision,
       bindingVersion: binding.kind === 'file' ? binding.bindingVersion : null })
-    : { filename: 'index.html', text: model.source, closure: await captureHtmlClosure({ html: model.source, portableData: true,
+    : { filename: 'index.html', text, closure: await captureHtmlClosure({ html: text, portableData: true,
       readRelative: async relative => {
         if (!access || !base) return
         return (await host.agentFiles.readCurrentMaterial(access, path.resolve(base, relative))).bytes
@@ -47,16 +72,7 @@ export async function buildHtmlDocumentDelivery(host: DocumentHostService, snaps
     : `已内嵌 ${files.size} 个本地依赖${names}。静态分析未发现需联网的资源，运行效果须另行验证。`
   // A normal export can use open drafts. A host delivery pinned to a saved
   // revision must also check the bytes actually captured from those drafts.
-  function matchesSavedSources() {
-    const files = sourceResourceFiles(model.resources)
-    if (files.size !== captured.closure.siblingFiles.size) return false
-    for (const [name, expected] of files) {
-      const actual = captured.closure.siblingFiles.get(name)
-      if (!actual || Buffer.compare(actual, expected) !== 0
-        || base && host.registry.findOpenFile(path.resolve(base, name))?.readIdentity().dirty) return false
-    }
-    return true
-  }
+  const matchesSavedSources = () => htmlCaptureStatus(host, snapshot, files) === 'saved'
   const sourcePaths = base ? Array.from(files.keys(), name => path.resolve(base, name)) : []
   const navigationPaths = binding.kind === 'file' ? htmlNavigationPaths(binding.path, captured.text, files) : []
   return { bytes, warnings, offlineHtml, matchesSavedSources, sourcePaths, navigationPaths }

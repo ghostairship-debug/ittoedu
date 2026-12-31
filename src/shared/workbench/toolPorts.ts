@@ -402,20 +402,21 @@ export interface DocumentDeliveryServicePort {
     revision: number
     /** Only a delivery explicitly tied to a host-confirmed save pins its version before draft flush. */
     expectedRevision?: number
-    format: ExportFormat
+    format: import('./documentDelivery').DeliveryFormat
     destination?: string
     /** Host-resolved candidate only. It carries no explicit-path overwrite authority. */
     reuseDestination?: true
     options?: ExportPageOptions
-  }): Promise<ExportReceipt>
-  lookup(input: { runId: string; operationId: string; requestDigest: string }): Promise<SaveReceipt | ExportReceipt | null>
+  }): Promise<import('./documentDelivery').DeliveryExportReceipt>
+  lookup(input: { runId: string; operationId: string; requestDigest: string }): Promise<SaveReceipt | import('./documentDelivery').DeliveryExportReceipt | null>
 }
 
 export const readerFormats = ['html-offline', 'html-online', 'web-package'] as const
-export type ExportFormat = typeof readerFormats[number]
+export const exportFormats = [...readerFormats, 'mp4', 'playback-html', 'gif'] as const
+export type ExportFormat = typeof exportFormats[number]
 
 /** Output choices belong to the captured request, never to mutable editor state. */
-export interface ExportPageOptions {
+export interface ExportPageOptions extends Partial<import('./videoExport').VideoOptions> {
   scope?: import('../../core/v2/glxDeliveryScope').DeliveryScope
   /** Browser reader protection for GLX v2 and standalone HTML. */
   readerProfile?: 'safe' | 'enhanced'
@@ -439,6 +440,14 @@ export type SaveReceipt = {
 }
 
 export type ExportReceipt = {
+  /** A transient renderer failure before publication. The host may retry this missing output once. */
+  videoBuildFailed?: true
+  /** Work observed by the movie renderer, in frames. */
+  renderStats?: { frames: number; redrawn: number; encoded: number; reusedPrefix: number; reusedSuffix: number; sharedMix?: boolean }
+  /** Missing local files found in a submitted movie's companion before encoding. */
+  playbackMissing?: readonly string[]
+  /** Saved HTML and captured dependencies for a submitted movie or its independent companion. */
+  playbackSourceVersion?: string
   /** The existing destination was explicitly preserved before publication. */
   destinationConflict?: true
   /** `generated` means bytes exist but nothing was written yet. */
@@ -447,9 +456,16 @@ export type ExportReceipt = {
   documentId: string
   epoch: string
   /** Older operation journals also contain static course exports. */
-  format: ExportFormat | 'pptx' | 'pdf' | 'docx'
+  format: import('./documentDelivery').DeliveryFormat | 'pptx' | 'pdf' | 'docx'
   fileVersion?: string | null
   exportedRevision?: number
+  video?: import('./videoExport').VideoOptions
+  /** Present only when the renderer reported an embedded or muxed track. video.audio is the request. */
+  hasAudio?: boolean
+  /** End of the last marked speech clip in the mix, including any recorded silence. */
+  speechEnd?: number
+  /** Controls actually exercised in the isolated player window during export. */
+  playerCheck?: import('./videoExport').PlayerCheck
   /** Standalone HTML packaging facts for this revision, independent of runtime checks. */
   offlineHtml?: string
   files?: readonly { path?: string; fileVersion?: string; suggestedName: string; byteLength: number }[]

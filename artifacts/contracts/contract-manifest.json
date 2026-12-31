@@ -17,25 +17,25 @@
       "name": "glx-v2.deck",
       "file": "glx-v2.deck.schema.json",
       "sourceOfTruth": "src/core/v2/guolingProject.ts",
-      "sha256": "9a22083d007b50c196ddbfe8d95b0e9675864261a7ce39070bceb028a7d4bd3b"
+      "sha256": "cf997258de46b2e688cf7844a442f736b22237fbe491196a365999eb1a215ad8"
     },
     {
       "name": "glx-v2.canvas",
       "file": "glx-v2.canvas.schema.json",
       "sourceOfTruth": "src/core/v2/guolingProject.ts",
-      "sha256": "bd0f8a73fa6307e8b427f13d9c1b2c1c035457fe41043ef718180a27eeee99fe"
+      "sha256": "c0540672635a923388aadaa978d7b2a51228cc16c19aef5eba5d04d544442880"
     },
     {
       "name": "glx-v2.bindings",
       "file": "glx-v2.bindings.schema.json",
       "sourceOfTruth": "src/core/v2/guolingProject.ts",
-      "sha256": "dadbd14f5394dec5f7b27a6c3f4fa1101cfe6644e57f291b5b3e8abd6b28663a"
+      "sha256": "a715790bedae90770bdb8c07182faee7abe14023bc5337819eeaa7e32bbd8421"
     },
     {
       "name": "project.edit",
       "file": "project.edit.schema.json",
       "sourceOfTruth": "src/core/v2/projectEdit.ts",
-      "sha256": "1bdeb7c3f41e76fb77952d6d1ef19667d1d1f319d71bd54a82a2769bf6ea31a1"
+      "sha256": "15e91a3d769c13c83384f4604dc6c023730b4d1f698026aa1803fae1c8f611c4"
     },
     {
       "name": "desktop.glx-delivery",
@@ -47,7 +47,7 @@
       "name": "execution.document-reference",
       "file": "execution.document-reference.schema.json",
       "sourceOfTruth": "src/shared/workbench/executionDesktop.ts",
-      "sha256": "31ea85a1094d3979b041442315a33f3c33ec7523a2bb61638d2bebd6457ebdfa"
+      "sha256": "3ed65aaa90e4959b9c4ee0dd66a9e64cbe81a1b2524419ba489550340a31f8f6"
     },
     {
       "name": "execution.permission-mode",
@@ -59,7 +59,7 @@
       "name": "workspace.file.list",
       "file": "workspace.file.list.schema.json",
       "sourceOfTruth": "src/core/tools/AgentFileTools.ts",
-      "sha256": "12dcb580ef6ef46be06f49a7572cfce3089fba6b4b5051cf5057e55bbf724cf6"
+      "sha256": "f7db0f5911bfd0a67c80a0657ed42e5736d1a52c98d495250116eb94dd77e958"
     },
     {
       "name": "project.file.list",
@@ -95,19 +95,19 @@
       "name": "workspace.file.patch",
       "file": "workspace.file.patch.schema.json",
       "sourceOfTruth": "src/core/tools/AgentFileTools.ts",
-      "sha256": "5f99fbd883fa695850380f2dbeed459f2b7972d5e87edf978effe3136089a9b4"
+      "sha256": "4efc28c433f67c82c536ad7f6d5cef512ef3ee2190d8deb354dbe7cc46987015"
     },
     {
       "name": "project.file.patch",
       "file": "project.file.patch.schema.json",
       "sourceOfTruth": "src/core/tools/ordinaryProject.ts",
-      "sha256": "f0ff860f14f43af592e04800212f650040ab737599cca4e1406032d9078742d6"
+      "sha256": "bc85ee4103958ba464fcd1cb546b9396b856960df11f65d47bb995c79ef54fe9"
     },
     {
       "name": "workspace.file.write",
       "file": "workspace.file.write.schema.json",
       "sourceOfTruth": "src/core/tools/AgentFileTools.ts",
-      "sha256": "42b7dd72fd6e8ecb0df3dede0f1c8b2b3ee2df3aec852984719ebd90d852fcf0"
+      "sha256": "6b8bae09900f8377eb8a224568d494a2f37fa1602e2ec1b49bde640eda241fc3"
     },
     {
       "name": "project.file.write",
@@ -119,19 +119,19 @@
       "name": "target.file.read",
       "file": "target.file.read.schema.json",
       "sourceOfTruth": "src/core/tools/ordinaryInput.ts",
-      "sha256": "2a57dd95b00ba1414d86c9b43128b873f432b2f8f334ac913f2181fcc5e71f0d"
+      "sha256": "0a5c2e5f0153aea708e6d35e61f17ebc738e011e9eabcb4d7511bbdb6a7b338a"
     },
     {
       "name": "target.file.write",
       "file": "target.file.write.schema.json",
       "sourceOfTruth": "src/core/tools/ordinaryInput.ts",
-      "sha256": "36f5ca902118c3ed48775722213639b14be638b2f05e4d8078eecf0d530df98d"
+      "sha256": "ac24ad5d1b80656e8050d2ac992c5ff0301e268a20f047fe5bbdeca5b61fde4d"
     },
     {
       "name": "target.file.patch",
       "file": "target.file.patch.schema.json",
       "sourceOfTruth": "src/core/tools/ordinaryInput.ts",
-      "sha256": "380f5694b3ac71af0e4973b109e3d64043d17222ce92de7f2747ab3fc465027f"
+      "sha256": "9dcd338519abac01f8b2ee8e18f8126d997c755ef69ce29087f08393c833de49"
     },
     {
       "name": "file.save",
@@ -149,7 +149,7 @@
       "name": "document.export",
       "file": "document.export.schema.json",
       "sourceOfTruth": "src/core/tools/DocumentDeliveryTools.ts",
-      "sha256": "6eb4022c2c45152fb67e5416f47f8a7cf49aee73c2b5f9b0165f16c4d4b2151a"
+      "sha256": "0d8f03f12702d1a4e8cf02c1e5b41805cd55f1fa9a1e3b8b831d75e1597c7edf"
     }
   ]
 }

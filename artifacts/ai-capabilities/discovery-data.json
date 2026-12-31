@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "e183dd74d8375cacbac5f4621b5b82abdee72e5045b13154709789aa142135db",
+  "semanticVersion": "114129fb3663d56e136be14e24277b85db8f87b531ee618ed5fe61286f33ea26",
   "entries": [
     {
       "id": "ask_user",
@@ -182,7 +182,7 @@
         "html",
         "markdown"
       ],
-      "summary": "导出读者版。format=\"html-offline\" 自动内嵌本地引用的 CSS、JS 和图片，生成可独立离线运行的单文件 HTML，无需用 Python 编写打包脚本。独立 HTML 仅支持此格式。GLX 另支持 html-online 和 web-package（读者网页包，不含可编辑源工程）。GLX 可用 options.scope.pageIds 指定交付顺序或用 programPath 交付单个网页程序。"
+      "summary": "视频用 mp4，动图用 gif（无声，startTime 起点秒数，loop 默认循环）。options.duration 必填秒数。交付失败只重试导出。GLX 视频可指定起始页 options.pageId。format=\"html-offline\" 自动内嵌本地引用的 CSS、JS 和图片，生成可独立离线运行的单文件 HTML，无需用 Python 编写打包脚本。GLX 另支持 html-online 和 web-package（读者网页包，不含可编辑源工程）。GLX 可用 options.scope.pageIds 指定交付顺序或用 programPath 交付单个网页程序。"
     },
     {
       "id": "file.archive",
@@ -520,7 +520,7 @@
         "html",
         "markdown"
       ],
-      "summary": "create 仅新建。文本必传 content，省略 path 和 name 建未命名稿。网页副本可另传原网页整稿 target 作为 from。单文件离线 HTML 传 inlineImages=true 并直接用相对路径引用已授权的工作空间图片，宿主自动内嵌，无需用 Python 编码 base64。空白 GLX 或 Office 给 kind 或后缀，省略正文。GLX 内用 source=project 和相对路径，Office 可用 from 导入文件或计算成果。replace 替换当前稿。"
+      "summary": "create 仅新建。文本正文用 content，省略 path 和 name 建未命名稿。网页副本可另传原网页整稿 target 作为 from。单文件离线 HTML 传 inlineImages=true 并直接用相对路径引用已授权的工作空间图片，宿主自动内嵌，无需用 Python 编码 base64。空白 GLX 或 Office 给 kind 或后缀，省略正文。GLX 内用 source=project 和相对路径，Office 可用 from 导入文件或计算成果。replace 替换当前稿。"
     },
     {
       "id": "glx-v2-bindings",
@@ -916,7 +916,7 @@
         "html",
         "markdown"
       ],
-      "summary": "列出语音、视频、音乐的可用状态。语音分别披露本机与语音 API 的配置依据、语言/声音、格式、费用类型和表演参数；配置可调用不等于已完成供应商实调。由 AI 结合实际状态与场景选择，不从文本或图片登录推断语音可用。不可用时明确返回，不模拟生成。"
+      "summary": "列出语音、视频、配乐、音效的可用状态、声音写法 notation 和预设名 cues。语音分别披露本机与语音 API 的配置依据、语言、声音、格式、费用类型和表演参数。配置可调用不等于已完成供应商实调。不从文本或图片登录推断语音可用。不可用时明确返回，不模拟生成。"
     },
     {
       "id": "media.start",
@@ -942,7 +942,7 @@
         "html",
         "markdown"
       ],
-      "summary": "使用 discover 返回的可用引擎生成音频文件。AI 对普通朗读优先选本机 engine:local；剧情、角色或情绪需要且所配置 API 支持时选 engine:remote，并按能力传 instructions/speed。省略 engine 仅选本机；prompt 只填台词，voice/format 取自对应引擎。返回 job.status 为 ready 时音频已生成，无需再等作业；job.jobId 是媒体回执，不是通用作业引用。直接把 job.resources[].source 原样交给 file.save，不当作 compute 输入路径。失败不自动换引擎；所需表现能力不可用时如实说明，不把普通朗读当成已交付角色表演。"
+      "summary": "用 discover 返回的引擎生成音频。music 配乐和 sfx 音效在本机合成 WAV，durationSeconds 可指定秒数。普通朗读优先选本机 engine:local，剧情、角色或情绪需要且所配置 API 支持时选 engine:remote，按能力传 instructions/speed。省略 engine 仅选本机。语音的 voice/format 取自对应引擎。job.status 为 ready 时音频已生成，无需再等作业。job.jobId 只标识媒体回执。直接把 job.resources[].source 原样交给 file.save，不当作 compute 输入路径。失败不自动换引擎，所需表现能力不可用时如实说明，不把普通朗读当成角色表演。"
     },
     {
       "id": "office.acceptCandidate",
@@ -2224,7 +2224,7 @@
         "html",
         "markdown"
       ],
-      "summary": "预览点击、输入、持续按键或鼠标/触摸拖动，1 至 12 步。持续动作默认看关键帧，只需状态用 detail=state。优先完整 label，也可用唯一可见短名、可选 role，同名用 within 指定容器标题。仅第一步可改用当前 handle，此时省略页面目标和尺寸。后续步骤用 label。expect.text 短时等待新出现的完整可见文字。"
+      "summary": "预览点击、输入、持续按键或鼠标/触摸拖动，1 至 12 步。持续动作默认看关键帧。detail=state 只取状态，final 中间步骤仅状态，末步保留画面及关键帧。优先完整 label，也可用唯一可见短名、可选 role，同名用 within 指定容器标题。仅第一步可改用当前 handle，此时省略页面目标和尺寸。后续步骤用 label。expect.text 短时等待新出现的完整可见文字。"
     },
     {
       "id": "view.observe",
@@ -2328,7 +2328,7 @@
         "html",
         "markdown"
       ],
-      "summary": "新建 GLX 并保存，提交 HTML、逐页 HTML 或工作空间网页入口。可同时导出离线网页，仅需交付时设 finish 为 true。复杂任务交给软件协调，简单任务默认直接完成。普通编排用action=start,plan:{shared?,materials?,tasks:[{name,task,after?,materials?,output?}]}。name/after是业务任务名；materials点名必要的已授权文件或材料；output.path 是相对文件名，可声明 JSON requiredKeys。明确授权新建并保存连续互动作品时，output.program 指定 GLX，path 只作组内 HTML 入口。软件生成身份、图、冻结来源、交接、等待、格式检查和保存。task完整说明本项要求，shared只放必要共同约定。复用已有设计，需另做策划时按授权审阅。局改直接接续。已建工程的分工制作可用preset=creation:{project,design,requirements?:{criteria,checks?,conditions?,maxRepairs?},units:[{name,paths,task,after?,materials?,review?}]}，按真实耦合与工作量分组，可一页或多页，无固定worker数；pages兼容独立页分工。design只需写本次制作共用的决定。共同设计用design.shared，links可声明跨组出口与入口供宿主正式接线，entryCheck可提交一段必要播放路径供宿主实点。生产提交正式内容后即结束，软件接收版本、机械检查并保存；普通draft不因原请求非空或默认模板给每页每组派模型checker，原要求与已知缺陷仍须保留。requirements承接必要内容、编辑性、布局和作者功能；checks按真实要求、具体风险或明确审查指令列出仍需独立判断的维度，省略或空数组不派额外模型检查；conditions由软件核对适用路径上的精确文字或正式作者动作。单元review:{criteria,checks?,maxRepairs?}补充局部独立判断，不能降低任务requirements；不追加生产者自检循环。独立只读checker在隔离预览中直接读取暂时只读的正式范围、原始目标和必要证据，阻断缺陷触发有限局部返修，无进展或证据不足即保留事实。status看原结果；revise带plan/revision/reason只调未开始任务，已执行历史保留。失败读检查用revise/revision/reason和repairs:[{task,check:{name,input}}]显式替代；声明文件已确认未发布时可用retry/node/reason继续原成果交付；未知结果先查原回执，不重放。worker可显式executor选择已配置ACP，省略沿原生任务，不自动改供应商。完整图按describe detail=graph读取。旧create/change/research及schema1仅兼容主助手阶段，正常回复默认完成该阶段。运行完成、保存和作品合格分别判断。"
+      "summary": "新建 GLX 并保存，提交 HTML、逐页 HTML 或工作空间网页入口。可同时导出离线网页，仅需交付时设 finish 为 true。复杂任务交给软件协调，简单任务默认直接完成。普通编排用action=start,plan:{shared?,materials?,tasks:[{name,task,after?,materials?,output?}]}。name/after是业务任务名；materials点名必要的已授权文件或材料；output.path 是相对文件名，可声明 JSON requiredKeys。明确授权新建并保存连续互动作品时，output.program 指定 GLX，path 只作组内 HTML 入口。软件生成身份、图、冻结来源、交接、等待、格式检查和保存。task完整说明本项要求，shared只放必要共同约定。复用已有设计，需另做策划时按授权审阅。局改直接接续。已建工程的分工制作可用preset=creation:{project,design,requirements?:{criteria,checks?,conditions?,maxRepairs?},units:[{name,paths,task,after?,materials?,review?}]}，按真实耦合与工作量分组，可一页或多页，无固定worker数；pages兼容独立页分工。design只需写本次制作共用的决定。共同设计用design.shared，links可声明跨组出口与入口供宿主正式接线，entryCheck可提交一段必要播放路径供宿主实点。生产提交正式内容后即结束，软件接收版本、机械检查并保存；普通draft不因原请求非空或默认模板给每页每组派模型checker，原要求与已知缺陷仍须保留。requirements承接必要内容、编辑性、布局和作者功能；checks按真实要求、具体风险或明确审查指令列出仍需独立判断的维度，省略或空数组不派额外模型检查；conditions由软件核对适用路径上的精确文字或正式作者动作。单元review:{criteria,checks?,maxRepairs?}补充局部独立判断，不能降低任务requirements；不追加生产者自检循环。独立只读checker在隔离预览中直接读取暂时只读的正式范围、原始目标和必要证据，阻断缺陷触发有限局部返修，无进展或证据不足即保留事实。status看原结果；revise带plan/revision/reason只调未开始任务，已执行历史保留。失败读检查用revise/revision/reason和repairs:[{task,check:{name,input}}]显式替代；声明文件已确认未发布时可用retry/node/reason继续原成果交付；未知结果先查原回执，不重放。worker可显式executor选择已配置ACP，省略沿原生任务，不自动改供应商。完整图按describe detail=graph读取。运行完成、保存和作品合格分别判断。"
     }
   ],
   "resourcePaths": [

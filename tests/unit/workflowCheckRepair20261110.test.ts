@@ -4,7 +4,7 @@ import type { ExecutionRunRecord, ExecutionToolRecord } from '../../src/shared/w
 import { workflowTaskIdentity } from '../../src/core/tools/WorkflowIntent'
 import { workflowInputSchema, workflowTool, workflowAdvancedInputSchema } from '../../src/core/tools/WorkflowTools'
 import { repairWorkflowChecks } from '../../src/main/workbench/execution/workflowRepair'
-import { createWorkflow, reviseWorkflow, validateWorkflowState, workflowNodeComplete, workflowReplacementTarget } from '../../src/main/workbench/execution/workflowGraph'
+import { validateWorkflowDefinition, createWorkflow, reviseWorkflow, validateWorkflowState, workflowNodeComplete, workflowReplacementTarget } from '../../src/main/workbench/execution/workflowGraph'
 import { workflowUnfinished, workflowOutputValue } from '../../src/main/workbench/execution/workflowExecution'
 
 const task = '制作雨水页面', worker = workflowTaskIdentity(task), check = `${worker}:check`
@@ -115,13 +115,10 @@ describe('explicit failed-check replacements', () => {
     expect(() => repairWorkflowChecks(h.workflow, h.input, h.sources)).toThrow(/failed tool check/)
   })
 
-  it('leaves legacy phase retry and completion semantics unchanged', () => {
-    const h = fixture()
-    const legacy = createWorkflow({ schemaVersion: 1, name: 'Legacy phase', nodes: [
+  it('rejects legacy phases before repair or retry can be admitted', () => {
+    expect(() => validateWorkflowDefinition({ schemaVersion: 1, name: 'Legacy phase', nodes: [
       { id: 'read', kind: 'tool', call: { name: 'file.read', input: { path: 'missing.txt' } } },
-    ] })
-    legacy.nodes.read = { status: 'failed', runId: 'original', callId: 'check' }
-    expect(() => repairWorkflowChecks(legacy, { ...h.input, repairs: [{ node: 'read', call: corrected }] }, h.sources)).toThrow(/schemaVersion 2/)
+    ] })).toThrow(/schemaVersion 2/)
   })
 
   it('preserves accepted relations through generic revisions and rejects removed endpoints or stale dependencies', () => {

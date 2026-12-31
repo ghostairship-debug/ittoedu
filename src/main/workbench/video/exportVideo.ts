@@ -1,22 +1,35 @@
 import { randomUUID } from 'node:crypto'
-import { promises as fs } from 'node:fs'
+import { mkdtemp, readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { app, dialog, screen, type BrowserWindow, type WebContents } from 'electron'
 import { isGlxV2Model } from '../../../core/drivers/GlxV2Driver'
 import { UserFacingError } from '../../../shared/errors'
-import { DocumentSaveFailure } from '../../../shared/workbench/documentSave'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
-import type { VideoExportProgress, VideoExportRequest } from '../../../shared/workbench/videoExport'
-import { shouldShowApplicationWindows } from '../../windowVisibility'
-import type { DocumentHostService } from '../DocumentHostService'
+import type { VideoExportProgress, VideoExportRequest, VideoExportResult } from '../../../shared/workbench/videoExport'
+import { DocumentSaveFailure } from '../../../shared/workbench/documentSave'
 import { publishNewFile } from '../publishNewFile'
-import { publishSelectedExport, selectedExportStamp } from '../selectedExport'
-import { videoAudioSource, writeVideoAudio } from './videoAudio'
-import { videoClockFrame, videoClockSource } from './videoClock'
-import { encodeVideo, muxVideo } from './videoEncoder'
-import { withVideoSource } from './videoSource'
+import { matchesHtmlSource, publishSelectedExport, selectedExportStamp } from '../selectedExport'
+import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
+import { normalizeDesktopError } from '../../errors'
+import { shouldShowApplicationWindows } from '../../windowVisibility'
+import { writeHtmlFile } from '../../fileDialogs'
+import type { DocumentHostService } from '../DocumentHostService'
+import { FairWorkQueue } from '../FairWorkQueue'
+import { checkPortableResources } from '../htmlImport/preparePortableHtml'
+import { withIsolatedReaderWindow } from '../delivery/GlxReaderCheck'
+import { originalSettings } from './originalPicture'
+import { motionReviewTimes } from './motionReview'
+import { listenVideoAudio, videoAudioSource, writeVideoAudio } from './videoAudio'
+import { reviewClockSteps, runFrameScript, videoClockFrame, videoClockSource, videoFrameCount } from './videoClock'
+import type { RenderSamples, VideoRenderOptions } from '../delivery/DocumentDeliveryService'
+import { encodePlayerAudio, encodeVideo, muxVideo } from './videoEncoder'
+import { picturePrefix, submittedPictures, type PicturePrefix } from './pictureReuse'
+import { splicePicture } from './videoSplice'
+import { captureVideoHtml, withCapturedVideo, withVideoSource } from './videoSource'
+import { videoStageSource } from './videoStage'
+import { checkPlaybackControls, playbackShell } from './playbackShell'
 
 // GLX hides reader chrome from the movie. Let the presenter turn a page
 // even when keyboard focus is inside one of its srcdoc views.
@@ -32,7 +45,7 @@ const pageKeySource = `window.addEventListener('keydown', event => {
   }
 })`
 
-async function configure(win: BrowserWindow, input: Pick<VideoExportRequest, 'width' | 'height' | 'mode' | 'audio' | 'duration'>, glx: boolean) {
+async function configure(win: BrowserWindow, input: Pick<VideoExportRequest, 'width' | 'height' | 'mode' | 'audio' | 'duration'>, glx: boolean, listen = false) {
   const { width, height, mode, audio, duration } = input
   const { workAreaSize, scaleFactor } = screen.getPrimaryDisplay()
   // Capture the viewport at output pixel density. A 2x display otherwise
@@ -51,7 +64,7 @@ async function configure(win: BrowserWindow, input: Pick<VideoExportRequest, 'wi
   await client.sendCommand('Emulation.setDeviceMetricsOverride', {
     width, height, deviceScaleFactor: 1, mobile: false, scale, dontSetVisibleSize: true,
   })
-  const source = [mode === 'frames' && videoClockSource(), audio && videoAudioSource(duration),
+  const source = [mode === 'frames' && videoClockSource(!glx), audio && videoAudioSource(duration, listen),
     glx && mode === 'realtime' && pageKeySource].filter(Boolean).join(';\n')
   if (source) await client.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source })
   return rect
@@ -59,91 +72,279 @@ async function configure(win: BrowserWindow, input: Pick<VideoExportRequest, 'wi
 
 // Advance the host first. A GLX page change can replace its child frames.
 // Newly mounted frames start at zero, not at the elapsed time of the movie.
-async function sample(contents: WebContents, seconds: number, warnings: Set<string>, glx: boolean, paint = true) {
+async function sample(contents: WebContents, seconds: number, warnings: Set<string>, signal: AbortSignal,
+  glx: boolean, paint: boolean | 'inline' = true, absolute = false, mainStepped = false) {
+  let painted = false
   const main = contents.mainFrame
   const advance = async (frame: Electron.WebFrameMain) => {
     try {
-      const result = await frame.executeJavaScript(videoClockFrame(seconds)) as { time: number; pendingMedia: number } | null
+      const step = absolute && frame === main
+        ? `${clock}.playbackRenderer()(${seconds}).then(() => ({time: ${clock}.time}))`
+        : videoClockFrame(seconds)
+      // On single-frame pages let Chromium begin compositing before the
+      // main process has finished converting the preceding captured image.
+      const script = paint === 'inline' && frame === main ? `(async () => {
+        const result = await (${step})
+        if (result && !window.frames.length) {
+          await ${clock}.paint()
+          result.painted = true
+        }
+        return result
+      })()` : step
+      const result = await runFrameScript(frame, script, signal) as { time: number; pendingMedia: number; painted?: boolean } | null
+      if (result?.painted) painted = true
       if (!result) {
         if (frame === main) throw new Error('无法启动逐帧时间轴，请改用实时录制。')
         if (frame.url !== 'about:blank') warnings.add('部分嵌入页面未按时间轴播放，请检查动画或尝试实时录制。')
       } else if (result.pendingMedia) warnings.add('部分视频帧未能及时解码，请检查嵌入的视频。')
       return result?.time
     } catch (error) {
+      signal.throwIfAborted()
       if (!frame.detached) throw error
     }
   }
-  const time = await advance(main)
-  // A child can mount its own frames during this step. Give them their
-  // zero tick before painting the current frame, including plain HTML.
+  const time = mainStepped ? seconds : await advance(main)
   const stepped = new Set([main])
+  let parents = [main]
   for (;;) {
-    if (glx) await main.executeJavaScript(`(async () => {
+    if (glx) await runFrameScript(main, `(async () => {
       const page = document.querySelector('body > section[data-page]:not([hidden])')
       if (page && [...page.querySelectorAll('iframe[data-view]')].some(frame =>
         frame.contentDocument?.URL === 'about:blank' || frame.contentDocument?.readyState !== 'complete'))
         await window.reader.ready()
-    })()`)
-    const children = main.framesInSubtree.filter(frame => !stepped.has(frame) && !frame.detached)
+    })()`, signal)
+    // A child can mount its own scene on this very tick. Read each layer
+    // only after its parents have advanced, keeping siblings concurrent.
+    const frames = glx ? main.framesInSubtree : parents.flatMap(parent => parent.detached ? [] : parent.frames)
+    const children = frames.filter(frame => !stepped.has(frame) && !frame.detached)
     if (!children.length) break
     children.forEach(frame => stepped.add(frame))
     await Promise.all(children.map(advance))
+    parents = children
   }
-  if (paint) await main.executeJavaScript("window[Symbol.for('guoling.export.clock')].paint()")
+  if (paint && (!painted || stepped.size > 1)) await runFrameScript(main, clock + '.paint()', signal)
   return time
 }
 
-/** Inspect an ordered selection of instants from one isolated playback of the saved page. */
-export async function samplePageFrames(host: DocumentHostService, snapshot: DocumentSnapshot, seconds: number[], signal: AbortSignal) {
-  if (snapshot.dirty || snapshot.binding.kind !== 'file' || !isHtmlDocument(snapshot))
-    throw new Error('需要已保存的 HTML 原稿才能核对动画。')
+const clock = "window[Symbol.for('guoling.export.clock')]"
+
+async function captureFrame(contents: WebContents, rect: Electron.Rectangle, signal: AbortSignal, realtime = false) {
+  // Chromium can return the preceding surface after paint, even on adjacent
+  // frames. Flush a tiny region without replaying the drawing or its audio.
+  // A live recording has no frozen clock and shouldn't wait for a second copy.
+  if (!realtime) {
+    await contents.capturePage({ x: 0, y: 0, width: 2, height: 2 }, { stayAwake: true })
+    signal.throwIfAborted()
+  }
+  return contents.capturePage(rect, { stayAwake: true })
+}
+
+// An absolute renderer can draw the parent without replaying its timers.
+// Only a complete scene without embedded timelines can skip earlier ticks.
+async function reviewMode(main: Electron.WebFrameMain, signal: AbortSignal) {
+  return runFrameScript(main, `(() => {
+    const clock = ${clock}
+    const absolute = !!clock?.playbackRenderer()
+    return { absolute, direct: absolute && !clock.hasScenes() }
+  })()`, signal) as Promise<{ absolute: boolean; direct: boolean }>
+}
+
+// On the first cut, fill gaps in the author's selection with small images
+// from known speech intervals. No extra model request or timeline replay.
+export function speechReviewTimes(chosen: number[], lines: [number, number][], duration: number) {
+  const times: number[] = []
+  for (const [start, length] of lines) {
+    const end = Math.min(duration, start + length)
+    if (!(start >= 0 && end > start && Number.isFinite(length))) continue
+    if (!chosen.some(t => t >= start && t < end)) times.push((start + end) / 2)
+  }
+  const limit = 12
+  return times.length <= limit ? times : Array.from({ length: limit }, (_, i) => times[Math.round(i * (times.length - 1) / (limit - 1))])
+}
+
+type Stage = Pick<VideoExportRequest, 'stageSelector' | 'hideSelector' | 'framing'>
+
+/** Inspect an ordered selection of instants from an isolated copy of the requested revision. */
+export async function samplePageFrames(host: DocumentHostService, snapshot: DocumentSnapshot, seconds: number[], signal: AbortSignal,
+  timing?: Stage & { duration: number; fps?: number; width?: number; height?: number; dialogue?: boolean; motion?: boolean; audio?: boolean }) {
+  if (!isHtmlDocument(snapshot)) throw new Error('需要 HTML 原稿才能核对动画。')
   if (!seconds.every(second => Number.isFinite(second) && second >= 0))
     throw new Error('动画核对时间点无效。')
-  return withVideoSource(host, snapshot, { signal }, async (win, load, issues) => {
-    const destroy = () => { if (!win.isDestroyed()) win.destroy() }
-    signal.addEventListener('abort', destroy, { once: true })
-    try {
-      const width = 1024, height = 576
-      const rect = await configure(win, { width, height, mode: 'frames', audio: false, duration: seconds.at(-1) ?? 0 }, false)
-      await load()
-      const warnings = new Set<string>()
-      const frames: { seconds: number; url: string }[] = []
-      // The first step sets the time origin. Run rAF and timers at 25 fps
-      // between captures, waiting for a composite only on the requested frames.
-      let tick = 0
-      for (const target of seconds) {
-        while (tick / 25 < target) {
-          signal.throwIfAborted()
-          await sample(win.webContents, tick++ / 25, warnings, false, false)
-        }
-        if (tick / 25 === target) tick++
-        signal.throwIfAborted()
-        const time = await sample(win.webContents, target, warnings, false)
-        if (time === undefined) throw new Error('当前动画页面已关闭，未取到画面。')
-        const captured = await win.webContents.capturePage(rect, { stayAwake: true })
-        if (captured.isEmpty()) throw new Error('无法取得当前动画画面。')
-        const size = captured.getSize()
-        const image = size.width === width && size.height === height ? captured : captured.resize({ width, height, quality: 'best' })
-        frames.push({ seconds: time, url: image.toDataURL() })
+  const page = await captureVideoHtml(host, snapshot, signal)
+  const viewport = { width: timing?.width ?? 1024, height: timing?.height ?? 576 }
+  return withCapturedVideo(page, signal, async (win, load, issues) => {
+    const { width, height } = viewport
+    const rect = await configure(win, { width, height, mode: 'frames', audio: !!timing?.audio,
+      duration: timing?.duration ?? seconds.at(-1) ?? 0 }, false, !!timing?.audio)
+    await load()
+    const warnings = new Set<string>()
+    if (timing) await fitStage(win.webContents, timing, warnings, signal)
+    const frames: { seconds: number; url: string; dialogue?: boolean; motion?: boolean; sound?: string }[] = []
+    const main = win.webContents.mainFrame
+    const { absolute, direct } = await reviewMode(main, signal)
+    const extra = timing?.dialogue && absolute ? speechReviewTimes(seconds, await runFrameScript(main,
+      `Array.from(document.querySelectorAll('audio[data-video-track="speech"][data-at]'),
+          clip => [Number(clip.dataset.at), clip.duration || Number(clip.dataset.length)])`, signal) as [number, number][], timing.duration) : []
+    const motion = timing?.motion ? motionReviewTimes(seconds, timing) : []
+    const chosen = new Set([...reviewClockSteps(seconds, timing, true)].map(step => step.seconds))
+    for (const step of reviewClockSteps([...seconds, ...extra, ...motion], timing, direct)) {
+      signal.throwIfAborted()
+      const time = await sample(win.webContents, step.seconds, warnings, signal, false, direct ? 'inline' : step.capture, absolute)
+      if (!step.capture) continue
+      if (time === undefined) throw new Error('当前动画页面已关闭，未取到画面。')
+      const captured = await captureFrame(win.webContents, rect, signal)
+      if (captured.isEmpty()) throw new Error('无法取得当前动画画面。')
+      if (!chosen.has(step.seconds)) {
+        const neighbour = motion.includes(step.seconds)
+        const image = captured.resize({ width: neighbour ? 320 : 448, quality: 'best' })
+        frames.push({ seconds: time, url: 'data:image/jpeg;base64,' + image.toJPEG(85).toString('base64'),
+          ...(neighbour ? { motion: true } : { dialogue: true }) })
+        continue
       }
-      return { frames, warnings: [...new Set([...warnings, ...issues])] }
-    } finally {
-      signal.removeEventListener('abort', destroy)
+      const size = captured.getSize()
+      const image = size.width === width && size.height === height ? captured : captured.resize({ width, height, quality: 'best' })
+      let url = image.toDataURL()
+      if (timing && url.length > 350_000) {
+        const jpeg = 'data:image/jpeg;base64,' + image.toJPEG(92).toString('base64')
+        if (jpeg.length < url.length) url = jpeg
+      }
+      frames.push({ seconds: time, url })
     }
+    if (timing?.audio) {
+      try {
+        const levels = await listenVideoAudio(main.framesInSubtree, frames.map(f => f.seconds), timing.duration, signal)
+        for (const [i, frame] of frames.entries()) frame.sound = levels[i]?.sound
+      } catch {
+        signal.throwIfAborted()
+        warnings.add('未测到选点音量，已保留画面。')
+      }
+    }
+    return { frames, warnings: [...new Set([...warnings, ...issues])] }
   })
 }
 
+// The picture already exists. Advance the real frame clock in small batches
+// within one renderer, without skipping callbacks that can change the mix.
+// If the page mounts a child, finish that same tick there and resume normally.
+async function advanceSound(contents: WebContents, total: number, fps: number, warnings: Set<string>,
+  signal: AbortSignal, progress: (i: number) => void) {
+  let batch = total > 1 && (await reviewMode(contents.mainFrame, signal)).direct
+  for (let i = 0; i < total;) {
+    signal.throwIfAborted()
+    if (i % fps === 0) progress(i)
+    if (!batch) {
+      await sample(contents, i++ / fps, warnings, signal, false, false)
+      continue
+    }
+    const stop = Math.min(total, i + 12, (Math.floor(i / fps) + 1) * fps)
+    const result = await runFrameScript(contents.mainFrame, `(async () => {
+      const clock = ${clock}
+      let pending = false
+      for (let tick = ${i}; tick < ${stop}; tick++) {
+        const step = await clock.step(tick / ${fps})
+        if (step.pendingMedia) pending = true
+        if (window.frames.length) return { tick, pending }
+      }
+      return { pending }
+    })()`, signal) as { tick?: number; pending: boolean }
+    if (result.pending) warnings.add('部分视频帧未能及时解码，请检查嵌入的视频。')
+    if (result.tick !== undefined) {
+      batch = false
+      i = result.tick
+      await sample(contents, i++ / fps, warnings, signal, false, false, false, true)
+    } else i = stop
+  }
+}
+
 type Report = (progress: number, message: string) => void
-async function renderPicture(win: BrowserWindow, rect: Electron.Rectangle, input: VideoExportRequest, picture: string,
-  signal: AbortSignal, report: Report, warnings: Set<string>, glx: boolean) {
+async function render(win: BrowserWindow, rect: Electron.Rectangle, input: VideoExportRequest, picture: string, audio: string,
+  signal: AbortSignal, report: Report, warnings: Set<string>, glx: boolean, samples?: RenderSamples, prefix?: PicturePrefix,
+  pictures?: Awaited<ReturnType<typeof submittedPictures>>, pictureReady?: () => void) {
   const { width, height, mode, duration, fps } = input
   const realtime = mode === 'realtime'
   const contents = win.webContents
-  const total = Math.ceil(duration * fps)
+  const total = videoFrameCount(duration, fps)
+  const targets = samples && new Set([...reviewClockSteps(samples.seconds, input, true)].map(step => Math.round(step.seconds * fps)))
+  const startTime = input.format === 'gif' ? input.startTime ?? 0 : 0
+  const { absolute, direct } = input.format === 'gif' && !glx
+    ? await reviewMode(contents.mainFrame, signal) : { absolute: false, direct: false }
+  // Stateful scenes need the same preceding timer and rAF ticks as playback.
+  // No paint or bitmap capture is needed before the requested GIF interval.
+  if (!direct && startTime > 0) {
+    const ticks = videoFrameCount(startTime, fps)
+    for (let i = 0; i < ticks; i++) {
+      signal.throwIfAborted()
+      if (i % fps === 0) report(0.04, `正在定位 GIF 起点 · ${i / fps} / ${startTime} 秒`)
+      await sample(contents, i / fps, warnings, signal, glx, false, absolute)
+    }
+  }
+  const first = prefix?.frames ?? 0
+  // Preserve all stateful drawing, input timers and the current soundtrack.
+  // Only the approved prefix can skip compositing, readback and encoding.
+  if (first) await advanceSound(contents, first, fps, warnings, signal,
+    index => report(0.05 + 0.85 * index / total, `正在采集原片画面对应的新声音 · ${index} / ${first} 帧`))
   let startedAt: number | undefined
-  await encodeVideo(input, picture, signal, async write => {
+  let index = first, lastUpdate = -Infinity
+  const pipeline = input.format === 'mp4' && !realtime && !glx && contents.mainFrame.framesInSubtree.length === 1
+  async function capture(start: number, write: (image: Buffer, same?: boolean) => Promise<void>) {
+    signal.throwIfAborted()
+    if (realtime) {
+      const wait = start + index * 1000 / fps - performance.now()
+      if (wait > 0) await delay(wait, undefined, { signal })
+    } else if (!pipeline || index === first) {
+      await sample(contents, startTime + index / fps, warnings, signal, glx, pipeline || direct ? 'inline' : true, absolute)
+    }
+    const captured = await captureFrame(contents, rect, signal, realtime)
+    signal.throwIfAborted()
+    if (captured.isEmpty()) throw new Error('无法读取作品画面，请检查页面是否正常显示。')
+    // Use the same surface for inspection, reuse and encoding. Step only one
+    // frame ahead while consuming it, with backpressure from the encoder.
+    const sendFrame = async () => {
+      if (samples && targets?.has(index)) {
+        try {
+          const thumbnail = captured.resize({ width: Math.min(576, width), quality: 'best' })
+          samples.frames.push({ seconds: index / fps, url: 'data:image/jpeg;base64,' + thumbnail.toJPEG(86).toString('base64') })
+        } catch { /* A failed thumbnail must not break the movie. */ }
+      }
+      const size = captured.getSize()
+      const image = (size.width === width && size.height === height ? captured :
+        captured.resize({ width, height, quality: 'best' })).toBitmap()
+      if (image.length !== width * height * 4) throw new Error('作品窗口像素尺寸已改变，请重新导出。')
+      await write(image, pictures?.record(index, image))
+      return image
+    }
+    const next = pipeline && index + 1 < total ? sample(contents, (index + 1) / fps, warnings, signal, false, 'inline') : undefined
+    const [, image] = await Promise.all([next, sendFrame()])
+    index++
+    if (performance.now() - lastUpdate >= 125 || index === total) {
+      lastUpdate = performance.now()
+      const message = realtime ? `正在录制 · ${(index / fps).toFixed(1)} / ${duration} 秒` : `正在渲染 · ${index} / ${total} 帧`
+      report(0.05 + 0.85 * index / total, message)
+    }
+    return image
+  }
+
+  // x264 veryfast may reorder up to three B frames. Hold only the unresolved
+  // group, then switch once to a streaming tail at the last proved boundary.
+  const pending: Buffer[] = []
+  if (pictures?.comparing) {
+    let matching = true
+    while (matching && index < total && pending.length < 4) {
+      await capture(0, async (image, same) => {
+        matching = !!same
+        if (matching && pictures.boundaries.has(index + 1)) pending.length = 0
+        else pending.push(image)
+      })
+    }
+    if (index > pending.length) prefix = { file: pictures.file, frames: index - pending.length }
+  }
+  const reused = prefix?.frames ?? 0
+  const tail = prefix ? path.join(path.dirname(picture), 'tail.mp4') : picture
+  if (reused < total) await encodeVideo(input, tail, signal, async write => {
+    for (const image of pending) await write(image)
+    pending.length = 0
     if (realtime && shouldShowApplicationWindows()) {
-      const pageKeys = glx && await contents.executeJavaScript("!!document.querySelector('body > nav #next')")
+      const pageKeys = glx && await runFrameScript(contents, "!!document.querySelector('body > nav #next')", signal)
       win.setSkipTaskbar(false)
       win.setTitle('实时录制中 · ' + (pageKeys ? 'Page Up / Page Down 翻页 · ' : '') + '关闭窗口将取消导出')
       contents.setAudioMuted(!input.audio)
@@ -151,21 +352,9 @@ async function renderPicture(win: BrowserWindow, rect: Electron.Rectangle, input
     }
     const start = performance.now()
     if (realtime) startedAt = Date.now()
-    let lastUpdate = -Infinity, repeated = 0
-    for (let index = 0; index < total;) {
-      signal.throwIfAborted()
-      if (realtime) {
-        const wait = start + index * 1000 / fps - performance.now()
-        if (wait > 0) await delay(wait, undefined, { signal })
-      } else await sample(contents, index / fps, warnings, glx)
-      const captured = await contents.capturePage(rect, { stayAwake: true })
-      if (captured.isEmpty()) throw new Error('无法读取作品画面，请检查页面是否正常显示。')
-      const size = captured.getSize()
-      const image = (size.width === width && size.height === height ? captured :
-        captured.resize({ width, height, quality: 'best' })).toBitmap()
-      if (image.length !== width * height * 4) throw new Error('作品窗口像素尺寸已改变，请重新导出。')
-      await write(image)
-      index++
+    let repeated = 0
+    while (index < total) {
+      const image = await capture(start, write)
       // Slow machines must not speed up interactive playback or move its sound.
       if (realtime) {
         const due = Math.min(total, Math.floor((performance.now() - start) * fps / 1000))
@@ -175,11 +364,6 @@ async function renderPicture(win: BrowserWindow, rect: Electron.Rectangle, input
           repeated++
         }
       }
-      if (performance.now() - lastUpdate >= 125 || index === total) {
-        lastUpdate = performance.now()
-        const message = realtime ? `正在录制 · ${(index / fps).toFixed(1)} / ${duration} 秒` : `正在渲染 · ${index} / ${total} 帧`
-        report(0.05 + 0.85 * index / total, message)
-      }
     }
     if (realtime) {
       const wait = start + duration * 1000 - performance.now()
@@ -188,9 +372,208 @@ async function renderPicture(win: BrowserWindow, rect: Electron.Rectangle, input
       win.hide()
       if (repeated) warnings.add(`实时录制有 ${repeated} 帧沿用了上一帧画面，降低帧率或选择逐帧渲染可改善流畅度。`)
     }
-    report(0.91, '正在完成视频编码…')
+    report(0.91, input.format === 'gif' ? '正在完成 GIF 编码…' : '正在完成视频编码…')
   })
-  return startedAt
+  pictureReady?.()
+  if (prefix) {
+    await splicePicture(input, prefix.file, reused, reused < total ? tail : undefined, picture, signal)
+    report(0.92, `已复用前 ${reused} 帧画面`)
+  }
+  const renderStats = { frames: total, redrawn: total, encoded: total - reused, reusedPrefix: reused, reusedSuffix: 0 }
+  if (!input.audio) return { hasAudio: false, speechEnd: undefined, renderStats }
+  report(0.94, '正在合成作品声音…')
+  const plan = await writeVideoAudio(contents.mainFrame.framesInSubtree, audio, duration, signal, startedAt, samples?.frames)
+  for (const warning of plan.warnings) warnings.add(warning)
+  return { hasAudio: plan.audio, speechEnd: plan.speechEnd, renderStats }
+}
+
+class RecordingCancelled extends Error {}
+
+function stageFor(input: Stage) {
+  return videoStageSource({ stageSelector: input.stageSelector, hideSelector: input.hideSelector })
+}
+
+async function fitStage(contents: WebContents, input: Stage, warnings: Set<string>, signal: AbortSignal) {
+  const stage = await runFrameScript(contents, stageFor(input), signal) as { warning?: string }
+  if (stage.warning) warnings.add(stage.warning)
+  // ResizeObserver can replace the WebGL drawing buffer before frame zero.
+  await runFrameScript(contents, clock + '.paint()', signal)
+}
+
+type CapturedPage = Awaited<ReturnType<typeof captureVideoHtml>>
+
+async function encodePlaybackTrack(pcm: string, signal: AbortSignal) {
+  const mp3 = path.join(path.dirname(pcm), 'mix.mp3')
+  try {
+    await encodePlayerAudio(pcm, mp3, signal)
+    return 'data:audio/mpeg;base64,' + (await readFile(mp3, { signal })).toString('base64')
+  } finally {
+    // A transient failure can leave an incomplete track in the private
+    // directory. It must not block a retry of the companion alone.
+    await rm(mp3, { force: true }).catch(() => {})
+  }
+}
+
+// Advance author code at the movie frame rate without screenshots or video encoding.
+async function collectAudio(page: CapturedPage, input: VideoExportRequest, pcm: string,
+  signal: AbortSignal, report: Report, warnings: Set<string>) {
+  return withCapturedVideo(page, signal, async (win, load, issues) => {
+    await configure(win, input, false)
+    await load({ encoding: true })
+    await fitStage(win.webContents, input, warnings, signal)
+    const total = videoFrameCount(input.duration, input.fps)
+    await advanceSound(win.webContents, total, input.fps, warnings, signal,
+      i => report(0.1 + 0.6 * i / total, '正在采集作品声音…'))
+    const plan = await writeVideoAudio(win.webContents.mainFrame.framesInSubtree, pcm, input.duration, signal)
+    for (const warning of [...issues, ...plan.warnings]) warnings.add(warning)
+    return plan
+  })
+}
+
+async function playerAudio(page: CapturedPage, input: VideoExportRequest,
+  signal: AbortSignal, report: Report, warnings: Set<string>) {
+  const directory = await mkdtemp(path.join(app.getPath('temp'), '.guoling-playback-'))
+  try {
+    const pcm = path.join(directory, 'mix.pcm')
+    const mix = await collectAudio(page, input, pcm, signal, report, warnings)
+    if (!mix.audio) return
+    report(0.72, '正在合成播放音轨…')
+    return { track: await encodePlaybackTrack(pcm, signal), speechEnd: mix.speechEnd }
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 }).catch(() => {})
+  }
+}
+
+/** A standalone player drives the same source, stage and clock as the encoder. */
+export async function preparePlaybackHtml(host: DocumentHostService, snapshot: DocumentSnapshot, input: VideoExportRequest,
+  signal: AbortSignal, report: Report = () => {}) {
+  if (!isHtmlDocument(snapshot) || input.mode !== 'frames' || input.format !== 'playback-html')
+    throw new Error('纯播放 HTML 需要独立网页原稿和逐帧播放。')
+  signal.throwIfAborted()
+  report(0.1, '正在装配当前稿和本地素材…')
+  const page = await captureVideoHtml(host, snapshot, signal, true)
+  const warnings = new Set(page.warnings)
+  const audioTrack = input.audio ? await playerAudio(page, input, signal, report, warnings) : undefined
+  report(0.8, '正在载入播放画面…')
+  const player = await buildPlayer(page, input, warnings, signal, audioTrack?.track, audioTrack?.speechEnd)
+  // A separately retried player captures live resources again. Verify it
+  // against its pinned revision, unlike the paired player reusing the movie.
+  const { captureStatus } = page
+  return { ...player, matchesSavedSources: () => captureStatus() === 'saved' }
+}
+
+async function buildPlayer({ html: source, captured, sourcePaths, navigationPaths }: CapturedPage, input: VideoExportRequest,
+  warnings: Set<string>, signal: AbortSignal, audioTrack?: string, speechEnd?: number) {
+  const { width, height, fps, duration } = input
+  const player = playbackShell({ title: path.parse(captured.filename).name, width, height, fps, duration, source, stage: stageFor(input), audioTrack })
+  const playerCheck = await withIsolatedReaderWindow(player, { signal, video: true }, async (win, load, issues) => {
+    const result = await load("window[Symbol.for('guoling.playback.ready')]") as { error?: string; warning?: string } | undefined
+    if (!result || result.error) throw new Error(result?.error ?? issues[0] ?? '纯播放页面未能显示，请检查原稿。')
+    if (result.warning) warnings.add(result.warning)
+    for (const issue of issues) warnings.add(issue)
+    return checkPlaybackControls(win.webContents, fps).catch(() => undefined)
+  })
+  signal.throwIfAborted()
+  return { bytes: new TextEncoder().encode(player), hasAudio: !!audioTrack, speechEnd, playerCheck,
+    sourcePaths: sourcePaths(), navigationPaths, warnings: [...warnings] }
+}
+
+// Each submitted movie uses a Chromium compositor and a multithreaded
+// encoder. Keep one active stream, with editor previews outside the queue.
+const movieQueue = new FairWorkQueue(1)
+
+/** The caller owns the completed movie until dispose(), including after a failed publish. */
+export async function prepareVideo(host: DocumentHostService, snapshot: DocumentSnapshot, input: VideoExportRequest,
+  signal: AbortSignal, directory: string, report: Report = () => {}, options?: VideoRenderOptions) {
+  const { paired = input.alsoPlayback, original, samples, destination, keepUntil } = options ?? {}
+  signal.throwIfAborted()
+  if (input.format === 'playback-html') throw new Error('请使用纯播放网页导出。')
+  const htmlFrames = isHtmlDocument(snapshot) && input.mode === 'frames'
+  if (!htmlFrames && (input.stageSelector || input.hideSelector || input.framing === 'content'))
+    throw new Error('指定画面区域需要独立网页的逐帧渲染。')
+  report(0.02, '正在载入当前稿和本地素材…')
+  const closed = new AbortController()
+  const rendering = AbortSignal.any([signal, closed.signal])
+  const temporary = await mkdtemp(path.join(directory, '.guoling-video-'))
+  const dispose = () => rm(temporary, { recursive: true, force: true, maxRetries: 3 }).catch(() => {})
+  let take: { file: string; silent: boolean; discard: string[] } | undefined
+  let release: (() => void) | undefined
+  try {
+    const ext = '.' + input.format
+    const picture = path.join(temporary, 'picture' + ext), audio = path.join(temporary, 'audio.pcm')
+    const movie = path.join(temporary, 'movie' + ext)
+    const warnings = new Set<string>()
+    // The default filename (e.g. lantern.gif for lantern.html) may itself
+    // be a source asset. Check the same capture that will be rendered.
+    const source = isHtmlDocument(snapshot) ? await captureVideoHtml(host, snapshot, rendering) : undefined
+    const checkTarget = async (filename: string) => {
+      if (source && await matchesHtmlSource(filename, source.sourcePaths(),
+        await selectedExportStamp(filename) !== undefined, source.navigationPaths))
+        throw new Error('视频不能覆盖原稿引用的文件或正在编辑的文档，请另选文件名。')
+    }
+    if (destination) await checkTarget(destination)
+    const page = htmlFrames && input.format === 'mp4' ? source : undefined
+    if (options?.submitted) release = await movieQueue.acquire(rendering)
+    if (samples) samples.frames.length = 0
+    if (original && !page) throw new Error('保留原片画面需要逐帧导出独立网页。')
+    if (keepUntil !== undefined && !original) throw new Error('保留前段画面需要指定原 MP4。')
+    const prefix = original && keepUntil !== undefined ? await picturePrefix(original, keepUntil, input, temporary, rendering) : undefined
+    const pictures = options?.submitted && page && !original
+      ? await submittedPictures(input, temporary, rendering, options.previous) : undefined
+    if (keepUntil !== undefined && !prefix) warnings.add('原片无法按指定位置无损拼接，已用当前稿重新渲染全部画面。')
+    if (paired && !page) throw new Error('同时导出纯播放 HTML 需要逐帧导出独立网页的 MP4。')
+    const capture: Parameters<typeof withCapturedVideo<Awaited<ReturnType<typeof render>>>>[2] = async (win, load, issues) => {
+      const cancel = () => closed.abort(new RecordingCancelled('已取消实时录制。'))
+      const interrupted = () => closed.abort(new Error('视频渲染窗口意外关闭，请重新导出。'))
+      if (input.mode === 'realtime') win.once('close', cancel)
+      win.once('closed', interrupted)
+      try {
+        const glx = isGlxV2Model(snapshot.model)
+        const rect = await configure(win, input, glx)
+        await load({ encoding: true })
+        if (htmlFrames) await fitStage(win.webContents, input, warnings, rendering)
+        const sound = await render(win, rect, input, picture, audio, rendering, report, warnings, glx, samples, prefix, pictures, () => {
+          if (input.mode === 'realtime') take = { file: picture, silent: true, discard: [audio, movie] }
+        })
+        for (const issue of issues) warnings.add(issue)
+        return sound
+      } finally {
+        win.removeListener('closed', interrupted)
+        win.removeListener('close', cancel)
+      }
+    }
+    const mix = original && page && keepUntil === undefined ? await collectAudio(page, input, audio, rendering, report, warnings) : undefined
+    if (mix && !mix.audio) throw new Error('当前稿没有采集到声音，未替换原片音轨。')
+    const count = videoFrameCount(input.duration, input.fps)
+    const { hasAudio, speechEnd, renderStats } = mix ? { hasAudio: true, speechEnd: mix.speechEnd,
+      renderStats: { frames: count, redrawn: count, encoded: 0, reusedPrefix: count, reusedSuffix: 0 } }
+      : source ? await withCapturedVideo(source, rendering, capture)
+      : await withVideoSource(host, snapshot, { signal: rendering, pageId: input.pageId }, capture)
+    report(0.98, mix ? '正在保留画面并替换声音…' : input.format === 'gif' ? '正在写入 GIF 文件…' : '正在写入视频文件…')
+    if (hasAudio) await muxVideo(input, mix && original ? original : picture, audio, movie, rendering)
+    if (hasAudio && take) take = { file: movie, silent: false, discard: [picture, audio] }
+    rendering.throwIfAborted()
+    // The second operation owns its own permission, cancellation and output.
+    // Keep only the captured source and original PCM, even for silent movies.
+    let encodedTrack: string | undefined
+    const playback = paired ? page && (async (playerSignal: AbortSignal) => {
+      playerSignal.throwIfAborted()
+      checkPortableResources(page.captured.closure)
+      if (hasAudio) encodedTrack ??= await encodePlaybackTrack(audio, playerSignal)
+      return buildPlayer(page, input, new Set(warnings), playerSignal, encodedTrack, speechEnd)
+    }) : undefined
+    return { path: hasAudio ? movie : picture, hasAudio, speechEnd, warnings: [...warnings], dispose, playback, checkTarget,
+      captureStatus: source?.captureStatus, renderStats, pictureFrames: pictures?.packed() }
+  } catch (error) {
+    if (take && !signal.aborted && !(closed.signal.reason instanceof RecordingCancelled)) {
+      for (const part of take.discard) await rm(part, { force: true }).catch(() => {})
+      throw new UserFacingError('实时录制待取回', error instanceof Error ? error.message : '视频导出未完成。',
+        (take.silent ? '已保留无声画面，请打开 ' : '已保留成片，请打开 ') + take.file)
+    }
+    await dispose()
+    rendering.throwIfAborted()
+    throw error
+  } finally { release?.() }
 }
 
 // Cancellation can coincide with an unconfirmed publication. Always show both
@@ -230,16 +613,13 @@ async function publishVideo(candidate: string, target: string, selected: string 
       if (failure instanceof DocumentSaveFailure && failure.publication === 'unknown') throw new UnconfirmedVideoPublication(recovered, candidate)
       throw new UserFacingError('实时录制已保留', '目标文件已变化，未覆盖。无法自动另存本次录制。', recovery)
     }
-  } finally { if (!retain && (selected === undefined || realtime)) await fs.rm(candidate, { force: true }).catch(() => {}) }
+  } finally { if (!retain && (selected === undefined || realtime)) await rm(candidate, { force: true }).catch(() => {}) }
 }
 
 export async function exportVideo(parent: BrowserWindow, host: DocumentHostService, input: VideoExportRequest,
-  controller: AbortController, send: (update: VideoExportProgress) => void) {
+  controller: AbortController, send: (update: VideoExportProgress) => void): Promise<VideoExportResult | null> {
   const { signal } = controller
   const report: Report = (progress, message) => send({ requestId: input.requestId, progress, message })
-  const realtime = input.mode === 'realtime'
-  let temporary: string | undefined
-  let take: { file: string; silent: boolean; discard: string[] } | undefined
   try {
     const snapshot = await host.registry.get(input.documentId).drain()
     const { binding, revision, epoch } = snapshot
@@ -247,79 +627,84 @@ export async function exportVideo(parent: BrowserWindow, host: DocumentHostServi
       (binding.kind === 'file' ? binding.bindingVersion : null) !== input.bindingVersion)
       throw new Error('文档或文件位置已变化，请重新导出。')
     const filename = binding.kind === 'file' ? binding.path : binding.suggestedName
+    if (input.format === 'playback-html') {
+      const { bytes, sourcePaths, navigationPaths, warnings } = await preparePlaybackHtml(host, snapshot, input, signal, report)
+      report(0.95, '请选择纯播放网页的保存位置…')
+      const result = await writeHtmlFile(parent, path.parse(filename).name + ' - 纯播放.html',
+        { bytes, sourcePaths, navigationPaths, signal }, binding.kind === 'file' ? binding.path : undefined)
+      return result && { ...result, warning: warnings.join(' ') || undefined }
+    }
+    let original: string | undefined
+    if (input.replaceSound) {
+      if (!isHtmlDocument(snapshot)) throw new Error('请打开用来采集声音的网页原稿。')
+      const source = await dialog.showOpenDialog(parent, { title: '选择要保留画面的 MP4', properties: ['openFile'],
+        filters: [{ name: 'MP4 视频', extensions: ['mp4'] }] })
+      if (source.canceled || signal.aborted) return null
+      original = source.filePaths[0]
+      if (!original) return null
+      input = { ...input, ...await originalSettings(original, signal) }
+      report(0.01, '请选择换声后 MP4 的保存位置…')
+    }
+    const stamp = original && await selectedExportStamp(original)
     const ext = '.' + input.format
     const { canceled, filePath } = await dialog.showSaveDialog(parent, {
-      title: '导出视频', defaultPath: path.join(binding.kind === 'file' ? path.dirname(filename) : app.getPath('videos'),
-        path.parse(filename).name + ext),
-      filters: [{ name: input.format === 'mp4' ? 'MP4 视频' : 'WebM 视频', extensions: [input.format] }],
+      title: input.format === 'gif' ? '导出 GIF' : '导出视频', defaultPath: path.join(binding.kind === 'file' ? path.dirname(filename) : app.getPath('videos'),
+        original ? path.parse(original).name + ' - 换声.mp4' : path.parse(filename).name + ext),
+      filters: [{ name: input.format === 'gif' ? 'GIF 动图' : input.format === 'mp4' ? 'MP4 视频' : 'WebM 视频', extensions: [input.format] }],
       properties: ['showOverwriteConfirmation'],
     })
     if (canceled || !filePath || signal.aborted) return null
+    if (original && sameWorkspacePath(original, filePath)) throw new Error('请另存换声成片，保留原片。')
     if (path.extname(filePath).toLowerCase() !== ext) throw new Error('保存文件名应以 ' + ext + ' 结尾。')
+    // A long render must not overwrite a file changed since the save dialog.
     const selected = await selectedExportStamp(filePath)
-    report(0.02, '正在载入当前稿和本地素材…')
-    // Publish on the same volume, only after a complete encode and audio mux.
-    temporary = await fs.mkdtemp(path.join(path.dirname(filePath), '.guoling-video-'))
-    const picture = path.join(temporary, 'picture' + ext), audio = path.join(temporary, 'audio.pcm')
-    const movie = path.join(temporary, 'movie' + ext)
-    const warnings = new Set<string>()
-    const hasAudio = await withVideoSource(host, snapshot, { signal, pageId: input.pageId }, async (win, load, issues) => {
-      const cancel = () => controller.abort()
-      const destroy = () => { if (!win.isDestroyed()) win.destroy() }
-      win.once('close', cancel)
-      signal.addEventListener('abort', destroy, { once: true })
-      try {
-        const glx = isGlxV2Model(snapshot.model)
-        const rect = await configure(win, input, glx)
-        await load()
-        const startedAt = await renderPicture(win, rect, input, picture, signal, report, warnings, glx)
-        // Only a successful encoder exit proves picture is independently playable.
-        if (realtime) take = { file: picture, silent: true, discard: [audio, movie] }
-        let sound = false
-        if (input.audio) {
-          report(0.94, '正在合成作品声音…')
-          const plan = await writeVideoAudio(win.webContents.mainFrame.framesInSubtree, audio, input.duration, signal, startedAt)
-          for (const warning of plan.warnings) warnings.add(warning)
-          sound = plan.audio
-        }
-        for (const issue of issues) warnings.add(issue)
-        return sound
-      } finally {
-        signal.removeEventListener('abort', destroy)
-        win.removeListener('close', cancel)
+    const realtime = input.mode === 'realtime'
+    const video = await prepareVideo(host, snapshot, input, signal, path.dirname(filePath), report,
+      { destination: filePath, paired: input.alsoPlayback, original })
+    let retain = realtime
+    try {
+      if (original && await selectedExportStamp(original) !== stamp) throw new Error('原片已变化，请重新选择。')
+      await video.checkTarget(filePath)
+      signal.throwIfAborted()
+      // New files and non-repeatable takes must survive an uncertain publication.
+      let candidate = video.path
+      if (selected === undefined || realtime) {
+        candidate = path.join(path.dirname(filePath), '.guoling-video-' + randomUUID() + '.tmp')
+        await rename(video.path, candidate)
       }
-    })
-    report(0.98, '正在写入视频文件…')
-    if (hasAudio) {
-      await muxVideo(input, picture, audio, movie, signal)
-      if (realtime) take = { file: movie, silent: false, discard: [picture, audio] }
+      retain = false
+      const saved = await publishVideo(candidate, filePath, selected, signal, realtime)
+      if (saved !== filePath) video.warnings.push('录制期间目标文件发生变化，未覆盖。本次录制已另存到同一目录。')
+      const movie = { path: saved, warning: video.warnings.join(' ') || undefined }
+      if (!video.playback) return movie
+      // Publication is final. A cancelled or failed second save must still
+      // return the first path, without attempting to render or write it again.
+      try {
+        send({ requestId: input.requestId, progress: 0.99, message: 'MP4 已导出，正在生成纯播放 HTML…', written: movie })
+        const { bytes, sourcePaths, navigationPaths, warnings } = await video.playback(signal)
+        report(0.99, '请选择纯播放 HTML 的保存位置…')
+        const result = await writeHtmlFile(parent, path.parse(filePath).name + ' - 纯播放.html',
+          { bytes, sourcePaths, navigationPaths, signal }, filePath)
+        const warning = warnings.filter(issue => !video.warnings.includes(issue)).join(' ') || undefined
+        return { ...movie, playback: result ? { status: 'written', path: result.path, warning } : { status: 'cancelled' } }
+      } catch (error) {
+        if (signal.aborted) return { ...movie, playback: { status: 'cancelled' } }
+        const { message, suggestion } = normalizeDesktopError(error, { code: 'VIDEO_PLAYER_FAILED', title: '纯播放 HTML 未导出',
+          message: error instanceof Error ? error.message : '未能生成播放网页。', suggestion: '请检查网页素材和保存位置。' })
+        return { ...movie, playback: { status: 'failed', reason: message + suggestion } }
+      }
+    } catch (error) {
+      if (retain && !signal.aborted) throw new UserFacingError('实时录制待取回',
+        error instanceof Error ? error.message : '未能保存录制。', '已保留成片，请打开 ' + video.path)
+      throw error
+    } finally {
+      if (!retain || signal.aborted) await video.dispose()
     }
-    signal.throwIfAborted()
-    const encoded = hasAudio ? movie : picture
-    // A live take cannot be rendered again. Stage it beside the destination so
-    // even an overwrite conflict can use no-replace publication without copying.
-    let candidate = encoded
-    if (selected === undefined || realtime) {
-      candidate = path.join(path.dirname(filePath), '.guoling-video-' + randomUUID() + '.tmp')
-      await fs.rename(encoded, candidate)
-    }
-    take = undefined // The publication path now owns the completed file.
-    const saved = await publishVideo(candidate, filePath, selected, signal, realtime)
-    if (saved !== filePath) warnings.add('录制期间目标文件发生变化，未覆盖。本次录制已另存到同一目录。')
-    return { path: saved, warning: [...warnings].join(' ') || undefined }
   } catch (error) {
     if (error instanceof UnconfirmedVideoPublication) throw error
-    if (signal.aborted) return null
-    if (take) {
-      temporary = undefined
-      for (const part of take.discard) await fs.rm(part, { force: true }).catch(() => {})
-      throw new UserFacingError('实时录制待取回', error instanceof Error ? error.message : '视频导出未完成。',
-        (take.silent ? '已保留无声画面，请打开 ' : '已保留成片，请打开 ') + take.file)
-    }
+    if (signal.aborted || error instanceof RecordingCancelled) return null
     if (error instanceof UserFacingError) throw error
-    throw new UserFacingError('视频导出失败', error instanceof Error ? error.message : '无法生成视频。',
+    throw new UserFacingError(input.format === 'gif' ? 'GIF 导出失败' : '视频导出失败', error instanceof Error ? error.message : '无法生成视频。',
       '请检查本地素材和保存位置后重试。', { cause: error })
-  } finally {
-    if (temporary) await fs.rm(temporary, { recursive: true, force: true, maxRetries: 3 }).catch(() => {})
   }
 }

@@ -7,7 +7,9 @@ import { installWorkbenchToolServices, workbenchImageService, workbenchImageSele
 import { pptxImportBuildSchema, pptxImportCancelSchema } from '../shared/workbench/pptxImport'
 import { ImageResultsDesktopService } from './workbench/images/ImageResultsDesktopService'
 import { exportHtmlDocument } from './workbench/htmlImport/exportHtmlDocument'
-import { exportVideo } from './workbench/video/exportVideo'
+import { regionFrameRequestSchema } from '../shared/workbench/visualRegion'
+import { linkedSourceVersion } from './workbench/htmlPreview/htmlPreviewResources'
+import { exportVideo, samplePageFrames } from './workbench/video/exportVideo'
 import { videoExportSchema } from '../shared/workbench/videoExport'
 import { htmlDocumentExportSchema } from '../shared/workbench/htmlDocumentExport'
 import { closeDocumentWithDialog } from './workbench/documentCloseDialog'
@@ -45,7 +47,7 @@ import { setHtmlPreviewProtocolHandler } from './protocols'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { BrowserWindow, IpcMainEvent, IpcMainInvokeEvent } from 'electron'
-import { app, dialog, ipcMain, shell } from 'electron'
+import { app, dialog, ipcMain, nativeImage, shell } from 'electron'
 import { documentHost } from './workbench/documentHost'
 import { uiDocumentEvent, uiDocumentResult } from './workbench/uiDocumentSnapshot'
 import { documentHostRequestSchema } from '../shared/workbench/desktop'
@@ -788,10 +790,8 @@ export function registerIpcHandlers(context: IpcContext): void {
     },
   )
 
-  registerSafeHandler(IPC_CHANNELS.exportVideo, context, {
-    code: 'VIDEO_EXPORT_FAILED', title: '视频导出失败', message: '无法写出视频。', suggestion: '请检查作品和保存位置。',
-  }, async (event, args) => {
-    const input = videoExportSchema.parse(requireSingleArgument(args))
+  async function withVideoJob<T>(event: IpcMainInvokeEvent, input: { requestId: string; documentId: string },
+    run: (window: BrowserWindow, controller: AbortController) => Promise<T>) {
     const key = `${event.sender.id}:${input.requestId}`
     if (videoJobs.has(key)) throw new Error('该视频正在导出。')
     const window = requireWindow(context)
@@ -801,15 +801,49 @@ export function registerIpcHandlers(context: IpcContext): void {
     event.sender.once('destroyed', abort)
     videoJobs.set(key, controller)
     try {
-      return await exportVideo(window, documents, input, controller, update => {
-        if (!event.sender.isDestroyed()) event.sender.send(IPC_CHANNELS.videoExportProgress, update)
-      })
+      return await run(window, controller)
     } finally {
       videoJobs.delete(key)
       unsubscribe()
       window.removeListener('closed', abort)
       event.sender.removeListener('destroyed', abort)
     }
+  }
+  registerSafeHandler(IPC_CHANNELS.exportVideo, context, {
+    code: 'VIDEO_EXPORT_FAILED', title: '视频导出失败', message: '无法写出视频。', suggestion: '请检查作品和保存位置。',
+  }, async (event, args) => {
+    const input = videoExportSchema.parse(requireSingleArgument(args))
+    return withVideoJob(event, input, (window, controller) => exportVideo(window, documents, input, controller, update => {
+      if (!event.sender.isDestroyed()) event.sender.send(IPC_CHANNELS.videoExportProgress, update)
+    }))
+  })
+  registerSafeHandler(IPC_CHANNELS.sampleRegionFrames, context, {
+    code: 'REGION_SAMPLE_FAILED', title: '未能补充画面', message: '无法复演当前网页。', suggestion: '原截图仍可发送。',
+  }, async (event, args) => {
+    const input = regionFrameRequestSchema.parse(requireSingleArgument(args))
+    return withVideoJob(event, input, async (_, { signal }) => {
+      const snapshot = await documents.registry.get(input.documentId).drain()
+      if (input.epoch !== snapshot.epoch || input.revision !== snapshot.revision)
+        throw new UserFacingError('未能补充画面', '网页已变化，请重新选取。', '原截图仍可发送。')
+      // Use one closure for both the version check and the isolated renderer.
+      const captured = await documents.captureHtmlExport({ type: 'html-document', documentId: snapshot.documentId,
+        epoch: snapshot.epoch, revision: snapshot.revision,
+        bindingVersion: snapshot.binding.kind === 'file' ? snapshot.binding.bindingVersion : null })
+      const version = linkedSourceVersion(captured.closure.siblingFiles)
+      if ((!input.wholeFrame || input.linkedSourceVersion !== undefined) && input.linkedSourceVersion !== version)
+        throw new Error('网页关联文件已变化，请重新选取。')
+      const frozen = Object.create(documents, { captureHtmlExport: { value: async () => captured } })
+      const result = await samplePageFrames(frozen, snapshot, input.seconds, signal, {
+        ...input.viewport, duration: Math.max(...input.seconds) + 1 / 25, fps: 25, framing: 'page',
+      })
+      const current = documents.registry.get(input.documentId).readIdentity()
+      if (current.epoch !== input.epoch || current.revision !== input.revision) throw new Error('网页已变化，请重新选取。')
+      // The picker persists PNGs. Review frames can be JPEG for the model.
+      const frames = result.frames.map(({ seconds, url }) => ({
+        seconds, url: url.startsWith('data:image/png;') ? url : nativeImage.createFromDataURL(url).toDataURL(),
+      }))
+      return { frames, warnings: result.warnings, linkedSourceVersion: version }
+    })
   })
   registerSafeHandler(IPC_CHANNELS.cancelVideoExport, context, {
     code: 'VIDEO_CANCEL_FAILED', title: '未能取消导出', message: '无法停止视频导出。', suggestion: '请检查导出进度。',

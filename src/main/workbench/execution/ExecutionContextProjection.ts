@@ -86,7 +86,7 @@ const taskModeTool: ModelToolDefinition = {
 export async function createRunToolContext(
   { gateway, files }: { gateway: DocumentToolGateway; files?: AgentFileService },
   runId: string, permission: ExecutionPermissionMode, input: ExecutionStart,
-  profile: InitialToolProfile, inheritedWorkflow: boolean, signal: AbortSignal,
+  profile: InitialToolProfile, inheritedWorkflow: boolean, signal: AbortSignal, coordinator = true,
 ) {
   const [{ toolRegistration, toolEffectNames, familyOfTool, initialHostToolVisible, isFocusedToolProfile, describeInput },
     { loadToolsDefinition, loadToolsSchema, requestedTools }, { workbenchServiceSchemas }, { workflowTool },
@@ -102,7 +102,7 @@ export async function createRunToolContext(
   const writable = permission !== 'read-only'
   const card = input.fileContext?.officeCard
   const format = card && path.extname(card.path).slice(1).toLowerCase()
-  const allowed = (name: string) => !(card?.project && name === 'office.acceptCandidate')
+  const allowed = (name: string) => (coordinator || name !== workflowTool.name) && !(card?.project && name === 'office.acceptCandidate')
     && (!card?.restrictToSelection || officeCardAuxiliaryAllowed(name))
   const host = new Map<string, ModelToolDefinition>()
   const visible = new Set<string>()
@@ -113,7 +113,7 @@ export async function createRunToolContext(
     if (files && input.workspaceRoot) for (const tool of agentFileTools)
       if (allowed(tool.name) && (writable || !isAgentFileMutation(tool.name))) host.set(tool.name, tool)
     for (const name of host.keys()) if (initialHostToolVisible(name, profile)) visible.add(name)
-    if (!workflowHtml && (input.orchestration || input.workflow || inheritedWorkflow)) visible.add(workflowTool.name)
+    if (coordinator && !workflowHtml && (input.orchestration || input.workflow || inheritedWorkflow)) visible.add(workflowTool.name)
     if (card) await gateway.loadToolFamilies(runId, [], writable
       ? ['office.inspect', 'office.edit', 'office.deepEdit', 'office.acceptCandidate'] : ['office.inspect'], signal)
   }
@@ -150,7 +150,7 @@ export async function createRunToolContext(
   }
   async function refresh(active: RunningTask) {
     assertActive(active)
-    if (!workflowHtml && active.record.workflow) visible.add(workflowTool.name)
+    if (coordinator && !workflowHtml && active.record.workflow) visible.add(workflowTool.name)
     const next = await definitions()
     assertActive(active)
     tools.splice(0, tools.length, ...next)
@@ -215,7 +215,7 @@ export async function createRunToolContext(
       add('画布工作图已绑定。依据节点保存回执交付已写入的文件，不重复生成或另存。明确标注仅作候选的文件留在内部。其余成果依照原任务授权核对并交付，指出尚未保存或无法验证的项目。不要重新启动同一张图。')
     else if (input.orchestration === 'workflow' && !delegated)
       add('用户通过 /workflow 明确要求本次任务使用现有 Workflow。请按实际目标建立并执行工作图。可用单个工具节点，不强制阶段、worker 数、GLX、模型或终稿检查。沿本 run 的 workflow/start、队列和 Job 执行，不另开根任务。无法执行时如实保留未完成。')
-    if (isFocusedToolProfile(profile) && !visible.has(workflowTool.name))
+    if (coordinator && isFocusedToolProfile(profile) && !visible.has(workflowTool.name))
       add('局部编辑直接使用所选目标和已有工具。需要更多能力时，tools.load({}) 查目录，按 names 或 families 展开。复杂任务可按名加载 workflow。')
     add(delivery + '遵从用户最新要求、已给授权和明确审阅点。不要询问用户选择自动或逐步模式，不逐项确认。长任务可用 task.note 记录决定和来源，remaining 只留必要事项，可选精修、额外验用和未要求的导出写入 followUps，不因此继续执行。笔记不代替回执，也不阻止正常结束。')
     if (input.inputContext?.context.length) add('明确续作时可用 task.note 的 continuationRunId 指向本会话历史 runId，承接原目标与笔记。新任务不继承旧待办。')

@@ -19,7 +19,7 @@ import { ExecutionEventStore } from '../../src/main/workbench/execution/Executio
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { assemblePageAssets } from '../../src/main/workbench/execution/pageAssetAssembly'
 import { resolveLibraryWorkflow } from '../../src/main/workbench/execution/studioExecution'
-import { readyWorkflowNodes, reviseWorkflow } from '../../src/main/workbench/execution/workflowGraph'
+import { reviseWorkflow } from '../../src/main/workbench/execution/workflowGraph'
 import { workflowPendingTargets } from '../../src/main/workbench/execution/workflowPendingTargets'
 import { operateGlx } from '../../src/main/workbench/glx/GlxDesktopService'
 import { createGlxProjectSession, modelToProjectData } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
@@ -488,7 +488,8 @@ describe('CW06 discovery → CW07 review → CW05 joint originals → CW04 keyed
       call: { name: 'workflow', input: { action: 'revise', definition: next, revision: graph.revision, reason: '补齐规则' } } })
     expect(() => reviseWorkflow(graph, next, graph.revision, '补齐规则', { record, controlCallId: callId }))
       .toThrow('must continue the current candidate')
-    expect(readyWorkflowNodes(graph, () => undefined).ready).toEqual([])
+    expect(graph.status).toBe('paused')
+    expect(graph.definition.nodes).not.toContainEqual(next.nodes.at(-1))
   })
 
   it('opens the first deliveries and both cold exports separately in offline Chromium', async () => {

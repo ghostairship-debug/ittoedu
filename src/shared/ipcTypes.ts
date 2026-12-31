@@ -1,5 +1,5 @@
 import type { MaterialRequest, MaterialRecordV1 } from './materialContract'
-import type { VideoExportProgress, VideoExportRequest } from './workbench/videoExport'
+import type { VideoExportProgress, VideoExportRequest, VideoExportResult } from './workbench/videoExport'
 import type { originalImageExtensions } from './document/fileResourceMime'
 import type { SaveDirectoryContext } from './workbench/desktop'
 import type { OfficeDocumentSnapshot } from './workbench/officeDocument'
@@ -122,7 +122,8 @@ export interface DesktopAPI {
   selectVideos(): Promise<SelectedFileBatch<SelectedMediaBatchFile> | null>
   onHtmlBuildStarted?(handler: (input: { documentId: string; requestId: string }) => void): () => void
   cancelHtmlBuild?(requestId: string): Promise<void>
-  exportVideo?(input: VideoExportRequest): Promise<{ path: string; warning?: string } | null>
+  exportVideo?(input: VideoExportRequest): Promise<VideoExportResult | null>
+  sampleRegionFrames?(input: import('./workbench/visualRegion').RegionFrameRequest): Promise<import('./workbench/visualRegion').RegionFrameResult>
   cancelVideoExport?(requestId: string): Promise<void>
   onVideoExportProgress?(handler: (update: VideoExportProgress) => void): () => void
   exportHtml(input: {
@@ -220,6 +221,7 @@ export const IPC_CHANNELS = {
   selectVideos: 'asset:select-videos',
   exportHtml: 'export:write-html',
   exportVideo: 'export:video',
+  sampleRegionFrames: 'region:sample-frames',
   cancelVideoExport: 'export:cancel-video',
   videoExportProgress: 'export:video-progress',
   htmlBuildStarted: 'export:html-build-started',

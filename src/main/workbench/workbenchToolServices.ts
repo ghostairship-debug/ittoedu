@@ -26,7 +26,7 @@ import { DocumentDeliveryService } from './delivery/DocumentDeliveryService'
 import { buildHtmlDocumentDelivery } from './delivery/htmlDocumentDelivery'
 import { ExecutionRunStore } from './execution/ExecutionRunStore'
 import { DocumentDeliveryOperationStore } from './delivery/DocumentDeliveryOperationStore'
-import { resolveExportDestination, resolveSaveDestination, workbenchExportWriter } from './workbenchDeliveryAdapters'
+import { resolveExportDestination, resolveSaveDestination, videoDeliveryBuilder, workbenchExportWriter } from './workbenchDeliveryAdapters'
 import { frozenImageRoles } from './images/frozenImageRoles'
 import { ImageGenerationService } from './images/ImageGenerationService'
 import { HostJobService } from './jobs/HostJobService'
@@ -38,6 +38,7 @@ import { createElectronEmbeddedBrowserFactory } from './browserEmbedded/Electron
 import type { EmbeddedBrowserViewport } from '../../shared/workbench/embeddedBrowser'
 import { BrowserActionApprovals, type BrowserActionApproval, type BrowserTaskAction } from './externalTools/BrowserActionApprovals'
 import { MediaCapabilityService } from './media/MediaCapabilityService'
+import { LocalSoundMediaJobAdapter } from './media/LocalSoundMediaJobAdapter'
 import { SpeechMediaJobAdapter } from './media/SpeechMediaJobAdapter'
 import { WindowsSpeechSynthesizer } from './media/WindowsSpeechSynthesizer'
 import { freezeSpeechSelection, speechConnectionCapability } from './speechSelection'
@@ -289,14 +290,16 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
       return approvals.consume(input)
     } })
   const speechSelections = new Map<string, SpeechSelectionSnapshot>()
-  const speech = new SpeechMediaJobAdapter({ directory: path.join(directory, 'media'), local: new WindowsSpeechSynthesizer(),
+  const mediaDirectory = path.join(directory, 'media')
+  const speech = new SpeechMediaJobAdapter({ directory: mediaDirectory, local: new WindowsSpeechSynthesizer(),
     resolveConnection: async (capability, runId) => {
       const connection = speechSelections.get(runId)?.connection
       if (!connection || connection.id !== capability.connectionId || connection.revision !== capability.connectionRevision)
         throw new Error('本次任务没有该冻结语音连接；未使用当前配置替代。')
       return connection
     }, credentialResolver: apiCredential })
-  const media = new MediaCapabilityService([speech])
+  const media = new MediaCapabilityService([speech,
+    new LocalSoundMediaJobAdapter('music', mediaDirectory), new LocalSoundMediaJobAdapter('sfx', mediaDirectory)])
   const observations = new ViewObservationService({
     snapshot: documentId => host.registry.get(documentId).drain(),
     currentIdentity: documentId => host.registry.get(documentId).drainIdentity(),
@@ -343,6 +346,7 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
     resolveSaveDestination: ({ runId, snapshot, requested }) => resolveSaveDestination(runId, snapshot, requested, id => host.tools.runFileAccess(id)),
     resolveExportDestination: ({ runId, snapshot, requested, format, suggestedName }) =>
       resolveExportDestination(runId, snapshot, requested, suggestedName, format, id => host.tools.runFileAccess(id)),
+    buildVideo: videoDeliveryBuilder(host),
     buildHtml: (runId, snapshot, options) => buildHtmlDocumentDelivery(host, snapshot,
         runGrants.get(runId)?.fileAccess?.workspaceRoot ? fileContext(runId) : undefined, options),
     writer: workbenchExportWriter,
@@ -582,7 +586,12 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
         const remoteSpeech = speechConnectionCapability(speechSelection)
         controller.signal.throwIfAborted()
         media.beginRun(grant.runId, { writable: grant.actor === 'agent' && !!grant.fileAccess && grant.fileAccess.permission !== 'read-only',
-          capabilities: remoteSpeech ? [remoteSpeech] : [], loadLocalSpeech: () => speech.discoverLocal(),
+          capabilities: remoteSpeech ? [remoteSpeech] : [], loadLocalSpeech: async signal => {
+            signal?.throwIfAborted()
+            const result = await speech.discoverLocal()
+            signal?.throwIfAborted()
+            return result
+          },
           unavailableReasons: remoteSpeech ? {} : { 'speech:remote': speechSelection.unavailableReason ?? '本次任务未配置远程语音 API。' } })
       } catch (error) {
         controller.abort(); deliverySignals.delete(grant.runId)

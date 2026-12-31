@@ -164,13 +164,13 @@ it('reuses the manuscript prefix across 3 direct edits with open tabs/focus, omi
     const text = JSON.stringify(body.input)
     if (text.includes('书店年报')) roundIndexes.push(i)
     // Turn 1: direct write patch to index.html
-    if (i === 0) return nativeReply(i, { name: 'write', input: { body: [{ old: '书店年度报告', text: '书店 2026 年报' }], finish: true } }, protocol)
+    if (i === 0) return nativeReply(i, { name: 'write', input: { body: [{ old: '书店年度报告', text: '书店 2026 年报' }], finish: true, reply: true } }, protocol)
     if (i === 1) return nativeReply(i, '已更新标题。', protocol)
     // Turn 2: direct write patch to charts.js
-    if (i === 2) return nativeReply(i, { name: 'write', input: { to: 'charts.js', body: [{ old: '月度借阅', text: '年度借阅趋势' }], finish: true } }, protocol)
+    if (i === 2) return nativeReply(i, { name: 'write', input: { to: 'charts.js', body: [{ old: '月度借阅', text: '年度借阅趋势' }], finish: true, reply: true } }, protocol)
     if (i === 3) return nativeReply(i, '已更新图表标题。', protocol)
     // Turn 3: direct write patch to styles.css
-    if (i === 4) return nativeReply(i, { name: 'write', input: { to: 'styles.css', body: [{ old: 'padding: 12px;', text: 'padding: 18px;' }], finish: true } }, protocol)
+    if (i === 4) return nativeReply(i, { name: 'write', input: { to: 'styles.css', body: [{ old: 'padding: 12px;', text: 'padding: 18px;' }], finish: true, reply: true } }, protocol)
     if (i === 5) return nativeReply(i, '已调整卡片间距。', protocol)
     return nativeReply(i, '完成。', protocol)
   }, { protocol })
@@ -274,7 +274,7 @@ it('anchors produce delegated edits to Round 1 manuscript prefix and delivers wo
   const files = makeBookstoreFiles()
   const h = await desktop((body, i) => {
     // Turn 1: main session delegates edit to charts.js via produce
-    if (i === 0) return nativeReply(i, { name: 'produce', input: { action: 'edit', project: true, to: 'index.html' } })
+    if (i === 0) return nativeReply(i, { name: 'produce', input: { action: 'edit', project: true, to: 'index.html', reply: true } })
     // Worker reads charts.js and patches it
     if (i === 1) return nativeReply(i, { name: 'read', input: { from: 'charts.js' } })
     if (i === 2) return nativeReply(i, '<<<patch charts.js>>>\n[{"old":"月度借阅","text":"委托更新趋势"}]')
@@ -293,7 +293,7 @@ it('anchors produce delegated edits to Round 1 manuscript prefix and delivers wo
     return { documentId: opened.documentId, epoch: cur.epoch, revision: cur.revision, writable: [{ kind: 'document' as const }] }
   }
 
-  await h.send('请委托修改 charts.js 图表标题。', { documents: [docRef()] })
+  await h.send('请委托修改 charts.js 图表标题，并说明修改依据。', { documents: [docRef()] })
   await h.send('确认一下现在的图表标题。', { documents: [docRef()] })
 
   expect(h.packets).toHaveLength(5)
@@ -307,17 +307,18 @@ it('anchors produce delegated edits to Round 1 manuscript prefix and delivers wo
   expect(t2Suffix).not.toContain('UNIQUE_APP_MARKER')
 })
 
-it('preserves unsaved human edits via 3-way merge across a warm turn full-file replace', async () => {
+it('rejects a stale full-file replacement and preserves unsaved human edits through the warm patch', async () => {
   const path = 'show.html'
   const original = '<!doctype html>\n<body>\n<h1>Morning</h1>\n<div class="spacer">a</div>\n<div class="spacer">b</div>\n<p>Original Byline</p>\n</body>'
   const afterT1Expected = original.replace('Morning', 'Noon')
   const h = await desktop((body, i) => {
-    if (i === 0) return nativeReply(i, { name: 'write', input: { body: [{ old: 'Morning', text: 'Noon' }], finish: true } })
+    if (i === 0) return nativeReply(i, { name: 'write', input: { body: [{ old: 'Morning', text: 'Noon' }], finish: true, reply: true } })
     if (i === 1) return nativeReply(i, '已改为午场。')
-    // Turn 2 loads file.write and performs a stale full replacement unaware of human's byline change
-    if (i === 2) return nativeReply(i, { name: 'tools.load', input: { names: ['file.write'] } })
+    // Attempt the stale full replacement, then use the admitted patch without saving over the hand edit.
+    if (i === 2) return nativeReply(i, { name: 'tools.load', input: { names: ['file.write', 'file.patch'] } })
     if (i === 3) return nativeReply(i, { name: 'file.write', input: { path, mode: 'replace', content: afterT1Expected.replace('Noon', 'Evening') } })
-    if (i === 4) return nativeReply(i, '已改为晚场并保留署名。')
+    if (i === 4) return nativeReply(i, { name: 'file.patch', input: { path, oldText: 'Noon', newText: 'Evening' } })
+    if (i === 5) return nativeReply(i, '已改为晚场并保留署名。')
     return nativeReply(i, '完成。')
   })
   const fullPath = join(h.workspace.rootPath, path)
@@ -339,6 +340,7 @@ it('preserves unsaved human edits via 3-way merge across a warm turn full-file r
   })).toMatchObject({ status: 'applied' })
 
   const run2 = await h.send('把标题改为 Evening，保留手改署名。', { documents: [docRef()] }, 'completed')
+  expect(run2.tools[1].result).toMatchObject({ kind: 'error', code: 'invalid-tool-arguments' })
   const finalState = h.documents.registry.get(opened.documentId).read()
   const finalSource = (finalState.model as { source: string }).source
   expect(finalSource, JSON.stringify({ remainingGoal: run2.remainingGoal, tools: run2.tools.map(t => [t.call.name, t.result]) })).toContain('Evening')
@@ -398,10 +400,10 @@ it('retains a byline edited during the first request when the next writer uses t
         actor: 'human', operationId: randomUUID(), documentId: opened.documentId, epoch: v.epoch, baseRevision: v.revision,
         mutation: { type: 'command', command: { type: 'markdown.replace', source: original.replace('Original Byline', manual) } },
       })).toMatchObject({ status: 'applied' })
-      return nativeReply(i, { name: 'write', input: { body: [{ old: 'Morning', text: 'Noon' }], finish: true } })
+      return nativeReply(i, { name: 'write', input: { body: [{ old: 'Morning', text: 'Noon' }], finish: true, reply: true } })
     }
     if (i === 1) return nativeReply(i, '已修改标题。')
-    if (i === 2) return nativeReply(i, { name: 'tools.load', input: { names: ['file.write'] } })
+    if (i === 2) return nativeReply(i, { name: 'tools.load', input: { names: ['file.write', 'file.patch'] } })
     if (i === 3) {
       const text = body.input.flatMap(m => m.content?.map(c => c.text ?? '') ?? []).join('\n')
       const byline = [...text.matchAll(/<p>([^<]+)<\/p>/g)].at(-1)?.[1]
@@ -409,6 +411,7 @@ it('retains a byline edited during the first request when the next writer uses t
       const content = original.replace('Original Byline', byline!).replace('Morning', 'Evening')
       return nativeReply(i, { name: 'file.write', input: { path, mode: 'replace', content } })
     }
+    if (i === 4) return nativeReply(i, { name: 'file.patch', input: { path, oldText: 'Noon', newText: 'Evening' } })
     return nativeReply(i, '已修改标题。')
   })
   const filename = join(h.workspace.rootPath, path)
@@ -448,14 +451,15 @@ it('preserves a byline edited during the first request even when the second writ
         actor: 'human', operationId: randomUUID(), documentId: opened.documentId, epoch: v.epoch, baseRevision: v.revision,
         mutation: { type: 'command', command: { type: 'markdown.replace', source: original.replace('Original Byline', manual) } },
       })).toMatchObject({ status: 'applied' })
-      return nativeReply(i, { name: 'write', input: { body: [{ old: 'Morning', text: 'Noon' }], finish: true } })
+      return nativeReply(i, { name: 'write', input: { body: [{ old: 'Morning', text: 'Noon' }], finish: true, reply: true } })
     }
     if (i === 1) return nativeReply(i, '已修改标题。')
-    if (i === 2) return nativeReply(i, { name: 'tools.load', input: { names: ['file.write'] } })
+    if (i === 2) return nativeReply(i, { name: 'tools.load', input: { names: ['file.write', 'file.patch'] } })
     if (i === 3) {
       // Ignores the delta notice and writes stale Original Byline.
       return nativeReply(i, { name: 'file.write', input: { path, mode: 'replace', content: original.replace('Morning', 'Evening') } })
     }
+    if (i === 4) return nativeReply(i, { name: 'file.patch', input: { path, oldText: 'Noon', newText: 'Evening' } })
     return nativeReply(i, '已修改标题并保留署名。')
   })
   const filename = join(h.workspace.rootPath, path)
@@ -480,13 +484,13 @@ it.each([false, true])('preserves a human edit through a local patch and a full 
     ? '活动须知。' + Array.from({ length: 12 }, (_, j) => '第' + (j + 1) + '组读者请在入场前到服务台领取分组卡，离场时交还。').join('') + '署名：图书馆志愿者小组'
     : 'Human Cross-Turn 303'
   const h = await desktop((body, i) => {
-    if (i === 0) return nativeReply(i, { name: 'write', input: { body: [{ old: 'Morning', text: 'Noon' }], finish: true } })
+    if (i === 0) return nativeReply(i, { name: 'write', input: { body: [{ old: 'Morning', text: 'Noon' }], finish: true, reply: true } })
     if (i === 1) return nativeReply(i, '第一轮完成。')
-    if (i === 2) return nativeReply(i, { name: 'write', input: { body: [{ old: 'Noon', text: 'Afternoon' }], finish: true } })
+    if (i === 2) return nativeReply(i, { name: 'write', input: { body: [{ old: 'Noon', text: 'Afternoon' }], finish: true, reply: true } })
     if (reviewRead && i === 3) return nativeReply(i, { name: 'read', input: { from: path } })
     const endReview = reviewRead ? 4 : 3
     if (i === endReview) return nativeReply(i, '第二轮完成。')
-    if (i === endReview + 1) return nativeReply(i, { name: 'tools.load', input: { names: ['file.write'] } })
+    if (i === endReview + 1) return nativeReply(i, { name: 'tools.load', input: { names: ['file.write', 'file.patch'] } })
     if (i === endReview + 2) {
       let content = original.replace('Morning', 'Evening')
       if (reviewRead) {
@@ -498,6 +502,7 @@ it.each([false, true])('preserves a human edit through a local patch and a full 
       }
       return nativeReply(i, { name: 'file.write', input: { path, mode: 'replace', content } })
     }
+    if (i === endReview + 3) return nativeReply(i, { name: 'file.patch', input: { path, oldText: 'Afternoon', newText: 'Evening' } })
     return nativeReply(i, '第三轮完成。')
   })
   const filename = join(h.workspace.rootPath, path)
@@ -530,7 +535,7 @@ it('delivers a human edit made during the post-edit review round on the next tur
   const manual = 'Late Review Byline'
   let opened: { documentId: string }
   const h = await desktop(async (body, i) => {
-    if (i === 0) return nativeReply(i, { name: 'write', input: { body: [{ old: 'Morning', text: 'Noon' }], finish: true } })
+    if (i === 0) return nativeReply(i, { name: 'write', input: { body: [{ old: 'Morning', text: 'Noon' }], finish: true, reply: true } })
     if (i === 1) {
       const v = h.documents.registry.get(opened.documentId).read()
       expect(await h.documents.internalAPI.dispatch({
@@ -567,8 +572,8 @@ it('delivers an open linked file edited by a human during Turn 1 while omitting 
         mutation: { type: 'command', command: { type: 'markdown.replace', source: files['styles.css'].replace('#111', '#222 /* HUMAN_CSS_EDIT */') } },
       })).toMatchObject({ status: 'applied' })
       return nativeReply(i, [
-        { name: 'write', input: { to: 'charts.js', body: [{ old: '月度借阅', text: '年度借阅趋势' }], finish: true } },
-        { name: 'write', input: { to: 'styles.css', body: [{ old: 'padding: 12px;', text: 'padding: 16px;' }], finish: true } },
+        { name: 'write', input: { to: 'charts.js', body: [{ old: '月度借阅', text: '年度借阅趋势' }], finish: true, reply: true } },
+        { name: 'write', input: { to: 'styles.css', body: [{ old: 'padding: 12px;', text: 'padding: 16px;' }], finish: true, reply: true } },
       ])
     }
     if (i === 1) return nativeReply(i, '已更新图表与样式。')
@@ -597,7 +602,7 @@ it('delivers an open linked file edited by a human during Turn 1 while omitting 
 it.each(['read', 'file.read'])('preserves the manuscript prefix and the review lookup (%s)', async lookup => {
   const files = makeBookstoreFiles()
   const h = await desktop((body, i) => {
-    if (i === 0) return nativeReply(i, { name: 'write', input: { body: [{ old: '书店年度报告', text: '书店 2026 年报' }], finish: true } })
+    if (i === 0) return nativeReply(i, { name: 'write', input: { body: [{ old: '书店年度报告', text: '书店 2026 年报' }], finish: true, reply: true } })
     if (i === 1) return nativeReply(i, lookup === 'read' ? { name: 'read', input: { from: 'index.html' } }
       : { name: 'tools.load', input: { names: ['file.read'] } })
     if (lookup === 'file.read' && i === 2) return nativeReply(i, { name: 'file.read', input: { path: 'index.html' } })

@@ -1,8 +1,14 @@
 import { parse } from 'acorn'
+import { threeModule } from './threeModule'
+import { basename, dirname } from 'node:path'
 import type { DefaultTreeAdapterTypes } from 'parse5'
 import { readHtmlSourceDocument } from '../../../shared/html/htmlSourceParser'
 import { dataModule } from '../../../shared/html/csvDataModule'
 import { encodeTable } from '../../../shared/html/csvCellSource'
+import { filmModule } from './filmModule'
+import { voiceModule } from './voiceModule'
+import { readViteBuild } from './localViteBuild'
+import { readViteDevScript } from '../htmlPreview/localDevelopment'
 
 // Only parser-active scripts in this document count. Templates and embedded
 // documents have their own lifecycles; their markup cannot opt in this page.
@@ -35,7 +41,7 @@ function scripts(html: string) {
 // Store the text in a non-executable data block. Don't introduce a DOM
 // template: authors frequently use the first template to render each row.
 function rawFile(specifier: string) {
-  if (!/^\.\/[^?#\\]+\.(?:csv|txt)\?raw$/i.test(specifier)) return
+  if (!/^\.\/[^?#\\]+\.(?:csv|txt|svg)\?raw$/i.test(specifier)) return
   let file: string
   try { file = decodeURIComponent(specifier.slice(2, -4)) } catch { return }
   if (!/[\\:\x00]/.test(file) && file.split('/').every(part => part && part !== '.' && part !== '..')) return file
@@ -48,16 +54,15 @@ function scriptText(node: DefaultTreeAdapterTypes.Element) {
 // Keep aliases owned by the original page, including URL-equivalent keys
 // and directory prefixes. Unrelated declarations need no rewriting.
 function mappedByPage(maps: DefaultTreeAdapterTypes.Element[], key: string) {
-  const base = 'https://local.invalid/'
-  const path = new URL(key, base).pathname + '?raw'
+  // Bare names resolve against bare prefixes, independently of URL aliases.
+  const normalize = (value: string) => /^(?:\.{1,2}\/|\/)/.test(value) ? new URL(value, 'https://local.invalid/').href : value
+  const path = normalize(key)
   for (const node of maps) {
     try {
       const map = JSON.parse(scriptText(node))
       for (const entries of [map.imports ?? {}, ...Object.values(map.scopes ?? {})])
         for (const alias of Object.keys(entries)) {
-          if (!/^(?:\.{1,2}\/|\/)/.test(alias)) continue
-          const { pathname, search, hash } = new URL(alias, base)
-          const match = pathname + search + hash
+          const match = normalize(alias)
           if (path === match || match.endsWith('/') && path.startsWith(match)) return true
         }
     } catch { return true }
@@ -71,8 +76,10 @@ function mapping(imports: Record<string, string>) {
 
 export type RawTextReader = (filename: string) => Promise<string>
 
-export async function packageHtmlModules(html: string, readText?: RawTextReader): Promise<string> {
-  if (!readText || !html.includes('import') || (!html.includes('?raw') && !html.includes('\\'))) return html
+export const inlineThreeGuide = '新建单页可在内联模块中直接 import * as THREE from "three"，宿主随页内嵌 Three.js r185，无需 CDN。'
+
+export async function packageHtmlModules(html: string, readText?: RawTextReader, entry?: string): Promise<string> {
+  if (!html.includes('import') || (!html.includes('three') && !html.includes('guoling/') && !html.includes('?raw') && !html.includes('\\'))) return html
   const { maps, modules, ids, headEnd, base } = scripts(html)
   if (base) return html
   const imports: Record<string, string> = {}
@@ -87,10 +94,25 @@ export async function packageHtmlModules(html: string, readText?: RawTextReader)
     for (const item of program.body) {
       if (item.type !== 'ImportDeclaration' || item.attributes.length || typeof item.source.value !== 'string') continue
       const key = item.source.value
-      const file = rawFile(key)
-      if (!file || imports[key] || mappedByPage(maps, key)) continue
+      const file = readText && rawFile(key)
+      if (!file && key !== 'three' && key !== 'guoling/film' && key !== 'guoling/voice') continue
+      if (imports[key] || mappedByPage(maps, key)) continue
+      // A Vite entry owns both library versions and raw imports, even before
+      // the dev server starts. Only callers with directory access pass a path.
+      if (entry && basename(entry).toLowerCase() === 'index.html') {
+        const root = dirname(entry)
+        if (await readViteDevScript(root) || await readViteBuild(root)) return html
+        entry = undefined
+      }
+      if (!readText || !file) {
+        const library = key === 'three' ? await threeModule()
+          : Buffer.from(key === 'guoling/voice' ? voiceModule() : filmModule())
+        imports[key] = 'data:text/javascript;base64,' + library.toString('base64')
+        at = Math.min(at, node.sourceCodeLocation!.startOffset)
+        continue
+      }
       const source = await readText(file)
-      const plain = /\.txt$/i.test(file)
+      const plain = !/\.csv$/i.test(file)
       const crlf = source.includes('\r\n') && !source.replaceAll('\r\n', '').includes('\n')
       const value = crlf ? source.replaceAll('\r\n', '\n') : source
       let id

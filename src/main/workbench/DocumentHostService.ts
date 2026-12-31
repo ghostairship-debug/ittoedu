@@ -27,6 +27,7 @@ import { isSourceDocumentModel, type DocumentDispatchOptions, type DocumentDrive
 import { DesktopOperationError } from '../errors'
 import { authoringDraftRecoverySchema, documentHostRequestSchema, type AuthoringDraftRecovery, type AuthoringDraftWrite, type AuthoringRecoveryClaim, type DocumentHostRequest, type DocumentHostAPI, type DocumentFileObservation, type DocumentRecoverySummary, type ReconcileDocumentFile } from '../../shared/workbench/desktop'
 import { createDocumentJournal, documentFileStamp, readDocumentFileVersion, readVersionedBinaryDocument, type PublishedSourceObservation } from './documentJournal'
+import { packageHtmlModules } from './htmlImport/packagedModules'
 import { captureDocumentHtml, captureDocumentSaveModel, prepareDocumentSave, readSourceResource } from './documentSourceResources'
 import { prepareHtmlResourceAnalysis } from './htmlImport/htmlResourceAnalysis'
 import type { HtmlResourceSource } from '../../core/htmlImport/types'
@@ -511,8 +512,10 @@ export class DocumentHostService {
           { ...binding, path: confirmedBuild })
         return { filename, sourcePath: binding.path, text, closure, notice }
       }
-      const closure = await captureDocumentHtml(model, binding, { currentSource: this.currentResource })
-      return { filename, sourcePath: binding.kind === 'file' ? binding.path : undefined, text: model.source, closure }
+      const sourcePath = binding.kind === 'file' ? binding.path : undefined
+      const text = await packageHtmlModules(model.source, undefined, sourcePath)
+      const closure = await captureDocumentHtml({ ...model, source: text }, binding, { currentSource: this.currentResource })
+      return { filename, sourcePath, text, closure }
     })
   }
 

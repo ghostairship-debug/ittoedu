@@ -4,14 +4,46 @@ const index = z.number().int().nonnegative()
 const size = z.number().int().positive().max(16384)
 const identifier = z.string().min(1).max(256)
 const coordinates = z.object({ x: index, y: index, width: size, height: size }).strict()
+const seconds = z.number().nonnegative()
+const viewport = z.object({ width: size, height: size }).strict()
+export const maxRegionImageSide = 2560
+export const regionFrameRequestSchema = z.object({
+  requestId: z.uuid(), documentId: identifier, epoch: identifier, revision: index, viewport,
+  seconds: z.array(seconds.max(3600)).min(1).max(2),
+  wholeFrame: z.literal(true).optional(),
+  linkedSourceVersion: identifier.optional(),
+}).strict()
+export type RegionFrameRequest = z.infer<typeof regionFrameRequestSchema>
+export type RegionFrameResult = { frames: { seconds: number; url: string }[]; warnings: string[]; linkedSourceVersion?: string }
 
 // Attachment metadata only. Never interpreted as a ToolTarget, grant or selection lock.
 export const visualRegionSchema = z.object({
   id: identifier.optional(), number: z.number().int().positive().optional(),
   pinned: z.boolean().optional(), originMessage: identifier.optional(),
-  mode: z.enum(['rectangle', 'brush', 'mixed']),
+  mode: z.enum(['rectangle', 'brush', 'mixed', 'point']),
+  point: z.object({ x: index, y: index }).strict().optional(),
+  output: z.string().max(160).optional(),
+  annotated: z.literal(true).optional(),
   capturedAt: index,
-  viewport: z.object({ width: size, height: size }).strict(),
+  viewport,
+  // The HTML canvas may have been panned or zoomed inside the captured viewport.
+  replayView: z.object({ epoch: identifier, viewport, linkedSourceVersion: identifier.optional(),
+    box: z.object({ x: z.number(), y: z.number(), width: z.number().positive(), height: z.number().positive() }).strict(),
+  }).strict().optional(),
+  trialSeconds: seconds.optional(),
+  playbackSeconds: seconds.optional(),
+  // Relative to the selected trigger, including negative delays on the ruler.
+  timeline: z.object({
+    seconds: z.number(), trigger: z.string(), solo: z.boolean(),
+    pageId: identifier, blockId: identifier.optional(), sourcePath: z.string().optional(),
+    name: z.string(), selector: z.string(), percent: z.number().optional(),
+    stylesheet: z.string().optional(), frameStylesheet: z.string().optional(),
+  }).strict().optional(),
+  comparison: z.object({
+    source: z.enum(['playback', 'trial', 'timeline']), start: z.number(), end: z.number(),
+    frames: z.array(z.object({ seconds: z.number(), attachmentId: z.uuid(), representationId: z.string().min(1) }).strict()).max(2),
+    warnings: z.array(z.string()).optional(),
+  }).strict().optional(),
   crop: coordinates,
   file: identifier.optional(), fileVersion: identifier.optional(),
   documentId: identifier.optional(), revision: index.optional(),
@@ -37,6 +69,14 @@ export const visualRegionSchema = z.object({
   truncated: z.boolean().optional(),
 }).strict().refine(value => value.crop.x + value.crop.width <= value.viewport.width && value.crop.y + value.crop.height <= value.viewport.height)
 export type VisualRegion = z.infer<typeof visualRegionSchema>
+export const comparisonSources = { playback: '隔离复演', trial: '现场试播', timeline: '时间轴预演' } as const
+
+export function playbackLabel({ playbackSeconds, comparison }: VisualRegion) {
+  if (playbackSeconds === undefined) return
+  const end = comparison?.source === 'playback' && comparison.start === playbackSeconds && comparison.end > playbackSeconds
+    ? '–' + comparison.end : ''
+  return `隔离复演 ${playbackSeconds}${end} 秒`
+}
 
 /** Text-only region hints are scoped to one message, even though they share the document pin UI. */
 export function isRegionLocation(ref: { documentId: string; referenceId?: string }, id?: string) {
@@ -54,8 +94,13 @@ export function orderRegionReferences<T extends { region?: VisualRegion }>(refs:
 }
 
 export function regionSummary(region: VisualRegion): string {
-  const mode = { rectangle: '矩形框选', brush: '自由涂抹', mixed: '组合选区' }[region.mode]
-  return [mode, region.file, region.page === undefined ? undefined : `第 ${region.page + 1} 页`, region.pageName, region.sheet,
+  const mode = playbackLabel(region) ?? { rectangle: '矩形框选', brush: '自由涂抹', mixed: '组合选区', point: '播放中点选' }[region.mode]
+  return [mode, region.annotated && '已标绘', region.file, region.page === undefined ? undefined : `第 ${region.page + 1} 页`, region.pageName, region.sheet,
+    region.point && `按下位置 (${region.point.x}, ${region.point.y})`, region.output,
+    region.time !== undefined && `${region.time} 秒`, region.point && '截图可能与点选相隔数帧',
+    region.trialSeconds !== undefined && `现场试播 ${region.trialSeconds} 秒`,
+    region.timeline && `预演 · ${region.timeline.trigger} · ${region.timeline.name} · ${+region.timeline.seconds.toFixed(3)} 秒`,
+    region.comparison && `${region.comparison.frames.length + 1} 张图`,
     `${region.crop.width} × ${region.crop.height}`,
     region.candidates.length ? `${region.candidates.length}${region.truncated ? '+' : ''} 个定位线索` : '画面坐标'].filter(Boolean).join(' · ')
 }

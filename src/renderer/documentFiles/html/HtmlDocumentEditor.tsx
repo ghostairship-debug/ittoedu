@@ -337,7 +337,7 @@ export const HtmlDocumentEditor = forwardRef<HtmlDocumentEditorHandle, HtmlDocum
       </div>
       <div className="html-document-editor__export" role="group" aria-label="网页导出">
         {portable.button}
-        <VideoExportButton onClick={() => setVideoOpen(true)} />
+        <VideoExportButton html onClick={() => setVideoOpen(true)} />
       </div>
     </div>
   </>

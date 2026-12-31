@@ -71,7 +71,7 @@ async function run(instruction: string, calls: ModelToolCall[], mode: 'ordinary'
           tool_calls: actions.map(call => ({ id: call.id, type: 'function' as const,
             function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
     } } })
-  const workflow = mode === 'workflow' ? { schemaVersion: 1 as const, name: '网页交付',
+  const workflow = mode === 'workflow' ? { schemaVersion: 2 as const, name: '网页交付',
     nodes: calls.map((call, i) => ({ id: 'page' + i, kind: 'tool' as const, call,
       ...(i && { needs: ['page' + (i - 1)] }) })) } : undefined
   const { runId } = await engine.start({ conversationId: 'demo', taskId: 'task', instruction, selection, documents: [],

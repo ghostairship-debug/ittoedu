@@ -155,17 +155,13 @@ export function pageObservationSummary(view: ExecutionToolRecord, saved?: Return
   const notes = new Set<string>()
   for (const src of failedImages(frame)) faults.add('图片加载失败：' + src.slice(0, 140))
   for (const issue of [...issues.observationIssues ?? [], ...issues.quickFacts?.issues ?? []]) {
+    if ((issue.kind === 'control-center-covered' || issue.kind === 'control-center-hit-other') && issue.modalBackground) continue
+    const failure = blockingIssue(issue)
+    if (failure) { faults.add(issue.kind === 'runtime-error' ? '运行错误：' + failure : failure); continue }
     switch (issue.kind) {
-      case 'image-load-failed': break
-      case 'runtime-error': faults.add('运行错误：' + issue.message); break
-      case 'control-center-covered':
-      case 'control-center-hit-other':
-        if (!issue.modalBackground) notes.add(blockingIssue(issue)!)
-        break
       case 'clipped-control':
         notes.add(issue.target + ' 可见 ' + Math.round(issue.visibleFraction * 100) + '%' + (issue.scrollable ? '（可滚动）' : ''))
         break
-      case 'clipped-text': notes.add(issue.target + ' 文字裁切'); break
       case 'component-runtime': notes.add(issue.target + ' ' + issue.status + ' ' + (issue.message ?? '')); break
       case 'font-fallback': notes.add(issue.target + ' 使用后备字体'); break
     }
@@ -182,6 +178,7 @@ function blockingIssue(issue: PreviewObservationIssue) {
     case 'control-center-covered': return issue.target + ' 中心被 ' + issue.blockedBy + ' 遮挡'
     case 'control-center-hit-other': return issue.target + ' 中心命中另一控件 ' + issue.hitTarget
     case 'image-load-failed': return '图片加载失败：' + issue.target
+    case 'clipped-text': return issue.target + ' 文字裁切'
     case 'clipped-control': return !issue.scrollable && issue.visibleFraction < 0.25
       ? issue.target + ' 严重裁切，仅显示 ' + Math.round(issue.visibleFraction * 100) + '%' : undefined
     case 'runtime-error': return issue.message

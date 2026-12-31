@@ -8,9 +8,23 @@ import { captureViteExport, usesViteTransforms, type HtmlBuildControl } from './
 import { portableHtmlWarnings, preparePortableHtml } from './preparePortableHtml'
 import { htmlNavigationPaths } from '../selectedExport'
 
+type HtmlCapture = Awaited<ReturnType<DocumentHostService['captureHtmlExport']>>
+
+function capturedPaths(page: HtmlCapture, build?: string) {
+  const entry = build ?? page.sourcePath
+  if (!entry) return []
+  return [entry, ...Array.from(page.closure.siblingFiles.keys(), name => path.resolve(path.dirname(entry), name))]
+}
+
+export function htmlSourcePaths(documents: DocumentHostService, page: HtmlCapture, build?: string) {
+  const paths = capturedPaths(page, build)
+  if (build && page.sourcePath) paths.push(page.sourcePath)
+  for (const { binding } of documents.registry.listIdentities()) if (binding.kind === 'file') paths.push(binding.path)
+  return paths
+}
+
 export async function exportHtmlDocument(window: BrowserWindow, documents: DocumentHostService,
   input: HtmlDocumentExportRequest, control?: HtmlBuildControl) {
-  const sourcePaths: string[] = []
   const navigationPaths: string[] = []
   const capture = async (build?: string, frozenEntry?: string) => {
     const page = await documents.captureHtmlExport(input, build, frozenEntry).catch(error => {
@@ -19,14 +33,11 @@ export async function exportHtmlDocument(window: BrowserWindow, documents: Docum
     // A build replaces the bytes to package. Both it and the author's
     // original page can have local children that must remain untouched.
     const entry = build ?? page.sourcePath
-    if (entry) {
-      sourcePaths.push(entry)
-      for (const name of page.closure.siblingFiles.keys()) sourcePaths.push(path.resolve(path.dirname(entry), name))
-      navigationPaths.push(...htmlNavigationPaths(entry, page.text, page.closure.siblingFiles))
-    }
+    if (entry) navigationPaths.push(...htmlNavigationPaths(entry, page.text, page.closure.siblingFiles))
     return page
   }
-  let captured = await capture(), bytes: Uint8Array | undefined
+  const original = await capture()
+  let captured = original, bytes: Uint8Array | undefined
   let build: Awaited<ReturnType<typeof captureViteExport>>
   const warnings: string[] = []
   const options = { readerProfile: input.readerProfile, signal: control?.signal }
@@ -48,7 +59,8 @@ export async function exportHtmlDocument(window: BrowserWindow, documents: Docum
   }
   if (control?.signal.aborted) return null
   const { filename, sourcePath, closure } = captured
-  for (const { binding } of documents.registry.listIdentities()) if (binding.kind === 'file') sourcePaths.push(binding.path)
+  const sourcePaths = htmlSourcePaths(documents, captured, build?.entry)
+  if (build) sourcePaths.push(...capturedPaths(original))
   const result = await writeHtmlFile(window, path.parse(filename).name + ' - 离线.html', {
     bytes, sourcePaths, navigationPaths, existingBuildRoot: build?.existingBuildRoot, signal: control?.signal,
   }, sourcePath)

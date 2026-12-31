@@ -355,16 +355,14 @@ export async function htmlSourceInputs(input: ExecutionStart, snapshot: Document
 
 /** Only durable effects can deliver a work. A message has no destination. */
 export function writtenPages(record: ExecutionRunRecord): string[] {
-  if (record.input.directOutput || record.input.permission === 'read-only' || record.workflow && record.workflow.status !== 'completed'
+  if (record.input.directOutput || record.input.permission === 'read-only'
     || record.delegatedBy || record.frozenReview) return []
   const paths = new Set(workflowPageSaves(record).map(tool => savedFilePath(tool)!))
-  const pageWrites = record.workflow && new Set(record.tools.filter(t => !t.origin && t.call.name === 'html.create')
-    .map(t => t.callId + ':write'))
+  const graphCalls = new Set(Object.values(record.workflow?.nodes ?? {}).flatMap(node => [node.callId, node.resultCallId]))
   for (const tool of record.tools) {
     if (tool.state !== 'returned' || tool.result?.kind !== 'read') continue
-    // Other host outputs stay with the graph. An ordinary html.create
-    // still runs its own file.write through the host after a graph.
-    if (pageWrites && tool.origin === 'host' && !pageWrites.has(tool.callId)) continue
+    // Only graph-owned calls require the published workflow save above.
+    if (tool.origin === 'host' && graphCalls.has(tool.callId)) continue
     for (const file of copiedPages(tool)) paths.add(file)
     const data = tool.result.data as { path?: string; saved?: boolean } | null
     if (data?.saved && typeof data.path === 'string' && /\.html?$/i.test(data.path)

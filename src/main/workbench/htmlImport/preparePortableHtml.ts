@@ -20,6 +20,29 @@ import type { ExtractHtmlResourcesResult } from '../../../core/htmlImport/types'
 
 type OfflineDocument = { filename: string; text: string; closure: ExtractHtmlResourcesResult & { siblingFiles?: ReadonlyMap<string, Uint8Array> } }
 
+function unavailable(reason: string, offline: boolean) {
+  return offline
+    ? new UserFacingError('未能导出离线网页', '下列内容无法打包到单个 HTML 文件中。' + reason, '请补齐缺少的文件，或将外部资源和数据内嵌到网页中。')
+    : new ToolError('workflow-product-contract', '未能把本地依赖打包为单文件 HTML，未写入交付文件，封存候选仍可读取。' + reason)
+}
+
+// Video rendering tolerates optional missing assets. The same assembled page
+// must still satisfy offline delivery when also used by a standalone player.
+export function checkPortableResources(closure: ExtractHtmlResourcesResult, videoWarnings?: string[], offline = true) {
+  const missing = closure.diagnostics.filter(issue => ['missing-relative-resource', 'missing-relative-directory',
+    'unmanaged-relative-resource', 'unsupported-css-import', 'recursive-html-document', 'unresolved-project-resource',
+    'css-import-cycle', 'conflicting-js-rewrite', 'script-rewrite'].includes(issue.code)
+    || issue.code === 'unsupported-script-source' && issue.reference && !/^data:/i.test(issue.reference)
+    || offline && (issue.level === 'error' || ['remote-script', 'unsupported-network-sink', 'resource-read'].includes(issue.code)
+      || issue.code === 'unresolved-module-reference' && issue.reference && !/^data:/i.test(issue.reference)))
+  const problems = new Set(missing.map(issue => issue.code === 'unsupported-network-sink'
+    ? '脚本需要在运行时请求数据或加载外部程序' : issue.reference ?? issue.message))
+  if (offline) for (const resource of closure.remoteReferences) problems.add(resource.url)
+  if (!problems.size) return
+  if (videoWarnings) videoWarnings.push('视频可能缺少以下资源：' + [...problems].slice(0, 5).map(item => item.slice(0, 120)).join('、'))
+  else throw unavailable([...problems].join('、'), offline)
+}
+
 export function portableHtmlWarnings(closure: ExtractHtmlResourcesResult): string[] {
   const details = new Set<string>()
   for (const issue of closure.diagnostics) {
@@ -38,10 +61,8 @@ export function portableHtmlWarnings(closure: ExtractHtmlResourcesResult): strin
 export async function preparePortableHtml(group: ArtifactGroupInput | OfflineDocument, warnings: string[] = [],
   options: Pick<HtmlDocumentExportRequest, 'readerProfile'> & { signal?: AbortSignal; video?: boolean } = {}): Promise<Uint8Array> {
   const offline = 'closure' in group
-  const unavailable = (reason: string) => offline
-    ? new UserFacingError('未能导出离线网页', '下列内容无法打包到单个 HTML 文件中。' + reason, '请补齐缺少的文件，或将外部资源和数据内嵌到网页中。')
-    : new ToolError('workflow-product-contract', '未能把本地依赖打包为单文件 HTML，未写入交付文件，封存候选仍可读取。' + reason)
-  if (group.text === undefined) throw unavailable('HTML 入口无法解码。')
+  const error = (reason: string) => unavailable(reason, offline)
+  if (group.text === undefined) throw error('HTML 入口无法解码。')
   const closure = offline ? group.closure : extractHtmlResources({ html: group.text, siblingFiles: group.siblingFiles, portableData: true })
   const siblings = offline ? group.closure.siblingFiles : group.siblingFiles
   const globals = materialScriptGlobals(siblings ? group.text : closure.html, siblings, closure.localReferences)
@@ -52,22 +73,8 @@ export async function preparePortableHtml(group: ArtifactGroupInput | OfflineDoc
     }) || [closure.modules, ...Object.values(closure.moduleOverrides ?? {})].some(files =>
       files && Object.entries(files).some(([name, code]) =>
         !/\.(?:csv|json)$/i.test(name) && hasMaterialPlaceholder(code, /\.css$/i.test(name) ? 'css' : 'module', globals))))
-    throw unavailable('图片占位符尚未装配。')
-  const missing = closure.diagnostics.filter(issue => ['missing-relative-resource', 'missing-relative-directory',
-    'unmanaged-relative-resource', 'unsupported-css-import', 'recursive-html-document', 'unresolved-project-resource',
-    'css-import-cycle', 'conflicting-js-rewrite', 'script-rewrite'].includes(issue.code)
-    || issue.code === 'unsupported-script-source' && issue.reference && !/^data:/i.test(issue.reference)
-    || offline && (issue.level === 'error' || ['remote-script', 'unsupported-network-sink', 'resource-read'].includes(issue.code)
-      || issue.code === 'unresolved-module-reference' && issue.reference && !/^data:/i.test(issue.reference)))
-  const problems = new Set(missing.map(issue => issue.code === 'unsupported-network-sink'
-    ? '脚本需要在运行时请求数据或加载外部程序' : issue.reference ?? issue.message))
-  if (offline) for (const resource of closure.remoteReferences) problems.add(resource.url)
-  if (problems.size) {
-    // The video window is offline too, but optional resources can be missing
-    // without preventing the author program from rendering the scene.
-    if (!options.video) throw unavailable([...problems].join('、'))
-    warnings.push('视频可能缺少以下资源：' + [...problems].slice(0, 5).map(item => item.slice(0, 120)).join('、'))
-  }
+    throw error('图片占位符尚未装配。')
+  checkPortableResources(closure, options.video ? warnings : undefined, offline)
   // Only reader copies are compiled. Sealed workflow groups retain their original identity.
   const profile = options.readerProfile
   const reader = offline && profile !== 'uncompressed'
@@ -94,6 +101,29 @@ export async function preparePortableHtml(group: ArtifactGroupInput | OfflineDoc
     return encodePortableHtml(result.html)
   }
   if (!closure.localReferences.length) return offline ? finish(refreshHtmlAuthoringConsumer(group.text)) : group.bytes
+  const { page, embed, embedScript } = embedHtmlMedia(group.text, closure, warnings, offline)
+  const embedModules = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).map(([key, code]) =>
+    [key, /\.css$/i.test(key) ? embed(code) : /\.(?:csv|json)$/i.test(key) ? code : embedScript(code)]))
+  const overrides = closure.moduleOverrides && Object.fromEntries(Object.entries(closure.moduleOverrides)
+    .map(([documentPath, files]) => [documentPath, embedModules(files)]))
+  return finish(await portablePrograms(page, closure.modules && embedModules(closure.modules),
+    async input => {
+      const result = await compileHtmlModules(reader ? { ...input, options: { ...input.options, minify: true } } : input)
+      if (result.status === 'ready') {
+        for (const issue of result.artifact.diagnostics) {
+          const message = issue.file ? issue.file + '：' + issue.message : issue.message
+          if (issue.severity === 'error') throw error(message)
+          warnings.push(message)
+        }
+      }
+      return result
+    },
+    error, reader ? minify : undefined, overrides, closure.classicImports))
+}
+
+/** Image-only author edits share the resource substitution, without invoking
+ * offline module compilation or requiring unrelated dependencies to exist. */
+export function embedHtmlMedia(source: string, closure: ExtractHtmlResourcesResult, warnings: string[] = [], offline = false) {
   const media = new Map(closure.resources.map(resource =>
     [resource.key, 'data:' + resource.mediaType + ';base64,' + Buffer.from(resource.bytes).toString('base64')]))
   const embed = (text: string) => text.replace(/cw-resource(:|%3A)([a-f0-9]{64})/gi, (raw, colon: string, key: string) => {
@@ -101,9 +131,9 @@ export async function preparePortableHtml(group: ArtifactGroupInput | OfflineDoc
     return url ? colon === ':' ? url : encodeURIComponent(url) : raw
   })
   let htmlSource = closure.html
-  if (group.text.includes(HTML_AUTHORING_DATA_ID)) {
-    const records = readHtmlAuthoringRecords(group.text)
-    const handled = relocateAuthorImages(group.text, records, closure, message => warnings.push(message))
+  if (source.includes(HTML_AUTHORING_DATA_ID)) {
+    const records = readHtmlAuthoringRecords(source)
+    const handled = relocateAuthorImages(source, records, closure, message => warnings.push(message))
     if (handled.size) htmlSource = patchHtmlAuthoringRecords(htmlSource, records)
     else if (offline) htmlSource = refreshHtmlAuthoringConsumer(htmlSource)
   }
@@ -134,21 +164,5 @@ export async function preparePortableHtml(group: ArtifactGroupInput | OfflineDoc
     }
     page += embed(htmlSource.slice(cursor))
   }
-  const embedModules = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).map(([key, code]) =>
-    [key, /\.css$/i.test(key) ? embed(code) : /\.(?:csv|json)$/i.test(key) ? code : embedScript(code)]))
-  const overrides = closure.moduleOverrides && Object.fromEntries(Object.entries(closure.moduleOverrides)
-    .map(([documentPath, files]) => [documentPath, embedModules(files)]))
-  return finish(await portablePrograms(page, closure.modules && embedModules(closure.modules),
-    async input => {
-      const result = await compileHtmlModules(reader ? { ...input, options: { ...input.options, minify: true } } : input)
-      if (result.status === 'ready') {
-        for (const issue of result.artifact.diagnostics) {
-          const message = issue.file ? issue.file + '：' + issue.message : issue.message
-          if (issue.severity === 'error') throw unavailable(message)
-          warnings.push(message)
-        }
-      }
-      return result
-    },
-    unavailable, reader ? minify : undefined, overrides, closure.classicImports))
+  return { page, embed, embedScript }
 }

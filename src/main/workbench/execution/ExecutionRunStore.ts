@@ -130,7 +130,7 @@ export class ExecutionRunStore {
       // A finished run is a receipt. Keep its original graph, including the
       // exact pre-GLX links. Continuing a task validates the executable graph again.
       const finished = ['completed', 'partial', 'failed', 'stopped', 'interrupted'].includes(value.status)
-      value.workflow = validateWorkflowState(value.workflow, finished ? 'history' : 'execution')
+      value.workflow = validateWorkflowState(value.workflow, finished ? 'history' : 'execution', { allowHostNodes: true })
     }
     return value
   }

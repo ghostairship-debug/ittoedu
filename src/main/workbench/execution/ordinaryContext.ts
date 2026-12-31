@@ -257,8 +257,10 @@ function appendDocumentFacts(turn: Turn, glx: DocumentSnapshot[], automatic: Mod
   for (const doc of glx) {
     const data = modelToProjectData(doc.model)
     const owner = input.documents.find(item => item.documentId === doc.documentId)
-    const originals = programSelections(data, doc.revision, owner ?? {})
-    const { paths, contexts, overview } = originals
+    const originals = programSelections(data, doc.revision, owner ?? {}, input.inputContext?.attachments)
+    const { paths, contexts, overview, regions } = originals
+    if (regions.length) automatic.push({ role: 'user', content: '画面引用对应的当前工程原件（仅作定位）\n'
+      + JSON.stringify({ documentId: doc.documentId, source: 'project', regions }) })
     for (const path of selectedProgramOriginals(originals)) {
       const source = data.files[path]
       if (typeof source === 'string' && /\.html?$/i.test(path)) include(doc, path, source, owner?.canvasPoint?.rendered)
@@ -387,5 +389,5 @@ export async function prepareOrdinaryContext(host: Host, turn: Turn, automatic: 
       guidance.push(EDITABLE_SOURCE_GUIDANCE)
     automatic[0] = { ...automatic[0]!, content: guidance.join('\n\n') }
   }
-  return { ...allowed, ...page, localEdits, editingProgram }
+  return { ...allowed, ...page, localEdits, editingProgram, hasProject: !!glx.length }
 }

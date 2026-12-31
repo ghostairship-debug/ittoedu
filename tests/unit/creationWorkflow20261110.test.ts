@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import { creationWorkflowSchema } from '../../src/core/tools/CreationWorkflowInput'
 import { viewCheckInputSchema } from '../../src/core/tools/ViewActionTools'
 import { buildCreationWorkflow, creationTaskContract, validateCreationTaskContract } from '../../src/main/workbench/execution/creationWorkflow'
-import { createWorkflow, readyWorkflowNodes, reviseWorkflow } from '../../src/main/workbench/execution/workflowGraph'
+import { createWorkflow, reviseWorkflow } from '../../src/main/workbench/execution/workflowGraph'
 import { settleWorkflowTool } from '../../src/main/workbench/execution/workflowExecution'
 import { creationExperienceFlowFacts, creationExperienceObservations } from '../../src/main/workbench/execution/creationExperienceFlow'
 import { evaluateNecessaryConditions } from '../../src/main/workbench/execution/creationRequirements'
@@ -22,6 +22,10 @@ const liveNavigation = (next: boolean): FormalNavigationObservation => ({
   hostFallback: { policy: 'auto', supplements: next ? [] : ['next'] },
 })
 
+// Inspect the compiler's dependency edges. Execution order is exercised by the native host tests.
+const unblocked = (graph: ReturnType<typeof createWorkflow>) => graph.definition.nodes.filter(node =>
+  graph.nodes[node.id]!.status === 'pending' && node.needs?.every(id => graph.nodes[id]!.status === 'succeeded') !== false)
+
 it('compiles explicit design and formal independent page production through the existing graph contract', () => {
   const input = creationWorkflowSchema.parse(intent()), before = structuredClone(input)
   const graph = createWorkflow(buildCreationWorkflow(input))
@@ -33,7 +37,7 @@ it('compiles explicit design and formal independent page production through the 
   expect(workers[0]!.delegation).toEqual({ delivery: 'document', role: 'producer', target: { project: input.project, path: input.pages![0]!.path }, sources: ['data.csv'] })
   expect(workers[1]!.delegation).toEqual({ delivery: 'document', role: 'producer', target: { project: input.project, path: input.pages![1]!.path } })
   expect(workers.every(node => node.shared?.includes(input.design.summary) && !node.shared.includes(input.project))).toBe(true)
-  expect(readyWorkflowNodes(graph, () => undefined).ready.map(node => node.id)).toEqual(['design'])
+  expect(unblocked(graph).map(node => node.id)).toEqual(['design'])
   expect(graph.definition.nodes[0]).toMatchObject({ kind: 'tool', call: { name: 'task.note', input: {
     experienceFlow: { target: input.project, mode: input.design.mode, summary: input.design.summary } } } })
   expect(input).toEqual(before)
@@ -43,19 +47,19 @@ it('captures a completed unit before its sibling finishes and saves the whole me
   const graph = createWorkflow(buildCreationWorkflow(intent()))
   const workers = graph.definition.nodes.filter(node => node.kind === 'worker')
   graph.nodes.design!.status = 'succeeded'
-  expect(readyWorkflowNodes(graph, () => undefined).ready.map(node => node.id)).toEqual(workers.map(node => node.id))
+  expect(unblocked(graph).map(node => node.id)).toEqual(workers.map(node => node.id))
   graph.nodes[workers[0]!.id]!.status = 'succeeded'; graph.nodes[workers[1]!.id]!.status = 'running'
-  const read = readyWorkflowNodes(graph, () => undefined).ready
+  const read = unblocked(graph)
   expect(read).toHaveLength(1); expect(read[0]).toMatchObject({ kind: 'tool', call: { name: 'workflow.candidate' } })
   graph.nodes[read[0]!.id]!.status = 'succeeded'
-  expect(readyWorkflowNodes(graph, () => undefined).ready).toHaveLength(0)
+  expect(unblocked(graph)).toHaveLength(0)
   expect(graph.nodes[workers[1]!.id]!.status).toBe('running')
   graph.nodes[workers[1]!.id]!.status = 'succeeded'
-  const siblingRead = readyWorkflowNodes(graph, () => undefined).ready.find(node => node.id.endsWith(':candidate'))!
+  const siblingRead = unblocked(graph).find(node => node.id.endsWith(':candidate'))!
   graph.nodes[siblingRead.id]!.status = 'succeeded'
-  expect(readyWorkflowNodes(graph, () => undefined).ready.map(node => node.id)).toEqual(['delivery:gate'])
+  expect(unblocked(graph).map(node => node.id)).toEqual(['delivery:gate'])
   graph.nodes['delivery:gate']!.status = 'succeeded'
-  expect(readyWorkflowNodes(graph, () => undefined).ready[0]).toMatchObject({ kind: 'tool', call: { name: 'file.save' } })
+  expect(unblocked(graph)[0]).toMatchObject({ kind: 'tool', call: { name: 'file.save' } })
 })
 
 it('saves the wired draft before checking and distinguishes missing evidence from a pass', () => {
@@ -137,7 +141,7 @@ it.each(['designed', 'existing', 'open'] as const)('saves the %s draft without i
   expect(candidates.every(node => node.kind === 'tool' && !Object.hasOwn(node.call.input as object, 'review'))).toBe(true)
   const calls = graph.nodes.flatMap(node => node.kind === 'tool' ? [node.call.name] : [])
   expect(calls).toEqual(['task.note', 'workflow.candidate', 'workflow.candidate', 'workflow.review-gate', 'file.save'])
-  expect(graph.nodes.some(node => node.kind === 'agent')).toBe(false)
+  expect(graph.nodes.every(node => node.kind === 'worker' || node.kind === 'tool')).toBe(true)
   expect(graph.nodes[0]).toMatchObject({ call: { input: { experienceFlow: { mode } } } })
 })
 
@@ -151,7 +155,7 @@ it('lets the planner group coupled pages and use the existing capacity without a
   expect(workers).toHaveLength(6)
   expect(workers[0]!.delegation).toMatchObject({ target: { path: 'pages/a.html', paths: ['pages/a.html', 'pages/b.html'] } })
   graph.nodes.design!.status = 'succeeded'
-  expect(readyWorkflowNodes(graph, () => undefined).ready).toHaveLength(6)
+  expect(unblocked(graph)).toHaveLength(6)
 })
 
 it('compiles explicitly needed checks into independent readonly requests and finite local repairs', () => {

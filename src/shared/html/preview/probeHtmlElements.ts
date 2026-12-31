@@ -113,6 +113,20 @@ function textOf(element: Element) {
   return ''
 }
 
+/** Keep a visible page readout as displayed. A slider value or elapsed wall
+ * time is not evidence of the playhead of an arbitrary JS animation. */
+function pointReadout(doc: Document, element: Element): Pick<HtmlElementProbe, 'mediaTime' | 'output'> {
+  if (doc.defaultView && element instanceof doc.defaultView.HTMLVideoElement && element.readyState >= 2 &&
+      !element.seeking && Number.isFinite(element.currentTime) && element.currentTime >= 0)
+    return { mediaTime: element.currentTime }
+  const outputs = doc.querySelectorAll('output')
+  if (outputs.length !== 1 || outputs[0].checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false) return {}
+  const output = outputs[0], { x, y, width, height } = output.getBoundingClientRect()
+  if (!width || !height || !output.contains(doc.elementFromPoint?.(x + width / 2, y + height / 2))) return {}
+  const text = textOf(output)
+  return text ? { output: { text, rect: { x, y, width, height } } } : {}
+}
+
 type Siblings = { indices: Map<Element, number>; counts: Map<string, number> }
 
 /** Reuse the preview's existing innerHTML interception. No evaluation, page
@@ -221,7 +235,7 @@ export function probeHtmlElements(doc: Document, points: HtmlPointProbeRequest['
         const label = probe.directText || element.getAttribute('aria-label') || element.getAttribute('title') || ''
         probe.renderedLocation = { label: label.trim().slice(0, 160) }
       }
-      probes.push({ ...probe,
+      probes.push({ ...probe, ...(!ancestors && points.length === 1 && pointReadout(doc, element)),
         ...(animation ? { animation } : {}), ...(textTarget ? { textTarget } : {}), ...(drag ? { drag } : {}),
         ...(control === element ? { receiver: true } : {}), ...(behind ? { behind: true as const } : {}) })
     }

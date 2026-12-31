@@ -91,6 +91,15 @@ async function fixture(replies: Parameters<typeof respond>[0][], tools: 'support
   return { requests, service, workspace, send, submit, documents, settings, conversationId }
 }
 
+// The standalone file author still owns full manuscript, assembly, streaming,
+// patch and review operations. Exercise those contracts on that surface.
+// Main-session handoffs and admission checks use the regular desktop fixture.
+async function authorFixture(...args: Parameters<typeof fixture>) {
+  const f = await fixture(...args)
+  f.service.engine['options'].creationCoordination = false
+  return f
+}
+
 function configureTextMaterials(documents: DocumentHostService, service: ExecutionDesktopService) {
   const ids = new Set<string>()
   const unexpected = async (): Promise<never> => { throw new Error('Only text snapshots are expected') }
@@ -129,7 +138,8 @@ function toolsIn(request: RequestBody) {
   return request.tools?.map(tool => tool.function.name) ?? []
 }
 
-const productionMenu = ['produce', 'read', 'write', 'tools.load'].map(modelToolWireName)
+const authorMenu = ['write', 'read', 'run', 'tools.load'].map(modelToolWireName)
+const productionMenu = ['produce', 'read', 'run', 'write', 'tools.load'].map(modelToolWireName)
 
 it.each(['fits', 'paged'] as const)('delivers picked text against the current manuscript and model window (%s)', async size => {
   const reply = 'const rates={price:17,delivery:4}'
@@ -578,14 +588,14 @@ it('receives a revised page with its notes and keeps a different file off the sa
 
 it.each(['\n', ' '])('keeps option labels inside a complete page as authored content (%j)', async gap => {
   const html = ['<!doctype html><html><body><pre>', 'Option 1: tea', 'Option 2: coffee', '</pre></body></html>'].join(gap)
-  const { send, documents } = await fixture([load('file.write'), createDraft(html), html])
+  const { send, documents } = await authorFixture([load('file.write'), createDraft(html), html])
   await send('做一页菜单。')
   expect(documents.registry.list()).toMatchObject([{ model: { source: html }, dirty: true }])
 })
 
 it.each(['html', 'text', 'markdown'])('creates a real untitled %s work once and retains a repeated body as chat', async kind => {
   const page = kind === 'html' ? '<!doctype html><html><body><h1>雨天</h1><button onclick="this.hidden=true">读便签</button></body></html>' : '雨天的十分钟'
-  const { send, requests, documents, service, workspace } = await fixture([page, load('file.write'), createDraft(page, kind), page])
+  const { send, requests, documents, service, workspace } = await authorFixture([page, load('file.write'), createDraft(page, kind), page])
   const first = await send('这份示例有什么问题？')
   expect(first.input.directOutput).toBeUndefined()
   expect(documents.registry.list()).toEqual([])
@@ -802,7 +812,7 @@ it('takes stylesheet and imported modules from the selected originals when an an
     'rate.js': 'export const price = 12',
     'base.css': 'button{color:darkcyan}',
   }
-  const { send, requests, service, workspace, documents } = await fixture([load('file.write'), createDraft(html), '已建稿。', 'const price = 18', '原来十二元。'])
+  const { send, requests, service, workspace, documents } = await authorFixture([load('file.write'), createDraft(html), '已建稿。', 'const price = 18', '原来十二元。'])
   const attachments = await Promise.all(Object.entries({ ...files, 'other.js': 'throw Error()' }).map(async ([name, data]) => {
     const snapshot = await service.attachments.receiveBytes({ name, bytes: Buffer.from(data), source: { kind: 'workspace' } })
     return { attachmentId: snapshot.id, representationId: 'original-text', role: 'reference' as const }
@@ -858,7 +868,7 @@ it.each([{ prices: [18] }, { prices: [18, 24] }])('uses new attachments before t
   const old = '<!doctype html><html><body><h1>同城寄件</h1><output></output><script src="rate.js"></script></body></html>'
   const page = '<!doctype html><html><head><title>渡船</title></head><body><h1>往返船票</h1>'
     + '<section><output></output></section><script src="rate.js"></script></body></html>'
-  const { send, service, documents } = await fixture([load('file.write'), createDraft(old), old, createDraft(page), page])
+  const { send, service, documents } = await authorFixture([load('file.write'), createDraft(old), old, createDraft(page), page])
   const script = (n: number) => 'document.querySelector("output").textContent=' + n
   const attachment = async (n: number) => {
     const snapshot = await service.attachments.receiveBytes({ name: 'rate.js', bytes: Buffer.from(script(n)), source: { kind: 'paste' } })
@@ -908,7 +918,7 @@ it.each([false, true])('preserves an unrelated active manuscript when the answer
   const source = '<html><body><h1>放学时间</h1><p>接送地点在西门。</p><button id="back">返回</button></body></html>'
   const answer = picked ? '<html><body><button onclick="play()">播放</button></body></html>'
     : '<html><body><h1>访客版</h1><p>开放时间见日历。</p><button id="back">返回</button></body></html>'
-  const { send, documents } = await fixture([load('file.write'), createDraft(source), source, ...(picked ? [] : [createDraft(answer)]), answer])
+  const { send, documents } = await authorFixture([load('file.write'), createDraft(source), source, ...(picked ? [] : [createDraft(answer)]), answer])
   await send('写个放学通知。')
   const [{ documentId, epoch, revision }] = documents.registry.list()
   const from = source.indexOf('放学时间')
@@ -1430,7 +1440,7 @@ it.each(['对比 ./人数.txt 和附件 人数.txt。', '对比附件与工作�
 
 it.each(['./排期.txt', '工作区的排期.txt', '排期.txt'])('uses %s alongside inline material and receives one editable page', async path => {
   const page = '<!doctype html><html><body><h1>周六 15:30 开场</h1><p>报名人数为23</p></body></html>'
-  const { service, send, requests, workspace, documents } = await fixture([
+  const { service, send, requests, workspace, documents } = await authorFixture([
     { name: 'read', input: { from: '排期.txt' } }, load('file.write'), createDraft(page), page])
   await writeFile(join(workspace.rootPath, '排期.txt'), '周六开场，15:30。')
   await writeFile(join(workspace.rootPath, '人数.txt'), '另一份材料')
@@ -1702,7 +1712,7 @@ it.each(['stop', 'recover', 'during-preview', 'after-style'] as const)('checks t
   } })
   const prior: ToolReply[] = mode === 'after-style'
     ? [{ name: 'write', input: { to: 'style.css', body: 'body{color:red}' } }] : []
-  const { send, documents, workspace, requests } = await fixture([...prior, create(47), mode === 'recover' ? create(59) : '已收到回执。'],
+  const { send, documents, workspace, requests } = await authorFixture([...prior, create(47), mode === 'recover' ? create(59) : '已收到回执。'],
     'supported', async turn => {
       if (turn === prior.length + 1 && mode !== 'during-preview') await edit()
     })
@@ -1922,7 +1932,7 @@ it.each(['save', 'stale', 'draft', 'check', 'old-handle'] as const)('ordinary HT
 })
 
 it('offers supported file sources and switches from offline HTML to GLX reader exports when the project opens', async () => {
-  const { send, workspace, documents, requests } = await fixture([load('file.read', 'file.grep', 'file.list', 'file.write', 'document.export'),
+  const { send, workspace, documents, requests } = await authorFixture([load('file.read', 'file.grep', 'file.list', 'file.write', 'document.export'),
     { name: 'file.read', input: { path: 'index.html', detail: 'object' } },
     { name: 'file.write', input: { mode: 'create', name: '作品.glx', kind: 'glx-v2' } }, '已打开。'])
   previewPage(documents, 'ok', workspace.rootPath)
@@ -1937,15 +1947,15 @@ it('offers supported file sources and switches from offline HTML to GLX reader e
   expect(sources).toEqual(expect.arrayContaining(['workspace', 'history', 'jobs', 'artifact']))
   expect(sources).not.toContain('operation')
   expect(sources).not.toContain('handoff')
-  expect(menu(2, 'document.export')).toMatchObject([{ format: { enum: ['html-offline'] } }])
+  expect(menu(2, 'document.export')).toMatchObject([{ format: { enum: ['html-offline', 'mp4', 'playback-html', 'gif'] } }])
   expect(menu(2, 'document.export')[0]).not.toHaveProperty('options.properties.scope')
-  expect(menu(3, 'document.export')).toMatchObject([{ format: { enum: ['html-offline', 'html-online', 'web-package'] } }])
+  expect(menu(3, 'document.export')).toMatchObject([{ format: { enum: ['html-offline', 'html-online', 'web-package', 'mp4', 'gif'] } }])
   expect(menu(3, 'document.export')[0]).toHaveProperty('options.properties.scope')
 })
 
 it('copies named current files in one ordinary batch without rebinding or saving the original', async () => {
   const copy = (from: string, path: string) => ({ name: 'file.write' as const, input: { mode: 'create', from, path, prepareParent: true } })
-  const { send, requests, documents, workspace } = await fixture([load('file.write'), [
+  const { send, requests, documents, workspace } = await authorFixture([load('file.write'), [
     copy('实测.csv', '原稿/数据/实测.csv'), copy('说明.txt', '原稿/数据/备课.txt'), copy('index.html', '原稿/index.html')
   ], '已复制。'])
   const root = workspace.rootPath, original = join(root, 'index.html')
@@ -1970,7 +1980,7 @@ it('copies named current files in one ordinary batch without rebinding or saving
 it.each(['existing', 'directory', 'read-only', 'outside', 'missing'] as const)('keeps the single-file copy within its grant (%s)', async mode => {
   const from = mode === 'directory' ? '目录' : '已有.txt'
   const path = mode === 'existing' ? '已保留.txt' : mode === 'outside' ? '../超出.txt' : '副本/新建.txt'
-  const { send, workspace } = await fixture([...(mode === 'read-only' ? [] : [load('file.write')]), { name: 'file.write', input: { mode: 'create', from, path,
+  const { send, workspace } = await authorFixture([...(mode === 'read-only' ? [] : [load('file.write')]), { name: 'file.write', input: { mode: 'create', from, path,
     prepareParent: mode !== 'missing' } }, '没有完成。'])
   const root = workspace.rootPath, kept = join(root, '已保留.txt')
   await writeFile(kept, '手改保留')
@@ -1983,7 +1993,7 @@ it.each(['existing', 'directory', 'read-only', 'outside', 'missing'] as const)('
 })
 
 it('keeps page continuation out of creation and patch operations', async () => {
-  const { send, documents, workspace, requests } = await fixture([loadPage, continuePage,
+  const { send, documents, workspace, requests } = await authorFixture([loadPage, continuePage,
     { name: 'file.patch', input: { oldText: '<body>', newText: '<body style="color:navy">', finish: false } },
     '说明已提交。'])
   previewPage(documents, 'ok', workspace.rootPath)
@@ -2058,7 +2068,7 @@ it('keeps an unknown HTML response without replay and honors a new user instruct
   const prefix = finishPage.input.content.slice(0, 24)
   const raw = JSON.stringify({ path: 'old.html', content: prefix }).slice(0, -2)
   const input = { ...writePage.input, to: 'new.html' }
-  const { requests, documents, send, workspace } = await fixture([
+  const { requests, documents, send, workspace } = await authorFixture([
     loadPage, cutPage(raw),
     load('run'), { name: 'write', input: { ...input, finish: 'false' } },
     [{ name: 'write', input }, { name: 'run', input: { ...runCounter.input, page: input.to } }],
@@ -2099,7 +2109,7 @@ it('assembles interrupted html.create fragments only at an exact overlap', () =>
 })
 
 it.each([{}, { names: [] }])('keeps the ordinary author menu after an empty extension request (%j)', async input => {
-  const { send, requests, documents, workspace } = await fixture([{ name: 'tools.load', input }, writePage, '已保存计数页。'])
+  const { send, requests, documents, workspace } = await fixture([{ name: 'tools.load', input }, { name: 'produce', input: { action: 'create', to: 'index.html' } }, finishPage.input.content])
   previewPage(documents)
   const run = await send('创建计数网页 index.html。')
   expect(requests).toHaveLength(3)
@@ -2110,49 +2120,49 @@ it.each([{}, { names: [] }])('keeps the ordinary author menu after an empty exte
   expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(finishPage.input.content)
 })
 
-it('keeps free-form HTML available without a genre-specific author on either menu', async () => {
+it('keeps free-form HTML with an independent author after an extension request', async () => {
   const { send, requests, documents, workspace } = await fixture([
-    load('html.create', 'file.write'), submitPage, '已交付计数页。',
+    load('html.create', 'file.write'), { name: 'produce', input: { action: 'create', to: 'index.html' } }, submitPage.input.content,
   ])
   previewPage(documents)
   await send('新建单屏回合游戏，点击计数落子。')
   expect(requests).toHaveLength(3)
   const extension = requests[0].tools?.find(t => t.function.name === modelToolWireName('tools.load'))
   expect(extension?.function).toMatchObject({
-    description: expect.stringContaining('html.create'),
+    description: expect.not.stringContaining('html.create'),
     parameters: { required: ['names'], properties: { names: { type: 'array', minItems: 1 } } },
   })
   for (const [index, request] of requests.entries()) {
     expect(toolsIn(request)).not.toContain(modelToolWireName('game.create'))
     expect(toolsIn(request)).not.toContain(modelToolWireName('file.list'))
-    expect(toolsIn(request)).toContain(modelToolWireName(['write', 'file.write', 'tools.load'][index]))
+    expect(toolsIn(request)).not.toContain(modelToolWireName('html.create'))
+    expect(toolsIn(request)).not.toContain(modelToolWireName('file.write'))
+    if (index < 2) expect(toolsIn(request)).toContain(modelToolWireName('produce'))
   }
-  expect(toolsIn(requests[1])).toContain(modelToolWireName('html.create'))
+  expect(toolsIn(requests[2])).toEqual([])
   expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(submitPage.input.content)
 })
 
-it('returns a direct html.create note to the main conversation, never embedding it in the file', async () => {
+it('returns a delegated author note to the main conversation, never embedding it in the file', async () => {
   const note = '轻点按钮即可累加。'
-  const { send, documents, workspace, requests, service, conversationId } = await fixture([loadPage, {
-    name: 'html.create', input: { content: finishPage.input.content, note },
-  }, note])
+  const { send, documents, workspace, requests, service, conversationId } = await fixture([{ name: 'produce', input: { action: 'create', to: 'index.html' } },
+    '<delivery-note>' + note + '</delivery-note>\n' + finishPage.input.content])
   previewPage(documents)
   const run = await send('创建计数网页 index.html 并附一句说明。')
-  expect(requests).toHaveLength(3)
-  expect(JSON.stringify(requests[2].messages)).toContain(note)
-  expect(executionFinalReply(run)).toBe(note)
-  expect(run.tools.map(t => t.call.name)).toEqual(['tools.load', 'html.create', 'file.write', 'view.observe'])
+  expect(requests).toHaveLength(2)
+  expect(run.messages[run.deliveryReplyIndex!].content).toContain(note)
+  expect(run.tools.map(t => t.call.name)).toEqual(['file.write', 'view.observe'])
   const receipts = (await service.events.readPage({ conversationId })).events.filter(e => e.itemId.endsWith(':delivered'))
   expect(receipts).toHaveLength(0)
   expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(finishPage.input.content)
 })
 
 it('hands off the checked page with both viewports and mapping evidence in one review', async () => {
-  const { send, documents, workspace, requests, service } = await fixture([loadPage, submitPage, '计数已通过实测。'])
+  const { send, documents, workspace, requests, service } = await authorFixture([loadPage, submitPage, '计数已通过实测。'])
   previewPage(documents)
   const run = await send('创建计数网页 index.html。')
   expect(requests).toHaveLength(3)
-  expect(toolsIn(requests[0])).toEqual(productionMenu)
+  expect(toolsIn(requests[0])).toEqual(authorMenu)
   expect(toolsIn(requests[1])).toContain(modelToolWireName('html.create'))
   expect(run.tools.map(t => [t.origin ?? 'model', t.call.name])).toEqual([
     ['model','tools.load'], ['model','html.create'], ['host','file.write'], ['host','view.observe'], ['host','view.observe'], ['host','view.check']])
@@ -2172,10 +2182,9 @@ it('hands off the checked page with both viewports and mapping evidence in one r
 
 it.each(['unverified', 'verified', 'bound', 'disabled'] as const)('cold page handoff carries only missing receipt facts (%s)', async mode => {
   const verified = mode === 'verified'
-  const { send, requests, service, documents, workspace } = await fixture([loadPage, { name: 'html.create',
+  const { send, requests, service, documents, workspace } = await authorFixture([loadPage, { name: 'html.create',
     input: { ...submitPage.input, path: 'notebook.html', ...(!verified && {
       steps: [{ action: 'click', target: { label: '计数一' }, expect: { text: '1' } }] }) } }, '已保存。', '可以接着讨论。'])
-  if (mode === 'disabled') service.engine['options'].creationCoordination = false
   previewPage(documents)
   const prior = await send('请做一个可点击的计数网页。', {}, verified ? 'completed' : 'partial')
   const id = documents.registry.list()[0]!.documentId
@@ -2185,6 +2194,7 @@ it.each(['unverified', 'verified', 'bound', 'disabled'] as const)('cold page han
     expect(coldPageDelivery(prior, { ...prior.input, workspaceRoot: join(workspace.rootPath, 'other') }, id)).toBeUndefined()
     expect(coldPageDelivery({ ...prior, tools: [] }, prior.input, id)).toBeUndefined()
   }
+  service.engine['options'].creationCoordination = mode !== 'disabled'
   const follow = await send('介绍一下上次做的网页。')
   expect(requests).toHaveLength(4)
   expect(follow.tools).toEqual([])
@@ -2200,7 +2210,7 @@ it.each(['unverified', 'verified', 'bound', 'disabled'] as const)('cold page han
 
 it.each(['html.create', 'file.write'] as const)('reports a confirmed mismatch without dispatching a repair (%s)', async method => {
   const content = meterPage.replace('textContent=1', 'textContent=0')
-  const { send, documents, requests, workspace } = await fixture(method === 'html.create'
+  const { send, documents, requests, workspace } = await authorFixture(method === 'html.create'
     ? [loadPage, { name: method, input: { content, steps: meterSteps } }, '计数结果不符。']
     : [load('run'), [{ ...writePage, input: { ...writePage.input, body: content } }, { ...runCounter, input: { ...runCounter.input,
       input: [{ target: '计数', expect: { label: '读数', value: '1' } }] } }], '计数结果不符。'])
@@ -2217,7 +2227,7 @@ it.each(['html.create', 'file.write'] as const)('reports a confirmed mismatch wi
 })
 
 it('keeps an unchanged counter label unverified without requesting a repair', async () => {
-  const { send, documents, requests } = await fixture([loadPage, { name: 'html.create', input: { content: finishPage.input.content,
+  const { send, documents, requests } = await authorFixture([loadPage, { name: 'html.create', input: { content: finishPage.input.content,
     steps: [{ action: 'click', target: { label: '计数' }, expect: { label: '1' } }] } }, '已完成。'])
   previewPage(documents, 'unverified')
   const run = await send('创建计数网页 index.html。', {}, 'partial')
@@ -2228,7 +2238,7 @@ it('keeps an unchanged counter label unverified without requesting a repair', as
 })
 
 it('hands over an unverified step with observed labels without guessing a click or asking the author', async () => {
-  const { send, documents, requests } = await fixture([loadPage, { name: 'html.create', input: { content: finishPage.input.content,
+  const { send, documents, requests } = await authorFixture([loadPage, { name: 'html.create', input: { content: finishPage.input.content,
     steps: [{ action: 'click', target: { label: '计数一' }, expect: { text: '1' } }] } }, '尚未找到按钮。'])
   previewPage(documents)
   const run = await send('创建计数网页 index.html。', {}, 'partial')
@@ -2247,7 +2257,7 @@ it('delivers a page with an empty interaction list without claiming an action', 
 })
 
 it('settles a same-page patch and explicit save in one batch after expanding tools', async () => {
-  const { send, documents, workspace, requests } = await fixture([loadPage, continuePage, { name: 'tools.load', input: {} },
+  const { send, documents, workspace, requests } = await authorFixture([loadPage, continuePage, { name: 'tools.load', input: {} },
     [{ name: 'file.patch', input: { path: 'index.html', oldText: '<body>', newText: '<body style="color:navy">' } },
      { name: 'file.save', input: {} }], '已改成蓝色。'])
   previewPage(documents, 'ok', workspace.rootPath)
@@ -2260,7 +2270,7 @@ it('settles a same-page patch and explicit save in one batch after expanding too
 
 it('expands general tools without replaying the draft or losing the current save and review', async () => {
   const marker = 'draft-only-'.repeat(1200)
-  const { send, documents, workspace, requests } = await fixture([loadPage,
+  const { send, documents, workspace, requests } = await authorFixture([loadPage,
     { ...continuePage, input: { ...continuePage.input, content: finishPage.input.content.replace('<body>', '<body><!--' + marker + '-->') } },
     { name: 'tools.load', input: {} },
     { name: 'file.patch', input: { path: 'index.html', oldText: '<body>', newText: '<body style="color:navy">' } }, '已修正颜色。'])
@@ -2275,7 +2285,7 @@ it('expands general tools without replaying the draft or losing the current save
 })
 
 it('keeps the bound revision after a rejected sibling write and an explicitly selected lookup', async () => {
-  const { send, documents, workspace, requests } = await fixture([loadPage,
+  const { send, documents, workspace, requests } = await authorFixture([loadPage,
     continuePage,
     { name: 'tools.load', input: { names: ['file.read', 'file.patch'] } },
     { name: 'file.write', input: { mode: 'create', path: 'data.js', content: 'const n=1', destination: 'show.html' } },
@@ -2298,7 +2308,7 @@ it('keeps the bound revision after a rejected sibling write and an explicitly se
 })
 
 it('keeps a draft unsaved when a new instruction arrives after the author expanded tools', async () => {
-  const { send, documents, service, workspace } = await fixture([loadPage, continuePage, { name: 'tools.load', input: {} }, '继续',
+  const { send, documents, service, workspace } = await authorFixture([loadPage, continuePage, { name: 'tools.load', input: {} }, '继续',
     { name: 'file.patch', input: { path: 'index.html', oldText: '<body>', newText: '<body style="color:red">' } }, '仅留在当前稿。'],
     'supported', async turn => {
       if (turn === 4) await service.engine.steer(wait.mock.calls[0][0], randomUUID(), '只留草稿，先别保存。')
@@ -2343,7 +2353,7 @@ it.each(['same', 'disk', 'hand', 'partial', 'other'] as const)('binds a disk rea
 })
 
 it('preserves the observed target handle without adding a conflicting page path', async () => {
-  const { send, documents } = await fixture([loadPage, continuePage,
+  const { send, documents } = await authorFixture([loadPage, continuePage,
     { name: 'view.check', input: { steps: [{ action: 'click', target: { handle: 'counter' } }] } }, '完成'])
   previewPage(documents)
   const run = await send('制作计数器并复测按钮。')
@@ -2357,7 +2367,7 @@ it.each(['html.create', 'file.write', 'cosmetic'] as const)('rechecks one author
   const steps = meterSteps
   const patch = fixed ? { oldText: 'textContent=0', newText: 'textContent=1' }
     : { oldText: '<body>', newText: '<body style="color:navy">' }
-  const { send, documents, workspace, requests } = await fixture([...(ordinary ? [load('file.write', 'view.check', 'file.patch')] : [loadPage]),
+  const { send, documents, workspace, requests } = await authorFixture([...(ordinary ? [load('file.write', 'view.check', 'file.patch')] : [loadPage]),
     ordinary ? [{ ...finishPage, input: { ...finishPage.input, content, finish: false } }, { ...checkPage, input: { ...checkPage.input, steps } }]
       : { name: 'html.create', input: { content, steps, finish: false } },
     { name: 'file.patch', input: { ...patch, ...(ordinary && { path: 'index.html', deliver: true, check: { steps, detail: 'state' }, finish: true }) } },
@@ -2387,7 +2397,7 @@ it.each(['fixed', 'still unmatched', 'hand edited'])('honors an explicit request
   const keep = { oldText: '<body>', newText: '<body lang="zh">' }
   const mistake = { oldText: 'textContent=-1', newText: 'textContent=1' }
   const correction = { retry: '', omit: [2], edits: [{ ...mistake, oldText: mode === 'still unmatched' ? 'textContent=2' : 'textContent=0' }] }
-  const { send, documents, workspace, requests } = await fixture([loadPage,
+  const { send, documents, workspace, requests } = await authorFixture([loadPage,
     { name: 'html.create', input: { content, steps, finish: false } },
     { name: 'file.patch', input: { edits: [keep, mistake], finish: false } },
     { name: 'file.patch', input: correction }, mode === 'fixed' ? '已修复。' : '修复未保存。',
@@ -2421,7 +2431,7 @@ it('keeps the original failure and saved edit in an explicitly continued repair'
   const content = meterPage.replace('textContent=1', 'textContent=0')
   const steps = meterSteps
   const edit = { oldText: 'textContent=0', newText: 'textContent=1' }
-  const { send, documents, workspace, requests } = await fixture([loadPage,
+  const { send, documents, workspace, requests } = await authorFixture([loadPage,
     { name: 'html.create', input: { content, steps, finish: false } },
     { name: 'file.patch', input: { ...edit, finish: false } }, '已修复计数，实点通过。'])
   previewPage(documents, 'meter', workspace.rootPath, async () =>
@@ -2435,7 +2445,7 @@ it('keeps the original failure and saved edit in an explicitly continued repair'
 })
 
 it('keeps an intervening human edit unsaved when the author repairs the reviewed page', async () => {
-  const { send, documents, workspace, requests } = await fixture([loadPage, continuePage,
+  const { send, documents, workspace, requests } = await authorFixture([loadPage, continuePage,
     { name: 'file.patch', input: { path: 'index.html', oldText: '<body>', newText: '<body style="color:navy">' } }], 'supported', async turn => {
     if (turn !== 3) return
     const { documentId, epoch, revision } = await documents.open(join(workspace.rootPath, 'index.html'))
@@ -2451,7 +2461,7 @@ it('keeps an intervening human edit unsaved when the author repairs the reviewed
 })
 
 it('hands off a human revision made during the check and continues from the unsaved version', async () => {
-  const { send, documents, workspace, requests, service } = await fixture([loadPage, submitPage, '当前稿有手改，尚未核实。', load('file.patch'),
+  const { send, documents, workspace, requests, service } = await authorFixture([loadPage, submitPage, '当前稿有手改，尚未核实。', load('file.patch'),
     { name: 'file.patch', input: { path: 'index.html', oldText: '<body>', newText: '<body style="color:navy">' } }, '留在当前稿。'])
   const source = finishPage.input.content.replace('计数', '我的计数器')
   previewPage(documents, 'ok', workspace.rootPath, async documentId => {
@@ -2478,7 +2488,7 @@ it('hands off a human revision made during the check and continues from the unsa
 it.each(['observe', 'check', 'warning', 'directory'] as const)('submits once and reviews ordinary writes without another observation (%s)', async mode => {
   const write = mode === 'directory' ? { ...finishPage, input: { ...finishPage.input, path: '.', name: 'index.html' } } : writePage
   const replies = mode === 'directory' ? [load('file.write'), write] : mode === 'check' ? [load('run'), [write, runCounter]] : [write]
-  const { send, documents, workspace, requests } = await fixture([...replies, '计数页已保存。'])
+  const { send, documents, workspace, requests } = await authorFixture([...replies, '计数页已保存。'])
   await writeFile(join(workspace.rootPath, 'notes.txt'), 'Existing workspace')
   const preview = previewPage(documents, mode === 'warning' ? 'warning' : 'ok')
   const path = join(workspace.rootPath, 'index.html')
@@ -2494,21 +2504,20 @@ it.each(['observe', 'check', 'warning', 'directory'] as const)('submits once and
 it('returns a direct text submission without requesting a page preview or repeating the draft', async () => {
   const body = '入口处请出示纸质票。'
   const { send, workspace, requests } = await fixture([
-    { name: 'write', input: { to: 'notice.txt', body, finish: true } }, '入场须知已保存。',
+    { name: 'write', input: { to: 'notice.txt', body, finish: true } },
   ])
   const run = await send('写一份简短入场须知，存到 notice.txt。')
-  expect(requests).toHaveLength(2)
+  expect(requests).toHaveLength(1)
   expect(run.tools.map(t => t.call.name)).toEqual(['file.write'])
-  const review = JSON.stringify(requests[1].messages)
-  expect(review).toContain('工作流回执')
+  const review = String(run.messages[run.deliveryReplyIndex!].content)
+  expect(review).toContain('已保存')
   expect(review).toContain('notice.txt')
   expect(review).not.toContain(body)
-  expect(executionFinalReply(run)).toBe('入场须知已保存。')
   expect(await readFile(join(workspace.rootPath, 'notice.txt'), 'utf8')).toBe(body)
 })
 
 it.each(['read', 'continue', 'finish'] as const)('settles one mixed batch with an attached check (%s)', async mode => {
-  const { send, documents, workspace, requests } = await fixture([load('run'), [
+  const { send, documents, workspace, requests } = await authorFixture([load('run'), [
     { name: 'write', input: { to: '说明.txt', body: '已附说明', ...(mode === 'continue' && { finish: false }) } },
     writePage, runCounter,
     ...(mode === 'read' ? [{ name: 'read' as const, input: { from: '参考.txt' } }] : []),
@@ -2525,7 +2534,7 @@ it.each(['read', 'continue', 'finish'] as const)('settles one mixed batch with a
 })
 
 it('clears a startup failure after an unmarked draft is repaired in the editor, without saving the patch', async () => {
-  const { send, workspace, documents } = await fixture([load('file.patch'),
+  const { send, workspace, documents } = await authorFixture([load('file.patch'),
     { name: 'write', input: { to: 'index.html', body: finishPage.input.content.replace('=1', '=bad') } },
     { name: 'file.patch', input: { path: 'index.html', oldText: '=bad', newText: '=1' } }, '已修正预览。'])
   previewPage(documents, 'initial-error', workspace.rootPath)
@@ -2542,7 +2551,7 @@ it.each(['entry', 'late module'] as const)('sends both assembled page images in 
   const script = { name: 'file.write' as const, input: { path: 'app.js', mode: 'create',
     content: 'document.title="计数"', ...(mode === 'late module' && { preview: 'both' }) } }
   const batches = mode === 'entry' ? [[page, script]] : [page, script]
-  const { send, documents, workspace, requests } = await fixture([load('file.write'), ...batches, '已看过两种画面。'])
+  const { send, documents, workspace, requests } = await authorFixture([load('file.write'), ...batches, '已看过两种画面。'])
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64')
   const captures: { documentId: string; epoch: string; revision: number; script: string }[] = []
   documents.tools.configureHostServices({ htmlActions: {
@@ -2576,7 +2585,7 @@ it.each(['entry', 'late module'] as const)('sends both assembled page images in 
 
 it('previews a staged page on receipt and as its siblings arrive, without workflow or interactive package', async () => {
   const create = (to: string, body: string) => ({ name: 'write' as const, input: { to, body } })
-  const { send, documents, workspace, service, requests } = await fixture([
+  const { send, documents, workspace, service, requests } = await authorFixture([
     [create('data.js', 'const n=7'), create('index.html',
       '<!doctype html><link rel="stylesheet" href="a.css"><button>计数</button><script src="data.js"></script><script src="app.js"></script>')],
     create('a.css', 'body { color: orange }'), create('app.js', 'document.title=String(n)'), '已写好。'])
@@ -2593,7 +2602,7 @@ it('previews a staged page on receipt and as its siblings arrive, without workfl
   expect(run.tools.at(-1)).toMatchObject({ origin: 'host', result: { kind: 'read', data: { readyState: 'complete' } } })
   expect(requests).toHaveLength(4)
   expect(JSON.stringify(requests[3].messages)).toContain('本批原件装配后的预览')
-  expect(toolsIn(requests[0])).toEqual(productionMenu)
+  expect(toolsIn(requests[0])).toEqual(authorMenu)
   const writes = requests.map(r => r.tools?.find(t => t.function.name === modelToolWireName('write')))
   expect(JSON.stringify(writes[0])).toContain('"body"')
   expect(JSON.stringify(writes[0])).toContain('"offline"')
@@ -2602,7 +2611,7 @@ it('previews a staged page on receipt and as its siblings arrive, without workfl
 
 it('keeps the delivery contract stable across a pinned multi-file creation without authorizing a premature save', async () => {
   const early = { name: 'write' as const, input: { to: 'notes.txt', body: [{ old: '原文', text: '改写' }], offline: 'out.html' } }
-  const { send, documents, workspace, requests } = await fixture([early,
+  const { send, documents, workspace, requests } = await authorFixture([early,
     { name: 'write', input: { to: 'data.js', body: 'const n = 7' } },
     { name: 'write', input: { to: 'index.html',
       body: '<!doctype html><script src="data.js"></script><button>计数</button>' } },
@@ -2628,7 +2637,7 @@ it.each(['ok', 'error', 'repair'] as const)('offers observation and checks after
   const patch = { oldText: 'counter.value', newText: '37' }
   const source = '<!doctype html><html><body><h1>' + title + '</h1><p>三班到场 <span id="count"></span> 人</p>'
     + '<script>document.getElementById("count").textContent=' + (mode === 'ok' ? patch.newText : patch.oldText) + ';</script></body></html>'
-  const { send, documents, workspace, requests } = await fixture([
+  const { send, documents, workspace, requests } = await authorFixture([
     { name: 'write', input: { to: 'index.html', body: source, ...(mode === 'repair' && { finish: false }) } },
     ...mode === 'repair' ? [{ name: 'write' as const, input: { to: 'index.html', body: [{ old: patch.oldText, text: patch.newText }], finish: true } }] : [],
     '已完成。'])
@@ -2640,7 +2649,7 @@ it.each(['ok', 'error', 'repair'] as const)('offers observation and checks after
   const run = await send(instruction, {
     fileContext: { openFiles: [], references: [note, table].map(path => ({ path, scope: 'file' as const, pinned: true })) },
   }, mode === 'error' ? 'partial' : 'completed')
-  expect(toolsIn(requests[0])).toEqual(productionMenu)
+  expect(toolsIn(requests[0])).toEqual(authorMenu)
   expect(run.tools.some(t => t.call.name === 'tools.load' || t.call.name === 'file.list')).toBe(false)
   expect(requests[1].tools).toEqual(requests[0].tools)
   const author = JSON.stringify(requests[0].messages)
@@ -2661,13 +2670,12 @@ it.each(['ok', 'error', 'repair'] as const)('offers observation and checks after
   if (mode !== 'ok') expect(JSON.stringify(requests[1].messages)).toContain('counter is undefined')
 })
 
-it('returns a two-pin creation fault to the orchestrator and hands only the targeted fix to the author', async () => {
+it('routes a two-pin creation fault straight back to the author with only the targeted fix', async () => {
   const issue = 'counter is undefined'
   const source = '<!doctype html><html><body>三班<script>document.title=counter.value</script></body></html>'
   const { send, documents, workspace, requests } = await fixture([
     { name: 'produce', input: { action: 'create', to: 'index.html' } }, source,
-    { name: 'produce', input: { action: 'repair', to: 'index.html', issue } },
-    JSON.stringify([{ old: 'counter.value', text: '37' }]), '已修复初始报错。',
+    JSON.stringify([{ old: 'counter.value', text: '37' }]),
   ])
   const note = join(workspace.rootPath, '题头.txt'), table = join(workspace.rootPath, '到场.csv')
   await writeFile(note, '三班')
@@ -2676,28 +2684,24 @@ it('returns a two-pin creation fault to the orchestrator and hands only the targ
   const run = await send('用两份资料创建到场记录网页，标题用人数。', {
     fileContext: { openFiles: [], references: [note, table].map(path => ({ path, scope: 'file' as const, pinned: true })) },
   })
-  expect(requests).toHaveLength(5)
+  expect(requests).toHaveLength(3)
   expect(toolsIn(requests[0])).toEqual(productionMenu)
-  for (const i of [1, 3]) {
+  for (const i of [1, 2]) {
     expect(toolsIn(requests[i])).toEqual([])
     expect(JSON.stringify(requests[i].messages)).toContain('三班,37')
   }
-  for (const i of [2, 4]) {
-    expect(toolsIn(requests[i])).toEqual(productionMenu)
-    const receipt = JSON.stringify(requests[i].messages)
-    expect(receipt).toContain('工作流回执')
-    expect(receipt).not.toContain('counter.value')
-    expect(receipt).not.toContain('三班,37')
-  }
+  const receipt = String(run.messages[run.deliveryReplyIndex!].content)
+  expect(receipt).toContain('已保存')
+  expect(receipt).not.toContain('counter.value')
+  expect(receipt).not.toContain('三班,37')
+  expect(receipt).not.toContain(issue)
   expect(JSON.stringify(requests[2].messages)).toContain(issue)
-  expect(JSON.stringify(requests[3].messages)).toContain(issue)
-  expect(JSON.stringify(requests[3].messages)).toContain('counter.value')
-  expect(JSON.stringify(requests[4].messages)).not.toContain(issue)
-  expect(run.tools.map(t => t.call.name)).toEqual(['file.write', 'view.observe', 'file.patch', 'file.save', 'view.observe'])
+  expect(JSON.stringify(requests[2].messages)).toContain('counter.value')
+  expect(run.tools.map(t => t.call.name)).toEqual(['file.write', 'view.observe', 'view.observe', 'file.patch', 'file.save', 'view.observe'])
   expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(source.replace('counter.value', '37'))
 })
 it.each(['html.create', 'file.write'] as const)('hands over a text fragment match as unverified without replaying the click (%s)', async mode => {
-  const { send, documents, requests, workspace, service } = await fixture(mode === 'file.write'
+  const { send, documents, requests, workspace, service } = await authorFixture(mode === 'file.write'
     ? [load('run'), [writePage, runCounter], '第一步未核实。'] : [loadPage, submitPage, '第一步未核实。'])
   if (mode === 'file.write') await writeFile(join(workspace.rootPath, 'notes.txt'), 'Existing workspace')
   const clicked = vi.fn(async () => '1，请继续。')
@@ -2723,7 +2727,7 @@ it.each(['file.write', 'html.create'])('uses a normal version-bound patch and re
     ? { ...writePage, input: { ...writePage.input, body: scriptFailure.input.content, finish: false } } : scriptFailure
   const edit = method === 'file.write'
     ? { name: 'write' as const, input: { to: 'index.html', body: [{ old: fixScript.input.oldText, text: fixScript.input.newText }], finish: true } } : fixScript
-  const { send, documents, workspace, requests } = await fixture([...(method === 'html.create' ? [loadPage] : []), write, edit, '已修复脚本。'])
+  const { send, documents, workspace, requests } = await authorFixture([...(method === 'html.create' ? [loadPage] : []), write, edit, '已修复脚本。'])
   const clicked = vi.fn(async () => '1')
   previewPage(documents, method === 'file.write' ? 'state-error' : 'missing-counter', workspace.rootPath, clicked)
   const run = await send('创建能点击加一的计数网页。')
@@ -2743,7 +2747,7 @@ it.each(['file.write', 'html.create'])('uses a normal version-bound patch and re
 })
 
 it('keeps a human revision made during a located script repair', async () => {
-  const { send, documents, workspace, requests } = await fixture([loadPage, scriptFailure, fixScript], 'supported', async turn => {
+  const { send, documents, workspace, requests } = await authorFixture([loadPage, scriptFailure, fixScript], 'supported', async turn => {
     if (turn !== 3) return
     const { documentId, epoch, revision } = await documents.open(join(workspace.rootPath, 'index.html'))
     await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
@@ -2761,7 +2765,7 @@ it('keeps a human revision made during a located script repair', async () => {
 it('repairs a load failure before dispatching the original steps once', async () => {
   const bad = '<script>counter()</script>'
   const content = submitPage.input.content.replace('</body>', bad + '</body>')
-  const { send, documents, workspace, requests } = await fixture([loadPage,
+  const { send, documents, workspace, requests } = await authorFixture([loadPage,
     { ...continuePage, input: { ...continuePage.input, content } },
     { name: 'file.patch', input: { path: 'index.html', oldText: bad, newText: '' } }, '脚本已修复。'])
   const clicked = vi.fn(async () => (await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).includes(bad) ? '计数' : '1')
@@ -2775,7 +2779,7 @@ it('repairs a load failure before dispatching the original steps once', async ()
 })
 
 it.each([false, true])('reports a runtime error to the requested recipient (finish=%s)', async finish => {
-  const { send, documents, requests, workspace } = await fixture([
+  const { send, documents, requests, workspace } = await authorFixture([
     { ...writePage, input: { ...writePage.input, finish } }, '网页已保存，预览未通过。'])
   await writeFile(join(workspace.rootPath, 'notes.txt'), 'Existing workspace')
   previewPage(documents, 'error')
@@ -2787,7 +2791,7 @@ it.each([false, true])('reports a runtime error to the requested recipient (fini
 
 it('reports a missing script to the model even if the page loaded without errors', async () => {
   const content = finishPage.input.content.replace('</body>', '<script src="counter.js"></script></body>')
-  const { send, documents, requests } = await fixture([loadPage, { ...submitPage, input: { content, finish: false } }, '还缺少脚本。'])
+  const { send, documents, requests } = await authorFixture([loadPage, { ...submitPage, input: { content, finish: false } }, '还缺少脚本。'])
   previewPage(documents)
   await send('创建计数网页 index.html。', {}, 'partial')
   expect(requests).toHaveLength(3)
@@ -2797,7 +2801,7 @@ it('reports a missing script to the model even if the page loaded without errors
 it.each([true, false])('checks the saved resource references again after a patch (fixed=%s)', async fixed => {
   const tag = '<script src="counter.js"></script>'
   const content = finishPage.input.content.replace('</body>', tag + '</body>')
-  const { send, documents, requests, workspace } = await fixture([loadPage, { ...submitPage, input: { content, finish: false } },
+  const { send, documents, requests, workspace } = await authorFixture([loadPage, { ...submitPage, input: { content, finish: false } },
     { name: 'file.patch', input: { path: 'index.html', oldText: tag, newText: fixed ? '<!-- inline -->' : tag + '<!-- still missing -->' } },
     fixed ? '已修复。' : '仍缺 counter.js。'])
   previewPage(documents, 'ok', workspace.rootPath)
@@ -2809,7 +2813,7 @@ it.each([true, false])('checks the saved resource references again after a patch
 it('exports only the new entry after expanding tools from a continued html.create draft', async () => {
   const first = finishPage.input.content.replace('计数', '首稿计数')
   const second = finishPage.input.content.replace('计数', '新稿计数')
-  const { send, documents, requests, workspace } = await fixture([loadPage,
+  const { send, documents, requests, workspace } = await authorFixture([loadPage,
     { name: 'html.create', input: { path: 'a.html', content: first, finish: false } },
     { name: 'tools.load', input: {} },
     { name: 'file.write', input: { mode: 'create', path: 'b.html', content: second, destination: 'show.html', finish: true } }, '已导出新稿。',
@@ -2840,7 +2844,7 @@ it('exports only the new entry after expanding tools from a continued html.creat
 it.each(['all', 'named', 'direct'] as const)('exports a continued html.create entry when its last linked script arrives (%s)', async choice => {
   const page = '<!doctype html><h1>展板</h1><script src="data.js"></script>'
   const script = 'document.title="海岬观测站"'
-  const { send, documents, requests, workspace } = await fixture([loadPage,
+  const { send, documents, requests, workspace } = await authorFixture([loadPage,
     { name: 'html.create', input: { content: page, finish: false } },
     ...choice === 'direct' ? [] : [{ name: 'tools.load' as const, input: choice === 'named' ? { names: ['file.write'] } : {} }],
     { name: 'file.write', input: { mode: 'create', path: 'data.js', content: script, destination: 'show.html', finish: true } }, '已导出独立页。',
@@ -2864,7 +2868,7 @@ it.each(['all', 'named', 'direct'] as const)('exports a continued html.create en
 
 it('delivers the current entry on a later patch to a script added directly after html.create', async () => {
   const content = '<!doctype html><h1>步数记录</h1><script src="step.js"></script>'
-  const { send, documents, requests, workspace } = await fixture([loadPage,
+  const { send, documents, requests, workspace } = await authorFixture([loadPage,
     { name: 'html.create', input: { content, finish: false } },
     { name: 'file.write', input: { mode: 'create', path: 'step.js', content: 'document.title="初始步数"' } },
     { name: 'write', input: { to: 'step.js', body: [{ old: '初始步数', text: '实际步数' }],
@@ -2894,7 +2898,7 @@ it('R2 B01 leaves the single-page window and reports the actual second revision 
   const first = finishPage.input.content.replace('<body>', '<body><p>第一页</p>')
   const second = finishPage.input.content.replace('<body>', '<body><img src="second.png">')
   let reviewWindow: PageReviewWindow | undefined
-  const { send, service, documents, requests, workspace } = await fixture([loadPage,
+  const { send, service, documents, requests, workspace } = await authorFixture([loadPage,
     { name: 'html.create', input: { path: 'a.html', content: first, finish: false } },
     { name: 'tools.load', input: {} },
     { name: 'file.write', input: { path: 'b.html', mode: 'create', content: second, finish: false } },
@@ -2920,7 +2924,7 @@ it('R2 B01 leaves the single-page window and reports the actual second revision 
 
 it.each(['b.html', 'a.html'])('R2 B02 clears an unsaved illustration only when the same page is delivered (%s)', async path => {
   const samePage = path === 'a.html'
-  const { send, documents, requests, workspace } = await fixture([loadPage,
+  const { send, documents, requests, workspace } = await authorFixture([loadPage,
     { name: 'html.create', input: { path: 'a.html', content: '<img src="cw-result:artwork">', illustration: '云朵', finish: false } },
     { ...submitPage, input: { ...submitPage.input, path } }, samePage ? '已改用无图版。' : '插图仍缺失。'])
   previewPage(documents)
@@ -2943,7 +2947,7 @@ it.each([true, false])('R2 B02 settles a text reply from the latest saved refere
   const content = remove ? finishPage.input.content.replace('</body>', tag + '</body>') : finishPage.input.content
   const oldText = remove ? tag : '</body>'
   const newText = remove ? '<!-- inline -->' : '<img src="new.png"></body>'
-  const { send, documents, requests, workspace } = await fixture([loadPage,
+  const { send, documents, requests, workspace } = await authorFixture([loadPage,
     { name: 'html.create', input: { content, finish: false } },
     { name: 'file.patch', input: { path: 'index.html', oldText, newText, finish: false } },
     '计数页已保存。'])
@@ -2966,7 +2970,7 @@ it.each(['together', 'later', 'opened', 'same-batch', 'manual', 'refreshed', 'ne
   const edit = { name: 'write' as const, input: { to: 'app.js', body: [{ old: 'v1', text: 'v2' }] } }
   const delivery = { offline: 'out.html' }
   const entry = { name: 'write' as const, input: { to: 'index.html', body: [{ old: '计数', text: '开始计数' }], ...delivery } }
-  const { send, documents, workspace, requests } = await fixture([
+  const { send, documents, workspace, requests } = await authorFixture([
     ...(mode === 'later' || mode === 'refreshed' ? [page, script] : [[script, page]]),
     mode === 'manual' || mode === 'refreshed' ? entry : mode === 'same-batch' ? [edit, entry] :
       [...(mode === 'new-link' ? [{ name: 'write' as const, input: { to: 'index.html', body: [{ old: '</body>', text: link + '</body>' }] } }] : []),
@@ -3007,7 +3011,7 @@ it.each(['deliver', 'open-note', 'draft', 'failed-later', 'competing'] as const)
     content: '<!doctype html><html><body><button>计数</button><script src="app.js"></script></body></html>' } }
   const note = { name: 'file.write' as const, input: { mode: 'create', path: 'notes.txt', content: '编辑说明' } }
   const initial = mode === 'open-note' ? [script, note, page] : [script, page]
-  const { send, workspace, documents, requests } = await fixture([load('file.write', 'file.patch'), initial, [
+  const { send, workspace, documents, requests } = await authorFixture([load('file.write', 'file.patch'), initial, [
     { name: 'file.patch', input: { path: 'app.js', oldText: '初稿', newText: '新版',
       ...(mode !== 'draft' && { deliver: true, destination: 'reader.html' }) } },
     { name: 'file.patch', input: { path: 'index.html', oldText: mode === 'failed-later' ? '不存在' : '</body>',
@@ -3047,10 +3051,10 @@ it.each(['independent', 'removed-link', 'new-link'] as const)('scopes a refused 
   const name = mode === 'independent' ? 'notes.txt' : 'extra.js'
   const before = '<button>计数</button>' + (mode === 'removed-link' ? link : '')
   const after = '<button>新计数</button>' + (mode === 'new-link' ? link : '')
-  const { send, workspace, documents } = await fixture([load('file.patch', 'file.write'), [
-    { name: 'file.patch', input: { path: 'index.html', oldText: before, newText: after, deliver: true, destination: 'reader.html' } },
-    { name: 'file.write', input: { mode: 'create', path: name, content: '新说明' } },
-  ], '已处理。'])
+  const { send, workspace, documents } = await fixture([
+    { name: 'produce', input: { action: 'edit', to: 'index.html', project: true, offline: 'reader.html' } },
+    '<<<patch index.html>>>\n' + JSON.stringify([{ old: before, text: after }]) + '\n<<<file ' + name + '>>>\n新说明',
+    '已处理。'])
   const file = (name: string) => join(workspace.rootPath, name)
   await writeFile(file(name), 'const note="原内容"')
   await writeFile(file('app.js'), 'document.title="规则"')
@@ -3073,12 +3077,11 @@ it.each(['independent', 'removed-link', 'new-link'] as const)('scopes a refused 
 })
 
 it('adds a new linked file during delivery of an existing hand-edited manuscript', async () => {
-  const { send, workspace, documents, requests } = await fixture([load('file.patch', 'file.write'), [
-    { name: 'file.patch', input: { path: 'index.html', oldText: '</body>',
-      newText: '<script src="rules.js"></script></body>', deliver: true, destination: 'reader.html' } },
-    { name: 'file.write', input: { mode: 'create', path: 'notes.txt', content: '独立说明' } },
-    { name: 'file.write', input: { mode: 'create', path: 'rules.js', content: 'document.title="新规则"' } },
-  ], '已处理。'])
+  const { send, workspace, documents, requests } = await fixture([
+    { name: 'produce', input: { action: 'edit', to: 'index.html', project: true, offline: 'reader.html' } },
+    '<<<patch index.html>>>\n' + JSON.stringify([{ old: '</body>', text: '<script src="rules.js"></script></body>' }])
+      + '\n<<<file notes.txt>>>\n独立说明\n<<<file rules.js>>>\ndocument.title="新规则"',
+  ])
   const file = (name: string) => join(workspace.rootPath, name)
   const source = '<!doctype html><html><body><button>计数</button></body></html>'
   await writeFile(file('index.html'), source)
@@ -3088,7 +3091,7 @@ it('adds a new linked file during delivery of an existing hand-edited manuscript
     mutation: { type: 'command', command: { type: 'markdown.replace', source: source.replace('计数', '手改计数') } } })
   previewPage(documents, 'ok', workspace.rootPath)
   await send('增加规则后交件与说明。', { documents: [{ documentId, epoch, revision: session.read().revision, writable: [{ kind: 'document' }] }] })
-  expect(requests).toHaveLength(3)
+  expect(requests).toHaveLength(2)
   expect(session.read().dirty).toBe(false)
   expect(await readFile(file('index.html'), 'utf8')).toContain('rules.js')
   const out = await readFile(file('reader.html'), 'utf8')
@@ -3100,18 +3103,17 @@ it('adds a new linked file during delivery of an existing hand-edited manuscript
 it.each(['ordinary', 'direct', 'reply', 'repair', 'write', 'retry-write', 'review-write'] as const)('returns each saved live page to the main conversation once, keeping the pin as source material (%s)', async mode => {
   const repair = mode === 'repair', direct = mode === 'direct' || repair, explain = mode === 'reply'
   const correct = mode === 'review-write', write = mode === 'write' || mode === 'retry-write' || correct
-  const patch = (old: string, text = '累计') => ({ name: 'write' as const, input: { body: [{ old, text }], finish: true } })
+  const patch = (old: string, text = '累计') => ({ name: 'write' as const, input: { body: [{ old, text }], finish: true, reply: correct } })
   const instruction = '只把网页标题改为累计，保存原件。' + (explain ? '请解释原因。' : '')
-  const answer = explain ? '已改为累计，更能体现总量。' : '已保存 card.html，标题改为累计。'
+  const answer = explain ? '已改为累计，更能体现总量。' : correct ? '已保存 card.html，标题改为累计。' : '已保存 card.html'
   const { send, workspace, documents, requests, service, conversationId } = await fixture(write ? [
     ...mode === 'retry-write' ? [patch('不存在的标题')] : [],
-    ...correct ? [patch('计数', '合计'), patch('合计')] : [patch('计数')], answer, '上一条说标题已改为累计。',
+    ...correct ? [patch('计数', '合计'), patch('合计'), answer] : [patch('计数')], '上一条说标题已改为累计。',
   ] : [
     ...mode === 'ordinary' ? ['可以修改。'] : [],
     ...direct ? [] : [{ name: 'produce' as const, input: { action: 'edit', to: 'card.html', ...explain && { reply: true } } }],
-    ...repair ? [JSON.stringify([{ old: '并不存在的标题', text: '累计' }]),
-      { name: 'produce' as const, input: { action: 'repair', to: 'card.html', issue: '重新定位标题' } }] : [],
-    JSON.stringify([{ old: '计数', text: '累计' }]), answer, '上一条说标题已改为累计。',
+    ...repair ? [JSON.stringify([{ old: '并不存在的标题', text: '累计' }])] : [],
+    JSON.stringify([{ old: '计数', text: '累计' }]), ...explain ? [answer] : [], '上一条说标题已改为累计。',
   ])
   const path = join(workspace.rootPath, 'card.html'), note = join(workspace.rootPath, 'note.txt')
   const initial = '<!doctype html><body><h1>计数</h1><p>原署名</p></body>'
@@ -3147,7 +3149,7 @@ it.each(['ordinary', 'direct', 'reply', 'repair', 'write', 'retry-write', 'revie
   const start = requests.length
   const run = await send(instruction, input)
   const turns = requests.slice(start)
-  expect(turns).toHaveLength(repair ? 4 : direct || mode === 'write' ? 2 : 3)
+  expect(turns).toHaveLength(explain || correct ? 3 : mode === 'direct' || mode === 'write' ? 1 : 2)
   if (write) {
     expect(toolsIn(turns[0])).toContain(modelToolWireName('write'))
     expect(run.tools.filter(t => t.call.name === 'file.save')).toHaveLength(correct ? 2 : 1)
@@ -3166,8 +3168,9 @@ it.each(['ordinary', 'direct', 'reply', 'repair', 'write', 'retry-write', 'revie
   expect(author).toContain('固定材料 计数')
   expect(author).toContain('手改署名')
   expect(author).toContain('html-author-field')
-  const review = JSON.stringify(turns.at(-1)!.messages)
-  expect(review).toContain(instruction)
+  const last = run.messages.findLast(m => typeof m.content === 'string' && m.content.startsWith('工作流回执'))
+  const review = explain || correct ? JSON.stringify(turns.at(-1)!.messages) : String(last?.content)
+  expect(author).toContain(instruction)
   expect(review).toContain('工作流回执')
   expect(review).toContain('已保存')
   expect(review).toContain('card.html')
@@ -3175,14 +3178,13 @@ it.each(['ordinary', 'direct', 'reply', 'repair', 'write', 'retry-write', 'revie
   expect(review).not.toContain('<h1>')
   expect(review).toContain('局改 1 处')
   if (write) {
-    const last = turns.at(-1)!.messages.find(m => typeof m.content === 'string' && m.content.startsWith('工作流回执'))
     expect(last?.content).toContain('已应用的替换内容节选 ["累计"]')
   }
   if (repair) {
-    expect(JSON.stringify(turns[1].messages)).toContain('未确认保存')
+    expect(JSON.stringify(turns[1].messages)).toContain('上次补丁未写入')
     expect(run.tools.filter(t => t.call.name === 'file.save')).toHaveLength(1)
   }
-  expect(executionFinalReply(run)).toBe(answer)
+  expect(correct || explain ? executionFinalReply(run) : run.messages[run.deliveryReplyIndex!].content).toBe(answer)
   if (mode === 'write' || mode === 'ordinary') {
     const history = await service.operate({ type: 'conversation', workspaceId: workspace.workspaceId, conversationId }) as ConversationRecord
     expect(history.messages.filter(m => m.runId === run.runId && m.role === 'assistant').map(m => m.text)).toEqual([answer])
@@ -3200,7 +3202,7 @@ it.each(['save', 'stop', 'conflict'])('generates a queued page edit during revie
   const stop = mode === 'stop', conflict = mode === 'conflict'
   let release!: () => void
   const reviewing = new Promise<void>(resolve => { release = resolve })
-  const edit = (old: string, text: string) => ({ name: 'write' as const, input: { body: [{ old, text }], finish: true } })
+  const edit = (old: string, text: string) => ({ name: 'write' as const, input: { body: [{ old, text }], finish: true, reply: true } })
   const { submit, workspace, documents, requests, service, conversationId } = await fixture([
     edit('海风', '晚风'), conflict ? edit('color:blue', 'color:green') : '标题已保存。',
     respond(edit('color:blue', 'color:red'), { prompt_tokens: 200, completion_tokens: 30 }),
@@ -3279,7 +3281,7 @@ it('keeps the nested page path and selection when omitting redundant write handl
       htmlFocus: { element: { label: '标题', location: 'h1' } } }],
     fileContext: { references: [], openFiles: [{ path, documentId, active: true, format: 'html' }] },
   })
-  expect(requests).toHaveLength(2)
+  expect(requests).toHaveLength(1)
   const context = JSON.stringify(requests[0].messages)
   expect(context).toContain('sub/card.html')
   expect(context).toContain('计数')
@@ -3366,7 +3368,7 @@ it.each(['explicit', 'ambiguous', 'multi-edit'])('continues an unmarked first pa
   const page = (path: string) => ({ name: 'file.write' as const, input: { path, mode: 'create', content: finishPage.input.content } })
   const explicit = mode !== 'ambiguous'
   const extra = mode === 'multi-edit'
-  const { send, documents, workspace, requests } = await fixture([load('file.write', 'file.patch'), page('a.html'), page('b.html'),
+  const { send, documents, workspace, requests } = await authorFixture([load('file.write', 'file.patch'), page('a.html'), page('b.html'),
     ...(extra ? [{ name: 'file.patch' as const, input: { path: 'b.html', oldText: '计数', newText: '初稿' } }] : []),
     { name: 'file.patch', input: { ...(explicit && { path: 'b.html' }), oldText: extra ? '初稿' : '计数', newText: '第二页', deliver: true } },
     '已完成。'])
@@ -3384,7 +3386,7 @@ it.each(['save', 'draft', 'manual'])('keeps a newly created page writable after 
   const deliver = mode === 'save'
   const path = 'index.html'
   const content = finishPage.input.content.replace('计数', '初稿')
-  const { service, workspace, send, documents, conversationId, requests } = await fixture([
+  const { service, workspace, send, documents, conversationId, requests } = await authorFixture([
     load('file.write', 'file.patch'),
     { name: 'file.write', input: { mode: 'create', path, content, finish: false } },
     { name: 'file.patch', input: { path, oldText: '初稿', newText: '计数', ...(mode !== 'draft' && { deliver: true }) } },
@@ -3416,7 +3418,7 @@ it.each(['remove', 'add', 'replace'] as const)('R3 B01 settles the actual disk H
   const oldText = edit === 'remove' ? image : '初稿'
   const newText = edit === 'add' ? '修订' + image : '修订'
   const revised = source.replace(oldText, newText)
-  const { send, workspace } = await fixture([load('file.write', 'file.patch'),
+  const { send, workspace } = await authorFixture([load('file.write', 'file.patch'),
     { name: 'file.write', input: { mode: 'create', path, content: source, finish: false } },
     edit === 'replace' ? { name: 'file.write', input: { mode: 'replace', path, content: revised } }
       : { name: 'file.patch', input: { path, oldText, newText } },
@@ -3433,7 +3435,7 @@ it.each(['remove', 'add', 'replace'] as const)('R3 B01 settles the actual disk H
 
 it('R3 B02 keeps a broken image from a passed paired check through a text reply', async () => {
   const content = finishPage.input.content.replace('<body>', '<body><img src="data:image/png;base64,AAAA" alt="cover">')
-  const { send, workspace, documents, requests } = await fixture([load('run'), [
+  const { send, workspace, documents, requests } = await authorFixture([load('run'), [
     { ...writePage, input: { ...writePage.input, body: content, finish: false } }, runCounter], '已检查。'])
   await writeFile(join(workspace.rootPath, 'notes.txt'), 'Existing workspace')
   const preview = previewPage(documents, 'broken-image')
@@ -3447,7 +3449,7 @@ it('R3 B02 keeps a broken image from a passed paired check through a text reply'
 
 it('R3 B02 keeps an explicitly targeted check separate from a different new page', async () => {
   const content = finishPage.input.content.replace('<body>', '<body><img src="data:image/png;base64,AAAA" alt="cover">')
-  const { send, workspace, documents } = await fixture([load('run'),
+  const { send, workspace, documents } = await authorFixture([load('run'),
     { ...writePage, input: { ...writePage.input, body: content, finish: false } },
     [{ ...writePage, input: { ...writePage.input, to: 'other.html' } }, runCounter],
     '已检查首页。'])
@@ -3472,7 +3474,7 @@ it.each(['add', 'remove'])('R4 B01 settles the explicitly saved HTML after %s', 
   const write = writeAndContinue(remove ? brokenCover : '')
   const oldText = remove ? brokenCover : '<body>'
   const newText = remove ? '' : '<body><img src="absent.png">'
-  const { send, workspace, documents } = await fixture([load('file.write', 'file.read', 'file.patch', 'file.save', 'view.check'),
+  const { send, workspace, documents } = await authorFixture([load('file.write', 'file.read', 'file.patch', 'file.save', 'view.check'),
     write, openPage, ...remove ? [checkPage] : [],
     { name: 'file.patch', input: { path: 'index.html', oldText, newText } },
     { name: 'file.save', input: {} }, ...remove ? [checkPage] : [], '已保存修订。'])
@@ -3515,7 +3517,7 @@ it('searches the live document by its advertised target without saving a draft o
 
 it('R4 B02 associates a pathless check with the saved page opened by handle', async () => {
   const input = { target: '', detail: 'state', steps: checkPage.input.steps }
-  const { send, requests, workspace, documents } = await fixture([load('file.write', 'file.read', 'view.check'),
+  const { send, requests, workspace, documents } = await authorFixture([load('file.write', 'file.read', 'view.check'),
     writeAndContinue(brokenCover), openPage, { name: 'view.check', input }, '已检查。'],
   'supported', async turn => {
     if (turn === 4) input.target = JSON.parse(String(requests[3].messages.findLast(m => m.role === 'tool')!.content)).data.target
@@ -3536,7 +3538,7 @@ it('R4 B02 associates a pathless check with the saved page opened by handle', as
 it('R4 B03 keeps a mobile image failure after a clean desktop check of the same revision', async () => {
   const mobile = { width: 390, height: 844 }, desktop = { width: 1280, height: 800 }
   const check = ({ width, height }: typeof mobile) => ({ ...runCounter, input: { ...runCounter.input, size: [width, height] } })
-  const { send, workspace, documents } = await fixture([load('run'),
+  const { send, workspace, documents } = await authorFixture([load('run'),
     { ...writePage, input: { to: 'index.html', body: writeAndContinue('<style>@media(min-width:600px){img{display:none}}</style>' + brokenCover).input.content } },
     check(mobile), check(desktop), '已检查。'])
   await writeFile(join(workspace.rootPath, 'notes.txt'), 'Existing workspace')
@@ -3556,7 +3558,7 @@ it('R4 B03 keeps a mobile image failure after a clean desktop check of the same 
 it('R3 B03 preserves the actual B write receipt alongside the automatic A repair review', async () => {
   const first = finishPage.input.content.replace('<body>', '<body><p>甲页初稿</p>')
   const second = '<html><body>乙页独有正文</body></html>'
-  const { send, documents, workspace, requests } = await fixture([loadPage,
+  const { send, documents, workspace, requests } = await authorFixture([loadPage,
     { name: 'html.create', input: { path: 'a.html', content: first, finish: false } },
     { name: 'tools.load', input: {} },
     [{ name: 'file.patch', input: { path: 'a.html', oldText: '甲页初稿', newText: '甲页修订' } },
@@ -3585,7 +3587,7 @@ it('R3 B03 preserves the actual B write receipt alongside the automatic A repair
 })
 
 it('skips the paired check when creating a page would overwrite an existing file', async () => {
-  const { send, documents, workspace, requests } = await fixture([load('run'), [writePage, runCounter], '文件已存在，原稿保留。'])
+  const { send, documents, workspace, requests } = await authorFixture([load('run'), [writePage, runCounter], '文件已存在，原稿保留。'])
   const preview = previewPage(documents)
   const path = join(workspace.rootPath, 'index.html')
   await writeFile(path, '<h1>原稿</h1>')
@@ -3599,7 +3601,7 @@ it('skips the paired check when creating a page would overwrite an existing file
 
 it('does not make a second draft when the file writer repeats the page', async () => {
   const page = '<!doctype html><html><body><h1>周六开场</h1></body></html>'
-  const { send, documents, workspace } = await fixture([
+  const { send, documents, workspace } = await authorFixture([
     { name: 'write', input: { to: 'index.html', body: page } }, page])
   await send('把通知写到 index.html。')
   expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(page)
@@ -3610,7 +3612,7 @@ it('locates the already edited file when the writer returns its original source'
   const page = '<!doctype html><html><body><h1>周六开场</h1></body></html>'
   const source = page.replace('周六', '周日')
   let edited = ''
-  const { send, documents, workspace, service, requests } = await fixture([
+  const { send, documents, workspace, service, requests } = await authorFixture([
     { name: 'write', input: { to: 'index.html', body: page, finish: false } }, page], 'supported', async turn => {
     if (turn !== 2) return
     const opened = await documents.open(join(workspace.rootPath, 'index.html'))
@@ -3632,7 +3634,7 @@ it('locates the already edited file when the writer returns its original source'
 it('keeps both alternatives in conversation and receives only the chosen page', async () => {
   const page = '<!doctype html><html><body><h1>日场</h1></body></html>'
   const choices = [page, page.replace('日场', '晚场')].map(source => '~~~html\n' + source + '\n~~~').join('\n')
-  const { send, documents, requests } = await fixture([choices, load('file.write'), createDraft(page), page])
+  const { send, documents, requests } = await authorFixture([choices, load('file.write'), createDraft(page), page])
   await send('请给我日场和晚场两套不同的报名网页供我二选一。')
   expect(documents.registry.list()).toHaveLength(0)
   await send('选日场版，请交付完整网页。')
@@ -3644,7 +3646,7 @@ it('keeps both alternatives in conversation and receives only the chosen page', 
 it('can recover the original attachment and read a newly supplied file before receiving a page', async () => {
   const page = '<!doctype html><html><body><h1>日场免费，晚场收费</h1></body></html>'
   const replies: Parameters<typeof respond>[0][] = ['请提供排期。']
-  const { service, send, documents, requests, workspace } = await fixture(replies)
+  const { service, send, documents, requests, workspace } = await authorFixture(replies)
   const file = await service.attachments.receiveBytes({ name: '票价.txt', bytes: Buffer.from('日场免费'), source: { kind: 'paste' } })
   const first = await send('结合附件和 ./排期.txt 做报名网页。', {
     attachments: [{ attachmentId: file.id, representationId: 'original-text', delivery: 'inline', role: 'reference' }],
@@ -3860,7 +3862,7 @@ it.each(['single', 'linked', 'continue', 'unverified', 'failed'] as const)(
 
 it('reviews the author note alongside the actual delivery without a second click', async () => {
   const note = '按下计数按钮即可开始。'
-  const { send, workspace, documents, requests, service, conversationId } = await fixture([load('run'), [{
+  const { send, workspace, documents, requests, service, conversationId } = await authorFixture([load('run'), [{
     name: 'write', input: { ...writePage.input, offline: 'reader.html', note },
   }, { ...runCounter, input: { ...runCounter.input, page: 'reader.html' } }], '离线页已保存。' + note])
   previewPage(documents, 'ok', workspace.rootPath, async () => {
@@ -3894,7 +3896,7 @@ it.each(['entry-first', 'entry-last', 'script-first', 'late-script', 'late-page'
       body: 'document.title="深海蓝"', ...(viaScript && deliver) } }
     const replies = mode === 'late-script' ? [page, script] : mode === 'late-page' ? [script, page]
       : [mode === 'entry-first' ? [page, script] : [script, page]]
-    const { send, workspace, documents, requests } = await fixture([...replies, '离线页已导出。'])
+    const { send, workspace, documents, requests } = await authorFixture([...replies, '离线页已导出。'])
     previewPage(documents, 'ok', workspace.rootPath)
     const run = await send('请做展板，交可编辑工程和一份离线网页。')
     expect(requests).toHaveLength(replies.length + 1)
@@ -3912,7 +3914,7 @@ it.each(['entry-first', 'entry-last', 'script-first', 'late-script', 'late-page'
   })
 
 it('keeps a known missing script visible on an explicitly finished batch without export', async () => {
-  const { send, requests, workspace, documents } = await fixture([[
+  const { send, requests, workspace, documents } = await authorFixture([[
     { name: 'write', input: { to: 'index.html',
       body: '<!doctype html><p>展板</p><script src="color.js"></script>' } },
     { name: 'write', input: { to: 'info.txt', body: '说明', finish: true } },
@@ -3935,7 +3937,7 @@ it.each(['missing', 'occupied', 'ambiguous', 'unrelated'] as const)(
     if (mode !== 'missing') batch.push({ name: 'write', input: { to: 'color.js',
       body: 'document.title="深海蓝"', ...(mode === 'ambiguous' && deliver) } })
     if (mode === 'unrelated') batch.push({ name: 'write', input: { to: 'info.txt', body: '说明', ...deliver } })
-    const { send, workspace, documents } = await fixture([batch, '保留原件。'])
+    const { send, workspace, documents } = await authorFixture([batch, '保留原件。'])
     previewPage(documents, 'ok', workspace.rootPath)
     const output = join(workspace.rootPath, 'reader.html')
     if (mode === 'occupied') await writeFile(output, '已有成品')
@@ -4044,7 +4046,7 @@ it.each(['merged', 'conflict', 'whole-task'] as const)(
 
 it('returns a changed single-page draft to the author after an explicit exploration conflict', async () => {
   const source = finishPage.input.content.replace('计数', '手改标题')
-  const { send, documents, requests, workspace } = await fixture([
+  const { send, documents, requests, workspace } = await authorFixture([
     loadPage, continuePage, { name: 'agent.explore', input: { question: '查清标题来源并调整标题。' } },
     { name: 'file.patch', input: { path: 'index.html', oldText: '计数', newText: '计数器' } },
     '原位已有修改。', { name: 'read', input: { from: 'index.html' } }, '保留手改标题。',

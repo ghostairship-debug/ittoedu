@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import type { ExportReceipt, SaveReceipt } from '../../../shared/workbench/toolPorts'
+import type { DeliveryExportReceipt as ExportReceipt } from '../../../shared/workbench/documentDelivery'
+import type { SaveReceipt } from '../../../shared/workbench/toolPorts'
 import type { DocumentSaveExpectedDocument } from '../../../shared/workbench/documentSave'
 
 export interface DeliveryOperationRecord {
@@ -13,6 +14,8 @@ export interface DeliveryOperationRecord {
   receipt?: SaveReceipt | ExportReceipt
   path?: string
   contentSha256?: string
+  /** Raw frame identities for MP4 stream reuse. Keep them out of public receipts. */
+  pictureFrames?: string
   publicationIdentity?: string | null
   fileVersion?: string | null
   documentId?: string

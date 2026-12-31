@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { workflowTaskIdentity } from '../../src/core/tools/WorkflowIntent'
 import { inlineProgramStart, resolveWorkflowDefinition, workflowAdvancedInputSchema, workflowInputSchema, workflowTool } from '../../src/core/tools/WorkflowTools'
-import { createWorkflow, readyWorkflowNodes, resolveWorkflowInput } from '../../src/main/workbench/execution/workflowGraph'
+import { createWorkflow, resolveWorkflowInput } from '../../src/main/workbench/execution/workflowGraph'
 import { plannedWorkflowCreates } from '../../src/main/workbench/execution/workflowExecution'
 import { inlineExportSubmission } from '../../src/main/workbench/execution/existingDelivery'
 import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
@@ -33,18 +33,18 @@ it('turns a single author submission into the same guarded GLX operations withou
   const applied = { operationId: 'host-created', revision: 0,
     operations: [{ op: 'page.update', pageId: 'start', patch: { title: '展品' } }] }
   const output = (node: string) => node === creation!.id ? { kind: 'read', data: { target: 'new-project', ...applied } } : undefined
-  expect(readyWorkflowNodes(state, output).ready).toEqual([creation])
+  expect(state.definition.nodes.filter(n => state.nodes[n.id]!.status === 'pending' && n.needs?.every(key => state.nodes[key]!.status === 'succeeded') !== false)).toEqual([creation])
   expect(creation).toMatchObject({ kind: 'tool', call: { name: 'file.write',
     input: { mode: 'create', kind: 'glx-v2', destination: create, manuscript: { content: html } } } })
   if (assembly?.kind !== 'tool' || save?.kind !== 'tool') throw Error('Expected host operations')
   state.nodes[creation!.id]!.status = 'succeeded'
-  expect(readyWorkflowNodes(state, output).ready).toEqual([assembly])
+  expect(state.definition.nodes.filter(n => state.nodes[n.id]!.status === 'pending' && n.needs?.every(key => state.nodes[key]!.status === 'succeeded') !== false)).toEqual([assembly])
   expect(assembly.call.name).toBe('project.edit')
   expect(resolveWorkflowInput(assembly.call.input, output)).toEqual({
     operationId: applied.operationId, expectedRevision: applied.revision, operations: applied.operations,
   })
   state.nodes[assembly.id]!.status = 'succeeded'
-  expect(readyWorkflowNodes(state, output).ready).toEqual([save])
+  expect(state.definition.nodes.filter(n => state.nodes[n.id]!.status === 'pending' && n.needs?.every(key => state.nodes[key]!.status === 'succeeded') !== false)).toEqual([save])
   expect(save.call.name).toBe('file.save')
   expect(resolveWorkflowInput(save.call.input, output)).toEqual({ target: 'new-project' })
   expect(resolveWorkflowDefinition({ action: 'start', program: { create, html } })).toEqual(state.definition)

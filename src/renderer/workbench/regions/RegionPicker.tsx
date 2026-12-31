@@ -7,8 +7,8 @@ import { cropRegion, paintedBounds, rectangle, regionMask, type Box, type Mark, 
 import { MediaRegionAi, openMediaRegion } from './MediaRegionAi'
 
 export type RegionTool = Mark['mode']
-type Captured = { bytes: Uint8Array; region: VisualRegion }
-export type RegionCapture = { id: string; result: Promise<Captured>; delivery: 'image' | 'location' }
+type Captured = { bytes: Uint8Array; region: VisualRegion; frames?: { seconds: number; bytes: Uint8Array }[] }
+export type RegionCapture = { id: string; result: Promise<Captured>; delivery: 'image' | 'location'; capturingFrame?: boolean; replayId?: string }
 export interface RegionCallbacks {
   disabled: boolean
   allowMediaEdit?: boolean
@@ -33,16 +33,25 @@ function MarkView({ mark }: { mark: Mark }) {
       strokeWidth={mark.size} strokeLinecap="round" strokeLinejoin="round" />
 }
 
-async function collectRegion(frame: RegionFrame, marks: Mark[], crop: Box, id: string): Promise<Captured> {
+export async function collectRegion(frame: RegionFrame, marks: Mark[], crop: Box, id: string): Promise<Captured> {
   const { width, height } = frame.bounds, viewport = { width, height }
   const [{ bytes, mask }, { resolveRegionTargets }] = await Promise.all([
     cropRegion(frame.image, viewport, marks, crop), import('./regionTargets'),
   ])
   const targets = await resolveRegionTargets(frame.anchors, frame.bounds, mask)
   const paint = marks.filter(item => item.mode !== 'brush' || !item.erase)
+  const trial = frame.trial
   const region = visualRegionSchema.parse({ ...frame.location, capturedAt: frame.capturedAt, id,
+    ...(trial && { trialSeconds: trial.seconds,
+      comparison: { source: 'trial', start: trial.start, end: trial.end, frames: [] } }),
     mode: paint.every(mark => mark.mode === paint[0].mode) ? paint[0].mode : 'mixed', viewport, crop, ...targets })
-  return { bytes, region }
+  const frames = trial && await Promise.all(trial.frames.map(async ({ dataUrl, seconds }) => {
+    const image = new Image()
+    image.src = dataUrl
+    await image.decode()
+    return { seconds, bytes: (await cropRegion(image, viewport, marks, crop)).bytes }
+  }))
+  return { bytes, region, frames }
 }
 
 export function RegionPicker({ frame, close, add, disabled, allowMediaEdit = false, updateId,
@@ -203,6 +212,7 @@ export function RegionPicker({ frame, close, add, disabled, allowMediaEdit = fal
       </svg>
     </div>
     <div className="visual-region-tools" role="toolbar" aria-label="选区方式" style={{ top: controlsY }}>
+      {frame.trial && <button type="button" onClick={close}>返回回看</button>}
       <button type="button" aria-pressed={!erase && mode === 'rectangle'} title="自由框选" aria-label="自由框选"
         onClick={() => choose('rectangle')}><SquareDashed size={16} />{!narrow && '自由框选'}</button>
       <button type="button" aria-pressed={!erase && mode === 'brush'} title="自由涂抹" aria-label="自由涂抹"
@@ -225,6 +235,7 @@ export function RegionPicker({ frame, close, add, disabled, allowMediaEdit = fal
     {error ? <DismissibleError className="visual-region-hint" message={error} onDismiss={() => setError('')} /> :
       <div className="visual-region-hint" role="status">
         {delivery === 'location' && '仅文字定位，不含截图 · '}
+        {frame.anchors.some(anchor => anchor.candidate.kind === 'html') && '画面已定格，网页可能仍在运行 · '}
         {crop ? `${marks.length} 笔 · ${crop.width} × ${crop.height}` : continued ? '继续选择下一处，或返回输入框' : '拖动选择，Esc 取消'}
       </div>}
     {edit && <MediaRegionAi edit={edit} disabled={disabled || !allowMediaEdit} close={applied => {

@@ -1,12 +1,13 @@
 import { spawn } from 'node:child_process'
 import { path as ffmpeg } from '@seankit/ffmpeg'
 import type { VideoExportRequest } from '../../../shared/workbench/videoExport'
+import { gifEncoderArgs } from './gifEncoder'
 
 type WriteFrame = (image: Buffer) => Promise<void>
 
 // The encoder only sees our own frame stream, PCM and private output files.
 // Wait for process exit (also on cancellation) before removing those files.
-async function encode(args: string[], signal: AbortSignal, capture?: (write: WriteFrame) => Promise<void>) {
+export async function encode(args: string[], signal: AbortSignal, capture?: (write: WriteFrame) => Promise<void>) {
   signal.throwIfAborted()
   if (!ffmpeg) throw new Error('本机缺少视频编码器，请重新安装果铃工作台。')
   const binary = ffmpeg.replace(/app\.asar([\\/])/, 'app.asar.unpacked$1')
@@ -42,6 +43,7 @@ async function encode(args: string[], signal: AbortSignal, capture?: (write: Wri
 
 export function encodeVideo(input: VideoExportRequest, destination: string, signal: AbortSignal,
   capture: (write: WriteFrame) => Promise<void>) {
+  if (input.format === 'gif') return encode(gifEncoderArgs(input, destination), signal, capture)
   const codec = input.format === 'mp4'
     ? ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-movflags', '+faststart']
     : ['-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '5', '-row-mt', '1', '-b:v', '0', '-crf', '26']
@@ -50,8 +52,14 @@ export function encodeVideo(input: VideoExportRequest, destination: string, sign
     '-colorspace', 'bt709', '-pix_fmt', 'yuv420p', ...codec, destination], signal, capture)
 }
 
+const pcm = ['-f', 'f32le', '-ar', '48000', '-ac', '2']
+
+export function encodePlayerAudio(audio: string, destination: string, signal: AbortSignal) {
+  return encode([...pcm, '-i', audio, '-c:a', 'libmp3lame', '-b:a', '160k', destination], signal)
+}
+
 export function muxVideo(input: VideoExportRequest, picture: string, audio: string, destination: string, signal: AbortSignal) {
   const codec = input.format === 'mp4' ? ['-c:a', 'aac', '-movflags', '+faststart'] : ['-c:a', 'libopus']
-  return encode(['-i', picture, '-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', audio, '-map', '0:v', '-map', '1:a',
+  return encode(['-i', picture, ...pcm, '-i', audio, '-map', '0:v:0', '-map', '1:a',
     '-c:v', 'copy', ...codec, '-b:a', '160k', '-t', String(input.duration), destination], signal)
 }

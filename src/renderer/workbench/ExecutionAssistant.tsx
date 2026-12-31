@@ -23,7 +23,7 @@ import { dispatchRevealInExplorer } from './revealInExplorer'
 import { useDismissableDetails } from '../ui/useDismissableDetails'
 import { originalMessageTarget, type ConversationRecord, type DraftTarget } from '../../shared/workbench/conversations'
 import { parseExecutionCommand, type ExecutionRunRecord, type ExecutionContentOutput } from '../../shared/workbench/execution'
-import { readRunDisplay, type ExecutionRunDisplay, captureRendererTiming, disclosedExecutionSettings, executionSelectionTargetSchema, glxFocusLabel, glxPageSelections, acpOfficeOnlyIssue, officeOnlyIssue, restoreOfficeOnly, type ExecutionDesktopAPI, type ExecutionDocumentReference, type ExecutionSendInput, type ExecutionSubmissionMode, type ExecutionSubmissionRecord } from '../../shared/workbench/executionDesktop'
+import { readRunDisplay, type BrainExecutorChoice, type ExecutionRunDisplay, captureRendererTiming, disclosedExecutionSettings, executionSelectionTargetSchema, glxFocusLabel, glxPageSelections, acpOfficeOnlyIssue, officeOnlyIssue, restoreOfficeOnly, type ExecutionDesktopAPI, type ExecutionDocumentReference, type ExecutionSendInput, type ExecutionSubmissionMode, type ExecutionSubmissionRecord } from '../../shared/workbench/executionDesktop'
 import { HTML_DRAFT_COMMIT_ITEM_ID, emptyExecutionProjection, foldExecutionEvents, type ExecutionEvent, type ExecutionProjection } from '../../shared/workbench/executionEvents'
 import type { ExecutionTimelineEntryPage, ExecutionTimelinePageRequest, ExecutionTimelineWindowControl } from '../../shared/workbench/executionTimelineWindow'
 import type { InputAttachmentReference } from '../../shared/workbench/attachments'
@@ -310,6 +310,14 @@ export function documentsForPermission(documents: readonly ExecutionDocumentRefe
   })
 }
 
+const executorNames = {
+  'raw-model': '果铃内置 AI',
+  'codex-cli': '受控 Codex',
+  'antigravity-cli': '受控 Antigravity',
+} as const
+type ExecutorKind = keyof typeof executorNames
+const executorLabel = (kind: ExecutorKind) => executorNames[kind] + (kind === 'raw-model' ? '' : '（统一工作流）')
+
 function defaultExecutionAPI(): ExecutionDesktopAPI | undefined {
   return (window.desktopAPI as typeof window.desktopAPI & { execution?: ExecutionDesktopAPI }).execution
 }
@@ -335,6 +343,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const applyAcpReplyState = (snapshot: AcpHostSnapshot) =>
     setAcpState(current => current === acpState ? snapshot : current)
   const acpExternal = Boolean(acpState && acpState.selectedAgentId !== 'builtin')
+  const [executors, setExecutors] = useState<Record<string, ExecutorKind>>({})
+  const executorKey = JSON.stringify([active?.workspaceId, active?.conversationId])
+  const executorKind = executors[executorKey] ?? 'raw-model'
+  const brainExecutor: BrainExecutorChoice | undefined = acpExternal || executorKind === 'raw-model'
+    ? undefined : { kind: executorKind, openAgentExecutor: executorKind }
+  const usingModel = !acpExternal && !brainExecutor
   const nativeMode = acpExternal && acpState ? findAcpConfigurationControl(acpState, 'mode') : undefined
   const nativePermissionMode = acpState?.selectedAgentId === 'codex' || acpState?.selectedAgentId === 'claude'
   const nativeModeLabel = nativeMode?.type === 'select' ? nativeMode.options.find(option => option.value === nativeMode.currentValue)?.name ?? nativeMode.currentValue
@@ -636,7 +650,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       setPopup(kind)
       return
     }
-    const width = Math.min(kind === 'references' ? 420 : kind === 'model' ? 340 : kind === 'config' ? 264 : kind === 'plus' ? 248 : 320, window.innerWidth - 16)
+    const width = Math.min(kind === 'references' ? 420 : kind === 'model' ? 340 : kind === 'plus' ? 248 : 320, window.innerWidth - 16)
     const left = kind === 'plus' ? rect.left : panelControls ? rect.left + (rect.width - width) / 2 : rect.right - width
     const bottom = Math.max(8, window.innerHeight - rect.top + (panelControls ? 16 : 6))
     setPopupPosition({ left: Math.max(8, Math.min(left, window.innerWidth - width - 8)), bottom, width,
@@ -1372,10 +1386,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const visionRole = needsVisionRole(chatVision) && settings?.profile.roles.vision
   const imageConnection = visionRole ? settings?.connections.find(entry => entry.connection.id === visionRole.connectionId) : connection
   const builtinImages = !!window.desktopAPI?.attachments && modelAcceptsImages(imageConnection?.connection.capabilities?.vision ?? 'unknown')
-  const canReceiveImage = !acpExternal && builtinImages
+  const canReceiveImage = brainExecutor ? executorKind === 'codex-cli' && !!window.desktopAPI?.attachments : !acpExternal && builtinImages
   const canCapture = !surface || (surface.mode === 'document' && surface.hasDocument)
   useEffect(() => { elementCards.setImageSupport(builtinImages) }, [builtinImages])
-  const configured = Boolean(conversationSelection && connection?.hasCredential && !connection.revoked)
+  const modelConfigured = Boolean(conversationSelection && connection?.hasCredential && !connection.revoked)
+  const configured = !!brainExecutor || modelConfigured
   const selectedModel = conversationSelection && connection ? { connection: connection.connection, model: conversationSelection.model,
     parameters: conversationSelection.parameters, capabilityModel: conversationSelection.capabilityModel } : undefined
   const bodyStreaming = selectedModel ? bodyStreamingRecord(settings?.bodyStreamingObservations ?? [], selectedModel) : undefined
@@ -1530,7 +1545,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     resize?.observe(row)
     void document.fonts?.ready.then(fit)
     return () => { live = false; resize?.disconnect() }
-  }, [panelControls, modelSummary, selectedEffort, nativeModeLabel, acpState?.configuration])
+  }, [panelControls, executorKind, modelSummary, selectedEffort, nativeModeLabel, acpState?.configuration])
 
   const chooseEffort = (effort?: DiscoveredReasoningEffort) => {
     if (!conversationSelection || !resolvedReasoning) return
@@ -1930,10 +1945,18 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (mode === 'adjust' || retry || continueRun || contentOutput) { setError('请先切回果铃内置助手再进行此操作。'); return }
       await submitAcp(); return
     }
-    if ((api.acp && !acpState) || (!configured && mode !== 'adjust')) {
+    // A confirmation keeps its original route. Steering is owned by the running task.
+    const executor = retry ? retry.brainExecutor : mode === 'adjust'
+      ? submissions.find(item => item.runId === run?.runId && item.mode !== 'adjust')?.brainExecutor : brainExecutor
+    const controlled = executor && executor.kind !== 'raw-model'
+    if ((api.acp && !acpState) || (!controlled && !modelConfigured && mode !== 'adjust')) {
       setError({ kind: 'assistant-not-ready' })
       return
     }
+    const submissionModel = controlled
+      ? { provider: executor.kind, model: executor.kind, accountId: executor.kind, billing: 'unknown' }
+      : { provider: connection?.connection.provider ?? '当前连接', model: conversationSelection?.model ?? '当前模型',
+          accountId: connection?.connection.accountId ?? '', billing: connection?.connection.billing.kind ?? 'unknown' }
     submittingRef.current = true; setBusy(true); setError('')
     let request: ExecutionSendInput | undefined
     const fileCapture = captureFiles()
@@ -2001,7 +2024,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       else {
         const office = !studioPlan && !contentOutput && !command?.orchestration
           ? captureGlxOfficeConversation(capturedReferences, permission === 'read-only') : undefined
-        const materials = await captureMaterials?.()
+        const [materials] = await Promise.all([captureMaterials?.(), regionDraft.current?.flushDrawing()])
         const embeddedOffice = await office?.()
         const issue = officeOnlyIssue(capturedReferences, embeddedOffice)
         if (issue) throw new Error(issue)
@@ -2034,7 +2057,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         }
       }
       // Owner 2026-09-24: no service notice. The route shown in the model menu is frozen with the task.
-      if (mode !== 'adjust') {
+      if (executor) request.brainExecutor = executor
+      if (mode !== 'adjust' && !controlled) {
         const shownSettings: ExecutionSettingsView | null = settingsAPI ? await settingsAPI.read() : settings
         if (!shownSettings) return
         request.disclosedSettings = disclosedExecutionSettings(shownSettings)
@@ -2045,6 +2069,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const now = Date.now()
         mergeSubmissions({ submissionId: request.submissionId, workspaceId: request.workspaceId, conversationId: request.conversationId,
           state: 'starting', mode, text: request.text, documents: request.documents, attachments: request.attachments ?? [],
+          ...(executor && { brainExecutor: executor }),
           ...(request.steeringRunId ? { steeringRunId: request.steeringRunId } : {}),
           ...(request.editPageId ? { editPageId: request.editPageId } : {}),
           ...(request.studioPlan ? { studioPlan: request.studioPlan } : {}),
@@ -2055,8 +2080,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           ...(request.materials ? { materials: structuredClone(request.materials) } : {}),
           ...(request.fileContext ? { fileContext: structuredClone(request.fileContext) } : {}),
           ...(request.retryOfRunId ? { retryOfRunId: request.retryOfRunId } : {}), ...(request.permission ? { permission: request.permission } : {}),
-          model: { provider: connection?.connection.provider ?? '当前连接', model: conversationSelection?.model ?? '当前模型',
-            accountId: connection?.connection.accountId ?? '', billing: connection?.connection.billing.kind ?? 'unknown' }, createdAt: now, updatedAt: now })
+          model: submissionModel, createdAt: now, updatedAt: now })
       }
       if (clicked) {
         request.clientTiming = { click: clicked, invoke: captureRendererTiming() }
@@ -2107,6 +2131,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const reason = failure instanceof Error ? failure.message : '消息没有发送。'
         mergeSubmissions({ submissionId: request.submissionId, workspaceId: request.workspaceId, conversationId: request.conversationId,
           state: 'failed', mode: request.mode ?? 'queue', text: request.text, documents: request.documents, attachments: request.attachments ?? [],
+          ...(executor && { brainExecutor: executor }),
           ...(request.steeringRunId ? { steeringRunId: request.steeringRunId } : {}),
           ...(request.editPageId ? { editPageId: request.editPageId } : {}),
           ...(request.permission ? { permission: request.permission } : {}),
@@ -2118,7 +2143,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           ...(request.materials ? { materials: structuredClone(request.materials) } : {}),
           ...(request.fileContext ? { fileContext: structuredClone(request.fileContext) } : {}),
           ...(request.retryOfRunId ? { retryOfRunId: request.retryOfRunId } : {}),
-          model: { provider: connection?.connection.provider ?? '当前连接', model: conversationSelection?.model ?? '当前模型', accountId: connection?.connection.accountId ?? '', billing: connection?.connection.billing.kind ?? 'unknown' },
+          model: submissionModel,
           createdAt: Date.now(), updatedAt: Date.now(), failure: closedDocument
             ? { code: 'document-session-changed', message: '目标文档已关闭或重新打开；本次未发送。可移除文档引用，核对草稿后重新发送。' }
             : !sendingDraft.current ? { code: 'not-sent', message: `未发送：${reason}` }
@@ -2570,7 +2595,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     input.setSelectionRange(input.value.length, input.value.length)
   }, [active, busy, homeWelcome])
   const studio = studioOpen && workspaceId && api && <Suspense fallback={<span role="status">正在打开工作流…</span>}>
-      <WorkflowStudio openSections={surface?.studioTabs} initialSection={studioOpen} key={workspaceId} workspaceId={workspaceId} route={[(conversationSelection?.model ?? '尚未连接模型'), permissionLabels[permission]].join(' · ')}
+      <WorkflowStudio openSections={surface?.studioTabs} initialSection={studioOpen} key={workspaceId} workspaceId={workspaceId} route={[brainExecutor ? executorLabel(executorKind) : conversationSelection?.model ?? '尚未连接模型', permissionLabels[permission]].join(' · ')}
         disabledReason={!active ? '请先新建会话。' : acpExternal ? '请切回果铃内置助手后运行。' : !configured ? '请先连接对话模型。'
           : busy || pendingAcp || attachmentBusy || api.acp && !acpState ? '正在同步会话，请稍后再运行。' : undefined}
         readOnly={permission === 'read-only'} runningPlan={run ? submissions.find(item => item.runId === run.runId)?.studioPlan : undefined}
@@ -2759,7 +2784,10 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       {contextFrozen && documents.length === 0 && <span className="execution-assistant__chip is-muted">本条消息不引用文档</span>}
     </div>}
   </>
-  const agentSwitch = api?.acp && acpState && <div className="execution-assistant__agent-switch">{panelControls && <><Bot size={16}/>助手</>}<AcpAgentSelector snapshot={acpState}
+  const agentSwitch = api?.acp && acpState && <div className="execution-assistant__agent-switch"
+    title="原生 ACP 直连（外部会话）" style={{ alignItems: 'center', whiteSpace: 'nowrap' }}>
+    {panelControls && <Plug size={16}/>}{acpExternal ? '原生 ACP' : '会话'}
+    <AcpAgentSelector snapshot={acpState}
             onSelect={agentId => operateAcp({ action: 'select', agentId } as AcpDesktopRequest)}
             onInstall={agentId => operateAcp({ action: 'install', agentId } as AcpDesktopRequest)}
             onDocumentation={agentId => operateAcp({ action: 'documentation', agentId } as AcpDesktopRequest)}
@@ -2776,22 +2804,37 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     <button key={entry.connection.id} type="button" className="execution-assistant__account-switch"
       disabled={busy} onClick={() => void chooseChatGPTAccount(entry)}>切换到 {chatGPTAccountLabel(entry)}</button>)
   const lastFailure = run?.requests.at(-1)?.failure?.kind
-  const chatGPTLimit = !acpExternal && run && (lastFailure === 'quota' || lastFailure === 'rate-limit')
+  const chatGPTLimit = usingModel && run && (lastFailure === 'quota' || lastFailure === 'rate-limit')
     && supportsChatGPTOAuthImages(run.input.selection.connection) && chatGPTAccount?.hasCredential && !chatGPTAccount.revoked
-  const configAction = panelControls && <button ref={configButton} type="button" className="execution-assistant__config" aria-label="配置" title="配置助手、模型和权限"
+  const routeLabel = acpExternal ? '原生 ACP 直连（外部会话） · ' + nativeName : executorLabel(executorKind)
+  const configAction = panelControls && <button ref={configButton} type="button" className="execution-assistant__config" aria-label="配置" title={routeLabel + ' · 配置助手、模型和权限'}
     aria-haspopup="dialog" aria-expanded={Boolean(popup && !plusOpen && popup !== 'images' && popup !== 'references')} onClick={event => togglePopup('config', event.currentTarget)}>
-    <SlidersHorizontal size={17}/><span>配置</span>
+    <SlidersHorizontal size={17}/><span>{brainExecutor ? executorNames[executorKind] : acpExternal ? '原生 ACP' : '配置'}</span>
   </button>
   const queueMessage = !acpExternal && run && ['queued', 'running', 'stopping'].includes(run.status)
   const controls = <>
-    {panelControls && (agentSwitch || <div className="execution-assistant__agent-switch"><Bot size={16}/>助手<span>果铃 AI</span></div>)}
+    {panelControls && agentSwitch}
+    {panelControls && agentSwitch && <small>{acpExternal ? '原生 ACP 直连，由外部会话执行。' : '果铃 AI 使用统一工作流。切换到外部会话将使用原生 ACP 直连。'}</small>}
+    {!acpExternal && <label className="execution-assistant__agent-switch" style={{ whiteSpace: 'nowrap' }}>
+      {panelControls && <><Bot size={16}/>执行器</>}
+      <select aria-label="执行器" title={routeLabel} disabled={!active || busy || checkingAssistant}
+        style={{ minWidth: 0, flex: panelControls ? 1 : undefined, width: brainExecutor ? '16em' : '8em', border: 0,
+          background: 'var(--panel-bg)', color: 'inherit', fontSize: 'var(--composer-option-font, 13px)', padding: '4px 0' }}
+        value={executorKind} onChange={event => {
+          const kind = event.target.value as ExecutorKind
+          setExecutors(current => ({ ...current, [executorKey]: kind }))
+          setError(current => typeof current === 'string' ? current : '')
+        }}>
+        {(Object.keys(executorNames) as ExecutorKind[]).map(kind => <option key={kind} value={kind}>{executorLabel(kind)}</option>)}
+      </select>
+    </label>}
     {acpExternal && acpState && <div className="execution-assistant__native-controls" ref={nativeModelRef}>
       {(['model', 'effort'] as const).map(kind => findAcpConfigurationControl(acpState, kind) && <div key={kind}>
         {panelControls && (kind === 'model' ? <><Box size={16}/>模型</> : <><Zap size={16}/>思考强度</>)}
         <AcpConfigurationPicker snapshot={acpState} kind={kind} onConfigure={values => operateAcp({ action: 'configure', values } as AcpDesktopRequest)} />
       </div>)}
     </div>}
-      {!acpExternal && <div className="execution-assistant__composer-model" aria-label="当前模型" title={modelDescription}>
+      {usingModel && <div className="execution-assistant__composer-model" aria-label="当前模型" title={modelDescription}>
         <span className={configured ? 'is-ready' : 'is-unavailable'} aria-hidden="true" />
 
         <button ref={modelButtonRef} type="button" aria-label="切换模型" aria-describedby={modelSummaryId}
@@ -2829,7 +2872,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           <button type="button" className="execution-assistant__manage-models" onClick={() => { setPopup(null); setSettingsEntry('default'); setSettingsOpen(true) }}>管理模型与连接…</button>
         </div>, document.body)}
       </div>}
-      {!acpExternal && (!panelControls || conversationSelection) && <div className="execution-assistant__composer-effort">
+      {usingModel && (!panelControls || conversationSelection) && <div className="execution-assistant__composer-effort">
         <button ref={effortButtonRef} type="button" aria-label="切换思考强度" aria-expanded={effortMenuOpen}
           aria-controls="assistant-effort-choices" title="思考强度" onClick={toggleEffortMenu}>
           {panelControls && <><Zap size={16}/>思考强度</>}<span>{effortSummary}</span>{panelControls ? <ChevronRight size={14}/> : <ChevronDown size={11} />}
@@ -2952,7 +2995,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         </div>
         {runningSummary && <small className="execution-assistant__run-route"
           title={`本次任务使用发送时的模型 ${runningSummary}`}>当前任务：{runningSummary}</small>}
-        {!acpExternal && chatGPTAccount?.hasCredential && !chatGPTAccount.revoked && settingsAPI?.chatGPTUsage &&
+        {usingModel && chatGPTAccount?.hasCredential && !chatGPTAccount.revoked && settingsAPI?.chatGPTUsage &&
           <ChatGPTQuota key={`${chatGPTAccount.connection.id}:${chatGPTAccount.connection.revision}`}
             account={chatGPTAccount} query={settingsAPI.chatGPTUsage} lastEndedRun={lastEndedRun} />}
       </header>
@@ -3041,10 +3084,10 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             <p>切换账号仅影响后续任务，不会自动重发。</p>
             {accountButtons.length ? accountButtons : <button type="button" disabled={busy} onClick={openChatGPTAccounts}>添加 ChatGPT 账号…</button>}
           </> : <p role="status">后续任务使用 {chatGPTAccountLabel(chatGPTAccount)}，本次任务未重发。</p>)}
-          {!acpExternal && authConnection && <button type="button" disabled={busy} onClick={() => {
+          {usingModel && authConnection && <button type="button" disabled={busy} onClick={() => {
             setPopup(null); setSettingsEntry({ connectionId: authConnection }); setSettingsOpen(true)
           }}>检查连接</button>}
-          {!acpExternal && missingConversationModel(run) && <button type="button" disabled={busy} onClick={toggleModelMenu}>更换模型</button>}
+          {usingModel && missingConversationModel(run) && <button type="button" disabled={busy} onClick={toggleModelMenu}>更换模型</button>}
           <button type="button" disabled={busy || !continuationSource} onClick={() => void submit('queue', { continueRun: run })}>
             {interrupted ? '继续中断的任务' : failureNotice?.action}
           </button>
@@ -3286,7 +3329,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
               onModel={acpExternal ? () => {
                 const choose = () => nativeModelRef.current?.querySelector<HTMLButtonElement>('button[aria-label="切换模型"]')?.click()
                 if (panelControls) { togglePopup('config', configButton.current); requestAnimationFrame(choose) } else choose()
-              } : toggleModelMenu} onPermission={() => togglePopup('permission', permissionButton.current)}
+              } : brainExecutor ? () => panelControls ? togglePopup('config', configButton.current)
+                : toolbarRef.current?.querySelector('select')?.focus() : toggleModelMenu} onPermission={() => togglePopup('permission', permissionButton.current)}
               onNewConversation={() => void create()} onReference={selection => void changeFocusedReference(selection ? 'focus' : 'file')}
               onReferencePage={() => void changeFocusedReference('page')} onReferenceObject={() => void changeFocusedReference('object')} />
             {owner.conversation.conversationId === active?.conversationId && <div className="execution-assistant__actions">
@@ -3329,7 +3373,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
               aria-label="调整当前任务" title="在原任务的范围内继续；新增材料或权限请加入队列。"><Pencil size={15} /></button>}
             {configAction}
             <button type="button" className="primary-button" aria-label={queueMessage ? '加入队列' : '发送'}
-              title={attachmentBusy ? '正在处理附件…' : queueMessage ? '加入队列，等待当前任务完成' : 'Enter 发送，Shift + Enter 换行'}
+              title={attachmentBusy ? '正在处理附件…' : routeLabel + (queueMessage ? ' · 加入队列，等待当前任务完成' : ' · Enter 发送，Shift + Enter 换行')}
               onClick={() => { composerRef.current?.focus(); void submit('queue') }} disabled={sendDisabled}>
               {queueMessage ? <ListPlus size={16} /> : <Send size={17} />}
             </button>

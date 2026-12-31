@@ -158,6 +158,10 @@ export const htmlElementProbeSchema = z.object({
   }).strict()).min(1).max(128),
   rect,
   directText: z.string().max(160),
+  /** Read with a single region probe. The rendered output is not necessarily a clock. */
+  output: z.object({ text: z.string().max(160), rect }).strict().optional(),
+  mediaTime: z.number().finite().nonnegative().optional(),
+
   /** One explicit element pick can also identify its sole direct text node. */
   textTarget: z.lazy(() => htmlPreviewTargetReportSchema).optional(),
   dynamic: z.boolean(),

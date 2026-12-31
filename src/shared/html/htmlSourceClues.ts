@@ -1,7 +1,7 @@
 import type { HtmlElementProbe } from './preview/contracts'
 import type { HtmlSourceAddress } from './sourceEditCommands'
 import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
-import type { HtmlSourceNode } from './htmlSourceStructure'
+import { localUseDefinition, type HtmlSourceNode } from './htmlSourceStructure'
 import { htmlProgramOrigin } from './htmlProgramOrigin'
 
 // A deleted sibling can put a visually identical neighbour at the original path.
@@ -59,12 +59,11 @@ export function htmlPickedOrigin(analysis: HtmlSourceAnalysis, probe: HtmlElemen
   }
   const href = node?.name === 'use' && node.attributes.href
   if (node?.address && href && href.startsWith('#')) {
-    const definitions = analysis.nodes.filter(item => item.attributes.id === href.slice(1))
-    if (definitions.length === 1 && definitions[0].address) {
+    const definition = localUseDefinition(analysis.nodes, node)
+    if (definition?.address) {
       const uses = analysis.nodes.filter(item => item.name === 'use' && item.attributes.href === href)
       paint.push({ label: '本次引用', preview: analysis.source.slice(node.address.from, node.address.to), address: node.address })
-      const definition = definitions[0]
-      paint.push({ label: '共享定义 · ' + uses.length + ' 处引用', preview: href, address: definition.address! })
+      paint.push({ label: '共享定义 · ' + uses.length + ' 处引用', preview: href, address: definition.address })
       for (const name of ['stroke', 'stroke-width', 'fill']) if (definition.attributes[name])
         attribute(definition, name, '定义属性 · ' + href)
     }

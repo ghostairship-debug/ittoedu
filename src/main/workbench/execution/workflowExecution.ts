@@ -14,7 +14,7 @@ import type { ProjectData } from '../../../core/v2/guolingProject'
 import { documentOperationDigest } from '../../../core/documents/documentDigest'
 import type { DocumentToolGateway } from '../../../core/tools/DocumentToolGateway'
 import { prepareExistingGlxSlides, prepareGlxWorkflowCreation, resolveGlxWorkflowSources } from './creationWorkflow'
-import { contextMessageId, projectModelDeliveryValue } from './ExecutionContextProjection'
+import { projectModelDeliveryValue } from './ExecutionContextProjection'
 import { resolveWorkflowInput, workflowNodeComplete } from './workflowGraph'
 import { isolatedMaterials } from './materialHandoff'
 import { tableAuthorInput } from './tableWorkflow'
@@ -221,7 +221,6 @@ function projectEditSummary(receipt?: ToolResult) {
 export function workflowOutputSource(node: WorkflowNodeState): string | undefined {
   if (!node.runId) return undefined
   if (node.resultCallId ?? node.callId) return `run:${node.resultRunId ?? node.runId}:tool:${encodeURIComponent((node.resultCallId ?? node.callId)!)}`
-  if (node.messageIndex !== undefined) return contextMessageId(node.runId, node.messageIndex)
   return undefined
 }
 
@@ -240,12 +239,7 @@ export function workflowOutputValue(state: WorkflowState, id: string, sources: R
   const node = state.nodes[id]
   if (!node || node.status !== 'succeeded') return undefined
   if (Object.hasOwn(node, 'output')) return node.output
-  const sourceId = node.resultRunId ?? node.runId
-  const source = sourceId ? sources.get(sourceId) : undefined
-  if (node.resultCallId ?? node.callId) {
-    return workflowToolReceipt(node, sources)
-  }
-  return node.messageIndex !== undefined ? source?.messages[node.messageIndex]?.content : undefined
+  return workflowToolReceipt(node, sources)
 }
 
 function slidePlaybackSummary(receipt?: ToolResult) {
@@ -385,14 +379,6 @@ export function workflowContextData(record: ExecutionRunRecord, sources: Readonl
   settlement?: SettledExecutionRun) {
   const state = record.workflow
   if (!state) return undefined
-  const current = state.definition.nodes.find(node => node.id === state.activeNodeId)
-  const inputs = Object.fromEntries((current?.needs ?? []).map(id => {
-    const node = state.nodes[id], sourceId = workflowOutputSource(node)
-    const output = workflowOutputValue(state, id, sources)
-    return [id, { status: node.status, ...(sourceId ? { sourceId } : {}),
-      ...(output === undefined ? {} : { output: projectOutput && sourceId ? projectModelDeliveryValue(output, sourceId,
-        Math.max(1024, Math.floor(12000 / Math.max(1, current?.needs?.length ?? 1)))) : output }) }]
-  }))
   const pendingTargets = workflowPendingTargets(settlement ?? record)
   return { name: state.definition.name, revision: state.revision, status: state.status, needsReview: workflowNeedsReview(record),
     ...(pendingTargets.length ? { pendingTargets } : {}),
@@ -401,7 +387,6 @@ export function workflowContextData(record: ExecutionRunRecord, sources: Readonl
     } : {}),
     schemaVersion: state.definition.schemaVersion,
     ...(state.replacements ? { replacements: { ...state.replacements } } : {}),
-    current: current?.kind === 'agent' ? { id: current.id, task: current.task, inputs } : null,
     nodes: state.definition.nodes.map(node => ({ id: node.id, ...(node.label ? { task: node.label } : {}), kind: node.kind, status: state.nodes[node.id].status,
       ...(node.reviewFor ? { reviewFor: node.reviewFor } : {}),
       ...(node.continuesFrom ? { continuesFrom: node.continuesFrom } : {}),
@@ -410,7 +395,7 @@ export function workflowContextData(record: ExecutionRunRecord, sources: Readonl
       ...(state.nodes[node.id].error ? { error: state.nodes[node.id].error } : {}),
       ...(state.nodes[node.id].reason ? { reason: state.nodes[node.id].reason } : {}),
       ...(state.nodes[node.id].jobId ? { job: state.nodes[node.id].jobId } : {}) })),
-    ...(state.definition.schemaVersion === 2 ? { results: Object.fromEntries(state.definition.nodes.flatMap(node => {
+    results: Object.fromEntries(state.definition.nodes.flatMap(node => {
       const status = state.nodes[node.id], sourceId = workflowOutputSource(status)
       if (node.kind === 'tool' && node.call.name === 'file.write' && status.status === 'succeeded') {
         const receipt = workflowToolReceipt(status, sources)
@@ -434,5 +419,5 @@ export function workflowContextData(record: ExecutionRunRecord, sources: Readonl
           : save ? workflowToolReceipt(status, sources) : workflowOutputValue(state, node.id, sources)
       return [[node.id, { sourceId, output: projectOutput && sourceId
         ? projectModelDeliveryValue(value, sourceId, budget) : value }]]
-    })) } : {}) }
+    })) }
 }

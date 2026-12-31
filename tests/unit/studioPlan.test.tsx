@@ -6,7 +6,7 @@ import { plannedWorkflowProduct } from '../../src/core/tools/WorkflowIntent'
 import { blankBoard, connect, readBoard, removeSelection, researchPlan } from '../../src/renderer/workbench/studio/board'
 import { legacyBoard, restoreLegacyBoard } from '../fixtures/legacyStudioBoards'
 import WorkflowStudio from '../../src/renderer/workbench/studio/WorkflowStudio'
-import { createWorkflow, readyWorkflowNodes, resolveWorkflowInput, validateWorkflowDefinition } from '../../src/main/workbench/execution/workflowGraph'
+import { createWorkflow, resolveWorkflowInput, validateWorkflowDefinition } from '../../src/main/workbench/execution/workflowGraph'
 
 const original = window.desktopAPI
 afterEach(() => { cleanup(); localStorage.clear(); window.desktopAPI = original })
@@ -116,7 +116,8 @@ it('offers leaf files at review, shows the saved receipt and chooses a fresh nam
   expect(workflow.nodes[docx.id + ':save']).toBeUndefined()
   workflow.nodes[html.id]!.status = workflow.nodes[html.id + ':save']!.status = 'succeeded'
   view.rerender(<WorkflowStudio {...props} runningPlan={first} workflow={workflow}/>)
-  expect(screen.getByText('已保存')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: /^交互网页/ }))
+  expect(screen.getByText(/^已保存 · 02-交互网页-.*\.html$/)).toBeVisible()
   fireEvent.click(screen.getByText('运行流程'))
   fireEvent.click(screen.getByText('确认运行'))
   const [next] = onRun.mock.calls[1]!
@@ -138,7 +139,8 @@ it('validates actual host graphs, compiles independent searches and a result-con
   }
   const { plan } = researchPlan(['A','B',' A ','', 'C'])
   const state = createWorkflow(compileStudioPlan(plan))
-  const front = () => readyWorkflowNodes(state, () => undefined).ready.map(node => node.id)
+  const front = () => state.definition.nodes.filter(node => state.nodes[node.id].status === 'pending'
+    && node.needs?.every(id => state.nodes[id].status === 'succeeded') !== false).map(node => node.id)
   expect(front()).toEqual(plan.nodes.slice(0, 3).map(n => n.id))
   plan.nodes.slice(0, 3).forEach(n => { state.nodes[n.id].status = 'succeeded' })
   expect(front()).toEqual([plan.nodes[3].id])
@@ -169,7 +171,7 @@ it('gives HTML only the first result of each directly connected image in connect
   fireEvent.click(screen.getByText('添加节点'))
   fireEvent.click(screen.getByRole('button', { name: '交互网页' }))
   fireEvent.change(screen.getByLabelText('任务内容'), { target: { value: '用两张配图制作网页' } })
-  for (const name of ['黄昏 · 竖版', '清晨 · 横版']) fireEvent.click(screen.getByRole('checkbox', { name }))
+  for (const name of ['03 · 黄昏 · 竖版', '02 · 清晨 · 横版']) fireEvent.click(screen.getByRole('checkbox', { name }))
   fireEvent.click(screen.getByText('运行流程'))
   fireEvent.click(screen.getByText('确认运行'))
   const [plan] = onRun.mock.calls[0]!

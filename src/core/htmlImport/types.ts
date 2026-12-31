@@ -34,6 +34,8 @@ export interface ImportDiagnostic {
   code: string
   message: string
   reference?: string
+  /** UTF-16 offset in the entry HTML for an inline script syntax error. */
+  scriptOffset?: number
 }
 
 export interface ExtractHtmlResourcesInput {
@@ -60,7 +62,7 @@ export interface ExtractHtmlResourcesResult extends HtmlModuleDocument {
   textRanges?: Array<{ start: number; end: number }>
   /** Actual normalized local dependencies, including unresolved references. */
   localReferences: string[]
-  /** Module identity includes the URL suffix. File reads use localReferences. */
+  /** CSV and raw text module URLs include their query and fragment. File reads use localReferences. */
   csvImports?: string[]
   /** Portable classic scripts can import alongside ES entries in the same document. */
   classicImports?: Record<string, Record<string, string>>

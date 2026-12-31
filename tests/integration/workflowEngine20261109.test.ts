@@ -12,7 +12,7 @@ import { AgentFileService } from '../../src/main/workbench/execution/AgentFileSe
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
-import { executionCompletionIssues } from '../../src/main/workbench/execution/executionOutcome'
+import { executionCompletionIssues, executionFinalReply } from '../../src/main/workbench/execution/executionOutcome'
 import { AgentFileOutcomeUnknown } from '../../src/core/tools/AgentFileTools'
 import type { ExecutionRunRecord, ExecutionStart } from '../../src/shared/workbench/execution'
 import type { ModelEvent, ModelFailure, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
@@ -28,11 +28,12 @@ const selection: ModelSelection = { model: 'workflow-fixture', connection: {
 } }
 type Reply = { content?: string; calls?: ModelToolCall[]; finishReason?: string; failure?: ModelFailure }
 type Step = (request: ModelRequest, turn: number) => Reply | Promise<Reply>
-type Stage = { current: null | { id: string; task: string; inputs: Record<string, { status: string; sourceId?: string; output?: unknown }> }; revision: number; needsReview: boolean }
-const agent = (id: string, task: string, needs?: string[]): WorkflowNode => ({ id, kind: 'agent', task, ...(needs ? { needs } : {}) })
-const graph = (nodes: WorkflowNode[]): WorkflowDefinition => ({ schemaVersion: 1, name: 'integration workflow', nodes })
+type Stage = { nodes: { id: string; status: string }[]; revision: number; needsReview: boolean; results: Record<string, unknown> }
+const note = (id: string, task: string, needs?: string[]): WorkflowNode =>
+  ({ id, kind: 'tool', call: { name: 'task.note', input: { followUps: [task] } }, ...(needs ? { needs } : {}) })
+const graph = (nodes: WorkflowNode[]): WorkflowDefinition => ({ schemaVersion: 2, name: 'integration workflow', nodes })
 const ref = (node: string, ...segments: string[]) => ({ $ref: { node, ...(segments.length ? { path: segments } : {}) } })
-const stages = () => graph([agent('understand', '确认需要保留的原始结构'), agent('finish', '根据前阶段成果完成交付', ['understand'])])
+const stages = () => graph([note('understand', '确认需要保留的原始结构'), note('finish', '根据前阶段成果完成交付', ['understand'])])
 
 function response(request: ModelRequest, reply: Reply): ModelEvent {
   if (reply.failure) return { type: 'response.failed', requestId: request.requestId, sequence: 1, failure: reply.failure }
@@ -44,7 +45,7 @@ function response(request: ModelRequest, reply: Reply): ModelEvent {
       ...(calls.length ? { tool_calls: calls.map(call => ({ id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
 }
 function currentStage(request: ModelRequest): Stage {
-  const text = request.messages.map(message => message.content).filter((value): value is string => typeof value === 'string' && value.startsWith('当前 Workflow 阶段')).at(-1)
+  const text = request.messages.map(message => message.content).filter((value): value is string => typeof value === 'string' && value.startsWith('当前 Workflow 结果')).at(-1)
   if (!text) throw new Error('Provider did not receive the current workflow stage')
   return JSON.parse(text.slice(text.indexOf('\n') + 1)) as Stage
 }
@@ -58,22 +59,14 @@ function deferred() {
   return { promise, resolve }
 }
 
-/** Pause the actual settlement read only while the actual stage finisher owns it. */
-function holdStageSettlement(engine: ExecutionEngine) {
-  const boundary = engine as unknown as {
-    settlementRecord(record: ExecutionRunRecord): Promise<ExecutionRunRecord>
-    finishWorkflowAgent(...args: unknown[]): Promise<boolean>
-  }
-  const settle = boundary.settlementRecord.bind(boundary), finish = boundary.finishWorkflowAgent.bind(boundary)
+function holdSettlement(engine: ExecutionEngine) {
+  const boundary = engine as unknown as { settlementRecord(record: ExecutionRunRecord): Promise<ExecutionRunRecord> }
+  const settle = boundary.settlementRecord.bind(boundary)
   const entered = deferred(), release = deferred()
-  let inStage = false, held = false
-  vi.spyOn(boundary, 'finishWorkflowAgent').mockImplementation(async (...args) => {
-    inStage = true
-    try { return await finish(...args) } finally { inStage = false }
-  })
+  let held = false
   vi.spyOn(boundary, 'settlementRecord').mockImplementation(async record => {
     const result = await settle(record)
-    if (inStage && !held) { held = true; entered.resolve(); await release.promise }
+    if (record.requests.at(-1)?.state === 'completed' && !held) { held = true; entered.resolve(); await release.promise }
     return result
   })
   cleanups.push(async () => release.resolve())
@@ -124,7 +117,7 @@ async function fixture(initialStep: Step) {
 
 it('keeps a direct task at one provider request without creating workflow state', async () => {
   const h = await fixture(request => {
-    expect(request.messages.some(message => String(message.content).startsWith('当前 Workflow 阶段'))).toBe(false)
+    expect(request.messages.some(message => String(message.content).startsWith('当前 Workflow 结果'))).toBe(false)
     return { content: '直接回答即可。' }
   })
   const ended = await h.run()
@@ -134,27 +127,24 @@ it('keeps a direct task at one provider request without creating workflow state'
   expect(ended.tools).toEqual([])
 })
 
-it('checkpoints each agent admission and advances natural finals through the same run with dependency output', async () => {
-  const h = await fixture(async (request, turn) => {
-    const stage = currentStage(request), persisted = await new ExecutionRunStore(h.runsDirectory).read(h.runId)
+it('checkpoints admissions and consumes the actual dependency in the same run', async () => {
+  const h = await fixture(async request => {
+    const persisted = await new ExecutionRunStore(h.runsDirectory).read(h.runId)
     expect(persisted?.status).toBe('running')
-    expect(persisted?.workflow?.activeNodeId).toBe(stage.current!.id)
-    expect(persisted?.workflow?.nodes[stage.current!.id]).toMatchObject({ status: 'running', runId: h.runId })
-    if (turn === 1) {
-      expect(stage.current).toMatchObject({ id: 'understand', task: '确认需要保留的原始结构' })
-      return { content: '保留表格与人工批注；只修改已指定段落。' }
-    }
-    expect(turn).toBe(2)
-    expect(stage.current).toMatchObject({ id: 'finish', task: '根据前阶段成果完成交付' })
-    expect(JSON.stringify(stage.current!.inputs)).toContain('保留表格与人工批注')
-    expect(persisted?.workflow?.nodes.understand.status).toBe('succeeded')
+    expect(persisted?.workflow?.nodes.understand).toMatchObject({ status: 'succeeded', runId: h.runId })
+    expect(JSON.stringify(currentStage(request).results)).toContain('保留表格与人工批注')
     return { content: '指定修改及保全检查已完成。' }
   })
-  const ended = await h.run({ workflow: stages() })
+  await h.seed('source.txt', '保留表格与人工批注')
+  const ended = await h.run({ workflow: graph([
+    { id: 'understand', kind: 'tool', call: { name: 'file.read', input: { path: 'source.txt' } } },
+    { id: 'finish', kind: 'tool', needs: ['understand'], call: { name: 'task.note',
+      input: { followUps: [ref('understand', 'data', 'text')] } } },
+  ]) })
   expect(ended.status).toBe('completed')
   expect(ended.workflow).toMatchObject({ status: 'completed', nodes: { understand: { status: 'succeeded' }, finish: { status: 'succeeded' } } })
-  expect(h.requests).toHaveLength(2)
-  expect(ended.tools).toEqual([])
+  expect(h.requests).toHaveLength(1)
+  expect(ended.tools.map(t => t.call.name)).toEqual(['file.read', 'task.note'])
   expect((await new ExecutionRunStore(h.runsDirectory).read(ended.runId))?.workflow).toEqual(ended.workflow)
 })
 
@@ -162,12 +152,12 @@ it('requires review before an old tool graph can dispatch after steering accepte
   const definition = graph([{ id: 'write', kind: 'tool', call: {
     name: 'file.write', input: { path: 'cancelled-before-start.txt', mode: 'create', content: 'obsolete instruction' },
   } }])
-  const replacement = graph([agent('explain', '按新要求只说明计划，不写文件')])
+  const replacement = graph([note('explain', '按新要求只说明计划，不写文件')])
   const h = await fixture(async (request, turn) => {
     const stage = currentStage(request)
     if (turn === 1) {
       expect(stage.needsReview).toBe(true)
-      expect(stage.current).toBeNull()
+      expect(stage.nodes.every(n => n.status === 'pending')).toBe(true)
       expect(JSON.stringify(request.messages)).toContain('不要写文件，只说明计划')
       const persisted = await new ExecutionRunStore(h.runsDirectory).read(h.runId)
       expect(persisted?.workflow?.nodes.write).toEqual({ status: 'pending' })
@@ -177,7 +167,7 @@ it('requires review before an old tool graph can dispatch after steering accepte
     }
     expect(turn).toBe(2)
     expect(stage.needsReview).toBe(false)
-    expect(stage.current?.id).toBe('explain')
+    expect(stage.nodes).toMatchObject([{ id: 'explain', status: 'succeeded' }])
     return { content: '计划已说明，按新要求不生成文件。' }
   })
   const boundary = h.engine as unknown as { checkpoint(record: ExecutionRunRecord): Promise<void> }
@@ -210,7 +200,7 @@ it('does not let a delayed workflow control acknowledge steering absent from its
   const definition = graph([{ id: 'old-write', kind: 'tool', call: {
     name: 'file.write', input: { path: 'unreviewed.txt', mode: 'create', content: 'old provider plan' },
   } }])
-  const replacement = graph([agent('explain', '只解释处理方案，不创建文件')])
+  const replacement = graph([note('explain', '只解释处理方案，不创建文件')])
   const h = await fixture(async (request, turn) => {
     expect(request.tools?.find(tool => tool.name === 'workflow')).toMatchObject({ name: 'workflow', inputSchema: { type: 'object' } })
     if (turn === 1) {
@@ -220,7 +210,7 @@ it('does not let a delayed workflow control acknowledge steering absent from its
     const stage = currentStage(request)
     if (turn === 2) {
       expect(stage.needsReview).toBe(true)
-      expect(stage.current).toBeNull()
+      expect(stage.nodes.every(n => n.status === 'pending')).toBe(true)
       expect(JSON.stringify(request.messages)).toContain('取消文件生成，只解释方案')
       const persisted = await new ExecutionRunStore(h.runsDirectory).read(h.runId)
       expect(persisted?.workflow?.reviewedInput).toEqual({ runId: h.runId, steeringCount: 0 })
@@ -231,7 +221,7 @@ it('does not let a delayed workflow control acknowledge steering absent from its
     }
     expect(turn).toBe(3)
     expect(stage.needsReview).toBe(false)
-    expect(stage.current?.id).toBe('explain')
+    expect(stage.nodes).toMatchObject([{ id: 'explain', status: 'succeeded' }])
     return { content: '根据最新要求只说明方案，没有创建文件。' }
   })
   const effectTargets = h.host.tools.effectTargets.bind(h.host.tools), entered = deferred(), release = deferred()
@@ -293,7 +283,7 @@ it('refuses retry of an unknown write even when the file exists, preserving its 
   const h = await fixture(async (request, turn) => {
     const persisted = await new ExecutionRunStore(h.runsDirectory).read(h.runId)
     if (turn === 1) {
-      expect(persisted?.workflow?.nodes.write.status).toBe('failed')
+      expect(persisted?.workflow?.nodes.write.status).toBe('running')
       firstCallId = persisted!.workflow!.nodes.write.callId!
       expect(executionCompletionIssues(persisted!).some(issue => issue.status === 'unknown')).toBe(true)
       expect(await h.text('uncertain.txt')).toBe('one actual publication')
@@ -301,7 +291,7 @@ it('refuses retry of an unknown write even when the file exists, preserving its 
     }
     expect(turn).toBe(2)
     expect(lastReceipt(request)).toMatchObject({ kind: 'error', code: 'workflow-invalid' })
-    expect(persisted?.workflow?.nodes.write).toMatchObject({ status: 'failed', callId: firstCallId })
+    expect(persisted?.workflow?.nodes.write).toMatchObject({ status: 'running', callId: firstCallId })
     expect(persisted?.workflow?.nodes.write.attempt ?? 0).toBe(0)
     return { content: '原文件可能已写入，但回执未知；没有重新执行写入。' }
   })
@@ -315,7 +305,7 @@ it('refuses retry of an unknown write even when the file exists, preserving its 
   const ended = await h.run({ workflow: definition })
   expect(ended.status).toBe('partial')
   expect(ended.workflow?.revision).toBe(1)
-  expect(ended.workflow?.nodes.write).toMatchObject({ status: 'failed', callId: firstCallId })
+  expect(ended.workflow?.nodes.write).toMatchObject({ status: 'running', callId: firstCallId })
   expect(executionCompletionIssues(ended).some(issue => issue.status === 'unknown')).toBe(true)
   expect(actualWrites).toBe(1)
   expect(ended.tools.filter(tool => tool.call.name === 'file.write')).toHaveLength(1)
@@ -412,48 +402,38 @@ it('rejects a malformed dynamic graph before dispatching any file operation', as
   expect(await readdir(h.workspaceRoot)).toEqual([])
 })
 
-it('keeps an output-limited response in the same agent stage until a natural final succeeds', async () => {
+it('keeps an output-limited response in the same session until a natural final succeeds', async () => {
   const h = await fixture(async (request, turn) => {
-    const stage = currentStage(request)
-    if (turn === 1) {
-      expect(stage.current?.id).toBe('understand')
-      return { content: '尚未说完的判断', finishReason: 'length' }
-    }
-    if (turn === 2) {
-      expect(stage.current?.id).toBe('understand')
-      expect((await h.runs.read(h.runId))?.workflow?.nodes.finish.status).toBe('pending')
-      return { content: '完整判断：保留人工批注。' }
-    }
-    expect(turn).toBe(3)
-    expect(stage.current?.id).toBe('finish')
-    expect(JSON.stringify(stage.current?.inputs)).toContain('完整判断：保留人工批注')
-    return { content: '按完整判断交付。' }
+    if (turn === 1) return { content: '尚未说完的判断', finishReason: 'length' }
+    expect(turn).toBe(2)
+    expect(JSON.stringify(request.messages)).toContain('尚未说完的判断')
+    expect((await h.runs.read(h.runId))?.status).toBe('running')
+    return { content: '完整判断：保留人工批注。' }
   })
-  const ended = await h.run({ workflow: stages() })
+  const ended = await h.run()
   expect(ended.status).toBe('completed')
-  expect(ended.workflow?.status).toBe('completed')
   expect(ended.requests[0].finishReason).toBe('length')
-  expect(h.requests).toHaveLength(3)
+  expect(ended.messages.at(-1)?.content).toContain('完整判断')
+  expect(h.requests).toHaveLength(2)
 })
 
 it('resumes through a fresh RunStore after an unknown model response without replaying completed file writes', async () => {
   const definition = graph([
     { id: 'write', kind: 'tool', call: { name: 'file.write', input: { path: 'once.txt', mode: 'create', content: 'exactly one admitted write' } } },
-    agent('review', '核对已完成写入的回执', ['write']),
   ])
   const h = await fixture(() => ({ failure: { outcome: 'unknown', kind: 'transport', code: 'fixture-lost-response', message: 'Stream lost after request admission' } }))
   const spy = vi.spyOn(h.files, 'execute')
   const failed = await h.run({ workflow: definition })
   expect(failed.status).not.toBe('completed')
   expect(failed.workflow?.nodes.write.status).toBe('succeeded')
-  expect(failed.workflow?.nodes.review.status).not.toBe('succeeded')
-  expect(failed.workflow?.status).not.toBe('completed')
+  expect(failed.workflow?.status).toBe('completed')
+  expect(failed.requests.at(-1)?.failure?.outcome).toBe('unknown')
   expect(h.requests).toHaveLength(1)
   const originalCallId = failed.workflow!.nodes.write.callId
   h.setStep((request, turn) => {
     const stage = currentStage(request)
-    expect(stage.current?.id).toBe('review')
-    expect(JSON.stringify(stage.current?.inputs)).toContain('once.txt')
+    expect(stage.nodes).toMatchObject([{ id: 'write', status: 'succeeded' }])
+    expect(JSON.stringify(request.messages)).toContain('once.txt')
     if (turn === 1) {
       expect(stage.needsReview).toBe(true)
       return { calls: [{ name: 'workflow', input: { action: 'resume' } }] }
@@ -471,32 +451,30 @@ it('resumes through a fresh RunStore after an unknown model response without rep
   expect(h.requests).toHaveLength(3)
 })
 
-it('does not complete an agent stage from a late response after Stop', async () => {
+it('does not accept a late session response after Stop', async () => {
   const entered = deferred(), late = deferred()
   const h = await fixture(async () => { entered.resolve(); await late.promise; return { content: '这条迟到回复不能完成阶段。' } })
   cleanups.push(async () => late.resolve())
-  const started = await h.engine.start(h.input({ workflow: stages() }), undefined, h.prepared)
+  const started = await h.engine.start(h.input(), undefined, h.prepared)
   await entered.promise
   const stopping = h.engine.stop(started.runId); late.resolve(); await stopping
   const ended = await h.engine.wait(started.runId)
   expect(ended.status).toBe('stopped')
-  expect(ended.workflow?.nodes.understand.status).not.toBe('succeeded')
-  expect(ended.workflow?.nodes.finish.status).toBe('pending')
-  expect(ended.workflow?.status).not.toBe('completed')
+  expect(ended.requests[0].assistantMessageIndex).toBeUndefined()
+  expect(JSON.stringify(ended.messages)).not.toContain('这条迟到回复')
   expect(h.requests).toHaveLength(1)
   expect(h.providerErrors).toEqual([])
 })
 
 it('rejects stale revisions and attempts to rewrite a completed stage through the exposed workflow tool', async () => {
   const definition = stages()
-  const changed = structuredClone(definition); (changed.nodes[0] as Extract<WorkflowNode, { kind: 'agent' }>).task = 'rewrite completed content'
+  const changed = structuredClone(definition); changed.nodes[0] = note('understand', 'rewrite completed content')
   const h = await fixture((request, turn) => {
-    if (turn === 1) return { content: '已确认需保留批注。' }
-    expect(currentStage(request).current?.id).toBe('finish')
-    if (turn === 2) return { calls: [{ name: 'workflow', input: { action: 'revise', revision: 0, definition, reason: 'stale revision' } }] }
+    expect(currentStage(request).nodes.at(-1)).toMatchObject({ id: 'finish', status: 'succeeded' })
+    if (turn === 1) return { calls: [{ name: 'workflow', input: { action: 'revise', revision: 0, definition, reason: 'stale revision' } }] }
     expect(lastReceipt(request)).toMatchObject({ kind: 'error' })
-    if (turn === 3) return { calls: [{ name: 'workflow', input: { action: 'revise', revision: 1, definition: changed, reason: 'rewrite old stage' } }] }
-    expect(turn).toBe(4)
+    if (turn === 2) return { calls: [{ name: 'workflow', input: { action: 'revise', revision: 1, definition: changed, reason: 'rewrite old stage' } }] }
+    expect(turn).toBe(3)
     return { content: '保持已完成阶段，完成剩余交付。' }
   })
   const ended = await h.run({ workflow: definition })
@@ -515,69 +493,58 @@ it('persists stage results in the existing run journal and refuses a corrupted g
   corrupt.version++
   await h.runs.save(corrupt, { checkpoint: true })
   const cold = new ExecutionRunStore(h.runsDirectory)
-  const checkpointFile = (await readdir(h.runsDirectory)).find(filename => filename.endsWith('.json'))!
+  const checkpointFile = (await readdir(h.runsDirectory)).find(filename => filename.endsWith('.json') && !filename.includes('.workflow-'))!
   const originalBytes = await readFile(path.join(h.runsDirectory, checkpointFile))
   await expect(cold.read(ended.runId)).rejects.toThrow(/历史运行记录无法读取/)
   expect(cold.recoveryIssues.length).toBeGreaterThan(0)
   expect(await readFile(path.join(h.runsDirectory, checkpointFile))).toEqual(originalBytes)
 })
 
-it('uses an explicit structured agent result for branching without treating it as extra file authority', async () => {
+it('branches only on structured tool receipts within the same file authority', async () => {
   const definition = graph([
-    agent('decide', '决定作品使用方式'),
-    { id: 'write', kind: 'tool', needs: ['decide'], when: { node: 'decide', path: ['mode'], equals: 'open' },
-      call: { name: 'file.write', input: { path: 'decision.txt', mode: 'create', content: ref('decide', 'summary') } } },
-    { ...agent('unneeded', '仅在需要导航时制作路径', ['decide']), when: { node: 'decide', path: ['mode'], equals: 'navigation' } },
+    { id: 'decide', kind: 'tool', call: { name: 'file.read', input: { path: 'plan.txt' } } },
+    { id: 'write', kind: 'tool', needs: ['decide'], when: { node: 'decide', path: ['data', 'text'], equals: '开放探索无需固定导航' },
+      call: { name: 'file.write', input: { path: 'decision.txt', mode: 'create', content: ref('decide', 'data', 'text') } } },
+    { ...note('unneeded', '仅在需要导航时制作路径', ['decide']), when: { node: 'decide', path: ['data', 'text'], equals: 'navigation' } },
   ])
-  const h = await fixture((request, turn) => {
-    if (turn === 1) {
-      expect(currentStage(request).current?.id).toBe('decide')
-      return { calls: [{ name: 'workflow', input: { action: 'complete', output: { mode: 'open', summary: '开放探索无需固定导航' } } }] }
-    }
-    return { content: '开放体验方案已落实。' }
-  })
+  const h = await fixture(() => ({ content: '开放体验方案已落实。' }))
+  await h.seed('plan.txt', '开放探索无需固定导航')
   const ended = await h.run({ workflow: definition })
   expect(ended.status).toBe('completed')
   expect(ended.workflow).toMatchObject({ status: 'completed', nodes: {
-    decide: { status: 'succeeded', output: { mode: 'open' } }, write: { status: 'succeeded' }, unneeded: { status: 'skipped' },
+    decide: { status: 'succeeded', callId: ended.tools[0].callId }, write: { status: 'succeeded' }, unneeded: { status: 'skipped' },
   } })
   expect(await h.text('decision.txt')).toBe('开放探索无需固定导航')
-  expect(h.requests.length).toBeLessThanOrEqual(2)
+  expect(h.requests.length).toBeLessThanOrEqual(1)
 })
 
 it('hands an unsaved real GLX draft from making to checking before whole-task save settlement', async () => {
   let target = '', documentId = '', originalBytes: Buffer | undefined
-  const definition = graph([agent('make', '创作当前 GLX 草稿'), agent('check', '检查前阶段草稿并保存', ['make'])])
+  const definition = graph([
+    { id: 'create', kind: 'tool', call: { name: 'file.write', input: { mode: 'create', name: 'stage-draft.glx', kind: 'glx-v2' } } },
+    { id: 'make', kind: 'tool', needs: ['create'], call: { name: 'file.patch',
+      input: { source: 'project', project: ref('create', 'data', 'target'), path: 'index.html',
+        oldText: '<!doctype html><meta charset="utf-8">', newText: '<h1>交给检查阶段的原件</h1>' } } },
+  ])
   const h = await fixture(async (request, turn) => {
     const stage = currentStage(request)
+    expect(stage.nodes.map(n => n.status)).toEqual(['succeeded', 'succeeded'])
     if (turn === 1) {
-      expect(stage.current?.id).toBe('make')
-      return { calls: [{ name: 'file.write', input: { mode: 'create', name: 'stage-draft.glx', kind: 'glx-v2' } }] }
-    }
-    if (turn === 2) {
-      const data = lastReceipt(request).data; target = data.target; documentId = data.documentId
-      originalBytes = await readFile(path.join(h.workspaceRoot, 'stage-draft.glx'))
-      return { calls: [{ name: 'file.patch', input: { source: 'project', project: target, path: 'index.html',
-        oldText: '<!doctype html><meta charset="utf-8">', newText: '<h1>交给检查阶段的原件</h1>' } }] }
-    }
-    if (turn === 3) {
-      expect(stage.current?.id).toBe('make')
-      expect(lastReceipt(request)).toMatchObject({ kind: 'read', data: { status: 'applied', path: 'index.html' } })
+      expect(stage.results.make).toMatchObject({ output: { kind: 'read', data: { status: 'applied', path: 'index.html' } } })
+      const created = (await h.runs.read(h.runId))!.tools[0].result
+      if (created?.kind !== 'read') throw new Error('missing creation receipt')
+      ;({ target, documentId } = created.data as { target: string; documentId: string })
       expect(await h.host.internalAPI.read(documentId)).toMatchObject({ revision: 1, dirty: true })
-      expect(await readFile(path.join(h.workspaceRoot, 'stage-draft.glx'))).toEqual(originalBytes)
-      return { content: '本阶段创作稿已完成；交给检查阶段核对并保存。' }
-    }
-    expect(stage.current?.id).toBe('check')
-    if (turn === 4) {
+      originalBytes = await readFile(path.join(h.workspaceRoot, 'stage-draft.glx'))
       const persisted = await new ExecutionRunStore(h.runsDirectory).read(h.runId)
       expect(persisted?.status).toBe('running')
       expect(persisted?.workflow?.nodes.make.status).toBe('succeeded')
-      expect(JSON.stringify(stage.current!.inputs)).toContain('交给检查阶段核对并保存')
+      expect(persisted?.tools.at(-1)?.call.name).toBe('file.patch')
       expect(await h.host.internalAPI.read(documentId)).toMatchObject({ revision: 1, dirty: true })
       expect(executionCompletionIssues(persisted!).some(issue => issue.status === 'unsaved')).toBe(true)
       return { calls: [{ name: 'file.save', input: { target } }] }
     }
-    expect(turn).toBe(5)
+    expect(turn).toBe(2)
     expect(lastReceipt(request), JSON.stringify(lastReceipt(request))).toMatchObject({ kind: 'read',
       data: { status: 'saved', savedRevision: 1, currentRevision: 1, dirty: false } })
     expect(await h.host.internalAPI.read(documentId)).toMatchObject({ revision: 1, dirty: false })
@@ -601,30 +568,31 @@ it('hands an unsaved real GLX draft from making to checking before whole-task sa
     writer: workbenchExportWriter,
   }) })
   const ended = await h.run({ workflow: definition })
-  expect(ended.status).toBe('completed')
-  expect(ended.workflow).toMatchObject({ status: 'completed', nodes: { make: { status: 'succeeded' }, check: { status: 'succeeded' } } })
+  expect(ended.status, JSON.stringify([ended.failure, ended.workflow?.nodes])).toBe('completed')
+  expect(ended.workflow).toMatchObject({ status: 'completed', nodes: { create: { status: 'succeeded' }, make: { status: 'succeeded' } } })
   expect(ended.tools.map(tool => tool.call.name)).toEqual(['file.write', 'file.patch', 'file.save'])
   expect(executionCompletionIssues(ended)).toEqual([])
   expect(await readFile(path.join(h.workspaceRoot, 'stage-draft.glx'))).not.toEqual(originalBytes)
-  expect(h.requests).toHaveLength(5)
+  expect(h.requests).toHaveLength(2)
 })
 
 it('cancels an old-round write after workflow.start without inventing an attempted delivery or partial result', async () => {
-  const definition = graph([agent('organize', '整理当前文字并回答')])
+  const definition = graph([note('organize', '整理当前文字并回答')])
   const h = await fixture((request, turn) => {
     if (turn === 1) return { calls: [
       { name: 'workflow', input: { action: 'start', definition } },
       { name: 'file.write', input: { path: 'obsolete.txt', mode: 'create', content: 'must never be dispatched' } },
     ] }
     expect(turn).toBe(2)
-    expect(currentStage(request).current?.id).toBe('organize')
+    expect(currentStage(request).nodes).toMatchObject([{ id: 'organize', status: 'succeeded' }])
     return { content: '整理完成，无需生成文件。' }
   })
   const execute = vi.spyOn(h.files, 'execute')
   const ended = await h.run({ orchestration: 'workflow' })
   expect(ended.status).toBe('completed')
   expect(ended.workflow?.status).toBe('completed')
-  expect(ended.tools).toHaveLength(2)
+  expect(ended.tools).toHaveLength(3)
+  expect(ended.tools[2].call.name).toBe('task.note')
   expect(ended.tools[1]).toMatchObject({ notInvokedReason: 'workflow', state: 'returned',
     call: { name: 'file.write' }, result: { kind: 'read', data: { status: 'not-started' } } })
   expect(execute).not.toHaveBeenCalled()
@@ -633,10 +601,10 @@ it('cancels an old-round write after workflow.start without inventing an attempt
   expect(h.requests).toHaveLength(2)
 })
 
-it('does not seal an agent stage when stop arrives inside its settlement barrier', async () => {
+it('does not seal the session when stop arrives inside its settlement barrier', async () => {
   const h = await fixture(() => ({ content: '这是停止前刚返回的旧阶段结果。' }))
-  const gate = holdStageSettlement(h.engine)
-  const started = await h.engine.start(h.input({ workflow: stages() }), undefined, h.prepared)
+  const gate = holdSettlement(h.engine)
+  const started = await h.engine.start(h.input(), undefined, h.prepared)
   await gate.entered.promise
   const stopped = h.engine.stop(started.runId)
   gate.release.resolve()
@@ -644,52 +612,36 @@ it('does not seal an agent stage when stop arrives inside its settlement barrier
   const ended = await h.engine.wait(started.runId)
   expect(h.providerErrors).toEqual([])
   expect(ended.status).toBe('stopped')
-  expect(ended.workflow?.nodes.understand.status).not.toBe('succeeded')
-  expect(ended.workflow?.nodes.understand.finishedAt).toBeUndefined()
-  expect(ended.workflow?.nodes.finish.status).toBe('pending')
+  expect(ended.status).not.toBe('completed')
   expect(h.requests).toHaveLength(1)
 })
 
-it('reopens the same agent stage for steering accepted during settlement and passes only the revised result onward', async () => {
+it('reopens the session for steering accepted during settlement and commits only the revised answer', async () => {
   const h = await fixture(async (request, turn) => {
     if (turn === 1) return { content: '旧判断：替换全部原始表格。' }
-    const stage = currentStage(request)
-    if (turn === 2) {
-      expect(stage.current?.id).toBe('understand')
-      expect(stage.needsReview).toBe(true)
-      expect(JSON.stringify(request.messages)).toContain('保留表格，改为只修改标题')
-      const persisted = await new ExecutionRunStore(h.runsDirectory).read(h.runId)
-      expect(persisted?.workflow?.nodes.understand).toMatchObject({ status: 'running' })
-      expect(persisted?.workflow?.nodes.understand.finishedAt).toBeUndefined()
-      return { calls: [{ name: 'workflow', input: { action: 'resume' } }] }
-    }
-    if (turn === 3) {
-      expect(stage.current?.id).toBe('understand')
-      expect(stage.needsReview).toBe(false)
-      return { content: '新判断：保留原始表格，仅修改标题。' }
-    }
-    expect(turn).toBe(4)
-    expect(stage.current?.id).toBe('finish')
-    expect(JSON.stringify(stage.current!.inputs)).toContain('新判断：保留原始表格')
-    expect(JSON.stringify(stage.current!.inputs)).not.toContain('旧判断')
-    return { content: '已按更新后的范围完成。' }
+    expect(turn).toBe(2)
+    expect(JSON.stringify(request.messages)).toContain('保留表格，改为只修改标题')
+    const persisted = await new ExecutionRunStore(h.runsDirectory).read(h.runId)
+    expect(persisted?.status).toBe('running')
+    expect(persisted?.steering?.[0].appliedAt).toBeDefined()
+    return { content: '新判断：保留原始表格，仅修改标题。' }
   })
-  const gate = holdStageSettlement(h.engine)
-  const started = await h.engine.start(h.input({ workflow: stages() }), undefined, h.prepared)
+  const gate = holdSettlement(h.engine)
+  const started = await h.engine.start(h.input(), undefined, h.prepared)
   await gate.entered.promise
   await h.engine.steer(started.runId, 'during-stage-settlement', '保留表格，改为只修改标题')
   gate.release.resolve()
   const ended = await h.engine.wait(started.runId)
   if (h.providerErrors.length) throw h.providerErrors[0]
   expect(ended.status).toBe('completed')
-  expect(ended.workflow?.status).toBe('completed')
-  expect(ended.workflow?.nodes.understand.messageIndex).toBe(ended.requests[2].assistantMessageIndex)
-  expect(h.requests).toHaveLength(4)
+  expect(executionFinalReply(ended)).toContain('新判断：保留原始表格')
+  expect(executionFinalReply(ended)).not.toContain('旧判断')
+  expect(h.requests).toHaveLength(2)
 })
 
-it('retains a completed write but replans an unstarted sibling with a new attempt identity and payload after steering', async () => {
+it('retains a completed write but replans an unstarted dependency with a new attempt identity and payload after steering', async () => {
   const first: WorkflowNode = { id: 'first', kind: 'tool', call: { name: 'file.write', input: { path: 'first.txt', mode: 'create', content: 'keep the completed first write' } } }
-  const second: WorkflowNode = { id: 'second', kind: 'tool', call: { name: 'file.write', input: { path: 'obsolete.txt', mode: 'create', content: 'old second payload' } } }
+  const second: WorkflowNode = { id: 'second', needs: ['first'], kind: 'tool', call: { name: 'file.write', input: { path: 'obsolete.txt', mode: 'create', content: 'old second payload' } } }
   const replacement: WorkflowNode = { ...second, call: { name: 'file.write', input: { path: 'replacement.txt', mode: 'create', content: 'new second payload' } } }
   const entered = deferred(), release = deferred()
   let obsoleteCallId = ''
@@ -715,10 +667,19 @@ it('retains a completed write but replans an unstarted sibling with a new attemp
   vi.spyOn(h.files, 'execute').mockImplementation(async (...args) => {
     if (args[1] === 'file.write') {
       const input = args[2] as { path: string }
-      if (input.path === 'first.txt') { entered.resolve(); await release.promise }
       applied.push(input.path)
     }
     return execute(...args)
+  })
+  const checkpoint = h.engine['checkpoint'].bind(h.engine)
+  let held = false
+  vi.spyOn(h.engine as unknown as { checkpoint(record: ExecutionRunRecord): Promise<void> }, 'checkpoint').mockImplementation(async record => {
+    await checkpoint(record)
+    if (!held && record.tools.some(t => t.state === 'pending' && (t.call.input as { path?: string }).path === 'obsolete.txt')) {
+      held = true
+      entered.resolve()
+      await release.promise
+    }
   })
   const started = await h.engine.start(h.input({ workflow: graph([first, second]) }), undefined, h.prepared)
   await entered.promise
@@ -740,14 +701,14 @@ it('retains a completed write but replans an unstarted sibling with a new attemp
 
 it('retains the active stage and its dependency across pressure without a summary provider', async () => {
   const h = await fixture((request, turn) => {
-    if (turn === 1) return { content: '保留尾页批注' }
     const stage = currentStage(request)
-    expect(stage.current?.task).toBe('根据前阶段成果完成交付')
-    expect(JSON.stringify(stage.current?.inputs)).toContain('保留尾页批注')
+    expect(stage.nodes.at(-1)).toMatchObject({ id: 'finish', status: 'succeeded' })
+    expect(JSON.stringify(stage.results)).toContain('保留尾页批注')
+    if (turn === 1) return { calls: [{ name: 'file.list', input: {} }] }
     if (turn === 2) return { content: 'x'.repeat(400_000), calls: [{ name: 'file.list', input: {} }] }
     return { content: '已完成' }
   })
-  const ended = await h.run({ workflow: stages(), selection: { ...selection, contextWindow: 110_000 } })
+  const ended = await h.run({ workflow: graph([note('finish', '保留尾页批注')]), selection: { ...selection, contextWindow: 110_000 } })
   expect(h.providerErrors).toEqual([])
   expect(ended.status).toBe('completed')
   expect(ended.compacted?.fromMessage).toBeDefined()

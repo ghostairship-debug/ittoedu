@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { resolveWorkflowDefinition, workflowInputSchema, workflowPresetIds, workflowPresets, workflowTool } from '../../src/core/tools/WorkflowTools'
+import { resolveWorkflowDefinition, workflowInputSchema, workflowTool } from '../../src/core/tools/WorkflowTools'
 
 const definition = {
-  schemaVersion: 1 as const,
+  schemaVersion: 2 as const,
   name: '核对并处理',
   nodes: [
-    { id: 'inspect', kind: 'agent' as const, task: '读取当前内容并确定修改范围。' },
+    { id: 'inspect', kind: 'worker' as const, task: '读取当前内容并确定修改范围。' },
     { id: 'apply', kind: 'tool' as const, needs: ['inspect'], when: { node: 'inspect', path: ['approved'], equals: true },
       call: { name: 'file.patch', input: { path: { $ref: { node: 'inspect', path: ['path'] } }, edits: [] } } },
   ],
@@ -28,12 +28,12 @@ describe('single workflow tool input boundary', () => {
     expect(workflowTool.name).toBe('workflow')
     expect(workflowTool.inputSchema.type).toBe('object')
     expect(() => JSON.stringify(workflowTool.inputSchema)).not.toThrow()
-    expect(workflowTool.description).toContain('正常回复默认完成该阶段')
+    expect(workflowTool.description).toContain('软件生成身份、图、冻结来源、交接、等待')
     expect(workflowTool.description).toContain('简单任务默认直接完成')
   })
 
   it('accepts exactly one preset or custom graph for start and retains branch/output references', () => {
-    expect(workflowInputSchema.parse({ action: 'start', preset: 'create' })).toEqual({ action: 'start', preset: 'create' })
+    expect(workflowInputSchema.safeParse({ action: 'start', preset: 'create' }).success).toBe(false)
     expect(resolveWorkflowDefinition({ action: 'start', definition })).toEqual(definition)
     for (const input of [
       { action: 'start' },
@@ -53,10 +53,10 @@ describe('single workflow tool input boundary', () => {
     expect(workflowInputSchema.safeParse({ action: 'revise', preset: 'change', revision: 3, reason: '调整' }).success).toBe(false)
   })
 
-  it('lets the host identify the current node and keeps stage output separate from host state', () => {
-    expect(workflowInputSchema.parse({ action: 'complete' })).toEqual({ action: 'complete', outcome: 'succeeded' })
+  it('rejects attempts to forge completion without an execution receipt', () => {
+    expect(workflowInputSchema.safeParse({ action: 'complete' }).success).toBe(false)
     for (const outcome of ['succeeded', 'failed', 'skipped']) {
-      expect(workflowInputSchema.safeParse({ action: 'complete', outcome, output: { observed: false, rows: [1, null, 'a'] }, reason: '实际结果' }).success).toBe(true)
+      expect(workflowInputSchema.safeParse({ action: 'complete', outcome, output: { observed: false, rows: [1, null, 'a'] }, reason: '实际结果' }).success).toBe(false)
     }
     for (const extra of [{ nodeId: 'other' }, { status: 'completed' }, { permission: 'workspace' }]) {
       expect(workflowInputSchema.safeParse({ action: 'complete', ...extra }).success).toBe(false)
@@ -79,38 +79,22 @@ describe('single workflow tool input boundary', () => {
   it('rejects malformed nodes and prototype traversal before the execution owner validates graph semantics', () => {
     for (const nodes of [
       [],
-      [{ id: 'one', kind: 'agent', task: ' ' }],
-      [{ id: '__proto__', kind: 'agent', task: '执行' }],
+      [{ id: 'one', kind: 'worker', task: ' ' }],
+      [{ id: '__proto__', kind: 'worker', task: '执行' }],
       [{ id: 'one', kind: 'tool', call: { name: 'read' } }],
-      [{ id: 'one', kind: 'agent', task: '执行', when: { node: 'prior', path: ['constructor'], equals: true } }],
-      [{ id: 'one', kind: 'agent', task: '执行', state: 'succeeded' }],
+      [{ id: 'one', kind: 'worker', task: '执行', when: { node: 'prior', path: ['constructor'], equals: true } }],
+      [{ id: 'one', kind: 'worker', task: '执行', state: 'succeeded' }],
     ]) expect(workflowInputSchema.safeParse({ action: 'start', definition: { ...definition, nodes } }).success).toBe(false)
   })
 })
 
-describe('short reusable workflow presets', () => {
-  it('allows the creation preset to finish without mandatory intermediate manuscripts', () => {
-    const creation = resolveWorkflowDefinition({ action: 'start', preset: 'create' })!
-    expect(creation.nodes).toEqual([expect.objectContaining({ kind: 'agent', task: expect.stringContaining('实际使用动作') })])
-  })
+it.each(['create', 'change', 'research'])('rejects the retired %s shortcut and schema v1', preset => {
+  expect(() => resolveWorkflowDefinition({ action: 'start', preset })).toThrow()
+  expect(() => resolveWorkflowDefinition({ action: 'start', definition: { ...definition, schemaVersion: 1 } })).toThrow()
+})
 
-  it.each(workflowPresetIds.filter(id => id !== 'create'))('%s preserves dependencies and preset data on model revision', preset => {
-    const first = resolveWorkflowDefinition({ action: 'start', preset })!
-    expect(first.nodes).toHaveLength(3)
-    expect(first.nodes.every(node => node.kind === 'agent')).toBe(true)
-    expect(first.nodes[1].needs).toEqual([first.nodes[0].id])
-    expect(first.nodes[2].needs).toEqual([first.nodes[0].id, first.nodes[1].id])
-    first.name = '本轮已调整'
-    first.nodes[1].needs!.push('changed')
-    const second = resolveWorkflowDefinition({ action: 'start', preset })!
-    expect(second).toEqual(workflowPresets[preset])
-    expect(second.name).not.toBe(first.name)
-    expect(second.nodes[1].needs).not.toContain('changed')
-  })
-
-  it('does not mutate the caller custom graph during resolution', () => {
-    const resolved = resolveWorkflowDefinition({ action: 'start', definition })!
-    resolved.nodes[1].needs!.push('changed')
-    expect(definition.nodes[1].needs).toEqual(['inspect'])
-  })
+it('isolates revisions of reusable plans and preserves dependencies', () => {
+  const first = resolveWorkflowDefinition({ action: 'start', definition })!
+  first.nodes[1]!.needs!.push('extra')
+  expect(resolveWorkflowDefinition({ action: 'start', definition })!.nodes[1]!.needs).toEqual(['inspect'])
 })

@@ -67,7 +67,7 @@ export function repairWorkflowChecks(state: WorkflowState, input: WorkflowRepair
   if (current.definition.schemaVersion !== 2) unsafe('failed-check replacement requires isolated schemaVersion 2')
   if (current.revision !== input.revision) unsafe(`revision conflict: expected ${input.revision}, current ${current.revision}`)
   if (!Number.isSafeInteger(current.revision + 1)) unsafe('revision exceeds safe integer range')
-  if (current.activeNodeId || Object.values(current.nodes).some(node => node.status === 'running'))
+  if (Object.values(current.nodes).some(node => node.status === 'running'))
     unsafe('an admitted node still awaits its original receipt')
   const replacements = { ...current.replacements }, additions: WorkflowNode[] = [], repaired = new Set<string>()
   for (const repair of input.repairs) {

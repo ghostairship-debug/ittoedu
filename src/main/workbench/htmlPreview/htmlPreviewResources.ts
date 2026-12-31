@@ -1,4 +1,4 @@
-import { promises as fs } from 'node:fs'
+import { createReadStream, promises as fs } from 'node:fs'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
@@ -6,7 +6,7 @@ import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { sourceResourceFiles } from '../documentSourceResources'
 import { htmlResourceSources } from '../../../core/htmlImport/extractHtmlResources'
 import { analyzeHtmlResources } from '../htmlImport/htmlResourceAnalysis'
-import { captureHtmlClosure } from '../htmlImport/readHtmlClosure'
+import { captureHtmlClosure, readHtmlMediaDirectory } from '../htmlImport/readHtmlClosure'
 import type { HtmlResourceSource } from '../../../core/htmlImport/types'
 import { isContainedPath } from './htmlPreviewProtocol'
 
@@ -92,7 +92,7 @@ type ResourceCollection = { sources: HtmlResourceSource[]; dependencies: Readonl
 /** An untitled lease has no directory. Resource-only edits advance the same
  * revision as source edits, so its file map and remote grants advance together. */
 export function createDraftHtmlPreviewResources() {
-  let current: { revision: number; files: Map<string, Uint8Array>; sources?: Promise<HtmlResourceSource[]>; csvImports?: string[] } | undefined
+  let current: { linkedSourceVersion?: string; revision: number; files: Map<string, Uint8Array>; sources?: Promise<HtmlResourceSource[]>; csvImports?: string[] } | undefined
   function forSnapshot(snapshot: DocumentSnapshot) {
     if (current?.revision !== snapshot.revision) {
       current = { revision: snapshot.revision, files: sourceResourceFiles(snapshot.model.resources) }
@@ -102,10 +102,17 @@ export function createDraftHtmlPreviewResources() {
   return {
     read: (snapshot: DocumentSnapshot, relativePath: string) => forSnapshot(snapshot).files.get(relativePath),
     csvImports: () => current?.csvImports,
+    localFiles: async () => ({ linkedSourceVersion: current?.linkedSourceVersion }),
     collect(source: string, snapshot: DocumentSnapshot) {
       const draft = forSnapshot(snapshot)
       return draft.sources ??= analyzeHtmlResources({ html: source, siblingFiles: draft.files })
         .then(result => {
+          const linked = new Map<string, Uint8Array>()
+          for (const name of result.localReferences) {
+            const bytes = draft.files.get(name)
+            if (bytes) linked.set(name, bytes)
+          }
+          draft.linkedSourceVersion = linkedSourceVersion(linked)
           draft.csvImports = result.csvImports?.filter(name => draft.files.has(name.split(/[?#]/, 1)[0]!))
           return htmlResourceSources(result.remoteReferences)
         })
@@ -121,13 +128,23 @@ type ReadCurrent = (relative: string, filename: string) => Promise<Uint8Array | 
 
 const isSource = (filename: string) => /\.(?:css|m?js|html?|svg|json|csv|txt)$/i.test(filename)
 
+// Include every referenced asset, independent of extension or read order.
+export function linkedSourceVersion(files: ReadonlyMap<string, Uint8Array | string>) {
+  const sources: [string, string][] = []
+  for (const [name, value] of files) if (value !== 'missing')
+    sources.push([name, typeof value === 'string' ? value : resourceDigest(value)])
+  if (!sources.length) return
+  return createHash('sha256').update(JSON.stringify(sources.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))).digest('hex')
+}
+
 /** Follow local source references only. The same HTML parser resolves nested CSS, scripts and frames for export. */
 async function collectResourceSources(source: string, root: string, current?: ReadCurrent,
   extractResources = analyzeHtmlResources): Promise<ResourceCollection> {
   const dependencies = new Map<string, string>()
   const result = await captureHtmlClosure({ html: source, portableData: true, extractResources,
+    readRelativeDirectory: relative => readHtmlMediaDirectory(root, root, relative),
     readRelative: async relative => {
-      if (current ? !isSource(relative) : !/\.css$/i.test(relative)) return
+      if (!isSource(relative)) return
       dependencies.set(relative, 'missing')
       const target = await resolveHtmlPreviewResource(root, relative)
       if (!target) return
@@ -204,7 +221,20 @@ export function createHtmlPreviewResourceCollector(
   async function localFiles() {
     if (!retained) return {}
     const { root, collection } = retained
-    const references = collection.localReferences ?? collection.dependencies.keys()
+    const references = collection.localReferences ?? [...collection.dependencies.keys()]
+    const versions = new Map(collection.dependencies)
+    // Stream binary assets without retaining media in the parser or the lease.
+    // A session capture already supplies digests for its entire closure.
+    for (const name of references) {
+      if (versions.has(name)) continue
+      const file = await resolveHtmlPreviewResource(root, name)
+      if (!file) continue
+      try {
+        const hash = createHash('sha256')
+        for await (const chunk of createReadStream(file)) hash.update(chunk)
+        versions.set(name, hash.digest('hex'))
+      } catch { /* A removed or unreadable resource is absent from this load. */ }
+    }
     const data = /\.(?:csv|json|txt)$/i
     const names = Array.from(references).filter(name => /\.(?:glb|m?js)$/i.test(name) || data.test(name))
     const files = await Promise.all(names.map(name => resolveHtmlPreviewResource(root, name)))
@@ -216,7 +246,8 @@ export function createHtmlPreviewResourceCollector(
     })
     const localData = files.flatMap((file, i) => file && data.test(names[i]) && collection.dependencies.has(names[i])
       ? [{ name: names[i], path: file }] : [])
-    return { ...(localModels.length && { localModels }), ...(localScripts.length && { localScripts }),
+    const version = linkedSourceVersion(versions)
+    return { ...(version && { linkedSourceVersion: version }), ...(localModels.length && { localModels }), ...(localScripts.length && { localScripts }),
       ...(localData.length && { localData }) }
   }
   return Object.assign(collect, { localFiles, csvImports: () => retained?.collection.csvImports })

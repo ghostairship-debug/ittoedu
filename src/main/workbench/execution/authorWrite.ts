@@ -29,16 +29,29 @@ function options(tools: readonly ModelToolDefinition[]) {
   const destination = reuse ? z.union([nonempty, z.literal(true), explicit]) : z.union([nonempty, explicit])
   const schema = z.strictObject({
     to: nonempty.optional(), body: body.optional(), offline: destination.optional(),
-    finish: z.boolean().optional(), note: text.optional(),
+    finish: z.boolean().optional(), reply: z.boolean().optional(), note: text.optional(),
   })
   return { write, patch, page, exportPage, offline, reuse, schema }
 }
 
-export function authorWrite(tools: readonly ModelToolDefinition[]): ModelToolDefinition | undefined {
+// A manuscript's complete source belongs to the independent author. The main
+// session names a real text path, never an opaque handle with an unknown suffix.
+const plainTextPath = /\.(?:[mM][dD]|[tT][xX][tT]|[jJ][sS][oO][nN]|[cC][sS][vV])$/
+export const delegateManuscript = '整稿写入仅限 .md、.txt、.json、.csv 路径。网页、代码或多文件作品请用 produce 委托独立作者。'
+
+export function authorWrite(tools: readonly ModelToolDefinition[], main = false): ModelToolDefinition | undefined {
   const choices = options(tools)
   if (!choices) return
   const { write, patch, page, exportPage, offline, reuse, schema } = choices
   const { $schema, ...inputSchema } = z.toJSONSchema(offline ? schema : schema.omit({ offline: true }))
+  if (main && write) {
+    // Keep the object root used by both API tools and CLI dynamic tools.
+    Object.assign(inputSchema, { anyOf: [
+      { required: ['to', 'body'], properties: { to: { pattern: plainTextPath.source }, body: { type: 'string' } } },
+      ...(patch ? [{ required: ['body'], properties: { body: { type: 'array' } } }] : []),
+      ...(offline && exportPage ? [{ required: ['offline'], not: { required: ['body'] } }] : []),
+    ] })
+  }
   return { name: 'write', inputSchema: inputSchema as ModelJsonObject,
     description: (write ? '交一件原文。路径只新建，替换用已读引用。' : '')
       + (patch ? '同稿局改给一组旧文和新文，已绑定可省 to。old 可用 read 的 {ref} 或已读的同段唯一首尾 {start,end}（含首尾）。' : '')
@@ -48,7 +61,7 @@ export function authorWrite(tools: readonly ModelToolDefinition[]): ModelToolDef
       + '普通稿 finish=true 才结束，可附 note。' }
 }
 
-type Submission = { call: ModelToolCall; entry?: string; offline?: string | true; finish?: boolean; note?: string }
+type Submission = { call: ModelToolCall; entry?: string; offline?: string | true; finish?: boolean; reply?: boolean; note?: string }
 
 // Show the correction in the author's own vocabulary only when a group was
 // actually rejected. The professional file.patch receipt stays unchanged.
@@ -115,7 +128,7 @@ function followQuote(part: AuthorExcerpt, history: readonly ExecutionToolRecord[
 /** Translate only the author's choices. The original services own version,
  * permission, location and delivery checks on the resulting native call. */
 export function resolveAuthorWrite(input: unknown, tools: readonly ModelToolDefinition[],
-  context: { targets: ReadonlySet<string>; bound?: boolean; root?: string; excerpts?: ReadonlyMap<string, AuthorExcerpt>
+  context: { main?: boolean; targets: ReadonlySet<string>; bound?: boolean; root?: string; excerpts?: ReadonlyMap<string, AuthorExcerpt>
     boundPath?: string; passages?: (path: string) => readonly AuthorExcerpt[]
     history?: readonly ExecutionToolRecord[] }): Submission {
   const choices = options(tools)
@@ -129,14 +142,16 @@ export function resolveAuthorWrite(input: unknown, tools: readonly ModelToolDefi
       && item.old === item.text && placeholder.safeParse(item).success))
     if (body.length !== input.body.length) input = { ...input, body }
   }
-  const { to, body, offline: selected, finish, note } = schema.parse(input)
+  const { to, body, offline: selected, finish, reply, note } = schema.parse(input)
   if (selected && !choices.offline) throw new Error('当前未提供离线交件。')
   const entry = typeof selected === 'object' ? selected.entry : undefined
   const offline = typeof selected === 'object' ? selected.to : selected
   const closing = deliveryConclusion(finish ?? (context.bound && Array.isArray(body) ? true : undefined), note)
   const conclusion = { ...(finish !== undefined && { finish }), ...(closing.note && { note: closing.note }) }
-  const submission = { ...conclusion, ...(entry && { entry }), ...(offline && { offline }) }
+  const submission = { ...conclusion, ...(reply && { reply }), ...(entry && { entry }), ...(offline && { offline }) }
   const target = to && context.targets.has(to)
+  if (context.main && (typeof body === 'string' && (!to || target || !plainTextPath.test(to))
+    || body === undefined && !offline)) throw new Error(delegateManuscript)
   if (body === undefined) {
     if (offline) {
       if (!choices.exportPage || !(entry || to) || entry && to && entry !== to)
@@ -156,6 +171,11 @@ export function resolveAuthorWrite(input: unknown, tools: readonly ModelToolDefi
   const delivery = offline === true ? { reuseDestination: true } : offline ? { destination: offline } : {}
   if (typeof body === 'string') {
     if (!to) throw new Error('请给新件路径或已读稿件引用。')
+    if (context.main && (context.boundPath && context.root && !path.relative(path.resolve(context.root, to), path.resolve(context.root, context.boundPath))
+      || context.history?.some(t => t.call.name === 'file.read' && t.result?.kind === 'read'
+        && (t.result.data as { path?: string })?.path === path.resolve(context.root ?? '', to)))) {
+      return { ...submission, call: { name: 'file.write', input: { mode: 'replace', path: to, content: body } } }
+    }
     if (target) {
       if (offline) throw new Error('整件替换后请另交导出目标。')
       return { ...submission, call: { name: 'file.write', input: { mode: 'replace', target: to, content: body } } }

@@ -1,3 +1,5 @@
+import { maxRegionImageSide } from '../../../shared/workbench/visualRegion'
+
 export interface Point { x: number; y: number }
 export interface Size { width: number; height: number }
 export interface Box extends Point, Size {}
@@ -156,7 +158,7 @@ export function paintedBounds(marks: readonly Mark[], viewport: Size) {
 /** Source-in discards pixels outside the painted selection before any attachment is created. */
 export async function cropRegion(image: HTMLImageElement, viewport: Size, marks: readonly Mark[], crop: Box) {
   const { canvasContext, mask } = regionMask(marks, crop)
-  const scale = Math.min(image.naturalWidth / viewport.width, image.naturalHeight / viewport.height, 2560 / Math.max(crop.width, crop.height))
+  const scale = Math.min(image.naturalWidth / viewport.width, image.naturalHeight / viewport.height, maxRegionImageSide / Math.max(crop.width, crop.height))
   const output = scale === 1 ? canvasContext : context(Math.max(1, Math.round(crop.width * scale)), Math.max(1, Math.round(crop.height * scale)))
   if (output !== canvasContext) {
     output.scale(output.canvas.width / crop.width, output.canvas.height / crop.height)

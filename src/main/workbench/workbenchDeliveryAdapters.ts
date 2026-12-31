@@ -1,12 +1,13 @@
 import { publishNewFile, publicationIdentity } from './publishNewFile'
 import { serializeExport } from './selectedExport'
-import type { ExportTargetVersion } from './delivery/DocumentDeliveryService'
+import type { DocumentDeliveryServiceOptions, ExportTargetVersion } from './delivery/DocumentDeliveryService'
 import { DocumentSaveFailure } from '../../shared/workbench/documentSave'
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
-import type { ExportFormat } from '../../shared/workbench/toolPorts'
+import { isVideoFormat, type DeliveryFormat } from '../../shared/workbench/documentDelivery'
+import type { DocumentHostService } from './DocumentHostService'
 import type { ToolRunGrant } from '../../shared/workbench/tools'
 import { isInsideRoot } from '../../shared/workbench/executionPermission'
 import { startDirectory } from './execution/AgentFileService'
@@ -78,7 +79,7 @@ export async function resolveSaveDestination(
 
 export async function resolveExportDestination(
   runId: string, snapshot: DocumentSnapshot, requested: string | undefined,
-  suggestedName: string, _format: ExportFormat, fileAccess: (runId: string) => FileAccess,
+  suggestedName: string, format: DeliveryFormat, fileAccess: (runId: string) => FileAccess,
 ): Promise<string | null> {
   const scope = fileAccess(runId)
   if (scope?.permission === 'read-only') throw new Error('只读任务不能导出文件')
@@ -88,6 +89,20 @@ export async function resolveExportDestination(
     return null
   }
   const base = snapshot.binding.kind === 'file' ? path.dirname(snapshot.binding.path) : await preferredDirectory(scope)
+  // A second unnamed movie is a new delivery. Pick its name before rendering.
+  // The writer still checks the actual destination under the file lease.
+  const destination = async (filename: string) => {
+    if (requested || !isVideoFormat(format)) return filename
+    const { dir, name, ext } = path.parse(filename)
+    let candidate = filename
+    for (let n = 2; ; n++) {
+      try { await fs.lstat(candidate) } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return candidate
+        throw error
+      }
+      candidate = path.join(dir, name + ' (' + n + ')' + ext)
+    }
+  }
   const desired = requested ? path.resolve(scope.workspaceRoot ?? base, requested) : path.join(base, suggestedName)
   if (!requested && snapshot.binding.kind === 'file' && scope.permission === 'workspace') {
     const bound = await fs.realpath(base)
@@ -95,10 +110,20 @@ export async function resolveExportDestination(
       if (scope.boundPaths?.[snapshot.documentId] !== snapshot.binding.path)
         throw new Error('文档文件绑定已移到工作空间外，请重新发起任务并批准')
       // Only the original outside document could have received Engine approval.
-      return path.join(bound, suggestedName)
+      return destination(path.join(bound, suggestedName))
     }
   }
-  return authorizedPath(desired, scope)
+  return destination(await authorizedPath(desired, scope))
+}
+
+/** Resolve the renderer only for an explicit video or playback-page request. */
+export function videoDeliveryBuilder(host: DocumentHostService): NonNullable<DocumentDeliveryServiceOptions['buildVideo']> {
+  return async (snapshot, input, signal, render) => {
+    const { prepareVideo, preparePlaybackHtml } = await import('./video/exportVideo.js')
+    if (input.format === 'playback-html') return preparePlaybackHtml(host, snapshot, input, signal)
+    const { app } = await import('electron')
+    return prepareVideo(host, snapshot, input, signal, app.getPath('temp'), undefined, render)
+  }
 }
 
 /** The byte writer alone knows whether the publication syscall was entered. */

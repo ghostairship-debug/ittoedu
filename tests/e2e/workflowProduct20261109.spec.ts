@@ -235,14 +235,20 @@ test('Workflow product 20261109: office', async ({}, info) => {
     await e.page.getByRole('button', { name: 'AI 修改', exact: true }).click()
     const card = e.page.getByRole('dialog', { name: /^AI 修改：/ })
     await expect(card.getByRole('checkbox', { name: '仅修改此选区', exact: true })).not.toBeChecked()
-    const prompt = '请使用 change 工作流完成这份已有维修物资预算表的修改：先理解当前人工草稿与保留边界，再修改，最后核对真实结果。Data 中传感器数量改为6、单价改为28；工具包数量改为2、单价保持；传感器行备注改为“已按新批次调整”。保留人工预留金额、所有既有小计/合计公式、跨表总额公式和无关说明，核对公式随数据重算。直接在当前打开的工作簿草稿中修改，用正式 Office 读取和编辑能力；本轮不要保存或另存，留给我检查后手动保存。不要联网，不调用外部Agent或其他模型，不改其他文件。'
+    const prompt = '请使用版本 2 的自定义工作流，依次连接 office.inspect、office.edit、office.inspect 三个工具节点，完成这份已有维修物资预算表的修改：先理解当前人工草稿与保留边界，再修改，最后核对真实结果。Data 中传感器数量改为6、单价改为28；工具包数量改为2、单价保持；传感器行备注改为“已按新批次调整”。保留人工预留金额、所有既有小计/合计公式、跨表总额公式和无关说明，核对公式随数据重算。直接在当前打开的工作簿草稿中修改，用正式 Office 读取和编辑能力；本轮不要保存或另存，留给我检查后手动保存。不要联网，不调用外部Agent或其他模型，不改其他文件。'
     await card.getByRole('textbox', { name: 'AI 修改要求', exact: true }).fill(prompt)
     e.submitted(prompt); await card.getByRole('button', { name: '发送', exact: true }).click()
     const run = await e.settle(), workflow = run.workflow as WorkflowState | undefined
     expect(run.tools.some((tool: any) => tool.call.name === 'workflow' && tool.call.input.action === 'start'
-      && tool.call.input.preset === 'change' && tool.result?.kind !== 'error')).toBe(true)
+      && tool.call.input.definition?.schemaVersion === 2 && tool.result?.kind !== 'error')).toBe(true)
     expect(workflow?.status).toBe('completed'); expect(workflow?.definition.nodes).toHaveLength(3)
-    expect(workflow!.definition.nodes.every(node => node.kind === 'agent' && workflow!.nodes[node.id]?.status === 'succeeded')).toBe(true)
+    const definition = workflow!.definition
+    const edit = definition.nodes.find(node => node.kind === 'tool' && node.call.name === 'office.edit')!
+    const inspections = definition.nodes.filter(node => node.kind === 'tool' && node.call.name === 'office.inspect')
+    expect(inspections).toHaveLength(2)
+    expect(inspections.some(node => dependsOn(definition, edit.id, node.id))).toBe(true)
+    expect(inspections.some(node => dependsOn(definition, node.id, edit.id))).toBe(true)
+    expect(definition.nodes.every(node => workflow!.nodes[node.id]?.status === 'succeeded')).toBe(true)
     for (const name of ['office.inspect', 'office.edit']) expect(run.tools.some((tool: any) => tool.call.name === name && tool.result?.kind === 'read')).toBe(true)
     expect(run.input.fileContext.officeCard.restrictToSelection).toBe(false)
     await card.getByRole('button', { name: '关闭 AI 卡', exact: true }).click()
@@ -303,7 +309,7 @@ test('Workflow product 20261109: analysis', async ({}, info) => {
   try {
     await e.launch(true)
     const assistant = e.page.getByRole('region', { name: '创作助手', exact: true })
-    const prompt = '请用自定义、可按资料调整的 workflow 处理工作空间的 baseline.csv 和 current.csv；这是两份虚构站点用量资料，不需要创作课件或联网。先把两份读取放成没有彼此依赖的工具节点，让软件并行读取；下游分析阶段消费两份结果，按站点匹配比较。若只在一份资料出现某站点，应据此调整比较范围并单列未匹配站点，不能把缺失值当0。\n请由你定义阶段与依赖：计算共同站点数、共同站点行动前/后总用量、减少量以及相对于行动前的减少比例；将分析形成的完整JSON正文作为阶段输出，后续 file.write 工具节点直接引用该输出写入 result.json，不重新手抄正文。JSON包含 scope（matched-stations）、matchedStations、beforeTotal、afterTotal、reduction、reductionRate（0到1的小数）、unmatchedStations（站点名称数组）、note（简短解释比较范围）。读回并核对写入结果即可交付。不要修改两份来源，不使用外部Agent或其他模型，不新增无关文件。'
+    const prompt = '请用自定义、可按资料调整的 workflow 处理工作空间的 baseline.csv 和 current.csv；这是两份虚构站点用量资料，不需要创作课件或联网。先把两份读取放成没有彼此依赖的工具节点，让软件并行读取；下游独立 worker 节点使用同一模型消费两份结果，按站点匹配比较。若只在一份资料出现某站点，应据此调整比较范围并单列未匹配站点，不能把缺失值当0。\n请由你定义阶段与依赖：计算共同站点数、共同站点行动前/后总用量、减少量以及相对于行动前的减少比例；将分析形成的完整JSON正文作为阶段输出，后续 file.write 工具节点直接引用该输出写入 result.json，不重新手抄正文。JSON包含 scope（matched-stations）、matchedStations、beforeTotal、afterTotal、reduction、reductionRate（0到1的小数）、unmatchedStations（站点名称数组）、note（简短解释比较范围）。读回并核对写入结果即可交付。不要修改两份来源，不使用外部Agent或其他模型，不新增无关文件。'
     await assistant.getByRole('textbox', { name: '给果铃AI发消息', exact: true }).fill(prompt)
     e.submitted(prompt); await assistant.getByRole('button', { name: '发送', exact: true }).click()
     const run = await e.settle(), workflow = run.workflow as WorkflowState | undefined
@@ -317,10 +323,10 @@ test('Workflow product 20261109: analysis', async ({}, info) => {
     expect(readNodes).toHaveLength(2)
     expect(dependsOn(definition, readNodes[0].id, readNodes[1].id)).toBe(false)
     expect(dependsOn(definition, readNodes[1].id, readNodes[0].id)).toBe(false)
-    const analysisNodes = definition.nodes.filter(node => node.kind === 'agent' && readNodes.every(read => dependsOn(definition, node.id, read.id)))
+    const analysisNodes = definition.nodes.filter(node => node.kind === 'worker' && readNodes.every(read => dependsOn(definition, node.id, read.id)))
     expect(analysisNodes.length).toBeGreaterThan(0)
     const writer = definition.nodes.find(node => node.kind === 'tool' && node.call.name === 'file.write'
-      && hasOutputReference(node.call.input) && analysisNodes.some(agent => dependsOn(definition, node.id, agent.id)))
+      && hasOutputReference(node.call.input) && analysisNodes.some(worker => dependsOn(definition, node.id, worker.id)))
     expect(writer, 'The result is written by the dependent workflow tool node using stage output').toBeTruthy()
     const write = run.tools.find((tool: any) => tool.callId === workflow!.nodes[writer!.id]?.callId)
     expect(write?.result).toMatchObject({ kind: 'read', data: { saved: true } })
@@ -345,7 +351,7 @@ test('Workflow product 20261109: analysis', async ({}, info) => {
     e.facts.businessResult = { path: file, sha256: sha(bytes), result }
     e.facts.graphConsumption = { readNodes: readNodes.map(node => node.id), analysisNodes: analysisNodes.map(node => node.id),
       writerNode: writer!.id, writeCallId: write.callId, independentReadIntervals: intervals, overlapMs,
-      overlapBoundary: 'Millisecond node intervals show dispatch/settlement; zero overlap does not claim measured speedup. Agent stages share the main run context.' }
+      overlapBoundary: 'Millisecond node intervals show dispatch/settlement; zero overlap does not claim measured speedup. The worker consumes declared dependencies.' }
     await e.screenshot('analysis-delivered'); expect(e.facts.pageErrors).toEqual([])
     e.facts.status = 'passed'; e.facts.qualifiedAt = Date.now(); e.persist()
   } catch (error) { await e.failed(error); throw error }

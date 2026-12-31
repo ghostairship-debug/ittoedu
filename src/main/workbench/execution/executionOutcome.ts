@@ -93,7 +93,9 @@ export function executionFinalReply(record: ExecutionRunRecord, delivery?: 'text
     return delivery ? null : last.componentAnswer ?? null
   const request = record.requests.filter(value => value.kind === undefined).at(-1)
   if (!request || request.state !== 'completed' || request.finishReason !== 'stop'
-    || record.tools.some(tool => tool.origin !== 'host' && tool.requestId === request.requestId)) return null
+    // A CLI can end with an actual answer after its reverse tool calls.
+    || ((!record.brainExecutor || record.brainExecutor.kind === 'raw-model')
+      && record.tools.some(tool => tool.origin !== 'host' && tool.requestId === request.requestId))) return null
   const index = request.assistantMessageIndex
   if (index === undefined || !Number.isSafeInteger(index) || index < record.initialMessageCount) return null
   // A local node's terminal answer belongs to its caller, even if resuming that caller was interrupted.
@@ -799,7 +801,7 @@ function resolvedSaveAs(record: SettledExecutionRun, request: SettledExecutionTo
 // An author can replace a generated HTML page with an independently written
 // page. Its own live binding and save prove the new delivery, never a re-export.
 function directHtmlReplacement(record: SettledExecutionRun, tool: SettledExecutionTool) {
-  if (tool.call.name !== 'document.export' || tool.origin === 'host' || record.workflow
+  if (tool.call.name !== 'document.export' || tool.origin === 'host'
     || tool.sourceRunId && tool.sourceRunId !== record.runId) return
   const exported = exportFact(tool.call.name, tool.result)
   if (!exported?.path || exported.format !== 'html-offline' || exported.status !== 'written'
@@ -1009,6 +1011,28 @@ export function revisionDeliveryIssues(record: ExecutionRunRecord): ExecutionCom
   for (const [index, patch] of record.tools.entries()) {
     const intent = patch.revisionDelivery
     if (!intent || patch.notInvokedReason) continue
+    // Movie outputs have independent operation ids. Use the journal scope
+    // of this submission, not the author's request id or the current tab.
+    if (intent.format) {
+      const end = record.tools.findIndex((tool, i) => i > index && !!tool.revisionDelivery && !tool.notInvokedReason)
+      const steps = record.tools.slice(index + 1, end < 0 ? undefined : end)
+      for (const [format, destination] of [[intent.format, intent.destination], ['playback-html', intent.playback]] as const) {
+        if (!destination) continue
+        const target = deliveryPath(record, destination)
+        const key = JSON.stringify([intent.documentId, target, format])
+        const written = steps.some(tool => {
+          const result = writtenCompanion(record, tool)
+          return result?.format === format && !!result.path && result.documentId === intent.documentId
+            && deliveryPath(record, result.path) === target
+            && (!intent.playbackSourceVersion || result.playbackSourceVersion === intent.playbackSourceVersion)
+        })
+        if (written) pending.delete(key)
+        else pending.set(key, { name: patch.call.name, status: 'unverified', code: 'revision-delivery-pending',
+          callId: patch.callId, requestId: patch.requestId, receiptCallId: patch.callId,
+          message: '尚未确认交付 ' + destination + '。' })
+      }
+      continue
+    }
     // A refused creation has no document yet. Bind it only to a later saved
     // submission of this same entry and output, then check its actual export.
     const retry = !intent.documentId && intent.path && intent.destination && patch.call.name === 'file.write'
@@ -1472,8 +1496,8 @@ export function executionCompletionIssues(record: ExecutionRunRecord): Execution
   if (record.input.orchestration === 'workflow' && !record.delegatedBy) {
     const workflow = record.workflow
     const executed = workflow && Object.values(workflow.nodes).some(node => node.status === 'succeeded'
-      && (node.callId && record.tools.some(tool => tool.callId === node.callId && tool.state === 'returned')
-        || node.messageIndex !== undefined && record.messages[node.messageIndex]?.role === 'assistant'))
+      && node.callId && record.tools.some(tool => tool.callId === node.callId && tool.state === 'returned'
+        && !tool.notInvokedReason && tool.result && tool.result.kind !== 'error'))
     if (!workflow || !executed || workflow.status !== 'completed' && workflow.status !== 'exited') issues.push({ name: 'workflow', status: 'unverified',
       code: 'workflow-intent-unfulfilled', message: !workflow || !executed
         ? '本次 /workflow 意图尚未由原任务的实际工作图执行证明；文字说明与普通工具调用不代替 Workflow。'

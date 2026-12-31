@@ -156,6 +156,16 @@ export function captureRendererTiming(): RendererTimingStamp {
   return { clockInstanceId: String(performance.timeOrigin), timeOriginMs: performance.timeOrigin,
     monotonicMs: performance.now(), wallTimeMs: Date.now() }
 }
+export const brainCliExecutorKindSchema = z.enum(['codex-cli', 'antigravity-cli', 'claude-cli'])
+export const brainExecutorChoiceSchema = z.object({
+  kind: z.union([brainCliExecutorKindSchema, z.literal('raw-model')]),
+  model: z.string().trim().min(1).optional(),
+  effort: z.string().trim().min(1).optional(),
+  allowApprovalInterceptionFallback: z.boolean().optional(),
+  openAgentExecutor: brainCliExecutorKindSchema.optional(),
+}).strict()
+export type BrainExecutorChoice = z.infer<typeof brainExecutorChoiceSchema>
+
 export const executionDesktopRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('acp'), request: acpDesktopRequestSchema }).strict(),
   z.object({ type: z.literal('acp-send'), ...identity, ...taskCapabilitySelectionSchema.shape, submissionId: z.uuid(), expectedRevision: index, text: z.string().refine(value => value.trim().length > 0), documents: z.array(executionDocumentReferenceSchema), permission: executionPermissionModeSchema, fileContext: executionFileContextSchema.optional() }).strict(),
@@ -178,6 +188,7 @@ export const executionDesktopRequestSchema = z.discriminatedUnion('type', [
     editPageId: id.optional(), steeringRunId: id.optional(),
     advancementMode: executionAdvancementModeSchema.optional(), contentOutput: executionContentOutputSchema.optional(),
     materials: executionMaterialsSchema.optional(), webAuthorization: webTaskAuthorizationSchema.optional(), fileContext: executionFileContextSchema.optional(),
+    brainExecutor: brainExecutorChoiceSchema.optional(),
     clientTiming: z.object({ click: rendererTimingStampSchema, invoke: rendererTimingStampSchema }).strict().optional() }).strict(),
   z.object({ type: z.literal('timing'), ...identity, submissionId: z.uuid(), stage: z.literal('renderer.first-visible'),
     stamp: rendererTimingStampSchema, itemId: id }).strict(),
@@ -238,6 +249,7 @@ export interface ExecutionSendInput {
   webAuthorization?: WebTaskAuthorization
   /** Open-file discovery and references; never grants write scope. */
   fileContext?: ExecutionFileContext
+  brainExecutor?: BrainExecutorChoice
   attachments?: InputAttachmentReference[]
   mode?: ExecutionSubmissionMode
   /** The run shown when the user chose to adjust it. A newer conversation revision cannot retarget it. */
@@ -269,6 +281,7 @@ export interface ExecutionSubmissionRecord {
   webAuthorization?: WebTaskAuthorization
   /** Open-file discovery and references; never grants write scope. */
   fileContext?: ExecutionFileContext
+  brainExecutor?: BrainExecutorChoice
   attachments: InputAttachmentReference[]
   /** Frozen when main accepts the submission. Later settings changes affect only later submissions. */
   model: { provider: string; model: string; accountId: string; billing: string }

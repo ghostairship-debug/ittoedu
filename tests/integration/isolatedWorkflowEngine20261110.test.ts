@@ -28,12 +28,8 @@ const selection: ModelSelection = { model: 'workflow-fixture', connection: {
 } }
 type Reply = { content?: string; calls?: ModelToolCall[]; finishReason?: string; failure?: ModelFailure }
 type Step = (request: ModelRequest, turn: number) => Reply | Promise<Reply>
-type Stage = { current: null | { id: string; task: string; inputs: Record<string, { status: string; sourceId?: string; output?: unknown }> }; revision: number; needsReview: boolean }
-const agent = (id: string, task: string, needs?: string[]): WorkflowNode => ({ id, kind: 'agent', task, ...(needs ? { needs } : {}) })
 const graph = (nodes: WorkflowNode[]): WorkflowDefinition => ({ schemaVersion: 2, name: 'integration workflow', nodes })
 const ref = (node: string, ...segments: string[]) => ({ $ref: { node, ...(segments.length ? { path: segments } : {}) } })
-const stages = () => graph([agent('understand', '确认需要保留的原始结构'), agent('finish', '根据前阶段成果完成交付', ['understand'])])
-
 function response(request: ModelRequest, reply: Reply): ModelEvent {
   if (reply.failure) return { type: 'response.failed', requestId: request.requestId, sequence: 1, failure: reply.failure }
   const calls = (reply.calls ?? []).map((call, index) => ({ id: `${request.requestId}-call-${index}`, name: call.name, argumentsText: JSON.stringify(call.input) }))
@@ -43,11 +39,6 @@ function response(request: ModelRequest, reply: Reply): ModelEvent {
     assistant: { role: 'assistant', content: reply.content ?? (calls.length ? '' : '已完成当前阶段。'),
       ...(calls.length ? { tool_calls: calls.map(call => ({ id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
 }
-function currentStage(request: ModelRequest): Stage {
-  const text = request.messages.map(message => message.content).filter((value): value is string => typeof value === 'string' && value.startsWith('当前 Workflow 阶段')).at(-1)
-  if (!text) throw new Error('Provider did not receive the current workflow stage')
-  return JSON.parse(text.slice(text.indexOf('\n') + 1)) as Stage
-}
 function lastReceipt(request: ModelRequest): any {
   const message = request.messages.filter(message => message.role === 'tool').at(-1)
   return message ? JSON.parse(String(message.content)) : undefined
@@ -56,28 +47,6 @@ function deferred() {
   let resolve!: () => void
   const promise = new Promise<void>(done => { resolve = done })
   return { promise, resolve }
-}
-
-/** Pause the actual settlement read only while the actual stage finisher owns it. */
-function holdStageSettlement(engine: ExecutionEngine) {
-  const boundary = engine as unknown as {
-    settlementRecord(record: ExecutionRunRecord): Promise<ExecutionRunRecord>
-    finishWorkflowAgent(...args: unknown[]): Promise<boolean>
-  }
-  const settle = boundary.settlementRecord.bind(boundary), finish = boundary.finishWorkflowAgent.bind(boundary)
-  const entered = deferred(), release = deferred()
-  let inStage = false, held = false
-  vi.spyOn(boundary, 'finishWorkflowAgent').mockImplementation(async (...args) => {
-    inStage = true
-    try { return await finish(...args) } finally { inStage = false }
-  })
-  vi.spyOn(boundary, 'settlementRecord').mockImplementation(async record => {
-    const result = await settle(record)
-    if (inStage && !held) { held = true; entered.resolve(); await release.promise }
-    return result
-  })
-  cleanups.push(async () => release.resolve())
-  return { entered, release }
 }
 
 async function fixture(initialStep: Step) {

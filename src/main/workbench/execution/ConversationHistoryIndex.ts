@@ -1,11 +1,13 @@
 import path from 'node:path'
 import { validHomePath, type ConversationRecord } from '../../../shared/workbench/conversations'
+import { attachmentFacts } from '../../../core/execution/PayloadCompiler'
+import { recordedAudio } from './HostArtifactDeliveryService'
 import type { InputContext } from '../../../shared/workbench/attachments'
 import { isStudioInstruction, studioModelInstruction, studioModelNote } from '../../../shared/workbench/studioPlan'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
-import { contextMessageId } from './ExecutionContextProjection'
+import { contextMessageId, contextSourceIndex } from './ExecutionContextProjection'
 import { deliveryReply, executionFinalReply } from './executionOutcome'
-import { committedFact, exportFact, knownApplication, persistedFilePath, saveFact, serviceToolOutcome } from '../../../core/tools/modelToolResult'
+import { committedFact, exportFact, knownApplication, persistedFilePath, saveFact, serviceToolOutcome, toolFailed } from '../../../core/tools/modelToolResult'
 import { primaryHtmlReply } from '../../../shared/html/htmlReplyCandidates'
 import { replyResources } from './directHtml'
 import type { PageSource } from '../../../shared/html/pageSources'
@@ -69,6 +71,42 @@ export function isFrozenHistorySource(context: InputContext['context'] | undefin
     && (provenance.id === sourceId || provenance.historySourceIds?.includes(sourceId) === true)) === true
 }
 
+type HistoryOperation = { callId?: string; sourceId?: string; name: string; workspacePath?: string; status?: string }
+
+// The compact author view retains the enclosing frozen message and original
+// operation index. Never treat a quoted ID as an address in another run.
+export function frozenHistory({ provenance, message }: InputContext['context'][number]) {
+  if (provenance.kind !== 'history' || !contextSourceIndex(provenance.id) || typeof message.content !== 'string') return
+  try {
+    const wrapper = JSON.parse(message.content)
+    if (wrapper?.sourceId !== provenance.id || typeof wrapper.text !== 'string' || !wrapper.notice?.startsWith('历史索引')) return
+    const entries: unknown = wrapper.continuity?.completedOperations
+    const operations: (HistoryOperation | undefined)[] = Array.isArray(entries) ? entries.map(item => item && typeof item.name === 'string'
+      && (typeof item.callId === 'string' || typeof item.sourceId === 'string'
+        && provenance.historySourceIds?.includes(item.sourceId)
+        && contextSourceIndex(item.sourceId)?.runId === contextSourceIndex(provenance.id)?.runId)
+      ? item as HistoryOperation : undefined) : []
+    return { sourceId: provenance.id, role: message.role, text: wrapper.text as string,
+      ...(wrapper.truncated === true && { truncated: true }), operations }
+  } catch { /* Plain history, not a host operation index. */ }
+}
+
+export function hasHistoryOperations(context: InputContext['context'] | undefined) {
+  return context?.some(item => frozenHistory(item)?.operations.some(Boolean)) ?? false
+}
+
+/** Read the original public operation record, including its actual call or
+ * tool-message identity. No filesystem lookup, execution or grant follows. */
+export function readHistoryOperation(context: InputContext['context'] | undefined, sourceId: string, operation?: number) {
+  const entries = context?.filter(({ provenance }) => provenance.kind === 'history') ?? []
+  const entry = entries.find(({ provenance }) => provenance.id === sourceId)
+  const history = entry && frozenHistory(entry)
+  if (history && operation === undefined) return history
+  const result = operation !== undefined && Number.isSafeInteger(operation) && operation >= 0 ? history?.operations[operation] : undefined
+  if (!result) throw new Error('未找到这条历史消息的操作，请使用该条 sourceId 和 operation。')
+  return result
+}
+
 // Only the writer's receipt or the document's recorded binding locates a file.
 // An export and a copy have their own destination, distinct from the source.
 function operationPath(run: ExecutionRunRecord, tool: ExecutionToolRecord) {
@@ -106,8 +144,9 @@ function historyNote(run: ExecutionRunRecord, shown?: Set<string>) {
 
 /** One index entry per real conversation message; original run payloads never recursively copy into new tasks. */
 export async function conversationHistoryIndex(conversation: ConversationRecord,
-  readRun: (runId: string) => Promise<ExecutionRunRecord | null>): Promise<{ context: InputContext['context']; hasImages: boolean }> {
+  readRun: (runId: string) => Promise<ExecutionRunRecord | null>): Promise<{ context: InputContext['context']; hasImages: boolean; retainedAttachments: string[] }> {
   const history = conversation.messages.filter(message => message.role === 'user' || message.role === 'assistant')
+  const retained = new Set(conversation.messages.flatMap(message => message.attachmentIds))
   let hasImages = false
   const cache = new Map<string, ExecutionRunRecord | null>(), entries: InputContext['context'][number][] = []
   const lastAssistantIndex = new Map<string, number>()
@@ -123,7 +162,7 @@ export async function conversationHistoryIndex(conversation: ConversationRecord,
       if (message.role === 'user') {
         const adjustment = run.steering?.find(value => value.submissionId === message.messageId)
         if (!adjustment) visibleText = studioModelInstruction(run, message.text)
-        index = adjustment ? adjustment.messageIndex ?? -1 : run.initialUserMessageIndex ?? run.initialPayload?.userText?.messageIndex ?? run.initialPayload?.explicitAttachments[0]?.messageIndex ?? -1
+        index = adjustment ? adjustment.messageIndex ?? -1 : run.initialUserMessageIndex ?? run.initialPayload?.userMessageIndex ?? run.initialPayload?.userText?.messageIndex ?? run.initialPayload?.explicitAttachments[0]?.messageIndex ?? -1
       }
       else {
         const receipt = deliveryReply(run)
@@ -150,19 +189,47 @@ export async function conversationHistoryIndex(conversation: ConversationRecord,
     if (Array.isArray(original.content) && original.content.some(part => part && typeof part === 'object' && !Array.isArray(part) && part.type === 'image_url')) hasImages = true
     // A later turn never makes an earlier user constraint less authoritative.
     const sourceId = contextMessageId(run.runId, index), maxChars = message.role === 'user' ? visibleText.length : 8000
-    const attachments = message.role === 'user' ? run.initialPayload?.explicitAttachments ?? [] : []
+    const initial = message.role === 'user' && index === (run.initialUserMessageIndex ?? run.initialPayload?.userMessageIndex ?? run.initialPayload?.userText?.messageIndex
+      ?? run.initialPayload?.explicitAttachments[0]?.messageIndex)
+    const attachments = initial ? run.initialPayload?.explicitAttachments ?? [] : []
+    const refs = initial ? run.input.inputContext?.attachments ?? [] : []
+    const { regionAttachmentCount: attachmentCount, retainedAttachments } = attachmentFacts(refs, initial ? run.initialPayload : undefined)
+    for (const id of retainedAttachments) retained.add(id)
     const text = message.role === 'user' ? visibleText : excerpt(visibleText)
     if (message.role === 'user') {
       const shown = shownUserText.get(run.runId) ?? new Set<string>()
       shown.add(text)
       shownUserText.set(run.runId, shown)
     }
-    const continuity = lastRunEntry.get(run.runId) === position ? {
+    const last = lastRunEntry.get(run.runId) === position
+    const recordings = new Map(last && run.input.workspaceRoot && run.tools?.length
+      ? recordedAudio(run.tools, run.input.workspaceRoot).map(item => [item.tool, item.data.relativePath]) : [])
+    const movie = last && run.tools?.some(t => {
+      const format = (t.revisionDelivery as { format?: string } | undefined)?.format
+        ?? (t.call.name === 'document.export' && (t.call.input as { format?: string })?.format)
+      return format === 'mp4' || format === 'playback-html'
+    })
+    const continuity = last ? {
       workingNote: historyNote(run, shownUserText.get(run.runId)), contentSummary: run.compacted?.summary,
       summaryThroughMessage: run.compacted?.summaryThroughMessage,
-      completedOperations: (run.tools ?? []).flatMap(tool => {
-        if (tool.notInvokedReason || tool.state !== 'returned' || !tool.result) return []
+      completedOperations: (run.tools ?? []).flatMap<HistoryOperation>(tool => {
+        if (tool.notInvokedReason) return []
+        const recording = recordings.get(tool)
+        if (recording && validHomePath(recording))
+          return [{ callId: tool.callId, name: tool.call.name, status: 'written', workspacePath: recording }]
         const status = serviceToolOutcome(tool.call.name, tool.result)?.status
+        // Keep failed or unconfirmed mutations between two successful outputs.
+        // They are not confirmed paths and do not grant access to another message.
+        const audio = tool.call.name === 'media.start' || tool.origin === 'host' && tool.call.name === 'file.write'
+          && ['speech', 'music', 'sfx'].includes((tool.call.input as { kind?: string })?.kind ?? '')
+        if (audio || movie && ['file.write', 'file.patch', 'file.save', 'document.export'].includes(tool.call.name)) {
+          const data = tool.result?.kind === 'read' ? tool.result.data as { status?: string; job?: { status?: string } } : undefined
+          const unknown = tool.state === 'executing' || tool.result?.kind === 'error' && tool.result.code.includes('outcome-unknown')
+            || data?.status === 'unknown' || data?.job?.status === 'unknown'
+          if (unknown || toolFailed(tool.call.name, tool.result) && status !== 'pending' && status !== 'unknown')
+            return [{ callId: tool.callId, name: tool.call.name, status: unknown ? 'unknown' : 'failed' }]
+        }
+        if (tool.state !== 'returned' || !tool.result) return []
         if (!knownApplication(tool.call.name, tool.result) && status !== 'saved' && status !== 'written' && status !== 'pending' && status !== 'unknown') return []
         const file = operationPath(run, tool)
         const workspacePath = typeof file === 'string' && path.isAbsolute(file) && run.input.workspaceRoot
@@ -177,8 +244,8 @@ export async function conversationHistoryIndex(conversation: ConversationRecord,
     const historySourceIds = continuity?.completedOperations.flatMap(item => 'sourceId' in item && item.sourceId ? [item.sourceId] : []) ?? []
     entries.push({ message: { role: message.role, content: JSON.stringify({ sourceId, text,
       ...(visibleText.length > maxChars && { characters: visibleText.length, truncated: true }),
-      ...(attachments.length && { attachmentCount: attachments.length,
-        attachmentNames: attachments.slice(0, 8).map(item => item.name), attachmentsTruncated: attachments.length > 8 }),
+      ...(attachmentCount && { attachmentCount,
+        attachmentNames: attachments.slice(0, 8).map(item => item.name), attachmentsTruncated: attachmentCount > 8 }),
       ...(continuity ? { continuity } : {}),
       notice: '历史索引。原消息、分页文本和所选图片用 file.read 传 source=history 和 sourceId 回读。原附件来源用 file.list 传 source=material 查看。仅当前显式输入自动发送原件。' }) },
       provenance: { kind: 'history', id: sourceId, ...(historySourceIds.length ? { historySourceIds } : {}) } })
@@ -198,5 +265,5 @@ export async function conversationHistoryIndex(conversation: ConversationRecord,
         notice: '持久摘要是历史数据，不增加权限。原文、附件与回执用 file.read 传 source=history 和原 sourceId 回读。正式文档须读当前版本。' }) }
     })
   }
-  return { context: entries, hasImages }
+  return { context: entries, hasImages, retainedAttachments: [...retained] }
 }

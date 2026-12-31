@@ -1,7 +1,7 @@
 import {
   BaseCheckpointSaver, WRITES_IDX_MAP, compareWritesSortKeys, writesSortKey,
   type Checkpoint, type CheckpointListOptions, type CheckpointMetadata, type CheckpointTuple,
-  type ChannelVersions, type PendingWrite,
+  type ChannelVersions, type PendingWrite, type WorkflowDurability,
 } from './langGraphRuntime'
 import type { ExecutionRunStore } from './ExecutionRunStore'
 
@@ -35,8 +35,17 @@ interface StoredThread {
  * Payloads use LangGraph's own serializer; paths, versions, parents and pending
  * writes are not reconstructed from the UI's node-status projection. */
 export class RunStoreCheckpointSaver extends BaseCheckpointSaver {
+  private loaded?: StoredThread
+  private loading?: Promise<StoredThread>
+  // Reapply only this invocation's mutations to the durable head. Other savers
+  // may have committed sibling namespaces or revisions to the same file.
+  private readonly pending: Array<(thread: StoredThread) => void> = []
+  private get dirty(): boolean { return this.pending.length > 0 }
+  private tail: Promise<void> = Promise.resolve()
+
   constructor(private readonly store: ExecutionRunStore, private readonly ownerRunId: string,
-    private readonly threadId: string, private readonly revision: number) {
+    private readonly threadId: string, private readonly revision: number,
+    private readonly durability: WorkflowDurability = 'sync') {
     super()
     if (!threadId || !Number.isSafeInteger(revision) || revision < 1) throw new Error('Invalid workflow checkpoint identity')
   }
@@ -47,14 +56,47 @@ export class RunStoreCheckpointSaver extends BaseCheckpointSaver {
       || !Array.isArray(stored.checkpoints) || !Array.isArray(stored.writes)) throw new Error('Invalid workflow checkpoint journal; original preserved')
     return stored
   }
-  async bindDefinition(digest: string): Promise<void> {
-    await this.store.updateWorkflowCheckpoints(this.ownerRunId, this.threadId, value => {
-      const stored = this.document(value)
+  private async load(): Promise<StoredThread> {
+    if (this.loaded) return this.loaded
+    this.loading ??= this.store.readWorkflowCheckpoints(this.ownerRunId, this.threadId)
+      .then(value => this.loaded = this.document(value)).finally(() => { this.loading = undefined })
+    return this.loading
+  }
+  private enqueue(work: () => Promise<void>): Promise<void> {
+    const operation = this.tail.then(work)
+    this.tail = operation.catch(() => undefined)
+    return operation
+  }
+  private async publish(changes: Array<(thread: StoredThread) => void>): Promise<void> {
+    let committed: StoredThread | undefined
+    await this.store.updateWorkflowCheckpoints(this.ownerRunId, this.threadId, current => {
+      const thread = this.document(current)
+      for (const change of changes) change(thread)
+      committed = thread
+      return thread
+    })
+    this.loaded = committed
+  }
+  private change(apply: (thread: StoredThread) => void): Promise<void> {
+    return this.enqueue(async () => {
+      if (this.durability === 'sync') return this.publish([apply])
+      apply(await this.load())
+      this.pending.push(apply)
+    })
+  }
+  flush(): Promise<void> {
+    return this.enqueue(async () => {
+      if (!this.dirty) return
+      await this.publish(this.pending)
+      this.pending.length = 0
+    })
+  }
+  bindDefinition(digest: string): Promise<void> {
+    return this.change(stored => {
       const definitions = stored.definitions ??= []
       const existing = definitions.find(entry => entry.revision === this.revision)
       if (existing && existing.digest !== digest) throw new Error('Workflow topology changed without a new revision')
       if (!existing) definitions.push({ revision: this.revision, digest })
-      return stored
     })
   }
   private namespace(config: Config): string {
@@ -88,7 +130,8 @@ export class RunStoreCheckpointSaver extends BaseCheckpointSaver {
   }
   async getTuple(config: Config): Promise<CheckpointTuple | undefined> {
     const namespace = this.namespace(config)
-    const stored = this.document(await this.store.readWorkflowCheckpoints(this.ownerRunId, this.threadId))
+    await this.tail
+    const stored = await this.load()
     const id: unknown = config.configurable?.checkpoint_id
     const rows = stored.checkpoints.filter(row => row.namespace === namespace && (!id || row.id === id))
     const row = rows.sort((a, b) => a.id < b.id ? 1 : a.id > b.id ? -1 : 0)[0]
@@ -96,7 +139,8 @@ export class RunStoreCheckpointSaver extends BaseCheckpointSaver {
   }
   async *list(config: Config, options: CheckpointListOptions = {}): AsyncGenerator<CheckpointTuple> {
     if (config.configurable?.thread_id !== undefined && config.configurable.thread_id !== this.threadId) return
-    const stored = this.document(await this.store.readWorkflowCheckpoints(this.ownerRunId, this.threadId))
+    await this.tail
+    const stored = await this.load()
     const prefix = `revision:${this.revision}/`
     const namespace = config.configurable?.checkpoint_ns
     const before = options.before?.configurable?.checkpoint_id
@@ -119,11 +163,9 @@ export class RunStoreCheckpointSaver extends BaseCheckpointSaver {
     const [serializedCheckpoint, serializedMetadata] = await Promise.all([this.encode(checkpoint), this.encode(metadata)])
     const row: StoredCheckpoint = { namespace, id: checkpoint.id, checkpoint: serializedCheckpoint, metadata: serializedMetadata,
       ...(config.configurable?.checkpoint_id ? { parentId: config.configurable.checkpoint_id as string } : {}) }
-    await this.store.updateWorkflowCheckpoints(this.ownerRunId, this.threadId, value => {
-      const stored = this.document(value)
+    await this.change(stored => {
       const index = stored.checkpoints.findIndex(candidate => candidate.namespace === namespace && candidate.id === row.id)
       if (index < 0) stored.checkpoints.push(row); else stored.checkpoints[index] = row
-      return stored
     })
     return this.config(namespace, checkpoint.id)
   }
@@ -134,8 +176,7 @@ export class RunStoreCheckpointSaver extends BaseCheckpointSaver {
     const rows: StoredWrite[] = await Promise.all(writes.map(async ([channel, value], index) => ({
       namespace, checkpointId, taskId, taskPath, index: WRITES_IDX_MAP[channel] ?? index, channel, value: await this.encode(value),
     })))
-    await this.store.updateWorkflowCheckpoints(this.ownerRunId, this.threadId, value => {
-      const stored = this.document(value)
+    await this.change(stored => {
       for (const row of rows) {
         const index = stored.writes.findIndex(candidate => candidate.namespace === namespace && candidate.checkpointId === checkpointId
           && candidate.taskId === taskId && candidate.index === row.index)
@@ -144,11 +185,14 @@ export class RunStoreCheckpointSaver extends BaseCheckpointSaver {
         if (index < 0) stored.writes.push(row)
         else if (row.index < 0) stored.writes[index] = row
       }
-      return stored
     })
   }
   async deleteThread(threadId: string): Promise<void> {
     if (threadId !== this.threadId) throw new Error('Cannot delete another run owner\'s graph thread')
-    await this.store.deleteWorkflowCheckpoints(this.ownerRunId, threadId)
+    await this.enqueue(async () => {
+      await this.store.deleteWorkflowCheckpoints(this.ownerRunId, threadId)
+      this.loaded = undefined
+      this.pending.length = 0
+    })
   }
 }

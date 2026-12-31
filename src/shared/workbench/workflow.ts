@@ -21,8 +21,9 @@ interface WorkflowNodeBase {
   /** Accepted by the host on revision, pointing to the candidate actually consumed. */
   continuesFrom?: string
 }
+export const workflowHostKinds = ['main-session', 'author', 'local-explore', 'open-agent', 'acp-session', 'deliver'] as const
 export type WorkflowNode = WorkflowNodeBase & (
-  | { kind: 'agent'; task: string }
+  | { kind: 'host'; hostKind: typeof workflowHostKinds[number]; payload?: WorkflowJsonValue }
   | { kind: 'tool'; call: ModelToolCall }
   | ({ kind: 'worker'; task: string; shared?: string; inputs?: WorkflowJsonValue;
       /** A native text candidate can be generated directly when all inputs fit the handoff. */
@@ -35,7 +36,7 @@ export type WorkflowNode = WorkflowNodeBase & (
       delegation?: WorkflowJsonValue } & TaskCapabilitySelection)
 )
 /** A reusable plan, not a permission grant or an alternative task record. */
-export interface WorkflowDefinition { schemaVersion: 1 | 2; name: string; nodes: WorkflowNode[] }
+export interface WorkflowDefinition { schemaVersion: 2; name: string; nodes: WorkflowNode[] }
 
 /** Both the plan and the canvas publish the exact named artifact of this worker. */
 export function workflowSaveNode(id: string, label: string, product: WorkflowProductContract): WorkflowNode {
@@ -55,10 +56,6 @@ export interface WorkflowNodeState {
   jobId?: string
   childRunId?: string
   runId?: string
-  /** Agent output can reference the original model message rather than copying it. */
-  messageIndex?: number
-  startedMessageIndex?: number
-  requestId?: string
   startedAt?: number
   finishedAt?: number
   /** An explicit, small stage result. Full tool responses are never copied here. */
@@ -74,7 +71,7 @@ export interface WorkflowState {
   revision: number
   status: 'running' | 'paused' | 'completed' | 'exited'
   nodes: Record<string, WorkflowNodeState>
-  activeNodeId?: string
+  activeNodeId?: never
   /** Host-accepted failed-check replacements. Original node states and receipts remain intact.
    * This relation carries no result or permission; terminal facts stay in nodes/tools. */
   replacements?: Record<string, string>

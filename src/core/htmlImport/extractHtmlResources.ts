@@ -1,7 +1,7 @@
 import { fetchDataMime, moduleUrlLiteral as staticModuleUrl, staticDataFetch, staticString } from './staticDataFetch'
 import { extensionOf, imageDirectoryEntries, mediaTypeForFile, mediaTypeForPath } from './resourceMedia'
 import { childModuleDocumentPath } from '../../shared/html/modules/modulePath'
-import { localModulePath } from '../../shared/html/modules/moduleGraph'
+import { localModulePath, moduleBindingKey } from '../../shared/html/modules/moduleGraph'
 import { localJsonImportEdits } from '../../shared/html/modules/moduleMetadata'
 import { classicScriptPath, resolveHtmlBase, resolveRelative, resolveResourcePath, resolveSitePath } from '../../shared/html/resourcePath'
 import { parseHtmlStartTag, readHtmlRawText, scanHtmlSource } from '../../shared/html/htmlSourceScanner'
@@ -120,7 +120,9 @@ function siblingResource(sink: Sink, siblings: Map<string, Uint8Array>, key: str
 function addDiagnostic(sink: Sink, level: ImportDiagnostic['level'], code: string, message: string, reference?: string) {
   if (code === 'unsupported-dynamic-url-sink' || code === 'dynamic-html-preserved')
     message += '；这是静态依赖分析未覆盖的动态内容，未证明运行失败，请以真实预览和运行错误为准'
-  sink.diagnostics.push(reference === undefined ? { level, code, message } : { level, code, message, reference })
+  const diagnostic: ImportDiagnostic = reference === undefined ? { level, code, message } : { level, code, message, reference }
+  sink.diagnostics.push(diagnostic)
+  return diagnostic
 }
 
 function addResource(sink: Sink, bytes: Uint8Array, mediaType: string, origin: ExtractedResourceOrigin): string {
@@ -643,6 +645,8 @@ function embeddedModuleIsPortable(url: string, sink: Sink) {
   return true
 }
 
+export const isRawTextModule = (url: string) => /\.(?:csv|txt|svg)\?raw$/i.test(url)
+
 /** Mark before descending so cyclic imports keep one editable source file. */
 function collectModule(reference: string, baseDir: string, sink: Sink, siblings: Map<string, Uint8Array>): void {
   const key = resolveResourcePath(baseDir, reference)
@@ -650,10 +654,16 @@ function collectModule(reference: string, baseDir: string, sink: Sink, siblings:
     addDiagnostic(sink, 'warning', 'unresolved-module-reference', `模块引用无法从当前资源根读取：${reference}；源码已保留`, reference)
     return
   }
-  if (sink.modules.has(key)) return
+  // Keep a raw string separate from any image or parsed table at the same path.
+  const raw = isRawTextModule(reference) && localModulePath(reference, baseDir + '/', true)
+  if (sink.modules.has(raw || key)) return
   const bytes = siblingResource(sink, siblings, key)
   if (!bytes) {
     addDiagnostic(sink, 'warning', 'missing-relative-resource', `找不到本地模块 ${key}；原引用与其他内容已保留`, key)
+    return
+  }
+  if (raw) {
+    sink.modules.set(raw, 'export default ' + jsString(decodeText(bytes, false, sink, key)))
     return
   }
   // A direct media import provides its URL as the module's default value.
@@ -681,7 +691,7 @@ type JavaScriptAnalysis = {
 export type JavaScriptAnalysisCache = Map<'script' | 'module' | 'typed', Map<string, JavaScriptAnalysis>>
 
 function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDir: string, sink: Sink, siblings: Map<string, Uint8Array>, scriptLabel = '脚本', typed = false,
-  inline?: { at: number; ranges: NonNullable<ExtractHtmlResourcesResult['textRanges']> }): string {
+  inline?: { at: number; ranges: ExtractHtmlResourcesResult['textRanges'] }): string {
   type Node = JavaScriptNode
   let acornSource: string | undefined = code
   // Retain offsets into the author's source. Only the delivery compiler emits JS.
@@ -723,7 +733,9 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       cache?.set(code, analysis)
     }
   } catch (error) {
-    addDiagnostic(sink, 'error', 'script-parse', `${scriptLabel} 无法解析: ${String(error)}；请修正该脚本的语法后重试`)
+    const diagnostic = addDiagnostic(sink, 'error', 'script-parse', `${scriptLabel} 无法解析: ${String(error)}；请修正该脚本的语法后重试`)
+    if (inline && error instanceof SyntaxError && 'pos' in error && typeof error.pos === 'number')
+      diagnostic.scriptOffset = inline.at + error.pos
     return code
   }
   const { root, closureProof } = analysis
@@ -830,6 +842,17 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
   }
   const moduleUrlLiteral = (value: Node) => sourceType === 'module' ? staticModuleUrl(value, closureProof) : undefined
   const capturedFetch = new Set<Node>()
+  // A library can provide an optional loader (e.g. Three.js FileLoader).
+  // A caller-supplied URL in a method is not a missing dependency of the
+  // module itself. Keep static requests and eager calls on the normal path.
+  const optionalLoader = (call: Node): boolean => {
+    if (!sink.embeddedModules) return false
+    const url = (call.arguments as Node[])[0]
+    if (url?.type !== 'Identifier' || closureProof.urlInput(url).kind === 'proven-resource') return false
+    for (let parent = closureProof.parentOf(call); parent; parent = closureProof.parentOf(parent))
+      if (parent.type === 'MethodDefinition') return true
+    return false
+  }
   const captureFetch = (call: Node): boolean => {
     if (sink.fetchBase === undefined) return false
     const item = staticDataFetch(call, closureProof, { module: sourceType === 'module', workbookResponse: sink.workbookResponse })
@@ -936,10 +959,10 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       : literalValue(value) ?? (value.type === 'Identifier' ? constants.get(String(value.name)) ?? null : null)
     if (url === null) {
       const proof = closureProof.urlInput(value)
-      if (proof.kind === 'proven-resource') {
+      const choices = Array.isArray(dom) ? dom : proof.kind === 'proven-resource' ? proof.literals.map(literal => literalValue(literal)!) : undefined
+      if (choices) {
         const replacements = new Map<string, string>()
-        for (const literal of proof.literals) {
-          const before = literalValue(literal)!
+        for (const before of choices) {
           const after = rewriteUrl(before, name, usage, base)
           if (before !== after) replacements.set(before, after)
         }
@@ -967,9 +990,9 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       // computed value. Only project literal portions of text nodes, never
       // the interpolation, markup, an attribute, or a URL template.
       const parent = closureProof.parentOf(node)
-      const display = inline && parent?.type === 'AssignmentExpression' && parent.operator === '=' &&
+      const display = inline?.ranges && parent?.type === 'AssignmentExpression' && parent.operator === '=' &&
         parent.right === node && ['innerHTML', 'outerHTML', 'innerText', 'textContent'].includes(memberName(parent.left as Node) ?? '')
-      if (inline && expressions.length && (display || template.includes('<') && template.includes('>'))) {
+      if (inline?.ranges && expressions.length && (display || template.includes('<') && template.includes('>'))) {
         const { tokens, diagnostics } = scanHtmlSource(template)
         let part = 0, offset = 0
         if (!diagnostics.length) for (const token of tokens) {
@@ -1016,8 +1039,8 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       if (typeOnlyModuleReference(node)) return
       const source = node.source as Node | undefined
       const reference = source && staticString(source)
-      const alias = reference && !(sink.embeddedModules && /^(?:\.{1,2}\/|\/)/.test(reference))
-        ? sink.moduleAliases.get(reference) : undefined
+      const alias = reference && sink.moduleAliases.size > 0 && !(sink.embeddedModules && /^(?:\.{1,2}\/|\/)/.test(reference))
+        ? sink.moduleAliases.get(moduleBindingKey(reference, baseDir + '/')) : undefined
       if (sink.embeddedModules && reference && /^data:/i.test(reference) && !alias) {
         if (!sink.embeddedModules.has(reference)) sink.embeddedModules.set(reference, undefined)
         return
@@ -1039,7 +1062,7 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
           // Keep query and fragment identity but allocate just one alias for
           // spellings that the module compiler resolves to the same URL.
           const url = localModulePath(specifier, base ? base + '/__document.html' : '', true) ?? key
-          if (/\.csv$/i.test(key)) (sink.csvImports ??= new Set()).add(url)
+          if (/\.csv$/i.test(key) || isRawTextModule(url)) (sink.csvImports ??= new Set()).add(url)
           // A classic script may move from a subdirectory into the HTML
           // itself. Bind its original URL before that base is lost.
           if (source && sourceType === 'script' && sink.fetchBase !== undefined) {
@@ -1148,6 +1171,10 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       if (name && ['fetch', 'importScripts', 'WebSocket', 'EventSource', 'Worker', 'SharedWorker', 'XMLHttpRequest', 'sendBeacon'].includes(name)) {
         const modulepreloadPolyfill = name === 'fetch' && closureProof.inInert(node)
         if (name === 'fetch' && !modulepreloadPolyfill && callee && (closureProof.forwardsFetch(callee) || captureFetch(node))) capturedFetch.add(callee)
+        else if (name === 'fetch' && !modulepreloadPolyfill && callee && optionalLoader(node)) {
+          capturedFetch.add(callee)
+          addDiagnostic(sink, 'warning', 'unsupported-dynamic-url-sink', '内嵌模块提供动态加载功能，使用加载器时请断网核对资源')
+        }
         else if (!modulepreloadPolyfill) addDiagnostic(sink, 'warning', 'unsupported-network-sink', `脚本网络/动态调用保留原样执行: ${name}；本地相对数据不会打包，fetch/EventSource/WebSocket 仅允许工程声明的精确 HTTPS/WSS 源，远程脚本/模块/Worker 被 CSP 阻止；请内联数据或使用已声明源`)
       }
       if (node.type === 'NewExpression' && name === 'Audio' && (node.arguments as Node[])[0]) urlSink((node.arguments as Node[])[0], 'Audio', declarations.has('Audio') ? 'unknown' : 'media')
@@ -1183,7 +1210,7 @@ function rewriteJavaScript(code: string, sourceType: 'script' | 'module', baseDi
       case 'ExportAllDeclaration': case 'ExportNamedDeclaration': visit(node)
     }
   }
-  if (inline) for (const slot of closureProof.unusedDisplayText()) {
+  if (inline?.ranges) for (const slot of closureProof.unusedDisplayText()) {
     if (slot.end - slot.start > 1024 || !isPlainRecordText(code.slice(slot.start + 1, slot.end - 1))) continue
     inline.ranges.push({ start: inline.at + slot.start + 1, end: inline.at + slot.end - 1 })
   }
@@ -1417,7 +1444,8 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
           const body = node.childNodes.map(child => child.nodeName === '#text' ? (child as DefaultTreeAdapterTypes.TextNode).value : '').join('')
           const imports = JSON.parse(body).imports ?? {}
           const names: string[] = []
-          for (const [name, target] of Object.entries(imports)) {
+          for (const [alias, target] of Object.entries(imports)) {
+            const name = moduleBindingKey(alias, baseDir + '/')
             if (handlerAliases.has(name)) continue
             names.push(name)
             sink.moduleAliases.set(name, undefined)
@@ -1654,7 +1682,7 @@ function transformHtml(html: string, sink: Sink, siblings: Map<string, Uint8Arra
         body = neutralizeScriptClose(baseKind === 'other' || isHtmlTextReader(html, tagStart, raw.closeEnd)
           ? body
           : rewriteJavaScript(body, baseKind === 'module' ? 'module' : 'script', baseDir, sink, siblings, `第 ${scriptNumber} 个 <script>`, false,
-            ranges && { at: tag.end, ranges }))
+            documentPath === '' ? { at: tag.end, ranges } : undefined))
       }
       const start = tag.attrs.some(attribute => attribute.changed || attribute.drop) ? rebuildStart(tag, false) : html.slice(tagStart, tag.end)
       parts.push(start, body)

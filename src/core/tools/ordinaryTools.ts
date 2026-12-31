@@ -33,6 +33,9 @@ export const textFileKinds = ['html', 'markdown', 'text'] as const
 const writeKinds = choice(...textFileKinds, 'glx-v2', ...officeFileKinds)
 export const singleHtmlImageHint = '单文件离线 HTML 传 inlineImages=true 并直接用相对路径引用已授权的工作空间图片，宿主自动内嵌，无需用 Python 编码 base64。'
 const offlineHtmlHint = 'format="html-offline" 自动内嵌本地引用的 CSS、JS 和图片，生成可独立离线运行的单文件 HTML，无需用 Python 编写打包脚本。'
+const movieHint = '视频用 mp4，动图用 gif（无声，startTime 起点秒数，loop 默认循环）。options.duration 必填秒数。交付失败只重试导出。'
+const movieFields = { duration: { type: 'number' }, width: number, height: number, fps: number, audio: bool,
+  startTime: { type: 'number' }, loop: bool }
 const readHint = (managed: boolean) => '读当前稿含未存修改。读已打开的文档传 target，省略 source 和 path。工作区文本和 Office 传 path，detail=object 打开原件'
   + (managed ? '取 target' : '') + '。正文 offset 从 0 起，limit 按 UTF-16 计，续读用 cursor=nextCursor。'
   + (managed ? 'full、refresh 仅用于 ' : '') + 'source=project 按 path 读 GLX 工程文件，section 查结构。'
@@ -55,9 +58,9 @@ const definitions = [
       retry: text, omit: array(number) }) },
   { name: 'file.save', description: '用 target 保存文档，destination 另存。source 仅接受工具返回的成果引用，不能填文件路径。', inputSchema:
     fields({ target: text, destination: text, source: text }) },
-  { name: 'document.export', description: '导出读者版。' + offlineHtmlHint + '独立 HTML 仅支持此格式。GLX 另支持 html-online 和 web-package（读者网页包，不含可编辑源工程）。GLX 可用 options.scope.pageIds 指定交付顺序或用 programPath 交付单个网页程序。', inputSchema:
-    fields({ target: text, destination: text, format: choice('html-offline', 'html-online', 'web-package'),
-      options: fields({ readerProfile: choice('safe','enhanced'), scope: fields({ pageIds: strings, entryPageId: text, programPath: text,
+  { name: 'document.export', description: movieHint + 'GLX 视频可指定起始页 options.pageId。' + offlineHtmlHint + 'GLX 另支持 html-online 和 web-package（读者网页包，不含可编辑源工程）。GLX 可用 options.scope.pageIds 指定交付顺序或用 programPath 交付单个网页程序。', inputSchema:
+    fields({ target: text, destination: text, format: choice('html-offline', 'html-online', 'web-package', 'mp4', 'gif'),
+      options: fields({ ...movieFields, pageId: text, readerProfile: choice('safe','enhanced'), scope: fields({ pageIds: strings, entryPageId: text, programPath: text,
         redirects: { type: 'object', additionalProperties: { type: ['string', 'null'] } } }) }) }) },
   { name: 'view.observe', description: '看布局用默认或 low。查状态用 detail=state，可加 query 按名称找控件，不截图。独立网页用 inspect 传视口 CSS 像素 {x,y} 或当前控件 {handle}，查看命中顺序、相邻元素、样式及可追溯源码。high 取视口内全部元素及高清原图，errors 读网页错误。', inputSchema:
     fields({ ...preview, ...page, query: text, inspect: viewInspect, detail: choice('auto', 'low', 'high', 'state', 'errors'),
@@ -79,9 +82,10 @@ export type OrdinaryToolName = typeof definitions[number]['name']
 export const ordinaryTools: readonly (ModelToolDefinition & { name: OrdinaryToolName })[] = definitions
 
 export const standaloneHtmlExport: ModelToolDefinition = {
-  name: 'document.export', description: '网页入口及依赖就绪后，' + offlineHtmlHint + 'destination 为 HTML 路径。可编辑源文件需单独保存。',
-  inputSchema: fields({ target: text, destination: text, format: choice('html-offline'),
-    options: fields({ readerProfile: choice('safe', 'enhanced') }) }),
+  name: 'document.export', description: '当前稿取 options.duration 秒，默认有声内容区。mp4 成片，playback-html 离线纯播放页（点击播停、隐藏时间轴、全屏），gif 无声动图（起点 startTime 秒，默认循环，1–50 fps）。CSS 选择器 stageSelector 取景、hideSelector 隐藏控件。沿用原 MP4 画面给 pictureFrom 相对路径，只保留前段加 keepUntil 秒。失败只补交付。' + offlineHtmlHint,
+  inputSchema: fields({ target: text, destination: text, format: choice('html-offline', 'mp4', 'playback-html', 'gif'),
+    options: fields({ ...movieFields, framing: choice('content', 'page'), stageSelector: text, hideSelector: text, pictureFrom: text, keepUntil: number,
+      readerProfile: choice('safe', 'enhanced') }) }),
 }
 
 /** 交互内容创作 adds optional sampling to the same preview action. */

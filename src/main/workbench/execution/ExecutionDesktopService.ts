@@ -26,7 +26,7 @@ import { directOutputIssue, parseExecutionCommand, type ExecutionRunRecord, type
 import { directHtmlRepresentation } from './directHtml'
 import { conversationHistoryIndex } from './ConversationHistoryIndex'
 import { selectedHtmlField } from './ordinaryReply'
-import { PayloadCompiler } from '../../../core/execution/PayloadCompiler'
+import { messageAttachments, regionAttachmentCount, retainedAttachments, PayloadCompiler } from '../../../core/execution/PayloadCompiler'
 import { AttachmentError, AttachmentService, type AttachmentLiveConversation } from '../attachments/AttachmentService'
 import { ExecutionSettingsError, type ExecutionSettingsStore } from '../providers/ExecutionSettingsStore'
 import type { DocumentHostService } from '../DocumentHostService'
@@ -68,6 +68,7 @@ import { freezeSearchSelection } from '../network/SearchRouter'
 import { defaultSearchSettings } from '../../../shared/workbench/searchSettings'
 
 export interface ExecutionDesktopServiceOptions {
+  brainExecutors?: import('./ExecutionEngine').ExecutionEngineOptions['brainExecutors']
   subscribePreview?: import('./ExecutionEngine').ExecutionEngineOptions['subscribePreview']
   directory: string
   documents: DocumentHostService
@@ -84,7 +85,7 @@ interface TimelineView {
   history?: { workspaceId: string; requestedRevision: number; requestedOffset: number; revision: number; offset: number; messages: ConversationMessage[] }
 }
 function conversationAttachmentIds(record: ConversationRecord): string[] {
-  return [...new Set([...record.attachmentIds, ...record.inputAttachments.map(reference => reference.attachmentId),
+  return [...new Set([...record.attachmentIds, ...retainedAttachments(record.inputAttachments),
     ...record.messages.flatMap(message => message.attachmentIds)])]
 }
 /** A refusal Main words itself: its fixed text is the reason the teacher sees. */
@@ -221,9 +222,9 @@ export class ExecutionDesktopService {
       frozenSelection: async runId => (await this.runs.read(runId))?.input.visionSelection ?? null,
       provider, observation: { readResource: input => options.documents.tools.readObservationResource(input.runId, input.resourceId) },
     })
-    this.engine = new ExecutionEngine({ registry: options.documents.registry, gateway: options.documents.tools, runs: this.runs, events: this.events,
-      samplePageFrames: async (snapshot, seconds, signal) =>
-        (await import('../video/exportVideo.js')).samplePageFrames(options.documents, snapshot, seconds, signal),
+    this.engine = new ExecutionEngine({ brainExecutors: options.brainExecutors, registry: options.documents.registry, gateway: options.documents.tools, runs: this.runs, events: this.events,
+      samplePageFrames: async (snapshot, seconds, signal, timing) =>
+        (await import('../video/exportVideo.js')).samplePageFrames(options.documents, snapshot, seconds, signal, timing),
       subscribePreview: options.subscribePreview,
       workflowLibrary: this.workflowLibrary,
       prepareWorkflowMaterials: context => prepareWorkflowMaterials(options.documents.agentFiles, context),
@@ -487,7 +488,7 @@ export class ExecutionDesktopService {
       const workspace = await this.conversations.readWorkspace(input.workspaceId)
       if (!workspace) throw refused('工作空间已不存在')
       const cwd = (await this.options.authorizeWorkspaceRoot(workspace.rootPath)).resolvedPath
-      const controller = new AcpExecutionController({ ...input, cwd,
+      const controller = new AcpExecutionController({ ...input, cwd, runs: this.runs,
         htmlDocuments: this.options.documents,
         runtimeDirectory: path.join(this.options.directory, 'acp'),
         receiveImage: async (runId, image, assertActive) => receiveAcpImage(image, { cwd, root: workspace.rootPath, assertActive,
@@ -729,6 +730,7 @@ export class ExecutionDesktopService {
   private digest(input: ExecutionSendInput): string {
     return createHash('sha256').update(JSON.stringify({ workspaceId: input.workspaceId, conversationId: input.conversationId,
       text: input.text, advancementMode: input.advancementMode ?? null, documents: input.documents, attachments: input.attachments ?? [], mode: input.mode ?? 'queue',
+      brainExecutor: input.brainExecutor,
       retryOfRunId: input.retryOfRunId ?? null, permission: input.permission ?? DEFAULT_PERMISSION_MODE,
       ...(input.steeringRunId ? { steeringRunId: input.steeringRunId } : {}),
       ...(input.studioPlan ? { studioPlan: input.studioPlan } : {}),
@@ -848,10 +850,10 @@ export class ExecutionDesktopService {
     if (!input.text.trim() && !attachments.length && !input.materials?.selections.length) throw executionInputError('empty-input')
     let explicitImages = false, imageCount = 0, representationBytes = 0
     this.timing(input.conversationId, input.submissionId, `${input.submissionId}:attachments:start`, 'submission.attachments.started',
-      { detail: { attachmentCount: attachments.length } })
+      { detail: { attachmentCount: regionAttachmentCount(attachments) } })
     try {
       const snapshots = new Map<string, ReturnType<AttachmentService['readSnapshot']>>()
-      for (const reference of attachments) {
+      for (const reference of messageAttachments(attachments)) {
         if (!snapshots.has(reference.attachmentId)) snapshots.set(reference.attachmentId, this.attachments.readSnapshot(reference.attachmentId))
         const source = await snapshots.get(reference.attachmentId)!.catch(error => {
           if (error instanceof AttachmentError && ['corrupt-snapshot', 'corrupt-blob'].includes(error.code)
@@ -873,10 +875,10 @@ export class ExecutionDesktopService {
         if (read.representation.kind === 'image') { explicitImages = true; imageCount++ }
       }
       this.timing(input.conversationId, input.submissionId, `${input.submissionId}:attachments:end`, 'submission.attachments.finished',
-        { detail: { outcome: 'completed', attachmentCount: attachments.length, imageCount, representationBytes } })
+        { detail: { outcome: 'completed', attachmentCount: regionAttachmentCount(attachments), imageCount, representationBytes } })
     } catch (error) {
       this.timing(input.conversationId, input.submissionId, `${input.submissionId}:attachments:failed`, 'submission.attachments.finished',
-        { detail: { outcome: 'failed', attachmentCount: attachments.length, imageCount, representationBytes } })
+        { detail: { outcome: 'failed', attachmentCount: regionAttachmentCount(attachments), imageCount, representationBytes } })
       throw error
     }
     const documents: ExecutionStart['documents'][number][] = []
@@ -980,18 +982,28 @@ export class ExecutionDesktopService {
       if (error instanceof ExecutionSettingsError && error.code === 'credential-unavailable') throw executionInputError('model-connection-unavailable', error)
       throw error
     })
-    let selection = await select('conversation')
     const settings = await this.options.settings.read()
+    const cli = input.brainExecutor && input.brainExecutor.kind !== 'raw-model' ? input.brainExecutor : undefined
+    // The compiler needs a frozen model identity and capabilities even for a
+    // local CLI. This descriptor is never sent to a provider or credential store.
+    let selection: Awaited<ReturnType<typeof select>> = cli ? {
+      role: 'conversation', profileRevision: settings.profile.revision, profileUpdatedAt: settings.profile.updatedAt,
+      nativeConcurrencyLimit: settings.profile.nativeConcurrencyLimit, model: cli.model ?? cli.kind,
+      connection: { id: cli.kind, provider: cli.kind, revision: 1, protocol: 'openai-chat', baseURL: 'https://cli.invalid',
+        accountId: cli.kind, auth: { kind: 'api-key', credentialRef: cli.kind }, billing: { kind: 'unknown' },
+        capabilities: { stream: 'supported', tools: 'supported', reasoning: 'unknown',
+          vision: cli.kind === 'codex-cli' ? 'supported' : 'unsupported' } },
+    } : await select('conversation')
     const speechSelection = input.directOutput ? undefined : freezeSpeechSelection(settings)
     const nativeConcurrencyLimit = selection.nativeConcurrencyLimit
-    if (input.disclosedSettings && (settings.profile.revision !== input.disclosedSettings.profileRevision
+    if (!cli && input.disclosedSettings && (settings.profile.revision !== input.disclosedSettings.profileRevision
       || !matchesDisclosedSelection(input.disclosedSettings, selection))) throw executionInputError('disclosed-settings-changed')
-    let selectionReason = '使用接受提交时配置的会话角色'
+    let selectionReason = cli ? '本次指定 ' + cli.kind : '使用接受提交时配置的会话角色'
     if (explicitImages && needsVisionRole(selection.connection.capabilities.vision)) {
       // A separately configured vision role remains the explicit override. Without it,
       // an unknown capability stays on the selected conversation model; the provider
       // can then report its real support instead of forcing another role to be set up.
-      if (settings.profile.roles.vision) {
+      if (!cli && settings.profile.roles.vision) {
         selection = await select('vision')
         if (input.disclosedSettings && !matchesDisclosedSelection(input.disclosedSettings, selection)) throw executionInputError('disclosed-settings-changed')
         selectionReason = '当前输入含图片，使用接受提交时配置的视觉角色'
@@ -1004,7 +1016,7 @@ export class ExecutionDesktopService {
     let visionUnavailableReason: string | undefined
     if (!input.directOutput) {
       if (selection.role === 'vision') visionSelection = selection
-      else if (settings.profile.roles.vision) {
+      else if (!cli && settings.profile.roles.vision) {
         try { visionSelection = await select('vision') }
         catch (error) { visionUnavailableReason = error instanceof Error ? error.message : '视觉模型连接不可用' }
         if (visionSelection && input.disclosedSettings && !matchesDisclosedSelection(input.disclosedSettings, visionSelection))
@@ -1012,7 +1024,7 @@ export class ExecutionDesktopService {
       } else visionUnavailableReason = '任务接受时未配置视觉模型角色'
     }
     let compressionSelection: ModelSelection | undefined, compressionUnavailableReason: string | undefined
-    if (!input.directOutput && settings.profile.roles.compression) {
+    if (!cli && !input.directOutput && settings.profile.roles.compression) {
       try {
         compressionSelection = await this.options.settings.snapshot('compression')
       } catch (error) { compressionUnavailableReason = error instanceof Error ? error.message : '压缩模型连接不可用' }
@@ -1031,7 +1043,7 @@ export class ExecutionDesktopService {
         ? this.options.settings.snapshot(role) : Promise.resolve(null), input.disclosedSettings)
         .catch(error => { throw executionInputError('disclosed-settings-changed', error) }),
     }
-    const now = Date.now(), attachmentIds = [...new Set(attachments.map(reference => reference.attachmentId))]
+    const now = Date.now(), attachmentIds = [...new Set(retainedAttachments(attachments))]
     const officeDraftBases = this.officeDraftBases(input.fileContext)
     return { schemaVersion: 1, submissionId: input.submissionId, workspaceId: input.workspaceId, conversationId: input.conversationId,
       ...(officeDraftBases && { officeDraftBases }),
@@ -1046,7 +1058,7 @@ export class ExecutionDesktopService {
       ...(input.webAuthorization ? { webAuthorization: structuredClone(input.webAuthorization) } : {}),
       model: { provider: selection.connection.provider, model: selection.model, accountId: selection.connection.accountId, billing: selection.connection.billing.kind },
       createdAt: now, updatedAt: now, digest, attachmentIds,
-      start: { conversationId: current.conversationId, taskId: input.submissionId, instruction, advancementMode: input.advancementMode, selection, documents,
+      start: { conversationId: current.conversationId, taskId: input.submissionId, brainExecutor: input.brainExecutor, instruction, advancementMode: input.advancementMode, selection, documents,
         ...(pinned ? { capabilityProfile: 'general' as const } : {}),
         ...(input.orchestration ? { orchestration: input.orchestration, originalInstruction: input.text } : {}),
         ...(input.directOutput ? { directOutput: input.directOutput } : {}),
@@ -1758,7 +1770,7 @@ export class ExecutionDesktopService {
         case 'prepare-documents': return await this.serial(input.conversationId, () => this.prepareDocuments(input))
         case 'draft': return await this.serial('attachment-lifecycle', () => this.serial(input.conversationId, async () => {
           const snapshots = new Map<string, ReturnType<AttachmentService['readSnapshot']>>()
-          for (const ref of input.attachments) {
+          for (const ref of messageAttachments(input.attachments)) {
             if (!snapshots.has(ref.attachmentId)) snapshots.set(ref.attachmentId, this.attachments.readSnapshot(ref.attachmentId))
             const snapshot = await snapshots.get(ref.attachmentId)!
             if (ref.delivery === 'source') {

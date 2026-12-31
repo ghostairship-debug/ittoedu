@@ -1,12 +1,12 @@
 // @vitest-environment node
 import { spawn } from 'node:child_process'
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { appendFile, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { emptyCheckpoint } from '@langchain/langgraph'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
-import { LangGraphWorkflowHost, type LangGraphWorkflowRun } from '../../src/main/workbench/execution/LangGraphWorkflowHost'
+import { LangGraphWorkflowHost, type LangGraphWorkflowRun, type WorkflowRuntimeStreamEvent } from '../../src/main/workbench/execution/LangGraphWorkflowHost'
 import { RunStoreCheckpointSaver } from '../../src/main/workbench/execution/RunStoreCheckpointSaver'
 import { reviseWorkflow } from '../../src/main/workbench/execution/workflowGraph'
 import { hostTool, langGraphHostRecord } from '../fixtures/langGraphHostFixture20261110'
@@ -20,9 +20,9 @@ async function temporary() {
   return directory
 }
 function gate() { let release!: () => void; const promise = new Promise<void>(resolve => { release = resolve }); return { promise, release } }
-async function fixture(nodes: WorkflowNode[]) {
+async function fixture(nodes: WorkflowNode[], runId?: string) {
   const directory = await temporary(), store = new ExecutionRunStore(path.join(directory, 'runs'))
-  const record = langGraphHostRecord(directory, nodes), workflow = record.workflow!, outputs = new Map<string, unknown>()
+  const record = langGraphHostRecord(directory, nodes, runId), workflow = record.workflow!, outputs = new Map<string, unknown>()
   const controller = new AbortController(), calls: string[] = [], saved: string[] = []
   const save = async () => { record.version++; await store.save(record) }
   const options: LangGraphWorkflowRun = { workflow, checkpointOwnerRunId: record.runId, threadId: workflow.runtime!.threadId,
@@ -68,6 +68,38 @@ it('uses independent child graphs so a fast worker reaches its check before its 
   expect(timeline.indexOf('join.start')).toBeGreaterThan(timeline.indexOf('slowCheck.finish'))
   expect(h.calls).toHaveLength(5)
 }, 10000)
+
+it.each([true, false])('advances the fork independently of D (intermediate E: %s)', async intermediate => {
+  const h = await fixture([
+    hostTool('F', intermediate ? ['E', 'D'] : ['C', 'D', 'B']), hostTool('D'),
+    ...(intermediate ? [hostTool('E', ['C', 'B'])] : []),
+    hostTool('C', ['A']), hostTool('B', ['A']), hostTool('A'),
+  ])
+  const duration: Record<string, number> = { A: 10, B: 20, C: 25, D: 300, E: 10 }
+  const start: Record<string, number> = {}, end: Record<string, number> = {}
+  const finish = h.options.executeNode, origin = performance.now()
+  h.options.executeNode = async (node, signal) => {
+    start[node.id] = performance.now() - origin
+    if (duration[node.id]) await new Promise(resolve => setTimeout(resolve, duration[node.id]))
+    await finish(node, signal)
+    end[node.id] = performance.now() - origin
+  }
+  expect(await h.run()).toEqual({ status: 'completed' })
+  const waitB = start.B - end.A, waitC = start.C - end.A
+  const fastEnd = intermediate ? end.E : Math.max(end.B, end.C)
+  console.info('LangGraph fork (ms)', { intermediate, waitB, waitC, endB: end.B, endC: end.C,
+    endE: end.E, endD: end.D, lead: end.D - fastEnd, startF: start.F })
+  expect(h.calls.sort()).toEqual(Object.keys(h.workflow.nodes).sort())
+  expect(Math.min(waitB, waitC)).toBeGreaterThanOrEqual(0)
+  expect(Math.max(waitB, waitC)).toBeLessThan(80)
+  expect(Math.max(start.B, start.C)).toBeLessThan(Math.min(end.B, end.C))
+  expect(Math.max(end.B, end.C)).toBeLessThan(end.D)
+  if (intermediate) {
+    expect(start.E).toBeGreaterThanOrEqual(Math.max(end.B, end.C))
+    expect(end.E).toBeLessThan(end.D)
+  }
+  expect(start.F).toBeGreaterThanOrEqual(Math.max(fastEnd, end.D))
+})
 
 it('keeps conditions and skipped output references on the original receipt resolver', async () => {
   const h = await fixture([hostTool('source'),
@@ -165,6 +197,61 @@ async function child(mode: string, directory: string) {
     process.on('error', reject); process.on('close', code => resolve({ code, output }))
   })
 }
+
+it('resumes a nested asymmetric diamond in a new process with the original B receipt and both barriers intact', async () => {
+  // X forks to J and the inner diamond. A also feeds E directly, so its
+  // static edge must signal that barrier without bypassing B or C -> G.
+  const h = await fixture([
+    hostTool('F', ['K', 'D']), hostTool('K', ['J', 'E']), hostTool('J', ['X']),
+    hostTool('E', ['G', 'A', 'B']), hostTool('G', ['C']), hostTool('C', ['A']),
+    hostTool('B', ['A']), hostTool('A', ['X']), hostTool('D'), hostTool('X'),
+  ], 'cold-graph')
+  const events: WorkflowRuntimeStreamEvent[] = []
+  h.options.onStreamEvent = event => { events.push(event) }
+  const finish = h.options.executeNode, callId = 'B:original'
+  h.options.executeNode = async (node, signal) => {
+    if (node.id !== 'B' || node.kind !== 'tool') return finish(node, signal)
+    Object.assign(h.workflow.nodes.B, { status: 'running', callId, runId: h.record.runId })
+    h.record.tools.push({ callId, providerCallId: callId, requestId: 'host', origin: 'host', call: node.call, state: 'executing' })
+    await h.save()
+    await appendFile(path.join(h.directory, 'effects.txt'), callId + '\n')
+  }
+  expect(await h.run()).toMatchObject({ status: 'paused', reason: expect.stringContaining('Node B awaits') })
+  expect(events.filter(e => e.phase === 'interrupt').map(e => e.nodeId)).toEqual(['B'])
+  const namespace = events.find(e => e.phase === 'start' && e.nodeId === 'B')!.namespace
+  expect(namespace.length).toBeGreaterThanOrEqual(2)
+  const saved = ['A', 'C', 'D', 'G', 'J', 'X']
+  expect(h.saved.sort()).toEqual(saved)
+  for (const id of ['E', 'K', 'F']) expect(h.workflow.nodes[id].status).toBe('pending')
+
+  // A cold read with a different declaration order must reach exactly the
+  // pending native task. The already finished siblings must not even start.
+  const store = new ExecutionRunStore(path.join(h.directory, 'runs'))
+  const record = (await store.read(h.record.runId))!, workflow = record.workflow!
+  workflow.definition.nodes.reverse()
+  for (const node of workflow.definition.nodes) node.needs?.reverse()
+  events.length = 0
+  const queries: string[] = []
+  const pending = await new LangGraphWorkflowHost(store).run({ ...h.options, workflow,
+    executeNode: async node => { queries.push(workflow.nodes[node.id].callId!) },
+  })
+  expect(pending.status).toBe('paused')
+  expect(queries).toEqual([callId])
+  expect(events.filter(e => e.phase === 'start')).toMatchObject([{ nodeId: 'B', namespace }])
+
+  record.tools[0].state = 'returned'
+  record.version++
+  await store.save(record)
+  const resumed = await child('recover', h.directory)
+  expect(resumed, resumed.output).toEqual({ code: 0, output: '' })
+  const result = JSON.parse(await readFile(path.join(h.directory, 'recovery-result.json'), 'utf8'))
+  expect(result.result.status).toBe('completed')
+  expect(result.effects).toEqual([callId])
+  expect(result.nodes.B).toMatchObject({ status: 'succeeded', callId })
+  for (const id of saved) expect(result.nodes[id]).toMatchObject({ status: 'succeeded', callId: id + ':original' })
+  const final = (await new ExecutionRunStore(path.join(h.directory, 'runs')).read(record.runId))!
+  expect(final.tools.map(tool => tool.callId)).toEqual([callId, 'stable:E:0', 'stable:K:0', 'stable:F:0'])
+}, 20000)
 
 it('recovers in a new process after the original effect receipt committed but before its graph checkpoint', async () => {
   const directory = await temporary()

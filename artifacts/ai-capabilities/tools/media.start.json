@@ -1,7 +1,13 @@
 {
   "catalog": "service",
-  "description": "使用 discover 返回的可用引擎生成音频文件。AI 对普通朗读优先选本机 engine:local；剧情、角色或情绪需要且所配置 API 支持时选 engine:remote，并按能力传 instructions/speed。省略 engine 仅选本机；prompt 只填台词，voice/format 取自对应引擎。返回 job.status 为 ready 时音频已生成，无需再等作业；job.jobId 是媒体回执，不是通用作业引用。直接把 job.resources[].source 原样交给 file.save，不当作 compute 输入路径。失败不自动换引擎；所需表现能力不可用时如实说明，不把普通朗读当成已交付角色表演。",
+  "description": "用 discover 返回的引擎生成音频。music 配乐和 sfx 音效在本机合成 WAV，durationSeconds 可指定秒数。普通朗读优先选本机 engine:local，剧情、角色或情绪需要且所配置 API 支持时选 engine:remote，按能力传 instructions/speed。省略 engine 仅选本机。语音的 voice/format 取自对应引擎。job.status 为 ready 时音频已生成，无需再等作业。job.jobId 只标识媒体回执。直接把 job.resources[].source 原样交给 file.save，不当作 compute 输入路径。失败不自动换引擎，所需表现能力不可用时如实说明，不把普通朗读当成角色表演。",
   "inputSchema": {
+    "$defs": {
+      "__schema0": {
+        "minLength": 1,
+        "type": "string"
+      }
+    },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "properties": {
@@ -33,7 +39,8 @@
         "enum": [
           "speech",
           "video",
-          "music"
+          "music",
+          "sfx"
         ],
         "type": "string"
       },
@@ -42,16 +49,18 @@
         "type": "string"
       },
       "prompt": {
-        "description": "语音填写需要实际朗读的台词原文，不填写朗读指令；视频或音乐填写生成说明。",
+        "description": "语音填台词原文。配乐和音效按 media.discover 的 notation 自写，或从 cues 选预设名，可加 #正整数 选择变体。",
         "minLength": 1,
         "type": "string"
       },
       "referenceResources": {
         "items": {
-          "minLength": 1,
-          "type": "string"
+          "$ref": "#/$defs/__schema0"
         },
         "type": "array"
+      },
+      "role": {
+        "$ref": "#/$defs/__schema0"
       },
       "speed": {
         "maximum": 4,

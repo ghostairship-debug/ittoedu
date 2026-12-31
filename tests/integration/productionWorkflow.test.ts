@@ -43,9 +43,9 @@ it.each(['scroll', 'broken', 'stale', 'unavailable'])('checks a directly edited 
   expect(run.tools.map(t => t.call.name)).toEqual(['file.patch', 'file.save', 'view.observe'])
   expect(run.tools[2].call.input).toMatchObject({ detail: 'state' })
   expect(observed).toEqual([revision + 1])
-  expect(requests).toHaveLength(2)
+  expect(requests).toHaveLength(mode === 'scroll' ? 1 : 2)
   expect(requests[0].tools?.find(t => t.name === 'write')?.description).toContain('兼顾矮屏')
-  const receipt = requests[1].messages.map(m => m.content).join('\n')
+  const receipt = run.messages.findLast(m => String(m.content).startsWith('工作流回执'))?.content
   expect(receipt).toContain('工作流回执')
   expect(receipt).not.toContain('保留此署名')
   if (mode === 'broken') {
@@ -75,8 +75,8 @@ it('keeps later direct edits visible in the bounded handoff without resending th
   const { documentId, epoch, revision } = await f.host.open(file)
   const end = await f.send('更新六处。', [], [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }])
   expect(end.status).toBe('completed')
-  expect(f.requests).toHaveLength(2)
-  const receipt = f.requests[1].messages.map(m => m.content).join('\n')
+  expect(f.requests).toHaveLength(1)
+  const receipt = end.messages.findLast(m => String(m.content).startsWith('工作流回执'))?.content
   expect(receipt).toContain('局改 6 处')
   expect(receipt).toContain('layout')
   expect(receipt).toContain('disabled')
@@ -98,12 +98,13 @@ it.each(['create', 'edit', 'repair'])('hands %s to one author, then returns just
   const end = await send('按说明处理 index.html', action === 'create' ? ['notes.txt'] : [])
   expect(requests[0].tools?.map(t => t.name)).toContain('produce')
   expect(end.status, JSON.stringify([end.failure,end.remainingGoal,end.tools.map(t=>t.result?.kind==='error'?t.result:null)])).toBe('completed')
-  expect(requests).toHaveLength(3)
+  expect(requests).toHaveLength(2)
   expect(requests[1].tools ?? []).toHaveLength(0)
   const author = JSON.stringify(requests[1].messages)
   expect(author).toContain('CURRENT_SOURCE')
   expect(author).not.toContain('UNRELATED_ARCHIVE')
-  const returned = JSON.stringify(requests[2].messages)
+  const returned = String(end.messages.findLast(m => String(m.content).startsWith('工作流回执'))?.content)
+  expect(end.messages[end.deliveryReplyIndex!].content).toContain('已保存')
   expect(returned).toContain('工作流回执')
   expect(returned).toContain('已保存')
   expect(returned).not.toContain('WORKER_ONLY')
@@ -117,12 +118,12 @@ it.each(['sample', 'skip', 'interrupted', 'recheck'])('delivers the selected fra
   const image = (bytes: Buffer) => 'data:image/png;base64,' + bytes.toString('base64')
   const original = await png('#f19034'), frames = [image(await png('#151631')), image(await png('#175531'))]
   const f = await creationWorkspace(turn => {
-    if (turn === 1) return { name: 'produce', input: { action: 'edit', to: 'index.html' } }
+    if (turn === 1) return { name: 'produce', input: { action: 'edit', to: 'index.html', reply: true } }
     if (turn === 2) return (check ? '<delivery-note frames="0.1,0.2">' : '<delivery-note>') + '已改。</delivery-note>\n'
       + JSON.stringify([{ old: 'WORKER_ONLY 3', text: 'WORKER_ONLY 4' }])
     if (turn === 3 && mode === 'interrupted') throw new Error('复看连接断开')
     if (turn === 3 && check) return '两帧中前爪位置一致。'
-    if (turn === 4 && mode === 'recheck') return { name: 'produce', input: { action: 'repair', to: 'index.html', issue: '再看清是否需要修改。' } }
+    if (turn === 4 && mode === 'recheck') return { name: 'produce', input: { action: 'repair', to: 'index.html', issue: '再看清是否需要修改。', reply: true } }
     if (turn === 5 && mode === 'recheck') return '<delivery-note>仍在原处，无需改动。</delivery-note>\n[]'
     return '已保存。'
   }, undefined, true, preview, true, async (snapshot, seconds) => {
@@ -135,7 +136,7 @@ it.each(['sample', 'skip', 'interrupted', 'recheck'])('delivers the selected fra
   await f.host.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
     mutation: { type: 'command', command: { type: 'markdown.replace', source: html } } })
   const attachment = await f.materials.receiveBytes({ name: '选区.png', source: { kind: 'paste' }, bytes: original })
-  const run = await f.send(check ? '修正前爪落点，核对 0.1 和 0.2 秒。' : '修正前爪落点。', [],
+  const run = await f.send((check ? '修正前爪落点，核对 0.1 和 0.2 秒。' : '修正前爪落点。') + '并解释依据。', [],
     [{ documentId, epoch, revision: revision + 1, writable: [{ kind: 'document' }] }], [{
       attachmentId: attachment.id, representationId: 'original-image', delivery: 'inline', role: 'reference',
       region: { documentId, revision: revision + 1, mode: 'rectangle', capturedAt: 100, number: 1,
@@ -206,7 +207,8 @@ it('packages the live CSV and text notice selected by the single-page author wit
   expect(saved).toContain('保留手改许可')
   expect(saved).not.toContain('旧公告')
   expect(saved).toContain('type="importmap"')
-  expect(JSON.stringify(requests[2].messages)).not.toContain('保留手改许可')
+  expect(requests).toHaveLength(2)
+  expect(run.messages[run.deliveryReplyIndex!].content).not.toContain('保留手改许可')
   expect(await host.internalAPI.read(documentId)).toMatchObject({ dirty: true })
   expect(await readFile(source, 'utf8')).toBe('旧公告')
 })
@@ -232,7 +234,7 @@ it('merges a disjoint edit made during production and leaves the new human draft
 it.each(['read', 'file.read'])('keeps a requested handoff lookup separate from the earlier folder search (%s)', async lookup => {
   const f = await creationWorkspace(n => {
     if (n === 1) return { name: 'read', input: { from: '.' } }
-    if (n === 2) return { name: 'produce', input: { action: 'create', to: 'index.html', sources: ['notes.txt'] } }
+    if (n === 2) return { name: 'produce', input: { action: 'create', to: 'index.html', sources: ['notes.txt'], reply: true } }
     if (n === 3) return html
     if (n === 4) return lookup === 'read' ? { name: 'read', input: { from: 'index.html', find: ['WORKER_ONLY'] } }
       : { name: 'tools.load', input: { names: ['file.read'] } }
@@ -268,7 +270,7 @@ it('passes a fixed inline attachment and a prior choice once, without the discus
     { attachmentId: attachment.id, representationId: 'original-text', delivery: 'inline', role: 'reference' },
   ], [{ message: { role: 'user', content: '讨论过日出和北极星，选北极星八字。' }, provenance: { kind: 'history', id: 'turn' } }])
   expect(end.status).toBe('completed')
-  expect(f.requests).toHaveLength(3)
+  expect(f.requests).toHaveLength(2)
   const worker = JSON.stringify(f.requests[1].messages)
   expect(worker.split('当晚开放四场')).toHaveLength(2)
   expect(worker).toContain('已选北极星')
@@ -276,7 +278,7 @@ it('passes a fixed inline attachment and a prior choice once, without the discus
 })
 
 it.each(['create', 'edit'])('keeps the optional %s explanation in the receipt, outside the work', async action => {
-  const f = await creationWorkspace(n => n === 1 ? { name: 'produce', input: { action, to: 'index.html' } }
+  const f = await creationWorkspace(n => n === 1 ? { name: 'produce', input: { action, to: 'index.html', reply: true } }
     : n === 2 ? '<delivery-note>在 CATALOG 修改标题。</delivery-note>\r\n' + (action === 'create' ? html
       : JSON.stringify([{ old: 'WORKER_ONLY 3', text: 'WORKER_ONLY 4' }])) : '在 CATALOG 修改标题。', undefined, true, preview)
   const file = join(f.workspaceRoot, 'index.html')

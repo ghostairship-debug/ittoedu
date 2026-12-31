@@ -163,6 +163,13 @@ export function flattenHtmlSourceNodes(roots: readonly HtmlSourceNode[]): HtmlSo
   return roots.flatMap(node => [node, ...flattenHtmlSourceNodes(node.children)])
 }
 
+export function localUseDefinition(nodes: readonly HtmlSourceNode[], node: HtmlSourceNode) {
+  const href = node.name === 'use' && node.attributes.href
+  if (!href || !href.startsWith('#')) return
+  const matches = nodes.filter(n => n.attributes.id === href.slice(1))
+  return matches.length === 1 ? matches[0] : undefined
+}
+
 export function sameHtmlSourceAddress(left: HtmlSourceAddress | undefined, right: HtmlSourceAddress): boolean {
   return Boolean(left && left.kind === right.kind && left.from === right.from && left.to === right.to)
 }

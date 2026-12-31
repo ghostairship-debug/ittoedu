@@ -22,11 +22,14 @@
         "mode": {
           "$ref": "#/$defs/__schema6"
         },
-        "content": {
+        "inlineImages": {
           "$ref": "#/$defs/__schema7"
         },
+        "content": {
+          "$ref": "#/$defs/__schema8"
+        },
         "from": {
-          "$ref": "#/$defs/__schema9"
+          "$ref": "#/$defs/__schema10"
         }
       },
       "required": [
@@ -47,12 +50,15 @@
           "type": "string",
           "minLength": 1
         },
+        "inlineImages": {
+          "$ref": "#/$defs/__schema7"
+        },
         "mode": {
           "type": "string",
           "const": "replace"
         },
         "content": {
-          "$ref": "#/$defs/__schema8"
+          "$ref": "#/$defs/__schema9"
         }
       },
       "required": [
@@ -100,12 +106,15 @@
       "const": "create"
     },
     "__schema7": {
-      "$ref": "#/$defs/__schema8"
+      "type": "boolean"
     },
     "__schema8": {
-      "type": "string"
+      "$ref": "#/$defs/__schema9"
     },
     "__schema9": {
+      "type": "string"
+    },
+    "__schema10": {
       "type": "string",
       "minLength": 1
     }

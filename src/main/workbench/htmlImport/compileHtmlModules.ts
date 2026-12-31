@@ -1,9 +1,9 @@
 import { changesMetaUrl, isMetaUrl, localJsonImportEdits } from '../../../shared/html/modules/moduleMetadata'
 import { parse, tokenizer } from 'acorn'
-import { createWebModuleResolver, localModulePath } from '../../../shared/html/modules/moduleGraph'
+import { createWebModuleResolver, localModulePath, moduleBindingKey } from '../../../shared/html/modules/moduleGraph'
 import type { ModuleCompilationInput, ModuleCompilationResult, ModuleCompilationDiagnostic, CompiledJavaScriptModule } from '../../../shared/html/modules/contracts'
 import { cssImportReferences } from '../../../shared/composition/projectReferences'
-import { wrapCssImport } from '../../../core/htmlImport/extractHtmlResources'
+import { isRawTextModule, wrapCssImport } from '../../../core/htmlImport/extractHtmlResources'
 import { browserCompatibilityTarget } from '../../../shared/browser/browserCompatibility'
 import { moduleImportReferences } from '../../../shared/runtime/moduleImportReferences'
 import { csvModule, loadRuntimeEsbuild, sourceLoader } from '../../../core/delivery/esbuildRuntime'
@@ -48,6 +48,10 @@ export async function compileHtmlModules(input: ModuleCompilationInput): Promise
     return { status: 'ready', artifact: { modules, diagnostics } }
   }
   const { transform } = await loadRuntimeEsbuild()
+  // A projected data: or blob: module has no directory for relative import
+  // map keys. Keep bare names (including shared libraries) on the page map.
+  const embedded = new Map(Object.entries(input.htmlModuleBindings ?? {})
+    .filter(([key, url]) => /^(?:\.{1,2}\/|\/)/.test(key) && /^data:/i.test(url)))
   // Supplied files may include unused drafts. Only executable entries and their
   // actual imports belong to the runtime graph; the complete source stays in input.
   const pending = [...new Set(input.moduleEntries ?? [input.entry])]
@@ -72,7 +76,8 @@ export async function compileHtmlModules(input: ModuleCompilationInput): Promise
     const name = pending.shift()!
     if (seen.has(name)) continue
     seen.add(name)
-    const source = input.files[pathname(name)]
+    const raw = isRawTextModule(name)
+    const source = input.files[raw ? name : pathname(name)]
     if (source === undefined) {
       diagnostics.push({ stage: 'compile', severity: 'error', file: name, message: `本地模块缺失：${name}；原引用和其他内容已保留` })
       continue
@@ -87,7 +92,7 @@ export async function compileHtmlModules(input: ModuleCompilationInput): Promise
         diagnostics.push(...output.warnings.map(warning => ({ stage: 'compile' as const, severity: 'warning' as const, file: name, message: warning.text })))
         continue
       }
-      const csv = /\.csv$/i.test(pathname(name)) ? await csvModule(source) : undefined
+      const csv = !raw && /\.csv$/i.test(pathname(name)) ? await csvModule(source) : undefined
       const loader = csv?.loader ?? sourceLoader(name) ?? 'js'
       const output = await transform(csv?.contents ?? source, { loader, charset: 'utf8', format: 'esm', target: browserCompatibilityTarget, supported: { 'import-attributes': true },
         sourcefile: pathname(name), sourcemap: input.options?.sourceMap ? 'inline' : false,
@@ -149,6 +154,10 @@ export async function compileHtmlModules(input: ModuleCompilationInput): Promise
         }
       }
       visitMetadata(tree)
+      if (embedded.size) for (const { start, end, reference } of moduleImportReferences(code)) {
+        const url = reference && embedded.get(moduleBindingKey(reference, name))
+        if (url) metadata.push({ start, end, value: JSON.stringify(url) })
+      }
       for (const span of metadata.sort((a, b) => b.start - a.start || b.end - a.end)) code = code.slice(0, span.start) + span.value + code.slice(span.end)
       // ESM cycles can call a hoisted export before this module evaluates. The
       // var has no initializer, so it neither adds TDZ nor resets an early write.

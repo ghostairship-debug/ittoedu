@@ -22,7 +22,7 @@ export interface ResponsesTurn {
 export function responsesTurnScope(input: ExecutionStart) {
   const { selection, inputContext } = input
   const choice = selection.parameters?.tool_choice
-  if (!usesResponsesHistory(selection) || choice !== undefined && choice !== 'auto'
+  if (input.brainExecutor && input.brainExecutor.kind !== 'raw-model' || !usesResponsesHistory(selection) || choice !== undefined && choice !== 'auto'
     || !inputContext || !input.workspaceRoot || input.boundReadPaths?.some(file => !isInsideRoot(input.workspaceRoot!, file)) || input.contentOutput
     || inputContext.context.some(item => item.provenance.kind !== 'history')
     || inputContext.attachments.some(item => item.delivery === 'source' || item.representationId === 'original-file')
@@ -68,7 +68,7 @@ export function rememberResponsesTurn(scope: string, record: ExecutionRunRecord,
   const user = record.initialUserMessageIndex
   const final = record.requests.at(-1)?.assistantMessageIndex
   if (user === undefined || final === undefined || !assistant.nativeResponses || record.compacted || record.steering?.length
-    || record.workflow || record.initialPayload?.delivery.status !== 'sent') return
+    || record.delegatedBy || record.frozenReview || record.initialPayload?.delivery.status !== 'sent') return
   // A short post-edit review request omits the manuscript and the original guidance.
   // Never anchor a future delta prefix on a synthesized review context.
   // A joined prefix retains its first system message. Later instructions

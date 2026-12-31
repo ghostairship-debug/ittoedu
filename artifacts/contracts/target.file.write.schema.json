@@ -16,6 +16,10 @@
     },
     "content": {
       "type": "string"
+    },
+    "kind": {
+      "type": "string",
+      "const": "text"
     }
   },
   "required": [

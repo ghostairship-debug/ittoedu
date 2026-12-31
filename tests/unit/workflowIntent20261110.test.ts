@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { compileWorkflowPlan, plannedWorkflowProduct, validateWorkflowProduct, workflowProductSchema, workflowTaskIdentity, workflowTextProduct } from '../../src/core/tools/WorkflowIntent'
 import { resolveWorkflowDefinition, workflowTool, workflowAdvancedInputSchema } from '../../src/core/tools/WorkflowTools'
-import { createWorkflow, exitWorkflow, readyWorkflowNodes, reviseWorkflow, validateWorkflowDefinition, validateWorkflowState, resolveWorkflowInput } from '../../src/main/workbench/execution/workflowGraph'
+import { createWorkflow, exitWorkflow, reviseWorkflow, validateWorkflowDefinition, validateWorkflowState, resolveWorkflowInput } from '../../src/main/workbench/execution/workflowGraph'
 import { settleWorkflowTool } from '../../src/main/workbench/execution/workflowExecution'
 import { delegationArtifactSource } from '../../src/core/tools/HostArtifactTools'
 import { ordinaryTools } from '../../src/core/tools/ordinaryTools'
@@ -94,7 +94,7 @@ describe('intent compilation using the existing workflow graph', () => {
           operationId: 'adopt', status: 'applied', pageCount: 2, beforeRevision: 0, revision: 1, overlaps: [], outOfBounds: [] } }
           : { kind: 'error', code: 'workflow-source-invalid', message: '部分画面缺少内容' } }, 1)
       expect(application.status).toBe(applied ? 'succeeded' : 'failed')
-      expect(readyWorkflowNodes(state, () => undefined).ready.map(node => node.id)).toEqual(applied ? [save!.id] : [])
+      expect(save!.needs!.every(key => state.nodes[key]!.status === 'succeeded')).toBe(applied)
     }
   })
   it.each([[false, ':slides'], [true, ':save-slides']] as const)(
@@ -132,7 +132,8 @@ describe('intent compilation using the existing workflow graph', () => {
     const output = () => undefined
     const clicks: string[] = []
     if (steps.length) {
-      const frontier = readyWorkflowNodes(graph, output)
+      const frontier = { ready: graph.definition.nodes.filter(node => graph.nodes[node.id]!.status === 'pending'
+        && node.needs?.every(key => graph.nodes[key]!.status === 'succeeded') !== false) }
       expect(frontier.ready.map(node => node.id)).toEqual([authorId + ':check'])
       const node = frontier.ready[0]!
       if (node.kind !== 'tool') throw new Error('Expected a playback check')
@@ -150,7 +151,7 @@ describe('intent compilation using the existing workflow graph', () => {
       expect(graph.nodes[node.id]!.status).toBe('succeeded')
     }
     expect(clicks).toEqual(present)
-    expect(readyWorkflowNodes(graph, output).ready.map(node => node.id)).toEqual([workflowTaskIdentity(reader.name)])
+    expect(graph.definition.nodes.filter(node => graph.nodes[node.id]!.status === 'pending' && node.needs?.every(key => graph.nodes[key]!.status === 'succeeded') !== false).map(node => node.id)).toEqual([workflowTaskIdentity(reader.name)])
   })
   it('reports an incompatible Slides manuscript at planning time and accepts a .markdown source', () => {
     const compile = (path: string, format: 'json' | 'text') => compileWorkflowPlan({
@@ -204,7 +205,7 @@ describe('intent compilation using the existing workflow graph', () => {
     const exited = validateWorkflowState(exitWorkflow(state))
     expect(exited).toMatchObject({ status: 'exited', revision: state.revision + 1,
       nodes: { [author.id]: state.nodes[author.id], [save.id]: state.nodes[save.id], [sibling.id]: { status: 'skipped' } } })
-    expect(readyWorkflowNodes(exited, () => undefined).ready).toEqual([])
+    expect(Object.values(exited.nodes).filter(node => node.status === 'pending' || node.status === 'running')).toEqual([])
     expect(state.nodes[sibling.id].status).toBe('pending')
   })
   it('resolves a remaining-task plan against preserved named outputs without asking the model to repeat executed nodes', () => {

@@ -1,4 +1,7 @@
 import { publishNewFile } from '../publishNewFile'
+import type { ExecutionToolRecord } from '../../../shared/workbench/execution'
+import { wavDuration } from '../admittedMediaResource'
+import type { MediaStartResult } from '../media/MediaCapabilityService'
 import { DocumentSaveFailure } from '../../../shared/workbench/documentSave'
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
@@ -19,6 +22,17 @@ function inside(root: string, target: string): boolean {
 }
 
 export type ArtifactSourceKind = 'image' | 'media' | 'compute' | 'delegation' | 'workflow'
+export type RecordingKind = 'speech' | 'music' | 'sfx'
+export interface SoundWriteReceipt {
+  relativePath: string
+  durationSeconds?: number
+  model?: string
+  voice?: string
+  role?: string
+  speed?: number
+  soundKind?: RecordingKind
+  cue?: string
+}
 export interface ArtifactDeliveryInput {
   runId: string
   operationId: string
@@ -33,6 +47,7 @@ export interface ArtifactDeliveryInput {
   destination: string
   sourceKind: ArtifactSourceKind
   sourceId: string
+  sound?: SoundWriteReceipt
   /** Main has already verified these bytes against the resource or job owner. */
   bytes: Uint8Array
   /** A declared workspace output may create only its own missing parent directories. */
@@ -48,7 +63,7 @@ export interface ArtifactDeliveryPreflight {
   outsideWorkspace: boolean
   approvalRequired: boolean
 }
-export interface ArtifactDeliveryResult {
+export interface ArtifactDeliveryResult extends Partial<SoundWriteReceipt> {
   operationId: string
   status: 'written' | 'rejected' | 'conflict' | 'stopped' | 'unknown'
   path: string
@@ -62,7 +77,8 @@ export interface ArtifactDeliveryResult {
   observed?: 'matching' | 'missing' | 'different'
   message?: string
 }
-type DeliveryRecord = Omit<ArtifactDeliveryResult, 'status'> & {
+type DeliveryRecord = Omit<ArtifactDeliveryResult, 'status' | keyof SoundWriteReceipt> & {
+  sound?: SoundWriteReceipt
   schemaVersion: 1
   runId: string
   requestDigest: string
@@ -76,6 +92,7 @@ function publicReceipt(record: DeliveryRecord, status: ArtifactDeliveryResult['s
   return { operationId: record.operationId, status, path: record.path, sourceKind: record.sourceKind,
     sourceId: record.sourceId, byteLength: record.byteLength, version: record.version,
     ...(record.purpose ? { purpose: record.purpose } : {}),
+    ...(status === 'written' && record.sound),
     ...(observed ? { observed } : {}), ...(record.message ? { message: record.message } : {}) }
 }
 export interface HostArtifactDeliveryOptions {
@@ -253,8 +270,12 @@ export class HostArtifactDeliveryService {
       if (pending.requestDigest !== requestDigest) throw new Error('同一成果操作编号不能用于不同目标或字节')
       return pending.result
     }
+    const measured = input.sourceKind === 'media' ? wavDuration(bytes) : undefined
     const prepared: DeliveryRecord = { schemaVersion: 1, operationId: input.operationId, runId: input.runId,
       requestDigest, status: 'prepared', path: scope.path, sourceKind: input.sourceKind,
+      ...(input.sourceKind === 'media' && (input.sound || measured) && { sound: { ...input.sound,
+        relativePath: path.relative(input.workspaceRoot, scope.path).split(path.sep).join('/'),
+        durationSeconds: measured ?? input.sound?.durationSeconds } }),
       sourceId: input.sourceId, byteLength: bytes.byteLength, version: `sha256:${digest}`,
       ...(input.assemblyRoot && inside(input.assemblyRoot, scope.path) ? { purpose: 'assembly' as const } : {}) }
     const result = this.perform(input, prepared, bytes)
@@ -314,4 +335,57 @@ export class HostArtifactDeliveryService {
       return publicReceipt(record, status, status === 'unknown' ? await this.observed(record) : undefined)
     }
   }
+}
+
+function recordingKind(value: unknown): RecordingKind | undefined {
+  if (value === 'speech' || value === 'music' || value === 'sfx') return value
+}
+
+/** Join the native media.start → file.save path by its exact resource handle.
+ * An atomic host write instead carries the kind in its input or delivery receipt. */
+export function recordedAudio(tools: readonly ExecutionToolRecord[], root: string) {
+  const resources = new Map<string, { kind: RecordingKind; voice?: string; input: Record<string, unknown> }>()
+  const results = []
+  for (const tool of tools) {
+    if (tool.notInvokedReason || tool.state !== 'returned' || tool.result?.kind !== 'read') continue
+    const { name } = tool.call
+    const input = (tool.call.input ?? {}) as Record<string, unknown>
+    if (name === 'media.start') {
+      const start = tool.result.data as MediaStartResult | undefined
+      if (start?.status !== 'started' || start.job?.status !== 'ready') continue
+      const kind = recordingKind(start.kind)
+      if (kind) for (const item of start.job.resources ?? []) {
+        resources.set(item.source, { kind, voice: start.job.voice, input })
+      }
+      continue
+    }
+    if (name !== 'file.write' && name !== 'file.save' && name !== 'artifact.save') continue
+    const data = tool.result.data as ArtifactDeliveryResult | undefined
+    if (data?.status !== 'written' || data.purpose === 'assembly' || data.sourceKind && data.sourceKind !== 'media') continue
+    const job = data.sourceKind === 'media' ? resources.get(data.sourceId) : undefined
+    const direct = name === 'file.write' && tool.origin === 'host' ? recordingKind(input.kind) : undefined
+    const kind = recordingKind(data.soundKind) ?? job?.kind ?? direct
+      ?? (data.sourceKind === 'media' && (data.voice || data.role) ? 'speech' : undefined)
+    if (!kind || !data.path && !data.relativePath) continue
+    const file = path.resolve(root, data.path || data.relativePath!)
+    if (!inside(root, file) || path.extname(file).toLowerCase() !== '.wav') continue
+    const relativePath = path.relative(root, file).split(path.sep).join('/')
+    if (data.relativePath && !samePath(file, path.resolve(root, data.relativePath))) continue
+    results.push({ tool, kind, input: job?.input ?? input,
+      data: { ...data, path: file, relativePath, voice: data.voice ?? job?.voice } })
+  }
+  return results
+}
+
+/** Read only the workspace file actually named by the receipt. A replacement
+ * may supply a new length, never the old dialogue or speaker identity. */
+export async function currentRecording(data: Pick<ArtifactDeliveryResult, 'path' | 'version'>) {
+  try {
+    if (!samePath(await fs.realpath(data.path), data.path)) return
+    const bytes = await fs.readFile(data.path)
+    const durationSeconds = wavDuration(bytes)
+    if (!durationSeconds) return
+    const version = hash(bytes)
+    return { durationSeconds, version, original: data.version === version || data.version === 'sha256:' + version }
+  } catch { return }
 }

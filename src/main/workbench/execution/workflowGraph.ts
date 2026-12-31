@@ -1,9 +1,10 @@
 import type { WorkflowCondition, WorkflowDefinition, WorkflowJsonValue, WorkflowNode, WorkflowNodeState, WorkflowState } from '../../../shared/workbench/workflow'
+import { workflowHostKinds } from '../../../shared/workbench/workflow'
 import { taskCapabilitySelectionSchema } from '../../../shared/workbench/taskCapabilities'
 import { materialHandoffSchema } from '../../../shared/workbench/studioMaterials'
 import { workflowProductFormat, workflowProductSchema, workflowProductValidatedOnSave, workflowWorkerExecutorSchema } from '../../../core/tools/WorkflowIntent'
 import { workflowArtifactSource } from './workflowArtifacts'
-import { workflowInputSchema } from '../../../core/tools/WorkflowTools'
+import { workflowControlSchema, type WorkflowInput } from '../../../core/tools/WorkflowTools'
 import { bindCandidatePlan, checkCandidateLinks, checkCandidateRevision, type CandidateRevisionEvidence } from './workflowPendingTargets'
 import { creationHostReferences, validateCreationHostNode } from './creationWorkflow'
 
@@ -84,28 +85,26 @@ function artifactSelector(value: unknown, label: string): { node: string; name?:
   return result as unknown as { node: string; name?: string }
 }
 
-/** The public graph schema predates host handoff metadata. Keep its strict
- * control envelope and validate the two V2 references with the graph itself. */
-export function parseWorkflowControl(raw: unknown, replacements?: WorkflowState['replacements']) {
-  if (isObject(raw) && (raw.action === 'revise' || raw.action === 'start') && isObject(raw.definition) && Array.isArray(raw.definition.nodes)
-    && raw.definition.nodes.some(node => isObject(node) && ('reviewFor' in node || 'continuesFrom' in node))) {
-    const definition = validateWorkflowDefinition(raw.definition, 'execution', replacements)
-    const nodes = definition.nodes.map(({ reviewFor, continuesFrom, ...node }) => node)
-    const input = workflowInputSchema.parse({ ...raw, definition: { ...definition, nodes } })
-    if ('definition' in input) return { ...input, definition }
-  }
-  return workflowInputSchema.parse(raw)
+/** Validate candidate links against the original replacement relation. */
+export function parseWorkflowControl(raw: unknown, replacements?: WorkflowState['replacements']): WorkflowInput {
+  const input = workflowControlSchema.parse(raw)
+  if ('definition' in input && input.definition.nodes.some(node => node.reviewFor || node.continuesFrom))
+    validateWorkflowDefinition(input.definition, 'execution', replacements)
+  return input
 }
 
+interface WorkflowValidationOptions { allowHostNodes?: boolean }
 export function validateWorkflowDefinition(value: unknown, purpose: 'execution' | 'history' = 'execution',
-  replacements?: WorkflowState['replacements']): WorkflowDefinition {
+  replacements?: WorkflowState['replacements'], options: WorkflowValidationOptions = {}): WorkflowDefinition {
   const definition = object(json(value, 'definition'), 'definition', ['schemaVersion', 'name', 'nodes'])
-  if (definition.schemaVersion !== 1 && definition.schemaVersion !== 2) fail('unsupported schemaVersion')
+  if (definition.schemaVersion !== 2 && !(purpose === 'history' && definition.schemaVersion === 1))
+    fail('execution requires schemaVersion 2')
   string(definition.name, 'name')
   if (!Array.isArray(definition.nodes) || !definition.nodes.length) fail('nodes must be a non-empty array')
   const byId = new Map<string, WorkflowNode>(), selectors = new Map<string, OutputSelector[]>()
   for (const raw of definition.nodes) {
-    const node = object(raw, 'node', ['id', 'label', 'kind', 'needs', 'when', 'task', 'call', 'shared', 'inputs', 'delegation', 'product', 'capabilityProfile', 'skills', 'executor', 'singlePass', 'materialHandoff', 'reviewFor', 'continuesFrom'])
+    const node = object(raw, 'node', ['id', 'label', 'kind', 'needs', 'when', 'task', 'call', 'shared', 'inputs', 'delegation', 'product', 'capabilityProfile', 'skills', 'executor', 'singlePass', 'materialHandoff', 'reviewFor', 'continuesFrom', 'hostKind', 'payload'])
+    if (node.kind !== 'host' && (own(node, 'hostKind') || own(node, 'payload'))) fail('host fields require a host node')
     for (const key of ['reviewFor', 'continuesFrom']) if (own(node, key)) {
       if (definition.schemaVersion !== 2) fail(`${key} requires schemaVersion 2`)
       identity(node[key], key)
@@ -125,8 +124,13 @@ export function validateWorkflowDefinition(value: unknown, purpose: 'execution' 
     if (needs.includes(node.id)) fail(`${node.id} cannot depend on itself`)
     const refs: OutputSelector[] = []
     if (own(node, 'when')) refs.push(selector(node.when, `${node.id}.when`, true))
-    if (node.kind === 'agent') {
-      if (definition.schemaVersion !== 1) fail(`${node.id}: agent phases belong to legacy schemaVersion 1; use an isolated worker in version 2`)
+    if (node.kind === 'host') {
+      if (options.allowHostNodes !== true || definition.schemaVersion !== 2) fail('host nodes require internal compilation')
+      if (!workflowHostKinds.some(kind => kind === node.hostKind)) fail(`${node.id}: invalid hostKind`)
+      if (own(node, 'call') || own(node, 'task')) fail(`${node.id}: host nodes cannot declare a tool or worker`)
+      if (own(node, 'payload')) refs.push(...references(node.payload, `${node.id}.payload`))
+    } else if (node.kind === 'agent') {
+      if (purpose !== 'history' || definition.schemaVersion !== 1) fail(`${node.id}: agent phases are read-only history`)
       string(node.task, `${node.id}.task`)
       if (own(node, 'call')) fail(`${node.id}: agent nodes cannot contain a tool call`)
     } else if (node.kind === 'tool') {
@@ -182,15 +186,15 @@ export function validateWorkflowDefinition(value: unknown, purpose: 'execution' 
   return definition as unknown as WorkflowDefinition
 }
 
-export function createWorkflow(definition: WorkflowDefinition): WorkflowState {
-  const checked = validateWorkflowDefinition(definition)
+export function createWorkflow(definition: WorkflowDefinition, options?: WorkflowValidationOptions): WorkflowState {
+  const checked = validateWorkflowDefinition(definition, 'execution', undefined, options)
   if (checked.nodes.some(node => node.continuesFrom)) fail('continuesFrom requires an accepted revision')
   return { definition: checked, revision: 1, status: 'running', nodes: Object.fromEntries(checked.nodes.map(node => [node.id, { status: 'pending' }])) }
 }
 
-export function validateWorkflowState(value: unknown, purpose: 'execution' | 'history' = 'execution'): WorkflowState {
-  const state = object(json(value, 'state'), 'state', ['definition', 'revision', 'status', 'nodes', 'activeNodeId', 'reviewedInput', 'runtime', 'replacements'])
-  const definition = validateWorkflowDefinition(state.definition, purpose, state.replacements as WorkflowState['replacements'])
+export function validateWorkflowState(value: unknown, purpose: 'execution' | 'history' = 'execution', options?: WorkflowValidationOptions): WorkflowState {
+  const state = object(json(value, 'state'), 'state', ['definition', 'revision', 'status', 'nodes', ...(purpose === 'history' ? ['activeNodeId'] : []), 'reviewedInput', 'runtime', 'replacements'])
+  const definition = validateWorkflowDefinition(state.definition, purpose, state.replacements as WorkflowState['replacements'], options)
   if (!Number.isSafeInteger(state.revision) || (state.revision as number) < 1) fail('revision must be a positive safe integer')
   if (!['running', 'paused', 'completed', 'exited'].includes(state.status as string)) fail('invalid workflow status')
   if (own(state, 'runtime')) {
@@ -205,7 +209,7 @@ export function validateWorkflowState(value: unknown, purpose: 'execution' | 'hi
   }
   const nodes = object(state.nodes, 'state.nodes', definition.nodes.map(node => node.id))
   for (const definitionNode of definition.nodes) {
-    const node = object(nodes[definitionNode.id], `state.nodes.${definitionNode.id}`, ['status', 'attempt', 'callId', 'resultCallId', 'resultRunId', 'jobId', 'childRunId', 'runId', 'messageIndex', 'startedMessageIndex', 'requestId', 'startedAt', 'finishedAt', 'output', 'error', 'reason', 'failureKind'])
+    const node = object(nodes[definitionNode.id], `state.nodes.${definitionNode.id}`, ['status', 'attempt', 'callId', 'resultCallId', 'resultRunId', 'jobId', 'childRunId', 'runId', ...(purpose === 'history' ? ['messageIndex', 'startedMessageIndex', 'requestId'] : []), 'startedAt', 'finishedAt', 'output', 'error', 'reason', 'failureKind'])
     if (own(node, 'failureKind') && !['business', 'protocol', 'permission', 'unknown'].includes(node.failureKind as string)) fail('Invalid workflow failure kind')
     if (!['pending', 'running', 'succeeded', 'failed', 'skipped'].includes(node.status as string)) fail(`invalid node status for ${definitionNode.id}`)
     if (state.status === 'exited' && (node.status === 'pending' || node.status === 'running'))
@@ -216,10 +220,6 @@ export function validateWorkflowState(value: unknown, purpose: 'execution' | 'hi
     for (const key of ['startedAt', 'finishedAt']) if (own(node, key) && (typeof node[key] !== 'number' || node[key] < 0)) fail(`${definitionNode.id}.${key} must be a non-negative timestamp`)
     if (node.status === 'pending' && Object.keys(node).some(key => !['status', 'attempt', 'reason'].includes(key))) fail(`${definitionNode.id}: pending node cannot carry execution receipts`)
     if (node.status === 'skipped' && (own(node, 'callId') || own(node, 'output'))) fail(`${definitionNode.id}: skipped node cannot carry a tool receipt or output`)
-  }
-  if (own(state, 'activeNodeId')) {
-    identity(state.activeNodeId, 'activeNodeId')
-    if (definition.nodes.find(node => node.id === state.activeNodeId)?.kind !== 'agent' || object(nodes[state.activeNodeId], 'active node').status !== 'running') fail('activeNodeId must identify a running agent node')
   }
   const checked = { ...state, definition } as unknown as WorkflowState
   for (const { continuesFrom } of definition.nodes) if (continuesFrom) {
@@ -233,18 +233,16 @@ export function validateWorkflowState(value: unknown, purpose: 'execution' | 'hi
   return checked
 }
 
-/** An explicit handback retires only unstarted work and the current main-author
- * phase. Admitted tools and workers must settle against their original receipts. */
+/** Only unstarted work can be retired. */
 export function exitWorkflow(state: WorkflowState): WorkflowState {
   if (state.status === 'exited') return state
-  const { activeNodeId, ...previous } = state
   const nodes = { ...state.nodes }
   for (const [id, node] of Object.entries(nodes)) {
-    if (node.status === 'running' && id !== activeNodeId) fail(`cannot exit while ${id} is running`)
-    if (node.status === 'pending' || id === activeNodeId)
+    if (node.status === 'running') fail(`cannot exit while ${id} is running`)
+    if (node.status === 'pending')
       nodes[id] = { ...node, status: 'skipped', reason: '已退出工作流，由主助手直接接手。' }
   }
-  return validateWorkflowState({ ...previous, revision: state.revision + 1, status: 'exited', nodes })
+  return validateWorkflowState({ ...state, revision: state.revision + 1, status: 'exited', nodes })
 }
 
 /** Follow host-owned relations only; raw plans cannot supply replacement state. */
@@ -300,6 +298,7 @@ export function redirectWorkflowDependencies(node: WorkflowNode, replacements: R
     ...(node.needs ? { needs: [...new Set(node.needs.map(target))] } : {}),
     ...(node.when ? { when: { ...node.when, node: target(node.when.node) } } : {}),
     ...(node.kind === 'tool' ? { call: { ...node.call, input: rewrite(node.call.input) } } : {}),
+    ...(node.kind === 'host' && node.payload !== undefined ? { payload: rewrite(node.payload) } : {}),
     ...(node.kind === 'worker' && node.inputs !== undefined ? { inputs: rewrite(node.inputs) } : {}),
     ...(node.kind === 'worker' && node.delegation !== undefined ? { delegation: rewrite(node.delegation) } : {}),
   }
@@ -350,24 +349,6 @@ function outputAt(ref: OutputSelector, resolveOutput: WorkflowOutputResolver): u
   return value
 }
 
-/** Computes a frontier without dispatching tools or mutating the run's checkpoint. */
-export function readyWorkflowNodes(state: WorkflowState, resolveOutput: WorkflowOutputResolver): { ready: WorkflowNode[]; skipped: string[] } {
-  if (state.status !== 'running') return { ready: [], skipped: [] }
-  const skipped = new Set<string>()
-  const status = (id: string) => skipped.has(id) ? 'skipped' : state.nodes[id]?.status
-  let changed: boolean
-  do {
-    changed = false
-    for (const node of state.definition.nodes) {
-      if (status(node.id) !== 'pending' || !(node.needs ?? []).every(id => ['succeeded', 'skipped'].includes(status(id) ?? ''))) continue
-      const missingInput = node.kind === 'tool' && references(node.call.input as WorkflowJsonValue, node.id).some(ref => status(ref.node) === 'skipped')
-      const conditionFailed = node.when && (status(node.when.node) === 'skipped' || !equal(outputAt(node.when, resolveOutput), node.when.equals))
-      if (missingInput || conditionFailed) { skipped.add(node.id); changed = true }
-    }
-  } while (changed)
-  return { ready: state.definition.nodes.filter(node => status(node.id) === 'pending' && (node.needs ?? []).every(id => ['succeeded', 'skipped'].includes(status(id) ?? ''))), skipped: [...skipped] }
-}
-
 export function resolveWorkflowInput(value: unknown, resolveOutput: WorkflowOutputResolver): unknown {
   const checked = json(value, 'input')
   const resolve = (entry: WorkflowJsonValue): WorkflowJsonValue => {
@@ -389,18 +370,20 @@ export function resolveWorkflowInput(value: unknown, resolveOutput: WorkflowOutp
 
 /** Evaluate one node already admitted by the graph kernel; this is not a scheduler. */
 export function workflowNodeSkipReason(node: WorkflowNode, state: WorkflowState, resolveOutput: WorkflowOutputResolver): string | undefined {
-  const inputs = node.kind === 'tool' ? [node.call.input] : node.kind === 'worker'
-    ? [node.inputs, node.delegation].filter(value => value !== undefined) : []
-  if (inputs.some(value => references(value as WorkflowJsonValue, node.id).some(ref => state.nodes[ref.node]?.status === 'skipped')))
+  if (inputReferences(node).some(id => state.nodes[id]?.status === 'skipped'))
     return '引用的输入分支未被选择'
   if (node.when && (state.nodes[node.when.node]?.status === 'skipped' || !equal(outputAt(node.when, resolveOutput), node.when.equals)))
     return '条件分支未被选择'
   return undefined
 }
 
+function inputReferences(node: WorkflowNode): string[] {
+  const inputs = node.kind === 'tool' ? [node.call.input] : node.kind === 'host' ? [node.payload]
+    : node.kind === 'worker' ? [node.inputs, node.delegation] : []
+  return inputs.flatMap(value => value === undefined ? [] : references(value as WorkflowJsonValue, node.id).map(ref => ref.node))
+}
+
 /** Explicit result references already validated against transitive dependencies. */
 export function workflowReferencedNodes(node: WorkflowNode): string[] {
-  const inputs = node.kind === 'tool' ? [node.call.input] : node.kind === 'worker'
-    ? [node.inputs, node.delegation].filter(value => value !== undefined) : []
-  return [...new Set([...inputs.flatMap(value => references(value as WorkflowJsonValue, node.id).map(ref => ref.node)), ...creationHostReferences(node)])]
+  return [...new Set([...inputReferences(node), ...creationHostReferences(node)])]
 }

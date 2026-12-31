@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { HostMediaInput } from '../../../core/tools/mediaResource'
 import type { ModelConnectionSnapshot } from '../../../shared/workbench/modelProvider'
-import { prepareMediaResource } from '../admittedMediaResource'
+import { prepareMediaResource, wavDuration } from '../admittedMediaResource'
 import { modelFetch } from '../providers/modelFetch'
 import { waitForModelOperation } from '../providers/OpenAIChatProvider'
 import { MediaSubmissionError, speechEngine, type GeneratedMediaResource, type MediaCapability, type MediaLocalSpeechCapability, type MediaConnectionCapability, type MediaGenerateInput,
@@ -36,20 +36,6 @@ interface SpeechReceipt {
 const mediaTypes = { mp3: 'audio/mpeg', wav: 'audio/wav' } as const
 const validResourceId = (value: string) => /^speech_[0-9a-f-]{36}$/.test(value)
 
-/** WAV headers expose duration without a second decoder or a network metadata request. */
-function wavDuration(bytes: Uint8Array): number | undefined {
-  const buffer = Buffer.from(bytes)
-  if (buffer.length < 12 || buffer.toString('ascii', 0, 4) !== 'RIFF' || buffer.toString('ascii', 8, 12) !== 'WAVE') return
-  let byteRate = 0, dataBytes: number | undefined
-  for (let offset = 12; offset + 8 <= buffer.length;) {
-    const kind = buffer.toString('ascii', offset, offset + 4), size = buffer.readUInt32LE(offset + 4), start = offset + 8
-    if (kind === 'fmt ' && size >= 16 && start + 16 <= buffer.length) byteRate = buffer.readUInt32LE(start + 8)
-    if (kind === 'data') dataBytes = Math.min(size, buffer.length - start)
-    offset = start + size + (size % 2)
-  }
-  if (byteRate > 0 && dataBytes !== undefined) return dataBytes / byteRate
-}
-
 function audioMatches(bytes: Uint8Array, format: SpeechFormat): boolean {
   const buffer = Buffer.from(bytes)
   return format === 'wav' ? buffer.length >= 12 && buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WAVE'
@@ -76,7 +62,7 @@ export class SpeechMediaJobAdapter implements MediaJobAdapter {
     } catch (error) { return { reason: error instanceof Error ? error.message : 'Windows 本机语音声库无法读取' } }
   }
 
-  private async persist(input: { runId: string; capability: MediaCapability; voice: string; format: SpeechFormat;
+  private async persist(input: { runId: string; capability: MediaLocalSpeechCapability | MediaConnectionCapability; voice: string; format: SpeechFormat;
     bytes: Uint8Array; signal: AbortSignal; providerRequestId?: string; instructions?: string; speed?: number }): Promise<MediaJobStart> {
     input.signal.throwIfAborted()
     if (!audioMatches(input.bytes, input.format)) throw new MediaSubmissionError('unknown', '语音通道未返回所选格式的完整音频；不会把响应当作可用录音或自动重试')
@@ -102,7 +88,7 @@ export class SpeechMediaJobAdapter implements MediaJobAdapter {
     let response: Response | undefined
     try {
       const capability = input.capability, speech = capability.speech
-      if (input.kind !== 'speech' || !capability.verified || !speech)
+      if (input.kind !== 'speech' || capability.kind !== 'speech' || !capability.verified || !speech)
         throw new MediaSubmissionError('not-sent', '当前连接没有已验证的语音模型、声音角色与格式')
       if (input.instructions !== undefined && (capability.route === 'windows-local' || speech.instructions !== true))
         throw new MediaSubmissionError('not-sent', '当前语音引擎不支持表演 instructions；如需情绪、语调或风格，请明确选择已声明支持该能力的语音通道')

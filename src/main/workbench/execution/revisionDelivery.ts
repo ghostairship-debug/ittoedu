@@ -25,7 +25,17 @@ export type RevisionTarget = Version & {
   createdMembers?: ReadonlyMap<string, string>
   savedMembers?: { versions: ReadonlyMap<string, string>; historyStart: number; workspace?: true }
 }
-export type DeliveryRequest = { check?: unknown; destination?: string; reuseDestination?: boolean; finish?: boolean; note?: string }
+export type MovieDelivery = { mp4?: string; playback?: string; video: import('../../../shared/workbench/videoExport').VideoOptions }
+
+export function movieDelivery(job: Pick<import('./productionWorkflow').Production, 'mp4' | 'playback'>): MovieDelivery | undefined {
+  const output = job.mp4 ?? job.playback
+  if (!output) return
+  const { destination: _, ...options } = output
+  return { mp4: job.mp4?.destination, playback: job.playback?.destination,
+    video: { width: 1920, height: 1080, fps: 30, audio: true, ...options } }
+}
+
+export type DeliveryRequest = { movie?: MovieDelivery; check?: unknown; destination?: string; reuseDestination?: boolean; finish?: boolean; note?: string }
 
 /** An explicit offline entry can be a closed workspace page. Resolve it
  * before applying the batch, without selecting a tab or changing the
@@ -421,11 +431,12 @@ export function revisionReceipts(target: RevisionTarget, members: ReadonlyMap<st
   // A new dependency can carry the export choice in the same batch as a
   // patch to its entry. Only an unchanged entry can skip its own save.
   const entryCreated = !!creation && entry.revision === target.revision
-  const dependenciesOnly = target.html && entry.revision === target.revision && (entryCreated || versions.size > 0)
+  const exportCurrent = requested?.call.name === 'produce' && !!requested.revisionDelivery?.format
+  const dependenciesOnly = target.html && entry.revision === target.revision && (entryCreated || exportCurrent || versions.size > 0)
   const { basis } = target
   // Naming a workspace entry to package its dependencies does not ask
   // to save unrelated user typing. Export that exact live draft instead.
-  const preserveDraft = !!target.savedMembers?.workspace && dependenciesOnly && basis.dirty
+  const preserveDraft = exportCurrent || !!target.savedMembers?.workspace && dependenciesOnly && basis.dirty
   if (!dependenciesOnly) {
     const current = registry.findOpenFile(target.path)?.readIdentity()
     if (!current || sourceDocumentVersion(current) !== sourceDocumentVersion(entry)) return

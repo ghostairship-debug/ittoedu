@@ -1,6 +1,6 @@
 import { spawn, execFileSync } from 'node:child_process'
 import { build } from 'esbuild'
-import { existsSync, lstatSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { writePixabayDefaultKey } from './build-pixabay-default-key.mjs'
@@ -52,6 +52,14 @@ child.on('exit', async (code) => {
         entryPoints: [path.join(workspace, 'src', graph + '.ts')], outfile: path.join(output, graph + '.js'),
         bundle: true, platform: 'node', format: 'cjs', target: 'es2022', external: ['zod'],
         minifySyntax: true, minifyWhitespace: true, keepNames: true, legalComments: 'eof', sourcemap: 'linked',
+      })
+      // Ship one self-contained ESM, including the core module and its license.
+      // Standalone pages opt into it via a normal, unbound import from "three".
+      await build({
+        absWorkingDir: workspace, entryPoints: ['three'], bundle: true, platform: 'browser', format: 'esm',
+        target: 'es2022', minify: true, charset: 'utf8',
+        banner: { js: '/*!\n' + readFileSync(path.join(workspace, 'node_modules/three/LICENSE'), 'utf8') + '\n*/' },
+        outfile: path.join(output, 'main/workbench/htmlImport/three.module.js'),
       })
       await writePixabayDefaultKey(output)
       const builtAt = new Date().toISOString()

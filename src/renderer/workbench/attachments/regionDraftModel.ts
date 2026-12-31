@@ -1,6 +1,9 @@
 import type { InputAttachmentReference } from '../../../shared/workbench/attachments'
+import { generatedImageFormat } from '../../../shared/generatedImageFormat'
+import type { PictureLayers } from '../../../shared/html/pictureLayers'
 import { regionNumber, type VisualRegion } from '../../../shared/workbench/visualRegion'
 import type { RegionCapture } from '../regions/VisualRegionButton'
+import { replayRegion } from '../regions/replayRegion'
 
 type Ref = InputAttachmentReference
 export type RegionValue = Ref & { region: VisualRegion & { id: string; number: number } }
@@ -33,7 +36,7 @@ const mounted = new Map<string, RegionDraftModel>()
 // Keep just the last issued number while its composer is away, never its text or pictures.
 const detachedNumbers = new Map<string, number>()
 const marks = (text: string) => new Set(text.match(/[①-⑳]|〔选区\d+〕/gu))
-type Job = { id: string; number?: number; pinned: boolean; to: RegionDraftModel; delivery: RegionCapture['delivery'] }
+type Job = Omit<RegionCapture, 'result'> & { number?: number; pinned: boolean; to: RegionDraftModel }
 const jobs = new Map<string, Job>()
 export function pendingRegionDraft(workspaceId: string, owner: string) {
   return [...jobs.values()].find(job => job.to.props.owner === owner && job.to.props.workspaceId === workspaceId)?.to
@@ -43,6 +46,22 @@ let version = 0
 export function observeRegions(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } }
 export const regionVersion = () => version
 const publish = () => { version++; for (const notify of listeners) notify() }
+
+async function receiveRegion(bytes: Uint8Array, region: VisualRegion) {
+  const api = window.desktopAPI?.attachments
+  if (!api) throw new Error('当前助手无法接收选区。')
+  const jpeg = (region.playbackSeconds !== undefined || region.trialSeconds !== undefined)
+    && generatedImageFormat(bytes).mimeType === 'image/jpeg'
+  const image = await api.receive({ requestId: crypto.randomUUID(), name: '画面选区 ' + region.crop.width + '×' + region.crop.height + (jpeg ? '.jpg' : '.png'),
+    bytes, source: 'paste', mediaType: jpeg ? 'image/jpeg' : 'image/png' })
+  const rep = image.representations.find(item => item.kind === 'image')
+  if (!rep) throw new Error('选区图片无法读取，请重新选取。')
+  return { attachmentId: image.id, representationId: rep.id }
+}
+
+function receiveFrames(frames: { bytes: Uint8Array; seconds: number }[], region: VisualRegion) {
+  return Promise.all(frames.map(async ({ bytes, seconds }) => ({ seconds, ...await receiveRegion(bytes, region) })))
+}
 
 export class RegionDraftModel {
   private high = 0
@@ -87,7 +106,9 @@ export class RegionDraftModel {
   get slots(): RegionSlot[] {
     const slots = new Map<string, RegionSlot>()
     for (const [id, ref] of this.current) slots.set(id, { id, ref, number: ref.region.number, pinned: !!ref.region.pinned })
-    for (const job of this.pending) if (job.number !== undefined) {
+    // Reserve the number and hold Send immediately. A new chip changes the
+    // height of the preview, so wait for the actual frame before showing it.
+    for (const job of this.pending) if (job.number !== undefined && !job.capturingFrame) {
       slots.set(job.id, { id: job.id, number: job.number, pinned: job.pinned, ref: this.current.get(job.id), pending: true })
     }
     return [...slots.values()].sort((a, b) => a.number - b.number)
@@ -114,34 +135,79 @@ export class RegionDraftModel {
     while (this.restored.has(regionNumber(this.high + 1))) this.high++
     return ++this.high
   }
-  capture({ id, result, delivery }: RegionCapture) {
+  capture({ id, result, delivery, capturingFrame, replayId }: RegionCapture) {
+    this.cancelReplay(id)
     const previous = this.slots.find(slot => slot.id === id)
     // Text-only hits become normal document references. They have no screenshot to number or transfer.
     const job: Job = { id, number: delivery === 'image' ? previous?.number ?? this.next() : undefined,
-      pinned: previous?.pinned ?? true, to: this, delivery }
+      pinned: previous?.pinned ?? true, to: this, delivery, capturingFrame, replayId }
     jobs.set(id, job)
     publish()
-    void result.then(async ({ bytes, region }) => {
+    void result.then(async ({ bytes, region, frames }) => {
       if (jobs.get(id) !== job) return
       if (job.number === undefined) {
         if (!job.to.props.onLocation) throw new Error('此处不能使用文字定位。')
         job.to.props.onLocation(id, { ...region, id })
         return
       }
-      const api = window.desktopAPI?.attachments
-      if (!api) throw new Error('当前助手无法接收选区。')
-      const image = await api.receive({ requestId: crypto.randomUUID(), name: '画面选区 ' + region.crop.width + '×' + region.crop.height + '.png',
-        bytes, source: 'paste', mediaType: 'image/png' })
+      if (job.capturingFrame) { job.capturingFrame = false; publish() }
+      const image = await receiveRegion(bytes, region)
+      if (region.comparison && frames) region.comparison.frames = await receiveFrames(frames, region)
       if (jobs.get(id) !== job) return
-      const rep = image.representations.find(item => item.kind === 'image')
-      if (!rep) throw new Error('选区图片无法读取，请重新选取。')
-      job.to.put({ attachmentId: image.id, representationId: rep.id, role: 'reference', delivery: 'inline',
+      job.to.put({ ...image, role: 'reference', delivery: 'inline',
         region: { ...region, id, number: job.number, pinned: job.pinned } })
     }).catch(reason => {
       if (jobs.get(id) === job) job.to.props.report(reason instanceof Error ? reason.message : '选区未能加入消息。')
     }).finally(() => {
       if (jobs.get(id) === job) { jobs.delete(id); publish() }
     })
+  }
+  async replay(value: RegionValue, cleanUrl: string, start: number, end: number) {
+    const { id, number, pinned } = value.region
+    if (jobs.has(id)) return
+    const replayId = crypto.randomUUID()
+    const job: Job = { id, number, pinned: !!pinned, replayId, capturingFrame: true, to: this, delivery: 'image' }
+    jobs.set(id, job)
+    publish()
+    try {
+      const result = await replayRegion(replayId, value.region, cleanUrl, start, end)
+      if (jobs.get(id) !== job) return
+      const frames = await receiveFrames(result.frames, value.region)
+      const ref = job.to.current.get(id)
+      if (jobs.get(id) !== job || !ref) return
+      const comparison = { source: 'playback' as const, start: frames[0].seconds, end: frames.at(-1)!.seconds, frames,
+        ...(result.warnings.length && { warnings: result.warnings }) }
+      job.to.put({ ...ref, region: { ...ref.region, comparison } })
+    } catch (reason) {
+      if (jobs.get(id) === job) job.to.props.report(reason instanceof Error ? reason.message : '没有取得对照画面。')
+    } finally {
+      if (jobs.get(id) === job) { jobs.delete(id); publish() }
+    }
+  }
+  cancelReplay(id: string) {
+    const job = jobs.get(id)
+    if (!job?.replayId) return
+    jobs.delete(id)
+    publish()
+    void window.desktopAPI?.cancelVideoExport?.(job.replayId).catch(() => {})
+  }
+  clearComparison(id: string) {
+    const ref = this.current.get(id)
+    if (!ref) return
+    const { comparison: _comparison, ...region } = ref.region
+    this.put({ ...ref, region })
+  }
+  async annotate(value: RegionValue, overlay?: { bytes: Uint8Array; layers: PictureLayers }) {
+    const { attachmentId, representationId } = value.drawing ?? value
+    const image = overlay && await receiveRegion(overlay.bytes, value.region)
+    const current = this.current.get(value.region.id)
+    const job = jobs.get(value.region.id)
+    if (!current || current.attachmentId !== value.attachmentId || job && !job.replayId)
+      throw new Error('选区已更换，笔迹没有套用到新画面。')
+    const { drawing: _old, region: { annotated: _marked, ...region }, ...ref } = current
+    this.put(image && overlay
+      ? { ...ref, ...image, drawing: { attachmentId, representationId, layers: overlay.layers }, region: { ...region, annotated: true } }
+      : { ...ref, attachmentId, representationId, region })
   }
   pin(id: string, pinned = true) {
     const pending = jobs.get(id)
@@ -154,7 +220,10 @@ export class RegionDraftModel {
     if (ref) this.put({ ...ref, region: { ...ref.region, candidates: ref.region.candidates.filter((_, i) => i !== index) } })
   }
   remove(id?: string) {
-    for (const job of this.pending) if (!id || job.id === id) jobs.delete(job.id)
+    for (const job of this.pending) if (!id || job.id === id) {
+      this.cancelReplay(job.id)
+      jobs.delete(job.id)
+    }
     if (id && !this.current.has(id)) this.props.onLocation?.(id)
     const next = this.props.attachments.filter(ref => !isDraftRegion(ref) || id && ref.region.id !== id)
     if (next.length !== this.props.attachments.length) this.commit(next)

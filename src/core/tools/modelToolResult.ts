@@ -21,7 +21,8 @@ export function jobViewReceipt(name: string, data: unknown) {
 }
 
 function artifactReceipt(name: string, data: Record<string, unknown>) {
-  return name === 'artifact.save' || name === 'file.save' && typeof data.sourceId === 'string' && typeof data.sourceKind === 'string'
+  return name === 'artifact.save' || (name === 'file.save' || name === 'file.write' && data.sourceKind === 'media')
+    && typeof data.sourceId === 'string' && typeof data.sourceKind === 'string'
 }
 /** An image can finish generating without the original, separately authorized document edit succeeding. */
 function imageApplication(name: string, data: Record<string, unknown>) {

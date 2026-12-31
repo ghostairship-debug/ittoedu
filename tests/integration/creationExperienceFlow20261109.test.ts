@@ -83,13 +83,14 @@ async function fixture(initialStep: Step) {
   const prepared = async (record: ExecutionRunRecord) => { runId = record.runId }
   return { directory, workspaceRoot, host, files, engine, runs, requests, providerErrors, get runId() { return runId },
     setStep(value: Step) { step = value },
-    async run(patch: Partial<ExecutionStart> = {}, previous?: ExecutionRunRecord) {
+    async run(patch: Partial<ExecutionStart> = {}, previous?: ExecutionRunRecord, author = true) {
       turn = 0
       const input: ExecutionStart = { conversationId: randomUUID(), taskId: randomUUID(), instruction: '完成当前已授权工作',
-        selection, documents: [], workspaceRoot, permission: 'workspace', workflow: { schemaVersion: 1, name: '核对作者决定',
-          nodes: [{ id: 'author', kind: 'agent', task: '核对当前工程及已有体验决定，按要求保留记录。' }] },
+        selection, documents: [], workspaceRoot, permission: 'workspace',
         ...(previous?.input ?? {}), ...patch }
-      const started = previous ? await engine.resume(previous.runId, input, prepared) : await engine.start(input, undefined, prepared)
+      // Exercise the independent author role without a legacy coordinator stage.
+      const role = author ? { delegatedBy: { runId: 'parent', jobId: 'author' } } : undefined
+      const started = previous ? await engine.resume(previous.runId, input, prepared, role) : await engine.start(input, undefined, prepared, role)
       return engine.wait(started.runId)
     },
     async seed(name: string) {
@@ -132,8 +133,8 @@ it.each([false, true])('saves a direct GLX without forcing another model turn (a
   })
   host.tools.configureHostServices({ deliveries, observations: { observe,
     readResource: ({ runId, resourceId }) => images.read(runId, resourceId) } })
-  const result = await h.run({ capabilityProfile: 'glx', workflow: undefined, selection: { ...selection,
-    connection: { ...selection.connection, capabilities: { ...selection.connection.capabilities, vision: 'supported' } } } })
+  const result = await h.run({ capabilityProfile: 'glx', selection: { ...selection,
+    connection: { ...selection.connection, capabilities: { ...selection.connection.capabilities, vision: 'supported' } } } }, undefined, false)
   expect(h.providerErrors, JSON.stringify({ errors: h.providerErrors.map(String), tools: result.tools.map(t => t.result) })).toEqual([])
   expect(result.status, JSON.stringify({ failure: result.failure, tools: result.tools.map(t => [t.call.name, t.result?.kind === 'error' ? t.result : t.result?.kind, t.observationFailure]) })).toBe('completed')
   expect(observe).toHaveBeenCalledTimes(observedByAuthor ? 1 : 0)
@@ -197,7 +198,7 @@ it('leaves a successful new GLX pending without blocking a natural finish or gue
     if (turn === 1) return { name: 'file.write', input: { mode: 'create', content: '', name: '开放游戏-沿用现有导航.glx', kind: 'glx-v2' } }
     expect(flows(request)).toEqual([{ documentId: lastReceipt(request).data.documentId, creationSource: expect.any(String), decision: null }])
   })
-  const result = await h.run({ workflow: undefined, instruction: '做一个开放游戏，沿用现有体验，不用导航，不写策划文件。' })
+  const result = await h.run({ instruction: '做一个开放游戏，沿用现有体验，不用导航，不写策划文件。' }, undefined, false)
   expect(result.status, JSON.stringify({ errors: h.providerErrors.map(String), tools: result.tools.map(t => t.result) })).toBe('completed')
   expect(h.requests).toHaveLength(2)
   expect(result.tools.map(tool => tool.call.name)).toEqual(['file.write'])
@@ -362,16 +363,15 @@ it('carries the document-bound choice through an explicit real resume and does n
     expect(flows(request)).toEqual([{ documentId, creationSource, decision }])
     if (turn === 1) {
       expect(references(request)[0]!.target).not.toBe(originalTarget)
-      return { name: 'workflow', input: { action: 'resume' } }
+      return { name: 'task.note', input: { remaining: [] } }
     }
-    if (turn === 2) return { name: 'task.note', input: { remaining: [] } }
     expect(lastReceipt(request).data.workingNote.experienceFlows).toEqual([{ documentId, ...decision }])
   })
   const documents: ExecutionStart['documents'] = [{ documentId, writable: [{ kind: 'document' }] }]
   const resumed = await h.run({ documents }, original)
   expect(resumed.status, JSON.stringify({ errors: h.providerErrors.map(String), failure: resumed.failure, workflow: resumed.workflow?.nodes,
     tools: resumed.tools.map(tool => [tool.call.name, tool.result]) })).toBe('completed')
-  expect(resumed.tools.map(tool => tool.call.name)).toEqual(['workflow', 'task.note'])
+  expect(resumed.tools.map(tool => tool.call.name)).toEqual(['task.note'])
   expect(resumed.taskContinuedFrom).toBe(original.runId)
   expect(resumed.workingNote).toMatchObject({ remaining: [], experienceFlows: [{ documentId, ...decision }] })
   h.setStep(request => { expect(flows(request)).toEqual([]); return undefined })

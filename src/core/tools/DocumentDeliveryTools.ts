@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import { deliveryScopeSchema } from '../v2/glxDeliveryScope'
-import { readerFormats, type DocumentDeliveryServicePort, type ExportReceipt, type SaveReceipt } from '../../shared/workbench/toolPorts'
+import { exportFormats, type DocumentDeliveryServicePort, type SaveReceipt } from '../../shared/workbench/toolPorts'
+import { animationOptionsSchema, keepUntil, pictureFrom } from '../../shared/workbench/videoExport'
+import type { DeliveryExportRequest, DeliveryExportReceipt as ExportReceipt } from '../../shared/workbench/documentDelivery'
 import type { ToolResult } from '../../shared/workbench/tools'
 import type { DocumentSaveExpectedDocument } from '../../shared/workbench/documentSave'
 
@@ -11,9 +13,10 @@ export const fileSaveInputSchema = z.object({
 
 export const documentExportInputSchema = z.object({
   target: z.string().min(1).max(200).optional(),
-  format: z.enum(readerFormats).optional(),
+  format: z.enum(exportFormats).optional(),
   destination: z.string().min(1).max(1024).optional(),
-  options: z.object({
+  options: animationOptionsSchema.partial().extend({
+    pictureFrom, keepUntil,
     scope: deliveryScopeSchema.optional(),
     readerProfile: z.enum(['safe', 'enhanced']).optional().describe('GLX v2 或独立 HTML 的读者网页保护。增强档加载自检失败时自动回退安全档。'),
   }).strict().optional(),
@@ -60,7 +63,7 @@ export async function executeResolvedDocumentDelivery(service: DocumentDeliveryS
   const receipt = input.format
     ? await service.export({ ...common, revision: target.revision, format: input.format, options: input.options,
       ...(input.reuseDestination && { reuseDestination: true }),
-      ...(context.expectedDocument && { expectedRevision: context.expectedDocument.revision }) })
+      ...(context.expectedDocument && { expectedRevision: context.expectedDocument.revision }) } satisfies DeliveryExportRequest)
     : await service.save({ ...common, baseRevision: target.revision })
   return documentDeliveryReceiptResult(receipt)
 }
@@ -87,7 +90,7 @@ export async function executeDocumentDeliveryTool(
   if (!parsed.success) return { kind: 'error', code: 'invalid-input',
     message: name === 'document.export' && raw && typeof raw === 'object' && 'format' in raw
       && !documentExportInputSchema.shape.format.safeParse(raw.format).success
-      ? 'GLX 工程支持 html-offline、html-online、web-package，独立 HTML 支持 html-offline。原件保存请使用 file.save。'
+      ? 'GLX 工程支持 html-offline、html-online、web-package、mp4、gif，独立 HTML 支持 html-offline、mp4、playback-html、gif。GIF 用 options.startTime 和 duration 选段，默认循环无声。原件保存请使用 file.save。'
       : '保存或导出参数无效：' + parsed.error.issues.map(issue => issue.message).join('；') }
   const existing = await service.lookup({ runId: context.runId, operationId: context.operationId, requestDigest: context.requestDigest })
   if (existing) return documentDeliveryReceiptResult(existing)

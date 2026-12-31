@@ -7,9 +7,17 @@
       "const": "workspace"
     },
     "path": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 32767
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32767
+        },
+        {
+          "type": "string",
+          "const": ""
+        }
+      ]
     },
     "cursor": {
       "type": "string",

@@ -1,0 +1,46 @@
+.trial-recording :is(.workspace-region--assistant[data-dock=bottom], .element-ai-card, .element-text-card) {
+  pointer-events: none;
+}
+.trial-status, .trial-review {
+  border: 1px solid var(--border); border-radius: 12px; background: var(--panel-bg-elevated, var(--panel-bg));
+  font: inherit; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--text-primary);
+}
+.trial-status {
+  position: fixed; z-index: 1060; transform: translateX(-50%); display: flex; gap: 4px;
+  align-items: center; white-space: nowrap; padding: 3px 4px 3px 12px;
+}
+.trial-status span { display: flex; align-items: center; gap: 6px; padding-right: 5px; }
+.trial-status span::before { content: ""; border-radius: 50%; width: 8px; height: 8px; background: #e24941; }
+.trial-review {
+  width: min(90vw, 1000px); max-height: 94dvh; box-sizing: border-box; padding: 12px 16px;
+  box-shadow: var(--shadow-lg, 0 3px 15px #152b3830);
+}
+.trial-review[open] { display: flex; flex-direction: column; gap: 9px; }
+.trial-review::backdrop { background: rgb(10 18 22 / 60%); }
+.trial-review__image {
+  display: block; width: 100%; object-fit: contain; min-height: 80px; max-height: 64dvh;
+  border-radius: 8px; background: #10181c;
+}
+.trial-review :is(header, footer, label), .trial-review__line {
+  display: flex; gap: 6px; align-items: center;
+}
+.trial-review header, .trial-review footer { flex-wrap: wrap; }
+.trial-review header span, .trial-review__range span { font-size: 12px; color: var(--text-secondary); }
+.trial-review strong { font-size: 15px; }
+.trial-review header button, .trial-review footer button:nth-child(2) { margin-left: auto; }
+.trial-review input { flex: 1; min-width: 30px; accent-color: var(--accent); cursor: pointer; }
+.trial-review__range { display: grid; gap: 6px; padding: 8px 10px; border-radius: 8px; background: var(--surface-muted); }
+.trial-status button, .trial-review button {
+  border: 0; border-radius: 7px; cursor: pointer; padding: 6px 9px; min-height: 29px;
+  font: inherit; color: inherit; background: transparent; display: inline-flex; align-items: center; gap: 5px;
+}
+.trial-review__line button { padding: 6px; }
+.trial-status button:hover, .trial-review button:enabled:hover { background: var(--surface-muted); }
+.trial-review button:disabled { opacity: .45; cursor: default; }
+.trial-review button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); }
+.trial-status .trial-status__stop, .trial-review .trial-review__confirm {
+  background: var(--accent); color: var(--on-accent, white);
+}
+.trial-status .trial-status__stop:hover, .trial-review .trial-review__confirm:enabled:hover {
+  background: var(--accent-hover, #086e63);
+}

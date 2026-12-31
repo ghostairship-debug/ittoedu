@@ -1,3 +1,6 @@
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { ExecutionRunStore } from '../../execution/ExecutionRunStore';
 import { formatExecutionFileContext } from '../../../../shared/workbench/fileContext';
 import { glxFocusLabel } from '../../../../shared/workbench/executionDesktop';
 import { isRegionLocation } from '../../../../shared/workbench/visualRegion';
@@ -19,6 +22,7 @@ interface Turn { runId: string; taskId: string; messages: Map<string, string>; s
 interface SubmissionAuthority { generation: number; segmentId?: string }
 export interface AcpExecutionControllerOptions extends Identity {
   cwd: string;
+  runs?: ExecutionRunStore;
   runtimeDirectory?: string;
   read(): Promise<ConversationRecord>;
   /** Existing event-store projection, scoped to this product conversation. */
@@ -54,6 +58,7 @@ export class AcpExecutionController {
   private authorityGeneration = 0;
   private submissions = new Map<string, { text: string; result: Promise<AcpDesktopResult> }>();
   private settlingTurn?: Promise<void>;
+  private session?: AbortController;
   private permission: ExecutionPermissionMode = 'read-only';
   private unsettled: string[] = [];
   private disposed = false;
@@ -112,7 +117,11 @@ export class AcpExecutionController {
         if (this.accepting || this.turn) throw new Error('请等待当前任务处理结束后修改配置');
         await this.host.configure(input.values); break;
       case 'permission': this.host.respondPermission(input.id, input.optionId); break;
-      case 'cancel': ++this.authorityGeneration; await this.host.cancel(); await this.settlingTurn; break;
+      case 'cancel':
+        ++this.authorityGeneration;
+        if (this.session) this.session.abort();
+        else await this.host.cancel();
+        await this.settlingTurn; break;
       case 'confirm': await this.submissions.get(input.submissionId)?.result.catch(() => undefined); break;
     }
     // A turn can finish and publish its ready state while the conversation is read.
@@ -207,14 +216,13 @@ export class AcpExecutionController {
     const stopObservingSaves = htmlDocuments && turn.html?.excludeWorkbenchSaves(htmlDocuments);
     const segment = this.host.snapshot.segment;
     let workingCopy: ExecutionEventInput['data'] | undefined;
-    this.settlingTurn = acpTurnOutcome(this.host.prompt(prompt, { taskId: turn.taskId, documents, fileContext: input.fileContext,
-      ...(currentPage && page && previousPage?.path === page.path && previousPage.source !== page.source
-        ? { pageBeforeChanges: previousPage.source } : {}),
-      capabilityProfile: input.capabilityProfile, skills: input.skills }, (receipt, committedRunId) => {
-      workingCopy = receipt;
-      if (committedRunId && documents.length === 1 && documents[0].documentId === receipt.documentId)
-        this.options.committedGlxTurn?.(turn.taskId, committedRunId, documents[0]);
-    })).then(async result => {
+    // Preserve the original ACK and external run identity. The graph owns
+    // cancellation, while the native host alone owns the session and receipts.
+    const session = this.session = new AbortController();
+    let started!: () => void;
+    const dispatched = new Promise<void>(resolve => { started = resolve; });
+    let published: Promise<void> | undefined;
+    const publish = async (result: Awaited<ReturnType<typeof acpTurnOutcome>>) => {
       const active = () => this.turn === turn && this.authorityGeneration === turn.generation;
       if (result.status === 'cancelled' && active()) ++this.authorityGeneration;
       await Promise.all(turn.images);
@@ -246,7 +254,45 @@ export class AcpExecutionController {
       }
       await this.emit(turn, 'end', 'run.end', { status, label, phase: 'ended', error: result.error, usage: result.usage,
         output: JSON.stringify({ nativeSessionId: segment?.nativeSessionId, protocolVersion: segment?.protocolVersion, ...result.receipt }) });
+    };
+    const run = async () => {
+      const { UnifiedSessionRuntime } = await import('../../execution/LangGraphWorkflowHost.js');
+      const runtime = new UnifiedSessionRuntime(this.options.runs ?? new ExecutionRunStore(
+        path.join(this.options.runtimeDirectory ?? tmpdir(), 'acp-runs')));
+      let outcome: Awaited<ReturnType<typeof acpTurnOutcome>> | undefined;
+      await runtime.run({ checkpointOwnerRunId: turn.runId, threadId: turn.runId, signal: session.signal,
+        entry: { route: 'acp-session' }, acpSession: async signal => {
+          let stopping: Promise<unknown> | undefined;
+          const stop = () => { stopping ??= this.host.cancel(); };
+          signal.addEventListener('abort', stop, { once: true });
+          try {
+            const response = this.host.prompt(prompt, { taskId: turn.taskId, documents, fileContext: input.fileContext,
+              ...(currentPage && page && previousPage?.path === page.path && previousPage.source !== page.source
+                ? { pageBeforeChanges: previousPage.source } : {}),
+              capabilityProfile: input.capabilityProfile, skills: input.skills }, (receipt, committedRunId) => {
+              workingCopy = receipt;
+              if (committedRunId && documents.length === 1 && documents[0].documentId === receipt.documentId)
+                this.options.committedGlxTurn?.(turn.taskId, committedRunId, documents[0]);
+            });
+            started();
+            outcome = await acpTurnOutcome(response);
+            // Publish the native receipt from its owning node before the final checkpoint.
+            await (published = publish(outcome));
+          } finally {
+            signal.removeEventListener('abort', stop);
+            await stopping;
+          }
+          return turn.runId;
+        } });
+      if (outcome) return outcome;
+      if (session.signal.aborted) return acpTurnOutcome(Promise.resolve({ stopReason: 'cancelled' }));
+      throw new Error('原生会话尚未取得回执，未重新发送。');
+    };
+    this.settlingTurn = run().catch(error => acpTurnOutcome(Promise.reject(error))).then(async result => {
+      await (published ?? publish(result));
     }).finally(async () => {
+      started();
+      if (this.session === session) this.session = undefined;
       stopObservingSaves?.(); turn.html?.close();
       try { await this.options.flush(); }
       finally {
@@ -254,6 +300,7 @@ export class AcpExecutionController {
         this.options.onSnapshot(this.desktopSnapshot());
       }
     });
+    await dispatched;
     void this.settlingTurn.catch(() => undefined); // Durable owner reports event-storage failures; never replay a native task.
     return { snapshot: this.desktopSnapshot(), conversation };
   }
@@ -261,8 +308,9 @@ export class AcpExecutionController {
   async dispose(): Promise<void> {
     this.disposed = true; ++this.authorityGeneration;
     this.lastPage = undefined;
-    await this.host.dispose();
+    this.session?.abort();
     await this.settlingTurn;
+    await this.host.dispose();
   }
 
   private currentAuthority(authority: SubmissionAuthority): boolean {

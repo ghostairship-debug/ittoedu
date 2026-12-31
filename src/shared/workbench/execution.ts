@@ -44,7 +44,16 @@ export interface FrozenToolSelections {
 }
 
 /** Main freezes this from the user's action; model output never supplies authority. */
+export interface BrainExecutorConfig {
+  kind: 'raw-model' | 'codex-cli' | 'antigravity-cli' | 'claude-cli'
+  model?: string
+  effort?: string
+  allowApprovalInterceptionFallback?: boolean
+  openAgentExecutor?: 'codex-cli' | 'antigravity-cli' | 'claude-cli'
+}
+
 export interface ExecutionStart extends TaskCapabilitySelection {
+  brainExecutor?: BrainExecutorConfig
   /** Initial disclosure chosen by the native worker host, independent of grants. */
   initialToolProfile?: 'workflow-html'
   directOutput?: ExecutionDirectOutput
@@ -156,6 +165,8 @@ export interface ExecutionToolRecord {
   call: ModelToolCall
   /** The host confined this matrix to its source selection for this call alone. */
   officeSelectionForCall?: true
+  /** Host-selected path for a local media job, recorded before synthesis. */
+  audioDestination?: string
   state: 'pending' | 'executing' | 'returned'
   result?: ToolResult
   /** Actual tool dispatch, before any approval wait. */
@@ -178,7 +189,8 @@ export interface ExecutionToolRecord {
   hostExpectedDocument?: { documentId: string; epoch: string; revision: number }
   /** Validated delivery intent removed from file.patch before gateway dispatch. */
   /** A new entry has no document identity until its actual create receipt. */
-  revisionDelivery?: { documentId?: string; path: string; destination?: string; reuseDestination?: boolean; check?: unknown; members?: string[]; preserveDraft?: true }
+  revisionDelivery?: { documentId?: string; path: string; destination?: string; format?: 'mp4' | 'playback-html'
+    video?: import('./videoExport').VideoOptions; playback?: string; playbackSourceVersion?: string; reuseDestination?: boolean; check?: unknown; members?: string[]; preserveDraft?: true }
   /** Original checked scopes narrow host-created repair jobs; model input cannot supply these facts. */
   hostTaskTargets?: Array<{ path: string; documentId: string; epoch: string; target: unknown }>
   /** Host capture/vision delivery failure after an observation receipt was returned. */
@@ -253,7 +265,25 @@ export interface WorkingNote {
 }
 /** Main-observed saved V10 identity; it locates the same work without granting additional targets. */
 export type ExecutionDocumentBinding = SavedCourseIdentity
+/** Only an unstarted delegation may consume this confirmed author output.
+ * The tool journal owns the production choice and, once dispatched, its effects. */
+export interface PendingAuthorHandoff {
+  requestId: string
+  callId: string
+  steering: number
+  production: ModelToolCall['input']
+  operations: Array<{ main: boolean; call: ModelToolCall; authorVersion?: string }>
+  versions: Array<[string, { version: string; sampled: boolean; referenceOnly?: true; referenceVersion?: string
+    ranges?: Array<{ version: string; offset: number; text: string; toEnd: boolean; submitted?: true }> }]>
+  note?: string
+  frames?: number[]
+  reviewed?: number
+  exportCurrent?: boolean
+}
+
 export interface ExecutionRunRecord {
+  pendingAuthorHandoff?: PendingAuthorHandoff
+  brainExecutor?: BrainExecutorConfig
   schemaVersion: 1
   previewDeltas?: import('./toolPorts').PreviewDelta[]
   /** A preview in the current Studio draft. This response never writes the project. */

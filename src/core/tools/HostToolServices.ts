@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { readJobArtifactPage } from './ordinaryJobs'
 import { isNativeAgentMessage } from './NativeTaskDelivery'
 import { z } from 'zod'
@@ -45,6 +46,9 @@ export type WorkflowArtifactAssembler = ((text: string) => Promise<Uint8Array>)
 type HtmlActionDocument = Pick<DocumentSnapshot, 'documentId' | 'epoch' | 'revision' | 'binding'>
 
 /** Main supplies real services. Neither their implementations nor credentials enter core. */
+// Keep cancellation out of the serialized media arguments and operation identity.
+export const mediaOperationSignal = new AsyncLocalStorage<AbortSignal>()
+
 export interface HostToolServices {
   /** The document owner proves a saved source and an opened document share identity; this grants no access. */
   matchesSavedDocument?(sourceDocumentId: string, currentDocumentId: string): Promise<boolean>
@@ -148,9 +152,9 @@ export interface HostToolServices {
     lookup(runId: string, operationId: string): Promise<unknown | null>
   }
   media?: {
-    discover(runId: string): unknown
-    start(runId: string, input: { kind: 'speech' | 'video' | 'music'; prompt: string; durationSeconds?: number; language?: string;
-      voice?: string; format?: 'mp3' | 'wav'; referenceResources?: readonly string[] }, options?: { signal?: AbortSignal }): Promise<unknown>
+    discover(runId: string, options?: { signal?: AbortSignal }): unknown
+    start(runId: string, input: { kind: 'speech' | 'video' | 'music' | 'sfx'; prompt: string; durationSeconds?: number; language?: string;
+      voice?: string; role?: string; format?: 'mp3' | 'wav'; referenceResources?: readonly string[] }, options?: { signal?: AbortSignal }): Promise<unknown>
     readResource?(runId: string, resourceId: string): Promise<HostMediaInput>
   }
   /** Open-license image libraries; candidates and previews belong to one run. */
@@ -1298,14 +1302,14 @@ export class HostToolCoordinator {
   async lookupMcp(runId: string, operationId: string): Promise<unknown | null> {
     return this.mcpResultSources(await this.services.mcp?.lookup(runId, operationId) ?? null)
   }
-  async mediaDiscover(runId: string): Promise<ToolResult> {
+  async mediaDiscover(runId: string, signal = mediaOperationSignal.getStore()): Promise<ToolResult> {
     this.builtInRun(runId)
-    return this.services.media ? { kind: 'read', data: await this.services.media.discover(runId) }
+    return this.services.media ? { kind: 'read', data: await this.services.media.discover(runId, { signal }) }
       : this.serviceUnavailable('媒体生成服务尚未配置')
   }
-  async mediaStart(runId: string, input: { kind: 'speech' | 'video' | 'music'; prompt: string; durationSeconds?: number; language?: string;
-    voice?: string; format?: 'mp3' | 'wav'; engine?: 'local' | 'remote'; instructions?: string; speed?: number;
-    referenceResources?: readonly string[] }, signal?: AbortSignal): Promise<ToolResult> {
+  async mediaStart(runId: string, input: { kind: 'speech' | 'video' | 'music' | 'sfx'; prompt: string; durationSeconds?: number; language?: string;
+    voice?: string; role?: string; format?: 'mp3' | 'wav'; engine?: 'local' | 'remote'; instructions?: string; speed?: number;
+    referenceResources?: readonly string[] }, signal = mediaOperationSignal.getStore()): Promise<ToolResult> {
     this.writableRun(runId)
     return this.services.media ? { kind: 'read', data: await this.services.media.start(runId, input, { signal }) }
       : this.serviceUnavailable('媒体生成服务尚未配置')

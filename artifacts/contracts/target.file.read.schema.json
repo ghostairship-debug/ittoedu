@@ -19,6 +19,9 @@
     },
     "detail": {
       "$ref": "#/$defs/__schema6"
+    },
+    "maxChars": {
+      "$ref": "#/$defs/__schema7"
     }
   },
   "required": [
@@ -61,6 +64,11 @@
         "semantic",
         "object"
       ]
+    },
+    "__schema7": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
     }
   }
 }

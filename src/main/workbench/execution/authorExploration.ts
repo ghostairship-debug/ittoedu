@@ -16,12 +16,6 @@ export const explorationTool: ModelToolDefinition = {
   }, additionalProperties: false },
 }
 
-// Stay inside the same Run and its existing document, approval and stop owners.
-// No nested handoff or tool discovery is needed in the already expanded surface.
-export function explorationMenu(tools: ModelToolDefinition[]) {
-  return tools.filter(tool => ![explorationTool.name, 'tools.load', 'workflow', 'html.create'].includes(tool.name))
-}
-
 export function acceptExploration(tool: ExecutionToolRecord, calls: ExecutionToolRecord[]): ToolResult {
   const wholeTask = (tool.call.input as z.infer<typeof explorationInput>).wholeTask
   if (wholeTask && calls.length !== 1)
@@ -39,14 +33,12 @@ interface AuthorFacts {
 export interface Exploration extends AuthorFacts {
   handoff: ExecutionToolRecord
   firstTool: number
-  compacted?: ExecutionRunRecord['compacted']
 }
 
 type AuthorRun = AuthorFacts & {
   record: ExecutionRunRecord
   exploration?: Exploration
   pageWindow?: unknown
-  contextPreparation?: unknown
 }
 
 /** A question attached to an experiment uses the original provider call and
@@ -70,7 +62,7 @@ export function beginExploration(active: AuthorRun, calls: ExecutionToolRecord[]
     ? (questions?.size ? '从本批实际回执继续，不重放已提交的试验。' : '')
       + '只处理所交问题。获得结论或遇到阻断时正常答复，软件将终答和实际变更交回原作者。'
     : '已接手整项任务，终答直接交用户。' })
-  active.exploration = { handoff, firstTool: record.tools.length, compacted: record.compacted,
+  active.exploration = { handoff, firstTool: record.tools.length,
     currentDocumentFacts, currentWorkFacts, deliveredFileReads, sourceVersions }
   // An exploratory read is a valid basis inside this scope only.
   active.deliveredFileReads = new Set(deliveredFileReads)
@@ -101,7 +93,7 @@ function changedOrBlocked(runId: string, tool: ExecutionToolRecord) {
 export function finishExploration(active: AuthorRun, assistant: ModelChatMessage) {
   const { exploration, record } = active
   if (!exploration) return false
-  const { handoff, firstTool, currentDocumentFacts, currentWorkFacts, deliveredFileReads, sourceVersions, compacted } = exploration
+  const { handoff, firstTool, currentDocumentFacts, currentWorkFacts, deliveredFileReads, sourceVersions } = exploration
   if (!handoff.exploration) return false
   const receipts = record.tools.slice(firstTool).map(tool => changedOrBlocked(record.runId, tool)).filter(Boolean)
   const answer = textDeliveryBody(assistant) ?? '未收到完整终答。'
@@ -111,10 +103,6 @@ export function finishExploration(active: AuthorRun, assistant: ModelChatMessage
     + JSON.stringify({ callId: handoff.callId, answer, receipts }) })
   // Reissue any current-document changes observed only inside the node.
   Object.assign(active, { currentDocumentFacts, currentWorkFacts, deliveredFileReads, sourceVersions, exploration: undefined, pageWindow: undefined })
-  if (record.compacted !== compacted) {
-    record.compacted = compacted
-    active.contextPreparation = undefined
-  }
   return true
 }
 

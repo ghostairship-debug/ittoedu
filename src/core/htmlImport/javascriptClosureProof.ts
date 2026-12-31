@@ -285,11 +285,13 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
   const memberArguments = new Set<Binding>()
   const objectAssigns = new Map<Binding, JsNode[]>()
   const rootBinding = (node: JsNode): Binding | undefined => node.type === 'MemberExpression' ? rootBinding(node.object as JsNode) : bindingOf(node)
-  const isObjectAssign = (node: JsNode): boolean => {
+  const objectMethod = (node: JsNode): string | undefined => {
     const callee = node.callee as JsNode | undefined
-    return node.type === 'CallExpression' && callee?.type === 'MemberExpression' && propertyName(callee) === 'assign'
+    return node.type === 'CallExpression' && callee?.type === 'MemberExpression'
       && (callee.object as JsNode).type === 'Identifier' && (callee.object as JsNode).name === 'Object' && !bindingOf(callee.object as JsNode)
+      ? propertyName(callee) : undefined
   }
+  const isObjectAssign = (node: JsNode) => objectMethod(node) === 'assign'
   for (const node of mutationSites) {
     if (inLibrary(node)) continue
     const left = (node.left ?? node.argument) as JsNode, binding = rootBinding(left)
@@ -581,20 +583,60 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
       && text.endsWith('/') && !/^(?:[a-z][a-z\d+.-]*:|\/|\\)/i.test(text) && !/[?#]/.test(text)
       && !/(?:^|\/)\.{1,2}\/$/.test(text) ? text : undefined
   }
+  // Follow an image parameter through one directly called loader, or the
+  // value slot of an inline callback over a finite record. The key and other
+  // arguments are never image URLs. Keep the record itself unchanged.
+  const imageArgument = (node: JsNode, followLoader = true): Value => {
+    const binding = bindingOf(node)
+    if (!binding || binding.initial) return evaluate(node)
+    if (binding.duplicate || mutations.has(binding) || assignments.has(binding)) return UNKNOWN
+    const param = binding.declaration, fn = parentOf(param)
+    if (!fn || !FUNCTIONS.has(fn.type)) return UNKNOWN
+    const index = (fn.params as JsNode[]).indexOf(param)
+    if (index < 0) return UNKNOWN
+    const owner = parentOf(fn)
+    if (index === 0 && owner?.type === 'CallExpression' && (owner.arguments as JsNode[])[0] === fn) {
+      const method = owner.callee as JsNode
+      if (method.type !== 'MemberExpression' || !['map', 'forEach'].includes(propertyName(method) ?? '')) return UNKNOWN
+      const enumeration = method.object as JsNode, kind = objectMethod(enumeration)
+      if (kind === 'entries' && param.type === 'ArrayPattern') {
+        const value = (param.elements as JsNode[])[1]
+        if (value?.type !== 'Identifier' || bindingOf(value) !== binding) return UNKNOWN
+      } else if (kind !== 'values' || param.type !== 'Identifier') return UNKNOWN
+      const table = (enumeration.arguments as JsNode[])[0]
+      if (!table) return UNKNOWN
+      const record = bindingOf(table)
+      if (record && (record.duplicate || !record.initial || assignments.has(record) || mutations.has(record)
+        || referencesOf(record).some(ref => ref !== table && parentOf(ref)?.type !== 'MemberExpression'))) return UNKNOWN
+      const data = evaluate(record?.initial ?? table)
+      return data.kind === 'object' ? { kind: 'union', values: [...data.fields.values()] } : UNKNOWN
+    }
+    if (!followLoader || param.type !== 'Identifier') return UNKNOWN
+    const id = fn.type === 'FunctionDeclaration' ? fn.id : owner?.type === 'VariableDeclarator' ? owner.id : undefined
+    const loader = id ? bindingOf(id as JsNode) : undefined
+    if (!loader || loader.duplicate || assignments.has(loader) || mutations.has(loader)) return UNKNOWN
+    return { kind: 'union', values: referencesOf(loader).map(ref => {
+      const call = parentOf(ref)
+      if (call?.type !== 'CallExpression' || call.callee !== ref) return UNKNOWN
+      const args = call.arguments as JsNode[]
+      return args[index] && !args.slice(0, index + 1).some(arg => arg.type === 'SpreadElement')
+        ? imageArgument(args[index], false) : UNKNOWN
+    }) }
+  }
   // Bind at the actual URL consumer, including inside callbacks where
   // another function can have a same-named local. Do not rewrite the original
   // prefix, filenames, similarly named records, or a user-defined Image.
   const imageSources: JavaScriptClosureProof['imageSources'] = new Map()
   const mediaSources: JavaScriptClosureProof['mediaSources'] = new Map()
   const domSources: JavaScriptClosureProof['domSources'] = new Map()
-  const rememberSource = (sources: JavaScriptClosureProof['mediaSources'], value?: JsNode) => {
+  const rememberSource = (sources: JavaScriptClosureProof['mediaSources'], value?: JsNode, image = false) => {
     if (!value) return
     const reference = staticKey(value)
     if (reference !== undefined) sources.set(value, reference)
     else {
       // Preserve shared declarations and evaluate the author's selection once
       // at the consumer, even for a table lookup or a conditional expression.
-      const proof = resourceProof(evaluate(value))
+      const proof = resourceProof(image ? imageArgument(value) : evaluate(value))
       if (proof.kind === 'proven-resource') {
         const choices = proof.literals.flatMap(literal => staticKey(literal) ?? [])
         if (choices.length) sources.set(value, [...new Set(choices)])
@@ -625,7 +667,7 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
       // expansion require an authored image suffix on the variable filename.
       const directory = localUrlPrefix(value, lookup)
       if (directory) imageSources.set(value, { directory })
-      else rememberSource(domSources, value)
+      else rememberSource(domSources, value, !lookup)
     }
   }
   for (const write of writes) {
@@ -1085,7 +1127,7 @@ export function analyzeJavaScriptClosure(root: JsNode, inertCalls: Set<JsNode> =
       && !(indexedDomUse(node) && domCollection(node.object as JsNode))
       && !provenResourceNodes.has(node)
       && !((node.property as JsNode).type === 'Literal' && typeof (node.property as JsNode).value === 'number')) capabilityErrors.push(node)
-    if (name && networks.has(name)) networkCalls.push(node)
+    if (name && networks.has(name) && !(parent.type === 'UnaryExpression' && parent.operator === 'typeof')) networkCalls.push(node)
     else if (name && ['eval', 'Function', 'Reflect', 'constructor', 'getOwnPropertyDescriptor', 'getOwnPropertyDescriptors', '__lookupGetter__', '__lookupSetter__'].includes(name)) capabilityErrors.push(node)
     if (node.type === 'MemberExpression' && setters.has(name ?? '') && !(parent.type === 'CallExpression' && parent.callee === node)) capabilityErrors.push(node)
     if (node.type === 'ObjectPattern' && (node.properties as JsNode[]).some(prop => prop.type === 'Property' && (prop.computed || keyOf(prop.key as JsNode) === 'style' || setters.has(keyOf(prop.key as JsNode) ?? '') || networks.has(keyOf(prop.key as JsNode) ?? '')))) capabilityErrors.push(node)

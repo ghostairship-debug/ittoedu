@@ -37,6 +37,13 @@
             "$ref": "#/$defs/__schema5"
           }
         },
+        "expectedFrame": {
+          "type": "string",
+          "enum": [
+            "original",
+            "container"
+          ]
+        },
         "target": {
           "$ref": "#/$defs/__schema3"
         },

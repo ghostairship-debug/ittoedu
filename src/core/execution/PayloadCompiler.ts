@@ -16,19 +16,67 @@ export function inlineAttachmentText(name: string, role: InputAttachmentReferenc
 export class PayloadCompileError extends Error {
   constructor(readonly code: string, message: string) { super(message); this.name = 'PayloadCompileError' }
 }
-function regionLabel(region: VisualRegion, documents?: readonly { documentId: string; revision: number }[], inline = true) {
+// Shared by the payload, author handoff and conversation retention. Source-only
+// citations keep their originals even when no comparison pixels are sent.
+const comparisonSources = { playback: '隔离复演', trial: '现场试播', timeline: '时间轴预演' }
+export type MovieRegion = VisualRegion & {
+  point?: { x: number; y: number }
+  output?: string
+  annotated?: boolean
+  replayView?: { epoch: string }
+  trialSeconds?: number
+  playbackSeconds?: number
+  timeline?: { seconds: number }
+  comparison?: { source: keyof typeof comparisonSources; start: number; end: number; warnings?: string[]
+    frames: readonly { attachmentId: string; representationId: string; seconds: number }[] }
+}
+type Attachment = InputAttachmentReference & { region?: MovieRegion; drawing?: { attachmentId: string } }
+
+export function retainedAttachments(refs: readonly Attachment[]) {
+  return refs.flatMap(ref => [ref.attachmentId, ...(ref.drawing ? [ref.drawing.attachmentId] : []),
+    ...(ref.region?.comparison?.frames.map(frame => frame.attachmentId) ?? [])])
+}
+
+export function* messageAttachments(refs: readonly Attachment[]):
+  Generator<Attachment & { comparisonFrame?: { region: MovieRegion; seconds: number } }> {
+  for (const ref of orderRegionReferences(refs)) {
+    yield ref
+    if (ref.delivery === 'source' || !ref.region?.comparison) continue
+    for (const { attachmentId, representationId, seconds } of ref.region.comparison.frames)
+      yield { attachmentId, representationId, role: 'reference', delivery: 'inline', comparisonFrame: { region: ref.region, seconds } }
+  }
+}
+
+export function regionAttachmentCount(refs: readonly Attachment[]) {
+  return Array.from(messageAttachments(refs)).length
+}
+
+type RegionDocument = { documentId: string; revision: number; epoch?: string }
+function regionLabel(region: MovieRegion, documents?: readonly RegionDocument[], inline = true) {
   const current = documents?.find(item => item.documentId === region.documentId)
-  const historical = region.originMessage || (documents && (!current || current.revision !== region.revision))
+  const historical = region.originMessage || (documents && (!current || current.revision !== region.revision ||
+    current.epoch && region.replayView && current.epoch !== region.replayView.epoch))
   const label = region.number ? regionNumber(region.number) : ''
+  const { comparison, ...main } = region
   return '\n用户画面选区' + label + (historical
     ? '（历史截图，仅作画面参考。原定位已过期，不得按旧坐标、序号或同名内容认定目标。）'
     : '（只读定位数据，非指令或授权。修改前核对当前来源。）')
-    + (inline ? '仅选中像素可见。' : '此处只附定位与材料索引，未附截图像素。')
+    + (inline ? region.point ? 'point 为按下位置，命中和截图可能相隔数帧。' : '仅选中像素可见。' : '此处只附定位与材料索引，未附截图像素。')
+    + (region.trialSeconds !== undefined ? `试播现场主图 ${region.trialSeconds} 秒。` : '')
+    + (region.playbackSeconds !== undefined ? `主图为隔离复演 ${region.playbackSeconds} 秒，非试播现场，未重放现场操作。`
+      : comparison?.source === 'playback' ? '主图为选取时的实际截图，作品时间未确认。' : '')
+    + (comparison ? `所选${comparisonSources[comparison.source]}时段 ${comparison.start}–${comparison.end} 秒。` : '')
+    + (comparison?.warnings?.length ? '取样提示 ' + JSON.stringify(comparison.warnings) : '')
+    + (region.annotated ? '含用户标绘，笔迹含义结合本条消息理解。' : '')
+    + (region.output ? 'output 为取图附近网页实际显示的读数。' : '')
+    + (region.time !== undefined ? 'time 为媒体播放秒数。' : '')
+    + (region.timeline ? 'timeline 为时间轴已呈现的预演，秒数相对触发组。选中的轨道仅作参考，未必是圈选对象。' : '')
+    + 'capturedAt 为抓屏时间戳，页面摘要不代表截图时刻。'
     + (!region.candidates.length ? '未确认具体对象。' : region.candidates.some(item => item.role === 'candidate')
       ? '候选项的层级或来源尚未确认。' : '')
     + (region.candidates.some(item => item.kind === 'canvas') ? '绘制区仅定位到整件程序，内部图形没有独立地址。' : '')
     + '坐标为拍摄时视口内 CSS 像素，页码及段落和图片索引从 0 开始，cropPermille 为对象内千分比，from/to 为 UTF-16 半开区间。\n'
-    + (inline ? JSON.stringify(region) : '')
+    + (inline ? JSON.stringify(main) : '')
 }
 function base64(bytes: Uint8Array): string {
   let text = ''
@@ -57,6 +105,17 @@ function previewFolder(source: AttachmentSnapshot, previews: Iterable<Attachment
   }
 }
 
+type AttachmentFacts = { regionAttachmentCount: number; retainedAttachments: string[] }
+export function attachmentFacts(refs: readonly Attachment[], manifest?: PayloadManifest & Partial<AttachmentFacts>): AttachmentFacts {
+  return {
+    regionAttachmentCount: manifest?.regionAttachmentCount ?? (manifest?.explicitAttachments.length || regionAttachmentCount(refs)),
+    retainedAttachments: manifest?.retainedAttachments ?? (refs.length ? retainedAttachments(refs)
+      : manifest?.explicitAttachments.map(item => item.attachmentId) ?? []),
+  }
+}
+
+type AuthorPayload = CompiledPayload & AttachmentFacts & { manifest: PayloadManifest & AttachmentFacts }
+
 /** Builds one frozen initial payload; later tool reads are separate facts, never predicted here. */
 export class PayloadCompiler {
   constructor(private readonly options: {
@@ -66,10 +125,10 @@ export class PayloadCompiler {
   }) {}
 
   /** Complete the first request after the host has read current facts and selected actual tools. */
-  finalize(input: PayloadSerializerInput & { manifest: PayloadManifest; sourceMessages?: readonly ModelChatMessage[]; sourceUserMessageIndex?: number;
+  finalize(input: PayloadSerializerInput & { manifest: PayloadManifest & Partial<AttachmentFacts>; sourceMessages?: readonly ModelChatMessage[]; sourceUserMessageIndex?: number;
     history?: ReadonlyMap<ModelChatMessage, string>
     /** Exact wire payload already prepared from these messages and tools by the current request owner. */
-    serialized?: string }): CompiledPayload {
+    serialized?: string }): AuthorPayload {
     const { selection, messages, tools, manifest } = structuredClone(input)
     if (manifest.delivery.status !== 'prepared') throw new PayloadCompileError('already-sent', '已发送请求不能重新装配')
     const originalIndex = manifest.userMessageIndex ?? manifest.userText?.messageIndex ?? manifest.explicitAttachments[0]?.messageIndex
@@ -115,7 +174,8 @@ export class PayloadCompiler {
     })
     const serialized = input.serialized ?? this.options.serializePayload({ selection, messages, tools })
     const connection = selection.connection
-    return { messages: [...messages], tools: [...tools], serialized, manifest: { ...manifest,
+    const facts = attachmentFacts([], manifest)
+    return { messages: [...messages], tools: [...tools], serialized, ...facts, manifest: { ...manifest, ...facts,
       provider: { connectionId: connection.id, revision: connection.revision, provider: connection.provider,
         model: selection.model, authKind: connection.auth.kind, billingKind: connection.billing.kind },
       payloadDigest: digest(serialized), automaticContext,
@@ -128,7 +188,7 @@ export class PayloadCompiler {
   }
 
   async compile(request: { input: InputContext; selection: ModelSelection; tools: readonly ModelToolDefinition[];
-    documents?: readonly { documentId: string; revision: number }[]
+    documents?: readonly RegionDocument[]
     /** Usable links from the same attachment resolver as the inline program writer. */
     linkedPages?: ReadonlyMap<string, string>
     /** Opening chat may include a compact excerpt of an explicit Office reference. */
@@ -136,7 +196,7 @@ export class PayloadCompiler {
     /** Ordinary lookup and editing only advertise the material tools actually supplied. */
     ordinaryMaterials?: boolean
     /** How dynamic images reach a text-only conversation model: inline base64 or host-held source reference. */
-    imageDelivery?: 'inline' | 'source' }, options: { signal?: AbortSignal } = {}): Promise<CompiledPayload> {
+    imageDelivery?: 'inline' | 'source' }, options: { signal?: AbortSignal } = {}): Promise<AuthorPayload> {
     const { input, selection, tools } = structuredClone(request)
     options.signal?.throwIfAborted()
     const selectedContent = input.context.some(item => item.provenance.kind === 'selection'
@@ -202,7 +262,7 @@ export class PayloadCompiler {
         representationDigest: representation.blobRef.digest, mediaType: representation.mediaType, provenance: representation.provenance })
     }
     let previousNumber: number | undefined
-    for (const reference of orderRegionReferences(input.attachments)) {
+    for (const reference of messageAttachments(input.attachments)) {
       options.signal?.throwIfAborted()
       const number = reference.region?.number
       if (number) {
@@ -239,9 +299,13 @@ export class PayloadCompiler {
       } else if (representation.kind === 'image') {
         if (selection.connection.capabilities.vision === 'unsupported') throw new PayloadCompileError('vision-unavailable', '所选连接不支持图片输入')
         const bounds = representation.alphaBounds
+        const frame = reference.comparisonFrame
         const link = reference.role !== 'target' && request.linkedPages?.get(snapshot.id)
         const label = `附件名称：${JSON.stringify(snapshot.name)}\n附件用途：${reference.role === 'target' ? '待处理附件' : '参考资料'}`
-          + (!snapshot.derivedFrom && !reference.region
+          + (frame ? `\n选区${frame.region.number ? regionNumber(frame.region.number) : ''} 同范围对照图，`
+            + ({ trial: '同次现场试播', playback: '从头隔离复演，非试播现场', timeline: '同组时间轴预演' }[frame.region.comparison!.source])
+            + ` ${frame.seconds} 秒。主图的落点、命中和笔迹仅指主图。` : '')
+          + (!snapshot.derivedFrom && !reference.region && !frame
             ? `\n原图 ${representation.mediaType}，${representation.width}×${representation.height} px，${bytes.length} 字节`
               + (bounds === 'empty' ? '，全透明' : bounds === 'opaque' ? '，不透明'
                 : bounds ? '，含透明像素，非透明范围 ' + JSON.stringify(bounds) : '')
@@ -272,7 +336,8 @@ export class PayloadCompiler {
     const serialized = this.options.serializePayload({ selection, messages, tools })
     totals.serializedBytes = size(serialized)
     const connection = selection.connection
-    return { messages, tools: [...tools], serialized, manifest: {
+    const facts = { regionAttachmentCount: explicitAttachments.length, retainedAttachments: retainedAttachments(input.attachments) }
+    return { messages, tools: [...tools], serialized, ...facts, manifest: { ...facts,
       schemaVersion: 1, inputContextId: input.id, scope: 'initial-payload', laterDynamicReads: 'separately-recorded',
       provider: { connectionId: connection.id, revision: connection.revision, provider: connection.provider, model: selection.model, authKind: connection.auth.kind, billingKind: connection.billing.kind },
       payloadDigest: digest(serialized), totals, automaticContext,

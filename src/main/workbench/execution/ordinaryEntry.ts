@@ -3,13 +3,13 @@ import type { AgentFileService } from '../../../core/tools/AgentFileTools'
 import { supportsOrdinaryExternal } from '../../../core/tools/ordinaryTools'
 import { explorationTool } from './authorExploration'
 import { authorRead } from './authorRead'
-import { authorWrite } from './authorWrite'
+import { authorWrite, delegateManuscript } from './authorWrite'
 import { authorRun } from './authorRun'
-import { pageEditLayout, productionGuide, productionTool } from './productionWorkflow'
+import { pageEditLayout, productionGuide, animationProductionTool, productionTool as sourceProductionTool } from './productionWorkflow'
 import { DELIVERY_GUIDANCE } from './ordinaryContext'
 import { planStartTool } from '../../../core/tools/WorkflowTools'
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
-import type { ModelChatMessage, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
+import type { ModelChatMessage, ModelJsonObject, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import { workflowHints } from '../../../shared/workbench/workflowComposition'
 import type { WorkflowLibraryStore } from '../WorkflowLibraryStore'
 import { creationEntry, withCreationEntry } from './creationEntry'
@@ -22,7 +22,7 @@ import { completePinnedSourceMessage, inlineSourceAttachments, pinnedSourceFiles
 import { storyboardEntry, storyboardGuide } from './storyboardChat'
 
 type Entry = Pick<Awaited<ReturnType<typeof prepareOrdinaryContext>>,
-  'tools' | 'workspaceTools' | 'canPlan' | 'scoped' | 'tableSource' | 'newWorkspace' | 'blank' | 'localEdits' | 'editingProgram' | 'revisionTarget' | 'singlePage' | 'submittedPage'> & {
+  'tools' | 'workspaceTools' | 'canPlan' | 'scoped' | 'tableSource' | 'newWorkspace' | 'blank' | 'localEdits' | 'editingProgram' | 'revisionTarget' | 'singlePage' | 'submittedPage' | 'hasProject'> & {
   run: PresetRead
   services: {
     files?: AgentFileService
@@ -69,15 +69,17 @@ function namedExtensions(tools: ModelToolDefinition[]): ModelToolDefinition {
     if (tools.some(t => t.name === name)) examples.push(purpose + ' ' + name)
   }
   const external = (name: string) => tools.some(t => t.name === name && supportsOrdinaryExternal(t))
-  add('file.write', external('file.write') ? '空白工程、复制或图片服务' : '空白工程或复制')
+  add('image', '独立图片服务')
+  add('html.create', '整页交稿')
+  add('file.write', '文件写入')
+  add('local.run', '本地命令')
   add('file.patch', '仅改不存')
-  add('file.save', '另存')
+  add('file.save', '保存或另存')
+  add('document.export', '导出已有原稿')
+  add('view.check', '试用页面')
   add('file.read', '历史或作业')
   if (external('file.grep')) add('file.grep', '联网搜索')
-  add('html.create', '插图装配')
   add('view.observe', '精细取景')
-  add('local.run', '本机命令')
-  add('compute.run', 'Python')
   add('workflow', '协作')
   add('ask_user', '用户选择')
   return {
@@ -88,7 +90,22 @@ function namedExtensions(tools: ModelToolDefinition[]): ModelToolDefinition {
   }
 }
 
+// Native file services remain available to the host and independent author.
+// Project this subset before discovery, run argument parsing and dispatch.
+export function mainSessionTools(tools: ModelToolDefinition[]) {
+  return tools.filter(t => explorationOperations.has(t.name) || ['produce', 'write', 'run', 'image',
+    'workflow', 'exportCopy', generalEntry.name, explorationTool.name].includes(t.name))
+}
+const explorationOperations = new Set(['read', 'inspect', 'listChildren', 'text.replace', 'object.update', 'object.compose',
+  'content.targets', 'content.update', 'file.read', 'file.list', 'file.grep', 'file.search', 'file.patch',
+  'file.save', 'file.open', 'project.read', 'project.list', 'project.edit', 'project.save', 'document.export',
+  'office.inspect', 'office.edit', 'image.generate', 'image.edit', 'image.status', 'view.observe', 'view.check', 'ask_user'])
+export function localExplorationTools(tools: ModelToolDefinition[]) {
+  return tools.filter(tool => explorationOperations.has(tool.name))
+}
+
 type OrdinaryMenu = {
+  production?: boolean
   tools: ModelToolDefinition[]; entryMenu?: ModelToolDefinition[]; planLoaded?: boolean; showCatalog?: boolean
 }
 
@@ -111,16 +128,18 @@ export function loadOrdinaryTools(active: OrdinaryMenu, input: unknown) {
     active.tools = [...active.tools.filter(t => t !== planDiscovery && t !== previous), workflow, generalEntry]
     active.planLoaded = true
   }
-  const selected = active.tools.filter(t => t.name !== generalEntry.name && names.includes(t.name))
+  const available = active.production ? mainSessionTools(active.tools) : active.tools
+  const selected = available.filter(t => t.name !== generalEntry.name && names.includes(t.name))
   if (!names.length) {
     // The directory is an explicit one-turn request, not a change of draft.
     active.showCatalog = true
-    return active.tools.filter(t => t.name !== generalEntry.name).map(t => t.name)
+    return available.filter(t => t.name !== generalEntry.name).map(t => t.name)
   }
   if (selected.length) {
-    // Selecting a file operation must not discard the offered workflow. Replace
-    // its compact schema only when the full workflow itself was requested.
-    const base = active.entryMenu?.filter(t => t.name !== generalEntry.name) ?? []
+    // Loading a focused author operation retires the expanded coordinator
+    // contract. Discovery remains available for an explicit later transfer.
+    const base = active.entryMenu?.filter(t => t.name !== generalEntry.name
+      && !(active.planLoaded && t.name === planStartTool.name && !names.includes(t.name))) ?? []
     active.entryMenu = [...base.map(t => t.name === 'file.patch' ? t : selected.find(item => item.name === t.name) ?? t),
       ...selected.filter(t => !base.some(item => item.name === t.name)),
       active.entryMenu?.find(t => t.name === generalEntry.name) ?? generalEntry]
@@ -172,7 +191,7 @@ export async function prepareOrdinaryEntry(context: Entry) {
     && attachments.every(a => a.representationId === 'original-text' && a.role !== 'target' && !a.region)
     && !context.localEdits && !context.editingProgram && !input.skills?.length
     && !input.documents.some(doc => doc.selection?.length || doc.htmlReferences?.length || doc.glxSelection || doc.glxReferences?.length)
-  const compactAuthor = writing && !context.continuation && !context.revisionTarget?.html && !context.tableSource
+  const compactAuthor = writing && !context.hasProject && !context.continuation && !context.revisionTarget?.html && !context.tableSource
     && input.documents.every(doc => doc.pinned) && !input.fileContext?.officeCard && !pageAssetReceipts?.length
     && !has('office.inspect') && has('file.read') && has('file.write')
   const sourceVersions = new Map<string, { version: string; sampled: boolean }>()
@@ -223,7 +242,7 @@ export async function prepareOrdinaryEntry(context: Entry) {
   }
   if (page) tools.push(page)
   const canExplore = !board && !textOnly && !context.scoped.length && !!context.workspaceTools.length
-    && !!input.workspaceRoot && (page || has('local.run') || has('view.observe'))
+    && !!input.workspaceRoot && (page || has('local.run') || has('view.observe') || input.brainExecutor?.openAgentExecutor)
   if (canExplore) tools.push(explorationTool)
   if (compactAuthor || plans || page || entry || supplied) tools.push(expand)
   let entryMenu: ModelToolDefinition[] | undefined
@@ -267,7 +286,7 @@ export async function prepareOrdinaryEntry(context: Entry) {
   const regions = attachments.filter(a => a.region)
   const illustrated = context.singlePage && target && regions.length > 0
     && regions.every(a => a.region?.documentId === target.documentId && a.role === 'reference' && a.delivery === 'inline')
-  const production = context.canPlan && !context.continuation && !board && !entry && !context.tableSource
+  const production = context.canPlan && !context.hasProject && !board && !entry && !context.tableSource
     && !context.editingProgram && !pageAssetReceipts?.length && !input.skills?.length && !input.fileContext?.officeCard
     && inlineSourceAttachments(illustrated ? attachments.filter(a => !a.region) : attachments) && !input.materials && !context.scoped.length
     && !input.documents.some(d => d.glxSelection || d.glxReferences?.length
@@ -276,15 +295,23 @@ export async function prepareOrdinaryEntry(context: Entry) {
     && services.creationCoordination !== false && services.files?.readCurrentMaterial && has('file.read') && has('file.write')
   const guidance = automatic[0]
   if (production) {
-    const write = authorWrite(tools)
-    const run = authorRun(tools)
+    const write = authorWrite(tools, true)
+    const nativeImage = tools.find(t => t.name === 'file.write' && supportsOrdinaryExternal(t))
+    if (nativeImage) {
+      const { prompt, references } = nativeImage.inputSchema.properties as ModelJsonObject
+      tools.push({ name: 'image', description: '生成独立配图，返回的图片可用 file.save 保存。',
+        inputSchema: { type: 'object', properties: { prompt, ...(references && { references }) },
+          required: ['prompt'], additionalProperties: false } })
+    }
+    const run = authorRun(mainSessionTools(tools))
     if (run) tools.push(run)
-    const extensions = namedExtensions(tools)
+    const extensions = namedExtensions(mainSessionTools(tools))
     if (run) extensions.description += '实操用 run。'
     if (canExplore) extensions.description += '仅需自主试探的具体问题用 agent.explore。'
-    const produce = illustrated ? { ...productionTool, description: productionTool.description + '选区图随原话直达作者。' } : productionTool
-    entryMenu = [produce, authorRead(tools), write && { ...write, description:
-      (target?.html ? '修改当前网页省略 to。' + pageEditLayout : '') + '局改 body 给 [{old,text}]，可多处。新文件给相对路径 to 和原文 body。交齐给 finish:true，另有说明随稿给 note，需继续操作则不结束。' },
+    const productionTool = tools.some(t => t.name === 'document.export') ? animationProductionTool : sourceProductionTool
+    const produce = illustrated ? { ...productionTool, description: sourceProductionTool.description + '选区图随原话直达作者。' } : productionTool
+    entryMenu = [produce, authorRead(tools), run, write && { ...write, description:
+      (target?.html ? '修改当前网页省略 to。' + pageEditLayout : '') + '局改 body 给 [{old,text}]，可多处。全文给路径 to 和原文 body。' + delegateManuscript + '交齐给 finish:true，另有说明随稿给 note，另需答疑用 reply:true，需继续操作则不结束。' },
       ...method ? [method] : [], extensions]
       .filter((t): t is ModelToolDefinition => !!t)
     if (guidance?.role === 'system' && typeof guidance.content === 'string')
@@ -296,5 +323,15 @@ export async function prepareOrdinaryEntry(context: Entry) {
   if (pinned.length && context.workspaceTools.some(t => t.name === 'document.export')
     && !textOnly && guidance?.role === 'system' && typeof guidance.content === 'string')
     guidance.content += projectSourceImports(pinned)
+  if (entryMenu && !board && !entry && !textOnly) {
+    const multiple = input.documents.length > 1
+    const materials = history.some(({ provenance, message }) => {
+      if (provenance.kind !== 'history' || typeof message.content !== 'string') return false
+      try { return JSON.parse(message.content)?.attachmentCount > 0 } catch { return false }
+    })
+    const names = new Set(entryMenu.map(t => t.name))
+    for (const t of tools) if (!names.has(t.name) && (multiple && t.name === 'file.save'
+      || (materials || context.hasProject) && ['file.list', 'file.read', 'file.grep'].includes(t.name))) entryMenu.push(t)
+  }
   return { tools, entryMenu, entry, pageAssetReceipts, sourceVersions, creation, compactAuthor, production: !!production }
 }

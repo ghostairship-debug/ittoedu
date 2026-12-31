@@ -417,7 +417,9 @@ export function createWebModuleResolver(native: WebModuleResolutionIntrinsics): 
     if (url.origin !== base.origin) return undefined
     let pathname = url.pathname.slice(1)
     try { pathname = nativeDecodeURI(pathname) } catch { /* A literal percent is a valid supplied filename. */ }
-    return (context?.namespace ?? '') + pathname + url.search + url.hash
+    const path = pathname + url.search + url.hash
+    const mapped = context?.bindings['/' + path]
+    return mapped !== undefined && /^data:/i.test(mapped) ? undefined : (context?.namespace ?? '') + (mapped ?? path)
   }
 }
 
@@ -431,9 +433,16 @@ export function localModulePath(reference: string, importer = '', scriptSource =
   return resolveLocalModulePath(reference, importer, scriptSource)
 }
 
+/** URL keys resolve at the map's document and each importer's own directory.
+ * The leading slash distinguishes a resolved path from a bare library name. */
+export function moduleBindingKey(reference: string, importer: string) {
+  const path = localModulePath(reference, importer)
+  return path === undefined ? reference : '/' + path
+}
+
 /** Read exact import-map entries. The consumer supplies its document's path resolver. */
 export function htmlModuleImportMapBindings(document: string | DefaultTreeAdapterTypes.Document,
-  resolveTarget: (target: string) => string | undefined): Record<string, string> {
+  resolveTarget: (target: string) => string | undefined, importer?: string): Record<string, string> {
   const bindings: Record<string, string> = Object.create(null)
   const visit = (node: DefaultTreeAdapterTypes.Node): void => {
     if ('tagName' in node && node.tagName === 'script' && node.attrs.find(item => item.name === 'type')?.value.trim().toLowerCase() === 'importmap') {
@@ -441,7 +450,8 @@ export function htmlModuleImportMapBindings(document: string | DefaultTreeAdapte
         const value = JSON.parse(node.childNodes.map(child => child.nodeName === '#text' ? (child as DefaultTreeAdapterTypes.TextNode).value : '').join(''))
         for (const [alias, target] of Object.entries(value.imports ?? {})) {
           const path = typeof target === 'string' ? resolveTarget(target) : undefined
-          if (path && !Object.hasOwn(bindings, alias)) bindings[alias] = path
+          const key = importer === undefined ? alias : moduleBindingKey(alias, importer)
+          if (path && !Object.hasOwn(bindings, key)) bindings[key] = path
         }
       } catch { /* The source importer keeps the actual malformed-map diagnostic. */ }
     }
@@ -533,7 +543,7 @@ export function webModuleCompilationInput(data: HtmlModuleDocument, classicImpor
     if ('childNodes' in node) node.childNodes.forEach(visit)
   }
   visit(parsed)
-  current.bindings = htmlModuleImportMapBindings(parsed, target => /^data:/i.test(target) ? target : localModulePath(target, mapImporter, true))
+  current.bindings = htmlModuleImportMapBindings(parsed, target => /^data:/i.test(target) ? target : localModulePath(target, mapImporter, true), mapImporter)
   }
   documentEntries(data.html, '')
   if (!Object.keys(entries).length) return undefined
