@@ -54,8 +54,8 @@
         "additionalProperties": false,
         "properties": {
           "count": {
-            "maximum": 9007199254740991,
-            "minimum": -9007199254740991,
+            "maximum": 6,
+            "minimum": 1,
             "type": "integer"
           },
           "duration": {
@@ -69,8 +69,8 @@
             "type": "string"
           },
           "height": {
-            "maximum": 9007199254740991,
-            "minimum": -9007199254740991,
+            "maximum": 360,
+            "minimum": 90,
             "type": "integer"
           },
           "includeAudio": {
@@ -84,47 +84,17 @@
             "minItems": 2,
             "type": "array"
           },
-          "region": {
-            "additionalProperties": false,
-            "properties": {
-              "height": {
-                "maximum": 9007199254740991,
-                "minimum": -9007199254740991,
-                "type": "integer"
-              },
-              "width": {
-                "maximum": 9007199254740991,
-                "minimum": -9007199254740991,
-                "type": "integer"
-              },
-              "x": {
-                "maximum": 9007199254740991,
-                "minimum": -9007199254740991,
-                "type": "integer"
-              },
-              "y": {
-                "maximum": 9007199254740991,
-                "minimum": -9007199254740991,
-                "type": "integer"
-              }
-            },
-            "required": [
-              "x",
-              "y",
-              "width",
-              "height"
-            ],
-            "type": "object"
-          },
           "times": {
             "items": {
               "type": "number"
             },
+            "maxItems": 6,
+            "minItems": 1,
             "type": "array"
           },
           "width": {
-            "maximum": 9007199254740991,
-            "minimum": -9007199254740991,
+            "maximum": 640,
+            "minimum": 160,
             "type": "integer"
           }
         },
@@ -472,6 +442,7 @@
             "type": "string"
           },
           "mode": {
+            "description": "代码动画、有声动画、动态漫画、定格或序列帧、视频作品选 animation，即使只保存 HTML 不导出 MP4。普通静态或轻量互动单页选 html，多文件工程选 project。",
             "enum": [
               "html",
               "project",

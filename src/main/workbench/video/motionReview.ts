@@ -17,7 +17,8 @@ export function observationTimes({ times, range, count = 5 }: ObservationSelecti
     const [start, end] = range
     if (range.length !== 2 || !(end > start) || start < 0 || !Number.isFinite(end))
       throw new Error('range 需要有效的起止秒数。')
-    if (!Number.isInteger(count) || count < 2 || count > 16) throw new Error('区间均匀采样需要 2 至 16 帧。')
+    if (count === 1) return [start]
+    if (!Number.isInteger(count) || count < 2 || count > 16) throw new Error('区间均匀采样需要 1 至 16 帧。')
     return Array.from({ length: count }, (_, i) => i === count - 1 ? end : start + (end - start) * i / (count - 1))
   }
   if (!times) return [0]

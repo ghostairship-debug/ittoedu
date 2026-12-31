@@ -176,6 +176,7 @@ it.each([api, oauth])('keeps the exact request prefix after restart and a one-li
     expect(current.prompt_cache_key).toBe(previous.prompt_cache_key)
   } else expect(next.headers[0].get('session-id')).toBe(first.headers[0].get('session-id'))
   const suffix = JSON.stringify(current.input.slice(previous.input.length))
+  expect(suffix).not.toContain('工作区根目录')
   expect(suffix).toContain('@@')
   expect(suffix).toContain('-人工改前')
   expect(suffix).toContain('+人工改后')
@@ -269,7 +270,50 @@ it('delivers a dirty current document through real save and export with no autho
   expect(await fs.readFile(f.file('copy.html'), 'utf8')).toBe(edited)
 })
 
-it('shares author tools with controlled Codex and carries actual PNG bytes through observe beyond 30 seconds', async () => {
+it('sends workspace facts with the first HTML request and repairs a failed done write in the same author node', async () => {
+  const broken = '<script type="application/json">{"x":1}</script><script type="module">\nconst x = ;</script>'
+  const model = script([call('produce', { ...create, mode: 'html' })],
+    [call('write', { to, text: broken, done: true })],
+    [call('patch', { to, changes: [{ old: 'x = ;', text: 'x = 7;' }], done: true })])
+  const f = await fixture(model)
+  expect(await f.graph().run(start())).toMatchObject({ status: 'completed', repairRounds: 0 })
+  expect(f.nodes).toEqual(['main_session', 'author', 'host_deliver'])
+  expect(model.requests).toHaveLength(3)
+  const first = model.requests[1]
+  expect(first.messages.at(-1)?.content).toContain('工作区根目录：[]')
+  expect(first.messages.at(-1)?.content).toContain('目标文件 "index.html" 新建（尚未存在）')
+  expect(first.tools?.map(t => t.name)).toEqual(['read', 'write', 'patch', 'image'])
+  expect(model.requests[2].tools).toEqual(first.tools)
+  const receipt = JSON.parse(String(model.requests[2].messages.at(-1)?.content))
+  expect(receipt.checks.syntaxErrors).toEqual([expect.stringMatching(/script #2: SyntaxError: .*\(2:10\)/)])
+  const history = await f.authors.load('c', 'work')
+  const results = history.messages.filter(m => m.role === 'toolResult')
+  expect(results[0].details).toMatchObject({ done: false })
+  expect(results[1].details).toMatchObject({ done: true })
+  expect(JSON.stringify(results[1].content)).not.toContain('checks')
+  expect(await fs.readFile(f.file(), 'utf8')).toContain('x = 7;')
+})
+
+it('checks relative assets against the workspace and only parses executable scripts', async () => {
+  const f = await fixture()
+  await fs.writeFile(f.file('a b.png'), 'present')
+  const tools = new HostNodeTools(f.host, 'assets', 'author', to)
+  const writeFile = async (to: string, text: string) => {
+    const reply = await tools.brain.execute({ name: 'write', input: { to, text }, callId: randomUUID() }, new AbortController().signal)
+    expect(reply.isError, reply.text).toBeFalsy()
+    return JSON.parse(reply.text)
+  }
+  const html = await writeFile('pages/main.htm', `<img src="../a%20b.png?v=1#pic"><audio src="voice.wav">
+    <script src="app.js">ignored ?</script><link href="theme.css"><img src="icon.png"><img src="./icon.png">
+    <img src="https://example.org/a"><img src="data:,x"><audio src="blob:a"><link href="#"><link href="javascript:x">
+    <script src="guoling/film"></script><script type="importmap">{"imports":{}}</script>
+    <script>import { film } from 'guoling/film'</script>`)
+  expect(html.checks).toEqual({ syntaxErrors: [], missingAssets: ['pages/voice.wav', 'pages/app.js', 'pages/theme.css', 'pages/icon.png'] })
+  expect((await writeFile('good.js', 'export const x = 1')).checks).toBeUndefined()
+  expect((await writeFile('bad.mjs', 'const x = ;')).checks.syntaxErrors[0]).toContain('bad.mjs: SyntaxError')
+})
+
+it('shares limited animation tools with controlled Codex and carries actual PNG bytes through observe beyond 30 seconds', async () => {
   const f = await fixture()
   const video = await import('../../src/main/workbench/video/exportVideo')
   const sample = vi.spyOn(video, 'samplePageFrames').mockResolvedValue({ duration: 90, warnings: [], errors: [],
@@ -282,20 +326,29 @@ it('shares author tools with controlled Codex and carries actual PNG bytes throu
     const invoke = (name: string, input: Record<string, unknown>) =>
       req.toolExecutor!.execute({ name, input, callId: randomUUID() }, req.signal)
     expect((await invoke('write', { to, text: source })).isError).toBeFalsy()
-    const pending = invoke('observe', { times: [62], region: { x: 0, y: 0, width: 4, height: 3 }, includeAudio: true })
+    for (const input of [{ region: { x: 0, y: 0, width: 4, height: 3 } }, { width: 641 }, { height: 361 },
+      { times: Array(7).fill(0) }, { count: 7 }]) expect((await invoke('observe', input)).isError).toBe(true)
+    expect(sample).not.toHaveBeenCalled()
+    const pending = invoke('observe', { times: [62], includeAudio: true })
     expect(graph.steer('检查第 62 秒')).toBe(true)
     const frame = await pending
     expect(frame.images).toEqual([{ imageUrl: dataUrl }])
     expect(frame.text).toContain('检查第 62 秒')
     expect(sample.mock.calls[0][2]).toEqual([62])
-    expect(sample.mock.calls[0][5]).toMatchObject({ includeAudio: true, region: { width: 4 } })
+    expect(frame.text).toContain('"observeRemaining":1')
+    expect(sample.mock.calls[0][5]).toMatchObject({ includeAudio: true, width: 512, height: 288, region: undefined })
+    const last = await invoke('observe', { range: [62, 63], count: 1 })
+    expect(JSON.parse(last.text).observeRemaining).toBe(0)
+    expect(sample.mock.calls[1][2]).toEqual([62])
+    expect(await invoke('observe', {})).toMatchObject({ isError: true, text: expect.stringContaining('本轮观察次数已用完') })
+    expect(sample).toHaveBeenCalledTimes(2)
     await expect(invoke('run', {})).rejects.toThrow('未准入')
     return { text: 'CLI 交稿', outcome: 'completed' }
   } }
-  const run = await graph.run(start({ direct: create, authorEngine: 'codex' }))
+  const run = await graph.run(start({ direct: { ...create, mode: 'animation' }, authorEngine: 'codex' }))
   expect(run).toMatchObject({ status: 'completed', reply: 'CLI 交稿' })
   const history = await f.authors.load('c', 'work')
-  expect(history.messages.find(m => m.role === 'toolResult' && m.toolName === 'observe')).toMatchObject({
+  expect(history.messages.find(m => m.role === 'toolResult' && m.toolName === 'observe' && !m.isError)).toMatchObject({
     content: [expect.anything(), { type: 'image', data: png, mimeType: 'image/png' }],
   })
 })

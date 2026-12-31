@@ -7,9 +7,11 @@
       "minLength": 1
     },
     "times": {
+      "minItems": 1,
+      "maxItems": 6,
       "type": "array",
       "items": {
-        "type": "number"
+        "$ref": "#/$defs/__schema0"
       }
     },
     "range": {
@@ -17,61 +19,29 @@
       "maxItems": 2,
       "type": "array",
       "items": {
-        "$ref": "#/$defs/__schema0"
+        "$ref": "#/$defs/__schema1"
       }
     },
     "count": {
       "type": "integer",
-      "minimum": -9007199254740991,
-      "maximum": 9007199254740991
+      "minimum": 1,
+      "maximum": 6
     },
     "width": {
       "type": "integer",
-      "minimum": -9007199254740991,
-      "maximum": 9007199254740991
+      "minimum": 160,
+      "maximum": 640
     },
     "height": {
       "type": "integer",
-      "minimum": -9007199254740991,
-      "maximum": 9007199254740991
+      "minimum": 90,
+      "maximum": 360
     },
     "duration": {
       "type": "number"
     },
     "fps": {
       "type": "number"
-    },
-    "region": {
-      "type": "object",
-      "properties": {
-        "x": {
-          "type": "integer",
-          "minimum": -9007199254740991,
-          "maximum": 9007199254740991
-        },
-        "y": {
-          "type": "integer",
-          "minimum": -9007199254740991,
-          "maximum": 9007199254740991
-        },
-        "width": {
-          "type": "integer",
-          "minimum": -9007199254740991,
-          "maximum": 9007199254740991
-        },
-        "height": {
-          "type": "integer",
-          "minimum": -9007199254740991,
-          "maximum": 9007199254740991
-        }
-      },
-      "required": [
-        "x",
-        "y",
-        "width",
-        "height"
-      ],
-      "additionalProperties": false
     },
     "includeAudio": {
       "type": "boolean"
@@ -80,6 +50,9 @@
   "additionalProperties": false,
   "$defs": {
     "__schema0": {
+      "type": "number"
+    },
+    "__schema1": {
       "type": "number"
     }
   }

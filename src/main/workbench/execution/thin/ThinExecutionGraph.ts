@@ -9,7 +9,7 @@ import { isObject } from '../executors/types'
 import { humanChanges, type AuthorSession } from './AuthorSessionStore'
 import { createGuolingStreamFn, imageContent, piModel, piUsage, providerMessages, providerStopReason } from './GuolingStreamBridge'
 import { HostDeliveryCoordinator, projectPath, validateDeliveryPaths } from './HostDeliveryCoordinator'
-import { AUTHOR_SYSTEM_PROMPT, HostNodeTools, MAIN_SYSTEM_PROMPT } from './HostNodeTools'
+import { HostNodeTools } from './HostNodeTools'
 import type { DeliveryResult, GuolingAssistant, Handoff, ModelChannel, NodeName, SourceCommit,
   ThinResult, ThinRun, ThinRuntimeOptions } from './types'
 
@@ -79,13 +79,13 @@ export class ThinExecutionGraph {
   async worker(key: string, text: string, prompt: string, tools: HostNodeTools['tools'], signal: AbortSignal, turn?: ThinRun) {
     const channel = this.options.authorModel ?? this.options.model
     const request = turn ? user(turn.userParts ? turn.context ?? '' : text, turn.images, turn.userParts) : user(text)
-    return (await this.pi(channel, key, { tools }, request, signal, undefined, undefined, prompt)).reply
+    return (await this.pi(channel, key, { tools, systemPrompt: prompt }, request, signal)).reply
   }
 
   private async pi(channel: ModelChannel, key: string,
-    tools: Pick<HostNodeTools, 'tools'> & Partial<Pick<HostNodeTools, 'projection' | 'conflicts'>>,
+    tools: Pick<HostNodeTools, 'tools' | 'systemPrompt'> & Partial<Pick<HostNodeTools, 'projection' | 'conflicts'>>,
     prompt: UserMessage, signal: AbortSignal,
-    session?: AuthorSession, persist?: () => Promise<void>, systemPrompt?: string) {
+    session?: AuthorSession, persist?: () => Promise<void>) {
     const { Agent } = await import('./piRuntime.mjs')
     const main = tools.projection?.profile === 'main-session'
     // Pi 1.12 terminate is a batch vote. Latch the accepted result, block later
@@ -94,7 +94,7 @@ export class ThinExecutionGraph {
     const pendingSteer: string[] = []
     const agent = new Agent({
       initialState: { model: piModel(channel.selection), tools: tools.tools, messages: session?.messages,
-        systemPrompt: systemPrompt ?? (main ? MAIN_SYSTEM_PROMPT : AUTHOR_SYSTEM_PROMPT) },
+        systemPrompt: tools.systemPrompt },
       sessionId: key, streamFn: createGuolingStreamFn(channel, { key }),
       toolExecution: main ? 'sequential' : 'parallel',
       beforeToolCall: async ({ toolCall }) => {
@@ -115,7 +115,7 @@ export class ThinExecutionGraph {
         this.inject = undefined
         if (handoff || message.stopReason === 'length') return { action: 'end' }
         if (pendingSteer.length) agent.steer(user(pendingSteer.splice(0).join('\n')))
-        else if (!main && !tools.conflicts?.size && toolResults.every(r => !r.isError)
+        else if (!main && !tools.conflicts?.size && toolResults.every(r => !r.isError && !(isObject(r.details) && r.details.syntaxError))
           && toolResults.some(r => isObject(r.details) && r.details.done === true))
           return { action: 'end' }
       },
@@ -155,7 +155,7 @@ export class ThinExecutionGraph {
     if (!codex) throw new Error('未连接受控 Codex')
     const { createInitialSystemMessage, toToolDeclaration } = await import('./piRuntime.mjs')
     if (!session.messages.length)
-      session.messages.push(createInitialSystemMessage(AUTHOR_SYSTEM_PROMPT, tools.tools.map(toToolDeclaration))!)
+      session.messages.push(createInitialSystemMessage(tools.systemPrompt, tools.tools.map(toToolDeclaration))!)
     session.messages.push(prompt)
     const assistant = (content: GuolingAssistant['content']): GuolingAssistant => ({
       role: 'assistant', api: 'codex-cli', provider: 'openai', model: 'codex-cli',
@@ -209,7 +209,7 @@ export class ThinExecutionGraph {
     const graph = new StateGraph(State)
       .addNode('main_session', async (state: GraphState) => {
         await enter('main_session', state)
-        const tools = new HostNodeTools(host, runId, 'main_session', undefined, undefined, allowOpenAgent && !!codex)
+        const tools = new HostNodeTools(host, runId, 'main_session', undefined, undefined, { allowOpenAgent: allowOpenAgent && !!codex })
         const { handoff, reply, pendingSteer } = await this.pi(model, affinity('main', conversationId), tools, user((input.mainContext ?? '') + promptText, images, input.userParts), signal,
           { messages: input.mainMessages ?? [], files: {} })
         const update = { handoff, pendingSteer, commits: [...tools.commits.values()] }
@@ -230,11 +230,13 @@ export class ThinExecutionGraph {
         const key = affinity('author', conversationId, workKey)
         const session = await authors.load(conversationId, workKey)
         const persist = () => authors.save(conversationId, workKey, session)
-        const tools = new HostNodeTools(host, runId, 'author', handoff.to, session)
+        const tools = new HostNodeTools(host, runId, 'author', handoff.to, session, handoff)
         const diff = await humanChanges(session, name => tools.snapshot(name, signal))
+        const facts = repairRounds ? '' : await tools.environmentFacts(session.messages.length > 0, signal)
         const brief = repairRounds ? '按宿主事实修复：' + JSON.stringify(delivery?.targets.filter(t => t.error))
           : input.chooseEntry ? promptText : [promptText, JSON.stringify(handoff)].filter(Boolean).join('\n')
-        const prompt = user([brief + diff, ...state.pendingSteer].join('\n'), repairRounds ? undefined : images, repairRounds ? undefined : input.userParts)
+        const prompt = user([brief + diff, facts, ...state.pendingSteer].filter(Boolean).join('\n'),
+          repairRounds ? undefined : images, repairRounds ? undefined : input.userParts)
         const reply = input.authorEngine === 'codex' ? await this.controlled(key, session, prompt, tools, signal, persist, input.controlled)
           : (await this.pi(authorModel, key, tools, prompt, signal, session, persist)).reply
         const outcome = tools.commits.size ? 'committed' : tools.conflicts.size ? 'failed' : 'reply'

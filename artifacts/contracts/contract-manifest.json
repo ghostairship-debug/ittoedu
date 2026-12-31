@@ -71,7 +71,7 @@
       "name": "execution.main_session.produce",
       "file": "execution.main_session.produce.schema.json",
       "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
-      "sha256": "dcf1798e2416c28b3a461635fc085f0292ffd021e345e342e9ecbf3eeb3f3ded"
+      "sha256": "f9bd862b19e99625f7a56edcdc5b28fe9795801b973906a81feac669a9476f44"
     },
     {
       "name": "execution.main_session.deliver",
@@ -101,7 +101,7 @@
       "name": "execution.author.observe",
       "file": "execution.author.observe.schema.json",
       "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
-      "sha256": "851b85410e57be551c6607f700385c351b7f0845dc73e8599fec5c960a90cf95"
+      "sha256": "b904251fdb14f4a5b4d132ed00848f51137c813fbc3df9cefe9262e8069e3f8b"
     },
     {
       "name": "execution.author.speak",

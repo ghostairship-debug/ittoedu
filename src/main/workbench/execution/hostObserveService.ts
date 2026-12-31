@@ -22,7 +22,7 @@ export type ObserveWorkInput = ObservationSelection & {
 /** Read the supplied live revision in an isolated renderer. Coordinates are
  * viewport pixels. A duplicate points to the first matching frame in seconds. */
 export async function observeWork(input: ObserveWorkInput) {
-  const { host, snapshot, signal = new AbortController().signal, width = 1024, height = 576,
+  const { host, snapshot, signal = new AbortController().signal, width = 512, height = 288,
     duration, fps = 30, region, includeAudio } = input
   signal.throwIfAborted()
   const seconds = observationTimes(input)
