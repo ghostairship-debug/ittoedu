@@ -7,7 +7,7 @@ import { JSDOM } from 'jsdom'
 import { beforeAll, expect, it, vi } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionModelImageProjection } from '../../src/main/workbench/execution/ExecutionModelImageProjection'
 import { projectCurrentToolResult } from '../../src/main/workbench/execution/ExecutionContextProjection'
 import { hasMaterialPlaceholder, inlinePageImages } from '../../src/main/workbench/images/imageResultSources'
@@ -90,7 +90,7 @@ async function studioFixture(reply: string) {
       actualModel: selection.model, finishReason: 'stop', nativeResponse: {}, toolCalls: [],
       assistant: { role: 'assistant', content: reply } }
   } }
-  let engine!: ExecutionEngine
+  let engine!: ThinExecutionEngine
   const delegation = new DelegationJobService({ directory: path.join(directory, 'jobs'), copyRootBase: path.join(directory, 'copies'),
     nativeRunner: new NativeTaskRunner({ engine: () => engine }) })
   const jobs = new HostJobService({ delegation, images: {} as ImageGenerationService })
@@ -109,8 +109,7 @@ async function studioFixture(reply: string) {
     readArtifact: (...args) => delegation.readArtifact(...args), cancel: (...args) => delegation.cancel(...args),
     cancelPending: (...args) => delegation.cancelPending(...args), cancelRun: runId => delegation.cancelRun(runId),
   } })
-  engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: new AgentFileService(host), provider, runs,
-    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
+  engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
       serializePayload: serializeModelPayload }), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   return { directory, workspaceRoot, engine, runs, freeze, requests }
 }

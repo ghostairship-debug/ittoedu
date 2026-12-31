@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { registryDocuments } from '../fixtures/registryDocuments'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -9,7 +10,7 @@ import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
 import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
@@ -34,7 +35,7 @@ async function engineFixture(provider:ModelProvider,source='OLD'){
  const directory=await mkdtemp(path.join(tmpdir(),'execution-repair-'));cleanup.push(()=>rm(directory,{recursive:true,force:true,maxRetries:8,retryDelay:25}))
  const driver=new MarkdownDriver(),registry=new DocumentRegistry({drivers:[driver],createId:randomUUID,bindingKey:b=>b.path,persistence:createDocumentJournal({directory:path.join(directory,'documents')})})
  const gateway=new DocumentToolGateway(registry,[driver],randomUUID),runs=new ExecutionRunStore(path.join(directory,'runs')),events=new ExecutionEventStore({directory:path.join(directory,'events')})
- const engine=new ExecutionEngine({provider,registry,gateway,runs,events});cleanup.push(()=>engine.shutdown())
+ const engine=new ThinExecutionEngine({ provider, documents: registryDocuments(registry), gateway, runs, events });cleanup.push(()=>engine.shutdown())
  const session=await registry.create(driver.load(new TextEncoder().encode(source)),'draft.md'),snapshot=session.read()
  const input:ExecutionStart={conversationId:'conversation',taskId:randomUUID(),instruction:'完成两次局部修改',selection,advancementMode:'automatic',documents:[{documentId:session.documentId,epoch:snapshot.epoch,revision:snapshot.revision,writable:[{kind:'markdown-range',from:0,to:source.length}],selection:[{kind:'markdown-range',from:0,to:source.length}]}],contentOutput:{kind:'content',documentId:session.documentId,target:{kind:'markdown-range',from:0,to:source.length}}}
  return {engine,session,input,runs,events}

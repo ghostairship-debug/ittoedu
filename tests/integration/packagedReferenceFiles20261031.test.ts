@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { afterEach, expect, it } from 'vitest'
 import { workbenchReferenceLibrary } from '../../src/main/workbench/referenceLibrary'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import type { AgentFileContext } from '../../src/core/tools/AgentFileTools'
@@ -39,8 +39,7 @@ async function run(h: Awaited<ReturnType<typeof fixture>>, permission: 'read-onl
       toolCalls: calls.map(call => ({ id: call.id, name: call.function.name, argumentsText: call.function.arguments })),
       assistant: { role: 'assistant', content: calls.length ? '' : '已检查真实文件权限回执。', ...(calls.length ? { tool_calls: calls } : {}) } }
   } }
-  const engine = new ExecutionEngine({ registry: h.host.registry, gateway: h.host.tools, provider, files: h.host.agentFiles,
-    runs: new ExecutionRunStore(path.join(h.root, 'runs')), events: new ExecutionEventStore({ directory: path.join(h.root, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: h.host, gateway: h.host.tools, provider, runs: new ExecutionRunStore(path.join(h.root, 'runs')), events: new ExecutionEventStore({ directory: path.join(h.root, 'events') }) })
   const started = await engine.start({ conversationId: 'references', taskId: 'read-installed-library', instruction: '检查随包参考范围，不授予其他根',
     documents: [], workspaceRoot, permission, selection })
   return engine.wait(started.runId)

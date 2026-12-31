@@ -14,7 +14,7 @@ import { DelegationJobService } from '../../src/main/workbench/delegation/Delega
 import { NativeTaskRunner, type NativeExecutionEnginePort } from '../../src/main/workbench/delegation/NativeTaskRunner'
 import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
 import type { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { executionAuditWarnings, executionCompletionIssues, type SettledExecutionRun } from '../../src/main/workbench/execution/executionOutcome'
@@ -77,7 +77,7 @@ async function fixture(legacyCompletedStatus = false) {
   const commits: unknown[] = [], off = session.subscribeCommits(value => commits.push(value))
   cleanups.push(async () => off())
   const runs = new ExecutionRunStore(path.join(directory, 'runs')), events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
-  let engine!: ExecutionEngine, mode: 'blocked' | 'ordinary' | 'fixed' = 'blocked', parentTurns = 0, childTurns = 0
+  let engine!: ThinExecutionEngine, mode: 'blocked' | 'ordinary' | 'fixed' = 'blocked', parentTurns = 0, childTurns = 0
   let sending = signal(), parentGate = signal(), runningChild = false
   let beforeCheck: ReturnType<typeof snapshot> | undefined, beforeCommits = 0
   const errors: unknown[] = []
@@ -141,7 +141,7 @@ async function fixture(legacyCompletedStatus = false) {
   host.tools.configureHostServices({ observations, jobs, deliveries, delegation: { availability: () => ({ ready: false, reason: 'No external agent' }),
     nativeAvailable: () => true, startManaged: input => delegation.startManaged(input), startNative: input => delegation.startNative(input),
     readArtifact: (...args) => delegation.readArtifact(...args), cancel: (...args) => delegation.cancel(...args), cancelRun: id => delegation.cancelRun(id) } })
-  engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider, runs, events })
+  engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, events })
   cleanups.push(() => engine.shutdown())
   return { engine, snapshot, async run(next: typeof mode) {
     mode = next; parentTurns = 0; childTurns = 0; sending = signal(); parentGate = signal(); errors.length = 0

@@ -6,6 +6,7 @@
     "html",
     "markdown"
   ],
+  "desktopNodes": "protocols/desktop-nodes.json",
   "discovery": "discovery.json",
   "manifestVersion": 1,
   "owners": [
@@ -24,8 +25,8 @@
       "version": 2
     }
   },
-  "scope": "普通连接启动时确定核心工具。专业工具按真实授权和当前任务发现，离线索引只提供查询。",
-  "semanticVersion": "114129fb3663d56e136be14e24277b85db8f87b531ee618ed5fe61286f33ea26",
+  "scope": "工具目录列出宿主注册能力，实际可用项以当前授权和节点为准。桌面会话参见 desktop-nodes。",
+  "semanticVersion": "59d23b59e753ce99ace7d2b3624c1e41b39a668a50bb7f85228526448a38b8b7",
   "skills": "skills/manifest.json",
   "surfaces": [
     "page",

@@ -23,7 +23,6 @@ import { movieObservation } from '../../src/main/workbench/execution/movieChange
 import { filmReview } from '../../src/main/workbench/execution/filmReview'
 import { movieDeliveryIntent, movieRecovery, resumeMovie } from '../../src/main/workbench/execution/movieRecovery'
 import { conversationHistoryIndex, readHistoryOperation } from '../../src/main/workbench/execution/ConversationHistoryIndex'
-import { continueManuscript, productionChoice, productionInput } from '../../src/main/workbench/execution/productionWorkflow'
 import { MediaCapabilityService, type MediaLocalSpeechCapability } from '../../src/main/workbench/media/MediaCapabilityService'
 import { LocalSoundMediaJobAdapter } from '../../src/main/workbench/media/LocalSoundMediaJobAdapter'
 
@@ -323,15 +322,6 @@ it('renders local effects through the existing media job and reads the admitted 
   expect(wavDuration(audio.bytes)).toBe(0.25)
 })
 
-it('preserves exact text continuation, including whitespace, and refuses an inexact seam', () => {
-  const text = '片头\n' + '正文文本'.repeat(22) + ' 🎥\n '
-  const resume = continueManuscript(text + '\ud800')!
-  const seam = Array.from(text).slice(-48).join('').trimStart()
-  expect(resume.finish(seam + '结尾')).toBe(text + '结尾')
-  expect(resume.finish(seam.trimEnd() + '结尾')).toBeUndefined()
-  expect(resume.unfinishedBody({ action: 'create', to: 'film.html' })).toBe(text)
-})
-
 it('keeps paired frames in order and retains the drawing separately in payload, author and history', async () => {
   const record = graph(await workspace())
   const ids = [randomUUID(), randomUUID(), randomUUID()]
@@ -365,30 +355,7 @@ it('keeps paired frames in order and retains the drawing separately in payload, 
   expect(finalized.manifest.regionAttachmentCount).toBe(2)
   record.messages = finalized.messages
   record.initialPayload = finalized.manifest
-  const worker = await productionInput({ record, permission: 'workspace', controller: new AbortController() },
-    { execute: vi.fn(), preflightCreate: vi.fn(), preflightMutation: vi.fn() }, { action: 'create', animation: true, to: 'film.html' })
-  expect(worker.retainedAttachments).toEqual(ids)
-  expect(worker.regionAttachmentCount).toBe(2)
-  expect(worker.messages.at(-1)!.content).toHaveLength(4)
-  expect(JSON.stringify(worker.messages)).toContain('同范围对照图')
   const prior = await history(record)
   expect(new Set(prior.retainedAttachments)).toEqual(new Set(ids))
   expect(JSON.parse(String(prior.context[0]!.message.content)).attachmentCount).toBe(2)
-})
-
-it('feeds a current timeline selection and WAV metadata without exposing ordinary exports as video jobs', async () => {
-  const root = await workspace(), record = graph(root)
-  const source = '<audio data-at="2" data-video-track="speech" data-duration="2" src="line.wav"></audio>'
-  const tools = ['file.read', 'file.patch', 'document.export'].map(name => ({ name, inputSchema: {}, description: '' }))
-  const job = productionChoice({ action: 'edit', to: 'film.html', playback: { destination: 'play.html', duration: 8 },
-    sources: ['line.wav'] }, root, tools, true)
-  const worker = await productionInput({ record, permission: 'workspace', controller: new AbortController() }, {
-    execute: vi.fn(), preflightCreate: vi.fn(), preflightMutation: vi.fn(),
-    readCurrentMaterial: async (_, file) => ({ name: file, path: join(root, file.endsWith('wav') ? 'line.wav' : 'film.html'),
-      version: 'v1', bytes: file.endsWith('wav') ? wav(3) : Buffer.from(source) }),
-  }, job, tools)
-  expect(JSON.stringify(worker.messages)).toContain('durationSeconds')
-  expect(await worker.reader?.read({ time: 3 })).toContain(source)
-  expect(await worker.reader?.read({ time: 4 })).toContain('未找到')
-  expect(await worker.reader?.read({ from: '../outside.wav' })).toContain('只能读当前工程')
 })

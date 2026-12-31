@@ -8,7 +8,7 @@ import { ordinaryTools } from '../../src/core/tools/ordinaryTools'
 import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkillService'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { OpenAIChatProvider, modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
@@ -83,7 +83,7 @@ describe('M24-T01 bundled Skill through real execution and MCP', () => {
       return sseStop('已读取创作资料')
     })
     const provider = new OpenAIChatProvider({ credentialResolver: async () => 'fixture-key' })
-    const engine = new ExecutionEngine({ registry: h.host.registry, gateway: h.host.tools, runs: h.runs, events: h.events, provider })
+    const engine = new ThinExecutionEngine({ documents: h.host, gateway: h.host.tools, runs: h.runs, events: h.events, provider })
     const base: ExecutionStart = { conversationId: 'conversation', taskId: 'ordinary', instruction: '把局部改成 NEW', selection: selection(model.baseURL),
       documents: [{ documentId: h.document.documentId, writable: [{ kind: 'markdown-range', from: 3, to: 6 }] }] }
     const readSkill = vi.spyOn(h.skills, 'read')

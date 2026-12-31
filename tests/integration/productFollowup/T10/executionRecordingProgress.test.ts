@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { DocumentHostService } from '../../../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../../../src/main/workbench/execution/ExecutionEventStore'
 import { EditSessionService } from '../../../../src/main/workbench/execution/EditSessionService'
@@ -30,7 +30,7 @@ function replace(request: ModelRequest): Extract<ModelEvent, { type: 'response.c
 it('real Engine applies one edit before timeline append and Stop drains the applied outcome exactly once', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'T10-recording-progress-'))
   const entered = defer(), release = defer(), nextRequest = defer()
-  let engine: ExecutionEngine | undefined, events: ExecutionEventStore | undefined, held = false
+  let engine: ThinExecutionEngine | undefined, events: ExecutionEventStore | undefined, held = false
   try {
     const host = new DocumentHostService(path.join(directory, 'documents'))
     const filename = path.join(directory, 'lesson.md'); await fs.writeFile(filename, 'Original teaching text\n')
@@ -65,8 +65,7 @@ it('real Engine applies one edit before timeline append and Stop drains the appl
       await new Promise<void>(done => { if (options?.signal?.aborted) done(); else options?.signal?.addEventListener('abort', () => done(), { once: true }) })
       yield { requestId: request.requestId, sequence: 1, type: 'response.failed', failure: { outcome: 'unknown', kind: 'aborted', code: 'controlled-stop', message: 'Stopped pending model turn' } }
     } }
-    engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider, runs, events,
-      edits: new EditSessionService(host.registry, host.tools) })
+    engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, events })
     const started = await engine.start({ conversationId: 'recording', taskId: 'edit-once', instruction: 'Rewrite the selected teaching text, then wait for the teacher.',
       documents: [{ documentId: initial.documentId, writable: [target], selection: [target] }], contentOutput: contentOutput!,
       workspaceRoot: directory, permission: 'workspace', selection })

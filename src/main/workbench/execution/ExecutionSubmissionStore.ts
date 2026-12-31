@@ -102,7 +102,7 @@ export class ExecutionSubmissionStore {
     }
     if (record.contentOutput) record.contentOutput = restored ? restoreStoredContentOutput(record.contentOutput) : executionContentOutputSchema.parse(record.contentOutput)
     if (record.start.contentOutput) record.start.contentOutput = restored ? restoreStoredContentOutput(record.start.contentOutput) : executionContentOutputSchema.parse(record.start.contentOutput)
-    if (record.editPageId !== record.start.editPageId || record.directOutput !== record.start.directOutput || record.directOutput !== undefined
+    if (record.editPageId !== record.start.editPageId || JSON.stringify(record.directOutput) !== JSON.stringify(record.start.directOutput) || record.directOutput !== undefined
       && (record.mode !== 'queue' || record.permission !== record.start.permission || record.text !== record.start.instruction
         || parseExecutionCommand(record.text).orchestration || directOutputIssue(record.start)))
       throw new Error('网页操作与冻结的任务、目标或权限不一致，未启动任务')

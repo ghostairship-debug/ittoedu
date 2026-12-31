@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { prepareDirectHtml } from '../../src/main/workbench/execution/directHtml'
@@ -288,10 +288,7 @@ it('keeps the unsaved draft status and reports syntax errors once without changi
       capabilities: { tools: 'supported', vision: 'unsupported', stream: 'supported', reasoning: 'unsupported' },
     },
   }
-  const engine = new ExecutionEngine({
-    registry: host.registry, gateway: host.tools, runs, events,
-    createHtmlDraft: host.createHtmlDraft.bind(host),
-    provider: {
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, runs, events, provider: {
       async *stream(request) {
         yield {
           type: 'response.completed', requestId: request.requestId, sequence: 1,
@@ -301,8 +298,7 @@ it('keeps the unsaved draft status and reports syntax errors once without changi
           assistant: { role: 'assistant', content: broken },
         }
       },
-    },
-  })
+    } })
   onTestFinished(async () => {
     await engine.shutdown()
     for (const { documentId } of host.registry.list()) await host.operate({ type: 'close', documentId, discardDirty: true })

@@ -22,7 +22,7 @@ test('actual Main Engine default HTML tools observe click and freshly observe on
       const { createRequire } = process.getBuiltinModule('node:module')
       const requireProduct = createRequire(`${app.getAppPath()}/package.json`)
       const { documentHost } = requireProduct('./dist-electron/main/workbench/documentHost.js') as typeof import('../../../../src/main/workbench/documentHost')
-      const { ExecutionEngine } = requireProduct('./dist-electron/main/workbench/execution/ExecutionEngine.js') as typeof import('../../../../src/main/workbench/execution/ExecutionEngine')
+      const { ThinExecutionEngine } = requireProduct('./dist-electron/main/workbench/execution/thin/ThinExecutionEngine.js') as typeof import('../../../../src/main/workbench/execution/thin/ThinExecutionEngine')
       const { ExecutionRunStore } = requireProduct('./dist-electron/main/workbench/execution/ExecutionRunStore.js') as typeof import('../../../../src/main/workbench/execution/ExecutionRunStore')
       const { ExecutionEventStore } = requireProduct('./dist-electron/main/workbench/execution/ExecutionEventStore.js') as typeof import('../../../../src/main/workbench/execution/ExecutionEventStore')
       const fs = requireProduct('node:fs') as typeof import('node:fs')
@@ -90,8 +90,7 @@ test('actual Main Engine default HTML tools observe click and freshly observe on
         yield reply(request, 'view.check', { steps: [{ action: 'click', target: { handle: lateClickHandle } }] })
       } }
       const events = new ExecutionEventStore({ directory: `${input.directory}/events` })
-      const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider,
-        runs: new ExecutionRunStore(`${input.directory}/runs`), events })
+      const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(`${input.directory}/runs`), events })
       const started = await engine.start({ conversationId: 'public-html', taskId: 'one-dom-action', selection,
         instruction: '观察当前counter.html，点击Add一次，再重新观察确认Count 1；等待停止，不改源码。',
         // The user authorizes the explicit preview click. Workspace action permission

@@ -8,7 +8,7 @@ import { DocumentHostService } from '../../src/main/workbench/DocumentHostServic
 import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
 import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
 import { resolveSaveDestination, workbenchExportWriter } from '../../src/main/workbench/workbenchDeliveryAdapters'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { NativeTaskRunner, type NativeExecutionEnginePort } from '../../src/main/workbench/delegation/NativeTaskRunner'
@@ -57,9 +57,7 @@ async function run(instruction: string, calls: ModelToolCall[], mode: 'ordinary'
     readResource: async () => { throw Error('Unexpected screenshot') },
   } })
   const packets: ModelRequest[] = []
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles,
-    runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }),
-    provider: { async *stream(request) {
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }), provider: { async *stream(request) {
       const step = packets.length ? followups[packets.length - 1] ?? [] : calls
       const batch = typeof step === 'function' ? step(request) : step
       const actions = mode === 'workflow' ? [] : batch.map(({ name, input }, index) => ({

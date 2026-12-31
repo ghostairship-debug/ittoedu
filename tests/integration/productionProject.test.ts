@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
 import { executionDisplay } from '../../src/core/tools/executionDisplay'
-import { productionOperations } from '../../src/main/workbench/execution/productionWorkflow'
 import type { ModelEvent, ModelRequest } from '../../src/shared/workbench/modelProvider'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
 
@@ -246,12 +245,6 @@ it.each(['missing entry', 'existing script'])('never delivers a stale or incompl
   expect(run.status, JSON.stringify([run.failure, run.remainingGoal, run.tools])).toBe('partial')
   expect(await readdir(workspaceRoot)).not.toContain('show.html')
   if (mode === 'existing script') expect(await readFile(app, 'utf8')).toBe('document.title = "已有手稿"')
-})
-
-it.runIf(process.platform === 'win32')('checks all batch paths before resolving the first patch version', () => {
-  const first = { to: 'src/App.js', body: [{ old: 'before', text: 'after' }] }
-  expect(() => productionOperations([first, { ...first, to: 'src/app.js' }],
-    { action: 'edit', project: true, to: 'index.html' }, process.cwd(), [], new Map())).toThrow('同一件原稿重复交付：src/app.js')
 })
 
 it.runIf(process.platform === 'win32').each([

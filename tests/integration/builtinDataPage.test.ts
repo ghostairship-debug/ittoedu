@@ -10,7 +10,7 @@ import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { NativeTaskRunner } from '../../src/main/workbench/delegation/NativeTaskRunner'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { preparePortableHtml } from '../../src/main/workbench/htmlImport/preparePortableHtml'
@@ -94,7 +94,7 @@ async function run(spec: (Omit<typeof svgTask, 'call'> & { call: typeof svgTask.
     expect(opened).toMatchObject({ dirty: true, model: { source: changed } })
   }
   const requests: ModelRequest[] = []
-  let engine!: ExecutionEngine
+  let engine!: ThinExecutionEngine
   const jobs = new DelegationJobService({ directory: join(root, 'jobs'), copyRootBase: join(root, 'copies'),
     nativeRunner: new NativeTaskRunner({ engine: () => engine }) })
   host.tools.configureHostServices({
@@ -105,12 +105,8 @@ async function run(spec: (Omit<typeof svgTask, 'call'> & { call: typeof svgTask.
       readArtifact: (...args) => jobs.readArtifact(...args), cancel: (...args) => jobs.cancel(...args),
       cancelPending: (...args) => jobs.cancelPending(...args), cancelRun: id => jobs.cancelRun(id) },
   })
-  engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles,
-    runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }),
-    workflowLibrary: { enabled: async () => library, hasEnabled: async () => library.length > 0 },
-    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
-      serializePayload: serializeModelPayload }),
-    provider: { async *stream(request) {
+  engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }), initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
+      serializePayload: serializeModelPayload }), provider: { async *stream(request) {
       requests.push(structuredClone(request))
       const { requestId } = request
       const tools = requests.length === 1 ? [{ id: 'choose', name: 'workflow', argumentsText: JSON.stringify(call) }] : []
@@ -123,8 +119,7 @@ async function run(spec: (Omit<typeof svgTask, 'call'> & { call: typeof svgTask.
         actualModel: selection.model, nativeResponse: {}, finishReason: tools.length ? 'tool_calls' : 'stop', toolCalls: tools,
         assistant: { role: 'assistant', content: requests.length === 2 ? fragment : '', ...(tools.length && { tool_calls:
           tools.map(t => ({ id: t.id, type: 'function' as const, function: { name: t.name, arguments: t.argumentsText } })) }) } }
-    } },
-  })
+    } } })
   onTestFinished(async () => {
     await engine.shutdown()
     if (officeDraft) closeOfficeDraft(host.artifacts, file)

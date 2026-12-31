@@ -6,7 +6,8 @@ import { z } from 'zod'
 import { projectDocumentSchemas } from '../src/core/v2/guolingProject'
 import { projectEditInputSchema } from '../src/core/v2/projectEdit'
 import { glxDeliveryRequestSchema } from '../src/shared/workbench/glxDelivery'
-import { executionDocumentReferenceSchema } from '../src/shared/workbench/executionDesktop'
+import { nodeSchemas } from '../src/main/workbench/execution/thin/nodeSchemas'
+import { executionDirectOutputSchema, executionDocumentReferenceSchema } from '../src/shared/workbench/executionDesktop'
 import { executionPermissionModeSchema } from '../src/shared/workbench/executionPermission'
 import { agentFileSchemas } from '../src/core/tools/AgentFileTools'
 import { ordinaryProjectSchemas } from '../src/core/tools/ordinaryProject'
@@ -50,6 +51,9 @@ export function generateContractArtifacts(
   add('project.edit', 'src/core/v2/projectEdit.ts', projectEditInputSchema)
   add('desktop.glx-delivery', 'src/shared/workbench/glxDelivery.ts', glxDeliveryRequestSchema)
   add('execution.document-reference', 'src/shared/workbench/executionDesktop.ts', executionDocumentReferenceSchema)
+  add('execution.direct-output', 'src/shared/workbench/executionDesktop.ts', executionDirectOutputSchema)
+  for (const [node, schemas] of Object.entries(nodeSchemas)) for (const [name, schema] of Object.entries(schemas))
+    add('execution.' + node + '.' + name, 'src/main/workbench/execution/thin/nodeSchemas.ts', schema)
   add('execution.permission-mode', 'src/shared/workbench/executionPermission.ts', executionPermissionModeSchema)
 
   // Snapshot the parsers for each file address separately. A target, a GLX original

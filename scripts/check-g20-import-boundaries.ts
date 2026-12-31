@@ -145,7 +145,7 @@ export function checkImportBoundaries(edges: readonly ImportEdge[], files: Reado
 
   const catalog = 'src/core/tools/ToolCatalog.ts'
   const gateway = 'src/core/tools/DocumentToolGateway.ts'
-  const engine = 'src/main/workbench/execution/ExecutionEngine.ts'
+  const engine = 'src/main/workbench/execution/thin/ThinExecutionEngine.ts'
   const external = 'src/main/workbench/external/ExternalMcpService.ts'
   const required = [[gateway, catalog], [engine, gateway], [external, gateway]] as const
   for (const [from, to] of required) {
@@ -180,7 +180,7 @@ export function checkImportBoundaries(edges: readonly ImportEdge[], files: Reado
   // Transport wrappers receive their tool schema from the Gateway. Their own
   // connection/protocol schemas are separate; only these business-tool entrypoints
   // are forbidden from declaring another domain schema or importing a second catalog.
-  // The 2.0 ExecutionEngine is the unified executor itself, not a transport wrapper:
+  // The 2.0 ThinExecutionEngine is the unified executor itself, not a transport wrapper:
   // it consumes the same-source ToolCatalog/AgentFileTools and declares only its own
   // meta-tool input schema, so it is constrained by the required chain edges above.
   // The resident ExternalMcpService plays the same role for external sessions; its

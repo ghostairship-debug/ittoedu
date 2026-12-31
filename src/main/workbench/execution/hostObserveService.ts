@@ -1,9 +1,13 @@
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { DocumentHostService } from '../DocumentHostService'
-import { samplePageFrames } from '../video/exportVideo'
+import type { samplePageFrames } from '../video/exportVideo'
 import { observationTimes, type ObservationSelection } from '../video/motionReview'
 
+export type FrameSampler = (snapshot: DocumentSnapshot, seconds: number[], signal: AbortSignal,
+  timing?: Parameters<typeof samplePageFrames>[4], observation?: Parameters<typeof samplePageFrames>[5]) => ReturnType<typeof samplePageFrames>
+
 export type ObserveWorkInput = ObservationSelection & {
+  samplePageFrames?: FrameSampler
   host: DocumentHostService
   snapshot: DocumentSnapshot
   signal?: AbortSignal
@@ -29,8 +33,10 @@ export async function observeWork(input: ObserveWorkInput) {
     if (![x, y, w, h].every(Number.isInteger) || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > width || y + h > height)
       throw new Error('region 必须是观察视口内的整数像素矩形。')
   }
-  const result = await samplePageFrames(host, snapshot, seconds, signal, undefined,
-    { width, height, duration, fps, region, includeAudio })
+  const options = { width, height, duration, fps, region, includeAudio }
+  const result = input.samplePageFrames
+    ? await input.samplePageFrames(snapshot, seconds, signal, undefined, options)
+    : await (await import('../video/exportVideo.js')).samplePageFrames(host, snapshot, seconds, signal, undefined, options)
   const seen = new Map<string, number>()
   const frames = result.frames.map(frame => {
     const { pixelHash, width, height } = frame

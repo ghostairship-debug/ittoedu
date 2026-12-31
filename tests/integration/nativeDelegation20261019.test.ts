@@ -5,7 +5,7 @@ import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionDelegationProjection } from '../../src/main/workbench/execution/ExecutionDelegationProjection'
@@ -49,7 +49,7 @@ async function fixture(provider: ModelProvider, resolveSelection?: ConstructorPa
   await fs.writeFile(path.join(workspaceRoot, 'input.txt'), 'source = 7')
   const host = new DocumentHostService(path.join(root, 'documents')), files = new AgentFileService(host)
   const runs = new ExecutionRunStore(path.join(root, 'runs')), grants = new Map<string, ToolRunGrant>()
-  let engine!: ExecutionEngine
+  let engine!: ThinExecutionEngine
   const delegation = new DelegationJobService({ directory: path.join(root, 'jobs'), copyRootBase: path.join(root, 'copies'),
     nativeRunner: new NativeTaskRunner({ engine: () => engine, resolveSelection }) })
   const jobs = new HostJobService({ delegation, images: { list: async () => [] } as unknown as ImageGenerationService })
@@ -68,8 +68,7 @@ async function fixture(provider: ModelProvider, resolveSelection?: ConstructorPa
       readArtifact: (...args) => delegation.readArtifact(...args), cancel: (...args) => delegation.cancel(...args), cancelRun: runId => delegation.cancelRun(runId) },
   })
   const events = new ExecutionEventStore({ directory: path.join(root, 'events') })
-  engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files, runs, events,
-    collaborationPeers: runId => delegation.collaborationPeers(runId) })
+  engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, events })
   const projection = new ExecutionDelegationProjection({ readRun: runId => engine.read(runId), append: event => events.append(event) })
   const unsubscribe = events.subscribe(event => projection.enqueue(event))
   cleanups.push(() => fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))

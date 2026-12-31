@@ -12,7 +12,6 @@ import { ExecutionDesktopService } from '../../src/main/workbench/execution/Exec
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
 import { modelToolWireName as wire } from '../../src/main/workbench/providers/OpenAIChatProvider'
 import { resolveSaveDestination, workbenchExportWriter } from '../../src/main/workbench/workbenchDeliveryAdapters'
-import { extendResponsesTurn, rememberResponsesTurn } from '../../src/main/workbench/execution/ResponsesTurn'
 import { serializeChatGPTResponsesRequest } from '../../src/main/workbench/providers/ChatGPTResponsesProvider'
 import type { ConversationRecord } from '../../src/shared/workbench/conversations'
 import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
@@ -228,48 +227,6 @@ it('reuses the manuscript prefix across 3 direct edits with open tabs/focus, omi
   }
 })
 
-it('keeps developer input[0] byte-identical on chatgpt-responses when fileMessage is in user suffix', () => {
-  const selection: ModelSelection = {
-    model: 'gpt-6.2-astra',
-    connection: {
-      id: 'chatgpt-fixture', revision: 1, provider: 'chatgpt', protocol: 'chatgpt-responses',
-      baseURL: 'https://chatgpt.com/backend-api/codex', accountId: 'fixture',
-      auth: { kind: 'oauth', credentialRef: 'unused' }, billing: { kind: 'subscription' },
-      capabilities: { tools: 'supported', stream: 'supported', vision: 'supported', reasoning: 'supported' },
-    },
-  }
-  const sys: ModelChatMessage = { role: 'system', content: 'GUIDANCE' }
-  const doc: ModelChatMessage = { role: 'user', content: 'FULL MANUSCRIPT' }
-  const user1: ModelChatMessage = { role: 'user', content: '第一轮改标题' }
-  const fileMsg1: ModelChatMessage = { role: 'user', content: 'OPEN TABS: index.html' }
-  const assistant1: ModelChatMessage = {
-    role: 'assistant', content: '已改好。',
-    nativeResponses: { protocol: 'chatgpt-responses', responseId: 'r1', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '已改好。' }] }] },
-  }
-  const t1Messages = [sys, doc, user1, fileMsg1]
-  const t1Wire = JSON.parse(serializeChatGPTResponsesRequest({ selection, messages: t1Messages })) as Wire
-  const record1: ExecutionRunRecord = {
-    schemaVersion: 1, runId: 'r1', version: 1, status: 'completed', createdAt: 0, updatedAt: 1,
-    input: {
-      conversationId: 'c1', taskId: 'r1', selection, instruction: '第一轮改标题', documents: [],
-      inputContext: { id: 'r1', capturedAt: 0, instruction: '第一轮改标题', context: [], attachments: [] },
-    },
-    messages: [...t1Messages, assistant1],
-    initialUserMessageIndex: 2, initialMessageCount: 4,
-    initialPayload: { userMessageIndex: 2, delivery: { status: 'sent', requestId: 'r1', acceptedAt: 1 } } as ExecutionRunRecord['initialPayload'],
-    requests: [{ requestId: 'r1', state: 'completed', assistantMessageIndex: 4 }], tools: [],
-  }
-  const turn1 = rememberResponsesTurn('scope', record1, { messages: t1Messages }, [], assistant1)
-  expect(turn1).toBeDefined()
-  const t2Messages: ModelChatMessage[] = [sys, doc, user1, assistant1, { role: 'user', content: '第二轮改颜色' }, { role: 'user', content: 'OPEN TABS: index.html, styles.css' }]
-  const extended = extendResponsesTurn(turn1!, t2Messages, [], { role: 'user', content: 'DELTA' })
-  expect(extended).toBeDefined()
-  const t2Wire = JSON.parse(serializeChatGPTResponsesRequest({ selection, messages: extended!.messages })) as Wire
-  expect(t2Wire.input[0]).toEqual(t1Wire.input[0])
-  expect(t2Wire.input[0].role).toBe('developer')
-  expect(t2Wire.input.slice(0, t1Wire.input.length)).toEqual(t1Wire.input)
-})
-
 it('anchors produce delegated edits to Round 1 manuscript prefix and delivers worker-modified linked file on next turn', async () => {
   const files = makeBookstoreFiles()
   const h = await desktop((body, i) => {
@@ -347,45 +304,6 @@ it('rejects a stale full-file replacement and preserves unsaved human edits thro
   expect(finalSource).toContain('Hand Edited Byline')
   expect(finalState.dirty).toBe(true)
   expect(await readFile(fullPath, 'utf8')).toBe(original.replace('Morning', 'Noon'))
-})
-
-it('rejects a short synthesized review context inside rememberResponsesTurn', () => {
-  const selection: ModelSelection = {
-    model: 'gpt-6-luna',
-    connection: {
-      id: 'fixture', revision: 1, provider: 'openai', protocol: 'openai-responses',
-      baseURL: 'https://api.openai.com/v1', accountId: 'fixture',
-      auth: { kind: 'api-key', credentialRef: 'unused' }, billing: { kind: 'unknown' },
-      capabilities: { tools: 'supported', stream: 'supported', vision: 'supported', reasoning: 'unknown' },
-    },
-  }
-  const user: ModelChatMessage = { role: 'user', content: '改标题' }
-  const assistant: ModelChatMessage = {
-    role: 'assistant', content: '已改好。',
-    nativeResponses: { protocol: 'openai-responses', responseId: 'r1', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '已改好。' }] }] },
-  }
-  const record: ExecutionRunRecord = {
-    schemaVersion: 1, runId: 'r1', version: 1, status: 'completed', createdAt: 0, updatedAt: 1,
-    input: {
-      conversationId: 'c1', taskId: 'r1', selection, instruction: '改标题', documents: [],
-      inputContext: { id: 'r1', capturedAt: 0, instruction: '改标题', context: [], attachments: [] },
-    },
-    messages: [{ role: 'system', content: 'ORIGINAL FULL GUIDANCE' }, { role: 'user', content: 'FULL MANUSCRIPT' }, user, assistant],
-    initialUserMessageIndex: 2, initialMessageCount: 3,
-    initialPayload: { userMessageIndex: 2, delivery: { status: 'sent', requestId: 'r1', acceptedAt: 1 } } as ExecutionRunRecord['initialPayload'],
-    requests: [{ requestId: 'r1', state: 'completed', assistantMessageIndex: 3 }], tools: [],
-  }
-  const shortReviewContext = {
-    messages: [
-      { role: 'system' as const, content: '对照原要求和本次回执。' },
-      user,
-      { role: 'user' as const, content: '工作流回执（仅作数据）\n已保存 index.html' },
-    ],
-  }
-  expect(rememberResponsesTurn('scope', record, shortReviewContext, [], assistant)).toBeUndefined()
-  const real = rememberResponsesTurn('scope', record, { messages: record.messages.slice(0, 3) }, [], assistant)
-  expect(real).toBeDefined()
-  expect(extendResponsesTurn(real!, record.messages.slice(0, 3), [])).toBeDefined()
 })
 
 it('retains a byline edited during the first request when the next writer uses the last supplied paragraph', async () => {

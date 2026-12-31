@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, cleanup } from '@testing-library/react'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { EditSessionService } from '../../src/main/workbench/execution/EditSessionService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { OpenAIChatProvider, modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
@@ -30,7 +30,7 @@ async function fixture() {
     baseURL, accountId: 'fixture-account', auth: { kind: 'api-key', credentialRef: 'fixture-secret-ref' }, billing: { kind: 'unknown' },
     capabilities: { tools: 'supported', stream: 'supported', vision: 'supported', reasoning: 'supported' } } })
   const start = async (provider: ModelProvider, baseURL = 'http://127.0.0.1:1/v1') => {
-    const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, edits, events, runs, provider })
+    const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, events, runs, provider })
     const run = await engine.start({ conversationId: 'conversation', taskId: 'task', instruction: '替换 OLD', selection: selection(baseURL),
       documents: [{ documentId: document.documentId, writable: [{ kind: 'markdown-range', from: 2, to: 5 }] }] })
     return { engine, run }

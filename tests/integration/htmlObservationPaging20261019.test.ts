@@ -317,11 +317,8 @@ it.each(['main', 'auxiliary'] as const)('delivers one HTML image per capture acr
         ...(call && { tool_calls: toolCalls.map(t => ({ type: 'function' as const, id: t.id, function: { name: t.name, arguments: t.argumentsText } })) }) } }
   } }
   const visionSelection = selection('vision', 'supported')
-  const { ExecutionEngine } = await import('../../src/main/workbench/execution/ExecutionEngine')
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider,
-    runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }),
-    visualAnalysis: new VisualAnalysisService({ provider, frozenSelection: () => visionSelection,
-      observation: { readResource: input => host.tools.readObservationResource(input.runId, input.resourceId) } }) })
+  const { ThinExecutionEngine } = await import('../../src/main/workbench/execution/thin/ThinExecutionEngine')
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }) })
   onTestFinished(async () => { await engine.shutdown(); await rm(root, { recursive: true, force: true }) })
   const start = await engine.start({ conversationId: 'c', taskId: 't', instruction: '检查页面控件', workspaceRoot: root,
     documents: [{ documentId: document.documentId, writable: [] }], selection: selection('main', mode === 'main' ? 'supported' : 'unsupported'),

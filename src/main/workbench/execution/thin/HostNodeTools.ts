@@ -11,13 +11,13 @@ import { reconcileHtmlRewrite } from '../../../../shared/html/htmlRewrite'
 import { isHtmlDocument } from '../../../../shared/workbench/htmlDocumentExport'
 import type { DocumentSnapshot } from '../../../../shared/workbench/document'
 import type { ModelJsonObject } from '../../../../shared/workbench/modelProvider'
-import { videoOptionsSchema } from '../../../../shared/workbench/videoExport'
 import { localSoundCues, localSoundNotation } from '../../../../shared/workbench/localSoundCues'
+import { nodeSchemas } from './nodeSchemas'
 import { mediaFileInput } from '../../admittedMediaResource'
 import type { MediaGenerateInput } from '../../media/MediaCapabilityService'
 import { errorMessage, type BrainToolExecutor } from '../executors/types'
 import { scopedArtifactParent, type SoundWriteReceipt } from '../HostArtifactDeliveryService'
-import { filmQuery, readFilmAudio } from '../filmRead'
+import { readFilmAudio } from '../filmRead'
 import { authorFile, type AuthorSession } from './AuthorSessionStore'
 import { imageContent, imageUrl } from './GuolingStreamBridge'
 import { authorizedFile, projectPath, readSource, validateDeliveryPaths } from './HostDeliveryCoordinator'
@@ -31,30 +31,8 @@ export const AUTHOR_SYSTEM_PROMPT = `你是作品的独立作者。按用户要�
 
 export const MAIN_SYSTEM_PROMPT = `可直接回答、轻读或局改。创作和较大修改交给 produce，已有稿只需交付时用 deliver。交接即结束，不要在同批追加操作。只有用户还需要额外答复时才设 needReply。`
 
-const name = z.string().min(1)
-const destinations = { to: name, offline: name.optional(), playback: name.optional(), mp4: name.optional(),
-  video: videoOptionsSchema.partial().optional() }
-const produce = z.strictObject({ ...destinations, action: z.enum(['create', 'edit']),
-  mode: z.enum(['html', 'project', 'animation']).optional(), needReply: z.boolean().optional(), instruction: name.optional() })
-const deliver = z.strictObject({ ...destinations, save: z.boolean().optional() })
-const rangeRead = { from: name.optional(), directory: name.optional(), start: z.int().nonnegative().optional(),
-  end: z.int().nonnegative().optional(), find: name.optional() }
-const read = z.strictObject({ ...rangeRead, audio: filmQuery.shape.audio.optional(), tracks: filmQuery.shape.tracks })
-const changes = z.array(z.strictObject({ old: name, text: z.string() })).min(1)
-const patch = z.strictObject({ to: name, changes })
-const mainPatch = z.strictObject({ to: name, changes: changes.optional(), text: z.string().optional() })
-const write = z.strictObject({ to: name, text: z.string() })
-const observe = z.strictObject({ from: name.optional(), times: z.array(z.number()).optional(),
-  range: z.array(z.number()).length(2).optional(), count: z.int().optional(),
-  width: z.int().optional(), height: z.int().optional(), duration: z.number().optional(), fps: z.number().optional(),
-  region: z.strictObject({ x: z.int(), y: z.int(), width: z.int(), height: z.int() }), includeAudio: z.boolean().optional() })
-  .partial({ region: true })
-const speak = z.strictObject({ lines: z.array(z.strictObject({ to: name, text: name, role: name.optional(),
-  voice: name.optional(), language: name.optional(), speed: z.number().optional(), engine: z.enum(['local', 'remote']).optional(),
-  instructions: name.optional() })).min(1) })
-const sound = z.strictObject({ to: name, kind: z.enum(['music', 'sfx']), prompt: name, durationSeconds: z.number().optional() })
-const image = z.strictObject({ to: name, prompt: name, references: z.array(name).optional(), size: name.optional(),
-  quality: z.enum(['auto', 'low', 'medium', 'high']).optional(), background: z.enum(['auto', 'opaque', 'transparent']).optional() })
+const { main_session: { read: mainRead, patch: mainPatch, produce, deliver },
+  author: { read, write, patch, observe, speak, sound, image } } = nodeSchemas
 
 type Result = AgentToolResult<unknown>
 const result = (data: unknown, images: ImageContent[] = []): Result => ({
@@ -84,7 +62,8 @@ export class HostNodeTools {
     private readonly node: 'main_session' | 'author', private readonly target?: string,
     session?: AuthorSession, allowOpenAgent = false) {
     this.files = session?.files ?? {}
-    this.tools = node === 'author' ? this.authorTools() : this.mainTools(allowOpenAgent)
+    this.tools = node === 'author' ? this.authorTools()
+      : [...(host.selectionOnly ? [] : this.mainTools(allowOpenAgent)), ...host.mainTools ?? []]
     this.projection = projectNodeTools(this.tools.map(({ name, description, parameters }) =>
       ({ name, description, inputSchema: parameters as ModelJsonObject })), node === 'author' ? 'author' : 'main-session')
     // App-server may dispatch concurrent RPCs. Serialize its mutations just as Pi does.
@@ -117,11 +96,11 @@ export class HostNodeTools {
     }
     return [
       tool('read', '轻读目标信息、directory 目录或 start/end 局部字符范围，禁止委托前替作者通读整份源码。',
-        z.strictObject(rangeRead), (p, s) => this.read(p, s)),
+        mainRead, (p, s) => this.read(p, s)),
       tool('patch', 'changes 为唯一原文的局部替换。仅 .md/.txt/.json/.csv 可用 text 整写。', mainPatch, (p, s) => this.edit(p, s)),
       tool('produce', '委托独立作者首创或续改。原稿和导出路径须分开。', produce, p => transfer(p)),
       tool('deliver', '原稿直接保存或导出，无需作者。', deliver, p => transfer({ action: 'deliver', ...p })),
-      ...(allowOpenAgent ? [tool('open_task', '移交获准的开放任务。', z.strictObject({ instruction: name }),
+      ...(allowOpenAgent ? [tool('open_task', '移交获准的开放任务。', z.strictObject({ instruction: z.string().min(1) }),
         p => transfer({ action: 'open_task', ...p }))] : []),
     ]
   }
@@ -175,6 +154,14 @@ export class HostNodeTools {
       await this.host.authorize(dir, 'read', this.runId)
       const entries = await readdir(dir, { withFileTypes: true })
       return result(entries.map(e => e.name + (e.isDirectory() ? '/' : '')))
+    }
+    if (p.from && /\.(?:png|jpe?g|webp|gif)$/i.test(p.from)) {
+      const { file } = await authorizedFile(this.host, this.runId, p.from, 'read')
+      const { bytes } = await this.host.documents.readCurrentMediaMaterial(file, undefined, () => signal.throwIfAborted())
+      const { imageThumbnail } = await import('../../imageThumbnail.js')
+      const preview = await imageThumbnail(bytes)
+      return result({ file: this.relative(file), width: preview.width, height: preview.height },
+        [{ type: 'image', mimeType: preview.mimeType, data: Buffer.from(preview.bytes).toString('base64') }])
     }
     const doc = await this.current(p.from, signal)
     const source = doc.model.source, file = this.relative((p.from ?? this.target)!)
@@ -266,7 +253,9 @@ export class HostNodeTools {
     const { documentId, revision, dirty } = committed
     this.conflicts.delete(name)
     const savedVersion = !dirty && committed.binding.kind === 'file' ? committed.binding.version ?? undefined : undefined
-    this.commits.set(file, { path: file, documentId, revision, savedVersion })
+    const commit = { path: file, documentId, revision, savedVersion }
+    this.commits.set(file, commit)
+    await this.host.onCommit?.(commit)
     this.files[name] = authorFile(committed.model.source, revision)
     return result({ file: name, revision, dirty, operationId, notice })
   }
@@ -275,7 +264,7 @@ export class HostNodeTools {
     const snapshot = await this.current(p.from, signal)
     const { observeWork } = await import('../hostObserveService.js')
     const { frames, ...info } = await observeWork({ ...p, range: p.range as [number, number] | undefined,
-      host: this.host.documents, snapshot, signal })
+      host: this.host.documents, snapshot, signal, samplePageFrames: this.host.samplePageFrames })
     return result({ ...info, frames: frames.map(({ url, ...facts }) => facts) }, frames.map(f => imageContent(f.url)))
   }
 
@@ -317,7 +306,7 @@ export class HostNodeTools {
   }
 
   private async image(p: z.infer<typeof image>, signal: AbortSignal) {
-    const channel = this.host.image
+    const channel = this.host.imageFor?.(p.references?.length ? 'edit' : 'generate') ?? this.host.image
     if (!channel) throw new Error('未配置图像通道')
     const file = await this.newAsset(p.to, signal)
     const format = /\.png$/i.test(file) ? 'png' : /\.webp$/i.test(file) ? 'webp' : /\.jpe?g$/i.test(file) ? 'jpeg' : undefined

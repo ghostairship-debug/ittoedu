@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { expect, it } from 'vitest'
 import { DocumentHostService } from '../../../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionChangeReviewService } from '../../../../src/main/workbench/review/ExecutionChangeReviewService'
@@ -53,8 +53,7 @@ it('loads Office on demand through delegated Gateway and preserves Engine receip
         { type: 'replaceText', oldText: 'Original teacher paragraph', text: 'Agent revised paragraph' } ] } })
       else yield complete(request)
     } }
-    const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider, runs, changeReview: review,
-      events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+    const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
     const start = await engine.start({ conversationId: 'conversation', taskId: 'office-review', instruction: '修改现有 Word 的第一段，保留第二段',
       documents: [], workspaceRoot: workspace, permission: 'workspace', selection },
       undefined, undefined, { delegatedBy: { runId: 'review-parent', jobId: 'office-review' } })

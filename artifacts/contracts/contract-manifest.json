@@ -50,6 +50,78 @@
       "sha256": "3ed65aaa90e4959b9c4ee0dd66a9e64cbe81a1b2524419ba489550340a31f8f6"
     },
     {
+      "name": "execution.direct-output",
+      "file": "execution.direct-output.schema.json",
+      "sourceOfTruth": "src/shared/workbench/executionDesktop.ts",
+      "sha256": "42a64b7e0d89de933ea35de18b7f1679beb323fd0c8e5fcee68c3e142c7f094e"
+    },
+    {
+      "name": "execution.main_session.read",
+      "file": "execution.main_session.read.schema.json",
+      "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
+      "sha256": "27b9691761a3b1a6726a8866d03cac6689ab1896de3fb2281dffd4d6be93524f"
+    },
+    {
+      "name": "execution.main_session.patch",
+      "file": "execution.main_session.patch.schema.json",
+      "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
+      "sha256": "281b7e5ba2207ca852e05756450e740917c25bb0c954b7d0ca72e5684b61a724"
+    },
+    {
+      "name": "execution.main_session.produce",
+      "file": "execution.main_session.produce.schema.json",
+      "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
+      "sha256": "dcf1798e2416c28b3a461635fc085f0292ffd021e345e342e9ecbf3eeb3f3ded"
+    },
+    {
+      "name": "execution.main_session.deliver",
+      "file": "execution.main_session.deliver.schema.json",
+      "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
+      "sha256": "6e84d249383166a2d86d06bfbd5ad60901520933e92d20d15411f75042766fc7"
+    },
+    {
+      "name": "execution.author.read",
+      "file": "execution.author.read.schema.json",
+      "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
+      "sha256": "a13a78bebb81f8b6c79e146ef942f79e861aa85cb062ddb4ed1cd386aad14742"
+    },
+    {
+      "name": "execution.author.write",
+      "file": "execution.author.write.schema.json",
+      "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
+      "sha256": "25f284c9cedd1a3f9134ac5f4eec51e66055a5eb98b9e33c154556643f2ee2f7"
+    },
+    {
+      "name": "execution.author.patch",
+      "file": "execution.author.patch.schema.json",
+      "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
+      "sha256": "9dec69cbf2d475209069ad103a8014e08382a060c6deddb029dab88de7b761c9"
+    },
+    {
+      "name": "execution.author.observe",
+      "file": "execution.author.observe.schema.json",
+      "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
+      "sha256": "851b85410e57be551c6607f700385c351b7f0845dc73e8599fec5c960a90cf95"
+    },
+    {
+      "name": "execution.author.speak",
+      "file": "execution.author.speak.schema.json",
+      "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
+      "sha256": "f22854575acb0215b1d2b6961af2acf0ce5ae04716262f01cf83e7b197099f44"
+    },
+    {
+      "name": "execution.author.sound",
+      "file": "execution.author.sound.schema.json",
+      "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
+      "sha256": "fda2f584441e26a587c4ec47090687af250a911d337d1618b18a389ad605a518"
+    },
+    {
+      "name": "execution.author.image",
+      "file": "execution.author.image.schema.json",
+      "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
+      "sha256": "92d22b3420316f742daa7f65f24f735ce8a4536b465dbf82a81d1b49790db55a"
+    },
+    {
       "name": "execution.permission-mode",
       "file": "execution.permission-mode.schema.json",
       "sourceOfTruth": "src/shared/workbench/executionPermission.ts",

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { registryDocuments } from '../fixtures/registryDocuments'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -10,7 +11,7 @@ import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
 import { createDocumentJournal } from '../../src/main/workbench/documentJournal'
 import { executionFinalReply } from '../../src/main/workbench/execution/executionOutcome'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { EditSessionService } from '../../src/main/workbench/execution/EditSessionService'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
@@ -48,7 +49,7 @@ async function fixture(provider: ModelProvider, source = '前文 OLD 后文') {
   const gateway = new DocumentToolGateway(registry, [driver], randomUUID)
   const edits = new EditSessionService(registry, gateway), runs = new ExecutionRunStore(path.join(root, 'runs'))
   const events = new ExecutionEventStore({ directory: path.join(root, 'events') })
-  const engine = new ExecutionEngine({ registry, gateway, edits, runs, events, provider })
+  const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, runs, events, provider })
   const session = await registry.create(driver.load(new TextEncoder().encode(source)), 'draft.md')
   const target = { kind: 'markdown-range' as const, from: 0, to: source.length }
   const input: ExecutionStart = { conversationId: 'conversation', taskId: randomUUID(), instruction: '改写选中的正文', selection,

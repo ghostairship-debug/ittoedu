@@ -9,7 +9,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
@@ -299,7 +299,7 @@ it('keeps the captured GLX frame in place and adds no pixels during state-only a
   const directory = await mkdtemp(path.join(os.tmpdir(), 'view-state-')), f = fixture()
   const host = new DocumentHostService(path.join(directory, 'documents'))
   const requests: ModelRequest[] = []
-  let engine: ExecutionEngine | undefined, captures = 0
+  let engine: ThinExecutionEngine | undefined, captures = 0
   try {
     const session = await host.createGlx(f.snapshot.model)
     Object.assign(f.snapshot, session)
@@ -330,8 +330,7 @@ it('keeps the captured GLX frame in place and adds no pixels during state-only a
         default: yield complete(request)
       }
     } }
-    engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider,
-      runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+    engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
     const started = await engine.start({ conversationId: 'conversation', taskId: 'task', instruction: '试运行并核对实际值', selection,
       documents: [{ documentId: session.documentId, writable: [{ kind: 'document' }] }] })
     const final = await engine.wait(started.runId)
@@ -408,8 +407,7 @@ it.each(['measured-mismatch', 'unknown', 'unknown-replay'] as const)('uses the f
         default: yield complete(request)
       }
     } }
-    const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider,
-      runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+    const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
     const started = await engine.start({ conversationId: 'conversation', taskId: 'task', instruction: '输入40；重新观察实际值，再记录当前设置', selection,
       documents: [{ documentId: session.documentId, writable: [{ kind: 'document' }] }] })
     const final = await engine.wait(started.runId)
@@ -430,7 +428,7 @@ it.each(['measured-mismatch', 'unknown', 'unknown-replay'] as const)('uses the f
 it('blocks a legacy unknown preview input without effectTargets after a cold Engine opens a fresh handle', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'legacy-view-input-')), f = fixture()
   const runDirectory = path.join(directory, 'runs'), eventDirectory = path.join(directory, 'events')
-  let engine: ExecutionEngine | undefined, coldEngine: ExecutionEngine | undefined
+  let engine: ThinExecutionEngine | undefined, coldEngine: ThinExecutionEngine | undefined
   try {
     const host = new DocumentHostService(path.join(directory, 'documents'))
     const session = await host.createGlx(f.snapshot.model)
@@ -466,8 +464,7 @@ it('blocks a legacy unknown preview input without effectTargets after a cold Eng
       } else yield complete(request)
     } }
     const runs = new ExecutionRunStore(runDirectory)
-    engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider: originalProvider,
-      runs, events: new ExecutionEventStore({ directory: eventDirectory }) })
+    engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider: originalProvider, runs, events: new ExecutionEventStore({ directory: eventDirectory }) })
     const started = await engine.start({ conversationId: 'legacy-conversation', taskId: 'original', instruction: '输入40并核对真实结果', selection,
       documents: [{ documentId: session.documentId, writable: [{ kind: 'document' }] }] })
     const original = await engine.wait(started.runId)
@@ -494,8 +491,7 @@ it('blocks a legacy unknown preview input without effectTargets after a cold Eng
         yield complete(request, 'view.check', inputStep(continuedHandle, '40'))
       } else yield complete(request)
     } }
-    coldEngine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider: continuedProvider,
-      runs: coldRuns, events: new ExecutionEventStore({ directory: eventDirectory }) })
+    coldEngine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider: continuedProvider, runs: coldRuns, events: new ExecutionEventStore({ directory: eventDirectory }) })
     const resumed = await coldEngine.resume(original.runId, { ...original.input, taskId: 'explicit-continue' })
     const final = await coldEngine.wait(resumed.runId)
     expect(continuedHandle).not.toBe(originalHandle)

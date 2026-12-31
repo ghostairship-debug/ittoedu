@@ -6,7 +6,7 @@ import { expect, it } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { NativeTaskRunner } from '../../src/main/workbench/delegation/NativeTaskRunner'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import type { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
@@ -66,7 +66,7 @@ it('shares one check across two library fragments, publishes Word and PowerPoint
   const workspaceRoot = join(directory, 'workspace')
   await mkdir(workspaceRoot)
   const host = new DocumentHostService(join(directory, 'documents'))
-  let engine!: ExecutionEngine
+  let engine!: ThinExecutionEngine
   const delegation = new DelegationJobService({ directory: join(directory, 'jobs'), copyRootBase: join(directory, 'copies'),
     nativeRunner: new NativeTaskRunner({ engine: () => engine }) })
   host.tools.configureHostServices({
@@ -83,8 +83,7 @@ it('shares one check across two library fragments, publishes Word and PowerPoint
       return { kind: 'read', data }
     } },
   })
-  engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider,
-    runs: new ExecutionRunStore(join(directory, 'runs')), events: new ExecutionEventStore({ directory: join(directory, 'events') }) })
+  engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(join(directory, 'runs')), events: new ExecutionEventStore({ directory: join(directory, 'events') }) })
   try {
     const started = await engine.start({ conversationId: 'studio', taskId: 'two-files', instruction: studioInstruction(composition.plan),
       selection, documents: [], workspaceRoot, permission: 'workspace', orchestration: 'workflow', workflow, nativeConcurrencyLimit: 2 })

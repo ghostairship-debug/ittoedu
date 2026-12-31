@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { registryDocuments } from '../fixtures/registryDocuments'
 import { glxOfficeSession } from '../helpers/glxOfficeSession'
 import { expect, it, vi } from 'vitest'
 import { createHash, randomUUID } from 'node:crypto'
@@ -6,7 +7,7 @@ import path from 'node:path'
 import sharp from 'sharp'
 import { summarizeRelMixedRun } from '../e2e/helpers/g20RelMixedEvidence'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { imageProvenance } from '../../src/main/workbench/images/ChatGPTImageProvider'
@@ -90,8 +91,7 @@ it.each([false, true, '1C-13 Windows case change'])('reopens GLX and reissues it
     expect(JSON.stringify(request.messages)).toContain(png.toString('base64'))
     yield done(request)
   } }
-  const engine = new ExecutionEngine({ registry, gateway, provider, files, runs: new ExecutionRunStore(path.join(root, 'runs')),
-    events: new ExecutionEventStore({ directory: path.join(root, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, provider, runs: new ExecutionRunStore(path.join(root, 'runs')), events: new ExecutionEventStore({ directory: path.join(root, 'events') }) })
   const selection: ExecutionStart['selection'] = { model: 'free-fixture', connection: { id: 'text-fixture', revision: 1,
     provider: 'fixture', protocol: 'openai-chat', baseURL: 'http://127.0.0.1:1/v1', accountId: 'fixture',
     auth: { kind: 'api-key', credentialRef: 'fixture-only' }, billing: { kind: 'unknown' },

@@ -6,7 +6,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { OpenAIChatProvider, modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
@@ -69,10 +69,7 @@ describe('M24 view.observe shared Gateway and model transport', () => {
     cleanups.push(async () => { server.closeAllConnections(); await new Promise<void>((resolve, reject) =>
       server.close(error => error ? reject(error) : resolve())) })
     const baseURL = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`
-    const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools,
-      runs: new ExecutionRunStore(path.join(root, 'runs')),
-      events: new ExecutionEventStore({ directory: path.join(root, 'events') }),
-      provider: new OpenAIChatProvider({ credentialResolver: async () => 'fixture-key' }) })
+    const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, runs: new ExecutionRunStore(path.join(root, 'runs')), events: new ExecutionEventStore({ directory: path.join(root, 'events') }), provider: new OpenAIChatProvider({ credentialResolver: async () => 'fixture-key' }) })
     const start = await engine.start({ conversationId: 'conversation', taskId: 'observe', instruction: '看当前页',
       selection: selection(baseURL), documents: [{ documentId: created.documentId, writable: [] }] })
     const result = await engine.wait(start.runId)

@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "to": {
+      "$ref": "#/$defs/__schema0"
+    },
+    "prompt": {
+      "$ref": "#/$defs/__schema0"
+    },
+    "references": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/__schema0"
+      }
+    },
+    "size": {
+      "$ref": "#/$defs/__schema0"
+    },
+    "quality": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    "background": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "opaque",
+        "transparent"
+      ]
+    }
+  },
+  "required": [
+    "to",
+    "prompt"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "__schema0": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
 import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { executionFinalReply } from '../../src/main/workbench/execution/executionOutcome'
@@ -52,12 +52,8 @@ async function chat(text: string, replies: (string | { name: string; input: obje
   const visible: string[] = []
   events.subscribe(event => { if (event.type === 'text' && event.data.text) visible.push(event.data.text) })
   const requests: ModelRequest[] = []
-  const engine = new ExecutionEngine({
-    registry: host.registry, gateway: host.tools, files: host.agentFiles, events,
-    runs: new ExecutionRunStore(join(root, 'runs')),
-    initialCompiler: new PayloadCompiler({ serializePayload: serializeModelPayload,
-      attachments: { readRepresentation: async () => { throw new Error('No attachments') } } }),
-    provider: { async *stream(request) {
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, events, runs: new ExecutionRunStore(join(root, 'runs')), initialCompiler: new PayloadCompiler({ serializePayload: serializeModelPayload,
+      attachments: { readRepresentation: async () => { throw new Error('No attachments') } } }), provider: { async *stream(request) {
       const { requestId } = request
       const reply = replies[requests.length] ?? '没有其他操作。'
       const content = typeof reply === 'string' ? reply : ''
@@ -76,8 +72,7 @@ async function chat(text: string, replies: (string | { name: string; input: obje
         nativeResponse: {}, finishReason: toolCalls.length ? 'tool_calls' : 'stop', toolCalls,
         assistant: { role: 'assistant', content, ...(toolCalls.length ? { tool_calls: toolCalls.map(call => ({
           id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
-    } },
-  })
+    } } })
   onTestFinished(async () => {
     await engine.shutdown()
     await closeTestDocuments(host)

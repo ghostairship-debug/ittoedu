@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import type { ModelEvent, ModelProvider, ModelRequest } from '../../src/shared/workbench/modelProvider'
@@ -51,8 +51,7 @@ it('REL-T11 zero-cost preflight creates a GLX file from a document-free run and 
     finalTools = tools
     yield complete(request, turn)
   } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: new AgentFileService(host),
-    runs: new ExecutionRunStore(path.join(root, 'runs')), events: new ExecutionEventStore({ directory: path.join(root, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(root, 'runs')), events: new ExecutionEventStore({ directory: path.join(root, 'events') }) })
   const started = await engine.start({ conversationId: 'rel-mixed', taskId: 'preflight', instruction: '根据材料新建多页课件',
     documents: [], workspaceRoot: workspace, selection: { model: 'local-fixture', connection: { id: 'local-fixture', revision: 1,
       provider: 'local-fixture', protocol: 'openai-chat', baseURL: 'http://127.0.0.1:9/v1', accountId: 'local-fixture',

@@ -4,7 +4,7 @@ import type { DocumentSaveFact } from '../../../shared/workbench/documentSave'
 import type { ExecutionDesktopService } from './ExecutionDesktopService'
 import type { ExecutionEvent } from '../../../shared/workbench/executionEvents'
 import { captureMainTiming } from './ExecutionEventStore'
-import { trustedRunDocumentIds } from './ExecutionEngine'
+import { trustedRunDocumentIds } from './executionOutcome'
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
 
 interface CommitLink { conversationId: string; taskId: string; runId: string; source: ExecutionEvent['source']; firstRevision?: number }

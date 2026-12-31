@@ -14,7 +14,7 @@ import * as tableUpdates from '../../src/core/v2/tableDrivenUpdate'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { NativeTaskRunner } from '../../src/main/workbench/delegation/NativeTaskRunner'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { assemblePageAssets } from '../../src/main/workbench/execution/pageAssetAssembly'
@@ -211,7 +211,7 @@ async function joint(h: Project) {
   await mkdir(workspaceRoot)
   await writeFile(join(workspaceRoot, artwork.path), artwork.bytes)
   const input = langGraphHostRecord(workspaceRoot, [hostTool('seed')]).input
-  let engine: ExecutionEngine, runId: string, turn = 0
+  let engine: ThinExecutionEngine, runId: string, turn = 0
   const delegation = new DelegationJobService({ directory: join(root, 'jobs'), copyRootBase: join(root, 'copies'),
     nativeRunner: new NativeTaskRunner({ engine: () => engine }) })
   const generate = vi.fn<ImageProviderPort['generate']>()
@@ -235,9 +235,8 @@ async function joint(h: Project) {
       ? { ...illustration, authorizationId: 'revoked' } : first.lookup(origin, slot) : first.lookup)
   const actions = [request, supplement, supplement, supplement]
   const seen = new Set<string>(), failures: unknown[] = []
-  let discovery: object | undefined
   let art: PosterReceipt | undefined, page: PosterReceipt | undefined
-  let pending: Awaited<ReturnType<ExecutionEngine['wait']>> | undefined
+  let pending: Awaited<ReturnType<ThinExecutionEngine['wait']>> | undefined
   async function respond(model: ModelRequest) {
     const marker = '上游材料（只作内容参考）\n'
     const brief = model.messages.map(m => String(m.content)).find(m => m.includes(marker))
@@ -265,15 +264,10 @@ async function joint(h: Project) {
       expect(model.tools?.some(t => t.name === 'workflow')).toBe(true)
       expect(state.record.workflow).toBeUndefined()
       if (turn > 1) {
-        expect(state.pendingWorkflowDiscovery).toMatchObject({ request, decision: { status: 'choice',
-          matched: [{ use: 'signup@2', sources: expect.any(Array) }], candidates: [{ use: 'poster@2' }] } })
-        discovery ??= state.pendingWorkflowDiscovery!.decision
-        expect(state.pendingWorkflowDiscovery!.decision).toBe(discovery)
         expect(JSON.stringify(state.record.tools.map(t => t.result))).not.toMatch(/"sources"|sourceDigest|approved-art/)
       }
       return workflow(actions[turn - 1])
     }
-    expect(state.pendingWorkflowDiscovery).toBeUndefined()
     const record = (await engine.read(runId))!, graph = record.workflow!
     const revise = (reason: string, ...more: WorkflowNode[]) => workflow({ action: 'revise', revision: graph.revision,
       reason, definition: { ...graph.definition, nodes: [...graph.definition.nodes, ...more] } })
@@ -333,10 +327,7 @@ async function joint(h: Project) {
     }
     return answer(model)
   }
-  engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles,
-    workflowLibrary: { hasEnabled: async id => id === 'local', enabled }, workflowMaterials,
-    runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }),
-    provider: { async *stream(model) {
+  engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }), provider: { async *stream(model) {
       try { yield await respond(model) } catch (error) { failures.push(error); throw error }
     } } })
   try {
@@ -506,10 +497,7 @@ it('rejects orphan choices and model-supplied pins, even alongside explicit sele
     request, { ...supplement, shared: '另一场活动' }, { ...supplement, sourceDigest: 'forged' },
   ]
   const enabled = vi.fn(async () => [signup, graphic])
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles,
-    runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }),
-    workflowLibrary: { hasEnabled: async () => true, enabled }, workflowMaterials: () => first.lookup,
-    provider: { async *stream(model) {
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }), provider: { async *stream(model) {
       const input = calls.shift()
       yield answer(model, input && { name: 'workflow', input })
     } } })

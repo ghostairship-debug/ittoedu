@@ -14,7 +14,7 @@ import { DocumentDeliveryService } from '../../../src/main/workbench/delivery/Do
 import { DocumentDeliveryOperationStore } from '../../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
 import { resolveSaveDestination, resolveExportDestination, workbenchExportWriter } from '../../../src/main/workbench/workbenchDeliveryAdapters'
 import { AgentFileService } from '../../../src/main/workbench/execution/AgentFileService'
-import { ExecutionEngine } from '../../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../../src/main/workbench/execution/ExecutionEventStore'
 import type { ModelProvider, ModelRequest, ModelSelection } from '../../../src/shared/workbench/modelProvider'
 import type { ModelToolCall } from '../../../src/shared/workbench/tools'
@@ -63,11 +63,10 @@ function workflowEngine(dir: string, host: DocumentHostService, ...steps: ((requ
       assistant: { role: 'assistant', content: calls.length ? '' : '已核对工作流回执。',
         tool_calls: calls.map(call => ({ id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) } }
   } }
-  return new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: new AgentFileService(host), provider,
-    runs: new ExecutionRunStore(path.join(dir, 'runs')), events: new ExecutionEventStore({ directory: path.join(dir, 'events') }) })
+  return new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(dir, 'runs')), events: new ExecutionEventStore({ directory: path.join(dir, 'events') }) })
 }
 
-async function execute(engine: ExecutionEngine, workspaceRoot: string) {
+async function execute(engine: ThinExecutionEngine, workspaceRoot: string) {
   const started = await engine.start({ taskId: randomUUID(), conversationId: randomUUID(), instruction: '按要求完成作品并交付',
     selection, documents: [], workspaceRoot, permission: 'workspace', orchestration: 'workflow' })
   const record = await engine.wait(started.runId)
@@ -231,7 +230,7 @@ it('resumes a sealed creation after reopening the workspace without replaying fi
     throw new Error('Interrupted after admitting file.write')
   })
   const cold = new DocumentHostService(path.join(dir, 'cold'))
-  let resume: ExecutionEngine | undefined
+  let resume: ThinExecutionEngine | undefined
   try {
     const started = await start.start({ taskId: randomUUID(), conversationId: randomUUID(), instruction: '制作讲演',
       selection, documents: [], workspaceRoot: dir, permission: 'workspace', orchestration: 'workflow' })

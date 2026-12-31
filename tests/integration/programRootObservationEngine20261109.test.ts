@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { glxObservationFixture } from '../helpers/glxObservationFixture'
 import { createGlxProjectSession } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { executionCompletionIssues } from '../../src/main/workbench/execution/executionOutcome'
@@ -80,8 +80,7 @@ async function runObservation(kind: 'program' | 'nested-container', boundary: Bo
     yield completed
   } }
   const runs = new ExecutionRunStore(path.join(directory, 'runs'))
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, runs, provider,
-    events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, runs, provider, events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   cleanups.push(() => engine.shutdown())
   const started = await engine.start({ conversationId: randomUUID(), taskId: randomUUID(), instruction: '观察已授权作品的当前画面。',
     selection, documents: [{ documentId: created.documentId, writable: [] }] }, undefined, async record => {

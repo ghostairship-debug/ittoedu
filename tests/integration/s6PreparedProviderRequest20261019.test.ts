@@ -5,7 +5,6 @@ import { AnthropicMessagesProvider } from '../../src/main/workbench/providers/An
 import { routeModelProviders } from '../../src/main/workbench/providers/ModelProviderRouter'
 import type { ModelProvider, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import { PreparedPayloadTokenEstimator, estimateSerializedTokens } from '../../src/core/execution/modelContextBudget'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 
 const selection = (protocol: ModelSelection['connection']['protocol']): ModelSelection => ({
   model: 'selected-model', outputLimit: 2048, connection: {
@@ -17,32 +16,6 @@ const selection = (protocol: ModelSelection['connection']['protocol']): ModelSel
 })
 
 describe('request-scoped provider preparation', () => {
-  it('uses prepared body accounting in the Engine and preserves exact custom/unknown-provider fallback', () => {
-    const body = { messages: [{ role: 'user', content: '冻结文本中文'.repeat(8000) }], stream: true }
-    const serialized = JSON.stringify(body), expected = estimateSerializedTokens(serialized)
-    const stream = async function* () {}
-    const prepare = vi.fn((_input, accounting) => ({ serialized, tokens: accounting.measurePayload(body), stream }))
-    type Probe = { options: { provider: object; serializePayload?: () => string };
-      preparePayload: (selection: ModelSelection, messages: typeof body.messages, tools: []) => { serialized: string; tokens: number } }
-    const engine = Object.create(ExecutionEngine.prototype) as Probe
-    engine.options = { provider: { prepare } }
-    const parse = vi.spyOn(JSON, 'parse')
-    try {
-      expect(engine.preparePayload(selection('openai-chat'), body.messages, [])).toMatchObject({ serialized, tokens: expected })
-      expect(parse).not.toHaveBeenCalled()
-    } finally { parse.mockRestore() }
-    const custom = 'custom non-JSON request\n中文 data:image/png;base64,YQ=='
-    engine.options.serializePayload = () => custom
-    prepare.mockClear()
-    expect(engine.preparePayload(selection('openai-chat'), body.messages, []))
-      .toMatchObject({ serialized: custom, tokens: estimateSerializedTokens(custom) })
-    expect(prepare).not.toHaveBeenCalled()
-    // A custom provider may ignore host accounting. Its real serialized bytes
-    // retain the original estimator, rather than guessing from model messages.
-    engine.options = { provider: { prepare: () => ({ serialized, stream }) } }
-    expect(engine.preparePayload(selection('openai-chat'), body.messages, []))
-      .toMatchObject({ serialized, tokens: expected })
-  })
   it.each(['openai-chat', 'openai-responses', 'chatgpt-responses', 'anthropic-messages'] as const)(
     'sends the measured frozen %s payload without constructing it again', async protocol => {
       const fetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response('{"error":{"type":"invalid_request_error"}}', { status: 400,

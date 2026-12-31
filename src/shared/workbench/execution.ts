@@ -18,7 +18,10 @@ export type ExecutionOrchestration = 'workflow'
 
 /** A host action selected in the UI. No model message or tool call can choose a destination. */
 export const executionDirectOutputs = ['html', 'text'] as const
-export type ExecutionDirectOutput = typeof executionDirectOutputs[number]
+export type ExecutionDirectOutput = typeof executionDirectOutputs[number] | {
+  action: 'deliver'; to: string; offline?: string; playback?: string; mp4?: string; save?: boolean
+  video?: Partial<import('./videoExport').VideoOptions>
+}
 
 /** Only a complete command at the beginning of a message carries execution intent. */
 export function parseExecutionCommand(text: string): { instruction: string; orchestration?: ExecutionOrchestration } {
@@ -131,6 +134,11 @@ export function directOutputIssue(input: ExecutionSendInput | ExecutionStart): s
   const start = 'instruction' in input
   if (input.orchestration || (start ? input.workflow || input.pendingStudioPlan || input.studioProposal : input.studioPlan || input.mode === 'adjust'))
     return '新建网页和正文改写需要独立提交，不能作为工作流、画布建议或当前任务的调整。'
+  if (typeof input.directOutput === 'object') {
+    if (input.contentOutput || input.directOutput.action !== 'deliver' || !input.directOutput.to)
+      return '请指定原稿文件进行交付。'
+    return
+  }
   if (input.materials || input.fileContext || input.webAuthorization)
     return '本次操作无法读取工作区引用、课程材料或使用网页授权。请移除这些引用，或作为普通任务发送。'
   const attachments = start ? input.inputContext?.attachments : input.attachments
@@ -288,7 +296,7 @@ export interface ExecutionRunRecord {
   previewDeltas?: import('./toolPorts').PreviewDelta[]
   /** A preview in the current Studio draft. This response never writes the project. */
   storyboardSuggestionIndex?: number
-  /** ExecutionEngine owns graph progress in this same durable run, not a second journal. */
+  /** ThinExecutionEngine owns graph progress in this same durable run, not a second journal. */
   workflow?: import('./workflow').WorkflowState
   /** Main-owned parent/job identity; model input cannot supply this relationship. */
   delegatedBy?: { runId: string; jobId: string }

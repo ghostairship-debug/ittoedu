@@ -15,7 +15,7 @@ import { DocumentHostService } from '../../src/main/workbench/DocumentHostServic
 import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
 import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
 import { resolveExportDestination, resolveSaveDestination, workbenchExportWriter } from '../../src/main/workbench/workbenchDeliveryAdapters'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { executeDocumentDeliveryTool } from '../../src/core/tools/DocumentDeliveryTools'
@@ -109,8 +109,7 @@ async function saveEngine(provider: ModelProvider) {
     mutation: { type: 'command', command: { type: 'markdown.replace', source: updatedSource, resources: opened.model.resources } } })
   expect(modified.status).toBe('applied')
   const current = await h.host.internalAPI.read(opened.documentId)
-  const engine = new ExecutionEngine({ registry: h.host.registry, gateway: h.host.tools, provider,
-    runs: new ExecutionRunStore(path.join(h.root, 'runs')), events: new ExecutionEventStore({ directory: path.join(h.root, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: h.host, gateway: h.host.tools, provider, runs: new ExecutionRunStore(path.join(h.root, 'runs')), events: new ExecutionEventStore({ directory: path.join(h.root, 'events') }) })
   return { ...h, filename, beforeBytes, updatedSource, current, engine }
 }
 
@@ -201,9 +200,7 @@ it('M24-T04: edits without file.save stay only in the document session', async (
       target: document.target, oldText: 'OLD', newText: 'NEW',
     }) }], '')
   } }
-  const engine = new ExecutionEngine({ registry: h.host.registry, gateway: h.host.tools, provider,
-    runs: new ExecutionRunStore(path.join(h.root, 'edit-only-runs')),
-    events: new ExecutionEventStore({ directory: path.join(h.root, 'edit-only-events') }) })
+  const engine = new ThinExecutionEngine({ documents: h.host, gateway: h.host.tools, provider, runs: new ExecutionRunStore(path.join(h.root, 'edit-only-runs')), events: new ExecutionEventStore({ directory: path.join(h.root, 'edit-only-events') }) })
   const started = await engine.start({ conversationId: 'm24-edit-only', taskId: randomUUID(), instruction: '只修改正文', selection,
     documents: [{ documentId: snapshot.documentId, writable: [{ kind: 'document' }] }],
     permission: 'workspace', workspaceRoot: h.workspace })

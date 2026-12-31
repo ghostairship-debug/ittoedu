@@ -12,7 +12,7 @@ import { createGlxProjectSession } from '../../src/main/workbench/glx/GlxV2Proje
 import { executeGlxOffice } from '../../src/main/workbench/glx/GlxOffice'
 import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
@@ -57,14 +57,13 @@ async function fixture(provider: ModelProvider, auxiliary: Pick<HostToolServices
         boundPaths: Object.values(access.boundPaths ?? {}), approvedOutsidePaths: approvedPaths, assertActive, signal }, name, input, operationId, candidateBytes, readImage)
       return { kind: 'read', data: result.data, proofImages: result.proofImages }
   } } })
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider, initialCompiler,
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, initialCompiler, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   return { host, engine, workspace, lesson }
 }
 
 // Native Office discovery and whole-file creation belong to a delegated worker.
 // A normal conversation and an explicit Office card exercise their own entry points below.
-function startOfficeWorker(engine: ExecutionEngine, input: ExecutionStart) {
+function startOfficeWorker(engine: ThinExecutionEngine, input: ExecutionStart) {
   return engine.start(input, undefined, undefined, { delegatedBy: { runId: 'office-parent', jobId: input.taskId } })
 }
 

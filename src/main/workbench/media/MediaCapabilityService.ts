@@ -282,10 +282,11 @@ export class MediaCapabilityService {
         resolved = await run.resolveLocalSpeech(input, controller.signal, run.writable)
       if (!run.writable) return { status: 'rejected', kind: input.kind,
         reason: '当前任务没有媒体生成授权' + (resolved?.reason ? '。' + resolved.reason : '') }
-      if (key === 'speech:local' && !resolved && run.prepareLocalSpeech && !await run.prepareLocalSpeech(controller.signal))
-        return { status: 'rejected', kind: input.kind, reason: '语音准备已中止' }
+      const preparing = key === 'speech:local' && !resolved && run.prepareLocalSpeech
+      const prepared = !preparing || await preparing(controller.signal)
       if (run.stopped || this.runs.get(runId) !== run || controller.signal.aborted)
         return { status: 'rejected', kind: input.kind, reason: '任务已停止' }
+      if (!prepared) return { status: 'rejected', kind: input.kind, reason: '语音准备已中止' }
       const capability = resolved ? resolved.capability : run.capabilities.get(key)
       const adapter = this.adapters.get(input.kind)
       const diagnostic = (!capability ? resolved?.reason ?? run.unavailableReasons?.[key]

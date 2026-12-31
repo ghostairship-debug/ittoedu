@@ -35,7 +35,7 @@ export class ExecutionRunStore {
   private readonly captures = new Map<string, ExecutionRunRecord>()
   private documentIndexReady = false
   private documentIndexLoading?: Promise<void>
-  constructor(private readonly directory: string) {}
+  constructor(readonly directory: string) {}
   get recoveryIssues(): string[] { return [...this.unavailable.values()] }
   private file(runId: string): string {
     if (!runId || runId.length > 512) throw new Error('运行编号无效')

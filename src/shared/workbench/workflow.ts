@@ -65,7 +65,7 @@ export interface WorkflowNodeState {
   reason?: string
 }
 
-/** ExecutionEngine is the sole writer; RunStore persists this within the existing run. */
+/** ThinExecutionEngine is the sole writer; RunStore persists this within the existing run. */
 export interface WorkflowState {
   definition: WorkflowDefinition
   revision: number

@@ -8,7 +8,7 @@ import { createBlankGlxBytes } from '../../src/core/drivers/GlxV2Driver'
 import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
@@ -74,8 +74,7 @@ async function fixture(initialStep: Step) {
     try { yield response(request, await step(request, turn)) }
     catch (error) { providerErrors.push(error); throw error }
   } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files, provider, runs,
-    events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   cleanups.push(async () => {
     await engine.shutdown()
     for (const { documentId } of host.registry.list()) await host.operate({ type: 'close', documentId, discardDirty: true })

@@ -1,3 +1,4 @@
+import { desktopDelivery } from './desktopDelivery'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { app, net } from 'electron'
@@ -22,11 +23,7 @@ import { ViewObservationDesktopService } from './observation/ViewObservationDesk
 import type { ProgramLayoutInput, ProgramLayoutReport } from './observation/programLayout'
 import type { PublishedActionPreviewPort } from './observation/HtmlActionService'
 import { ObservationImageStore } from './observation/ObservationImageStore'
-import { DocumentDeliveryService } from './delivery/DocumentDeliveryService'
-import { buildHtmlDocumentDelivery } from './delivery/htmlDocumentDelivery'
 import { ExecutionRunStore } from './execution/ExecutionRunStore'
-import { DocumentDeliveryOperationStore } from './delivery/DocumentDeliveryOperationStore'
-import { resolveExportDestination, resolveSaveDestination, videoDeliveryBuilder, workbenchExportWriter } from './workbenchDeliveryAdapters'
 import { frozenImageRoles } from './images/frozenImageRoles'
 import { ImageGenerationService } from './images/ImageGenerationService'
 import { HostJobService } from './jobs/HostJobService'
@@ -69,6 +66,8 @@ import { workbenchReferenceLibrary } from './referenceLibrary'
 
 let installed = false
 let skillCatalogService: ScopedSkillService | undefined
+let executionServices: { delivery: ReturnType<typeof desktopDelivery>; media: MediaCapabilityService } | undefined
+export function workbenchExecutionServices() { return executionServices }
 let imageService: ImageGenerationService | undefined
 let imageRoles: ReturnType<typeof frozenImageRoles> | undefined
 let browserActionApprovals: BrowserActionApprovals | undefined
@@ -329,36 +328,9 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
     return frozenSkillRoots.get(runId) ?? []
   })
   skillCatalogService = skills
-  const deliveries = new DocumentDeliveryService({
-    documents: { read: documentId => host.registry.get(documentId).drain(),
-      glxSession: documentId => host.registry.get(documentId),
-      renderGlxOffice: (path, bytes, view) => host.renderGlxOffice(path, bytes, view),
-      readRevision: (documentId, revision) => host.registry.get(documentId).readRevision(revision),
-      saveWithFact: (documentId, filename, identity) => host.saveWithFact(documentId, filename, identity),
-      lookupSave: (documentId, identity) => host.lookupSave(documentId, identity),
-      withFileLease: (documentId, work) => host.registry.get(documentId).withFileLease(lease => work(() => lease.read())) },
-    operations: new DocumentDeliveryOperationStore(path.join(directory, 'document-delivery-operations')),
-    workspaceRoot: runId => host.tools.runFileAccess(runId)?.workspaceRoot,
-    taskRunIds: runId => new ExecutionRunStore(path.join(directory, 'runs')).taskLineage(runId),
-    authorize: async ({ runId }) => {
-      if (host.tools.runFileAccess(runId)?.permission === 'read-only') throw new Error('只读任务不能保存或导出文件')
-    },
-    resolveSaveDestination: ({ runId, snapshot, requested }) => resolveSaveDestination(runId, snapshot, requested, id => host.tools.runFileAccess(id)),
-    resolveExportDestination: ({ runId, snapshot, requested, format, suggestedName }) =>
-      resolveExportDestination(runId, snapshot, requested, suggestedName, format, id => host.tools.runFileAccess(id)),
-    buildVideo: videoDeliveryBuilder(host),
-    buildHtml: (runId, snapshot, options) => buildHtmlDocumentDelivery(host, snapshot,
-        runGrants.get(runId)?.fileAccess?.workspaceRoot ? fileContext(runId) : undefined, options),
-    writer: workbenchExportWriter,
-    withFileOperation: work => host.fileCoordinator.withFileOperation(work),
-    assertExportTarget: async filename => {
-      await host.assertFileAvailable(filename)
-      const key = (value: string) => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value)
-      for (const snapshot of host.registry.listIdentities()) if (snapshot.binding.kind === 'file' && key(snapshot.binding.path) === key(filename)
-        && (await host.registry.get(snapshot.documentId).drain()).dirty) throw new Error('导出目标存在尚未保存的修改；请选择新文件名')
-    },
-    signalForRun: runId => deliverySignals.get(runId)?.signal,
-  })
+  const deliveries = desktopDelivery(host, directory, runId => deliverySignals.get(runId)?.signal,
+    runId => runGrants.get(runId)?.fileAccess?.workspaceRoot ? fileContext(runId) : undefined)
+  executionServices = { delivery: deliveries, media }
   const services: HostToolServices = {
     matchesSavedDocument: (sourceDocumentId, currentDocumentId) => host.matchesSavedDocument(sourceDocumentId, currentDocumentId),
     pptxImport: { lookup: async (runId, operationId, requestDigest) => {

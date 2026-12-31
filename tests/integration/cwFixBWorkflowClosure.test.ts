@@ -10,7 +10,7 @@ import { DocumentHostService } from '../../src/main/workbench/DocumentHostServic
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { freezeTaskInputs } from '../../src/main/workbench/delegation/freezeTaskInputs'
 import { NativeTaskRunner } from '../../src/main/workbench/delegation/NativeTaskRunner'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { studioMaterialsSettled } from '../../src/main/workbench/execution/materialHandoff'
@@ -109,7 +109,7 @@ it.each([
     ? [{ binding: picture, operations: [{ type: 'image.rotate', degrees: 90 }] }] : [])
   let replaced: Promise<void> | undefined
   const versions: string[] = []
-  let engine!: ExecutionEngine
+  let engine!: ThinExecutionEngine
   const runner = new NativeTaskRunner({ engine: () => engine })
   const start = runner.run.bind(runner)
   const copies: string[][] = []
@@ -170,11 +170,7 @@ it.each([
   const events = new ExecutionEventStore({ directory: join(root, 'events') })
   const reports: string[] = []
   events.subscribe(event => { if (event.data.label === '工作流交付') reports.push(String(event.data.text)) })
-  engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles,
-    workflowLibrary: { enabled: async () => library, hasEnabled: async () => true },
-    prepareWorkflowMaterials: context => prepareWorkflowMaterials(host.agentFiles, context),
-    runs: new ExecutionRunStore(join(root, 'runs')), events,
-    provider: { async *stream(model) {
+  engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, runs: new ExecutionRunStore(join(root, 'runs')), events, provider: { async *stream(model) {
       requests.push(model)
       if (!pinned && requests.length === 1) {
         yield answer(model, { name: 'workflow', input: request })
@@ -205,8 +201,7 @@ it.each([
         content: content + '<button onclick="this.textContent=1">计数</button>',
         steps: [{ action: 'click', target: { label: '计数' }, expect: { text: '1' } }],
       }))
-    } },
-  })
+    } } })
   try {
     const input = langGraphHostRecord(workspaceRoot, [hostTool('seed')]).input
     const plan = { name: '联合交付', brief: request.shared, nodes: library.map((item, index) => ({

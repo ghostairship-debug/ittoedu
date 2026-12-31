@@ -11,7 +11,7 @@ import { AgentFileService } from '../../src/main/workbench/execution/AgentFileSe
 import { AgentFileOutcomeUnknown } from '../../src/core/tools/AgentFileTools'
 import { documentDeliveryReceiptResult } from '../../src/core/tools/DocumentDeliveryTools'
 import { executionCompletionIssues } from '../../src/main/workbench/execution/executionOutcome'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { HostArtifactDeliveryService } from '../../src/main/workbench/execution/HostArtifactDeliveryService'
@@ -53,7 +53,7 @@ async function fixture(provider: ModelProvider) {
   const document = await host.internalAPI.create({ kind: 'markdown', source: '# draft', resources: { assets: {}, components: {} } }, 'draft.md')
   const runs = new ExecutionRunStore(path.join(root, 'runs')), events = new ExecutionEventStore({ directory: path.join(root, 'events') })
   const files = new AgentFileService(host)
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, runs, events, files, provider })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, runs, events, provider })
   const input: ExecutionStart = { conversationId: 'conversation', taskId: 'task', instruction: '完成并保存结果', selection,
     workspaceRoot: root, documents: [{ documentId: document.documentId, writable: [{ kind: 'document' }] }] }
   return { root, host, document, runs, events, files, engine, input }
@@ -146,8 +146,7 @@ it.each(['written', 'rejected', 'unknown'] as const)('recovers original artifact
         ...artifactDeliverySource(source), bytes, assertActive }),
     },
   })
-  const reopenedEngine = new ExecutionEngine({ registry: reopenedHost.registry, gateway: reopenedHost.tools, runs: f.runs,
-    events: f.events, provider, artifacts: reopenedOwner })
+  const reopenedEngine = new ThinExecutionEngine({ documents: reopenedHost, gateway: reopenedHost.tools, runs: f.runs, events: f.events, provider })
   await reopenedEngine.recover(old.runId)
   expect(calls).toBe(1) // Recovery only reads the existing operation; it never calls the provider or replays publication.
   expect(lookup).toHaveBeenCalledWith(operationId, old.runId)
@@ -175,8 +174,7 @@ it('preserves an unresolved artifact when its owner lookup fails', async () => {
   const owner = new HostArtifactDeliveryService({ journalDirectory: path.join(f.root, 'artifact-receipts'), withFileOperation: work => work() })
   vi.spyOn(owner, 'lookup').mockRejectedValue(new Error('fixture receipt unavailable'))
   const deliver = vi.spyOn(owner, 'deliver')
-  const reopened = new ExecutionEngine({ registry: f.host.registry, gateway: f.host.tools, runs: f.runs,
-    events: f.events, provider, artifacts: owner })
+  const reopened = new ThinExecutionEngine({ documents: f.host, gateway: f.host.tools, runs: f.runs, events: f.events, provider })
   await expect(reopened.recover(old.runId)).rejects.toThrow('receipt unavailable')
   expect((await f.runs.read(old.runId))!.tools[0]!.state).toBe('executing')
   expect(calls).toBe(1)
@@ -304,8 +302,7 @@ it('continues extracting the same original from an attached derived snapshot and
       readResource: async () => { throw new Error('This fixture has no image resource') },
     },
   })
-  const engine = new ExecutionEngine({ registry: f.host.registry, gateway: f.host.tools, runs: f.runs, events: f.events, provider, materials,
-    initialCompiler: new PayloadCompiler({ attachments: materials, serializePayload: serializeModelRequest }) })
+  const engine = new ThinExecutionEngine({ documents: f.host, gateway: f.host.tools, runs: f.runs, events: f.events, provider, materials, initialCompiler: new PayloadCompiler({ attachments: materials, serializePayload: serializeModelRequest }) })
   const started = await engine.start({ ...f.input, inputContext: { id: 'attached-derived', capturedAt: 1, instruction: '读第二页', context: [],
     attachments: [{ attachmentId: attached.id, representationId: 'extracted-1' }] } }), final = await engine.wait(started.runId)
   expect(final.initialPayload?.explicitAttachments.map(item => item.attachmentId)).toEqual([attached.id])
@@ -402,7 +399,7 @@ async function recoveryHistoryFixture(segmentBytes: number) {
   const events = new ExecutionEventStore({ directory, segmentBytes })
   const stream = vi.fn(async function* (): AsyncGenerator<ModelEvent> { throw new Error('Recovery must not send a model request') })
   const execute = vi.spyOn(host.tools, 'execute')
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, runs, events, provider: { stream } })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, runs, events, provider: { stream } })
   const folder = (conversationId: string) => path.join(directory, createHash('sha256').update(conversationId).digest('hex'))
   return { root, host, runs, events, engine, records, stream, execute, folder,
     async close() { await engine.shutdown(); await events.flushPending(); await events.flushMaintenance() } }

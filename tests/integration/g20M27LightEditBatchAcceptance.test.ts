@@ -1,7 +1,7 @@
 // @vitest-environment node
 import path from 'node:path'
 import { expect, it } from 'vitest'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import type { ModelProvider, ModelSelection } from '../../src/shared/workbench/modelProvider'
@@ -59,8 +59,7 @@ async function task(calls: ModelToolCall[]) {
       assistant: { role: 'assistant', content: call ? '' : '已结束。', ...(call ? { tool_calls: tools.map(item => ({ id: item.id,
         type: 'function', function: { name: item.name, arguments: item.argumentsText } })) } : {}) } }
   } }
-  const engine = new ExecutionEngine({ registry: h.host.registry, gateway: h.host.tools, provider,
-    runs: new ExecutionRunStore(path.join(h.root, 'runs')), events: new ExecutionEventStore({ directory: path.join(h.root, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: h.host, gateway: h.host.tools, provider, runs: new ExecutionRunStore(path.join(h.root, 'runs')), events: new ExecutionEventStore({ directory: path.join(h.root, 'events') }) })
   const approvals: { undoDepth: number; reason?: string; preview?: string }[] = []
   engine.subscribe(event => {
     if (event.type !== 'tool' || event.data.status !== 'approval') return

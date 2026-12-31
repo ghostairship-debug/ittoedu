@@ -19,10 +19,11 @@ vi.mock('electron', () => ({
 }))
 vi.mock('../../src/main/workbench/video/videoEncoder', () => ({ encodeVideo: encode, muxVideo: mux }))
 vi.mock('../../src/main/workbench/video/videoSource', () => ({
-  withVideoSource: (_host: unknown, _doc: unknown, _options: unknown, use: (...args: unknown[]) => Promise<unknown>) => {
+  captureVideoHtml: async () => ({ sourcePaths: () => [], navigationPaths: [], captureStatus: () => 'saved' }),
+  withCapturedVideo: (_page: unknown, _signal: AbortSignal, use: (...args: unknown[]) => Promise<unknown>) => {
     const noop = () => {}
     return use({ removeMenu: noop, setResizable: noop, setContentSize: noop, center: noop, once: noop, removeListener: noop,
-      isDestroyed: () => false, destroy: noop, webContents: { debugger: { attach: noop, sendCommand: noop },
+      isDestroyed: () => false, destroy: noop, webContents: { executeJavaScript: async () => ({}), debugger: { attach: noop, sendCommand: noop },
         mainFrame: { framesInSubtree: [{ executeJavaScript: frame }] } } }, noop, [])
   },
 }))

@@ -5,7 +5,7 @@ import path from 'node:path'
 import { expect, it } from 'vitest'
 import { DocumentHostService } from '../../../../src/main/workbench/DocumentHostService'
 import { SelectionContextController, captureSelection, selectionReference } from '../../../../src/renderer/workbench/SelectionContextController'
-import { ExecutionEngine } from '../../../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../../../src/main/workbench/execution/ExecutionEventStore'
 import { EditSessionService } from '../../../../src/main/workbench/execution/EditSessionService'
@@ -60,13 +60,11 @@ it.each(['explain', 'read then edit', 'edit then read', 'repair'] as const)(
     if (mode === 'edit then read') expect(JSON.stringify(lastTool(request))).toContain('教师材料')
     yield finish(request, '修改已完成。')
   } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles,
-    edits: new EditSessionService(host.registry, host.tools), runs: new ExecutionRunStore(path.join(directory, 'runs')),
-    events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   try {
     await fs.writeFile(path.join(directory, '资料.md'), '教师材料')
     const controller = new SelectionContextController(host.internalAPI.read)
-    let started: ReturnType<ExecutionEngine['start']> | undefined
+    let started: ReturnType<ThinExecutionEngine['start']> | undefined
     controller.onRequest(request => {
       if ('htmlLocation' in request) throw new Error('Expected an exact source selection, received a visual quote')
       expect(request.contentOutput?.target).toEqual(target)

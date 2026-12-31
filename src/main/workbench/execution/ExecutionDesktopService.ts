@@ -1,8 +1,6 @@
 import { freezeStudioSubmission, studioRequiresWrite } from '../../../shared/workbench/studioPlan'
 import { WorkflowLibraryStore } from '../WorkflowLibraryStore'
-import { prepareWorkflowMaterials } from './workspaceWorkflowMaterials'
 import { AcpExecutionController } from '../external/acp/AcpExecutionController'
-import { AcpHtmlEntry } from '../external/acp/AcpHtmlEntry'
 import { receiveAcpImage } from '../external/acp/AcpImageResult'
 import type { AcpSnapshotEvent } from '../../../shared/workbench/acpDesktop'
 import { isAcpExternalAgentId } from '../../../shared/workbench/acp'
@@ -31,8 +29,10 @@ import { AttachmentError, AttachmentService, type AttachmentLiveConversation } f
 import { ExecutionSettingsError, type ExecutionSettingsStore } from '../providers/ExecutionSettingsStore'
 import type { DocumentHostService } from '../DocumentHostService'
 import { ConversationStore, ConversationStoreError } from '../conversations/ConversationStore'
-import { ExecutionEngine, type PageReply, trustedRunDocumentIds } from './ExecutionEngine'
-import { VisualAnalysisService } from './VisualAnalysisService'
+import { ThinExecutionEngine, type ThinExecutionEngineOptions, type PageReply, trustedRunDocumentIds } from './thin/ThinExecutionEngine'
+import { ChatGPTImageProvider } from '../images/ChatGPTImageProvider'
+import { OpenAIImagesApiProvider } from '../images/OpenAIImagesApiProvider'
+import { imageRoute } from '../images/imageRoute'
 import { ExecutionRunStore } from './ExecutionRunStore'
 import { captureMainTiming, ExecutionEventStore, type ExecutionTimingMark, type ExecutionTimingStage } from './ExecutionEventStore'
 import { ExecutionDelegationProjection } from './ExecutionDelegationProjection'
@@ -68,8 +68,12 @@ import { freezeSearchSelection } from '../network/SearchRouter'
 import { defaultSearchSettings } from '../../../shared/workbench/searchSettings'
 
 export interface ExecutionDesktopServiceOptions {
-  brainExecutors?: import('./ExecutionEngine').ExecutionEngineOptions['brainExecutors']
-  subscribePreview?: import('./ExecutionEngine').ExecutionEngineOptions['subscribePreview']
+  brainExecutors?: ThinExecutionEngineOptions['brainExecutors']
+  subscribePreview?: ThinExecutionEngineOptions['subscribePreview']
+  samplePageFrames?: ThinExecutionEngineOptions['samplePageFrames']
+  delivery?: ThinExecutionEngineOptions['delivery']
+  media?: ThinExecutionEngineOptions['media']
+  oauthCredentialResolver?: ChatGPTResponsesProviderOptions['credentialResolver']
   directory: string
   documents: DocumentHostService
   settings: ExecutionSettingsStore
@@ -140,7 +144,7 @@ function mappedContentOutput(input: ExecutionSendInput, documents: ExecutionDocu
 export class ExecutionDesktopService {
   readonly conversations: ConversationStore
   readonly workflowLibrary: WorkflowLibraryStore
-  readonly engine: ExecutionEngine
+  readonly engine: ThinExecutionEngine
   readonly runs: ExecutionRunStore
   readonly events: ExecutionEventStore
   readonly submissions: ExecutionSubmissionStore
@@ -211,33 +215,27 @@ export class ExecutionDesktopService {
       } }),
       onProtocolShape: shape => diagnosticLog.append({ source: 'main', message: 'OpenAI Chat tool fragment protocol', details: {
         chatToolCode: shape.code, chatToolType: shape.type, chatToolIndex: shape.index, chatToolHasFunction: shape.hasFunction } }) })
-    const oauthCredentialResolver: ChatGPTResponsesProviderOptions['credentialResolver'] = async (connection, resolveOptions) =>
-      (await import('../providers/executionSettingsService.js')).resolveOAuthCredential(connection, resolveOptions)
+    const oauthCredentialResolver: ChatGPTResponsesProviderOptions['credentialResolver'] = options.oauthCredentialResolver ?? (async (connection, resolveOptions) =>
+      (await import('../providers/executionSettingsService.js')).resolveOAuthCredential(connection, resolveOptions))
     const oauth = new ChatGPTResponsesProvider({ credentialResolver: oauthCredentialResolver, fetch: options.fetch })
     const responses = new OpenAIResponsesProvider({ credentialResolver: connection => options.settings.resolveCredential(connection), oauthCredentialResolver, fetch: options.fetch })
     const anthropic = new AnthropicMessagesProvider({ credentialResolver: connection => options.settings.resolveCredential(connection), fetch: options.fetch })
     const provider = routeModelProviders({ 'openai-chat': chat, 'chatgpt-responses': oauth, 'openai-responses': responses, 'anthropic-messages': anthropic })
     const serializePayload = serializeModelPayload
-    const visualAnalysis = new VisualAnalysisService({
-      frozenSelection: async runId => (await this.runs.read(runId))?.input.visionSelection ?? null,
-      provider, observation: { readResource: input => options.documents.tools.readObservationResource(input.runId, input.resourceId) },
-    })
-    this.engine = new ExecutionEngine({ brainExecutors: options.brainExecutors, registry: options.documents.registry, gateway: options.documents.tools, runs: this.runs, events: this.events,
-      samplePageFrames: async (snapshot, seconds, signal, timing) =>
-        (await import('../video/exportVideo.js')).samplePageFrames(options.documents, snapshot, seconds, signal, timing),
-      subscribePreview: options.subscribePreview,
-      workflowLibrary: this.workflowLibrary,
-      prepareWorkflowMaterials: context => prepareWorkflowMaterials(options.documents.agentFiles, context),
-      createHtmlDraft: (source, resources, runId, isCurrent) => options.documents.createHtmlDraft(source, resources, runId, isCurrent),
-      viewingConversation: id => [...this.timelineViews.values()].some(views => [...views.values()].some(view => view.conversationId === id)),
-      receiveWrittenHtml: async (root, paths, runId, active) => {
-        const entry = await AcpHtmlEntry.begin(root, false)
-        entry.observe(runId, { kind: 'edit', status: 'completed', locations: paths.map(path => ({ path })) })
-        return entry.receive(options.documents, runId, active)
+    const oauthImages = new ChatGPTImageProvider({ credentialResolver: oauthCredentialResolver, fetch: options.fetch })
+    const apiImages = new OpenAIImagesApiProvider({ credentialResolver: connection => options.settings.resolveCredential(connection), fetch: options.fetch })
+    this.engine = new ThinExecutionEngine({
+      documents: options.documents, gateway: options.documents.tools, runs: this.runs, events: this.events,
+      provider, brainExecutors: options.brainExecutors, delivery: options.delivery, media: options.media,
+      samplePageFrames: options.samplePageFrames, subscribePreview: options.subscribePreview,
+      materials: this.attachments, initialCompiler: new PayloadCompiler({ attachments: this.attachments, serializePayload }),
+      imageFor: (input, operation) => {
+        const role = input.toolSelections?.images[operation === 'generate' ? 'imageGenerate' : 'imageEdit']
+        if (!role) return
+        return { selection: { connection: role.connection, imageModel: role.model },
+          provider: { generate: (request, references, control) =>
+            (imageRoute(request) === 'chatgpt-oauth' ? oauthImages : apiImages).generate(request, references, control) } }
       },
-      subscribeSaves: listener => options.documents.subscribeSaves(listener),
-      subscribeDocumentEvents: listener => options.documents.subscribeEvents(listener),
-      subscribeFileRelocations: listener => options.documents.fileCoordinator.subscribeRelocations(listener),
       setAdvancementMode: (conversationId, advancementMode, isCurrent) => this.serial(conversationId, async () => {
         if (isCurrent && !isCurrent()) throw new Error('推进方式已有更新的用户决定，旧选择未接受')
         for (const space of await this.conversations.listWorkspaces()) {
@@ -249,16 +247,6 @@ export class ExecutionDesktopService {
         }
         throw new Error('会话已不存在，推进偏好未写入')
       }),
-      edits: this.edits, provider, serializePayload, initialCompiler: new PayloadCompiler({ attachments: this.attachments, serializePayload }),
-      files: options.documents.agentFiles, materials: this.attachments, visualAnalysis, changeReview: this.changeReview,
-      artifacts: this.artifacts,
-      collaborationPeers: async runId => (await this.installedDelegation())?.collaborationPeers(runId) ?? [],
-      readImageTiming: async jobId => (await import('../workbenchToolServices.js')).workbenchImageService().readTiming(jobId),
-      checkProgramLayout: async input => (await import('../workbenchToolServices.js')).checkProgramLayout(input),
-      approveBrowserAction: async input => (await import('../workbenchToolServices.js')).approveWorkbenchBrowserAction(input),
-      authorizeBrowserActionFromTask: async input => (await import('../workbenchToolServices.js')).authorizeWorkbenchBrowserActionFromTask(input),
-      browserApprovalContext: async runId => (await import('../workbenchToolServices.js')).workbenchBrowserApprovalContext(runId),
-      observeBodyStreaming: (selection, observation) => options.settings.recordBodyStreaming(selection, observation),
       onPageReply: conversationId => {
         if (this.submissions.hasPendingInput(conversationId))
           void this.serial(conversationId, () => this.startNext(conversationId)).catch(() => undefined)
@@ -268,7 +256,6 @@ export class ExecutionDesktopService {
         // block Engine.stop on the serial owner that requested the stop.
         void this.serial(conversationId, () => this.afterRunEnd(runId))
           .catch(() => this.recoveryIssues.set(runId, '任务已经结束，回复或队列未能同步，原记录已保留。'))
-        visualAnalysis.clearRun(runId)
         this.recordElementResult(taskId)
       } })
     this.edits.subscribe(event => this.editSink?.(event))
@@ -987,19 +974,21 @@ export class ExecutionDesktopService {
     if (cli && !this.engine.hasBrainExecutor(cli.kind)) throw executionInputError('executor-unavailable')
     // The compiler needs a frozen model identity and capabilities even for a
     // local CLI. This descriptor is never sent to a provider or credential store.
-    let selection: Awaited<ReturnType<typeof select>> = cli ? {
+    const hostOnly = typeof input.directOutput === 'object'
+    const local = cli ?? (hostOnly ? { kind: 'host-deliver', model: 'host-deliver' } : undefined)
+    let selection: Awaited<ReturnType<typeof select>> = local ? {
       role: 'conversation', profileRevision: settings.profile.revision, profileUpdatedAt: settings.profile.updatedAt,
-      nativeConcurrencyLimit: settings.profile.nativeConcurrencyLimit, model: cli.model ?? cli.kind,
-      connection: { id: cli.kind, provider: cli.kind, revision: 1, protocol: 'openai-chat', baseURL: 'https://cli.invalid',
-        accountId: cli.kind, auth: { kind: 'api-key', credentialRef: cli.kind }, billing: { kind: 'unknown' },
+      nativeConcurrencyLimit: settings.profile.nativeConcurrencyLimit, model: local.model ?? local.kind,
+      connection: { id: local.kind, provider: local.kind, revision: 1, protocol: 'openai-chat', baseURL: 'https://local.invalid',
+        accountId: local.kind, auth: { kind: 'api-key', credentialRef: local.kind }, billing: { kind: 'unknown' },
         capabilities: { stream: 'supported', tools: 'supported', reasoning: 'unknown',
-          vision: cli.kind === 'codex-cli' ? 'supported' : 'unsupported' } },
+          vision: local.kind === 'codex-cli' ? 'supported' : 'unsupported' } },
     } : await select('conversation')
     const speechSelection = input.directOutput ? undefined : freezeSpeechSelection(settings)
     const nativeConcurrencyLimit = selection.nativeConcurrencyLimit
-    if (!cli && input.disclosedSettings && (settings.profile.revision !== input.disclosedSettings.profileRevision
+    if (!local && input.disclosedSettings && (settings.profile.revision !== input.disclosedSettings.profileRevision
       || !matchesDisclosedSelection(input.disclosedSettings, selection))) throw executionInputError('disclosed-settings-changed')
-    let selectionReason = cli ? '本次指定 ' + cli.kind : '使用接受提交时配置的会话角色'
+    let selectionReason = hostOnly ? '宿主直接交付' : cli ? '本次指定 ' + cli.kind : '使用接受提交时配置的会话角色'
     if (explicitImages && needsVisionRole(selection.connection.capabilities.vision)) {
       // A separately configured vision role remains the explicit override. Without it,
       // an unknown capability stays on the selected conversation model; the provider
@@ -1285,7 +1274,7 @@ export class ExecutionDesktopService {
         throw refused('原任务尚不可继续，请先核对运行状态')
       if (input.text !== source.text || JSON.stringify(input.documents) !== JSON.stringify(source.documents)
         || input.orchestration !== undefined && input.orchestration !== source.orchestration
-        || input.directOutput !== undefined && input.directOutput !== source.directOutput
+        || input.directOutput !== undefined && JSON.stringify(input.directOutput) !== JSON.stringify(source.directOutput)
         || JSON.stringify(input.studioPlan ?? null) !== JSON.stringify(source.studioPlan ?? null)
         || JSON.stringify(input.contentOutput ?? null) !== JSON.stringify(source.contentOutput ?? null)
         || JSON.stringify(input.materials ?? null) !== JSON.stringify(source.start.materials ?? null)
@@ -2024,7 +2013,7 @@ export function executionDesktopService(): Promise<ExecutionDesktopService> {
     await fs.mkdir(managedRoot, { recursive: true })
     await authorizeWorkspaceFilesRoot(managedRoot)
     const tools = await import('../workbenchToolServices.js')
-    const service = new ExecutionDesktopService({ directory, documents: documentHost(), settings: await executionSettingsStore(),
+    const service = new ExecutionDesktopService({ directory, ...tools.workbenchExecutionServices(), documents: documentHost(), settings: await executionSettingsStore(),
       subscribePreview: (runId, receive) => tools.workbenchHtmlActions().subscribePreview(runId, receive),
       attachments: (await attachmentsDesktopService()).attachments, authorizeWorkspaceRoot: root => operateWorkspaceFiles({ type: 'root', directory: root }) })
     tools.setWorkbenchNativeExecution(service.engine)

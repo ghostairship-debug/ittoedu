@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { executionAuditWarnings } from '../../src/main/workbench/execution/executionOutcome'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionTimeline } from '../../src/renderer/workbench/ExecutionTimeline'
@@ -40,8 +40,7 @@ it.each([
         function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
   } }
   const events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider,
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(directory, 'runs')), events })
   try {
     const { documentId } = await host.createGlx(createGlxModel({ title: '示例', files: { 'index.html': Buffer.from(source) } }))
     const started = await engine.start({ conversationId: 'conversation', taskId: 'task', instruction: '检查当前工程网页', selection,

@@ -5,7 +5,7 @@ import path from 'node:path'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionTimeline } from '../../src/renderer/workbench/ExecutionTimeline'
@@ -62,8 +62,7 @@ it('M09-T01 preserves actual built-in reasoning, tool input/output and document 
       yield completion(request, 'first', '准备替换。', 5, call)
     } else yield completion(request, 'second', '已检查。', 1)
   } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider,
-    runs: new ExecutionRunStore(path.join(root, 'runs')), events })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(root, 'runs')), events })
   const started = await engine.start({ conversationId: 'conversation', taskId: 'task', instruction: '将旧段落替换成新段落', selection,
     documents: [{ documentId: document.documentId, writable: [{ kind: 'markdown-range', from, to: from + '旧段落'.length }] }] })
   const run = await engine.wait(started.runId)
@@ -145,8 +144,7 @@ it('M09-T01 keeps a raw failure in the internal run record while redacting the p
     yield { requestId: request.requestId, sequence: 1, type: 'response.failed',
       failure: { outcome: 'not-sent', kind: 'configuration', code: 'fixture-failure', message: failure } }
   } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider,
-    runs: new ExecutionRunStore(path.join(root, 'runs')), events })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(root, 'runs')), events })
   const started = await engine.start({ conversationId: 'conversation', taskId: 'failed-task', instruction: '检查失败展示',
     selection, documents: [] })
   const run = await engine.wait(started.runId)

@@ -6,7 +6,7 @@ import { expect, it } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { delegationArtifactSource } from '../../src/core/tools/HostArtifactTools'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { createWorkflow } from '../../src/main/workbench/execution/workflowGraph'
@@ -49,7 +49,7 @@ async function fixture(provider: ModelProvider) {
   await fs.mkdir(workspaceRoot)
   const host = new DocumentHostService(path.join(directory, 'documents')), files = new AgentFileService(host)
   const runs = new ExecutionRunStore(path.join(directory, 'runs')), events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
-  let engine!: ExecutionEngine
+  let engine!: ThinExecutionEngine
   const runner = new NativeTaskRunner({ engine: () => engine })
   const delegation = new DelegationJobService({ directory: path.join(directory, 'jobs'), copyRootBase: path.join(directory, 'copies'), nativeRunner: runner })
   const jobs = new HostJobService({ delegation, images: {} as ImageGenerationService })
@@ -60,7 +60,7 @@ async function fixture(provider: ModelProvider) {
     cancel: (...args) => delegation.cancel(...args), cancelPending: (...args) => delegation.cancelPending(...args),
     cancelRun: runId => delegation.cancelRun(runId),
   } })
-  engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files, runs, events })
+  engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, events })
   return { directory, workspaceRoot, host, engine, runs, runner, delegation,
     close: async () => { await engine.shutdown(); await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 30 }) } }
 }

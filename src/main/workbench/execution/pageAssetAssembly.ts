@@ -219,7 +219,7 @@ export function unfinishedPageAssetTools(tools: readonly ExecutionToolRecord[]) 
   const hasAssets = (tool?: ExecutionToolRecord) => Array.isArray((tool?.call.input as { assets?: unknown[] } | undefined)?.assets)
     && (tool!.call.input as { assets: unknown[] }).assets.length > 0
   const latestRejected = !!latest && latest !== parent && hasAssets(latest)
-  // With only a rejection (even after a completed page), ExecutionEngine needs a receipt to offer html.create on resume.
+  // With only a rejection (even after a completed page), ThinExecutionEngine needs a receipt to offer html.create on resume.
   // It has no children to inherit and is never a recovery parent.
   if (!parent) return latestRejected ? [latest] : []
   const facts = pageFacts(parent)

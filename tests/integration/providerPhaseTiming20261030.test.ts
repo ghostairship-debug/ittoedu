@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { registryDocuments } from '../fixtures/registryDocuments'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -9,7 +10,7 @@ import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
 import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
 import { createDocumentJournal } from '../../src/main/workbench/documentJournal'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import type { ModelEvent, ModelProvider, ModelProviderTiming, ModelRequest } from '../../src/shared/workbench/modelProvider'
@@ -115,7 +116,7 @@ it('persists provider observations and consumer persistence time separately from
     yield { requestId: request.requestId, sequence: 2, type: 'response.completed', responseId: 'response', actualModel: 'fixture-model',
       assistant: { role: 'assistant', content: '完成' }, toolCalls: [], finishReason: 'stop', nativeResponse: {} }
   } }
-  const engine = new ExecutionEngine({ registry, gateway, runs, events, provider, now: () => clock })
+  const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, runs, events, provider })
   const started = await engine.start({ conversationId: 'timing', taskId: 'consume', instruction: '问好', documents: [], selection: input().selection })
   const finished = await engine.wait(started.runId)
   expect(finished.status).toBe('completed')

@@ -27,7 +27,8 @@ export type RevisionTarget = Version & {
 }
 export type MovieDelivery = { mp4?: string; playback?: string; video: import('../../../shared/workbench/videoExport').VideoOptions }
 
-export function movieDelivery(job: Pick<import('./productionWorkflow').Production, 'mp4' | 'playback'>): MovieDelivery | undefined {
+type MovieTarget = Partial<MovieDelivery['video']> & { destination: string; duration: number }
+export function movieDelivery(job: { mp4?: MovieTarget; playback?: MovieTarget }): MovieDelivery | undefined {
   const output = job.mp4 ?? job.playback
   if (!output) return
   const { destination: _, ...options } = output

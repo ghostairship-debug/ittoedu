@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { registryDocuments } from '../fixtures/registryDocuments'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -10,7 +11,7 @@ import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
 import { createDocumentJournal } from '../../src/main/workbench/documentJournal'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore, type ExecutionTimingMark } from '../../src/main/workbench/execution/ExecutionEventStore'
@@ -67,7 +68,7 @@ it('records Main preparation before request serialization and distinguishes prov
   const entered = deferred(), release = deferred(), begin = gateway.beginRun.bind(gateway)
   let runId = ''
   vi.spyOn(gateway, 'beginRun').mockImplementation(async grant => { runId = grant.runId; entered.resolve(); await release.promise; return begin(grant) })
-  const engine = new ExecutionEngine({ registry, gateway, runs, events, provider })
+  const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, runs, events, provider })
   const input: ExecutionStart = { conversationId: 'conversation', taskId: 'submission', instruction: '替换原文', selection,
     documents: [{ documentId: session.documentId, writable: [{ kind: 'markdown-range', from: 0, to: 2 }] }] }
   const starting = engine.start(input)
@@ -115,7 +116,7 @@ it('records Main preparation before request serialization and distinguishes prov
     providerEntered.resolve(); await providerRelease.promise
     yield completed(request)
   } }
-  const cancellable = new ExecutionEngine({ registry, gateway, runs, events, provider: stalled })
+  const cancellable = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, runs, events, provider: stalled })
   const cancelled = await cancellable.start({ ...input, taskId: 'cancelled-during-provider' })
   await providerEntered.promise
   const stopping = cancellable.stop(cancelled.runId)
@@ -131,7 +132,7 @@ it('records Main preparation before request serialization and distinguishes prov
   const fetchAttempt = vi.fn(async () => { throw new Error('fetch must not run without credentials') })
   const localFailure = new OpenAIChatProvider({ credentialResolver: async () => { throw new Error('credential unavailable') },
     fetch: fetchAttempt as typeof fetch })
-  const rejected = new ExecutionEngine({ registry, gateway, runs, events, provider: localFailure })
+  const rejected = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, runs, events, provider: localFailure })
   const unsent = await rejected.start({ ...input, taskId: 'credential-not-sent' })
   expect((await rejected.wait(unsent.runId)).status).toBe('failed')
   expect(fetchAttempt).not.toHaveBeenCalled()
@@ -153,7 +154,7 @@ it('keeps the adapter not-sent terminal when stop happens during credential reso
   const resolving = deferred(), release = deferred(), fetchAttempt = vi.fn(async () => { throw new Error('fetch must not run') })
   const provider = new OpenAIChatProvider({ credentialResolver: async () => { resolving.resolve(); await release.promise; throw new Error('credential unavailable') },
     fetch: fetchAttempt as typeof fetch })
-  const engine = new ExecutionEngine({ registry, gateway, events, runs: new ExecutionRunStore(path.join(directory, 'runs')), provider })
+  const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, events, runs: new ExecutionRunStore(path.join(directory, 'runs')), provider })
   const input: ExecutionStart = { conversationId: 'conversation', taskId: 'stopped-before-fetch', instruction: 'read', selection,
     documents: [{ documentId: session.documentId, writable: [] }] }
   const started = await engine.start(input)

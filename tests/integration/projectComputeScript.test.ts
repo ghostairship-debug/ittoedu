@@ -11,7 +11,7 @@ import { DocumentHostService } from '../../src/main/workbench/DocumentHostServic
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
 import type { ComputeBackend } from '../../src/main/workbench/compute/ComputeBackend'
 import { ComputeJobService } from '../../src/main/workbench/compute/ComputeJobService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
@@ -23,7 +23,7 @@ const script = 'tools/boundary.py'
 
 // Only a local fake backend is installed in this fixture. Exercise the real
 // single-use native command approval before allowing that spy to run.
-function allowFixtureCompute(events: ExecutionEventStore, engine: ExecutionEngine) {
+function allowFixtureCompute(events: ExecutionEventStore, engine: ThinExecutionEngine) {
   const approvals: string[] = []
   events.subscribe(event => {
     if (event.type !== 'tool' || event.data.status !== 'approval') return
@@ -74,9 +74,7 @@ it('gives the opening author the image geometry and returns a standalone calcula
         id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
   } }
   const events = new ExecutionEventStore({ directory: path.join(root, 'events') })
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles, materials,
-    runs: new ExecutionRunStore(path.join(root, 'runs')), events,
-    initialCompiler: new PayloadCompiler({ attachments: materials, serializePayload: serializeModelPayload }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, materials, runs: new ExecutionRunStore(path.join(root, 'runs')), events, initialCompiler: new PayloadCompiler({ attachments: materials, serializePayload: serializeModelPayload }) })
   const approvals = allowFixtureCompute(events, engine)
   try {
     const instruction = '根据图片和资料统计座位数。'
@@ -170,9 +168,7 @@ it('discovers a newly written workspace tool in a fresh conversation, then runs 
         id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
   } }
   const events = new ExecutionEventStore({ directory: path.join(root, 'events') })
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles,
-    runs: new ExecutionRunStore(path.join(root, 'runs')), events,
-    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('no attachments') } }, serializePayload: serializeModelPayload }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(root, 'runs')), events, initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('no attachments') } }, serializePayload: serializeModelPayload }) })
   const approvals = allowFixtureCompute(events, engine)
   const run = async (name: string, documentId?: string) => {
     phase = name

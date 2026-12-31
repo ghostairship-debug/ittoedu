@@ -7,7 +7,7 @@ import { afterEach, expect, it } from 'vitest'
 import { testDocumentHosts } from '../helpers/closeTestDocuments'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { modelToolWireName, OpenAIChatProvider } from '../../src/main/workbench/providers/OpenAIChatProvider'
@@ -80,8 +80,7 @@ it('M20-T02 local HTTP/SSE agent opens, reads, edits and creates formal text doc
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('server address unavailable')
   const provider = new OpenAIChatProvider({ credentialResolver: async () => 'fixture-secret', fetch })
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: new AgentFileService(host),
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   for (const intent of ['open', 'create'] as const) {
     action = intent; turn = 0; documentTarget = ''
     const started = await engine.start({ conversationId: `conversation-${intent}`, taskId: `task-${intent}`, instruction: intent === 'open' ? '打开、读取并修改纯文本' : '新建、读取并修改纯文本',
@@ -144,9 +143,7 @@ it('gives direct source write targets when opening .txt and creating .html', asy
       }
       yield complete(request, turn)
     } }
-    const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: new AgentFileService(host),
-      runs: new ExecutionRunStore(path.join(directory, `direct-runs-${index}`)),
-      events: new ExecutionEventStore({ directory: path.join(directory, `direct-events-${index}`) }) })
+    const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(directory, `direct-runs-${index}`)), events: new ExecutionEventStore({ directory: path.join(directory, `direct-events-${index}`) }) })
     const started = await engine.start({ conversationId: `direct-${intent}`, taskId: `direct-${intent}`,
       instruction: '打开或新建文件并写入正文', documents: [], workspaceRoot: workspace, permission: 'workspace',
       selection: { model: 'fixture-model', connection: { id: 'fixture', revision: 1, provider: 'fixture', protocol: 'openai-chat',

@@ -8,7 +8,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ConversationStore } from '../../src/main/workbench/conversations/ConversationStore'
 import { installDocumentSaveEvents } from '../../src/main/workbench/execution/DocumentSaveEvents'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionTimeline } from '../../src/renderer/workbench/ExecutionTimeline'
@@ -59,8 +59,7 @@ async function fixture() {
     events, conversations, appendExternalEvent: async input => { await events.append(input) },
   } })
   const run = async (content: string) => {
-    const engine = new ExecutionEngine({ registry: documents.registry, gateway: documents.tools,
-      provider: provider(content), runs, events })
+    const engine = new ThinExecutionEngine({ documents: documents, gateway: documents.tools, provider: provider(content), runs, events })
     const input: ExecutionStart = { conversationId: conversation.conversationId, taskId: randomUUID(),
       instruction: '修改正文', selection, documents: [{ documentId: document.documentId,
         writable: [{ kind: 'markdown-range', from: 0, to: 3 }] }] }

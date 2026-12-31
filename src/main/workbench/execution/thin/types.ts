@@ -68,6 +68,11 @@ export interface ThinHost {
   documents: DocumentHostService
   delivery: Pick<DocumentDeliveryServicePort, 'save' | 'export'>
   authorize(path: string, access: 'read' | 'write', runId: string): Promise<void>
+  samplePageFrames?: import('../hostObserveService').FrameSampler
+  mainTools?: import('@earendil-works/pi-agent-core').AgentTool<object, unknown>[]
+  selectionOnly?: boolean
+  onCommit?(commit: SourceCommit): Promise<void>
+  imageFor?(operation: 'generate' | 'edit'): ThinHost['image']
   media?: Pick<MediaCapabilityService, 'start' | 'readResource'>
   image?: { provider: ImageProviderPort; selection: ImageModelSelection }
 }
@@ -80,6 +85,8 @@ export interface ThinRuntimeOptions {
   codex?: Pick<CodexAppServerExecutor, 'runTurn'>
   allowOpenAgent?: boolean
   onBrainEvent?: BrainEventWriter
+  onTool?(event: Extract<import('@earendil-works/pi-agent-core').AgentEvent,
+    { type: 'tool_execution_start' | 'tool_execution_end' }>): Promise<void>
   onNode?(node: NodeName): void
 }
 export interface ThinRun {
@@ -87,6 +94,13 @@ export interface ThinRun {
   conversationId: string
   workKey?: string
   instruction: string
+  mainContext?: string
+  /** Original ordered parts, including region labels, image data and provider-native audio. */
+  userParts?: import('../../../../shared/workbench/modelProvider').ModelJsonObject[]
+  context?: string
+  controlled?: import('../../../../shared/workbench/execution').BrainExecutorConfig
+  /** Explicit workflows and CLI may choose their own entry, or simply answer. */
+  chooseEntry?: boolean
   images?: ImageContent[]
   mainMessages?: AgentMessage[]
   direct?: Exclude<Handoff, { action: 'open_task' }>

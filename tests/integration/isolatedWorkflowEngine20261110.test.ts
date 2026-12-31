@@ -9,7 +9,7 @@ import { DocumentDeliveryService } from '../../src/main/workbench/delivery/Docum
 import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
 import { resolveSaveDestination, resolveExportDestination, workbenchExportWriter } from '../../src/main/workbench/workbenchDeliveryAdapters'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { executionCompletionIssues } from '../../src/main/workbench/execution/executionOutcome'
@@ -64,8 +64,7 @@ async function fixture(initialStep: Step) {
     catch (error) { providerErrors.push(error); throw error }
   } }
   const newEngine = (store: ExecutionRunStore) => {
-    const result = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files, provider, runs: store,
-      events: new ExecutionEventStore({ directory: eventsDirectory }) })
+    const result = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: store, events: new ExecutionEventStore({ directory: eventsDirectory }) })
     cleanups.push(() => result.shutdown())
     return result
   }

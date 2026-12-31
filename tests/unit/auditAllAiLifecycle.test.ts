@@ -10,7 +10,7 @@ import { freezeComputeInputs, freezeTaskInputs } from '../../src/main/workbench/
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 import { dispatchMaterialTool } from '../../src/main/workbench/execution/MaterialReadTools'
 const roots: string[] = []
@@ -56,7 +56,7 @@ it('CA-279 registers actual tool-derived sources in the existing conversation ow
   const directory = await fixture(), service = new AttachmentService({ directory, extractor: { extract: async () => ({ material: { version: 1, extractorVersion: 'fixture', format: 'docx', fragments: [{ id: 'p', kind: 'text', text: 'healthy', locator: { part: 'word/document.xml' } }], assets: [], gaps: [] }, pageImages: [] }) } })
   const original = await service.receiveBytes({ name: 'a.docx', bytes: new TextEncoder().encode('PK fixture'), source: { kind: 'paste' } }), derived = await service.extract(original.id)
   const run = { runId: 'r', status: 'completed', input: { conversationId: 'c', taskId: 't' }, initialPayload: { explicitAttachments: [{ attachmentId: original.id }] }, tools: [{ state: 'returned', call: { name: 'material.read' }, result: { kind: 'read', data: { attachmentId: original.id, admittedSourceIds: [derived.id] } } }] }
-  const engine = Object.assign(Object.create(ExecutionEngine.prototype), { options: { materials: service }, continuationLineage: async () => [run], read: async () => run })
+  const engine = Object.assign(Object.create(ThinExecutionEngine.prototype), { options: { materials: service }, continuationLineage: async () => [run], read: async () => run })
   const record = { workspaceId: 'w', conversationId: 'c', revision: 1, attachmentIds: [original.id], inputAttachments: [], messages: [], runIndex: { builtinRunIds: ['r'] } }
   const h = Object.assign(Object.create(ExecutionDesktopService.prototype), { engine, collectReply: async () => {}, startNext: async () => {},
     submissions: { read: async () => ({ workspaceId: 'w' }) }, conversations: { readConversation: async () => record,
@@ -80,7 +80,7 @@ it.each(['already-returned', 'during-collection', 'new-run-during-collection'])(
   }
   let run = { runId: 'b-run', status: timing === 'new-run-during-collection' ? 'completed' : 'running', input: { conversationId: 'b' }, initialPayload: { explicitAttachments: [{ attachmentId: original.id }] }, tools: timing === 'already-returned' ? [await receipt()] : [] }
   const stored = new Map([[run.runId, structuredClone(run)]]), active = new Map(run.status === 'running' ? [[run.runId, { record: run }]] : [])
-  const engine = Object.assign(Object.create(ExecutionEngine.prototype), { active, options: { materials: service, runs: { read: async (id: string) => structuredClone(stored.get(id) ?? null) } }, continuationLineage: async (record: any) => [record] })
+  const engine = Object.assign(Object.create(ThinExecutionEngine.prototype), { active, options: { materials: service, runs: { read: async (id: string) => structuredClone(stored.get(id) ?? null) } }, continuationLineage: async (record: any) => [record] })
   const live = { workspaceId: 'w', conversationId: 'b', attachmentIds: [original.id], inputAttachments: [], messages: [], runIndex: { builtinRunIds: [run.runId] } }
   const h = Object.assign(Object.create(ExecutionDesktopService.prototype), { engine, attachments: service,
     conversations: { listWorkspaces: async () => [{ workspaceId: 'w' }], listConversations: async () => [live] } }) as any
@@ -117,7 +117,7 @@ it('CA-082 obtains a current activity count from checkpoint summaries and live r
   const store = new ExecutionRunStore(await fixture()), run = { schemaVersion: 1, runId: 'r', version: 1, status: 'running', input: { conversationId: 'c', documents: [] }, messages: [], tools: [], requests: [] } as any
   await store.save(run)
   const read = vi.spyOn(store, 'read'), list = vi.spyOn(store, 'list')
-  const engine = Object.assign(Object.create(ExecutionEngine.prototype), { options: { runs: store }, active: new Map() }) as any
+  const engine = Object.assign(Object.create(ThinExecutionEngine.prototype), { options: { runs: store }, active: new Map() }) as any
   expect(engine.activeRunCount()).toBe(1)
   await store.save({ ...run, status: 'completed' }); expect(engine.activeRunCount()).toBe(0)
   expect(read).not.toHaveBeenCalled(); expect(list).not.toHaveBeenCalled()

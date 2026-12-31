@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { registryDocuments } from '../fixtures/registryDocuments'
 import { afterEach, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -8,7 +9,7 @@ import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
 import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
 import { createDocumentJournal } from '../../src/main/workbench/documentJournal'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { conversationHistoryIndex } from '../../src/main/workbench/execution/ConversationHistoryIndex'
@@ -34,7 +35,7 @@ async function fixture(provider: ModelProvider) {
   const driver = new MarkdownDriver(), registry = new DocumentRegistry({ drivers: [driver],
     persistence: createDocumentJournal({ directory: path.join(root, 'documents') }), createId: randomUUID, bindingKey: binding => binding.path })
   const gateway = new DocumentToolGateway(registry, [driver], randomUUID), runs = new ExecutionRunStore(path.join(root, 'runs'))
-  const engine = new ExecutionEngine({ registry, gateway, provider, runs, events: new ExecutionEventStore({ directory: path.join(root, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, provider, runs, events: new ExecutionEventStore({ directory: path.join(root, 'events') }) })
   // Stay within one default file.read page while exceeding the delivery byte budget.
   // An explicit limit requests the original page and would bypass the bounded receipt.
   const session = await registry.create(driver.load(new TextEncoder().encode('OLD\n' + '文'.repeat(11_000) + '\nTAIL_FACT=42')), 'long.md')

@@ -24,8 +24,20 @@ const State = Annotation.Root({
   pauseBefore: Annotation<NodeName>(),
 })
 type GraphState = typeof State.State
-const user = (text: string, images?: ImageContent[]): UserMessage => ({ role: 'user', timestamp: Date.now(),
-  content: images?.length ? [{ type: 'text', text }, ...images] : text })
+function user(text: string, images?: ImageContent[], parts?: ThinRun['userParts']): UserMessage {
+  const timestamp = Date.now()
+  if (!images?.length && !parts) return { role: 'user', timestamp, content: text }
+  const content: Array<ImageContent | { type: 'text'; text: string }> = []
+  const guolingAudio: { index: number; value: ModelJsonObject }[] = []
+  for (const [index, part] of (parts ?? []).entries()) {
+    if (part.type === 'input_audio') guolingAudio.push({ index, value: part })
+    if (part.type === 'text') content.push({ type: 'text', text: String(part.text) })
+    if (part.type === 'image_url' && isObject(part.image_url)) content.push(imageContent(String(part.image_url.url)))
+  }
+  if (text) content.push({ type: 'text', text })
+  content.push(...images ?? [])
+  return { role: 'user', timestamp, content, ...(guolingAudio.length && { guolingAudio }) }
+}
 const affinity = (...scope: string[]) => createHash('sha256').update(JSON.stringify(scope)).digest('hex')
 
 function result(state: GraphState, pausedAt?: NodeName): ThinResult {
@@ -64,29 +76,49 @@ export class ThinExecutionGraph {
   }
 
   private async pi(channel: ModelChannel, key: string, tools: HostNodeTools, prompt: UserMessage, signal: AbortSignal,
-    session?: AuthorSession, persist?: () => Promise<void>) {
-    const { Agent } = await import('@earendil-works/pi-agent-core')
+    session?: AuthorSession, persist?: () => Promise<void>, singlePage?: string) {
+    const { Agent } = await import('./piRuntime.mjs')
     const main = tools.projection.profile === 'main-session'
     // Pi 1.12 terminate is a batch vote. Latch the accepted result, block later
     // siblings before execution, and end mixed batches (including unknown tools).
     let handoff: Handoff | undefined
+    let steered = false
     const agent = new Agent({
       initialState: { model: piModel(channel.selection), tools: tools.tools, messages: session?.messages,
         systemPrompt: main ? MAIN_SYSTEM_PROMPT : AUTHOR_SYSTEM_PROMPT },
       sessionId: key, streamFn: createGuolingStreamFn(channel, { key }),
       toolExecution: main ? 'sequential' : 'parallel',
-      beforeToolCall: async () => handoff ? { block: true, terminate: true, reason: '已交接' } : undefined,
+      beforeToolCall: async ({ toolCall }) => {
+        if (handoff) return { block: true, terminate: true, reason: '已交接' }
+        if (main && ['produce', 'deliver', 'open_task'].includes(toolCall.name)) {
+          if (agent.hasQueuedMessages()) return { block: true, reason: '用户刚补充了要求，请先处理再交接' }
+          this.inject = undefined
+        }
+      },
       afterToolCall: async ({ result, isError }) => {
         if (main && !isError && result.terminate && isObject(result.details))
           handoff = result.details.handoff as Handoff
         return undefined
       },
-      finishTurn: ({ message }) => handoff || message.stopReason === 'length' ? { action: 'end' } : undefined,
+      finishTurn: ({ message, toolResults }) => {
+        if (handoff || message.stopReason === 'length') return { action: 'end' }
+        this.inject = inject
+        // Only a successful, sole entry write closes a lightweight creation.
+        if (!steered && singlePage && toolResults.length === 1 && toolResults[0].toolName === 'write'
+          && !toolResults[0].isError && tools.commits.has(projectPath(this.options.host.workspaceRoot, singlePage))) {
+          this.inject = undefined
+          return { action: 'end' }
+        }
+      },
     })
     const abort = () => agent.abort()
     signal.throwIfAborted()
     signal.addEventListener('abort', abort, { once: true })
-    this.inject = text => agent.steer(user(text))
+    const inject = (text: string) => { steered = true; agent.steer(user(text)) }
+    this.inject = inject
+    agent.subscribe(event => {
+      if (event.type === 'tool_execution_start' || event.type === 'tool_execution_end') return this.options.onTool?.(event)
+    })
     if (session && persist) agent.subscribe(async event => {
       if (event.type === 'turn_end') {
         session.messages = agent.state.messages
@@ -108,10 +140,10 @@ export class ThinExecutionGraph {
   }
 
   private async controlled(key: string, session: AuthorSession, prompt: UserMessage, tools: HostNodeTools,
-    signal: AbortSignal, persist: () => Promise<void>) {
+    signal: AbortSignal, persist: () => Promise<void>, config?: ThinRun['controlled']) {
     const { codex, onBrainEvent, host } = this.options
     if (!codex) throw new Error('未连接受控 Codex')
-    const { createInitialSystemMessage, toToolDeclaration } = await import('@earendil-works/pi-ai')
+    const { createInitialSystemMessage, toToolDeclaration } = await import('./piRuntime.mjs')
     if (!session.messages.length)
       session.messages.push(createInitialSystemMessage(AUTHOR_SYSTEM_PROMPT, tools.tools.map(toToolDeclaration))!)
     session.messages.push(prompt)
@@ -123,16 +155,20 @@ export class ThinExecutionGraph {
     // in-turn input channel. Never start another CLI turn to deliver a note.
     const notes: string[] = []
     const response = await codex.runTurn({ mode: 'controlled', cwd: host.workspaceRoot, sessionAffinityKey: key, signal,
+      model: config?.model, effort: config?.effort, allowApprovalInterceptionFallback: config?.allowApprovalInterceptionFallback,
       messages: providerMessages(session.messages), prompt: typeof prompt.content === 'string' ? prompt.content : '',
       toolProjection: tools.projection, toolExecutor: { ...tools.brain, execute: async (call, local) => {
         this.inject = text => notes.push(text)
         try {
+          await this.options.onTool?.({ type: 'tool_execution_start', toolCallId: call.callId, toolName: call.name, args: call.input })
           const reply = await tools.brain.execute(call, AbortSignal.any([local, signal]))
           if (notes.length) reply.text += '\n用户补充：' + notes.splice(0).join('\n')
           session.messages.push({ ...assistant([{ type: 'toolCall', id: call.callId, name: call.name,
             arguments: call.input as ModelJsonObject }]), stopReason: 'toolUse' },
           { role: 'toolResult', toolCallId: call.callId, toolName: call.name, isError: !!reply.isError, timestamp: Date.now(),
             content: [{ type: 'text', text: reply.text }, ...reply.images?.map(i => imageContent(i.imageUrl)) ?? []] })
+          await this.options.onTool?.({ type: 'tool_execution_end', toolCallId: call.callId, toolName: call.name,
+            result: session.messages.at(-1), isError: !!reply.isError })
           return reply
         } finally { this.inject = undefined }
       } } }, onBrainEvent)
@@ -149,30 +185,35 @@ export class ThinExecutionGraph {
     const { host, store, authors, model, authorModel = model, allowOpenAgent, codex, onNode } = this.options
     const { runId, conversationId, direct, instruction, images, signal = new AbortController().signal } = input
     signal.throwIfAborted()
+    const promptText = input.userParts ? input.context ?? '' : instruction
     if (direct) validateDeliveryPaths(direct, host.workspaceRoot)
     const thread = 'thin:' + runId
     const saver = new RunStoreCheckpointSaver(store, runId, thread, 1)
     const config = { configurable: { thread_id: thread }, durability: 'sync' as const }
-    const enter = (node: NodeName, state: GraphState) => {
+    const enter = async (node: NodeName, state: GraphState) => {
       signal.throwIfAborted()
       if (state.pauseBefore === node) interrupt({ node })
-      onNode?.(node)
+      await onNode?.(node)
       signal.throwIfAborted()
     }
     const graph = new StateGraph(State)
       .addNode('main_session', async (state: GraphState) => {
-        enter('main_session', state)
+        await enter('main_session', state)
         const tools = new HostNodeTools(host, runId, 'main_session', undefined, undefined, allowOpenAgent && !!codex)
-        const { handoff, reply } = await this.pi(model, affinity('main', conversationId), tools, user(instruction, images), signal,
+        const { handoff, reply } = await this.pi(model, affinity('main', conversationId), tools, user((input.mainContext ?? '') + promptText, images, input.userParts), signal,
           { messages: input.mainMessages ?? [], files: {} })
         const update = { handoff, commits: [...tools.commits.values()] }
-        if (!handoff) return new Command({ goto: END, update: { reply } })
+        if (!handoff) {
+          const entry = update.commits.at(-1)
+          if (!entry) return new Command({ goto: END, update: { reply } })
+          return new Command({ goto: 'host_deliver', update: { ...update, reply, handoff: { action: 'deliver', to: entry.path } } })
+        }
         if (handoff.action === 'open_task') return new Command({ goto: 'open_agent', update })
         if (handoff.action === 'deliver') return new Command({ goto: 'host_deliver', update })
         return new Command({ goto: 'author', update })
       }, { ends: ['author', 'host_deliver', 'open_agent', END] })
       .addNode('author', async (state: GraphState) => {
-        enter('author', state)
+        await enter('author', state)
         const { handoff, delivery, repairRounds } = state
         if (handoff.action === 'deliver' || handoff.action === 'open_task') throw new Error('当前交接未授权创作')
         const workKey = input.workKey ?? normalizeWorkspacePath(projectPath(host.workspaceRoot, handoff.to))
@@ -182,20 +223,27 @@ export class ThinExecutionGraph {
         const tools = new HostNodeTools(host, runId, 'author', handoff.to, session)
         const diff = await humanChanges(session, name => tools.snapshot(name, signal))
         const brief = repairRounds ? '按宿主事实修复：' + JSON.stringify(delivery?.targets.filter(t => t.error))
-          : [instruction, JSON.stringify(handoff)].join('\n')
-        const prompt = user(brief + diff, repairRounds ? undefined : images)
-        const reply = input.authorEngine === 'codex' ? await this.controlled(key, session, prompt, tools, signal, persist)
-          : (await this.pi(authorModel, key, tools, prompt, signal, session, persist)).reply
+          : input.chooseEntry ? promptText : [promptText, JSON.stringify(handoff)].filter(Boolean).join('\n')
+        const prompt = user(brief + diff, repairRounds ? undefined : images, repairRounds ? undefined : input.userParts)
+        const reply = input.authorEngine === 'codex' ? await this.controlled(key, session, prompt, tools, signal, persist, input.controlled)
+          : (await this.pi(authorModel, key, tools, prompt, signal, session, persist,
+            !direct && handoff.action === 'create' && !input.chooseEntry && (!handoff.mode || handoff.mode === 'html') &&
+            !handoff.mp4 && !handoff.playback && /\.html?$/i.test(handoff.to) ? handoff.to : undefined)).reply
         const commits = new Map(state.commits.map(c => [c.path, c]))
         for (const [path, commit] of tools.commits) commits.set(path, commit)
         const conflicts = [...tools.conflicts.values()]
         if (!tools.commits.size && !conflicts.length) conflicts.push(...state.conflicts)
-        return new Command({ goto: 'host_deliver', update: { reply, commits: [...commits.values()], conflicts,
+        if (input.chooseEntry && !commits.size && !conflicts.length)
+          return new Command({ goto: END, update: { reply } })
+        const chosen = input.chooseEntry && !commits.has(projectPath(host.workspaceRoot, handoff.to))
+          ? [...commits.values()].find(c => /\.html?$/i.test(c.path)) ?? [...commits.values()].at(-1) : undefined
+        return new Command({ goto: 'host_deliver', update: { reply,
+          ...(chosen && { handoff: { ...handoff, to: chosen.path } }), commits: [...commits.values()], conflicts,
           // A changed input invalidates previously exported companion files.
           ...(tools.commits.size || diff ? { delivery: undefined } : {}) } })
-      }, { ends: ['host_deliver'] })
+      }, { ends: ['host_deliver', END] })
       .addNode('host_deliver', async (state: GraphState) => {
-        enter('host_deliver', state)
+        await enter('host_deliver', state)
         const { handoff, commits, conflicts, repairRounds } = state
         if (handoff.action === 'open_task') throw new Error('开放任务不能自动交付')
         const delivery = await new HostDeliveryCoordinator(host).deliver(runId, handoff, {
@@ -213,12 +261,12 @@ export class ThinExecutionGraph {
         return new Command({ goto: END, update })
       }, { ends: ['author', 'final_reply', END] })
       .addNode('final_reply', async (state: GraphState) => {
-        enter('final_reply', state)
+        await enter('final_reply', state)
         const reply = await finalReply(model, instruction, state.delivery, signal)
         return new Command({ goto: END, update: { reply } })
       }, { ends: [END] })
       .addNode('open_agent', async (state: GraphState) => {
-        enter('open_agent', state)
+        await enter('open_agent', state)
         if (!allowOpenAgent || !codex || state.handoff.action !== 'open_task') throw new Error('未授权开放 Agent')
         const turn = await codex.runTurn({ mode: 'open', cwd: host.workspaceRoot,
           prompt: state.handoff.instruction, sessionAffinityKey: affinity('open', conversationId),
@@ -232,7 +280,7 @@ export class ThinExecutionGraph {
       .compile({ checkpointer: saver })
 
     await saver.bindDefinition(affinity('thin-v1', conversationId, host.workspaceRoot, input.workKey ?? '', instruction,
-      JSON.stringify([direct, images, input.authorEngine])))
+      JSON.stringify([direct, images, input.authorEngine, input.userParts, input.context, input.controlled, input.mainContext])))
     const prior = await saver.getTuple(config)
     if (prior) {
       const saved = await graph.getState(config)

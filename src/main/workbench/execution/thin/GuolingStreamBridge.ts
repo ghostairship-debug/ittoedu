@@ -57,7 +57,10 @@ export function providerMessages(messages: readonly AgentMessage[], selection?: 
     if (message.role === 'system') {
       out.push({ role: 'system', content: typeof message.content === 'string' ? message.content : message.content.map(c => c.text).join('') })
     } else if (message.role === 'user') {
-      out.push({ role: 'user', content: typeof message.content === 'string' ? message.content : parts(message.content, vision) })
+      const audio = (message as { guolingAudio?: { index: number; value: ModelJsonObject }[] }).guolingAudio
+      const content = typeof message.content === 'string' ? message.content : parts(message.content, vision)
+      if (Array.isArray(content)) for (const { index, value } of audio ?? []) content.splice(index, 0, value)
+      out.push({ role: 'user', content })
     } else if (message.role === 'assistant') {
       // Retain interrupted previews in the journal, never present them as executable calls.
       if (message.stopReason === 'aborted' || message.stopReason === 'error') continue
@@ -111,7 +114,7 @@ function toolCall(call: { id: string; name: string; argumentsText?: string; inpu
  * Both Pi packages are import-only ESM in the desktop CommonJS build. */
 export function createGuolingStreamFn(channel: ModelChannel, sessionAffinity?: { key: string }): StreamFn {
   return async (model, context, options) => {
-    const { createAssistantMessageEventStream, collapseSystemMessages, getCurrentTools } = await import('@earendil-works/pi-ai')
+    const { createAssistantMessageEventStream, collapseSystemMessages, getCurrentTools } = await import('./piRuntime.mjs')
     const stream = createAssistantMessageEventStream()
     const { signal } = options ?? {}
     const partial: GuolingAssistant = { role: 'assistant', api: model.api, provider: model.provider, model: model.id,

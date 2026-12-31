@@ -1,0 +1,586 @@
+{
+  "context": "内置会话可提问。选区工具按当前文档授权提供。受控 Codex 复用作者工具。",
+  "nodes": {
+    "author": {
+      "image": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "properties": {
+          "background": {
+            "enum": [
+              "auto",
+              "opaque",
+              "transparent"
+            ],
+            "type": "string"
+          },
+          "prompt": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "quality": {
+            "enum": [
+              "auto",
+              "low",
+              "medium",
+              "high"
+            ],
+            "type": "string"
+          },
+          "references": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "size": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "to": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "to",
+          "prompt"
+        ],
+        "type": "object"
+      },
+      "observe": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "duration": {
+            "type": "number"
+          },
+          "fps": {
+            "type": "number"
+          },
+          "from": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "height": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "includeAudio": {
+            "type": "boolean"
+          },
+          "range": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "region": {
+            "additionalProperties": false,
+            "properties": {
+              "height": {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              "width": {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              "x": {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              "y": {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "type": "object"
+          },
+          "times": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "width": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "patch": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "properties": {
+          "changes": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "old": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "old",
+                "text"
+              ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "to": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "to",
+          "changes"
+        ],
+        "type": "object"
+      },
+      "read": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "properties": {
+          "audio": {
+            "description": "当前原稿的起止秒，终点不含。按 data-at 和标注时长取相交音轨及相关原文。",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "directory": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "end": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "find": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "from": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "start": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tracks": {
+            "description": "可选类别。other 包含未分类的 audio。",
+            "items": {
+              "enum": [
+                "speech",
+                "music",
+                "sfx",
+                "other"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "sound": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "properties": {
+          "durationSeconds": {
+            "type": "number"
+          },
+          "kind": {
+            "enum": [
+              "music",
+              "sfx"
+            ],
+            "type": "string"
+          },
+          "prompt": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "to": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "to",
+          "kind",
+          "prompt"
+        ],
+        "type": "object"
+      },
+      "speak": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "properties": {
+          "lines": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "engine": {
+                  "enum": [
+                    "local",
+                    "remote"
+                  ],
+                  "type": "string"
+                },
+                "instructions": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "language": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "role": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "speed": {
+                  "type": "number"
+                },
+                "text": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "to": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "voice": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "to",
+                "text"
+              ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "lines"
+        ],
+        "type": "object"
+      },
+      "write": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "to": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "to",
+          "text"
+        ],
+        "type": "object"
+      }
+    },
+    "final_reply": {},
+    "main_session": {
+      "deliver": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "properties": {
+          "mp4": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "offline": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "playback": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "save": {
+            "type": "boolean"
+          },
+          "to": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "video": {
+            "additionalProperties": false,
+            "properties": {
+              "audio": {
+                "type": "boolean"
+              },
+              "duration": {
+                "maximum": 3600,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              "fps": {
+                "enum": [
+                  24,
+                  25,
+                  30,
+                  60
+                ],
+                "type": "number"
+              },
+              "framing": {
+                "enum": [
+                  "content",
+                  "page"
+                ],
+                "type": "string"
+              },
+              "height": {
+                "maximum": 1920,
+                "minimum": 2,
+                "multipleOf": 2,
+                "type": "integer"
+              },
+              "hideSelector": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "pageId": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "stageSelector": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "width": {
+                "maximum": 1920,
+                "minimum": 2,
+                "multipleOf": 2,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "to"
+        ],
+        "type": "object"
+      },
+      "patch": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "properties": {
+          "changes": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "old": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "old",
+                "text"
+              ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "text": {
+            "type": "string"
+          },
+          "to": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "to"
+        ],
+        "type": "object"
+      },
+      "produce": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "create",
+              "edit"
+            ],
+            "type": "string"
+          },
+          "instruction": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "html",
+              "project",
+              "animation"
+            ],
+            "type": "string"
+          },
+          "mp4": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "needReply": {
+            "type": "boolean"
+          },
+          "offline": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "playback": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "to": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "video": {
+            "additionalProperties": false,
+            "properties": {
+              "audio": {
+                "type": "boolean"
+              },
+              "duration": {
+                "maximum": 3600,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              "fps": {
+                "enum": [
+                  24,
+                  25,
+                  30,
+                  60
+                ],
+                "type": "number"
+              },
+              "framing": {
+                "enum": [
+                  "content",
+                  "page"
+                ],
+                "type": "string"
+              },
+              "height": {
+                "maximum": 1920,
+                "minimum": 2,
+                "multipleOf": 2,
+                "type": "integer"
+              },
+              "hideSelector": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "pageId": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "stageSelector": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "width": {
+                "maximum": 1920,
+                "minimum": 2,
+                "multipleOf": 2,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "to",
+          "action"
+        ],
+        "type": "object"
+      },
+      "read": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "properties": {
+          "directory": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "end": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "find": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "from": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "start": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      }
+    }
+  },
+  "summary": "主会话用 produce 委托作者，deliver 直接交付。交接结束当前批次。宿主保存和独立导出，按需零工具终答。"
+}

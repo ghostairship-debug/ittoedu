@@ -141,6 +141,9 @@ export class HostDeliveryCoordinator {
       if (doc.dirty || doc.binding.kind !== 'file') {
         const request = { runId, documentId: doc.documentId, epoch: doc.epoch, baseRevision: doc.revision, destination: file }
         receipt.operationId = randomUUID()
+        // A matching live commit already received its per-edit grant. A separate
+        // deliver request for a dirty document needs its own approval.
+        if (!binding(file)) await this.host.authorize(file, 'write', runId)
         const saved = await delivery.save({ ...request, operationId: receipt.operationId, requestDigest: documentDigest(request) })
           .catch(error => {
             signal?.throwIfAborted()
@@ -201,13 +204,15 @@ export class HostDeliveryCoordinator {
           if (kind !== 'html-offline' && video?.duration === undefined) {
             // The renderer reads the registered film clock, including computed durations.
             const { observeWork } = await import('../hostObserveService.js')
-            const probe = await observeWork({ host: this.host.documents, snapshot, signal, times: [0] })
+            const probe = await observeWork({ host: this.host.documents, snapshot, signal, samplePageFrames: this.host.samplePageFrames, times: [0] })
             if (!probe.duration) throw new Error([...probe.errors, '作品未声明有效片长'].join('\n'))
             video = { ...video, duration: probe.duration }
           }
           signal?.throwIfAborted()
           const request = { ...pinned, runId, expectedRevision: revision, destination, format: kind,
             ...(kind !== 'html-offline' && { options: video }) }
+          await this.host.authorize(destination, 'write', runId)
+          signal?.throwIfAborted()
           const result = await delivery.export({ ...request, operationId, requestDigest: documentDigest(request) })
           signal?.throwIfAborted()
           const path = result.path ?? destination

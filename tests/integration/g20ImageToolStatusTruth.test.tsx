@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { registryDocuments } from '../fixtures/registryDocuments'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -9,7 +10,7 @@ import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
 import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
 import { createDocumentJournal } from '../../src/main/workbench/documentJournal'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionTimeline } from '../../src/renderer/workbench/ExecutionTimeline'
@@ -60,7 +61,7 @@ async function runReceipt(tool: string, result: Extract<ToolResult, { kind: 'rea
     yield response(request, current === 0 ? tool : current === 1 ? nextTool : undefined)
   } }
   const events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
-  const engine = new ExecutionEngine({ registry, gateway, provider, runs: new ExecutionRunStore(path.join(directory, 'runs')), events })
+  const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, provider, runs: new ExecutionRunStore(path.join(directory, 'runs')), events })
   const input: ExecutionStart = { conversationId: 'conversation', taskId: 'task', instruction: '处理图片', selection,
     permission: 'full', workspaceRoot: directory, documents: [{ documentId: session.documentId, writable: [{ kind: 'markdown-range', from: 0, to: 2 }] }] }
   let approvals = 0

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { registryDocuments } from '../fixtures/registryDocuments'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -17,7 +18,7 @@ import { ExecutionSubmissionStore, type StoredExecutionSubmission } from '../../
 import type { ConversationRecord } from '../../src/shared/workbench/conversations'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
 import { ExecutionDelegationProjection } from '../../src/main/workbench/execution/ExecutionDelegationProjection'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { executionFinalReply } from '../../src/main/workbench/execution/executionOutcome'
@@ -53,7 +54,7 @@ async function fixture(provider: ModelProvider) {
     persistence: createDocumentJournal({ directory: path.join(directory, 'documents') }), bindingKey: binding => binding.path })
   const gateway = new DocumentToolGateway(registry, [driver], randomUUID)
   const events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
-  const engine = new ExecutionEngine({ provider, registry, gateway, runs: new ExecutionRunStore(path.join(directory, 'runs')), events })
+  const engine = new ThinExecutionEngine({ provider, documents: registryDocuments(registry), gateway, runs: new ExecutionRunStore(path.join(directory, 'runs')), events })
   cleanups.push(() => rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
   cleanups.push(() => engine.shutdown())
   const session = await registry.create(driver.load(new TextEncoder().encode('before')), 'draft.md')
@@ -98,23 +99,7 @@ it.each(['blocked', 'recovered', 'cancelled', 'correctable', 'self-claim'] as co
     }
   } }
   const h = await fixture(provider)
-  const engine = new ExecutionEngine({ provider, registry: h.registry, gateway: h.gateway,
-    runs: new ExecutionRunStore(path.join(h.directory, 'runtime-runs')),
-    events: new ExecutionEventStore({ directory: path.join(h.directory, 'runtime-events') }),
-    files: { preflightMutation: async (_context: unknown, _name: string, raw: { path: string }) => ({ paths: [path.join(h.directory, raw.path)], outside: false }),
-      execute: async (_context: unknown, name: string, input: unknown) => {
-        executions++
-        if (name === 'file.write' && (input as { path?: string }).path === 'report.md') {
-          await writeFile(path.join(h.directory, 'report.md'), '当前报告')
-          return { data: { status: 'written', path: path.join(h.directory, 'report.md'), saved: true, dirty: false,
-            operationId: 'saved-report', beforeVersion: 'none', afterVersion: 'report-version' } }
-        }
-        if (executions === 1) { if (scenario === 'correctable') throw new Error('请先比较当前文件与磁盘版本'); throw new RangeError('Maximum call stack size exceeded') }
-        await writeFile(path.join(h.directory, 'lesson.html'), (input as { content: string }).content, { flag: 'wx' })
-        return { data: { status: 'written', path: path.join(h.directory, 'lesson.html'), saved: true, dirty: false,
-          operationId: 'saved-lesson', beforeVersion: 'none', afterVersion: 'lesson-version' } }
-      },
-    } as unknown as AgentFileService })
+  const engine = new ThinExecutionEngine({ provider, documents: registryDocuments(h.registry), gateway: h.gateway, runs: new ExecutionRunStore(path.join(h.directory, 'runtime-runs')), events: new ExecutionEventStore({ directory: path.join(h.directory, 'runtime-events') }) })
   cleanups.push(() => engine.shutdown())
   const started = await engine.start({ ...h.input, permission: 'workspace', workspaceRoot: h.directory })
   if (scenario === 'cancelled') {
@@ -694,12 +679,7 @@ it('routes programmatic children through the same Engine writer and retains only
     }
   } }
   const h = await fixture(provider)
-  const engine = new ExecutionEngine({ provider, registry: h.registry, gateway: h.gateway,
-    runs: new ExecutionRunStore(path.join(h.directory, 'ptc-runs')), events: new ExecutionEventStore({ directory: path.join(h.directory, 'ptc-events') }),
-    programmatic: new ProgrammaticToolRunner({ execute: async input => {
-      await input.call('text.replace', { content: 'ptc-after' })
-      return { status: 'completed', value: { changed: true } }
-    } }) })
+  const engine = new ThinExecutionEngine({ provider, documents: registryDocuments(h.registry), gateway: h.gateway, runs: new ExecutionRunStore(path.join(h.directory, 'ptc-runs')), events: new ExecutionEventStore({ directory: path.join(h.directory, 'ptc-events') }) })
   cleanups.push(() => engine.shutdown())
   const started = await engine.start({ ...h.input, capabilityProfile: 'general' }, undefined, undefined, programmaticTask)
   const final = await engine.wait(started.runId)
@@ -735,14 +715,7 @@ it.each([false, true])('reads a partial task programmatic child from its exact d
     if (call.name === 'text.replace' && ++writes === 2) return { kind: 'error', code: 'tool-outcome-unknown', message: '第二段原副作用尚未确认' }
     return execute(run, callId, call)
   })
-  const engine = new ExecutionEngine({ provider, registry: h.registry, gateway: h.gateway,
-    runs: new ExecutionRunStore(path.join(h.directory, 'lineage-runs')), events: new ExecutionEventStore({ directory: path.join(h.directory, 'lineage-events') }),
-    programmatic: new ProgrammaticToolRunner({ execute: async input => {
-      if (phase === 1) return { status: 'completed', value: await input.call('file.read', source()) }
-      await input.call('text.replace', { content: 'first-part' })
-      await input.call('text.replace', { content: 'unknown-part' })
-      return { status: 'completed', value: null }
-    } }) })
+  const engine = new ThinExecutionEngine({ provider, documents: registryDocuments(h.registry), gateway: h.gateway, runs: new ExecutionRunStore(path.join(h.directory, 'lineage-runs')), events: new ExecutionEventStore({ directory: path.join(h.directory, 'lineage-events') }) })
   cleanups.push(() => engine.shutdown())
   const first = await engine.start({ ...h.input, capabilityProfile: 'general' }, undefined, undefined, programmaticTask)
   const partial = await engine.wait(first.runId)
@@ -771,13 +744,7 @@ it.each([false, true])('keeps programmatic questions and superseded children out
     }
   } }
   const h = await fixture(provider)
-  const engine = new ExecutionEngine({ provider, registry: h.registry, gateway: h.gateway,
-    runs: new ExecutionRunStore(path.join(h.directory, 'question-runs')), events: new ExecutionEventStore({ directory: path.join(h.directory, 'question-events') }),
-    programmatic: new ProgrammaticToolRunner({ execute: async input => {
-      await input.call('ask_user', { question: '采用当前修改吗？', responseKind: 'confirm', options: [{ label: '采用' }] })
-      await input.call('text.replace', { content: 'confirmed' })
-      return { status: 'completed', value: 'finished' }
-    } }) })
+  const engine = new ThinExecutionEngine({ provider, documents: registryDocuments(h.registry), gateway: h.gateway, runs: new ExecutionRunStore(path.join(h.directory, 'question-runs')), events: new ExecutionEventStore({ directory: path.join(h.directory, 'question-events') }) })
   cleanups.push(() => engine.shutdown())
   engine.subscribe(event => { if (event.type === 'tool' && event.data.status === 'waiting') { questionId = event.itemId; waiting.resolve() } })
   const started = await engine.start({ ...h.input, capabilityProfile: 'general' }, undefined, undefined, programmaticTask)
@@ -1129,8 +1096,7 @@ it.each([false, true])('reads a stopped run exact full observation and original 
       yield response(request, '原完整结构与原PNG已精确读回，未重新观察。')
     }
   } }
-  const engine = new ExecutionEngine({ provider, registry: host.registry, gateway: host.tools,
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  const engine = new ThinExecutionEngine({ provider, documents: host, gateway: host.tools, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   cleanups.push(() => engine.shutdown())
   const first = await engine.start({ conversationId: 'conversation', taskId: 'observe', instruction: '查看当前页', selection,
     documents: [{ documentId: snapshot.documentId, writable: [] }] })

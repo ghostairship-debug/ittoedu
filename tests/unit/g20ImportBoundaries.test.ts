@@ -7,12 +7,12 @@ import { checkImportBoundaries, scanImportBoundaries, type ImportEdge } from '..
 const root = resolve(__dirname, '../..')
 const catalog = 'src/core/tools/ToolCatalog.ts'
 const gateway = 'src/core/tools/DocumentToolGateway.ts'
-const engine = 'src/main/workbench/execution/ExecutionEngine.ts'
+const engine = 'src/main/workbench/execution/thin/ThinExecutionEngine.ts'
 const external = 'src/main/workbench/external/ExternalMcpService.ts'
 const transport = 'src/main/workbench/external/ResidentMcpServer.ts'
 const sourceChain: ImportEdge[] = [
   { from: gateway, specifier: './ToolCatalog', to: catalog },
-  { from: engine, specifier: '../../../core/tools/DocumentToolGateway', to: gateway },
+  { from: engine, specifier: '../../../../core/tools/DocumentToolGateway', to: gateway },
   { from: external, specifier: '../../../core/tools/DocumentToolGateway', to: gateway },
 ]
 

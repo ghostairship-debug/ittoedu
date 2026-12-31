@@ -34,6 +34,10 @@ it('publishes all 12 ordinary tools, active extensions and the four GLX document
     loadToolsDefinition, workflowTool,
   ]
   const discovery = read('discovery.json') as { tools: { id: string; catalog: string; path: string }[]; protocols: { id: string }[] }
+  const desktop = read('protocols/desktop-nodes.json') as { nodes: Record<string, object> }
+  expect(Object.keys(desktop.nodes.author).sort()).toEqual(['image', 'observe', 'patch', 'read', 'sound', 'speak', 'write'])
+  expect(desktop.nodes.main_session).not.toHaveProperty('write')
+  expect(desktop.nodes.final_reply).toEqual({})
   const ids = (catalog: string) => discovery.tools.filter(entry => entry.catalog === catalog).map(entry => entry.id).sort()
   expect(ids('core')).toHaveLength(12)
   expect(ids('core')).toEqual(ordinaryTools.map(tool => tool.name).sort())

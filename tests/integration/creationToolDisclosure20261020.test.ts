@@ -130,13 +130,8 @@ it('does not let an ordinary run reach other registrations through a guessed pro
   } }
   const selection: ModelSelection = { model: 'fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture', protocol: 'openai-chat', baseURL: 'http://127.0.0.1:1/v1',
     accountId: 'fixture', auth: { kind: 'api-key', credentialRef: 'fixture' }, billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } }
-  const { ExecutionEngine } = await import('../../src/main/workbench/execution/ExecutionEngine')
-  const engine = new ExecutionEngine({ provider, registry: host.registry, gateway: host.tools, files: host.agentFiles,
-    runs: new ExecutionRunStore(path.join(root, 'runs')), events: new ExecutionEventStore({ directory: path.join(root, 'events') }),
-    programmatic: new ProgrammaticToolRunner({ async execute() {
-      invoked = true
-      return { status: 'completed', value: 'metadata' }
-    } }) })
+  const { ThinExecutionEngine } = await import('../../src/main/workbench/execution/thin/ThinExecutionEngine')
+  const engine = new ThinExecutionEngine({ provider, documents: host, gateway: host.tools, runs: new ExecutionRunStore(path.join(root, 'runs')), events: new ExecutionEventStore({ directory: path.join(root, 'events') }) })
   const started = await engine.start({ conversationId: 'c', taskId: 't', instruction: 'Inspect tool definitions', selection, workspaceRoot: root,
     contentOutput: { kind: 'content', documentId: document.documentId, target: { kind: 'markdown-range', from: 0, to: 6 } },
     documents: [{ documentId: document.documentId, writable: [{ kind: 'markdown-range', from: 0, to: 6 }] }] })

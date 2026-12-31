@@ -4,6 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { stripTypeScriptTypes } from 'node:module'
 import { z } from 'zod'
+import { nodeSchemas } from '../src/main/workbench/execution/thin/nodeSchemas'
 import { ordinaryTools, ordinaryToolRoute } from '../src/core/tools/ordinaryTools'
 import { describeExtensionTools } from '../src/core/tools/ToolCatalog'
 import { loadToolsDefinition } from '../src/core/tools/ToolRegistration'
@@ -115,7 +116,16 @@ export async function generateAiCapabilityArtifacts(
   resources.set('skills/manifest.json', readableResourceJson(skills.manifest))
   const entries: CourseAgentCapabilityEntry[] = []
   const allScopes = surfaces.flatMap(surface => owners.map(owner => `${surface}:${owner}`))
-  const scopeNote = '普通连接启动时确定核心工具。专业工具按真实授权和当前任务发现，离线索引只提供查询。'
+  const scopeNote = '工具目录列出宿主注册能力，实际可用项以当前授权和节点为准。桌面会话参见 desktop-nodes。'
+  const desktopNodes = 'protocols/desktop-nodes.json'
+  const nodes = Object.fromEntries(Object.entries(nodeSchemas).map(([node, schemas]) => [node,
+    Object.fromEntries(Object.entries(schemas).map(([name, schema]) => [name, z.toJSONSchema(schema, { target: 'draft-7' })]))]))
+  const summary = '主会话用 produce 委托作者，deliver 直接交付。交接结束当前批次。宿主保存和独立导出，按需零工具终答。'
+  resources.set(desktopNodes, readableResourceJson({ summary, nodes,
+    context: '内置会话可提问。选区工具按当前文档授权提供。受控 Codex 复用作者工具。' }))
+  entries.push({ id: 'desktop-nodes', kind: 'reference', path: desktopNodes, label: '桌面执行节点',
+    scopes: allScopes, carriers: ['workspace', 'html', 'markdown'], summary,
+    keywords: Object.values(nodeSchemas).flatMap(schema => Object.keys(schema)).join(' ') })
   const serviceNamespaces = new Set(['web', 'image', 'delegate', 'programmatic', 'mcp', 'workflow', 'media', 'tools'])
   const extensions = [
     ...describeExtensionTools().map(({ name, description, schema, manual }) => ({
@@ -181,7 +191,7 @@ export async function generateAiCapabilityArtifacts(
   const discovery = { version: 1, semanticVersion, query: 'query.mjs', data: 'discovery-data.json',
     usage: courseAgentCapabilityQueryHelp, scope: scopeNote,
     groups: { tools: 'query --kind tool', protocols: 'query --kind protocol', skills: 'query --kind skill', references: 'query --kind reference' },
-    tools,
+    tools, desktopNodes,
     protocols: entries.filter(entry => entry.kind === 'protocol').map(entry => ({ id: entry.id, path: entry.path })),
     cache: 'Reuse only with the same semanticVersion and the same query scope; source/material/observation versions are separate.',
   }
@@ -192,7 +202,7 @@ export async function generateAiCapabilityArtifacts(
   const index = { manifestVersion: AI_CAPABILITY_MANIFEST_VERSION, semanticVersion, protocols,
     surfaces, owners, carriers,
     discovery: 'discovery.json', skills: 'skills/manifest.json',
-    tools: discovery.tools, scope: scopeNote }
+    tools: discovery.tools, desktopNodes, scope: scopeNote }
   files.set('index.json', readableResourceJson(index))
   const sizeWarning = indexSizeWarning(index)
   if (sizeWarning) console.warn(sizeWarning)

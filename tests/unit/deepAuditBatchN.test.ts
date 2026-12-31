@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { registryDocuments } from '../fixtures/registryDocuments'
 import { EventEmitter } from 'node:events'
 import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -10,7 +11,7 @@ import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
 import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
 import { createDocumentJournal } from '../../src/main/workbench/documentJournal'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ProgrammaticToolRunner } from '../../src/main/workbench/execution/ProgrammaticToolRunner'
@@ -89,7 +90,7 @@ describe('deepAuditBatchN', () => {
           return { status: 'completed', value: 'returned-early' }
         },
       })
-      const engine = new ExecutionEngine({ registry, gateway, runs, events, provider, programmatic })
+      const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, runs, events, provider })
       const unsubscribe = engine.subscribe(event => {
         if (event.type === 'tool' && event.data.status === 'approval') approvalSeen()
       })

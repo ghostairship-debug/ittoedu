@@ -12,7 +12,7 @@ import { DocumentHostService } from '../../src/main/workbench/DocumentHostServic
 import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
 import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
 import { resolveSaveDestination } from '../../src/main/workbench/workbenchDeliveryAdapters'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { VisualAnalysisService } from '../../src/main/workbench/execution/VisualAnalysisService'
@@ -98,7 +98,7 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
   const runs = new ExecutionRunStore(path.join(directory, 'runs')), events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
   const observed: string[] = [], errors: unknown[] = [], turns = new Map<string, number>(), requests: ModelRequest[] = []
   const slow = gate(); cleanups.push(async () => slow.release())
-  let engine!: ExecutionEngine, parentTurns = 0, checks = 0, humanAttempts = 0, parentRunId = '', resuming = false, seals = 0
+  let engine!: ThinExecutionEngine, parentTurns = 0, checks = 0, humanAttempts = 0, parentRunId = '', resuming = false, seals = 0
   const preview = new Map<string, ObservationResult>(), previewCalls: Array<{ runId: string; revision: number; liveRevision: number }> = []
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ0sAAAAASUVORK5CYII=', 'base64')
   const visionSelection = { ...selection, model: 'creation-no-network-vision' }
@@ -377,7 +377,7 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
       cancelRun: runId => delegation.cancelRun(runId) } })
   const visualAnalysis = new VisualAnalysisService({ frozenSelection: async () => visionSelection, provider,
     observation: { readResource: input => host.tools.readObservationResource(input.runId, input.resourceId) } })
-  engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider, runs, events, visualAnalysis })
+  engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, events })
   const firstEngine = engine
   cleanups.push(async () => { slow.release(); await firstEngine.shutdown() })
   {
@@ -459,8 +459,7 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
     async resume(previous: ExecutionRunRecord) {
       await engine.shutdown()
       resuming = true; parentTurns = 0
-      engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider,
-        runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }), visualAnalysis })
+      engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
       const cold = engine; cleanups.push(() => cold.shutdown())
       const started = await cold.resume(previous.runId, { ...previous.input, taskId: 'resume-original-candidate' },
         async record => { parentRunId = record.runId })

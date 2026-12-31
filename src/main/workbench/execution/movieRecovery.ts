@@ -8,7 +8,7 @@ import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import { playbackSourceVersion, withVideoPlaybackPair } from '../delivery/DocumentDeliveryService'
 import { readDocumentFileVersion } from '../documentJournal'
 import { sourceResourceFiles, sourceResourcesCurrent } from '../documentSourceResources'
-import type { ExecutionEngineOptions } from './ExecutionEngine'
+import type { DocumentHostService } from '../DocumentHostService'
 import { deliveryPath, rejectedExport, writtenCompanion } from './executionOutcome'
 import { workspaceRevisionTarget } from './revisionDelivery'
 
@@ -109,7 +109,7 @@ export function movieRecovery(lineage: readonly ExecutionRunRecord[]) {
 /** Reopen the original in its current workspace grant. The old id cannot grant access
  * and a matching filename cannot substitute for the actual captured dependencies. */
 export async function resumeMovie(recovery: NonNullable<ReturnType<typeof movieRecovery>>, record: ExecutionRunRecord,
-  host: Pick<ExecutionEngineOptions, 'gateway' | 'registry' | 'files'>,
+  host: { gateway: DocumentHostService['tools']; registry: DocumentHostService['registry']; files?: DocumentHostService['agentFiles'] },
   send: (id: string, call: ModelToolCall, expected: Version) => Promise<ExecutionToolRecord>, live: () => boolean) {
   const { run, owner, intent, targets, changed } = recovery
   const { input, runId } = record, root = input.workspaceRoot

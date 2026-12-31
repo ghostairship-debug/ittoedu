@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { registryDocuments } from '../fixtures/registryDocuments'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -9,7 +10,7 @@ import { TextDriver } from '../../src/core/drivers/TextDriver'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
 import { prepareExecutionContentOutput, type HtmlAuthorFieldTarget } from '../../src/core/tools/ToolTargets'
 import { ElementChangeTracker } from '../../src/main/workbench/execution/ElementChangeTracker'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { captureSelection, selectionReference } from '../../src/renderer/workbench/SelectionContextController'
@@ -66,8 +67,7 @@ it.each([
   } }
   const root = await mkdtemp(join(tmpdir(), 'direct-html-field-'))
   const events = new ExecutionEventStore({ directory: join(root, 'events') })
-  const engine = new ExecutionEngine({ registry, gateway: new DocumentToolGateway(registry, [driver], randomUUID), provider,
-    runs: new ExecutionRunStore(join(root, 'runs')), events })
+  const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway: new DocumentToolGateway(registry, [driver], randomUUID), provider, runs: new ExecutionRunStore(join(root, 'runs')), events })
   const tracker = new ElementChangeTracker('card', initial.documentId, target, session, initial)
   try {
     const run = await engine.start({ conversationId: 'card', taskId: 'title', instruction, selection,
@@ -153,8 +153,7 @@ it.each(['parallel', 'update again', 'stop before reply', 'stop at comparison', 
   } }
   const root = await mkdtemp(join(tmpdir(), 'direct-glx-field-'))
   const events = new ExecutionEventStore({ directory: join(root, 'events') })
-  const engine = new ExecutionEngine({ registry, gateway: new DocumentToolGateway(registry, [driver], randomUUID), provider,
-    runs: new ExecutionRunStore(join(root, 'runs')), events })
+  const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway: new DocumentToolGateway(registry, [driver], randomUUID), provider, runs: new ExecutionRunStore(join(root, 'runs')), events })
   const read = () => {
     const { model } = session.read()
     if (model.kind !== 'text') throw new Error('Expected HTML')

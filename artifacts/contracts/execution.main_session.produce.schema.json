@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "to": {
+      "$ref": "#/$defs/__schema0"
+    },
+    "offline": {
+      "$ref": "#/$defs/__schema0"
+    },
+    "playback": {
+      "$ref": "#/$defs/__schema0"
+    },
+    "mp4": {
+      "$ref": "#/$defs/__schema0"
+    },
+    "video": {
+      "type": "object",
+      "properties": {
+        "pageId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "framing": {
+          "type": "string",
+          "enum": [
+            "content",
+            "page"
+          ]
+        },
+        "stageSelector": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hideSelector": {
+          "type": "string",
+          "minLength": 1
+        },
+        "width": {
+          "$ref": "#/$defs/__schema1"
+        },
+        "height": {
+          "$ref": "#/$defs/__schema1"
+        },
+        "fps": {
+          "type": "number",
+          "enum": [
+            24,
+            25,
+            30,
+            60
+          ]
+        },
+        "duration": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 3600
+        },
+        "audio": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "create",
+        "edit"
+      ]
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "html",
+        "project",
+        "animation"
+      ]
+    },
+    "needReply": {
+      "type": "boolean"
+    },
+    "instruction": {
+      "$ref": "#/$defs/__schema0"
+    }
+  },
+  "required": [
+    "to",
+    "action"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "__schema0": {
+      "type": "string",
+      "minLength": 1
+    },
+    "__schema1": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 1920,
+      "multipleOf": 2
+    }
+  }
+}

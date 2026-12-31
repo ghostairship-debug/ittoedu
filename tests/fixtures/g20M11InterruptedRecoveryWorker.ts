@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { EditSessionService } from '../../src/main/workbench/execution/EditSessionService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
@@ -111,7 +111,7 @@ async function main(): Promise<void> {
       await new Promise<never>(() => {})
     }
   } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, edits, runs, events, provider })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, runs, events, provider })
   const started = await engine.start({ conversationId: 'm11-conversation', taskId: 'm11-task',
     instruction: 'Replace OLD', selection, documents: [{ documentId: document.documentId,
       writable: [{ kind: 'markdown-range', from: 9, to: 12 }] }] })

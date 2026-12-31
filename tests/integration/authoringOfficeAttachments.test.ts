@@ -10,7 +10,7 @@ import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
 import { ComputeJobService } from '../../src/main/workbench/compute/ComputeJobService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
@@ -78,9 +78,7 @@ it('gives opening chat the visible recalculated sheet, keeps the original availa
         tool_calls: toolCalls.map(call => ({ id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })),
       }) } }
   } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles, materials,
-    runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }),
-    initialCompiler: new PayloadCompiler({ attachments: materials, serializePayload: serializeModelPayload }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, materials, runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }), initialCompiler: new PayloadCompiler({ attachments: materials, serializePayload: serializeModelPayload }) })
   const instruction = '根据排期介绍一下有哪些内容可用，先只讨论。'
   const attachmentId = original.id
   try {

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { registryDocuments } from '../fixtures/registryDocuments'
 import { describe, expect, it } from 'vitest'
 import { boundedModelValue, boundedToolResult, MODEL_DELIVERY_BYTES, modelJsonBytes, type ModelValuePage } from '../../src/core/tools/modelDeliveryBudget'
 import { projectExecutionContext, projectFinalDeliveryContext } from '../../src/main/workbench/execution/ExecutionContextProjection'
@@ -18,7 +19,7 @@ import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
 import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
 import { createDocumentJournal } from '../../src/main/workbench/documentJournal'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ProgrammaticToolRunner } from '../../src/main/workbench/execution/ProgrammaticToolRunner'
@@ -221,7 +222,7 @@ it('grants complete readback only to the actual executing PTC child in the real 
       expect(result).toMatchObject({ kind: 'read', data: { value: body } })
       return { status: 'completed', value: { length: (result as any).data.value.length, tail: (result as any).data.value.slice(-31) } }
     } })
-    const engine = new ExecutionEngine({ registry, gateway, runs, events, provider, programmatic })
+    const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, runs, events, provider })
     const started = await engine.start({ conversationId: 'a2-conversation', taskId: 'a2-task', instruction: '读取已有值，不做修改',
       selection: { ...selection('openai-chat'), contextWindow: 128_000 }, documents: [], workspaceRoot: directory },
       undefined, undefined, { delegatedBy: { runId: 'value-owner', jobId: 'value-worker' } })
@@ -271,7 +272,7 @@ it('reduces the newest multi-tool round to the real Engine request window withou
       yield { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: 'read-once-complete', nativeResponse: {},
         finishReason: 'stop', toolCalls: [], assistant: { role: 'assistant', content: '已获得片段，需要时按来源续读。' } }
     } }
-    const engine = new ExecutionEngine({ registry, gateway, runs, events, provider })
+    const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, runs, events, provider })
     const started = await engine.start({ conversationId: 'a2-aggregate', taskId: 'a2-aggregate', instruction: '读取该文档四次作比较，不做修改',
       selection: model, documents: [{ documentId: session.documentId, writable: [] }], workspaceRoot: directory })
     const final = await engine.wait(started.runId)

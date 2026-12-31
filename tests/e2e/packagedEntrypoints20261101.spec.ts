@@ -55,7 +55,7 @@ test('isolated current directory package opens files, previews PPTX, reads its r
     // Reuse the release verifier's byte comparison for the affected current build.
     const compiledEntries = [
       'dist-electron/main/index.js',
-      'dist-electron/main/workbench/execution/ExecutionEngine.js',
+      'dist-electron/main/workbench/execution/thin/ThinExecutionEngine.js',
       'dist-electron/main/workbench/execution/ExecutionDesktopService.js',
       'dist-electron/preload/index.js',
       'dist-renderer/index.html',

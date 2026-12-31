@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { registryDocuments } from '../fixtures/registryDocuments'
 import { afterEach, expect, it } from 'vitest'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -10,7 +11,7 @@ import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
 import { createDocumentJournal } from '../../src/main/workbench/documentJournal'
 import { EditSessionService } from '../../src/main/workbench/execution/EditSessionService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
@@ -38,9 +39,7 @@ async function fixture(provider: ModelProvider, visualAnalysis?: VisualAnalysisS
   const gateway = new DocumentToolGateway(registry, [driver], randomUUID)
   const compiler = new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('no attachment') } }, serializePayload: serializeModelPayload })
   const edits = new EditSessionService(registry, gateway)
-  const engine = new ExecutionEngine({ registry, gateway, provider, edits, ...(withCompiler ? { initialCompiler: compiler } : {}),
-    ...(visualAnalysis ? { visualAnalysis } : {}),
-    runs: new ExecutionRunStore(path.join(root, 'runs')), events: new ExecutionEventStore({ directory: path.join(root, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, provider, ...(withCompiler ? { initialCompiler: compiler } : {}), ...(visualAnalysis ? { visualAnalysis } : {}), runs: new ExecutionRunStore(path.join(root, 'runs')), events: new ExecutionEventStore({ directory: path.join(root, 'events') }) })
   const session = await registry.create(driver.load(new TextEncoder().encode('OLD tail')), 'draft.md')
   const snapshot = await session.drain()
   const input: ExecutionStart = { conversationId: 'c', taskId: 't', instruction: '改原选区', selection,

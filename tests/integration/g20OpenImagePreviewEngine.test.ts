@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { registryDocuments } from '../fixtures/registryDocuments'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -10,7 +11,7 @@ import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
 import { createDocumentJournal } from '../../src/main/workbench/documentJournal'
 import { EditSessionService } from '../../src/main/workbench/execution/EditSessionService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
@@ -48,8 +49,7 @@ async function run(vision: 'supported' | 'unsupported') {
   const gateway = new DocumentToolGateway(registry, [driver], randomUUID, { services: { openImages: {
     search: vi.fn(), preview: vi.fn(), readPreview: vi.fn(), fetch: vi.fn(),
   } } })
-  const engine = new ExecutionEngine({ registry, gateway, edits: new EditSessionService(registry, gateway),
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }), provider })
+  const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }), provider })
   const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3])
   const original = gateway.execute.bind(gateway)
   const execute = vi.spyOn(gateway, 'execute').mockImplementation(async (runId, callId, call) => call.name !== 'image.preview' ? original(runId, callId, call)
@@ -111,8 +111,7 @@ it('previews the original ready image from a prior workspace run through the rea
     yield requests.length === 1 ? complete(request, [{ id: 'preview', name: 'image.preview', argumentsText: JSON.stringify({ images: [reference] }) }])
       : complete(request)
   } }
-  const engine = new ExecutionEngine({ registry, gateway, edits: new EditSessionService(registry, gateway),
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }), provider })
+  const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }), provider })
   const started = await engine.start({ conversationId: 'conversation', taskId: 'task', instruction: '查看之前生成的图片',
     selection: selection('supported'), documents: [], permission: 'workspace', workspaceRoot: directory },
   undefined, undefined, { delegatedBy: { runId: 'parent', jobId: 'ready-preview' } })
@@ -188,8 +187,7 @@ it('sends a derived working image and restores original bytes for explicit histo
       mimeType: 'image/png', width: 1024, height: 768, byteLength: png.byteLength }] }),
     readPreview: () => ({ mimeType: 'image/png', bytes: png }), fetch: async () => ({ status: 'failed', reason: 'Unused' }),
   } } })
-  const engine = new ExecutionEngine({ registry, gateway, edits: new EditSessionService(registry, gateway),
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }), provider })
+  const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }), provider })
   cleanup.push(() => engine.shutdown())
   const start = await engine.start({ conversationId: 'images', taskId: 'inspect', instruction: '查看图片，需要细节时回读原图',
     selection: selection('supported'), documents: [], workspaceRoot: directory, permission: 'workspace' },

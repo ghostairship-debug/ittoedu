@@ -13,7 +13,7 @@ import { CHATGPT_RESPONSES_BASE_URL } from '../../src/main/workbench/providers/C
 import { ordinaryExternalCall } from '../../src/core/tools/ordinaryInput'
 import { webSearchSources } from '../../src/core/tools/modelToolResult'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { serializeModelRequest } from '../../src/main/workbench/providers/OpenAIChatProvider'
@@ -43,7 +43,7 @@ const hit = { title: '公开来源', url, sourceId: 'result-1' }
 
 type Step = { name: string; input: unknown }
 type Steps = (Step | Step[] | ((request: ModelRequest) => Step))[]
-type Approval = (engine: ExecutionEngine, runId: string, callId: string) => Promise<unknown>
+type Approval = (engine: ThinExecutionEngine, runId: string, callId: string) => Promise<unknown>
 async function run(steps: Steps | ((root: string, host: DocumentHostService) => { actions: Steps; images?: HostToolServices['images']; jobs?: HostJobService }),
   deny = false, professional = false, configured = true, desktop = false, onApproval?: Approval) {
   const root = await mkdtemp(join(tmpdir(), 'ordinary-external-'))
@@ -64,9 +64,7 @@ async function run(steps: Steps | ((root: string, host: DocumentHostService) => 
     async read() { throw Object.assign(new Error('无此作业'), { code: 'unknown-image-job' }) }, async stop() { throw new Error('无此作业') },
     async readResource() { throw new Error('无此资源') }, ...images } })
   const approvals: string[] = [], packets: ModelRequest[] = []
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles,
-    runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }),
-    provider: { async *stream(request) {
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }), provider: { async *stream(request) {
       const next = actions[packets.length]
       const step = typeof next === 'function' ? next(request) : next
       const calls = (Array.isArray(step) ? step : step ? [step] : []).map((call, i) => ({

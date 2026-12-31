@@ -1,3 +1,4 @@
+import { videoOptionsSchema } from './videoExport'
 import { studioPlanSchema, type StudioPlan } from './studioPlan'
 import { workflowLibraryRequestSchema } from './workflowLibrary'
 import { executionFileContextSchema, officeOnlySchema, type ExecutionFileContext } from './fileContext'
@@ -166,6 +167,10 @@ export const brainExecutorChoiceSchema = z.object({
 }).strict()
 export type BrainExecutorChoice = z.infer<typeof brainExecutorChoiceSchema>
 
+export const executionDirectOutputSchema = z.union([z.enum(executionDirectOutputs),
+      z.object({ action: z.literal('deliver'), to: id, offline: id.optional(), playback: id.optional(), mp4: id.optional(),
+        save: z.boolean().optional(), video: videoOptionsSchema.partial().optional() }).strict()])
+
 export const executionDesktopRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('acp'), request: acpDesktopRequestSchema }).strict(),
   z.object({ type: z.literal('acp-send'), ...identity, ...taskCapabilitySelectionSchema.shape, submissionId: z.uuid(), expectedRevision: index, text: z.string().refine(value => value.trim().length > 0), documents: z.array(executionDocumentReferenceSchema), permission: executionPermissionModeSchema, fileContext: executionFileContextSchema.optional() }).strict(),
@@ -184,7 +189,7 @@ export const executionDesktopRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('rename-conversation'), ...identity, expectedRevision: index, title: z.string().min(1) }).strict(),
   z.object({ type: z.literal('delete-conversation'), ...identity, expectedRevision: index }).strict(),
   z.object({ type: z.literal('send'), ...identity, submissionId: z.uuid(), expectedRevision: index, text: z.string(), documents: z.array(executionDocumentReferenceSchema), attachments: z.array(inputAttachmentReferenceSchema).default([]), mode: executionSubmissionModeSchema.default('queue'), retryOfRunId: id.optional(), disclosedSettings: disclosedSettingsSchema.optional(), permission: executionPermissionModeSchema.optional(),
-    orchestration: z.literal('workflow').optional(), studioPlan: studioPlanSchema.optional(), directOutput: z.enum(executionDirectOutputs).optional(),
+    orchestration: z.literal('workflow').optional(), studioPlan: studioPlanSchema.optional(), directOutput: executionDirectOutputSchema.optional(),
     editPageId: id.optional(), steeringRunId: id.optional(),
     advancementMode: executionAdvancementModeSchema.optional(), contentOutput: executionContentOutputSchema.optional(),
     materials: executionMaterialsSchema.optional(), webAuthorization: webTaskAuthorizationSchema.optional(), fileContext: executionFileContextSchema.optional(),

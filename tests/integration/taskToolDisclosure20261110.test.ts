@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { executionContextToolProfile } from '../../src/main/workbench/execution/ExecutionContextProjection'
@@ -102,8 +102,7 @@ it.each(['fixture', 'gpt-6.3-astra'])('keeps the connected ordinary definitions 
     requests.push(structuredClone(request))
     yield completed(request, requests.length === 1 ? { name: 'file.read', input: { source: 'project', path: 'page-a.html' } } : '已读取所选页面。')
   } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles,
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   const started = await engine.start({ conversationId: 'page-read', taskId: 'page-read', instruction: '读取当前所选页面。',
     selection: { ...selection, model }, documents: [grant], permission: 'workspace', workspaceRoot: directory })
   const run = await engine.wait(started.runId)
@@ -139,8 +138,7 @@ it('starts sibling professional workers with independent grants and inserts only
       input: { source: 'project', path: 'page-b.html', oldText: '范围外页面', newText: '<h1>真正进入正式草稿的标题</h1>' } })
     else yield completed(request, index === 4 ? '页面标题已提交。' : '本次范围已说明。')
   } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles,
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   const runner = new NativeTaskRunner({ engine: () => engine })
   const parent = await engine.start({ conversationId: 'prefix-parent', taskId: 'prefix-parent', instruction: '协调两个页面范围。',
     selection, documents: [{ documentId: session.documentId, writable: [{ kind: 'document' }] }], permission: 'workspace',

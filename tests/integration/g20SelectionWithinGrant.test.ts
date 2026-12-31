@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
@@ -25,8 +25,7 @@ async function fixture(provider: ModelProvider) {
   const model = { kind: 'markdown' as const, source: '基础态正文\n\n旁边的段落', resources: { assets: {}, components: {} } }
   const snapshot = await host.internalAPI.create(model, 'selection.md')
   const target = { kind: 'markdown-range' as const, from: 0, to: 5 }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider,
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   return { host, model, snapshot, target, engine }
 }
 const frozenSelection = (request: ModelRequest) => (JSON.parse(String(request.messages[1]!.content).split('：')[1]) as { selection: { target: string; writableTarget?: string; content?: { text: string } }[] }[])[0]!.selection[0]!

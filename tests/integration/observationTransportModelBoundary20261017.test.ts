@@ -7,7 +7,7 @@ import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { estimateSerializedTokens, modelContextBudget } from '../../src/core/execution/modelContextBudget'
 import { modelToolResult } from '../../src/core/tools/modelToolResult'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { HtmlActionService, type PublishedActionObservation } from '../../src/main/workbench/observation/HtmlActionService'
@@ -139,8 +139,7 @@ it('keeps bootstrap transport out of real observation tool messages, dispatched 
       } else yield complete(request, undefined, undefined, '已完成实际操作。')
     } }
     const runs = new ExecutionRunStore(path.join(directory, 'runs'))
-    const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, runs, events,
-      serializePayload: serializeModelPayload })
+    const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, events })
     const started = await engine.start({ conversationId: 'observation-boundary', taskId: 'observation-boundary',
       instruction: '观察实验，点击一次并输入42，然后说明结果。', selection,
       documents: [{ documentId: document.documentId, writable: [] }] })

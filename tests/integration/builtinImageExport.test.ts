@@ -7,7 +7,7 @@ import { expect, it, onTestFinished } from 'vitest'
 import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 import { artifactDeliverySource } from '../../src/core/tools/HostArtifactTools'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { MediaFilesService } from '../../src/main/workbench/mediaFiles/MediaFilesService'
@@ -63,12 +63,8 @@ async function run(mode: 'export' | 'edit' | 'ask' = 'export') {
         approvedTargetPath: approvedPaths?.find(value => resolve(value) === resolve(workspaceRoot, source.destination)) }),
   } })
   const requests: ModelRequest[] = []
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles,
-    runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }),
-    workflowLibrary: { hasEnabled: async () => false, enabled: async () => [] },
-    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
-      serializePayload: serializeModelPayload }),
-    provider: { async *stream(request) {
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }), initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
+      serializePayload: serializeModelPayload }), provider: { async *stream(request) {
       requests.push(structuredClone(request))
       const { requestId } = request
       const calls = requests.length === 1 ? [{ id: 'export', name: 'workflow', argumentsText: JSON.stringify(input) }] : []
@@ -76,8 +72,7 @@ async function run(mode: 'export' | 'edit' | 'ask' = 'export') {
         nativeResponse: {}, finishReason: calls.length ? 'tool_calls' : 'stop', toolCalls: calls,
         assistant: { role: 'assistant', content: calls.length ? '' : '停止导出。', ...(calls.length && { tool_calls:
           calls.map(c => ({ id: c.id, type: 'function' as const, function: { name: c.name, arguments: c.argumentsText } })) }) } }
-    } },
-  })
+    } } })
   onTestFinished(async () => {
     await engine.shutdown()
     draft.dispose()

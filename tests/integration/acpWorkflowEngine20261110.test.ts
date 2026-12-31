@@ -5,7 +5,7 @@ import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
@@ -44,7 +44,7 @@ async function fixture() {
   let host!: DocumentHostService, files!: AgentFileService
   const runsDirectory = path.join(directory, 'runs'), eventsDirectory = path.join(directory, 'events')
   const nativeRequests: ModelRequest[] = [], parentRequests: ModelRequest[] = [], errors: unknown[] = []
-  let engine!: ExecutionEngine, delegation!: DelegationJobService, parentId = '', resumeRequested = false
+  let engine!: ThinExecutionEngine, delegation!: DelegationJobService, parentId = '', resumeRequested = false
   const provider: ModelProvider = { async *stream(request) {
     try {
       const marker = '共享约定、目标、来源版本和成果如下：\n'
@@ -69,7 +69,7 @@ async function fixture() {
   })
   const jobOptions = { directory: path.join(directory, 'jobs'), copyRootBase: path.join(directory, 'copies'), acpRunner: acp,
     nativeRunner: new NativeTaskRunner({ engine: () => engine }) }
-  const engines: ExecutionEngine[] = [], services: DelegationJobService[] = []
+  const engines: ThinExecutionEngine[] = [], services: DelegationJobService[] = []
   const connect = () => {
     host = new DocumentHostService(path.join(directory, 'documents')); files = new AgentFileService(host)
     delegation = new DelegationJobService(jobOptions); services.push(delegation)
@@ -89,8 +89,7 @@ async function fixture() {
       readArtifact: (...args) => delegation.readArtifact(...args), cancel: (...args) => delegation.cancel(...args),
       cancelPending: (...args) => delegation.cancelPending(...args), cancelRun: runId => delegation.cancelRun(runId),
     } })
-    engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files, provider,
-      runs: new ExecutionRunStore(runsDirectory), events: new ExecutionEventStore({ directory: eventsDirectory }) })
+    engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(runsDirectory), events: new ExecutionEventStore({ directory: eventsDirectory }) })
     engines.push(engine)
     return engine
   }

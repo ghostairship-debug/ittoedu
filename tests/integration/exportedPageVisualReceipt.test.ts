@@ -4,7 +4,7 @@ import { basename, join } from 'node:path'
 import sharp from 'sharp'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
 
 it.each([
@@ -31,8 +31,8 @@ it.each([
     { name: 'run', input: { page: 'show.html', size: [600, 800] } },
   ] : '本轮已结束。', undefined, false, preview, true)
   // Advertise vision without attaching any reference image to the request.
-  const start = ExecutionEngine.prototype.start
-  const launch = vi.spyOn(ExecutionEngine.prototype, 'start').mockImplementationOnce(function (this: ExecutionEngine, input, ...rest) {
+  const start = ThinExecutionEngine.prototype.start
+  const launch = vi.spyOn(ThinExecutionEngine.prototype, 'start').mockImplementationOnce(function (this: ThinExecutionEngine, input, ...rest) {
     input.selection.connection.capabilities.vision = 'supported'
     return start.call(this, input, ...rest)
   })

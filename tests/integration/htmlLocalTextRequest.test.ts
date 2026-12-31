@@ -8,7 +8,7 @@ import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 import { htmlAuthorRead, rawPageRange } from '../../src/core/tools/htmlAuthorRead'
 import { htmlLocalText } from '../../src/core/tools/htmlLocalText'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { htmlPageChanges } from '../../src/main/workbench/execution/htmlPageChanges'
@@ -52,9 +52,7 @@ it.each(['html', 'glx', 'glx-tool'])('delivers conditional manual text as data o
       assistant: { role: 'assistant', content: calls.length ? '' : '已读取。', ...(calls.length ? { tool_calls: calls.map(call => ({
         id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
   } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles,
-    runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }),
-    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }), initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
       serializePayload: serializeModelPayload }) })
   const instruction = '这个按钮现在显示什么？'
   const { runId } = await engine.start({ conversationId: mode, taskId: mode, selection, permission: 'workspace', workspaceRoot: root,

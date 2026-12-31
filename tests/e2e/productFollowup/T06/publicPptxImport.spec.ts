@@ -35,8 +35,8 @@ test('T06 public Office PPTX import uses the actual converter and keeps text and
       const log = (phase: string, facts: unknown = {}) => fs.appendFileSync(input.checkpoints, JSON.stringify({ time: new Date().toISOString(), process: 'main', phase, facts }) + '\n')
       log('evaluate.entered')
       const load = (file: string) => { log('module.load.before', { file }); const module = requireProduct(path.join(input.root, 'dist-electron', file)); log('module.load.returned', { file }); return module }
-      const [{ documentHost }, { ExecutionEngine }, { ExecutionRunStore }, { ExecutionEventStore }, { DocumentHostService }] = await Promise.all([
-        load('main/workbench/documentHost.js'), load('main/workbench/execution/ExecutionEngine.js'), load('main/workbench/execution/ExecutionRunStore.js'),
+      const [{ documentHost }, { ThinExecutionEngine }, { ExecutionRunStore }, { ExecutionEventStore }, { DocumentHostService }] = await Promise.all([
+        load('main/workbench/documentHost.js'), load('main/workbench/execution/thin/ThinExecutionEngine.js'), load('main/workbench/execution/ExecutionRunStore.js'),
         load('main/workbench/execution/ExecutionEventStore.js'), load('main/workbench/DocumentHostService.js') ])
       const host = documentHost()
       const selection = { model: 'local-pptx-import', connection: { id: 'fixture', revision: 1, provider: 'fixture', protocol: 'openai-chat',
@@ -86,8 +86,7 @@ test('T06 public Office PPTX import uses the actual converter and keeps text and
           yield finish(request)
         }
       } }
-      const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider,
-        runs: new ExecutionRunStore(path.join(input.directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(input.directory, 'events') }) })
+      const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(input.directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(input.directory, 'events') }) })
       log('engine.start.before')
       const started = await engine.start({ conversationId: 'pptx', taskId: 'public-import', instruction: '导入PPTX为新的可编辑课件，改写文字并保存。',
         documents: [], selection, permission: 'workspace', workspaceRoot: input.workspace, capabilityProfile: 'office' },

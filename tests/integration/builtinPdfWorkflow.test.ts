@@ -8,7 +8,7 @@ import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { NativeTaskRunner } from '../../src/main/workbench/delegation/NativeTaskRunner'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import type { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
@@ -65,7 +65,7 @@ async function run(mode: 'merge' | 'replace' | 'omit' | 'plan' | 'stale-plan' | 
   const preflight = vi.spyOn(host.artifactDeliveries, 'preflight')
   const runs = new ExecutionRunStore(join(root, 'runs'))
   const events = new ExecutionEventStore({ directory: join(root, 'events') })
-  let engine!: ExecutionEngine
+  let engine!: ThinExecutionEngine
   const delegation = new DelegationJobService({ directory: join(root, 'jobs'), copyRootBase: join(root, 'copies'),
     nativeRunner: new NativeTaskRunner({ engine: () => engine }) })
   host.tools.configureHostServices({
@@ -78,12 +78,8 @@ async function run(mode: 'merge' | 'replace' | 'omit' | 'plan' | 'stale-plan' | 
     },
   })
   const requests: ModelRequest[] = []
-  engine = new ExecutionEngine({
-    registry: host.registry, gateway: host.tools, files: host.agentFiles, runs, events,
-    workflowLibrary: { enabled: async () => [], hasEnabled: async () => false },
-    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
-      serializePayload: serializeModelPayload }),
-    provider: { async *stream(request) {
+  engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, runs, events, initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
+      serializePayload: serializeModelPayload }), provider: { async *stream(request) {
       requests.push(structuredClone(request))
       if (requests.length === 1) {
         if (mode === 'stale-plan') await writePdf(b, 'Replacement')
@@ -94,8 +90,7 @@ async function run(mode: 'merge' | 'replace' | 'omit' | 'plan' | 'stale-plan' | 
         yield reply(request, JSON.stringify(mode === 'omit' ? { base: 'a.pdf' }
           : { output: 'a.pdf', append: [['b.pdf', 1], ['a.pdf', 1]] }))
       } else yield reply(request, '没有其他操作。')
-    } },
-  })
+    } } })
   onTestFinished(async () => {
     await engine.shutdown()
     await closeTestDocuments(host)

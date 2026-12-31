@@ -23,7 +23,7 @@ import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import { inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { createXlsx } from '../../src/main/workbench/office/xlsxContent'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { LangGraphWorkflowHost } from '../../src/main/workbench/execution/LangGraphWorkflowHost'
 import { workflowContextData } from '../../src/main/workbench/execution/workflowExecution'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
@@ -125,7 +125,7 @@ async function fixture(childStep: (request: ModelRequest, brief: Brief, turn: nu
   const runs = new ExecutionRunStore(path.join(directory, 'runs')), events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
   const grants = new Map<string, ToolRunGrant>(), signals = new Map<string, AbortController>()
   const requests: Array<{ request: ModelRequest; brief: Brief }> = [], providerErrors: unknown[] = [], turns = new Map<string, number>()
-  let engine!: ExecutionEngine, parentRequests = 0
+  let engine!: ThinExecutionEngine, parentRequests = 0
   let parentStep: ((request: ModelRequest, turn: number) => Reply | Promise<Reply>) | undefined
   let parentTurn = 0
   const provider: ModelProvider = { async *stream(request) {
@@ -233,9 +233,7 @@ async function fixture(childStep: (request: ModelRequest, brief: Brief, turn: nu
       cancel: (...args) => delegation.cancel(...args), cancelPending: (...args) => delegation.cancelPending(...args),
       cancelRun: runId => delegation.cancelRun(runId) },
   })
-  const makeEngine = (store: ExecutionRunStore) => new ExecutionEngine({ registry: host.registry, gateway: host.tools,
-    files, provider, runs: store, events, artifacts: host.artifactDeliveries, initialCompiler: options.initialCompiler,
-    collaborationPeers: runId => delegation.collaborationPeers(runId) })
+  const makeEngine = (store: ExecutionRunStore) => new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: store, events, initialCompiler: options.initialCompiler })
   engine = makeEngine(runs)
   cleanups.push(() => engine.shutdown())
   return { directory, workspaceRoot, host, runs, events, delegation, readArtifact, requests, get parentRequests() { return parentRequests },

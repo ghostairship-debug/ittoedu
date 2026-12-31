@@ -6,7 +6,7 @@ import path from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { EditSessionService } from '../../src/main/workbench/execution/EditSessionService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { createDocumentJournal, readDocumentFileVersion } from '../../src/main/workbench/documentJournal'
@@ -82,7 +82,7 @@ it.each(['generating', 'applied-unsaved', 'saving', 'save-after-rename'] as cons
     const sentinel: ModelProvider = { async *stream() { replayed += 1; throw new Error('Recovery must not call provider') } }
     const runs = new ExecutionRunStore(path.join(directory, 'runs'))
     const events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
-    const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, edits, runs, events, provider: sentinel })
+    const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, runs, events, provider: sentinel })
     if (barrier.runId) {
       const recovered = await engine.recover()
       expect(recovered).toHaveLength(1)

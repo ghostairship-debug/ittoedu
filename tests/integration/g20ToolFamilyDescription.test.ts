@@ -2,7 +2,7 @@
 import { block, programSession } from '../helpers/glxProgramSession'
 import { expect, it } from 'vitest'
 import path from 'node:path'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { modelToolWireName, serializeModelRequest } from '../../src/main/workbench/providers/OpenAIChatProvider'
@@ -31,8 +31,7 @@ it('discloses GLX and source editing together and changes only the selected orig
       source: 'project', path: 'card.html', oldText: 'color:#112233', newText: 'color:#0057B8' })
     else yield completed(request)
   } }
-  const engine = new ExecutionEngine({ registry: h.host.registry, gateway: tools, provider,
-    runs: new ExecutionRunStore(path.join(h.root, 'runs')), events: new ExecutionEventStore({ directory: path.join(h.root, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: h.host, gateway: tools, provider, runs: new ExecutionRunStore(path.join(h.root, 'runs')), events: new ExecutionEventStore({ directory: path.join(h.root, 'events') }) })
   const glxSelection = { pageId: 'start', blockIds: ['card'] }
   const run = await engine.wait((await engine.start({ conversationId: 'c', taskId: 'style', instruction: '把选中标题改成蓝色，文字不变',
     selection, workspaceRoot: h.root, permission: 'workspace',

@@ -1,6 +1,7 @@
 // @vitest-environment node
 // Real Engine, Gateway and durable job owners; execution backends are controlled
 // in-process fixtures. This does not run Python, an external model, or any UI.
+import { registryDocuments } from '../fixtures/registryDocuments'
 import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -14,7 +15,7 @@ import { DelegationJobService } from '../../src/main/workbench/delegation/Delega
 import type { CodexDelegationRunner } from '../../src/main/workbench/delegation/CodexDelegationRunner'
 import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
 import { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import type { ExecutionStart } from '../../src/shared/workbench/execution'
@@ -92,7 +93,7 @@ async function fixture(provider: ModelProvider, kind: ComputeBackend['kind'] = '
   const runs = new ExecutionRunStore(path.join(directory, 'runs'))
   const events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
   cleanup.push(() => events.flushPending())
-  const engine = new ExecutionEngine({ registry, gateway, provider, runs, events })
+  const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, provider, runs, events })
   const input: ExecutionStart = { conversationId: 'conversation', taskId: 'task', instruction: '完成已授权计算并查看结果',
     selection, permission: 'workspace', workspaceRoot, documents: [] }
   return { engine, gateway, runs, events, input, compute, computeStart, delegation, delegatedRun, scriptPath, freeze }

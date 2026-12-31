@@ -9,7 +9,7 @@ import { DocumentHostService } from '../../src/main/workbench/DocumentHostServic
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
 import { contextReadSchema, readContextMessage } from '../../src/main/workbench/execution/ContextReadTool'
 import { projectFinalDeliveryContext } from '../../src/main/workbench/execution/ExecutionContextProjection'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import type { ModelProvider } from '../../src/shared/workbench/modelProvider'
@@ -39,8 +39,7 @@ it('continues the delivered file text at its own offset while a live cursor stil
       nativeResponse: {}, finishReason: call ? 'tool_calls' : 'stop', toolCalls: calls.map(item => ({ id: item.id, name: item.function.name,
         argumentsText: item.function.arguments })), assistant: { role: 'assistant', content: call ? '' : '存档与当前版本不同。', ...(call && { tool_calls: calls }) } }
   } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: new AgentFileService(host),
-    runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }) })
   const started = await engine.start({ conversationId: 'c', taskId: 'read', instruction: '回读作者原文', documents: [], workspaceRoot,
     selection: { model: 'fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture', protocol: 'openai-chat', baseURL: 'https://fixture.invalid/v1',
       accountId: 'fixture', auth: { kind: 'api-key', credentialRef: 'fixture' }, billing: { kind: 'unknown' },

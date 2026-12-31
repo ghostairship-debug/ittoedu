@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { registryDocuments } from '../fixtures/registryDocuments'
 import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
@@ -14,7 +15,7 @@ import { patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../src/s
 import { htmlElementDetails } from '../../src/shared/html/htmlSourceEdits'
 import type { ComponentAuthorRecord } from '../../src/shared/html/preview/contracts'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ElementChangeTracker } from '../../src/main/workbench/execution/ElementChangeTracker'
@@ -35,7 +36,7 @@ function field(source: string, selector: string) {
 }
 
 const roots: string[] = []
-const engines: ExecutionEngine[] = []
+const engines: ThinExecutionEngine[] = []
 const desktops: ExecutionDesktopService[] = []
 afterEach(async () => {
   for (const desktop of desktops.splice(0)) await desktop.shutdown()
@@ -165,8 +166,7 @@ async function fixture(source: string, provider: ModelProvider, address: HtmlAut
     bindingKey: binding => binding.path, persistence: { append: async () => {}, save: async () => { throw new Error('No file save in this fixture') } } })
   const session = await registry.create(driver.load(new TextEncoder().encode(source)), 'selected.html')
   const gateway = new DocumentToolGateway(registry, [driver], randomUUID)
-  const engine = new ExecutionEngine({ registry, gateway, provider,
-    runs: new ExecutionRunStore(path.join(root, 'runs')), events: new ExecutionEventStore({ directory: path.join(root, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, provider, runs: new ExecutionRunStore(path.join(root, 'runs')), events: new ExecutionEventStore({ directory: path.join(root, 'events') }) })
   engines.push(engine)
   const input = (taskId: string, captured: HtmlAuthorFieldTarget = address) => ({ conversationId: 'card', taskId, instruction: '只改写当前选中的文字', selection,
     documents: [{ documentId: session.documentId, writable: [captured], selection: [captured] }],

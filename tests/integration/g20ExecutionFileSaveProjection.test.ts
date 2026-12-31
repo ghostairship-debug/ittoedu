@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { registryDocuments } from '../fixtures/registryDocuments'
 import { expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
@@ -6,7 +7,7 @@ import path from 'node:path'
 import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
 import type { AgentFileService } from '../../src/core/tools/AgentFileTools'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
@@ -64,8 +65,7 @@ it('persists saved status only for a file owner receipt confirming a saved creat
     ] : [])
   } }
   const eventDirectory = path.join(directory, 'events')
-  const engine = new ExecutionEngine({ registry, gateway, provider, files,
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: eventDirectory }) })
+  const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, provider, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: eventDirectory }) })
   const started = await engine.start({ conversationId: 'save-projection', taskId: 'owner-receipts',
     instruction: '检查保存事实投影', selection, documents: [], permission: 'workspace', workspaceRoot })
   const finished = await engine.wait(started.runId)

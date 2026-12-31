@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
@@ -57,7 +57,7 @@ it('keeps a committed first edit, discards late work after Stop, and resumes fro
     yield complete(request, [{ id: 'late-edit', name: 'file.patch', args: { target: oldSecondHandle, oldText: 'BBB', newText: 'LATE' } }])
   } }
   const runs = new ExecutionRunStore(runDirectory), events = new ExecutionEventStore({ directory: eventDirectory })
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider: firstProvider, runs, events })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider: firstProvider, runs, events })
   const original = await engine.start({ conversationId: 'conversation', taskId: 'original', instruction: '把第一处改为 FIRST，再把第二处改为 SECOND', selection,
     documents: [{ documentId: document.documentId, writable: [
       { kind: 'markdown-range', from: 0, to: 3 }, { kind: 'markdown-range', from: 4, to: 7 },
@@ -92,8 +92,7 @@ it('keeps a committed first edit, discards late work after Stop, and resumes fro
     }
     yield complete(request, [], '两处已完成')
   } }
-  const resumedEngine = new ExecutionEngine({ registry: reopened.registry, gateway: reopened.tools, provider: continuationProvider,
-    runs: new ExecutionRunStore(runDirectory), events: new ExecutionEventStore({ directory: eventDirectory }) })
+  const resumedEngine = new ThinExecutionEngine({ documents: reopened, gateway: reopened.tools, provider: continuationProvider, runs: new ExecutionRunStore(runDirectory), events: new ExecutionEventStore({ directory: eventDirectory }) })
   expect(await resumedEngine.recover()).toEqual([])
   expect(newRequests).toBe(0)
   const continuation = await resumedEngine.resume(original.runId, { conversationId: 'conversation', taskId: 'continued', instruction: '新的描述不会覆盖原目标', selection,

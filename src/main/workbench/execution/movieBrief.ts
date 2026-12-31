@@ -6,7 +6,7 @@ import type { ExecutionRunRecord, ExecutionStart } from '../../../shared/workben
 import { isIncompleteModelResponse } from '../../../shared/workbench/modelProvider'
 import { normalizeWorkspacePath, sameWorkspacePath } from '../../../shared/workspaceIdentity'
 import { contextMessageId, contextSourceIndex } from './ExecutionContextProjection'
-import type { Production } from './productionWorkflow'
+type MoviePlan = Parameters<typeof import('./revisionDelivery').movieDelivery>[0] & { to: string; animation?: boolean }
 
 type Recording = { path: string; content: string; language: string; role?: string; voice?: string; durationSeconds?: number }
 
@@ -37,14 +37,14 @@ function interruptedTask(run: ExecutionRunRecord, root: string, to: string) {
     && (request.failure?.outcome === 'unknown' || isIncompleteModelResponse(request.failure))
   if (run.status !== 'interrupted' && !((run.status === 'partial' || run.status === 'failed') && interruptedAuthor)) return
   const task = run.tools.findLast(tool => tool.call.name === 'produce')
-  const prior = task?.call.input as Partial<Production> | undefined
+  const prior = task?.call.input as Partial<MoviePlan> | undefined
   if (!task || task.state === 'returned' || !(prior?.mp4 || prior?.animation || prior?.playback) || typeof prior.to !== 'string'
     || !sameWorkspacePath(path.resolve(root, prior.to), path.resolve(root, to))) return
   return task
 }
 
 /** Follow only consecutive, visible, unanswered attempts to deliver this film. */
-export async function interruptedMovieBrief(input: ExecutionStart, job: Pick<Production, 'to' | 'mp4' | 'animation' | 'playback'>,
+export async function interruptedMovieBrief(input: ExecutionStart, job: MoviePlan,
   readRun: (id: string) => Promise<ExecutionRunRecord | null>): Promise<string | undefined> {
   const root = input.workspaceRoot, context = input.inputContext?.context
   if (!(job.mp4 || job.animation || job.playback) || !root || !context?.length) return

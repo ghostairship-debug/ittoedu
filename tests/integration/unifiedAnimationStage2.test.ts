@@ -8,7 +8,7 @@ import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
 import { writtenPages } from '../../src/main/workbench/execution/ordinaryReply'
-import { ExecutionEngine, type ExecutionEngineOptions } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine, type ThinExecutionEngineOptions } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { UnifiedSessionRuntime } from '../../src/main/workbench/execution/LangGraphWorkflowHost'
 import { conversationHistoryIndex } from '../../src/main/workbench/execution/ConversationHistoryIndex'
 import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
@@ -17,7 +17,7 @@ import { resolveExportDestination, resolveSaveDestination, workbenchExportWriter
 import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
 import type { ConversationRecord } from '../../src/shared/workbench/conversations'
 
-const originalStart = ExecutionEngine.prototype.start
+const originalStart = ThinExecutionEngine.prototype.start
 
 function trace() {
   const steps: string[] = []
@@ -78,10 +78,10 @@ async function history(record: ExecutionRunRecord) {
 
 // Replace just the native synthesizer and renderer. Publication, leases, graph, journals and file operations are real.
 async function studio(answer: Parameters<typeof creationWorkspace>[0], configureServices?: (services: HostToolServices) => void,
-  sample?: ExecutionEngineOptions['samplePageFrames'], creationCoordination = true) {
+  sample?: ThinExecutionEngineOptions['samplePageFrames'], creationCoordination = true) {
   const steps = trace()
   const configure = vi.spyOn(DocumentToolGateway.prototype, 'configureHostServices').mockImplementation(() => {})
-  const start = vi.spyOn(ExecutionEngine.prototype, 'start')
+  const start = vi.spyOn(ThinExecutionEngine.prototype, 'start')
   onTestFinished(() => { start.mockRestore(); configure.mockRestore() })
   const f = await creationWorkspace(answer, undefined, creationCoordination, preview, false, sample)
   const { host, workspaceRoot } = f
@@ -123,7 +123,7 @@ async function studio(answer: Parameters<typeof creationWorkspace>[0], configure
   }) })
   return { ...f, file, renders, renderedSources, synth, steps, start, failPlayer(value: boolean) { fail = value },
     async resume(run: ExecutionRunRecord) {
-      const engine = start.mock.contexts[0] as ExecutionEngine
+      const engine = start.mock.contexts[0] as ThinExecutionEngine
       const next = await engine.resume(run.runId, run.input)
       return engine.wait(next.runId)
     } }
@@ -218,37 +218,6 @@ it('resumes the author after a stream failure and reuses the confirmed local tak
   expect(await readFile(f.file('scene.html'), 'utf8')).toContain('data-duration="1"')
 })
 
-it('publishes a ready but unsaved take before resuming the author without another synthesis', async () => {
-  let resumed = false
-  const f = await studio((step, request) => {
-    if (step === 1) return create
-    if (step === 2) return speak
-    if (!resumed) throw Error('补存前中断')
-    const context = JSON.stringify(request.messages)
-    if (!context.includes('line.wav') || !context.includes('durationSeconds')) throw Error('缺少补存时长')
-    return spoken
-  })
-  const execute = ExecutionEngine.prototype['executeHost']
-  const spy = vi.spyOn(ExecutionEngine.prototype as unknown as { executeHost: typeof execute }, 'executeHost').mockImplementation(
-    (async function (this: ExecutionEngine, ...args: Parameters<typeof execute>) {
-      if (args[3].name === 'file.save') throw Error('已生成，尚未派发保存')
-      return execute.apply(this, args)
-    }))
-  onTestFinished(() => { spy.mockRestore() })
-  const first = await f.send('配音并创作动画')
-  spy.mockRestore()
-  expect(first.status, report(first)).not.toBe('completed')
-  expect(first.tools.find(t => t.call.name === 'media.start')?.result).toMatchObject({ kind: 'read', data: { job: { status: 'ready' } } })
-  await expect(readFile(f.file('line.wav'))).rejects.toMatchObject({ code: 'ENOENT' })
-  resumed = true
-  const next = await f.resume(first)
-  expect(next.status, report(next)).toBe('completed')
-  expect(next.tools.filter(t => t.call.name === 'file.save' && (t.call.input as { source?: string }).source === 'media:voice-1')).toHaveLength(1)
-  expect(f.synth).toHaveBeenCalledTimes(1)
-  expect(await readFile(f.file('line.wav'))).toEqual(wav(1))
-  expect(await readFile(f.file('scene.html'), 'utf8')).toContain('data-duration="1"')
-})
-
 const load = (...names: string[]) => ({ name: 'tools.load', input: { names } })
 const resources = { assets: {}, components: {} }
 const grant = ({ documentId, epoch, revision }: { documentId: string; epoch: string; revision: number }, pinned = true) =>
@@ -332,7 +301,7 @@ it('keeps the pinned unsaved note as the only save target next to an active page
   for (const doc of [note, page]) await f.host.internalAPI.dispatch({ documentId: doc.documentId, epoch: doc.epoch,
     actor: 'human', baseRevision: doc.revision, operationId: 'note-' + doc.documentId,
     mutation: { type: 'command', command: { type: 'markdown.replace', source: doc === note ? '手写笔记' : scene + '手改' } } })
-  f.start.mockImplementationOnce(function (this: ExecutionEngine, input, ...args) {
+  f.start.mockImplementationOnce(function (this: ThinExecutionEngine, input, ...args) {
     input.fileContext = { references: [], openFiles: [{ path: f.file('scene.html'), documentId: page.documentId, active: true, format: 'html' }] }
     return originalStart.call(this, input, ...args)
   })
@@ -406,7 +375,7 @@ it('recovers original command output after the final response disconnects, witho
   }, undefined, false) // Existing command-capable author. The production session cannot launch commands.
   const unsubscribe = f.events.subscribe(event => {
     if (event.type !== 'tool' || event.data.status !== 'approval') return
-    const engine = f.start.mock.contexts[0] as ExecutionEngine
+    const engine = f.start.mock.contexts[0] as ThinExecutionEngine
     approvals++
     void engine.decide({ runId: event.runId, callId: event.itemId, decision: 'allow' })
   })
@@ -509,7 +478,7 @@ it.each([false, true])('reviews animation edits at the committed revision with e
     observed.push({ epoch: draft.epoch, revision: draft.revision, source: String(draft.model.source) })
     return { frames: seconds.map(seconds => ({ seconds, url })), warnings: [] }
   })
-  f.start.mockImplementationOnce(function (this: ExecutionEngine, input, ...args) {
+  f.start.mockImplementationOnce(function (this: ThinExecutionEngine, input, ...args) {
     input.selection.connection.capabilities.vision = 'supported'
     return originalStart.call(this, input, ...args)
   })

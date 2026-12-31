@@ -9,7 +9,7 @@ import { DocumentDeliveryService } from '../../src/main/workbench/delivery/Docum
 import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
 import { resolveSaveDestination, resolveExportDestination, workbenchExportWriter } from '../../src/main/workbench/workbenchDeliveryAdapters'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { executionCompletionIssues, executionFinalReply } from '../../src/main/workbench/execution/executionOutcome'
@@ -59,7 +59,7 @@ function deferred() {
   return { promise, resolve }
 }
 
-function holdSettlement(engine: ExecutionEngine) {
+function holdSettlement(engine: ThinExecutionEngine) {
   const boundary = engine as unknown as { settlementRecord(record: ExecutionRunRecord): Promise<ExecutionRunRecord> }
   const settle = boundary.settlementRecord.bind(boundary)
   const entered = deferred(), release = deferred()
@@ -88,8 +88,7 @@ async function fixture(initialStep: Step) {
     catch (error) { providerErrors.push(error); throw error }
   } }
   const newEngine = (store: ExecutionRunStore) => {
-    const result = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files, provider, runs: store,
-      events: new ExecutionEventStore({ directory: eventsDirectory }) })
+    const result = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: store, events: new ExecutionEventStore({ directory: eventsDirectory }) })
     cleanups.push(() => result.shutdown())
     return result
   }
@@ -671,9 +670,9 @@ it('retains a completed write but replans an unstarted dependency with a new att
     }
     return execute(...args)
   })
-  const checkpoint = h.engine['checkpoint'].bind(h.engine)
+  const checkpoint = h.runs.save.bind(h.runs)
   let held = false
-  vi.spyOn(h.engine as unknown as { checkpoint(record: ExecutionRunRecord): Promise<void> }, 'checkpoint').mockImplementation(async record => {
+  vi.spyOn(h.runs, 'save').mockImplementation(async record => {
     await checkpoint(record)
     if (!held && record.tools.some(t => t.state === 'pending' && (t.call.input as { path?: string }).path === 'obsolete.txt')) {
       held = true

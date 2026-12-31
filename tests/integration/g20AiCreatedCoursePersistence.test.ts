@@ -12,7 +12,7 @@ import { serializeOpenAIResponsesRequest } from '../../src/main/workbench/provid
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
 import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { resolveSaveDestination } from '../../src/main/workbench/workbenchDeliveryAdapters'
@@ -67,8 +67,7 @@ async function fixture(step: (request: ModelRequest, turn: number) => Promise<Mo
   }) })
   let turn = 0
   const provider: ModelProvider = { async *stream(request) { yield response(request, await step(request, ++turn)) } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider, initialCompiler,
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, initialCompiler, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   let current = host
   cleanups.push(async () => {
     if (current === host) await engine.shutdown()

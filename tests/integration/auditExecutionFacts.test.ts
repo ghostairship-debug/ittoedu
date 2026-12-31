@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
@@ -71,7 +71,7 @@ async function fixture(mode: 'unverified' | 'unusable' | 'lost-ack' | 'missing-r
     const runs = new ExecutionRunStore(path.join(directory, 'runs'))
     const events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
     const observed: ExecutionEvent[] = []
-    const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, runs, events })
+    const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, events })
     engine.subscribe(event => observed.push(event))
     const started = await engine.start({ conversationId: 'facts', taskId: 'facts', instruction: '修改主题并读取结果',
       selection, workspaceRoot, permission: 'workspace', documents: [{ documentId: document.documentId, writable: [{ kind: 'document' }] }] })

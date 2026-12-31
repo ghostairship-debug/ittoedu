@@ -6,6 +6,7 @@
  * history. Terminal runs produce only the idempotent run.end event during
  * recover(); reconcileReceipts/publishCommit stayed behind for resume().
  */
+import { registryDocuments } from '../fixtures/registryDocuments'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
@@ -18,7 +19,7 @@ import { createDocumentJournal } from '../../src/main/workbench/documentJournal'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { EditSessionService } from '../../src/main/workbench/execution/EditSessionService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
@@ -69,9 +70,7 @@ async function engineFixture(runsCount: number) {
     record.compacted = { atRequest: 0, facts: 'x'.repeat(4096 + index * 4096) }
     await runs.save(record)
   }
-  const engine = new ExecutionEngine({ registry, gateway, edits, runs, events,
-    provider: { retrySafety: 'pure-generation', async *stream() { throw new Error('no model call expected during recover') } },
-    serializePayload: request => JSON.stringify(request) })
+  const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, runs, events, provider: { retrySafety: 'pure-generation', async *stream() { throw new Error('no model call expected during recover') } } })
   return { root, registry, gateway, edits, runs, events, engine }
 }
 

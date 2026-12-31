@@ -6,7 +6,7 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { createGlxModel } from '../../../src/core/drivers/GlxV2Driver'
 import { ordinaryTools } from '../../../src/core/tools/ordinaryTools'
 import { DocumentHostService } from '../../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../../src/main/workbench/execution/ExecutionRunStore'
 import { insertGlxFile } from '../../../src/main/workbench/glx/GlxInsert'
@@ -58,9 +58,7 @@ async function fixture() {
   const prepare = vi.spyOn(review, 'prepareFileMutation'), complete = vi.spyOn(review, 'completeFileMutation')
   const requests: ModelRequest[] = []
   let actions: Action[] = [], task = 0
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, changeReview: review,
-    runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }),
-    provider: { async *stream(request) {
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }), provider: { async *stream(request) {
       const action = actions[requests.length], id = 'call-' + requests.length
       requests.push(request)
       await action?.before?.()

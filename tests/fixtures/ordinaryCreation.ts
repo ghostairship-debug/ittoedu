@@ -16,7 +16,7 @@ import { DocumentDeliveryService } from '../../src/main/workbench/delivery/Docum
 import { buildHtmlDocumentDelivery } from '../../src/main/workbench/delivery/htmlDocumentDelivery'
 import { resolveExportDestination, resolveSaveDestination, workbenchExportWriter } from '../../src/main/workbench/workbenchDeliveryAdapters'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
-import { ExecutionEngine, type ExecutionEngineOptions } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine, type ThinExecutionEngineOptions } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { readMaterialResource, readRunMaterial } from '../../src/main/workbench/execution/MaterialReadTools'
@@ -54,11 +54,11 @@ function reply({ requestId }: ModelRequest, answer: Reply): ModelEvent {
 /** Native workers, source binding and artifact writes are real. Only the model response is scripted. */
 export async function creationWorkspace(
   answer: (turn: number, request: ModelRequest) => Answer | Promise<Answer>,
-  onSaved?: (engine: ExecutionEngine, runId: string, path: string) => Promise<void>,
+  onSaved?: (engine: ThinExecutionEngine, runId: string, path: string) => Promise<void>,
   creationCoordination?: boolean,
   htmlActions?: HostToolServices['htmlActions'],
   delivery = false,
-  samplePageFrames?: ExecutionEngineOptions['samplePageFrames'],
+  samplePageFrames?: ThinExecutionEngineOptions['samplePageFrames'],
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'general-creation-'))
   const workspaceRoot = join(dir, 'workspace')
@@ -66,7 +66,7 @@ export async function creationWorkspace(
   const host = new DocumentHostService(join(dir, 'documents')), files = new AgentFileService(host)
   const materials = new AttachmentService({ directory: join(dir, 'attachments') })
   const attachmentIds = new Set<string>()
-  let engine: ExecutionEngine
+  let engine: ThinExecutionEngine
   onTestFinished(async () => {
     await engine?.shutdown()
     for (const { documentId } of host.registry.list()) await host.operate({ type: 'close', documentId, discardDirty: true })
@@ -147,10 +147,7 @@ export async function creationWorkspace(
   } }
   const runs = new ExecutionRunStore(join(dir, 'runs'))
   const events = new ExecutionEventStore({ directory: join(dir, 'events') })
-  engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files, runs, materials, creationCoordination,
-    events, samplePageFrames,
-    workflowLibrary: { hasEnabled: async () => false, enabled: async () => [] },
-    initialCompiler: new PayloadCompiler({ attachments: materials, serializePayload: serializeModelPayload }) })
+  engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, materials, events, samplePageFrames, initialCompiler: new PayloadCompiler({ attachments: materials, serializePayload: serializeModelPayload }) })
   let runId: string
   async function send(instruction: string, pinned?: string[], documents: ExecutionStart['documents'] = [],
     attachments: InputAttachmentReference[] = [], context: InputContext['context'] = [], contextWindow?: number) {

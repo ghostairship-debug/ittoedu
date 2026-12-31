@@ -54,7 +54,7 @@ test('M09-T04 option-card answer continues the run, tab close preserves the ques
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const app = await launchSelectionApp(fixture.directory), page = await app.firstWindow(), pageErrors: string[] = []
   page.on('pageerror', error => pageErrors.push(error.message))
-  const evidence: Record<string, unknown> = { caseId: 'M09-T04', layer: 'real Electron window, real ExecutionEngine/Gateway, local SSE model', steps: [] }
+  const evidence: Record<string, unknown> = { caseId: 'M09-T04', layer: 'real Electron window, real ThinExecutionEngine/Gateway, local SSE model', steps: [] }
   const step = (value: Record<string, unknown>) => (evidence.steps as unknown[]).push(value)
   const assistant = page.locator('.element-ai-card:visible')
   const card = assistant.getByRole('region', { name: 'AI 的提问', exact: true })

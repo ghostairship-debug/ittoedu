@@ -10,7 +10,7 @@ import { DocumentHostService } from '../../src/main/workbench/DocumentHostServic
 import { NativeTaskRunner, type NativeTaskRequest } from '../../src/main/workbench/delegation/NativeTaskRunner'
 import { createNativeTaskRequirementsSource } from '../../src/main/workbench/delegation/nativeTaskRequirements'
 import { executionContextToolProfile } from '../../src/main/workbench/execution/ExecutionContextProjection'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
@@ -63,8 +63,7 @@ it('projects the verified HTML worker on the real first request and expands conn
       assistant: { role: 'assistant', content: next ? '' : '完成', ...(next && { tool_calls: toolCalls.map(tool => ({
         id: tool.id, type: 'function' as const, function: { name: tool.name, arguments: tool.argumentsText } })) }) } }
   } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider, runs,
-    events: new ExecutionEventStore({ directory: join(root, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, events: new ExecutionEventStore({ directory: join(root, 'events') }) })
   const runner = new NativeTaskRunner({ engine: () => engine })
   async function run(jobId: string, callId: string, ...actions: ModelToolCall[]) {
     const requirements = await runner.requirements(runId, { callId, intent })

@@ -5,7 +5,7 @@ import path from 'node:path'
 import PptxGenJS from 'pptxgenjs'
 import { expect, it, vi } from 'vitest'
 import { DocumentHostService } from '../../../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../../../src/main/workbench/execution/ExecutionEventStore'
 import { WorkspaceCreationOutcomeUnknown } from '../../../../src/main/workbench/WorkspaceFiles'
@@ -25,7 +25,7 @@ const selection: ModelSelection = { model: 'controlled-pptx-receipt', connection
 
 it('cold Engine lookup settles a PPTX create whose ACK was lost without converting creating reopening or renewing stopped authority', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'T06-pptx-cold-ack-'))
-  let releaseAck: () => void = () => {}, engine: ExecutionEngine | undefined
+  let releaseAck: () => void = () => {}, engine: ThinExecutionEngine | undefined
   try {
     const workspace = path.join(directory, 'workspace'), hostDirectory = path.join(directory, 'documents')
     await fs.mkdir(workspace)
@@ -88,7 +88,7 @@ it('cold Engine lookup settles a PPTX create whose ACK was lost without converti
         nativeResponse: {}, finishReason: 'tool_calls', toolCalls: [{ id: callId, name: 'office.importPptx', argumentsText: JSON.stringify(input) }],
         assistant: { role: 'assistant', content: '', tool_calls: [{ id: callId, type: 'function', function: { name: 'office.importPptx', arguments: JSON.stringify(input) } }] } } satisfies ModelEvent
     } }
-    engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider, runs, events })
+    engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, events })
     const start = await engine.start({ conversationId: 'conversation', taskId: 'original-pptx-import', instruction: '导入 source.pptx 为 imported.glx',
       documents: [], workspaceRoot: workspace, permission: 'workspace', selection, capabilityProfile: 'office' },
       undefined, undefined, { delegatedBy: { runId: 'office-parent', jobId: 'authorized-pptx-import' } })
@@ -117,8 +117,7 @@ it('cold Engine lookup settles a PPTX create whose ACK was lost without converti
     cold.tools.configureHostServices({ pptxImport: port(cold) })
     const coldCreate = vi.spyOn(cold.files, 'createFile'), coldPreparedCreate = vi.spyOn(cold.agentFiles, 'createPreparedCourse'), coldOpen = vi.spyOn(cold, 'open')
     const coldProvider: ModelProvider = { async *stream() { throw new Error('Historical receipt recovery must not call a model') } }
-    const coldEngine = new ExecutionEngine({ registry: cold.registry, gateway: cold.tools, files: cold.agentFiles, provider: coldProvider, runs: crashRuns,
-      events: new ExecutionEventStore({ directory: path.join(directory, 'cold-events') }) })
+    const coldEngine = new ThinExecutionEngine({ documents: cold, gateway: cold.tools, provider: coldProvider, runs: crashRuns, events: new ExecutionEventStore({ directory: path.join(directory, 'cold-events') }) })
     await coldEngine.recover(crash.runId)
     const recovered = (await crashRuns.read(crash.runId))!
     expect(recovered.tools[0]).toMatchObject({ state: 'returned', result: { kind: 'read', data: { status: 'saved', historical: true,

@@ -9,7 +9,7 @@ import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { modelToProjectData } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { NativeTaskRunner } from '../../src/main/workbench/delegation/NativeTaskRunner'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
@@ -57,9 +57,7 @@ async function fixture(options: { holdParent?: boolean; skills?: SkillServicePor
   } }
   const compiler = new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
     serializePayload: serializeModelPayload })
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles,
-    initialCompiler: compiler, runs: new ExecutionRunStore(path.join(directory, 'runs')),
-    events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, initialCompiler: compiler, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   cleanups.push(async () => { release(); await engine.shutdown() })
   const input = (id: string, extra: Partial<ExecutionStart> = {}): ExecutionStart => ({
     conversationId: id, taskId: id, instruction: '说明当前明确提供的方法与范围。', selection, documents: [],

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "114129fb3663d56e136be14e24277b85db8f87b531ee618ed5fe61286f33ea26",
+  "semanticVersion": "59d23b59e753ce99ace7d2b3624c1e41b39a668a50bb7f85228526448a38b8b7",
   "entries": [
     {
       "id": "ask_user",
@@ -157,6 +157,30 @@
         "markdown"
       ],
       "summary": "兼容入口：通过现有 Codex ACP 渠道把点名来源冻结到独立工作副本，沿原Job保存与封存成果。默认取当前打开稿；sourceVersion=disk选磁盘版。模型配置沿Agent原生设置，不再使用独立固定模型循环；缺少ACP入口时明确blocked，不安装、不换渠道。新Workflow用delegate.acp明确executor。"
+    },
+    {
+      "id": "desktop-nodes",
+      "kind": "reference",
+      "path": "protocols/desktop-nodes.json",
+      "label": "桌面执行节点",
+      "scopes": [
+        "page:project",
+        "page:page",
+        "page:block",
+        "canvas:project",
+        "canvas:page",
+        "canvas:block",
+        "source:project",
+        "source:page",
+        "source:block"
+      ],
+      "carriers": [
+        "workspace",
+        "html",
+        "markdown"
+      ],
+      "summary": "主会话用 produce 委托作者，deliver 直接交付。交接结束当前批次。宿主保存和独立导出，按需零工具终答。",
+      "keywords": "read patch produce deliver read write patch observe speak sound image"
     },
     {
       "id": "document.export",
@@ -2333,6 +2357,7 @@
   ],
   "resourcePaths": [
     "discovery.json",
+    "protocols/desktop-nodes.json",
     "query-core.mjs",
     "query.mjs",
     "schemas/glx-v2-bindings.json",

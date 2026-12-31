@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { estimateSerializedTokens, modelContextBudget } from '../../src/core/execution/modelContextBudget'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { OpenAIChatProvider, serializeModelRequest } from '../../src/main/workbench/providers/OpenAIChatProvider'
@@ -47,7 +47,7 @@ async function markdownFixture(name: string, provider: ModelProvider) {
   const document = await host.internalAPI.create({ kind: 'markdown', source: 'AAA BBB', resources: { assets: {}, components: {} } }, 'draft.md')
   const runs = new ExecutionRunStore(path.join(directory, 'runs'))
   const events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, runs, events })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, events })
   const input: ExecutionStart = { conversationId: name, taskId: 'first', instruction: '把 AAA 改成 FIRST', selection,
     documents: [{ documentId: document.documentId, writable: [{ kind: 'markdown-range', from: 0, to: 3 }] }] }
   return { host, document, runs, events, engine, input }
@@ -112,7 +112,7 @@ it('keeps committed and unresolved facts through compaction, lost tool ACK, netw
   const document = await host.internalAPI.create({ kind: 'markdown', source: 'AAA BBB', resources: { assets: {}, components: {} } }, 'draft.md')
   const runs = new ExecutionRunStore(runDirectory)
   const events = new ExecutionEventStore({ directory: eventDirectory })
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, runs, events })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, events })
   const input: ExecutionStart = { conversationId: 't09-conversation', taskId: 't09-original',
     instruction: '把 AAA 改为 FIRST，再把 BBB 改为 SECOND', selection: { ...localSelection, contextWindow: 50_000 },
     documents: [{ documentId: document.documentId, writable: [{ kind: 'markdown-range', from: 0, to: 3 }] }] }
@@ -147,8 +147,7 @@ it('keeps committed and unresolved facts through compaction, lost tool ACK, netw
     return restoredExecute(runId, callId, call)
   })
   const restoredEvents = new ExecutionEventStore({ directory: eventDirectory })
-  const restored = new ExecutionEngine({ registry: restoredHost.registry, gateway: restoredHost.tools, provider,
-    runs: new ExecutionRunStore(runDirectory), events: restoredEvents })
+  const restored = new ThinExecutionEngine({ documents: restoredHost, gateway: restoredHost.tools, provider, runs: new ExecutionRunStore(runDirectory), events: restoredEvents })
   expect(await restored.recover()).toEqual([])
   expect(requests).toHaveLength(3)
   expect(oldCalls).toHaveLength(2)
@@ -242,8 +241,7 @@ it('does not release an unresolved side effect after a no-op continuation and an
   const document = await host.internalAPI.create({ kind: 'markdown', source: 'AAA BBB', resources: { assets: {}, components: {} } }, 'draft.md')
   const runs = new ExecutionRunStore(path.join(directory, 'runs'))
   const events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, runs,
-    events })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, events })
   const input: ExecutionStart = { conversationId: 't09-side-effect', taskId: 'first', instruction: '把 AAA 改成 FIRST', selection,
     documents: [{ documentId: document.documentId, writable: [{ kind: 'markdown-range', from: 0, to: 3 }] }] }
   const first = await engine.start(input)

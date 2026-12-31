@@ -1,11 +1,12 @@
 // @vitest-environment node
+import { registryDocuments } from '../fixtures/registryDocuments'
 import { glxOfficeSession } from '../helpers/glxOfficeSession'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
 import { afterEach, expect, it, vi } from 'vitest'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ChatGPTImageProvider } from '../../src/main/workbench/images/ChatGPTImageProvider'
@@ -126,7 +127,7 @@ it('projects original image producer instants onto their own request/tool while 
       argumentsText: JSON.stringify({ kind: 'image', mode: 'create', prompt: 'private prompt for engine' }) })
     else yield completed(input)
   } }
-  const engine = new ExecutionEngine({ registry, gateway, events, runs: new ExecutionRunStore(path.join(directory, 'runs')), provider })
+  const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, events, runs: new ExecutionRunStore(path.join(directory, 'runs')), provider })
   const start: ExecutionStart = { conversationId: 'conversation', taskId: 'task', instruction: 'generate', selection: modelSelection,
     permission: 'full', workspaceRoot: directory, documents: [{ documentId: session.documentId, writable: [{ kind: 'document' }] }] }
   engine.subscribe(event => {
@@ -184,8 +185,7 @@ it('retains image job facts after stop revokes tool authority without applying t
     yield completed(input, { id: 'image-call', name: 'file.write',
       argumentsText: JSON.stringify({ kind: 'image', mode: 'create', prompt: 'private prompt for stop' }) })
   } }
-  const engine = new ExecutionEngine({ registry, gateway, events, runs: new ExecutionRunStore(path.join(directory, 'runs')),
-    provider, readImageTiming: id => images.readTiming(id) })
+  const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, events, runs: new ExecutionRunStore(path.join(directory, 'runs')), provider })
   const input: ExecutionStart = { conversationId: 'conversation', taskId: 'stopped-image', instruction: 'generate',
     selection: modelSelection, permission: 'full', workspaceRoot: directory, documents: [{ documentId: session.documentId, writable: [{ kind: 'document' }] }] }
   engine.subscribe(event => {

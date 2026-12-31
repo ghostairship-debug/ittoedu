@@ -11,7 +11,7 @@ import { artifactDeliverySource } from '../../src/core/tools/HostArtifactTools'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { NativeTaskRunner } from '../../src/main/workbench/delegation/NativeTaskRunner'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { preparePortableHtml } from '../../src/main/workbench/htmlImport/preparePortableHtml'
@@ -144,7 +144,7 @@ async function run(mode: Mode, wordSource = documentSource) {
   const library = mode === 'library' ? [{ ...libraryDraft({ name: '已有流程', brief: '', nodes: [
     { id: 'n1', kind: 'html', label: '简报', task: '生成简报', needs: [] },
   ] }), id: 'existing', enabled: true, updatedAt: 1, revision: 1 }] : []
-  let engine!: ExecutionEngine
+  let engine!: ThinExecutionEngine
   const delegation = new DelegationJobService({ directory: join(root, 'jobs'), copyRootBase: join(root, 'copies'),
     nativeRunner: new NativeTaskRunner({ engine: () => engine }) })
   host.tools.configureHostServices({
@@ -169,12 +169,8 @@ async function run(mode: Mode, wordSource = documentSource) {
     } },
   })
   const requests: ModelRequest[] = []
-  engine = new ExecutionEngine({
-    registry: host.registry, gateway: host.tools, files: host.agentFiles, runs, events,
-    workflowLibrary: { enabled: async () => library, hasEnabled: async () => library.length > 0 },
-    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
-      serializePayload: serializeModelPayload }),
-    provider: { async *stream(request) {
+  engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, runs, events, initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
+      serializePayload: serializeModelPayload }), provider: { async *stream(request) {
       requests.push(structuredClone(request))
       if (mode === 'workbook-page') {
         if (requests.length === 1) yield reply(request, '', { method: 'builtin.table@1', targetFile: output, companionFile: '来访.html',
@@ -235,8 +231,7 @@ async function run(mode: Mode, wordSource = documentSource) {
         yield reply(request, JSON.stringify(mode === 'document' ? documentPlan
           : { 清单: { add: { 合计: mode === 'divide' ? '=A2/B2' : '=A2*B2' } } }))
       } else yield reply(request, '没有其他操作。')
-    } },
-  })
+    } } })
   onTestFinished(async () => {
     await engine.shutdown()
     if (officeDraft) closeOfficeDraft(host.artifacts, original)

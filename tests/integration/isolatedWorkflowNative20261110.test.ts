@@ -5,7 +5,7 @@ import path from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { workflowNeedsReview } from '../../src/main/workbench/execution/workflowExecution'
 import { executionCompletionIssues } from '../../src/main/workbench/execution/executionOutcome'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
@@ -84,7 +84,7 @@ it.each(['studio', 'chat', 'chat-steer', 'chat-fill', 'chat-omit'])('uses one to
     if (steer && request.tools?.length) { yield complete(request, [], '已按原方案交付。'); return }
     yield complete(request, [], requests.length === (byChat ? 2 : 1) ? 'PAYLOAD_RESULT' : '```html\n' + html + '\n```')
   } }
-  let engine!: ExecutionEngine
+  let engine!: ThinExecutionEngine
   const delegation = new DelegationJobService({ directory: path.join(directory, 'jobs'), copyRootBase: path.join(directory, 'copies'),
     nativeRunner: new NativeTaskRunner({ engine: () => engine }) })
   const jobs = new HostJobService({ delegation, images: {} as ImageGenerationService })
@@ -108,11 +108,8 @@ it.each(['studio', 'chat', 'chat-steer', 'chat-fill', 'chat-omit'])('uses one to
     }, cancel: (...args) => delegation.cancel(...args),
     cancelPending: (...args) => delegation.cancelPending(...args), cancelRun: runId => delegation.cancelRun(runId),
   } })
-  engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: new AgentFileService(host), provider, runs,
-    workflowLibrary: { hasEnabled: async space => space === 'local', enabled },
-    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
-      serializePayload: serializeModelPayload }),
-    events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
+      serializePayload: serializeModelPayload }), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   try {
     const instruction = byChat ? '请帮我制作一份' + goal + (mixed ? '，另做一份独立入场须知 notice.html。' : '') : studioInstruction(plan)
     const started = await engine.start({ conversationId: 'studio', taskId: 'single', instruction,
@@ -201,7 +198,7 @@ it.each(['inline', 'paged', 'failed'])('passes only search evidence through the 
   const join = plan.nodes.at(-1)!
   if (mode === 'inline') plan.nodes.push(makeNode('worker', 'Follow-up', [join.id]))
   const provider: ModelProvider = { async *stream(request) { yield complete(request, [], 'RESEARCH_REPORT') } }
-  let engine!: ExecutionEngine
+  let engine!: ThinExecutionEngine
   const delegation = new DelegationJobService({ directory: path.join(directory, 'jobs'), copyRootBase: path.join(directory, 'copies'),
     nativeRunner: new NativeTaskRunner({ engine: () => engine }) })
   const jobs = new HostJobService({ delegation, images: {} as ImageGenerationService })
@@ -220,8 +217,7 @@ it.each(['inline', 'paged', 'failed'])('passes only search evidence through the 
       readArtifact: (...args) => delegation.readArtifact(...args), message: (...args) => delegation.message(...args),
       cancel: (...args) => delegation.cancel(...args), cancelPending: (...args) => delegation.cancelPending(...args),
       cancelRun: runId => delegation.cancelRun(runId) } })
-  engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: new AgentFileService(host), provider, runs,
-    events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   try {
     const started = await engine.start({ conversationId: 'studio', taskId: 'research', instruction: studioInstruction(plan),
       documents: [], workspaceRoot, selection, permission: 'workspace', orchestration: 'workflow', workflow: compileStudioPlan(plan),
@@ -269,7 +265,7 @@ it('runs independent native workers through LangGraph, checks fast output before
   const runs = new ExecutionRunStore(path.join(directory, 'runs')), events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
   const slowEntered = gate(), releaseSlow = gate(), timeline: string[] = [], providerErrors: unknown[] = []
   const requests = new Map<string, ModelRequest[]>(), joinSources: Array<{ source: string; path: string; version: string }> = []
-  let engine!: ExecutionEngine, parentId = '', fastChecked = false, parentRequests = 0
+  let engine!: ThinExecutionEngine, parentId = '', fastChecked = false, parentRequests = 0
   const provider: ModelProvider = { async *stream(request, options) {
     try {
       const marker = '共享约定、目标、来源版本和成果如下：\n'
@@ -327,8 +323,7 @@ it('runs independent native workers through LangGraph, checks fast output before
       readArtifact: (...args) => delegation.readArtifact(...args), message: (...args) => delegation.message(...args),
       cancel: (...args) => delegation.cancel(...args), cancelPending: (...args) => delegation.cancelPending(...args),
       cancelRun: runId => delegation.cancelRun(runId) } })
-  engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files, provider, runs, events,
-    collaborationPeers: runId => delegation.collaborationPeers(runId) })
+  engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, events })
   const readArtifact = delegation.readArtifact.bind(delegation)
   vi.spyOn(delegation, 'readArtifact').mockImplementation(async (...args) => {
     if (args[2] === 'fast.txt' && !fastChecked) {
@@ -389,7 +384,7 @@ it('cancels an admitted native child on real user steering and keeps the parent 
   const host = new DocumentHostService(path.join(directory, 'documents')), files = new AgentFileService(host)
   const runs = new ExecutionRunStore(path.join(directory, 'runs')), events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
   const childEntered = gate(), releaseChild = gate(), providerErrors: unknown[] = []
-  let engine!: ExecutionEngine, parentId = '', childId = '', childJob = '', childRoot = '', parentTurns = 0
+  let engine!: ThinExecutionEngine, parentId = '', childId = '', childJob = '', childRoot = '', parentTurns = 0
   const provider: ModelProvider = { async *stream(request, options) {
     try {
       const marker = '共享约定、目标、来源版本和成果如下：\n'
@@ -422,7 +417,7 @@ it('cancels an admitted native child on real user steering and keeps the parent 
       startNative: input => delegation.startNative(input), readArtifact: (...args) => delegation.readArtifact(...args),
       cancel: (...args) => delegation.cancel(...args), cancelPending: (...args) => delegation.cancelPending(...args),
       cancelRun: runId => delegation.cancelRun(runId) } })
-  engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files, provider, runs, events })
+  engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, events })
   const cancellation = vi.spyOn(delegation, 'cancelPending')
   const definition: WorkflowDefinition = { schemaVersion: 2, name: 'obsolete branch', nodes: [
     { id: 'old', kind: 'worker', task: 'OBSOLETE_WORKER', capabilityProfile: 'general', delegation: { outputs: ['late-child.txt'] } },

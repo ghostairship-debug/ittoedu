@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdtemp, readFile, rename, rm } from 'node:fs/promises'
+import { promises as fs } from 'node:fs'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { app, dialog, screen, type BrowserWindow, type WebContents } from 'electron'
@@ -617,9 +618,9 @@ export async function prepareVideo(host: DocumentHostService, snapshot: Document
     // The default filename (e.g. lantern.gif for lantern.html) may itself
     // be a source asset. Check the same capture that will be rendered.
     const source = isHtmlDocument(snapshot) ? await captureVideoHtml(host, snapshot, rendering) : undefined
-    const checkTarget = async (filename: string) => {
+    const checkTarget = async (filename: string, replacing?: boolean) => {
       if (source && await matchesHtmlSource(filename, source.sourcePaths(),
-        await selectedExportStamp(filename) !== undefined, source.navigationPaths))
+        replacing ?? (await selectedExportStamp(filename) !== undefined), source.navigationPaths))
         throw new Error('视频不能覆盖原稿引用的文件或正在编辑的文档，请另选文件名。')
     }
     if (destination) await checkTarget(destination)
@@ -675,6 +676,8 @@ export async function prepareVideo(host: DocumentHostService, snapshot: Document
       if (hasAudio) encodedTrack ??= await encodePlaybackTrack(audio, playerSignal)
       return buildPlayer(page, input, new Set(warnings), playerSignal, encodedTrack, speechEnd)
     }) : undefined
+    // A completed live take can be recovered independently of its temporary tracks.
+    if (take && !paired) for (const part of take.discard) await rm(part, { force: true }).catch(() => {})
     return { path: hasAudio ? movie : picture, hasAudio, speechEnd, warnings: [...warnings], dispose, playback, checkTarget,
       captureStatus: source?.captureStatus, renderStats, pictureFrames: pictures?.packed() }
   } catch (error) {
@@ -778,13 +781,15 @@ export async function exportVideo(parent: BrowserWindow, host: DocumentHostServi
     let retain = realtime
     try {
       if (original && await selectedExportStamp(original) !== stamp) throw new Error('原片已变化，请重新选择。')
-      await video.checkTarget(filePath)
+      // The picker owns overwrite intent. The publication owner handles a changed
+      // destination, including a directory that replaced the selected file.
+      await video.checkTarget(filePath, selected !== undefined)
       signal.throwIfAborted()
       // New files and non-repeatable takes must survive an uncertain publication.
       let candidate = video.path
       if (selected === undefined || realtime) {
         candidate = path.join(path.dirname(filePath), '.guoling-video-' + randomUUID() + '.tmp')
-        await rename(video.path, candidate)
+        await fs.rename(video.path, candidate)
       }
       retain = false
       const saved = await publishVideo(candidate, filePath, selected, signal, realtime)

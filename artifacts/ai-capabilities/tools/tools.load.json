@@ -29,7 +29,7 @@
     },
     "type": "object"
   },
-  "invocation": "普通连接启动时确定核心工具。专业工具按真实授权和当前任务发现，离线索引只提供查询。",
+  "invocation": "工具目录列出宿主注册能力，实际可用项以当前授权和节点为准。桌面会话参见 desktop-nodes。",
   "name": "tools.load",
   "version": 1
 }

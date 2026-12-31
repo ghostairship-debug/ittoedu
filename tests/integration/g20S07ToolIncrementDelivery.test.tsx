@@ -6,7 +6,7 @@ import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { callTool, residentMcpFixture } from '../helpers/residentMcpFixture'
@@ -88,9 +88,7 @@ it('S07-T01 receives three real HTTP SSE tool fragments and reopens one built-in
     baseURL: `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`, accountId: 'fixture-account',
     auth: { kind: 'api-key', credentialRef: 'fixture-secret-ref' }, billing: { kind: 'unknown' },
     capabilities: { tools: 'supported', stream: 'supported', vision: 'supported', reasoning: 'supported' } } }
-  const engine = new ExecutionEngine({ registry: h.host.registry, gateway: h.host.tools,
-    runs: new ExecutionRunStore(path.join(h.directory, 'runs')),
-    events: h.events, provider: new OpenAIChatProvider({ credentialResolver: async () => 'fixture-key' }) })
+  const engine = new ThinExecutionEngine({ documents: h.host, gateway: h.host.tools, runs: new ExecutionRunStore(path.join(h.directory, 'runs')), events: h.events, provider: new OpenAIChatProvider({ credentialResolver: async () => 'fixture-key' }) })
   const started = await engine.start({ conversationId: 'conversation', taskId: 'builtin-task', instruction: '读取当前文档', selection,
     documents: [{ documentId: h.document.documentId, writable: [] }] })
   // The fragments of one call show live on one card as the tool being prepared (coalesced, never the argument text).

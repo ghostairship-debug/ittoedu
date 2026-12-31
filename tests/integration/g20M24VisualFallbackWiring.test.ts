@@ -6,7 +6,7 @@ import path from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { VisualAnalysisService } from '../../src/main/workbench/execution/VisualAnalysisService'
@@ -61,8 +61,7 @@ it('journals a separate visual request and its usage before returning analysis t
   const visual = new VisualAnalysisService({ frozenSelection: async () => selection(baseURL, 'frozen-vision', 'supported'),
     provider, observation: { readResource: input => host.tools.readObservationResource(input.runId, input.resourceId) } })
   const events = new ExecutionEventStore({ directory: path.join(root, 'events') })
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools,
-    runs: new ExecutionRunStore(path.join(root, 'runs')), events, provider, visualAnalysis: visual })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, runs: new ExecutionRunStore(path.join(root, 'runs')), events, provider })
   const start = await engine.start({ conversationId: 'conversation', taskId: 'visual', instruction: '看当前页',
     selection: selection(baseURL, 'conversation', 'unsupported'), visionSelection: selection(baseURL, 'frozen-vision', 'supported'),
     documents: [{ documentId: created.documentId, writable: [] }] })

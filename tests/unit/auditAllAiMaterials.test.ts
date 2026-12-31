@@ -7,7 +7,7 @@ import path from 'node:path'
 import sharp from 'sharp'
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
 import { dispatchMaterialTool } from '../../src/main/workbench/execution/MaterialReadTools'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { LessonMaterials } from '../../src/main/lessonMaterials'
 import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 const roots: string[] = []
@@ -78,7 +78,7 @@ it('CA-308 maps scan gaps to a representation reference that is directly readabl
 it('CA-197 rebuilds read/find derived grants from actual original-linked receipt IDs, excluding unrelated IDs', async () => {
   const original = { id: 'original', digest: 'digest', byteLength: 1 }, derived = { id: 'derived', derivedFrom: original.id, digest: 'digest', byteLength: 1 }, foreign = { id: 'foreign', derivedFrom: 'other', digest: 'digest', byteLength: 1 }
   const record = { runId: 'r', input: { conversationId: 'c' }, initialPayload: { explicitAttachments: [{ attachmentId: original.id }] }, tools: [{ state: 'returned', call: { name: 'material.read' }, result: { kind: 'read', data: { attachmentId: original.id, admittedSourceIds: [derived.id, foreign.id] } } }] }
-  const h = Object.assign(Object.create(ExecutionEngine.prototype), { continuationLineage: async () => [record], options: { materials: { readSnapshot: async (id: string) => [original, derived, foreign].find(item => item.id === id) } } })
+  const h = Object.assign(Object.create(ThinExecutionEngine.prototype), { continuationLineage: async () => [record], options: { materials: { readSnapshot: async (id: string) => [original, derived, foreign].find(item => item.id === id) } } })
   expect([...(await h.materialSourceIds(record))]).toEqual(['original', 'derived'])
 })
 it('resumes only frozen path reads from the continued task, even after the original file changes', async () => {
@@ -92,7 +92,7 @@ it('resumes only frozen path reads from the continued task, even after the origi
   const accepted = await receipt('prior', '原始稿.txt'), unrelated = await receipt('other', '其他稿.txt')
   const prior = { runId: 'prior', tools: [accepted, unrelated] }
   const next = { runId: 'next', taskContinuedFrom: 'prior', input: { conversationId: 'c' }, tools: [] }
-  const engine = Object.assign(Object.create(ExecutionEngine.prototype), { continuationLineage: async () => [next, prior],
+  const engine = Object.assign(Object.create(ThinExecutionEngine.prototype), { continuationLineage: async () => [next, prior],
     options: { materials: service } })
   expect([...await engine.materialSourceIds(next)]).toEqual([accepted.result.data.attachmentId])
   expect([...await engine.materialSourceIds({ ...next, taskContinuedFrom: undefined })]).toEqual([])

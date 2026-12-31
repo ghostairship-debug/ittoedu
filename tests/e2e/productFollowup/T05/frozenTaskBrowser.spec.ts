@@ -46,10 +46,10 @@ test('T05 public Engine uses frozen Main task authorization and real Electron DO
         catch (error) { log('module.load.error', { file, error: String(error) }); throw error }
       }
       const [{ DocumentHostService }, { ManagedBrowserMcpService }, { BrowserActionApprovals }, { createElectronEmbeddedBrowserFactory },
-        { browserTaskActionWithinGrant, managedBrowserGrantForRun }, { ExecutionEngine }, { ExecutionRunStore }, { ExecutionEventStore }] = await Promise.all([
+        { browserTaskActionWithinGrant, managedBrowserGrantForRun }, { ThinExecutionEngine }, { ExecutionRunStore }, { ExecutionEventStore }] = await Promise.all([
         load('main/workbench/DocumentHostService.js'), load('main/workbench/externalTools/ManagedBrowserMcpService.js'),
         load('main/workbench/externalTools/BrowserActionApprovals.js'), load('main/workbench/browserEmbedded/ElectronEmbeddedBrowser.js'),
-        load('main/workbench/workbenchToolServices.js'), load('main/workbench/execution/ExecutionEngine.js'),
+        load('main/workbench/workbenchToolServices.js'), load('main/workbench/execution/thin/ThinExecutionEngine.js'),
         load('main/workbench/execution/ExecutionRunStore.js'), load('main/workbench/execution/ExecutionEventStore.js'),
       ])
       log('imports.returned')
@@ -150,10 +150,7 @@ test('T05 public Engine uses frozen Main task authorization and real Electron DO
       runs.save = async (record: any) => { await save(record); log('run.checkpoint.durable', { runId: record.runId, status: record.status, failure: record.failure,
         requests: record.requests.map((request: any) => ({ requestId: request.requestId, state: request.state })),
         tools: record.tools.map((tool: any) => ({ callId: tool.callId, name: tool.call.name, state: tool.state, result: tool.result })) }) }
-      const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider,
-        runs, events: new ExecutionEventStore({ directory: path.join(input.directory, 'events') }),
-        authorizeBrowserActionFromTask: (action: any) => service.authorizeTaskAction(action),
-      })
+      const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, events: new ExecutionEventStore({ directory: path.join(input.directory, 'events') }) })
       log('engine.constructed')
       engine.subscribe((event: any) => { log('engine.event', { type: event.type, runId: event.runId, itemId: event.itemId, data: event.data }); if (event.type === 'tool' && event.data.status === 'approval') { denied.push(event.data); void engine.decide({ runId: event.runId, callId: event.itemId, decision: 'deny' }).then(() => log('approval.deny.returned'), (error: unknown) => log('approval.deny.error', { error: String(error) })) } })
       log('engine.start.before')

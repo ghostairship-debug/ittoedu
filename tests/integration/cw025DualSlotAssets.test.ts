@@ -13,7 +13,7 @@ import type { ImageProviderPort } from '../../src/main/workbench/images/ImagePro
 import { imageProvenance } from '../../src/main/workbench/images/imageRoute'
 import { frozenImageRoles } from '../../src/main/workbench/images/frozenImageRoles'
 import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { pageDeliveryTimingBreakdown } from '../../src/main/workbench/execution/effectivePageDraft'
@@ -478,9 +478,7 @@ async function createPages(inputs: object[], denied?: string, options: { previou
   vi.doMock('../../src/main/workbench/workbenchToolServices.js', () => ({ workbenchImageService: () => images }))
   configureImages(host, images, options.connection)
   let requests = 0
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles,
-    runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }),
-    provider: { async *stream(request) {
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }), provider: { async *stream(request) {
       const calls = (requests++ ? [] : inputs).map((input, index) => ({
         id: 'call-' + index, name: 'html.create', argumentsText: JSON.stringify(input),
       }))
@@ -590,153 +588,6 @@ it('creates two pages in one model turn with independent bg jobs and explicit cr
   expect(runTool).not.toHaveBeenCalled()
 })
 
-/** Hold the author at a local stream boundary so the actual host, approvals,
- * steering journal and file preflight can be interleaved without sleeps. */
-async function hostRun(images?: ImageGenerationService, now?: () => number) {
-  const root = await mkdtemp(join(tmpdir(), 'cw025-'))
-  const host = new DocumentHostService(join(root, 'journal'))
-  const runs = new ExecutionRunStore(join(root, 'runs'))
-  const entered = deferred<void>(), release = deferred<void>()
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles,
-    runs, now, events: new ExecutionEventStore({ directory: join(root, 'events') }),
-    programmatic: new ProgrammaticToolRunner({ async execute({ call }) {
-      return { status: 'completed', value: await call('file.write', { mode: 'create', path: 'old.html', content: '<p>old</p>' }) }
-    } }),
-    provider: { async *stream() { entered.resolve(); await release.promise } } })
-  if (images) configureImages(host, images)
-  const send = vi.spyOn(host.tools, 'executeOrdinaryExternal')
-  if (!images) send.mockResolvedValue(failed)
-  const approvals: string[] = []
-  engine.subscribe(event => {
-    if (event.type === 'tool' && event.data.status === 'approval') approvals.push(event.itemId)
-  })
-  const { runId } = await engine.start({ conversationId: 'offline', taskId: 'task', instruction: '本机测试',
-    documents: [], workspaceRoot: root, permission: 'workspace', selection })
-  onTestFinished(async () => {
-    const stop = engine.stop(runId)
-    release.resolve()
-    await stop
-    await rm(root, { recursive: true, force: true, maxRetries: 4 })
-  })
-  await entered.promise
-  const active = engine['active'].get(runId)!
-  const invoke = (id: string, call: ModelToolCall) => engine['executeHost'](active, id, 'request', call, 0)
-  const generate = (id: string) => invoke('page:art:' + id, { name: 'image.generate', input: { prompt: id } })
-  const decide = async (id: string, decision: 'allow' | 'deny') => {
-    const callId = 'page:art:' + id
-    await vi.waitFor(() => expect(approvals).toContain(callId))
-    await engine.decide({ runId, callId, decision })
-  }
-  return { engine, host, root, runs, runId, send, approvals, invoke, generate, decide }
-}
-
-it('retains a ready job when the gateway cannot read its resource and recovers by status alone', async () => {
-  const provider = vi.fn<ImageProviderPort['generate']>(async request => ({
-    status: 'completed', images: [png(blue)], provenance: imageProvenance(request),
-  }))
-  const images = memoryImages(provider)
-  const resourceId = 'image_' + 'a'.repeat(64)
-  vi.spyOn(images as unknown as { storeImage: ImageGenerationService['storeImage'] }, 'storeImage')
-    .mockResolvedValue({ resourceId, digest: 'a'.repeat(64), mimeType: 'image/png', width: 2, height: 4, byteLength: png(blue).bytes.length })
-  const issue = vi.spyOn(images, 'readReadyResourceFromJob').mockRejectedValueOnce(
-    new ImageGenerationError('image-continuation-resource-missing', 'missing')).mockResolvedValue(png(blue))
-  const { host, runId, runs, generate, decide, invoke, approvals } = await hostRun(images)
-  const first = generate('character')
-  await decide('character', 'allow')
-  const operationId = host.tools.operationIdentity(runId, 'page:art:character'), job = 'image-' + operationId
-  expect((await first).result).toMatchObject({ kind: 'error', code: 'image-continuation-resource-missing',
-    data: { job, operationId, status: 'ready', stopped: false, resources: [] } })
-  const tools = (await runs.read(runId))!.tools
-  const inherited = unfinishedPageAssetTools([{ ...tools[0], callId: 'page',
-    call: { name: 'html.create', input: { assets: [character] } }, result: read({ savedPage: 'a.html', missing: ['cw-result:character'] }) }, ...tools])
-  const existingJobs = recoverPageAssetJobs([], 'resumed', inherited)
-  expect(existingJobs.get('character')).toMatchObject({ jobId: job, operationId, status: 'ready' })
-  const runTool = vi.fn(async (step: string, call: ModelToolCall) => {
-    expect(call.name).toBe('image.status')
-    return invoke('resumed:' + step, call)
-  })
-  const result = await assemblePageAssets({ content, slots: [character], existingJobs, canGenerate: true, runTool })
-  expect(runTool.mock.calls).toEqual([['art:character', { name: 'image.status', input: { job } }]])
-  expect(result.assets[0]).toMatchObject({ jobId: job, operationId, status: 'ready', applied: true })
-  expect(approvals).toEqual(['page:art:character'])
-  expect(provider).toHaveBeenCalledOnce()
-  expect(issue).toHaveBeenCalledTimes(2)
-})
-
-it.each(['failed', 'stopped'] as const)('reads a %s ancestor without adopting the job or its cancellation rights', async status => {
-  const images = memoryImages(async request => ({ status: 'failed', provenance: imageProvenance(request),
-    failure: { kind: 'quota', outcome: 'rejected', code: 'image-http-429', message: 'quota' } }))
-  const readOriginal = images.read.bind(images)
-  const readJob = vi.spyOn(images, 'read'), stop = vi.spyOn(images, 'stop')
-  const { host, root, runId, invoke, generate, decide } = await hostRun(images)
-  const job = 'image-ancestor'
-  const original = await images.run({ jobId: job, runId: 'parent', operation: 'generate', prompt: 'old',
-    documentId: 'workspace:' + documentDigest({ root }),
-    selection: { imageModel: 'offline', connection: { ...selection.connection, imageProtocol: 'openai-images' } } })
-  readJob.mockImplementation(async id => id === job ? { ...original, status, stopped: status === 'stopped' } : readOriginal(id))
-  host.tools.authorizeContinuationReads(runId, ['parent'])
-  const coordinator = host.tools['hostTools']
-  expect((await invoke('poll', { name: 'image.status', input: { job } })).result).toMatchObject({
-    kind: 'read', data: { job, status, stopped: status === 'stopped', resources: [] },
-  })
-  expect(coordinator['jobs'].has(job)).toBe(false)
-  await expect(coordinator.jobCancel(runId, { kind: 'image', jobId: job })).rejects.toThrow('图片作业不属于当前任务工作空间的已完成成果')
-  expect(stop).not.toHaveBeenCalled()
-  const fresh = generate('fresh')
-  await decide('fresh', 'deny')
-  expect((await fresh).result).toMatchObject({ code: 'user-denied' })
-})
-
-it.each(['steering', 'direct 429', 'status 429'])('blocks the provider after approval when %s arrives during running persistence', async cause => {
-  const saving = deferred<void>(), release = deferred<void>()
-  const provider = vi.fn<ImageProviderPort['generate']>(async request => {
-    // A quota rejection is a terminal HTTP 429, without a retry timer.
-    if (request.prompt === 'background') await saving.promise
-    return { status: 'failed', provenance: imageProvenance(request), failure: {
-      outcome: 'rejected', kind: 'quota', httpStatus: 429, code: 'image-http-429', message: 'quota', retryAfterMs: 60_000,
-    } }
-  })
-  const images = memoryImages(provider, async prompt => {
-    if (prompt === 'character') { saving.resolve(); await release.promise }
-  })
-  const backgroundLaunch = cause === 'status 429'
-  if (backgroundLaunch) vi.spyOn(images, 'run').mockImplementation(images.start.bind(images))
-  const { host, engine, runId, generate, decide, invoke } = await hostRun(images)
-  const first = cause === 'steering' ? undefined : generate('background')
-  if (first) {
-    await decide('background', 'allow')
-    await vi.waitFor(() => expect(provider).toHaveBeenCalledOnce())
-  }
-  const second = generate('character')
-  try {
-    await decide('character', 'allow')
-    if (backgroundLaunch) {
-      expect((await second).result).toMatchObject({ kind: 'read', data: { status: 'preparing' } })
-      await saving.promise
-    } else await Promise.race([saving.promise, second.then(tool => { throw new Error(JSON.stringify(tool.result)) })])
-    if (first) {
-      let receipt = await first
-      if (backgroundLaunch) {
-        const job = 'image-' + host.tools.operationIdentity(runId, 'page:art:background')
-        expect(receipt.result).toMatchObject({ kind: 'read', data: { job, status: 'preparing' } })
-        await images.wait(runId, job, 1000)
-        receipt = await invoke('poll', { name: 'image.status', input: { job } })
-      }
-      expect(receipt.result).toMatchObject({ kind: 'read', data: {
-        status: 'failed', failure: { code: 'image-http-429', outcome: 'rejected' },
-      } })
-    } else await engine.steer(runId, 'change', '取消旧图')
-  } finally { release.resolve() }
-  const operationId = host.tools.operationIdentity(runId, 'page:art:character')
-  const job = 'image-' + operationId
-  const code = first ? 'image-rate-limited-for-run' : 'steering'
-  const failure = { code, outcome: 'not-sent' }
-  if (backgroundLaunch) await images.wait(runId, job, 1000)
-  else expect((await second).result).toMatchObject({ kind: 'error', code, data: { job, operationId, failure } })
-  expect(provider.mock.calls.map(([request]) => request.prompt)).toEqual(first ? ['background'] : [])
-  expect(await images.read(job)).toMatchObject({ status: first ? 'failed' : 'stopped', failure })
-})
-
 it('rechecks steering before retrying an edit in the same image job', async () => {
   const provider = vi.fn<ImageProviderPort['generate']>(async request => ({
     status: 'failed', provenance: imageProvenance(request),
@@ -754,29 +605,6 @@ it('rechecks steering before retrying an edit in the same image job', async () =
   expect(result).toMatchObject({ status: 'stopped', failure: { outcome: 'not-sent', code: 'steering' },
     attempts: [{ failure: { code: 'image-http-429' } }] })
   expect(result.retryAt).toBeUndefined()
-})
-
-it.each(['file.save', 'programmatic.execute'])('retains the original steering generation across the %s checkpoint', async name => {
-  const { host, engine, runId, runs, invoke } = await hostRun()
-  const saving = deferred<void>(), release = deferred<void>()
-  const save = runs.save.bind(runs)
-  const gateway = vi.spyOn(host.tools, 'executeOrdinary')
-  const writer = vi.spyOn(host.agentFiles, 'execute')
-  vi.spyOn(runs, 'save').mockImplementation(async (record, options) => {
-    const executing = !record.steering?.length && record.tools.some(tool => tool.callId === 'old' && tool.state === 'executing')
-    await save(record, options)
-    if (executing) { saving.resolve(); await release.promise }
-  })
-  const operation = invoke('old', { name, input: name === 'file.save' ? {} : { code: 'await call("file.write", {})' } })
-  try {
-    await Promise.race([saving.promise, operation.then(tool => { throw new Error(JSON.stringify(tool.result)) })])
-    await engine.steer(runId, 'change', '保留当前版本')
-  } finally { release.resolve() }
-  const parent = await operation
-  const child = name === 'file.save' ? parent : (await runs.read(runId))!.tools.find(t => t.callId === 'old:ptc:1')
-  expect(child).toMatchObject({ notInvokedReason: 'steering', result: { data: { status: 'not-started' } } })
-  expect(gateway).not.toHaveBeenCalled()
-  expect(writer).not.toHaveBeenCalled()
 })
 
 it('checks for steering after EPERM before the real exclusive creation falls back to copyFile', async () => {
@@ -802,115 +630,6 @@ it('checks for steering after EPERM before the real exclusive creation falls bac
     copy.mockRestore()
     await rm(root, { recursive: true, force: true })
   }
-})
-
-it('queues two actual host approvals and sends only the separately approved second request', async () => {
-  const { engine, send, approvals, generate, decide } = await hostRun()
-  const queue = vi.spyOn(engine as unknown as { waitForApproval: ExecutionEngine['waitForApproval'] }, 'waitForApproval')
-  const first = generate('background')
-  await vi.waitFor(() => expect(approvals).toEqual(['page:art:background']))
-  const second = generate('character')
-  await vi.waitFor(() => expect(queue).toHaveBeenCalledTimes(2))
-  expect(approvals).toHaveLength(1)
-  await decide('background', 'deny')
-  expect((await first).result).toMatchObject({ code: 'user-denied' })
-  await decide('character', 'allow')
-  await second
-  expect(send.mock.calls.map(args => args[1])).toEqual(['page:art:character'])
-})
-
-it('recovers the original host tool records and updates an unknown slot from a status receipt', async () => {
-  const { send, generate, decide, runId, runs } = await hostRun()
-  send.mockResolvedValueOnce(ready(red, 'image-one', 'original-resource'))
-    .mockResolvedValueOnce(read({ job: 'image-two', status: 'unknown' }))
-  for (const slot of [background, character]) {
-    const tool = generate(slot.id)
-    await decide(slot.id, 'allow')
-    await tool
-  }
-  const tools = (await runs.read(runId))!.tools
-  const jobs = recoverPageAssetJobs(tools, 'page')
-  expect(jobs.get('one')).toMatchObject({ status: 'ready', resources: [{ htmlSource: red, resource: 'original-resource' }] })
-  expect(jobs.get('image-two')).toBe(jobs.get('character'))
-  const run = review(() => read({ job: 'image-two', status: 'running' }), { assetOptions: { existingJobs: jobs } })
-  await assertPartial(run)
-  expect(run.written).toContain(red)
-  expect(run.calls).toEqual([{ name: 'image.status', input: { job: 'image-two' } }])
-  const updated = recoverPageAssetJobs([{ ...tools[1], callId: 'poll', call: run.calls[0],
-    result: read({ job: 'image-two', status: 'ready', htmlSource: blue }) }], 'next', tools)
-  const done = review(() => failed, { assetOptions: { existingJobs: updated }, canGenerate: false })
-  await done.outcome
-  expect(done.calls).toEqual([])
-  expect(done.written).toContain(blue)
-})
-
-it('rejects the old file write when steering is accepted during the real preflight', async () => {
-  const { host, engine, invoke, runId } = await hostRun()
-  const execute = vi.spyOn(host.agentFiles, 'execute')
-  const preflight = host.agentFiles.preflightMutation.bind(host.agentFiles)
-  vi.spyOn(host.agentFiles, 'preflightMutation').mockImplementationOnce(async (...args) => {
-    const scope = await preflight(...args)
-    await engine.steer(runId, 'change', '不要创建旧页面')
-    return scope
-  })
-  const write = await invoke('page:write', { name: 'file.write', input: { mode: 'create', path: 'old.html', content: '<p>old</p>' } })
-  expect(write).toMatchObject({ notInvokedReason: 'steering', result: { data: { status: 'not-started' } } })
-  expect(execute).not.toHaveBeenCalled()
-})
-
-it('checks the same dispatch generation at the file commit callback', async () => {
-  const { host, engine, invoke, runId } = await hostRun()
-  const commit = vi.fn()
-  vi.spyOn(host.agentFiles, 'execute').mockImplementationOnce(async context => {
-    await engine.steer(runId, 'change', '取消提交')
-    context.assertActive?.()
-    commit()
-    return { data: { saved: true } }
-  })
-  const write = await invoke('page:write', { name: 'file.write', input: { mode: 'create', path: 'old.html', content: '<p>old</p>' } })
-  expect(host.agentFiles.execute).toHaveBeenCalledOnce()
-  expect(write.notInvokedReason).toBe('steering')
-  expect(commit).not.toHaveBeenCalled()
-})
-
-it('waits for steering persistence when an approval completes concurrently', async () => {
-  const { engine, runId, generate, approvals, decide, runs, send } = await hostRun()
-  const request = generate('background')
-  await vi.waitFor(() => expect(approvals).toHaveLength(1))
-  const saving = deferred<void>(), release = deferred<void>()
-  const save = runs.save.bind(runs)
-  vi.spyOn(runs, 'save').mockImplementationOnce(async (...args) => {
-    await save(...args)
-    saving.resolve()
-    await release.promise
-  })
-  const adjusted = engine.steer(runId, 'change', '取消旧图')
-  await saving.promise
-  try {
-    await decide('background', 'allow')
-    await vi.waitFor(() => expect(engine['active'].get(runId)!.pageWaits).toHaveLength(1))
-    expect(send).not.toHaveBeenCalled()
-  } finally { release.resolve() }
-  await adjusted
-  expect(await request).toMatchObject({ notInvokedReason: 'steering', result: { data: { status: 'not-started' } } })
-  expect(send).not.toHaveBeenCalled()
-})
-
-it('rechecks HTTP 429 after the second approval has already opened', async () => {
-  const { send, generate, decide, approvals } = await hostRun()
-  const result = deferred<ToolResult>()
-  send.mockReturnValueOnce(result.promise)
-  const first = generate('background')
-  await vi.waitFor(() => expect(approvals).toHaveLength(1))
-  const second = generate('character')
-  expect(send).not.toHaveBeenCalled()
-  await decide('background', 'allow')
-  await vi.waitFor(() => expect(approvals).toHaveLength(2))
-  result.resolve(read({ status: 'failed', failure: { code: 'image-http-429', outcome: 'rejected', retryAfterMs: 60000 } }))
-  await first
-  await decide('character', 'allow')
-  expect((await second).result).toMatchObject({ code: 'image-rate-limited-for-run' })
-  expect(send).toHaveBeenCalledTimes(1)
 })
 
 it('drops the old bg binding after steering between generation and save, then cold-creates blue', async () => {
@@ -962,49 +681,6 @@ it('keeps a renamed ready job through two cold resumes and queries only the unkn
     { id: 'sky', jobId: bg.jobId, status: 'ready' }, { jobId: other.jobId, status: 'unknown' },
   ] } })
   expect(await c.disk('c.html')).toBe('<img src="' + red + '"><img src="cw-result:character">')
-})
-
-it.each(['query', 'wait', 'array'])('honors the first terminal 429 from file.read jobs (%s) without extending it', async mode => {
-  let now = Date.now()
-  const provider = vi.fn<ImageProviderPort['generate']>(async request => ({
-    status: 'failed', provenance: imageProvenance(request), failure: {
-      kind: 'quota', outcome: 'rejected', code: 'image-http-429', httpStatus: 429, message: 'quota', retryAfterMs: 60_000,
-    },
-  }))
-  const images = memoryImages(provider)
-  vi.spyOn(images, 'run').mockImplementation(images.start.bind(images))
-  const { host, engine, runId, generate, invoke, approvals } = await hostRun(images, () => now)
-  engine.subscribe(event => {
-    if (event.type === 'tool' && event.data.status === 'approval')
-      void engine.decide({ runId, callId: event.itemId, decision: 'allow' })
-  })
-  const job = 'image-' + host.tools.operationIdentity(runId, 'page:art:bg')
-  expect((await generate('bg')).result).toMatchObject({ data: { job, status: 'preparing' } })
-  if (mode !== 'wait') await images.wait(runId, job, 1000)
-  if (mode === 'array') {
-    const coordinator = host.tools['hostTools']
-    const status = coordinator.jobStatus.bind(coordinator)
-    vi.spyOn(coordinator, 'jobStatus').mockImplementation(async (...args) => {
-      const result = await status(...args)
-      return result.kind === 'read' ? read({ jobs: [{ kind: 'image', jobId: 'image-other', status: 'ready' }, result.data] }) : result
-    })
-  }
-  const poll = (id: string) => invoke(id, { name: 'file.read', input: {
-    source: 'jobs', job, ...(mode === 'wait' ? { waitMs: 1000 } : {}),
-  } })
-  const terminal = { jobId: job, kind: 'image', status: 'failed', terminal: true,
-    snapshot: { failure: { code: 'image-http-429', outcome: 'rejected', retryAfterMs: 60_000 } } }
-  const rejection = { kind: 'read', data: mode === 'array' ? { jobs: [{ jobId: 'image-other' }, terminal] } : terminal }
-  expect((await poll('first')).result).toMatchObject(rejection)
-  now += 59_999
-  expect((await generate('blocked')).result).toMatchObject({ code: 'image-rate-limited-for-run' })
-  expect(approvals).toEqual(['page:art:bg'])
-  expect(provider).toHaveBeenCalledOnce()
-  expect((await poll('again')).result).toMatchObject(rejection)
-  now += 1
-  expect((await generate('after')).result).toMatchObject({ data: { status: 'preparing' } })
-  await images.wait(runId, 'image-' + host.tools.operationIdentity(runId, 'page:art:after'), 1000)
-  expect(provider.mock.calls.map(([request]) => request.prompt)).toEqual(['bg', 'after'])
 })
 
 it.each([

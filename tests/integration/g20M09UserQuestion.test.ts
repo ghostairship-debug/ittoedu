@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { registryDocuments } from '../fixtures/registryDocuments'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -9,7 +10,7 @@ import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
 import { toolCatalog } from '../../src/core/tools/ToolCatalog'
 import { createDocumentJournal } from '../../src/main/workbench/documentJournal'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import type { ExecutionRunRecord, ExecutionStart } from '../../src/shared/workbench/execution'
@@ -50,13 +51,13 @@ async function fixture(provider: ModelProvider, directory?: string) {
   const registry = new DocumentRegistry({ drivers: [driver], persistence: journal, createId: randomUUID, bindingKey: binding => binding.path })
   const gateway = new DocumentToolGateway(registry, [driver], randomUUID)
   const runs = new ExecutionRunStore(path.join(root, 'runs')), events = new ExecutionEventStore({ directory: path.join(root, 'events') })
-  const engine = new ExecutionEngine({ registry, gateway, runs, events, provider })
+  const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, runs, events, provider })
   const session = await registry.create(driver.load(new TextEncoder().encode('前文 OLD 后文')), '未保存.md')
   const input: ExecutionStart = { conversationId: 'conversation', taskId: 'task', instruction: '改写这一段', selection,
     documents: [{ documentId: session.documentId, writable: [{ kind: 'markdown-range', from: 3, to: 6 }] }] }
   return { root, registry, gateway, runs, events, engine, session, input }
 }
-function waiting(engine: ExecutionEngine) {
+function waiting(engine: ThinExecutionEngine) {
   const seen: ExecutionEvent[] = []
   let notify: (event: ExecutionEvent) => void = () => {}
   const unsubscribe = engine.subscribe(event => { seen.push(event); if (event.type === 'tool' && event.data.status === 'waiting') notify(event) })

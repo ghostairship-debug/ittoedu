@@ -3,7 +3,6 @@ import { join } from 'node:path'
 import { readFile, writeFile } from 'node:fs/promises'
 import { expect, it } from 'vitest'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
-import { lastSourceEdit, sameVersionContext } from '../../src/main/workbench/execution/productionWorkflow'
 
 const file = 'index.html'
 const page = '<!doctype html><title>站牌</title><section id="other">昨天</section>' + ' '.repeat(28000)
@@ -63,21 +62,4 @@ it('lets the main session pass a location after reading without forwarding its t
   expect(input).not.toContain('return 22')
   expect(JSON.stringify(f.requests[3].messages)).toContain('return 22')
   expect(await readFile(target, 'utf8')).toBe(page.replace('22', '23'))
-})
-
-it('only reuses the location of a persisted edit at the same path and version', async () => {
-  const f = await creationWorkspace(n => n === 1 ? job : n === 2 ? change : '已修改。', undefined, true)
-  const target = join(f.workspaceRoot, file)
-  await writeFile(target, page)
-  const run = await f.send('把费用从22改成23。')
-  expect(run.status, JSON.stringify(run.remainingGoal)).toBe('completed')
-  expect(f.requests).toHaveLength(3)
-  expect(f.requests[1].tools?.map(t => t.name)).toEqual(['read'])
-  expect(JSON.stringify(f.requests[1].messages)).toContain('return 22')
-  const receipt = lastSourceEdit(run)!
-  const current = await readFile(target, 'utf8')
-  expect(sameVersionContext(target, receipt.version, current, receipt)).toContain('return 23')
-  expect(sameVersionContext(target, 'changed', current, receipt)).toBe('')
-  expect(sameVersionContext(target + '.other', receipt.version, current, receipt)).toBe('')
-  expect(sameVersionContext(target, receipt.version, current + 'return 23', receipt)).toBe('')
 })

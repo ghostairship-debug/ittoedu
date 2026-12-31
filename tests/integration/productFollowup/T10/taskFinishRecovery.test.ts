@@ -5,7 +5,7 @@ import path from 'node:path'
 import { expect, it } from 'vitest'
 import { DocumentHostService } from '../../../../src/main/workbench/DocumentHostService'
 import { prepareExecutionContentOutput } from '../../../../src/core/tools/ToolTargets'
-import { ExecutionEngine } from '../../../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../../../src/main/workbench/execution/ExecutionEventStore'
 import { EditSessionService } from '../../../../src/main/workbench/execution/EditSessionService'
@@ -56,12 +56,11 @@ it.each([false, true])('recovering a read-executing crash slice keeps the commit
     if (++continuedRequests === 1) { yield reply(request, [{ name: actual(request, 'file.read'), input: {} }]); return }
     yield reply(request, [], '先查明旧写入的结果，正文不重放。')
   } }
-  const createEngine = (owner = host, runStore = runs, eventStore = events) => new ExecutionEngine({ registry: owner.registry, gateway: owner.tools, provider, files: owner.agentFiles, runs: runStore, events: eventStore,
-    edits: new EditSessionService(owner.registry, owner.tools) })
+  const createEngine = (owner = host, runStore = runs, eventStore = events) => new ThinExecutionEngine({ documents: owner, gateway: owner.tools, provider, runs: runStore, events: eventStore })
   const engine = createEngine()
   const input: ExecutionStart = { conversationId: 'read-crash', taskId: 'rewrite', instruction: '改写所选正文，然后明确结束任务。', selection,
     documents: [{ documentId: initial.documentId, writable: [target], selection: [target] }], contentOutput: contentOutput!, workspaceRoot: directory, permission: 'workspace' }
-  let fresh: ExecutionEngine | undefined, resumedId: string | undefined
+  let fresh: ThinExecutionEngine | undefined, resumedId: string | undefined
   try {
     const started = await engine.start(input), completed = await engine.wait(started.runId)
     expect(completed.status, JSON.stringify({ failure: completed.failure, tools: completed.tools })).toBe('completed')

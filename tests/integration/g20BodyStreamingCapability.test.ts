@@ -1,3 +1,4 @@
+import { registryDocuments } from '../fixtures/registryDocuments'
 import { afterEach, expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -7,7 +8,7 @@ import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
 import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
 import { createDocumentJournal } from '../../src/main/workbench/documentJournal'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { EditSessionService } from '../../src/main/workbench/execution/EditSessionService'
@@ -48,8 +49,7 @@ it('observes only actual committed body-tool progression; chat and complete argu
       yield { type: 'response.completed', requestId: request.requestId, sequence: 10, responseId: 'response', actualModel: 'fixture',
         assistant: { role: 'assistant', content: 'done' }, toolCalls: calls, finishReason: calls.length ? 'tool_calls' : 'stop', nativeResponse: {} }
     } }
-    const engine = new ExecutionEngine({ registry, gateway, edits, provider, runs: new ExecutionRunStore(path.join(dir, 'runs')), events: new ExecutionEventStore({ directory: path.join(dir, 'events') }),
-      observeBodyStreaming: async (_selection, value) => { observations.push(value) } })
+    const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, provider, runs: new ExecutionRunStore(path.join(dir, 'runs')), events: new ExecutionEventStore({ directory: path.join(dir, 'events') }) })
     const run = await engine.start({ conversationId: 'conversation', taskId: mode, instruction: 'edit', selection,
       documents: [{ documentId: session.documentId, writable: [{ kind: 'markdown-range', from: 0, to: 3 }] }] })
     expect((await engine.wait(run.runId)).status).toBe('completed')

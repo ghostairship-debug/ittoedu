@@ -2,7 +2,7 @@
 import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
 import { readGlxModel } from '../../src/core/drivers/GlxV2Driver'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { createGlxProjectSession, modelToProjectData } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
 import type { ModelSelection } from '../../src/shared/workbench/modelProvider'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
@@ -61,8 +61,7 @@ it.each(['undo', 'resume-read', 'resume', 'manual', 'reopen', 'flush', 'shell'])
     expect(result.status).toBe('applied')
   }
 
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles,
-    runs, events, provider, materials })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, runs, events, provider, materials })
   onTestFinished(() => engine.shutdown())
   const start = await engine.start({ conversationId: 'course', taskId: 'new', documents: [], workspaceRoot,
     permission: 'workspace', selection, instruction: '新建并保存展板，后续试排标题只改草稿。' })

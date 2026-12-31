@@ -27,7 +27,7 @@ import type { AgentFileContext } from '../../src/core/tools/AgentFileTools'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
@@ -388,7 +388,7 @@ async function fixture(parentStep: (request: ModelRequest, turn: number) => Repl
   const runs = new ExecutionRunStore(path.join(directory, 'runs')), events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
   const grants = new Map<string, ToolRunGrant>(), signals = new Map<string, AbortController>()
   const requests: Array<{ request: ModelRequest; brief: Brief }> = [], providerErrors: unknown[] = [], turns = new Map<string, number>()
-  let engine!: ExecutionEngine, parentRequests = 0, runId = ''
+  let engine!: ThinExecutionEngine, parentRequests = 0, runId = ''
   const provider: ModelProvider = { async *stream(request) {
     try {
       const brief = briefFor(request)
@@ -448,8 +448,7 @@ async function fixture(parentStep: (request: ModelRequest, turn: number) => Repl
       cancel: (...args) => delegation.cancel(...args), cancelPending: (...args) => delegation.cancelPending(...args),
       cancelRun: runId => delegation.cancelRun(runId) },
   })
-  engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files, provider, runs, events, artifacts: host.artifactDeliveries,
-    collaborationPeers: runId => delegation.collaborationPeers(runId), programmatic: new ProgrammaticToolRunner(new ChromiumProgrammaticRuntime({ preloadPath: process.argv[2] })) })
+  engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, events })
   cleanups.push(() => engine.shutdown())
   return { directory, workspaceRoot, host, runs, engine, files, delegation, requests, get runId() { return runId }, get parentRequests() { return parentRequests },
     seed: (name: string, content: string) => fs.writeFile(path.join(workspaceRoot, name), content),

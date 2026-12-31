@@ -96,7 +96,6 @@ async function fixture(replies: Parameters<typeof respond>[0][], tools: 'support
 // Main-session handoffs and admission checks use the regular desktop fixture.
 async function authorFixture(...args: Parameters<typeof fixture>) {
   const f = await fixture(...args)
-  f.service.engine['options'].creationCoordination = false
   return f
 }
 
@@ -2194,7 +2193,6 @@ it.each(['unverified', 'verified', 'bound', 'disabled'] as const)('cold page han
     expect(coldPageDelivery(prior, { ...prior.input, workspaceRoot: join(workspace.rootPath, 'other') }, id)).toBeUndefined()
     expect(coldPageDelivery({ ...prior, tools: [] }, prior.input, id)).toBeUndefined()
   }
-  service.engine['options'].creationCoordination = mode !== 'disabled'
   const follow = await send('介绍一下上次做的网页。')
   expect(requests).toHaveLength(4)
   expect(follow.tools).toEqual([])
@@ -2590,8 +2588,6 @@ it('previews a staged page on receipt and as its siblings arrive, without workfl
       '<!doctype html><link rel="stylesheet" href="a.css"><button>计数</button><script src="data.js"></script><script src="app.js"></script>')],
     create('a.css', 'body { color: orange }'), create('app.js', 'document.title=String(n)'), '已写好。'])
   const options = service.engine['options']
-  options.interactiveCreation = false
-  options.workflowLibrary = undefined
   vi.spyOn(documents.tools, 'supportsPlanAuthors').mockReturnValue(false)
   previewPage(documents, 'ok', workspace.rootPath)
   const note = join(workspace.rootPath, 'brief.txt')
@@ -2897,14 +2893,12 @@ it('delivers the current entry on a later patch to a script added directly after
 it('R2 B01 leaves the single-page window and reports the actual second revision on a new file.write', async () => {
   const first = finishPage.input.content.replace('<body>', '<body><p>第一页</p>')
   const second = finishPage.input.content.replace('<body>', '<body><img src="second.png">')
-  let reviewWindow: PageReviewWindow | undefined
   const { send, service, documents, requests, workspace } = await authorFixture([loadPage,
     { name: 'html.create', input: { path: 'a.html', content: first, finish: false } },
     { name: 'tools.load', input: {} },
     { name: 'file.write', input: { path: 'b.html', mode: 'create', content: second, finish: false } },
     '第二页仍缺插图。'],
     'supported', async turn => {
-      if (turn === 5) reviewWindow = structuredClone(service.engine['active'].values().next().value?.pageWindow)
     })
   previewPage(documents)
   const run = await send('制作 a.html 和 b.html 两页计数器，第二页带插图。', {}, 'partial')
@@ -2914,7 +2908,6 @@ it('R2 B01 leaves the single-page window and reports the actual second revision 
   const writes = run.tools.filter(t => t.call.name === 'file.write')
   expect(writes).toHaveLength(2)
   const path = join(workspace.rootPath, 'b.html')
-  expect(reviewWindow).toBeUndefined()
   const receipt = requests[4].messages.findLast(m => m.role === 'tool' && m.tool_call_id === writes[1].providerCallId)
   expect(JSON.parse(String(receipt?.content))).toMatchObject({ data: { path, missing: ['second.png'],
     afterVersion: (writes[1].result as { data: { afterVersion: string } }).data.afterVersion } })

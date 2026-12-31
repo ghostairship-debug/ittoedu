@@ -6,7 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { OpenAIChatProvider, modelToolWireName, serializeModelRequest } from '../../src/main/workbench/providers/OpenAIChatProvider'
@@ -79,10 +79,7 @@ it('keeps the ordinary HTTP tools fixed and commits two authorized Markdown rang
   const selection: ModelSelection = { model: 'fixture-model', connection: { id: 'fixture', revision: 1, provider: 'fixture', protocol: 'openai-chat',
     baseURL: `http://127.0.0.1:${address.port}/v1`, accountId: 'fixture', auth: { kind: 'api-key', credentialRef: 'fixture-ref' },
     billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools,
-    provider: new OpenAIChatProvider({ credentialResolver: async () => 'local-only' }),
-    runs: new ExecutionRunStore(path.join(directory, 'runs')),
-    events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider: new OpenAIChatProvider({ credentialResolver: async () => 'local-only' }), runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   const start = await engine.start({ conversationId: 'conversation', taskId: 'task', instruction: '先读再改两处', selection,
     documents: [{ documentId: session.documentId, writable: markdownGrants }] })
   const run = await engine.wait(start.runId)
@@ -146,8 +143,7 @@ async function professionalRun(host: DocumentHostService, directory: string, doc
       finishReason: calls.length ? 'tool_calls' : 'stop', toolCalls: calls.map(item => ({ id: item.id, name: item.function.name, argumentsText: item.function.arguments })),
       assistant: { role: 'assistant', content: calls.length ? '' : '完成', ...(calls.length ? { tool_calls: calls } : {}) } }
   } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider, diagnoseRequestPrefix: true,
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   const grant = { documentId, writable: [{ kind: 'document' as const }] }
   try {
     const started = await engine.start({ conversationId: 'scoped', taskId: 'discover', instruction: '核对工程并按需要展开工具。',

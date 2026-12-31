@@ -9,7 +9,7 @@ import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 import { inspectProgramRoutes } from '../../src/shared/html/programRoutes'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { continueDocumentTargets } from '../../src/main/workbench/execution/continuationTargets'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
@@ -118,9 +118,7 @@ it.each(['dynamic', 'dynamic-conflict', 'text', 'style', 'named', 'resumed', 'ro
         ...(calls.length ? { tool_calls: calls.map(call => ({
           id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
   } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles,
-    runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }),
-    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } }, serializePayload: serializeModelPayload }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }), initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } }, serializePayload: serializeModelPayload }) })
   try {
     const instruction = dynamic ? '先把这个按钮改成启程，再在刚改的文字后加叹号，分两次撤销。'
       : mode === 'removePage' ? '删除小溪，指向小溪的按钮改到集合' : structural ? '保持我调过的页序，改成至少三人才能出发'

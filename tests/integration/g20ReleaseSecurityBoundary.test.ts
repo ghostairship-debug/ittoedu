@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { closeTestDocuments } from '../helpers/closeTestDocuments'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { OpenAIChatProvider } from '../../src/main/workbench/providers/OpenAIChatProvider'
@@ -21,7 +21,7 @@ vi.mock('../../src/main/workbench/execution/modelGenerationRetry', async importO
 
 const roots: string[] = []
 const hosts: DocumentHostService[] = []
-const engines: ExecutionEngine[] = []
+const engines: ThinExecutionEngine[] = []
 afterEach(async () => {
   for (const engine of engines.splice(0)) await engine.shutdown()
   for (const host of hosts.splice(0)) await closeTestDocuments(host)
@@ -53,8 +53,7 @@ async function fixture() {
   hosts.push(host)
   const document = await host.open(filename)
   const engine = (provider: ModelProvider) => {
-    const instance = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider,
-      runs: new ExecutionRunStore(path.join(root, 'runs')), events: new ExecutionEventStore({ directory: path.join(root, 'events') }) })
+    const instance = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(root, 'runs')), events: new ExecutionEventStore({ directory: path.join(root, 'events') }) })
     engines.push(instance)
     return instance
   }

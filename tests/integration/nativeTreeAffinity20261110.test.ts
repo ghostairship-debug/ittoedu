@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { executionAffinityConversation, type ExecutionAffinityIdentity } from '../../src/main/workbench/execution/executionSessionAffinity'
@@ -40,8 +40,7 @@ it('consumes one OAuth routing hint across actual native siblings and cold resum
     credentialResolver: async () => ({ accessToken: 'fixture', accountId: 'fixture' }) })
   const makeEngine = () => {
     const host = new DocumentHostService(path.join(directory, 'documents'))
-    return new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles,
-      runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+    return new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   }
   let engine = makeEngine()
   cleanups.push(async () => { releaseRoot.resolve(); await engine.shutdown() })

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { registryDocuments } from '../fixtures/registryDocuments'
 import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -6,7 +7,7 @@ import path from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionChangeReviewService } from '../../src/main/workbench/review/ExecutionChangeReviewService'
@@ -57,8 +58,7 @@ it('backs review with a real engine run and rolls files back one by one without 
     ] : [])
   } }
   const runDirectory = path.join(directory, 'runs')
-  const engine = new ExecutionEngine({ registry, gateway, provider, files, changeReview,
-    runs: new ExecutionRunStore(runDirectory), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, provider, runs: new ExecutionRunStore(runDirectory), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   const started = await engine.start({ conversationId: 'review-chain', taskId: 'multi-file-edit',
     instruction: '同时修改 alpha 与 beta', selection, documents: [], permission: 'workspace', workspaceRoot })
   const finished = await engine.wait(started.runId)

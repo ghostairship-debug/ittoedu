@@ -7,7 +7,7 @@ import path from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { createGlxModel } from '../../../../src/core/drivers/GlxV2Driver'
 import { DocumentHostService } from '../../../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../../../src/main/workbench/execution/ExecutionEventStore'
 import { executionAuditWarnings, executionCompletionIssues } from '../../../../src/main/workbench/execution/executionOutcome'
@@ -77,8 +77,7 @@ it.each(['same response','separate save'] as const)('completes saved current res
     yield reply(request,[],'已保存；中间错误留作诊断。')
   }}
   const contentOutput=prepareExecutionContentOutput(initial,{kind:'markdown-range',from:0,to:2})!
-  const engine=new ExecutionEngine({registry:host.registry,gateway:host.tools,files:host.agentFiles,provider,
-    runs:new ExecutionRunStore(path.join(directory,'runs')),events:new ExecutionEventStore({directory:path.join(directory,'events')})})
+  const engine=new ThinExecutionEngine({ documents: host, gateway:host.tools, provider, runs:new ExecutionRunStore(path.join(directory,'runs')), events:new ExecutionEventStore({directory:path.join(directory,'events')}) })
   try{
     const started=await engine.start({conversationId:'settlement',taskId:'saved-result',selection,instruction:'改完并保存正文；中间拒绝保留作警告',
       workspaceRoot:directory,permission:'workspace',documents:[{documentId:initial.documentId,writable:[{kind:'document'}],selection:[contentOutput.target]}],contentOutput})
@@ -140,8 +139,7 @@ it('exposes current dirty facts after saving then editing an existing document w
     yield reply(request, [], '原稿已保存；随后修改仍未保存，按要求保留。')
   } }
   const contentOutput = prepareExecutionContentOutput(initial, { kind: 'markdown-range', from: 0, to: 2 })!
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider,
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   try {
     const started = await engine.start({ conversationId: 'current-save-facts', taskId: 'edit-after-save', selection,
       instruction: '先保存原稿到 answer.md，然后将正文改为保存后继续修改的正文；最后保留未保存修改并如实结束。', workspaceRoot: directory, permission: 'workspace',
@@ -208,8 +206,7 @@ async function journey(pending: boolean) {
     }
     throw new Error('A terminal failed job must not trigger another provider request after the final reply')
   } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider,
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   try {
     const started = await engine.start({ conversationId: 'terminal-job', taskId: 'diagnostic', selection,
       instruction: '修改正文；计算诊断若失败，保留修改并如实结束。', workspaceRoot: directory, permission: 'workspace',
@@ -265,8 +262,7 @@ it('applies a text edit and an explicit save in one tool batch using one real de
   } }
   const contentOutput = prepareExecutionContentOutput(initial, { kind: 'markdown-range', from: 0, to: 2 })!
   const events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider,
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(directory, 'runs')), events })
   try {
     const started = await engine.start({ conversationId: 'explicit-save', taskId: 'save', selection,
       instruction: '将正文改为已完成并保存的正文，然后保存到 answer.md。', workspaceRoot: directory, permission: 'workspace',
@@ -312,8 +308,7 @@ it('settles a corrected text from its real canonical scope while retaining the r
     yield reply(request, [{ name: 'file.patch', input: { oldText: '原稿', newText: requests === 1 ? '待修正' : '修正后的正文' } }])
   } }
   const contentOutput = prepareExecutionContentOutput(initial, { kind: 'markdown-range', from: 0, to: 2 })!
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider,
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   try {
     const started = await engine.start({ conversationId: 'canonical-correction', taskId: 'correct', selection,
       instruction: '将正文改为修正后的正文。', workspaceRoot: directory, permission: 'workspace',
@@ -362,8 +357,7 @@ it('retains an unknown source write receipt across a subsequent read and ends wi
     }
     throw new Error('A natural exit with the same unknown operation must terminate')
   } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider,
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   try {
     const started = await engine.start({ conversationId: 'unknown-stop', taskId: 'unknown-insert', selection,
       instruction: '写入工程样式并确认交付结果。', workspaceRoot: directory, permission: 'workspace',

@@ -5,7 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
@@ -76,7 +76,7 @@ async function fixture(provider: ModelProvider) {
   const host = new DocumentHostService(documentDirectory)
   const document = await host.internalAPI.create({ kind: 'markdown', source: 'AAA BBB', resources: { assets: {}, components: {} } }, 'draft.md')
   const runs = new ExecutionRunStore(runDirectory), events = new ExecutionEventStore({ directory: eventDirectory })
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, runs, events })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, events })
   const input: ExecutionStart = { conversationId: 'conversation', taskId: 'task', instruction: '把 AAA 改为 FIRST，再把 BBB 改为 SECOND', selection,
     documents: [{ documentId: document.documentId, writable: [{ kind: 'markdown-range', from: 0, to: 3 }, { kind: 'markdown-range', from: 4, to: 7 }] }] }
   return { host, document, runs, events, engine, input, documentDirectory, runDirectory, eventDirectory }
@@ -91,12 +91,7 @@ it('reuses one measured serialization per round for the dispatched payload', asy
       : complete(request, [], '当前内容已读取')
   } }
   const h = await fixture(provider)
-  const engine = new ExecutionEngine({ registry: h.host.registry, gateway: h.host.tools, provider,
-    runs: h.runs, events: h.events, serializePayload: request => {
-      const wire = serializeModelPayload(request)
-      serialized.push(wire)
-      return wire
-    } })
+  const engine = new ThinExecutionEngine({ documents: h.host, gateway: h.host.tools, provider, runs: h.runs, events: h.events })
   const started = await engine.start(h.input), final = await engine.wait(started.runId)
   expect(final.status).toBe('completed')
   expect(final.tools).toMatchObject([{ call: { name: 'file.read' }, state: 'returned', result: { kind: 'read' } }])
@@ -175,8 +170,7 @@ it('allows read-only file listing during recovery observation but still requires
   } }
   const h = await fixture(provider)
   const directory = path.dirname(h.documentDirectory)
-  const engine = new ExecutionEngine({ registry: h.host.registry, gateway: h.host.tools, provider,
-    runs: h.runs, events: h.events, files: new AgentFileService(h.host) })
+  const engine = new ThinExecutionEngine({ documents: h.host, gateway: h.host.tools, provider, runs: h.runs, events: h.events })
   await writeFile(path.join(directory, 'notes.md'), 'AAA')
   h.input.workspaceRoot = directory
   const first = await engine.start(h.input)
@@ -250,8 +244,7 @@ it('queries a terminal run lost tool receipt when the task continues without rep
   await h.runs.save(lost)
   const restoredHost = new DocumentHostService(h.documentDirectory)
   await restoredHost.internalAPI.restore(h.document.documentId)
-  const reloaded = new ExecutionEngine({ registry: restoredHost.registry, gateway: restoredHost.tools, provider,
-    runs: new ExecutionRunStore(h.runDirectory), events: new ExecutionEventStore({ directory: h.eventDirectory }) })
+  const reloaded = new ThinExecutionEngine({ documents: restoredHost, gateway: restoredHost.tools, provider, runs: new ExecutionRunStore(h.runDirectory), events: new ExecutionEventStore({ directory: h.eventDirectory }) })
   expect(await reloaded.recover()).toEqual([])
   expect(await reloaded.recover()).toEqual([])
   // Startup only republishes a terminal run's end; its lost receipt is queried once the task continues.

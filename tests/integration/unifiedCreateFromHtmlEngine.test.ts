@@ -5,7 +5,7 @@ import path from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
@@ -61,8 +61,7 @@ it.each(['read-only', 'workspace'] as const)('honors %s in the workflow that imp
       })) } } satisfies Extract<ModelEvent, { type: 'response.completed' }>
   } }
   const runs = new ExecutionRunStore(path.join(root, 'runs'))
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files, runs,
-    events: new ExecutionEventStore({ directory: path.join(root, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, events: new ExecutionEventStore({ directory: path.join(root, 'events') }) })
   const cold = new DocumentHostService(path.join(root, 'reopened-journal'))
   onTestFinished(async () => {
     await engine.shutdown()

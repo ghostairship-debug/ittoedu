@@ -6,7 +6,7 @@ import path from 'node:path'
 import { describeTools, visibleRunToolNames } from '../../src/core/tools/ToolCatalog'
 import { workflowTool } from '../../src/core/tools/WorkflowTools'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { mcpObjectInputSchema } from '../../src/main/workbench/external/mcpObjectInputSchema'
@@ -57,8 +57,7 @@ it.each(['range', 'explicit-workflow'] as const)('discloses real definitions on 
         id: item.id, type: 'function' as const, function: { name: item.name, arguments: item.argumentsText },
       })) } : {}) } }
   } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider,
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   cleanup.push(() => engine.shutdown())
   const documents = [{ documentId: snapshot.documentId, writable: [range], selection: [range] }]
   const start = await engine.start({ conversationId: 'focused', taskId: 'focused', instruction: '核对选中内容、工作区文件与 workflow 状态。',

@@ -6,7 +6,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
@@ -43,8 +43,7 @@ async function fixture(provider: ModelProvider) {
   await writeFile(path.join(workspace, 'inside.md'), '内部 OLD 文本'); await writeFile(path.join(outside, 'outside.md'), '外部 OLD 文本')
   const host = new DocumentHostService(path.join(root, 'journals'))
   const inside = await host.open(path.join(workspace, 'inside.md')), external = await host.open(path.join(outside, 'outside.md'))
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider,
-    runs: new ExecutionRunStore(path.join(root, 'runs')), events: new ExecutionEventStore({ directory: path.join(root, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(root, 'runs')), events: new ExecutionEventStore({ directory: path.join(root, 'events') }) })
   const events: ExecutionEvent[] = []
   let notify = () => {}
   engine.subscribe(event => { events.push(event); notify() })

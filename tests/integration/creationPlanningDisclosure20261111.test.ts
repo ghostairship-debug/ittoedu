@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { generateBundledSkillArtifacts } from '../../scripts/generate-ai-capabilities'
 import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkillService'
@@ -33,9 +33,7 @@ it('loads the requested workflow method and keeps optional creative guidance out
   const selection: ModelSelection = { model: 'planning-fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture',
     protocol: 'openai-chat', baseURL: 'https://fixture.invalid', accountId: 'fixture-account', auth: { kind: 'api-key', credentialRef: 'unused' },
     billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'supported', reasoning: 'unknown' } } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles,
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }),
-    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments in disclosure fixture') } }, serializePayload: serializeModelPayload }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }), initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments in disclosure fixture') } }, serializePayload: serializeModelPayload }) })
   try {
     const rootText = await readFile(path.join(projectRoot, '.agents/skills/orchestrate-workflow/SKILL.md'), 'utf8')
     const version = `sha256:${createHash('sha256').update('skills/orchestrate-workflow/SKILL.md').update(rootText).digest('hex')}`

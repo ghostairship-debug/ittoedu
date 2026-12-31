@@ -9,7 +9,7 @@ import { boundedToolResult } from '../../src/core/tools/modelDeliveryBudget'
 import { modelToolResult } from '../../src/core/tools/modelToolResult'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { createDocumentJournal } from '../../src/main/workbench/documentJournal'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
@@ -35,7 +35,7 @@ it('projects canonical receipts through public MCP and built-in messages while r
   const directory = await mkdtemp(path.join(tmpdir(), 'creation-model-receipt-'))
   let mcp: Awaited<ReturnType<typeof residentMcpFixture>> | undefined
   const host = new DocumentHostService(path.join(directory, 'documents'))
-  let engine: ExecutionEngine | undefined
+  let engine: ThinExecutionEngine | undefined
   try {
     const workspaceRoot = path.join(directory, 'workspace')
     await mkdir(workspaceRoot)
@@ -75,8 +75,7 @@ it('projects canonical receipts through public MCP and built-in messages while r
           : complete(request)
     } }
     const runs = new ExecutionRunStore(path.join(directory, 'runs'))
-    engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider, runs,
-      events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+    engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
     const started = await engine.start({ conversationId: 'receipt-projection', taskId: 'receipt-projection',
       instruction: 'Apply the theme', selection, workspaceRoot, permission: 'workspace',
       documents: [{ documentId: document.documentId, writable: [{ kind: 'document' }] }] })
@@ -137,7 +136,7 @@ it.each(['committed', 'not_committed', 'unchanged', 'unknown'] as const)(
     const directory = await mkdtemp(path.join(tmpdir(), 'creation-apply-input-'))
     let mcp: Awaited<ReturnType<typeof residentMcpFixture>> | undefined
     const host = new DocumentHostService(path.join(directory, 'documents'))
-    let engine: ExecutionEngine | undefined
+    let engine: ThinExecutionEngine | undefined
     try {
       const workspaceRoot = path.join(directory, 'workspace')
       await mkdir(workspaceRoot)
@@ -173,8 +172,7 @@ it.each(['committed', 'not_committed', 'unchanged', 'unknown'] as const)(
         yield ++turns === 1 ? complete(request, 'file.patch', input) : complete(request)
       } }
       const runs = new ExecutionRunStore(path.join(directory, 'runs'))
-      engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider, runs,
-        events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+      engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
       const started = await engine.start({ conversationId: `input-${commit}`, taskId: `input-${commit}`,
         instruction: 'Apply the content', selection, workspaceRoot, permission: 'workspace',
         documents: [{ documentId: document.documentId, writable: [{ kind: 'document' }] }] })

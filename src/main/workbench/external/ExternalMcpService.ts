@@ -68,7 +68,7 @@ export interface ExternalMcpServiceOptions {
   appendEvent(event: ExecutionEventInput): Promise<unknown>
   /** Host confirmation for a modification the session's frozen permission asks about. */
   confirm(request: ExternalApproval): Promise<boolean>
-  /** A desktop MCP run has a Gateway grant but no ExecutionEngine parent. Other hosts may supply their own workers. */
+  /** A desktop MCP run has a Gateway grant but no ThinExecutionEngine parent. Other hosts may supply their own workers. */
   supportsTaskDelegation?: boolean
   /** Same non-authoritative record queue shown by the GUI and normal quit. */
   recordingState?(): ExecutionEventPendingState

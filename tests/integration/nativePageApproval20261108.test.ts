@@ -8,7 +8,7 @@ import { DocumentHostService } from '../../src/main/workbench/DocumentHostServic
 import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
 import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { resolveSaveDestination } from '../../src/main/workbench/workbenchDeliveryAdapters'
@@ -79,8 +79,7 @@ it('commits an outside-copy formal page edit without approval while preserving s
         : previewCall)
   } }
   const events = new ExecutionEventStore({ directory: path.join(root, 'events') })
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider,
-    files: new AgentFileService(host), runs: new ExecutionRunStore(path.join(root, 'runs')), events })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(root, 'runs')), events })
   cleanups.push(async () => { await engine.shutdown(); await host.tools.stop('parent'); await host.tools.stop('scope-check') })
   const approvals: string[] = []
   let receivedApproval: (() => void) | undefined

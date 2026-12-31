@@ -1,3 +1,4 @@
+import { registryDocuments } from '../fixtures/registryDocuments'
 import { requireWorkspaceRoot } from '../helpers/workspaceGrant'
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -12,7 +13,7 @@ import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
 import { createDocumentJournal } from '../../src/main/workbench/documentJournal'
 import { estimateSerializedTokens, modelContextBudget } from '../../src/core/execution/modelContextBudget'
-import { ExecutionEngine, type ExecutionEngineOptions } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine, type ThinExecutionEngineOptions } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ExecutionChangeReviewService } from '../../src/main/workbench/review/ExecutionChangeReviewService'
 import { ProgrammaticToolRunner } from '../../src/main/workbench/execution/ProgrammaticToolRunner'
@@ -42,7 +43,7 @@ const selection: ModelSelection = { model: 'fixture-model', connection: { id: 'f
   baseURL: 'http://127.0.0.1:1/v1', accountId: 'fixture-account', auth: { kind: 'api-key', credentialRef: 'fixture-secret-ref' },
   billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'supported', reasoning: 'supported' } } }
 async function fixture(provider: ModelProvider, withArtifacts = false,
-  executionOptions: Pick<ExecutionEngineOptions, 'programmatic' | 'setAdvancementMode' | 'files' | 'changeReview' | 'receiveWrittenHtml' | 'onRunSettled'> = {}) {
+  executionOptions: Pick<ThinExecutionEngineOptions, 'setAdvancementMode' | 'onRunSettled'> = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), 'g20-engine-'))
   cleanup.push(() => rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
   const driver = new MarkdownDriver(), journal = createDocumentJournal({ directory: path.join(directory, 'documents') })
@@ -69,7 +70,7 @@ async function fixture(provider: ModelProvider, withArtifacts = false,
         ...artifactDeliverySource(source), bytes, assertActive }),
     } })
   }
-  const engine = new ExecutionEngine({ registry, gateway, edits, runs, events, provider, ...(artifacts ? { artifacts } : {}), ...executionOptions })
+  const engine = new ThinExecutionEngine({ documents: registryDocuments(registry), gateway, runs, events, provider, ...(artifacts ? { artifacts } : {}), ...executionOptions })
   const session = await registry.create(driver.load(new TextEncoder().encode('前文 OLD 后文')), '未保存.md')
   const other = await registry.create(driver.load(new TextEncoder().encode('另一份文档')), '另一份.md')
   const input: ExecutionStart = { conversationId: 'conversation', taskId: 'task', instruction: '把局部改成新内容', selection,
@@ -93,7 +94,7 @@ function enableImageCalls(h: Awaited<ReturnType<typeof fixture>>) {
 // A host worker receives the extended context and job tools. Calls from
 // the composer below exercise the ordinary file.read / file.write surface.
 function startWorker(h: Awaited<ReturnType<typeof fixture>>, input: ExecutionStart,
-  continuation?: Parameters<ExecutionEngine['start']>[1]) {
+  continuation?: Parameters<ThinExecutionEngine['start']>[1]) {
   return h.engine.start(input, continuation, undefined, { delegatedBy: { runId: 'host', jobId: 'task' } })
 }
 async function serve(handler: RequestListener) {
@@ -117,81 +118,6 @@ const refsOf = (request: Pick<ModelRequest, 'messages'>) => JSON.parse(String(re
 }[]
 
 describe('execution admission and settlement', () => {
-  it.each(['approval', 'question'] as const)('1C-09 releases an unpublished %s and returns its error', async kind => {
-    let slotCleared = false
-    const h = await fixture({ async *stream(request) {
-      const active = h.engine['active'].get(runId)!
-      const call = kind === 'question'
-        ? { name: 'ask_user', input: { question: '继续吗？', options: [{ label: '继续' }] } }
-        : { name: 'text.replace', input: { target: await h.gateway.issueTarget(runId, h.session.documentId,
-          { kind: 'markdown-range', from: 3, to: 6 }), content: 'NEW' } }
-      await h.engine['executeHost'](active, kind, request.requestId, call)
-      slotCleared = active[kind] === undefined
-      yield complete(request)
-    } })
-    const append = h.events.append.bind(h.events)
-    vi.spyOn(h.events, 'append').mockImplementation(event => event.type === 'tool'
-      && event.data.status === (kind === 'approval' ? 'approval' : 'waiting')
-      ? Promise.reject(new Error('card write failed')) : append(event))
-    const { runId } = await h.engine.start({ ...h.input, permission: 'ask' })
-    const run = await h.engine.wait(runId)
-    expect(run.tools[0]).toMatchObject({ state: 'returned', result: { kind: 'error', code: kind + '-publish-failed' } })
-    expect(slotCleared).toBe(true)
-    expect(h.session.read()).toMatchObject({ revision: 0, undoDepth: 0, model: { source: '前文 OLD 后文' } })
-  })
-
-  it('1C-10 shares a matching mode answer and rejects a conflicting answer during checkpoint', async () => {
-    const entered = deferred(), release = deferred(), setAdvancementMode = vi.fn(async () => {})
-    let received: unknown
-    const h = await fixture({ async *stream(request) {
-      const prior = request.messages.findLast(message => message.role === 'tool')
-      if (prior) { received = JSON.parse(String(prior.content)); yield complete(request); return }
-      yield complete(request, [{ id: 'mode', name: 'ask_user', argumentsText: JSON.stringify({
-        purpose: 'advancement-mode', question: '采用哪种方式？',
-        options: [{ label: '自动', value: 'automatic' }, { label: '逐步', value: 'stepwise' }],
-      }) }])
-    } }, false, { setAdvancementMode })
-    const save = h.runs.save.bind(h.runs)
-    vi.spyOn(h.runs, 'save').mockImplementation(async (record, options) => {
-      if (record.steering?.some(choice => choice.advancementMode)) { entered.resolve(); await release.promise }
-      return save(record, options)
-    })
-    const { runId } = await h.engine.start(h.input)
-    await vi.waitFor(() => expect(h.engine['active'].get(runId)?.question).toBeDefined())
-    const callId = h.engine['active'].get(runId)!.question!.callId
-    const answer = (index: number) => h.engine.answer({ runId, callId, answer: { choices: [index] } })
-    const first = answer(0)
-    await entered.promise
-    const same = answer(0)
-    try { await expect(answer(1)).rejects.toThrow('不能再次回答') }
-    finally { release.resolve() }
-    expect(await same).toBe(await first)
-    const run = await h.engine.wait(runId)
-    expect(setAdvancementMode).toHaveBeenCalledExactlyOnceWith(h.input.conversationId, 'automatic', expect.any(Function))
-    expect(run.steering).toMatchObject([{ advancementMode: 'automatic' }])
-    expect(received).toMatchObject({ kind: 'read', data: { status: 'answered', selected: [{ index: 0, value: 'automatic' }] } })
-  })
-
-  it('1C-10 returns the question to waiting when its single mode claim fails', async () => {
-    const setAdvancementMode = vi.fn(async () => {}).mockRejectedValueOnce(new Error('mode conflict'))
-    const h = await fixture({ async *stream(request) {
-      const active = h.engine['active'].get(runId)!
-      await h.engine['executeHost'](active, 'mode', request.requestId, { name: 'ask_user', input: {
-        purpose: 'advancement-mode', question: '采用哪种方式？',
-        options: [{ label: '自动', value: 'automatic' }, { label: '逐步', value: 'stepwise' }],
-      } })
-      yield complete(request)
-    } }, false, { setAdvancementMode })
-    const { runId } = await h.engine.start(h.input)
-    await vi.waitFor(() => expect(h.engine['active'].get(runId)?.question).toBeDefined())
-    const answer = (index: number) => h.engine.answer({ runId, callId: 'mode', answer: { choices: [index] } })
-    const results = await Promise.allSettled([answer(0), answer(0)])
-    expect(results.map(result => result.status)).toEqual(['rejected', 'rejected'])
-    expect(setAdvancementMode).toHaveBeenCalledOnce()
-    await answer(1)
-    expect((await h.engine.wait(runId)).steering).toMatchObject([{ advancementMode: 'stepwise' }])
-  })
-
   it('1C-11 persists completion before browser resume and stops without dispatch', async () => {
     const entered = deferred(), reply = deferred()
     const usage = { inputTokens: 12, outputTokens: 7, raw: { total_tokens: 19 } }
@@ -213,124 +139,6 @@ describe('execution admission and settlement', () => {
     expect(execute).not.toHaveBeenCalled()
   })
 
-  it('1C-12 preserves a not-sent terminal fact from an auxiliary provider after stop', async () => {
-    const entered = deferred()
-    const failure = { outcome: 'not-sent' as const, kind: 'aborted' as const, code: 'cancelled-before-fetch', message: '未发送' }
-    let calls = 0
-    const h = await fixture({ async *stream(request, options) {
-      if (++calls === 1) {
-        const active = h.engine['active'].get(runId)!
-        await h.engine['requestText'](active, selection, { messages: [], serialized: '{}', bytes: 2, tokens: 1 }, 'file-author')
-        return
-      }
-      entered.resolve()
-      await new Promise<void>(resolve => options!.signal!.addEventListener('abort', () => resolve(), { once: true }))
-      yield { type: 'response.failed', sequence: 1, requestId: request.requestId, failure }
-    } })
-    const { runId } = await h.engine.start(h.input)
-    await entered.promise
-    await h.engine.stop(runId)
-    const run = await h.runs.read(runId)
-    expect(run?.status).toBe('stopped')
-    expect(run?.requests.find(request => request.kind === 'file-author')).toMatchObject({ state: 'failed', failure })
-    expect(calls).toBe(2)
-  })
-
-  it('1C-12 stops before auxiliary provider entry while its sending checkpoint is pending', async () => {
-    const started = deferred()
-    let calls = 0
-    const h = await fixture({ async *stream(request) {
-      if (++calls > 1) { yield complete(request); return }
-      const active = h.engine['active'].get(runId)!
-      const pending = h.engine['requestText'](active, selection, { messages: [], serialized: '{}', bytes: 2, tokens: 1 }, 'context-summary')
-      started.resolve()
-      await pending
-    } })
-    const { runId } = await h.engine.start(h.input)
-    await started.promise
-    await h.engine.stop(runId)
-    const run = await h.runs.read(runId)
-    expect(run?.requests.find(request => request.kind === 'context-summary')).toMatchObject({
-      state: 'failed', failure: { outcome: 'not-sent', code: 'stopped-before-send' } })
-    expect(calls).toBe(1)
-  })
-
-  it('1C-14 rejects a repeated project part before a third author request', async () => {
-    let calls = 0, failure: unknown
-    const h = await fixture({ async *stream(request) {
-      if (++calls === 1) {
-        const active = h.engine['active'].get(runId)!
-        try { await h.engine['authorProduction'](active, selection, { action: 'create', project: true, to: 'a.html' }, 0) }
-        catch (error) { failure = error }
-        yield complete(request)
-        return
-      }
-      const file = calls === 3 && process.platform === 'win32' ? './A.HTML' : 'a.html'
-      yield complete(request, [], '<<<file ' + file + '>>>\n<p>body</p>' + (calls <= 3 ? '\n<<<more>>>' : ''))
-    } })
-    const { runId } = await h.engine.start({ ...h.input, workspaceRoot: h.workspaceRoot, documents: [] })
-    const run = await h.engine.wait(runId)
-    expect(failure).toBeInstanceOf(Error)
-    expect(String(failure)).toContain('同一件原稿重复交付')
-    expect(run.requests.filter(request => request.kind === 'file-author')).toHaveLength(2)
-    expect(run.tools).toEqual([])
-  })
-
-  it('1C-15 prepares a single summary of 200 short messages without reserializing each prefix', async () => {
-    let summary: string | undefined, preparations = 0
-    const texts = Array.from({ length: 200 }, (_, i) => '短消息' + i)
-    let received: string[] = []
-    const h = await fixture({ retrySafety: 'pure-generation', async *stream(request) {
-      if (request.sessionAffinity?.key.endsWith(':context-summary')) {
-        received = JSON.parse(String(request.messages[1]!.content)).sources.map((source: { text: string }) => source.text)
-        yield complete(request, [], '已汇总全部消息')
-        return
-      }
-      const active = h.engine['active'].get(runId)!
-      const start = active.record.messages.length
-      active.record.messages.push(...texts.map(content => ({ role: 'user' as const, content })))
-      const prepare = vi.spyOn(h.engine as unknown as { preparePayload: ExecutionEngine['preparePayload'] }, 'preparePayload')
-      summary = (await h.engine['summarizeContext'](active, active.record.messages.length,
-        { indices: texts.map((_, index) => start + index), sourceIds: new Map() }))?.summary
-      preparations = prepare.mock.calls.length
-      yield complete(request)
-    } })
-    const { runId } = await h.engine.start({ ...h.input, compressionSelection: { ...selection, contextWindow: 100_000 } })
-    const run = await h.engine.wait(runId)
-    expect(run.requests.filter(request => request.kind === 'context-summary')).toHaveLength(1)
-    expect(summary).toBe('已汇总全部消息')
-    expect(received).toEqual(texts)
-    expect(preparations).toBe(1)
-  })
-
-  it.each(['answer', 'stop'])('serializes parallel ask_user nodes and settles both on %s', async action => {
-    const waiting: string[] = []
-    const h = await fixture({ async *stream(request) {
-      const active = h.engine['active'].get(runId)!
-      await Promise.all(['first', 'second'].map(id => h.engine['executeHost'](active, id, request.requestId, {
-        name: 'ask_user', input: { question: id + '?', responseKind: 'confirm', options: [{ label: '确认' }] },
-      })))
-      yield complete(request)
-    } })
-    h.engine.subscribe(event => { if (event.type === 'tool' && event.data.status === 'waiting') waiting.push(event.itemId) })
-    const { runId } = await h.engine.start(h.input)
-    await vi.waitFor(async () => {
-      expect((await h.engine.read(runId))?.tools.map(tool => tool.state)).toEqual(['executing', 'executing'])
-      expect(waiting).toHaveLength(1)
-    })
-    if (action === 'answer') {
-      await h.engine.answer({ runId, callId: waiting[0]!, answer: { choices: [0] } })
-      await vi.waitFor(() => expect(waiting).toHaveLength(2))
-      expect(new Set(waiting)).toEqual(new Set(['first', 'second']))
-      await h.engine.answer({ runId, callId: waiting[1]!, answer: { choices: [0] } })
-    } else await h.engine.stop(runId)
-    const run = await h.engine.wait(runId)
-    expect(run.status).toBe(action === 'answer' ? 'completed' : 'stopped')
-    for (const tool of run.tools) expect(tool).toMatchObject({ state: 'returned', result: action === 'answer'
-      ? { kind: 'read', data: { status: 'answered' } } : { kind: 'error', code: 'run-stopped' } })
-    if (action === 'stop') expect(waiting).toHaveLength(1)
-  })
-
   it('waits for both preparation and grant cleanup during shutdown', async () => {
     const ready = deferred(), resume = deferred(), revoked = deferred(), finish = deferred()
     const h = await fixture({ async *stream() { throw new Error('unexpected model request') } })
@@ -341,7 +149,7 @@ describe('execution admission and settlement', () => {
     const starting = h.engine.start(h.input, undefined, async () => { ready.resolve(); await resume.promise })
     const rejected = expect(starting).rejects.toThrow('准备期间已停止')
     await ready.promise
-    const [runId, preparation] = [...h.engine['preparations']][0]!
+    const [runId, preparation] = [...h.engine['active']][0]!
     let closed = false
     const shutdown = h.engine.shutdown().then(() => { closed = true })
     await revoked.promise
@@ -353,7 +161,7 @@ describe('execution admission and settlement', () => {
     expect(closed).toBe(false)
     finish.resolve()
     await Promise.all([shutdown, rejected])
-    expect(h.engine['preparations'].size).toBe(0)
+    expect(h.engine['active'].size).toBe(0)
     expect(gatewayStop).toHaveBeenCalledExactlyOnceWith(runId)
     expect(await h.runs.read(runId)).toMatchObject({ status: 'stopped', requests: [] })
   })
@@ -364,7 +172,7 @@ describe('execution admission and settlement', () => {
     const host = new DocumentHostService(path.join(root, 'documents')), files = host.agentFiles
     const changeReview = new ExecutionChangeReviewService(host, path.join(root, 'review'))
     const onRunSettled = vi.fn(), receiveWrittenHtml = vi.fn(async () => undefined)
-    const h = await fixture(provider, false, { files, onRunSettled, receiveWrittenHtml, programmatic, changeReview })
+    const h = await fixture(provider, false, { onRunSettled })
     h.input.workspaceRoot = h.directory
     h.input.permission = 'workspace'
     return { ...h, files, onRunSettled, receiveWrittenHtml, changeReview }
@@ -379,31 +187,6 @@ describe('execution admission and settlement', () => {
       yield complete(request, calls)
     } }
   }
-
-  it('retires an unawaited programmatic write still preparing when the script returns', async () => {
-    const entered = deferred(), release = deferred(), childDone = deferred()
-    const programmatic = new ProgrammaticToolRunner({ execute: async input => {
-      void input.call('file.write', create).then(childDone.resolve, childDone.resolve)
-      await entered.promise
-      return { status: 'completed', value: 'finished without awaiting the write' }
-    } })
-    const h = await fileFixture(once('programmatic.execute', { code: 'unawaited write' }), programmatic)
-    const execute = vi.spyOn(h.files, 'execute')
-    vi.spyOn(h.changeReview, 'prepareFileMutation').mockImplementationOnce(async () => { entered.resolve(); await release.promise })
-    const { runId } = await h.engine.start({ ...h.input, capabilityProfile: 'general' }, undefined, undefined,
-      { delegatedBy: { runId: 'parent', jobId: 'child' } })
-    const run = await h.engine.wait(runId)
-    expect(run.status).toBe('partial')
-    expect(run.requests).toHaveLength(2)
-    expect(run.tools[0]?.result).toMatchObject({ kind: 'error', data: { children: [{ status: 'cancelled' }] } })
-    expect(run.tools[1]).toMatchObject({ origin: 'host', state: 'returned', result: { kind: 'read', data: { status: 'not-started' } } })
-    expect(h.onRunSettled).toHaveBeenCalledOnce()
-    release.resolve()
-    await childDone.promise
-    expect(execute).not.toHaveBeenCalled()
-    expect((await h.runs.read(runId))?.tools).toEqual(run.tools)
-    await expect(fs.stat(path.join(h.directory, create.name))).rejects.toMatchObject({ code: 'ENOENT' })
-  })
 
   it('keeps the saved path and the binding error when a new target cannot be issued', async () => {
     const h = await fileFixture(once('file.write', create))
@@ -1089,7 +872,7 @@ it('reads an advertised exact historical operation and rejects its sibling and c
     expect(h.session.read().model).toMatchObject({ source: '前文 OLD 后文' }); expect(h.session.read().undoDepth).toBe(0)
     expect(requests).toBe(1)
     const unknown: ModelProvider = { async *stream(request) { requests++; yield { requestId: request.requestId, sequence: 1, type: 'response.failed', failure: { outcome: 'unknown', kind: 'timeout', code: 'timeout', message: '结果未知' } } } }
-    const resumedEngine = new ExecutionEngine({ registry: h.registry, gateway: h.gateway, provider: unknown, runs: h.runs, events: h.events })
+    const resumedEngine = new ThinExecutionEngine({ documents: registryDocuments(h.registry), gateway: h.gateway, provider: unknown, runs: h.runs, events: h.events })
     const failed = await resumedEngine.start({ ...h.input, taskId: 'uncertain' })
     expect(await resumedEngine.wait(failed.runId)).toMatchObject({ status: 'failed', failure: { outcome: 'unknown' } })
     expect(requests).toBe(2)
@@ -1157,7 +940,7 @@ it('reads an advertised exact historical operation and rejects its sibling and c
     const restored = new DocumentRegistry({ drivers: [h.driver], persistence: h.journal, createId: randomUUID, bindingKey: binding => binding.path })
     await restored.restore((await h.journal.recover(h.session.documentId))!)
     const gateway = new DocumentToolGateway(restored, [h.driver], randomUUID)
-    const engine = new ExecutionEngine({ registry: restored, gateway, provider, runs: h.runs, events: h.events })
+    const engine = new ThinExecutionEngine({ documents: registryDocuments(restored), gateway, provider, runs: h.runs, events: h.events })
     const recovered = await engine.recover()
     expect(recovered).toHaveLength(1); expect(recovered[0].tools[0]).toMatchObject({ state: 'returned', result: { kind: 'document-operation', result: { status: 'applied' } } })
     expect(recovered[0].failure?.outcome).toBe('unknown'); expect(requests).toBe(1)
@@ -1634,7 +1417,7 @@ it('reads the exact task.note source published in current work and rejects an un
 })
 
 describe('collaboration safe-boundary scheduling', () => {
-  async function withSender(stream: ModelProvider['stream'], executionOptions: Pick<ExecutionEngineOptions, 'programmatic' | 'setAdvancementMode'> = {}) {
+  async function withSender(stream: ModelProvider['stream'], executionOptions: Pick<ThinExecutionEngineOptions, 'setAdvancementMode'> = {}) {
     const senderRelease = deferred(), senderInstruction = 'fixture collaboration sender stays active'
     const h = await fixture({ async *stream(request, options) {
       if (request.messages.some(message => message.role === 'user' && message.content === senderInstruction)) {
@@ -1709,52 +1492,6 @@ describe('collaboration safe-boundary scheduling', () => {
     expect(applied.every(value => value.messageIndex! > final.messages.findIndex(message => message.role === 'tool' && message.tool_call_id === 'original-read'))).toBe(true)
   })
 
-  it.each(['message', 'steer'] as const)('distinguishes %s between real programmatic child calls', async action => {
-    const entered = deferred(), release = deferred()
-    let turns = 0, target = '', scripts = 0
-    const h = await withSender(async function* (request) {
-      if (++turns === 1) {
-        target = refsOf(request)[0]!.writable[0]!.target
-        yield complete(request, [{ id: 'one-script', name: 'programmatic.execute', argumentsText: '{"code":"read then edit through the canonical writer"}' }]); return
-      }
-      expect(notices(request)).toHaveLength(action === 'message' ? 1 : 0)
-      expect(request.messages.some(message => message.role === 'tool' && String(message.tool_call_id).includes(':ptc:'))).toBe(false)
-      expect(h.session.read().revision).toBe(action === 'message' ? 1 : 0)
-      if (action === 'steer') expect(request.messages.some(message => message.role === 'user' && String(message.content).includes('只报告，不改原文'))).toBe(true)
-      yield complete(request)
-    }, { programmatic: new ProgrammaticToolRunner({ execute: async input => {
-      scripts++
-      await input.call('read', { target })
-      entered.resolve(); await release.promise
-      await input.call('text.replace', { target, content: 'NEW' })
-      return { status: 'completed', value: 'one original script' }
-    } }) })
-    cleanup.push(async () => { release.resolve() })
-    const execute = vi.spyOn(h.gateway, 'execute')
-    const started = await h.engine.start({ ...h.input, capabilityProfile: 'general' }, undefined, undefined,
-      { delegatedBy: { runId: h.senderRunId, jobId: 'programmatic-worker' } })
-    await entered.promise
-    expect((await h.engine.read(started.runId))?.tools.find(tool => tool.call.name === 'read')?.state).toBe('returned')
-    if (action === 'message') await h.engine.message(started.runId, 'child-boundary-notice', { senderRunId: h.senderRunId, text: '独立素材已准备好' })
-    else await h.engine.steer(started.runId, 'child-boundary-human', '只报告，不改原文')
-    expect((await h.engine.read(started.runId))?.steering?.at(-1)?.messageIndex).toBeUndefined()
-    release.resolve()
-    const final = await h.engine.wait(started.runId)
-    expect(final.status).toBe('completed'); expect(final.failure).toBeUndefined()
-    expect(final.requests).toHaveLength(2); expect(turns).toBe(2); expect(scripts).toBe(1)
-    expect(final.tools.map(tool => tool.call.name)).toEqual(['programmatic.execute', 'read', 'text.replace'])
-    expect(final.tools.at(-1)).toMatchObject({ origin: 'host', state: 'returned',
-      ...(action === 'steer' ? { notInvokedReason: 'steering', result: { kind: 'read', data: { status: 'not-started' } } }
-        : { result: { kind: 'document-operation', result: { status: 'applied' } } }) })
-    expect(final.tools[0].result).toMatchObject(action === 'steer'
-      ? { kind: 'error', code: 'programmatic-cancelled', data: { status: 'cancelled' } }
-      : { kind: 'read', data: { status: 'completed' } })
-    expect(final.steering?.at(-1)?.messageIndex).toBeTypeOf('number')
-    expect(execute.mock.calls.map(call => call[2].name)).toEqual(action === 'message' ? ['read', 'text.replace'] : ['read'])
-    expect(h.session.read()).toMatchObject({ revision: action === 'message' ? 1 : 0, undoDepth: action === 'message' ? 1 : 0,
-      model: { source: action === 'message' ? '前文 NEW 后文' : '前文 OLD 后文' } })
-  })
-
   it('keeps a real question open when collaboration arrives before and after it is established', async () => {
     const preparing = deferred(), release = deferred(), waiting = deferred()
     let turns = 0, questionId = ''
@@ -1823,43 +1560,6 @@ describe('collaboration safe-boundary scheduling', () => {
 })
 
 describe('PTC model value handoff', () => {
-  it('publishes a large value source through the real Engine and reads it in the current run and same-task continuation', async () => {
-    const body = '0123456789abcdef'.repeat(65536)
-    let phase = 0, turns = 0, source: { source: string; sourceId: string; keys: string[] } | undefined
-    const provider: ModelProvider = { async *stream(request) {
-      turns++
-      if (phase === 0 && turns === 1) {
-        yield complete(request, [{ id: 'large-value', name: 'programmatic.execute', argumentsText: '{"code":"fixture returns the original large value"}' }]); return
-      }
-      if (phase === 0 && turns === 2) {
-        const receipt = JSON.parse(String(request.messages.filter(message => message.role === 'tool').at(-1)?.content))
-        expect(receipt.data).not.toHaveProperty('value')
-        source = receipt.data.valueRead.input
-      }
-      if (phase === 1 && turns === 1 || phase === 0 && turns === 2) {
-        yield complete(request, [{ id: 'exact-value-page', name: 'file.read', argumentsText: JSON.stringify({ ...source,
-          keys: [...source!.keys, 'body'], offset: 101, limit: 73 }) }]); return
-      }
-      const receipt = JSON.parse(String(request.messages.filter(message => message.role === 'tool').at(-1)?.content))
-      expect(receipt).toMatchObject({ kind: 'read', data: {
-        value: body.slice(101, 174), offset: 101, total: body.length, nextOffset: 174 } })
-      expect(`run:${receipt.data.runId}:tool:${encodeURIComponent(receipt.data.callId)}`).toBe(source!.sourceId)
-      yield complete(request)
-    } }
-    const h = await fixture(provider, false, { programmatic: new ProgrammaticToolRunner({ execute: async () => ({ status: 'completed', value: { body } }) }) })
-    h.input.selection = { ...selection, contextWindow: 128000 }; h.input.workspaceRoot = h.directory
-    const first = await h.engine.start(h.input, undefined, undefined, { delegatedBy: { runId: 'value-owner', jobId: 'value-worker' } })
-    const original = await h.engine.wait(first.runId)
-    expect(original.failure).toBeUndefined(); expect(turns).toBe(3)
-    expect((original.tools[0]!.result as any).data.value.body).toBe(body)
-    phase = 1; turns = 0
-    const next = await h.engine.resume(first.runId, { ...h.input, taskId: 'exact-old-value' }), continued = await h.engine.wait(next.runId)
-    expect(continued.failure).toBeUndefined(); expect(turns).toBe(2)
-    expect(continued.taskContinuedFrom).toBe(first.runId)
-    expect(continued.tools.map(tool => tool.call.name)).toEqual(['file.read'])
-    expect(h.session.read().revision).toBe(0)
-  })
-
   it('prepares the frozen partial continuation within its model window and authorizes an exact old-run value page without replay', async () => {
     let turns = 0, preparedBytes = 0, preparedTokens = 0
     let archived: any, parent: any, body: string
@@ -1971,8 +1671,7 @@ it('aligns OAuth streamed edits and multiple tools after reasoning and message i
   const oauth = { ...selection, connection: { ...selection.connection, provider: 'openai',
     protocol: 'chatgpt-responses' as const, baseURL: CHATGPT_RESPONSES_BASE_URL,
     auth: { kind: 'oauth' as const, credentialRef: 'fixture-only' } } }
-  const engine = new ExecutionEngine({ registry: h.registry, gateway: h.gateway, edits: h.edits,
-    runs: h.runs, events: h.events, provider, serializePayload: serializeChatGPTResponsesRequest })
+  const engine = new ThinExecutionEngine({ documents: registryDocuments(h.registry), gateway: h.gateway, runs: h.runs, events: h.events, provider })
   const started = await engine.start({ ...h.input, selection: oauth }), final = await engine.wait(started.runId)
   expect(final.status, JSON.stringify({ failure: final.failure, tools: final.tools, requests: final.requests })).toBe('completed')
   expect(final.tools).toHaveLength(3)
@@ -1999,8 +1698,7 @@ it('keeps opaque native history append-only while provider usage and the new ite
   // The encrypted envelope grows past the raw estimate, but the measured input remains small.
   const oauth = { ...selection, contextWindow: 600_000, connection: { ...selection.connection, provider: 'openai', protocol: 'chatgpt-responses' as const,
     baseURL: CHATGPT_RESPONSES_BASE_URL, auth: { kind: 'oauth' as const, credentialRef: 'fixture-only' } } }
-  const engine = new ExecutionEngine({ registry: h.registry, gateway: h.gateway, edits: h.edits, runs: h.runs,
-    events: h.events, provider, serializePayload: serializeChatGPTResponsesRequest })
+  const engine = new ThinExecutionEngine({ documents: registryDocuments(h.registry), gateway: h.gateway, runs: h.runs, events: h.events, provider })
   const started = await engine.start({ ...h.input, selection: oauth }), final = await engine.wait(started.runId)
   expect(final.status).toBe('completed')
   expect(wires).toHaveLength(5)
@@ -2046,8 +1744,7 @@ it('compacts OAuth requests against their actual serialized budget without resur
     yield event
   } }
   const h = await fixture(provider)
-  const engine = new ExecutionEngine({ registry: h.registry, gateway: h.gateway, edits: h.edits, runs: h.runs,
-    events: h.events, provider, serializePayload: serializeChatGPTResponsesRequest })
+  const engine = new ThinExecutionEngine({ documents: registryDocuments(h.registry), gateway: h.gateway, runs: h.runs, events: h.events, provider })
   const started = await engine.start({ ...h.input, selection: oauth }), final = await engine.wait(started.runId)
   expect(final.status, JSON.stringify(final.failure)).toBe('completed')
   expect(wires).toHaveLength(5)

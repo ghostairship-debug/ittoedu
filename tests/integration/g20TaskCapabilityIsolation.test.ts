@@ -19,7 +19,7 @@ import { executionContextCapabilityProfile, executionContextToolProfile } from '
 import { taskCapabilitySelectionSchema } from '../../src/shared/workbench/taskCapabilities'
 import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { serializeModelRequest } from '../../src/main/workbench/providers/OpenAIChatProvider'
@@ -138,8 +138,7 @@ it('reports a retired reference and keeps the original GLX page grant', async ()
     const selection: ModelSelection = { model: 'fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture', protocol: 'openai-chat',
       baseURL: 'http://127.0.0.1:1/v1', accountId: 'fixture', auth: { kind: 'api-key', credentialRef: 'fixture' }, billing: { kind: 'unknown' },
       capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } }
-    const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles,
-      runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+    const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
     try {
       const start = await engine.start({ conversationId: 'planning', taskId: 'planning', instruction: '完成当前明确选择的阶段，并按需读取已给材料。',
         selection, documents, workspaceRoot: directory, permission: 'workspace', capabilityProfile: 'glx',
@@ -186,8 +185,7 @@ it.each([undefined, 'general'] as const)('keeps the ordinary wire definition unc
   const selection: ModelSelection = { model: 'fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture', protocol: 'openai-chat',
     baseURL: 'http://127.0.0.1:1/v1', accountId: 'fixture', auth: { kind: 'api-key', credentialRef: 'fixture' }, billing: { kind: 'unknown' },
     capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles,
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   const fileContext = { openFiles: [{ path: path.join(directory, 'unrelated.glx'), format: 'glx', active: true },
     { path: path.join(directory, 'unrelated.docx'), format: 'docx', active: false }], references: [] }
   const started = await engine.start({ conversationId: 'capabilities', taskId: 'capabilities', instruction: '核对工作区并查看研究方法，不写入文件。',
@@ -237,8 +235,7 @@ it.each([
   const selection: ModelSelection = { model: 'fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture', protocol: 'openai-chat',
     baseURL: 'http://127.0.0.1:1/v1', accountId: 'fixture', auth: { kind: 'api-key', credentialRef: 'fixture' }, billing: { kind: 'unknown' },
     capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles,
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   const workspaceRoot = await mkdtemp(path.join(directory, 'workspace-'))
   try {
     const start = await engine.start({ conversationId: 'creation-entry', taskId: 'creation-entry', instruction,

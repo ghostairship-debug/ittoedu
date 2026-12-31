@@ -10,7 +10,7 @@ import type { DocumentToolGateway } from '../../src/core/tools/DocumentToolGatew
 import { compileSite, siteAssembly, siteRequest, siteSaveCall } from '../../src/main/workbench/execution/dataSiteWorkflow'
 import type { PresetRun } from '../../src/main/workbench/execution/presetMaterial'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { expandTableRequest } from '../../src/main/workbench/execution/tableWorkflow'
@@ -115,12 +115,8 @@ async function run(mode: 'dirty' | 'stale' | 'exists' | 'publish',
         return receipt
       } },
   })
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles,
-    runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }),
-    workflowLibrary: { enabled: async () => [], hasEnabled: async () => false },
-    initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
-      serializePayload: serializeModelPayload }),
-    provider: { async *stream(request) {
+  const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }), initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
+      serializePayload: serializeModelPayload }), provider: { async *stream(request) {
       requests.push(structuredClone(request))
       const { requestId } = request
       const tools = requests.length === 1 ? [{ id: 'choose', name: 'workflow', argumentsText: JSON.stringify(requestedSite) }] : []
@@ -129,8 +125,7 @@ async function run(mode: 'dirty' | 'stale' | 'exists' | 'publish',
         assistant: { role: 'assistant', content: tools.length ? '' : '停止制作。',
           ...(tools.length && { tool_calls: tools.map(t => ({ id: t.id, type: 'function' as const,
             function: { name: t.name, arguments: t.argumentsText } })) }) } }
-    } },
-  })
+    } } })
   onTestFinished(async () => {
     await engine.shutdown()
     await closeTestDocuments(host)

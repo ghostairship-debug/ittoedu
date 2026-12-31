@@ -10,7 +10,7 @@ import { extractHtmlResources } from '../../src/core/htmlImport/extractHtmlResou
 import { prepareExecutionContentOutput } from '../../src/core/tools/ToolTargets'
 import { compileWorkflowPlan } from '../../src/core/tools/WorkflowIntent'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { executionCompletionIssues, executionExitDecision, type SettledExecutionRun } from '../../src/main/workbench/execution/executionOutcome'
@@ -75,8 +75,7 @@ async function fixture() {
           tool_calls: calls.map(call => ({ id: call.id, type: 'function' as const,
             function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
     } }
-    const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files, provider, runs,
-      events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
+    const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs, events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
     cleanups.push(() => engine.shutdown())
     return { engine, runs, operations, host }
   }

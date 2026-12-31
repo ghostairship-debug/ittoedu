@@ -53,6 +53,13 @@ child.on('exit', async (code) => {
         bundle: true, platform: 'node', format: 'cjs', target: 'es2022', external: ['zod'],
         minifySyntax: true, minifyWhitespace: true, keepNames: true, legalComments: 'eof', sourcemap: 'linked',
       })
+      // Pi only exports ESM. Keep the lazy import across NodeNext and packaged Electron.
+      const pi = path.join('main', 'workbench', 'execution', 'thin', 'piRuntime')
+      await build({
+        entryPoints: [path.join(workspace, 'src', pi + '.mts')], outfile: path.join(output, pi + '.mjs'),
+        bundle: true, platform: 'node', format: 'esm', target: 'es2022', legalComments: 'eof',
+        banner: { js: "import { createRequire as piRequire } from 'node:module'; const require = piRequire(import.meta.url)" },
+      })
       // Ship one self-contained ESM, including the core module and its license.
       // Standalone pages opt into it via a normal, unbound import from "three".
       await build({

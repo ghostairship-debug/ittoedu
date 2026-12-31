@@ -20,7 +20,7 @@ it('loads the emitted canonical document, executor and external MCP modules in a
       const model = driver.load(new TextEncoder().encode('# 正式正文\r\n'));
       assert.equal(model.kind, 'markdown');
       assert.equal(new TextDecoder().decode(driver.serialize(model)), '# 正式正文\r\n');
-      assert.equal(typeof require(path.join(process.argv[1], 'main/workbench/execution/ExecutionEngine.js')).ExecutionEngine, 'function');
+      assert.equal(typeof require(path.join(process.argv[1], 'main/workbench/execution/thin/ThinExecutionEngine.js')).ThinExecutionEngine, 'function');
       assert.equal(typeof require(path.join(process.argv[1], 'main/workbench/external/ExternalMcpService.js')).ExternalMcpService, 'function');
       process.stdout.write('electron-contracts-loaded');
     `, output], { cwd: root, windowsHide: true, encoding: 'utf8' })

@@ -42,6 +42,8 @@ export function trustedRunDocumentIds(record: ExecutionRunRecord): string[] {
   const ids = new Set(record.input.documents.map(document => document.documentId))
   for (const tool of record.tools) {
     if (tool.state !== 'returned') continue
+    if ((tool.call.name === 'write' || tool.call.name === 'patch') && tool.state === 'returned'
+      && tool.result?.kind === 'read') for (const effect of tool.effectTargets ?? []) ids.add(effect.documentId)
     const receipt = committedFact(tool.call.name, tool.result)
     if (receipt) { ids.add(receipt.documentId); continue }
     const data = tool.result?.kind === 'read' && tool.result.data && typeof tool.result.data === 'object'

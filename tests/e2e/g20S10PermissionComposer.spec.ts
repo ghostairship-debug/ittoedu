@@ -59,7 +59,7 @@ test('M07-T07/S10-T07 composer layout and the four permission levels in the real
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const app = await launchSelectionApp(fixture.directory), page = await app.firstWindow(), pageErrors: string[] = []
   page.on('pageerror', error => pageErrors.push(error.message))
-  const evidence: Record<string, unknown> = { caseIds: ['M07-T07', 'S10-T05', 'S10-T07', 'S04-T06'], layer: 'real Electron window, real ExecutionEngine/Gateway, local SSE model' }
+  const evidence: Record<string, unknown> = { caseIds: ['M07-T07', 'S10-T05', 'S10-T07', 'S04-T06'], layer: 'real Electron window, real ThinExecutionEngine/Gateway, local SSE model' }
   const assistant = page.getByRole('region', { name: '创作助手', exact: true })
   const composer = assistant.getByRole('textbox', { name: '给果铃AI发消息', exact: true })
   const config = assistant.getByRole('button', { name: '配置', exact: true })
