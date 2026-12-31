@@ -138,6 +138,11 @@ export interface ModelFailure {
 export const isIncompleteModelResponse = (failure: ModelFailure | undefined): boolean =>
   failure?.kind === 'protocol' && ['incomplete-stream', 'response-incomplete', 'chatgpt-stream-truncated'].includes(failure.code)
 
+export const modelFinishReasons = ['stop', 'tool_calls', 'length', 'content_filter'] as const
+export type ModelFinishReason = typeof modelFinishReasons[number]
+export const isModelFinishReason = (value: string): value is ModelFinishReason =>
+  modelFinishReasons.some(reason => reason === value)
+
 export type ModelEvent = { requestId: string; sequence: number } & (
   | { type: 'response.started'; responseId: string; /** Only provider-reported, never inferred from selection. */ actualModel?: string; providerRequestId?: string }
   | { type: 'response.activity'; receivedAt: number; source: 'data' | 'heartbeat' }
@@ -148,7 +153,7 @@ export type ModelEvent = { requestId: string; sequence: number } & (
   | { type: 'tool.delta'; index: number; id?: string; name?: string; argumentsDelta: string }
   | { type: 'response.completed'; responseId: string; /** May remain unknown when the provider omits it. */ actualModel?: string; assistant: ModelAssistantMessage;
       toolCalls: readonly { id: string; name: string; argumentsText: string }[];
-      finishReason: string; finishDetails?: ModelFinishDetails; usage?: ModelUsage; nativeResponse: ModelJsonObject }
+      finishReason: ModelFinishReason; finishDetails?: ModelFinishDetails; usage?: ModelUsage; nativeResponse: ModelJsonObject }
   /** The provider may have ended or refused the text before losing its final envelope. */
   | { type: 'response.failed'; failure: ModelFailure; outputEnded?: true
       /** Replaces streamed text when an item was identified as commentary late. An empty string means no body. */

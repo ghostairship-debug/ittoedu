@@ -783,7 +783,7 @@ export function applicationEventFacts(name: string, result?: ToolResult) {
 }
 
 export function saveFact(name: string, result?: ToolResult): SaveReceipt | null {
-  if (!['file.save', 'project.save', 'task.delivery'].includes(name) || result?.kind !== 'read' || !record(result.data)) return null
+  if (!['document.save', 'file.save', 'project.save', 'task.delivery'].includes(name) || result?.kind !== 'read' || !record(result.data)) return null
   const data = result.data
   return data.status === 'saved' && typeof data.documentId === 'string' && revision(data.savedRevision)
     && revision(data.currentRevision) && typeof data.dirty === 'boolean'

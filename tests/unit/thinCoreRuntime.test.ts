@@ -300,16 +300,15 @@ it('shares author tools with controlled Codex and carries actual PNG bytes throu
   })
 })
 
-it('only the graph sends an objective export error back to the author, capped at three repairs', async () => {
-  const author = script([write()], '首稿', '修一', '修二', '修三')
+it('does not route a localized diagnostic back to the author without a structured cause', async () => {
+  const author = script([write()], '首稿')
   const f = await fixture(author)
-  const exports = stubExports(f.host, () => '导出画面采样结果为全程静止')
+  const exports = stubExports(f.host, () => '导出画面采样结果为全程静止，写入冲突')
   const run = await f.graph().run(start({ direct: { ...create, mp4: 'test.mp4', video: { duration: 70 } } }))
-  expect(run).toMatchObject({ status: 'partial', repairRounds: 3, delivery: { missing: ['mp4'] } })
-  expect(f.nodes).toEqual(Array(4).fill(['author', 'host_deliver']).flat())
-  expect(exports).toEqual(Array(4).fill('mp4'))
-  expect(author.requests).toHaveLength(5)
-  for (const req of author.requests.slice(2)) expect(req.messages.at(-1)?.content).toContain('全程静止')
+  expect(run).toMatchObject({ status: 'partial', repairRounds: 0, delivery: { missing: ['mp4'] } })
+  expect(f.nodes).toEqual(['author', 'host_deliver'])
+  expect(exports).toEqual(['mp4'])
+  expect(author.requests).toHaveLength(2)
 })
 
 it('resumes a native pause before delivery from disk and never replays the author or a completed graph', async () => {
@@ -489,4 +488,24 @@ it('does not reissue an export of unknown outcome when another target fails a ha
   expect(run.delivery?.targets[1]).toMatchObject({ unknown: true, operationId: operations[0] })
   expect((await f.graph().run(input)).delivery).toEqual(run.delivery)
   expect(operations).toHaveLength(2)
+})
+
+it('invalidates stale full-file baseline after a partial read exposes a human edit (A/B -> B/B)', async () => {
+  const f = await fixture(script([]))
+  const file = path.join(f.host.workspaceRoot, 'notes.txt')
+  await fs.writeFile(file, 'A\nB')
+  const doc = await f.host.documents.open(file)
+  const session = { messages: [], files: {} }
+  const tools = new HostNodeTools(f.host, 'run-ab', 'author', 'notes.txt', session)
+  await tools.brain.execute({ callId: 'c1', name: 'read', input: { from: 'notes.txt' } }, new AbortController().signal)
+  await f.host.documents.internalAPI.dispatch({
+    documentId: doc.documentId, epoch: doc.epoch, actor: 'human', operationId: 'human-ab', baseRevision: doc.revision,
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: 'B\nB' } },
+  })
+  // Partial read of line 1 exposes that line 1 changed from A to B; must not silently edit line 2 using stale A\nB baseline.
+  const partial = await tools.brain.execute({ callId: 'c2', name: 'read', input: { from: 'notes.txt', start: 0, end: 1 } }, new AbortController().signal)
+  expect(partial.isError).toBeFalsy()
+  const patched = await tools.brain.execute({ callId: 'c3', name: 'patch', input: { to: 'notes.txt', changes: [{ old: 'B', text: 'C' }] } }, new AbortController().signal)
+  expect(patched.isError).toBe(true)
+  expect((await f.host.documents.internalAPI.read(doc.documentId)).model.source).toBe('B\nB')
 })

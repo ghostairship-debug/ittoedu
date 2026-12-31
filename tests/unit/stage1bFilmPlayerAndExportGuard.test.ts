@@ -252,13 +252,10 @@ it.each(['mp4', 'webm'] as const)('%s 要求有声但实际 0 轨时，拒绝给
   expect(muxVideo).not.toHaveBeenCalled()
 })
 
-it('长片跨时刻完全静止时拒绝导出，短片与有变化的无声画面放行', async () => {
+it('不凭有限采样推断全片静止，长短无声画面均可导出', async () => {
   const still = { ...snapshot, model: { ...snapshot.model, source: '<p>still</p>' } }
   const input = { ...settings, duration: 2.1, audio: false }
-  await expect(prepareVideo(host, still, input, signal, tmpdir())).rejects.toMatchObject({
-    name: 'UserFacingError', message: expect.stringContaining('像素完全相同'), suggestion: expect.stringContaining('guoling/film')
-  })
-  for (const [draft, duration] of [[still, .1], [snapshot, 2.1]] as const) {
+  for (const [draft, duration] of [[still, .1], [still, 2.1], [snapshot, 2.1]] as const) {
     const movie = await prepareVideo(host, draft, { ...input, duration }, signal, tmpdir())
     try { expect(movie.hasAudio).toBe(false) } finally { await movie.dispose() }
   }

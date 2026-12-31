@@ -6,7 +6,7 @@ import type { DocumentSnapshot } from '../../../../shared/workbench/document'
 import { isHtmlDocument } from '../../../../shared/workbench/htmlDocumentExport'
 import { sourceFileKind } from '../../../../shared/workbench/sourceFileKind'
 import { normalizeWorkspacePath, sameWorkspacePath } from '../../../../shared/workspaceIdentity'
-import { withVideoPlaybackPair } from '../../delivery/DocumentDeliveryService'
+import { deliveryFailureCode, withVideoPlaybackPair } from '../../delivery/DocumentDeliveryService'
 import { validateWorkspaceEntryName } from '../../WorkspaceFiles'
 import { savedPageAnalysis } from '../effectivePageDraft'
 import { errorMessage } from '../executors/types'
@@ -68,13 +68,14 @@ interface DeliveryOptions {
   only?: TargetKind
 }
 
-function failure(kind: TargetKind, destination: string, error: string, repairable = false): TargetReceipt {
-  return { kind, destination, status: 'failed', error, repairable }
+function failure(kind: TargetKind, destination: string, error: string, failureCode?: TargetReceipt['failureCode']): TargetReceipt {
+  return { kind, destination, status: 'failed', error, failureCode }
 }
 
-// Host errors here are literal diagnostics from Save, packaged HTML and exportVideo.
-function repairable(reason: string) {
-  return /语法错误|SyntaxError|未捕获到任何音轨|无音轨|没有采集到声音|全程静止|静止帧|文档版本已变化|写入冲突|版本冲突|未声明有效片长/.test(reason)
+function failedOperation(kind: TargetKind, destination: string, error: unknown, operationId: string): TargetReceipt {
+  const code = (error as { code?: string } | null)?.code
+  const cause = code === 'missing-duration' ? code : deliveryFailureCode(error)
+  return { ...failure(kind, destination, errorMessage(error), cause), operationId, unknown: !cause }
 }
 
 export class HostDeliveryCoordinator {
@@ -89,22 +90,26 @@ export class HostDeliveryCoordinator {
       ['source', plan.to], ['html-offline', plan.offline], ['mp4', plan.mp4], ['playback-html', plan.playback],
     ]
     const targets: TargetReceipt[] = []
-    const prior = (kind: TargetKind) => previous?.targets.find(t => t.kind === kind)
+    const record = async (target: TargetReceipt) => {
+      targets.push(target)
+      if (target.operationId || target.status === 'failed') await this.host.onDelivery?.(target)
+    }
+    const prior = (kind: TargetKind) => previous?.targets.find(t => !t.related && t.kind === kind)
     const requested = (kind: TargetKind, dest?: string) => kind === 'source' ? plan.save !== false : !!dest
     const finish = (): DeliveryResult => {
       const missing = goals.filter(([kind, dest]) => requested(kind, dest) &&
-        !targets.some(t => t.kind === kind && t.status === 'delivered')).map(([kind]) => kind)
+        !targets.some(t => !t.related && t.kind === kind && t.status === 'delivered')).map(([kind]) => kind)
       return { status: missing.length ? 'partial' : 'completed', targets, missing }
     }
-    const blocked = (reason: string, repair = false) => {
+    const blocked = async (reason: string, code?: TargetReceipt['failureCode']) => {
       for (const [kind, dest] of goals) {
         if (!requested(kind, dest) || targets.some(t => t.kind === kind)) continue
-        targets.push(failure(kind, dest!, reason, repair))
+        await record(failure(kind, projectPath(root, dest!), reason, code))
       }
       return finish()
     }
     signal?.throwIfAborted()
-    if (conflicts.length) return blocked(conflicts.join('\n'), true)
+    if (conflicts.length) return blocked(conflicts.join('\n'), 'write-conflict')
     const binding = (file: string) => commits.find(c => sameWorkspacePath(c.path, file))
     let entry: DocumentSnapshot | undefined
     try {
@@ -113,7 +118,7 @@ export class HostDeliveryCoordinator {
       signal?.throwIfAborted()
       return blocked(errorMessage(e))
     }
-    if (!entry) return blocked('未找到原稿 ' + plan.to, true)
+    if (!entry) return blocked('未找到原稿 ' + plan.to, 'missing-source')
     const snapshot = entry
     const { documentId, epoch, revision } = snapshot
     const pinned = { documentId, epoch, revision }
@@ -123,12 +128,13 @@ export class HostDeliveryCoordinator {
       if (doc.documentId === commit.documentId && doc.revision === commit.revision) return false
       return !commit.savedVersion || doc.dirty || doc.binding.kind !== 'file' || doc.binding.version !== commit.savedVersion
     }
-    if (changed(source, snapshot)) return blocked('写入冲突，交稿后原稿又有修改', true)
+    if (changed(source, snapshot)) return blocked('写入冲突，交稿后原稿又有修改', 'write-conflict')
     const stale = previous && prior('source')?.revision !== undefined && prior('source')?.revision !== revision
     if (only && stale && only !== 'source') return blocked('原稿修订已改变，不能拼接不同版本的交付回执')
     const retain = (kind: TargetKind) => {
       const old = prior(kind)
       if (old?.unknown || !stale && (only && kind !== only || old?.status === 'delivered')) {
+        if (kind === 'source') targets.push(...previous?.targets.filter(t => t.related) ?? [])
         if (old) targets.push(old)
         return true
       }
@@ -137,58 +143,59 @@ export class HostDeliveryCoordinator {
     const save = async (file: string, doc: DocumentSnapshot): Promise<TargetReceipt> => {
       signal?.throwIfAborted()
       const receipt: TargetReceipt = { kind: 'source', destination: file, revision: doc.revision, status: 'delivered' }
-      let problems: string[] = []
       if (doc.dirty || doc.binding.kind !== 'file') {
-        const request = { runId, documentId: doc.documentId, epoch: doc.epoch, baseRevision: doc.revision, destination: file }
-        receipt.operationId = randomUUID()
-        // A matching live commit already received its per-edit grant. A separate
-        // deliver request for a dirty document needs its own approval.
         if (!binding(file)) await this.host.authorize(file, 'write', runId)
-        const saved = await delivery.save({ ...request, operationId: receipt.operationId, requestDigest: documentDigest(request) })
-          .catch(error => {
-            signal?.throwIfAborted()
-            const reason = errorMessage(error)
-            const known = repairable(reason) && (error as { code?: string }).code !== 'tool-outcome-unknown'
-            return { ...receipt, status: 'failed' as const, error: reason, repairable: known, unknown: !known }
-          })
-        if ('kind' in saved) return saved
         signal?.throwIfAborted()
-        if (saved.path) receipt.destination = saved.path
-        if (saved.status !== 'saved' || saved.dirty || saved.savedRevision !== doc.revision) {
-          const reason = saved.reason ?? '保存时文档版本已变化'
-          return { ...receipt, status: 'failed', error: reason, repairable: repairable(reason) }
+        const request = { runId, documentId: doc.documentId, epoch: doc.epoch, baseRevision: doc.revision, destination: file }
+        const operationId = randomUUID()
+        receipt.operationId = operationId
+        try {
+          receipt.fact = await delivery.save({ ...request, operationId, requestDigest: documentDigest(request) })
+        } catch (error) {
+          return failedOperation('source', file, error, operationId)
         }
-        problems = [...saved.syntaxErrors ?? [], ...saved.missing ?? []]
-      } else if (isHtmlDocument(doc)) {
-        const analysis = await savedPageAnalysis(root, file, doc.model.source)
-        problems = [...analysis.syntaxErrors, ...analysis.missing]
+        const saved = receipt.fact
+        receipt.destination = saved.path ?? file
+        if (saved.status !== 'saved' || saved.dirty || saved.savedRevision !== doc.revision || saved.currentRevision !== doc.revision)
+          return { ...receipt, status: 'failed', error: saved.reason ?? '保存时文档版本已变化',
+            failureCode: saved.status === 'saved' || saved.currentRevision !== doc.revision ? 'write-conflict' : saved.failureCode }
+      } else {
+        // New files were written exclusively by the source transaction. A clean,
+        // pre-existing input is not another save and gets no invented operation.
+        receipt.operationId = binding(file)?.operationId
+        receipt.fact = { status: 'saved', path: file, documentId: doc.documentId, epoch: doc.epoch,
+          savedRevision: doc.revision, currentRevision: doc.revision, fileVersion: doc.binding.version, dirty: false, warnings: [] }
+        if (isHtmlDocument(doc)) {
+          const { syntaxErrors, missing } = await savedPageAnalysis(root, file, doc.model.source)
+          Object.assign(receipt.fact, { syntaxErrors, missing })
+        }
       }
-      if (problems.length) return { ...receipt, status: 'failed', repairable: true, error: problems.join('\n') }
+      const { syntaxErrors = [], missing = [] } = receipt.fact
+      if (syntaxErrors.length || missing.length) return { ...receipt, status: 'failed',
+        failureCode: syntaxErrors.length ? 'source-syntax' : 'missing-resource', error: [...syntaxErrors, ...missing].join('\n') }
       return receipt
     }
     if (!retain('source')) {
       if (plan.save === false) targets.push({ kind: 'source', destination: source, revision, status: 'skipped' })
       else {
-        try {
-          for (const commit of commits) {
-            if (sameWorkspacePath(commit.path, source)) continue
-            const doc = await readSource(this.host, runId, commit.path, signal, commit)
-            if (!doc || changed(commit.path, doc)) return blocked('写入冲突 ' + commit.path, true)
-            const result = await save(commit.path, doc)
-            if (result.status === 'failed') {
-              targets.push({ ...result, destination: source, error: commit.path + ' ' + result.error })
-              return blocked('关联原稿尚未就绪')
-            }
+        const files = commits.filter(c => !sameWorkspacePath(c.path, source)).map(c => c.path)
+        for (const file of [...files, source]) {
+          const related = file !== source
+          let target: TargetReceipt
+          try {
+            const doc = related ? await readSource(this.host, runId, file, signal, binding(file)) : snapshot
+            target = !doc || changed(file, doc) ? failure('source', file, '写入冲突 ' + file, 'write-conflict')
+              : await save(file, doc)
+          } catch (error) {
+            signal?.throwIfAborted()
+            target = failure('source', file, errorMessage(error))
           }
-          targets.push(await save(source, snapshot))
-        } catch (e) {
-          signal?.throwIfAborted()
-          targets.push(failure('source', source, errorMessage(e)))
+          await record(related ? { ...target, related: true } : target)
+          if (target.status === 'failed') return blocked(related ? '关联原稿尚未就绪' : '原稿尚未就绪')
         }
       }
     }
-    const sourceResult = targets.find(t => t.kind === 'source')
-    if (sourceResult?.status === 'failed') return blocked('原稿尚未就绪')
+    const sourceResult = targets.find(t => !t.related && t.kind === 'source')
     let video = plan.video
     const exportTargets = async () => {
       for (const [kind, dest] of goals) {
@@ -196,16 +203,17 @@ export class HostDeliveryCoordinator {
         signal?.throwIfAborted()
         const destination = projectPath(root, dest)
         if (sameWorkspacePath(destination, sourceResult?.destination)) {
-          targets.push(failure(kind, destination, '另存原稿与导出目标重名'))
+          await record(failure(kind, destination, '另存原稿与导出目标重名'))
           continue
         }
         const operationId = randomUUID()
+        let target: TargetReceipt
         try {
           if (kind !== 'html-offline' && video?.duration === undefined) {
             // The renderer reads the registered film clock, including computed durations.
             const { observeWork } = await import('../hostObserveService.js')
             const probe = await observeWork({ host: this.host.documents, snapshot, signal, samplePageFrames: this.host.samplePageFrames, times: [0] })
-            if (!probe.duration) throw new Error([...probe.errors, '作品未声明有效片长'].join('\n'))
+            if (!probe.duration) throw Object.assign(new Error([...probe.errors, '作品未声明有效片长'].join('\n')), { code: 'missing-duration' })
             video = { ...video, duration: probe.duration }
           }
           signal?.throwIfAborted()
@@ -214,21 +222,19 @@ export class HostDeliveryCoordinator {
           await this.host.authorize(destination, 'write', runId)
           signal?.throwIfAborted()
           const result = await delivery.export({ ...request, operationId, requestDigest: documentDigest(request) })
-          signal?.throwIfAborted()
-          const path = result.path ?? destination
-          const error = result.status !== 'written' || !result.path ? result.reason ?? '未写出目标'
-            : result.exportedRevision !== undefined && result.exportedRevision !== revision ? '导出修订不符'
-            : result.playbackMissing?.length ? result.playbackMissing.join('\n')
-            : kind === 'mp4' && video?.audio !== false && result.hasAudio === false ? 'MP4 无音轨' : undefined
-          targets.push({ kind, destination: path, operationId, revision,
-            ...(error ? { status: 'failed', error, repairable: !!result.playbackMissing?.length || repairable(error) }
-              : { status: 'delivered' }) })
-        } catch (e) {
-          signal?.throwIfAborted()
-          const reason = errorMessage(e)
-          const known = repairable(reason) && (e as { code?: string }).code !== 'tool-outcome-unknown'
-          targets.push({ ...failure(kind, destination, reason, known), operationId, unknown: !known })
+          const conflict = result.status === 'written' && (result.exportedRevision !== revision || result.currentRevision !== revision)
+          const silent = kind !== 'html-offline' && (video?.audio ?? result.video?.audio) === true && result.hasAudio === false
+          const failureCode = conflict ? 'write-conflict' : result.playbackMissing?.length ? 'missing-resource'
+            : silent ? 'missing-audio' : result.failureCode
+          const error = result.status !== 'written' || !result.path ? result.reason || '未写出目标'
+            : conflict ? '导出修订不符' : result.playbackMissing?.length ? result.playbackMissing.join('\n')
+            : silent ? '未捕获到要求的音轨' : undefined
+          target = { kind, destination: result.path ?? destination, operationId, revision, fact: result,
+            status: error ? 'failed' : 'delivered', error, failureCode }
+        } catch (error) {
+          target = failedOperation(kind, destination, error, operationId)
         }
+        await record(target)
       }
     }
     if (plan.mp4 && plan.playback) await withVideoPlaybackPair(exportTargets, { paired: true })

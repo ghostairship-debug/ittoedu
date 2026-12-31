@@ -129,6 +129,15 @@ async function* movieChunks(filename: string) {
   yield* createReadStream(filename)
 }
 
+class SourceChanged extends Error {}
+
+export function deliveryFailureCode(error: unknown): SaveReceipt['failureCode'] {
+  const code = (error as { code?: string } | null)?.code
+  if (error instanceof SourceChanged || code === 'version-conflict' || code === 'write-conflict') return 'write-conflict'
+  if (error instanceof SyntaxError || code === 'source-syntax') return 'source-syntax'
+  if (code === 'missing-audio') return code
+}
+
 function failedSave(input: { documentId: string; epoch: string; revision: number }, reason: string, dirty: boolean): SaveReceipt {
   return { status: 'rejected', documentId: input.documentId, epoch: input.epoch, currentRevision: input.revision, dirty, warnings: [], reason }
 }
@@ -217,7 +226,7 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
     try {
       before = await this.options.documents.read(input.documentId)
       if (before.epoch !== input.epoch || before.revision !== input.baseRevision)
-        throw new Error('文档版本已变化，请重新读取后再保存')
+        throw new SourceChanged('文档版本已变化，请重新读取后再保存')
       this.options.signalForRun?.(input.runId)?.throwIfAborted()
       await this.options.authorize({ runId: input.runId, documentId: input.documentId, operation: 'save' })
       const filename = await this.options.resolveSaveDestination({ runId: input.runId, snapshot: before, requested: input.destination })
@@ -225,7 +234,7 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
       this.options.signalForRun?.(input.runId)?.throwIfAborted()
       const justBefore = await this.options.documents.read(input.documentId)
       if (justBefore.epoch !== before.epoch || justBefore.revision !== before.revision
-        || documentDigest(justBefore.binding) !== documentDigest(before.binding)) throw new Error('保存准备期间文档或文件绑定已变化')
+        || documentDigest(justBefore.binding) !== documentDigest(before.binding)) throw new SourceChanged('保存准备期间文档或文件绑定已变化')
       const { snapshot, savedRevision, warnings = [] } = await this.options.documents.saveWithFact(input.documentId, filename,
         { runId: input.runId, operationId: input.operationId, requestDigest: input.requestDigest, expectedDocument }).catch(error => {
           throw error instanceof DocumentSaveFailure ? error : new DocumentDeliveryOutcomeUnknown(error)
@@ -256,6 +265,7 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
         throw error instanceof DocumentDeliveryOutcomeUnknown ? error : new DocumentDeliveryOutcomeUnknown(error)
       const receipt = failedSave({ documentId: input.documentId, epoch: input.epoch, revision: input.baseRevision },
         error instanceof Error ? error.message : String(error), before?.dirty ?? true)
+      receipt.failureCode = deliveryFailureCode(error)
       await this.options.operations.patch(input.runId, input.operationId, { status: 'failed', receipt })
       return receipt
     }
@@ -296,7 +306,7 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
           ? !isGlxV2Model(snapshot.model) || JSON.parse(snapshot.model.source).projectId !== JSON.parse(currentDraft.model.source).projectId
           : snapshot.revision !== currentDraft.revision || snapshot.revision !== input.revision)
         || input.expectedRevision !== undefined && snapshot.revision !== input.expectedRevision)
-        throw new Error('未能取得已选的工程修订，未导出其他版本。')
+        throw new SourceChanged('未能取得已选的工程修订，未导出其他版本。')
       const submittedMovie = pair?.submitted && input.expectedRevision !== undefined && !snapshot.dirty
         && snapshot.binding.kind === 'file' && isHtmlDocument(snapshot) && (input.format === 'mp4' || !!captured)
       let body: Uint8Array | AsyncIterable<Uint8Array>, warnings: readonly string[]
@@ -416,7 +426,7 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
       }
       const current = await this.options.documents.read(input.documentId)
       if (!sameExportSource(snapshot, current, submittedMovie))
-        throw new Error('文档身份或文件绑定在导出期间已变化')
+        throw new SourceChanged('文档身份或文件绑定在导出期间已变化')
       const generated: ExportReceipt = { status: 'generated', documentId: snapshot.documentId, epoch: snapshot.epoch, format: input.format,
         exportedRevision: snapshot.revision, currentRevision: current.revision, warnings, ...(offlineHtml && { offlineHtml }),
         ...(video && { video }), ...rendered }
@@ -440,9 +450,9 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
       const write = () => this.options.documents.withFileLease(input.documentId, async read => {
         const final = read()
         if (!sameExportSource(snapshot, final, submittedMovie))
-          throw new Error('导出写盘前文档身份或文件绑定已变化')
+          throw new SourceChanged('导出写盘前文档身份或文件绑定已变化')
         if (final.revision !== snapshot.revision && !submittedMovie && !(reader && input.expectedRevision !== undefined))
-          throw new Error('导出期间原稿已有修改，未写入其他版本。')
+          throw new SourceChanged('导出期间原稿已有修改，未写入其他版本。')
         signal?.throwIfAborted()
         await this.options.assertExportTarget?.(filename)
         const existing = await this.options.writer.inspect(filename)
@@ -479,11 +489,11 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
           const capture = (movie ?? (submittedMovie ? pair?.rendered?.movie : undefined))?.captureStatus?.()
           if (await readDocumentFileVersion(file, snapshot.model.kind) !== version
             || capture === 'mismatch' || matchesSavedSources?.() === false)
-            throw new Error('导出写盘前网页或关联文件已变化')
+            throw new SourceChanged('导出写盘前网页或关联文件已变化')
           // A verified movie and its player no longer read the live files.
           // A post-capture script edit belongs to the next revision.
           if (submittedMovie && capture === 'draft' || !await sourceResourcesCurrent(path.dirname(file), snapshot.model.resources)) {
-            if (!submittedMovie || !capture) throw new Error('导出写盘前网页或关联文件已变化')
+            if (!submittedMovie || !capture) throw new SourceChanged('导出写盘前网页或关联文件已变化')
             generated.warnings = [...warnings, '使用已捕获的原稿，未包含关联文件的新改动。']
           }
         }
@@ -521,6 +531,7 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
       if (error instanceof DocumentDeliveryOutcomeUnknown || writing && !(error instanceof DocumentSaveFailure && error.publication === 'not-published'))
         throw error instanceof DocumentDeliveryOutcomeUnknown ? error : new DocumentDeliveryOutcomeUnknown(error)
       const receipt = failedExport(input, error instanceof Error ? error.message : String(error))
+      receipt.failureCode = deliveryFailureCode(error)
       if (building && !this.options.signalForRun?.(input.runId)?.aborted) {
         if (input.format === 'mp4') receipt.playbackSourceVersion = playbackSourceVersion(building)
         // Only a transient interruption before publication may be retried.

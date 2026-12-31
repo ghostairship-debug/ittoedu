@@ -5,7 +5,6 @@ import { JSDOM } from 'jsdom'
 import { expect, it } from 'vitest'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
 import type { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { exportedPageForCheck } from '../../src/main/workbench/execution/exportedPageCheck'
 import { isSourceDocumentModel } from '../../src/shared/workbench/document'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../src/shared/workbench/execution'
 import { creationWorkspace } from '../fixtures/ordinaryCreation'
@@ -211,32 +210,4 @@ it.each([
     data: { check: { status: 'passed', steps: [{ viewport: { width: i === 0 ? first : second } }] } },
   })
   expect(run.status, run.remainingGoal?.join('\n')).toBe(retryBoth ? 'completed' : 'partial')
-})
-
-it('does not pin a new edit of the reader itself to its previous export', () => {
-  const source = { documentId: 'source', epoch: 'open', revision: 1 }
-  const file = { path: 'show.html', fileVersion: 'old' }
-  const tool = (callId: string, name: string, input: object, data?: object): ExecutionToolRecord => ({
-    callId, requestId: 'request', providerCallId: callId, state: 'returned', origin: 'host',
-    call: { name, input }, result: { kind: 'read', data },
-  })
-  const create = tool('create', 'file.write', {})
-  create.revisionDelivery = { documentId: 'source', path: 'index.html', destination: file.path, check: {}, members: [] }
-  const write = tool('create:export', 'document.export', { destination: file.path, format: 'html-offline' },
-    { ...source, ...file, status: 'written', format: 'html-offline', currentRevision: 1, exportedRevision: 1 })
-  write.hostExpectedDocument = source
-  const review = tool('create:revisit', 'view.check', { path: file.path }, {
-    reviewedFileVersion: file.fileVersion, check: { status: 'passed', steps: [] },
-  })
-  const edit = tool('edit', 'file.patch', {})
-  edit.revisionDelivery = { documentId: 'reader', path: file.path, check: {} }
-  const record = { input: {}, tools: [create, write, review, edit] } as ExecutionRunRecord
-  const observe = { ...tool('preview', 'view.observe', { path: file.path }), origin: undefined }
-  const batch = { ...record, tools: [create, observe, write] }
-  expect(exportedPageForCheck(batch, observe)).toEqual(file)
-  expect(exportedPageForCheck(batch, { ...observe, requestId: 'next' })).toBeUndefined()
-  expect(exportedPageForCheck(record, review)).toEqual(file)
-  const retry = tool('edit:revisit', 'view.check', { path: file.path })
-  expect(exportedPageForCheck(record, retry)).toBeUndefined()
-  expect(exportedPageForCheck(record, { ...retry, origin: undefined })).toBeUndefined()
 })

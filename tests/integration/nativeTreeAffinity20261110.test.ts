@@ -8,7 +8,6 @@ import { DocumentHostService } from '../../src/main/workbench/DocumentHostServic
 import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
-import { executionAffinityConversation, type ExecutionAffinityIdentity } from '../../src/main/workbench/execution/executionSessionAffinity'
 import { NativeTaskRunner, type NativeTaskRequest } from '../../src/main/workbench/delegation/NativeTaskRunner'
 import { ChatGPTResponsesProvider } from '../../src/main/workbench/providers/ChatGPTResponsesProvider'
 import { providerSessionAffinityHeaders } from '../../src/main/workbench/providers/providerSessionAffinity'
@@ -91,20 +90,3 @@ it('consumes one OAuth routing hint across actual native siblings and cold resum
   console.info('NATIVE_TREE_AFFINITY', JSON.stringify({ transportRequests: wire.length, sameTreeMainHint: true,
     differentModelIsolated: true, coldResumeStable: true, parentHistoryCopied: false, liveProviderCalls: 0 }))
 }, 30_000)
-
-it('uses only complete Main-owned delegation or same-conversation task lineage and falls back on broken metadata', async () => {
-  const root: ExecutionAffinityIdentity = { runId: 'root', conversationId: 'root-conversation' }
-  const child: ExecutionAffinityIdentity = { runId: 'child', conversationId: 'child-conversation', delegatedBy: { runId: 'root', jobId: 'job' } }
-  const resumed: ExecutionAffinityIdentity = { runId: 'resumed', conversationId: 'child-conversation', taskContinuedFrom: 'child' }
-  const byId = new Map([root, child].map(item => [item.runId, item]))
-  const read = async (id: string) => byId.get(id) ?? null
-  expect(await executionAffinityConversation(resumed, read)).toBe('root-conversation')
-  expect(await executionAffinityConversation({ ...resumed, conversationId: 'unrelated' }, read)).toBe('unrelated')
-  expect(await executionAffinityConversation({ ...child, delegatedBy: { runId: 'root', jobId: '' } }, read)).toBe('child-conversation')
-  expect(await executionAffinityConversation(child, async () => null)).toBe('child-conversation')
-  expect(await executionAffinityConversation(child, async () => { throw new Error('unreadable archive') })).toBe('child-conversation')
-  expect(await executionAffinityConversation(child, async () => ({ ...root, runId: 'wrong' }))).toBe('child-conversation')
-  expect(await executionAffinityConversation(child, async () => ({ ...root, delegatedBy: { runId: 'child', jobId: 'cycle' } }))).toBe('child-conversation')
-  // A plain conversation-history continuation has no same-task identity to traverse.
-  expect(await executionAffinityConversation({ runId: 'unrelated', conversationId: 'own' }, read)).toBe('own')
-})

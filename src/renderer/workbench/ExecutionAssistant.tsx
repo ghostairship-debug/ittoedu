@@ -2458,7 +2458,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       if (ticket !== generation.current || openTicket !== fileOpenTicket.current || activeRef.current?.conversationId !== conversationId) return
       const tool = record?.input.conversationId === conversationId ? record.tools.find(value => value.callId === itemId) : undefined
       const exported = tool?.state === 'returned' ? exportFact(tool.call.name, tool.result) : null
-      const path = exported?.format === 'html-offline' && currentExport(exported)
+      const path = exported && currentExport(exported)
         ? exported.path : tool?.state === 'returned' && savedFilePath(tool)
       if (!path) throw new Error('这份文件的保存位置暂不可读取。')
       dispatchRevealInExplorer({ path, kind: 'file', open: true })

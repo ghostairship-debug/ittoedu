@@ -225,6 +225,7 @@ export class ExecutionDesktopService {
     const oauthImages = new ChatGPTImageProvider({ credentialResolver: oauthCredentialResolver, fetch: options.fetch })
     const apiImages = new OpenAIImagesApiProvider({ credentialResolver: connection => options.settings.resolveCredential(connection), fetch: options.fetch })
     this.engine = new ThinExecutionEngine({
+      workflowLibrary: this.workflowLibrary,
       documents: options.documents, gateway: options.documents.tools, runs: this.runs, events: this.events,
       provider, brainExecutors: options.brainExecutors, delivery: options.delivery, media: options.media,
       samplePageFrames: options.samplePageFrames, subscribePreview: options.subscribePreview,

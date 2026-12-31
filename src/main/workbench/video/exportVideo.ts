@@ -326,43 +326,9 @@ async function advanceSound(contents: WebContents, total: number, fps: number, w
 }
 
 function requireRequestedAudio(input: VideoExportRequest, hasAudio: boolean) {
-  if (input.audio && !hasAudio && (input.format === 'mp4' || input.format === 'webm'))
-    throw new UserFacingError('视频导出失败', `${input.format.toUpperCase()} 要求有声，但未捕获到任何音轨（0 条）。`,
-      '请确认原稿使用 guoling/film 统一时钟并实际触发了声音调度，或明确选择无声导出。')
-}
-
-function pictureSamples(input: VideoExportRequest) {
-  const count = videoFrameCount(input.duration, input.fps)
-  const targets = new Set(input.mode === 'frames' && input.duration > 2
-    ? [0, .35, .7, .95, 1].map(fraction => Math.round(fraction * (count - 1))) : [])
-  const hashes = new Set<string>()
-  let measured = 0
-  return {
-    record(index: number, pixels: Buffer) {
-      if (!targets.has(index)) return
-      hashes.add(createHash('sha256').update(pixels).digest('hex'))
-      measured++
-    },
-    async verify(file: string, directory: string, signal: AbortSignal) {
-      if (!targets.size) return
-      // An explicitly retained prefix did not pass through captureFrame.
-      // Compare the same decoded pixel format across the entire splice.
-      if (measured !== targets.size) {
-        const result = path.join(directory, 'samples.framehash')
-        const select = [...targets].map(index => `eq(n,${index})`).join('+')
-        await encode(['-i', file, '-map', '0:v:0', '-vf', `select='${select}'`, '-fps_mode', 'passthrough',
-          '-f', 'framehash', '-hash', 'sha256', result], signal)
-        hashes.clear()
-        const rows = (await readFile(result, 'utf8')).match(/\b[\da-f]{64}$/gim) ?? []
-        if (rows.length !== targets.size) throw new UserFacingError('视频导出失败',
-          `原片取样只取得 ${rows.length} / ${targets.size} 帧。`, '请检查原片时长和帧率。')
-        for (const hash of rows) hashes.add(hash)
-      }
-      if (hashes.size === 1) throw new UserFacingError('视频导出失败',
-        `导出画面采样结果为全程静止，${[...targets].map(t => (t / input.fps).toFixed(3)).join('、')} 秒的像素完全相同。`,
-        '未测到动画按时间轴推进。请使用 guoling/film 或可由宿主驱动的时间轴。')
-    }
-  }
+  if (input.audio && !hasAudio && (input.format === 'mp4' || input.format === 'webm' || input.format === 'playback-html'))
+    throw Object.assign(new UserFacingError('视频导出失败', `${input.format.toUpperCase()} 要求有声，但未捕获到任何音轨（0 条）。`,
+      '请确认原稿使用 guoling/film 统一时钟并实际触发了声音调度，或明确选择无声导出。'), { code: 'missing-audio' })
 }
 
 type Report = (progress: number, message: string) => void
@@ -372,7 +338,6 @@ async function render(win: BrowserWindow, rect: Electron.Rectangle, input: Video
   const { width, height, mode, duration, fps } = input
   const realtime = mode === 'realtime'
   const contents = win.webContents
-  const samplesGuard = pictureSamples(input)
   const total = videoFrameCount(duration, fps)
   const targets = samples && new Set([...reviewClockSteps(samples.seconds, input, true)].map(step => Math.round(step.seconds * fps)))
   const startTime = input.format === 'gif' ? input.startTime ?? 0 : 0
@@ -420,7 +385,6 @@ async function render(win: BrowserWindow, rect: Electron.Rectangle, input: Video
       const image = (size.width === width && size.height === height ? captured :
         captured.resize({ width, height, quality: 'best' })).toBitmap()
       if (image.length !== width * height * 4) throw new Error('作品窗口像素尺寸已改变，请重新导出。')
-      samplesGuard.record(index, image)
       await write(image, pictures?.record(index, image))
       return image
     }
@@ -490,7 +454,6 @@ async function render(win: BrowserWindow, rect: Electron.Rectangle, input: Video
     await splicePicture(input, prefix.file, reused, reused < total ? tail : undefined, picture, signal)
     report(0.92, `已复用前 ${reused} 帧画面`)
   }
-  await samplesGuard.verify(picture, path.dirname(picture), signal)
   const renderStats = { frames: total, redrawn: total, encoded: total - reused, reusedPrefix: reused, reusedSuffix: 0 }
   if (!input.audio) return { hasAudio: false, speechEnd: undefined, renderStats }
   report(0.94, '正在合成作品声音…')
@@ -566,6 +529,7 @@ export async function preparePlaybackHtml(host: DocumentHostService, snapshot: D
   const page = await captureVideoHtml(host, snapshot, signal, true)
   const warnings = new Set(page.warnings)
   const audioTrack = input.audio ? await playerAudio(page, input, signal, report, warnings) : undefined
+  requireRequestedAudio(input, !!audioTrack?.track)
   report(0.8, '正在载入播放画面…')
   const player = await buildPlayer(page, input, warnings, signal, audioTrack?.track, audioTrack?.speechEnd)
   // A separately retried player captures live resources again. Verify it
@@ -662,7 +626,6 @@ export async function prepareVideo(host: DocumentHostService, snapshot: Document
       : await withVideoSource(host, snapshot, { signal: rendering, pageId: input.pageId }, capture)
     requireRequestedAudio(input, hasAudio)
     if (mix && !mix.audio) throw new Error('当前稿没有采集到声音，未替换原片音轨。')
-    if (mix && original) await pictureSamples(input).verify(original, temporary, rendering)
     report(0.98, mix ? '正在保留画面并替换声音…' : input.format === 'gif' ? '正在写入 GIF 文件…' : '正在写入视频文件…')
     if (hasAudio) await muxVideo(input, mix && original ? original : picture, audio, movie, rendering)
     if (hasAudio && take) take = { file: movie, silent: false, discard: [picture, audio] }

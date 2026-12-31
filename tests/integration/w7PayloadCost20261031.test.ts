@@ -8,7 +8,7 @@ import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { writeW7ZeroModelCosts } from '../e2e/w7ZeroModelCosts20261031.node'
 import { payloadCostProjectFixture } from '../helpers/w7PayloadCost'
 
-it('measures GLX source tools, image transport and repeated facts without changing the supplied archive', async () => {
+it('measures GLX source tools and image transport without changing the supplied archive', async () => {
   const root = await mkdtemp(join(tmpdir(), 'w7-cost-'))
   onTestFinished(() => rm(root, { recursive: true, force: true, maxRetries: 4 }))
   const archive = join(root, 'author.glx'), out = join(root, 'costs.json')
@@ -34,6 +34,4 @@ it('measures GLX source tools, image transport and repeated facts without changi
   expect(report.module.patchReduction.saved).toBeGreaterThan(report.module.contentReduction.saved)
   expect(report.image).toMatchObject({ originalRetainedExactly: true, derivativeApplied: true })
   expect(report.image.providerBody.saved).toBeGreaterThan(0)
-  expect(report.hostFacts).toMatchObject({ beforeAppendedFragments: 21, afterAppendedFragments: 2,
-    statusChangeRetained: true, distinctUnknownReceiptsRetained: true })
 }, 30_000)

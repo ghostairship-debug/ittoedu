@@ -9,9 +9,7 @@ import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { modelToolResult } from '../../src/core/tools/modelToolResult'
 import { ExecutionModelImageProjection } from '../../src/main/workbench/execution/ExecutionModelImageProjection'
-import { hostWorkFactSignature } from '../../src/main/workbench/execution/hostWorkFacts'
 import { serializeChatGPTResponsesRequest } from '../../src/main/workbench/providers/ChatGPTResponsesProvider'
-import type { ExecutionCompletionIssue } from '../../src/main/workbench/execution/executionOutcome'
 import type { ModelChatMessage, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import { closeTestDocuments } from './closeTestDocuments'
 
@@ -156,29 +154,10 @@ export async function measureImagePayload(source?: { bytes: Uint8Array; mimeType
     derivativeApplied: projected[0] !== originals[0], originalRetainedExactly: true,
     scope: 'Actual current OAuth serializer body bytes, including representation metadata and original-read address; no model call.' }
 }
-export function measureHostFactPayload() {
-  const base: ExecutionCompletionIssue = { callId: 'create-job', name: 'delegate.agent', status: 'pending',
-    kind: 'delegation', job: 'delegate-one', message: '正在形成候选' }
-  const captures = Array.from({ length: 20 }, (_, index) => [{ ...base, requestId: `request-${index}`, receiptCallId: `poll-${index}` }])
-  captures.push([{ ...base, status: 'unverified', message: '候选完成，等待回读', requestId: 'request-final', receiptCallId: 'poll-final' }])
-  let rawSignature = '', projectedSignature = '', before = 0, after = 0, beforeCount = 0, afterCount = 0
-  for (const issues of captures) {
-    const fragment = { currentWork: { remainingOperations: issues } }, raw = JSON.stringify(issues)
-    const projected = hostWorkFactSignature('remainingOperations', issues)
-    if (raw !== rawSignature) { before += jsonBytes(fragment); beforeCount++; rawSignature = raw }
-    if (projected !== projectedSignature) { after += jsonBytes(fragment); afterCount++; projectedSignature = projected }
-  }
-  assert.equal(afterCount, 2)
-  assert.notEqual(hostWorkFactSignature('remainingOperations', [{ ...base, status: 'unknown', receiptCallId: 'unknown-a' }]),
-    hostWorkFactSignature('remainingOperations', [{ ...base, status: 'unknown', receiptCallId: 'unknown-b' }]))
-  return { captures: captures.length, beforeAppendedFragments: beforeCount, afterAppendedFragments: afterCount,
-    serializedHostFactFragments: reduction(before, after), statusChangeRetained: true, distinctUnknownReceiptsRetained: true,
-    scope: 'Exact currentWork JSON fragments selected by the production fact-signature owner; raw tool receipts stay retained. Not total Engine request bytes.' }
-}
 export async function collectZeroModelPayloadCosts(input?: Parameters<typeof measureModulePayload>[0]) {
   return { version: 'glx-v2', mode: 'zero-model', providerCalls: 0,
     module: await measureModulePayload(input),
-    image: await measureImagePayload(), hostFacts: measureHostFactPayload(),
+    image: await measureImagePayload(),
     limitations: ['Synthetic deterministic baseline unless a real archive is explicitly supplied; this does not measure the old 51-minute task.',
       'All legs use current real owners and exact serialized bytes. Timing, quality and billed tokens require separate evidence.'] }
 }

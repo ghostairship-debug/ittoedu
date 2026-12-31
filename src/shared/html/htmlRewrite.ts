@@ -66,9 +66,9 @@ function idCounts(source: string) {
 /** A legacy hand edit has no persistent overlay in a rewritten page. Resolve
  * the field on both versions in one place, then commit the merged source.
  * If the proposal would hide the hand edit, leave both inputs intact. */
-export function reconcileHtmlRewrite(before: string, next: string, edit?: SourceEdit) {
+export function reconcileHtmlRewrite(before: string, next: string, edit?: SourceEdit, basis?: string) {
   const legacy = reconcileAuthoringRecords(before, next, edit)
-  const local = mergeTextOverrides(before, legacy.source)
+  const local = mergeTextOverrides(before, legacy.source, basis)
   if (!local) return legacy
   return { source: local.source, changes: [...legacy.changes, ...local.changes], notice: local.notice }
 }

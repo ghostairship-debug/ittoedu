@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { currentExport, exportFact, saveFact, savedFilePath } from '../../../../core/tools/modelToolResult'
 import { markPayloadSent, type PayloadCompiler } from '../../../../core/execution/PayloadCompiler'
 import { serializeModelPayload } from '../../providers/ModelProviderRouter'
 import type { ExecutionModelRecord, ExecutionRunRecord, ExecutionToolRecord } from '../../../../shared/workbench/execution'
@@ -7,7 +8,7 @@ import type { ModelAssistantMessage, ModelProvider, ModelSelection, ModelUsage }
 import type { ToolResult } from '../../../../shared/workbench/tools'
 import type { ExecutionEventStore } from '../ExecutionEventStore'
 import type { BrainExecutor } from '../executors/types'
-import type { NodeName, SourceCommit, ThinRuntimeOptions, DeliveryResult } from './types'
+import type { NodeName, SourceCommit, ThinRuntimeOptions, DeliveryResult, TargetReceipt } from './types'
 
 const labels: Record<NodeName, string> = { main_session: '主会话', author: '作者', host_deliver: '保存与交付',
   final_reply: '整理交付回执', open_agent: '开放任务' }
@@ -110,7 +111,7 @@ export class TurnJournal {
           if (event.type === 'response.completed') {
             request.finishReason = event.finishReason
             request.finishDetails = event.finishDetails
-            await log.finish(request, event.assistant, usage)
+            await log.finish(request, event.finishReason === 'content_filter' ? undefined : event.assistant, usage)
           } else if (event.type === 'response.failed') {
             request.failure = event.failure
             await log.finish(request, undefined, usage)
@@ -148,25 +149,37 @@ export class TurnJournal {
     } }
   }
 
-  async call(id: string, name: string, input: unknown, host = false) {
+  private startTool(id: string, name: string, input: unknown, host: boolean) {
     const { tools, requests } = this.record
-    const tool: ExecutionToolRecord = { callId: randomUUID(), providerCallId: id,
+    const tool: ExecutionToolRecord = { callId: host ? id : randomUUID(), providerCallId: id,
       requestId: requests.at(-1)?.requestId ?? this.record.runId, state: 'executing', startedAt: Date.now(),
       call: { name, input }, ...(host && { origin: 'host' }) }
     tools.push(tool)
+    return tool
+  }
+
+  async call(id: string, name: string, input: unknown, host = false) {
+    const tool = this.startTool(id, name, input, host)
     await this.save()
     await this.event(tool.callId, 'tool', { toolName: name, origin: tool.origin, status: 'running', input: JSON.stringify(input) })
     return tool
   }
 
-  async returned(tool: ExecutionToolRecord, result: ToolResult) {
+  async returned(tool: ExecutionToolRecord, result: ToolResult, projection?: ExecutionEventInput['data']) {
     tool.result = result
     tool.state = 'returned'
     tool.receiptTime = Date.now()
     await this.save()
-    await this.event(tool.callId, 'tool', { toolName: tool.call.name, origin: tool.origin,
+    const name = tool.call.name
+    const file = savedFilePath(tool), saved = saveFact(name, result), exported = exportFact(name, result)
+    const publication = file ? { operationId: tool.providerCallId, saveStatus: 'saved' as const, saved: true as const, savedRevision: saved?.savedRevision,
+      documentId: saved?.documentId, revision: saved?.savedRevision, targetLabel: file, destination: file }
+      : exported?.path && currentExport(exported) ? { operationId: tool.providerCallId, exported: true as const, exportedRevision: exported.exportedRevision,
+        documentId: exported.documentId, revision: exported.exportedRevision, targetLabel: exported.path, destination: exported.path,
+        ...(exported.format === 'html-offline' && { offlinePage: 'written' as const }) } : {}
+    await this.event(tool.callId, 'tool', { toolName: name, origin: tool.origin, ...publication, ...projection,
       ...(result.kind === 'error' ? { status: 'failed', error: result.message } : { status: 'completed' }),
-      output: JSON.stringify(result) }, 'append')
+      output: JSON.stringify(result) }, projection ? 'snapshot' : 'append')
   }
 
   readonly onTool: NonNullable<ThinRuntimeOptions['onTool']> = async event => {
@@ -184,20 +197,45 @@ export class TurnJournal {
       ? { kind: 'error', code: 'tool-error', message: text } : { kind: 'read', data }))
   }
 
-  async delivery(result: DeliveryResult) {
-    const missing = []
-    for (const target of result.targets) {
-      if (target.status === 'skipped') continue
-      const name = target.kind === 'source' ? 'document.save' : 'document.export'
-      const tool = await this.call(target.operationId ?? randomUUID(), name,
-        { destination: target.destination, format: target.kind }, true)
-      if (target.status === 'failed') missing.push(target.destination + ' ' + target.error)
-      await this.returned(tool, target.status === 'failed'
-        ? { kind: 'error', code: target.unknown ? 'tool-outcome-unknown' : 'delivery-failed',
-          message: target.error ?? '交付失败', data: target }
-        : { kind: 'read', data: { ...target, path: target.destination,
-          status: target.kind === 'source' ? 'saved' : 'written' } })
+  async delivered(target: TargetReceipt) {
+    if (target.status === 'skipped') return
+    const { operationId, destination, revision, fact } = target
+    if (operationId && this.record.tools.some(t => t.origin === 'host' && t.providerCallId === operationId)) return
+    const source = target.kind === 'source'
+    const name = source ? 'document.save' : 'document.export'
+    // The operation has already settled. Persist its receipt in the first
+    // journal write, without an intervening synthetic 'executing' record.
+    const input = { destination, format: target.kind }
+    const tool = this.startTool(operationId ?? randomUUID(), name, input, true)
+    if (fact && revision !== undefined)
+      tool.hostExpectedDocument = { documentId: fact.documentId, epoch: fact.epoch, revision }
+    const published = fact ? fact.status === 'saved' || fact.status === 'written' : target.status === 'delivered'
+    const projection = { operationId, input: JSON.stringify(input) }
+    const identity = { ...projection, destination, revision, targetLabel: destination, documentId: fact?.documentId }
+    if (!published) {
+      await this.returned(tool, { kind: 'error', code: target.unknown ? 'tool-outcome-unknown' : target.failureCode ?? 'delivery-failed',
+        message: target.error ?? '交付失败', data: target }, identity)
+      return
     }
-    if (missing.length) this.record.remainingGoal = missing
+    // Publication and validation are independent. Keep an actual write even
+    // when diagnostics make this revision unsuitable for the next step.
+    const data = { ...fact, operationId, destination, path: destination, ...(source
+      ? { status: 'saved', saved: true, savedRevision: fact && 'dirty' in fact ? fact.savedRevision : revision }
+      : { status: 'written', exported: true, format: target.kind,
+          exportedRevision: fact && 'format' in fact ? fact.exportedRevision : revision }) }
+    await this.returned(tool, { kind: 'read', data }, fact ? projection : {
+      ...identity, ...(source ? { saveStatus: 'saved', saved: true, savedRevision: revision }
+        : { exported: true, exportedRevision: revision, ...(target.kind === 'html-offline' && { offlinePage: 'written' }) }),
+    })
+  }
+
+  async delivery(result: DeliveryResult) {
+    for (const target of result.targets) await this.delivered(target)
+    this.remaining(result)
+  }
+
+  remaining(result: DeliveryResult) {
+    const missing = result.targets.filter(t => t.status === 'failed').map(t => t.destination + ' ' + t.error)
+    this.record.remainingGoal = missing.length ? missing : undefined
   }
 }

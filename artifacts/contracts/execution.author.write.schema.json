@@ -8,11 +8,20 @@
     },
     "text": {
       "type": "string"
+    },
+    "done": {
+      "description": "仅作品已完成时设为 true，默认继续创作。",
+      "$ref": "#/$defs/__schema0"
     }
   },
   "required": [
     "to",
     "text"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "$defs": {
+    "__schema0": {
+      "type": "boolean"
+    }
+  }
 }

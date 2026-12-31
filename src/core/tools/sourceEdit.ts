@@ -1,0 +1,130 @@
+import type { DocumentSession } from '../documents/DocumentSession'
+import { isSourceDocumentModel } from '../../shared/workbench/document'
+import { mergedDocumentSource, planDocumentSourceMerge, splitsSurrogate } from '../../shared/document/sourceMerge'
+import { HTML_AUTHORING_DATA_ID } from '../../shared/html/htmlAuthoringRecords'
+import { hasHtmlTextOverrides } from '../../shared/html/liveEdit'
+import { reconcileHtmlRewrite } from '../../shared/html/htmlRewrite'
+import { applyTextPatches, mergeAuthorSource, nativeFrameEdit, type FilePatch, type LocatedEdit } from './textPatchMatch'
+import { planVersionedPatch } from './patchCorrection'
+import { mapAcknowledgedRange, type SourceSplice } from './ToolReadCoverage'
+
+/** Only advance a complete manuscript the caller actually delivered. Project
+ * this commit back onto that manuscript, excluding unrelated local changes. */
+export function advanceAuthorSource(base: string, before: string, after: string) {
+  if (base === before) return after
+  const plan = planDocumentSourceMerge(before, base, after)
+  if (plan.conflicts.length) throw new Error('当前稿同处已修改，请先读当前内容。')
+  return mergedDocumentSource(plan)
+}
+
+/** Apply this author's committed edits to what they saw. Another person's
+ * simultaneous change is preserved in the live document, not adopted as intent. */
+export function authorSourceAfterEdits(session: DocumentSession, runId: string, revision: number, through: number, base?: string) {
+  let acknowledged = revision
+  for (const change of session.committedChangesSince(revision)) {
+    if (change.result.revision > through) break
+    if (change.runId === runId) {
+      acknowledged = change.result.revision
+      if (base === undefined) continue
+    }
+    const edit = change.sourceChange
+    if (edit?.kind === 'unchanged') continue
+    if (edit?.kind !== 'changed') throw new Error('无法取得写入依据，请重新读取当前稿。')
+    if (change.runId !== runId) {
+      base ??= edit.before
+    } else {
+      base = advanceAuthorSource(base!, edit.before, edit.after)
+    }
+  }
+  return { source: base, acknowledged }
+}
+
+/** A change notice advances the comparison snapshot, not a whole-file read.
+ * Carry only the difference still needed for a later three-way merge. */
+export function pendingRewriteSource(session: DocumentSession, runId: string, revision: number, through: number, base?: string) {
+  if (revision === through) return base
+  try {
+    return authorSourceAfterEdits(session, runId, revision, through, base).source
+  } catch {
+    // An overlapping edit cannot settle the earlier difference.
+    const previous = session.readRevision(revision)
+    return base ?? (previous && isSourceDocumentModel(previous.model) ? previous.model.source : undefined)
+  }
+}
+
+export interface SourceEditRequest {
+  filename: string
+  operationId: string
+  version: string
+  source: string
+  /** Last complete manuscript plus the author's own acknowledged changes.
+   * A caller explicitly authorized to replace the current version may supply it. */
+  base?: string
+  edit: FilePatch | { content: string }
+  inline?: (source: string, edits: LocatedEdit[]) => Promise<void>
+}
+
+/** Resolve against a single snapshot. A version or a patch ACK alone never
+ * qualifies as a complete read. No document, tool menu or file access here. */
+export async function planSourceEdit({ filename, operationId, version, source, base, edit, inline }: SourceEditRequest) {
+  const html = /\.html?$/i.test(filename)
+  const rebased = base !== undefined && base !== source
+  const context = { base, rebased, html }
+  if (!('content' in edit)) {
+    const edits = planVersionedPatch(operationId, version, source, edit, html, base)
+    if (html) await inline?.(source, edits)
+    return { ...context, edits, replaceFile: false }
+  }
+  if (base === undefined) throw new Error('整稿替换前请先读取完整原件。')
+  const whole = { from: 0, to: source.length, text: edit.content }
+  if (html) {
+    // Inline author HTML before encoding the nested JSON field.
+    await inline?.(source, [whole])
+    const frame = nativeFrameEdit(source, base, { mode: 'replace', content: whole.text })
+    if (frame) return { ...context, edits: [frame], replaceFile: false }
+  }
+  whole.text = mergeAuthorSource(filename, base, source, whole.text)
+  return { ...context, edits: [whole], replaceFile: !rebased }
+}
+
+export function hasSourceOverrides(source: string) {
+  return source.includes(HTML_AUTHORING_DATA_ID) || hasHtmlTextOverrides(source)
+}
+
+type Range = { from: number; to: number }
+
+/** Apply locations from the same snapshot, preserving the order of receipts.
+ * Playback records can move other locations and must participate in the exact
+ * changes used by the Session, including for a single visible hand edit. */
+export function applySourceEdits(source: string, { edits, html, base, replaceFile }: {
+  edits: readonly LocatedEdit[]; html: boolean; base?: string; replaceFile?: boolean
+}) {
+  const changes: SourceSplice[] = [], ranges: Range[] = []
+  const advisories: { step: number; code: 'authoring-preserved'; message: string }[] = []
+  for (const [i, { from, to, notice }] of edits.entries()) {
+    if (notice) advisories.push({ step: i + 1, code: 'authoring-preserved', message: notice })
+    if (splitsSurrogate(source, from) || splitsSurrogate(source, to))
+      throw new Error('替换范围不能拆开 UTF-16 代理对')
+  }
+  if (!html || !hasSourceOverrides(source)) {
+    // No secondary edits. Apply once and give Session exact right-to-left
+    // splices, each in the coordinates of its immediate predecessor.
+    const next = applyTextPatches(source, edits, (i, { from, to, text }, start) => {
+      ranges[i] = { from: start, to: start + text.length }
+      changes.push({ from, to, inserted: text.length })
+    })
+    return { source: next, ranges, changes: changes.reverse(), advisories }
+  }
+  for (const [i, edit] of edits.entries()) {
+    const { from, to, text } = mapAcknowledgedRange(edit, changes, 'literal')
+    const next = reconcileHtmlRewrite(source, source.slice(0, from) + text + source.slice(to), replaceFile ? 'replace-file' : { from, to }, base)
+    const applied = [{ from, to, inserted: text.length }, ...next.changes]
+    if (next.notice) advisories.push({ step: i + 1, code: 'authoring-preserved', message: next.notice })
+    for (let j = 0; j < i; j++) ranges[j] = mapAcknowledgedRange(ranges[j]!, applied)
+    ranges.push(from === 0 && to === source.length ? { from, to: next.source.length }
+      : mapAcknowledgedRange({ from, to: from + text.length }, next.changes))
+    changes.push(...applied)
+    source = next.source
+  }
+  return { source, changes, ranges, advisories }
+}

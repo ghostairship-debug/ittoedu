@@ -1,7 +1,6 @@
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
-import { mapAcknowledgedRange, type SourceSplice } from '../../../core/tools/ToolReadCoverage'
-import { applyTextPatches, nativeFrameEdit, type FilePatch, type LocatedEdit } from './textPatchMatch'
-import { planVersionedPatch } from '../../../core/tools/patchCorrection'
+import { applyTextPatches, type FilePatch, type LocatedEdit } from './textPatchMatch'
+import { applySourceEdits, authorSourceAfterEdits, hasSourceOverrides, planSourceEdit } from '../../../core/tools/sourceEdit'
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -10,20 +9,19 @@ import { textChangePreview } from '../../../shared/workbench/executionReview'
 import type { DocumentHostService } from '../DocumentHostService'
 import { AgentFileOutcomeUnknown, textPageEnd, type AgentFileContext, type AgentFileOutcome, type AppliedTextRange } from '../../../core/tools/AgentFileTools'
 import { WorkspaceFilesError } from '../WorkspaceFiles'
-import { htmlAuthorRead, htmlAuthorReadForEditing, htmlAuthorReadHint } from '../../../core/tools/htmlAuthorRead'
+import { htmlAuthorReadForEditing, htmlAuthorReadHint } from '../../../core/tools/htmlAuthorRead'
 import { htmlLocalText } from '../../../core/tools/htmlLocalText'
 import { TextDriver } from '../../../core/drivers/TextDriver'
 import { isSourceDocumentModel, sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
 import { sourceFileKind } from '../../../shared/workbench/sourceFileKind'
 import { normalizeWorkspacePath, sameWorkspacePath as samePath } from '../../../shared/workspaceIdentity'
-import { planProgramSourceMerge } from '../../../shared/html/programScriptMerge'
-import { splitsSurrogate, documentSourceEdits, mergedDocumentSource, planDocumentSourceMerge } from '../../../shared/document/sourceMerge'
-import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
-import { HTML_AUTHORING_DATA_ID } from '../../../shared/html/htmlAuthoringRecords'
-import { hasHtmlTextOverrides } from '../../../shared/html/liveEdit'
+import { documentSourceEdits } from '../../../shared/document/sourceMerge'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import { scopedArtifactParent } from './HostArtifactDeliveryService'
 import { replaceSourceFile, SourceReplacementUnknown } from '../replaceSourceFile'
+
+// Existing MCP and execution adapters still import these names here.
+export { authorSourceAfterEdits, pendingRewriteSource } from '../../../core/tools/sourceEdit'
 
 // Host-only, like appliedRanges. Never put author text in the model receipt.
 type TextOutcome = AgentFileOutcome & { replacementPairs?: [string, string][] }
@@ -53,30 +51,6 @@ export async function matchesOpenedDiskVersion(snapshot: DocumentSnapshot, expec
   return disk.version === expected && disk.text === snapshot.model.source
 }
 
-/** Apply this author's committed edits to what they saw. Another person's
- * simultaneous change is preserved in the live document, not adopted as intent. */
-export function authorSourceAfterEdits(session: DocumentSession, runId: string, revision: number, through: number, base?: string) {
-  let acknowledged = revision
-  for (const change of session.committedChangesSince(revision)) {
-    if (change.result.revision > through) break
-    if (change.runId === runId) {
-      acknowledged = change.result.revision
-      if (base === undefined) continue
-    }
-    const edit = change.sourceChange
-    if (edit?.kind === 'unchanged') continue
-    if (edit?.kind !== 'changed') throw new Error('无法取得写入依据，请重新读取当前稿。')
-    if (change.runId !== runId) {
-      base ??= edit.before
-    } else {
-      const plan = planDocumentSourceMerge(edit.before, base!, edit.after)
-      if (plan.conflicts.length) throw new Error('当前稿同处已修改，请先读当前内容。')
-      base = mergedDocumentSource(plan)
-    }
-  }
-  return { source: base, acknowledged }
-}
-
 // Saving an opened file replaces its disk basis. Follow the original source
 // only across this run's own commits, stopping before any unseen source edit.
 function ownSavedRevision(session: DocumentSession, runId: string, revision: number, through: number,
@@ -93,19 +67,6 @@ function ownSavedRevision(session: DocumentSession, runId: string, revision: num
     if (known === undefined ? hash(Buffer.from(edit.before, 'utf8')) !== diskVersion : edit.before !== known) break
     known = edit.after
     if (known === saved) return change.result.revision
-  }
-}
-
-/** A change notice advances the comparison snapshot, not a whole-file read.
- * Carry only the difference still needed for a later three-way merge. */
-export function pendingRewriteSource(session: DocumentSession, runId: string, revision: number, through: number, base?: string) {
-  if (revision === through) return base
-  try {
-    return authorSourceAfterEdits(session, runId, revision, through, base).source
-  } catch {
-    // An overlapping edit cannot settle the earlier difference.
-    const previous = session.readRevision(revision)
-    return base ?? (previous?.model.kind === 'text' ? previous.model.source : undefined)
   }
 }
 
@@ -261,29 +222,7 @@ export class AgentFileText {
         ...(copy?.notice ? { advisories: [{ code: 'authoring-preserved', message: copy.notice }] } : {}),
         ...(afterVersion && { afterVersion }) } }
     }
-    return this.host.fileCoordinator.withFileOperation(async () => {
-      await this.host.assertFileAvailable(filename)
-      const current = await this.source(filename)
-      if (expectedVersion && !await this.matchesVersion(current, expectedVersion)) throw new Error('文件版本已改变，请重新读取后覆盖')
-      if (/\.html?$/i.test(filename)) {
-        const replacement = { from: 0, to: current.source.length, text: content }
-        await this.host.tools.inlinePageEdits(context.runId, current.source, [replacement])
-        content = replacement.text
-      }
-      const base = this.authorSource(context, filename, current)
-      const frame = /\.html?$/i.test(filename) && nativeFrameEdit(current.source, base ?? current.source, { mode, content })
-      if (frame) return this.commit(context, filename, current, applyTextPatches(current.source, [frame]), operationId, [frame], base !== undefined && base !== current.source)
-      if (base !== undefined && base !== current.source) {
-        // The last authored version may differ from its successful commit:
-        // that commit also retained the user's changes. Keep them on the next rewrite.
-        const html = /\.html?$/i.test(filename)
-        const source = html ? (text: string) => htmlAuthorRead(text).source : (text: string) => text
-        const plan = planProgramSourceMerge(filename, source(base), source(current.source), source(content))
-        if (plan.conflicts.length) throw new Error('当前稿同处已修改，未覆盖。请先读当前内容，再按实际差异调整。')
-        return this.commit(context, filename, current, mergedDocumentSource(plan), operationId, undefined, true)
-      }
-      return this.commit(context, filename, current, content, operationId)
-    })
+    return this.editCurrent(context, filename, operationId, { content }, expectedVersion)
   }
 
   /** Reconstruct what this author could edit without adopting unseen human
@@ -343,42 +282,53 @@ export class AgentFileText {
 
   async patch(context: AgentFileContext, filename: string, patch: FilePatch, operationId: string): Promise<TextOutcome> {
     if (context.permission === 'read-only') throw new Error('只读任务不能修改文件')
+    return this.editCurrent(context, filename, operationId, patch, patch.expectedVersion)
+  }
+
+  private editCurrent(context: AgentFileContext, filename: string, operationId: string,
+    edit: FilePatch | { content: string }, expectedVersion?: string): Promise<TextOutcome> {
     return this.host.fileCoordinator.withFileOperation(async () => {
       await this.host.assertFileAvailable(filename)
       const current = await this.source(filename)
-      const { expectedVersion } = patch
-      if (expectedVersion !== undefined && !await this.matchesVersion(current, expectedVersion)) throw new Error('文件版本已改变，请重新读取后修改')
-      // A resolved edit already has the exact live version and range. An
-      // unbound literal must be located before a human can move it elsewhere.
-      const resolved = expectedVersion && ('edits' in patch ? patch.edits.every(edit => edit.range) : patch.range)
-      const approved = context.patchAtApproval
-      if (approved && !samePath(approved.path, filename)) throw new Error('文件位置在批准前后已改变，请重新核对。')
-      const base = resolved || !current.snapshot && expectedVersion ? undefined
-        : this.authorSource(context, filename, current, true) ?? approved?.source
-      const edits = planVersionedPatch(operationId, current.version, current.source, patch, /\.html?$/i.test(filename), base)
-      if (/\.html?$/i.test(filename)) await this.host.tools.inlinePageEdits(context.runId, current.source, edits)
-      const next = applyTextPatches(current.source, edits)
-      this.assertText(filename, next)
-      return this.commit(context, filename, current, next, operationId, edits, base !== undefined && base !== current.source)
+      if (expectedVersion !== undefined && !await this.matchesVersion(current, expectedVersion))
+        throw new Error('文件版本已改变，请重新读取后修改')
+      let base: string | undefined
+      if ('content' in edit) {
+        // file.write(mode=replace) explicitly permits replacing the live version
+        // when the caller supplied no earlier manuscript.
+        base = this.authorSource(context, filename, current) ?? current.source
+      } else {
+        const approved = context.patchAtApproval
+        if (approved && !samePath(approved.path, filename)) throw new Error('文件位置在批准前后已改变，请重新核对。')
+        const resolved = expectedVersion && ('edits' in edit ? edit.edits.every(entry => entry.range) : edit.range)
+        if (!resolved && (current.snapshot || !expectedVersion))
+          base = this.authorSource(context, filename, current, true) ?? approved?.source
+      }
+      const plan = await planSourceEdit({ operationId, filename, version: current.version, source: current.source, base, edit,
+        inline: (source, edits) => this.host.tools.inlinePageEdits(context.runId, source, edits) })
+      return this.commit(context, filename, current, operationId, plan)
     })
   }
 
-  private async commit(context: AgentFileContext, filename: string, current: Source, next: string, operationId: string,
-    edits?: LocatedEdit[], rebased = false): Promise<TextOutcome> {
-    if (edits?.some(edit => splitsSurrogate(current.source, edit.from) || splitsSurrogate(current.source, edit.to)))
-      throw new Error('替换范围不能拆开 UTF-16 代理对')
-    const planned = next
+  private async commit(context: AgentFileContext, filename: string, current: Source, operationId: string,
+    plan: Awaited<ReturnType<typeof planSourceEdit>>): Promise<TextOutcome> {
+    const { html, base, rebased, replaceFile } = plan
+    let edits: LocatedEdit[] = plan.edits
+    // Only packing needs an intermediate full source. Normal patches are
+    // assembled by the single owner of the disk or Session commit.
+    const isWhole = (plan.replaceFile || context.operationCall?.name === 'file.write') && edits.length === 1 &&
+      edits[0]!.from === 0 && edits[0]!.to === current.source.length
     if (context.inlineHtmlImages) {
-      const packed = await context.inlineHtmlImages(filename, next)
-      if (packed !== next) {
+      const planned = applyTextPatches(current.source, edits)
+      const packed = await context.inlineHtmlImages(filename, planned)
+      if (packed !== planned) {
         this.assertText(filename, packed)
-        if (edits && (current.snapshot || current.source.includes(HTML_AUTHORING_DATA_ID) || hasHtmlTextOverrides(current.source)))
-          edits = documentSourceEdits(current.source, packed)
-        next = packed
+        edits = isWhole ? [{ from: 0, to: current.source.length, text: packed }] : documentSourceEdits(current.source, packed)
       }
     }
     if (current.snapshot) {
       const snapshot = current.snapshot
+      if (!isWhole) for (const edit of edits) this.assertText(filename, edit.text)
       const approvedOutside = context.permission !== 'full' && !isInsideRoot(context.workspaceRoot, filename)
         && !(context.assemblyRoot && isInsideRoot(context.assemblyRoot, filename))
       if (approvedOutside && !(context.approvedOutsidePaths ?? []).some(approved => samePath(approved, filename)))
@@ -386,8 +336,7 @@ export class AgentFileText {
       if (!context.operationCall) throw new Error('源文件操作缺少宿主调用身份')
       context.assertActive?.()
       const receipt = await this.host.tools.commitOpenedSource({ runId: context.runId, operationId, call: context.operationCall,
-        snapshot, edits: edits ?? [{ from: 0, to: current.source.length, text: next }],
-        rebased, approvedOutside, assertActive: context.assertActive })
+        snapshot, edits, base, replaceFile, approvedOutside, assertActive: context.assertActive })
       if (receipt.kind === 'error') throw new Error(receipt.message)
       if (receipt.kind !== 'document-operation') throw new Error('正式文档事务未返回修改回执')
       const result = receipt.result
@@ -396,11 +345,14 @@ export class AgentFileText {
       const read = this.diskReads.get(context.runId)?.get(normalizeWorkspacePath(filename))
       if (result.status === 'applied' && read?.text === current.source && !read.opened)
         read.opened = openedBasis(snapshot, current.source)
-      const committed = result.status === 'applied'
-        ? this.host.registry.get(snapshot.documentId).readRevision(result.revision) : undefined
+      const session = this.host.registry.get(snapshot.documentId)
+      const committed = result.status === 'applied' ? session.readRevision(result.revision) : undefined
       const after = committed && isSourceDocumentModel(committed.model) ? committed.model.source : undefined
+      const before = result.beforeRevision === snapshot.revision ? snapshot : session.readRevision(result.beforeRevision)
+      const exact = before === snapshot && !isWhole && edits === plan.edits && !(html && hasSourceOverrides(current.source))
       return { ...(after !== undefined ? { writtenText: after } : {}),
-        ...(after !== undefined && committedChanges(current.source, after, after === planned ? edits : undefined)),
+        ...(after !== undefined && before && isSourceDocumentModel(before.model)
+          && committedChanges(before.model.source, after, exact ? edits : undefined)),
         data: { path: filename, operationId, status: result.status, documentResult: result,
         ...(rebased && { rebased: true }),
         ...(snapshot.binding.kind === 'file' && snapshot.binding.version && { beforeDiskVersion: snapshot.binding.version }),
@@ -409,30 +361,13 @@ export class AgentFileText {
         ...(receipt.advisories?.length ? { advisories: receipt.advisories } : {}), saved: false,
         dirty: committed?.dirty ?? (result.status === 'unchanged' ? snapshot.dirty : true) } }
     }
-    const html = /\.html?$/i.test(filename)
+    const applied = applySourceEdits(current.source, { edits, html, base, replaceFile })
+    const next = applied.source
     if (current.source === next) return { savedHtml: html ? next : undefined,
       data: { path: filename, operationId, status: 'unchanged', beforeVersion: current.version,
         afterVersion: current.version, saved: true, dirty: false } }
-    const notices = new Set<string>()
-    if (html && (current.source.includes(HTML_AUTHORING_DATA_ID) || hasHtmlTextOverrides(current.source))) {
-      if (edits && edits.length > 1) {
-        // Mirror the open-document planner. Updating one field can move the
-        // software-owned playback records as well as the following literals.
-        const changes: SourceSplice[] = []
-        next = current.source
-        for (const edit of edits) {
-          const { from, to, text } = mapAcknowledgedRange(edit, changes, 'literal')
-          const rewritten = reconcileHtmlRewrite(next, next.slice(0, from) + text + next.slice(to), { from, to })
-          next = rewritten.source
-          changes.push({ from, to, inserted: text.length }, ...rewritten.changes)
-          if (rewritten.notice) notices.add(rewritten.notice)
-        }
-      } else {
-        const rewritten = reconcileHtmlRewrite(current.source, next, edits?.[0] ?? 'replace-file')
-        next = rewritten.source
-        if (rewritten.notice) notices.add(rewritten.notice)
-      }
-    }
+    this.assertText(filename, next)
+    const notices = new Set(applied.advisories.map(entry => entry.message))
     const bytes = Buffer.from(next, 'utf8'), temporary = path.join(path.dirname(filename), `.${path.basename(filename)}.${randomUUID()}.tmp`)
     const originalStat = await fs.lstat(filename)
     if (!originalStat.isFile() || originalStat.isSymbolicLink()) throw new Error('目标不是普通文件')
@@ -471,15 +406,14 @@ export class AgentFileText {
     const afterVersion = hash(bytes)
     // Advance only a complete author-known source. A patch rebased onto an
     // unseen human change does not turn that change into a new read.
-    if (!rebased && !notices.size && (!edits || this.diskReads.get(context.runId)?.get(normalizeWorkspacePath(filename))?.version === current.version))
+    if (!rebased && !notices.size && (isWhole || this.diskReads.get(context.runId)?.get(normalizeWorkspacePath(filename))?.version === current.version))
       this.rememberDiskSource(context.runId, filename, afterVersion, next)
     // Only the exact committed plan can carry earlier quotations forward.
     // Right-to-left keeps every splice in the coordinates of its predecessor.
-    const sourceSplices = context.operationCall?.name === 'file.patch' && edits && !rebased && planned === next
-      ? edits.map(({ from, to, text }) => ({ from, to, inserted: text.length })).sort((a, b) => b.from - a.from)
-      : undefined
+    const exact = edits === plan.edits && applied.changes.length === edits.length
+    const sourceSplices = context.operationCall?.name === 'file.patch' && !rebased && exact ? applied.changes : undefined
     return { savedHtml: html ? next : undefined, writtenText: next,
-      ...committedChanges(current.source, next, planned === next ? edits : undefined),
+      ...committedChanges(current.source, next, exact && !isWhole ? edits : undefined),
       reviewPreview: textChangePreview(current.source, next),
       data: { path: filename, operationId, status: 'written', beforeVersion: current.version,
       ...(sourceSplices && { sourceSplices }),

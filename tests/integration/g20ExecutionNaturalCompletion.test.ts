@@ -32,7 +32,7 @@ import { ViewObservationService } from '../../src/main/workbench/observation/Vie
 import type { AgentFileService } from '../../src/core/tools/AgentFileTools'
 import { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
 import type { ExecutionRunRecord, ExecutionStart } from '../../src/shared/workbench/execution'
-import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
+import type { ModelEvent, ModelFinishReason, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => { vi.restoreAllMocks(); for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
@@ -40,7 +40,7 @@ const selection: ModelSelection = { model: 'fixture', connection: { id: 'fixture
   protocol: 'openai-chat', baseURL: 'http://127.0.0.1:1/v1', accountId: 'fixture', auth: { kind: 'api-key', credentialRef: 'test-only' },
   billing: { kind: 'unknown' }, capabilities: { tools: 'supported', vision: 'supported', stream: 'supported', reasoning: 'supported' } } }
 const deferred = () => { let resolve!: () => void; const promise = new Promise<void>(done => { resolve = done }); return { promise, resolve } }
-function response(request: ModelRequest, text: string, calls: Array<{ name: string; input: unknown }> = [], finish = calls.length ? 'tool_calls' : 'stop'):
+function response(request: ModelRequest, text: string, calls: Array<{ name: string; input: unknown }> = [], finish: ModelFinishReason = calls.length ? 'tool_calls' : 'stop'):
   Extract<ModelEvent, { type: 'response.completed' }> {
   const toolCalls = calls.map((call, index) => ({ id: `${request.requestId}-${index}`, name: call.name, argumentsText: JSON.stringify(call.input) }))
   return { type: 'response.completed', requestId: request.requestId, sequence: 1, responseId: request.requestId, actualModel: 'fixture',

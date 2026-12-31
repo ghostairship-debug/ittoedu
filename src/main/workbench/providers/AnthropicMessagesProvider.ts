@@ -2,7 +2,7 @@ import type {
   ModelAssistantMessage, ModelConnectionSnapshot, ModelEvent, ModelFailure, ModelJson,
   ModelJsonObject, ModelNativeToolCall, ModelProvider, ModelRequest, ModelUsage, PreparedModelRequest, ModelPreparationOptions,
 } from '../../../shared/workbench/modelProvider'
-import { modelAcceptsImages } from '../../../shared/workbench/modelProvider'
+import { isModelFinishReason, modelAcceptsImages } from '../../../shared/workbench/modelProvider'
 import { effectiveModelProtocol } from '../../../shared/workbench/modelRouting'
 import { normalizeModelOutputParameters } from '../../../shared/workbench/modelOutputParameters'
 import { modelToolWireName, waitForModelOperation } from './OpenAIChatProvider'
@@ -274,6 +274,7 @@ export class AnthropicMessagesProvider implements ModelProvider {
       const argumentsOf = (call: ModelJsonObject) => [...blocks.values()].find(block => block.value === call)?.argumentsText ?? JSON.stringify(call.input)
       const finishReason = finish === 'tool_use' ? 'tool_calls' : ['end_turn', 'stop_sequence'].includes(finish) ? 'stop'
         : ['max_tokens', 'model_context_window_exceeded'].includes(finish) ? 'length' : finish === 'refusal' ? 'content_filter' : finish
+      if (!isModelFinishReason(finishReason)) throw new ProtocolError('interrupted-generation')
       const assistant: ModelAssistantMessage = { role: 'assistant', content: output || null, nativeAnthropic: { content: structuredClone(content) } }
       if (reasoning) assistant.reasoning_content = reasoning
       if (calls.length) assistant.tool_calls = calls.map(call => ({ id: String(call.id), type: 'function',

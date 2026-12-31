@@ -48,7 +48,9 @@ export interface TargetReceipt {
   revision?: number
   operationId?: string
   error?: string
-  repairable?: boolean
+  related?: boolean
+  fact?: import('../../../../shared/workbench/toolPorts').SaveReceipt | import('../../../../shared/workbench/toolPorts').ExportReceipt
+  failureCode?: import('../../../../shared/workbench/toolPorts').DeliveryFailureCode | 'missing-resource' | 'missing-source' | 'missing-duration'
   unknown?: boolean
 }
 export interface DeliveryResult {
@@ -61,6 +63,7 @@ export interface SourceCommit {
   documentId: string
   revision: number
   savedVersion?: string
+  operationId?: string
 }
 export interface ThinHost {
   /** Frozen, authorized project directory. The desktop owner retains per-file approvals. */
@@ -72,6 +75,7 @@ export interface ThinHost {
   mainTools?: import('@earendil-works/pi-agent-core').AgentTool<object, unknown>[]
   selectionOnly?: boolean
   onCommit?(commit: SourceCommit): Promise<void>
+  onDelivery?(target: TargetReceipt): Promise<void>
   imageFor?(operation: 'generate' | 'edit'): ThinHost['image']
   media?: Pick<MediaCapabilityService, 'start' | 'readResource'>
   image?: { provider: ImageProviderPort; selection: ImageModelSelection }

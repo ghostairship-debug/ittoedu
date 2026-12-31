@@ -18,6 +18,8 @@ const eventData = {
   documentName: z.string().optional(), targetLabel: z.string().optional(),
   offlinePage: z.enum(['written', 'conflict']).optional(),
   applicationStatus: z.enum(['applied', 'unchanged', 'conflict', 'denied', 'cancelled', 'failed']).optional(),
+  saved: z.literal(true).optional(), exported: z.literal(true).optional(), destination: z.string().optional(),
+  savedRevision: count.optional(), exportedRevision: count.optional(),
   saveStatus: z.enum(['saving', 'saved', 'failed']).optional(),
   transportDelivery: z.enum(['unknown', 'undelivered', 'delivered']).optional(),
   origin: z.literal('host').optional(),

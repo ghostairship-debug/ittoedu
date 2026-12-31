@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { documentSourceReplacement, mergedDocumentSource } from '../../shared/document/sourceMerge'
 import { reconcileHtmlRewrite } from '../../shared/html/htmlRewrite'
 import { nativeFrameSource, readCompiledCourse } from '../../shared/html/nativeFrameSource'
-import { planProgramScriptMerge } from '../../shared/html/programScriptMerge'
+import { planProgramSourceMerge } from '../../shared/html/programScriptMerge'
 import { htmlAuthorRead, rawPageRange } from './htmlAuthorRead'
 import { mapMarkdownRange } from './ToolTargets'
 
@@ -12,7 +12,7 @@ export const filePatchEdit = z.strictObject({ oldText: z.string().min(1), newTex
 export const filePatchEdits = z.strictObject({ edits: z.array(filePatchEdit).min(1),
   expectedFrame: z.enum(['original', 'container']).optional() })
 export type FilePatch = (z.infer<typeof filePatchEdit> | z.infer<typeof filePatchEdits>) & { expectedVersion?: string }
-export type LocatedEdit = { from: number; to: number; text: string }
+export type LocatedEdit = { from: number; to: number; text: string; notice?: string }
 
 /** Matching precedes every mutation. A later commit error must never offer this correction. */
 export class UnmatchedPatchEdit extends Error {
@@ -86,6 +86,15 @@ export function patchFrame(input: FilePatch, base: string) {
     ? 'container' as const : 'original' as const
 }
 
+/** The author submits the original, without software-owned playback records. */
+export function mergeAuthorSource(filename: string, base: string, current: string, content: string) {
+  if (base === current) return content
+  const visible = /\.html?$/i.test(filename) ? (text: string) => htmlAuthorRead(text).source : (text: string) => text
+  const plan = planProgramSourceMerge(filename, visible(base), visible(current), visible(content))
+  if (plan.conflicts.length) throw new Error('当前稿同处已修改，未覆盖。请先读当前内容，再按实际差异调整。')
+  return mergedDocumentSource(plan)
+}
+
 /** A standalone compiled course can expose one editable native document.
  * Resolve all its literals on the decoded draft and return only the changed
  * span of its JSON string. Explicit raw ranges still address the container. */
@@ -107,21 +116,15 @@ export function nativeFrameEdit(source: string, base: string, input: FilePatch |
   if (!current || !prior || current.key !== prior.key) throw new Error('网页内的原件已变化，请重新读取当前稿。')
   let next: string
   if ('mode' in input) {
-    next = input.content!
-    if (prior.html !== current.html) {
-      const plan = planProgramScriptMerge(htmlAuthorRead(prior.html).source, htmlAuthorRead(current.html).source,
-        htmlAuthorRead(next).source, 'html')
-      if (plan.conflicts.length) throw new Error('当前原件同处已修改，请先读当前内容再调整。')
-      next = mergedDocumentSource(plan)
-    }
+    next = mergeAuthorSource('original.html', prior.html, current.html, input.content!)
   } else {
     const matches = matchTextPatches(current.html, input, true, prior.html)
     next = applyTextPatches(current.html, matches)
   }
-  const merged = reconcileHtmlRewrite(current.html, next, 'mode' in input ? 'replace-file' : undefined).source
+  const merged = reconcileHtmlRewrite(current.html, next, 'mode' in input ? 'replace-file' : undefined, prior.html)
   const { start, end } = current
-  const change = documentSourceReplacement(source.slice(start, end), current.encode(merged))
-  return change ? { from: start + change.from, to: start + change.to, text: change.text, equivalent: false }
+  const change = documentSourceReplacement(source.slice(start, end), current.encode(merged.source))
+  return change ? { from: start + change.from, to: start + change.to, text: change.text, equivalent: false, ...(merged.notice && { notice: merged.notice }) }
     : { from: start, to: start, text: '', equivalent: false }
 }
 
@@ -161,11 +164,15 @@ export function matchTextPatches(source: string, patch: FilePatch, html: boolean
   return matches
 }
 
-export function applyTextPatches(source: string, matches: readonly LocatedEdit[]) {
+export function applyTextPatches(source: string, matches: readonly LocatedEdit[],
+  applied?: (index: number, edit: LocatedEdit, start: number) => void) {
   let next = '', cursor = 0
-  for (const { from, to, text } of [...matches].sort((a, b) => a.from - b.from)) {
-    next += source.slice(cursor, from) + text
-    cursor = to
+  for (const i of [...matches.keys()].sort((a, b) => matches[a]!.from - matches[b]!.from)) {
+    const edit = matches[i]!
+    next += source.slice(cursor, edit.from)
+    applied?.(i, edit, next.length)
+    next += edit.text
+    cursor = edit.to
   }
   return next + source.slice(cursor)
 }

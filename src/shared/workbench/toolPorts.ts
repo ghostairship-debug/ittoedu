@@ -422,7 +422,10 @@ export interface ExportPageOptions extends Partial<import('./videoExport').Video
   readerProfile?: 'safe' | 'enhanced'
 }
 
+export type DeliveryFailureCode = 'write-conflict' | 'source-syntax' | 'missing-audio'
+
 export type SaveReceipt = {
+  failureCode?: DeliveryFailureCode
   status: 'saved' | 'rejected' | 'failed'
   /** HTML references missing at publication. Omitted if not inspected. */
   missing?: string[]
@@ -440,6 +443,7 @@ export type SaveReceipt = {
 }
 
 export type ExportReceipt = {
+  failureCode?: DeliveryFailureCode
   /** A transient renderer failure before publication. The host may retry this missing output once. */
   videoBuildFailed?: true
   /** Work observed by the movie renderer, in frames. */

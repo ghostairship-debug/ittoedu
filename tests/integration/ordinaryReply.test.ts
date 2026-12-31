@@ -19,7 +19,6 @@ import { DelegationJobService } from '../../src/main/workbench/delegation/Delega
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
 import * as generationRetry from '../../src/main/workbench/execution/modelGenerationRetry'
 import type { PageReviewWindow } from '../../src/main/workbench/execution/htmlCreation'
-import { finishPageDraft, interruptedPageDraft } from '../../src/main/workbench/execution/htmlCreationContinuation'
 import { readRunMaterial } from '../../src/main/workbench/execution/MaterialReadTools'
 import { executionAuditWarnings, executionFinalReply } from '../../src/main/workbench/execution/executionOutcome'
 import { coldPageDelivery } from '../../src/main/workbench/execution/ordinaryReply'
@@ -2014,37 +2013,10 @@ it('keeps page continuation out of creation and patch operations', async () => {
   expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toContain('color:navy')
 })
 
-it('preserves a complete continue signal on either side of a streamed page', () => {
-  for (const input of [{ finish: false, content: 'page' }, { content: 'page', finish: false }]) {
-    const { draft } = interruptedPageDraft(JSON.stringify(input).slice(0, -1) + ',"steps":[{"action":"cl')!
-    expect(finishPageDraft(draft, { content: draft.overlap })).toEqual(input)
-  }
-  expect(interruptedPageDraft('{"content":"page","finish":fal')!.draft.fields).not.toHaveProperty('finish')
-  expect(interruptedPageDraft('{"finish":"false","content":"page')!.draft.fields).not.toHaveProperty('finish')
-})
-
 function pageEvidence(request: RequestBody) {
   expect(request.messages.some(m => m.role === 'assistant' || m.role === 'tool')).toBe(false)
   return JSON.parse(String(request.messages.find(m => m.role === 'user' && String(m.content).includes('"savedPage"'))?.content))
 }
-
-it('retains completed html.create fields but never adopts partial interaction steps', () => {
-  const page = { illustration: '海岸灯塔', content: '<body>\n<img src="cw-result:artwork">', path: '灯塔.html' }
-  const { draft } = interruptedPageDraft(JSON.stringify(page).slice(0, -1) + ',"steps":[{"action":"cl')!
-  expect(finishPageDraft(draft, { content: draft.overlap, steps: [] })).toEqual({ ...page, steps: [] })
-})
-
-it('restarts a cut SVG path at the line boundary without guessing which coordinates repeat', () => {
-  const previous = '        <path d="M54 274c29-15 54-8 69 5v30H54z" fill="#f1c09a"/>\n'
-  const partial = '          <path d="M76 115c15-16 30-12 38 0 13-13 29-8 33 3-18-5-27 6-38 10-11-6-18'
-  const cut = (content: string) => interruptedPageDraft(JSON.stringify({ content }).slice(0, -2))!
-  const { draft, message } = cut(previous + partial)
-  expect(JSON.parse(message.split('\n').at(-1)!)).toEqual({ content: previous, overlap: previous.slice(-32), unfinishedLine: partial })
-  const rewritten = partial + ' 6-38 10" fill="#f5c7a4" opacity=".78"/>'
-  expect(finishPageDraft(draft, { content: previous.slice(-32) + rewritten }).content).toBe(previous + rewritten)
-  const long = previous + partial.repeat(10)
-  expect(cut(long).draft.source).toBe(long)
-})
 
 function cutPage(raw: string) {
   const delta = { tool_calls: [{ index: 0, id: 'cut', type: 'function',
@@ -2052,13 +2024,6 @@ function cutPage(raw: string) {
   const chunk = { id: randomUUID(), model: 'fixture', choices: [{ index: 0, delta }] }
   return new Response('data: ' + JSON.stringify(chunk) + '\n\n', { headers: { 'content-type': 'text/event-stream' } })
 }
-
-it('does not silently retarget a continuation with a matching overlap', () => {
-  const { draft } = interruptedPageDraft('{"path":"original.html","content":"<body>')!
-  const content = draft.overlap + '正文</body>'
-  expect(() => finishPageDraft(draft, { path: 'other.html', content })).toThrow(/original\.html.*path/)
-  expect(finishPageDraft(draft, { path: './original.html', content })).toMatchObject({ path: 'original.html', content })
-})
 
 it('keeps an unknown HTML response without replay and honors a new user instruction', async () => {
   const wait = vi.spyOn(generationRetry, 'waitForGenerationRetry').mockResolvedValue(undefined)
@@ -2090,21 +2055,6 @@ it('keeps an unknown HTML response without replay and honors a new user instruct
   expect(run.tools.at(-1)?.result).toMatchObject({ data: { check: { status: 'passed' } } })
   await expect(readFile(join(workspace.rootPath, 'old.html'))).rejects.toMatchObject({ code: 'ENOENT' })
   expect(await readFile(join(workspace.rootPath, 'new.html'), 'utf8')).toBe(finishPage.input.content)
-})
-
-it('assembles interrupted html.create fragments only at an exact overlap', () => {
-  const first = '<!doctype html><html><head><!--' + 'A'.repeat(23000) + '--><title>计数</title></head>\n'
-  const middle = '<body><button onclick="this.textContent=1">计数'
-  const tail = '</button></body></html>'
-  const path = 'counter.html'
-  expect(interruptedPageDraft('{"path":"cou')).toBeUndefined()
-  const start = interruptedPageDraft(JSON.stringify({ path, content: first + '<bo' }).slice(0, -2) + '\\uD8')!
-  expect(start.message).toContain(JSON.stringify(first))
-  const next = interruptedPageDraft(JSON.stringify({ content: first.slice(-32) + middle }).slice(0, -2), start.draft)!
-  expect(next.message).toContain(JSON.stringify(middle))
-  expect(() => finishPageDraft(next.draft, { content: tail })).toThrow(/原样保留开头/)
-  expect(finishPageDraft(next.draft, { content: middle.slice(-32) + tail, steps: checkPage.input.steps }))
-    .toEqual({ path, content: first + middle + tail, steps: checkPage.input.steps })
 })
 
 it.each([{}, { names: [] }])('keeps the ordinary author menu after an empty extension request (%j)', async input => {

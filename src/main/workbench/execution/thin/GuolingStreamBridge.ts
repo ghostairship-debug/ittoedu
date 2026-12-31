@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { AgentMessage, StreamFn } from '@earendil-works/pi-agent-core'
 import type { ImageContent, Model, Api, ToolCall, Usage, TextContent } from '@earendil-works/pi-ai'
-import { modelAcceptsImages, type ModelChatMessage, type ModelJsonObject, type ModelSelection,
+import { modelAcceptsImages, type ModelChatMessage, type ModelJsonObject, type ModelFinishReason, type ModelSelection,
   type ModelUsage } from '../../../../shared/workbench/modelProvider'
 import { effectiveModelProtocol } from '../../../../shared/workbench/modelRouting'
 import { errorMessage, isObject } from '../executors/types'
@@ -110,6 +110,16 @@ function toolCall(call: { id: string; name: string; argumentsText?: string; inpu
   return { type: 'toolCall', id: call.id, name: call.name, arguments: input as ModelJsonObject }
 }
 
+export function providerStopReason(reason: ModelFinishReason) {
+  switch (reason) {
+    case 'stop': return 'stop' as const
+    case 'tool_calls': return 'toolUse' as const
+    case 'length': return 'length' as const
+    case 'content_filter': throw new Error('模型因内容过滤终止了回复 (content_filter)')
+    default: throw new Error('未知模型终态 ' + (reason satisfies never))
+  }
+}
+
 /** Exactly one provider request. Pi owns tool execution and continuation.
  * Both Pi packages are import-only ESM in the desktop CommonJS build. */
 export function createGuolingStreamFn(channel: ModelChannel, sessionAffinity?: { key: string }): StreamFn {
@@ -191,6 +201,7 @@ export function createGuolingStreamFn(channel: ModelChannel, sessionAffinity?: {
             partial.responseId = ev.responseId
             partial.responseModel = ev.actualModel
             partial.rawStopReason = ev.finishReason
+            const reason = providerStopReason(ev.finishReason)
             partial.guolingNativeResponses = ev.assistant.nativeResponses
             partial.guolingNativeAnthropic = ev.assistant.nativeAnthropic
             if (effectiveModelProtocol(channel.selection) === 'openai-chat' && ev.assistant.tool_calls)
@@ -212,7 +223,6 @@ export function createGuolingStreamFn(channel: ModelChannel, sessionAffinity?: {
               partial.content[contentIndex] = call
               stream.push({ type: 'toolcall_end', contentIndex, toolCall: call, partial })
             })
-            const reason = ev.finishReason === 'length' ? 'length' : calls.length ? 'toolUse' : 'stop'
             partial.stopReason = reason
             stream.push({ type: 'done', reason, message: partial })
             stream.end()

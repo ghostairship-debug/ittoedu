@@ -17,7 +17,7 @@ import type { ModelProvider, ModelRequest } from '../../src/shared/workbench/mod
 
 const done = (request: ModelRequest, calls: { name: string; input: unknown }[] = []) => ({
   requestId: request.requestId, sequence: 1, type: 'response.completed' as const, responseId: randomUUID(), actualModel: 'free-fixture',
-  nativeResponse: {}, finishReason: calls.length ? 'tool_calls' : 'stop',
+  nativeResponse: {}, finishReason: calls.length ? 'tool_calls' as const : 'stop' as const,
   toolCalls: calls.map((call, index) => ({ id: `call-${request.requestId}-${index}`, name: call.name, argumentsText: JSON.stringify(call.input) })),
   assistant: { role: 'assistant' as const, content: calls.length ? '' : '已查看图片',
     ...(calls.length ? { tool_calls: calls.map((call, index) => ({ id: `call-${request.requestId}-${index}`, type: 'function' as const,

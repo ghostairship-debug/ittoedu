@@ -155,6 +155,10 @@
             "minItems": 1,
             "type": "array"
           },
+          "done": {
+            "description": "仅作品已完成时设为 true，默认继续创作。",
+            "type": "boolean"
+          },
           "to": {
             "minLength": 1,
             "type": "string"
@@ -310,6 +314,10 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "properties": {
+          "done": {
+            "description": "仅作品已完成时设为 true，默认继续创作。",
+            "type": "boolean"
+          },
           "text": {
             "type": "string"
           },

@@ -170,10 +170,10 @@ export class DesktopInput {
       }) })
     const instruction = singlePass ?? input.instruction
     const extra = [facts, prior?.remainingGoal?.join('\n'),
-      context.length && JSON.stringify(context), (input.fileContext?.references.length || input.fileContext?.openFiles.length) && JSON.stringify(input.fileContext),
-      input.workflow && JSON.stringify(input.workflow), input.pendingStudioPlan && JSON.stringify(input.pendingStudioPlan)]
+      context.length && JSON.stringify(context), (input.fileContext?.references.length || input.fileContext?.openFiles.length) && JSON.stringify(input.fileContext)]
       .filter(Boolean).join('\n')
-    const compiled = inputContext && this.options.initialCompiler && !singlePass
+    // A frozen graph has isolated node inputs, not a root model request.
+    const compiled = inputContext && this.options.initialCompiler && !singlePass && !input.workflow && !input.pendingStudioPlan
       ? await this.options.initialCompiler.compile({ input: { ...inputContext, instruction }, selection, tools: [],
         documents: input.documents.flatMap(d => d.revision === undefined ? [] : [{ ...d, revision: d.revision }]),
         ordinaryMaterials: true }, { signal: this.signal }) : undefined
@@ -230,7 +230,7 @@ export class DesktopInput {
     const supplemental = [extra, ...text].filter(Boolean).join('\n')
     const turn: ThinRun = { ...base, instruction: userParts ? instruction : supplemental, images, userParts, context: supplemental,
       mainMessages, mainContext: history.length ? history.join('\n') + '\n' : undefined }
-    if (brainExecutor?.kind === 'codex-cli' || input.orchestration || input.workflow || input.pendingStudioPlan) {
+    if (brainExecutor?.kind === 'codex-cli' && !input.orchestration && !input.workflow && !input.pendingStudioPlan) {
       const entry = Object.values(record.documentPaths ?? {})[0]
       turn.direct = { action: entry ? 'edit' : 'create', to: entry ?? 'index.html' }
       turn.chooseEntry = !entry

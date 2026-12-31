@@ -30,6 +30,7 @@ import { CodexAppServerExecutor } from '../executors/CodexAppServerExecutor'
 import { errorMessage, type BrainExecutorKind, type BrainExecutor } from '../executors/types'
 import { AuthorSessionStore } from './AuthorSessionStore'
 import { ThinExecutionGraph } from './ThinExecutionGraph'
+import { runStudioWorkflow } from './StudioWorkflow'
 import { DesktopInput } from './DesktopInput'
 import { TurnJournal } from './TurnJournal'
 import type { ThinHost, ThinRun } from './types'
@@ -41,6 +42,7 @@ export interface ThinExecutionEngineOptions {
   provider: ModelProvider
   runs: ExecutionRunStore
   events: ExecutionEventStore
+  workflowLibrary?: Pick<import('../../WorkflowLibraryStore').WorkflowLibraryStore, 'enabled'>
   initialCompiler?: PayloadCompiler
   materials?: AttachmentService
   delivery?: ThinHost['delivery']
@@ -494,7 +496,8 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
     const { record, log, signal, input: desktop } = active
     const { input } = record
     const provider = log.provider(this.options.provider, this.options.initialCompiler)
-    if (input.directOutput === 'text' || input.directOutput === 'html' || desktop.singlePass) {
+    const workflow = !!input.workflow || !!input.pendingStudioPlan || input.orchestration === 'workflow'
+    if (!workflow && (input.directOutput === 'text' || input.directOutput === 'html' || desktop.singlePass)) {
       await desktop.direct(provider)
       return
     }
@@ -503,6 +506,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
       delivery: this.delivery, media: this.options.media, samplePageFrames: this.options.samplePageFrames,
       imageFor: op => this.options.imageFor?.(input, op), mainTools: desktop.tools,
       selectionOnly: desktop.selectionOnly, onCommit: commit => log.commit(commit),
+      onDelivery: target => log.delivered(target),
       authorize: async (file, access) => {
         signal.throwIfAborted()
         if (!input.workspaceRoot || desktop.selectionOnly) throw new Error('没有工程文件授权')
@@ -523,8 +527,12 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
       const field = turn.userParts ? 'context' : 'instruction'
       turn[field] = [turn[field], ...active.notes].filter(Boolean).join('\n')
     }
+    if (workflow) {
+      await runStudioWorkflow(this.options, graph, host, log, turn, signal)
+      return
+    }
     const result = await graph.run(turn)
-    if (result.delivery) await log.delivery(result.delivery)
+    if (result.delivery) log.remaining(result.delivery)
     record.status = result.status === 'paused' ? 'interrupted' : result.status
     if (result.delivery || turn.authorEngine === 'codex' || turn.chooseEntry) {
       const receipts = result.delivery?.targets.filter(t => t.status === 'delivered').map(t => t.destination) ?? []

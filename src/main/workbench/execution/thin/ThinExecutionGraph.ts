@@ -7,7 +7,7 @@ import { Annotation, Command, END, START, StateGraph, interrupt, isInterrupted }
 import { RunStoreCheckpointSaver } from '../RunStoreCheckpointSaver'
 import { isObject } from '../executors/types'
 import { humanChanges, type AuthorSession } from './AuthorSessionStore'
-import { createGuolingStreamFn, imageContent, piModel, piUsage, providerMessages } from './GuolingStreamBridge'
+import { createGuolingStreamFn, imageContent, piModel, piUsage, providerMessages, providerStopReason } from './GuolingStreamBridge'
 import { HostDeliveryCoordinator, projectPath, validateDeliveryPaths } from './HostDeliveryCoordinator'
 import { AUTHOR_SYSTEM_PROMPT, HostNodeTools, MAIN_SYSTEM_PROMPT } from './HostNodeTools'
 import type { DeliveryResult, GuolingAssistant, Handoff, ModelChannel, NodeName, SourceCommit,
@@ -16,6 +16,7 @@ import type { DeliveryResult, GuolingAssistant, Handoff, ModelChannel, NodeName,
 const maxRepairRounds = 3
 const State = Annotation.Root({
   handoff: Annotation<Handoff>(),
+  pendingSteer: Annotation<string[]>(),
   commits: Annotation<SourceCommit[]>(),
   conflicts: Annotation<string[]>(),
   repairRounds: Annotation<number>(),
@@ -56,7 +57,7 @@ async function finalReply(model: ModelChannel, instruction: string, delivery: De
     signal.throwIfAborted()
     if (ev.type === 'response.failed') throw new Error(ev.failure.message)
     if (ev.type === 'response.completed') {
-      if (ev.toolCalls.length || ev.finishReason === 'length') throw new Error('终答未返回完整纯文本')
+      if (providerStopReason(ev.finishReason) !== 'stop' || ev.toolCalls.length) throw new Error('终答未返回完整纯文本')
       return ev.assistant.content ?? ''
     }
   }
@@ -75,23 +76,31 @@ export class ThinExecutionGraph {
     return true
   }
 
-  private async pi(channel: ModelChannel, key: string, tools: HostNodeTools, prompt: UserMessage, signal: AbortSignal,
-    session?: AuthorSession, persist?: () => Promise<void>, singlePage?: string) {
+  async worker(key: string, text: string, prompt: string, tools: HostNodeTools['tools'], signal: AbortSignal, turn?: ThinRun) {
+    const channel = this.options.authorModel ?? this.options.model
+    const request = turn ? user(turn.userParts ? turn.context ?? '' : text, turn.images, turn.userParts) : user(text)
+    return (await this.pi(channel, key, { tools }, request, signal, undefined, undefined, prompt)).reply
+  }
+
+  private async pi(channel: ModelChannel, key: string,
+    tools: Pick<HostNodeTools, 'tools'> & Partial<Pick<HostNodeTools, 'projection' | 'conflicts'>>,
+    prompt: UserMessage, signal: AbortSignal,
+    session?: AuthorSession, persist?: () => Promise<void>, systemPrompt?: string) {
     const { Agent } = await import('./piRuntime.mjs')
-    const main = tools.projection.profile === 'main-session'
+    const main = tools.projection?.profile === 'main-session'
     // Pi 1.12 terminate is a batch vote. Latch the accepted result, block later
     // siblings before execution, and end mixed batches (including unknown tools).
     let handoff: Handoff | undefined
-    let steered = false
+    const pendingSteer: string[] = []
     const agent = new Agent({
       initialState: { model: piModel(channel.selection), tools: tools.tools, messages: session?.messages,
-        systemPrompt: main ? MAIN_SYSTEM_PROMPT : AUTHOR_SYSTEM_PROMPT },
+        systemPrompt: systemPrompt ?? (main ? MAIN_SYSTEM_PROMPT : AUTHOR_SYSTEM_PROMPT) },
       sessionId: key, streamFn: createGuolingStreamFn(channel, { key }),
       toolExecution: main ? 'sequential' : 'parallel',
       beforeToolCall: async ({ toolCall }) => {
         if (handoff) return { block: true, terminate: true, reason: '已交接' }
-        if (main && ['produce', 'deliver', 'open_task'].includes(toolCall.name)) {
-          if (agent.hasQueuedMessages()) return { block: true, reason: '用户刚补充了要求，请先处理再交接' }
+        if (main && toolCall.name === 'deliver') {
+          if (pendingSteer.length) return { block: true, reason: '请先处理用户补充要求再交付' }
           this.inject = undefined
         }
       },
@@ -101,22 +110,23 @@ export class ThinExecutionGraph {
         return undefined
       },
       finishTurn: ({ message, toolResults }) => {
+        // A handoff ends Pi before it polls steering. Transfer unconsumed input
+        // in graph state, and let a normal turn consume it exactly once here.
+        this.inject = undefined
         if (handoff || message.stopReason === 'length') return { action: 'end' }
-        this.inject = inject
-        // Only a successful, sole entry write closes a lightweight creation.
-        if (!steered && singlePage && toolResults.length === 1 && toolResults[0].toolName === 'write'
-          && !toolResults[0].isError && tools.commits.has(projectPath(this.options.host.workspaceRoot, singlePage))) {
-          this.inject = undefined
+        if (pendingSteer.length) agent.steer(user(pendingSteer.splice(0).join('\n')))
+        else if (!main && !tools.conflicts?.size && toolResults.every(r => !r.isError)
+          && toolResults.some(r => isObject(r.details) && r.details.done === true))
           return { action: 'end' }
-        }
       },
     })
     const abort = () => agent.abort()
     signal.throwIfAborted()
     signal.addEventListener('abort', abort, { once: true })
-    const inject = (text: string) => { steered = true; agent.steer(user(text)) }
+    const inject = (text: string) => { pendingSteer.push(text) }
     this.inject = inject
     agent.subscribe(event => {
+      if (event.type === 'turn_start') this.inject = inject
       if (event.type === 'tool_execution_start' || event.type === 'tool_execution_end') return this.options.onTool?.(event)
     })
     if (session && persist) agent.subscribe(async event => {
@@ -132,7 +142,7 @@ export class ThinExecutionGraph {
       if (!last || last.stopReason === 'error' || last.stopReason === 'aborted' || last.stopReason === 'length')
         throw new Error(last?.errorMessage ?? '模型未完整交稿')
       const reply = last.content.filter(c => c.type === 'text').map(c => c.text).join('')
-      return { handoff, reply }
+      return { handoff, reply, pendingSteer }
     } finally {
       this.inject = undefined
       signal.removeEventListener('abort', abort)
@@ -200,9 +210,9 @@ export class ThinExecutionGraph {
       .addNode('main_session', async (state: GraphState) => {
         await enter('main_session', state)
         const tools = new HostNodeTools(host, runId, 'main_session', undefined, undefined, allowOpenAgent && !!codex)
-        const { handoff, reply } = await this.pi(model, affinity('main', conversationId), tools, user((input.mainContext ?? '') + promptText, images, input.userParts), signal,
+        const { handoff, reply, pendingSteer } = await this.pi(model, affinity('main', conversationId), tools, user((input.mainContext ?? '') + promptText, images, input.userParts), signal,
           { messages: input.mainMessages ?? [], files: {} })
-        const update = { handoff, commits: [...tools.commits.values()] }
+        const update = { handoff, pendingSteer, commits: [...tools.commits.values()] }
         if (!handoff) {
           const entry = update.commits.at(-1)
           if (!entry) return new Command({ goto: END, update: { reply } })
@@ -224,23 +234,21 @@ export class ThinExecutionGraph {
         const diff = await humanChanges(session, name => tools.snapshot(name, signal))
         const brief = repairRounds ? '按宿主事实修复：' + JSON.stringify(delivery?.targets.filter(t => t.error))
           : input.chooseEntry ? promptText : [promptText, JSON.stringify(handoff)].filter(Boolean).join('\n')
-        const prompt = user(brief + diff, repairRounds ? undefined : images, repairRounds ? undefined : input.userParts)
+        const prompt = user([brief + diff, ...state.pendingSteer].join('\n'), repairRounds ? undefined : images, repairRounds ? undefined : input.userParts)
         const reply = input.authorEngine === 'codex' ? await this.controlled(key, session, prompt, tools, signal, persist, input.controlled)
-          : (await this.pi(authorModel, key, tools, prompt, signal, session, persist,
-            !direct && handoff.action === 'create' && !input.chooseEntry && (!handoff.mode || handoff.mode === 'html') &&
-            !handoff.mp4 && !handoff.playback && /\.html?$/i.test(handoff.to) ? handoff.to : undefined)).reply
+          : (await this.pi(authorModel, key, tools, prompt, signal, session, persist)).reply
+        const outcome = tools.commits.size ? 'committed' : tools.conflicts.size ? 'failed' : 'reply'
+        if (outcome === 'failed') throw new Error([...tools.conflicts.values()].join('\n'))
+        if (outcome === 'reply') return new Command({ goto: END, update: { reply, pendingSteer: [] } })
         const commits = new Map(state.commits.map(c => [c.path, c]))
         for (const [path, commit] of tools.commits) commits.set(path, commit)
         const conflicts = [...tools.conflicts.values()]
-        if (!tools.commits.size && !conflicts.length) conflicts.push(...state.conflicts)
-        if (input.chooseEntry && !commits.size && !conflicts.length)
-          return new Command({ goto: END, update: { reply } })
         const chosen = input.chooseEntry && !commits.has(projectPath(host.workspaceRoot, handoff.to))
           ? [...commits.values()].find(c => /\.html?$/i.test(c.path)) ?? [...commits.values()].at(-1) : undefined
-        return new Command({ goto: 'host_deliver', update: { reply,
+        return new Command({ goto: 'host_deliver', update: { reply, pendingSteer: [],
           ...(chosen && { handoff: { ...handoff, to: chosen.path } }), commits: [...commits.values()], conflicts,
           // A changed input invalidates previously exported companion files.
-          ...(tools.commits.size || diff ? { delivery: undefined } : {}) } })
+          delivery: undefined } })
       }, { ends: ['host_deliver', END] })
       .addNode('host_deliver', async (state: GraphState) => {
         await enter('host_deliver', state)
@@ -252,7 +260,7 @@ export class ThinExecutionGraph {
         const update = { delivery }
         if (delivery.status === 'partial') {
           if (handoff.action !== 'deliver' && repairRounds < maxRepairRounds &&
-            delivery.targets.some(t => t.repairable) && !delivery.targets.some(t => t.unknown))
+            delivery.targets.some(t => t.failureCode) && !delivery.targets.some(t => t.unknown))
             return new Command({ goto: 'author', update: { delivery, repairRounds: repairRounds + 1 } })
           return new Command({ goto: END, update })
         }
@@ -269,11 +277,11 @@ export class ThinExecutionGraph {
         await enter('open_agent', state)
         if (!allowOpenAgent || !codex || state.handoff.action !== 'open_task') throw new Error('未授权开放 Agent')
         const turn = await codex.runTurn({ mode: 'open', cwd: host.workspaceRoot,
-          prompt: state.handoff.instruction, sessionAffinityKey: affinity('open', conversationId),
+          prompt: [state.handoff.instruction, ...state.pendingSteer].join('\n'), sessionAffinityKey: affinity('open', conversationId),
           toolProjection: projectNodeTools([], 'open-agent'), signal }, this.options.onBrainEvent)
         signal.throwIfAborted()
         if (turn.outcome !== 'completed') throw new Error(turn.error ?? turn.outcome)
-        return new Command({ goto: END, update: { reply: turn.text } })
+        return new Command({ goto: END, update: { reply: turn.text, pendingSteer: [] } })
       }, { ends: [END] })
       .addConditionalEdges(START, (state: GraphState) => !state.handoff ? 'main_session'
         : state.handoff.action === 'deliver' ? 'host_deliver' : 'author', ['main_session', 'author', 'host_deliver'])
@@ -291,7 +299,7 @@ export class ThinExecutionGraph {
       }
       if (!input.resume) return result(saved.values as GraphState, paused.node)
     }
-    const initial = { ...(direct && { handoff: direct }), repairRounds: 0, commits: [], conflicts: [],
+    const initial = { ...(direct && { handoff: direct }), repairRounds: 0, commits: [], conflicts: [], pendingSteer: [],
       ...(input.pauseBefore && { pauseBefore: input.pauseBefore }) }
     const output = await graph.invoke(prior ? new Command({ resume: true }) : initial, config)
     if (isInterrupted<{ node: NodeName }>(output)) {

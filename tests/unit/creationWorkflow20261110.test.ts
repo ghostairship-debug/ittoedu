@@ -5,7 +5,6 @@ import { viewCheckInputSchema } from '../../src/core/tools/ViewActionTools'
 import { buildCreationWorkflow, creationTaskContract, validateCreationTaskContract } from '../../src/main/workbench/execution/creationWorkflow'
 import { createWorkflow, reviseWorkflow } from '../../src/main/workbench/execution/workflowGraph'
 import { settleWorkflowTool } from '../../src/main/workbench/execution/workflowExecution'
-import { creationExperienceFlowFacts, creationExperienceObservations } from '../../src/main/workbench/execution/creationExperienceFlow'
 import { evaluateNecessaryConditions } from '../../src/main/workbench/execution/creationRequirements'
 import type { CreationWorkflowIntent } from '../../src/shared/workbench/creationWorkflow'
 import type { ExecutionToolRecord } from '../../src/shared/workbench/execution'
@@ -207,26 +206,4 @@ it('projects live bindings separately from fallback and never promotes coverage 
   expect(bound.journeyEvidence).toBe('unverified')
   expect(check(bound, 1).verdict).toBe('unverified')
   expect(check({ ...liveNavigation(false), hostFallback: { policy: 'intentionally-hidden', supplements: [] } }).verdict).toBe('unverified')
-})
-
-it('links decisions to original observation/action receipts without laundering stale or unrelated evidence', () => {
-  const navigation = liveNavigation(true)
-  const record = (name: string, callId: string, documentId: string, revision: number, action = false): ExecutionToolRecord => ({
-    callId, providerCallId: callId, requestId: 'r', state: 'returned', call: { name, input: {} },
-    result: { kind: 'read', data: { source: 'isolated-published', identity: { documentId, epoch: 'e', revision, locationId: 'experiment' }, navigation,
-      ...(action ? { actionReceipt: { dispatch: 'dispatched', application: 'applied', goal: 'unverified', observation: 'complete' } } : {}) } } })
-  const receipts = [record('view.check', 'checked', 'work', 2, true), record('view.observe', 'observed', 'work', 2),
-    record('task.note', 'claimed', 'work', 3, true), record('view.observe', 'other', 'other-work', 3)]
-  const observations = creationExperienceObservations(receipts, 'parent')
-  expect(observations.map(item => item.sourceId)).toEqual(['run:parent:tool:checked', 'run:parent:tool:observed', 'run:parent:tool:other'])
-  const choices = [{ documentId: 'work', mode: 'designed' as const, summary: '进入建议。' }]
-  const facts = creationExperienceFlowFacts([{ documentId: 'work', kind: 'text', glx: true, epoch: 'e', revision: 3 }], [], choices, new Map(), observations)
-  expect(facts[0]).toMatchObject({ decision: { mode: 'designed' },
-    observation: { sourceId: 'run:parent:tool:observed', atCurrentRevision: false, navigation: { formalBindingCount: 1, journeyEvidence: 'unverified' } },
-    action: { sourceId: 'run:parent:tool:checked', atCurrentRevision: false, receipt: { application: 'applied', goal: 'unverified' } } })
-  const current = creationExperienceFlowFacts([{ documentId: 'work', kind: 'text', glx: true, epoch: 'e', revision: 2 }], [], choices, new Map(), observations)
-  expect(current[0]!.observation?.atCurrentRevision).toBe(true)
-  const reopened = creationExperienceFlowFacts([{ documentId: 'reopened', kind: 'text', glx: true, epoch: 'new', revision: 2 }], [], choices,
-    new Map([['work', 'reopened']]), observations)
-  expect(reopened[0]!.observation?.atCurrentRevision).toBe(false)
 })

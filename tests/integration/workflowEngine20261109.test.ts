@@ -15,7 +15,7 @@ import { ExecutionEventStore } from '../../src/main/workbench/execution/Executio
 import { executionCompletionIssues, executionFinalReply } from '../../src/main/workbench/execution/executionOutcome'
 import { AgentFileOutcomeUnknown } from '../../src/core/tools/AgentFileTools'
 import type { ExecutionRunRecord, ExecutionStart } from '../../src/shared/workbench/execution'
-import type { ModelEvent, ModelFailure, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
+import type { ModelEvent, ModelFinishReason, ModelFailure, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import type { ModelToolCall } from '../../src/shared/workbench/tools'
 import type { WorkflowDefinition, WorkflowNode } from '../../src/shared/workbench/workflow'
 
@@ -26,7 +26,7 @@ const selection: ModelSelection = { model: 'workflow-fixture', connection: {
   accountId: 'fixture', auth: { kind: 'api-key', credentialRef: 'unused-workflow-fixture' }, billing: { kind: 'unknown' },
   capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unsupported' },
 } }
-type Reply = { content?: string; calls?: ModelToolCall[]; finishReason?: string; failure?: ModelFailure }
+type Reply = { content?: string; calls?: ModelToolCall[]; finishReason?: ModelFinishReason; failure?: ModelFailure }
 type Step = (request: ModelRequest, turn: number) => Reply | Promise<Reply>
 type Stage = { nodes: { id: string; status: string }[]; revision: number; needsReview: boolean; results: Record<string, unknown> }
 const note = (id: string, task: string, needs?: string[]): WorkflowNode =>

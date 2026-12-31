@@ -3,7 +3,7 @@ import type {
   ModelAssistantMessage, ModelConnectionSnapshot, ModelEvent, ModelFailure, ModelJson,
   ModelJsonObject, ModelNativeToolCall, ModelProvider, ModelRequest, ModelUsage, PreparedModelRequest, ModelPreparationOptions, ModelTransportDiagnostic,
 } from '../../../shared/workbench/modelProvider'
-import { modelAcceptsImages } from '../../../shared/workbench/modelProvider'
+import { isModelFinishReason, modelAcceptsImages } from '../../../shared/workbench/modelProvider'
 import { effectiveModelProtocol } from '../../../shared/workbench/modelRouting'
 import { normalizeModelOutputParameters } from '../../../shared/workbench/modelOutputParameters'
 import { serverSentEvents } from './serverSentEvents'
@@ -298,7 +298,7 @@ export class OpenAIChatProvider implements ModelProvider {
         ids.add(call.id)
       }
       if (ordered.length && !['tool_calls', 'length'].includes(finishReason) || !ordered.length && finishReason === 'tool_calls') throw new ProtocolError('inconsistent-tool-finish')
-      if (!['stop', 'tool_calls', 'length', 'content_filter'].includes(finishReason)) throw new ProtocolError('interrupted-generation')
+      if (!isModelFinishReason(finishReason)) throw new ProtocolError('interrupted-generation')
       if (ordered.length) assistant.tool_calls = ordered.map(([, call]) => call)
       const nativeResponse: ModelJsonObject = { ...native, object: 'chat.completion',
         choices: [{ ...choiceFields, index: 0, message: assistant, finish_reason: finishReason }],

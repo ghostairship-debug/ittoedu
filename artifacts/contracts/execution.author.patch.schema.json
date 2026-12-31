@@ -11,6 +11,10 @@
       "items": {
         "$ref": "#/$defs/__schema1"
       }
+    },
+    "done": {
+      "description": "仅作品已完成时设为 true，默认继续创作。",
+      "$ref": "#/$defs/__schema2"
     }
   },
   "required": [
@@ -38,6 +42,9 @@
         "text"
       ],
       "additionalProperties": false
+    },
+    "__schema2": {
+      "type": "boolean"
     }
   }
 }

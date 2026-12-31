@@ -89,13 +89,13 @@
       "name": "execution.author.write",
       "file": "execution.author.write.schema.json",
       "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
-      "sha256": "25f284c9cedd1a3f9134ac5f4eec51e66055a5eb98b9e33c154556643f2ee2f7"
+      "sha256": "28fe4cdd54c047c046d14d569761c6d5f96b206ef2613ef3b61b06499aa2deea"
     },
     {
       "name": "execution.author.patch",
       "file": "execution.author.patch.schema.json",
       "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
-      "sha256": "9dec69cbf2d475209069ad103a8014e08382a060c6deddb029dab88de7b761c9"
+      "sha256": "15b4c28050a1f203920a3af7a9ff062a473ff4087a68304b57a8619972905102"
     },
     {
       "name": "execution.author.observe",

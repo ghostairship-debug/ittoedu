@@ -300,8 +300,9 @@ export function collapseInterruptedAttempts(items: readonly ExecutionItem[]): Ex
 const displayKey = (item: Pick<ExecutionItem, 'runId' | 'itemId'>) => JSON.stringify([item.runId, item.itemId])
 export const savedFile = (item: Pick<ExecutionItem, 'type' | 'source' | 'data'>) => item.type === 'tool' && item.source === 'builtin'
   && (item.data.toolName === 'document.export'
-    ? item.data.offlinePage === 'written' && item.data.status === 'written' && !!item.data.targetLabel
-    : item.data.saveStatus === 'saved' && ['file.save', 'file.write', 'artifact.save'].includes(item.data.toolName ?? ''))
+    ? !!item.data.targetLabel && (item.data.exported === true && item.data.status === 'completed'
+      || item.data.offlinePage === 'written' && item.data.status === 'written')
+    : item.data.saveStatus === 'saved' && ['document.save', 'file.save', 'file.write', 'artifact.save'].includes(item.data.toolName ?? ''))
 /** Only preparation stopped before admission. A dispatched call can have an unknown outcome. */
 export const isInterruptedPreparation = (item: Pick<ExecutionItem, 'type' | 'source' | 'data'>) => item.type === 'tool'
   && item.source === 'builtin' && item.data.origin !== 'host' && item.data.phase === 'generating'
@@ -351,7 +352,7 @@ class ToolGroupFacts {
     for (const [value, direction] of [[previous, -1], [item, 1]] as const) {
       if (!value) continue
       if (value.type === 'tool') {
-        if (value.source === 'builtin' && value.data.toolName === 'document.export' && value.data.status === 'written' && value.data.targetLabel) {
+        if (value.source === 'builtin' && value.data.toolName === 'document.export' && (value.data.status === 'written' || value.data.exported) && value.data.targetLabel) {
           if (direction < 0) this.exports.delete(key)
           else this.exports.set(key, value.data.targetLabel)
         }

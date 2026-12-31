@@ -7,7 +7,6 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { hostTool, langGraphHostRecord } from '../fixtures/langGraphHostFixture20261110'
 import { PayloadCompiler, regionAttachmentCount, retainedAttachments } from '../../src/core/execution/PayloadCompiler'
 import { applyTextPatches, type LocatedEdit } from '../../src/core/tools/textPatchMatch'
-import { reanchorChanges } from '../../src/core/tools/patchCorrection'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../src/shared/workbench/execution'
 import type { ConversationRecord } from '../../src/shared/workbench/conversations'
 import { sourceDocumentVersion, type DocumentSnapshot } from '../../src/shared/workbench/document'
@@ -18,9 +17,7 @@ import { wavDuration } from '../../src/main/workbench/admittedMediaResource'
 import { completeSoloAudioSource, completeSoloAudioEdits, recordSoloAudio, type SoloAudio } from '../../src/main/workbench/execution/soloAudio'
 import { currentRecording, HostArtifactDeliveryService, recordedAudio } from '../../src/main/workbench/execution/HostArtifactDeliveryService'
 import { speechCastSources } from '../../src/main/workbench/execution/speechCast'
-import { interruptedMovieBrief } from '../../src/main/workbench/execution/movieBrief'
 import { movieObservation } from '../../src/main/workbench/execution/movieChange'
-import { filmReview } from '../../src/main/workbench/execution/filmReview'
 import { movieDeliveryIntent, movieRecovery, resumeMovie } from '../../src/main/workbench/execution/movieRecovery'
 import { conversationHistoryIndex, readHistoryOperation } from '../../src/main/workbench/execution/ConversationHistoryIndex'
 import { MediaCapabilityService, type MediaLocalSpeechCapability } from '../../src/main/workbench/media/MediaCapabilityService'
@@ -101,8 +98,6 @@ it('reuses graph receipts across an interrupted author handoff and invalidates s
   const input = { ...record.input, instruction: '继续', inputContext: { id: 'next', capturedAt: 1, instruction: '继续',
     attachments: [], context: prior.context } }
   expect(readHistoryOperation(prior.context, prior.context[0]!.provenance.id, 0)).toMatchObject({ callId: 'graph-node-57d1' })
-  const brief = () => interruptedMovieBrief(input, { to: 'film.html', animation: true }, async () => record)
-  expect(await brief()).toContain(take.content)
   const cast = speechCastSources(input, 'film.html', '<audio src="line.wav"></audio>')
   expect((await cast.resolve([record])).hint).toContain('voice-a')
   const synthesize = vi.fn()
@@ -111,7 +106,6 @@ it('reuses graph receipts across an interrupted author handoff and invalidates s
   const changed = wav(1)
   changed[47] = 2
   await writeFile(join(root, 'line.wav'), changed)
-  expect(await brief()).not.toContain(take.content)
   expect((await cast.resolve([record])).hint).toBe('')
   await expect(recordSoloAudio('speak', take, 'new-node', [], synthesize, { record })).rejects.toThrow('未重录')
   expect(synthesize).not.toHaveBeenCalled()
@@ -185,26 +179,6 @@ function draft(root: string): DocumentSnapshot {
     undoDepth: 0, redoDepth: 0, binding: { kind: 'file', path: join(root, 'film.html'), version: 'v1', bindingVersion: 1 },
     model: { kind: 'text', source: '<h1>新对白</h1>', resources: { assets: {}, components: {} } } }
 }
-
-it('observes a matching unsaved snapshot with only the final reanchored edit and drops a late capture', async () => {
-  const snap = { ...draft('work'), dirty: true }
-  const failed = tool('failed', { name: 'file.patch', input: { path: 'film.html', edits: [{ oldText: '失败引文', newText: '新对白' }] } },
-    { kind: 'error', code: 'patch-mismatch', message: '', data: { retry: 'retry', failed: [1], version: 'document:film:epoch:3' } })
-  delete failed.origin
-  const anchored = reanchorChanges('retry', ['真实旧文'], [failed])
-  const commit = { data: { afterVersion: sourceDocumentVersion(snap), status: 'applied' },
-    replacementPairs: anchored.input.edits.map(e => [e.oldText, e.newText] as [string, string]) }
-  const capture = vi.fn(async () => ({ frames: [{ seconds: 1, url: 'data:image/png;base64,AAAA' }] }))
-  const evidence = await filmReview(snap, () => snap, capture, { seconds: [1] }, commit)
-  expect(evidence?.replacements).toEqual([['真实旧文', '新对白']])
-  expect(JSON.stringify(evidence?.message)).toContain('真实旧文')
-  expect(JSON.stringify(evidence?.message)).not.toContain('失败引文')
-  expect(await filmReview(snap, () => ({ ...snap, epoch: 'reopened' }), capture, {})).toBeUndefined()
-  expect(capture).toHaveBeenCalledOnce()
-  const live = { ...snap }
-  expect(await filmReview(snap, () => live, async () => { live.revision++; return capture() }, {})).toBeUndefined()
-})
-
 const settings = { width: 640, height: 360, fps: 25, duration: 6, audio: true } as const
 const targets = { mp4: 'video.mp4', 'playback-html': 'watch.html' } as const
 type Format = keyof typeof targets

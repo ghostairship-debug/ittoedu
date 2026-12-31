@@ -1,29 +1,42 @@
 // @vitest-environment node
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createCanvas } from '@napi-rs/canvas'
-import { expect, it, onTestFinished, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
 import { CHATGPT_RESPONSES_BASE_URL, ChatGPTResponsesProvider } from '../../src/main/workbench/providers/ChatGPTResponsesProvider'
 import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
 import { CodexAppServerExecutor } from '../../src/main/workbench/execution/executors/CodexAppServerExecutor'
-import { AuthorSessionStore } from '../../src/main/workbench/execution/thin/AuthorSessionStore'
 import { normalizeWorkspacePath } from '../../src/shared/workspaceIdentity'
 import type { ExecutionSendInput, ExecutionSendResult, ExecutionWorkspace } from '../../src/shared/workbench/executionDesktop'
 import type { ConversationRecord } from '../../src/shared/workbench/conversations'
-import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
 import type { FrameSampler } from '../../src/main/workbench/execution/hostObserveService'
 import { AppServer } from '../fixtures/ControlledAppServer'
+
+import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
+import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
+import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
+import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
+import { AuthorSessionStore, HostNodeTools, ThinExecutionGraph, type ThinHost } from '../../src/main/workbench/execution/thin'
+import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
+import { authorFile, humanChanges, type AuthorSession } from '../../src/main/workbench/execution/thin/AuthorSessionStore'
+import { savedFile } from '../../src/shared/workbench/executionTimelineReadModel'
+import { currentSave, currentExport, saveFact, exportFact, savedFilePath } from '../../src/core/tools/modelToolResult'
+import { freezeStudioSubmission, studioDeliverySelection, studioInstruction, type StudioPlan } from '../../src/shared/workbench/studioPlan'
+import type { ExecutionRunRecord, ExecutionStart } from '../../src/shared/workbench/execution'
+import type { ExecutionEvent } from '../../src/shared/workbench/executionEvents'
+import type { ModelProvider, ModelSelection, ModelRequest } from '../../src/shared/workbench/modelProvider'
 
 const page = '<!doctype html>\n<body>\n原文\n作者行\n</body>'
 const to = 'index.html'
 const call = (name: string, input: object) => ({ name, input })
 const produce = (options = {}) => call('produce', { action: 'create', to, ...options })
 const write = (text = page, file = to) => call('write', { to: file, text })
+const finalWrite = () => call('write', { to, text: page, done: true })
 const authorTools = ['read', 'write', 'patch', 'observe', 'speak', 'sound', 'image']
 const encrypted = { type: 'reasoning', id: 'rs_1', encrypted_content: 'opaque+/=signature', summary: [] }
 type Packet = { input: { type?: string; content?: { type: string; image_url?: string }[] }[]; tools?: { name: string }[] }
@@ -121,7 +134,7 @@ it('1 rejects a main whole write and seals the accepted batch before a sibling p
   const model = vi.spyOn(ChatGPTResponsesProvider.prototype, 'stream')
   onTestFinished(() => model.mockRestore())
   const f = await fixture([[call('patch', { to, text: '越权' })],
-    [produce({ needReply: true }), call('patch', { to: 'late.txt', text: '越权' })], [write()], '已交付'])
+    [produce({ needReply: true }), call('patch', { to: 'late.txt', text: '越权' })], [finalWrite()], '已交付'])
   const run = await f.run()
   completed(run)
   expect(JSON.stringify(f.packets[1].input)).toContain('主会话禁止整写')
@@ -140,7 +153,7 @@ it('1 rejects a main whole write and seals the accepted batch before a sibling p
 
 it('2 rejects aliasing before dispatch and settles distinct source and standalone destinations', async () => {
   const offline = 'dist/standalone.html'
-  const f = await fixture([[produce({ offline: to })], [produce({ offline })], [write()]])
+  const f = await fixture([[produce({ offline: to })], [produce({ offline })], [finalWrite()]])
   const run = await f.run()
   completed(run)
   expect(JSON.stringify(f.packets[1])).toContain('不能指向同一文件')
@@ -220,7 +233,7 @@ it('5 restores native encrypted history and the exact author prefix after deskto
 
 it('6 routes text and image generation/edit through frozen OAuth, then uses controlled Codex without any connection', async () => {
   const f = await fixture([[produce()], [call('image', { to: 'red.png', prompt: 'red' })],
-    [call('image', { to: 'edit.png', references: ['red.png'], prompt: 'blue' })], [write()]])
+    [call('image', { to: 'edit.png', references: ['red.png'], prompt: 'blue' })], [finalWrite()]])
   const imageRun = await f.run()
   completed(imageRun)
   expect(imageRun.tools.filter(t => t.result?.kind === 'error')).toEqual([])
@@ -245,7 +258,7 @@ it('6 routes text and image generation/edit through frozen OAuth, then uses cont
 })
 
 it('7 closes a single write in two requests, and makes a project member editable before the second batch', async () => {
-  const f = await fixture([[produce()], [write()]])
+  const f = await fixture([[produce()], [finalWrite()]])
   const run = await f.run()
   completed(run)
   expect(run.requests).toHaveLength(2)
@@ -315,7 +328,7 @@ it('accepts a live adjustment and answer, waits for approval, drains the queue a
 })
 
 it('keeps the region label with its image in the main and author requests', async () => {
-  const f = await fixture([[produce()], [write()]])
+  const f = await fixture([[produce()], [finalWrite()]])
   const canvas = createCanvas(10, 12)
   canvas.getContext('2d').fillRect(0, 0, 10, 12)
   const bytes = canvas.toBuffer('image/png')
@@ -334,8 +347,8 @@ it('keeps the region label with its image in the main and author requests', asyn
   expect(run.initialPayload?.explicitAttachments[0]).toMatchObject({ attachmentId: attachment.id, contentIndex: 2 })
 })
 
-it('reuses the current draft on open-reply-html and sends an explicit workflow straight to the author', async () => {
-  const f = await fixture([page, [write()], '完成'])
+it('reuses the current draft on open-reply-html and compiles an explicit workflow before authoring', async () => {
+  const f = await fixture([page, [call('plan', { tasks: [{ name: '网页', task: '新建网页', output: { path: to } }] })], page])
   const draft = await f.run({ directOutput: 'html' })
   completed(draft)
   const [{ documentId }] = f.host.registry.list()
@@ -346,6 +359,318 @@ it('reuses the current draft on open-reply-html and sends an explicit workflow s
   const workflow = await f.run({ text: '/workflow 新建网页', orchestration: 'workflow' })
   completed(workflow)
   expect(names(f.packets[0])).toEqual([])
-  expect(names(f.packets[1])).toEqual(authorTools)
+  expect(names(f.packets[1])).toContain('plan')
+  expect(names(f.packets[2])).toEqual([])
+  expect(workflow.workflow?.status).toBe('completed')
+  expect(await readFile(f.file(), 'utf8')).toBe(page)
   expect(f.packets).toHaveLength(3)
+})
+
+it('submits a reviewed Studio canvas through the desktop service without sending the graph as text', async () => {
+  const f = await fixture(['first draft', [finalWrite()]])
+  const studioPlan: StudioPlan = { name: 'Desktop', brief: 'build a page', nodes: [
+    { id: 'n1', kind: 'worker', label: 'Write', task: 'draft', needs: [] },
+    { id: 'n2', kind: 'html', label: 'Page', task: 'publish', needs: ['n1'], targetFile: to, deliver: true },
+  ] }
+  studioPlan.delivery = studioDeliverySelection(studioPlan)
+  const record = await f.run({ studioPlan, text: studioInstruction(studioPlan) })
+  completed(record)
+  expect(record.workflow?.nodes['n2:save'].status).toBe('succeeded')
+  expect(f.packets).toHaveLength(2)
+  expect(JSON.stringify(f.packets[0])).not.toContain('file.save')
+  expect(JSON.stringify(f.packets[1])).toContain('first draft')
+  expect(await readFile(f.file(), 'utf8')).toBe(page)
+})
+
+describe('execution audit with live documents and deterministic provider events', () => {
+  const selection: ModelSelection = { model: 'gpt-5.4', connection: { id: 'fixture', revision: 1, provider: 'openai',
+    protocol: 'openai-chat', accountId: 'fixture', baseURL: 'https://example.invalid', auth: { kind: 'api-key', credentialRef: 'fixture' },
+    billing: { kind: 'unknown' }, capabilities: { stream: 'supported', tools: 'supported', reasoning: 'supported', vision: 'supported' } } }
+  const call = (name: string, args: object) => ({ id: randomUUID(), name, argumentsText: JSON.stringify(args) })
+  const filter = Symbol('content_filter')
+  const to = 'draft.md'
+  const page = 'selected.html'
+  const html = '<html><body>story</body></html>'
+  type Answer = string | ReturnType<typeof call>[] | typeof filter
+
+  async function fixture(...answers: Answer[]) {
+    const root = await mkdtemp(path.join(tmpdir(), 'thin-gate-'))
+    const workspaceRoot = path.join(root, 'work')
+    await mkdir(workspaceRoot)
+    const file = (name = to) => path.join(workspaceRoot, name)
+    const documents = new DocumentHostService(path.join(root, 'journal'))
+    const delivery = new DocumentDeliveryService({
+      documents: { read: documents.internalAPI.read, saveWithFact: documents.saveWithFact.bind(documents),
+        withFileLease: (id, work) => documents.registry.get(id).withFileLease(lease => work(lease.read)) },
+      operations: new DocumentDeliveryOperationStore(path.join(root, 'operations')), workspaceRoot: () => workspaceRoot,
+      authorize: async () => {}, resolveSaveDestination: async ({ requested }) => requested,
+      resolveExportDestination: async ({ requested }) => requested ?? null,
+      buildHtml: async (_, snapshot) => ({ bytes: Buffer.from(snapshot.model.source), warnings: [] }),
+      writer: { inspect: async () => null, async writeNew(filename, bytes) {
+        await writeFile(filename, bytes, { flag: 'wx' })
+        return { fileVersion: 'export-v1' }
+      } },
+    })
+    const requests: ModelRequest[] = [], nodes: string[] = [], timeline: ExecutionEvent[] = []
+    const store = new ExecutionRunStore(path.join(root, 'runs'))
+    const events = new ExecutionEventStore({ directory: path.join(root, 'events') })
+    const authors = new AuthorSessionStore(path.join(root, 'authors'))
+    const host: ThinHost = { documents, delivery, workspaceRoot, authorize: async () => {} }
+    let received: ((request: ModelRequest) => void) | undefined
+    const provider: ModelProvider = { async *stream(request) {
+      requests.push(structuredClone(request))
+      received?.(request)
+      const answer = answers.shift()
+      if (answer === undefined) throw new Error('unexpected request ' + requests.length)
+      yield { type: 'response.completed', requestId: request.requestId, sequence: 1, responseId: randomUUID(),
+        assistant: { role: 'assistant', content: typeof answer === 'string' ? answer : null }, nativeResponse: {},
+        finishReason: answer === filter ? 'content_filter' : Array.isArray(answer) ? 'tool_calls' : 'stop',
+        toolCalls: Array.isArray(answer) ? answer : [] }
+    } }
+    const graph = new ThinExecutionGraph({ host, store, authors, model: { provider, selection }, onNode: n => nodes.push(n) })
+    const engine = new ThinExecutionEngine({ documents, delivery, gateway: documents.tools, provider, events, runs: store })
+    const off = events.subscribe(event => timeline.push(event))
+    onTestFinished(async () => {
+      off()
+      await engine.shutdown()
+      await rm(root, { recursive: true, force: true, maxRetries: 4 })
+    })
+    const turn = { conversationId: randomUUID(), runId: randomUUID(), instruction: '改标题' }
+    const run = async (overrides: Partial<ExecutionStart> = {}) => {
+      const start = await engine.start({ conversationId: turn.conversationId, taskId: randomUUID(), instruction: turn.instruction,
+        selection, documents: [], workspaceRoot, permission: 'full', ...overrides })
+      return engine.wait(start.runId)
+    }
+    const manuscript = async (name = to, text = 'title A\nfooter A') => {
+      await writeFile(file(name), text)
+      const doc = await documents.open(file(name))
+      const read = () => documents.internalAPI.read(doc.documentId)
+      const human = async (source: string) => {
+        const result = await documents.internalAPI.dispatch({ documentId: doc.documentId, epoch: doc.epoch, actor: 'human',
+          operationId: randomUUID(), baseRevision: (await read()).revision,
+          mutation: { type: 'command', command: { type: 'markdown.replace', source } } })
+        expect(result.status).toBe('applied')
+      }
+      return { read, human, disk: () => readFile(file(name), 'utf8') }
+    }
+    return { host, timeline, nodes, graph, requests, file, turn, manuscript, run, store,
+      onRequest(fn: typeof received) { received = fn } }
+  }
+
+  it('2-A keeps the actual read plus author edits across a patch, rewrite and truncated human diff', async () => {
+    const f = await fixture(), doc = await f.manuscript()
+    const session: AuthorSession = { messages: [], files: {} }
+    const tools = new HostNodeTools(f.host, f.turn.runId, 'author', to, session)
+    const act = (name: string, input: object) => tools.tools.find(t => t.name === name)!.execute(randomUUID(), input)
+    await act('read', {})
+    await doc.human('title A\nfooter B')
+    await act('patch', { to, changes: [{ old: 'title A', text: 'title C' }] })
+    expect(session.files[to].text).toBe('title C\nfooter A')
+    await act('write', { to, text: 'title D\nfooter A' })
+    expect((await doc.read()).model.source).toBe('title D\nfooter B')
+    expect(session.files[to].text).toBe('title D\nfooter A')
+    const diff = await humanChanges(session, async () => authorFile('title D\n' + 'x'.repeat(12000)))
+    expect(diff).toContain('省略')
+    expect(session.files[to].text).toBe('title D\nfooter A')
+    await act('read', {})
+    expect(session.files[to].text).toBe('title D\nfooter B')
+  })
+
+  it('2-A a partial read and patch do not grant whole-file replacement', async () => {
+    const f = await fixture(), doc = await f.manuscript()
+    const tools = new HostNodeTools(f.host, f.turn.runId, 'author', to)
+    const act = (name: string, input: object) => tools.tools.find(t => t.name === name)!.execute(randomUUID(), input)
+    await act('read', { end: 7 })
+    await act('patch', { to, changes: [{ old: 'title A', text: 'title C' }] })
+    await expect(act('write', { to, text: 'new' })).rejects.toThrow()
+    expect((await doc.read()).model.source).toBe('title C\nfooter A')
+  })
+
+  it('2-A rejects blind main writes and whole-file changes to a dirty manuscript', async () => {
+    const f = await fixture([call('patch', { to, text: 'title X' })],
+      [call('patch', { to, changes: [{ old: 'title A\nfooter Z', text: 'title X' }] })], '需要局改')
+    const doc = await f.manuscript()
+    await doc.human('title A\nfooter Z')
+    await f.graph.run(f.turn)
+    expect(f.nodes).toEqual(['main_session'])
+    expect(await doc.read()).toMatchObject({ dirty: true, model: { source: 'title A\nfooter Z' } })
+    expect(await doc.disk()).toBe('title A\nfooter A')
+  })
+
+  function canvas() {
+    const plan: StudioPlan = { name: 'Audit', brief: 'Build one release', nodes: [
+      { id: 'n1', kind: 'worker', label: 'Author', task: 'Draft a story', needs: [] },
+      { id: 'n2', kind: 'html', label: 'Publish', task: 'Build a page for the story', needs: ['n1'], targetFile: page, deliver: true },
+    ] }
+    plan.delivery = studioDeliverySelection(plan)
+    return plan
+  }
+
+  function studio() {
+    const plan = canvas()
+    const instruction = studioInstruction(plan)
+    return { instruction, ...freezeStudioSubmission(plan, instruction) }
+  }
+
+  it('2-B executes the frozen engine graph and publishes exactly the declared candidate', async () => {
+    const f = await fixture('story from upstream', [call('write', { to: page, text: html, done: true })])
+    const record = await f.run(studio())
+    expect(record.status, JSON.stringify(record.failure ?? record.remainingGoal)).toBe('completed')
+    expect(record.workflow?.nodes).toMatchObject({ n1: { status: 'succeeded' }, n2: { status: 'succeeded' },
+      'n2:save': { status: 'succeeded' } })
+    expect(f.requests).toHaveLength(2)
+    expect(f.requests[0].tools).toEqual([])
+    expect(JSON.stringify(f.requests[0].messages)).not.toContain('file.save')
+    expect(JSON.stringify(f.requests[1].messages)).toContain('story from upstream')
+    const save = record.tools.find(t => t.callId === record.workflow!.nodes['n2:save'].callId)!
+    expect(save.call.name).toBe('file.save')
+    expect(savedFilePath(save)).toBe(f.file(page))
+    expect(await readdir(f.host.workspaceRoot)).toEqual([page])
+    expect(await readFile(f.file(page), 'utf8')).toBe(html)
+  })
+
+  it('2-B carries sealed Office output through the real file.save gateway without converting it to text', async () => {
+    const f = await fixture('story', [call('compute.run', { code: 'make_slides()' })], 'ready')
+    const plan = canvas(), name = 'slides.pptx'
+    Object.assign(plan.nodes[1], { kind: 'pptx', targetFile: name })
+    plan.delivery = studioDeliverySelection(plan)
+    const instruction = studioInstruction(plan)
+    const { complexPptxFixture } = await import('../helpers/officeComplexFixture20261103')
+    const { mediaDeliveries } = await import('../helpers/glxMediaResources')
+    const bytes = await complexPptxFixture()
+    const artifact = { name, mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      digest: createHash('sha256').update(bytes).digest('hex'), byteLength: bytes.length }
+    f.host.documents.tools.configureHostServices({
+      artifacts: mediaDeliveries(f.host.documents),
+      compute: {
+        start: async ({ runId, jobId, outputNames }) => {
+          expect(outputNames).toEqual([name])
+          return { runId, jobId, requestDigest: 'job', status: 'ready', createdAt: '', updatedAt: '',
+            stopped: false, outputNames: [name], artifacts: [artifact] }
+        },
+        readArtifact: async () => ({ artifact, bytes }),
+        cancel: async () => { throw new Error('already ready') }, cancelRun: async () => {},
+      },
+    })
+    const record = await f.run({ instruction, ...freezeStudioSubmission(plan, instruction) })
+    expect(record.status, JSON.stringify(record.failure ?? record.remainingGoal)).toBe('completed')
+    expect(record.workflow?.nodes['n2:save'].status).toBe('succeeded')
+    const { unzipSync, strFromU8 } = await import('fflate')
+    const slides = unzipSync(await readFile(f.file(name)))
+    expect(strFromU8(slides['ppt/slides/slide1.xml'])).toContain('Complex original title')
+  })
+
+  it('2-B never treats OK or an unrelated existing target as a candidate', async () => {
+    const f = await fixture('draft', 'OK')
+    await writeFile(f.file(page), 'previous')
+    const record = await f.run(studio())
+    expect(record.status).not.toBe('completed')
+    expect(record.workflow?.nodes.n2.status).toBe('failed')
+    expect(record.tools.some(t => t.call.name === 'file.save')).toBe(false)
+    expect(await readFile(f.file(page), 'utf8')).toBe('previous')
+  })
+
+  it('2-C transfers accepted steering once across a paused handoff and leaves a clarified draft dirty', async () => {
+    const f = await fixture([call('produce', { action: 'edit', to })], 'which title?')
+    const doc = await f.manuscript()
+    await doc.human('title A\nfooter B')
+    f.onRequest(() => {
+      if (f.requests.length === 1) expect(f.graph.steer('NEW DO NOT SAVE')).toBe(true)
+    })
+    expect((await f.graph.run({ ...f.turn, pauseBefore: 'author' })).status).toBe('paused')
+    const res = await f.graph.run({ ...f.turn, resume: true })
+    expect(res).toMatchObject({ status: 'completed', reply: 'which title?' })
+    expect(f.nodes).toEqual(['main_session', 'author'])
+    expect(JSON.stringify(f.requests[1].messages).match(/NEW DO NOT SAVE/g)).toHaveLength(1)
+    expect(await doc.read()).toMatchObject({ dirty: true, model: { source: 'title A\nfooter B' } })
+    expect(await doc.disk()).toBe('title A\nfooter A')
+  })
+
+  it('2-C a no-op author patch does not publish an existing dirty revision', async () => {
+    const f = await fixture([call('produce', { action: 'edit', to })],
+      [call('patch', { to, changes: [{ old: 'title A', text: 'title A' }], done: true })])
+    const doc = await f.manuscript()
+    await doc.human('title A\nfooter B')
+    await f.graph.run(f.turn)
+    expect(f.nodes).toEqual(['main_session', 'author'])
+    expect((await doc.read()).dirty).toBe(true)
+    expect(await doc.disk()).toBe('title A\nfooter A')
+  })
+
+  it('2-D keeps the companion path and structured cause when its pinned revision is stale', async () => {
+    const f = await fixture([call('produce', { action: 'edit', to: page })],
+      [call('patch', { to, changes: [{ old: 'title A', text: 'title B' }] })],
+      [call('patch', { to: page, changes: [{ old: 'story', text: 'updated' }], done: true })], '请确认当前稿')
+    const side = await f.manuscript(), entry = await f.manuscript(page, html)
+    const save = f.host.delivery.save.bind(f.host.delivery)
+    f.host.delivery.save = async request => {
+      await side.human('title B\nfooter Z')
+      return save(request)
+    }
+    const run = await f.run()
+    expect(run.status).toBe('partial')
+    const failed = run.tools.filter(tool => tool.call.name === 'document.save')
+    expect(failed).toHaveLength(1)
+    expect(failed[0].result).toMatchObject({ kind: 'error', code: 'write-conflict',
+      data: { destination: f.file(), related: true, fact: { status: 'rejected', failureCode: 'write-conflict' } } })
+    expect(f.timeline.filter(savedFile)).toEqual([])
+    expect(f.requests).toHaveLength(4)
+    expect(await side.disk()).toBe('title A\nfooter A')
+    expect(await entry.disk()).toBe(html)
+  })
+
+  it('2-D records real source, companion and export operations before a failed optional final reply', async () => {
+    const f = await fixture([call('produce', { action: 'edit', to: page, offline: 'single.html', needReply: true })],
+      [call('write', { to, text: 'companion' })],
+      [call('patch', { to: page, changes: [{ old: 'story', text: 'updated' }], done: true })], filter)
+    await f.manuscript(page, html)
+    let publishedAtReply = 0
+    f.onRequest(() => { if (f.requests.length === 4) publishedAtReply = f.timeline.filter(savedFile).length })
+    const run = await f.run()
+    expect(run.status).toBe('failed')
+    expect(publishedAtReply, JSON.stringify(run.failure)).toBe(3)
+    const record = (await f.store.read(run.runId))!
+    const items = f.timeline.filter(savedFile)
+    expect(items.map(i => i.data.targetLabel)).toEqual([f.file(), f.file(page), f.file('single.html')])
+    for (const item of items) {
+      const tool = record.tools.find(t => t.callId === item.itemId)!
+      expect(item.data.operationId).toBeTruthy()
+      expect(tool.providerCallId).toBe(item.data.operationId)
+      const { name } = tool.call
+      if (name === 'document.save') {
+        expect(item.data.saved).toBe(true)
+        expect(currentSave(saveFact(name, tool.result))).toBe(true)
+        expect(savedFilePath(tool)).toBe(item.data.targetLabel)
+      } else {
+        expect(name).toBe('document.export')
+        expect(item.data.exported).toBe(true)
+        expect(currentExport(exportFact(name, tool.result))).toBe(true)
+      }
+    }
+    expect(await readFile(f.file('single.html'), 'utf8')).toContain('updated')
+  })
+
+  it('keeps content_filter as an explicit failure', async () => {
+    const f = await fixture(filter)
+    await expect(f.graph.run(f.turn)).rejects.toThrow(/content_filter/)
+  })
+
+  it('Stage 1 continues after write and ends at the explicit final patch', async () => {
+    const f = await fixture([call('produce', { action: 'create', to: page })], [call('write', { to: page, text: html })],
+      [call('patch', { to: page, changes: [{ old: 'story', text: 'animated' }], done: true })])
+    expect((await f.graph.run(f.turn)).status).toBe('completed')
+    expect(f.requests).toHaveLength(3)
+    expect(await readFile(f.file(page), 'utf8')).toContain('animated')
+  })
+
+  it('keeps the two-request creation path and lets queued steering override done', async () => {
+    for (const steer of [false, true]) {
+      const f = await fixture([call('produce', { action: 'create', to: page })],
+        [call('write', { to: page, text: html, done: true })], 'heard')
+      f.onRequest(() => { if (steer && f.requests.length === 2) expect(f.graph.steer('one more')).toBe(true) })
+      expect((await f.graph.run(f.turn)).status).toBe('completed')
+      expect(f.requests).toHaveLength(steer ? 3 : 2)
+      if (steer) expect(JSON.stringify(f.requests[2].messages)).toContain('one more')
+    }
+  })
 })

@@ -38,6 +38,7 @@
     "generate:ai-capabilities": "tsx scripts/generate-ai-capabilities.ts",
     "check:ai-capabilities": "tsx scripts/generate-ai-capabilities.ts --check",
     "generate:contracts": "tsx scripts/generate-contracts.ts",
+    "check:architecture": "tsx scripts/check-architecture-boundaries.ts",
     "check:contracts": "tsx scripts/generate-contracts.ts --check",
     "generate:task-board": "tsx scripts/generate-task-board.ts",
     "check:task-board": "tsx scripts/generate-task-board.ts --check",

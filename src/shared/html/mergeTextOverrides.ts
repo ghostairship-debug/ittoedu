@@ -39,7 +39,7 @@ function owners(source: string, rows: Row[]) {
 
 /** Reconcile only host-owned instance text, after the normal author-source
  * merge. Leave the source version, history and publication to its caller. */
-export function mergeTextOverrides(before: string, next: string) {
+export function mergeTextOverrides(before: string, next: string, basis?: string) {
   if (before === next || !hasHtmlTextOverrides(before)) return
   const previous = readHtmlTextOverrides(before)
   if (!previous.length) return
@@ -47,13 +47,22 @@ export function mergeTextOverrides(before: string, next: string) {
   // rewrite can also have replaced words inside the JSON, including keys.
   const rows: HtmlTextOverride[] = []
   const old = owners(before, previous), current = owners(next, previous)
-  let detached = 0
+  let detached = 0, known: Map<string, string> | undefined
+  function detach(row: Row) {
+    // A rewrite may detach a known record with a notice. Do not silently
+    // remove an intervening display edit from the visible manuscript.
+    if (basis !== undefined && basis !== before) {
+      known ??= new Map(readHtmlTextOverrides(basis).map(item => [item.id, item.after]))
+      if (known.get(row.id) !== row.after) throw new Error('新源码与当前稿的局部手改冲突，未覆盖。请先读取当前原件再调整。')
+    }
+    rows.push({ ...row, detached: true })
+    detached++
+  }
   for (const row of previous) {
     const was = old.get(row.id), now = current.get(row.id)
     if (row.detached) { rows.push(row); continue }
     if (was?.text === row.before && (now === null || now && was.tag !== now.tag)) {
-      rows.push({ ...row, detached: true })
-      detached++
+      detach(row)
       continue
     }
     if (!was || was.text !== row.before || !now || now.text === row.before) {
@@ -63,8 +72,7 @@ export function mergeTextOverrides(before: string, next: string) {
     if (now.text === row.after) continue
     const plan = planDocumentSourceMerge(row.before, row.after, now.text)
     if (plan.conflicts.length) {
-      rows.push({ ...row, detached: true })
-      detached++
+      detach(row)
       continue
     }
     const after = mergedDocumentSource(plan)

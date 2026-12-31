@@ -5,10 +5,7 @@ import { z } from 'zod'
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
 import type { ImageContent } from '@earendil-works/pi-ai'
 import { assertToolAdmitted, projectNodeTools, type GuolingToolProjection } from '../../../../core/tools/GuolingToolProjection'
-import { applyTextPatches, matchTextPatches } from '../../../../core/tools/textPatchMatch'
-import { mergedDocumentSource, planDocumentSourceMerge } from '../../../../shared/document/sourceMerge'
-import { reconcileHtmlRewrite } from '../../../../shared/html/htmlRewrite'
-import { isHtmlDocument } from '../../../../shared/workbench/htmlDocumentExport'
+import { advanceAuthorSource, applySourceEdits, planSourceEdit } from '../../../../core/tools/sourceEdit'
 import type { DocumentSnapshot } from '../../../../shared/workbench/document'
 import type { ModelJsonObject } from '../../../../shared/workbench/modelProvider'
 import { localSoundCues, localSoundNotation } from '../../../../shared/workbench/localSoundCues'
@@ -26,20 +23,20 @@ import type { Handoff, SourceCommit, ThinHost } from './types'
 export type { GuolingToolProjection, BrainToolExecutor }
 
 export const AUTHOR_SYSTEM_PROMPT = `你是作品的独立作者。按用户要求直接创作，保留当前稿里的手改。所有文件路径相对工程根目录。
-自行决定输出粒度。简单页可一次 write 后交稿，复杂多文件网页或长动画可分批落盘。按需 read、observe 看真实画面和声音，自己判断是否 patch 返修。宿主不会凭静态 DOM 隐藏文字打回动画。作品就绪直接简答结束，宿主负责保存和交付。
+自行决定输出粒度。最后一次 write 或 patch 可传 done:true 直接交稿。还需配音、观察或修改时省略 done，继续创作。按需 read、observe 看真实画面和声音，自己判断是否 patch 返修。宿主不会凭静态 DOM 隐藏文字打回动画。作品就绪直接简答结束，宿主负责保存和交付。
 纯代码动画必须使用 import { film } from 'guoling/film' 和 film(duration, draw)，draw 按宿主统一时钟绘制。音轨使用 audio[data-at]，按实测秒数标注 data-duration，同步对白、口型和动作。绝不自写 Play 按钮或播放控件，宿主提供画面点播、暂停和底部自动隐藏时间轴。`
 
-export const MAIN_SYSTEM_PROMPT = `可直接回答、轻读或局改。创作和较大修改交给 produce，已有稿只需交付时用 deliver。交接即结束，不要在同批追加操作。只有用户还需要额外答复时才设 needReply。`
+export const MAIN_SYSTEM_PROMPT = `可直接回答、轻读或局改。创作和较大修改交给 produce，用户明确要按当前稿直接导出或交付、不改原稿时直接调用 deliver，不要先反复 read。无需保存原稿时传 save:false。交接即结束，不要在同批追加操作。只有用户还需要额外答复时才设 needReply。`
 
 const { main_session: { read: mainRead, patch: mainPatch, produce, deliver },
   author: { read, write, patch, observe, speak, sound, image } } = nodeSchemas
 
 type Result = AgentToolResult<unknown>
-const result = (data: unknown, images: ImageContent[] = []): Result => ({
+export const result = (data: unknown, images: ImageContent[] = []): Result => ({
   content: [{ type: 'text', text: typeof data === 'string' ? data : JSON.stringify(data) }, ...images], details: {},
 })
 
-function tool<T>(name: string, description: string, schema: z.ZodType<T>,
+export function tool<T>(name: string, description: string, schema: z.ZodType<T>,
   run: (input: T, signal: AbortSignal) => Promise<Result> | Result,
   executionMode: 'parallel' | 'sequential' = 'sequential'): AgentTool<object, unknown> {
   const { $schema, ...parameters } = z.toJSONSchema(schema, { target: 'draft-7' })
@@ -97,7 +94,7 @@ export class HostNodeTools {
     return [
       tool('read', '轻读目标信息、directory 目录或 start/end 局部字符范围，禁止委托前替作者通读整份源码。',
         mainRead, (p, s) => this.read(p, s)),
-      tool('patch', 'changes 为唯一原文的局部替换。仅 .md/.txt/.json/.csv 可用 text 整写。', mainPatch, (p, s) => this.edit(p, s)),
+      tool('patch', 'changes 为唯一原文的局部替换。text 只能新建不存在的 .md/.txt/.json/.csv。', mainPatch, (p, s) => this.edit(p, s)),
       tool('produce', '委托独立作者首创或续改。原稿和导出路径须分开。', produce, p => transfer(p)),
       tool('deliver', '原稿直接保存或导出，无需作者。', deliver, p => transfer({ action: 'deliver', ...p })),
       ...(allowOpenAgent ? [tool('open_task', '移交获准的开放任务。', z.strictObject({ instruction: z.string().min(1) }),
@@ -181,6 +178,10 @@ export class HostNodeTools {
     const start = p.start ?? 0, end = Math.min(p.end ?? source.length, main ? start + 1600 : source.length)
     if (!start && end >= source.length) {
       this.files[file] = authorFile(source, doc.revision)
+    } else if (this.files[file] && this.files[file].text.slice(start, end) !== source.slice(start, end)) {
+      // Partial read exposed an unseen edit; drop stale full-file baseline so later
+      // patches never disambiguate against an outdated line offset.
+      delete this.files[file]
     }
     return result({ ...facts, start, text: source.slice(start, end) })
   }
@@ -196,9 +197,11 @@ export class HostNodeTools {
     const doc = await readSource(this.host, this.runId, file, signal)
     const previous = this.files[name]?.text
     let next = text ?? ''
+    let acknowledged: string | undefined
     let notice: string | undefined
     const operationId = randomUUID()
     let committed: DocumentSnapshot
+    let modified = true
     if (!doc) {
       if (changes) throw new Error('未找到待改文件 ' + name)
       const active = () => signal.throwIfAborted()
@@ -209,28 +212,24 @@ export class HostNodeTools {
         name: path.basename(file), operationId, format: 'file', bytes: Buffer.from(next), exclusive: true }, active)
       if (created.status !== 'success') throw new Error('创建失败 ' + JSON.stringify(created.items))
       committed = await docs.open(file)
+      acknowledged = next
     } else {
       const source = doc.model.source
-      let range: { from: number; to: number } | undefined
+      if (main && !changes) throw new Error('主会话禁止整写已有文件，请用 changes 局改或 produce')
       try {
-        if (changes) {
-          const matches = matchTextPatches(source, { edits: changes.map(({ old, text }) => ({ oldText: old, newText: text })) },
-            false, previous ?? source)
-          if (main && !plain && !applyTextPatches(source, matches.map(m => ({ ...m, text: '' }))).trim())
-            throw new Error('主会话禁止整件替换，请用 produce')
-          if (matches.length === 1) range = matches[0]
-          next = applyTextPatches(source, matches)
-        } else if (!main && previous === undefined && source) {
-          throw new Error('已有文件，请先 read 当前稿或按原文 patch')
-        } else if (previous !== undefined && previous !== source) {
-          const merge = planDocumentSourceMerge(previous, source, next)
-          if (merge.conflicts.length) throw new Error('手改冲突 ' + JSON.stringify(merge.conflicts.map(c => [c.from, c.to])))
-          next = mergedDocumentSource(merge)
-        }
-        if (isHtmlDocument(doc)) {
-          const rewritten = reconcileHtmlRewrite(source, next, range ?? 'replace-file')
-          next = rewritten.source
-          notice = rewritten.notice
+        const plan = await planSourceEdit({ filename: name, operationId, version: String(doc.revision),
+          source, base: previous, edit: changes
+            ? { edits: changes.map(({ old, text }) => ({ oldText: old, newText: text })) }
+            : { content: next } })
+        if (main && plan.edits.reduce((size, { from, to }) =>
+          size + source.slice(from, to).replace(/\s/g, '').length, 0) >= source.replace(/\s/g, '').length)
+          throw new Error('主会话禁止整件替换，请用 produce')
+        const applied = applySourceEdits(source, plan)
+        next = applied.source
+        notice = applied.advisories.map(a => a.message).join('\n') || undefined
+        if (previous !== undefined) {
+          try { acknowledged = advanceAuthorSource(previous, source, next) }
+          catch { /* A local patch may succeed without a recoverable whole-file base. */ }
         }
       } catch (e) {
         this.conflicts.set(name, name + ' ' + errorMessage(e))
@@ -244,6 +243,7 @@ export class HostNodeTools {
         if (applied.status === 'conflict') this.conflicts.set(name, name + ' ' + applied.message)
         throw new Error(applied.message)
       }
+      modified = applied.status === 'applied'
       committed = await docs.internalAPI.read(doc.documentId)
       if (committed.revision !== applied.revision) {
         this.conflicts.set(name, name + ' 提交后当前稿发生变化，请重读')
@@ -252,12 +252,15 @@ export class HostNodeTools {
     }
     const { documentId, revision, dirty } = committed
     this.conflicts.delete(name)
+    const response = { ...result({ file: name, revision, dirty, operationId, notice }), details: { done: 'done' in input && input.done === true } }
+    if (!modified) return response
     const savedVersion = !dirty && committed.binding.kind === 'file' ? committed.binding.version ?? undefined : undefined
-    const commit = { path: file, documentId, revision, savedVersion }
+    const commit = { path: file, documentId, revision, savedVersion, operationId }
     this.commits.set(file, commit)
+    if (acknowledged !== undefined) this.files[name] = authorFile(acknowledged, revision)
+    else delete this.files[name]
     await this.host.onCommit?.(commit)
-    this.files[name] = authorFile(committed.model.source, revision)
-    return result({ file: name, revision, dirty, operationId, notice })
+    return response
   }
 
   private async observe(p: z.infer<typeof observe>, signal: AbortSignal) {

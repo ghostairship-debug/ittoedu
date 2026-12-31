@@ -36,7 +36,7 @@ const selection: ModelSelection = { model: 'creation-fixture', connection: { id:
 type Reply = ModelToolCall | ModelToolCall[] | string | { content: string | ModelToolCall; finishReason: 'length' }
 type Answer = Reply | { events: ModelEvent[] }
 function reply({ requestId }: ModelRequest, answer: Reply): ModelEvent {
-  let finishReason = 'stop'
+  let finishReason: 'stop' | 'length' = 'stop'
   if (typeof answer === 'object' && 'finishReason' in answer) {
     finishReason = answer.finishReason
     answer = answer.content

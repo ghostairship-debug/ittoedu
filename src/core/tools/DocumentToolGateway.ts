@@ -15,8 +15,8 @@ import { textReplaceInputSchema } from './TextReplaceInput'
 import { computeRunSchema, jobRef, ordinaryJobCall } from './ordinaryJobs'
 import { grepText, isOrdinarySource, readOrdinarySource } from './ordinarySources'
 import { parseOrdinaryProjectInput } from './ordinaryProject'
-import { applyTextPatches, matchTextPatches, nativeFrameEdit, type LocatedEdit } from './textPatchMatch'
-import { planVersionedPatch } from './patchCorrection'
+import { applyTextPatches, matchTextPatches, type LocatedEdit } from './textPatchMatch'
+import { applySourceEdits, authorSourceAfterEdits, planSourceEdit } from './sourceEdit'
 import type { ToolTargetResolver } from './ToolRegistration'
 import type { HostImageInput, HostImageRunOptions, PrepareImageResourcePort } from './imageResource'
 import type { PrepareMediaResourcePort } from './mediaResource'
@@ -44,7 +44,6 @@ import { skillReadInputSchema } from './SkillTools'
 import { profileSkillNames, selectedTaskSkill, skillCapabilityProfile, taskCapabilitySelectionSchema, type TaskCapabilitySelection } from '../../shared/workbench/taskCapabilities'
 import { readHtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
 import { htmlAuthorReadForEditing, htmlAuthorReadHint } from './htmlAuthorRead'
-import { reconcileHtmlRewrite } from '../../shared/html/htmlRewrite'
 import { replacePageSource } from '../../shared/html/pageSources'
 import { htmlElementCommand, selectedHtmlElement } from '../../shared/html/htmlElementProperties'
 import { isHtmlDocument } from '../../shared/workbench/htmlDocumentExport'
@@ -119,6 +118,8 @@ interface Handle {
   footprint: string
   expectedFootprint: string
   conflicted: boolean
+  /** Whole source returned for this handle. A locator or excerpt is not a read. */
+  completeSource?: true
   /** Only an uninterrupted canonical undo/redo sequence can restore this acknowledged target. */
   historyConflict?: boolean
   /** A conflict may still have an exact current range for an explicit reread. */
@@ -2159,7 +2160,7 @@ export class DocumentToolGateway implements ToolGateway {
 
   /** File paths are authorized by Main; opened source uses this same admission, planner, CAS and Session writer. */
   commitOpenedSource(input: { runId: string; operationId: string; call: ModelToolCall; snapshot: DocumentSnapshot;
-    edits: readonly { from: number; to: number; text: string }[]; rebased?: boolean; approvedOutside: boolean;
+    edits: readonly LocatedEdit[]; base?: string; replaceFile: boolean; approvedOutside: boolean;
     assertActive?: () => void }): Promise<ToolResult> {
     return this.executeIdentifiedCall(input.runId, input.operationId, input.call, async (operationId, requestDigest) => {
       const known = this.findReceipt(input.runId, operationId, requestDigest)
@@ -2171,19 +2172,42 @@ export class DocumentToolGateway implements ToolGateway {
       const document = run.grant.documents.find(value => value.documentId === input.snapshot.documentId)!
       // A one-operation outside-file approval cannot expand an explicit range restriction.
       const outside = input.approvedOutside && !run.authorizedTargets.get(document.documentId)?.length
-      const handles = input.edits.map(({ from, to }, index) => {
-        const target = { kind: 'markdown-range' as const, from, to }
-        if (!outside && !this.canWrite(run, input.snapshot, target))
-          throw new ToolError('not-authorized', (input.edits.length > 1 ? `第 ${index + 1} 处` : '') + '目标不在本次任务的可写范围')
-        return this.capturedHandle(input.runId, input.snapshot, target, false)
+      return this.applySourcePlan(input.runId, operationId, requestDigest, input.snapshot, input.edits, {
+        outside, base: input.base, assertActive: input.assertActive, replaceFile: input.replaceFile,
+        expected: input.call.input && typeof input.call.input === 'object' && 'expectedVersion' in input.call.input ? input.snapshot : undefined,
       })
-      this.operationLease(input.runId, operationId, input.snapshot.documentId)
-      input.assertActive?.()
-      return this.applyCanonicalMutations(input.runId, operationId, requestDigest,
-        input.edits.map(({ text }) => ({ name: 'text.replace', input: { target: 'host-source-operation', content: text } })), input.call.input,
-        { handles, assertActive: input.assertActive, replaceFile: !input.rebased && input.call.name === 'file.write' },
-        input.call.input && typeof input.call.input === 'object' && 'expectedVersion' in input.call.input ? input.snapshot : undefined)
     })
+  }
+
+  /** A path and a document handle grant different authority. Both commit the
+   * same range plan with a single Session operation and exact history hints. */
+  private async applySourcePlan(runId: string, operationId: string, digest: string, observed: DocumentSnapshot,
+    edits: readonly LocatedEdit[], options: { target?: string; outside?: boolean; assertActive?: () => void
+      replaceFile: boolean; base?: string; expected?: DocumentSaveExpectedDocument }): Promise<ToolResult> {
+    const run = this.run(runId)
+    const handles = edits.map(({ from, to }, i) => {
+      const target = { kind: 'markdown-range' as const, from, to }
+      if (!options.outside && !this.canWrite(run, observed, target))
+        throw new ToolError('not-authorized', (edits.length > 1 ? `第 ${i + 1} 处` : '') + '目标不在本次任务的可写范围')
+      return this.capturedHandle(runId, observed, target, !!options.target)
+    })
+    this.operationLease(runId, operationId, observed.documentId)
+    const session = this.registry.get(observed.documentId)
+    const snapshot = await session.drain()
+    this.assertExpectedMutationDocument(snapshot, options.expected)
+    if (session.glx || !isSourceDocumentModel(snapshot.model)) throw new ToolError('invalid-target', '请使用普通源文档')
+    const current = handles.map((handle, i) => {
+      const target = this.resolve(handle, snapshot, false, true)
+      if (target.kind !== 'markdown-range') throw new ToolError('invalid-target', '源文范围已失效')
+      return { ...edits[i]!, from: target.from, to: target.to }
+    })
+    const result = applySourceEdits(snapshot.model.source, { edits: current, html: isHtmlDocument(snapshot),
+      base: options.base ?? observed.model.source, replaceFile: options.replaceFile })
+    const affected = result.ranges.map((range, i) => ({ handle: handles[i]!, original: options.target,
+      target: { kind: 'markdown-range' as const, ...range } }))
+    options.assertActive?.()
+    return this.commitDocumentPlan(runId, operationId, digest, snapshot, { ...snapshot.model, source: result.source },
+      result.changes, affected, result.advisories)
   }
 
   /** Delivery addresses the current document, not the content version captured for an edit. */
@@ -2486,41 +2510,32 @@ export class DocumentToolGateway implements ToolGateway {
     if (snapshot.model.resources.glx) throw new ToolError('invalid-target', '请用 source="project" 和原件 path 编辑工程文件，关系修改使用 project.edit')
     // For a source patch the document identifies the version. Each matched
     // range below must be writable before the single transaction can start.
-    const ranges = patch && handle.target.kind === 'document' && isSourceDocumentModel(snapshot.model)
+    const whole = handle.target.kind === 'document' && isSourceDocumentModel(snapshot.model)
+    const ranges = patch && whole
     if (ranges && (handle.readOnly || handle.lease !== this.run(runId).documentLeases.get(handle.documentId)))
       throw new ToolError('not-authorized', '此句柄只读或本次写入授权已失效')
-    const target = this.resolve(handle, snapshot, !ranges)
+    // A fresh full read can participate in a three-way merge. Partial reads and
+    // narrower targets retain their exact footprint check.
+    const target = this.resolve(handle, snapshot, !ranges, !ranges && !(whole && handle.completeSource))
     this.assertExpectedMutationDocument(snapshot, expectedDocument)
     if (input.expectedVersion && input.expectedVersion !== sourceDocumentVersion(snapshot))
       throw new ToolError('target-conflict', '文档版本已改变，请读取当前稿')
     if (target.kind === 'document' && isSourceDocumentModel(snapshot.model)) {
-      const source = snapshot.model.source
-      let basis = source
-      if (patch && handle.revision !== snapshot.revision) {
-        const prior = this.registry.get(snapshot.documentId).readRevision(handle.revision)
-        if (!prior || prior.epoch !== snapshot.epoch || !isSourceDocumentModel(prior.model))
-          throw new ToolError('target-conflict', '原稿已不可用，请重新读取')
-        basis = prior.model.source
-      }
-      const edits = patch ? planVersionedPatch(operationId, sourceDocumentVersion(snapshot), source, input, isHtmlDocument(snapshot), basis)
-        : [isHtmlDocument(snapshot) && nativeFrameEdit(source, basis, { mode: 'replace', content: input.content })
-          || { from: 0, to: source.length, text: input.content }]
-      if (isHtmlDocument(snapshot)) await this.inlinePageEdits(runId, source, edits)
-      const handles = edits.map(({ from, to }) => {
-        const range = { kind: 'markdown-range' as const, from, to }
-        if (!this.canWrite(this.run(runId), snapshot, range)) throw new ToolError('not-authorized', '修改超出本次授权范围')
-        return this.capturedHandle(runId, snapshot, range, true)
-      })
-      return this.applyCanonicalMutations(runId, operationId, digest,
-        edits.map(({ text }) => ({ name: 'text.replace', input: { target: input.target, content: text } })), call.input,
-        { handles, replaceFile: !patch }, input.expectedVersion ? snapshot : expectedDocument)
+      const { source } = snapshot.model
+      const base = handle.revision === snapshot.revision ? source :
+        authorSourceAfterEdits(this.registry.get(snapshot.documentId), runId, handle.revision, snapshot.revision).source ?? source
+      const filename = snapshot.binding.kind === 'file' ? snapshot.binding.path : snapshot.binding.suggestedName
+      const plan = await planSourceEdit({ filename, operationId, version: sourceDocumentVersion(snapshot), source, base, edit: input,
+        inline: (text, edits) => this.inlinePageEdits(runId, text, edits) })
+      return this.applySourcePlan(runId, operationId, digest, snapshot, plan.edits, { target: input.target,
+        base, replaceFile: plan.replaceFile, expected: input.expectedVersion ? snapshot : expectedDocument })
     }
     const view = readEditableTargetContent(snapshot.model, target)
     const content = patch ? applyTextPatches(view.text, matchTextPatches(view.text, input, false)) : input.content
     const format = editableReplacementFormat(content, view.format)
     return this.applyCanonicalMutations(runId, operationId, digest,
       [{ name: 'text.replace', input: { target: input.target, content, ...(format === 'html' && { format }) } }],
-      call.input, undefined, input.expectedVersion ? snapshot : expectedDocument)
+      call.input, input.expectedVersion ? snapshot : expectedDocument)
   }
 
   private projectOperationId(runId: string, id: string) {
@@ -3047,7 +3062,7 @@ export class DocumentToolGateway implements ToolGateway {
     const dispatched = Promise.all(mutations.map(mutation => canonicalToolRegistration(mutation.name)!.handler({
       mutate: next => { admitted.push(mutationCallSchema.parse(next)); return committed },
     }, mutation.input)))
-    void this.applyCanonicalMutations(runId, operationId, requestDigest, admitted, captureInput, undefined, expectedDocument).then(resolve, reject)
+    void this.applyCanonicalMutations(runId, operationId, requestDigest, admitted, captureInput, expectedDocument).then(resolve, reject)
     return (await dispatched)[0]
   }
 
@@ -3059,16 +3074,15 @@ export class DocumentToolGateway implements ToolGateway {
 
 
   private async applyCanonicalMutations(runId: string, operationId: string, requestDigest: string,
-    mutations: BatchMutationCall[], captureInput: unknown, sourceOperation?: { handles: Handle[]; assertActive?: () => void; replaceFile: boolean },
-    expectedDocument?: DocumentSaveExpectedDocument): Promise<ToolResult> {
+    mutations: BatchMutationCall[], captureInput: unknown, expectedDocument?: DocumentSaveExpectedDocument): Promise<ToolResult> {
     const run = this.run(runId)
-    const observedHandles = sourceOperation?.handles ?? await this.captureMutationHandles(runId, mutations, captureInput)
+    const observedHandles = await this.captureMutationHandles(runId, mutations, captureInput)
     if (observedHandles.some(handle => handle.documentId !== observedHandles[0].documentId)) throw new ToolError('cross-document-batch', '批量原子操作只能属于同一文档')
     const session = this.registry.get(observedHandles[0].documentId)
     if (session.glx) throw new ToolError('invalid-target', '工程请按原件路径或 project.edit 操作')
     const snapshot = await session.drain()
     this.assertExpectedMutationDocument(snapshot, expectedDocument)
-    const observedTargets = observedHandles.map(handle => this.resolve(handle, snapshot, !sourceOperation, true))
+    const observedTargets = observedHandles.map(handle => this.resolve(handle, snapshot, true))
     const handles: Handle[] = [], targets: ToolTarget[] = [], expanded: BatchMutationCall[] = []
     const groups: { start: number; count: number; target: ToolTarget; handle: Handle; sourceIndexes: number[] }[] = []
     for (const [index, mutation] of mutations.entries()) {
@@ -3113,8 +3127,7 @@ export class DocumentToolGateway implements ToolGateway {
       const mutation = mutations[i]
       try {
       let target = targets[i]
-      if (sourceOperation && target.kind === 'markdown-range') target = mapAcknowledgedRange(target, sourceSplices, 'literal')
-      else if (sourceField(target) && isSourceDocumentModel(model) && isSourceDocumentModel(snapshot.model)) target = mapAcknowledgedSourceTarget(target, sourceSplices, snapshot.model.source, model.source)
+      if (sourceField(target) && isSourceDocumentModel(model) && isSourceDocumentModel(snapshot.model)) target = mapAcknowledgedSourceTarget(target, sourceSplices, snapshot.model.source, model.source)
       if (model.kind === 'markdown' && mutation.name === 'text.format' && (target.kind === 'markdown-range' || target.kind === 'text-selection')) {
         const ranges = target.kind === 'markdown-range' ? [target] : target.fragments.map(fragment => {
           if (fragment.target.kind !== 'markdown-range') throw new ToolError('invalid-target', 'Markdown 格式需要正文范围')
@@ -3199,22 +3212,15 @@ export class DocumentToolGateway implements ToolGateway {
       if (!isSourceDocumentModel(model) || mutation.name !== 'text.replace' || target.kind !== 'markdown-range')
         throw new ToolError('unsupported-operation', '此文档工具不支持当前修改')
       const before = model.source
-      const html = /\.html?$/i.test(snapshot.binding.kind === 'file' ? snapshot.binding.path : snapshot.binding.suggestedName)
-      const rewritten = html ? reconcileHtmlRewrite(before, before.slice(0, target.from) + mutation.input.content + before.slice(target.to),
-        sourceOperation?.replaceFile ? 'replace-file' : target) : undefined
-      model = await applyPlanned(rewritten?.changes.length ? { type: 'markdown.replace', source: rewritten.source }
-        : { type: 'markdown.splice', from: target.from, to: target.to, text: mutation.input.content })
-      const splice = { from: target.from, to: target.to, inserted: mutation.input.content.length }
-      const changes = [splice, ...(rewritten?.changes ?? [])]
-      if (rewritten?.notice) advisories.push({ step: i + 1, code: 'authoring-preserved', message: rewritten.notice })
-      sourceSplices.push(...changes)
-      for (let j = 0; j < finalTargets.length; j += 1) {
+      const edit = applySourceEdits(before, { edits: [{ ...target, text: mutation.input.content }], html: isHtmlDocument(snapshot) })
+      model = await applyPlanned({ type: 'markdown.replace', source: edit.source })
+      for (const advisory of edit.advisories) advisories.push({ ...advisory, step: i + 1 })
+      sourceSplices.push(...edit.changes)
+      for (let j = 0; j < finalTargets.length; j++) {
         const previous = finalTargets[j]
-        if (sourceField(previous)) finalTargets[j] = mapAcknowledgedSourceTarget(previous, changes, before, rewritten?.source)
+        if (sourceField(previous)) finalTargets[j] = mapAcknowledgedSourceTarget(previous, edit.changes, before, edit.source)
       }
-      const updated = { ...target, to: target.from + mutation.input.content.length }
-      finalTargets.push(rewritten && target.from === 0 && target.to === before.length
-        ? { ...updated, to: rewritten.source.length } : mapAcknowledgedRange(updated, rewritten?.changes ?? []))
+      finalTargets.push({ kind: 'markdown-range', ...edit.ranges[0]! })
       } catch (error) {
         const diagnostic = error instanceof z.ZodError ? compactToolInputError(error, mutation, { phase: 'planning' }) : this.error(error, mutation)
         if (diagnostic.kind !== 'error') throw error
@@ -3224,8 +3230,6 @@ export class DocumentToolGateway implements ToolGateway {
           phase: 'planning', commit: 'not_committed' })
       }
     }
-    if (run.stopped) throw new ToolError('run-stopped', '任务已停止，修改未提交')
-    const command: DocumentCommand = { type: 'markdown.replace', source: model.source, resources: model.resources }
     const acknowledgedTargets = new Map<string, ToolTarget>()
     const aggregateMappings: NonNullable<import('../../shared/workbench/document').DocumentTextChanges['aggregateMappings']> = []
     for (const group of groups) if (group.target.kind === 'html-author-field' && !group.target.source && mutations[group.start]?.name === 'text.replace')
@@ -3242,7 +3246,20 @@ export class DocumentToolGateway implements ToolGateway {
       acknowledgedTargets.set(documentDigest(group.target), next)
       aggregateMappings.push({ before: group.target, after: next, sourceIndexes: group.sourceIndexes })
     }
-    sourceOperation?.assertActive?.()
+    const affected = groups.map(({ start, target, handle }) => ({
+      handle, original: mutations[start].input.target, target: acknowledgedTargets.get(documentDigest(target)) ?? finalTargets[start],
+    }))
+    return this.commitDocumentPlan(runId, operationId, requestDigest, snapshot, model, sourceSplices, affected,
+      advisories, acknowledgedTargets, aggregateMappings)
+  }
+
+  private async commitDocumentPlan(runId: string, operationId: string, requestDigest: string, snapshot: DocumentSnapshot,
+    model: DocumentModel, sourceSplices: SourceSplice[], targets: { handle: Handle; original?: string; target: ToolTarget }[],
+    advisories: ToolAdvisory[], acknowledgedTargets = new Map<string, ToolTarget>(),
+    aggregateMappings: NonNullable<import('../../shared/workbench/document').DocumentTextChanges['aggregateMappings']> = []): Promise<ToolResult> {
+    const run = this.run(runId), session = this.registry.get(snapshot.documentId)
+    if (run.stopped) throw new ToolError('run-stopped', '任务已停止，修改未提交')
+    const command: DocumentCommand = { type: 'markdown.replace', source: model.source, resources: model.resources }
     const result = await session.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch, operationId, baseRevision: snapshot.revision,
       actor: run.grant.actor, runId, runLeaseId: this.operationLease(runId, operationId, snapshot.documentId), requestDigest,
       historyGroup: this.operationLeases.get(operationId)?.historyGroup,
@@ -3255,19 +3272,15 @@ export class DocumentToolGateway implements ToolGateway {
     }
     const affected: string[] = []
     if (committed) {
-      for (const [operationIndex, group] of groups.entries()) {
-        const i = group.start
+      for (const { target, handle, original } of targets) {
         // Deleted/moved intermediate targets are still affected. Do not turn their durable ACK into a failure.
         try {
-          const target = acknowledgedTargets.get(documentDigest(group.target)) ?? finalTargets[i]
-          const refreshed = this.capture(runId, committed, target, group.handle.writable)
+          const refreshed = this.capture(runId, committed, target, handle.writable)
           affected.push(refreshed)
-          if (run.contentTarget && group.handle === this.handles.get(run.contentTarget)) run.contentTarget = refreshed
-        }
-        catch {
-          const input = mutations[i].input
-          const original = input.target ?? run.contentTarget
-          if (original) affected.push(original)
+          if (run.contentTarget && handle === this.handles.get(run.contentTarget)) run.contentTarget = refreshed
+        } catch {
+          const fallback = original ?? run.contentTarget
+          if (fallback) affected.push(fallback)
         }
       }
     }
@@ -3329,6 +3342,8 @@ export class DocumentToolGateway implements ToolGateway {
       : Math.min(offset + Math.min(input.limit ?? 100, 1000), content.length)
     const refreshed = this.refreshReadHandle(handle, snapshot, target)
     const refreshedHandle = this.handle(runId, refreshed)
+    if (target.kind === 'document' && isSourceDocumentModel(snapshot.model) && typeof content === 'string'
+      && offset === 0 && end === content.length) refreshedHandle.completeSource = true
     let data: unknown
     if (typeof content === 'string') data = { target: refreshed, text: content.slice(offset, end), offset, total: content.length, truncated: end < content.length,
       ...(author && { view: 'author', version: sourceDocumentVersion(snapshot) }),
