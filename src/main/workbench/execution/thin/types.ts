@@ -35,13 +35,9 @@ export interface DeliveryPlan {
   save?: boolean
   video?: Partial<VideoOptions>
 }
-export type Produce = DeliveryPlan & {
-  action: 'create' | 'edit'
-  reviewRequest?: string
-  mode?: 'html' | 'project' | 'animation' | 'office' | 'glx'
-  instruction?: string
-  needReply?: boolean
-}
+export type Produce = import('zod').infer<typeof import('./nodeSchemas').nodeSchemas.main_session.produce>
+export type AuthorStep = { kind: 'draft' | 'submit' | 'repair' }
+  | { kind: 'refine' | 'report'; observations: number }
 export type VisualReview = import('zod').infer<typeof import('./nodeSchemas').nodeSchemas.main_session.review_visual>
 export type Handoff = Produce | (DeliveryPlan & { action: 'deliver' }) | { action: 'open_task'; instruction: string }
   | (VisualReview & { action: 'visual_review' })
@@ -153,8 +149,6 @@ export interface ThinRun {
   activeFile?: string
   instruction: string
   mainContext?: string
-  /** User message before references, workbench facts and history are attached. */
-  userInstruction?: string
   /** Original ordered parts, including region labels, image data and provider-native audio. */
   userParts?: import('../../../../shared/workbench/modelProvider').ModelJsonObject[]
   context?: string

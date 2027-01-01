@@ -15,11 +15,25 @@ import { createGuolingStreamFn, imageContent, piModel, piUsage, providerMessages
 import { HostDeliveryCoordinator, projectPath, validateDeliveryPaths } from './HostDeliveryCoordinator'
 import { HostNodeTools } from './HostNodeTools'
 import type { AuthorCheck } from './nodeSchemas'
-import type { DeliveryResult, GuolingAssistant, Handoff, ModelChannel, NodeName, SourceCommit,
+import type { AuthorStep, DeliveryResult, GuolingAssistant, Handoff, ModelChannel, NodeName, Produce, SourceCommit,
   ThinResult, ThinRun, ThinRuntimeOptions } from './types'
 
 type Issue = { target: string; message: string; unknown: boolean }
 const maxRepairRounds = 3
+
+// Presets reuse the same author and delivery nodes. Report-only review begins
+// after the draft, even when the user wants several looks at it.
+function authorStep({ workflow, rounds, reportOnly }: Produce, reviewing: boolean): AuthorStep {
+  if (workflow === 'create_refine' && !reportOnly)
+    return { kind: 'refine', observations: rounds ?? Infinity }
+  if (workflow === 'create_review' || workflow === 'create_refine') {
+    if (!reviewing) return { kind: 'submit' }
+    if (!reportOnly) return { kind: 'repair' }
+    return { kind: 'report', observations: workflow === 'create_refine' ? (rounds ?? Infinity) - 1 : 0 }
+  }
+  return { kind: 'draft' }
+}
+
 const State = Annotation.Root({
   handoff: Annotation<Handoff>(),
   pendingSteer: Annotation<string[]>(),
@@ -173,7 +187,7 @@ export class ThinExecutionGraph {
       } : undefined,
       missingToolError: main ? outcomes.missingToolError : undefined,
       beforeToolCall: async ({ toolCall }) => {
-        if (handoff || tools.pendingCheck) return { block: true, terminate: true, reason: '已交接' }
+        if (handoff) return { block: true, terminate: true, reason: '已交接' }
         if (main && toolCall.name === 'deliver') {
           if (pendingSteer.length) return { block: true, reason: '请先处理用户补充要求再交付' }
           this.active.delete(inject)
@@ -188,7 +202,7 @@ export class ThinExecutionGraph {
         // A handoff ends Pi before it polls steering. Transfer unconsumed input
         // in graph state, and let a normal turn consume it exactly once here.
         this.active.delete(inject)
-        if (handoff || tools.pendingCheck || tools.hasUnknownEffect || message.stopReason === 'length') return { action: 'end' }
+        if (handoff || tools.hasUnknownEffect || message.stopReason === 'length') return { action: 'end' }
         if (pendingSteer.length) agent.steer(user(pendingSteer.splice(0).join('\n')))
         else if (!main && !tools.conflicts?.size && toolResults.every(r => !r.isError && !(isObject(r.details) && r.details.syntaxError))
           && toolResults.some(r => isObject(r.details) && r.details.done === true))
@@ -352,14 +366,12 @@ export class ThinExecutionGraph {
           : handoff.mode === 'office' || handoff.mode === 'glx' ? handoff.mode : undefined
         const native = kind && await host.nativeAuthor?.(handoff, kind)
         if (kind && !native) throw new Error('没有接入原生作者 ' + kind)
-        // The handoff may cite the user's request, never select review tools
-        // or sampling points. Only an author's successful edit can start a batch.
-        const { reviewRequest, ...plan } = handoff
-        const reviewing = state.authorCheck ?? undefined
-        const allowCheck = !repairRounds && !reviewing && !!reviewRequest?.trim()
-          && (input.userInstruction ?? instruction).includes(reviewRequest)
+        const { workflow, rounds, reportOnly, ...plan } = handoff
+        const reviewing = state.authorCheck
+        const step = repairRounds || native || host.canObserve === false
+          ? { kind: 'draft' as const } : authorStep(handoff, !!reviewing)
         const tools = new HostNodeTools(host, runId, 'author', handoff.to, session,
-          { ...plan, native, priorCommits: state.commits, allowCheck, reviewing }, recordings, generatedImages)
+          { ...plan, native, priorCommits: state.commits, step }, recordings, generatedImages)
         const diff = native ? '' : await humanChanges(session, name => tools.snapshot(name, signal))
         let prompt: UserMessage
         if (reviewing) {
@@ -400,13 +412,14 @@ export class ThinExecutionGraph {
           unresolved.push({ target: handoff.to, unknown: false, message: reason + missing })
           return new Command({ goto: END, update: { reply, unresolved, hasUnknownEffect, pendingSteer: [] } })
         }
-        if (!reviewing && !tools.pendingCheck && !tools.commits.size && (!exporting || !tools.confirmed.size || tools.conflicts.size || unresolved.length || hasUnknownEffect))
+        if (!reviewing && !tools.commits.size && ((!exporting && step.kind !== 'submit') || !tools.confirmed.size || tools.conflicts.size || unresolved.length || hasUnknownEffect))
           return new Command({ goto: END, update: { reply, unresolved, hasUnknownEffect, pendingSteer: [] } })
         const commits = new Map(state.commits.map(c => [normalizeWorkspacePath(c.path), c]))
         for (const [key, commit] of tools.confirmed) if (!commits.has(key)) commits.set(key, commit)
         for (const [key, commit] of tools.commits) commits.set(key, commit)
         const conflicts = [...tools.conflicts.values()]
-        const authorCheck = !conflicts.length && !unresolved.length && !hasUnknownEffect ? tools.pendingCheck ?? null : null
+        const authorCheck = step.kind === 'submit' && !conflicts.length && !unresolved.length && !hasUnknownEffect
+          ? tools.samples ?? {} : null
         return new Command({ goto: authorCheck ? 'author' : 'host_deliver', update: { authorCheck,
           reply: reply || (reviewing && tools.commits.size ? '已根据画面修订。' : ''), unresolved, hasUnknownEffect, pendingSteer,
           commits: [...commits.values()], conflicts,
@@ -437,7 +450,7 @@ export class ThinExecutionGraph {
       }, { ends: ['author', 'final_reply', END] })
       .addNode('final_reply', async (state: GraphState) => {
         await enter('final_reply', state)
-        const text = [instruction, JSON.stringify(state.delivery), 'reviewRequest' in state.handoff && state.reply].filter(Boolean).join('\n')
+        const text = [instruction, JSON.stringify(state.delivery), 'workflow' in state.handoff && state.reply].filter(Boolean).join('\n')
         try {
           const tools = new HostNodeTools(host, runId, 'final_reply')
           const { reply } = await this.invoke(model, affinity('final_reply', runId), tools, user(text), signal, executor)
@@ -463,9 +476,9 @@ export class ThinExecutionGraph {
         : state.handoff.action === 'deliver' ? 'host_deliver' : 'author', ['main_session', 'author', 'host_deliver'])
       .compile({ checkpointer: saver })
 
-    // Bind the original message when the provider prompt also contains other material.
+    // Preserve the v1 tuple slot for older runs.
     await saver.bindDefinition(affinity('thin-v1', conversationId, host.workspaceRoot, input.workKey ?? '', instruction,
-      JSON.stringify([direct, images, input.userInstruction === instruction ? null : input.userInstruction, input.userParts, input.context, executor, input.mainContext])))
+      JSON.stringify([direct, images, null, input.userParts, input.context, executor, input.mainContext])))
     const prior = await saver.getTuple(config)
     if (prior) {
       const saved = await graph.getState(config)

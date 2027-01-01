@@ -372,33 +372,27 @@ it('gives a cold author a small live draft as the patch basis without repeating 
   }
 })
 
-it.each([
-  { origin: 'handoff instruction only', userInstruction: '做动画', reviewRequest: undefined, offered: false },
-  { origin: 'context outside user text', userInstruction: '做动画', reviewRequest: '反复检查画面', offered: false },
-  { origin: 'current user quote', userInstruction: '做动画，反复检查画面。', reviewRequest: '反复检查画面', offered: true },
-])('offers check only for a user quote and does not render without an author request ($origin)', async ({ userInstruction, reviewRequest, offered }) => {
-  const model = script([call('produce', { ...create, mode: 'animation', instruction: '反复检查画面', reviewRequest })],
+it.each([undefined, 'create', 'create_refine'])('selects tools by workflow alone and never forces progressive observation (%s)', async workflow => {
+  const model = script([call('produce', { ...create, mode: 'animation', workflow, instruction: '反复检查画面', rounds: 3 })],
     [call('write', { to, text: source, done: true })])
   const f = await fixture(model)
   const sample = f.host.samplePageFrames = vi.fn<NonNullable<ThinHost['samplePageFrames']>>()
-  const run = await f.graph().run(start({ userInstruction, instruction: userInstruction + '\n附件：反复检查画面' }))
+  const run = await f.graph().run(start({ instruction: '做动画，反复检查画面' }))
   expect(run.status).toBe('completed')
   const produce = model.requests[0]!.tools!.find(t => t.name === 'produce')!.inputSchema.properties
   expect(produce).not.toHaveProperty('visualReview')
-  expect(produce).toHaveProperty('reviewRequest')
+  expect(produce).not.toHaveProperty('reviewRequest')
+  expect(produce).toHaveProperty('workflow')
   const author = model.requests[1]!.tools!
-  expect(author.map(t => t.name)).not.toContain('observe')
-  for (const name of ['write', 'patch']) {
-    const properties = author.find(t => t.name === name)!.inputSchema.properties!
-    expect(Object.keys(properties).includes('check')).toBe(offered)
-  }
+  expect(author.some(t => t.name === 'observe')).toBe(workflow === 'create_refine')
+  for (const name of ['write', 'patch'])
+    expect(author.find(t => t.name === name)!.inputSchema.properties).not.toHaveProperty('check')
   expect(sample).not.toHaveBeenCalled()
   expect(f.nodes).toEqual(['main_session', 'author', 'host_deliver'])
 })
 
 it.each([true, false])('returns the committed draft to its author for one concentrated repair (save=%s)', async save => {
-  const reviewRequest = '完成后检查画面并修正'
-  const model = script([call('produce', { ...create, mode: 'animation', save, reviewRequest })],
+  const model = script([call('produce', { ...create, mode: 'animation', save, workflow: 'create_review', offline: 'copy.html' })],
     [call('write', { to, text: source, done: true, check: { times: [3, 1, 3] } })],
     [call('patch', { to, changes: [{ old: '原文', text: '修正' }], done: true })])
   const f = await fixture(model)
@@ -409,6 +403,10 @@ it.each([true, false])('returns the committed draft to its author for one concen
   expect(run).toMatchObject({ status: 'completed', repairRounds: 0 })
   expect(f.nodes).toEqual(['main_session', 'author', 'author', 'host_deliver'])
   expect(model.requests).toHaveLength(3)
+  const draftTools = model.requests[1]!.tools!
+  expect(draftTools.map(t => t.name)).not.toContain('observe')
+  for (const name of ['write', 'patch'])
+    expect(draftTools.find(t => t.name === name)!.inputSchema.properties).toHaveProperty('check')
   expect(model.requests[2]!.tools?.map(t => t.name)).toEqual(['patch'])
   expect(model.requests[2]!.tools![0]!.inputSchema.properties).not.toHaveProperty('check')
   expect(JSON.stringify(model.requests[2]!.messages)).toContain('data:image/jpeg')
@@ -416,6 +414,7 @@ it.each([true, false])('returns the committed draft to its author for one concen
   expect(sample).toHaveBeenCalledTimes(1)
   expect(sample).toHaveBeenCalledWith(expect.objectContaining({ model: expect.objectContaining({ source }) }),
     [1, 3], expect.anything(), undefined, expect.objectContaining({ width: 640, height: 360 }))
+  expect(await fs.readFile(f.file('copy.html'), 'utf8')).toBe(source.replace('原文', '修正'))
   if (save) expect(await fs.readFile(f.file(), 'utf8')).toBe(source.replace('原文', '修正'))
   else {
     await expect(fs.stat(f.file())).rejects.toMatchObject({ code: 'ENOENT' })
@@ -424,17 +423,19 @@ it.each([true, false])('returns the committed draft to its author for one concen
   }
 })
 
-it('returns visuals on the same OAuth author session and allows one repair even in a mixed batch', async () => {
-  const reviewRequest = '检查画面，修一下'
-  const wire = responses(oauth, [call('produce', { ...create, mode: 'html', reviewRequest })],
-    [call('write', { to, text: source, done: true, check: {} })],
+it('uses automatic sampling on the same OAuth author session and allows one repair even in a mixed batch', async () => {
+  const wire = responses(oauth, [call('produce', { ...create, mode: 'animation', workflow: 'create_review' })],
+    [call('write', { to, text: source, done: true })],
     [call('patch', { to, changes: [{ old: '原文', text: '初修' }] }),
       call('patch', { to, changes: [{ old: '初修', text: '多改' }] })])
   const f = await fixture()
   f.options.model = wire.model
-  f.host.samplePageFrames = async () => ({ warnings: [],
-    frames: [{ seconds: 0, width: 4, height: 3, url: dataUrl, pixelHash: 'fixture' }] })
-  const run = await f.graph().run(start({ instruction: reviewRequest }))
+  f.host.samplePageFrames = async (_, times, _signal, _timing, options) => {
+    const selected = options?.selectTimes?.(30) ?? times
+    expect(selected.length).toBeGreaterThan(1)
+    return { warnings: [], frames: selected.map(seconds => ({ seconds, width: 4, height: 3, url: dataUrl, pixelHash: 'fixture' })) }
+  }
+  const run = await f.graph().run(start({ instruction: '检查画面，修一下' }))
   expect(run.status).toBe('completed')
   expect(await fs.readFile(f.file(), 'utf8')).toBe(source.replace('原文', '初修'))
   expect(wire.payloads).toHaveLength(3)
@@ -445,9 +446,8 @@ it('returns visuals on the same OAuth author session and allows one repair even 
 })
 
 it('can spend an authorized second look on the draft without manufacturing a repair', async () => {
-  const reviewRequest = '仔细看两轮，再按需修正'
-  const model = script([call('produce', { ...create, mode: 'animation', save: false, reviewRequest })],
-    [call('write', { to, text: source, done: true, check: { rounds: 2, times: [1] } })],
+  const model = script([call('produce', { ...create, mode: 'animation', save: false, workflow: 'create_refine', rounds: 2 })],
+    [write()], [call('observe', { times: [1] })],
     [call('observe', { times: [2, 2.5] })], [call('observe', { times: [3] })], '已核实，无需调整')
   const f = await fixture(model)
   const timesSeen: number[][] = []
@@ -459,13 +459,12 @@ it('can spend an authorized second look on the draft without manufacturing a rep
   const run = await f.graph().run(start({ instruction: '请仔细看两轮，再按需修正。' }))
   expect(run).toMatchObject({ status: 'completed', reply: '已核实，无需调整' })
   expect(timesSeen).toEqual([[1], [2, 2.5]])
-  expect(f.nodes).toEqual(['main_session', 'author', 'author', 'host_deliver'])
+  expect(f.nodes).toEqual(['main_session', 'author', 'host_deliver'])
 })
 
-it('lets the author observe successive unsaved revisions only after requesting progressive review', async () => {
-  const reviewRequest = '请反复核查并按需修正'
-  const model = script([call('produce', { ...create, mode: 'animation', save: false, reviewRequest })],
-    [call('write', { to, text: source, check: { rounds: 'auto', times: [1] } })],
+it('lets one author progressively observe successive unsaved revisions without a preset round count', async () => {
+  const model = script([call('produce', { ...create, mode: 'animation', save: false, workflow: 'create_refine' })],
+    [write()], [call('observe', { times: [1] })],
     [call('patch', { to, changes: [{ old: '原文', text: '第一修' }] })], [call('observe', { times: [2, 4] })],
     [call('patch', { to, changes: [{ old: '第一修', text: '第二修' }] })], [call('observe', { times: [4] })], '已无问题')
   const f = await fixture(model)
@@ -474,34 +473,51 @@ it('lets the author observe successive unsaved revisions only after requesting p
     observed.push([doc.model.source, times])
     return { warnings: [], frames: times.map(seconds => ({ seconds, width: 4, height: 3, url: dataUrl, pixelHash: 'fixture' })) }
   }
-  const run = await f.graph().run(start({ instruction: reviewRequest }))
+  const run = await f.graph().run(start({ instruction: '请反复核查并按需修正' }))
   expect(run).toMatchObject({ status: 'completed', repairRounds: 0, reply: '已无问题' })
   expect(observed).toEqual([[source, [1]], [source.replace('原文', '第一修'), [2, 4]],
     [source.replace('原文', '第二修'), [4]]])
-  expect(model.requests[1]!.tools!.map(t => t.name)).not.toContain('observe')
-  expect(model.requests[2]!.tools!.map(t => t.name)).toEqual(expect.arrayContaining(['write', 'patch', 'observe']))
-  expect(f.nodes).toEqual(['main_session', 'author', 'author', 'host_deliver'])
+  expect(model.requests[1]!.tools!.map(t => t.name)).toEqual(expect.arrayContaining(['write', 'patch', 'observe']))
+  expect(f.nodes).toEqual(['main_session', 'author', 'host_deliver'])
   await expect(fs.stat(f.file())).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
 it.each([true, false])('finishes a reported draft without unnecessary repairs (reportOnly=%s)', async reportOnly => {
   const report = reportOnly ? '文字超出画布' : '未见遮挡'
-  const reviewRequest = reportOnly ? '完成后检查画面，只报告' : '完成后检查画面'
-  const model = script([call('produce', { action: 'edit', to, mode: 'html', reviewRequest })],
-    [call('patch', { to, changes: [{ old: '原文', text: '新版' }], done: true, check: { reportOnly } })], report)
+  const instruction = reportOnly ? '完成后检查画面，只报告' : '完成后检查画面'
+  const model = script([call('produce', { action: 'edit', to, mode: 'html', workflow: 'create_review', reportOnly })],
+    [call('patch', { to, changes: [{ old: '原文', text: '新版' }], done: true, check: { views: ['top'] } })], report)
   const f = await fixture(model)
   await fs.writeFile(f.file(), source)
   f.host.samplePageFrames = async () => ({ warnings: [],
     frames: [{ seconds: 0, width: 4, height: 3, url: dataUrl, pixelHash: 'fixture' }] })
-  const run = await f.graph().run(start({ instruction: reviewRequest }))
+  const run = await f.graph().run(start({ instruction }))
   expect(run).toMatchObject({ status: 'completed', reply: report })
   expect(f.nodes).toEqual(['main_session', 'author', 'author', 'host_deliver'])
   if (reportOnly) expect(model.requests[2]!.tools ?? []).toHaveLength(0)
   expect(await fs.readFile(f.file(), 'utf8')).toBe(source.replace('原文', '新版'))
 })
 
+it('composes multi-round inspection with a read-only report and counts the first sheet', async () => {
+  const model = script([call('produce', { ...create, mode: 'animation', workflow: 'create_refine', rounds: 2, reportOnly: true })],
+    [call('write', { to, text: source, done: true, check: { times: [1] } })],
+    [call('observe', { times: [3] })], [call('observe', { times: [5] })], '第三秒有遮挡')
+  const f = await fixture(model)
+  const seen: number[][] = []
+  f.host.samplePageFrames = async (_, times) => {
+    seen.push(times)
+    return { warnings: [], frames: times.map(seconds => ({ seconds, width: 4, height: 3, url: dataUrl, pixelHash: 'fixture' })) }
+  }
+  const run = await f.graph().run(start({ instruction: '做好后看两轮，只报告' }))
+  expect(run).toMatchObject({ status: 'completed', reply: '第三秒有遮挡' })
+  expect(model.requests[1]!.tools!.map(t => t.name)).not.toContain('observe')
+  expect(model.requests[2]!.tools!.map(t => t.name)).toEqual(['observe'])
+  expect(seen).toEqual([[1], [3]])
+  expect(await fs.readFile(f.file(), 'utf8')).toBe(source)
+})
+
 it('keeps a draft after a failed review without repeating the render', async () => {
-  const model = script([call('produce', { ...create, mode: 'html', reviewRequest: '完成后检查画面' })],
+  const model = script([call('produce', { ...create, mode: 'html', workflow: 'create_review' })],
     [call('write', { to, text: source, done: true, check: { views: ['top', 'top', '#quiz'] } })])
   const f = await fixture(model)
   const sample = f.host.samplePageFrames = vi.fn(async () => { throw new Error('renderer unavailable') })
@@ -514,16 +530,14 @@ it('keeps a draft after a failed review without repeating the render', async () 
 })
 
 it('drops progressive observation rights and draft pictures on the next ordinary edit', async () => {
-  const reviewRequest = '请多轮核查修正画面'
-  const model = script([call('produce', { ...create, mode: 'animation', reviewRequest })],
-    [call('write', { to, text: source, check: { times: [1], rounds: 'auto' } })],
-    [call('observe', { times: [2] })], '核查完毕',
+  const model = script([call('produce', { ...create, mode: 'animation', workflow: 'create_refine' })],
+    [write()], [call('observe', { times: [2] })], '核查完毕',
     [call('produce', { action: 'edit', mode: 'animation', to })],
     [call('patch', { to, changes: [{ old: '原文', text: '续改' }], done: true })])
   const f = await fixture(model)
   f.host.samplePageFrames = async (_, times) => ({ warnings: [],
     frames: times.map(seconds => ({ seconds, width: 4, height: 3, url: dataUrl, pixelHash: 'fixture' })) })
-  expect((await f.graph().run(start({ instruction: reviewRequest }))).status).toBe('completed')
+  expect((await f.graph().run(start({ instruction: '请多轮核查修正画面' }))).status).toBe('completed')
   expect(JSON.stringify(model.requests[3]!.messages)).toContain('data:image/png')
   expect((await f.graph().run(start({ instruction: '只改文字' }))).status).toBe('completed')
   const next = model.requests.at(-1)!

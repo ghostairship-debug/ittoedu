@@ -10,14 +10,16 @@ const rounds = z.union([z.int().positive(), z.literal('auto')]).optional()
 const check = z.strictObject({
   times: z.array(z.number().nonnegative()).min(1).optional(),
   views: z.array(name).min(1).optional(),
-  duration: z.number().positive().optional(), rounds,
-  reportOnly: z.boolean().optional().describe('只报告，不返修。'),
-}).describe('仅按用户本人本轮明确的画面核查要求随稿提交一次。动画选关键秒数 times，网页选视口或选择器 views，{} 自动取样。')
+  duration: z.number().positive().optional(),
+}).describe('最后一次写入时可指定本批画面。动画选关键秒数 times，网页选视口或选择器 views。省略则自动取样。')
 export type AuthorCheck = z.infer<typeof check>
 export const produceModeGuide = '代码动画、有声动画、动态漫画、定格或序列帧、视频作品选 animation，即使只保存 HTML 不导出 MP4。普通静态或轻量互动单页选 html，多文件工程选 project，原生 Office 选 office，果铃工程选 glx。'
 const produce = z.strictObject({ ...destinations, action: z.enum(['create', 'edit']),
   mode: z.enum(['html', 'project', 'animation', 'office', 'glx']).optional().describe(produceModeGuide),
-  reviewRequest: name.optional().describe('仅当用户明确要求核查所创作的画面，逐字摘录本轮该项完整原话。不要转述或引用附件。'),
+  workflow: z.enum(['create', 'create_review', 'create_refine']).optional().describe(
+    '默认 create 快速交稿。用户明确要求检查成稿画面选 create_review，集中核查一次。仅明确要求反复视觉核查或边做边看才选 create_refine，按需多轮，消耗较高。参考素材和品质要求本身均用默认流程。'),
+  rounds: z.int().positive().optional().describe('仅 create_refine 且用户指定观察批数时填上限。'),
+  reportOnly: z.boolean().optional().describe('用户只要核查报告、不允许看后修改时设为 true。'),
   save: z.boolean().optional().describe('默认 true 保存本次修改的原稿。用户明确要求先别保存或仅改草稿时设为 false。'),
   needReply: z.boolean().optional(), instruction: name.optional() })
 const deliver = z.strictObject({ ...destinations, save: z.boolean().optional() })

@@ -310,8 +310,7 @@ it.each([['blank.txt', '第一行'], ['blank.html', scene]])('writes the first t
 it.each([false, true])('returns the edited animation to its author for a check and optional repair (repair=%s)', async repair => {
   const url = 'data:image/png;base64,' + (await sharp({ create: { width: 4, height: 4, channels: 3, background: '#112233' } }).png().toBuffer()).toString('base64')
   const observed: { epoch: string; revision: number; source: string; times: readonly number[] }[] = []
-  const reviewRequest = '复看动作，有问题就修改'
-  const f = await studio([create({ action: 'edit', reviewRequest }),
+  const f = await studio([create({ action: 'edit', workflow: 'create_review' }),
     call('patch', { to, changes: [{ old: '朝霞', text: '暮色' }], done: true, check: { times: [0.4] } }),
     repair ? patch('暮色', '暮景') : '已核对'],
   async (draft, times) => {
