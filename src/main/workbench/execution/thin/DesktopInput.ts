@@ -7,9 +7,11 @@ import type { AgentTool } from '@earendil-works/pi-agent-core'
 import { containsTarget, readEditableTargetContent, readTarget } from '../../../../core/tools/ToolTargets'
 import { ToolError } from '../../../../core/tools/ToolError'
 import { htmlElementDetails } from '../../../../shared/html/htmlSourceEdits'
+import { isSourceDocumentModel } from '../../../../shared/workbench/document'
 import type { ModelJsonObject, ModelProvider } from '../../../../shared/workbench/modelProvider'
 import type { ExecutionRunRecord } from '../../../../shared/workbench/execution'
 import { formatExecutionFileContext } from '../../../../shared/workbench/fileContext'
+import { storyboardChatContext } from '../../../../shared/workbench/storyboardChat'
 import { isInsideRoot, type ApprovalDecision } from '../../../../shared/workbench/executionPermission'
 import { HTML_DRAFT_COMMIT_ITEM_ID } from '../../../../shared/workbench/executionEvents'
 import { advancementModeForAnswer, answerForModel, answerProblem, userQuestionInputSchema, userQuestionToolDefinition,
@@ -55,11 +57,13 @@ export class DesktopInput {
     this.signal.throwIfAborted()
     const { input, documentPaths } = this.log.record
     if (input.permission === 'read-only') throw new ToolError('read-only', '只读任务不能写入')
-    if (input.permission === 'full') return
     const document = input.documents.some(d => d.documentId === target) || documentPaths?.[target] !== undefined
     const binding = document ? (await this.options.documents.internalAPI.read(target)).binding : undefined
     const root = input.workspaceRoot
     const file = binding?.kind === 'file' ? binding.path : documentPaths?.[target] ?? (document ? undefined : target)
+    if (!options.external && file && this.options.documents.agentFiles?.hostReadOnlyRoot(path.resolve(root ?? '', file)))
+      throw new ToolError('read-only', '随附创作参考库只读，请在工作区另建副本。')
+    if (input.permission === 'full') return
     const outside = options.external || !!file && (!root || !isInsideRoot(root, path.resolve(root, file)))
     if (!options.native && !outside && (input.permission !== 'ask' || this.allowAll)) return
     const id = options.callId ?? randomUUID(), choice = pending<ApprovalDecision>(this.signal)
@@ -171,9 +175,13 @@ export class DesktopInput {
       const doc = await documents.internalAPI.read(ref.documentId)
       const name = doc.binding.kind === 'file' ? doc.binding.path : doc.binding.suggestedName
       const scoped = !!this.log.record.delegatedBy && !!ref.selection?.length || doc.binding.kind !== 'file' || !ref.writable.some(t => t.kind === 'document') || doc.model.resources.glx
-      const writable = scoped ? await Promise.all(ref.writable.map(async scope => ({
-        kind: scope.kind, target: await gateway.issueTarget(runId, ref.documentId, scope, { observed: doc }),
-      }))) : undefined
+      const writable = scoped ? await Promise.all(ref.writable.map(async scope => {
+        // text.replace needs a source range. A blank untitled draft has just one insertion point.
+        const target = scope.kind === 'document' && !ref.selection?.length && doc.binding.kind === 'untitled'
+          && isSourceDocumentModel(doc.model) && !doc.model.resources.glx && doc.model.source === ''
+          ? { kind: 'markdown-range' as const, from: 0, to: 0 } : scope
+        return { kind: target.kind, target: await gateway.issueTarget(runId, ref.documentId, target, { observed: doc }) }
+      })) : undefined
       const selection = await Promise.all((ref.selection ?? []).map(async scope => {
         const target = await gateway.issueTarget(runId, ref.documentId, scope, { readOnly: true, observed: doc })
         const exact = ref.writable.findIndex(item => JSON.stringify(item) === JSON.stringify(scope))
@@ -276,6 +284,11 @@ export class DesktopInput {
     if (typeof directOutput === 'object') return { ...base, direct: directOutput }
     this.singlePass = singlePass !== undefined || !!input.studioProposal
     const card = input.fileContext?.officeCard
+    const ordinary = !this.singlePass && !directOutput && !card && !input.workflow && !input.pendingStudioPlan
+      && !input.orchestration && !input.contentOutput
+    const board = ordinary && input.permission !== 'read-only' && input.fileContext?.storyboard
+    this.log.storyboard = !!board
+    if (ordinary && !base.controlled && selection.connection.capabilities.tools === 'unsupported') this.singlePass = true
     const context = card ? '' : await this.selection()
     if (card) this.selectionOnly = true
     else await this.selectionTools()
@@ -289,7 +302,8 @@ export class DesktopInput {
       parameters: question.inputSchema, executionMode: 'sequential', execute: async (id, args) => ({
         content: [{ type: 'text', text: JSON.stringify(await this.ask(args, id)) }], details: {},
       }) })
-    const instruction = singlePass ?? input.instruction
+    const boardContext = board ? storyboardChatContext(board, input.instruction) : ''
+    const instruction = singlePass ?? (this.singlePass ? boardContext : '') + input.instruction
     const extra = [facts, prior?.remainingGoal?.join('\n'),
       input.contentOutput?.visibleContext && JSON.stringify(input.contentOutput.visibleContext),
       formatExecutionFileContext(input.fileContext)]
@@ -355,14 +369,17 @@ export class DesktopInput {
     if (directOutput || this.singlePass) {
       const guide = directOutput === 'html' ? '直接返回完整 HTML 网页源码。'
         : directOutput === 'text' ? '只返回替换所选文字的新正文，保留未要求修改的内容。' : ''
-      record.messages.unshift({ role: 'system', content: [guide, extra, context].filter(Boolean).join('\n') })
-      record.initialMessageCount++
-      record.initialUserMessageIndex++
+      const content = [guide, extra, context].filter(Boolean).join('\n')
+      if (content) {
+        record.messages.unshift({ role: ordinary ? 'user' : 'system', content })
+        record.initialMessageCount++
+        record.initialUserMessageIndex++
+      }
     }
     if (context) mainMessages.push({ role: 'user', content: context, timestamp: record.createdAt })
     const supplemental = [extra, ...text].filter(Boolean).join('\n')
     return { ...base, instruction: userParts ? instruction : supplemental, images, userParts, context: supplemental,
-      mainMessages, mainContext: history.length ? history.join('\n') + '\n' : undefined }
+      mainMessages, mainContext: (history.length ? history.join('\n') + '\n' : '') + boardContext || undefined }
   }
 
   private async replaceText(handle: string, text: string) {
@@ -421,7 +438,7 @@ export class DesktopInput {
       if (response.outcome !== 'completed') throw new Error(response.error ?? response.outcome)
       return this.acceptDirect(textDeliveryBody({ role: 'assistant', content: response.text }))
     }
-    for await (const event of provider.stream({ selection: input.selection, requestId, tools: [], messages: [...record.messages] },
+    for await (const event of provider.stream({ selection: input.selection, requestId, messages: [...record.messages] },
       { signal: this.signal })) {
       if (event.type === 'response.failed') throw new Error(event.failure.message)
       if (event.type !== 'response.completed') continue

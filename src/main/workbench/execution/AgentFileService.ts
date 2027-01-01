@@ -189,6 +189,24 @@ export class AgentFileService implements AgentFilePort {
   private readOnlyRoots(context: AgentFileContext): readonly string[] {
     return [...this.hostReadOnlyRoots, ...(context.readOnlyRoots ?? [])]
   }
+  get referenceIndex() {
+    const root = this.hostReadOnlyRoots[0]
+    return root && path.join(root, 'creative-reference', 'README.md').replaceAll('\\', '/')
+  }
+  // The caller has already scoped write parents. Check the destination itself
+  // lexically so an as-yet uncreated file is protected as well.
+  hostReadOnlyRoot(absolutePath: string) {
+    return this.hostReadOnlyRoots.find(root => isInsideRoot(root, absolutePath))
+  }
+  async readHostReference(runId: string, absolutePath: string, kind: 'source' | 'image', signal: AbortSignal) {
+    const workspaceRoot = this.hostReadOnlyRoot(absolutePath)
+    if (!workspaceRoot) return
+    const context: AgentFileContext = { runId, workspaceRoot, permission: 'read-only', signal, assertActive: () => signal.throwIfAborted() }
+    if (kind === 'image') return { file: await this.filenameOrDirectory(context, absolutePath, false, true) }
+    const file = await this.resolveReadPath(context, absolutePath)
+    const { source, dirty } = await this.text.searchable(file, context)
+    return { file, source, dirty }
+  }
   releaseRun(runId: string): void {
     this.workbookViews.delete(runId)
     this.lastPrint.delete(runId)

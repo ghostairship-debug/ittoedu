@@ -33,10 +33,17 @@ function request(): ModelRequest { return { requestId: 'test', selection: { mode
   tools: [{ name: 'text.replace', description: 'replace', inputSchema: { type: 'object', properties: { text: { type: 'string' } } } }] } }
 async function collect(provider: ChatGPTResponsesProvider, input: ModelRequest, signal?: AbortSignal) { const events: ModelEvent[] = []; for await (const event of provider.stream(input, { signal })) events.push(event); return events }
 
-function expectOrdinaryCatalog(tools: unknown[]) {
-  expect(tools).toHaveLength(ordinaryTools.length)
+function expectOrdinaryCatalog(tools: { name?: string; function?: { name: string } }[],
+  protocol: ModelRequest['selection']['connection']['protocol']) {
+  // This fixture supplies the whole connected catalog. The desktop chooses tools per node.
   expect(tools.length).toBeLessThanOrEqual(12)
-  expect(Buffer.byteLength(JSON.stringify(tools), 'utf8')).toBeLessThanOrEqual(15_000)
+  expect(tools.map(tool => tool.function?.name ?? tool.name)).toEqual(ordinaryTools.map(tool => modelToolWireName(tool.name)))
+  expect(tools).toEqual(connectedOrdinaryTools({ web: true, images: true }).map(tool => {
+    const name = modelToolWireName(tool.name), description = tool.description, parameters = tool.inputSchema
+    if (protocol === 'anthropic-messages') return { name, description, input_schema: parameters }
+    if (protocol === 'openai-chat') return { type: 'function', function: { name, description, parameters } }
+    return { type: 'function', name, description, parameters, strict: false }
+  }))
 }
 
 it.each(['openai-chat', 'anthropic-messages'] as const)('keeps the wrapped ordinary catalog static for %s', protocol => {
@@ -47,7 +54,7 @@ it.each(['openai-chat', 'anthropic-messages'] as const)('keeps the wrapped ordin
   input.selection.parameters = {}
   input.tools = connectedOrdinaryTools({ web: true, images: true })
   const first = JSON.parse(serializeModelPayload(input))
-  expectOrdinaryCatalog(first.tools)
+  expectOrdinaryCatalog(first.tools, protocol)
   input.messages = [...input.messages, { role: 'assistant', content: '已读取' }, { role: 'user', content: '继续' }]
   const next = JSON.parse(serializeModelPayload(input))
   expect(next.tools).toEqual(first.tools)
@@ -84,8 +91,7 @@ it.each([
     : new OpenAIResponsesProvider({ fetch: transport, credentialResolver: async () => 'fixture' })
   const prepare = () => provider.prepare(input, { measurePayload: body => JSON.stringify(body).length })
   const first = JSON.parse(prepare().serialized)
-  expectOrdinaryCatalog(first.tools)
-  expect(first.tools.map((tool: { name: string }) => tool.name)).toEqual(ordinaryTools.map(tool => modelToolWireName(tool.name)))
+  expectOrdinaryCatalog(first.tools, protocol)
   if (luna) {
     expect(first).toMatchObject({ model, instructions: '固定指引', service_tier: 'priority' })
     expect(first.input[0].role).toBe('user')

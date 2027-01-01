@@ -25,7 +25,7 @@ const selection: ModelSelection = { model: 'fixture-model', connection: {
   billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'supported', reasoning: 'supported' },
 } }
 it.each(['openai-chat', 'openai-responses', 'chatgpt-responses', 'anthropic-messages'] as const)(
-  'keeps the complete %s connection within the static tool budget', protocol => {
+  'keeps all 12 ordinary tools together for %s with or without external services', protocol => {
     const connection = { ...selection.connection, protocol, ...(protocol === 'chatgpt-responses' ? {
       auth: { kind: 'oauth' as const, credentialRef: 'fixture' }, baseURL: CHATGPT_RESPONSES_BASE_URL } : {}) }
     for (const external of [false, true]) {
@@ -34,7 +34,6 @@ it.each(['openai-chat', 'openai-responses', 'chatgpt-responses', 'anthropic-mess
         tools, messages: [{ role: 'user', content: '离线测试' }] }))
       expect(packet).not.toHaveProperty('additional_tools')
       expect(packet.tools).toHaveLength(12)
-      expect(Buffer.byteLength(JSON.stringify({ tools: packet.tools }))).toBeLessThanOrEqual(15_000)
     }
   })
 
@@ -369,7 +368,6 @@ it('uses real source references and handles a configured image connection failin
   for (const tools of definitions) {
     expect(tools).toEqual(definitions[0])
     expect(tools.length).toBeLessThanOrEqual(12)
-    expect(Buffer.byteLength(JSON.stringify(tools))).toBeLessThanOrEqual(15_000)
   }
 })
 

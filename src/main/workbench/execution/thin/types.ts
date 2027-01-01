@@ -93,6 +93,16 @@ export type SpeechTiming = {
   clippedAtEnd?: boolean
   collapsedTake?: boolean
 }
+export interface RecordedClip extends SpeechTiming {
+  path: string
+  durationSeconds: number
+  role?: string
+  voice?: string
+  model?: string
+  kind: 'speech' | 'music' | 'sfx'
+  version: string
+  requestDigest: string
+}
 export interface ThinHost {
   nativeAuthor?(plan: Produce, kind: 'glx' | 'office'): Promise<NativeAuthor>
   /** Frozen, authorized project directory. The desktop owner retains per-file approvals. */
@@ -109,6 +119,7 @@ export interface ThinHost {
   readOnly?: boolean
   canObserve?: boolean
   priorUnknownMedia?: Set<string>
+  priorAudio?: Map<string, RecordedClip>
   onCommit?(commit: SourceCommit): Promise<void>
   priorDeliveries?: (DeliveryOperation & { fact?: TargetReceipt['fact'] })[]
   onDeliveryStart?(operation: DeliveryOperation): Promise<void>

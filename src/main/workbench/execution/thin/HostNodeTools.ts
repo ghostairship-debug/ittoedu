@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
-import { readdir } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { parse } from 'acorn'
 import { z } from 'zod'
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
 import type { ImageContent } from '@earendil-works/pi-ai'
 import { assertToolAdmitted, projectNodeTools, type GuolingToolProjection } from '../../../../core/tools/GuolingToolProjection'
 import { advanceAuthorSource, applySourceEdits, planSourceEdit } from '../../../../core/tools/sourceEdit'
+import { documentDigest } from '../../../../core/documents/documentDigest'
 import { javascriptKind } from '../../../../core/htmlImport/extractHtmlResources'
 import { htmlBaseHref, readHtmlSourceDocument } from '../../../../shared/html/htmlSourceParser'
 import { resolveHtmlBase, resolveRelative } from '../../../../shared/html/resourcePath'
@@ -16,19 +17,19 @@ import type { DocumentSnapshot } from '../../../../shared/workbench/document'
 import type { ModelJsonObject } from '../../../../shared/workbench/modelProvider'
 import { localSoundCues, localSoundNotation } from '../../../../shared/workbench/localSoundCues'
 import { nodeSchemas, produceModeGuide, type AuthorCheck } from './nodeSchemas'
-import { mediaFileInput } from '../../admittedMediaResource'
+import { mediaFileInput, wavDuration } from '../../admittedMediaResource'
 import { inlineThreeGuide } from '../../htmlImport/packagedModules'
 import { transcodeGeneratedImage } from '../../images/imageTranscode'
 import { MediaSubmissionError, type MediaGenerateInput, type MediaStartResult } from '../../media/MediaCapabilityService'
 import { contactSheetFrameBudget, stitchContactSheets } from '../contactSheet'
 import { errorMessage, type BrainToolExecutor } from '../executors/types'
-import { scopedArtifactParent, type SoundWriteReceipt } from '../HostArtifactDeliveryService'
+import { currentRecording, scopedArtifactParent, type SoundWriteReceipt } from '../HostArtifactDeliveryService'
 import { readFilmAudio } from '../filmRead'
-import { completeSoloAudio, type SoloAudio } from '../soloAudio'
+import { completeSoloAudio, timedAudioSources, type SoloAudio } from '../soloAudio'
 import { authorFile, observedPatch, rememberFragment, type AuthorSession } from './AuthorSessionStore'
 import { imageContent, imageUrl } from './GuolingStreamBridge'
 import { authorizedFile, projectPath, readSource, validateDeliveryPaths } from './HostDeliveryCoordinator'
-import type { Handoff, NativeAuthor, Produce, SourceCommit, SpeechTiming, ThinHost, VisualReview } from './types'
+import type { Handoff, NativeAuthor, Produce, RecordedClip, SourceCommit, ThinHost, VisualReview } from './types'
 
 export type { GuolingToolProjection, BrainToolExecutor }
 
@@ -54,6 +55,7 @@ const { main_session: { read: mainRead, produce, deliver, review_visual },
   author: { read, write, patch, speak, sound, image }, visual_review: { observe } } = nodeSchemas
 
 type Result = AgentToolResult<unknown>
+type AudioInput = MediaGenerateInput & Pick<RecordedClip, 'kind'>
 export const result = (data: unknown, images: ImageContent[] = []): Result => ({
   content: [{ type: 'text', text: typeof data === 'string' ? data : JSON.stringify(data) }, ...images], details: {},
 })
@@ -115,6 +117,11 @@ function sourceChecks(name: string, source: string) {
 
 export function mediaKey(root: string, tool: string, name: string) {
   return tool + ':' + normalizeWorkspacePath(path.resolve(root, name))
+}
+
+// Version and request identity stay in the host journal, outside the model prompt.
+function clipSummary({ version, requestDigest, kind, ...clip }: RecordedClip) {
+  return clip
 }
 
 function sampleDraftTimes(duration: number) {
@@ -246,6 +253,11 @@ export class HostNodeTools {
       || this.host.selectionOnly && ['read', 'inspect', 'ask_user'].includes(t.name))
   }
 
+  private referenceHint() {
+    const index = this.host.documents.agentFiles?.referenceIndex
+    return index ? '随附创作参考只读，按需从 ' + JSON.stringify(index) + ' 开始读（from，start=0）。' : ''
+  }
+
   private mainTools(allowOpenAgent: boolean) {
     const transfer = (handoff: Handoff): Result => {
       if (this.reviewComplete) throw new Error('本轮只读核查已结束，请直接报告结果。')
@@ -254,7 +266,7 @@ export class HostNodeTools {
       return { ...result('已交接'), details: { handoff }, terminate: true }
     }
     const reading = [
-      tool('read', '只读目标信息、directory 目录或 start/end 局部字符范围。禁止委派前替作者读源码定位。',
+      tool('read', '只读目标信息、directory 目录或 start/end 局部字符范围。禁止委派前替作者读源码定位。' + this.referenceHint(),
         mainRead, (p, s) => this.read(p, s), 'parallel'),
       ...this.host.mediaTools?.(this.runId) ?? [],
       ...(this.host.workspaceRoot && this.host.canObserve !== false ? [
@@ -271,7 +283,7 @@ export class HostNodeTools {
   }
 
   private reader(drafts?: Map<string, string>) {
-    return tool('read', '读当前稿。from 默认入口，start/end 是从零开始的字符区间，find 查词，directory 列目录，audio 给起止秒查音轨与时间线索。',
+    return tool('read', '读当前稿。from 默认入口，start/end 是从零开始的字符区间，find 查词，directory 列目录，audio 给起止秒查音轨与时间线索。' + this.referenceHint(),
       read, (p, s) => this.read(p, s, drafts), drafts ? 'sequential' : 'parallel')
   }
 
@@ -297,9 +309,10 @@ export class HostNodeTools {
     const soundGuide = soundEngine === 'codex'
       ? "默认使用 OpenAI Sound（generate_audio）生成 WAV。给路径 to，用自然语言 prompt 描述配乐或音效（风格、乐器、情绪、高潮点，配乐加 No vocals），传 durationSeconds（最多 180 秒）。显式传 engine: 'local' 才用本机合成。"
       : '本机生成 WAV，给文件路径 to。' + JSON.stringify(localSoundCues) + '\n' + localSoundNotation.sfx + '\n' + localSoundNotation.music
-    const speechResult = (clips: Awaited<ReturnType<HostNodeTools['audio']>>[]) => {
+    const speechResult = (clips: RecordedClip[]) => {
       const totalSpeechSeconds = Math.round(clips.reduce((sum, clip) => sum + clip.durationSeconds, 0) * 100) / 100
-      return result(clips.map((clip, i) => i === 0 ? { ...clip, totalSpeechSeconds } : clip))
+      const data = clips.map((clip, i) => i === 0 ? { ...clip, totalSpeechSeconds } : clip)
+      return { ...result(data.map(clipSummary)), details: { receipt: { kind: 'read', data } } }
     }
     const speechGuide = engine === 'codex'
       ? '默认在线使用 OpenAI Sound（Codex Sound）。text 只写台词（需明显笑声或叹气可在台词中加极短 [laughs]）。instructions 写该角色整体语气与节奏，绝不写性别、年龄、口音或音色描述，以免与声线冲突。同角色多句由宿主自动合批长录，保持音色连贯。voice 可选女1、男1、女2、男2，按需传 durationSeconds（单句含留白最多 170 秒）。'
@@ -309,23 +322,28 @@ export class HostNodeTools {
         + '不要猜测 voice 名称。通常省略 voice，传固定角色 role 和 language，由宿主自动分配不同声线。仅使用已明确列出的声线时才填 voice。'
         + '仅用户要求离线或未配置在线通道时使用本机 Kokoro，指定 engine:local 并省略 instructions 和 durationSeconds。',
         speak, async ({ lines }, signal) => {
-          const inputs = lines.map(({ to, text, ...options }): MediaGenerateInput =>
+          const inputs = lines.map(({ to, text, ...options }): AudioInput =>
             ({ ...options, engine: options.engine ?? engine, prompt: text, kind: 'speech', format: 'wav' }))
-          const ordered: (Awaited<ReturnType<HostNodeTools['audio']>> | undefined)[] = new Array(lines.length)
+          const ordered: (RecordedClip | undefined)[] = new Array(lines.length)
           const failures: { to: string; error: unknown }[] = []
           const { media } = this.host
           if (lines.length > 1 && media?.startSpeechBatch && inputs.every(input => input.engine === 'codex')) {
-            const assets: Awaited<ReturnType<HostNodeTools['newAsset']>>[] = []
+            const assets: (Awaited<ReturnType<HostNodeTools['newAsset']>> & { index: number })[] = []
             try {
-              for (const { to } of lines) assets.push(await this.reserveAudio(to, 'speak', signal))
-              const starts = await media.startSpeechBatch(this.runId, inputs, { signal })
-              for (const [i, { to }] of lines.entries()) {
-                try { ordered[i] = await this.finishAudio(assets[i]!.file, inputs[i]!, starts[i]!, signal) }
-                catch (error) { failures.push({ to, error }) }
+              for (const [index, { to }] of lines.entries()) {
+                ordered[index] = await this.recoveredAudio(to, inputs[index]!, signal)
+                if (!ordered[index]) assets.push({ index, ...await this.reserveAudio(to, 'speak', signal) })
+              }
+              const pending = assets.map(a => inputs[a.index]!)
+              const starts = pending.length ? await media.startSpeechBatch(this.runId, pending, { signal }) : []
+              for (const [i, { index, file }] of assets.entries()) {
+                try { ordered[index] = await this.finishAudio(file, inputs[index]!, starts[i]!, signal) }
+                catch (error) { failures.push({ to: lines[index]!.to, error }) }
               }
             } catch (error) {
-              if (assets.length < lines.length) failures.push({ to: lines[assets.length]!.to, error })
-              else for (const { to } of lines) failures.push({ to, error })
+              const reserved = assets.length + ordered.filter(Boolean).length
+              if (reserved < lines.length) failures.push({ to: lines[reserved]!.to, error })
+              else for (const { index } of assets) failures.push({ to: lines[index]!.to, error })
             } finally { for (const asset of assets) asset.release() }
           } else {
             const parallel = inputs.every(input => input.engine && input.engine !== 'local')
@@ -351,7 +369,10 @@ export class HostNodeTools {
         }),
       tool('sound', soundGuide,
         sound, async ({ to, ...input }, s) => {
-          try { return result(await this.audio(to, input, s)) }
+          try {
+            const data = await this.audio(to, input, s)
+            return { ...result(clipSummary(data)), details: { receipt: { kind: 'read', data } } }
+          }
           catch (error) {
             if (error instanceof MediaSubmissionError && error.outcome === 'unknown') return this.mediaFailure('sound', error, to)
             s.throwIfAborted()
@@ -420,19 +441,22 @@ export class HostNodeTools {
     if (p.directory) return result((await this.directory(p.directory)).map(e => e.name + (e.isDirectory() ? '/' : '')))
     const name = p.from ?? this.target
     if (!name) throw new Error('请提供 from 文件路径')
-    const file = this.baselineName(this.relative(name))
+    const requested = path.resolve(this.host.workspaceRoot, name)
+    const image = /\.(?:png|jpe?g|webp|gif)$/i.test(requested)
+    const reference = await this.host.documents.agentFiles?.readHostReference(this.runId, requested, image ? 'image' : 'source', signal)
+    const file = reference?.file ?? this.baselineName(this.relative(name))
     const draft = drafts?.get(name) ?? drafts?.get(file)
-    if (draft === undefined && /\.(?:png|jpe?g|webp|gif)$/i.test(file)) {
-      const asset = await authorizedFile(this.host, this.runId, file, 'read')
+    if (draft === undefined && image) {
+      const asset = reference ?? await authorizedFile(this.host, this.runId, file, 'read')
       const { bytes } = await this.host.documents.readCurrentMediaMaterial(asset.file, undefined, () => signal.throwIfAborted())
       const { imageThumbnail } = await import('../../imageThumbnail.js')
       const preview = await imageThumbnail(bytes)
       return result({ file, width: preview.width, height: preview.height },
         [{ type: 'image', mimeType: preview.mimeType, data: Buffer.from(preview.bytes).toString('base64') }])
     }
-    const doc = draft === undefined ? await this.current(file, signal) : undefined
-    const source = draft ?? doc!.model.source
-    const facts = { file, revision: doc?.revision, length: source.length, dirty: doc?.dirty ?? true }
+    const doc = !reference && draft === undefined ? await this.current(file, signal) : undefined
+    const source = reference?.source ?? draft ?? doc!.model.source
+    const facts = { file, revision: doc?.revision, length: source.length, dirty: reference?.dirty ?? doc?.dirty ?? true }
     const expose = (start: number, end: number) => {
       if (!doc || drafts) return
       // A partial read constrains even a sibling patch. Only a delivered full read
@@ -462,8 +486,31 @@ export class HostNodeTools {
     return result({ ...facts, start, text: source.slice(start, end) })
   }
 
-  private completeAudio(name: string, source: string) {
-    return this.recordings.length && /\.html?$/i.test(name) ? completeSoloAudio(source, name, this.recordings) : source
+  private async completeAudio(name: string, source: string, signal: AbortSignal) {
+    if (!/\.html?$/i.test(name)) return source
+    const recordings = [...this.recordings]
+    // A later edit can refer to an already published clip without invoking speak
+    // again. Only host-timed WAVs and confirmed takes belong to this pass.
+    const { workspaceRoot, priorAudio } = this.host
+    if (priorAudio?.size || source.includes('data-recorded-duration')) {
+      const measured = new Set<string>()
+      for (const { attributes, kind, src } of timedAudioSources(source, name)) {
+        if (!/\.wav$/i.test(src) || measured.has(src)) continue
+        const prior = priorAudio?.get(mediaKey(workspaceRoot, 'speak', src)) ?? priorAudio?.get(mediaKey(workspaceRoot, 'sound', src))
+        const auto = attributes['data-recorded-duration']
+        if (!prior && (!auto || auto !== attributes['data-duration'] || kind === 'other')) continue
+        measured.add(src)
+        try {
+          const { file, exists } = await authorizedFile(this.host, this.runId, src, 'read')
+          if (!exists) continue
+          const durationSeconds = wavDuration(await readFile(file, { signal }))
+          const track = prior?.kind ?? kind
+          if (durationSeconds && track !== 'other') recordings.push({ kind: track,
+            result: { kind: 'read', data: { status: 'written', relativePath: src, durationSeconds } } })
+        } catch { signal.throwIfAborted() } // Preserve timing if the asset is unavailable.
+      }
+    }
+    return recordings.length ? completeSoloAudio(source, name, recordings) : source
   }
 
   private async edit(input: z.infer<typeof nodeSchemas.author_check.write | typeof nodeSchemas.author_check.patch>, signal: AbortSignal) {
@@ -496,7 +543,7 @@ export class HostNodeTools {
     let modified = true
     if (!doc) {
       if (changes) throw new Error('未找到待改文件 ' + name)
-      next = this.completeAudio(name, next)
+      next = await this.completeAudio(name, next, signal)
       const active = () => signal.throwIfAborted()
       if (this.draftOnly) {
         const kind = /\.html?$/i.test(name) ? 'html' : fileCapabilities(name).sourceKind === 'markdown' ? 'markdown' : 'text'
@@ -519,7 +566,7 @@ export class HostNodeTools {
             ? observedPatch(this.files[name], doc, changes, revision => docs.registry.get(doc.documentId).readRevision(revision)?.model.source)
             : { content: next } })
         const applied = applySourceEdits(source, plan)
-        next = this.completeAudio(name, applied.source)
+        next = await this.completeAudio(name, applied.source, signal)
         if (changes && next === applied.source) ranges = applied.ranges
         notice = applied.advisories.map(a => a.message).join('\n') || undefined
         if (previous !== undefined) {
@@ -646,14 +693,14 @@ export class HostNodeTools {
     return receipt
   }
 
-  private mediaFailure(tool: string, error: unknown, failed: string, clips: unknown[] = [], targets = [failed]) {
+  private mediaFailure(tool: string, error: unknown, failed: string, clips: RecordedClip[] = [], targets = [failed]) {
     const unknown = error instanceof MediaSubmissionError && error.outcome === 'unknown'
     this.hasUnknownEffect ||= unknown
     if (unknown) for (const to of targets) (this.host.priorUnknownMedia ??= new Set()).add(mediaKey(this.host.workspaceRoot, tool, to))
     const message = errorMessage(error) + (unknown ? '，媒体请求结果未知，请先核对原请求，未重发' : '')
     const receipt = { kind: 'error', code: unknown ? 'tool-outcome-unknown' : 'tool-error', message,
       data: { clips, failed, ...(unknown && tool === 'speak' && { unknownTargets: targets }) } }
-    return { ...result({ clips, failed, error: message, code: receipt.code }), isError: true, details: { receipt } }
+    return { ...result({ clips: clips.map(clipSummary), failed, error: message, code: receipt.code }), isError: true, details: { receipt } }
   }
 
   private reserveAudio(to: string, tool: 'speak' | 'sound', signal: AbortSignal) {
@@ -661,14 +708,27 @@ export class HostNodeTools {
     return this.newAsset(tool, to, signal)
   }
 
-  private async audio(to: string, input: MediaGenerateInput, signal: AbortSignal) {
+  private async recoveredAudio(to: string, input: AudioInput, signal: AbortSignal) {
+    const key = mediaKey(this.host.workspaceRoot, input.kind === 'speech' ? 'speak' : 'sound', to)
+    const clip = this.host.priorAudio?.get(key)
+    if (!clip || this.host.priorUnknownMedia?.has(key)) return
+    signal.throwIfAborted()
+    const { file } = await authorizedFile(this.host, this.runId, to, 'read')
+    if (documentDigest(input) !== clip.requestDigest || !(await currentRecording({ path: file, version: clip.version }))?.original)
+      throw new Error('录音或请求已变化，未重录，请核对 ' + to)
+    return clip
+  }
+
+  private async audio(to: string, input: AudioInput, signal: AbortSignal) {
+    const recovered = await this.recoveredAudio(to, input, signal)
+    if (recovered) return recovered
     const { file, release } = await this.reserveAudio(to, input.kind === 'speech' ? 'speak' : 'sound', signal)
     try {
       return await this.finishAudio(file, input, this.host.media!.start(this.runId, input, { signal }), signal)
     } finally { release() }
   }
 
-  private async finishAudio(file: string, input: MediaGenerateInput, start: MediaStartResult | Promise<MediaStartResult>, signal: AbortSignal) {
+  private async finishAudio(file: string, input: AudioInput, start: MediaStartResult | Promise<MediaStartResult>, signal: AbortSignal): Promise<RecordedClip> {
     const media = this.host.media!
     try {
       const started = await start
@@ -678,16 +738,17 @@ export class HostNodeTools {
       if (job.status !== 'ready' || !resource) throw new MediaSubmissionError('unknown', job.jobId + ' ' + job.status + '，请查询原请求')
       const { bytes } = await media.readResource(this.runId, resource.resourceId)
       const written = await this.publish(file, 'media', resource.resourceId, bytes, signal, {
-        relativePath: this.relative(file), soundKind: input.kind === 'video' ? undefined : input.kind, role: input.role,
+        relativePath: this.relative(file), soundKind: input.kind, role: input.role,
         model: job.configuredModel, speed: job.speed, voice: job.voice, cue: job.cue, durationSeconds: resource.durationSeconds,
       })
       const durationSeconds = written.durationSeconds ?? resource.durationSeconds
       if (durationSeconds === undefined) throw new Error('录音已写入但未取得时长 ' + written.path)
       const name = this.relative(written.path)
-      if (input.kind !== 'video') this.recordings.push({ kind: input.kind,
+      this.recordings.push({ kind: input.kind,
         result: { kind: 'read', data: { status: written.status, relativePath: name, durationSeconds } } })
-      const { speechSpans, clippedAtEnd, collapsedTake } = resource as SpeechTiming
-      return { path: name, durationSeconds, role: input.role, voice: job.voice, model: job.configuredModel, speechSpans, clippedAtEnd,
+      const { speechSpans, clippedAtEnd, collapsedTake } = resource
+      return { path: name, durationSeconds, role: input.role, voice: job.voice, model: job.configuredModel,
+        version: written.version, requestDigest: documentDigest(input), kind: input.kind, speechSpans, clippedAtEnd,
         ...(collapsedTake ? { collapsedTake } : {}) }
     } catch (error) {
       if (signal.aborted && !(error instanceof MediaSubmissionError)) throw new MediaSubmissionError('unknown', errorMessage(error))

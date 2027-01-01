@@ -5,6 +5,7 @@ import { serializeModelPayload } from '../../providers/ModelProviderRouter'
 import type { ExecutionModelRecord, ExecutionRunRecord, ExecutionToolRecord } from '../../../../shared/workbench/execution'
 import type { ExecutionEventInput } from '../../../../shared/workbench/executionEvents'
 import type { ModelAssistantMessage, ModelProvider, ModelSelection, ModelUsage } from '../../../../shared/workbench/modelProvider'
+import { isStoryboardSuggestion, storyboardMessage } from '../../../../shared/workbench/storyboardChat'
 import type { ToolResult } from '../../../../shared/workbench/tools'
 import type { ExecutionEventStore } from '../ExecutionEventStore'
 import type { BrainExecutor } from '../executors/types'
@@ -17,6 +18,7 @@ const labels: Record<NodeName, string> = { main_session: '主会话', author: '�
 export class TurnJournal {
   node: NodeName = 'main_session'
   hasCommit = false
+  storyboard = false
   constructor(readonly record: ExecutionRunRecord, private events: ExecutionEventStore,
     readonly save: () => Promise<void>) {}
 
@@ -34,6 +36,7 @@ export class TurnJournal {
 
   enter(node: NodeName) {
     this.node = node
+    if (node !== 'main_session' && node !== 'host_deliver') this.storyboard = false
     return this.event('run-state', 'run.state', { status: 'running', label: labels[node],
       phase: node === 'host_deliver' ? 'tool' : 'waiting-response' })
   }
@@ -49,6 +52,7 @@ export class TurnJournal {
   }
 
   private async begin(requestId: string, selection: ModelSelection) {
+    if (this.storyboard) delete this.record.storyboardSuggestionIndex
     const { connection, model } = selection
     const request: ExecutionModelRecord = { requestId, state: 'sending',
       ...((this.node === 'author' || this.node === 'visual_review') && { kind: 'file-author' }),
@@ -60,6 +64,8 @@ export class TurnJournal {
   }
 
   private delta(id: string, type: 'text' | 'reasoning', text: string) {
+    // A storyboard reply can be a JSON edit. Display the completed text or its preview notice once.
+    if (this.storyboard && type === 'text') return
     this.events.enqueue(this.entry(id + ':' + type + '.delta', type, { requestId: id, text }, 'append'))
   }
 
@@ -78,7 +84,12 @@ export class TurnJournal {
     if (assistant) {
       request.assistantMessageIndex = this.record.messages.push(assistant) - 1
       request.state = 'completed'
-      if (assistant.content) await this.event(requestId + ':text.delta', 'text', { requestId, text: assistant.content })
+      if (assistant.content) {
+        const proposal = this.storyboard && !request.kind && request.finishReason === 'stop'
+          && !assistant.tool_calls?.length && isStoryboardSuggestion(assistant.content)
+        if (proposal) this.record.storyboardSuggestionIndex = request.assistantMessageIndex
+        await this.event(requestId + ':text.delta', 'text', { requestId, text: proposal ? storyboardMessage : assistant.content })
+      }
     } else request.state = 'failed'
     if (usage && request.usage !== usage) this.usage(request, usage)
     await this.save()

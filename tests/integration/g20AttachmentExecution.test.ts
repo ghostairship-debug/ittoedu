@@ -99,27 +99,38 @@ describe('attachment draft to canonical execution payload', () => {
     expect(reads).not.toHaveBeenCalled()
   })
 
-  it('sends image-only real HTTP bytes through the configured vision role and records the complete runtime/tools manifest', async () => {
+  it.each([undefined, 'read-only'] as const)('sends image-only real HTTP bytes through the configured vision role with permission %s', async permission => {
     const wire = await backend(), { service, conversation, identity } = await fixture(wire.baseURL)
     const bytes = await sharp({ create: { width: 4, height: 5, channels: 4, background: '#1978aa' } }).png().toBuffer()
     const snapshot = await service.attachments.receiveBytes({ name: 'same.png', bytes, source: { kind: 'paste' } })
     const attachments = [{ attachmentId: snapshot.id, representationId: 'original-image', role: 'reference' }]
     const draft = await service.operate({ type: 'draft', ...identity, expectedRevision: conversation.revision, text: '', documents: [], attachments }) as ConversationRecord
-    const sent = await service.operate({ type: 'send', ...identity, submissionId: randomUUID(), expectedRevision: draft.revision, text: '', documents: [], attachments }) as { run: ExecutionRunRecord; conversation: ConversationRecord }
+    const sent = await service.operate({ type: 'send', ...identity, submissionId: randomUUID(), expectedRevision: draft.revision,
+      ...(permission && { permission }), text: '', documents: [], attachments }) as { run: ExecutionRunRecord; conversation: ConversationRecord }
     const run = await service.engine.wait(sent.run.runId)
     expect(run.status, JSON.stringify(run.failure)).toBe('completed')
     expect(wire.bodies).toHaveLength(1)
     const body = JSON.parse(wire.bodies[0])
-    expect(body.model).toBe('configured-vision'); expect(body.tools.length).toBeGreaterThan(0)
-    expect(body.messages[0].role).toBe('system'); expect(body.messages[1].content).toContain('本次固定文档与权限')
-    expect(body.messages[2]).toEqual({ role: 'user', content: [
+    expect(body.model).toBe('configured-vision')
+    expect(run.input).toMatchObject({ permission: permission ?? 'full', documents: [], selectionSource: { role: 'vision' } })
+    expect(body.messages[0].role).toBe('system')
+    expect(body.messages.at(-1)).toEqual({ role: 'user', content: [
       { type: 'text', text: expect.stringContaining(snapshot.name) },
       { type: 'image_url', image_url: { url: `data:image/png;base64,${bytes.toString('base64')}` } },
     ] })
-    expect(run.initialPayload?.explicitAttachments).toMatchObject([{ attachmentId: snapshot.id, messageIndex: 2, contentIndex: 1 }])
-    expect(run.initialPayload).toMatchObject({ payloadDigest: createHash('sha256').update(wire.bodies[0]).digest('hex'), totals: { serializedBytes: Buffer.byteLength(wire.bodies[0]) }, selectionSource: { role: 'vision' }, delivery: { status: 'sent' }, readStatus: 'unknown', userText: null })
-    expect(run.initialPayload!.automaticContext).toHaveLength(2)
-    expect(run.requests[0].payload).toMatchObject({ phase: 'initial', digest: run.initialPayload!.payloadDigest })
+    expect(run.initialPayload?.explicitAttachments).toMatchObject([{ attachmentId: snapshot.id, representationId: 'original-image',
+      role: 'reference', messageIndex: body.messages.length - 1, contentIndex: 1 }])
+    expect(run.initialPayload).toMatchObject({ payloadDigest: createHash('sha256').update(wire.bodies[0]).digest('hex'),
+      totals: { serializedBytes: Buffer.byteLength(wire.bodies[0]), imageBytes: bytes.length },
+      delivery: { status: 'sent', requestId: run.requests[0].requestId }, readStatus: 'unknown', userText: null })
+    expect(run.initialPayload!.automaticContext).toHaveLength(body.messages.length - 1)
+    const tools = body.tools.map((tool: { function: { name: string } }) => tool.function.name)
+    expect(tools).toContain('read')
+    if (permission === 'read-only') {
+      for (const name of ['produce', 'deliver', 'write', 'patch']) expect(tools).not.toContain(name)
+    } else expect(tools).toContain('produce')
+    expect(run.initialPayload!.tools.map(tool => tool.name)).toEqual(tools)
+    expect(run.requests[0]).toMatchObject({ state: 'completed', selection: { model: body.model } })
     expect(sent.conversation.inputAttachments).toEqual([])
     expect(sent.conversation.messages[0].attachmentIds).toEqual([snapshot.id])
     expect(Buffer.from((await service.attachments.readRepresentation(snapshot.id, 'original-image')).bytes)).toEqual(bytes)
@@ -130,10 +141,15 @@ describe('attachment draft to canonical execution payload', () => {
     }
     const followup = await service.operate({ type: 'send', ...identity, submissionId: randomUUID(), expectedRevision: completed.revision, text: '继续说明图中颜色', documents: [], attachments: [] }) as { run: ExecutionRunRecord }
     const followed = await service.engine.wait(followup.run.runId), nextBody = JSON.parse(wire.bodies[1])
+    expect(followed.status).toBe('completed')
     expect(nextBody.model).toBe('conversation')
     expect(nextBody.messages.some((message: { content: unknown }) => JSON.stringify(message.content).includes(bytes.toString('base64')))).toBe(false)
     expect(followed.initialPayload!.explicitAttachments).toEqual([])
-    expect(followed.initialPayload!.automaticContext.some(item => item.provenance.kind === 'history' && item.provenance.id.includes(sent.run.runId))).toBe(true)
+    // The host keeps source IDs on the frozen input. The model receives a compact history without the image.
+    expect(followed.input.inputContext?.context.some(item => item.provenance.kind === 'history' && item.provenance.id.includes(sent.run.runId))).toBe(true)
+    const history = JSON.stringify(nextBody.messages.slice(0, -1))
+    expect(history).toContain(snapshot.name)
+    expect(history).toContain('附件已收到')
   })
 
   it('sends an actual large inline payload in full and accepts an unextracted original as a source index', async () => {

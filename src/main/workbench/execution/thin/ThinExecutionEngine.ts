@@ -37,7 +37,7 @@ import { prepareNativeAuthor } from './NativeAuthor'
 import { DesktopInput } from './DesktopInput'
 import { officeCardAuxiliaryAllowed, officeSelectionLocked } from '../officeCardScope'
 import { TurnJournal } from './TurnJournal'
-import type { DeliveryOperation, ThinHost, ThinRun } from './types'
+import type { DeliveryOperation, RecordedClip, ThinHost, ThinRun } from './types'
 
 export { trustedRunDocumentIds }
 export interface ThinExecutionEngineOptions {
@@ -544,17 +544,30 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
   private async priorEffects(parent: string) {
     const operations: NonNullable<ThinHost['priorDeliveries']> = []
     const priorUnknownMedia = new Set<string>()
+    const priorAudio = new Map<string, RecordedClip>()
+    // Older summaries did not bind the request or the published file version.
+    const confirmedClip = (clip: unknown): clip is RecordedClip => isObject(clip) && typeof clip.path === 'string'
+      && typeof clip.durationSeconds === 'number' && typeof clip.version === 'string' && typeof clip.requestDigest === 'string'
+      && (clip.kind === 'speech' || clip.kind === 'music' || clip.kind === 'sfx')
     for (const runId of await this.options.runs.taskLineage(parent)) {
       const record = await this.options.runs.read(runId)
       if (!record) throw new Error('原交付记录不可读，未重放')
       for (const tool of record.tools.slice().reverse()) {
         const { name, input } = tool.call
         if (['speak', 'sound', 'image'].includes(name) && !tool.notInvokedReason) {
+          const root = record.input.workspaceRoot
+          const data = tool.result?.kind === 'error' && isObject(tool.result.data) ? tool.result.data : undefined
+          if (root && name !== 'image' && tool.state === 'returned') {
+            const published = tool.result?.kind === 'read' ? tool.result.data : data?.clips
+            for (const clip of Array.isArray(published) ? published : [published]) {
+              if (!confirmedClip(clip)) continue
+              const key = mediaKey(root, name, clip.path)
+              if (!priorAudio.has(key)) priorAudio.set(key, clip)
+            }
+          }
           const unknown = tool.state === 'executing' || tool.observationFailure?.outcome === 'unknown'
             || tool.result?.kind === 'error' && tool.result.code === 'tool-outcome-unknown'
-          if (unknown && record.input.workspaceRoot) {
-            const root = record.input.workspaceRoot
-            const data = tool.result?.kind === 'error' && isObject(tool.result.data) ? tool.result.data : undefined
+          if (unknown && root) {
             const mark = (to: unknown) => {
               if (typeof to === 'string' && to) priorUnknownMedia.add(mediaKey(root, name, to))
             }
@@ -590,7 +603,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
           revision: args.revision ?? tool.hostExpectedDocument?.revision ?? fact?.currentRevision ?? 0, fact })
       }
     }
-    return { priorDeliveries: operations, priorUnknownMedia }
+    return { priorDeliveries: operations, priorUnknownMedia, priorAudio }
   }
 
   private async execute(active: Active, turn: ThinRun) {
@@ -652,7 +665,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
     if (result.delivery) log.remaining(result.delivery)
     if (result.unresolved?.length) record.remainingGoal = [...record.remainingGoal ?? [], ...result.unresolved]
     record.status = result.status === 'paused' ? 'interrupted' : result.status
-    if (result.delivery || result.unresolved?.length || turn.controlled) {
+    if (result.delivery || result.unresolved?.length || turn.controlled && record.storyboardSuggestionIndex === undefined) {
       const receipts = result.delivery?.targets.filter(t => t.status === 'delivered').map(t => t.destination) ?? []
       const text = [result.reply || (receipts.length ? '已交付 ' + receipts.join('、') : ''),
         ...record.remainingGoal ?? []].filter(Boolean).join('\n')

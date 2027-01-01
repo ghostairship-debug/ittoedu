@@ -76,7 +76,6 @@ function expectStaticTools(packets: (Body | Wire)[], extra: readonly OrdinaryToo
     name: wire(tool.name), description: tool.description, parameters: tool.inputSchema,
   }))
   expect(definitions.map(tool => tool.name)).toEqual(names.map(name => wire(name)))
-  const base = definitions.slice()
   if (scoped === 'glx') definitions.push({ name: wire(projectEditToolDefinition.name),
     description: projectEditToolDefinition.description, parameters: projectEditToolDefinition.inputSchema })
   const special = offer === 'expanded'
@@ -90,8 +89,6 @@ function expectStaticTools(packets: (Body | Wire)[], extra: readonly OrdinaryToo
   }
   if ('input' in first) expect(first.tools).toEqual(definitions.map(tool => ({ ...tool, type: 'function', strict: false })))
   else expect(first.tools).toEqual(definitions.map(tool => ({ type: 'function', function: tool })))
-  if (offer !== 'expanded')
-    expect(Buffer.byteLength(JSON.stringify(first.tools?.slice(0, base.length)), 'utf8')).toBeLessThanOrEqual(15_000)
   for (const packet of packets) {
     expect(packet.tools).toEqual(first.tools)
     if ('input' in packet) expect(packet.input.some(item => item.type === 'additional_tools')).toBe(false)

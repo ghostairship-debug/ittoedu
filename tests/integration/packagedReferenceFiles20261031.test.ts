@@ -4,6 +4,8 @@ import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, expect, it } from 'vitest'
 import { workbenchReferenceLibrary } from '../../src/main/workbench/referenceLibrary'
+import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkillService'
+import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ThinExecutionEngine } from '../../src/main/workbench/execution/thin/ThinExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
@@ -29,8 +31,9 @@ async function fixture() {
 }
 async function run(h: Awaited<ReturnType<typeof fixture>>, permission: 'read-only' | 'full',
   steps: Array<{ name: string; input: Record<string, unknown> }>, workspaceRoot = h.workspace) {
-  let turn = 0
+  let turn = 0, readDescription: string | undefined
   const provider: ModelProvider = { async *stream(request) {
+    readDescription ??= request.tools?.find(tool => tool.name === 'read')?.description
     const step = steps[turn++]
     const calls = step ? [{ id: `call-${turn}`, type: 'function' as const,
       function: { name: step.name, arguments: JSON.stringify(step.input) } }] : []
@@ -42,7 +45,7 @@ async function run(h: Awaited<ReturnType<typeof fixture>>, permission: 'read-onl
   const engine = new ThinExecutionEngine({ documents: h.host, gateway: h.host.tools, provider, runs: new ExecutionRunStore(path.join(h.root, 'runs')), events: new ExecutionEventStore({ directory: path.join(h.root, 'events') }) })
   const started = await engine.start({ conversationId: 'references', taskId: 'read-installed-library', instruction: '检查随包参考范围，不授予其他根',
     documents: [], workspaceRoot, permission, selection })
-  return engine.wait(started.runId)
+  return { ...await engine.wait(started.runId), readDescription }
 }
 
 it.each([['a😀b', 2, 'a', true], ['😀', 1, '😀', false], ['😀b', 1, '😀', true]] as const)(
@@ -84,14 +87,26 @@ it('uses the same narrow packaged root while a development Skill override grants
   expect(workbenchReferenceLibrary({ isPackaged: true, resourcesPath: missingResources, appPath: h.workspace }).readOnlyRoots).toEqual([])
 })
 
-it('the actual Engine file.read sees installed references without a caller-supplied read root and rejects their siblings', async () => {
+it('reads the installed Skill reference through the current read tool and rejects its siblings', async () => {
   const h = await fixture()
+  const skills = new BundledSkillService(bundledSkills, h.location)
+  const guide = await skills.read({ skill: 'orchestrate-workflow', path: 'references/creative-reference.md', offset: 0, limit: 1000 })
+  if (guide.status !== 'read') throw new Error(guide.status)
+  const from = guide.content.match(/`([^`]+\/creative-reference\/README\.md)`/)?.[1]
+  expect(from).toBe(h.filename.replaceAll('\\', '/'))
+  const linked = path.join(h.library, 'alias'), sibling = path.join(h.resources, 'unrelated')
+  await fs.mkdir(sibling)
+  await fs.copyFile(h.outside, path.join(sibling, 'not-reference.md'))
+  await fs.symlink(sibling, linked, process.platform === 'win32' ? 'junction' : 'dir')
   const ended = await run(h, 'read-only', [
-    { name: 'file.read', input: { path: h.filename } },
-    { name: 'file.read', input: { path: h.outside } },
+    { name: 'read', input: { from, start: 0 } },
+    { name: 'read', input: { from: h.outside, start: 0 } },
+    { name: 'read', input: { from: path.join(linked, 'not-reference.md'), start: 0 } },
   ])
+  expect(ended.readDescription).toContain(from)
   expect(ended.tools[0]?.result).toMatchObject({ kind: 'read', data: { text: 'Installed reference: keep the original read-only.', dirty: false } })
-  expect(ended.tools[1]?.result).toMatchObject({ kind: 'error', code: 'file-tool-failed' })
+  expect(ended.tools[1]?.result).toMatchObject({ kind: 'error', message: expect.stringContaining('授权工程目录') })
+  expect(ended.tools[2]?.result).toMatchObject({ kind: 'error', message: expect.stringContaining('符号链接') })
   expect(await fs.readdir(h.workspace)).toEqual([])
 })
 
@@ -104,20 +119,39 @@ it('ships the design comparison beside its index and reads its real bytes from t
   expect(referenceFilter.split(/\r?\n/).map(line => line.trim())).toContain('- ' + resource)
   const filename = path.join(h.library, resource)
   await fs.copyFile(path.resolve(resource), filename)
-  const ended = await run(h, 'read-only', [{ name: 'file.read', input: { path: filename } }])
-  expect(ended.tools[0]?.result).toMatchObject({ kind: 'read', data: { text: source, dirty: false } })
+  const ended = await run(h, 'read-only', Array.from({ length: Math.ceil(source.length / 1600) }, (_, i) =>
+    ({ name: 'read', input: { from: filename, start: i * 1600, end: (i + 1) * 1600 } })))
+  expect(ended.tools.map(({ result }) => {
+    expect(result).toMatchObject({ kind: 'read', data: { dirty: false } })
+    return result?.kind === 'read' ? (result.data as { text: string }).text : ''
+  }).join('')).toBe(source)
+  expect(await fs.readdir(h.workspace)).toEqual([])
+})
+
+it('previews a bundled illustration through the same read tool without copying it into the project', async () => {
+  const h = await fixture(), resource = 'creative-reference/samples/drawings/evidence.png'
+  const from = path.join(h.library, resource)
+  await fs.mkdir(path.dirname(from), { recursive: true })
+  await fs.copyFile(path.resolve(resource), from)
+  const ended = await run(h, 'read-only', [{ name: 'read', input: { from } }])
+  expect(ended.tools[0]?.result).toMatchObject({ kind: 'read', data: { width: expect.any(Number), height: expect.any(Number) } })
   expect(await fs.readdir(h.workspace)).toEqual([])
 })
 
 it('the actual Engine cannot patch a reference alias at full permission even with an overlapping workspace, but ordinary user writes still work', async () => {
   const h = await fixture(), alias = path.join(h.workspace, 'reference-alias')
   await fs.symlink(h.library, alias, process.platform === 'win32' ? 'junction' : 'dir')
+  const to = path.join(h.workspace, 'user-note.txt')
+  const changes = [{ old: 'Installed reference', text: 'Overwritten' }]
   const ended = await run(h, 'full', [
-    { name: 'file.patch', input: { path: path.join(alias, 'creative-reference', 'README.md'), oldText: 'Installed reference', newText: 'Overwritten' } },
-    { name: 'file.write', input: { mode: 'create', path: path.join(h.workspace, 'user-note.txt'), content: 'Explicit ordinary user write' } },
+    { name: 'produce', input: { action: 'create', to } },
+    { name: 'patch', input: { to: path.join(alias, 'creative-reference', 'README.md'), changes } },
+    { name: 'patch', input: { to: h.filename, changes } },
+    { name: 'write', input: { to, text: 'Explicit ordinary user write', done: true } },
   ], h.root)
-  expect(ended.tools[0]?.result).toMatchObject({ kind: 'error', code: 'file-tool-failed' })
-  expect(ended.tools[1]?.result).toMatchObject({ kind: 'read', data: { saved: true } })
+  expect(ended.tools[1]?.result).toMatchObject({ kind: 'error', message: expect.stringContaining('符号链接') })
+  expect(ended.tools[2]?.result).toMatchObject({ kind: 'error', message: expect.stringContaining('只读') })
+  expect(ended.tools[3]?.result).toMatchObject({ kind: 'read' })
   expect(await fs.readFile(h.filename, 'utf8')).toBe('Installed reference: keep the original read-only.')
   expect(await fs.readFile(path.join(h.workspace, 'user-note.txt'), 'utf8')).toBe('Explicit ordinary user write')
 })
@@ -150,10 +184,14 @@ it('the sole file owner combines immutable reference roots with current assembly
 it('the actual Engine and prepared-course creation cannot bypass reference immutability, while exact outside-directory approval still creates ordinary files', async () => {
   const h = await fixture(), alias = path.join(h.workspace, 'reference-alias')
   await fs.symlink(h.library, alias, process.platform === 'win32' ? 'junction' : 'dir')
+  const to = path.join(h.workspace, 'draft.txt')
   const ended = await run(h, 'full', [
-    { name: 'file.write', input: { mode: 'create', path: path.join(alias, 'creative-reference', 'forbidden.txt'), content: '不可写入' } },
+    { name: 'produce', input: { action: 'create', to } },
+    { name: 'write', input: { to: path.join(alias, 'creative-reference', 'forbidden.txt'), text: '不可写入' } },
+    { name: 'write', input: { to: path.join(h.library, 'creative-reference', 'forbidden.txt'), text: '不可写入' } },
   ], h.root)
-  expect(ended.tools[0]?.result).toMatchObject({ kind: 'error', code: 'file-tool-failed' })
+  expect(ended.tools[1]?.result).toMatchObject({ kind: 'error', message: expect.stringContaining('符号链接') })
+  expect(ended.tools[2]?.result).toMatchObject({ kind: 'error', message: expect.stringContaining('只读') })
   const context: AgentFileContext = { runId: 'create-guard', workspaceRoot: h.workspace, permission: 'workspace',
     approvedOutsideDirectory: await fs.realpath(h.resources) }
   await expect(h.host.agentFiles.createPreparedCourse({ ...context, permission: 'full' },

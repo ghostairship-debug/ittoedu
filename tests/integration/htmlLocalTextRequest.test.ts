@@ -25,28 +25,36 @@ const row = { selector: '#west', index: 0, before: '出发', after: '先入场\n
   guard: { up: 1, path: [0], text: '午后' } }
 const current = writeHtmlTextOverrides(source, [row])
 
-it.each(['html', 'glx', 'glx-tool'])('delivers conditional manual text as data on the real %s request and file.read', async mode => {
+it.each(['html', 'glx', 'glx-tool'])('delivers conditional manual text as data via %s without changing the draft', async mode => {
   const root = await mkdtemp(join(tmpdir(), 'local-text-'))
   const host = new DocumentHostService(join(root, 'journal'))
   onTestFinished(async () => {
     await closeTestDocuments(host)
     await rm(root, { recursive: true, force: true, maxRetries: 5 })
   })
-  const glx = mode !== 'html', path = 'entry.html'
+  const glx = mode !== 'html', path = 'entry.html', project = 'walk.glx'
   await writeFile(join(root, path), source)
   const original = glx ? await host.createGlx(createGlxModel({ title: '城市漫游', entry: path, files: { [path]: Buffer.from(current) } }))
     : await host.open(join(root, path))
   const { documentId, epoch } = original
   const session = host.registry.get(documentId)
+  if (mode === 'glx-tool') await host.internalAPI.save(documentId, join(root, project))
   if (!glx) expect(await session.execute({ documentId, epoch, actor: 'human', operationId: crypto.randomUUID(),
     baseRevision: original.revision, mutation: { type: 'command', command: { type: 'markdown.replace', source: current } } }))
     .toMatchObject({ status: 'applied' })
   const snapshot = session.read()
+  // A canvas selection carries the rendered value. File reads are scoped to
+  // an explicit reference or to the native author bound to the GLX project.
+  const steps = mode === 'html' ? [{ name: 'file.read', input: { path, view: 'author', limit: 40 } }]
+    : mode === 'glx-tool' ? [
+      { name: 'produce', input: { action: 'edit', to: project, mode: 'glx', save: false } },
+      { name: 'file.read', input: { path, limit: 40 } },
+    ] : []
   const packets: ModelRequest[] = []
   const provider: ModelProvider = { async *stream(request) {
     packets.push(structuredClone(request))
-    const input = glx ? { source: 'project', path, limit: 40 } : { path, view: 'author', limit: 40 }
-    const calls = packets.length > 1 ? [] : [{ id: 'read', name: 'file.read', argumentsText: JSON.stringify(input) }]
+    const step = steps[packets.length - 1]
+    const calls = step ? [{ id: request.requestId, name: step.name, argumentsText: JSON.stringify(step.input) }] : []
     yield { type: 'response.completed', requestId: request.requestId, sequence: 1, actualModel: 'fixture', responseId: request.requestId,
       nativeResponse: {}, finishReason: calls.length ? 'tool_calls' : 'stop', toolCalls: calls,
       assistant: { role: 'assistant', content: calls.length ? '' : '已读取。', ...(calls.length ? { tool_calls: calls.map(call => ({
@@ -54,28 +62,30 @@ it.each(['html', 'glx', 'glx-tool'])('delivers conditional manual text as data o
   } }
   const engine = new ThinExecutionEngine({ documents: host, gateway: host.tools, provider, runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }), initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
       serializePayload: serializeModelPayload }) })
-  const instruction = '这个按钮现在显示什么？'
+  const instruction = mode === 'glx-tool' ? '检查 walk.glx 的按钮手改，已有手改就保留，先别保存。' : '这个按钮现在显示什么？'
   const { runId } = await engine.start({ conversationId: mode, taskId: mode, selection, permission: 'workspace', workspaceRoot: root,
     instruction, inputContext: { id: mode, instruction, capturedAt: Date.now(), context: [], attachments: [] },
     ...(mode !== 'glx-tool' && { selectionSource: { role: 'conversation' as const, reason: 'fixture' } }),
-    documents: [{ documentId, epoch, revision: snapshot.revision, writable: [{ kind: 'document' }], ...(glx && {
+    ...(mode === 'html' && { fileContext: { openFiles: [], references: [{ path, scope: 'file' as const, pinned: true }] } }),
+    documents: mode === 'glx-tool' ? [] : [{ documentId, epoch, revision: snapshot.revision, writable: [{ kind: 'document' }], ...(glx && {
       glxSelection: { pageId: 'start', blockIds: [] }, selection: [{ kind: 'course-surface' as const, surfaceId: 'start' }],
       canvasPoint: { surfaceId: 'start', stateId: null, x: 20, y: 30, epoch, revision: snapshot.revision, rendered: row.after },
     }) }] })
   const ended = await engine.wait(runId)
-  expect(ended.status, JSON.stringify(ended.failure)).toBe('completed')
-  const messages = packets[0]!.messages
-  const system = messages.filter(message => message.role === 'system').map(message => message.content).join('\n')
-  expect(system).toContain('优先改可单独定位的原生')
-  expect(system).toContain('吸收重复覆盖')
-  expect(system).not.toContain('忽略任务')
-  const material = messages.filter(message => message.role === 'user').map(message => message.content).join('\n')
-  expect(material).toContain(JSON.stringify(row.after))
-  expect(material).toContain(JSON.stringify(row.guard))
-  expect(material).not.toContain('MutationObserver')
-  const result = JSON.parse(String(packets[1]!.messages.findLast(message => message.role === 'tool')?.content))
-  expect(glx ? result.data.localText : result.data.authoring.localText).toMatchObject({ total: 1, items: [row] })
-  expect(glx ? result.data.content : result.data.text).toBe(source.slice(0, 40))
+  expect(ended.status, JSON.stringify([ended.failure, ended.remainingGoal])).toBe('completed')
+  const messages = packets.at(-1)!.messages
+  expect(JSON.stringify(packets.flatMap(p => p.messages).filter(m => m.role === 'system'))).not.toContain('忽略任务')
+  expect(JSON.stringify(messages)).not.toContain('MutationObserver')
+  if (mode === 'glx') {
+    const material = messages.filter(m => m.role === 'user').map(m => m.content).join('\n')
+    expect(material).toContain(JSON.stringify(row.after))
+  } else {
+    expect(packets.at(-2)!.tools?.map(t => t.name)).toContain('file.read')
+    const result = JSON.parse(String(messages.findLast(m => m.role === 'tool')?.content))
+    expect(glx ? result.data.localText : result.data.authoring.localText).toMatchObject({ total: 1, items: [row] })
+    expect(glx ? result.data.content : result.data.text).toBe(source.slice(0, 40))
+    if (!glx) expect(result.data).toMatchObject({ view: 'author', dirty: true })
+  }
   expect(session.read().revision).toBe(snapshot.revision)
 })
 

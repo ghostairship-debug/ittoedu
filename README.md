@@ -13,6 +13,8 @@ npm start
 
 首次准备依赖用 `npm ci`。`npm start` 构建桌面版后启动，`npm run start:quick` 检查并按需更新构建后启动，开发调试用 `npm run dev`。命令见 [package.json](package.json)。
 
+本地打包前用 `npm run build` 检查能力清单与类型，构建桌面端，核验产物字体，并运行随包资源、启动、HTML 与代码动画创作测试。`npm run dist:win` 在这些检查通过后生成 Windows x64 便携版和目录版。全量单元与集成测试用 `npm test`，正式发布验收用 `npm run verify:release`。
+
 ## 先试一份作品
 
 打开资料所在文件夹作为工作空间。已有网页可直接打开。需要组合多个原件时，在文件树选「新建 果铃工程」，点「插入原件」或「导入网页」，编辑后点「试运行」。按 Ctrl+S 保存 `.glx`。在「交付」里选读者网页、可编辑工程或单个原件。详见[用户指南](docs/USER_GUIDE.md)。

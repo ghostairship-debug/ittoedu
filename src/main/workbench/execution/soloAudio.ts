@@ -169,6 +169,22 @@ export async function recordSoloAudio(name: string, args: unknown, key: string, 
   return JSON.stringify(many ? { takes: receipts } : receipts[0])
 }
 
+export function* timedAudioSources(html: string, entry: string) {
+  const { roots } = inspectHtmlSource(html)
+  let folder = path.posix.dirname(entry.replace(/\\/g, '/'))
+  const base = flattenHtmlSourceNodes(roots).find(n => n.name === 'base' && 'href' in n.attributes)?.attributes.href?.trim()
+  if (base && !/^[?#]/.test(base)) {
+    const local = resolveRelative(folder, base.endsWith('/') ? base + 'index.html' : base)
+    if (!local) return
+    folder = path.posix.dirname(local)
+  }
+  for (const { from, at, attributes, kind } of filmAudioTags(roots)) {
+    if (at === undefined || !attributes.src) continue
+    const src = resolveRelative(folder, attributes.src)
+    if (src && !src.includes('\0')) yield { from, attributes, kind, src }
+  }
+}
+
 // "data-recorded-duration" stores the last generated value. An unmarked
 // duration, or one that differs from that value, belongs to the author.
 function audioEdits(html: string, entry: string, recordings: readonly SoloAudio[],
@@ -187,19 +203,8 @@ function audioEdits(html: string, entry: string, recordings: readonly SoloAudio[
   const edits: LocatedEdit[] = []
   if (!files.size) return edits
 
-  const { roots } = inspectHtmlSource(html)
-  let folder = path.posix.dirname(entry.replace(/\\/g, '/'))
-  const base = flattenHtmlSourceNodes(roots).find(n => n.name === 'base' && 'href' in n.attributes)?.attributes.href?.trim()
-  if (base && !/^[?#]/.test(base)) {
-    const local = resolveRelative(folder, base.endsWith('/') ? base + 'index.html' : base)
-    if (!local) return edits
-    folder = path.posix.dirname(local)
-  }
-
-  for (const { from, at, attributes: a } of filmAudioTags(roots)) {
-    if (at === undefined) continue
-    const src = a.src && resolveRelative(folder, a.src)
-    const file = src && !src.includes('\0') && files.get(normalizeWorkspacePath(src))
+  for (const { from, attributes: a, src } of timedAudioSources(html, entry)) {
+    const file = files.get(normalizeWorkspacePath(src))
     if (!file) continue
     const tag = parseHtmlStartTag(html, from)
     if (!tag || html[tag.end - 1] !== '>') continue
