@@ -1,7 +1,8 @@
 import { getImageDecoder } from '../imageDecoder'
 
 export function contactSheetFrameBudget(duration?: number): number {
-  return duration && duration > 0 ? Math.max(4, Math.min(12, Math.ceil(duration / 8))) : 6
+  // Keep short reviews compact. As length grows, add samples at a slower rate.
+  return duration && duration > 0 ? Math.max(4, Math.ceil(Math.min(duration / 8, Math.sqrt(duration)))) : 6
 }
 
 type Sheet = { mimeType: 'image/jpeg'; bytes: Uint8Array; width: number; height: number; labels: string[] }

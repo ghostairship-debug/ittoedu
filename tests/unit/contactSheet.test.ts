@@ -13,7 +13,7 @@ const sharp = getImageDecoder()
 const png = () => sharp({ create: { width: 480, height: 270, channels: 3, background: '#509f84' } }).png().toBuffer()
 
 it('budgets time samples by duration and uses six for web pages', () => {
-  expect([10, 30, 60, 120, undefined, 0].map(contactSheetFrameBudget)).toEqual([4, 4, 8, 12, 6, 6])
+  expect([10, 30, 60, 120, 3600, undefined, 0].map(contactSheetFrameBudget)).toEqual([4, 4, 8, 11, 60, 6, 6])
 })
 
 it.each([4, 8])('balances %i frames into compact labelled JPEG sheets', async count => {
@@ -69,7 +69,7 @@ it('selects a bounded spread of frames when the renderer knows the film length',
   expect(sample).toHaveBeenCalledTimes(1)
   const select = sample.mock.calls[0]![4]!.selectTimes!
   expect(select(8)).toEqual([1, 3, 5, 7])
-  expect(select(120)).toHaveLength(8)
+  expect(select(120)).toHaveLength(11)
   expect(select(120).at(-1)).toBeGreaterThan(110)
   expect(sheets).toHaveLength(2)
 })

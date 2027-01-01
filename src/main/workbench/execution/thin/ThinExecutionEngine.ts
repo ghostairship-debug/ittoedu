@@ -524,6 +524,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
       } finally {
         signal.removeEventListener('abort', stop)
         unsubscribe?.()
+        await desktop.referenceMedia?.dispose()
         if (begun) await gateway.stop(runId).catch(error => this.recoveryIssues.set(runId, errorMessage(error)))
         this.options.documents.agentFiles?.releaseRun(runId)
         try {

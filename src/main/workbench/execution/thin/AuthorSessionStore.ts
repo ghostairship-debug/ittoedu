@@ -31,7 +31,7 @@ function authorHistory(messages: AgentMessage[]): AgentMessage[] {
     }
     if (message.role === 'toolResult') {
       if (message.toolName === 'video_read') return []
-      if (message.toolName === 'read_video_frames') return [{ ...message, details: {} }]
+      if (message.toolName === 'read_reference_media' || message.toolName === 'read_video_frames') return [{ ...message, details: {} }]
     }
     if (message.role === 'assistant' && message.content.some(c => c.type === 'toolCall' && c.name === 'video_read')) {
       const content = message.content.filter(c => c.type !== 'toolCall' || c.name !== 'video_read')

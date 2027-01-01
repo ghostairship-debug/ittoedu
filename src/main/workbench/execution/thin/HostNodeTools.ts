@@ -36,14 +36,14 @@ const authorBrief = `你是作品的独立作者。按用户要求直接创作�
 常规单文件一次 write(done: true) 完整交稿，局改用 patch(done: true)。分步制作仅最后一次设 done: true。宿主负责保存和交付。
 离线单页 HTML 导出时宿主自动内联并压缩本地图片。视觉丰富的网页或动画按需用 image 生图，无依赖的图可并行，不必强行全手写 Canvas 代替插画。
 ${inlineThreeGuide}`
-const observeGuide = '只核查指定作品。一次 observe 批量查看所问时刻，最多 8 帧，尽可能少用。按时间和位置报告白屏、截断、遮挡、错位或音画脱节等客观问题，区分未核实项。只回报结论，不改稿。'
+const observeGuide = '只核查指定作品。集中查看所问时刻，按时间和位置报告白屏、截断、遮挡、错位或音画脱节等客观问题，区分未核实项。只回报结论，不改稿。'
 export const AUTHOR_SYSTEM_PROMPT = `${authorBrief}
 先完成所需素材。独立音效可并行，配音尽量一次 speak 传齐全部台词。
 纯代码动画必须按宿主统一时钟绘制：import { film } from 'guoling/film'; film(duration, (t, progress) => { ... })
 音轨使用 audio[src][data-at]，宿主补入本轮录音实长和类别。按实测秒数同步对白、口型和动作。绝不自写播放控件，宿主提供画面点播、暂停和底部自动隐藏时间轴。`
 
 export const MAIN_SYSTEM_PROMPT = `直接答复，按需用 research 查资料。按当前稿保存或导出直接用 deliver，无需保存原稿时传 save:false。
-默认不观察成品。仅当用户明确要求看画面时，已有作品只读复看用 review_visual，创作或续改后核查用 produce.visualReview，用户只要报告时设 reportOnly:true。看用户提供的参考素材不代表需要核查成品。
+默认不观察成品。仅当用户明确要求看画面时，已有作品只读复看用 review_visual，创作或续改后核查用 produce.visualReview，只要报告时设 reportOnly:true。通常集中核查一轮，只有用户明确要求反复核查才传 rounds，按指定次数，明确授权自主多轮才用 auto。参考素材分析与成稿核查分开。
 凡新建或修改作品内容（含 HTML、动画、文本文件），直接调用 produce(action: 'create' | 'edit') 委派作者。作者自带已有稿的完整会话上下文，禁止委派前先 read 源码替作者找位置。明确指定 mode。${produceModeGuide}
 作者没有主会话历史，依赖前文结论或资料时在 produce.instruction 简写依据及来源。离线单页 HTML 导出时宿主自动内联并压缩本地图片，切勿在 produce.instruction 要求手写插画或禁止生成本地图片。
 交接即结束，不在同批追加操作。只有还需额外答复时才设 needReply。`
@@ -117,7 +117,7 @@ export function mediaKey(root: string, tool: string, name: string) {
 }
 
 function sampleDraftTimes(duration: number) {
-  const count = Math.min(8, contactSheetFrameBudget(duration))
+  const count = contactSheetFrameBudget(duration)
   return Array.from({ length: count }, (_, i) => duration * (i + 0.5) / count)
 }
 
@@ -130,9 +130,11 @@ export class HostNodeTools {
   readonly conflicts = new Map<string, string>()
   hasUnknownEffect = false
   observed = false
-  private observationStarted = false
+  observationsLeft = 1
+  private reviewSnapshot?: DocumentSnapshot
   reviewComplete = false
   repairRequest?: string
+  recheck?: { times?: number[]; views?: string[] }
   private readonly pendingFiles = new Map<string, AuthorSession['files'][string]>()
   private readonly activeAssets = new Set<string>()
   private readonly inFlightImages = new Set<Promise<unknown>>()
@@ -152,16 +154,31 @@ export class HostNodeTools {
     this.draftOnly = node === 'author' && options.save === false
     const simple = options.mode === 'html' && !options.mp4
     if (node === 'visual_review' && options.draftReview) {
-      const { reportOnly } = options.draftReview
-      this.systemPrompt = '依据成稿接触表一次核查用户关心的画面，按时刻、位置集中列出有证据的客观问题，说明未核实处。'
-        + (reportOnly ? '只报告，不修改。' : '发现明确问题时调用一次 request_changes 汇总全部修复意见。无问题或证据不足时直接简短答复。')
-      this.tools = reportOnly ? [] : [tool('request_changes', '一次交回全部客观问题和对应修复意见。', nodeSchemas.visual_review.request_changes, p => {
-        this.repairRequest ??= p.issues
+      const { reportOnly, rounds = 1 } = options.draftReview
+      const repeat = rounds === 'auto' || rounds > 1
+      this.observationsLeft = rounds === 'auto' ? Infinity : rounds - 1
+      this.systemPrompt = '依据本轮成稿画面核查用户关心的问题，按时刻、位置集中列出有证据的问题，说明未核实处。'
+        + (repeat ? '只有缺少关键画面时才用 observe 补看，补看和修后复查共用授权轮数。'
+          + (rounds === 'auto' ? '证据足够就停。' : '初看后还可看 ' + this.observationsLeft + ' 批。') : '')
+        + (reportOnly ? '只报告，不修改。' : '有明确问题时用一次 request_changes 汇总全部意见。无问题或证据不足就直接答复，不返修。'
+          + (repeat ? '用户已授权多轮。仅当修复后需要核实时附 recheck，指定要复看的时刻或视图，空对象沿用本轮选择。解决后立即停。' : ''))
+      const changes = nodeSchemas.visual_review.request_changes
+      this.tools = reportOnly ? [] : [tool('request_changes', '集中交回本轮全部问题和对应修复意见。',
+        repeat ? changes : changes.omit({ recheck: true }), p => {
+        if (!this.repairRequest) {
+          this.repairRequest = p.issues
+          if (this.observationsLeft > 0) this.recheck = (p as z.infer<typeof changes>).recheck
+        }
         return { ...result('已交回作者'), details: { done: true }, terminate: true }
       })]
+      if (repeat) this.tools.push(tool('observe', '仅按需补看当前稿的其他关键时刻，再集中判断是否有问题。', observe,
+        (p, s) => this.observe({ duration: options.draftReview?.duration, ...p }, s)))
     } else if (node === 'visual_review') {
-      this.systemPrompt = observeGuide
-      this.tools = [this.reader(), tool('observe', '按 times 秒或 range 起止秒抽帧，单次最多 8 帧。默认 640×360，按需最高 1280×720，region 按视口像素裁剪，includeAudio 返回音轨和能量。',
+      const rounds = options.observation?.rounds ?? 1
+      this.observationsLeft = rounds === 'auto' ? Infinity : rounds
+      this.systemPrompt = observeGuide + (rounds === 1 ? '只调用一次 observe。'
+        : (rounds === 'auto' ? '用户明确授权多次查看。' : '用户允许最多查看 ' + rounds + ' 批。') + '只在证据不足时追加所需时刻，结论明确就停止。')
+      this.tools = [this.reader(), tool('observe', '按用户关注的 times 秒或 range 起止秒集中抽帧。默认 640×360，按需最高 1280×720，region 按视口像素裁剪，includeAudio 返回音轨和能量。',
         observe, (p, s) => this.observe({ ...options.observation, ...(p.times || p.range ? { times: undefined, range: undefined } : {}), ...p }, s))]
     } else if (node === 'main_session') {
       this.systemPrompt = host.selectionOnly ? selectionBrief : host.readOnly
@@ -550,12 +567,13 @@ export class HostNodeTools {
     if (!plan.visualReview || this.node !== 'visual_review' || this.host.canObserve === false) throw new Error('当前无法核查成稿画面')
     const snapshot = await readSource(this.host, this.runId, plan.to, signal, commit)
     if (!snapshot || commit && commit.revision !== snapshot.revision) throw new Error('未取得交稿版本，已跳过视觉核查')
+    this.reviewSnapshot = snapshot
     const check = plan.visualReview
     const { observeWork } = await import('../hostObserveService.js')
     const duration = check.duration ?? plan.video?.duration
-    const views = check.views?.length ? [...new Set(check.views)].slice(0, 6)
+    const views = check.views?.length ? [...new Set(check.views)]
       : !check.times && !duration && plan.mode === 'html' ? ['top', 'mid', 'bottom'] : undefined
-    const times = !views && check.times ? [...new Set(check.times)].sort((a, b) => a - b).slice(0, 8) : undefined
+    const times = !views && check.times ? [...new Set(check.times)].sort((a, b) => a - b) : undefined
     const ratio = plan.video?.height && plan.video.width ? plan.video.width / plan.video.height : 16 / 9
     const width = views ? 1280 : Math.max(2, Math.round(640 * Math.min(1, ratio)))
     const height = views ? 720 : Math.max(2, Math.round(640 / Math.max(1, ratio)))
@@ -572,13 +590,16 @@ export class HostNodeTools {
 
   private async observe(p: z.infer<typeof observe>, signal: AbortSignal) {
     if (p.from && this.relative(p.from) !== this.relative(this.target!)) throw new Error('只能核查指定作品')
-    if (this.observationStarted) return result('已用完本轮的一次观察，请根据已取得的画面直接报告。')
-    this.observationStarted = true
-    const snapshot = await this.current(p.from, signal)
+    if (this.repairRequest || this.observationsLeft <= 0) return result('已完成获准的观察轮次，请根据已取得的画面直接报告。')
+    this.observationsLeft--
+    const snapshot = this.reviewSnapshot ?? await this.current(p.from, signal)
     const { observeWork } = await import('../hostObserveService.js')
-    const { frames, ...info } = await observeWork({ ...p, range: p.range as [number, number] | undefined,
+    const span = p.range && p.range[1]! - p.range[0]!
+    const count = span && span > 0 ? Math.min(p.count ?? contactSheetFrameBudget(span), Math.ceil(span * (p.fps ?? 30)) + 1) : undefined
+    const { frames, ...info } = await observeWork({ ...p, range: p.range as [number, number] | undefined, count,
+      times: p.times && [...new Set(p.times)],
       host: this.host.documents, snapshot, signal, samplePageFrames: this.host.samplePageFrames })
-    this.observed = !!frames.length
+    this.observed ||= !!frames.length
     return result({ ...info, frames: frames.map(({ url, ...facts }) => facts) }, frames.map(f => imageContent(f.url)))
   }
 

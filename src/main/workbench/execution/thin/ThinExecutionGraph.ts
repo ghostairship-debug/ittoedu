@@ -14,7 +14,7 @@ import { humanChanges, type AuthorSession } from './AuthorSessionStore'
 import { createGuolingStreamFn, imageContent, piModel, piUsage, providerMessages, providerStopReason } from './GuolingStreamBridge'
 import { HostDeliveryCoordinator, projectPath, validateDeliveryPaths } from './HostDeliveryCoordinator'
 import { HostNodeTools } from './HostNodeTools'
-import type { DeliveryResult, GuolingAssistant, Handoff, ModelChannel, NodeName, SourceCommit,
+import type { DeliveryResult, GuolingAssistant, Handoff, ModelChannel, NodeName, Produce, SourceCommit,
   ThinResult, ThinRun, ThinRuntimeOptions } from './types'
 
 type Issue = { target: string; message: string; unknown: boolean }
@@ -26,6 +26,7 @@ const State = Annotation.Root({
   conflicts: Annotation<string[]>(),
   repairRounds: Annotation<number>(),
   draftReview: Annotation<string>(),
+  recheck: Annotation<NonNullable<Produce['visualReview']> | null>(),
   delivery: Annotation<DeliveryResult>(),
   reply: Annotation<string>(),
   review: Annotation<string>(),
@@ -293,7 +294,10 @@ export class ThinExecutionGraph {
     const recordings: SoloAudio[] = []
     const generatedImages = new Set<string>()
     const saver = new RunStoreCheckpointSaver(store, runId, thread, 1)
-    const config = { configurable: { thread_id: thread }, durability: 'sync' as const }
+    // LangGraph fixes its step limit before the main session can hand off the
+    // user's round count. Only authorized rechecks on a changed draft may
+    // repeat. Leave that decision to the graph rather than a 25-step cutoff.
+    const config = { configurable: { thread_id: thread }, durability: 'sync' as const, recursionLimit: Number.MAX_SAFE_INTEGER }
     const enter = async (node: NodeName, state: GraphState) => {
       signal.throwIfAborted()
       if (state.pauseBefore === node) interrupt({ node })
@@ -328,18 +332,25 @@ export class ThinExecutionGraph {
         await enter('visual_review', state)
         const { handoff } = state
         if ((handoff.action === 'create' || handoff.action === 'edit') && handoff.visualReview) {
-          const { visualReview } = handoff
+          const visualReview = state.recheck ?? handoff.visualReview
           const entry = state.commits.find(c => sameWorkspacePath(c.path, projectPath(host.workspaceRoot, handoff.to)))
           const tools = new HostNodeTools(host, runId, 'visual_review', handoff.to, undefined, { draftReview: visualReview })
           try {
-            const sheets = await tools.contactSheets(handoff, entry, signal)
-            const prompt = user([instruction, visualReview.question].filter(Boolean).join('\n'), sheets)
+            const sheets = await tools.contactSheets({ ...handoff, visualReview }, entry, signal)
+            const prompt = user([instruction, visualReview.question, state.recheck && '根据新版实际画面复查上轮意见。已解决或没有进展且无新修法时报告并结束。\n' + state.draftReview]
+              .filter(Boolean).join('\n'), sheets)
             const { reply, unresolved, pendingSteer } = await this.invoke(model, affinity('visual_review', runId, handoff.to),
               tools, prompt, signal, executor, undefined, undefined, state.unresolved)
-            const draftReview = tools.repairRequest ?? reply.trim()
+            const issues = visualReview.reportOnly ? undefined : tools.repairRequest
+            const draftReview = issues ?? reply.trim()
             if (!draftReview) throw new Error('未收到核查结论')
-            return new Command({ goto: tools.repairRequest ? 'author' : 'host_deliver',
-              update: { draftReview, reply: draftReview, unresolved, pendingSteer } })
+            const points = tools.recheck
+            const recheck = issues && points && tools.observationsLeft > 0 ? {
+              ...visualReview, rounds: visualReview.rounds === 'auto' ? 'auto' as const : tools.observationsLeft,
+              ...(points.times || points.views ? { times: points.times, views: points.views } : {}),
+            } : null
+            return new Command({ goto: issues ? 'author' : 'host_deliver',
+              update: { draftReview, recheck, reply: draftReview, unresolved, pendingSteer } })
           } catch (error) {
             signal.throwIfAborted()
             const message = '成稿视觉核查未完成：' + errorMessage(error)
@@ -406,8 +417,9 @@ export class ThinExecutionGraph {
         for (const [key, commit] of tools.confirmed) if (!commits.has(key)) commits.set(key, commit)
         for (const [key, commit] of tools.commits) commits.set(key, commit)
         const conflicts = [...tools.conflicts.values()]
-        const review = visualReview && !visualRepair && !repairRounds && !conflicts.length && !unresolved.length && !hasUnknownEffect
-        const summary = visualRepair ? [state.draftReview, reply || (tools.commits.size ? '已返修一轮，未再次核查。' : '未作修改。')].join('\n') : reply
+        const review = visualReview && (!visualRepair || state.recheck && tools.commits.size > 0)
+          && !repairRounds && !conflicts.length && !unresolved.length && !hasUnknownEffect
+        const summary = visualRepair ? [state.draftReview, reply || (!tools.commits.size ? '未作修改。' : review ? '已返修，待复查。' : '本轮已返修，未再次核查。')].join('\n') : reply
         return new Command({ goto: review ? 'visual_review' : 'host_deliver', update: { reply: summary, unresolved, hasUnknownEffect, pendingSteer: [],
           commits: [...commits.values()], conflicts,
           // A changed input invalidates previously exported companion files.

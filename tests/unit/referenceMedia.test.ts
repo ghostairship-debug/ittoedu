@@ -1,12 +1,13 @@
 // @vitest-environment node
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { access, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { path as ffmpeg } from '@seankit/ffmpeg'
 import sharp from 'sharp'
-import { expect, it } from 'vitest'
-import { readReferenceMedia, referenceMetadata, referenceMp4 } from '../../src/main/workbench/video/referenceMedia'
+import { expect, it, vi } from 'vitest'
+import { readReferenceMedia, referenceMetadata, referenceMp4, ReusableReferenceMedia } from '../../src/main/workbench/video/referenceMedia'
+import * as encoder from '../../src/main/workbench/video/videoEncoder'
 import { wavDuration } from '../../src/main/workbench/admittedMediaResource'
 
 const decode = (url: string) => Buffer.from(url.split(',')[1]!, 'base64')
@@ -58,4 +59,41 @@ it('无声 WebM 仅返回指定时刻的画面，拒绝超预算请求并响应�
   expect(result.frames.map(frame => frame.time)).toEqual([.1, .11, .6])
   await expect(readReferenceMedia(media, { ...range, fps: 60 })).rejects.toThrow('24')
   await expect(readReferenceMedia(media, range, AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' })
+})
+
+it('长片跨分钟跳读与导出共享一次本地原件，取消后回收所有临时文件', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'reference-test-'))
+  const encode = vi.spyOn(encoder, 'encode')
+  try {
+    const file = path.join(dir, 'long.mp4')
+    execFileSync(ffmpeg!, ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=48x32:r=2:d=123',
+      '-f', 'lavfi', '-i', 'sine=frequency=300:sample_rate=16000:duration=123', '-c:v', 'libx264', '-g', '8',
+      '-c:a', 'aac', file], { windowsHide: true })
+    const media = new ReusableReferenceMedia(await readFile(file), 'video/mp4')
+    try {
+      expect((await referenceMetadata(media)).duration).toBeGreaterThan(122)
+      expect(encode).not.toHaveBeenCalled()
+      const [first, last] = await Promise.all([
+        readReferenceMedia(media, { start: 0, end: 1, times: [.1] }),
+        readReferenceMedia(media, { start: 121, end: 122, frames: false, audio: true }),
+      ])
+      expect(first.frames[0]?.time).toBe(.1)
+      expect(last.audio?.start).toBe(121)
+      expect(wavDuration(decode(last.audio!.dataUrl))).toBeCloseTo(1, 2)
+      await referenceMp4(media, { start: 60, end: 61, audio: false })
+      const controller = new AbortController()
+      encode.mockImplementationOnce(async (_, signal) => { controller.abort(); signal.throwIfAborted() })
+      await expect(readReferenceMedia(media, { start: 100, end: 101, times: [100] }, controller.signal))
+        .rejects.toMatchObject({ name: 'AbortError' })
+    } finally { await media.dispose() }
+    const args = encode.mock.calls.map(([argv]) => argv)
+    const inputs = args.map(argv => argv[argv.indexOf('-i') + 1]!)
+    expect(inputs).toHaveLength(4)
+    expect(new Set(inputs).size).toBe(1)
+    await expect(access(inputs[0]!)).rejects.toMatchObject({ code: 'ENOENT' })
+    for (const argv of args) await expect(access(path.dirname(argv.at(-1)!))).rejects.toMatchObject({ code: 'ENOENT' })
+  } finally {
+    encode.mockRestore()
+    await rm(dir, { recursive: true, force: true })
+  }
 })

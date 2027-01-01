@@ -4,6 +4,7 @@ import type { ImageContent, Model, Api, ToolCall, Usage, TextContent } from '@ea
 import { modelAcceptsImages, type ModelChatMessage, type ModelJsonObject, type ModelFinishReason, type ModelSelection,
   type ModelUsage } from '../../../../shared/workbench/modelProvider'
 import { effectiveModelProtocol } from '../../../../shared/workbench/modelRouting'
+import { modelContextBudget } from '../../../../core/execution/modelContextBudget'
 import { errorMessage, isObject } from '../executors/types'
 import type { GuolingAssistant, ModelChannel } from './types'
 
@@ -42,6 +43,25 @@ function parts(content: (TextContent | ImageContent)[], vision: boolean): ModelJ
   })
 }
 
+/** Keep the latest tool batch intact. Older window receipts stay paired with
+ * their calls as the user works through a film, even when the pixels roll off. */
+function firstMediaWindow(messages: readonly AgentMessage[], selection?: ModelSelection) {
+  let tokens = selection ? modelContextBudget(selection).inputTokens / 2 : Infinity
+  let bytes = 16 * 1024 * 1024
+  let latest = true
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]!
+    if (message.role === 'assistant') latest = false
+    if (message.role !== 'toolResult') continue
+    const cost = (message.details as { mediaCost?: { bytes: number; tokens: number } } | undefined)?.mediaCost
+    if (!cost) continue
+    tokens -= cost.tokens
+    bytes -= cost.bytes
+    if (!latest && (bytes < 0 || tokens < 0)) return i + 1
+  }
+  return 0
+}
+
 /** Responses and Chat require string tool outputs. Send images after the entire batch
  * so each call has its paired result before the next user message. */
 export function providerMessages(messages: readonly AgentMessage[], selection?: ModelSelection) {
@@ -49,10 +69,11 @@ export function providerMessages(messages: readonly AgentMessage[], selection?: 
   const responses = protocol?.endsWith('-responses')
   const vision = !selection || modelAcceptsImages(selection.connection.capabilities.vision)
   const out: ModelChatMessage[] = []
+  const firstWindow = firstMediaWindow(messages, selection)
   const pictures: ModelJsonObject[] = []
   const flush = () => { if (pictures.length) out.push({ role: 'user', content: pictures.splice(0) }) }
   let foreignCalls = false
-  for (const message of messages) {
+  for (const [index, message] of messages.entries()) {
     if (message.role !== 'toolResult') flush()
     if (message.role === 'system') {
       out.push({ role: 'system', content: typeof message.content === 'string' ? message.content : message.content.map(c => c.text).join('') })
@@ -88,13 +109,15 @@ export function providerMessages(messages: readonly AgentMessage[], selection?: 
       } else if (text || calls.length) out.push({ role: 'assistant', content: text || null, ...(calls.length && { tool_calls: calls }) })
     } else {
       const blocks = parts(message.content, vision)
-      const proof = (message.details as { pictures?: ModelJsonObject[] } | undefined)?.pictures
+      const older = index < firstWindow && !!(message.details as { mediaCost?: unknown } | undefined)?.mediaCost
+      const proof = older ? undefined : (message.details as { pictures?: ModelJsonObject[] } | undefined)?.pictures
+      if (older) blocks.push({ type: 'text', text: '此前已提供该段，本次仅保留时码和记录。' })
       if (proof?.length) pictures.push(...proof)
       if (foreignCalls) out.push({ role: 'user', content: [{ type: 'text', text: '工具回执 ' + message.toolCallId }, ...blocks] })
       else if (protocol === 'anthropic-messages')
         out.push({ role: 'tool', tool_call_id: message.toolCallId, is_error: message.isError, content: blocks })
       else {
-        const video = message.toolName === 'video_read' && responses
+        const video = !older && message.toolName === 'video_read' && responses
           ? (message.details as { videoOutput?: ModelJsonObject } | undefined)?.videoOutput : undefined
         const text = video ? JSON.stringify(video) : blocks.filter(p => p.type === 'text').map(p => p.text).join('\n')
         out.push({ role: 'tool', tool_call_id: message.toolCallId, content: text })

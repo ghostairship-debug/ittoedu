@@ -19,6 +19,38 @@ type MediaSegment = {
   audio?: { start: number; end: number; dataUrl: string; active?: number[][] }
 }
 
+const temporaryDirectory = () => mkdtemp(path.join(tmpdir(), 'guoling-reference-'))
+const release = (dir: string) => rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {})
+
+/** A run owns this immutable attachment snapshot and calls dispose in its
+ * finally. Concurrent reads share one source file but never their outputs. */
+export class ReusableReferenceMedia implements ReferenceMedia {
+  private staged?: Promise<string>
+  metadata?: ReferenceMetadata
+
+  constructor(readonly bytes: Uint8Array, readonly mimeType: string) {}
+
+  stage(signal: AbortSignal) {
+    signal.throwIfAborted()
+    return this.staged ??= temporaryDirectory().then(async dir => {
+      const file = path.join(dir, 'source')
+      try {
+        await writeFile(file, this.bytes, { signal })
+        return file
+      } catch (error) {
+        await release(dir)
+        throw error
+      }
+    }).catch(error => { this.staged = undefined; throw error })
+  }
+
+  async dispose() {
+    const file = await this.staged?.catch(() => undefined)
+    this.staged = undefined
+    if (file) await release(path.dirname(file))
+  }
+}
+
 // FFmpeg emits mono PCM16 at 16 kHz. Give the model timing anchors for isolated
 // sounds without turning the level envelope into a transcript or event count.
 function audibleRanges(wav: Buffer, start: number) {
@@ -41,8 +73,10 @@ function audibleRanges(wav: Buffer, start: number) {
 
 // The caller owns the authorized snapshot. Never reopen the user's path.
 async function inspect<T>(source: ReferenceMedia, signal: AbortSignal,
-  use: (metadata: ReferenceMetadata, video?: InputVideoTrack) => Promise<T>) {
+  use: (metadata: ReferenceMetadata, video?: InputVideoTrack) => Promise<T>, needVideo = true) {
   signal.throwIfAborted()
+  const cached = source instanceof ReusableReferenceMedia ? source.metadata : undefined
+  if (cached && (!needVideo || !cached.width)) return use(cached)
   const { Input, BufferSource, MP4, WEBM, MP3, WAVE, OGG } = await import('mediabunny')
   signal.throwIfAborted()
   const input = new Input({ source: new BufferSource(source.bytes), formats: [MP4, WEBM, MP3, WAVE, OGG] })
@@ -50,13 +84,16 @@ async function inspect<T>(source: ReferenceMedia, signal: AbortSignal,
   signal.addEventListener('abort', dispose, { once: true })
   try {
     const [video] = source.mimeType.startsWith('video/') ? await input.getVideoTracks() : []
+    if (cached) return await use(cached, video)
     const [audio] = await input.getAudioTracks()
     const duration = await input.computeDuration()
     if (!(duration > 0 && Number.isFinite(duration)) || !video && !audio) throw new Error('未能读取媒体的时长或音视频轨道。')
     const width = video ? await video.getDisplayWidth() : 0
     const height = video ? await video.getDisplayHeight() : 0
     const fps = video ? (await video.computePacketStats(120)).averagePacketRate : 0
-    return await use({ duration, width, height, fps: Number.isFinite(fps) ? fps : 0, hasAudio: !!audio }, video)
+    const metadata = { duration, width, height, fps: Number.isFinite(fps) ? fps : 0, hasAudio: !!audio }
+    if (source instanceof ReusableReferenceMedia) source.metadata = metadata
+    return await use(metadata, video)
   } finally {
     signal.removeEventListener('abort', dispose)
     dispose()
@@ -65,17 +102,18 @@ async function inspect<T>(source: ReferenceMedia, signal: AbortSignal,
 }
 
 export function referenceMetadata(source: ReferenceMedia, signal = new AbortController().signal) {
-  return inspect(source, signal, async metadata => metadata)
+  return inspect(source, signal, async metadata => metadata, false)
 }
 
 async function withSource<T>(source: ReferenceMedia, signal: AbortSignal, run: (input: string, dir: string) => Promise<T>) {
-  const dir = await mkdtemp(path.join(tmpdir(), 'guoling-reference-'))
+  const dir = await temporaryDirectory()
   try {
+    if (source instanceof ReusableReferenceMedia) return await run(await source.stage(signal), dir)
     const input = path.join(dir, 'source')
     await writeFile(input, source.bytes, { signal })
     return await run(input, dir)
   } finally {
-    await rm(dir, { recursive: true, force: true, maxRetries: 3 })
+    await release(dir)
   }
 }
 
@@ -171,7 +209,7 @@ export async function readReferenceMedia(source: ReferenceMedia, options: Refere
       }
     }
     return { metadata, samples, windows }
-  })
+  }, options.frames !== false)
   const end = Math.min(options.end, metadata.duration)
   const audio = options.audio && metadata.hasAudio
   const result: MediaSegment = { frames: [] }

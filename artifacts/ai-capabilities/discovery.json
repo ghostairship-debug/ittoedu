@@ -28,7 +28,7 @@
   ],
   "query": "query.mjs",
   "scope": "工具目录列出宿主注册能力，实际可用项以当前授权和节点为准。桌面会话参见 desktop-nodes。",
-  "semanticVersion": "76d4786dd07fcce537a40a6c2066f7431498650259c0c067158dc58a04f19751",
+  "semanticVersion": "1bc7207c26d498e4cbc62e96698e1345a57c8b4ef444182e351ac67324d98600",
   "tools": [
     {
       "catalog": "core",

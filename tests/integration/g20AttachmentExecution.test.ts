@@ -72,7 +72,7 @@ describe('attachment draft to canonical execution payload', () => {
       text: '简述结论', documents: [], attachments: [] }) as { run: ExecutionRunRecord }
     await service.engine.wait(follow.run.runId)
     expect(wire.bodies).toHaveLength(2)
-    expect(wire.bodies[1]).not.toMatch(/read_video_frames|data:image|data:video/)
+    expect(wire.bodies[1]).not.toMatch(/read_reference_media|data:image|data:video/)
   })
 
   it('defers original media reads and borrows vision only for inline video requiring sampling', async () => {

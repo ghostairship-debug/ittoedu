@@ -386,6 +386,7 @@ it.each([true, false])('reviews the committed draft once and hands all issues to
   expect(f.nodes).toEqual(['main_session', 'author', 'visual_review', 'author', 'host_deliver'])
   expect(model.requests).toHaveLength(4)
   expect(model.requests[2]!.tools?.map(t => t.name)).toEqual(['request_changes'])
+  expect(model.requests[2]!.tools![0]!.inputSchema.properties).not.toHaveProperty('recheck')
   expect(JSON.stringify(model.requests[2]!.messages)).toContain('data:image/jpeg')
   expect(JSON.stringify(model.requests[3]!.messages)).not.toContain('data:image/jpeg')
   expect(model.requests[3]!.messages.at(-1)?.content).toContain(issues)
@@ -398,6 +399,62 @@ it.each([true, false])('reviews the committed draft once and hands all issues to
     const doc = await f.host.documents.internalAPI.read(sample.mock.calls[0]![0].documentId)
     expect(doc.model.source).toBe(source.replace('原文', '修正'))
   }
+})
+
+it('can spend an authorized second look on the draft without manufacturing a repair', async () => {
+  const model = script([call('produce', { ...create, mode: 'animation', save: false, visualReview: { rounds: 2, times: [1] } })],
+    [call('write', { to, text: source, done: true })], [call('observe', { times: [2, 2.5] })],
+    [call('observe', { times: [3] })], '已核实，无需调整')
+  const f = await fixture(model)
+  const timesSeen: number[][] = []
+  f.host.samplePageFrames = async (doc, times) => {
+    expect(doc.model.source).toBe(source)
+    timesSeen.push(times)
+    return { warnings: [], frames: times.map(seconds => ({ seconds, width: 4, height: 3, url: dataUrl, pixelHash: 'fixture' })) }
+  }
+  const run = await f.graph().run(start({ instruction: '请仔细看两轮，再按需修正。' }))
+  expect(run).toMatchObject({ status: 'completed', reply: '已核实，无需调整' })
+  expect(timesSeen).toEqual([[1], [2, 2.5]])
+  expect(f.nodes).toEqual(['main_session', 'author', 'visual_review', 'host_deliver'])
+})
+
+it.each([2, 'auto'] as const)('rechecks a changed revision only when requested, stopping at a clean result or the user limit (%s)', async rounds => {
+  const auto = rounds === 'auto'
+  const model = script([call('produce', { ...create, mode: 'animation', save: !auto, visualReview: { rounds, times: [1] } })],
+    [call('write', { to, text: source, done: true })],
+    [call('request_changes', { issues: '标题遮挡', recheck: { times: [2, 4] } })],
+    [call('patch', { to, changes: [{ old: '原文', text: '第一修' }], done: true })],
+    [call('request_changes', { issues: '缩小落款', ...(auto && { recheck: {} }) })],
+    [call('patch', { to, changes: [{ old: '第一修', text: '第二修' }], done: true })],
+    '已无问题')
+  const f = await fixture(model)
+  const observed: Array<[string, number[]]> = []
+  f.host.samplePageFrames = async (doc, times) => {
+    observed.push([doc.model.source, times])
+    return { warnings: [], frames: times.map(seconds => ({ seconds, width: 4, height: 3, url: dataUrl, pixelHash: 'fixture' })) }
+  }
+  const run = await f.graph().run(start({ instruction: auto ? '请反复核查并按需修正' : '核查并修正最多两轮' }))
+  expect(run).toMatchObject({ status: 'completed', repairRounds: 0, reply: auto ? '已无问题' : expect.stringContaining('缩小落款') })
+  expect(observed).toEqual([[source, [1]], [source.replace('原文', '第一修'), [2, 4]],
+    ...(auto ? [[source.replace('原文', '第二修'), [2, 4]]] : [])])
+  expect(JSON.stringify(model.requests[4]!.messages)).toContain('标题遮挡')
+  expect(model.requests[4]!.tools![0]!.inputSchema.properties).toHaveProperty('issues')
+  expect(Object.keys(model.requests[4]!.tools![0]!.inputSchema.properties!)).toEqual(auto ? ['issues', 'recheck'] : ['issues'])
+  expect(f.nodes.filter(n => n === 'author')).toHaveLength(3)
+  if (!auto) expect(await fs.readFile(f.file(), 'utf8')).toBe(source.replace('原文', '第二修'))
+})
+
+it.each([true, false])('does not repeat a permitted review without both a request and a real change (changed=%s)', async changed => {
+  const model = script([call('produce', { ...create, mode: 'html', visualReview: { rounds: 'auto' } })],
+    [call('write', { to, text: source, done: true })],
+    [call('request_changes', { issues: '标题错位', ...(!changed && { recheck: {} }) })],
+    [call('write', { to, text: changed ? source.replace('原文', '更正') : source, done: true })])
+  const f = await fixture(model)
+  f.host.samplePageFrames = async () => ({ warnings: [],
+    frames: [{ seconds: 0, width: 4, height: 3, url: dataUrl, pixelHash: 'fixture' }] })
+  const run = await f.graph().run(start({ instruction: '允许反复核查修正' }))
+  expect(run.status).toBe('completed')
+  expect(f.nodes).toEqual(['main_session', 'author', 'visual_review', 'author', 'host_deliver'])
 })
 
 it.each([true, false])('finishes a reported draft without unnecessary repairs (reportOnly=%s)', async reportOnly => {
@@ -435,7 +492,7 @@ it('isolates controlled Codex visual review and limits it to a single observatio
     frames: [{ seconds: 62, width: 4, height: 3, url: dataUrl, pixelHash: 'fixture' }] })
   const apiTools = new HostNodeTools(f.host, 'api', 'visual_review', to)
   expect(apiTools.projection.mcpAllowList).toEqual(['read', 'observe'])
-  expect(apiTools.systemPrompt).toContain('尽可能少用')
+  expect(apiTools.systemPrompt).toContain('只调用一次 observe')
   const graph = f.graph()
   let reviewed = false
   let finishing = false
@@ -461,20 +518,21 @@ it('isolates controlled Codex visual review and limits it to a single observatio
     expect(req.toolProjection.codexDynamicTools).toEqual(apiTools.projection.apiTools)
     await expect(invoke('write', { to, text: source })).rejects.toThrow('未准入')
     for (const input of [{ width: 1281 }, { height: 721 },
-      { width: 159 }, { height: 89 }, { times: Array(9).fill(0) }, { count: 9 }])
+      { width: 159 }, { height: 89 }, { times: [-1] }, { count: 0 }])
       expect((await invoke('observe', input)).isError).toBe(true)
     expect(sample).not.toHaveBeenCalled()
-    const pending = invoke('observe', { times: [62], includeAudio: true })
+    const times = Array.from({ length: 19 }, (_, i) => 44 + i)
+    const pending = invoke('observe', { times, includeAudio: true })
     expect(graph.steer('检查第 62 秒')).toBe(true)
     const frame = await pending
     expect(frame.images).toEqual([{ imageUrl: dataUrl }])
     expect(frame.text).toContain('检查第 62 秒')
-    expect(sample.mock.calls[0][2]).toEqual([62])
+    expect(sample.mock.calls[0][2]).toEqual(times)
     expect(JSON.parse(frame.text.split('\n用户补充：')[0]!)).not.toHaveProperty('observeRemaining')
     expect(sample.mock.calls[0][5]).toMatchObject({ includeAudio: true, width: 640, height: 360, region: undefined })
     const last = await invoke('observe', { range: [62, 63], count: 1 })
     expect(last.images).toEqual([])
-    expect(last.text).toContain('一次观察')
+    expect(last.text).toContain('已完成获准的观察轮次')
     expect(sample).toHaveBeenCalledTimes(1)
     await expect(invoke('run', {})).rejects.toThrow('未准入')
     reviewed = true
@@ -485,6 +543,22 @@ it('isolates controlled Codex visual review and limits it to a single observatio
   expect(finishing).toBe(true)
   expect(f.nodes).toEqual(['main_session', 'visual_review', 'main_session'])
   expect((await f.authors.load('c', 'work')).messages).toEqual([])
+})
+
+it('allows targeted read-only observations up to the user-requested number of batches', async () => {
+  const model = script([call('review_visual', { from: to, rounds: 2 })], [call('observe', { times: [2] })],
+    [call('observe', { times: [3, 5] })], [call('observe', { times: [8] })], '只看了两批', '核查完成')
+  const f = await fixture(model)
+  await fs.writeFile(f.file(), source)
+  const observed: number[][] = []
+  f.host.samplePageFrames = async (_, times) => {
+    observed.push(times)
+    return { warnings: [], frames: times.map(seconds => ({ seconds, width: 4, height: 3, url: dataUrl, pixelHash: 'fixture' })) }
+  }
+  const run = await f.graph().run(start({ instruction: '分两批看画面，不修改' }))
+  expect(run.status).toBe('completed')
+  expect(observed).toEqual([[2], [3, 5]])
+  expect(f.nodes).toEqual(['main_session', 'visual_review', 'main_session'])
 })
 
 it('keeps a controlled author partial when its only edit failed', async () => {

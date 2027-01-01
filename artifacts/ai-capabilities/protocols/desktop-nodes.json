@@ -455,7 +455,7 @@
           },
           "visualReview": {
             "additionalProperties": false,
-            "description": "仅用户明确要求视觉核查 HTML 或代码动画时传入。成稿后一次批量核查，最多返修一轮。按需指定关键秒数 times 或网页视口/选择器 views。",
+            "description": "仅用户明确要求视觉核查 HTML 或代码动画时传入。成稿后批量核查，有明确问题才集中返修。按需指定关键秒数 times 或网页视口/选择器 views。",
             "properties": {
               "duration": {
                 "exclusiveMinimum": 0,
@@ -469,12 +469,25 @@
                 "description": "只报告，不返修。用户未授权返修时设为 true。",
                 "type": "boolean"
               },
+              "rounds": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  {
+                    "const": "auto",
+                    "type": "string"
+                  }
+                ],
+                "description": "默认一次。仅用户明确要求反复核查才设置，指定轮数填上限，授权自主多轮填 auto。按需提前结束。"
+              },
               "times": {
                 "items": {
                   "minimum": 0,
                   "type": "number"
                 },
-                "maxItems": 8,
                 "minItems": 1,
                 "type": "array"
               },
@@ -483,7 +496,6 @@
                   "minLength": 1,
                   "type": "string"
                 },
-                "maxItems": 6,
                 "minItems": 1,
                 "type": "array"
               }
@@ -531,8 +543,9 @@
         "additionalProperties": false,
         "properties": {
           "count": {
-            "maximum": 8,
-            "minimum": 1,
+            "description": "仅用户指定取样数量时填写，默认按时长安排。",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
             "type": "integer"
           },
           "duration": {
@@ -597,12 +610,25 @@
             ],
             "type": "object"
           },
+          "rounds": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "const": "auto",
+                "type": "string"
+              }
+            ],
+            "description": "默认一次。仅用户明确要求反复核查才设置，指定轮数填上限，授权自主多轮填 auto。按需提前结束。"
+          },
           "times": {
             "items": {
               "minimum": 0,
               "type": "number"
             },
-            "maxItems": 8,
             "minItems": 1,
             "type": "array"
           },
@@ -624,8 +650,9 @@
         "additionalProperties": false,
         "properties": {
           "count": {
-            "maximum": 8,
-            "minimum": 1,
+            "description": "仅用户指定取样数量时填写，默认按时长安排。",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
             "type": "integer"
           },
           "duration": {
@@ -691,7 +718,6 @@
               "minimum": 0,
               "type": "number"
             },
-            "maxItems": 8,
             "minItems": 1,
             "type": "array"
           },
@@ -762,6 +788,29 @@
           "issues": {
             "minLength": 1,
             "type": "string"
+          },
+          "recheck": {
+            "additionalProperties": false,
+            "description": "仅用户授权多轮且本轮修改后确需复查时传。可指定新时刻或视图，{} 复查相同位置。",
+            "properties": {
+              "times": {
+                "items": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "views": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "type": "object"
           }
         },
         "required": [

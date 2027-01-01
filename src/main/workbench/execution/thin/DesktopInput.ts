@@ -294,8 +294,9 @@ export class DesktopInput {
       formatExecutionFileContext(input.fileContext)]
       .filter(Boolean).join('\n')
     // A frozen graph has isolated node inputs, not a root model request.
+    const mediaCount = inputContext?.attachments.filter(ref => ref.delivery === 'inline' && ref.representationId === 'original-file').length
     this.referenceMedia = new ReferenceMediaInput(selection, this.signal,
-      !directOutput && !this.singlePass && !this.selectionOnly && !base.controlled, !!base.controlled)
+      !directOutput && !this.singlePass && !this.selectionOnly && !base.controlled, !!base.controlled, mediaCount || 1)
     const compiled = inputContext && this.options.initialCompiler && !singlePass && !input.workflow && !input.pendingStudioPlan
       ? await this.options.initialCompiler.compile({ input: { ...inputContext, instruction }, selection, tools: [],
         documents: input.documents.flatMap(d => d.revision === undefined ? [] : [{ ...d, revision: d.revision }]),

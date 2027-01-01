@@ -18,12 +18,12 @@ export function observationTimes({ times, range, count = 5 }: ObservationSelecti
     if (range.length !== 2 || !(end > start) || start < 0 || !Number.isFinite(end))
       throw new Error('range 需要有效的起止秒数。')
     if (count === 1) return [start]
-    if (!Number.isInteger(count) || count < 2 || count > 16) throw new Error('区间均匀采样需要 1 至 16 帧。')
+    if (!Number.isSafeInteger(count) || count < 2) throw new Error('区间均匀采样需要正整数帧数。')
     return Array.from({ length: count }, (_, i) => i === count - 1 ? end : start + (end - start) * i / (count - 1))
   }
   if (!times) return [0]
-  if (!times.length || times.length > 16 || !times.every(t => Number.isFinite(t) && t >= 0))
-    throw new Error('times 需要 1 至 16 个非负秒数。')
+  if (!times.length || !times.every(t => Number.isFinite(t) && t >= 0))
+    throw new Error('times 需要非负的画面秒数。')
   return times
 }
 

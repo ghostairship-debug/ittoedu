@@ -205,7 +205,7 @@ export function StudioClip({ workspaceId, close, open = true, onInsert, onInsert
         <div className="studio-row">
           <small>AI 修改参考{selected !== undefined ? '当前字幕时段' : '选段'}的{draft.media.type.startsWith('video/') ? '画面' : '时间'}{track && '和字幕'}</small>
           <label><input type="checkbox" checked={includeAudio} onChange={event => setIncludeAudio(event.currentTarget.checked)} />
-            附原音（最多 60 秒）</label>
+            附原音{onInsertMedia ? '（对话可分段分析，修改预览取前 60 秒）' : '（修改预览取前 60 秒）'}</label>
           {onInsertMedia && <button type="button" disabled={!draft.duration} title="将原片和所选时段加入对话草稿，发送时按模型能力分析"
             onClick={() => {
               try {
