@@ -204,15 +204,18 @@ function film(duration: number, render: (seconds: number, progress: number) => v
   if (clock) {
     // step() is the sole driver during encoding. Direct seeks (player,
     // GIF and observation) only use the draw contract above.
+    let cuesScheduled = false
     clock.filmFrame = async (seconds: number) => {
       await draw(seconds)
       if (seconds >= duration) clock.filmFrame = undefined
-      if (!recorder || recorder.reviewFilm || seconds !== 0) return
+      if (!recorder || recorder.reviewFilm || cuesScheduled) return
+      cuesScheduled = true
       for (const clip of clips) {
-        if (clip.at <= 0) start(clip, 0)
-        else setTimeout(() => start(clip, clip.at), clip.at * 1000)
+        const delay = clip.at - seconds
+        if (delay <= 0) start(clip, Math.max(0, seconds))
+        else setTimeout(() => start(clip, clip.at), delay * 1000)
       }
-      if (clips.length) setTimeout(stop, duration * 1000)
+      if (clips.length) setTimeout(stop, Math.max(0, duration - seconds) * 1000)
     }
     return
   }
