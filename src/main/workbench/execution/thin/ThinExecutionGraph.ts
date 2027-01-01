@@ -221,11 +221,13 @@ export class ThinExecutionGraph {
     // This executor has no native turn/steer. A pending tool response is its
     // in-turn input channel. Never start another CLI turn to deliver a note.
     const notes: string[] = []
+    let inFlight = 0
     const outcomes = toolOutcomes(this.options, prior)
     const response = await codex.runTurn({ mode: 'controlled', cwd: host.workspaceRoot, sessionAffinityKey: key, signal,
       model: config?.model, effort: config?.effort, allowApprovalInterceptionFallback: config?.allowApprovalInterceptionFallback,
       messages: providerMessages(session.messages), prompt: typeof prompt.content === 'string' ? prompt.content : '',
       toolProjection: tools.projection, toolExecutor: { ...tools.brain, execute: async (call, local) => {
+        inFlight++
         this.inject = text => notes.push(text)
         try {
           await outcomes.record({ type: 'tool_execution_start', toolCallId: call.callId, toolName: call.name, args: call.input })
@@ -235,11 +237,15 @@ export class ThinExecutionGraph {
             arguments: call.input as ModelJsonObject }]), stopReason: 'toolUse' },
           { role: 'toolResult', toolCallId: call.callId, toolName: call.name, isError: !!reply.isError, timestamp: Date.now(),
             content: [{ type: 'text', text: reply.text }, ...reply.images?.map(i => imageContent(i.imageUrl)) ?? []] })
-          tools.commitReadBaselines()
           await outcomes.record({ type: 'tool_execution_end', toolCallId: call.callId, toolName: call.name,
             result: { ...session.messages.at(-1), details: reply.details }, isError: !!reply.isError })
           return reply
-        } finally { this.inject = undefined }
+        } finally {
+          if (--inFlight === 0) {
+            tools.commitReadBaselines()
+            this.inject = undefined
+          }
+        }
       } } }, onBrainEvent)
     session.messages.push({ ...assistant([{ type: 'text', text: response.text }]), usage: piUsage(response.usage),
       guolingUsage: response.usage, stopReason: response.outcome === 'completed' ? 'stop' : response.outcome === 'aborted' ? 'aborted' : 'error',
@@ -273,10 +279,11 @@ export class ThinExecutionGraph {
         const tools = new HostNodeTools(host, runId, 'main_session', undefined, undefined, { allowOpenAgent: allowOpenAgent && !!codex })
         const { handoff, reply, pendingSteer, unresolved } = await this.pi(model, affinity('main', conversationId), tools, user((input.mainContext ?? '') + promptText, images, input.userParts), signal,
           { messages: input.mainMessages ?? [], files: {} })
-        const update = { handoff, pendingSteer, unresolved, commits: [...tools.commits.values()] }
+        const update = { handoff, pendingSteer, unresolved }
         if (!handoff) return new Command({ goto: END, update: { ...update, reply } })
         if (handoff.action === 'open_task') return new Command({ goto: 'open_agent', update })
-        if (handoff.action === 'deliver') return new Command({ goto: 'host_deliver', update })
+        if (handoff.action === 'deliver') return new Command({ goto: 'host_deliver',
+          update: { ...update, commits: [...tools.commits.values()] } })
         return new Command({ goto: 'author', update })
       }, { ends: ['author', 'host_deliver', 'open_agent', END] })
       .addNode('author', async (state: GraphState) => {
@@ -302,17 +309,19 @@ export class ThinExecutionGraph {
           ? await this.controlled(key, session, prompt, tools, signal, persist, input.controlled, state.unresolved)
           : await this.pi(authorModel, key, tools, prompt, signal, session, persist, state.unresolved)
         const hasUnknownEffect = tools.hasUnknownEffect || unresolved.some(issue => issue.unknown)
+        const exporting = handoff.offline || handoff.playback || handoff.mp4
         if (native) {
-          const target = await native.finish()
+          const { commit, ...target } = await native.finish()
           const failed = target.status === 'failed'
           const delivery: DeliveryResult = { status: failed ? 'partial' : 'completed', targets: [target], missing: failed ? ['source'] : [] }
-          if (kind === 'glx' && !failed && (handoff.offline || handoff.playback || handoff.mp4))
-            return new Command({ goto: 'host_deliver', update: { handoff: { ...handoff, save: false }, reply, unresolved, hasUnknownEffect } })
+          if (kind === 'glx' && !failed && exporting)
+            return new Command({ goto: 'host_deliver', update: { handoff: { ...handoff, save: false },
+              commits: commit ? [commit] : [], delivery, reply, unresolved, hasUnknownEffect } })
           return new Command({ goto: handoff.needReply && !failed ? 'final_reply' : END,
             update: { reply, delivery, unresolved, hasUnknownEffect, pendingSteer: [] } })
         }
-        const outcome = tools.commits.size ? 'committed' : tools.conflicts.size ? 'failed' : 'reply'
-        if (outcome !== 'committed') return new Command({ goto: END, update: { reply, unresolved, hasUnknownEffect, pendingSteer: [] } })
+        if (!tools.commits.size && (!exporting || tools.conflicts.size || unresolved.length || hasUnknownEffect))
+          return new Command({ goto: END, update: { reply, unresolved, hasUnknownEffect, pendingSteer: [] } })
         const commits = new Map(state.commits.map(c => [c.path, c]))
         for (const [path, commit] of tools.commits) commits.set(path, commit)
         const conflicts = [...tools.conflicts.values()]
@@ -321,7 +330,7 @@ export class ThinExecutionGraph {
         return new Command({ goto: 'host_deliver', update: { reply, unresolved, hasUnknownEffect, pendingSteer: [],
           ...(chosen && { handoff: { ...handoff, to: chosen.path } }), commits: [...commits.values()], conflicts,
           // A changed input invalidates previously exported companion files.
-          delivery: undefined } })
+          delivery: tools.commits.size ? undefined : delivery } })
       }, { ends: ['host_deliver', 'final_reply', END] })
       .addNode('host_deliver', async (state: GraphState) => {
         await enter('host_deliver', state)
@@ -332,7 +341,9 @@ export class ThinExecutionGraph {
         })
         const update = { delivery }
         if (delivery.status === 'partial') {
-          if (!state.hasUnknownEffect && handoff.action !== 'deliver' && repairRounds < maxRepairRounds &&
+          const savedConflict = state.delivery?.targets.some(t => t.kind === 'source' && t.status === 'delivered')
+            && delivery.targets.some(t => t.failureCode === 'write-conflict')
+          if (!savedConflict && !state.hasUnknownEffect && handoff.action !== 'deliver' && repairRounds < maxRepairRounds &&
             delivery.targets.some(t => t.failureCode) && !delivery.targets.some(t => t.unknown))
             return new Command({ goto: 'author', update: { delivery, repairRounds: repairRounds + 1 } })
           return new Command({ goto: END, update })

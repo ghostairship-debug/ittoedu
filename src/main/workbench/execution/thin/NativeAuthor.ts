@@ -2,6 +2,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { ordinaryProjectSchemas } from '../../../../core/tools/ordinaryProject'
+import { officeDraftSaveCall } from '../../../../core/tools/OfficeContentTools'
 import { projectEditInputSchema } from '../../../../core/v2/projectEdit'
 import { currentSave, saveFact } from '../../../../core/tools/modelToolResult'
 import { sameWorkspacePath } from '../../../../shared/workspaceIdentity'
@@ -32,15 +33,27 @@ export async function prepareNativeAuthor(options: ThinExecutionEngineOptions, d
       await documents.agentFiles.openOfficeDraftForRun(runId, destination)
     }
     await installOfficeTools(options, log, desktop, signal, { destination, tools, draftOnly })
+    const officeWrite = (tool: typeof journal[number]) => {
+      const data = tool.result?.kind === 'read' && isObject(tool.result.data) ? tool.result.data : undefined
+      if (!tool.call.name.startsWith('office.') || typeof data?.path !== 'string' || !sameWorkspacePath(data.path, destination)) return
+      if (data.status === 'draft' && data.applied === true) return 'draft'
+      if (data.status === 'saved' && data.saved === true) return 'saved'
+    }
     return { tools, systemPrompt: draftOnly ? '先用 office.inspect 读指定原件，只修改草稿，保留磁盘原件。'
       : '使用原生 Office 工具制作指定原件。office.create 的 path 是目录，name 是含后缀的文件名。按实际写入回执简答。',
       async finish() {
-        const write = journal.slice(start).findLast(t => {
-          const data = t.result?.kind === 'read' && isObject(t.result.data) ? t.result.data : undefined
-          return t.call.name.startsWith('office.') && typeof data?.path === 'string' && sameWorkspacePath(data.path, destination)
-            && (draftOnly ? data.status === 'draft' && data.applied === true : data.status === 'saved' && data.saved === true)
-        })
+        let write = journal.slice(start).findLast(officeWrite)
         if (!write) return failed(draftOnly ? '没有取得草稿修改回执' : '没有取得指定 Office 原件的保存回执')
+        if (!draftOnly && officeWrite(write) === 'draft') {
+          const call = officeDraftSaveCall({ name: 'file.save', input: { target: destination } }, [write])
+          if (call.name !== 'office.save') return failed('未取得 Office 草稿版本')
+          signal.throwIfAborted()
+          write = await log.call(randomUUID(), call.name, call.input, true)
+          const receipt = await gateway.execute(runId, write.callId, call)
+          await log.returned(write, receipt)
+          if (receipt.kind === 'error') return { ...failed(receipt.message), unknown: receipt.code === 'tool-outcome-unknown' }
+          if (officeWrite(write) !== 'saved') return failed('未确认 Office 草稿保存')
+        }
         return { ...source, status: draftOnly ? 'skipped' : 'delivered', operationId: gateway.operationIdentity(runId, write.callId) }
       } }
   }
@@ -90,7 +103,7 @@ export async function prepareNativeAuthor(options: ThinExecutionEngineOptions, d
     const fact = saveFact(task.call.name, receipt)
     if (receipt.kind === 'error' && receipt.code === 'tool-outcome-unknown')
       saved = { ...failed('工程保存结果未知，请核对原目标，未重放'), operationId, unknown: true }
-    else if (revision !== undefined && fact && currentSave(fact))
+    else if (revision !== undefined && fact && currentSave(fact) && fact.savedRevision === revision)
       saved = { ...source, status: 'delivered', operationId, revision, fact }
     return receipt
   }
@@ -127,16 +140,21 @@ export async function prepareNativeAuthor(options: ThinExecutionEngineOptions, d
   return { tools, systemPrompt: '你是 GLX 原生工程作者。工具已绑定本工程。编辑工程内原件和编排，完成后简答。' +
     (plan.save === false ? '只改草稿。' : '宿主保存本次交稿。') + JSON.stringify(project),
     async finish() {
-      if (saved) return saved
       if (plan.save === false) return { ...source, revision, status: 'skipped' }
-      const attempt = journal.slice(start).findLast(t => t.call.name === 'file.save')
-      if (attempt?.result?.kind === 'error') return failed(attempt.result.message)
-      if (revision === undefined) return failed('未收到工程内容修改回执')
-      const live = await documents.internalAPI.read(documentId)
-      if (!live.dirty && live.revision === revision) return { ...source, revision, status: 'delivered' }
-      const task = await log.call(randomUUID(), 'task.delivery', { target }, true)
-      const receipt = await save(task, true)
-      await log.returned(task, receipt)
-      return saved ?? failed(receipt.kind === 'error' ? receipt.message : '未确认工程保存')
+      if (!saved) {
+        const attempt = journal.slice(start).findLast(t => t.call.name === 'file.save')
+        if (attempt?.result?.kind === 'error') return failed(attempt.result.message)
+        if (revision === undefined) return failed('未收到工程内容修改回执')
+        const live = await documents.internalAPI.read(documentId)
+        if (!live.dirty && live.revision === revision && live.binding.kind === 'file')
+          return { ...source, revision, status: 'delivered', commit: { path: destination, documentId, revision,
+            savedVersion: live.binding.version ?? undefined } }
+        const task = await log.call(randomUUID(), 'task.delivery', { target }, true)
+        const receipt = await save(task, true)
+        await log.returned(task, receipt)
+        if (!saved) return failed(receipt.kind === 'error' ? receipt.message : '未确认工程保存')
+      }
+      if (saved.status !== 'delivered' || saved.revision === undefined) return saved
+      return { ...saved, commit: { path: destination, documentId, revision: saved.revision, savedVersion: saved.fact?.fileVersion ?? undefined } }
     } }
 }

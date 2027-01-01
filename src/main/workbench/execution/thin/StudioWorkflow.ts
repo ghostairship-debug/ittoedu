@@ -186,8 +186,7 @@ async function waitWorker(options: ThinExecutionEngineOptions, log: TurnJournal,
 }
 
 /** A continuation can observe the original job, never dispatch it a second time. */
-export async function reconcileStudioWorkflow(options: ThinExecutionEngineOptions, log: TurnJournal,
-  signal: AbortSignal, sources: Map<string, ExecutionRunRecord>) {
+async function reconcileStudioWorkflow(options: ThinExecutionEngineOptions, log: TurnJournal, signal: AbortSignal) {
   const { record } = log, workflow = record.workflow!
   for (const id of workflowUnfinished(workflow)) {
     const node = workflow.nodes[id]
@@ -201,21 +200,27 @@ export async function reconcileStudioWorkflow(options: ThinExecutionEngineOption
     node.resultRunId = record.runId
     settleWorkflowTool(node, query, Date.now())
   }
-  finishWorkflow(log, sources)
 }
 
 export async function runStudioWorkflow(options: ThinExecutionEngineOptions, graph: ThinExecutionGraph,
-  host: ThinHost, log: TurnJournal, turn: ThinRun, signal: AbortSignal) {
+  host: ThinHost, log: TurnJournal, turn: ThinRun, signal: AbortSignal,
+  sources: Map<string, ExecutionRunRecord>) {
   const { record } = log, { runId } = record
-  const definition = await definitionFor(options, graph, log, turn, signal)
-  const workflow = record.workflow = createWorkflow(definition)
+  if (record.workflow) {
+    await reconcileStudioWorkflow(options, log, signal)
+    const { workflow } = record
+    if (!workflowUnfinished(workflow).some(id => workflow.nodes[id].status === 'pending'))
+      return finishWorkflow(log, sources)
+    workflow.status = 'running'
+  }
+  const workflow = record.workflow ??= createWorkflow(await definitionFor(options, graph, log, turn, signal))
+  const { definition } = workflow
   // Native child runs own their checkpoint thread. Don't inherit the parent LangGraph node's config.
   const outsideGraph = AsyncLocalStorage.snapshot()
   const mixed = definition.nodes.some(node => node.kind === 'worker' && node.executor)
   const threadId = 'studio:' + runId
   workflow.runtime = { kind: 'langgraph', ownerRunId: runId, threadId }
   workflow.reviewedInput = { runId, steeringCount: record.steering?.length ?? 0 }
-  const sources = new Map([[runId, record]])
   const resolveOutput = (id: string) => workflowOutputValue(workflow, id, sources)
   await log.save()
   const outcome = await new LangGraphWorkflowHost(options.runs).run({

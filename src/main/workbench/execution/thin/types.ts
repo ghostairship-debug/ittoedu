@@ -45,6 +45,7 @@ export type Produce = DeliveryPlan & {
 export type Handoff = Produce | (DeliveryPlan & { action: 'deliver' }) | { action: 'open_task'; instruction: string }
 export type TargetKind = 'source' | 'html-offline' | 'playback-html' | 'mp4'
 export interface DeliveryOperation {
+  source?: { path: string; digest: string }
   runId: string
   operationId: string
   requestDigest: string
@@ -81,7 +82,7 @@ export interface SourceCommit {
 export interface NativeAuthor {
   tools: NonNullable<ThinHost['mainTools']>
   systemPrompt: string
-  finish(): Promise<TargetReceipt>
+  finish(): Promise<TargetReceipt & { commit?: SourceCommit }>
 }
 export interface ThinHost {
   nativeAuthor?(plan: Produce, kind: 'glx' | 'office'): Promise<NativeAuthor>

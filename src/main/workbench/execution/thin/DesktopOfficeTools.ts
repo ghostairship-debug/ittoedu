@@ -148,7 +148,7 @@ export async function installOfficeTools(options: ThinExecutionEngineOptions,
     : card ? ['office.inspect', 'office.edit', 'office.deepEdit', ...card.project ? [] : ['office.acceptCandidate']]
     : Object.keys(officeContentSchemas)
   const format = card && path.extname(card.path).slice(1).toLowerCase()
-  await gateway.loadToolFamilies(runId, [], names, signal)
+  await gateway.loadToolFamilies(runId, [], author && !author.draftOnly ? [...names, 'office.save'] : names, signal)
   for (const { name, description, schema } of await gateway.describeRun(runId)) {
     if (!names.includes(name) || access.permission === 'read-only' && name !== 'office.inspect') continue
     const inputSchema = officeCardMutationSchema(name, format, card?.selection) ?? schema as ModelJsonObject

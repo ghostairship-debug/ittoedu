@@ -6,7 +6,7 @@ import path from 'node:path'
 import { createCanvas } from '@napi-rs/canvas'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { readGlxModel } from '../../src/core/drivers/GlxV2Driver'
-import { modelToProjectData } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
+import { createGlxProjectSession, modelToProjectData } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
 import { OfficeFileService } from '../../src/main/workbench/office/OfficeFileService'
 import { inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
@@ -33,6 +33,7 @@ import { currentSave, currentExport, saveFact, exportFact, savedFilePath } from 
 import { freezeStudioSubmission, studioDeliverySelection, studioInstruction, type StudioPlan } from '../../src/shared/workbench/studioPlan'
 import type { ExecutionRunRecord, ExecutionStart } from '../../src/shared/workbench/execution'
 import type { ExecutionEvent } from '../../src/shared/workbench/executionEvents'
+import { workflowSaveNode } from '../../src/shared/workbench/workflow'
 import type { ModelProvider, ModelSelection, ModelRequest } from '../../src/shared/workbench/modelProvider'
 
 const page = '<!doctype html>\n<body>\n原文\n作者行\n</body>'
@@ -140,7 +141,10 @@ it('creates a native XLSX and GLX from blank conversations with author-only capa
     name: book, content: { format: 'xlsx', sheets: [{ name: '学生', rows: [['分数'], [95]] }] },
   })], '已创建', [produce({ action: 'edit', to: book, save: false })],
   [call('office.inspect', { path: book })], [call('office.edit', { path: book, content: {
-    format: 'xlsx', edits: [{ sheet: '学生', cell: 'A2', value: 96 }] } })], '只改草稿'])
+    format: 'xlsx', edits: [{ sheet: '学生', cell: 'A2', value: 96 }] } })], '只改草稿',
+  [produce({ action: 'edit', to: book })], [call('office.inspect', { path: book })],
+  [call('office.edit', { path: book, content: {
+    format: 'xlsx', edits: [{ sheet: '学生', cell: 'A2', value: 97 }] } })], '保存'])
   const saved = await office.run()
   completed(saved)
   expect(names(office.packets[0])).not.toContain(modelToolWireName('office.create'))
@@ -154,6 +158,12 @@ it('creates a native XLSX and GLX from blank conversations with author-only capa
     sheets: [{ name: '学生', cells: [{ cell: 'A1', value: '分数' }, { cell: 'A2', value: 96 }] }] })
   expect(inspectOfficeContent(await readFile(office.file(book)), 'xlsx')).toMatchObject({
     sheets: [{ name: '学生', cells: [{ cell: 'A1', value: '分数' }, { cell: 'A2', value: 95 }] }] })
+  const edited = await office.run({ text: '改成97并保存原件' })
+  completed(edited)
+  expect(edited.tools.find(t => t.call.name === 'office.save')).toMatchObject({
+    origin: 'host', result: { kind: 'read', data: { status: 'saved', saved: true, path: office.file(book) } } })
+  expect(inspectOfficeContent(await readFile(office.file(book)), 'xlsx')).toMatchObject({
+    sheets: [{ name: '学生', cells: [{ cell: 'A1', value: '分数' }, { cell: 'A2', value: 97 }] }] })
 
   const glx = await fixture([[produce({ mode: 'glx', to: course })],
     [call('project.edit', { operationId: 'title', expectedRevision: 0,
@@ -168,6 +178,54 @@ it('creates a native XLSX and GLX from blank conversations with author-only capa
   expect(data.deck.pages[0].title).toBe('我的首页')
   expect(data.files['index.html']).toBe('<main>展板</main>')
 }, 15000)
+
+it('rejects GLX export when a human edits the project after explicit save', async () => {
+  const course = 'draft.glx', offline = 'draft.html'
+  const f = await fixture([[produce({ to: course, offline })],
+    [call('project.edit', { operationId: 'title', expectedRevision: 0,
+      operations: [{ op: 'page.update', pageId: 'start', patch: { title: '已保存' } }] })],
+    [call('file.save', {})], async () => {
+      const doc = await f.host.open(f.file(course))
+      expect(doc).toMatchObject({ revision: 1, dirty: false })
+      const session = createGlxProjectSession(f.host.registry.get(doc.documentId), { actor: 'human' })
+      const project = session.snapshot()
+      project.deck.pages[0].title = '人工草稿'
+      expect(await session.commit(project, 1)).toBe(2)
+      return '已保存'
+    }])
+  const run = await f.run()
+  expect(run.status, JSON.stringify(run.failure)).toBe('partial')
+  expect(run.tools.find(t => t.call.name === 'document.export')?.result).toMatchObject({ kind: 'error', code: 'write-conflict' })
+  expect(modelToProjectData(await readGlxModel(f.file(course))).deck.pages[0].title).toBe('已保存')
+  expect(await f.host.open(f.file(course))).toMatchObject({ revision: 2, dirty: true })
+  await expect(readFile(f.file(offline))).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it.each(['changed', 'switched', 'deleted'])('does not reuse an obsolete export after restart (%s)', async mode => {
+  const offline = 'ready.html', other = 'other.html'
+  const f = await fixture([[call('patch', { to: 'missing.md', changes: [{ old: 'a', text: 'b' }] })],
+    [call('deliver', { to, offline })], [call('deliver', { to: mode === 'switched' ? other : to, offline })]])
+  await writeFile(f.file(), page)
+  const first = await f.run()
+  expect(first.status).toBe('partial')
+  expect(await readFile(f.file(offline), 'utf8')).toContain('原文')
+  await f.restart()
+  if (mode === 'changed') await writeFile(f.file(), page.replace('原文', '新内容'))
+  if (mode === 'switched') await writeFile(f.file(other), page)
+  if (mode === 'deleted') await rm(f.file(offline))
+  const send = vi.spyOn(DocumentDeliveryService.prototype, 'export')
+  onTestFinished(() => send.mockRestore())
+  const retry = await f.run({ retryOfRunId: first.runId })
+  expect(send).toHaveBeenCalledTimes(1)
+  if (mode === 'deleted') {
+    completed(retry)
+    expect(await readFile(f.file(offline), 'utf8')).toContain('原文')
+  } else if (retry.status === 'completed') {
+    const receipt = retry.tools.find(t => t.call.name === 'document.export')!
+    expect(currentExport(exportFact(receipt.call.name, receipt.result))).toBe(true)
+    if (mode === 'changed') expect(await readFile(exportFact(receipt.call.name, receipt.result)!.path!, 'utf8')).toContain('新内容')
+  }
+})
 
 it.each(['unknown', 'lost-receipt', 'saved'] as const)('retryOfRunId reconciles the original export (%s) without reissuing it', async mode => {
   const plan = call('deliver', { to, offline: 'ready.html' })
@@ -610,6 +668,28 @@ describe('execution audit with live documents and deterministic provider events'
     await expect(readFile(f.file(name))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
+  it('leaves a main-session patch dirty when a different author entry is delivered', async () => {
+    const f = await fixture([call('patch', { to, changes: [{ old: 'title A', text: 'title B' }] })],
+      [call('produce', { action: 'create', to: page })], [call('write', { to: page, text: html, done: true })])
+    const doc = await f.manuscript()
+    await doc.human('title A\nfooter manual')
+    completed(await f.run())
+    expect(await doc.disk()).toBe('title A\nfooter A')
+    expect(await doc.read()).toMatchObject({ dirty: true, model: { source: 'title B\nfooter manual' } })
+    expect(await readFile(f.file(page), 'utf8')).toBe(html)
+  })
+
+  it('exports an unchanged author entry without saving a pre-existing draft', async () => {
+    const offline = 'offline.html'
+    const f = await fixture([call('write', { to: page, text: html, done: true })])
+    const doc = await f.manuscript(page, 'old')
+    await doc.human(html)
+    const run = await f.graph.run({ ...f.turn, direct: { action: 'edit', to: page, offline } })
+    expect(run.delivery?.targets).toMatchObject([{ status: 'skipped' }, { kind: 'html-offline', status: 'delivered' }])
+    expect(await doc.disk()).toBe('old')
+    expect(await readFile(f.file(offline), 'utf8')).toBe(html)
+  })
+
   it('saves only a committed companion and skips the untouched human draft', async () => {
     const f = await fixture([call('produce', { action: 'edit', to: page })],
       [call('patch', { to, changes: [{ old: 'title A', text: 'title B' }], done: true })])
@@ -672,6 +752,58 @@ describe('execution audit with live documents and deterministic provider events'
     expect(f.nodes).toEqual(['main_session'])
     expect(await doc.read()).toMatchObject({ dirty: true, model: { source: 'title A\nfooter Z' } })
     expect(await doc.disk()).toBe('title A\nfooter A')
+  })
+
+  it('keeps parallel ACP approvals independently addressable', async () => {
+    const f = await fixture()
+    const pending = f.run({ permission: 'ask', workflow: { schemaVersion: 2, name: 'Parallel',
+      nodes: ['one', 'two'].map(id => ({ id, kind: 'worker', task: id, executor: { kind: 'acp', agentId: 'codex' } })) } })
+    const cards = await vi.waitFor(() => {
+      const approvals = f.timeline.filter(event => event.data.status === 'approval')
+      expect(approvals).toHaveLength(2)
+      return approvals
+    })
+    const { runId } = cards[0]
+    expect(f.engine.runtimeCounts(runId).approvals).toBe(2)
+    for (const [i, card] of cards.entries()) {
+      await f.engine.decide({ runId, callId: card.itemId, decision: 'deny' })
+      expect(f.engine.runtimeCounts(runId).approvals).toBe(1 - i)
+    }
+    expect((await pending).status).toBe('partial')
+    expect(f.timeline.filter(e => e.data.status === 'denied')).toHaveLength(2)
+  })
+
+  it('resumes a ready ACP candidate into its pending save without a second launch', async () => {
+    const f = await fixture()
+    const { mediaDeliveries } = await import('../helpers/glxMediaResources')
+    const product = { file: 'result.txt' }, bytes = Buffer.from('original ACP result')
+    const artifact = { name: product.file, digest: createHash('sha256').update(bytes).digest('hex'), byteLength: bytes.length }
+    const launch = vi.fn(async ({ runId, jobId }: { runId: string; jobId: string }) =>
+      ({ runId, jobId, status: 'running', terminal: false, stopped: false, artifacts: [] }))
+    f.host.documents.tools.configureHostServices({
+      artifacts: mediaDeliveries(f.host.documents),
+      delegation: { availability: () => ({ ready: true, reason: '' }), startAcp: launch, startManaged: vi.fn(),
+        readArtifact: async () => ({ artifact, bytes }), cancel: vi.fn(), cancelRun: async () => {} },
+      jobs: { wait: async () => { throw new Error('lost wait receipt') }, cancel: vi.fn(), logs: vi.fn(),
+        async status({ runId, jobId }) {
+          const owner = launch.mock.calls[0][0]
+          if (runId !== owner.runId || jobId !== owner.jobId)
+            throw Object.assign(new Error('wrong job owner'), { code: 'job-not-authorized' })
+          return { kind: 'delegation', jobId, status: 'ready', terminal: true, snapshot: {
+            runId, jobId, status: 'ready', terminal: true, stopped: false, candidateComplete: true, artifacts: [artifact] } }
+        } },
+    })
+    const first = await f.run({ workflow: { schemaVersion: 2, name: 'ACP', nodes: [
+      { id: 'work', kind: 'worker', task: 'Write result', executor: { kind: 'acp', agentId: 'codex' }, product },
+      workflowSaveNode('work', 'Save', product),
+    ] } })
+    expect(first.workflow?.nodes, JSON.stringify(first.failure ?? first.remainingGoal)).toMatchObject({
+      work: { jobId: expect.any(String) }, 'work:save': { status: 'pending' } })
+    const resumed = await f.engine.wait((await f.engine.resume(first.runId, first.input)).runId)
+    completed(resumed)
+    expect(resumed.workflow?.nodes).toMatchObject({ work: { status: 'succeeded' }, 'work:save': { status: 'succeeded' } })
+    expect(launch).toHaveBeenCalledTimes(1)
+    expect(await readFile(f.file(product.file), 'utf8')).toBe('original ACP result')
   })
 
   function canvas() {

@@ -36,7 +36,7 @@ function pending<T>(signal: AbortSignal) {
 export class DesktopInput {
   readonly tools: AgentTool<object, unknown>[] = []
   question?: { id: string; view: UserQuestionView; handles: string[]; resolve(answer: UserAnswer): void }
-  approval?: { id: string; resolve(decision: ApprovalDecision): void }
+  readonly approvals = new Map<string, { resolve(decision: ApprovalDecision): void }>()
   selectionOnly = false
   singlePass = false
   private allowAll = false
@@ -59,7 +59,7 @@ export class DesktopInput {
     const id = options.callId ?? randomUUID(), choice = pending<ApprovalDecision>(this.signal)
     const summary = options.external ? '将本地原图发送给在线改图服务' : options.native ? '运行本机 Python'
       : options.name === 'text.replace' ? '修改正文' : '写入文件或当前稿'
-    this.approval = { id, resolve: choice.resolve }
+    this.approvals.set(id, choice)
     await this.log.event('run-state', 'run.state', { phase: 'user', status: 'waiting', label: '等待你批准修改' })
     await this.log.event(id, 'tool', { status: 'approval', toolName: options.name ?? 'write', label: '等待审批',
       approval: { reason: outside ? 'outside-workspace' : 'ask', summary,
@@ -69,13 +69,13 @@ export class DesktopInput {
     this.signal.throwIfAborted()
     await this.log.enter(this.log.node)
     if (decision === 'deny') throw new ToolError('user-denied', '用户拒绝了本次修改')
-    if (!options.native && !outside) this.allowAll = decision === 'allow-all'
+    if (!options.native && !outside && decision === 'allow-all') this.allowAll = true
   }
 
   async decide(id: string, decision: ApprovalDecision) {
-    const card = this.approval
-    if (!card || id !== card.id) throw new Error('审批已经处理或已失效')
-    this.approval = undefined
+    const card = this.approvals.get(id)
+    if (!card) throw new Error('审批已经处理或已失效')
+    this.approvals.delete(id)
     await this.log.event(id, 'tool', { status: decision === 'deny' ? 'denied' : 'completed', decision }, 'append')
     card.resolve(decision)
   }

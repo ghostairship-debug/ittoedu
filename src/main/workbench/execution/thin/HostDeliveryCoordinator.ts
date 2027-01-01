@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
 import path from 'node:path'
-import { documentDigest } from '../../../../core/documents/documentDigest'
+import { documentDigest, documentOperationDigest } from '../../../../core/documents/documentDigest'
 import type { DocumentSnapshot } from '../../../../shared/workbench/document'
 import { isHtmlDocument } from '../../../../shared/workbench/htmlDocumentExport'
 import { sourceFileKind } from '../../../../shared/workbench/sourceFileKind'
@@ -93,8 +93,23 @@ export class HostDeliveryCoordinator {
       return { ...failure(kind, destination, 'tool-outcome-unknown 上次操作结果未知，须先核对原目标，未重放'), ...original, unknown: true }
     const saved = fact.status === 'saved' && !fact.dirty && fact.savedRevision === fact.currentRevision
     const written = fact.status === 'written' && fact.exportedRevision === fact.currentRevision
-    const stale = fact.documentId === doc.documentId && fact.epoch === doc.epoch
-      ? fact.currentRevision !== doc.revision : doc.dirty
+    const sameSession = fact.documentId === doc.documentId && fact.epoch === doc.epoch
+    const binding = doc.binding.kind === 'file' ? doc.binding : undefined
+    const stale = sameSession ? fact.currentRevision !== doc.revision : doc.dirty
+    // Export fileVersion describes the output. Only the recorded input can identify a reopened source.
+    if (prior.source) {
+      if (!sameWorkspacePath(prior.source.path, binding?.path)) return
+      if (!stale && prior.source.digest !== documentOperationDigest(doc.model)) return
+    } else if (saved) {
+      if (!sameWorkspacePath(fact.path ?? destination, binding?.path)) return
+      if (!stale && (fact.fileVersion ? fact.fileVersion !== binding?.version : !sameSession)) return
+    } else if (!sameSession) return
+    if (written && !stale) {
+      const file = await lstat(fact.path ?? destination).catch(error => {
+        if (error.code !== 'ENOENT') throw error
+      })
+      if (!file?.isFile()) return
+    }
     const issues = fact.status === 'saved' ? [...fact.syntaxErrors ?? [], ...fact.missing ?? []]
       : fact.status === 'written' ? fact.playbackMissing : undefined
     const error = stale ? '当前稿与原交付版本不同，未重放' : issues?.length ? issues.join('\n')
@@ -151,7 +166,7 @@ export class HostDeliveryCoordinator {
     const changed = (file: string, doc: DocumentSnapshot) => {
       const commit = binding(file)
       if (!commit) return false
-      if (doc.documentId === commit.documentId && doc.revision === commit.revision) return false
+      if (doc.documentId === commit.documentId) return doc.revision !== commit.revision
       return !commit.savedVersion || doc.dirty || doc.binding.kind !== 'file' || doc.binding.version !== commit.savedVersion
     }
     if (changed(source, snapshot)) return blocked('写入冲突，交稿后原稿又有修改', 'write-conflict')
@@ -231,6 +246,7 @@ export class HostDeliveryCoordinator {
     }
     const sourceResult = targets.find(t => !t.related && t.kind === 'source')
     let video = plan.video
+    let sourceDigest: string | undefined
     const exportTargets = async () => {
       for (const [kind, dest] of goals) {
         if (kind === 'source' || !dest || retain(kind)) continue
@@ -259,7 +275,8 @@ export class HostDeliveryCoordinator {
           signal?.throwIfAborted()
           const requestDigest = documentDigest(request)
           operationId = randomUUID()
-          await this.host.onDeliveryStart?.({ runId, operationId, requestDigest, destination, kind, revision })
+          await this.host.onDeliveryStart?.({ runId, operationId, requestDigest, destination, kind, revision,
+            source: { path: source, digest: sourceDigest ??= documentOperationDigest(snapshot.model) } })
           signal?.throwIfAborted()
           const result = await delivery.export({ ...request, operationId, requestDigest })
           const conflict = result.status === 'written' && (result.exportedRevision !== revision || result.currentRevision !== revision)

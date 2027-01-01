@@ -663,24 +663,51 @@ it('does not reissue an export of unknown outcome when another target fails a ha
   expect(operations).toHaveLength(2)
 })
 
-it('never treats a same-batch read as the model baseline for a full rewrite', async () => {
+it.each(['pi', 'codex'] as const)('never treats a same-batch %s read as the model baseline for a full rewrite', async authorEngine => {
   const old = 'title A\nfooter A', human = 'title A\nfooter B'
   const name = 'notes.txt'
   const model = script([call('read', { from: name }), call('write', { to: name, text: 'title C\nfooter A', done: true })])
   const f = await fixture(model)
   await fs.writeFile(f.file(name), old)
   const doc = await f.host.documents.open(f.file(name))
+  const change = async () => {
+    await f.host.documents.internalAPI.dispatch({ documentId: doc.documentId, epoch: doc.epoch, actor: 'human',
+      operationId: randomUUID(), baseRevision: doc.revision, mutation: { type: 'command', command: { type: 'markdown.replace', source: human } } })
+  }
   const stream = model.provider.stream
   model.provider.stream = async function* (request, options) {
     expect(JSON.stringify(request.messages)).toContain('footer A')
-    await f.host.documents.internalAPI.dispatch({ documentId: doc.documentId, epoch: doc.epoch, actor: 'human',
-      operationId: randomUUID(), baseRevision: doc.revision, mutation: { type: 'command', command: { type: 'markdown.replace', source: human } } })
+    await change()
     yield* stream(request, options)
   }
-  const run = await f.graph().run(start({ direct: { action: 'edit', to: name } }))
+  f.options.codex = { async runTurn(req) {
+    await change()
+    const invoke = (name: string, input: Record<string, unknown>) =>
+      req.toolExecutor!.execute({ callId: randomUUID(), name, input }, req.signal)
+    const read = invoke('read', { from: name })
+    f.host.authorize = async (_, access) => { if (access === 'write') await read }
+    const edit = invoke('write', { to: name, text: 'title C\nfooter A' })
+    expect((await read).text).toContain('footer B')
+    expect((await edit).isError).toBeFalsy()
+    return { text: '完成', outcome: 'completed' }
+  } }
+  const run = await f.graph().run(start({ authorEngine, direct: { action: 'edit', to: name } }))
   expect(run.status).toBe('completed')
   expect(await fs.readFile(f.file(name), 'utf8')).toBe('title C\nfooter B')
   expect((await f.authors.load('c', 'work')).files[name].text).toBe('title C\nfooter A')
+})
+
+it('stops missing-image repair after an unknown submission', async () => {
+  const model = script([call('image', { to: 'cover.png', prompt: 'cover' }),
+    call('write', { to, text: '<img src="cover.png">', done: true })])
+  const f = await fixture(model)
+  const generate = vi.fn(async () => { throw new MediaSubmissionError('unknown', '图片请求超时') })
+  f.host.image = { selection: { connection: oauth.connection, imageModel: 'gpt-image-2' }, provider: { generate } }
+  const run = await f.graph().run(start({ direct: create }))
+  expect(run).toMatchObject({ status: 'partial', repairRounds: 0,
+    unresolved: [expect.stringContaining('tool-outcome-unknown')], delivery: { missing: ['source'] } })
+  expect(generate).toHaveBeenCalledTimes(1)
+  expect(f.nodes).toEqual(['author', 'host_deliver'])
 })
 
 it.each(['throw', 'return'])('never retries speech with unknown submission outcome (%s)', async mode => {

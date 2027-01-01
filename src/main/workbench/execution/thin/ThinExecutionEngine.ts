@@ -31,12 +31,12 @@ import { CodexAppServerExecutor } from '../executors/CodexAppServerExecutor'
 import { errorMessage, type BrainExecutorKind, type BrainExecutor } from '../executors/types'
 import { AuthorSessionStore } from './AuthorSessionStore'
 import { ThinExecutionGraph } from './ThinExecutionGraph'
-import { reconcileStudioWorkflow, runStudioWorkflow } from './StudioWorkflow'
+import { runStudioWorkflow } from './StudioWorkflow'
 import { prepareNativeAuthor } from './NativeAuthor'
 import { DesktopInput } from './DesktopInput'
 import { officeCardAuxiliaryAllowed, officeSelectionLocked } from '../officeCardScope'
 import { TurnJournal } from './TurnJournal'
-import type { ThinHost, ThinRun } from './types'
+import type { DeliveryOperation, ThinHost, ThinRun } from './types'
 
 export { trustedRunDocumentIds }
 export interface ThinExecutionEngineOptions {
@@ -133,7 +133,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
     return { activeRuns: runs.length, preparingRecords: runs.filter(r => r.preparing).length, displayBuffers: 0,
       browserPauses: runs.filter(r => r.browser).length, streamingCalls: runs.filter(r => r.record.requests.at(-1)?.state === 'sending').length,
       contextMessages: runs.reduce((sum, r) => sum + r.record.messages.length, 0),
-      questions: runs.filter(r => r.input.question).length, approvals: runs.filter(r => r.input.approval).length,
+      questions: runs.filter(r => r.input.question).length, approvals: runs.reduce((sum, r) => sum + r.input.approvals.size, 0),
       recoveryIssues: this.recoveryIssues.size, savedDocumentBindings: this.savedBindings.size }
   }
 
@@ -547,7 +547,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
         const { name, input } = tool.call
         const gatewaySave = (name === 'file.save' || name === 'task.delivery') && !!tool.hostExpectedDocument
         if (tool.notInvokedReason || !gatewaySave && name !== 'document.save' && name !== 'document.export') continue
-        const args = input as { destination?: string; format?: string; requestDigest?: string; revision?: number }
+        const args = input as Partial<DeliveryOperation> & { format?: string }
         let fact = saveFact(name, tool.result) ?? exportFact(name, tool.result) ?? undefined
         const unknown = tool.state === 'executing' || tool.observationFailure?.outcome === 'unknown'
           || tool.result?.kind === 'error' && tool.result.code === 'tool-outcome-unknown'
@@ -561,7 +561,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
         const kind = name === 'document.export' ? args.format : 'source'
         if (!destination || kind !== 'source' && kind !== 'html-offline' && kind !== 'mp4' && kind !== 'playback-html') continue
         const operationId = gatewaySave ? this.options.gateway.operationIdentity(runId, tool.callId) : tool.providerCallId
-        operations.push({ runId, operationId, destination, kind, requestDigest: args.requestDigest ?? '',
+        operations.push({ runId, operationId, destination, kind, source: args.source, requestDigest: args.requestDigest ?? '',
           revision: args.revision ?? tool.hostExpectedDocument?.revision ?? fact?.currentRevision ?? 0, fact })
       }
     }
@@ -572,8 +572,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
     const { record, log, signal, input: desktop } = active
     const { input } = record
     const provider = log.provider(this.options.provider, this.options.initialCompiler)
-    if (record.workflow) return reconcileStudioWorkflow(this.options, log, signal, await this.workflowSources(record))
-    const workflow = !!input.workflow || !!input.pendingStudioPlan || input.orchestration === 'workflow'
+    const workflow = !!record.workflow || !!input.workflow || !!input.pendingStudioPlan || input.orchestration === 'workflow'
     if (!workflow && (input.directOutput === 'text' || input.directOutput === 'html' || desktop.singlePass)) {
       await desktop.direct(provider)
       return
@@ -614,7 +613,7 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
       turn[field] = [turn[field], ...active.notes].filter(Boolean).join('\n')
     }
     if (workflow) {
-      await runStudioWorkflow(this.options, graph, host, log, turn, signal)
+      await runStudioWorkflow(this.options, graph, host, log, turn, signal, await this.workflowSources(record))
       return
     }
     const result = await graph.run(turn)

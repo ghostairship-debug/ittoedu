@@ -181,7 +181,10 @@ export class HostNodeTools {
     ]
     if (canObserve) editing.push(tool('observe', '按 times 秒或 range 起止秒抽帧，单次最多 8 帧。默认 640×360，region 按视口像素裁剪，includeAudio 返回音轨和能量。' + observeGuide,
       observe, (p, s) => this.observe(p, s), 'parallel'))
-    const picture = tool('image', '生成图片，或用 references 中的工程内图片改图。返回文件和图像。', image, (p, s) => this.image(p, s))
+    const picture = tool('image', '生成图片，或用 references 中的工程内图片改图。返回文件和图像。', image, async (p, s) => {
+      try { return await this.image(p, s) }
+      catch (error) { s.throwIfAborted(); return this.mediaFailure(error, p.to) }
+    })
     if (simple) return [...editing, picture]
     const engine = this.host.media?.authorSpeechEngine?.(this.runId)
     const speechGuide = engine === 'codex'
@@ -196,7 +199,7 @@ export class HostNodeTools {
             try { clips.push(await this.audio(to, { ...options, engine: options.engine ?? engine, prompt: text, kind: 'speech', format: 'wav' }, signal)) }
             catch (e) {
               signal.throwIfAborted()
-              return this.audioFailure(e, to, clips)
+              return this.mediaFailure(e, to, clips)
             }
           }
           return result(clips)
@@ -204,7 +207,7 @@ export class HostNodeTools {
       tool('sound', '本机生成 WAV，给文件路径 to。' + JSON.stringify(localSoundCues) + '\n' + localSoundNotation.sfx + '\n' + localSoundNotation.music,
         sound, async ({ to, ...input }, s) => {
           try { return result(await this.audio(to, input, s)) }
-          catch (error) { s.throwIfAborted(); return this.audioFailure(error, to) }
+          catch (error) { s.throwIfAborted(); return this.mediaFailure(error, to) }
         }),
       picture,
     ]
@@ -418,7 +421,7 @@ export class HostNodeTools {
     return receipt
   }
 
-  private audioFailure(error: unknown, failed: string, clips: unknown[] = []) {
+  private mediaFailure(error: unknown, failed: string, clips: unknown[] = []) {
     const unknown = error instanceof MediaSubmissionError && error.outcome === 'unknown'
     this.hasUnknownEffect ||= unknown
     const message = errorMessage(error) + (unknown ? '，媒体请求结果未知，请先核对原请求，未重发' : '')
@@ -466,6 +469,7 @@ export class HostNodeTools {
       references.push({ ...mediaFileInput({ name: path.basename(file), bytes }), referenceId: version })
     }
     signal.throwIfAborted()
+    if (this.hasUnknownEffect) throw new MediaSubmissionError('unknown', '上次提交仍待核对')
     const jobId = randomUUID()
     const response = await channel.provider.generate({ runId: this.runId, jobId,
       documentId: this.commits.values().next().value?.documentId ?? this.runId,
