@@ -12,7 +12,7 @@ export type LocalSoundKind = typeof localSoundKinds[number]
 export type GeneratedMediaKind = 'speech' | 'video' | LocalSoundKind
 export type SpeechFormat = 'mp3' | 'wav'
 export type SpeechEngine = 'local' | 'remote' | 'codex'
-type CapabilityKey = GeneratedMediaKind | `speech:${SpeechEngine}`
+type CapabilityKey = GeneratedMediaKind | `speech:${SpeechEngine}` | `${LocalSoundKind}:codex`
 
 export interface MediaConnectionCapability {
   route?: 'remote'
@@ -48,12 +48,18 @@ export interface MediaLocalSpeechCapability {
   billing: 'local'
   speech: SpeechCapability
 }
-export interface CodexSoundCapability {
-  kind: 'speech'
+interface CodexCapability {
   route: 'codex-sound'
   model: 'OpenAI Sound'
   verified: true
   billing: 'subscription'
+}
+export interface CodexAudioCapability extends CodexCapability {
+  kind: LocalSoundKind
+  speech?: never
+}
+export interface CodexSoundCapability extends CodexCapability {
+  kind: 'speech'
   speech: SpeechCapability
 }
 export interface MediaLocalSoundCapability {
@@ -65,7 +71,7 @@ export interface MediaLocalSoundCapability {
   cues: readonly string[]
   speech?: never
 }
-export type MediaCapability = MediaConnectionCapability | MediaLocalSpeechCapability | CodexSoundCapability | MediaLocalSoundCapability
+export type MediaCapability = MediaConnectionCapability | MediaLocalSpeechCapability | CodexSoundCapability | CodexAudioCapability | MediaLocalSoundCapability
 
 export interface MediaGenerateInput {
   kind: GeneratedMediaKind
@@ -89,6 +95,8 @@ export interface GeneratedMediaResource {
   filename: string
   byteLength: number
   durationSeconds?: number
+  speechSpans?: readonly (readonly [number, number])[]
+  clippedAtEnd?: boolean
 }
 
 export interface MediaJobStart {
@@ -136,7 +144,11 @@ interface RunState {
 
 const kinds = ['speech', 'video', ...localSoundKinds] as const
 const speechEngines = ['local', 'remote', 'codex'] as const
-const capabilityKey = (kind: GeneratedMediaKind, engine?: SpeechEngine): CapabilityKey => kind === 'speech' ? `speech:${engine ?? 'local'}` : kind
+function capabilityKey(kind: GeneratedMediaKind, engine?: SpeechEngine): CapabilityKey {
+  if (kind === 'speech') return `speech:${engine ?? 'local'}`
+  if (kind !== 'video' && engine === 'codex') return `${kind}:codex`
+  return kind
+}
 export const speechEngine = (capability: MediaCapability): SpeechEngine =>
   capability.route === 'codex-sound' ? 'codex' :
     capability.route === 'windows-local' || capability.route === 'local-synthesis' ? 'local' : 'remote'
@@ -151,10 +163,11 @@ function capabilityDiagnostic(capability: MediaCapability | undefined): string |
   }
 }
 
-function validInput(input: MediaGenerateInput, localSound: boolean): string | null {
+function validInput(input: MediaGenerateInput): string | null {
   if (!kinds.includes(input.kind)) return '不支持的媒体类型'
+  const sound = input.kind === 'music' || input.kind === 'sfx'
   if (typeof input.prompt !== 'string' || !input.prompt.trim()
-    || !localSound && input.prompt.length > 20_000) return '媒体生成说明为空或过长'
+    || (!sound || input.engine === 'codex') && input.prompt.length > 20_000) return '媒体生成说明为空或过长'
   if (input.durationSeconds !== undefined && (!Number.isFinite(input.durationSeconds) || input.durationSeconds <= 0 || input.durationSeconds > 600))
     return '媒体时长不在支持范围内'
   if (input.language !== undefined && !/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(input.language)) return '语言标识无效'
@@ -174,11 +187,11 @@ function validInput(input: MediaGenerateInput, localSound: boolean): string | nu
     if (input.speed !== undefined && (input.speed < kokoroSpeed.min || input.speed > kokoroSpeed.max))
       return `本机配音 speed 语速范围为 ${kokoroSpeed.min}–${kokoroSpeed.max}`
   }
-  if (localSound) {
-    if (input.engine && input.engine !== 'local' || input.format === 'mp3' || input.referenceResources?.length)
-      return '本机配乐和音效仅生成 WAV，不支持远程引擎或参考素材'
+  if (sound) {
+    if (input.engine === 'remote' || input.format === 'mp3' || input.referenceResources?.length)
+      return '配乐和音效仅支持 codex 或 local 引擎生成 WAV，不支持参考素材'
     if (input.voice || input.role || input.language || input.instructions || input.speed !== undefined)
-      return '配乐和音效不使用语音参数，请填乐谱、分层音效或预设名'
+      return '配乐和音效不使用语音参数'
   } else if (input.kind !== 'speech' && (input.voice !== undefined || input.format !== undefined || input.engine !== undefined || input.instructions !== undefined || input.speed !== undefined)) return '声音角色、引擎与语音参数仅适用于语音生成'
   return null
 }
@@ -252,6 +265,11 @@ export class MediaCapabilityService {
     return this.usesCodexSound(runId) ? 'codex' : 'local'
   }
 
+  authorSoundEngine(runId: string): 'codex' | 'local' {
+    const run = this.runs.get(runId)
+    return localSoundKinds.some(kind => run?.capabilities.has(`${kind}:codex`)) ? 'codex' : 'local'
+  }
+
   supportsLocalSound(runId: string) {
     const run = this.runs.get(runId)
     return !!run?.writable && !run.stopped && localSoundKinds.every(kind =>
@@ -266,9 +284,15 @@ export class MediaCapabilityService {
     if (!run.stopped && !this.usesCodexSound(runId) && run.prepareLocalSpeech && !await run.prepareLocalSpeech(options?.signal))
       throw new Error('语音准备已中止')
     if (run.stopped || this.runs.get(runId) !== run) throw new Error('任务已停止')
-    const entries = [...(this.usesCodexSound(runId) ? [{ kind: 'speech', engine: 'codex' } as const] : []),
-      { kind: 'speech' as const, engine: 'local' as const }, { kind: 'speech' as const, engine: 'remote' as const },
-      { kind: 'video' as const, engine: undefined }, ...localSoundKinds.filter(kind => kind === 'music' || run.capabilities.has(kind)).map(kind => ({ kind, engine: undefined }))]
+    const entries: { kind: GeneratedMediaKind; engine?: SpeechEngine }[] = []
+    if (this.usesCodexSound(runId)) entries.push({ kind: 'speech', engine: 'codex' })
+    entries.push({ kind: 'speech', engine: 'local' }, { kind: 'speech', engine: 'remote' }, { kind: 'video' })
+    for (const kind of localSoundKinds) {
+      const codex = run.capabilities.has(`${kind}:codex`)
+      const local = run.capabilities.get(kind)
+      if (codex) entries.push({ kind, engine: 'codex' })
+      if (local || kind === 'music' && !codex) entries.push({ kind, engine: local?.route === 'local-synthesis' ? 'local' : undefined })
+    }
     return entries.map(({ kind, engine }) => {
       const key = capabilityKey(kind, engine), capability = run.capabilities.get(key)
       const reason = (!capability ? run.unavailableReasons?.[key] ?? (engine !== 'remote' ? run.unavailableReasons?.[kind] : undefined) : undefined) ?? capabilityDiagnostic(capability)
@@ -285,9 +309,9 @@ export class MediaCapabilityService {
 
   async start(runId: string, input: MediaGenerateInput, options?: { signal?: AbortSignal }): Promise<MediaStartResult> {
     const run = this.requireRun(runId)
-    if (input.kind === 'speech' && input.engine === undefined && this.usesCodexSound(runId))
+    if (input.engine === undefined && input.kind !== 'video' && run.capabilities.has(capabilityKey(input.kind, 'codex')))
       input = { ...input, engine: 'codex' }
-    const bad = validInput(input, run.capabilities.get(input.kind)?.route === 'local-synthesis')
+    const bad = validInput(input)
     if (bad) return { status: 'rejected', kind: input.kind, reason: bad }
     if (run.stopped || options?.signal?.aborted) return { status: 'rejected', kind: input.kind, reason: '任务已停止' }
     const key = capabilityKey(input.kind, input.engine)

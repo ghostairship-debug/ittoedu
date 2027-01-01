@@ -17,8 +17,13 @@ const read = z.strictObject({ ...rangeRead, audio: filmQuery.shape.audio.optiona
 const changes = z.array(z.strictObject({ old: name, text: z.string() })).min(1)
 const done = z.boolean().optional().describe('常规单文件一次写完设为 true。分步制作时仅在最后一次 write 或 patch 设为 true。')
 const patch = z.strictObject({ to: name, changes, done })
-const mainPatch = z.strictObject({ to: name, changes: changes.optional(), text: z.string().optional() })
-const write = z.strictObject({ to: name, text: z.string(), done })
+const write = z.strictObject({ to: name, text: z.string(), done,
+  check: z.strictObject({
+    times: z.array(z.number().nonnegative()).min(1).max(12).optional(),
+    views: z.array(name).min(1).max(6).optional(),
+    duration: z.number().positive().optional(),
+  }).optional().describe('可选。仅在有遮挡/截断/穿帮/构图风险时填写少量高风险时刻 times 或网页视口/选择器 views，宿主机械截帧拼成 1~2 张接触表回传供一次 patch 返修；简单稿省略并设 done: true。'),
+})
 const observe = z.strictObject({ from: name.optional(), times: z.array(z.number().nonnegative()).min(1).max(8).optional(),
   range: z.array(z.number()).length(2).optional(), count: z.int().min(1).max(8).optional(),
   width: z.int().min(160).max(1280).optional(), height: z.int().min(90).max(720).optional(),
@@ -28,12 +33,13 @@ const observe = z.strictObject({ from: name.optional(), times: z.array(z.number(
 const speak = z.strictObject({ lines: z.array(z.strictObject({ to: name, text: name, role: name.optional(),
   voice: name.optional(), language: name.optional(), speed: z.number().optional(), engine: z.enum(['local', 'remote', 'codex']).optional(),
   instructions: name.optional(), durationSeconds: z.number().positive().max(180).optional() })).min(1) })
-const sound = z.strictObject({ to: name, kind: z.enum(['music', 'sfx']), prompt: name, durationSeconds: z.number().optional() })
+const sound = z.strictObject({ to: name, kind: z.enum(['music', 'sfx']), prompt: name, durationSeconds: z.number().optional(),
+  engine: z.enum(['local', 'codex']).optional() })
 const image = z.strictObject({ to: name, prompt: name, references: z.array(name).optional(), size: name.optional(),
   quality: z.enum(['auto', 'low', 'medium', 'high']).optional(), background: z.enum(['auto', 'opaque', 'transparent']).optional() })
 
 export const nodeSchemas = {
-  main_session: { read: z.strictObject(rangeRead), patch: mainPatch, produce, deliver,
+  main_session: { read: z.strictObject(rangeRead), produce, deliver,
     review_visual: observe.extend({ from: name, question: name.optional() }) },
   author: { read, write, patch, speak, sound, image },
   visual_review: { read, observe },

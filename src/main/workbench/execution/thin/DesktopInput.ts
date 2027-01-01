@@ -261,7 +261,7 @@ export class DesktopInput {
       entry.call = call
       const receipt = await gateway.execute(runId, entry.callId, call)
       return { ...result(receipt.kind === 'read' ? receipt.data : receipt), details: { receipt }, isError: receipt.kind === 'error' }
-    }))
+    }, 'parallel'))
   }
 
   async prepare(facts?: string, singlePass?: string, prior?: ExecutionRunRecord): Promise<ThinRun> {

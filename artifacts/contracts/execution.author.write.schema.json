@@ -3,15 +3,18 @@
   "type": "object",
   "properties": {
     "to": {
-      "type": "string",
-      "minLength": 1
+      "$ref": "#/$defs/__schema0"
     },
     "text": {
       "type": "string"
     },
     "done": {
       "description": "常规单文件一次写完设为 true。分步制作时仅在最后一次 write 或 patch 设为 true。",
-      "$ref": "#/$defs/__schema0"
+      "$ref": "#/$defs/__schema1"
+    },
+    "check": {
+      "description": "可选。仅在有遮挡/截断/穿帮/构图风险时填写少量高风险时刻 times 或网页视口/选择器 views，宿主机械截帧拼成 1~2 张接触表回传供一次 patch 返修；简单稿省略并设 done: true。",
+      "$ref": "#/$defs/__schema2"
     }
   },
   "required": [
@@ -21,7 +24,41 @@
   "additionalProperties": false,
   "$defs": {
     "__schema0": {
+      "type": "string",
+      "minLength": 1
+    },
+    "__schema1": {
       "type": "boolean"
+    },
+    "__schema2": {
+      "type": "object",
+      "properties": {
+        "times": {
+          "minItems": 1,
+          "maxItems": 12,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema3"
+          }
+        },
+        "views": {
+          "minItems": 1,
+          "maxItems": 6,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema0"
+          }
+        },
+        "duration": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "__schema3": {
+      "type": "number",
+      "minimum": 0
     }
   }
 }

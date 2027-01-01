@@ -3,7 +3,8 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { HostMediaInput } from '../../../core/tools/mediaResource'
 import type { ModelConnectionSnapshot } from '../../../shared/workbench/modelProvider'
-import { prepareMediaResource, wavDuration } from '../admittedMediaResource'
+import { prepareMediaResource } from '../admittedMediaResource'
+import { processWavAudio } from './wavProcessing'
 import { modelFetch } from '../providers/modelFetch'
 import { waitForModelOperation } from '../providers/OpenAIChatProvider'
 import { MediaSubmissionError, speechEngine, type GeneratedMediaResource, type MediaCapability, type MediaLocalSpeechCapability, type CodexSoundCapability, type MediaConnectionCapability, type MediaGenerateInput,
@@ -84,10 +85,12 @@ export class SpeechMediaJobAdapter implements MediaJobAdapter {
     input.signal.throwIfAborted()
     if (!audioMatches(input.bytes, input.format)) throw new MediaSubmissionError('unknown', '语音通道未返回所选格式的完整音频；不会把响应当作可用录音或自动重试')
     const resourceId = `speech_${randomUUID()}`, filename = `speech.${input.format}`
-    const admitted = await prepareMediaResource({ bytes: input.bytes, filename, mimeType: mediaTypes[input.format] }, () => resourceId)
-    const durationSeconds = input.format === 'wav' ? wavDuration(admitted.bytes) : undefined
+    const wav = input.format === 'wav' ? processWavAudio(input.bytes, { trimEdges: true, marginMs: 40 }) : undefined
+    const admitted = await prepareMediaResource({ bytes: wav?.bytes ?? input.bytes, filename, mimeType: mediaTypes[input.format] }, () => resourceId)
     const resource: GeneratedMediaResource = { resourceId, source: `media:${resourceId}`, filename,
-      mimeType: admitted.meta.mimeType, byteLength: admitted.bytes.byteLength, ...(durationSeconds !== undefined ? { durationSeconds } : {}) }
+      mimeType: admitted.meta.mimeType, byteLength: admitted.bytes.byteLength,
+      ...(wav?.durationSeconds !== undefined ? { durationSeconds: wav.durationSeconds,
+        speechSpans: wav.speechSpans, clippedAtEnd: wav.clippedAtEnd } : {}) }
     const receipt: SpeechReceipt = { runId: input.runId, route: input.capability.route ?? 'remote', model: input.capability.model,
       ...('connectionId' in input.capability ? { connectionId: input.capability.connectionId, connectionRevision: input.capability.connectionRevision } : {}),
       voice: input.voice, format: input.format, resource, ...(input.providerRequestId ? { providerRequestId: input.providerRequestId } : {}),

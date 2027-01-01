@@ -192,10 +192,10 @@ it.each([api, oauth])('keeps the exact request prefix after restart and a one-li
   expect(computeMinimalHumanDiff(large.replaceAll('\n', ''), large.replaceAll('\n', '').replace('人工改前', '人工改后')).length).toBeLessThan(400)
 })
 
-it('rejects whole-page writes and seals the main batch on handoff, including mixed and unknown sibling calls', async () => {
+it('rejects all main patches and seals the batch on handoff, including mixed and unknown sibling calls', async () => {
   const model = script(
-    [call('patch', { to: 'bad.html', text: source }), call('patch', { to: 'plain.txt', text: '允许' })],
-    [call('produce', { ...create, needReply: true }), call('patch', { to: 'late.txt', text: '不允许' }), call('run', {})],
+    [call('patch', { to: 'bad.html', text: source }), call('patch', { to: 'plain.txt', text: '不允许' })],
+    [call('produce', { ...create, needReply: true }), call('deliver', { to: 'late.txt' }), call('run', {})],
     '只依据回执简答')
   const f = await fixture(model)
   const author = script([write()], '已交稿')
@@ -204,13 +204,13 @@ it('rejects whole-page writes and seals the main batch on handoff, including mix
   expect(f.nodes).toEqual(['main_session', 'author', 'host_deliver', 'final_reply'])
   expect(run.reply).toBe('只依据回执简答')
   expect(model.requests).toHaveLength(3)
-  expect(model.requests[0].tools?.map(t => t.name)).toEqual(['read', 'review_visual', 'patch', 'produce', 'deliver'])
-  expect(JSON.stringify(model.requests[1].messages)).toContain('主会话禁止整写')
+  expect(model.requests[0].tools?.map(t => t.name)).toEqual(['read', 'review_visual', 'produce', 'deliver'])
+  expect(JSON.stringify(model.requests[1].messages).match(/主会话禁止整写/g)).toHaveLength(2)
   expect(model.requests[2].tools).toEqual([])
   expect(JSON.stringify(model.requests[2].messages)).toContain('delivered')
   expect(author.requests[0].tools?.map(t => t.name)).toEqual(['read', 'write', 'patch', 'speak', 'sound', 'image'])
-  expect(await fs.readFile(f.file('plain.txt'), 'utf8')).toBe('允许')
-  expect(await fs.readdir(f.host.workspaceRoot)).toEqual(['index.html', 'plain.txt'])
+  await expect(fs.readFile(f.file('plain.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await fs.readdir(f.host.workspaceRoot)).toEqual(['index.html'])
 })
 
 function stubExports(host: ThinHost, fail: (kind: string) => string | undefined) {
@@ -603,7 +603,10 @@ it('uses real media jobs and measured WAV durations for a local effect and the K
     ({ role, text: 'hello', language: 'en', to: 'voices/' + i + '.wav' })) })
   expect(lines.map((line: { voice: string }) => line.voice)).toEqual(['af_heart', 'am_michael', 'af_heart'])
   for (const line of lines) {
-    expect(line.durationSeconds).toBeCloseTo(0.3)
+    // A sharp click SFX reused as mock speech has trailing silence trimmed by the host speech pipeline.
+    expect(line.durationSeconds).toBeGreaterThan(0.05)
+    expect(line.durationSeconds).toBeLessThanOrEqual(0.3)
+    expect(Array.isArray(line.speechSpans) && line.speechSpans.length).toBeGreaterThanOrEqual(1)
     expect((await fs.stat(f.file(line.path))).size).toBeGreaterThan(44)
   }
   const html = '<base href="../"><audio data-at="0" src="voices/0.wav"></audio>'
@@ -781,16 +784,16 @@ it('retains manual timing even when it equals the first recording length', () =>
   expect(completeSoloAudio(first, to, clips(5))).toContain('data-duration="1.5"')
 })
 
-it.each(['author', 'main_session'] as const)('anchors a %s partial read to its original object when the old quote moves', async node => {
+it.each(['full', 'partial'])('anchors an author %s read to its original object when the old quote moves', async basis => {
   const f = await fixture()
   const original = '<body><p id="title">初稿</p><p id="a">红花</p><p id="b">绿叶</p></body>'
   const live = original.replace('初稿', '用户署名').replace('红花', '荷花').replace('绿叶', '红花')
   await fs.writeFile(f.file(), original)
   const doc = await f.host.documents.open(f.file())
   const session = { messages: [], files: {} }
-  const tools = new HostNodeTools(f.host, 'r', node, to, session)
+  const tools = new HostNodeTools(f.host, 'r', 'author', to, session)
   const act = (name: string, input: object) => tools.tools.find(t => t.name === name)!.execute(randomUUID(), input)
-  await act('read', { start: 0, end: node === 'author' ? original.length : original.indexOf('绿叶') })
+  await act('read', { start: 0, end: basis === 'full' ? original.length : original.indexOf('绿叶') })
   tools.commitReadBaselines()
   await f.host.documents.internalAPI.dispatch({ documentId: doc.documentId, epoch: doc.epoch, actor: 'human',
     operationId: randomUUID(), baseRevision: doc.revision, mutation: { type: 'command', command: { type: 'markdown.replace', source: live } } })
@@ -800,7 +803,7 @@ it.each(['author', 'main_session'] as const)('anchors a %s partial read to its o
   await expect(patch('红花', '玫瑰')).rejects.toThrow()
   expect((await f.host.documents.internalAPI.read(doc.documentId)).model.source).toBe(live)
   await patch('用户署名', '新署名')
-  if (node === 'main_session') await expect(patch('id="b">红花', 'id="b">错改')).rejects.toThrow()
+  if (basis === 'partial') await expect(patch('id="b">红花', 'id="b">错改')).rejects.toThrow()
   const start = live.indexOf('荷花') - 1
   await act('read', { start, end: start + 2 })
   tools.commitReadBaselines()
@@ -961,11 +964,11 @@ it('does not export on pure text reply and blocks export if human edits after an
   expect(await fs.access(path.join(f3.host.workspaceRoot, 'copy.html')).then(() => true, () => false)).toBe(false)
 })
 
-it('does not save an unrelated main-session markdown draft when delivering another file', async () => {
-  const f = await fixture(script([
-    call('patch', { to: 'note.md', changes: [{ old: 'title A', text: 'title B' }] }),
-    call('deliver', { to, offline: 'copy.html' }),
-  ]))
+it('does not save an unrelated delegated markdown draft when delivering another file', async () => {
+  const model = script([call('produce', { action: 'edit', to: 'note.md', save: false })],
+    [call('patch', { to: 'note.md', changes: [{ old: 'title A', text: 'title B' }], done: true })],
+    [call('deliver', { to, offline: 'copy.html' })])
+  const f = await fixture(model)
   const mdFile = path.join(f.host.workspaceRoot, 'note.md')
   const htmlFile = path.join(f.host.workspaceRoot, to)
   await fs.writeFile(mdFile, 'title A\nfooter A')
@@ -975,10 +978,13 @@ it('does not save an unrelated main-session markdown draft when delivering anoth
     documentId: mdDoc.documentId, epoch: mdDoc.epoch, actor: 'human', operationId: 'human-md', baseRevision: mdDoc.revision,
     mutation: { type: 'command', command: { type: 'markdown.replace', source: 'title A\nfooter manual' } },
   })
-  const run = await f.graph().run(start())
+  expect((await f.graph().run(start({ workKey: undefined }))).status).toBe('completed')
+  const run = await f.graph().run(start({ workKey: undefined, activeFile: mdFile }))
   expect(run.status).toBe('completed')
+  expect(JSON.stringify(model.requests[2].messages)).toContain('已有作者上下文：note.md')
+  expect(await fs.readFile(f.file('copy.html'), 'utf8')).toBe('<main>HTML</main>')
   expect(await fs.readFile(mdFile, 'utf8')).toBe('title A\nfooter A')
-  expect((await f.host.documents.internalAPI.read(mdDoc.documentId)).dirty).toBe(true)
+  expect(await f.host.documents.internalAPI.read(mdDoc.documentId)).toMatchObject({ dirty: true, model: { source: 'title B\nfooter manual' } })
 })
 
 it('preserves a real save when followed by a case-variant unchanged patch on Windows', async () => {

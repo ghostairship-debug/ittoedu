@@ -168,9 +168,10 @@ export function speechReviewTimes(chosen: number[], lines: [number, number][], d
 type Stage = Pick<VideoExportRequest, 'stageSelector' | 'hideSelector' | 'framing'>
 
 type ObservationOptions = Pick<ObservationSelection, 'region'> & {
+  views?: string[]
   duration?: number; fps?: number; width?: number; height?: number; includeAudio?: boolean
 }
-type PageFrame = { seconds: number; url: string; dialogue?: boolean; motion?: boolean; sound?: string
+type PageFrame = { seconds: number; url: string; label?: string; dialogue?: boolean; motion?: boolean; sound?: string
   width?: number; height?: number; pixelHash?: string }
 
 // Subscribe before navigation in this disposable window. A blocked offline
@@ -196,6 +197,8 @@ export async function samplePageFrames(host: DocumentHostService, snapshot: Docu
   timing?: Stage & { duration: number; fps?: number; width?: number; height?: number; dialogue?: boolean; motion?: boolean; audio?: boolean },
   observation?: ObservationOptions) {
   if (!isHtmlDocument(snapshot)) throw new Error('需要 HTML 原稿才能核对动画。')
+  const views = observation?.views
+  if (views?.length) seconds = [0]
   if (!seconds.every(second => Number.isFinite(second) && second >= 0))
     throw new Error('动画核对时间点无效。')
   const page = await captureVideoHtml(host, snapshot, signal)
@@ -212,8 +215,8 @@ export async function samplePageFrames(host: DocumentHostService, snapshot: Docu
     const main = win.webContents.mainFrame
     let observedDuration: number | undefined
     if (observation) {
-      const declared = await runFrameScript(main, "window[Symbol.for('guoling.playback.duration')]", signal)
-      const duration = declared ?? observation.duration
+      const duration = views?.length ? undefined
+        : await runFrameScript(main, "window[Symbol.for('guoling.playback.duration')]", signal) ?? observation.duration
       if (duration === undefined && seconds.every(t => t === 0)) {
         // An ordinary page (including a failed startup) has a frame zero
         // even without a declared movie duration. Don't invent a film length.
@@ -251,6 +254,32 @@ export async function samplePageFrames(host: DocumentHostService, snapshot: Docu
       }
       if (!step.capture) continue
       if (time === undefined) throw new Error('当前动画页面已关闭，未取到画面。')
+      if (observation) {
+        for (const label of views?.length ? views : [undefined]) {
+          if (label !== undefined) {
+            const percent = label === 'top' ? 0 : label === 'mid' ? 50 : label === 'bottom' ? 100
+              : /^\d+(?:\.\d+)?%$/.test(label) ? Number.parseFloat(label) : undefined
+            // The export clock replaces page rAF. paint() awaits native rAF without advancing film time.
+            await runFrameScript(main, `(() => {
+              ${percent !== undefined && percent <= 100
+                ? `window.scrollTo({ left: 0, top: (document.scrollingElement.scrollHeight - innerHeight) * ${percent / 100}, behavior: 'instant' })`
+                : `const target = document.querySelector(${JSON.stringify(label)})
+                   if (!target) throw new Error(${JSON.stringify('未找到网页区域 ' + label)})
+                   target.scrollIntoView({ block: 'center', behavior: 'instant' })`}
+              return ${clock}.paint()
+            })()`, signal)
+          }
+          const captured = await captureFrame(win.webContents, rect, signal)
+          if (captured.isEmpty()) throw new Error('无法取得当前动画画面。')
+          const size = captured.getSize()
+          const image = size.width === width && size.height === height ? captured : captured.resize({ width, height, quality: 'best' })
+          const frame = observation.region ? image.crop(observation.region) : image
+          frames.push({ seconds: time, ...(label !== undefined && { label }), ...frame.getSize(),
+            url: 'data:image/png;base64,' + frame.toPNG().toString('base64'),
+            pixelHash: createHash('sha256').update(frame.toBitmap()).digest('hex') })
+        }
+        continue
+      }
       const captured = await captureFrame(win.webContents, rect, signal)
       if (captured.isEmpty()) throw new Error('无法取得当前动画画面。')
       if (!observation && !chosen.has(step.seconds)) {
@@ -262,12 +291,6 @@ export async function samplePageFrames(host: DocumentHostService, snapshot: Docu
       }
       const size = captured.getSize()
       const image = size.width === width && size.height === height ? captured : captured.resize({ width, height, quality: 'best' })
-      if (observation) {
-        const frame = observation.region ? image.crop(observation.region) : image
-        frames.push({ seconds: time, ...frame.getSize(), url: 'data:image/png;base64,' + frame.toPNG().toString('base64'),
-          pixelHash: createHash('sha256').update(frame.toBitmap()).digest('hex') })
-        continue
-      }
       let url = image.toDataURL()
       if (timing && url.length > 350_000) {
         const jpeg = 'data:image/jpeg;base64,' + image.toJPEG(92).toString('base64')

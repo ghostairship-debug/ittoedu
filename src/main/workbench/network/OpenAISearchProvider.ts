@@ -15,8 +15,16 @@ export class OpenAISearchProvider implements SearchProviderPort {
     const attempt: SearchAttempt = { provider: 'openai-native', connectionId: selected.connection.id, requestedModel: selected.model, outcome: 'not-sent' }
     let completed: Extract<import('../../../shared/workbench/modelProvider').ModelEvent, { type: 'response.completed' }> | undefined
     try {
-      for await (const event of this.options.provider.stream({ requestId: randomUUID(), selection: structuredClone(selected), nativeSearch: { contextSize: 'low' },
-        messages: [{ role: 'system', content: 'Search the web for the user query. Return a concise factual summary with URL citations. Do not perform any other action.' },
+      const selection = structuredClone(selected)
+      const parameters = selection.parameters ??= {}
+      if (object(parameters.reasoning)) {
+        parameters.reasoning.effort = 'low'
+        delete parameters.reasoning_effort
+      } else parameters.reasoning_effort = 'low'
+      // Responses forwards enumerable keys verbatim. Keep the camelCase alias local to the provider.
+      Object.defineProperty(parameters, 'reasoningEffort', { value: 'low', enumerable: false })
+      for await (const event of this.options.provider.stream({ requestId: randomUUID(), selection, nativeSearch: { contextSize: 'low' },
+        messages: [{ role: 'system', content: 'Search the web for the user query. Return concise factual bullet points with URL citations only. Keep it brief and perform no other action.' },
           { role: 'user', content: input.query }] }, { signal: input.signal })) {
         if (event.type === 'response.started') { attempt.outcome = 'unknown'; attempt.providerRequestId = event.providerRequestId ?? event.responseId; if (event.actualModel) attempt.model = event.actualModel }
         if (event.type === 'usage.reported') attempt.usage = event.usage

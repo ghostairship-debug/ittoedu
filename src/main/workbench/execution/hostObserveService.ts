@@ -7,6 +7,7 @@ export type FrameSampler = (snapshot: DocumentSnapshot, seconds: number[], signa
   timing?: Parameters<typeof samplePageFrames>[4], observation?: Parameters<typeof samplePageFrames>[5]) => ReturnType<typeof samplePageFrames>
 
 export type ObserveWorkInput = ObservationSelection & {
+  views?: string[]
   samplePageFrames?: FrameSampler
   host: DocumentHostService
   snapshot: DocumentSnapshot
@@ -25,7 +26,7 @@ export async function observeWork(input: ObserveWorkInput) {
   const { host, snapshot, signal = new AbortController().signal, width = 640, height = 360,
     duration, fps = 30, region, includeAudio } = input
   signal.throwIfAborted()
-  const seconds = observationTimes(input)
+  const seconds = input.views?.length ? [0] : observationTimes(input)
   if (![width, height].every(v => Number.isInteger(v) && v >= 2 && v <= 1920) ||
     !Number.isFinite(fps) || fps <= 0 || fps > 60) throw new Error('观察视口尺寸或帧率无效。')
   if (region) {
@@ -33,7 +34,7 @@ export async function observeWork(input: ObserveWorkInput) {
     if (![x, y, w, h].every(Number.isInteger) || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > width || y + h > height)
       throw new Error('region 必须是观察视口内的整数像素矩形。')
   }
-  const options = { width, height, duration, fps, region, includeAudio }
+  const options = { width, height, duration, fps, region, includeAudio, views: input.views }
   const result = input.samplePageFrames
     ? await input.samplePageFrames(snapshot, seconds, signal, undefined, options)
     : await (await import('../video/exportVideo.js')).samplePageFrames(host, snapshot, seconds, signal, undefined, options)

@@ -408,7 +408,7 @@ it('6 routes text and image generation/edit through frozen OAuth, then uses cont
   const turn = await server.turn()
   const thread = await server.sent('thread/start')
   expect(thread.isolatedDynamicTools).toBe(true)
-  expect(thread.dynamicTools.map((t: { name: string }) => t.name)).toEqual(['read', 'review_visual', 'patch', 'produce', 'deliver', 'ask_user'])
+  expect(thread.dynamicTools.map((t: { name: string }) => t.name)).toEqual(['read', 'review_visual', 'produce', 'deliver', 'ask_user'])
   expect(await turn.call('produce', { action: 'create', to, needReply: true })).toMatchObject({ success: true })
   expect(await turn.call('patch', { to: 'later.txt', text: '越权' })).toMatchObject({ success: false })
   turn.finish('已交接')
@@ -505,7 +505,8 @@ it('routes a selected element through the granted live target and preserves the 
 
 it('accepts a live adjustment and answer, waits for approval, drains the queue and stops an unanswered turn', async () => {
   const ask = call('ask_user', { question: '需要继续吗？', options: [{ label: '继续' }] })
-  const f = await fixture([[ask], [call('patch', { to: 'note.txt', text: '已同意' })], '完成', '排队回复', [ask]])
+  const f = await fixture([[ask], [produce({ to: 'note.txt' })],
+    [call('write', { to: 'note.txt', text: '已同意', done: true })], '排队回复', [ask]])
   async function waitCard(runId: string, status: string) {
     return vi.waitFor(async () => {
       const { events } = await f.service.events.readPage({ conversationId: f.conversationId, after: 0, limit: 250 })
@@ -728,14 +729,15 @@ describe('execution audit with live documents and deterministic provider events'
     expect((await outside.read()).model.source).toBe('title A\nfooter A')
   })
 
-  it.each(['patch', 'produce'])('keeps an authorized %s edit in the draft without a disk save', async mode => {
-    const draft = mode === 'produce'
-    const f = await fixture(...(draft ? [[call('produce', { action: 'edit', to, save: false })]] : []),
-      [call('patch', { to, changes: [{ old: 'title A', text: 'title B' }], ...(draft && { done: true }) })], '完成')
+  it.each(['patch', 'produce'])('keeps an authorized draft edit without a disk save (first call %s)', async mode => {
+    const edit = call('patch', { to, changes: [{ old: 'title A', text: 'title B' }] })
+    const f = await fixture(...(mode === 'patch' ? [[edit]] : []),
+      [call('produce', { action: 'edit', to, save: false })], [edit], '完成')
     const doc = await f.manuscript()
     await doc.human('title A\nfooter manual')
     const run = await f.run()
     completed(run)
+    if (mode === 'patch') expect(run.tools[0].result).toMatchObject({ kind: 'error' })
     expect(run.tools.some(t => t.call.name === 'document.save')).toBe(false)
     expect(await doc.read()).toMatchObject({ dirty: true, model: { source: 'title B\nfooter manual' } })
     expect(await doc.disk()).toBe('title A\nfooter A')
@@ -770,11 +772,13 @@ describe('execution audit with live documents and deterministic provider events'
     await expect(readFile(f.file(name))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
-  it('leaves a main-session patch dirty when a different author entry is delivered', async () => {
-    const f = await fixture([call('patch', { to, changes: [{ old: 'title A', text: 'title B' }] })],
+  it('leaves a delegated patch dirty when a different author entry is delivered', async () => {
+    const f = await fixture([call('produce', { action: 'edit', to, save: false })],
+      [call('patch', { to, changes: [{ old: 'title A', text: 'title B' }], done: true })],
       [call('produce', { action: 'create', to: page })], [call('write', { to: page, text: html, done: true })])
     const doc = await f.manuscript()
     await doc.human('title A\nfooter manual')
+    completed(await f.run())
     completed(await f.run())
     expect(await doc.disk()).toBe('title A\nfooter A')
     expect(await doc.read()).toMatchObject({ dirty: true, model: { source: 'title B\nfooter manual' } })
@@ -804,10 +808,11 @@ describe('execution audit with live documents and deterministic provider events'
     expect(await companion.disk()).toContain('title B')
   })
 
-  it.each([true, false])('reports unresolved b.md independently of successful a.md (produce=%s)', async author => {
-    const f = await fixture(...(author ? [[call('produce', { action: 'create', to: 'a.md' })]] : []),
-      [call('patch', { to: 'b.md', changes: [{ old: 'X', text: 'Y' }] })],
-      [call(author ? 'write' : 'patch', { to: 'a.md', text: 'A' })], '已完成')
+  it.each([true, false])('reports unresolved b.md independently of successful a.md (author rejection=%s)', async author => {
+    const delegate = [call('produce', { action: 'create', to: 'a.md' })]
+    const failed = [call('patch', { to: 'b.md', changes: [{ old: 'X', text: 'Y' }] })]
+    const f = await fixture(...(author ? [delegate, failed] : [failed, delegate]),
+      [call('write', { to: 'a.md', text: 'A' })], '已完成')
     const run = await f.run()
     expect(run.status).toBe('partial')
     expect(run.remainingGoal?.join(' ')).toContain('b.md')

@@ -148,6 +148,13 @@
           "durationSeconds": {
             "type": "number"
           },
+          "engine": {
+            "enum": [
+              "local",
+              "codex"
+            ],
+            "type": "string"
+          },
           "kind": {
             "enum": [
               "music",
@@ -239,6 +246,35 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "properties": {
+          "check": {
+            "additionalProperties": false,
+            "description": "可选。仅在有遮挡/截断/穿帮/构图风险时填写少量高风险时刻 times 或网页视口/选择器 views，宿主机械截帧拼成 1~2 张接触表回传供一次 patch 返修；简单稿省略并设 done: true。",
+            "properties": {
+              "duration": {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              "times": {
+                "items": {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "maxItems": 12,
+                "minItems": 1,
+                "type": "array"
+              },
+              "views": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 6,
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
           "done": {
             "description": "常规单文件一次写完设为 true。分步制作时仅在最后一次 write 或 patch 设为 true。",
             "type": "boolean"
@@ -336,44 +372,6 @@
               }
             },
             "type": "object"
-          }
-        },
-        "required": [
-          "to"
-        ],
-        "type": "object"
-      },
-      "patch": {
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "additionalProperties": false,
-        "properties": {
-          "changes": {
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "old": {
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "text": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "old",
-                "text"
-              ],
-              "type": "object"
-            },
-            "minItems": 1,
-            "type": "array"
-          },
-          "text": {
-            "type": "string"
-          },
-          "to": {
-            "minLength": 1,
-            "type": "string"
           }
         },
         "required": [

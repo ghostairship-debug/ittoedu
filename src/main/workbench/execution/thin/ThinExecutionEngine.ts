@@ -635,7 +635,10 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
       await runStudioWorkflow(this.options, graph, host, log, turn, signal, await this.workflowSources(record))
       return
     }
-    const result = await graph.run(turn)
+    const files = input.fileContext
+    const activeFile = files?.references.find(ref => ref.pinned)?.path ?? files?.openFiles.find(file => file.active)?.path
+      ?? files?.references[0]?.path ?? (input.documents.length === 1 ? record.documentPaths?.[input.documents[0].documentId] : undefined)
+    const result = await graph.run({ ...turn, activeFile })
     if (result.delivery) log.remaining(result.delivery)
     if (result.unresolved?.length) record.remainingGoal = [...record.remainingGoal ?? [], ...result.unresolved]
     record.status = result.status === 'paused' ? 'interrupted' : result.status

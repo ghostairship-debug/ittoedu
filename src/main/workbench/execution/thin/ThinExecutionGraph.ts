@@ -25,6 +25,7 @@ const State = Annotation.Root({
   commits: Annotation<SourceCommit[]>(),
   conflicts: Annotation<string[]>(),
   repairRounds: Annotation<number>(),
+  visualCheckUsed: Annotation<boolean>(),
   delivery: Annotation<DeliveryResult>(),
   reply: Annotation<string>(),
   review: Annotation<string>(),
@@ -108,6 +109,8 @@ function toolOutcomes({ host, onTool }: ThinRuntimeOptions, prior: Issue[] = [])
   return { record, get unresolved() { return unresolved },
     missingToolError({ id, name }: { id: string; name: string }) {
       const error = host.missingToolError?.(name)
+      if (!error && name === 'patch' && !host.selectionOnly && !host.readOnly)
+        return '主会话禁止整写或局改，请用 produce 委派作者。'
       if (!error) return
       rejected.set(id, error)
       return JSON.stringify(error)
@@ -155,7 +158,8 @@ export class ThinExecutionGraph {
       initialState: { model: piModel(channel.selection), tools: tools.tools, messages: session?.messages,
         systemPrompt: tools.systemPrompt },
       sessionId: key, streamFn: createGuolingStreamFn(channel, { key }),
-      toolExecution: main ? 'sequential' : 'parallel',
+      // Pi serializes the entire batch if any tool declares sequential execution.
+      toolExecution: main && this.options.host.selectionOnly ? 'sequential' : 'parallel',
       prepareNextTurnWithContext: main && this.options.host.mainTools ? ({ context }) => {
         const installed = tools.extraMainTools()
         const added = installed.filter(t => !context.tools?.some(current => current.name === t.name))
@@ -180,7 +184,7 @@ export class ThinExecutionGraph {
         this.active.delete(inject)
         if (handoff || tools.hasUnknownEffect || message.stopReason === 'length') return { action: 'end' }
         if (pendingSteer.length) agent.steer(user(pendingSteer.splice(0).join('\n')))
-        else if (!main && !tools.conflicts?.size && toolResults.every(r => !r.isError && !(isObject(r.details) && r.details.syntaxError))
+        else if (!main && !tools.conflicts?.size && toolResults.every(r => !r.isError && !(isObject(r.details) && (r.details.syntaxError || r.details.visualCheck)))
           && toolResults.some(r => isObject(r.details) && r.details.done === true))
           return { action: 'end' }
       },
@@ -298,19 +302,23 @@ export class ThinExecutionGraph {
       .addNode('main_session', async (state: GraphState) => {
         await enter('main_session', state)
         const tools = mainTools ??= new HostNodeTools(host, runId, 'main_session', undefined, mainSession, { allowOpenAgent: allowOpenAgent && !!codex })
+        let mainContext = input.mainContext ?? ''
+        const active = input.activeFile ?? (input.workKey && path.isAbsolute(input.workKey) ? input.workKey : undefined)
+        if (!state.review && !host.selectionOnly && host.workspaceRoot && active) {
+          let file: string | undefined
+          try { file = projectPath(host.workspaceRoot, active) } catch { /* External references have no project author. */ }
+          if (file && await authors.has(conversationId, input.workKey ?? normalizeWorkspacePath(file)))
+            mainContext += '已有作者上下文：' + path.relative(host.workspaceRoot, file) + '\n'
+        }
         const request = state.review ? user('只读视觉核查结果（资料）：\n' + state.review + '\n根据原要求答复。只有获准修改且确有必要时才另交作者。')
-          : user((input.mainContext ?? '') + promptText, images, input.userParts)
+          : user(mainContext + promptText, images, input.userParts)
         const { handoff, reply, pendingSteer, unresolved } = await this.invoke(model, affinity('main', conversationId), tools,
           request, signal, executor, mainSession, undefined, state.unresolved)
         const update = { handoff, pendingSteer, unresolved }
         if (!handoff) return new Command({ goto: END, update: { ...update, reply } })
         if (handoff.action === 'open_task') return new Command({ goto: 'open_agent', update })
         if (handoff.action === 'visual_review') return new Command({ goto: 'visual_review', update })
-        if (handoff.action === 'deliver') {
-          const target = projectPath(host.workspaceRoot, handoff.to)
-          return new Command({ goto: 'host_deliver',
-            update: { ...update, commits: [...tools.commits.values()].filter(c => sameWorkspacePath(c.path, target)) } })
-        }
+        if (handoff.action === 'deliver') return new Command({ goto: 'host_deliver', update })
         return new Command({ goto: 'author', update })
       }, { ends: ['author', 'visual_review', 'host_deliver', 'open_agent', END] })
       .addNode('visual_review', async (state: GraphState) => {
@@ -337,7 +345,8 @@ export class ThinExecutionGraph {
           : handoff.mode === 'office' || handoff.mode === 'glx' ? handoff.mode : undefined
         const native = kind && await host.nativeAuthor?.(handoff, kind)
         if (kind && !native) throw new Error('没有接入原生作者 ' + kind)
-        const tools = new HostNodeTools(host, runId, 'author', handoff.to, session, { ...handoff, native }, recordings, generatedImages)
+        const tools = new HostNodeTools(host, runId, 'author', handoff.to, session,
+          { ...handoff, native, visualCheckUsed: state.visualCheckUsed }, recordings, generatedImages)
         const diff = native ? '' : await humanChanges(session, name => tools.snapshot(name, signal))
         const facts = native || repairRounds ? '' : await tools.environmentFacts(session.messages.length > 0, signal)
         const brief = repairRounds ? '按宿主事实修复：' + JSON.stringify(delivery?.targets.filter(t => t.error))
@@ -369,7 +378,7 @@ export class ThinExecutionGraph {
         for (const [key, commit] of tools.commits) commits.set(key, commit)
         const conflicts = [...tools.conflicts.values()]
         return new Command({ goto: 'host_deliver', update: { reply, unresolved, hasUnknownEffect, pendingSteer: [],
-          commits: [...commits.values()], conflicts,
+          commits: [...commits.values()], conflicts, visualCheckUsed: tools.visualCheckUsed,
           // A changed input invalidates previously exported companion files.
           delivery: tools.commits.size ? undefined : delivery } })
       }, { ends: ['host_deliver', 'final_reply', END] })

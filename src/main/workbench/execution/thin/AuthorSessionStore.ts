@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
+import { access, mkdir, open, readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import type { AgentMessage } from '@earendil-works/pi-agent-core'
 import { computeMinimalHumanDiff } from '../../../../core/tools/authorSourceDiff'
@@ -67,6 +67,10 @@ export class AuthorSessionStore {
   private file(conversationId: string, workKey: string) {
     const id = createHash('sha256').update(JSON.stringify([conversationId, workKey])).digest('hex')
     return path.join(this.directory, id + '.json')
+  }
+
+  async has(conversationId: string, workKey: string): Promise<boolean> {
+    return access(this.file(conversationId, workKey)).then(() => true, () => false)
   }
 
   async load(conversationId: string, workKey: string): Promise<AuthorSession> {

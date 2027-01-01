@@ -16,6 +16,7 @@ import { encodePortableHtml } from '../../../shared/html/sourceEncoding'
 import { checkGlxReader } from '../delivery/GlxReaderCheck'
 import { extractHtmlResources } from '../../../core/htmlImport/extractHtmlResources'
 import { relocateAuthorImages } from './authorImages'
+import { compressPortableImage } from '../images/imageTranscode'
 import { hasMaterialFilePlaceholder, hasMaterialPlaceholder, materialScriptGlobals } from '../images/imageResultSources'
 import type { ExtractHtmlResourcesResult } from '../../../core/htmlImport/types'
 
@@ -105,8 +106,13 @@ export async function preparePortableHtml(group: ArtifactGroupInput | OfflineDoc
     warnings.push(...result.diagnostics)
     return encodePortableHtml(result.html)
   }
-  if (!closure.localReferences.length) return offline || text !== group.text ? finish(refreshHtmlAuthoringConsumer(text)) : group.bytes
-  const { page, embed, embedScript } = embedHtmlMedia(text, closure, warnings, offline)
+  const resources = reader ? await Promise.all(closure.resources.map(async resource => ({
+    ...resource, ...await compressPortableImage(resource.bytes, resource.mediaType),
+  }))) : closure.resources
+  // Inline data URLs have no local path but may still need the smaller reader copy.
+  if (!closure.localReferences.length && !resources.some((resource, i) => resource.bytes !== closure.resources[i].bytes))
+    return offline || text !== group.text ? finish(refreshHtmlAuthoringConsumer(text)) : group.bytes
+  const { page, embed, embedScript } = embedHtmlMedia(text, closure, warnings, offline, resources)
   const embedModules = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).map(([key, code]) =>
     [key, /\.css$/i.test(key) ? embed(code) : /\.(?:csv|json)$/i.test(key) ? code : embedScript(code)]))
   const overrides = closure.moduleOverrides && Object.fromEntries(Object.entries(closure.moduleOverrides)
@@ -128,8 +134,10 @@ export async function preparePortableHtml(group: ArtifactGroupInput | OfflineDoc
 
 /** Image-only author edits share the resource substitution, without invoking
  * offline module compilation or requiring unrelated dependencies to exist. */
-export function embedHtmlMedia(source: string, closure: ExtractHtmlResourcesResult, warnings: string[] = [], offline = false) {
-  const media = new Map(closure.resources.map(resource =>
+export function embedHtmlMedia(source: string, closure: ExtractHtmlResourcesResult, warnings: string[] = [], offline = false,
+  resources = closure.resources) {
+  // Author bindings below still resolve against the original captured bytes.
+  const media = new Map(resources.map(resource =>
     [resource.key, 'data:' + resource.mediaType + ';base64,' + Buffer.from(resource.bytes).toString('base64')]))
   const embed = (text: string) => text.replace(/cw-resource(:|%3A)([a-f0-9]{64})/gi, (raw, colon: string, key: string) => {
     const url = media.get(key.toLowerCase())

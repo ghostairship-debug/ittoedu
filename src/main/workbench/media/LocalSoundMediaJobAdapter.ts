@@ -7,6 +7,8 @@ import { prepareMediaResource, wavDuration } from '../admittedMediaResource'
 import { MediaSubmissionError, type LocalSoundKind, type MediaJobAdapter, type MediaJobStart,
   type MediaLocalSoundCapability } from './MediaCapabilityService'
 import { renderLocalSound } from './LocalSoundRenderer'
+import { synthesizeCodexAudio } from './CodexSound'
+import { processWavAudio } from './wavProcessing'
 
 export class LocalSoundMediaJobAdapter implements MediaJobAdapter {
   readonly localSound: MediaLocalSoundCapability
@@ -18,24 +20,41 @@ export class LocalSoundMediaJobAdapter implements MediaJobAdapter {
 
   async submit(input: Parameters<MediaJobAdapter['submit']>[0]): Promise<MediaJobStart> {
     const { runId, capability, signal, prompt, durationSeconds } = input
-    if (capability.route !== 'local-synthesis' || capability.kind !== this.kind || input.kind !== this.kind)
-      throw new MediaSubmissionError('not-sent', '本次任务未提供该类本机声音合成')
+    const codex = capability.route === 'codex-sound'
+    if ((!codex && capability.route !== 'local-synthesis') || capability.kind !== this.kind || input.kind !== this.kind)
+      throw new MediaSubmissionError('not-sent', '本次任务未提供该类声音合成')
+    let generated = false
     try {
-      const bytes = await renderLocalSound({ kind: this.kind, prompt, durationSeconds, signal })
+      await mkdir(this.directory, { recursive: true })
+      let bytes: Uint8Array, continuation: Uint8Array | undefined, duration: number | undefined
+      if (codex) {
+        const audio = await synthesizeCodexAudio(input, signal, this.directory)
+        generated = true
+        continuation = audio.continuation
+        const wav = processWavAudio(audio.bytes, this.kind === 'sfx'
+          ? { leadingOnly: true, minLeadingTrimMs: 120, marginMs: 25 } : {})
+        bytes = wav.bytes
+        duration = wav.durationSeconds
+      } else {
+        bytes = await renderLocalSound({ kind: this.kind, prompt, durationSeconds, signal })
+        duration = wavDuration(bytes)
+      }
       signal.throwIfAborted()
       const resourceId = this.kind + '_' + randomUUID(), filename = this.kind + '.wav'
       const admitted = await prepareMediaResource({ bytes, filename, mimeType: 'audio/wav' }, () => resourceId)
       const resource = { resourceId, source: 'media:' + resourceId, filename, mimeType: admitted.meta.mimeType,
-        byteLength: admitted.bytes.byteLength, durationSeconds: wavDuration(admitted.bytes) }
-      const cue = parseLocalSoundCue(prompt) ? prompt : undefined
+        byteLength: admitted.bytes.byteLength, durationSeconds: duration }
+      const cue = !codex && parseLocalSoundCue(prompt) ? prompt : undefined
       const model = capability.model
       const receipt = { runId, route: capability.route, model, ...(cue ? { cue } : { prompt }), resource }
-      await mkdir(this.directory, { recursive: true })
+      if (continuation) await writeFile(join(this.directory, resourceId + '.dat'), continuation, { flag: 'wx', mode: 0o600, signal })
       await writeFile(join(this.directory, resourceId + '.wav'), admitted.bytes, { flag: 'wx', signal })
       await writeFile(join(this.directory, resourceId + '.json'), JSON.stringify(receipt), { flag: 'wx', signal })
-      return { jobId: resourceId, status: 'ready', engine: 'local', configuredModel: model, cue, resources: [resource] }
+      return { jobId: resourceId, status: 'ready', engine: codex ? 'codex' : 'local', configuredModel: model, cue, resources: [resource] }
     } catch (error) {
       if (error instanceof MediaSubmissionError) throw error
+      if (codex) throw new MediaSubmissionError(generated ? 'unknown' : 'not-sent', generated
+        ? 'Sound 已生成音频但未完成保存，请核对 Sound 历史，未自动重发。' : '无法准备 Sound 音频目录，未发送请求。')
       throw new MediaSubmissionError('rejected', signal.aborted ? '本机声音合成已停止'
         : error instanceof Error ? error.message : '本机声音合成失败')
     }

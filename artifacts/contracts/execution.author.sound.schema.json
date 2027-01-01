@@ -17,6 +17,13 @@
     },
     "durationSeconds": {
       "type": "number"
+    },
+    "engine": {
+      "type": "string",
+      "enum": [
+        "local",
+        "codex"
+      ]
     }
   },
   "required": [

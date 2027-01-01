@@ -86,6 +86,10 @@ export interface NativeAuthor {
   systemPrompt: string
   finish(): Promise<TargetReceipt & { commit?: SourceCommit }>
 }
+export type SpeechTiming = {
+  speechSpans?: readonly (readonly [number, number])[]
+  clippedAtEnd?: boolean
+}
 export interface ThinHost {
   nativeAuthor?(plan: Produce, kind: 'glx' | 'office'): Promise<NativeAuthor>
   /** Frozen, authorized project directory. The desktop owner retains per-file approvals. */
@@ -106,7 +110,10 @@ export interface ThinHost {
   onDeliveryStart?(operation: DeliveryOperation): Promise<void>
   onDelivery?(target: TargetReceipt): Promise<void>
   imageFor?(operation: 'generate' | 'edit'): ThinHost['image']
-  media?: Pick<MediaCapabilityService, 'start' | 'readResource'> & Partial<Pick<MediaCapabilityService, 'authorSpeechEngine'>>
+  media?: Pick<MediaCapabilityService, 'start' | 'readResource'> & Partial<Pick<MediaCapabilityService, 'authorSpeechEngine'>> & {
+    authorSoundEngine?(runId: string): 'codex' | 'local'
+    usesCodexSound?(runId: string): boolean
+  }
   image?: { provider: ImageProviderPort; selection: ImageModelSelection }
 }
 export interface ThinRuntimeOptions {
@@ -127,6 +134,7 @@ export interface ThinRun {
   runId: string
   conversationId: string
   workKey?: string
+  activeFile?: string
   instruction: string
   mainContext?: string
   /** Original ordered parts, including region labels, image data and provider-native audio. */

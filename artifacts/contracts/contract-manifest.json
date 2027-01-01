@@ -62,12 +62,6 @@
       "sha256": "27b9691761a3b1a6726a8866d03cac6689ab1896de3fb2281dffd4d6be93524f"
     },
     {
-      "name": "execution.main_session.patch",
-      "file": "execution.main_session.patch.schema.json",
-      "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
-      "sha256": "281b7e5ba2207ca852e05756450e740917c25bb0c954b7d0ca72e5684b61a724"
-    },
-    {
       "name": "execution.main_session.produce",
       "file": "execution.main_session.produce.schema.json",
       "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
@@ -95,7 +89,7 @@
       "name": "execution.author.write",
       "file": "execution.author.write.schema.json",
       "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
-      "sha256": "93dcc77f3a0cd752c77a70e102fb12cef18a3431308e4858eec2ba9a4ac6aafc"
+      "sha256": "557edcd7c0cfc065bf60e003506de82994bd2b1c872e339f739d36c4972b68cf"
     },
     {
       "name": "execution.author.patch",
@@ -113,7 +107,7 @@
       "name": "execution.author.sound",
       "file": "execution.author.sound.schema.json",
       "sourceOfTruth": "src/main/workbench/execution/thin/nodeSchemas.ts",
-      "sha256": "fda2f584441e26a587c4ec47090687af250a911d337d1618b18a389ad605a518"
+      "sha256": "b59117dca51eec8b34945b8f26e31c783678eaad7c0197cd4fcfb023b31489f8"
     },
     {
       "name": "execution.author.image",

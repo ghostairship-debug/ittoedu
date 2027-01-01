@@ -37,7 +37,7 @@ import { BrowserActionApprovals, type BrowserActionApproval, type BrowserTaskAct
 import { MediaCapabilityService } from './media/MediaCapabilityService'
 import { LocalSoundMediaJobAdapter } from './media/LocalSoundMediaJobAdapter'
 import { SpeechMediaJobAdapter } from './media/SpeechMediaJobAdapter'
-import { codexSoundCapability } from './media/CodexSound'
+import { codexMusicCapability, codexSfxCapability, codexSoundCapability } from './media/CodexSound'
 import { desktopSpeech } from './media/LocalSpeech'
 import { freezeSpeechSelection, speechConnectionCapability } from './speechSelection'
 import { DelegationJobService } from './delegation/DelegationJobService'
@@ -560,7 +560,8 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
         controller.signal.throwIfAborted()
         const permission = grant.actor === 'agent' ? grant.fileAccess?.permission ?? 'read-only' : 'read-only'
         media.beginRun(grant.runId, { writable: permission !== 'read-only',
-          capabilities: [...(speechSelection.codexSound ? [codexSoundCapability] : []), ...(remoteSpeech ? [remoteSpeech] : [])],
+          capabilities: [...(speechSelection.codexSound ? [codexSoundCapability, codexMusicCapability, codexSfxCapability] : []),
+            ...(remoteSpeech ? [remoteSpeech] : [])],
           ...speech.localRoute(speechSelection.local, permission),
           unavailableReasons: remoteSpeech ? {} : { 'speech:remote': speechSelection.unavailableReason ?? '本次任务未配置远程语音 API。' } })
       } catch (error) {

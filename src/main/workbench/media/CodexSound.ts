@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { CodexAppServerClient } from '../execution/executors/CodexAppServerClient'
 import { isObject, type Fields } from '../execution/executors/types'
-import { MediaSubmissionError, type CodexSoundCapability, type MediaGenerateInput } from './MediaCapabilityService'
+import { MediaSubmissionError, type CodexAudioCapability, type CodexSoundCapability, type MediaGenerateInput } from './MediaCapabilityService'
 
 // Public VoiceCaster references, in the same female/male order as localRoleVoice.
 // No personal voice creation, account credentials or reference recordings.
@@ -12,8 +12,11 @@ const voices = new Map([
   ['男2', 'voice_vc_e73ffe29789c_e5849733bcef487988be9889887f3aa5'],
 ])
 
+const sound = { route: 'codex-sound', model: 'OpenAI Sound', billing: 'subscription', verified: true } as const
+export const codexMusicCapability = { ...sound, kind: 'music' } satisfies CodexAudioCapability
+export const codexSfxCapability = { ...sound, kind: 'sfx' } satisfies CodexAudioCapability
 export const codexSoundCapability: CodexSoundCapability = {
-  kind: 'speech', route: 'codex-sound', model: 'OpenAI Sound', billing: 'subscription', verified: true,
+  ...sound, kind: 'speech',
   speech: { defaultVoice: '女1', voices: [...voices.keys()], formats: ['wav'], defaultFormat: 'wav',
     instructions: true, roleHint: '默认使用 Codex Sound 在线配音。role 固定角色，instructions 写语气、节奏和重音。' },
 }
@@ -52,6 +55,24 @@ export async function synthesizeCodexSound(input: MediaGenerateInput, voice: str
   const voiceId = voices.get(voice)
   if (!voiceId || seconds < 0.1 || seconds > 180)
     throw new MediaSubmissionError('not-sent', '请使用可用的 Sound 声音并将长台词分段，每段须在 0.1 到 180 秒之间。')
+  return requestSound('extend_audio', {
+    voice_id: voiceId, seconds,
+    caption: { description: 'Clean isolated spoken dialogue. Speak the transcript exactly, including the first word. '
+      + (input.instructions ?? 'Natural, expressive conversational delivery, reacting to the meaning of each sentence.'),
+      ...(input.language ? { language: input.language } : {}) },
+    transcript: [{ start: 0, end: seconds, text: input.prompt }],
+  }, signal, cwd)
+}
+
+export async function synthesizeCodexAudio(input: MediaGenerateInput, signal: AbortSignal, cwd: string):
+  Promise<{ bytes: Uint8Array; continuation?: Uint8Array }> {
+  const seconds = Math.round((input.durationSeconds ?? (input.kind === 'music' ? 15 : 3)) * 10) / 10
+  if (!Number.isFinite(seconds) || seconds < 0.1 || seconds > 180)
+    throw new MediaSubmissionError('not-sent', 'Sound 配乐和音效时长须在 0.1 到 180 秒之间。')
+  return requestSound('generate_audio', { seconds, caption: { description: input.prompt } }, signal, cwd)
+}
+
+async function requestSound(tool: 'extend_audio' | 'generate_audio', args: Fields, signal: AbortSignal, cwd: string) {
   const client = new CodexAppServerClient({ cwd })
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(16 * 60_000)])
   let sent = false
@@ -65,16 +86,9 @@ export async function synthesizeCodexSound(input: MediaGenerateInput, voice: str
     if (!isObject(thread) || typeof thread.id !== 'string') throw new Error('无法建立 Sound 连接')
     const call = (tool: string, args: Fields) => client.request('mcpServer/tool/call',
       { threadId: thread.id, server: 'codex_apps', tool: 'sound.' + tool, arguments: args }, deadline)
-    const args = {
-      voice_id: voiceId, seconds,
-      caption: { description: 'Clean isolated spoken dialogue. Speak the transcript exactly, including the first word. '
-        + (input.instructions ?? 'Natural, expressive conversational delivery, reacting to the meaning of each sentence.'),
-        ...(input.language ? { language: input.language } : {}) },
-      transcript: [{ start: 0, end: seconds, text: input.prompt }],
-    }
     deadline.throwIfAborted()
     sent = true
-    let result = await call('extend_audio', args)
+    let result = await call(tool, args)
     let checked = false
     for (;;) {
       const { task, status, wait, links } = resultParts(result)
@@ -86,6 +100,7 @@ export async function synthesizeCodexSound(input: MediaGenerateInput, voice: str
         const [bytes, continuation] = await Promise.all([download(wav, deadline), download(data, deadline)])
         return { bytes, continuation }
       }
+      if (wav && tool === 'generate_audio') return { bytes: await download(wav, deadline) }
       if (!task || status !== 'pending' && checked) throw new Error('录音尚未确认')
       if (status === 'pending') await delay((wait > 0 ? wait : 5) * 1000, undefined, { signal: deadline })
       checked = true
