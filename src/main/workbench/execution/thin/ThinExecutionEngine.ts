@@ -552,12 +552,20 @@ export class ThinExecutionEngine implements NativeExecutionEnginePort {
           const unknown = tool.state === 'executing' || tool.observationFailure?.outcome === 'unknown'
             || tool.result?.kind === 'error' && tool.result.code === 'tool-outcome-unknown'
           if (unknown && record.input.workspaceRoot) {
-            const data = tool.result?.kind === 'error' ? tool.result.data : undefined
-            const targets = isObject(data) && typeof data.failed === 'string' ? [data.failed]
-              : name === 'speak' && isObject(input) && Array.isArray(input.lines)
-                ? input.lines.map(item => isObject(item) && typeof item.to === 'string' ? item.to : '').filter(Boolean)
-              : isObject(input) && typeof input.to === 'string' ? [input.to] : []
-            for (const target of targets) priorUnknownMedia.add(mediaKey(record.input.workspaceRoot, name, target))
+            const root = record.input.workspaceRoot
+            const data = tool.result?.kind === 'error' && isObject(tool.result.data) ? tool.result.data : undefined
+            const mark = (to: unknown) => {
+              if (typeof to === 'string' && to) priorUnknownMedia.add(mediaKey(root, name, to))
+            }
+            if (Array.isArray(data?.unknownTargets)) data.unknownTargets.forEach(mark)
+            else if (name === 'speak' && isObject(input) && Array.isArray(input.lines)) {
+              // Older batch receipts kept only the first failure. Only published clips are known to be complete.
+              const ready = new Set<string>()
+              if (Array.isArray(data?.clips)) for (const clip of data.clips)
+                if (isObject(clip) && typeof clip.path === 'string') ready.add(mediaKey(root, name, clip.path))
+              for (const item of input.lines)
+                if (isObject(item) && typeof item.to === 'string' && !ready.has(mediaKey(root, name, item.to))) mark(item.to)
+            } else mark(data?.failed ?? (isObject(input) ? input.to : undefined))
           }
           continue
         }

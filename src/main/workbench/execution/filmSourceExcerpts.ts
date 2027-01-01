@@ -7,7 +7,8 @@ type Hit = { label: string; from: number; to: number; priority: number }
 
 // A source lookup, never an execution or a guess about which artwork is visible.
 // Match literal records, their consumers in this draft.
-export function filmSourceExcerpts(source: string, roots: HtmlSourceNode[], cues: Cue[], start: number, _stop: number) {
+export function filmSourceExcerpts(source: string, roots: HtmlSourceNode[], cues: Cue[], start: number, _stop: number,
+  expose?: (from: number, to: number) => void) {
   const times = new Set(cues.map(cue => cue.at))
   const names = new Set<string>()
   const speech = cues.some(cue => cue.kind === 'speech')
@@ -18,7 +19,7 @@ export function filmSourceExcerpts(source: string, roots: HtmlSourceNode[], cues
   const hits: Hit[] = []
   function script(text: string, offset: number) {
     const { program } = parse(text, { sourceType: 'unambiguous', plugins: ['typescript', 'jsx'], attachComment: false })
-    const tables = new Set<string>()
+    const tables = new Set<string>(), voices = new Set<string>()
     const nodes: { node: Node; statement: Node }[] = []
     function add(label: string, node: Node, priority = 1, end = node.end!) {
       const hit = { label, from: offset + node.start!, to: offset + end, priority }
@@ -27,7 +28,12 @@ export function filmSourceExcerpts(source: string, roots: HtmlSourceNode[], cues
     }
     function collect(node: Node, statement: Node) {
       if (node.type.endsWith('Statement') || node.type === 'VariableDeclaration') statement = node
-      if (node.type === 'MemberExpression' || node.type === 'StringLiteral') nodes.push({ node, statement })
+      if (speech && node.type === 'ImportDeclaration' && node.source.value === 'guoling/voice') {
+        for (const spec of node.specifiers) if (spec.type === 'ImportSpecifier'
+          && spec.imported.type === 'Identifier' && spec.imported.name === 'voice') voices.add(spec.local.name)
+      }
+      if (node.type === 'MemberExpression' || node.type === 'StringLiteral' || speech && node.type === 'CallExpression')
+        nodes.push({ node, statement })
       if (node.type === 'MemberExpression' && !node.computed && node.property.type === 'Identifier') {
         const dataset = node.property.name === 'at' && node.object.type === 'MemberExpression'
           && !node.object.computed && node.object.property.type === 'Identifier' && node.object.property.name === 'dataset'
@@ -80,7 +86,8 @@ export function filmSourceExcerpts(source: string, roots: HtmlSourceNode[], cues
         && node.object.property.name === 'dataset') use('dataset.duration', statement)
       if (node.type === 'MemberExpression' && node.object.type === 'Identifier' && tables.has(node.object.name))
         use(node.object.name + ' 同名引用', statement)
-
+      if (node.type === 'CallExpression' && node.callee.type === 'Identifier' && voices.has(node.callee.name))
+        use('guoling/voice', statement)
     }
   }
   function visit(node: HtmlSourceNode) {
@@ -112,6 +119,7 @@ export function filmSourceExcerpts(source: string, roots: HtmlSourceNode[], cues
     const raw = source.slice(from, to)
     if (raw.length > 720 || raw.length > remaining) continue
     parts.push(label + ' [' + from + ',' + to + ')\n' + raw)
+    expose?.(from, to)
     selected.push(hit)
     remaining -= parts.at(-1)!.length
     if (selected.length >= 16) break

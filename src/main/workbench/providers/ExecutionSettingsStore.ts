@@ -626,12 +626,15 @@ export class ExecutionSettingsStore {
         && catalog.connectionRevision === entry.connection.revision)?.models.find(model => model.id === selected.model)
       const metadata = selected.capabilityModel ? await this.modelKnowledge.find(entry.connection, selected.capabilityModel, true, cachedOnly)
         : (await this.modelKnowledge.enrich(entry.connection, [catalogModel ?? { id: selected.model }], cachedOnly))[0]?.metadata
+      // The bundled catalog predates this verified Codex OAuth route. Explicit modalities still win.
+      const audioInput = metadata?.inputModalities?.includes('audio')
+        ?? (selected.model === 'gpt-6.3-astra' && !selected.capabilityModel && supportsChatGPTOAuthImages(entry.connection))
       const selection: ModelSelection = { connection: structuredClone(entry.connection), model: selected.model,
         apiProtocol: resolveModelProtocol(entry.connection, metadata?.id ?? selected.capabilityModel ?? selected.model),
         ...(selected.capabilityModel ? { capabilityModel: selected.capabilityModel } : {}),
         ...(metadata?.contextWindow ? { contextWindow: metadata.contextWindow } : {}),
         ...(metadata?.outputLimit ? { outputLimit: metadata.outputLimit } : {}),
-        ...(metadata?.inputModalities?.includes('audio') && { audioInput: true as const }),
+        ...(audioInput && { audioInput: true as const }),
         ...(metadata?.inputModalities?.includes('video') && { videoInput: true as const }),
         ...(selected.parameters ? { parameters: normalizeModelOutputParameters(resolveModelProtocol(entry.connection, metadata?.id ?? selected.capabilityModel ?? selected.model), selected.parameters) } : {}) }
       const verified = modelCapabilityRecord(state.capabilityRecords, selection)

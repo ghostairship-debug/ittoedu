@@ -298,7 +298,9 @@ export const htmlPreviewTargetReportSchema = targetReport.extend({
     runs: z.array(targetReport.pick({
       handle: true, kind: true, domPath: true, sectionOrder: true, rawText: true, attributeName: true,
       rect: true, scriptCreated: true, live: true, authoring: true, bindingStatus: true, textStyle: true,
-    }).extend({ start: z.int().nonnegative(), end: z.int().nonnegative() })).min(2),
+    }).extend({
+      start: z.int().nonnegative(), end: z.int().nonnegative(), sourceTextIndex: z.int().nonnegative().optional(),
+    })).min(2),
   }).strict().optional(),
 })
 export type HtmlPreviewTargetReport = z.infer<typeof htmlPreviewTargetReportSchema>

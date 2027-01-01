@@ -26,7 +26,7 @@ import { legacyConsumerId, legacyRuleScript } from '../../shared/html/v2/legacyR
 import { publicReadings } from './workbook'
 import { fetchDataMime } from '../htmlImport/staticDataFetch'
 import { mediaTypeForFile } from '../htmlImport/resourceMedia'
-import { dynamicImageResolver, resolvedUrlExpression } from '../htmlImport/extractHtmlResources'
+import { dynamicImageResolver, MODULE_BASE_ATTRIBUTE, resolvedUrlExpression } from '../htmlImport/extractHtmlResources'
 import { classicTableImports, glxImportMapBindings, glxScriptResources, glxSitePath, hasWorkbookSnapshot } from '../v2/glxSitePath'
 
 export const safeTransformOptions = Object.freeze({
@@ -74,19 +74,13 @@ export async function renderTextOriginal(source: string, path: string): Promise<
     '</style></head><body>' + body + '</body></html>'
 }
 
-const editor = /domTextOverrides|source-guoling\.|\.guoling[\\/]/i
 const editorAttribute = /^data-guoling-(?:editor|source|project|override|workbook-snapshot|module-base)(?:-|$)/
 const original = /\.(?:xls[xmb]?|doc[xm]?|ppt[xm]?|glx)$/i
-
-export function readerOnly(html: string) {
-  if (editor.test(html) || legacyRuleScript.test(html)) throw new Error('读者内容中仍有无法安全分离的工程元数据或覆盖回放脚本')
-  return html
-}
 
 export async function minify(code: string, loader: 'js' | 'css' = 'js') {
   const { transform } = await loadRuntimeEsbuild()
   const result = await transform(code, { ...safeTransformOptions, loader })
-  return readerOnly(result.code.trimEnd())
+  return result.code.trimEnd()
 }
 
 // Keep editor offsets intact. Parse event bodies in function context, but
@@ -383,14 +377,14 @@ export class ReaderSources {
       } }],
     })
     // Outputs are virtual. No node resolution, disk reads or Office originals.
-    return new Map(result.outputFiles.map(file => [basename(file.path), readerOnly(file.text)]))
+    return new Map(result.outputFiles.map(file => [basename(file.path), file.text]))
   }
 
   async stylesheet(code: string, path: string) {
     code = cssImageUrls(code)
     // Native preview needs no CSS lowering. Keep the bundler for imports and
     // paths that still need a project lookup (including escaped CSS names).
-    if (this.preview && !/@import|\\/i.test(code) && !editor.test(code) &&
+    if (this.preview && !/@import|\\/i.test(code) &&
         !/url\s*\(\s*(?:["']\s*)?(?!data:|blob:|#|[\s"'])/i.test(code)) return code
     if (!/@import|url\s*\(/i.test(code)) return minify(code, 'css')
     const files = await this.build(new Map([[0, { path, inline: code, loader: 'css' }]]), { owner: path, workbookResponse: false })
@@ -546,13 +540,15 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
     const script = name === 'script'
     const js = script && (!type || type === 'module' || /^(?:text|application)\/(?:java|ecma)script$/.test(type))
     const css = name === 'style' && (!type || type === 'text/css')
-    // A standalone HTML can carry the only executable copy of its table.
-    // Drop it only when a linked workbook supplies this page's reader.
+    // Identify author data by its markup. Editor terms in text, code or JSON
+    // can belong to the page. Strip a captured module's base, not its program.
     const metadata = attributes.some(a => editorAttribute.test(a.name) &&
+      !(script && !sources && a.name === MODULE_BASE_ATTRIBUTE) &&
+      // A standalone snapshot can be the only executable copy of its table.
       !(js && a.name === 'data-guoling-workbook-snapshot' && !sources?.providesWorkbook(owner)))
     const legacyConsumer = script && (legacyConsumerId.test(attr('id')) || tokens[i + 1]?.kind === 'raw-text' && legacyRuleScript.test(slice(i + 1)))
-    if (name === 'meta' && (metadata || editor.test(slice(i)))) continue
-    if (script && (metadata || legacyConsumer || type === 'application/json' && tokens[i + 1]?.kind === 'raw-text' && editor.test(slice(i + 1)))) {
+    if (name === 'meta' && metadata) continue
+    if (script && (metadata || legacyConsumer)) {
       if (tokens[i + 1]?.kind === 'raw-text') i++
       if (tokens[i + 1]?.kind === 'end-tag' && tokens[i + 1].name === name) i++
       continue
@@ -665,5 +661,5 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
         await minify(code, css ? 'css' : 'js')
     }
   }
-  return readerOnly(output + setup)
+  return output + setup
 }

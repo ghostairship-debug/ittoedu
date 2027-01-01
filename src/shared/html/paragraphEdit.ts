@@ -5,7 +5,7 @@ import type { HtmlParagraph, HtmlPreviewTargetReport } from './preview/contracts
 import { splice, type Patch } from './programRouteSource'
 import { speechSourcePatches } from './speechSource'
 
-type RunChange = { run: HtmlPreviewTargetReport; value: string }
+type RunChange = { run: HtmlPreviewTargetReport & Pick<HtmlParagraph['runs'][number], 'sourceTextIndex'>; value: string }
 
 /** Unchanged islands retain their original styles and DOM addresses even
  * when the user edits both ends of the paragraph before committing. */
@@ -61,7 +61,7 @@ export function editParagraphSource(source: string, changes: RunChange[]): strin
       dynamic.push({ run, value })
       continue
     }
-    const index = run.live?.index ?? run.authoring?.record.binding.textIndex
+    const index = run.sourceTextIndex ?? run.live?.index ?? run.authoring?.record.binding.textIndex
     const target = locator.locateTarget(run, { documentId: '', epoch: '', revision: 0, bindingVersion: 0 }, index)
     if (target.status !== 'editable' || !target.locator.valueSpan) throw new Error(unavailable)
     let text = escapeHtmlText(value)

@@ -996,7 +996,8 @@ it('does not export on pure text reply and blocks export if human edits after an
   const f1 = await fixture(script('需要确认配色后再交稿。'))
   await fs.writeFile(path.join(f1.host.workspaceRoot, to), '<main>OLD</main>')
   const replyOnly = await f1.graph().run(start({ direct: { action: 'edit', to, offline: 'copy.html' } }))
-  expect(replyOnly).toMatchObject({ status: 'completed', delivery: undefined })
+  expect(replyOnly).toMatchObject({ status: 'partial', delivery: undefined, reply: '需要确认配色后再交稿。',
+    unresolved: [expect.stringContaining('copy.html')] })
   expect(f1.nodes).toEqual(['author'])
 
   let edited = false
@@ -1108,6 +1109,30 @@ it('rejects a stale partial-read quote after human reorders objects onto another
     operationId: randomUUID(), baseRevision: htmlDoc.revision, mutation: { type: 'command', command: { type: 'markdown.replace', source: editedHtml } } })
   await execHtml('patch', { to: 'pair.html', changes: [{ old: '红花', text: '玫瑰' }] })
   expect((await fHtml.host.documents.internalAPI.read(htmlDoc.documentId)).model.source).toBe('<p id="a">玫瑰</p><p id="b">新叶</p>')
+})
+
+it('lets the author patch the actual audio, dialogue and voice excerpts returned for one time window', async () => {
+  const f = await fixture()
+  const original = '<!doctype html><body>' + 'a'.repeat(33000) +
+    '<audio data-at="42" data-duration="2" data-video-track="speech"></audio>\n' +
+    '<script type="module">import {voice as sample} from "guoling/voice";\n' +
+    'const lines=[[42,"对白"],[78,"未展示"]];\nconst mouth = sample(t);</script></body>'
+  await fs.writeFile(f.file(), original)
+  const doc = await f.host.documents.open(f.file())
+  const tools = new HostNodeTools(f.host, 'run', 'author', to, { messages: [], files: {} }, { mode: 'animation' })
+  const exec = (name: string, args: object) => tools.tools.find(t => t.name === name)!.execute(randomUUID(), args, new AbortController().signal)
+  await exec('read', { start: 0, end: 12 })
+  tools.commitReadBaselines()
+  const view = await exec('read', { audio: [42, 43] })
+  tools.commitReadBaselines()
+  expect(JSON.stringify(view.content)).toContain('对白')
+  expect(JSON.stringify(view.content)).not.toContain('未展示')
+  await expect(exec('patch', { to, changes: [{ old: '未展示', text: '误改' }] })).rejects.toThrow(/重读目标/)
+  const changes = [{ old: 'data-at="42"', text: 'data-at="42.1"' }, { old: '对白', text: '新对白' },
+    { old: 'sample(t)', text: 'sample(t - .1)' }]
+  await exec('patch', { to, changes })
+  expect((await f.host.documents.internalAPI.read(doc.documentId)).model.source)
+    .toBe(changes.reduce((s, c) => s.replace(c.old, c.text), original))
 })
 
 it('marks empty-handed create as partial even when the entry file already exists', async () => {

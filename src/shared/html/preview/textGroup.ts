@@ -2,7 +2,7 @@ import { textRunTags } from './authoringDom'
 import type { HtmlParagraph, HtmlPreviewTargetReport } from './contracts'
 
 type Rect = HtmlParagraph['rect']
-type Part = { node: Text; start: number; end: number }
+type Part = { node: Text; start: number; end: number; sourceTextIndex: number }
 type TextGroup = { owner: HTMLElement; text: string; rect: Rect; parts: Part[] }
 
 // Only share within one paint read. Editing an inline mark or changing the
@@ -15,25 +15,30 @@ const inline = (style: CSSStyleDeclaration) => /^(?:inline|inline-block|contents
 
 /** The text flow stops at a layout boundary, including a blockified span in
  * a flex card. A neighbouring action keeps its own hit area and address. */
-export function textGroup(node: Text, cache?: TextGroupCache): TextGroup | undefined {
+export function textGroup(node: Text, cache?: TextGroupCache, isRuntimeNode?: (node: Node) => boolean): TextGroup | undefined {
   const win = node.ownerDocument.defaultView
   if (!win) return
   let owner = node.parentElement
   while (owner && textRunTags.test(owner.localName) && !owner.matches(action)
     && inline(win.getComputedStyle(owner))) owner = owner.parentElement
   if (!(owner instanceof win.HTMLElement) || !owner.childElementCount) return
-  const group = cache?.has(owner) ? cache.get(owner) : readGroup(owner, win)
+  const group = cache?.has(owner) ? cache.get(owner) : readGroup(owner, win, isRuntimeNode)
   cache?.set(owner, group)
   return group?.parts.some(part => part.node === node) ? group : undefined
 }
 
-function readGroup(owner: HTMLElement, win: Window & typeof globalThis): TextGroup | undefined {
+function readGroup(owner: HTMLElement, win: Window & typeof globalThis, isRuntimeNode?: (node: Node) => boolean): TextGroup | undefined {
   if (owner.closest('[contenteditable]') || /flex|grid|contents/.test(win.getComputedStyle(owner).display)) return
   let text = '', gap = '', ended = false, detached = false
   const parts: Part[] = []
   const prose = (parent: Element): boolean => {
+    let nextTextIndex = 0
     for (const child of parent.childNodes) {
       if (child instanceof win.Text) {
+        // Projection keeps an emptied Text alive for undo. It no longer has
+        // a source token. Whitespace and text cleared by page JS still do.
+        if (!child.length && !isRuntimeNode?.(child)) continue
+        const sourceTextIndex = nextTextIndex++
         if (!child.data.trim()) {
           if (parts.length && !gap && child.length) gap = ' '
           continue
@@ -47,7 +52,7 @@ function readGroup(owner: HTMLElement, win: Window & typeof globalThis): TextGro
         gap = ''
         const start = text.length
         text += child.data
-        parts.push({ node: child, start, end: text.length })
+        parts.push({ node: child, start, end: text.length, sourceTextIndex })
         continue
       }
       if (!(child instanceof win.Element)) continue
@@ -91,7 +96,7 @@ function textBounds(parts: Part[]): Rect {
 export function paragraphInput(group: TextGroup, describe: (node: Text) => HtmlPreviewTargetReport | null): HtmlParagraph | undefined {
   const runs: HtmlParagraph['runs'] = []
   let previous: DOMRect | undefined
-  for (const { node, start, end } of group.parts) {
+  for (const { node, start, end, sourceTextIndex } of group.parts) {
     const hit = describe(node)
     if (!hit || hit.observedText || hit.authoring?.record.overrides.text !== undefined || hit.rawText !== node.data) return
     const { handle, kind, domPath, sectionOrder, rawText, attributeName, rect, scriptCreated, live, authoring, bindingStatus } = hit
@@ -107,7 +112,7 @@ export function paragraphInput(group: TextGroup, describe: (node: Text) => HtmlP
       if (!gap) textStyle['padding-left'] = (first.left - previous.right) + 'px'
     }
     previous = boxes.at(-1)
-    runs.push({ start, end, handle, kind, domPath, sectionOrder, rawText, attributeName,
+    runs.push({ start, end, ...(!scriptCreated && { sourceTextIndex }), handle, kind, domPath, sectionOrder, rawText, attributeName,
       rect, scriptCreated, live, authoring, bindingStatus, textStyle })
   }
   const rect = textBounds(group.parts)

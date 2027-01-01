@@ -230,6 +230,26 @@ it('HTML 多选整组移动与缩放保留相对位置，批量改字色和字�
   })
 }, 25000)
 
+it('HTML 段首文字删空后续改第一个同文片段，保存位置与预览一致', async () => {
+  const source = '<style>p{font:24px/40px Arial}</style><body><p>blue <b>big</b> bird<i>dark</i> bird</p>'
+  await withInspector(source, async ({ page, host, initial, filename }) => {
+    const paragraph = page.frameLocator('iframe[title="HTML 预览"]').locator('p')
+    await page.getByRole('button', { name: '编辑', exact: true }).click()
+    const input = page.getByRole('textbox', { name: '编辑此处文字' })
+    for (const text of ['big birddark bird', 'big wingdark bird']) {
+      await paragraph.locator('b').dblclick({ position: { x: 7, y: 10 } })
+      await input.waitFor()
+      await page.keyboard.press('Control+A')
+      await page.keyboard.insertText(text)
+      await page.keyboard.press('Escape')
+      await input.waitFor({ state: 'hidden' })
+      await expect.poll(() => paragraph.textContent()).toBe(text)
+    }
+    await host.internalAPI.save(initial.documentId)
+    expect(await fs.readFile(filename, 'utf8')).toContain('<p><b>big</b> wing<i>dark</i> bird</p>')
+  })
+}, 25000)
+
 it('HTML 连续文字跨样式和换行只显示一个选框，双击一次可跨段编辑，按整句撤销并保存', async () => {
   const source = `<style>p{width:420px;font:24px/36px Arial}span{color:purple}</style>
     <body><template id="intro"><div><button aria-label="朗读" data-text="The boy who is holding a basketball is Leo."></button></div>

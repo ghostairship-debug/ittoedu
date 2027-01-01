@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { ChatGPTOAuthClient } from '../../src/main/workbench/providers/ChatGPTOAuthClient'
 import { createOAuthSecurePersistence } from '../../src/main/workbench/providers/OAuthSecurePersistence'
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
+import { ModelKnowledgeService } from '../../src/main/workbench/providers/ModelKnowledgeService'
 import type { CredentialEncryptionPort } from '../../src/main/workbench/providers/providerCredentials'
 import type { ExecutionConnectionConfiguration, ExecutionProfile } from '../../src/shared/workbench/executionSettings'
 
@@ -307,6 +308,25 @@ async function loggedInFixture() {
   await f.store.saveProfile({ roles: roles(saved.connection.id) })
   return { ...f, configuration, target, connection: (await f.store.snapshot('conversation')).connection }
 }
+
+it('keeps Codex OAuth Astra audio on a cold catalog and respects explicit input modalities', async () => {
+  const catalog = vi.spyOn(ModelKnowledgeService.prototype, 'knownModels').mockResolvedValue([])
+  try {
+    const { store, connection } = await loggedInFixture()
+    const connectionId = connection.id, model = 'gpt-6.3-astra'
+    const select = (model: string) => store.saveProfile({ roles: { ...roles(connectionId), conversation: { connectionId, model } } })
+    await select(model)
+    expect((await store.read()).audioInput?.conversation).toBe(true)
+    expect(await store.snapshot('conversation')).toMatchObject({ model, audioInput: true })
+    await store.recordModelCatalog({ connectionId, connectionRevision: connection.revision,
+      checkedAt: '2027-01-01T00:00:00.000Z', source: 'live', capabilitiesVerified: false,
+      models: [{ id: model, metadata: { id: model, inputModalities: ['text', 'image'] } }] })
+    expect((await store.read()).audioInput?.conversation).toBeFalsy()
+    expect((await store.snapshot('conversation')).audioInput).toBeUndefined()
+    await select('gpt-6.2-sol')
+    expect((await store.snapshot('conversation')).audioInput).toBeUndefined()
+  } finally { catalog.mockRestore() }
+})
 
 it('keeps an unchanged OAuth connection and metadata revision usable through the actual credential resolver', async () => {
   const f = await loggedInFixture()

@@ -313,6 +313,17 @@ it('reports rejected calls without a committed change as partial even after an a
   await expect(readFile(f.file())).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
+it('keeps the requested offline copy pending when an edit ends with only a success claim', async () => {
+  const f = await fixture([[produce({ action: 'edit', offline: 'offline.html' })], '已修改且已导出'])
+  await writeFile(f.file(), page)
+  const run = await f.run()
+  expect(run.status).toBe('partial')
+  expect(run.remainingGoal?.join(' ')).toContain('offline.html')
+  expect(await readFile(f.file(), 'utf8')).toBe(page)
+  await expect(readFile(f.file('offline.html'))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(f.packets).toHaveLength(2)
+})
+
 it('3 bypasses author on deliver and skips every provider on direct delivery', async () => {
   const f = await fixture([[call('deliver', { to, offline: 'out.html' })]])
   await writeFile(f.file(), page)

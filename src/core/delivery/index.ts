@@ -7,7 +7,7 @@ import { columnName, position, rangeBetween, rangeContains } from '../../shared/
 import { backgroundForPage, blocksForPage, blockVisibleForReader, entryPage, parseProject, type ProjectData, type ProjectInput } from '../v2/guolingProject'
 import { sharedPageSource } from '../v2/sharedPageSource'
 import { sharedPageBridge } from '../../shared/html/v2/sharedPageBridge'
-import { compileHtml, escapeHtml, inlineMedia, mediaSource, minify, readerOnly, ReaderSources, renderTextOriginal, type ResolveMedia } from './html'
+import { compileHtml, escapeHtml, inlineMedia, mediaSource, minify, ReaderSources, renderTextOriginal, type ResolveMedia } from './html'
 import { readerMediaPlayback, renderMedia } from './media'
 import { readerNavigation, usesToc, variableRuntime } from './navigation'
 import { hasScopedReadings, placedReadings, precomputeWorkbook, workbookScript, type PublicSheets, type WorkbookAdapter } from './workbook'
@@ -241,7 +241,7 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
   const playback = !options.forceShell && (elements.has('video') || elements.has('audio')) ? ';' + readerMediaPlayback(project) : ''
   const finish = async (navigation: string) => {
     const start = await minify('function startReader(views){' + workbook + navigation + playback + '}')
-    return readerOnly(shell + '<script>(' + start + ')(' + viewData + ')</script></body></html>')
+    return shell + '<script>(' + start + ')(' + viewData + ')</script></body></html>'
   }
   // Keep the exact safe build for fallback. Only regenerate private navigation
   // code, never recompile authored documents, resolve media or recalculate data.
@@ -279,7 +279,7 @@ async function enhance(safe: string, options: DeliveryOptions) {
   const html = elements.findIndex(node => node.parent === null && node.name === 'html')
   const body = elements.find(node => node.name === 'body' && (node.parent === null || node.parent === html))
   const at = body?.endTag?.start ?? elements[html]?.endTag?.start ?? safe.length
-  return readerOnly(safe.slice(0, at) + additions + safe.slice(at))
+  return safe.slice(0, at) + additions + safe.slice(at)
 }
 
 /** Always prepare the safe artifact once. A failed enhanced load must fall back

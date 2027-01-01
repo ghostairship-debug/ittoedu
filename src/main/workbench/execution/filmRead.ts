@@ -75,7 +75,7 @@ export function filmAudioIndex(roots: HtmlSourceNode[]) {
     + (all.some(cue => cue.caption) ? '，含字幕字段' : '') + '。纯播放页是导出副本。'
 }
 
-export function readFilmAudio(source: string, { audio, tracks }: z.infer<typeof filmQuery>) {
+export function readFilmAudio(source: string, { audio, tracks }: z.infer<typeof filmQuery>, expose?: (from: number, to: number) => void) {
   const [start, stop] = audio
   if (start === undefined || stop === undefined || stop <= start) throw new Error('audio 终点须大于起点。')
   const { roots } = inspectHtmlSource(source)
@@ -90,12 +90,13 @@ export function readFilmAudio(source: string, { audio, tracks }: z.infer<typeof 
     const prior = cue.end === undefined && previous.get(cue.kind) === cue.at
     if (!prior && (cue.at >= stop || cue.at < start && (cue.end ?? cue.at) <= start)) continue
     selected.push(cue)
+    expose?.(cue.from, cue.to)
     parts.push((prior ? '此前起播，时长未标 ' : '') + '[' + cue.from + ',' + cue.to + ')\n' + source.slice(cue.from, cue.to))
   }
   const hints = movieSourceTimes(source, roots, [{ from: 0, to: source.length }])
     .filter(hint => hint.start < stop && (hint.end === undefined ? hint.start >= start : hint.end > start))
     .map(({ label, start, end }) => label + ' ' + start + (end === undefined ? '' : '–' + end) + ' 秒')
-  const text = selected.length ? parts.join('\n') + filmSourceExcerpts(source, roots, selected, start, stop)
+  const text = selected.length ? parts.join('\n') + filmSourceExcerpts(source, roots, selected, start, stop, expose)
     : '该时段未找到相应的 data-at 标签。'
   return text + (hints.length ? '\n原稿时间线索（仅供定位）\n' + hints.join('\n') : '')
 }

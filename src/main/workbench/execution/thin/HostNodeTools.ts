@@ -414,9 +414,6 @@ export class HostNodeTools {
     const doc = draft === undefined ? await this.current(file, signal) : undefined
     const source = draft ?? doc!.model.source
     const facts = { file, revision: doc?.revision, length: source.length, dirty: doc?.dirty ?? true }
-    if (p.audio) return result(readFilmAudio(source, { audio: p.audio, tracks: p.tracks }))
-    const main = this.node === 'main_session'
-    if (main && !p.find && p.start === undefined && p.end === undefined) return result(facts)
     const expose = (start: number, end: number) => {
       if (!doc || drafts) return
       // A partial read constrains even a sibling patch. Only a delivered full read
@@ -425,6 +422,9 @@ export class HostNodeTools {
       const pending = this.pendingFiles.get(file)
       if (pending) rememberFragment(pending, doc, start, end)
     }
+    if (p.audio) return result(readFilmAudio(source, { audio: p.audio, tracks: p.tracks }, expose))
+    const main = this.node === 'main_session'
+    if (main && !p.find && p.start === undefined && p.end === undefined) return result(facts)
     if (p.find) {
       const matches = []
       if (doc && !drafts) this.files[file] ??= { fragments: [] }
@@ -611,7 +611,8 @@ export class HostNodeTools {
     this.hasUnknownEffect ||= unknown
     if (unknown) for (const to of targets) (this.host.priorUnknownMedia ??= new Set()).add(mediaKey(this.host.workspaceRoot, tool, to))
     const message = errorMessage(error) + (unknown ? '，媒体请求结果未知，请先核对原请求，未重发' : '')
-    const receipt = { kind: 'error', code: unknown ? 'tool-outcome-unknown' : 'tool-error', message, data: { clips, failed } }
+    const receipt = { kind: 'error', code: unknown ? 'tool-outcome-unknown' : 'tool-error', message,
+      data: { clips, failed, ...(unknown && tool === 'speak' && { unknownTargets: targets }) } }
     return { ...result({ clips, failed, error: message, code: receipt.code }), isError: true, details: { receipt } }
   }
 

@@ -572,7 +572,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         .map(source => ({ node: source, srcset: source.getAttribute('srcset'), sizes: source.getAttribute('sizes'), type: source.getAttribute('type') })),
     })
     const observation = authoring.describe(node)
-    const group = !part && isText(node) && node.ownerDocument === doc && textGroup(node)
+    const group = !part && isText(node) && node.ownerDocument === doc && textGroup(node, undefined, tracking.isRuntimeNode)
     const measured = part ? undefined : authoring.geometry(node)
     const geometry = group && !measured?.textBlock && !measured?.control ? undefined : measured
     // Only a real hit needs a durable address. For a control or heading the
